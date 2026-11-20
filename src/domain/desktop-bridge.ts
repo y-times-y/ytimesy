@@ -1,0 +1,169 @@
+/**
+ * What the ytimesy desktop app (packages/desktop) adds to the web app:
+ * `window.ytimesyDesktop`, exposed by its preload script on the app's own
+ * origin only. The web app stays the same page in a browser and on the
+ * desktop; where this bridge exists, it can also read the coding-agent
+ * sessions on the user's computer and continue one in the cloud.
+ *
+ * The desktop app and the page can be different versions (the page is served
+ * by ytimesy, the app is installed), so the page checks `version` and every
+ * field added later is optional.
+ */
+import type { LocalAgent } from "./local-import-view";
+
+export const DESKTOP_BRIDGE_VERSION = 1;
+
+/** The name the desktop app adds to its user agent (`ytimesy-desktop/<version>`). */
+export const DESKTOP_USER_AGENT_PRODUCT = "ytimesy-desktop";
+
+/** One coding-agent session on this computer, as the desktop's list shows it. */
+export type LocalSessionSummary = {
+	/** The reader's tool id (`cursor-agent` and `cursor` are both Cursor). */
+	readonly tool: string;
+	readonly agent: LocalAgent;
+	readonly id: string;
+	readonly title: string | null;
+	/** The folder the work is in: its Git work tree root, or the folder itself. */
+	readonly folder: string;
+	/** The folder as shown (`~/code/app`). */
+	readonly display: string;
+	/** `owner/name` on GitHub, when the folder has a GitHub remote. */
+	readonly repository: string | null;
+	readonly branch: string | null;
+	/** Milliseconds since the epoch. */
+	readonly updatedAt: number;
+	readonly messages: number;
+	readonly bytes: number;
+};
+
+export type LocalSessionList = {
+	readonly sessions: readonly LocalSessionSummary[];
+	/** Sessions left out because their agent does not record a folder. */
+	readonly withoutFolder: number;
+};
+
+/** What continuing a session would do, for the user to confirm. */
+export type HandoffPlanView = {
+	readonly session: {
+		readonly agentName: string;
+		readonly title: string | null;
+		readonly folder: string;
+		readonly messages: number;
+	};
+	/** How the folder reaches ytimesy. */
+	readonly target:
+		| {
+				readonly kind: "project";
+				readonly repository: string;
+				readonly projectName: string;
+				/** No project holds the repository yet; continuing makes one. */
+				readonly newProject: boolean;
+		  }
+		| {
+				/** The ytimesy GitHub app cannot see the repository yet. */
+				readonly kind: "grant-access";
+				readonly repository: string;
+				readonly connectUrl: string;
+		  }
+		| {
+				/** No GitHub repository: a new private one, made with the user's `gh`. */
+				readonly kind: "no-repository";
+				readonly reason: "no-git" | "no-remote" | "other-host";
+				readonly canCreateRepository: boolean;
+				readonly suggestedName: string;
+		  };
+	readonly branch: {
+		readonly name: string;
+		/** The branch or commit it starts from; null for a folder without Git. */
+		readonly from: string | null;
+		readonly visibility: "public" | "private" | "unknown" | "new";
+		readonly trackedChanged: readonly string[];
+		/** Untracked files that can be pushed too (the user decides). */
+		readonly untracked: readonly string[];
+		readonly skipped: number;
+		/** Not a Git repository: the whole folder becomes the first commit. */
+		readonly wholeFolder: boolean;
+	} | null;
+	/** Names of .env / .env.local variables (never values). */
+	readonly secretNames: readonly string[];
+	/** What still blocks the import, in the CLI's words (empty: ready). */
+	readonly needs: readonly string[];
+};
+
+/** The user's answers to the plan. */
+export type HandoffChoices = {
+	readonly pushUntracked: boolean;
+	/** Also allowed in a public repository (or one of unknown visibility). */
+	readonly allowPublic: boolean;
+	readonly secretNames: readonly string[];
+	/** Create a private GitHub repository with this name (folder without one). */
+	readonly createRepository?: string;
+};
+
+export type HandoffRequest = {
+	/** The one-time import code this page just made (createLocalImportFn). */
+	readonly code: string;
+	readonly session: { readonly tool: string; readonly id: string };
+	readonly choices: HandoffChoices;
+};
+
+export type HandoffDone = {
+	readonly openUrl: string;
+	readonly repository: string | null;
+	readonly branch: string;
+	readonly pushed: number;
+	readonly skipped: number;
+	readonly secrets: readonly string[];
+};
+
+export type HandoffResult =
+	| { readonly step: "plan"; readonly plan: HandoffPlanView }
+	| { readonly step: "needs-decision"; readonly needs: readonly string[] }
+	| { readonly step: "done"; readonly done: HandoffDone }
+	| { readonly step: "cancelled" }
+	| { readonly step: "error"; readonly error: string; readonly next: string };
+
+export interface DesktopBridge {
+	readonly version: number;
+	/** `darwin`, `win32` or `linux`. */
+	readonly platform: string;
+	readonly appVersion: string;
+	listLocalSessions(): Promise<LocalSessionList>;
+	/** Uses the code (once) and returns the plan; uploads nothing. */
+	planHandoff(request: HandoffRequest): Promise<HandoffResult>;
+	/** Pushes the work to a ytimesy branch, uploads the session, opens the chat. */
+	runHandoff(request: HandoffRequest): Promise<HandoffResult>;
+	cancelHandoff(code: string): Promise<HandoffResult>;
+	/** Progress lines while a hand-off runs; returns the unsubscribe. */
+	onHandoffProgress(listener: (line: string) => void): () => void;
+}
+
+declare global {
+	interface Window {
+		ytimesyDesktop?: DesktopBridge;
+	}
+}
+
+/** The bridge, when this page runs in a desktop app this page understands. */
+export function desktopBridge(): DesktopBridge | null {
+	if (typeof window === "undefined") return null;
+	const bridge = window.ytimesyDesktop;
+	return bridge && bridge.version >= DESKTOP_BRIDGE_VERSION ? bridge : null;
+}
+
+/**
+ * The inline <head> script (no-snap-first-paint): marks `<html>` with
+ * `data-desktop` before the first paint, so CSS shows the desktop's controls
+ * from the start. Self-contained: it runs as `(${fn})()`.
+ */
+export function markDesktopDocument() {
+	try {
+		// 1 is DESKTOP_BRIDGE_VERSION (this runs inlined, without imports).
+		if ((window.ytimesyDesktop?.version ?? 0) >= 1)
+			document.documentElement.setAttribute("data-desktop", "");
+	} catch {
+		// A page without the bridge keeps the browser's controls.
+	}
+}
+
+export const DESKTOP_MARK_SCRIPT = `(${markDesktopDocument})()`;

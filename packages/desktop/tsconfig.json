@@ -1,0 +1,20 @@
+{
+	"extends": "../../tsconfig.json",
+	"include": [
+		"src/**/*.ts"
+	],
+	"exclude": [
+		"node_modules",
+		"dist",
+		"release"
+	],
+	"compilerOptions": {
+		"types": [
+			"node"
+		],
+		"lib": [
+			"ES2023",
+			"DOM"
+		]
+	}
+}

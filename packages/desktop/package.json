@@ -1,0 +1,28 @@
+{
+	"name": "ytimesy-desktop",
+	"productName": "ytimesy",
+	"version": "0.1.0",
+	"private": true,
+	"description": "ytimesy on your desktop: cloud chats, and your local agent sessions continued in the cloud.",
+	"homepage": "https://ytimesy.com",
+	"author": {
+		"name": "ytimesy",
+		"email": "support@ytimesy.com"
+	},
+	"license": "MIT",
+	"main": "dist/main.cjs",
+	"scripts": {
+		"postinstall": "node node_modules/electron/install.js",
+		"build": "node build.mjs",
+		"start": "node build.mjs && electron .",
+		"typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
+		"dist": "node build.mjs && electron-builder --publish never",
+		"dist:dir": "node build.mjs && electron-builder --dir --publish never",
+		"harness": "node --import tsx harness/serve.mts"
+	},
+	"devDependencies": {
+		"electron": "45.4.1",
+		"electron-builder": "26.18.0"
+	},
+	"desktopName": "ytimesy.desktop"
+}

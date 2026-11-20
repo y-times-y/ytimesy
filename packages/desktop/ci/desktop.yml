@@ -1,0 +1,62 @@
+# Builds the desktop app's installers on macOS, Windows and Linux.
+# Runs by hand (Actions > Desktop > Run workflow) or on a desktop-v* tag, not
+# on every push: each run downloads Electron for three systems. Installers are
+# unsigned unless the signing secrets below exist (packages/desktop/README.md).
+name: Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The desktop bundle compiles the app's local-session readers and the
+      # CLI's import with the repository's own esbuild.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: Test the desktop's local side
+        if: runner.os != 'Windows'
+        run: pnpm vitest run packages/desktop
+      - name: Typecheck
+        run: pnpm typecheck
+        working-directory: packages/desktop
+      - name: Build installers
+        run: pnpm dist
+        working-directory: packages/desktop
+        env:
+          # Optional signing; empty values build unsigned installers.
+          CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.DESKTOP_CSC_LINK != '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytimesy-desktop-${{ runner.os }}
+          path: |
+            packages/desktop/release/*.dmg
+            packages/desktop/release/*.zip
+            packages/desktop/release/*.exe
+            packages/desktop/release/*.AppImage
+            packages/desktop/release/*.deb
+          if-no-files-found: error

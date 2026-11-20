@@ -128,6 +128,9 @@ export async function createLocalImport(userId: string) {
 	});
 	return {
 		importId: id,
+		// The desktop app runs the import itself with the code; the prompt
+		// already holds it for a local agent, so this reveals nothing new.
+		code,
 		prompt: localImportPrompt(code, serverConfig().APP_URL),
 		expiresAt: expiresAt.toISOString(),
 	};
