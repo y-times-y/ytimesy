@@ -1,0 +1,47 @@
+/**
+ * Gives ytimesy's own pages `window.ytimesyDesktop` (src/domain/desktop-bridge.ts).
+ * Runs in every top-level page of the window, sign-in pages included, so it
+ * exposes nothing unless the page is the app's origin; the main process
+ * checks the sender's origin again on every call.
+ */
+import { contextBridge, ipcRenderer } from "electron";
+import type {
+	DesktopBridge,
+	HandoffRequest,
+} from "../../../src/domain/desktop-bridge.ts";
+import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+
+function argument(name: string) {
+	const prefix = `--${name}=`;
+	return process.argv
+		.find((value) => value.startsWith(prefix))
+		?.slice(prefix.length);
+}
+
+const appOrigin = argument(PRELOAD_ARGUMENT.appOrigin);
+const appVersion = argument(PRELOAD_ARGUMENT.appVersion) ?? "0.0.0";
+
+if (appOrigin && window.location.origin === appOrigin) {
+	const bridge: DesktopBridge = {
+		version: 1,
+		platform: process.platform,
+		appVersion,
+		listLocalSessions: () => ipcRenderer.invoke(CHANNELS.listSessions),
+		planHandoff: (request: HandoffRequest) =>
+			ipcRenderer.invoke(CHANNELS.planHandoff, request),
+		runHandoff: (request: HandoffRequest) =>
+			ipcRenderer.invoke(CHANNELS.runHandoff, request),
+		cancelHandoff: (code: string) =>
+			ipcRenderer.invoke(CHANNELS.cancelHandoff, code),
+		onHandoffProgress: (listener) => {
+			const forward = (_event: unknown, line: unknown) => {
+				if (typeof line === "string") listener(line);
+			};
+			ipcRenderer.on(CHANNELS.handoffProgress, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.handoffProgress, forward);
+			};
+		},
+	};
+	contextBridge.exposeInMainWorld("ytimesyDesktop", bridge);
+}

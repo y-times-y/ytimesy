@@ -1,0 +1,52 @@
+// Bundles the main process, the preload script and the local worker, with the
+// CLI's import and the app's local-session readers, into dist/. esbuild comes
+// from the repository's root node_modules (like packages/ytimesy-cli).
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+// fileURLToPath: a URL's pathname is "/C:/…" on Windows.
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
+const { version } = JSON.parse(readFileSync(here("./package.json"), "utf8"));
+
+const common = {
+	bundle: true,
+	platform: "node",
+	format: "cjs",
+	target: "node22",
+	minify: false,
+	sourcemap: "linked",
+	legalComments: "none",
+	logLevel: "warning",
+	// The CLI's version constant: the desktop reports its own.
+	define: { __YTIMESY_VERSION__: JSON.stringify(`desktop-${version}`) },
+};
+
+await Promise.all([
+	build({
+		...common,
+		entryPoints: [here("./src/main.ts")],
+		outfile: here("./dist/main.cjs"),
+		external: ["electron"],
+	}),
+	build({
+		...common,
+		entryPoints: [here("./src/preload.ts")],
+		outfile: here("./dist/preload.cjs"),
+		external: ["electron"],
+		// A sandboxed preload cannot load source maps from disk.
+		sourcemap: false,
+	}),
+	build({
+		...common,
+		entryPoints: [here("./src/local/worker.ts")],
+		outfile: here("./dist/local-worker.cjs"),
+	}),
+]);
+copyFileSync(here("./src/offline.html"), here("./dist/offline.html"));
+// The app icon, from the brand's opaque 512 px mark (public/brand/README.md).
+mkdirSync(here("./.build"), { recursive: true });
+copyFileSync(
+	here("../../public/brand/github-avatar.png"),
+	here("./.build/icon.png"),
+);

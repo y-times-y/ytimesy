@@ -34,6 +34,14 @@ export function settingsNavItems(): readonly {
 	];
 }
 
+/** `?settings=import` (the desktop app's menu, shared links): the section to open. */
+export function settingsSectionFromSearch(
+	search: string,
+): SettingsSection | null {
+	const value = new URLSearchParams(search).get("settings");
+	return settingsNavItems().find((item) => item.id === value)?.id ?? null;
+}
+
 export function accountDisplayName(input: {
 	readonly name?: string | null;
 	readonly email?: string | null;

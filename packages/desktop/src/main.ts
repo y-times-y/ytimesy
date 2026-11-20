@@ -1,0 +1,447 @@
+/**
+ * The ytimesy desktop app: the ytimesy web app in its own window (the same
+ * pages, so cloud chats work exactly as on the web), plus what only an app on
+ * the user's computer can do, through `window.ytimesyDesktop`: list the
+ * coding-agent sessions on this computer and continue one in the cloud.
+ */
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
+import {
+	app,
+	BrowserWindow,
+	type IpcMainInvokeEvent,
+	ipcMain,
+	Menu,
+	type MenuItemConstructorOptions,
+	screen,
+	session,
+	shell,
+	type WebContents,
+} from "electron";
+import {
+	DESKTOP_USER_AGENT_PRODUCT,
+	type HandoffRequest,
+} from "../../../src/domain/desktop-bridge.ts";
+import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
+import {
+	appOriginFrom,
+	classifyNavigation,
+	deepLinkTarget,
+} from "./navigation.ts";
+import { fixShellPath } from "./shell-path.ts";
+import {
+	readWindowState,
+	visibleOn,
+	type WindowState,
+	writeWindowState,
+} from "./window-state.ts";
+
+const DEFAULT_APP_URL = "https://ytimesy.com";
+const PROTOCOL = "ytimesy";
+
+/** `--app-url=…`, then YTIMESY_APP_URL, then ytimesy.com. */
+function configuredOrigin() {
+	const flag = process.argv
+		.find((value) => value.startsWith("--app-url="))
+		?.slice("--app-url=".length);
+	for (const candidate of [flag, process.env.YTIMESY_APP_URL]) {
+		const origin = appOriginFrom(candidate);
+		if (origin) return origin;
+	}
+	return DEFAULT_APP_URL;
+}
+
+const APP_ORIGIN = configuredOrigin();
+const APP_VERSION = app.getVersion();
+
+// ---- one app, many windows -------------------------------------------------
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+if (process.defaultApp && process.argv[1])
+	app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [
+		path.resolve(process.argv[1]),
+	]);
+else app.setAsDefaultProtocolClient(PROTOCOL);
+
+function openDeepLink(link: string) {
+	const target = deepLinkTarget(link, APP_ORIGIN);
+	if (!target) return;
+	const window = BrowserWindow.getAllWindows()[0];
+	if (window) {
+		void window.loadURL(target);
+		focus(window);
+	} else createWindow(target);
+}
+
+function focus(window: BrowserWindow) {
+	if (window.isMinimized()) window.restore();
+	window.show();
+	window.focus();
+}
+
+app.on("second-instance", (_event, argv) => {
+	const link = argv.find((value) => value.startsWith(`${PROTOCOL}:`));
+	if (link) return openDeepLink(link);
+	const window = BrowserWindow.getAllWindows()[0];
+	if (window) focus(window);
+	else createWindow();
+});
+
+// macOS hands links over before or after the app is ready.
+let pendingLink: string | null = null;
+app.on("open-url", (event, link) => {
+	event.preventDefault();
+	if (app.isReady()) openDeepLink(link);
+	else pendingLink = link;
+});
+
+// ---- the window ------------------------------------------------------------
+
+function offlinePage(target: string) {
+	// pathToFileURL: a plain `file://` + path breaks on Windows drive letters.
+	const url = pathToFileURL(path.join(__dirname, "offline.html"));
+	url.searchParams.set("target", target);
+	return url.toString();
+}
+
+function rememberState(window: BrowserWindow) {
+	const save = () => {
+		if (window.isDestroyed()) return;
+		const bounds = window.getNormalBounds();
+		const state: WindowState = {
+			x: bounds.x,
+			y: bounds.y,
+			width: bounds.width,
+			height: bounds.height,
+			maximized: window.isMaximized(),
+		};
+		writeWindowState(app.getPath("userData"), state);
+	};
+	window.on("close", save);
+}
+
+function createWindow(target = APP_ORIGIN) {
+	const saved = readWindowState(app.getPath("userData"));
+	const placed = visibleOn(
+		saved,
+		screen.getAllDisplays().map((display) => display.workArea),
+	);
+	// A second window opens beside the first, not on top of it.
+	const others = BrowserWindow.getAllWindows().length;
+	const window = new BrowserWindow({
+		width: saved.width,
+		height: saved.height,
+		...(placed && !others ? { x: saved.x, y: saved.y } : {}),
+		minWidth: 480,
+		minHeight: 400,
+		title: "ytimesy",
+		backgroundColor: "#0b0b0c",
+		show: false,
+		autoHideMenuBar: process.platform !== "darwin",
+		webPreferences: {
+			preload: path.join(__dirname, "preload.cjs"),
+			contextIsolation: true,
+			sandbox: true,
+			nodeIntegration: false,
+			webSecurity: true,
+			spellcheck: true,
+			additionalArguments: [
+				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
+				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
+			],
+		},
+	});
+	if (saved.maximized && !others) window.maximize();
+	window.once("ready-to-show", () => window.show());
+	rememberState(window);
+	// The main frame failed to load (offline, DNS, server down): say so, with Retry.
+	window.webContents.on(
+		"did-fail-load",
+		(_event, code, _description, url, isMainFrame) => {
+			// -3 is an aborted load (a new navigation replaced it).
+			if (!isMainFrame || code === -3) return;
+			if (url.startsWith("file:")) return;
+			void window.loadURL(offlinePage(url || APP_ORIGIN));
+		},
+	);
+	void window.loadURL(target);
+	return window;
+}
+
+/** Links and new windows, for every page this app shows. */
+function guardContents(contents: WebContents) {
+	contents.on("will-navigate", (event, url) => {
+		const kind = classifyNavigation(url, APP_ORIGIN);
+		if (kind === "app" || kind === "sign-in") return;
+		// The offline page's Retry goes to the app (classified "app" above).
+		event.preventDefault();
+		if (kind === "external") void shell.openExternal(url);
+	});
+	// Redirects (sign-in back to the app) follow the same rule.
+	contents.on("will-redirect", (event, url) => {
+		const kind = classifyNavigation(url, APP_ORIGIN);
+		if (kind === "app" || kind === "sign-in") return;
+		event.preventDefault();
+		if (kind === "external") void shell.openExternal(url);
+	});
+	contents.setWindowOpenHandler(({ url }) => {
+		const kind = classifyNavigation(url, APP_ORIGIN);
+		if (kind === "app") {
+			createWindow(url);
+			return { action: "deny" };
+		}
+		if (kind !== "block") void shell.openExternal(url);
+		return { action: "deny" };
+	});
+	contents.on("will-attach-webview", (event) => event.preventDefault());
+}
+
+app.on("web-contents-created", (_event, contents) => guardContents(contents));
+
+/** Notifications, clipboard writes and fullscreen for ytimesy; nothing else, for nobody else. */
+const ALLOWED_PERMISSIONS = new Set([
+	"notifications",
+	"clipboard-sanitized-write",
+	"fullscreen",
+]);
+
+function allowPermission(permission: string, origin: string | undefined) {
+	return (
+		origin !== undefined &&
+		appOriginFrom(origin) === APP_ORIGIN &&
+		ALLOWED_PERMISSIONS.has(permission)
+	);
+}
+
+// ---- the local bridge ------------------------------------------------------
+
+/** Only the app's own pages may use the bridge (the preload checks too). */
+function fromApp(event: IpcMainInvokeEvent) {
+	const url = event.senderFrame?.url;
+	if (!url || appOriginFrom(url) !== APP_ORIGIN)
+		throw new Error("Not available on this page.");
+}
+
+function runWorker(job: WorkerJob, onProgress?: (line: string) => void) {
+	return new Promise<unknown>((resolve, reject) => {
+		const worker = new Worker(path.join(__dirname, "local-worker.cjs"), {
+			workerData: job,
+		});
+		let settled = false;
+		worker.on("message", (message: WorkerMessage) => {
+			if (message.type === "progress") onProgress?.(message.line);
+			else if (message.type === "result") {
+				settled = true;
+				resolve(message.result);
+			} else {
+				settled = true;
+				reject(new Error(message.error));
+			}
+		});
+		worker.on("error", (error) => {
+			settled = true;
+			reject(error);
+		});
+		worker.on("exit", (code) => {
+			if (!settled)
+				reject(new Error(`The local reader stopped (exit ${code}).`));
+		});
+	});
+}
+
+function validRequest(value: unknown): HandoffRequest {
+	const request = value as HandoffRequest;
+	if (
+		typeof request?.code !== "string" ||
+		typeof request.session?.tool !== "string" ||
+		typeof request.session?.id !== "string" ||
+		typeof request.choices !== "object" ||
+		request.choices === null
+	)
+		throw new Error("Invalid hand-off request.");
+	return {
+		code: request.code,
+		session: { tool: request.session.tool, id: request.session.id },
+		choices: {
+			pushUntracked: request.choices.pushUntracked === true,
+			allowPublic: request.choices.allowPublic === true,
+			secretNames: Array.isArray(request.choices.secretNames)
+				? request.choices.secretNames.filter(
+						(name): name is string => typeof name === "string",
+					)
+				: [],
+			...(typeof request.choices.createRepository === "string" &&
+			request.choices.createRepository
+				? { createRepository: request.choices.createRepository }
+				: {}),
+		},
+	};
+}
+
+function registerBridge() {
+	const job = { api: APP_ORIGIN, version: APP_VERSION };
+	ipcMain.handle(CHANNELS.listSessions, (event) => {
+		fromApp(event);
+		return runWorker({ ...job, kind: "list" });
+	});
+	for (const [channel, kind] of [
+		[CHANNELS.planHandoff, "plan"],
+		[CHANNELS.runHandoff, "run"],
+	] as const)
+		ipcMain.handle(channel, (event, value: unknown) => {
+			fromApp(event);
+			const sender = event.sender;
+			return runWorker(
+				{ ...job, kind, request: validRequest(value) },
+				(line) => {
+					if (!sender.isDestroyed())
+						sender.send(CHANNELS.handoffProgress, line);
+				},
+			);
+		});
+	ipcMain.handle(CHANNELS.cancelHandoff, (event, code: unknown) => {
+		fromApp(event);
+		if (typeof code !== "string") throw new Error("Invalid code.");
+		return runWorker({
+			...job,
+			kind: "cancel",
+			request: {
+				code,
+				// Cancel needs only the code; the session is not read.
+				session: { tool: "claude", id: "" },
+				choices: { pushUntracked: false, allowPublic: false, secretNames: [] },
+			},
+		});
+	});
+}
+
+// ---- the menu --------------------------------------------------------------
+
+function current() {
+	return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+}
+
+function openInApp(pathAndQuery: string) {
+	const target = new URL(pathAndQuery, APP_ORIGIN).toString();
+	const window = current();
+	if (window) {
+		void window.loadURL(target);
+		focus(window);
+	} else createWindow(target);
+}
+
+function buildMenu() {
+	const mac = process.platform === "darwin";
+	const template: MenuItemConstructorOptions[] = [
+		...(mac ? [{ role: "appMenu" as const }] : []),
+		{
+			label: "File",
+			submenu: [
+				{
+					label: "New Window",
+					accelerator: "CmdOrCtrl+N",
+					click: () => createWindow(),
+				},
+				{
+					label: "Continue a Local Session…",
+					accelerator: "CmdOrCtrl+Shift+L",
+					click: () => openInApp("/?settings=import"),
+				},
+				{ type: "separator" },
+				mac ? { role: "close" } : { role: "quit" },
+			],
+		},
+		{ role: "editMenu" },
+		{
+			label: "View",
+			submenu: [
+				{ role: "reload" },
+				{ role: "forceReload" },
+				{ role: "toggleDevTools" },
+				{ type: "separator" },
+				{ role: "resetZoom" },
+				{ role: "zoomIn" },
+				{ role: "zoomOut" },
+				{ type: "separator" },
+				{ role: "togglefullscreen" },
+			],
+		},
+		{
+			label: "Go",
+			submenu: [
+				{
+					label: "Back",
+					accelerator: mac ? "Cmd+[" : "Alt+Left",
+					click: () => current()?.webContents.navigationHistory.goBack(),
+				},
+				{
+					label: "Forward",
+					accelerator: mac ? "Cmd+]" : "Alt+Right",
+					click: () => current()?.webContents.navigationHistory.goForward(),
+				},
+				{
+					label: "Home",
+					accelerator: "CmdOrCtrl+Shift+H",
+					click: () => openInApp("/"),
+				},
+			],
+		},
+		{ role: "windowMenu" },
+		{
+			role: "help",
+			submenu: [
+				{
+					label: "ytimesy Website",
+					click: () => void shell.openExternal(APP_ORIGIN),
+				},
+				{
+					label: "Report an Issue",
+					click: () =>
+						void shell.openExternal(
+							"https://github.com/y-times-y/ytimesy/issues/new",
+						),
+				},
+			],
+		},
+	];
+	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---- start -----------------------------------------------------------------
+
+app.on("window-all-closed", () => {
+	if (process.platform !== "darwin") app.quit();
+});
+
+app.on("activate", () => {
+	if (!BrowserWindow.getAllWindows().length) createWindow();
+});
+
+void app.whenReady().then(() => {
+	// git and gh as the user's terminal finds them (the hand-off pushes with them).
+	fixShellPath();
+	app.userAgentFallback = `${app.userAgentFallback} ${DESKTOP_USER_AGENT_PRODUCT}/${APP_VERSION}`;
+	session.defaultSession.setPermissionRequestHandler(
+		(contents, permission, callback, details) =>
+			callback(
+				allowPermission(
+					permission,
+					details.requestingUrl ?? contents?.getURL(),
+				),
+			),
+	);
+	session.defaultSession.setPermissionCheckHandler(
+		(_contents, permission, origin) => allowPermission(permission, origin),
+	);
+	registerBridge();
+	buildMenu();
+	const link =
+		pendingLink ??
+		process.argv.find((value) => value.startsWith(`${PROTOCOL}:`));
+	pendingLink = null;
+	const target = link ? deepLinkTarget(link, APP_ORIGIN) : null;
+	createWindow(target ?? APP_ORIGIN);
+});

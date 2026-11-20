@@ -308,7 +308,7 @@ export function ProjectSettings({
 										<SettingsHeader
 											title="Import"
 											description="Continue local agent sessions here."
-											details="Copy the prompt into Claude Code, Codex, Cursor or another local agent. It runs one command that pushes your work to a ytimesy branch and opens a chat with the session's history."
+											details="Copy the prompt into Claude Code, Codex, Cursor or another local agent (in the desktop app, pick the session instead). Your work is pushed to a ytimesy branch and a chat opens with the session's history."
 										/>
 										{account.isPending ? (
 											<p className="settings-copy">Loading…</p>

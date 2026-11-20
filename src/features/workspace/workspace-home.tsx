@@ -196,7 +196,10 @@ import {
 	desktopUseStreakId,
 	type WorkspaceDesktop,
 } from "#/domain/workspace-desktop";
-import type { SettingsSection } from "#/domain/workspace-settings";
+import {
+	type SettingsSection,
+	settingsSectionFromSearch,
+} from "#/domain/workspace-settings";
 import { openChatIsSuperAgent } from "#/domain/y-squared";
 import { captureAnalytics } from "#/features/analytics/client";
 import {
@@ -816,6 +819,20 @@ export function WorkspaceHome({
 	const desktopClickedWhileWarming = useRef<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
+	// `?settings=import` (the desktop app's menu): open Settings at that section.
+	useEffect(() => {
+		const section = settingsSectionFromSearch(window.location.search);
+		if (!section) return;
+		const here = new URL(window.location.href);
+		here.searchParams.delete("settings");
+		window.history.replaceState(
+			window.history.state,
+			"",
+			`${here.pathname}${here.search}${here.hash}`,
+		);
+		setSettingsSection(section);
+		setSettingsOpen(true);
+	}, []);
 	// Back from an MCP provider's sign-in page: reopen the panel that started it.
 	useEffect(() => {
 		const result = mcpSignInResult(window.location.search);
