@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import { COMPUTER_WORKSPACE_PREFIX } from "#/domain/computer-workspace";
 import { WorkspaceId as toWorkspaceId, type WorkspaceId } from "#/domain/ids";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { COMMAND_TMUX_SOCKET } from "../services/api-agent-command-tools";
@@ -122,7 +123,7 @@ export function localShell(
  * names it, so any turn's machines can find any chat's checkout (a writer's
  * fork, its lead's) without sharing state.
  */
-const LOCAL_WORKSPACE_PREFIX = "local-dir:";
+const LOCAL_WORKSPACE_PREFIX = COMPUTER_WORKSPACE_PREFIX;
 
 export function localWorkspaceId(directory: string): WorkspaceId {
 	return toWorkspaceId(`${LOCAL_WORKSPACE_PREFIX}${path.resolve(directory)}`);

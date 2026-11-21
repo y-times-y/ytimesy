@@ -1179,6 +1179,18 @@ describe("helper fork teardown", () => {
 		expect(destroy).not.toHaveBeenCalled();
 	});
 
+	it("leaves a fork on the user's computer to the computer", async () => {
+		const destroy = vi.fn(async () => {});
+		const fakes = deps([
+			due({ vmId: "local-dir:/home/a/.ytimesy-worktrees/repo-ag-writer1" }),
+		]);
+		expect(
+			await teardownSubagentForks({ destroy } as never, 10, 45, fakes as never),
+		).toBe(0);
+		expect(fakes.claim).not.toHaveBeenCalled();
+		expect(destroy).not.toHaveBeenCalled();
+	});
+
 	it("leaves the fork when a turn started before the claim", async () => {
 		const destroy = vi.fn(async () => {});
 		const fakes = deps([due()], false);
