@@ -169,3 +169,23 @@ describe("chatSendNeedsGithub", () => {
 		).toBe(true);
 	});
 });
+
+it("never asks a local chat for GitHub: it works in the person's own folder", () => {
+	expect(
+		composerSendBlock({
+			harnessId: "api",
+			blockers: ["github"],
+			modelId: "local/anthropic/claude-sonnet-5-5",
+			availableModelIds: ["local/anthropic/claude-sonnet-5-5"],
+		}),
+	).toBeNull();
+	// A cloud model still needs it.
+	expect(
+		composerSendBlock({
+			harnessId: "api",
+			blockers: ["github"],
+			modelId: "api/conn/gpt-6.2-sol",
+			availableModelIds: ["api/conn/gpt-6.2-sol"],
+		})?.kind,
+	).toBe("github");
+});
