@@ -113,6 +113,27 @@ export async function placeChatOnDevice(input: {
 		throw new Error("That computer is not paired with your account.");
 }
 
+/**
+ * Places a chat that never ran a turn on a computer: the app makes a new
+ * chat when it opens, before its first message chooses where it runs. A chat
+ * that already ran (in the cloud) keeps its place. False when it did not move.
+ */
+export async function placeNewChatOnDevice(input: {
+	readonly userId: string;
+	readonly sessionId: string;
+	readonly deviceId: string;
+	readonly folder: string;
+}) {
+	const result = await database().query(
+		`update agent_session s set execution_place='device',device_id=$3,device_folder=$4,updated_at=now()
+		 where s.id=$1 and s.user_id=$2 and s.execution_place='cloud'
+		 and not exists(select 1 from api_turn t where t.session_id=s.id)
+		 and exists(select 1 from local_device d where d.id=$3 and d.user_id=$2 and d.revoked_at is null)`,
+		[input.sessionId, input.userId, input.deviceId, input.folder],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
 export async function placeChatInCloud(userId: string, sessionId: string) {
 	const result = await database().query(

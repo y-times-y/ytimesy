@@ -85,6 +85,37 @@ it("never makes a chat that runs on a computer, or ever did, eligible for traini
 	expect(await eligible()).toBe(false);
 });
 
+it("places a chat opened ahead of its first message, never one that already ran", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	const place = (userId = "alice") =>
+		devices.placeNewChatOnDevice({
+			userId,
+			sessionId: chat,
+			deviceId: laptop,
+			folder: "/Users/alice/code/app",
+		});
+	// Someone else's chat, or a computer that is not theirs: nothing moves.
+	expect(await place("bob")).toBe(false);
+	// A cloud chat that already ran a turn keeps its place.
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state) values($1,$2,'alice','completed')",
+		[randomUUID(), chat],
+	);
+	expect(await place()).toBe(false);
+	expect((await devices.chatPlacement("alice", chat))?.place).toBe("cloud");
+	// An empty chat moves to the computer and folder chosen.
+	await db.query("delete from api_turn where session_id=$1", [chat]);
+	expect(await place()).toBe(true);
+	expect(await devices.chatPlacement("alice", chat)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+});
+
 async function queueTurn(deviceId: string, user = "alice") {
 	const id = randomUUID();
 	await db.query(
