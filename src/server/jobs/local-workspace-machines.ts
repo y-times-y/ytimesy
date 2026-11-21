@@ -7,6 +7,7 @@ import type {
 	CommandOutput,
 	WorkspaceMachines,
 } from "../services/workspace-machines";
+import { LOCAL_TMUX_SHIM } from "./local-tmux-shim";
 
 /**
  * `WorkspaceMachines` on the user's own computer (docs/local-execution.md):
@@ -179,30 +180,89 @@ export function runLocalCommand(
 	});
 }
 
+/**
+ * The environment the agent's commands run in on this computer: the user's
+ * own, plus what the shell tool's runner needs (api-agent-command-tools.ts):
+ * Python 3, and tmux or our stand-in for it (local-tmux-shim.ts), installed
+ * into `shimDirectory` and put first on PATH when tmux is missing.
+ */
+export async function localCommandEnvironment(input: {
+	readonly shell: LocalShell;
+	readonly env?: NodeJS.ProcessEnv;
+	readonly shimDirectory?: string;
+	readonly platform?: NodeJS.Platform;
+}): Promise<NodeJS.ProcessEnv> {
+	const env = { ...(input.env ?? process.env) };
+	if ((input.platform ?? process.platform) === "win32")
+		throw new CloudOnlyFeature(
+			"Running commands in a local chat on Windows (not supported yet: the agent's command runner needs a POSIX system; WSL support is planned)",
+		);
+	const has = async (program: string) =>
+		(
+			await runLocalCommand(input.shell, `command -v ${program}`, {
+				timeoutMs: 10_000,
+				env,
+			})
+		).exitCode === 0;
+	if (!(await has("python3")))
+		throw new DeviceWorkspaceFailure(
+			process.platform === "darwin"
+				? "Local chats need Python 3 to run commands. Install Apple's command line tools (xcode-select --install), then send again."
+				: "Local chats need Python 3 to run commands. Install python3, then send again.",
+		);
+	if (env.YTIMESY_FORCE_TMUX_SHIM !== "1" && (await has("tmux"))) return env;
+	const directory =
+		input.shimDirectory ??
+		path.join(env.HOME ?? process.env.HOME ?? ".", ".ytimesy", "bin");
+	await fs.promises.mkdir(directory, { recursive: true });
+	const shim = path.join(directory, "tmux");
+	const current = await fs.promises.readFile(shim, "utf8").catch(() => "");
+	if (current !== LOCAL_TMUX_SHIM)
+		await fs.promises.writeFile(shim, LOCAL_TMUX_SHIM, { mode: 0o755 });
+	await fs.promises.chmod(shim, 0o755);
+	env.PATH = [directory, env.PATH].filter(Boolean).join(path.delimiter);
+	return env;
+}
+
 export function localWorkspaceMachines(
 	options: {
 		readonly shell?: LocalShell | null;
 		readonly env?: NodeJS.ProcessEnv;
+		/** Where the tmux stand-in goes when tmux is missing (default ~/.ytimesy/bin). */
+		readonly shimDirectory?: string;
 	} = {},
 ): WorkspaceMachines {
 	const shell = options.shell === undefined ? localShell() : options.shell;
 	const needShell = () => {
 		if (!shell)
-			throw new Error(
+			throw new DeviceWorkspaceFailure(
 				process.platform === "win32"
 					? "Local chats on Windows need Git for Windows (its bash runs the agent's commands). Install it from https://git-scm.com, then try again."
 					: "No bash or sh was found on this computer.",
 			);
 		return shell;
 	};
+	let environment: Promise<NodeJS.ProcessEnv> | undefined;
+	const commandEnvironment = () => {
+		environment ??= localCommandEnvironment({
+			shell: needShell(),
+			env: options.env,
+			shimDirectory: options.shimDirectory,
+		});
+		// A missing Python is checked again on the next command (after an install).
+		environment.catch(() => {
+			environment = undefined;
+		});
+		return environment;
+	};
 	const native = (value: string) => (shell ? shell.nativePath(value) : value);
 	const cloudOnly = (feature: string) => () =>
 		Promise.reject(new CloudOnlyFeature(feature));
 	return {
-		exec: (_workspace, command, timeoutMs = 120_000) =>
+		exec: async (_workspace, command, timeoutMs = 120_000) =>
 			runLocalCommand(needShell(), command, {
 				timeoutMs,
-				env: options.env,
+				env: await commandEnvironment(),
 			}),
 		writeTextFile: async (_workspace, file, contents) => {
 			const target = native(file);
