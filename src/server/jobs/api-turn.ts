@@ -141,7 +141,6 @@ import { isPlatformRestart } from "#/server/adapters/freestyle/provider-retry";
 import { lastUserMessageIndex } from "#/server/adapters/turn-items-storage";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { ApiTurn } from "../adapters/api-turns";
-import { savedCanvasRevision } from "../adapters/canvas-revisions";
 import { devEvalUsersEnabled } from "../adapters/dev-eval-users";
 import type { EvaluationRun } from "../adapters/harness-evaluation";
 import type { ImportedSessionRow } from "../adapters/local-imports";
@@ -532,6 +531,7 @@ async function runApiTurnAttempt(
 		subagentAncestors,
 		projectImportedSessions,
 		projectYMode,
+		savedCanvasRevision,
 		loadModelConnection,
 		completedLifecycleContinuations,
 		conversationPointCodeRef,

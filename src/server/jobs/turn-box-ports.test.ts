@@ -70,6 +70,12 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				null,
 			],
 			[
+				"savedCanvasRevision",
+				() => ports.savedCanvasRevision(SESSION, "Pricing page"),
+				{ title: "Pricing page" },
+				2,
+			],
+			[
 				"modelConnection",
 				() => ports.loadModelConnection(USER, "conn-1"),
 				{ id: "conn-1" },
@@ -304,6 +310,7 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			sessionMetadata: { sessionId: SESSION },
 			importedSessions: { projectId: "p" },
 			projectYMode: { projectId: "p" },
+			savedCanvasRevision: { title: "t" },
 			modelConnection: { id: "c" },
 			conversationPointCodeRef: { messageId: "m" },
 			verificationBaseline: { directory: "/" },

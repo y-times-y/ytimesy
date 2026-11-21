@@ -155,6 +155,10 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				call("importedSessions", { projectId }),
 			);
 		},
+		savedCanvasRevision: async (sessionId, title) => {
+			ownSession(sessionId);
+			return call("savedCanvasRevision", { title });
+		},
 		projectYMode: async (userId, projectId) => {
 			ownUser(userId);
 			return once(`ymode:${projectId}`, () =>

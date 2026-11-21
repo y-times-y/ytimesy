@@ -248,6 +248,8 @@ export const boxPortArgs = {
 	sessionAncestors: z.object({}),
 	importedSessions: z.object({ projectId: portText }),
 	projectYMode: z.object({ projectId: portText }),
+	/** The highest revision of a canvas title in the turn's own chat. */
+	savedCanvasRevision: z.object({ title: portText }),
 	/** The connection WITHOUT its sealed credential. */
 	modelConnection: z.object({ id: portKey }),
 	/**
