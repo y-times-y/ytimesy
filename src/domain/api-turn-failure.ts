@@ -1093,6 +1093,7 @@ export function apiTurnFailureMessage(
 	if (error instanceof LifecycleHookRefusal) return error.message;
 	if (error instanceof MachineNotResponding) return error.message;
 	if (error instanceof ClaudeCodeRunInterrupted) return error.message;
+	if (error instanceof DeviceWorkspaceFailure) return error.message;
 	const reconnect = reconnectCause(error);
 	if (reconnect) return reconnect.message;
 	const machine = machineFailureMessage(error);
@@ -1133,5 +1134,18 @@ export function apiTurnFailureMessage(
 			return "The conversation coordinator could not confirm this turn's ownership or completion. Work is preserved; inspect the latest task state before continuing.";
 		case "commit":
 			return "The model finished, but automatic Git handoff failed. Your edits and local commits remain in the workspace. Check Git status, commit hooks, and GitHub access before continuing.";
+	}
+}
+
+/**
+ * A local chat's workspace on the user's computer could not be used
+ * (docs/local-execution.md): a folder this computer did not pick, no git
+ * repository, or a feature only a cloud machine has. Its message is written
+ * for the person and shown as is.
+ */
+export class DeviceWorkspaceFailure extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "DeviceWorkspaceFailure";
 	}
 }

@@ -2,11 +2,13 @@ import { z } from "zod";
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
 import { readBoundedRequestBody } from "../../domain/bounded-request-body";
 import {
+	deviceRunnerId,
 	issueTurnBoxGrant,
 	presentedTurnBoxToken,
 	TURN_BOX_GRANT_REFRESH_MS,
 	type TurnBoxGrant,
 	type TurnBoxReplayGuard,
+	verifyDeviceIdentity,
 	verifyTurnBoxGrant,
 	verifyTurnBoxIdentity,
 } from "../../domain/turn-box-grant";
@@ -19,6 +21,7 @@ import {
 	boxPortArgs,
 	checkpointRequest,
 	claimRequest,
+	deviceRegisterRequest,
 	finalizeRequest,
 	historyRequest,
 	portRequest,
@@ -32,7 +35,7 @@ import {
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
 } from "../../domain/turn-box-protocol";
-import { boxTurnUsers } from "../../domain/turn-executor";
+import { boxTurnUsers, localDeviceUsers } from "../../domain/turn-executor";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
 	isTurnBoxVmPath,
@@ -53,6 +56,16 @@ import {
 export interface TurnBoxEdgeOps {
 	/** The box is known to the edge and not revoked (turn_runner_box). */
 	boxActive(boxId: string): Promise<boolean>;
+	/** A user's device (a local chat's computer) is the user's and not revoked (local_device). */
+	deviceActive(userId: string, deviceId: string): Promise<boolean>;
+	/** The device's heartbeat; false when it was revoked. */
+	registerDevice(
+		userId: string,
+		deviceId: string,
+		input: z.infer<typeof deviceRegisterRequest>,
+	): Promise<boolean>;
+	/** Claims the oldest queued turn routed to this user's device, or null. */
+	claimDevice(userId: string, deviceId: string): Promise<ApiTurn | null>;
 	/** Registers/heartbeats the box; false when it has been revoked. */
 	register(
 		boxId: string,
@@ -102,6 +115,8 @@ export type TurnBoxEdgeDeps = {
 	readonly publicKey: string;
 	readonly privateKey: string;
 	readonly boxUsers: ReadonlySet<string>;
+	/** Users whose local chats may run on their computers (YTIMESY_LOCAL_DEVICES); none when absent. */
+	readonly deviceUsers?: ReadonlySet<string>;
 	readonly ops: TurnBoxEdgeOps;
 	readonly replay: TurnBoxReplayGuard;
 	/** Hands a verified socket upgrade to the chat's Durable Object. */
@@ -129,9 +144,15 @@ export function turnBoxEdgeConfig(
 	flag: string | undefined = typeof env.YTIMESY_BOX_TURN_USERS === "string"
 		? env.YTIMESY_BOX_TURN_USERS
 		: process.env.YTIMESY_BOX_TURN_USERS,
+	deviceFlag: string | undefined = typeof env.YTIMESY_LOCAL_DEVICES === "string"
+		? env.YTIMESY_LOCAL_DEVICES
+		: process.env.YTIMESY_LOCAL_DEVICES,
 ) {
 	const boxUsersSet = boxTurnUsers(flag);
-	if (boxUsersSet.size === 0) return { status: 404 as const };
+	const deviceUsersSet = localDeviceUsers(deviceFlag);
+	// On when boxes or local devices are enabled for anyone.
+	if (boxUsersSet.size === 0 && deviceUsersSet.size === 0)
+		return { status: 404 as const };
 	const secrets = edgeSecrets.safeParse(env);
 	if (!secrets.success) return { status: 503 as const };
 	return {
@@ -139,7 +160,14 @@ export function turnBoxEdgeConfig(
 		publicKey: secrets.data.TURN_BOX_EDGE_PUBLIC_KEY,
 		privateKey: secrets.data.TURN_BOX_EDGE_PRIVATE_KEY,
 		boxUsers: boxUsersSet,
+		deviceUsers: deviceUsersSet,
 	};
+}
+
+/** The device a grant's runner id names (`device.<id>`), or null for a box. */
+export function grantDeviceId(boxId: string) {
+	const id = boxId.startsWith("device.") ? boxId.slice(7) : "";
+	return /^[0-9a-f-]{36}$/i.test(id) ? id : null;
 }
 
 export function isTurnBoxEdgePath(path: string) {
@@ -179,6 +207,89 @@ export async function routeTurnBoxEdge(
 	const log = deps.log ?? ((m, d) => console.warn(m, d));
 	const path = new URL(request.url).pathname;
 	const drop = () => request.body?.cancel().catch(() => undefined);
+	const deviceUsers = deps.deviceUsers ?? new Set<string>();
+	/** A grant's runner still counts: its box registered, or its device the user's and unrevoked. */
+	const runnerActive = (grant: TurnBoxGrant) => {
+		const deviceId = grantDeviceId(grant.boxId);
+		return deviceId
+			? deps.ops.deviceActive(grant.userId, deviceId)
+			: deps.ops.boxActive(grant.boxId);
+	};
+
+	// A user's own computer (docs/local-execution.md): its device identity
+	// claims only that user's turns queued for that device.
+	if (
+		path === TURN_BOX_PATHS.deviceClaim ||
+		path === TURN_BOX_PATHS.deviceRegister
+	) {
+		if (request.method !== "POST") return new Response(null, { status: 405 });
+		const device = await verifyDeviceIdentity(
+			deps.publicKey,
+			presentedTurnBoxToken(request.headers),
+			now(),
+		);
+		deps.countRequest?.(device?.userId ?? null);
+		if (!device) {
+			await drop();
+			return refuse("unauthorized", 401);
+		}
+		const body = await readJson(request);
+		if (body === undefined) return refuse("too-large", 413);
+		if (!(deviceUsers.has("*") || deviceUsers.has(device.userId)))
+			return refuse("forbidden", 403);
+		try {
+			if (path === TURN_BOX_PATHS.deviceRegister) {
+				const input = deviceRegisterRequest.safeParse(body ?? {});
+				if (!input.success) return refuse("bad-request", 400);
+				return (await deps.ops.registerDevice(
+					device.userId,
+					device.deviceId,
+					input.data,
+				))
+					? json({ ok: true })
+					: refuse("forbidden", 403);
+			}
+			// Single use, like a box's claim.
+			const nonce = request.headers.get("x-ytimesy-nonce") ?? "";
+			const stamp = Number(request.headers.get("x-ytimesy-ts"));
+			if (
+				!/^[a-f0-9]{16,64}$/.test(nonce) ||
+				!Number.isFinite(stamp) ||
+				Math.abs(now() - stamp) > CLAIM_SKEW_MS ||
+				!deps.replay.consume(
+					`device-claim:${device.deviceId}:${nonce}`,
+					now() + 2 * CLAIM_SKEW_MS,
+					now(),
+				)
+			)
+				return refuse("unauthorized", 401);
+			if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+				return refuse("forbidden", 403);
+			const turn = await deps.ops.claimDevice(device.userId, device.deviceId);
+			if (!turn) return new Response(null, { status: 204 });
+			const leaseId = turn.lease_id as string;
+			const grant = await issueTurnBoxGrant(
+				deps.privateKey,
+				{
+					userId: turn.user_id,
+					sessionId: turn.session_id,
+					turnId: turn.id,
+					leaseId,
+					boxId: deviceRunnerId(device.deviceId),
+				},
+				now(),
+			);
+			const verified = await verifyTurnBoxGrant(deps.publicKey, grant, now());
+			return json({
+				turn: identityOf(turn, leaseId),
+				grant,
+				grantExpiresAt: verified?.expiresAt ?? now(),
+			});
+		} catch {
+			log("Device edge request failed.", { path });
+			return refuse("unavailable", 503);
+		}
+	}
 
 	// Box identity endpoints.
 	if (path === TURN_BOX_PATHS.claim || path === TURN_BOX_PATHS.register) {
@@ -277,7 +388,9 @@ export async function routeTurnBoxEdge(
 			// no separate reserve request.
 			reserve: async (verified, bytes) =>
 				(await deps.ops.reserve(verified, Math.ceil(bytes / 3) + 24_000)).ok,
+			// A device's turn reaches its model with the user's own login, never here.
 			authorize: async (verified) =>
+				!grantDeviceId(verified.boxId) &&
 				(await deps.ops.boxActive(verified.boxId))
 					? deps.ops.authorizeModel(verified)
 					: { kind: "refused", status: 403 },
@@ -294,7 +407,8 @@ export async function routeTurnBoxEdge(
 	}
 
 	if (isTurnBoxVmPath(path)) {
-		if (!deps.vm) {
+		// A device works in its own folder: it has no cloud machine.
+		if (!deps.vm || grantDeviceId(grant.boxId)) {
 			await drop();
 			return new Response(null, { status: 404 });
 		}
@@ -329,8 +443,7 @@ export async function routeTurnBoxEdge(
 		if (!turn) return refuse("lease-lost", 409);
 
 		if (path === TURN_BOX_PATHS.renew) {
-			if (!(await deps.ops.boxActive(grant.boxId)))
-				return refuse("forbidden", 403);
+			if (!(await runnerActive(grant))) return refuse("forbidden", 403);
 			const renewed = await deps.ops.renew(turn);
 			if (!renewed)
 				return json({
@@ -363,9 +476,8 @@ export async function routeTurnBoxEdge(
 			return json({ cancelRequested: stopped });
 		}
 		if (path === TURN_BOX_PATHS.port) {
-			// A revoked box reaches nothing, whatever lease it still holds.
-			if (!(await deps.ops.boxActive(grant.boxId)))
-				return refuse("forbidden", 403);
+			// A revoked box or device reaches nothing, whatever lease it still holds.
+			if (!(await runnerActive(grant))) return refuse("forbidden", 403);
 			const call = portRequest.safeParse(body);
 			if (!call.success || !Object.hasOwn(boxPortArgs, call.data.op))
 				return refuse("bad-request", 400);

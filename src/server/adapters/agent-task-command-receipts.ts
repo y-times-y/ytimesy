@@ -1,6 +1,57 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentTaskToolResponse } from "#/domain/agent-task-tool";
 import { jsonbText } from "#/domain/jsonb";
 import { database } from "./database";
+
+/**
+ * Where a turn journals its tool calls (so one is never run twice). The
+ * database, except on a user's own computer (a local chat,
+ * docs/local-execution.md), which reaches no database: it journals in
+ * memory for the turn it runs (`withCommandJournal`). A turn that resumes
+ * after that process died closes its unanswered tool calls instead of
+ * replaying them, as everywhere.
+ */
+export type CommandJournal = {
+	claim(sessionId: string, requestId: string): Promise<CommandReceipt>;
+	complete(sessionId: string, response: AgentTaskToolResponse): Promise<void>;
+	renew(sessionId: string, requestId: string): Promise<void>;
+};
+
+const journalOverride = new AsyncLocalStorage<CommandJournal>();
+
+/** Runs `run` with its tool calls journaled in `journal` instead of the database. */
+export function withCommandJournal<T>(journal: CommandJournal, run: () => T) {
+	return journalOverride.run(journal, run);
+}
+
+export function memoryCommandJournal(): CommandJournal {
+	const receipts = new Map<
+		string,
+		| { status: "processing" }
+		| { status: "done"; response: AgentTaskToolResponse }
+	>();
+	const key = (sessionId: string, requestId: string) =>
+		`${sessionId}\n${requestId}`;
+	return {
+		async claim(sessionId, requestId) {
+			const found = receipts.get(key(sessionId, requestId));
+			if (!found) {
+				receipts.set(key(sessionId, requestId), { status: "processing" });
+				return { kind: "claimed" };
+			}
+			return found.status === "done"
+				? { kind: "done", response: found.response }
+				: { kind: "processing" };
+		},
+		async complete(sessionId, response) {
+			receipts.set(key(sessionId, response.id), { status: "done", response });
+		},
+		async renew(sessionId, requestId) {
+			if (receipts.get(key(sessionId, requestId))?.status !== "processing")
+				throw new Error("The command journal claim is no longer processing.");
+		},
+	};
+}
 
 export async function completedLifecycleContinuations(
 	sessionId: string,
@@ -53,6 +104,8 @@ export async function claimAgentTaskCommand(
 	parentSessionId: string,
 	requestId: string,
 ): Promise<CommandReceipt> {
+	const journal = journalOverride.getStore();
+	if (journal) return journal.claim(parentSessionId, requestId);
 	const inserted = await database().query(
 		`insert into agent_task_command_receipt(parent_session_id,request_id,status)
 		 values($1,$2,'processing') on conflict do nothing returning request_id`,
@@ -90,6 +143,8 @@ export async function completeAgentTaskCommand(
 	parentSessionId: string,
 	response: AgentTaskToolResponse,
 ) {
+	const journal = journalOverride.getStore();
+	if (journal) return journal.complete(parentSessionId, response);
 	await database().query(
 		`update agent_task_command_receipt
 		 set status='done',response=$3,completed_at=now(),updated_at=now()
@@ -102,6 +157,8 @@ export async function renewAgentTaskCommandClaim(
 	parentSessionId: string,
 	requestId: string,
 ) {
+	const journal = journalOverride.getStore();
+	if (journal) return journal.renew(parentSessionId, requestId);
 	const renewed = await database().query(
 		`update agent_task_command_receipt set updated_at=now()
 		 where parent_session_id=$1 and request_id=$2 and status='processing'`,

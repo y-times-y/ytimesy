@@ -243,6 +243,8 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						// The edge does these itself at finalize (the box's ports are no-ops).
 						"releaseHeldTaskEvents",
 						"cloudProjectReport",
+						// A device's workspace asks it (device-turn-e2e.test.ts), not the box's ports.
+						"devicePlacement",
 					].includes(op),
 			),
 		).toEqual([]);

@@ -1,0 +1,198 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
+import type { WorkspaceMachines } from "../services/workspace-machines";
+import type { LocalCommit } from "./device-turn-ports";
+import { localWorkspaceId } from "./local-workspace-machines";
+import type { TurnBoxTurnSession } from "./turn-box-client";
+
+const run = promisify(execFile);
+
+/**
+ * A local chat's workspace (docs/local-execution.md): a git worktree of the
+ * user's repository, one per chat, on the chat's own branch, next to the
+ * repository in `.ytimesy-worktrees/`. The user's own checkout (its files,
+ * index and branch) is never touched, and two chats never share files.
+ */
+
+export class LocalFolderRefused extends DeviceWorkspaceFailure {
+	constructor(message: string) {
+		super(message);
+		this.name = "LocalFolderRefused";
+	}
+}
+
+async function git(
+	cwd: string,
+	args: readonly string[],
+	env?: NodeJS.ProcessEnv,
+) {
+	const { stdout } = await run("git", [...args], {
+		cwd,
+		env: env ?? process.env,
+		maxBuffer: 16 * 1024 * 1024,
+		windowsHide: true,
+	});
+	return stdout.trim();
+}
+
+export type ChatWorktree = {
+	/** The user's repository (its work tree root). */
+	readonly repository: string;
+	readonly directory: string;
+	readonly branch: string;
+};
+
+/** Where a chat's worktree and branch are, whether or not they exist yet. */
+export function chatWorktreePlace(repository: string, sessionId: string) {
+	const short = sessionId.slice(0, 8);
+	return {
+		directory: path.join(
+			path.dirname(repository),
+			".ytimesy-worktrees",
+			`${path.basename(repository)}-${short}`,
+		),
+		branch: `ytimesy/local-${short}`,
+	};
+}
+
+/** The chat's worktree, made on its first turn (from the repository's HEAD). */
+export async function ensureChatWorktree(
+	folder: string,
+	sessionId: string,
+	env?: NodeJS.ProcessEnv,
+): Promise<ChatWorktree> {
+	if (!fs.existsSync(folder))
+		throw new LocalFolderRefused(
+			`The chat's folder is gone from this computer (${folder}).`,
+		);
+	let repository: string;
+	try {
+		repository = path.resolve(
+			await git(folder, ["rev-parse", "--show-toplevel"], env),
+		);
+	} catch {
+		throw new LocalFolderRefused(
+			`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
+		);
+	}
+	const place = chatWorktreePlace(repository, sessionId);
+	if (fs.existsSync(path.join(place.directory, ".git")))
+		return { repository, ...place };
+	const branchExists = await git(
+		repository,
+		["rev-parse", "--verify", "--quiet", `refs/heads/${place.branch}`],
+		env,
+	).then(
+		() => true,
+		() => false,
+	);
+	try {
+		await git(
+			repository,
+			branchExists
+				? ["worktree", "add", place.directory, place.branch]
+				: ["worktree", "add", "-b", place.branch, place.directory, "HEAD"],
+			env,
+		);
+	} catch (error) {
+		const detail = (error as { stderr?: string }).stderr?.trim();
+		throw new LocalFolderRefused(
+			`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}. A repository needs at least one commit.`,
+		);
+	}
+	return { repository, ...place };
+}
+
+/** Commits what the turn left in the worktree on the chat's branch (not pushed). */
+export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
+	return async (workspace, message) => {
+		const cwd = workspace.cwd;
+		await git(cwd, ["add", "-A"], env);
+		const changed = await git(cwd, ["diff", "--cached", "--quiet"], env).then(
+			() => false,
+			() => true,
+		);
+		if (!changed) return undefined;
+		const branch = await git(cwd, ["branch", "--show-current"], env).catch(
+			() => "",
+		);
+		try {
+			await git(cwd, ["commit", "--quiet", "-m", message.slice(0, 200)], env);
+		} catch (error) {
+			const detail = (error as { stderr?: string }).stderr?.trim();
+			return {
+				notice: `The changes were not committed on this computer${detail ? `: ${detail.split("\n").at(-1)}` : ""}. They are in ${cwd}.`,
+			};
+		}
+		return {
+			notice: `Committed on ${branch || "the chat's branch"} on this computer (${cwd}); not pushed.`,
+		};
+	};
+}
+
+/**
+ * `deferredApiTurnWorkspace` for a device's turn: the chat's folder comes
+ * from the edge (`devicePlacement`) and must be one the user picked on this
+ * computer (`allowed`): a chat placed anywhere else is refused, so nobody
+ * else can point the agent at another folder.
+ */
+export function deviceApiTurnWorkspace(input: {
+	readonly session: TurnBoxTurnSession;
+	readonly allowed: (folder: string) => boolean;
+	readonly env?: NodeJS.ProcessEnv;
+}): typeof deferredApiTurnWorkspace {
+	return (machines: WorkspaceMachines, owner, signal) => {
+		let prepared: Promise<AgentToolWorkspace> | undefined;
+		const prepare = async (): Promise<AgentToolWorkspace> => {
+			signal.throwIfAborted();
+			const placement = (await input.session.port("devicePlacement", {})) as {
+				folder: string | null;
+			};
+			const folder = placement.folder;
+			if (!folder || !input.allowed(folder))
+				throw new LocalFolderRefused(
+					"This computer did not pick this chat's folder. Start local chats from the desktop app on this computer.",
+				);
+			const worktree = await ensureChatWorktree(folder, owner.id, input.env);
+			return {
+				machines,
+				vm: localWorkspaceId(owner.id),
+				cwd: worktree.directory,
+			};
+		};
+		const workspace = () => {
+			signal.throwIfAborted();
+			prepared ??= prepare();
+			return prepared;
+		};
+		return Object.assign(workspace, {
+			checkedOut: workspace,
+			pinnedBase: async () => null,
+			plannedDirectory: async () => null,
+			pinnedBaseFile: async () => null,
+		});
+	};
+}
+
+/** Pushes a chat's branch with the user's git, for moving the chat to the cloud. */
+export async function pushChatBranch(
+	folder: string,
+	sessionId: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const repository = path.resolve(
+		await git(folder, ["rev-parse", "--show-toplevel"], env),
+	);
+	const place = chatWorktreePlace(repository, sessionId);
+	await git(
+		repository,
+		["push", "--quiet", "origin", `${place.branch}:${place.branch}`],
+		env,
+	);
+	return place.branch;
+}

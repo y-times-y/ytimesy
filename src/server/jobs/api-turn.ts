@@ -938,6 +938,8 @@ async function runApiTurnAttempt(
 		turn.id,
 		turn.user_id,
 		harnessVariantForUser,
+	).then((loaded) =>
+		ports.variantOverride ? { ...loaded, ...ports.variantOverride } : loaded,
 	);
 	const loadingRecordsRequests = turnRecordsRequests(
 		turn.id,
@@ -2087,7 +2089,7 @@ async function runApiTurnAttempt(
 		const allTools = withWorkspaceNote(
 			withOutputCap(
 				withCodeMode(
-					baseTools,
+					withoutHiddenTools(baseTools, ports.hiddenTools),
 					codeMode
 						? {
 								signal: abort.signal,
@@ -3949,6 +3951,17 @@ function turnRecordsRequests(
 	return devEvalUsersEnabled()
 		? turnMemo(`${turnId}:records-requests`, () => isDevEvalUser(userId))
 		: Promise.resolve(false);
+}
+
+/** The tools a runner does not offer (TurnPorts.hiddenTools), left out of the turn's set. */
+function withoutHiddenTools(
+	tools: ToolSet,
+	hidden: readonly string[] | undefined,
+): ToolSet {
+	if (!hidden?.length) return tools;
+	return Object.fromEntries(
+		Object.entries(tools).filter(([name]) => !hidden.includes(name)),
+	);
 }
 
 function turnHarnessVariant(

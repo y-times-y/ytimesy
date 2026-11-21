@@ -26,7 +26,21 @@ export const TURN_BOX_PATHS = {
 	socket: `${TURN_BOX_API_PREFIX}/socket`,
 	/** `${model}/<provider path>`: the model proxy (API-key connections only). */
 	model: `${TURN_BOX_API_PREFIX}/model`,
+	/**
+	 * A user's own computer (docs/local-execution.md), with its device
+	 * identity: claims only that user's turns routed to that device. The
+	 * claimed turn's grant then works with every path above.
+	 */
+	deviceClaim: `${TURN_BOX_API_PREFIX}/device/claim`,
+	deviceRegister: `${TURN_BOX_API_PREFIX}/device/register`,
 } as const;
+
+export const deviceRegisterRequest = z.object({
+	name: z.string().min(1).max(120).optional(),
+	platform: z.string().max(32).optional(),
+	version: z.string().max(64).optional(),
+	running: z.number().int().min(0).max(64).default(0),
+});
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
 export const TURN_BOX_MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -207,6 +221,11 @@ export const boxPortArgs = {
 	}),
 	/** Whether the account has a Codex sign-in the turn can use. */
 	codexAuth: z.object({}),
+	/**
+	 * Where a device's turn works (docs/local-execution.md): its chat's folder
+	 * on that device. Answered for device turns only.
+	 */
+	devicePlacement: z.object({}),
 	lifecycleContinuations: z.object({}),
 	conversationPointCodeRef: z.object({ messageId: portKey }),
 	verificationBaseline: z.object({ directory: z.string().max(4096) }),
