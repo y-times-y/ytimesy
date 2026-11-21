@@ -498,7 +498,10 @@ export function SessionLauncher({
 	const modelPlaces = composerModelPlaces({
 		localReady: localChatsReady(localChats),
 		listedModelId: session.listedModelId || null,
-		newChat: !session.agentSessionId,
+		// The app opens a chat before its first message: "new" is no message yet.
+		newChat:
+			!session.agentSessionId ||
+			!session.items.some((item) => item.kind === "userMessage"),
 		chatPlace: placement.data?.place ?? null,
 	});
 	// Offered whatever harness the composer is on: picking one runs it on the
@@ -540,7 +543,14 @@ export function SessionLauncher({
 			localModels.flatMap((model) => {
 				const route = parseLocalRouteId(model.id);
 				return route
-					? [{ id: model.id, label: model.label, provider: route.provider }]
+					? [
+							{
+								id: model.id,
+								// The section says where: the row needs the model only.
+								label: model.label.split(" · ")[0] ?? model.label,
+								provider: route.provider,
+							},
+						]
 					: [];
 			}),
 		[localModels],

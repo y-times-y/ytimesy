@@ -63,7 +63,11 @@ import {
 	claudeSubscriptionStatus,
 	hasClaudeSubscription,
 } from "../adapters/claude-subscription";
-import { placeChatOnDevice } from "../adapters/local-devices";
+import {
+	chatPlacement,
+	placeChatOnDevice,
+	placeNewChatOnDevice,
+} from "../adapters/local-devices";
 import {
 	listModelConnections,
 	loadModelConnection,
@@ -484,6 +488,23 @@ async function sendLocalTask(
 		throw new Error("Session is not available.");
 	if (await alreadySent(scope, session.id, held, input.idempotencyKey))
 		return readApiWorkspaceSession(scope);
+	// The first message of a chat the app opened ahead of it: it runs on this
+	// computer from now on. A chat that already ran in the cloud stays there.
+	if (input.localPlace) {
+		const placement = await chatPlacement(scope.userId, session.id);
+		if (
+			placement?.place === "cloud" &&
+			!(await placeNewChatOnDevice({
+				userId: scope.userId,
+				sessionId: session.id,
+				deviceId: input.localPlace.deviceId,
+				folder: input.localPlace.folder,
+			}))
+		)
+			throw new Error(
+				"This chat runs in the cloud. Start a new chat to run on this computer.",
+			);
+	}
 	const revision = localRevision(route.provider);
 	const modelId = route.modelId;
 	const effort = apiReasoningEffort(input.variant);

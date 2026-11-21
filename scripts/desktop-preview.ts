@@ -315,10 +315,16 @@ await step("composer", async () => {
 	await page.keyboard.press("Control+Shift+O");
 	await page.getByPlaceholder("What would you like to work on?").waitFor();
 	await page.locator("#session-harness-select").click();
+	await page
+		.getByRole("button", { name: "This computer", exact: true })
+		.waitFor();
 	await shot("05-model-picker");
-	const local = page.getByText(/on this computer/).first();
+	const local = page
+		.locator('[data-model-option][title$="on this computer"]')
+		.first();
 	await local.click();
 	await page.locator("[data-kind=local-folder]").waitFor();
+	console.log("ok   a new chat offers this computer's models and a folder");
 	await page.keyboard.press("Escape");
 	await shot("06-local-new-chat");
 });
