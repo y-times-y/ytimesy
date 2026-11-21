@@ -188,6 +188,18 @@ export interface LocalChatsBridge {
 	/** Claims now (after a send from this computer), not at the next poll. */
 	wake(): void;
 	/** Pushes a local chat's branch with the user's git (Move to cloud). */
+	/**
+	 * A local chat's approved push card: that commit to that branch, with the
+	 * user's git (pushApprovedLocally). Only in a folder this computer picked.
+	 */
+	pushApproved?(input: {
+		readonly folder: string;
+		readonly owner: string;
+		readonly name: string;
+		readonly branch: string;
+		readonly oldId: string;
+		readonly newId: string;
+	}): Promise<{ answer: "pushed" | "outdated" | "failed"; detail: string }>;
 	pushChatBranch(input: {
 		readonly folder: string;
 		readonly sessionId: string;

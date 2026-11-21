@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import {
 	type LocalProvider,
 	localConnection,
@@ -6,6 +9,7 @@ import {
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import { REFUSED_PUSH_FILE } from "./local-git-guard";
 import { TurnBoxLeaseLost, type TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
 import type { TurnPorts } from "./turn-ports";
@@ -42,7 +46,6 @@ export const DEVICE_HIDDEN_TOOLS: readonly string[] = [
 	"agent",
 	"agent_send",
 	"save_project_environment",
-	"request_push_approval",
 ];
 
 /**
@@ -53,7 +56,12 @@ export const DEVICE_HIDDEN_TOOLS: readonly string[] = [
 export function deviceSecretMemory() {
 	let loaded: Record<string, string> = {};
 	let active: Record<string, string> = {};
+	/** Not secrets: settings the agent's commands read (the git guard's). */
+	const variables: Record<string, string> = {};
 	return {
+		set(name: string, value: string) {
+			variables[name] = value;
+		},
 		load(values: Record<string, string>) {
 			loaded = values;
 		},
@@ -61,10 +69,43 @@ export function deviceSecretMemory() {
 		activate() {
 			active = loaded;
 		},
-		commandEnv: () => active,
+		commandEnv: () => ({ ...variables, ...active }),
 	};
 }
 export type DeviceSecretMemory = ReturnType<typeof deviceSecretMemory>;
+
+/** The push the local git guard refused in this worktree, once (it is taken). */
+async function takeRefusedPush(cwd: string | undefined) {
+	if (!cwd) return null;
+	const gitDir = await new Promise<string>((resolve) =>
+		execFile(
+			"git",
+			["rev-parse", "--absolute-git-dir"],
+			{ cwd },
+			(error, out) => resolve(error ? "" : out.trim()),
+		),
+	);
+	if (!gitDir) return null;
+	const file = path.join(gitDir, REFUSED_PUSH_FILE);
+	const raw = await fs.promises.readFile(file, "utf8").catch(() => null);
+	if (!raw) return null;
+	await fs.promises.rm(file, { force: true });
+	try {
+		const value = JSON.parse(raw) as Record<string, unknown>;
+		const text = (key: string) =>
+			typeof value[key] === "string" ? (value[key] as string) : "";
+		const record = {
+			owner: text("owner"),
+			name: text("name"),
+			branch: text("branch"),
+			oldId: text("oldId"),
+			newId: text("newId"),
+		};
+		return record.owner && record.name && record.branch ? record : null;
+	} catch {
+		return null;
+	}
+}
 
 /** The user's model logins on this computer (the desktop's keychain). */
 export type DeviceModelLogins = {
@@ -167,6 +208,28 @@ export async function deviceTurnPorts(
 		writeAgentProjectSecrets: async () => {
 			input.secrets?.activate();
 		},
+		// request_push_approval: the local git guard's refused push becomes
+		// the same row the cloud's proxy records, through the edge.
+		gitPushRequests: {
+			...box.gitPushRequests,
+			latestRefused: async (wanted) => {
+				const record = await takeRefusedPush(prepared?.cwd);
+				if (
+					!record ||
+					record.branch !== wanted.branch ||
+					record.owner.toLowerCase() !== wanted.owner.toLowerCase() ||
+					record.name.toLowerCase() !== wanted.name.toLowerCase()
+				)
+					return null;
+				return (await session.port("deviceRefusedPush", record)) as Awaited<
+					ReturnType<TurnPorts["gitPushRequests"]["latestRefused"]>
+				>;
+			},
+			markRequested: async (_userId, requestId) =>
+				(await session.port("deviceMarkPushRequested", {
+					requestId,
+				})) as boolean,
+		} as TurnPorts["gitPushRequests"],
 		// save_project_secret: the edge saves it to this chat's own project.
 		saveVisibleProjectSecret: (async (secret: {
 			name: string;

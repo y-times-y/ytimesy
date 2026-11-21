@@ -180,6 +180,8 @@ export function deviceApiTurnWorkspace(input: {
 	readonly session: TurnBoxTurnSession;
 	readonly allowed: (folder: string) => boolean;
 	readonly env?: NodeJS.ProcessEnv;
+	/** Settings for the agent's commands (deviceSecretMemory). */
+	readonly variables?: { set(name: string, value: string): void };
 }): typeof deferredApiTurnWorkspace {
 	return (machines: WorkspaceMachines, owner, signal) => {
 		let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -187,7 +189,12 @@ export function deviceApiTurnWorkspace(input: {
 			signal.throwIfAborted();
 			const placement = (await input.session.port("devicePlacement", {})) as {
 				folder: string | null;
+				allowDefaultBranchPush?: boolean;
 			};
+			input.variables?.set(
+				"YTIMESY_ALLOW_DEFAULT_PUSH",
+				placement.allowDefaultBranchPush ? "1" : "0",
+			);
 			const folder = placement.folder;
 			if (!folder || !input.allowed(folder))
 				throw new LocalFolderRefused(
@@ -236,4 +243,87 @@ export async function pushChatBranch(
 		env,
 	);
 	return place.branch;
+}
+
+/**
+ * A local chat's approved push (the card's Push in the desktop app): that
+ * exact commit to the branch, with the user's own git and credentials, never
+ * forced. "outdated" when the branch moved since the agent's push was
+ * refused; the user's own hooks run as for any push of theirs.
+ */
+export async function pushApprovedLocally(
+	folder: string,
+	request: {
+		readonly owner: string;
+		readonly name: string;
+		readonly branch: string;
+		readonly oldId: string;
+		readonly newId: string;
+	},
+	env?: NodeJS.ProcessEnv,
+): Promise<{ answer: "pushed" | "outdated" | "failed"; detail: string }> {
+	const failed = (detail: string) => ({ answer: "failed" as const, detail });
+	const top = await git(folder, ["rev-parse", "--show-toplevel"], env).catch(
+		() => "",
+	);
+	if (!top) return failed("the chat's folder is not a git repository");
+	const exists = await git(
+		top,
+		["cat-file", "-e", `${request.newId}^{commit}`],
+		env,
+	).then(
+		() => true,
+		() => false,
+	);
+	if (!exists) return failed("the commit is no longer on this computer");
+	const names = (await git(top, ["remote"], env).catch(() => ""))
+		.split("\n")
+		.filter(Boolean);
+	const wanted = `${request.owner}/${request.name}`.toLowerCase();
+	let remote: string | undefined;
+	for (const name of names) {
+		const url = await git(
+			top,
+			["config", "--get", `remote.${name}.url`],
+			env,
+		).catch(() => "");
+		const match = /github\.com[:/]+([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
+		if (match && `${match[1]}/${match[2]}`.toLowerCase() === wanted) {
+			remote = name;
+			break;
+		}
+	}
+	if (!remote)
+		return failed(
+			`no remote on this computer points at ${request.owner}/${request.name}`,
+		);
+	const target = `refs/heads/${request.branch}`;
+	const current = async () =>
+		(
+			await git(top, ["ls-remote", remote as string, target], env).catch(
+				() => "",
+			)
+		).split(/\s/)[0] ?? "";
+	const before = await current();
+	if (
+		before !== request.oldId &&
+		!(before === "" && /^0+$/.test(request.oldId))
+	)
+		return { answer: "outdated", detail: "" };
+	try {
+		await git(
+			top,
+			["push", "--quiet", remote, `${request.newId}:${target}`],
+			env,
+		);
+	} catch (error) {
+		const after = await current();
+		if (after !== request.oldId) return { answer: "outdated", detail: "" };
+		const detail = (error as { stderr?: string }).stderr
+			?.trim()
+			.split("\n")
+			.at(-1);
+		return failed(detail || "git refused the push");
+	}
+	return { answer: "pushed", detail: "" };
 }

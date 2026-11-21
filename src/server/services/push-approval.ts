@@ -34,6 +34,7 @@ import {
 import type { GitTransferHost } from "../adapters/github/git-broker";
 import { pushProxiedRepository } from "../adapters/github/git-proxy-transfer";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
+import { chatPlacement } from "../adapters/local-devices";
 import { repositoryDirectory } from "../adapters/repository-setup";
 import { noteUserHub } from "../adapters/user-hub-notes";
 
@@ -523,3 +524,82 @@ export const pushApprovalDependencies: PushApprovalDependencies = {
 		replaceIdleSessionItems(userId, sessionId, expected, next),
 	now: () => Date.now(),
 };
+
+/** What the desktop app pushes for a local chat's approved card. */
+export type LocalPush = {
+	readonly folder: string;
+	readonly owner: string;
+	readonly name: string;
+	readonly branch: string;
+	readonly oldId: string;
+	readonly newId: string;
+};
+
+/**
+ * A local chat's Push (docs/local-execution.md): the commit is on the user's
+ * computer, so the desktop app pushes it with the user's own git. This
+ * claims the push (once) after the checks that need nothing from GitHub;
+ * whether the branch moved is checked by the app, against the remote it
+ * pushes to. Only the computer the chat runs on may claim it.
+ */
+export async function claimLocalPush(
+	input: CardInput & { deviceId: string },
+	deps: PushApprovalDependencies = pushApprovalDependencies,
+): Promise<{ state: PushCardState } | { push: LocalPush }> {
+	const placement = await chatPlacement(input.userId, input.sessionId);
+	if (placement?.place !== "device" || !placement.folder)
+		throw new Error(PUSH_APPROVAL_UNAVAILABLE);
+	if (placement.deviceId !== input.deviceId)
+		throw new Error("Push it from the computer this chat runs on.");
+	const { session, request } = await cardRequest(input, deps);
+	if (request.answer) return { state: stateOf(request) };
+	const posted = (request.requestedAt ?? request.createdAt).getTime();
+	const stale =
+		deps.now() - posted > PUSH_CARD_LIFETIME_MS
+			? { answer: "expired" as const, detail: "no answer within 24 hours" }
+			: (await deps.requests.newerRefused(input.userId, request))
+				? { answer: "outdated" as const, detail: BRANCH_MOVED }
+				: null;
+	if (stale)
+		return { state: await settle(input.userId, session, request, stale, deps) };
+	if (!(await deps.requests.claimPush(input.userId, request.id)))
+		return { state: { answer: "pending" } };
+	return {
+		push: {
+			folder: placement.folder,
+			owner: request.owner,
+			name: request.name,
+			branch: request.branch,
+			oldId: request.oldId,
+			newId: request.newId,
+		},
+	};
+}
+
+/** The app's push of a claimed local card: settles it and posts the chat's notice. */
+export async function settleLocalPush(
+	input: CardInput & {
+		answer: "pushed" | "outdated" | "failed";
+		detail: string;
+	},
+	deps: PushApprovalDependencies = pushApprovalDependencies,
+): Promise<PushCardState> {
+	const { session, request } = await cardRequest(input, deps);
+	if (request.answer) return stateOf(request);
+	if (!request.approvedAt) throw new Error(PUSH_APPROVAL_UNAVAILABLE);
+	return settle(
+		input.userId,
+		session,
+		request,
+		{
+			answer: input.answer,
+			detail:
+				input.answer === "pushed"
+					? shortSha(request.newId)
+					: input.answer === "outdated"
+						? MAIN_MOVED(request.branch)
+						: input.detail.slice(0, 300),
+		},
+		deps,
+	);
+}

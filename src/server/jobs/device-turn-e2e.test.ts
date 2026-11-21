@@ -224,8 +224,14 @@ async function scenario(input: {
 		devicePlacement: { folder: repo },
 		savedCanvasRevision: 2,
 		deviceProjectSecrets: input.secrets ?? { secrets: [], names: [] },
+		deviceMarkPushRequested: true,
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
+	// The edge records a refused push as the cloud's proxy does (a row).
+	ports.deviceRefusedPush = async (args: Record<string, string>) => ({
+		id: "55555555-5555-4555-8555-555555555555",
+		...args,
+	});
 	for (const op of [
 		...Object.keys(defaults),
 		"projectYMode",
@@ -377,8 +383,8 @@ describe("a local chat's turn on this computer", () => {
 		expect(s.modelCalls()).toBe(2);
 		expect(new Set(s.modelKeys)).toEqual(new Set([KEY]));
 		expect(s.requests.some((label) => label.startsWith("model/"))).toBe(false);
-		// What needs a cloud machine or the database is not offered here.
-		for (const name of ["agent", "agent_send", "request_push_approval"])
+		// Helper chats and the cloud machine's environment setup are not offered here.
+		for (const name of ["agent", "agent_send", "save_project_environment"])
 			expect(s.offeredTools[0]).not.toContain(name);
 		expect(s.offeredTools[0]).toContain("bash");
 		// The chat shows the commit notice; nothing reached a database.
@@ -469,6 +475,54 @@ describe("a local chat's turn on this computer", () => {
 			value,
 		);
 		expect(JSON.stringify(s.edge.row.messages)).not.toContain(value);
+	}, 60_000);
+
+	it("asks before the agent pushes to main from a local chat, and pushes nothing itself", async () => {
+		const remote = path.join(base, "remote.git");
+		execFileSync("git", ["init", "--bare", "--quiet", remote]);
+		fs.appendFileSync(
+			path.join(base, "gitconfig"),
+			`[url "${remote}"]\n\tinsteadOf = https://github.com/acme/app.git\n`,
+		);
+		git(repo, "remote", "add", "origin", "https://github.com/acme/app.git");
+		git(repo, "push", "--quiet", "origin", "main");
+		git(repo, "remote", "set-head", "origin", "main");
+		const before = git(repo, "rev-parse", "main");
+		const s = await scenario({
+			model: [
+				{
+					tool: "bash",
+					input: {
+						command:
+							"echo hello > hello.txt && git add hello.txt && git -c user.name=A -c user.email=a@b.c commit -qm hello && git push origin HEAD:main",
+					},
+				},
+				{
+					tool: "request_push_approval",
+					input: { repo: "acme/app", branch: "main", summary: "Add hello.txt" },
+				},
+				{ text: "Asked you to approve the push to main." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		// The agent's push was refused on this computer, in the proxy's words.
+		expect(JSON.stringify(s.edge.row.messages)).toContain(
+			"Pushing to main on acme/app needs the user's approval.",
+		);
+		// The refused push became the request, and its card is in the chat.
+		expect(s.requests).toContain("port:deviceRefusedPush");
+		expect(s.requests).toContain("port:deviceMarkPushRequested");
+		const card = (s.edge.row.items as { kind?: string }[]).find(
+			(item) => item.kind === "pushApproval",
+		) as { repo?: string; branch?: string } | undefined;
+		expect(card?.repo).toBe("acme/app");
+		expect(card?.branch).toBe("main");
+		// main on GitHub did not move.
+		expect(
+			execFileSync("git", ["--git-dir", remote, "rev-parse", "main"], {
+				encoding: "utf8",
+			}).trim(),
+		).toBe(before);
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {

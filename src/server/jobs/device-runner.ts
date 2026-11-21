@@ -110,6 +110,7 @@ export async function runDeviceTurn(
 				session,
 				allowed: options.allowed,
 				env: options.env,
+				variables: secrets,
 			}),
 			commit: localTurnCommit(options.env),
 			...(options.fetch ? { fetch: options.fetch } : {}),

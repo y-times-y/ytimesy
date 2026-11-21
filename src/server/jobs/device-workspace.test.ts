@@ -7,6 +7,7 @@ import {
 	ensureChatWorktree,
 	LOCAL_COMMIT_FALLBACK,
 	localTurnCommit,
+	pushApprovedLocally,
 	pushChatBranch,
 } from "./device-workspace";
 
@@ -92,4 +93,48 @@ it("moves a chat to the cloud with all its work, the uncommitted part too", asyn
 	expect(pushed.split("\n")).toEqual(
 		expect.arrayContaining(["README.md", "a.txt", "b.txt"]),
 	);
+});
+
+it("pushes an approved commit with the user's git, and only while main is where it was", async () => {
+	const { cwd, env, git } = computer(
+		"[user]\n\tname = Ada\n\temail = ada@example.com\n",
+	);
+	const remote = path.join(base, "remote.git");
+	execFileSync("git", ["init", "--bare", "--quiet", remote], { env });
+	fs.appendFileSync(
+		path.join(base, "gitconfig"),
+		`[url "${remote}"]\n\tinsteadOf = https://github.com/acme/app.git\n`,
+	);
+	git("remote", "add", "origin", "https://github.com/acme/app.git");
+	git("push", "--quiet", "origin", "main");
+	const oldId = git("rev-parse", "main");
+	git("add", "hello.txt");
+	git("commit", "--quiet", "-m", "hello");
+	const newId = git("rev-parse", "HEAD");
+	const request = { owner: "acme", name: "app", branch: "main", oldId, newId };
+	const onRemote = () =>
+		execFileSync("git", ["--git-dir", remote, "rev-parse", "main"], {
+			env,
+			encoding: "utf8",
+		}).trim();
+	// main moved since the agent's push was refused: nothing is pushed.
+	expect(
+		await pushApprovedLocally(cwd, { ...request, oldId: newId }, env),
+	).toEqual({ answer: "outdated", detail: "" });
+	expect(onRemote()).toBe(oldId);
+	// A commit this computer no longer has.
+	expect(
+		(await pushApprovedLocally(cwd, { ...request, newId: "f".repeat(40) }, env))
+			.answer,
+	).toBe("failed");
+	// The approved one.
+	expect(await pushApprovedLocally(cwd, request, env)).toEqual({
+		answer: "pushed",
+		detail: "",
+	});
+	expect(onRemote()).toBe(newId);
+	// A remote that is not the card's repository is never used.
+	expect(
+		(await pushApprovedLocally(cwd, { ...request, name: "other" }, env)).detail,
+	).toContain("no remote on this computer points at acme/other");
 });

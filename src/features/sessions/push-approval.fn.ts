@@ -6,8 +6,10 @@ import { requireUser } from "#/server/auth/auth";
 import { requireSameOrigin } from "#/server/http";
 import {
 	cancelPushApproval,
+	claimLocalPush,
 	pushApprovalCardStatus,
 	pushApprovedChange,
+	settleLocalPush,
 } from "#/server/services/push-approval";
 
 const cardInput = (data: unknown) =>
@@ -81,4 +83,39 @@ export const cancelPushApprovalFn = createServerFn({ method: "POST" })
 	.handler(async ({ data }): Promise<PushCardState> => {
 		const user = await cardUser();
 		return cancelPushApproval({ userId: user.id, ...data });
+	});
+
+/** A local chat's Push, step 1: claims it for the computer the chat runs on. */
+export const claimLocalPushFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z
+			.object({
+				sessionId: z.uuid(),
+				itemId: z.string().min(1).max(300),
+				deviceId: z.uuid(),
+			})
+			.strict()
+			.parse(data),
+	)
+	.handler(async ({ data }) => {
+		const user = await cardUser();
+		return claimLocalPush({ userId: user.id, ...data });
+	});
+
+/** A local chat's Push, step 2: what the desktop app's push did. */
+export const settleLocalPushFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z
+			.object({
+				sessionId: z.uuid(),
+				itemId: z.string().min(1).max(300),
+				answer: z.enum(["pushed", "outdated", "failed"]),
+				detail: z.string().max(300),
+			})
+			.strict()
+			.parse(data),
+	)
+	.handler(async ({ data }): Promise<PushCardState> => {
+		const user = await cardUser();
+		return settleLocalPush({ userId: user.id, ...data });
 	});
