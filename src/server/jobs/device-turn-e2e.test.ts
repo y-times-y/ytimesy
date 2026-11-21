@@ -165,6 +165,7 @@ async function scenario(input: {
 	model: ModelStep[];
 	key?: string | null;
 	allowed?: (folder: string) => boolean;
+	env?: Record<string, string>;
 	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
 }) {
 	const edge = await fakeEdge({ users: "", deviceUsers: FAKE_TURN.user_id });
@@ -299,6 +300,7 @@ async function scenario(input: {
 		...process.env,
 		GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
 		GIT_CONFIG_NOSYSTEM: "1",
+		...input.env,
 	};
 	const run = async () => {
 		const session = await client.claim();
@@ -386,6 +388,31 @@ describe("a local chat's turn on this computer", () => {
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
 		console.log("E2E device", s.requests.length, s.requests.join(" "));
+	}, 60_000);
+
+	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "bash",
+					input: { command: "echo shim > shim.txt && echo ran" },
+				},
+				{ text: "Done." },
+			],
+			env: {
+				YTIMESY_FORCE_TMUX_SHIM: "1",
+				HOME: base,
+				YTIMESY_TMUX_DIR: path.join(base, "tmux"),
+			},
+		});
+		expect(await s.run()).toBe("completed");
+		expect(fs.readFileSync(path.join(worktree(), "shim.txt"), "utf8")).toBe(
+			"shim\n",
+		);
+		expect(fs.existsSync(path.join(base, ".ytimesy", "bin", "tmux"))).toBe(
+			true,
+		);
+		expect(JSON.stringify(s.edge.row.messages)).toContain("ran");
 	}, 60_000);
 
 	it("says so in the chat when this computer has no key for the provider", async () => {
