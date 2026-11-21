@@ -158,6 +158,45 @@ export type AgentProjectSecrets = {
 	readonly names: readonly AgentSecretName[];
 };
 
+/**
+ * A project's secret values for the user's own computer running one of its
+ * local chats (docs/local-execution.md): what the cloud writes to the VM's
+ * env file, as values the computer keeps in memory. Build-only secrets are
+ * not included, as on a VM.
+ */
+export async function loadAgentProjectSecretValues(
+	userId: string,
+	projectId: string,
+): Promise<{
+	readonly secrets: readonly { name: string; kind: string; value: string }[];
+	readonly names: readonly AgentSecretName[];
+}> {
+	const own = await loadProjectSecretsForOwner(userId, projectId);
+	const ownNames = new Set(own.map(({ name }) => name));
+	const all = [
+		...own,
+		...(await loadSharedAccountSecrets(userId)).filter(
+			({ name }) => !ownNames.has(name),
+		),
+	];
+	const names = all.map(({ name, kind, description }) => ({
+		name,
+		kind,
+		description,
+	}));
+	const stored = all.filter((secret) => secret.kind !== "build");
+	if (!stored.length) return { secrets: [], names };
+	const masterKey = await loadSecretMasterKey();
+	return {
+		secrets: stored.map((secret) => ({
+			name: secret.name,
+			kind: secret.kind,
+			value: decryptSecret(masterKey, secret.encrypted),
+		})),
+		names,
+	};
+}
+
 export async function loadAgentProjectSecrets(
 	userId: string,
 	projectId: string,

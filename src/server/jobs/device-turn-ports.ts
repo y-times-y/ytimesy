@@ -33,19 +33,38 @@ export const DEVICE_VARIANT = {
 } as const;
 
 /**
- * Tools a device turn does not offer: helper chats, and what needs a cloud
- * machine or the database (project secrets and environments, push approval).
- * They stay in cloud chats; moving the chat there brings them. The canvas
- * runs here (its revision number comes through the edge).
+ * Tools a device turn does not offer: helper chats, the cloud machine's
+ * environment setup and push approval. They stay in cloud chats; moving the
+ * chat there brings them. The canvas and project secrets work here (through
+ * the edge, secret values kept in this computer's memory).
  */
 export const DEVICE_HIDDEN_TOOLS: readonly string[] = [
 	"agent",
 	"agent_send",
-	"request_project_secret",
-	"save_project_secret",
 	"save_project_environment",
 	"request_push_approval",
 ];
+
+/**
+ * A local chat's project secrets for one turn, in memory only (docs/
+ * local-execution.md): loaded from the edge with the turn's grant, handed to
+ * commands as variables once the turn may have them, gone with the turn.
+ */
+export function deviceSecretMemory() {
+	let loaded: Record<string, string> = {};
+	let active: Record<string, string> = {};
+	return {
+		load(values: Record<string, string>) {
+			loaded = values;
+		},
+		/** The harness writes secrets for this turn (a reader never does). */
+		activate() {
+			active = loaded;
+		},
+		commandEnv: () => active,
+	};
+}
+export type DeviceSecretMemory = ReturnType<typeof deviceSecretMemory>;
 
 /** The user's model logins on this computer (the desktop's keychain). */
 export type DeviceModelLogins = {
@@ -76,6 +95,8 @@ export async function deviceTurnPorts(
 		readonly fetch?: typeof fetch;
 		/** Another base URL for a provider (a local proxy the user runs; tests). */
 		readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+		/** This turn's project secrets, in memory (deviceSecretMemory). */
+		readonly secrets?: DeviceSecretMemory;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -123,7 +144,52 @@ export async function deviceTurnPorts(
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,
-		writeAgentProjectSecrets: async () => undefined,
+		// Values from the edge, for this chat's project, kept in memory and
+		// given to the commands; nothing is written to this computer's disk.
+		loadAgentProjectSecrets: async () => {
+			const answer = (await session.port("deviceProjectSecrets", {})) as {
+				secrets: readonly { name: string; kind: string; value: string }[];
+				names: Awaited<
+					ReturnType<TurnPorts["loadAgentProjectSecrets"]>
+				>["names"];
+			};
+			input.secrets?.load(
+				Object.fromEntries(answer.secrets.map((s) => [s.name, s.value])),
+			);
+			return {
+				envFile: "",
+				redact: answer.secrets
+					.filter((s) => s.kind === "runtime")
+					.map((s) => s.value),
+				names: answer.names,
+			};
+		},
+		writeAgentProjectSecrets: async () => {
+			input.secrets?.activate();
+		},
+		// save_project_secret: the edge saves it to this chat's own project.
+		saveVisibleProjectSecret: (async (secret: {
+			name: string;
+			value: string;
+			kind: unknown;
+		}) =>
+			session.port("deviceSaveSecret", {
+				scope: "project",
+				name: secret.name,
+				kind: String(secret.kind),
+				value: secret.value,
+			})) as unknown as TurnPorts["saveVisibleProjectSecret"],
+		saveAccountWideSecret: (async (secret: {
+			name: string;
+			value: string;
+			kind: unknown;
+		}) =>
+			session.port("deviceSaveSecret", {
+				scope: "account",
+				name: secret.name,
+				kind: String(secret.kind),
+				value: secret.value,
+			})) as unknown as TurnPorts["saveAccountWideSecret"],
 		// Recovery points (rewind) are not kept for local chats yet.
 		ensureConversationCodePoint: async () => undefined,
 		hasManagedCodexAuth: (async () =>

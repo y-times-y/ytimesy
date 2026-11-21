@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { WorkspaceId as toWorkspaceId, type WorkspaceId } from "#/domain/ids";
+import { COMMAND_TMUX_SOCKET } from "../services/api-agent-command-tools";
 import type {
 	CommandOutput,
 	WorkspaceMachines,
@@ -224,12 +225,43 @@ export async function localCommandEnvironment(input: {
 	return env;
 }
 
+/**
+ * Commands that outlive their call run in sessions of ytimesy's own tmux
+ * server (COMMAND_TMUX_SOCKET), which a session takes its environment from,
+ * not from whoever starts it. `update-environment` makes the server copy
+ * these variables from the starting command into each new session: the
+ * values reach the agent's commands through memory, with no file and no
+ * value on any command line (the names only). Without tmux (the stand-in),
+ * sessions inherit the starting command's environment as they are.
+ */
+export function withSessionVariables(
+	command: string,
+	variables: Readonly<Record<string, string>> | undefined,
+) {
+	const names = Object.keys(variables ?? {}).filter((name) =>
+		/^[A-Za-z_][A-Za-z0-9_]*$/.test(name),
+	);
+	if (!names.length) return command;
+	const copy = names
+		.map(
+			(name) =>
+				`tmux -L ${COMMAND_TMUX_SOCKET} set-option -ga update-environment ${name} >/dev/null 2>&1`,
+		)
+		.join("; ");
+	return `${copy}; ${command}`;
+}
+
 export function localWorkspaceMachines(
 	options: {
 		readonly shell?: LocalShell | null;
 		readonly env?: NodeJS.ProcessEnv;
 		/** Where the tmux stand-in goes when tmux is missing (default ~/.ytimesy/bin). */
 		readonly shimDirectory?: string;
+		/**
+		 * Variables every command gets on top (a local chat's project secrets,
+		 * held in memory, never written to a file). Read at each command.
+		 */
+		readonly extraEnv?: () => Readonly<Record<string, string>>;
 	} = {},
 ): WorkspaceMachines {
 	const shell = options.shell === undefined ? localShell() : options.shell;
@@ -260,10 +292,14 @@ export function localWorkspaceMachines(
 		Promise.reject(new CloudOnlyFeature(feature));
 	return {
 		exec: async (_workspace, command, timeoutMs = 120_000) =>
-			runLocalCommand(needShell(), command, {
-				timeoutMs,
-				env: await commandEnvironment(),
-			}),
+			runLocalCommand(
+				needShell(),
+				withSessionVariables(command, options.extraEnv?.()),
+				{
+					timeoutMs,
+					env: { ...(await commandEnvironment()), ...options.extraEnv?.() },
+				},
+			),
 		writeTextFile: async (_workspace, file, contents) => {
 			const target = native(file);
 			await fs.promises.mkdir(path.dirname(target), { recursive: true });
