@@ -24,6 +24,7 @@ import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { coordinateConversationTurn } from "./conversation-turn-control";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
+import { chatPlacement } from "./local-devices";
 import { projectImportedSessions } from "./local-imports";
 import { loadModelConnection } from "./model-connections";
 import { enabledPluginSkillIndex, pluginSkillBody } from "./plugin-installs";
@@ -118,6 +119,16 @@ async function handle(
 		}
 		case "sessionAncestors":
 			return subagentAncestors(user, session);
+		case "devicePlacement": {
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			const placement = await chatPlacement(user, session);
+			if (
+				placement?.place !== "device" ||
+				placement.deviceId !== turn.device_id
+			)
+				throw new TurnBoxPortForbidden(call.op);
+			return { folder: placement.folder };
+		}
 		case "importedSessions":
 			await ownProject(turn, call.args.projectId, call.op);
 			return projectImportedSessions(user, call.args.projectId);

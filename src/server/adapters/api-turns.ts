@@ -14,6 +14,7 @@ import {
 import { CLAUDE_TURN_LEASE_SECONDS } from "#/domain/claude-parked-turn";
 import { CONVERSATION_FORK_REQUEST_ID } from "#/domain/conversation-fork";
 import { jsonbText } from "#/domain/jsonb";
+import { isLocalRevision } from "#/domain/local-route";
 import {
 	type TurnFailover,
 	type TurnFailoverColumn,
@@ -95,6 +96,10 @@ export type ApiTurn = {
 	queued_at_ms?: number | null;
 	/** How many times a box lost this turn and another took it over. */
 	run_attempts?: number;
+	/** Where it runs (read with `select *`); `device` is a local chat's turn. */
+	executor?: string;
+	/** A local chat's device (docs/local-execution.md). */
+	device_id?: string | null;
 };
 
 /** Internal child starts and wakeups retain the nearest same-model subscription selection. */
@@ -237,10 +242,13 @@ export async function enqueueApiTurn(input: {
 		process.env.YTIMESY_MODEL_EXECUTION_TARGET,
 	);
 	const boxUsers = boxTurnUsers(process.env.YTIMESY_BOX_TURN_USERS);
+	// A local chat's turn runs on the user's own computer, with the model
+	// login there (docs/local-execution.md): never in a box or an object.
+	const local = isLocalRevision(input.revision);
 	// Codex and Grok subscription turns run on a box too (the edge holds
 	// their tokens, docs/turn-runner-boxes.md "Subscription routes"); Claude
 	// Code has its own runner path.
-	let eligibleForBox = !isClaudeCodeRevision(input.revision);
+	let eligibleForBox = !isClaudeCodeRevision(input.revision) && !local;
 	// Only read when the user may use boxes at all (flag off: no extra query,
 	// the Durable Object path is exactly as before). A routing read that fails
 	// keeps the turn in its object.
@@ -275,6 +283,8 @@ export async function enqueueApiTurn(input: {
 	let turnId: string | undefined;
 	let started: TurnAnalyticsSession | undefined;
 	let executor: TurnExecutor = chosenExecutor;
+	/** The device a local chat's turn is queued for. */
+	let deviceId: string | null = null;
 	// Development only: a Y² turn runs in this process (local-turn.ts).
 	let runsLocally = false;
 	// A connection that could not be had, or dropped, is tried again (250 ms,
@@ -291,8 +301,10 @@ export async function enqueueApiTurn(input: {
 			began = true;
 			const subscription = subscriptionTurnSettings(input.revision);
 			const claudeCode = isClaudeCodeRevision(input.revision);
-			if ((subscription || claudeCode) && input.connectionId !== null)
+			if ((subscription || claudeCode || local) && input.connectionId !== null)
 				throw new Error("Subscription turns cannot use an API connection.");
+			// Read with the gate below, so a send makes no extra round trip.
+			const ownLogin = subscription || claudeCode || local;
 			// One statement: the connection (or Codex sign-in) is share-locked,
 			// the chat row locked for update, and a turn this send already queued
 			// looked up, instead of three round trips.
@@ -306,21 +318,27 @@ export async function enqueueApiTurn(input: {
 				project_id: string | null;
 				existing: boolean;
 				y_squared: boolean;
+				execution_place: "cloud" | "device" | null;
+				device_id: string | null;
 			}>(
 				`with connection as (${
 					subscription
 						? "select 1 from agent_account where user_id=$2 and provider='codex' and status='connected' and encrypted_codex_auth is not null for share"
 						: claudeCode
 							? "select 1 from claude_subscription where user_id=$2 and status in ('connected','limited') for share"
-							: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
+							: local
+								? // The login is on the user's computer; the device is checked below.
+									"select 1"
+								: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
 				}),
-			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at from agent_session where id=$1 and user_id=$2 for update)
+			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
+			 chat.execution_place,chat.device_id,
 			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
 			 from (select 1) one left join chat on true`,
-				subscription || claudeCode
+				ownLogin
 					? [input.sessionId, input.userId, input.idempotencyKey ?? null]
 					: [
 							input.sessionId,
@@ -339,6 +357,24 @@ export async function enqueueApiTurn(input: {
 				await client.query("commit");
 				client.release();
 				return;
+			}
+			// A local chat runs only on its computer, and only local models run there.
+			if (checked.found) {
+				const onDevice = checked.execution_place === "device";
+				if (onDevice !== local)
+					throw new Error(
+						onDevice
+							? "This chat runs on your computer: pick a model from This computer."
+							: "Models on your computer run only in chats on that computer.",
+					);
+				if (onDevice) {
+					if (!checked.device_id)
+						throw new Error(
+							"The computer this chat ran on was removed. Move the chat to the cloud to continue.",
+						);
+					executor = "device";
+					deviceId = checked.device_id;
+				}
 			}
 			// Y² has no machine: its Claude Code turns need a Claude runner box.
 			// Refuse before any turn row exists (the send paths check first; this
@@ -419,8 +455,8 @@ export async function enqueueApiTurn(input: {
 				? "(select b.messages from api_turn b where b.id=$16::uuid)||$7::jsonb"
 				: "$7";
 			await client.query(
-				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count)
-			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int))
+				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
+			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
 			 update agent_session set harness=$14,listed_model_id=$13,items=${append ? "coalesce(items,'[]'::jsonb)||$8::jsonb" : "$8"},turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
@@ -441,6 +477,7 @@ export async function enqueueApiTurn(input: {
 					input.base?.turnId ?? null,
 					input.base?.version ?? null,
 					input.base?.count ?? null,
+					deviceId,
 				],
 			);
 			await client.query("commit");
@@ -464,6 +501,7 @@ export async function enqueueApiTurn(input: {
 			turnId = undefined;
 			started = undefined;
 			executor = chosenExecutor;
+			deviceId = null;
 			runsLocally = false;
 			await new Promise((resolve) =>
 				setTimeout(resolve, CONNECT_RETRY_DELAYS_MS[attempt - 1]),
@@ -1305,6 +1343,30 @@ export async function readRunningApiTurn(
 	return result.rows[0] ?? null;
 }
 
+/**
+ * Claims the oldest queued turn of a user's local chats on one device
+ * (docs/local-execution.md), under a new lease; null when none waits. The
+ * edge calls it for a verified, unrevoked device identity only. Unlike a
+ * box claim there is no fleet limit: the turn runs on the user's computer.
+ */
+export async function claimDeviceTurn(
+	userId: string,
+	deviceId: string,
+): Promise<ApiTurn | null> {
+	if (!UUID.test(deviceId)) throw new Error("Invalid device id.");
+	const result = await database().query<ApiTurn>(
+		`update api_turn set state='running',lease_id=$3,heartbeat_at=now(),updated_at=now()
+		 where id=(select q.id from api_turn q where q.state='queued' and q.executor='device'
+		 and q.device_id=$2::uuid and q.user_id=$1 and not q.cancel_requested
+		 and not exists(select 1 from agent_task_command_receipt f where f.parent_session_id=q.session_id and f.request_id=$4)
+		 order by q.created_at for update skip locked limit 1)
+		 and state='queued'
+		 returning *`,
+		[userId, deviceId, randomUUID(), CONVERSATION_FORK_REQUEST_ID],
+	);
+	return result.rows[0] ?? null;
+}
+
 /** How many times a box-run turn is handed to another box after its box stopped heartbeating. */
 export const MAX_BOX_TURN_TAKEOVERS = 3;
 
@@ -1317,8 +1379,10 @@ export const MAX_BOX_TURN_TAKEOVERS = 3;
  */
 export async function requeueInterruptedBoxTurns() {
 	const result = await database().query(
+		// A device's turn (a local chat) waits for its own computer to come back
+		// (asleep, offline); it is never handed to anyone else.
 		`update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
-		 where state='running' and executor='node' and not cancel_requested
+		 where state='running' and executor in ('node','device') and not cancel_requested
 		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds'`,
 		[MAX_BOX_TURN_TAKEOVERS],
 	);

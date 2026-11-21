@@ -211,6 +211,77 @@ export class TurnBoxEdgeClient {
 	}
 }
 
+/**
+ * A user's own computer as a client of the edge (docs/local-execution.md):
+ * like a box, but it presents its device identity and claims only its
+ * user's turns queued for it. The claimed turn's session is a box session:
+ * every endpoint after the claim is the same.
+ */
+export class DeviceEdgeClient {
+	constructor(private readonly options: ClientOptions) {}
+
+	private call(path: string, body: unknown, headers = {}) {
+		return (this.options.fetch ?? fetch)(
+			new URL(path, this.options.edgeUrl).href,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${this.options.identity}`,
+					"content-type": "application/json",
+					...headers,
+				},
+				body: JSON.stringify(body),
+			},
+		);
+	}
+
+	/** The app's heartbeat (shown as online); false once the device is revoked or not enabled. */
+	async register(input: {
+		running: number;
+		name?: string;
+		platform?: string;
+		version?: string;
+	}) {
+		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
+		await response.body?.cancel().catch(() => undefined);
+		if (response.status === 403 || response.status === 401) return false;
+		if (!response.ok)
+			throw new Error(`Device registration failed (${response.status}).`);
+		return true;
+	}
+
+	/** Claims the oldest turn queued for this device; null when there is none. */
+	async claim(): Promise<TurnBoxTurnSession | null> {
+		const response = await this.call(
+			TURN_BOX_PATHS.deviceClaim,
+			{},
+			{
+				"x-ytimesy-nonce": (this.options.randomNonce ?? nonce)(),
+				"x-ytimesy-ts": String((this.options.now ?? Date.now)()),
+			},
+		);
+		if (response.status === 204) return null;
+		if (response.status === 401 || response.status === 403)
+			throw new DeviceNotAuthorized(response.status);
+		if (!response.ok)
+			throw new Error(`Device turn claim failed (${response.status}).`);
+		const claimed = claimResponse.parse(await response.json());
+		return new TurnBoxTurnSession(this.options, claimed.turn, claimed.grant);
+	}
+}
+
+/** The device's identity was refused (revoked, expired, or local chats are off for the user). */
+export class DeviceNotAuthorized extends Error {
+	constructor(readonly status: number) {
+		super(
+			status === 403
+				? "This computer can no longer run local chats (removed, or local chats are off)."
+				: "This computer's sign-in expired. Pair it again.",
+		);
+		this.name = "DeviceNotAuthorized";
+	}
+}
+
 export class TurnBoxTurnSession {
 	private grantToken: string;
 	/** Set when the edge committed changes it must still push at finalize. */

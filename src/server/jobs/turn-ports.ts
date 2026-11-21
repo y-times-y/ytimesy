@@ -1,3 +1,4 @@
+import type { HarnessVariant } from "#/domain/harness-variant";
 import type { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import type { completedLifecycleContinuations } from "../adapters/agent-task-command-receipts";
 import type {
@@ -150,6 +151,14 @@ export interface TurnPorts {
 	 * current grant). Unset in the Durable Object, which holds the key.
 	 */
 	readonly modelAccess?: ApiModelAccess;
+	/**
+	 * Set on a user's own computer (a local chat, docs/local-execution.md):
+	 * what of the harness variant it cannot run (helper chats, the fusion
+	 * lead and Y create chats through the database), and the tools it does
+	 * not offer (they need a cloud machine or the database). Unset elsewhere.
+	 */
+	readonly variantOverride?: Partial<HarnessVariant>;
+	readonly hiddenTools?: readonly string[];
 
 	// Services whose work is database or vault backed plus the workspace.
 	readonly gitPushRequests: typeof gitPushRequests;

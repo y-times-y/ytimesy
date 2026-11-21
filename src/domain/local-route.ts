@@ -1,0 +1,153 @@
+/**
+ * Local chats (docs/local-execution.md): the model is reached from the
+ * user's computer with the user's own login, so ytimesy stores which provider
+ * and model, never a credential. The web app and server name such a choice
+ * with a route id (`local/<provider>/<model>`, like `api/<connection>/<model>`)
+ * and the turn row with a revision (`local:{"provider":…}`) and no
+ * connection id; the desktop app turns that into its own connection
+ * (`local:<provider>`) when it runs the turn.
+ */
+import { z } from "zod";
+import { API_MODEL_LIST, OFFERED_API_MODELS } from "./api-model-list";
+import {
+	availableConnectionModels,
+	MODEL_PROVIDERS,
+	type ModelProvider,
+	type PublicModelConnection,
+} from "./model-connection";
+
+export const LOCAL_PROVIDERS = [
+	"anthropic",
+	"openai",
+	"google",
+	"openrouter",
+] as const satisfies readonly ModelProvider[];
+export type LocalProvider = (typeof LOCAL_PROVIDERS)[number];
+
+const localProvider = z.enum(LOCAL_PROVIDERS);
+const REVISION_PREFIX = "local:";
+const ROUTE_PATTERN = /^local\/([a-z]+)\/(.+)$/;
+
+export function isLocalProvider(value: unknown): value is LocalProvider {
+	return localProvider.safeParse(value).success;
+}
+
+export function localProviderLabel(provider: LocalProvider) {
+	return MODEL_PROVIDERS[provider].label;
+}
+
+/** The provider's own API, which the desktop calls directly. */
+export function localProviderBaseUrl(provider: LocalProvider) {
+	return MODEL_PROVIDERS[provider].baseUrl as string;
+}
+
+export function localRouteId(provider: LocalProvider, modelId: string) {
+	return `local/${provider}/${encodeURIComponent(modelId)}`;
+}
+
+export function parseLocalRouteId(
+	value: string,
+): { provider: LocalProvider; modelId: string } | null {
+	const match = ROUTE_PATTERN.exec(value);
+	if (!match || !isLocalProvider(match[1])) return null;
+	try {
+		const modelId = decodeURIComponent(match[2] as string);
+		return modelId.length > 0 && modelId.length <= 512
+			? { provider: match[1], modelId }
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+export function localRevision(provider: LocalProvider) {
+	return `${REVISION_PREFIX}${JSON.stringify({ provider })}`;
+}
+
+export function isLocalRevision(revision: string | null | undefined) {
+	return typeof revision === "string" && revision.startsWith(REVISION_PREFIX);
+}
+
+export function parseLocalRevision(
+	revision: string | null | undefined,
+): { provider: LocalProvider } | null {
+	if (!isLocalRevision(revision)) return null;
+	try {
+		const value = JSON.parse(
+			(revision as string).slice(REVISION_PREFIX.length),
+		);
+		return isLocalProvider(value?.provider)
+			? { provider: value.provider }
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+/** The connection id the desktop runs a local turn under (never stored). */
+export function localConnectionId(provider: LocalProvider) {
+	return `local:${provider}`;
+}
+
+export function parseLocalConnectionId(value: string): LocalProvider | null {
+	const provider = value.startsWith("local:") ? value.slice(6) : "";
+	return isLocalProvider(provider) ? provider : null;
+}
+
+/**
+ * The connection a local turn runs under on the desktop: the provider's own
+ * API and the curated models ytimesy offers for it (the same list a cloud
+ * connection of that provider offers), so the turn's model checks pass
+ * exactly as they would in the cloud. It carries no credential: the desktop
+ * supplies the user's key with the model access.
+ */
+export function localConnection(
+	provider: LocalProvider,
+	options: { readonly includeRetired?: boolean } = {},
+): PublicModelConnection {
+	const list = options.includeRetired ? API_MODEL_LIST : OFFERED_API_MODELS;
+	return {
+		id: localConnectionId(provider),
+		provider,
+		label: `${localProviderLabel(provider)} on this computer`,
+		baseUrl: localProviderBaseUrl(provider),
+		revision: localRevision(provider),
+		models: list.flatMap((entry) => {
+			const id =
+				provider === "openrouter"
+					? entry.openRouterId
+					: entry.author === provider
+						? entry.directId
+						: undefined;
+			return id
+				? [{ id, label: entry.label, toolStreamingVerified: false }]
+				: [];
+		}),
+	};
+}
+
+/** What the composer's picker lists for one provider on this computer. */
+export type LocalModelOption = {
+	/** `local/<provider>/<model>`: what the send carries. */
+	readonly id: string;
+	readonly label: string;
+	readonly provider: LocalProvider;
+};
+
+/** The picker's models for the providers the user has a login for on this computer. */
+export function localModelOptions(
+	providers: readonly LocalProvider[],
+): LocalModelOption[] {
+	return providers.flatMap((provider) =>
+		availableConnectionModels([localConnection(provider)], []).map((route) => {
+			const modelId = decodeURIComponent(
+				route.id.slice(`api/${localConnectionId(provider)}/`.length),
+			);
+			return {
+				id: localRouteId(provider, modelId),
+				label: route.label,
+				provider,
+			};
+		}),
+	);
+}

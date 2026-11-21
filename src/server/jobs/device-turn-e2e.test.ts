@@ -1,0 +1,479 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localRevision } from "../../domain/local-route";
+import {
+	FAKE_DEVICE,
+	FAKE_TURN,
+	type FakeRow,
+	fakeEdge,
+} from "../edge/turn-box-fake-edge";
+
+/**
+ * A local chat's turn on the user's computer, claim to finalize
+ * (docs/local-execution.md): the real `runApiTurn` through the device runner,
+ * the real edge routes over the fake edge's turn table, a real git repository
+ * and worktree on disk, the agent's command run in a real shell, and the
+ * model reached at the provider's own URL with the user's key (a scripted
+ * Anthropic stream). The database adapter is mocked to THROW: a device never
+ * reaches one.
+ */
+const dbCalls = vi.hoisted(() => ({ stacks: [] as string[] }));
+vi.mock("../adapters/database", () => ({
+	database: () => {
+		const error = new Error("The device has no database.");
+		dbCalls.stacks.push(error.stack ?? "");
+		throw error;
+	},
+	withDatabaseScope: async (_: unknown, run: () => unknown) => run(),
+}));
+
+import { runDeviceTurn, startDeviceRunner } from "./device-runner";
+import { DeviceEdgeClient } from "./turn-box-client";
+
+const KEY = "sk-ant-local-test-key";
+const MODEL = "claude-sonnet-5-5";
+const PACKET = JSON.stringify({
+	scope: "",
+	revision: null,
+	nestedInstructionFiles: [],
+	nestedInstructionFilesTruncated: false,
+	instructions: [],
+	referencedDocuments: [],
+	configuration: [],
+	documentLimitReached: false,
+	skills: [],
+	skillLimitReached: false,
+	scopeFiles: [],
+	scopeFilesTruncated: false,
+	scopeFilesUnavailable: false,
+	unreadableFiles: [],
+});
+void PACKET;
+
+type ModelStep =
+	| { text: string }
+	| { tool: string; input: Record<string, unknown> };
+
+/** One Anthropic Messages API stream for a step. */
+function anthropicStream(step: ModelStep, index: number) {
+	const event = (type: string, data: unknown) =>
+		`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+	const start = event("message_start", {
+		type: "message_start",
+		message: {
+			id: `msg_${index}`,
+			type: "message",
+			role: "assistant",
+			model: MODEL,
+			content: [],
+			stop_reason: null,
+			stop_sequence: null,
+			usage: { input_tokens: 5, output_tokens: 1 },
+		},
+	});
+	const block =
+		"text" in step
+			? event("content_block_start", {
+					type: "content_block_start",
+					index: 0,
+					content_block: { type: "text", text: "" },
+				}) +
+				event("content_block_delta", {
+					type: "content_block_delta",
+					index: 0,
+					delta: { type: "text_delta", text: step.text },
+				})
+			: event("content_block_start", {
+					type: "content_block_start",
+					index: 0,
+					content_block: {
+						type: "tool_use",
+						id: `toolu_${index}`,
+						name: step.tool,
+						input: {},
+					},
+				}) +
+				event("content_block_delta", {
+					type: "content_block_delta",
+					index: 0,
+					delta: {
+						type: "input_json_delta",
+						partial_json: JSON.stringify(step.input),
+					},
+				});
+	const end =
+		event("content_block_stop", { type: "content_block_stop", index: 0 }) +
+		event("message_delta", {
+			type: "message_delta",
+			delta: {
+				stop_reason: "text" in step ? "end_turn" : "tool_use",
+				stop_sequence: null,
+			},
+			usage: { output_tokens: 3 },
+		}) +
+		event("message_stop", { type: "message_stop" });
+	return new Response(start + block + end, {
+		headers: { "content-type": "text/event-stream" },
+	});
+}
+
+let base: string;
+let repo: string;
+
+function git(cwd: string, ...args: string[]) {
+	return execFileSync("git", args, {
+		cwd,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+			GIT_CONFIG_NOSYSTEM: "1",
+		},
+		stdio: ["ignore", "pipe", "pipe"],
+	}).trim();
+}
+
+beforeEach(() => {
+	dbCalls.stacks.length = 0;
+	// The command runner's per-turn scope lives in /tmp; tests reuse one turn id.
+	fs.rmSync(path.join("/tmp/ytimesy-api-command-scopes", FAKE_TURN.id), {
+		recursive: true,
+		force: true,
+	});
+	vi.spyOn(console, "info").mockImplementation(() => undefined);
+	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-device-")));
+	repo = path.join(base, "code", "app");
+	fs.mkdirSync(repo, { recursive: true });
+	fs.writeFileSync(
+		path.join(base, "gitconfig"),
+		"[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n",
+	);
+	git(repo, "init", "--quiet");
+	fs.writeFileSync(path.join(repo, "README.md"), "# app\n");
+	git(repo, "add", ".");
+	git(repo, "commit", "--quiet", "-m", "first");
+});
+
+afterEach(() => {
+	fs.rmSync(base, { recursive: true, force: true });
+});
+
+async function scenario(input: {
+	model: ModelStep[];
+	key?: string | null;
+	allowed?: (folder: string) => boolean;
+	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
+}) {
+	const edge = await fakeEdge({ users: "", deviceUsers: FAKE_TURN.user_id });
+	const queued: FakeRow = {
+		...edge.row,
+		state: "queued",
+		executor: "device",
+		device_id: FAKE_DEVICE,
+		connection_id: null,
+		connection_revision: localRevision("anthropic"),
+		model_id: MODEL,
+		messages: [{ role: "user", content: "add a file" }],
+		items: [{ kind: "userMessage", id: "m1", text: "add a file" } as never],
+	};
+	edge.row.state = "completed";
+	edge.deviceQueue.push(queued);
+	const owner = {
+		id: FAKE_TURN.session_id,
+		userId: FAKE_TURN.user_id,
+		projectId: "p1",
+		workspaceId: "w1",
+		harness: "api",
+		providerRef: null,
+		parentSessionId: null,
+		title: "Add a file",
+		briefing: null,
+		items: [],
+		listedModelId: null,
+		turnStatus: "running",
+		status: "ready",
+		taskPrompt: null,
+		taskState: null,
+		taskPlacement: null,
+		taskAccess: null,
+		taskSummary: null,
+		taskReviewState: null,
+		taskBranch: null,
+		createdAt: "",
+		updatedAt: "",
+	};
+	const defaults: Record<string, unknown> = {
+		sessionAncestors: [],
+		importedSessions: [],
+		lifecycleContinuations: [],
+		pluginSkillIndex: [],
+		isDevEvalUser: false,
+		peerInboxRead: [],
+		coordinateTurn: true,
+		projectSecretNames: { names: [] },
+		sessionMetadata: owner,
+		devicePlacement: { folder: repo },
+	};
+	const ports = edge.state.ports as Record<string, unknown>;
+	for (const op of [
+		...Object.keys(defaults),
+		"projectYMode",
+		"conversationPointCodeRef",
+		"verificationBaseline",
+		"preparedCheckoutDirectory",
+		"projectDerivedValue",
+		"sessionDerivedValue",
+		"pluginSkillBody",
+		"harnessVariant",
+		"savePreparedCheckoutDirectory",
+		"saveSessionDerivedValue",
+		"archiveContext",
+		"releaseHeldTaskEvents",
+		"analytics",
+		"userHubNote",
+		"crewWaiting",
+	])
+		ports[op] = async () => defaults[op] ?? null;
+	// The real handlers refuse a device's machine ports; so does this fake.
+	for (const op of ["commitTurn", "writeSecretsToVm", "ensureCodePoint"])
+		ports[op] = async () => {
+			throw new Error(`${op} must not reach the edge from a device`);
+		};
+
+	const requests: string[] = [];
+	const modelKeys: string[] = [];
+	const offeredTools: string[][] = [];
+	let modelCalls = 0;
+	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(
+			String(target instanceof Request ? target.url : target),
+		);
+		if (url.hostname === "api.anthropic.com") {
+			if (!url.pathname.startsWith("/v1/models/")) modelCalls += 1;
+			const headers = new Headers(
+				init?.headers ?? (target instanceof Request ? target.headers : {}),
+			);
+			modelKeys.push(headers.get("x-api-key") ?? "");
+			const raw = typeof init?.body === "string" ? init.body : "";
+			// The model's details (its context window): not a step.
+			if (url.pathname.startsWith("/v1/models/"))
+				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
+			offeredTools.push(
+				((JSON.parse(raw || "{}").tools ?? []) as { name: string }[]).map(
+					(tool) => tool.name,
+				),
+			);
+			input.onModel?.(modelCalls, edge);
+			const step = input.model[Math.min(modelCalls, input.model.length) - 1];
+			return anthropicStream(step as ModelStep, modelCalls);
+		}
+		let next = init;
+		if (typeof next?.body === "string") {
+			const headers = new Headers(next.headers);
+			headers.set(
+				"content-length",
+				String(new TextEncoder().encode(next.body).length),
+			);
+			next = { ...next, headers };
+		}
+		let label = url.pathname.replace("/box/v1/", "");
+		if (url.pathname.endsWith("/port") && typeof next?.body === "string")
+			label = `port:${(JSON.parse(next.body) as { op: string }).op}`;
+		requests.push(label);
+		return edge.fetchEdge(target, next);
+	}) as typeof fetch;
+
+	const client = new DeviceEdgeClient({
+		edgeUrl: "https://edge.test",
+		identity: edge.deviceIdentity,
+		fetch: fetchAll,
+		now: () => edge.state.now,
+		socket: async () => {
+			throw new Error("no socket in this test");
+		},
+	});
+	const env = {
+		...process.env,
+		GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+		GIT_CONFIG_NOSYSTEM: "1",
+	};
+	const run = async () => {
+		const session = await client.claim();
+		if (!session) throw new Error("nothing was claimed");
+		return runDeviceTurn(session, {
+			logins: {
+				apiKey: async (provider) =>
+					provider === "anthropic"
+						? input.key === undefined
+							? KEY
+							: input.key
+						: null,
+			},
+			allowed: input.allowed ?? ((folder) => folder === repo),
+			fetch: fetchAll,
+			env,
+		});
+	};
+	return {
+		edge,
+		run,
+		requests,
+		modelKeys,
+		offeredTools,
+		modelCalls: () => modelCalls,
+		client,
+		fetchAll,
+	};
+}
+
+const worktree = () =>
+	path.join(
+		base,
+		"code",
+		".ytimesy-worktrees",
+		`app-${FAKE_TURN.session_id.slice(0, 8)}`,
+	);
+
+describe("a local chat's turn on this computer", () => {
+	it("runs a command in the chat's worktree, commits there, and uses the local key", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "bash",
+					input: { command: "echo hello > hello.txt" },
+				},
+				{ text: "Added hello.txt." },
+			],
+		});
+		const outcome = await s.run();
+		console.log(
+			"DBG stack",
+			dbCalls.stacks[0]?.split("\n").slice(0, 12).join("\n"),
+		);
+		expect(outcome).toBe("completed");
+		expect(s.edge.row.state).toBe("completed");
+		// The work is in the chat's worktree, committed on its own branch.
+		expect(fs.readFileSync(path.join(worktree(), "hello.txt"), "utf8")).toBe(
+			"hello\n",
+		);
+		const branch = `ytimesy/local-${FAKE_TURN.session_id.slice(0, 8)}`;
+		expect(git(repo, "log", "--format=%s", "-1", branch)).toBe("Add a file");
+		expect(git(repo, "show", "--name-only", "--format=", branch)).toContain(
+			"hello.txt",
+		);
+		// The user's own checkout is untouched.
+		expect(fs.existsSync(path.join(repo, "hello.txt"))).toBe(false);
+		expect(git(repo, "branch", "--show-current")).toBe("main");
+		expect(git(repo, "status", "--porcelain")).toBe("");
+		// The model was reached directly with the key from this computer.
+		expect(s.modelCalls()).toBe(2);
+		expect(new Set(s.modelKeys)).toEqual(new Set([KEY]));
+		expect(s.requests.some((label) => label.startsWith("model/"))).toBe(false);
+		// What needs a cloud machine or the database is not offered here.
+		for (const name of [
+			"agent",
+			"agent_send",
+			"canvas",
+			"request_push_approval",
+		])
+			expect(s.offeredTools[0]).not.toContain(name);
+		expect(s.offeredTools[0]).toContain("bash");
+		// The chat shows the commit notice; nothing reached a database.
+		expect(JSON.stringify(s.edge.row.items)).toContain("on this computer");
+		expect(dbCalls.stacks).toEqual([]);
+		expect(s.requests[0]).toBe("device/claim");
+		console.log("E2E device", s.requests.length, s.requests.join(" "));
+	}, 60_000);
+
+	it("says so in the chat when this computer has no key for the provider", async () => {
+		const s = await scenario({ model: [{ text: "never" }], key: null });
+		expect(await s.run()).toBe("failed");
+		expect(s.edge.row.state).toBe("failed");
+		expect(JSON.stringify(s.edge.row.items)).toContain(
+			"No Anthropic key on this computer",
+		);
+		expect(s.modelCalls()).toBe(0);
+	});
+
+	it("refuses a folder this computer did not pick", async () => {
+		const s = await scenario({
+			model: [{ tool: "bash", input: { command: "echo x > x" } }],
+			allowed: () => false,
+		});
+		expect(await s.run()).toBe("failed");
+		expect(JSON.stringify(s.edge.row.items)).toContain(
+			"did not pick this chat's folder",
+		);
+		expect(fs.existsSync(worktree())).toBe(false);
+	});
+
+	it("stops when Stop is pressed while the model streams", async () => {
+		const s = await scenario({
+			model: [
+				{ tool: "bash", input: { command: "echo hi > a.txt" } },
+				{ text: "done" },
+			],
+			onModel: (n, edge) => {
+				if (n === 1) edge.row.cancel_requested = true;
+			},
+		});
+		await s.run();
+		expect(s.edge.row.state).toBe("cancelled");
+		expect(s.modelCalls()).toBe(1);
+	});
+});
+
+describe("the device's identity", () => {
+	it("claims only its own user's turns, and stops claiming once revoked", async () => {
+		const s = await scenario({ model: [{ text: "ok" }] });
+		// Another user's device turn is not this device's.
+		s.edge.deviceQueue[0] = {
+			...(s.edge.deviceQueue[0] as FakeRow),
+			user_id: "someone-else",
+		};
+		expect(await s.client.claim()).toBeNull();
+		s.edge.state.deviceRevoked = true;
+		await expect(s.client.claim()).rejects.toThrow(/no longer run local chats/);
+	});
+
+	it("is refused when local chats are off for the user", async () => {
+		const edge = await fakeEdge({ users: "*", deviceUsers: "" });
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		await expect(client.claim()).rejects.toThrow(/no longer run local chats/);
+		// A box identity is not a device identity.
+		const boxAsDevice = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.identity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		await expect(boxAsDevice.claim()).rejects.toThrow(/expired/);
+	});
+
+	it("the runner heartbeats and reports a refused device", async () => {
+		const s = await scenario({ model: [{ text: "ok" }] });
+		s.edge.state.deviceRevoked = true;
+		const states: string[] = [];
+		const runner = startDeviceRunner({
+			edgeUrl: "https://edge.test",
+			identity: s.edge.deviceIdentity,
+			logins: { apiKey: async () => KEY },
+			allowed: () => true,
+			fetch: s.fetchAll,
+			pollMs: 1_000,
+			onState: (state) => states.push(state.status),
+		});
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await runner.stop();
+		expect(states).toContain("refused");
+		expect(s.edge.calls).toContain("device-register");
+	});
+});
