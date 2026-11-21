@@ -108,6 +108,30 @@ export async function ensureChatWorktree(
 	return { repository, ...place };
 }
 
+/**
+ * Who a chat's commit is by when git on this computer has no name or email
+ * (common on a fresh machine): the person's own identity whenever git has
+ * one, otherwise this, so the work is still committed. Only the missing parts
+ * are filled in.
+ */
+export const LOCAL_COMMIT_FALLBACK = {
+	name: "ytimesy",
+	email: "ytimesy@users.noreply.ytimesy.com",
+} as const;
+
+async function missingIdentity(cwd: string, env?: NodeJS.ProcessEnv) {
+	const read = (key: string) =>
+		git(cwd, ["config", "--get", key], env).catch(() => "");
+	const [name, email] = await Promise.all([
+		read("user.name"),
+		read("user.email"),
+	]);
+	return [
+		...(name ? [] : ["-c", `user.name=${LOCAL_COMMIT_FALLBACK.name}`]),
+		...(email ? [] : ["-c", `user.email=${LOCAL_COMMIT_FALLBACK.email}`]),
+	];
+}
+
 /** Commits what the turn left in the worktree on the chat's branch (not pushed). */
 export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 	return async (workspace, message) => {
@@ -122,7 +146,17 @@ export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 			() => "",
 		);
 		try {
-			await git(cwd, ["commit", "--quiet", "-m", message.slice(0, 200)], env);
+			await git(
+				cwd,
+				[
+					...(await missingIdentity(cwd, env)),
+					"commit",
+					"--quiet",
+					"-m",
+					message.slice(0, 200),
+				],
+				env,
+			);
 		} catch (error) {
 			const detail = (error as { stderr?: string }).stderr?.trim();
 			return {
