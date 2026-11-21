@@ -124,7 +124,7 @@ branch, with the same chat history.
 
 ## Going live
 
-1. Apply `supabase/migrations/20261121120000_local_devices.sql`.
+1. Apply `supabase/migrations/20261121200000_local_devices.sql`.
 2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
    the web Worker (the Worker signs device identities when pairing).
 3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.

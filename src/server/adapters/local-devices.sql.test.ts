@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 /**
  * The local-chat SQL on a real Postgres engine (PGlite): the migration as
- * written (supabase/migrations/20261121120000_local_devices.sql) over the
+ * written (supabase/migrations/20261121200000_local_devices.sql) over the
  * columns it changes, then pairing, placement, the device claim, revocation
  * and the requeue of a lost device turn.
  */
@@ -39,7 +39,7 @@ beforeEach(async () => {
 	create role anon; create role authenticated;`);
 	await db.exec(
 		fs.readFileSync(
-			"supabase/migrations/20261121120000_local_devices.sql",
+			"supabase/migrations/20261121200000_local_devices.sql",
 			"utf8",
 		),
 	);
