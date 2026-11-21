@@ -9,9 +9,17 @@ import { database } from "./database";
  * SQL for api_turn.training_eligible at the moment a turn is queued:
  * turnTrainingEligible() over the owner's consent row (none = off) and the
  * chat's project exclusion. `user` and `session` are parameter placeholders.
+ *
+ * A chat that runs on the user's computer (docs/local-execution.md) is never
+ * eligible, and neither is one that ever did (moved to the cloud later): its
+ * history holds output and files from that computer
+ * (src/content/legal/training-opt-in.md).
  */
 export function trainingEligibleAtTurnStart(user: string, session: string) {
-	return `coalesce((select c.enabled and not p.training_excluded from training_consent c
+	return `coalesce((select c.enabled and not p.training_excluded
+			and s.execution_place='cloud'
+			and not exists (select 1 from api_turn d where d.session_id=s.id and d.executor='device')
+		from training_consent c
 		join agent_session s on s.user_id=c.user_id join project p on p.id=s.project_id
 		where c.user_id=${user} and s.id=${session}), false)`;
 }

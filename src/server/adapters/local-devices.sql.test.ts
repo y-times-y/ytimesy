@@ -20,6 +20,7 @@ const { claimDeviceTurn, requeueInterruptedBoxTurns } = await import(
 	"./api-turns"
 );
 const devices = await import("./local-devices");
+const { trainingEligibleAtTurnStart } = await import("./training-consent");
 
 let db: PGlite;
 const chat = randomUUID();
@@ -48,6 +49,41 @@ beforeEach(async () => {
 	);
 });
 afterEach(() => db.close());
+
+it("never makes a chat that runs on a computer, or ever did, eligible for training", async () => {
+	await db.exec(`create table public.training_consent(user_id text primary key,enabled boolean);
+	create table public.project(id text primary key,training_excluded boolean default false);
+	insert into training_consent values ('alice',true); insert into project(id) values ('p1');`);
+	const eligible = async () =>
+		(
+			await db.query<{ eligible: boolean }>(
+				`select ${trainingEligibleAtTurnStart("$1", "$2")} as eligible`,
+				["alice", chat],
+			)
+		).rows[0]?.eligible;
+	// A cloud chat of a user who opted in.
+	expect(await eligible()).toBe(true);
+	// Placed on a computer: never, though the user opted in.
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+		platform: "darwin",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	expect(await eligible()).toBe(false);
+	// It ran there, then moved to the cloud: its history came from the computer.
+	await queueTurn(laptop);
+	await db.query("update api_turn set state='completed' where session_id=$1", [
+		chat,
+	]);
+	expect(await devices.placeChatInCloud("alice", chat)).toBe(true);
+	expect(await eligible()).toBe(false);
+});
 
 async function queueTurn(deviceId: string, user = "alice") {
 	const id = randomUUID();
