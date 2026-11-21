@@ -114,8 +114,14 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			adapters.checkpointApiTurn as unknown as TurnPorts["checkpointApiTurn"],
 		publishApiTurnProgress:
 			adapters.publishApiTurnProgress as unknown as TurnPorts["publishApiTurnProgress"],
-		finalizeApiTurn:
-			adapters.finalizeApiTurn as unknown as TurnPorts["finalizeApiTurn"],
+		// The step's analytics go first: once the turn is settled the edge
+		// refuses this turn's port calls.
+		finalizeApiTurn: (async (...args: unknown[]) => {
+			await flush();
+			return (
+				adapters.finalizeApiTurn as unknown as (...a: unknown[]) => unknown
+			)(...args);
+		}) as unknown as TurnPorts["finalizeApiTurn"],
 		apiTurnCancelRequested:
 			adapters.apiTurnCancelRequested as unknown as TurnPorts["apiTurnCancelRequested"],
 		// The edge's model proxy reserves each request's tokens itself.
@@ -521,8 +527,13 @@ const BOX_REPORT_POLL_MS = 5_000;
 export function boxSubagentToolDeps(
 	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
 ): Partial<SubagentToolDeps> {
+	// A refusal names the operation (subagent.openTask), not only the port.
 	const dep = <T>(name: SubagentPortDep, ...args: unknown[]) =>
-		call<T>("subagent", { dep: name, args });
+		call<T>("subagent", { dep: name, args }).catch((error: unknown) => {
+			if (error instanceof TurnBoxPortForbidden)
+				throw new TurnBoxPortForbidden(`subagent.${name}`);
+			throw error;
+		});
 	const ref = (value: { readonly id: string }) => ({ id: value.id });
 	const unavailable = (name: string) => () => {
 		throw new TurnPortUnavailable(`subagent.${name}`);
