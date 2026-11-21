@@ -16,6 +16,7 @@ export const CHANNELS = {
 	localRemoveFolder: "ytimesy:local-remove-folder",
 	localWake: "ytimesy:local-wake",
 	localPushBranch: "ytimesy:local-push-branch",
+	localPushApproved: "ytimesy:local-push-approved",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
 } as const;

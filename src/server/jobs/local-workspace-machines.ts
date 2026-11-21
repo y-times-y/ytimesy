@@ -8,6 +8,7 @@ import type {
 	CommandOutput,
 	WorkspaceMachines,
 } from "../services/workspace-machines";
+import { localGitGuard } from "./local-git-guard";
 import { LOCAL_TMUX_SHIM } from "./local-tmux-shim";
 
 /**
@@ -211,6 +212,14 @@ export async function localCommandEnvironment(input: {
 				? "Local chats need Python 3 to run commands. Install Apple's command line tools (xcode-select --install), then send again."
 				: "Local chats need Python 3 to run commands. Install python3, then send again.",
 		);
+	// The agent's pushes to the default branch wait for the user's approval.
+	Object.assign(
+		env,
+		await localGitGuard(
+			path.join(env.HOME ?? process.env.HOME ?? ".", ".ytimesy", "git-hooks"),
+			env,
+		),
+	);
 	if (env.YTIMESY_FORCE_TMUX_SHIM !== "1" && (await has("tmux"))) return env;
 	const directory =
 		input.shimDirectory ??
@@ -234,6 +243,16 @@ export async function localCommandEnvironment(input: {
  * value on any command line (the names only). Without tmux (the stand-in),
  * sessions inherit the starting command's environment as they are.
  */
+/** The git guard's settings (GIT_CONFIG_*): long-running sessions need them too. */
+function guardVariables(env: NodeJS.ProcessEnv) {
+	return Object.fromEntries(
+		Object.entries(env).filter(
+			(entry): entry is [string, string] =>
+				entry[0].startsWith("GIT_CONFIG_") && typeof entry[1] === "string",
+		),
+	);
+}
+
 export function withSessionVariables(
 	command: string,
 	variables: Readonly<Record<string, string>> | undefined,
@@ -294,7 +313,10 @@ export function localWorkspaceMachines(
 		exec: async (_workspace, command, timeoutMs = 120_000) =>
 			runLocalCommand(
 				needShell(),
-				withSessionVariables(command, options.extraEnv?.()),
+				withSessionVariables(command, {
+					...guardVariables(await commandEnvironment()),
+					...options.extraEnv?.(),
+				}),
 				{
 					timeoutMs,
 					env: { ...(await commandEnvironment()), ...options.extraEnv?.() },

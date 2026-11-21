@@ -255,6 +255,20 @@ export const boxPortArgs = {
 	 */
 	deviceProjectSecrets: z.object({}),
 	/**
+	 * A push to the default branch the local guard refused
+	 * (local-git-guard.ts): recorded as the git proxy records one in the
+	 * cloud, for request_push_approval's card. Answers the recorded row.
+	 */
+	deviceRefusedPush: z.object({
+		owner: portText,
+		name: portText,
+		branch: portText,
+		oldId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+		newId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+	}),
+	/** request_push_approval posted its card in this chat. */
+	deviceMarkPushRequested: z.object({ requestId: z.uuid() }),
+	/**
 	 * save_project_secret in a local chat: a value the agent found on the
 	 * user's computer, saved to the turn's own project (or the account).
 	 * Refused to anything but a device holding the turn.

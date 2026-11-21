@@ -48,6 +48,7 @@ import {
 } from "#/domain/composer-drafts";
 import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { activeGoal } from "#/domain/goal-notice";
 import {
 	canResumeDisconnectedFollowUp,
@@ -197,8 +198,10 @@ import { useMarkPlanLimitFromSwitches } from "./plan-usage";
 import { ProjectContext } from "./project-context";
 import {
 	cancelPushApprovalFn,
+	claimLocalPushFn,
 	pushApprovalStatusFn,
 	pushApprovedChangeFn,
+	settleLocalPushFn,
 } from "./push-approval.fn";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
@@ -801,6 +804,33 @@ export function SessionLauncher({
 	const saveProjectSecret = useServerFn(saveProjectSecretFn);
 	const pushApprovalStatus = useServerFn(pushApprovalStatusFn);
 	const pushApprovedChange = useServerFn(pushApprovedChangeFn);
+	const claimLocalPush = useServerFn(claimLocalPushFn);
+	const settleLocalPush = useServerFn(settleLocalPushFn);
+	/**
+	 * A local chat's Push: the commit is on the computer the chat runs on,
+	 * so this app pushes it with the user's git (claimLocalPush, then the
+	 * desktop bridge, then the result to the server for the card and notice).
+	 */
+	async function pushLocally(sessionId: string, itemId: string) {
+		const local = desktopBridge()?.local;
+		const deviceId = localChats?.deviceId;
+		if (!local?.pushApproved || !deviceId)
+			throw new Error(
+				"Push it from the desktop app on the computer this chat runs on.",
+			);
+		const claimed = await claimLocalPush({
+			data: { sessionId, itemId, deviceId },
+		});
+		if ("state" in claimed) return claimed.state;
+		const outcome = await local
+			.pushApproved(claimed.push)
+			.catch((error: unknown) => ({
+				answer: "failed" as const,
+				detail:
+					error instanceof Error ? error.message : "the push could not run",
+			}));
+		return settleLocalPush({ data: { sessionId, itemId, ...outcome } });
+	}
 	const cancelPushApproval = useServerFn(cancelPushApprovalFn);
 	const projectCommands = useQuery({
 		queryKey: ["project-commands", selectedProject?.id, session.agentSessionId],
@@ -1639,9 +1669,14 @@ export function SessionLauncher({
 											data: { sessionId: session.agentSessionId ?? "", itemId },
 										}),
 									push: (itemId) =>
-										pushApprovedChange({
-											data: { sessionId: session.agentSessionId ?? "", itemId },
-										}),
+										placement.data?.place === "device"
+											? pushLocally(session.agentSessionId ?? "", itemId)
+											: pushApprovedChange({
+													data: {
+														sessionId: session.agentSessionId ?? "",
+														itemId,
+													},
+												}),
 									cancel: (itemId) =>
 										cancelPushApproval({
 											data: { sessionId: session.agentSessionId ?? "", itemId },

@@ -28,7 +28,9 @@ import { codexSubscriptionSelection } from "./codex-subscription";
 import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { coordinateConversationTurn } from "./conversation-turn-control";
+import { projectAllowsDefaultBranchPush } from "./default-branch-push";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
+import { gitPushRequests } from "./git-push-requests";
 import { chatPlacement } from "./local-devices";
 import { projectImportedSessions } from "./local-imports";
 import { loadModelConnection } from "./model-connections";
@@ -132,8 +134,36 @@ async function handle(
 				placement.deviceId !== turn.device_id
 			)
 				throw new TurnBoxPortForbidden(call.op);
-			return { folder: placement.folder };
+			const owner = await agentSessionMetadataForOwner(user, session);
+			return {
+				folder: placement.folder,
+				// "Allow pushes to main without asking" (local-git-guard.ts).
+				allowDefaultBranchPush: owner?.projectId
+					? await projectAllowsDefaultBranchPush(user, owner.projectId)
+					: false,
+			};
 		}
+		case "deviceRefusedPush": {
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			const owner = await agentSessionMetadataForOwner(user, session);
+			if (!owner?.projectId) throw new TurnBoxPortForbidden(call.op);
+			await gitPushRequests.recordRefused({
+				userId: user,
+				projectId: owner.projectId,
+				sessionId: session,
+				...call.args,
+			});
+			return gitPushRequests.latestRefused({
+				userId: user,
+				projectId: owner.projectId,
+				owner: call.args.owner,
+				name: call.args.name,
+				branch: call.args.branch,
+			});
+		}
+		case "deviceMarkPushRequested":
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			return gitPushRequests.markRequested(user, call.args.requestId, session);
 		case "deviceProjectSecrets": {
 			// Only the computer running this local chat, for its own project;
 			// a reader helper gets none (as on a VM).

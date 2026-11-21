@@ -25,7 +25,10 @@ import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
-import { pushChatBranch } from "../../../../src/server/jobs/device-workspace.ts";
+import {
+	pushApprovedLocally,
+	pushChatBranch,
+} from "../../../../src/server/jobs/device-workspace.ts";
 import { CHANNELS } from "../channels.ts";
 import type {
 	RunnerWorkerCommand,
@@ -225,6 +228,30 @@ export function startLocalChats(input: {
 		store.removeFolder(value);
 		updateRunner();
 		return state();
+	});
+	handle(CHANNELS.localPushApproved, async (_event, value) => {
+		const input = (value ?? {}) as Record<string, unknown>;
+		const text = (key: string) =>
+			typeof input[key] === "string" ? (input[key] as string) : "";
+		const sha = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+		const request = {
+			owner: text("owner"),
+			name: text("name"),
+			branch: text("branch"),
+			oldId: text("oldId"),
+			newId: text("newId"),
+		};
+		if (
+			!request.owner ||
+			!request.name ||
+			!request.branch ||
+			!sha.test(request.oldId) ||
+			!sha.test(request.newId)
+		)
+			throw new Error("Invalid push.");
+		if (!store.allows(text("folder")))
+			throw new Error("This computer did not pick that folder.");
+		return pushApprovedLocally(text("folder"), request);
 	});
 	handle(CHANNELS.localPushBranch, async (_event, value) => {
 		const { folder, sessionId } = (value ?? {}) as {

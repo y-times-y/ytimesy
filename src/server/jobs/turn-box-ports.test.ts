@@ -254,6 +254,9 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						// A device's own chat's secrets: device-turn-e2e.test.ts.
 						"deviceProjectSecrets",
 						"deviceSaveSecret",
+						// The local git guard's push requests: device-turn-e2e.test.ts.
+						"deviceRefusedPush",
+						"deviceMarkPushRequested",
 						// Helper operations: turn-box-subagent-port.test.ts and box-turn-e2e.test.ts.
 						"subagent",
 						// MCP: turn-box-mcp-port.test.ts and box-turn-e2e.test.ts.

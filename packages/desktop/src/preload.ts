@@ -66,6 +66,8 @@ if (appOrigin && window.location.origin === appOrigin) {
 		wake: () => ipcRenderer.send(CHANNELS.localWake),
 		pushChatBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
+		pushApproved: (input) =>
+			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
 		onStatus: (listener) => {
 			const forward = (_event: unknown, state: unknown) => {
 				if (state && typeof state === "object") listener(state as never);
