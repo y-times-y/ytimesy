@@ -501,12 +501,14 @@ export function SessionLauncher({
 		newChat: !session.agentSessionId,
 		chatPlace: placement.data?.place ?? null,
 	});
+	// Offered whatever harness the composer is on: picking one runs it on the
+	// API harness (a new chat starts on Codex).
 	const localModels = useMemo(
 		() =>
-			harnessId === "api" && modelPlaces.local && localChats
+			modelPlaces.local && localChats
 				? sessionModelsFromListed(localModelOptions(localChats.providers))
 				: [],
-		[harnessId, modelPlaces.local, localChats],
+		[modelPlaces.local, localChats],
 	);
 	const [localFolderPick, setLocalFolderPick] = useState<string | null>(null);
 	const localFolder =
@@ -533,9 +535,22 @@ export function SessionLauncher({
 		listedCatalog,
 		catalog.data,
 	]);
+	const localPickerModels = useMemo(
+		() =>
+			localModels.flatMap((model) => {
+				const route = parseLocalRouteId(model.id);
+				return route
+					? [{ id: model.id, label: model.label, provider: route.provider }]
+					: [];
+			}),
+		[localModels],
+	);
 	const models = useMemo(
-		() => [...(modelPlaces.cloud ? cloudModels : []), ...localModels],
-		[modelPlaces.cloud, cloudModels, localModels],
+		() => [
+			...(modelPlaces.cloud ? cloudModels : []),
+			...(harnessId === "api" ? localModels : []),
+		],
+		[modelPlaces.cloud, cloudModels, localModels, harnessId],
 	);
 	const [attachments, setAttachments] = useState<File[]>([]);
 	/** The branch picked for a new chat, for the project it was picked in. */
@@ -1920,6 +1935,7 @@ export function SessionLauncher({
 								onHarnessIdChange={onHarnessIdChange}
 								models={models}
 								withoutClaudeCode={withoutClaudeCode}
+								localModels={localPickerModels}
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {
