@@ -70,8 +70,13 @@ patch and ref already in the lead's repository) is made before finalize and
 sent with it; the edge files it and wakes the lead (`afterDeviceTurnSettled`,
 which also releases a lead's held reports and starts the chat's next queued
 message). The cloud never acts on a `local-dir:` workspace: its machines
-refuse one (deleting is a no-op), and the fork sweep skips them; the
-computer keeps those worktrees.
+refuse one (deleting is a no-op), and the fork sweep skips them. The
+computer cleans up instead (`local-helper-forks.ts`): a writer's worktree is
+removed `HELPER_FORK_RELEASE_MINUTES` after its report reached the lead, while
+no turn runs there. Its branch (`ytimesy/local-ytimesy-ag-…`, where the export
+committed the writer's work) stays, so a writer resumed later gets its
+worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
+(`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
 
 **Routing.** When a local chat's turn is queued, `executor = 'device'`
 (a new value, migration). Its model route is a revision `local:{provider}`,

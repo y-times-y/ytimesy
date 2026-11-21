@@ -12,6 +12,8 @@ import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { forkWriterWorkspace } from "../services/subagent-writer";
 import { withLocalParentVms } from "./device-workspace";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
+import { noteHelperForkReported } from "./local-helper-forks";
+import { localWorkspaceDirectory } from "./local-workspace-machines";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
 import type { TurnPorts } from "./turn-ports";
@@ -142,6 +144,8 @@ export async function deviceTurnPorts(
 		readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 		/** This turn's project secrets, in memory (deviceSecretMemory). */
 		readonly secrets?: DeviceSecretMemory;
+		/** This computer's environment (where the helper-fork registry is). */
+		readonly env?: NodeJS.ProcessEnv;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -208,6 +212,29 @@ export async function deviceTurnPorts(
 			// No role models: a helper runs on its lead's model, with this
 			// computer's key.
 			routes: async () => [],
+			// A writer's report reached its lead (patch and ref in the lead's
+			// repository): its worktree here may go after the grace period.
+			mergeFork: async (sessionId, fields) => {
+				await (
+					box.subagentToolDeps?.mergeFork ??
+					(() => {
+						throw new Error("subagent.mergeFork is unavailable");
+					})
+				)(sessionId, fields);
+				const directory = localWorkspaceDirectory(prepared?.vm);
+				if (
+					sessionId === session.turn.session_id &&
+					directory &&
+					fields.patch &&
+					!fields.patchError &&
+					fields.reportedAt
+				)
+					try {
+						noteHelperForkReported(directory, input.env);
+					} catch {
+						// Not recorded: the worktree stays (nothing is lost).
+					}
+			},
 			// A local parent's VM is its worktree on this computer.
 			ancestors: async (userId, sessionId) => {
 				const list = await (

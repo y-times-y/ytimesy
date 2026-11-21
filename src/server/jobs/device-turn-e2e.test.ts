@@ -347,6 +347,7 @@ async function scenario(input: {
 	const env = {
 		...process.env,
 		GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+		YTIMESY_STATE_DIR: path.join(base, "state"),
 		GIT_CONFIG_NOSYSTEM: "1",
 		...input.env,
 	};
@@ -658,6 +659,23 @@ describe("a local chat's turn on this computer", () => {
 		};
 		expect(finalized.report?.eventType).toBe("completed");
 		expect(finalized.report?.summary).toContain("parser.txt");
+		// This computer will remove the fork's worktree after the grace period
+		// (its branch, with the writer's commits, stays).
+		const { helperForkRegistry } = await import("./local-helper-forks");
+		const registry = helperForkRegistry({
+			YTIMESY_STATE_DIR: path.join(base, "state"),
+		});
+		const entries = fs
+			.readdirSync(registry)
+			.map((name) =>
+				JSON.parse(fs.readFileSync(path.join(registry, name), "utf8")),
+			);
+		expect(entries).toEqual([
+			expect.objectContaining({
+				directory: localWorkspaceDirectory(fork.vm),
+				branch: "ytimesy/local-ytimesy-ag-writer1",
+			}),
+		]);
 	}, 60_000);
 
 	it("lets a local chat start a writer helper: its fork is a worktree on this computer", async () => {

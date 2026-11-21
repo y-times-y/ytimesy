@@ -19,6 +19,7 @@ import {
 	LocalLoginMissing,
 } from "./device-turn-ports";
 import { deviceApiTurnWorkspace, localTurnCommit } from "./device-workspace";
+import { sweepHelperForks } from "./local-helper-forks";
 import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
@@ -68,6 +69,7 @@ export type DeviceRunnerOptions = {
 
 const DEFAULT_POLL_MS = 3_000;
 const REGISTER_EVERY_MS = 20_000;
+const SWEEP_EVERY_MS = 60_000;
 
 /** A turn that could not start here is ended with the reason shown in the chat. */
 async function failBeforeStart(session: TurnBoxTurnSession, message: string) {
@@ -113,6 +115,7 @@ export async function runDeviceTurn(
 				variables: secrets,
 			}),
 			commit: localTurnCommit(options.env),
+			...(options.env ? { env: options.env } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 		});
@@ -217,8 +220,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		}
 	};
 	void register();
+	// Finished writers' worktrees go while nothing runs here (a turn that
+	// starts later adds its own back).
+	const sweep = () => {
+		if (running === 0 && !stopped)
+			sweepHelperForks(options.env ? { env: options.env } : {});
+	};
 	const timers = [
 		setInterval(() => void register(), REGISTER_EVERY_MS),
+		setInterval(sweep, SWEEP_EVERY_MS),
 		setInterval(
 			() => dispatcher.wake(),
 			Math.max(1_000, options.pollMs ?? DEFAULT_POLL_MS),
