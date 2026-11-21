@@ -201,6 +201,12 @@ function createWindow(target = APP_ORIGIN) {
 			nodeIntegration: false,
 			webSecurity: true,
 			spellcheck: true,
+			// A chat runs for hours while its window is behind others or
+			// minimised. Chromium's background throttling would hold its timers
+			// to one wake-up a minute (measured: 155 of 420 one-second timers
+			// in 7 hidden minutes), so pings, reconnects and progress stall and
+			// the live connection is dropped. window-lint.test.ts keeps it off.
+			backgroundThrottling: false,
 			additionalArguments: [
 				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
 				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
