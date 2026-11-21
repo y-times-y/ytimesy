@@ -25,6 +25,7 @@ import {
 	type HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { startLocalChats } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import {
 	appOriginFrom,
@@ -464,6 +465,16 @@ void app.whenReady().then(() => {
 		(_contents, permission, origin) => allowPermission(permission, origin),
 	);
 	registerBridge();
+	// Local chats: this computer runs its paired user's local chats.
+	const local = startLocalChats({
+		userData: app.getPath("userData"),
+		appOrigin: APP_ORIGIN,
+		appVersion: APP_VERSION,
+		fromApp,
+		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
+		report: reportAppEvent,
+	});
+	app.on("before-quit", () => local.stop());
 	buildMenu();
 	const link =
 		pendingLink ??

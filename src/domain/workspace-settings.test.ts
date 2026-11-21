@@ -16,6 +16,7 @@ describe("workspace settings", () => {
 			"memory",
 			"github",
 			"import",
+			"computer",
 			"project",
 			"agents",
 			"plugins",

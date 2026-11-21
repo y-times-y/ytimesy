@@ -11,6 +11,7 @@
  */
 import type { DesktopEventName } from "./analytics";
 import type { LocalAgent } from "./local-import-view";
+import type { LocalProvider } from "./local-route";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
 
@@ -143,6 +144,55 @@ export interface DesktopBridge {
 	 * consent: the app has no tracker of its own. Absent in older apps.
 	 */
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
+	/** Local chats on this computer (docs/local-execution.md); absent in older apps. */
+	readonly local?: LocalChatsBridge;
+}
+
+/** What the page gets from pairing (pairLocalDeviceFn) and hands to the app as is. */
+export type DevicePairing = {
+	readonly deviceId: string;
+	/** The device identity: kept in the OS keychain, never shown or read back. */
+	readonly identity: string;
+	readonly edgeUrl: string;
+	readonly expiresAt: number;
+};
+
+/** This computer's side of local chats, as the page shows it (never a key or an identity). */
+export type LocalChatsState = {
+	readonly paired: boolean;
+	readonly deviceId: string | null;
+	/** When the identity must be renewed by (ms); null when not paired. */
+	readonly expiresAt: number | null;
+	readonly runner: "off" | "running" | "refused";
+	/** Local chats running on this computer now. */
+	readonly running: number;
+	readonly message?: string;
+	/** Providers with a key saved on this computer. */
+	readonly providers: readonly LocalProvider[];
+	/** Folders the user picked on this computer; only these may be worked in. */
+	readonly folders: readonly string[];
+};
+
+export interface LocalChatsBridge {
+	status(): Promise<LocalChatsState>;
+	pair(pairing: DevicePairing): Promise<LocalChatsState>;
+	unpair(): Promise<LocalChatsState>;
+	/** Saves (or with null removes) a provider's key in the OS keychain. */
+	setModelKey(
+		provider: LocalProvider,
+		key: string | null,
+	): Promise<LocalChatsState>;
+	/** Opens the folder dialog; the picked folder becomes allowed. */
+	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
+	removeFolder(folder: string): Promise<LocalChatsState>;
+	/** Claims now (after a send from this computer), not at the next poll. */
+	wake(): void;
+	/** Pushes a local chat's branch with the user's git (Move to cloud). */
+	pushChatBranch(input: {
+		readonly folder: string;
+		readonly sessionId: string;
+	}): Promise<{ branch: string }>;
+	onStatus(listener: (state: LocalChatsState) => void): () => void;
 }
 
 declare global {

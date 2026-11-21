@@ -106,6 +106,41 @@ branch, with the same chat history.
    token); Claude Code through the local `claude` login (the Agent SDK in the
    desktop, cwd = worktree, events into the chat's Claude stream); Grok.
 
+## In the app
+
+- **Settings › This computer** (`src/features/local-devices/`): *Run chats
+  here* pairs the app (`pairLocalDeviceFn`, identity straight into the app's
+  keychain store), then model keys per provider and the folders chats may
+  work in. The identity lasts 30 days and is renewed while the app is open.
+  *Your computers* lists and removes paired computers.
+- **Composer**: with the app paired and a key saved, a new chat lists the
+  provider's models "on this computer" beside the cloud's, and a folder chip
+  picks where it works; the send carries `localPlace` and wakes the runner.
+  A local chat lists only local models; a cloud chat only cloud ones.
+- **Move to cloud** above a local chat's composer: the app pushes the chat's
+  branch with the user's git, then the chat's next turn runs on a VM.
+- Key and folder changes reach the running runner in place; pairing and
+  unpairing replace it, and a replaced runner finishes its turns first.
+
+## Going live
+
+1. Apply `supabase/migrations/20261121120000_local_devices.sql`.
+2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
+   the web Worker (the Worker signs device identities when pairing).
+3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.
+4. Optional `YTIMESY_DEVICE_EDGE_URL`; defaults to `https://edge.ytimesy.com`
+   when `APP_URL` is ytimesy.com.
+
+## Testing
+
+- `src/server/jobs/device-turn-e2e.test.ts`: a device turn through the real
+  `runApiTurn` and edge routes, with a real worktree and shell.
+- `src/server/adapters/local-devices.sql.test.ts`: the migration on PGlite.
+- `HARNESS_DRIVE=1 node --import tsx packages/desktop/harness/local-serve.mts`:
+  the real desktop app paired through the real settings section, its runner
+  worker claiming and running a turn against the fake edge's real routes and
+  a scripted model; `HARNESS_APP=<packaged binary>` runs a packaged build.
+
 ## Cost
 
 A local step makes no model request to ytimesy. What it does send is a

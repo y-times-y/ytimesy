@@ -1,0 +1,96 @@
+import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
+import { z } from "zod";
+import { requireUser } from "#/server/auth/auth";
+import { requireSameOrigin } from "#/server/http";
+import {
+	chatPlacement,
+	LocalDevicesUnavailable,
+	localDevicesView,
+	moveChatToCloud,
+	pairLocalDevice,
+	removeLocalDevice,
+	renewLocalDevice,
+} from "#/server/services/local-devices";
+
+/** The page's message for a refusal the person can act on; the rest stays generic. */
+function readable(error: unknown): never {
+	if (error instanceof LocalDevicesUnavailable) throw new Error(error.message);
+	throw error;
+}
+
+/**
+ * The desktop app pairs this computer for local chats (docs/local-execution.md).
+ * Called by the signed-in page in the app; the identity goes straight to the
+ * app's keychain through the desktop bridge and is never shown.
+ */
+export const pairLocalDeviceFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z
+			.object({
+				name: z.string().trim().min(1).max(120),
+				platform: z.string().max(32).optional(),
+				version: z.string().max(64).optional(),
+			})
+			.strict()
+			.parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		return pairLocalDevice(user.id, data).catch(readable);
+	});
+
+/** A new identity for a paired computer, before the old one expires. */
+export const renewLocalDeviceFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z.object({ deviceId: z.uuid() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		return renewLocalDevice(user.id, data.deviceId).catch(readable);
+	});
+
+/** Settings › This computer: whether local chats are on, and the paired computers. */
+export const localDevicesFn = createServerFn({ method: "GET" }).handler(
+	async () => {
+		const user = await requireUser(getRequest().headers);
+		return localDevicesView(user.id);
+	},
+);
+
+export const removeLocalDeviceFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z.object({ deviceId: z.uuid() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		return { removed: await removeLocalDevice(user.id, data.deviceId) };
+	});
+
+/** Where a chat runs: the cloud, or a computer and a folder on it. */
+export const chatPlacementFn = createServerFn({ method: "GET" })
+	.validator((data: unknown) =>
+		z.object({ sessionId: z.uuid() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
+		const user = await requireUser(getRequest().headers);
+		return (
+			(await chatPlacement(user.id, data.sessionId)) ?? {
+				place: "cloud" as const,
+			}
+		);
+	});
+
+/** A local chat continues in the cloud (its branch was pushed by the app first). */
+export const moveChatToCloudFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z.object({ sessionId: z.uuid() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		return moveChatToCloud(user.id, data.sessionId);
+	});

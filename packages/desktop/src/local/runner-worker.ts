@@ -1,0 +1,81 @@
+/**
+ * This computer's local-chat runner (docs/local-execution.md), off the main
+ * process: it claims this device's turns from the edge and runs each with
+ * ytimesy's harness (src/server/jobs/device-runner.ts). Its identity, keys
+ * and folders come from the main process when it starts; the main process
+ * restarts it when they change. It reports its state back.
+ */
+import path from "node:path";
+import { parentPort, workerData } from "node:worker_threads";
+import type { LocalProvider } from "../../../../src/domain/local-route.ts";
+import {
+	type DeviceRunnerState,
+	startDeviceRunner,
+} from "../../../../src/server/jobs/device-runner.ts";
+
+export type RunnerWorkerData = {
+	readonly edgeUrl: string;
+	readonly identity: string;
+	readonly keys: Partial<Record<LocalProvider, string>>;
+	readonly folders: readonly string[];
+	readonly name: string;
+	readonly platform: string;
+	readonly version: string;
+	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	readonly pollMs?: number;
+};
+
+export type RunnerWorkerMessage =
+	| { readonly type: "state"; readonly state: DeviceRunnerState }
+	| { readonly type: "turn-failed" };
+
+/** What the main process sends: keys and folders change in place. */
+export type RunnerWorkerCommand =
+	| { readonly type: "wake" }
+	| { readonly type: "stop" }
+	| {
+			readonly type: "update";
+			readonly keys: Partial<Record<LocalProvider, string>>;
+			readonly folders: readonly string[];
+	  };
+
+const data = workerData as RunnerWorkerData;
+let keys = data.keys;
+let folders = new Set(data.folders.map((folder) => path.resolve(folder)));
+let failures = 0;
+
+const runner = startDeviceRunner({
+	edgeUrl: data.edgeUrl,
+	identity: data.identity,
+	logins: { apiKey: async (provider) => keys[provider] ?? null },
+	allowed: (folder) => folders.has(path.resolve(folder)),
+	name: data.name,
+	platform: data.platform,
+	version: data.version,
+	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
+	...(data.pollMs ? { pollMs: data.pollMs } : {}),
+	onState: (state) =>
+		parentPort?.postMessage({
+			type: "state",
+			state,
+		} satisfies RunnerWorkerMessage),
+});
+
+parentPort?.on("message", (message: RunnerWorkerCommand) => {
+	if (message?.type === "wake") runner.wake();
+	if (message?.type === "update") {
+		keys = message.keys;
+		folders = new Set(message.folders.map((folder) => path.resolve(folder)));
+		runner.wake();
+	}
+	// Running turns finish first; nothing new is claimed meanwhile.
+	if (message?.type === "stop") void runner.stop().then(() => process.exit(0));
+});
+
+process.on("unhandledRejection", () => {
+	failures++;
+	if (failures <= 20)
+		parentPort?.postMessage({
+			type: "turn-failed",
+		} satisfies RunnerWorkerMessage);
+});

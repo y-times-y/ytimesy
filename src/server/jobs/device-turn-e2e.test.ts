@@ -351,10 +351,6 @@ describe("a local chat's turn on this computer", () => {
 			],
 		});
 		const outcome = await s.run();
-		console.log(
-			"DBG stack",
-			dbCalls.stacks[0]?.split("\n").slice(0, 12).join("\n"),
-		);
 		expect(outcome).toBe("completed");
 		expect(s.edge.row.state).toBe("completed");
 		// The work is in the chat's worktree, committed on its own branch.
@@ -387,7 +383,6 @@ describe("a local chat's turn on this computer", () => {
 		expect(JSON.stringify(s.edge.row.items)).toContain("on this computer");
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
-		console.log("E2E device", s.requests.length, s.requests.join(" "));
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {

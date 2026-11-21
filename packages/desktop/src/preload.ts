@@ -54,5 +54,27 @@ if (appOrigin && window.location.origin === appOrigin) {
 			};
 		},
 	};
-	contextBridge.exposeInMainWorld("ytimesyDesktop", bridge);
+	const local: NonNullable<DesktopBridge["local"]> = {
+		status: () => ipcRenderer.invoke(CHANNELS.localStatus),
+		pair: (pairing) => ipcRenderer.invoke(CHANNELS.localPair, pairing),
+		unpair: () => ipcRenderer.invoke(CHANNELS.localUnpair),
+		setModelKey: (provider, key) =>
+			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
+		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),
+		removeFolder: (folder) =>
+			ipcRenderer.invoke(CHANNELS.localRemoveFolder, folder),
+		wake: () => ipcRenderer.send(CHANNELS.localWake),
+		pushChatBranch: (input) =>
+			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
+		onStatus: (listener) => {
+			const forward = (_event: unknown, state: unknown) => {
+				if (state && typeof state === "object") listener(state as never);
+			};
+			ipcRenderer.on(CHANNELS.localState, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.localState, forward);
+			};
+		},
+	};
+	contextBridge.exposeInMainWorld("ytimesyDesktop", { ...bridge, local });
 }
