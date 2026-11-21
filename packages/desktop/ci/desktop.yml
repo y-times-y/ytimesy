@@ -72,4 +72,7 @@ jobs:
             packages/desktop/release/*.exe
             packages/desktop/release/*.AppImage
             packages/desktop/release/*.deb
+            # Auto-update feed (src/updates.ts): served beside the installers.
+            packages/desktop/release/latest*.yml
+            packages/desktop/release/*.blockmap
           if-no-files-found: error

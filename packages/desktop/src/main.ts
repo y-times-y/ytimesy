@@ -19,6 +19,7 @@ import {
 	shell,
 	type WebContents,
 } from "electron";
+import { autoUpdater } from "electron-updater";
 import type { DesktopEventName } from "../../../src/domain/analytics.ts";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
@@ -33,6 +34,7 @@ import {
 	deepLinkTarget,
 } from "./navigation.ts";
 import { fixShellPath } from "./shell-path.ts";
+import { startUpdates, updateMenuLabel, updatesEnabled } from "./updates.ts";
 import {
 	fitToWorkArea,
 	keepOnScreen,
@@ -406,8 +408,12 @@ function openInApp(pathAndQuery: string) {
 	} else createWindow(target);
 }
 
+/** Auto-update (updates.ts); null where this run does not update itself. */
+let updates: ReturnType<typeof startUpdates> | null = null;
+
 function buildMenu() {
 	const mac = process.platform === "darwin";
+	const update = updates?.state();
 	const template: MenuItemConstructorOptions[] = [
 		...(mac ? [{ role: "appMenu" as const }] : []),
 		{
@@ -423,6 +429,17 @@ function buildMenu() {
 					accelerator: "CmdOrCtrl+Shift+L",
 					click: () => openInApp("/?settings=import"),
 				},
+				...(updates && update
+					? [
+							{ type: "separator" as const },
+							{
+								label: updateMenuLabel(update),
+								enabled:
+									update.kind !== "checking" && update.kind !== "downloading",
+								click: () => updates?.menuAction(),
+							},
+						]
+					: []),
 				{ type: "separator" },
 				mac ? { role: "close" } : { role: "quit" },
 			],
@@ -527,6 +544,22 @@ void app.whenReady().then(() => {
 		report: reportAppEvent,
 	});
 	app.on("before-quit", () => local.stop());
+	if (
+		updatesEnabled({
+			packaged: app.isPackaged,
+			env: process.env,
+			platform: process.platform,
+		})
+	)
+		updates = startUpdates({
+			updater: autoUpdater,
+			onState: () => buildMenu(),
+			report: reportAppEvent,
+			// Another feed (a staging channel; the update test).
+			...(process.env.YTIMESY_UPDATE_URL
+				? { feedUrl: process.env.YTIMESY_UPDATE_URL }
+				: {}),
+		});
 	buildMenu();
 	const link =
 		pendingLink ??
