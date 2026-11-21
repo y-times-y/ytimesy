@@ -378,6 +378,15 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// - the workspace is prepared by the edge's vm/ensure (box-runner
 		//   installs boxApiTurnWorkspace; this placeholder refuses).
 		subagentToolDeps: boxSubagentToolDeps(call),
+		subagentStepDeps: {
+			recordStep: (sessionId) =>
+				call("subagent", { dep: "recordStep", args: [sessionId] }),
+			descendantUsage: (userId, parentSessionId) =>
+				call("subagent", {
+					dep: "descendantUsage",
+					args: [userId, parentSessionId],
+				}),
+		},
 		// The edge lists the turn's MCP tools once and makes each call.
 		mcpTools: async () => {
 			// As in the Durable Object, MCP never fails a turn: a listing the

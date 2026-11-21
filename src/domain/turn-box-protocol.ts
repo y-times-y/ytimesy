@@ -127,6 +127,17 @@ export const finalizeRequest = z.object({
 	 * GitHub and Freestyle credentials.
 	 */
 	publish: z.boolean().optional(),
+	/**
+	 * A computer's helper turn: its report for its lead, made on the computer
+	 * before the turn settled. The edge files it (and wakes the lead) once
+	 * the turn is settled in this state.
+	 */
+	report: z
+		.object({
+			summary: z.string().min(1).max(200_000),
+			eventType: z.enum(["completed", "failed"]),
+		})
+		.optional(),
 });
 export const finalizeResponse = z.object({
 	state: z.enum(["completed", "failed", "cancelled"]).nullable(),
@@ -228,6 +239,10 @@ export const SUBAGENT_PORT_DEPS = [
 	"interrupt",
 	"stop",
 	"usageWindowsOpen",
+	// A helper's own turn (a local chat's helper on its computer): its step
+	// count and its descendants' token use for its budget.
+	"recordStep",
+	"descendantUsage",
 ] as const;
 export type SubagentPortDep = (typeof SUBAGENT_PORT_DEPS)[number];
 

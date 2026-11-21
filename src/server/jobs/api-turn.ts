@@ -575,6 +575,21 @@ async function runApiTurnAttempt(
 		subagentMemory,
 		withPushResultNotices,
 	} = ports;
+	// A helper's report on a box reads its family and saves its fork record
+	// through the edge (the same operations as its agent tools).
+	const reportDeps = ports.subagentToolDeps
+		? {
+				...(ports.subagentToolDeps.ancestors
+					? { ancestors: ports.subagentToolDeps.ancestors }
+					: {}),
+				...(ports.subagentToolDeps.tree
+					? { tree: ports.subagentToolDeps.tree }
+					: {}),
+				...(ports.subagentToolDeps.mergeFork
+					? { mergeFork: ports.subagentToolDeps.mergeFork }
+					: {}),
+			}
+		: undefined;
 	const abort = new AbortController();
 	// The executor's step budget and turn deadline abort with a TimeoutError.
 	const stopForDeadline = () =>
@@ -2517,6 +2532,7 @@ async function runApiTurnAttempt(
 						session: owner,
 						items,
 						messages: history,
+						...(ports.subagentStepDeps ? { deps: ports.subagentStepDeps } : {}),
 						onFinalStep: () => {
 							checkerFinal = true;
 						},
@@ -3354,6 +3370,56 @@ async function runApiTurnAttempt(
 				ySquaredId: projectY.ySquaredId,
 				waitingOn,
 			});
+		const helperReports = !!owner.parentSessionId && !isSideChat(owner);
+		const completedReport = async () => {
+			const finalText = items
+				.slice(lastUser + 1)
+				.filter((item) => item.kind === "agentMessage")
+				.map((item) => item.text)
+				.join("\n");
+			return await subagentReport({
+				machines: unscopedMachines,
+				session: owner as AgentSessionRecord,
+				items,
+				outcome: "finished",
+				text: `${finalText.slice(-9000) || "(no final report)"}${
+					owner.agentRole === "checker" && hasCheckerFinalNotice(messages)
+						? `\n${CHECKER_FORCED_FINAL_MARK}`
+						: ""
+				}`,
+				roleModels: fusionRoleModels,
+				thinLead: fusionThinLead,
+				applyToThread: yVariant,
+				...(evaluation || reportDeps
+					? {
+							deps: {
+								...reportDeps,
+								...(evaluation
+									? {
+											chargeUsage: (usage: ApiTokenUsage, key: string) =>
+												recordEvaluationUsage(
+													evaluation as EvaluationRun,
+													`${turn.id}:${key}`,
+													usage,
+												),
+										}
+									: {}),
+							},
+						}
+					: {}),
+			});
+		};
+		// A computer's port calls end with its turn: its helper's report
+		// (made from its own checkout) is saved before, and the edge files it
+		// once the turn is settled.
+		const reportedEarly = !!ports.reportBeforeFinalize && helperReports;
+		if (reportedEarly)
+			await saveAgentTaskResultAndEvent({
+				sessionId: owner.id,
+				turnId: turn.id,
+				eventType: "completed",
+				summary: await completedReport(),
+			});
 		const saved = await timed("turn:finalize", () =>
 			finalizeApiTurn(turn, "completed", items),
 		);
@@ -3395,43 +3461,13 @@ async function runApiTurnAttempt(
 				"Completed turn saved, but its project report needs recovery.",
 			);
 		});
-		if (owner.parentSessionId && !isSideChat(owner)) {
-			const finalText = items
-				.slice(lastUser + 1)
-				.filter((item) => item.kind === "agentMessage")
-				.map((item) => item.text)
-				.join("\n");
+		if (helperReports && !reportedEarly) {
 			const eventId = await saveAgentTaskResultAndEvent({
 				sessionId: owner.id,
 				turnId: turn.id,
 				eventType: "completed",
 				// Only subagents reach here: a role-less child is refused above.
-				summary: await subagentReport({
-					machines: unscopedMachines,
-					session: owner as AgentSessionRecord,
-					items,
-					outcome: "finished",
-					text: `${finalText.slice(-9000) || "(no final report)"}${
-						owner.agentRole === "checker" && hasCheckerFinalNotice(messages)
-							? `\n${CHECKER_FORCED_FINAL_MARK}`
-							: ""
-					}`,
-					roleModels: fusionRoleModels,
-					thinLead: fusionThinLead,
-					applyToThread: yVariant,
-					...(evaluation
-						? {
-								deps: {
-									chargeUsage: (usage: ApiTokenUsage, key: string) =>
-										recordEvaluationUsage(
-											evaluation as EvaluationRun,
-											`${turn.id}:${key}`,
-											usage,
-										),
-								},
-							}
-						: {}),
-				}),
+				summary: await completedReport(),
 			});
 			if (eventId) await enqueueAgentTaskEvent(eventId).catch(() => {});
 		}
@@ -3817,6 +3853,46 @@ async function runApiTurnAttempt(
 			(abort.signal.aborted && !timedOut && !heartbeatFailed && !progressFailed)
 				? "cancelled"
 				: "failed";
+		const failedReport = async () => {
+			return subagentSession
+				? await subagentReport({
+						machines: unscopedMachines,
+						session: subagentSession,
+						items,
+						outcome:
+							error instanceof SubagentBudgetExhausted
+								? "budget exhausted"
+								: "failed",
+						roleModels: fusionRoleModels,
+						thinLead: fusionThinLead,
+						applyToThread: yVariant,
+						...(reportDeps ? { deps: reportDeps } : {}),
+						text: [
+							failureMessage,
+							items
+								.filter((item) => item.kind === "agentMessage")
+								.map((item) => item.text)
+								.join("\n")
+								.slice(-6000),
+						]
+							.filter(Boolean)
+							.join("\n\n"),
+					}).catch(() => failureMessage)
+				: failureMessage;
+		};
+		const earlyFailure =
+			ports.reportBeforeFinalize &&
+			settledState === "failed" &&
+			!sideConversation
+				? await failedReport()
+				: undefined;
+		if (earlyFailure !== undefined)
+			await saveAgentTaskResultAndEvent({
+				sessionId: turn.session_id,
+				turnId: turn.id,
+				eventType: "failed",
+				summary: earlyFailure,
+			});
 		// Tool calls of the cut-off step are not in the last checkpoint; the next
 		// turn closes them with stand-in results instead of forgetting them.
 		const saved = await (failedAttempt?.inFlight
@@ -3837,33 +3913,10 @@ async function runApiTurnAttempt(
 				fusionLead,
 				saved === "cancelled" ? "Main was stopped" : "Main's turn failed",
 			).catch(() => {});
-		if (saved === "failed" && !sideConversation) {
+		if (saved === "failed" && !sideConversation && earlyFailure === undefined) {
 			// A subagent still reports: what it said so far and, for a writer,
 			// the partial patch (its work in progress is committed for it).
-			const summary = subagentSession
-				? await subagentReport({
-						machines: unscopedMachines,
-						session: subagentSession,
-						items,
-						outcome:
-							error instanceof SubagentBudgetExhausted
-								? "budget exhausted"
-								: "failed",
-						roleModels: fusionRoleModels,
-						thinLead: fusionThinLead,
-						applyToThread: yVariant,
-						text: [
-							failureMessage,
-							items
-								.filter((item) => item.kind === "agentMessage")
-								.map((item) => item.text)
-								.join("\n")
-								.slice(-6000),
-						]
-							.filter(Boolean)
-							.join("\n\n"),
-					}).catch(() => failureMessage)
-				: failureMessage;
+			const summary = await failedReport();
 			const eventId = await saveAgentTaskResultAndEvent({
 				sessionId: turn.session_id,
 				turnId: turn.id,

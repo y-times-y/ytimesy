@@ -66,6 +66,8 @@ export async function fakeEdge(
 		deviceSeen: 0,
 		reserveOk: true,
 		now: 1_000_000,
+		/** What the last finalize carried (a computer's helper report). */
+		finalized: null as null | { state: string; report?: unknown },
 		/** In-memory handlers of the turn ports (an op with none answers 501). */
 		ports: {} as Partial<
 			Record<
@@ -145,6 +147,10 @@ export async function fakeEdge(
 		},
 		finalize: async (turn, input) => {
 			calls.push("finalize");
+			state.finalized = {
+				state: input.state,
+				...(input.report ? { report: input.report } : {}),
+			};
 			// Like finalizeApiTurn's SQL: a turn asked to stop still finalizes (as
 			// cancelled); only a lease that moved, or a settled turn, is refused.
 			if (

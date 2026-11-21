@@ -8,9 +8,12 @@ import { subagentToolDefaultDeps } from "../services/subagent-tools";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import {
 	type AgentSessionRecord,
+	agentSessionAncestorMetadata,
 	agentSessionMetadataForOwner,
 	descendantAgentSessionMetadata,
+	descendantTokenUsageItemsForOwner,
 } from "./agent-sessions";
+import { recordSubagentStep } from "./subagents";
 import type { ApiTurn } from "./api-turns";
 
 /**
@@ -29,11 +32,18 @@ export type TurnBoxSubagentDeps = {
 	readonly machines?: () => WorkspaceMachines;
 	/** Test hook: the deps the box's calls end in (default: the product's). */
 	readonly run?: typeof subagentToolDefaultDeps;
+	/** Test hooks: the turn chat's parents, a step's count, descendants' usage. */
+	readonly ancestors?: typeof agentSessionAncestorMetadata;
+	readonly recordStep?: typeof recordSubagentStep;
+	readonly descendantUsage?: typeof descendantTokenUsageItemsForOwner;
 	/** Test hook: the chat and its helpers (default: read from the database). */
 	readonly family?: (
 		turn: ApiTurn,
 	) => Promise<readonly Omit<AgentSessionRecord, "items">[]>;
 };
+
+/** A chat's parents read for a tree, nearest first: deeper than any helper chain. */
+const MAX_TREE_DEPTH = 16;
 
 const text = (value: unknown, op: string, max = 8_192) => {
 	if (typeof value !== "string" || !value || value.length > max)
@@ -96,8 +106,31 @@ export async function subagentPort(
 	switch (dep) {
 		case "ancestors":
 			return run.ancestors(ownUser(args[0]), (await ownChat(args[1])).id);
-		case "tree":
-			return run.tree(ownUser(args[0]), (await ownChat(args[1])).id);
+		case "tree": {
+			// A helper reports to its lead, whose tree it is in: the tree of the
+			// turn's chat, of a helper below it, or of one of its parents.
+			const userId = ownUser(args[0]);
+			const id = text(args[1], `${dep}:session`, 128);
+			if (!(await loadFamily()).some((entry) => entry.id === id)) {
+				const parents = await (deps.ancestors ?? agentSessionAncestorMetadata)(
+					user,
+					turn.session_id,
+					MAX_TREE_DEPTH,
+				);
+				if (!parents.some((entry) => entry.id === id))
+					throw new TurnBoxPortForbidden(`${dep}:session`);
+			}
+			return run.tree(userId, id);
+		}
+		case "recordStep":
+			return (deps.recordStep ?? recordSubagentStep)(
+				(await ownChat(args[0])).id,
+			);
+		case "descendantUsage":
+			return (deps.descendantUsage ?? descendantTokenUsageItemsForOwner)(
+				ownUser(args[0]),
+				(await ownChat(args[1])).id,
+			);
 		case "itemsOfKinds": {
 			const kinds = args[2];
 			if (

@@ -1,5 +1,8 @@
 import type { HarnessVariant } from "#/domain/harness-variant";
-import type { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
+import type {
+	agentSessionMetadataForOwner,
+	descendantTokenUsageItemsForOwner,
+} from "../adapters/agent-sessions";
 import type { completedLifecycleContinuations } from "../adapters/agent-task-command-receipts";
 import type {
 	releaseHeldAgentTaskEvents,
@@ -52,7 +55,10 @@ import type {
 	saveSessionDerivedValue,
 } from "../adapters/prepared-checkout";
 import type { injectServerPeerMessages } from "../adapters/server-peer-inbox";
-import type { subagentAncestors } from "../adapters/subagents";
+import type {
+	recordSubagentStep,
+	subagentAncestors,
+} from "../adapters/subagents";
 import type { readVerificationBaseline } from "../adapters/turn-verification";
 import type { noteUserHub } from "../adapters/user-hub-notes";
 import type { projectYMode } from "../adapters/y-mode";
@@ -193,6 +199,20 @@ export interface TurnPorts {
 	 * where the tools call them directly.
 	 */
 	readonly subagentToolDeps?: Partial<SubagentToolDeps>;
+	/**
+	 * Set on a box: a helper's own turn counts its steps and reads its
+	 * descendants' usage (its budget) through the edge too. Unset in the
+	 * Durable Object, where guardSubagentStep reads the database.
+	 */
+	/**
+	 * Set on a computer: its port calls end when its turn is settled, so a
+	 * helper's report is saved before finalize (the edge files it after).
+	 */
+	readonly reportBeforeFinalize?: boolean;
+	readonly subagentStepDeps?: {
+		readonly recordStep: typeof recordSubagentStep;
+		readonly descendantUsage: typeof descendantTokenUsageItemsForOwner;
+	};
 	/**
 	 * Set on a box: the turn's MCP tools, listed and called by the edge
 	 * (turn-box-mcp-port.ts), so no server credential reaches the box. Unset

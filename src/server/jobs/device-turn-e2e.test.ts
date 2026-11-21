@@ -167,6 +167,12 @@ async function scenario(input: {
 	allowed?: (folder: string) => boolean;
 	env?: Record<string, string>;
 	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
+	/** Sees each port call the turn makes (op and arguments). */
+	onPort?: (op: string, args: unknown) => void;
+	/** The helper's parents (the lead first), as the edge answers. */
+	ancestors?: unknown[];
+	/** The chat as the edge describes it (a helper's role, fork, parent). */
+	owner?: Record<string, unknown>;
 	/** What the edge answers for the chat's project secrets. */
 	secrets?: {
 		secrets: { name: string; kind: string; value: string }[];
@@ -210,9 +216,9 @@ async function scenario(input: {
 		taskBranch: null,
 		createdAt: "",
 		updatedAt: "",
+		...input.owner,
 	};
 	const defaults: Record<string, unknown> = {
-		sessionAncestors: [],
 		importedSessions: [],
 		lifecycleContinuations: [],
 		pluginSkillIndex: [],
@@ -225,8 +231,30 @@ async function scenario(input: {
 		savedCanvasRevision: 2,
 		deviceProjectSecrets: input.secrets ?? { secrets: [], names: [] },
 		deviceMarkPushRequested: true,
+		sessionAncestors: input.ancestors ?? [],
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
+	// The helper operations (subagent-tools deps) the edge answers.
+	ports.subagent = async (args: { dep: string; args: unknown[] }) => {
+		input.onPort?.("subagent", args);
+		if (args.dep === "ancestors") return input.ancestors ?? [];
+		// The lead's tree: the lead (the last ancestor) and this helper.
+		if (args.dep === "tree")
+			return input.ancestors?.length
+				? [
+						{
+							...owner,
+							agentRole: null,
+							agentFork: null,
+							...(input.ancestors.at(-1) as object),
+						},
+						owner,
+					]
+				: [];
+		if (args.dep === "recordStep") return { steps: 1, budget: null };
+		if (args.dep === "descendantUsage") return [];
+		return null;
+	};
 	// The edge records a refused push as the cloud's proxy does (a row).
 	ports.deviceRefusedPush = async (args: Record<string, string>) => ({
 		id: "55555555-5555-4555-8555-555555555555",
@@ -523,6 +551,103 @@ describe("a local chat's turn on this computer", () => {
 				encoding: "utf8",
 			}).trim(),
 		).toBe(before);
+	}, 60_000);
+
+	it("runs a writer helper of a local chat in its fork, and hands its work to the lead", async () => {
+		const { forkWriterWorkspace } = await import("../services/subagent-writer");
+		const { ensureChatWorktree } = await import("./device-workspace");
+		const {
+			localWorkspaceDirectory,
+			localWorkspaceId,
+			localWorkspaceMachines,
+		} = await import("./local-workspace-machines");
+		const env = {
+			...process.env,
+			GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+			GIT_CONFIG_NOSYSTEM: "1",
+		};
+		const LEAD = "99999999-9999-4999-8999-999999999999";
+		const lead = await ensureChatWorktree(repo, LEAD, env);
+		fs.writeFileSync(path.join(lead.directory, "wip.txt"), "lead's wip\n");
+		const fork = await forkWriterWorkspace({
+			machines: localWorkspaceMachines({
+				env,
+				shimDirectory: path.join(base, "bin"),
+			}),
+			parentVm: localWorkspaceId(lead.directory),
+			slug: "ytimesy-ag-writer1",
+		});
+		const subagentCalls: string[] = [];
+		const merged: unknown[] = [];
+		const s = await scenario({
+			owner: {
+				parentSessionId: LEAD,
+				providerRef: fork.vm,
+				agentRole: "writer",
+				taskPlacement: "fork",
+				taskAccess: "read_write",
+				taskState: "working",
+				agentFork: {
+					vmId: fork.vm,
+					sourceVmId: localWorkspaceId(lead.directory),
+					base: fork.base,
+					parentHead: fork.parentHead,
+				},
+			},
+			ancestors: [
+				{ id: LEAD, providerRef: null, parentSessionId: null, title: "Lead" },
+			],
+			model: [
+				{
+					tool: "bash",
+					input: { command: "echo parsed > parser.txt && cat wip.txt" },
+				},
+				{ text: "Wrote parser.txt." },
+			],
+			onPort: (op, args) => {
+				if (op !== "subagent") return;
+				const call = args as { dep: string; args: unknown[] };
+				subagentCalls.push(call.dep);
+				if (call.dep === "mergeFork") merged.push(call.args[1]);
+			},
+		});
+		expect(await s.run()).toBe("completed");
+		// The computer never reached a database: the step count, the report's
+		// family reads and the fork record went through the edge.
+		expect(dbCalls.stacks).toEqual([]);
+		expect(subagentCalls).toEqual(
+			expect.arrayContaining(["recordStep", "ancestors", "tree", "mergeFork"]),
+		);
+		// The helper worked in its own fork, which saw the lead's work so far;
+		// the lead's checkout is untouched until it applies the patch.
+		expect(
+			fs.readFileSync(
+				path.join(localWorkspaceDirectory(fork.vm) ?? "", "parser.txt"),
+				"utf8",
+			),
+		).toBe("parsed\n");
+		expect(fs.existsSync(path.join(lead.directory, "parser.txt"))).toBe(false);
+		// Its patch was handed to the lead's checkout and recorded.
+		const record = merged[0] as {
+			patch: { files: string[]; path: string; ref: string } | null;
+			patchError: string | null;
+		};
+		expect(record.patchError).toBeNull();
+		expect(record.patch?.files).toEqual(["parser.txt"]);
+		// The lead's repository holds the helper's work as a ref.
+		const shown = execFileSync(
+			"git",
+			["show", `${record.patch?.ref}:parser.txt`],
+			{ cwd: lead.directory, env, encoding: "utf8" },
+		);
+		expect(shown).toBe("parsed\n");
+		// The report went with finalize, for the edge to file for the lead.
+		const finalized = s.edge.state.finalized as {
+			state: string;
+			report?: { summary: string; eventType: string };
+		};
+		expect(finalized.report?.eventType).toBe("completed");
+		expect(finalized.report?.summary).toContain("parser.txt");
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {

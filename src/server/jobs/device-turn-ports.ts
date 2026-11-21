@@ -9,8 +9,9 @@ import {
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import { withLocalParentVms } from "./device-workspace";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
-import { TurnBoxLeaseLost, type TurnBoxTurnSession } from "./turn-box-client";
+import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
 import type { TurnPorts } from "./turn-ports";
 
@@ -185,6 +186,33 @@ export async function deviceTurnPorts(
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,
+		// A helper's report goes with finalize: the edge files it after.
+		reportBeforeFinalize: true,
+		saveAgentTaskResultAndEvent: async (task) => {
+			const summary = task.summary.trim();
+			if (summary)
+				session.reportAtFinalize = {
+					summary: summary.slice(0, 200_000),
+					eventType: task.eventType,
+				};
+			return null;
+		},
+		subagentToolDeps: {
+			...box.subagentToolDeps,
+			// A local parent's VM is its worktree on this computer.
+			ancestors: async (userId, sessionId) => {
+				const list = await (
+					box.subagentToolDeps?.ancestors ??
+					(() => {
+						throw new Error("subagent.ancestors is unavailable");
+					})
+				)(userId, sessionId);
+				const { folder } = (await session.port("devicePlacement", {})) as {
+					folder: string | null;
+				};
+				return withLocalParentVms(folder, list);
+			},
+		},
 		// Values from the edge, for this chat's project, kept in memory and
 		// given to the commands; nothing is written to this computer's disk.
 		loadAgentProjectSecrets: async () => {
@@ -258,15 +286,10 @@ export async function deviceTurnPorts(
 		hasManagedCodexAuth: (async () =>
 			false) as unknown as TurnPorts["hasManagedCodexAuth"],
 		deferredApiTurnWorkspace: workspace,
-		// A failed turn reports its result after it was settled, when the
-		// edge no longer accepts the lease: nothing waits for it on a device.
-		saveAgentTaskResultAndEvent: async (result) =>
-			box.saveAgentTaskResultAndEvent(result).catch((error: unknown) => {
-				if (error instanceof TurnBoxLeaseLost) return null;
-				throw error;
-			}),
 		commitSessionTurn: async (owner) => {
-			if (!prepared) return undefined;
+			// A helper's work reaches its lead as its patch and ref (a writer)
+			// or not at all (a reader in the lead's checkout): never committed here.
+			if (!prepared || owner.parentSessionId) return undefined;
 			const committed = await input.commit(
 				prepared,
 				owner.title?.trim() || "ytimesy local chat",
