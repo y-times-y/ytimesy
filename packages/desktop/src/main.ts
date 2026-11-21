@@ -19,6 +19,7 @@ import {
 	shell,
 	type WebContents,
 } from "electron";
+import type { DesktopEventName } from "../../../src/domain/analytics.ts";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
@@ -98,6 +99,19 @@ app.on("open-url", (event, link) => {
 	else pendingLink = link;
 });
 
+// ---- what the app reports ---------------------------------------------------
+
+/**
+ * Events the app itself saw, kept until an app page listens (onAppEvent) and
+ * then handed to it: the page sends them to analytics under the user's
+ * consent. The app has no tracker of its own. Bounded, oldest dropped.
+ */
+const pendingAppEvents: DesktopEventName[] = [];
+function reportAppEvent(name: DesktopEventName) {
+	pendingAppEvents.push(name);
+	if (pendingAppEvents.length > 50) pendingAppEvents.shift();
+}
+
 // ---- the window ------------------------------------------------------------
 
 function offlinePage(target: string) {
@@ -164,9 +178,16 @@ function createWindow(target = APP_ORIGIN) {
 			// -3 is an aborted load (a new navigation replaced it).
 			if (!isMainFrame || code === -3) return;
 			if (url.startsWith("file:")) return;
+			reportAppEvent("offline_shown");
 			void window.loadURL(offlinePage(url || APP_ORIGIN));
 		},
 	);
+	// A crashed page (out of memory, a renderer bug) comes back on its own.
+	window.webContents.on("render-process-gone", (_event, details) => {
+		if (details.reason === "clean-exit") return;
+		reportAppEvent("page_crashed");
+		if (!window.isDestroyed()) window.webContents.reload();
+	});
 	void window.loadURL(target);
 	return window;
 }
@@ -283,6 +304,12 @@ function validRequest(value: unknown): HandoffRequest {
 
 function registerBridge() {
 	const job = { api: APP_ORIGIN, version: APP_VERSION };
+	ipcMain.on(CHANNELS.appEvent, (event) => {
+		const url = event.senderFrame?.url;
+		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
+		for (const name of pendingAppEvents.splice(0))
+			event.sender.send(CHANNELS.appEvent, name);
+	});
 	ipcMain.handle(CHANNELS.listSessions, (event) => {
 		fromApp(event);
 		return runWorker({ ...job, kind: "list" });

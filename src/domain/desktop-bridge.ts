@@ -9,6 +9,7 @@
  * by ytimesy, the app is installed), so the page checks `version` and every
  * field added later is optional.
  */
+import type { DesktopEventName } from "./analytics";
 import type { LocalAgent } from "./local-import-view";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
@@ -136,6 +137,12 @@ export interface DesktopBridge {
 	cancelHandoff(code: string): Promise<HandoffResult>;
 	/** Progress lines while a hand-off runs; returns the unsubscribe. */
 	onHandoffProgress(listener: (line: string) => void): () => void;
+	/**
+	 * What the app itself saw (offline page shown, a crashed page, the local
+	 * runner's state), for the page to send to analytics under the user's own
+	 * consent: the app has no tracker of its own. Absent in older apps.
+	 */
+	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
 }
 
 declare global {

@@ -17,12 +17,17 @@ export type TurnAnalyticsSession = {
 	readonly harness: string;
 	readonly parentSessionId: string | null;
 	readonly taskAccess: string | null;
+	/** Where the turn runs (the turn's executor): a device is a local chat's computer. */
+	readonly executor?: string | null;
 };
 
 function turnProperties(session: TurnAnalyticsSession) {
 	return {
 		runtime: session.harness === "codex" ? "codex" : "api",
 		role: analyticsAgentRole(session),
+		...(session.executor
+			? { place: session.executor === "device" ? "device" : "cloud" }
+			: {}),
 	} as const;
 }
 

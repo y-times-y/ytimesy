@@ -36,6 +36,27 @@ app. Every other site opens in your browser. File, `javascript:` and unknown
 links are refused. Electron fuses disable `ELECTRON_RUN_AS_NODE`,
 `NODE_OPTIONS` and the inspector in packaged builds.
 
+## Telemetry
+
+The same PostHog project as the web app, under the same consent rules (the
+EU/UK opt-in, Do Not Track, the replay choice). The app has no tracker of its
+own:
+
+- Every event the page sends says where it came from: `client: web`, or
+  `client: desktop` with `desktop_version` and `desktop_os` (nothing else
+  about the computer). They are added where outgoing events are filtered
+  (`analyticsClientContext`, `src/features/analytics/client.ts`).
+- `desktop_opened`, once per page load in the app.
+- `desktop_event` (`offline_shown`, `page_crashed`, and the local runner's
+  states): seen by the main process, kept until the page listens
+  (`onAppEvent`), then sent by the page, so consent applies to them too.
+- `local_handoff_finished` (`done`, `error`, `cancelled`, and the agent).
+- Server `turn_started` / `turn_finished` carry `place: cloud | device`, so
+  local chats (docs/local-execution.md) compare with cloud ones.
+
+No path, file name, prompt, key or session content is ever sent: every
+property is checked against its event's schema (`src/domain/analytics.ts`).
+
 ## Develop
 
 ```sh

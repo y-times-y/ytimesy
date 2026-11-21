@@ -35,3 +35,23 @@ it("marks <html> before the first paint only in a desktop app it understands", (
 	expect(older.has("data-desktop")).toBe(false);
 	expect(desktopBridge()).toBeNull();
 });
+
+it("tags analytics with the desktop app's version and OS only", async () => {
+	const { analyticsClientContext } = await import("./analytics");
+	expect(analyticsClientContext(null)).toEqual({ client: "web" });
+	expect(
+		analyticsClientContext({ appVersion: "0.1.0", platform: "darwin" }),
+	).toEqual({
+		client: "desktop",
+		desktop_version: "0.1.0",
+		desktop_os: "darwin",
+	});
+	// Anything unexpected is not passed through.
+	expect(
+		analyticsClientContext({ appVersion: "x <script>", platform: "plan9" }),
+	).toEqual({
+		client: "desktop",
+		desktop_version: "unknown",
+		desktop_os: "other",
+	});
+});

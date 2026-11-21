@@ -17,6 +17,7 @@ import {
 	sessionMeta,
 	sessionTitle,
 } from "#/domain/desktop-handoff";
+import { captureAnalytics } from "../analytics/client";
 import { LocalAgentMark } from "./local-agent-mark";
 import "./desktop-handoff.css";
 
@@ -116,6 +117,10 @@ export function DesktopHandoff({
 					code,
 				});
 			case "done":
+				captureAnalytics("local_handoff_finished", {
+					outcome: "done",
+					agent: session.agent,
+				});
 				return setPhase({
 					kind: "done",
 					openUrl: result.done.openUrl,
@@ -124,6 +129,10 @@ export function DesktopHandoff({
 			case "cancelled":
 				return list();
 			case "error":
+				captureAnalytics("local_handoff_finished", {
+					outcome: "error",
+					agent: session.agent,
+				});
 				return setPhase({
 					kind: "error",
 					error: result.error,
@@ -188,6 +197,7 @@ export function DesktopHandoff({
 	/** Back to the list: an import that was only planned is cancelled. */
 	const back = (code?: string) => {
 		if (code) {
+			captureAnalytics("local_handoff_finished", { outcome: "cancelled" });
 			void bridge.cancelHandoff(code).catch(() => {});
 			onImport(null);
 		}
