@@ -30,7 +30,10 @@ import { subscriptionFetch } from "./codex-subscription-transport";
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
-import { afterBoxTurnSettled } from "./turn-box-edge-work";
+import {
+	afterBoxTurnSettled,
+	afterDeviceTurnSettled,
+} from "./turn-box-edge-work";
 import { turnBoxPort } from "./turn-box-port-handlers";
 import {
 	registerTurnRunnerBox,
@@ -138,6 +141,15 @@ export function createTurnBoxEdgeOps(
 							publish: input.publish === true,
 						},
 						{ machines },
+					);
+				if (saved && turn.executor === "device")
+					await afterDeviceTurnSettled(
+						turn,
+						{
+							state: saved,
+							...(input.report ? { report: input.report } : {}),
+						},
+						machines ? { machines } : {},
 					);
 				return saved;
 			}),

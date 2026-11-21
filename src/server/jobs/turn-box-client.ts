@@ -308,6 +308,10 @@ export class TurnBoxTurnSession {
 	private grantToken: string;
 	/** Set when the edge committed changes it must still push at finalize. */
 	publishAfterFinalize = false;
+	/** A helper's report, sent with finalize (a computer's turn). */
+	reportAtFinalize:
+		| { summary: string; eventType: "completed" | "failed" }
+		| undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
 	private renewedAt = Number.NEGATIVE_INFINITY;
 	/** The state this box last checkpointed: the turn's own history, kept so a step boundary needs no read. */
@@ -569,6 +573,7 @@ export class TurnBoxTurnSession {
 			items,
 			messages,
 			...(this.publishAfterFinalize ? { publish: true } : {}),
+			...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
 		});
 		const body = (await response.json()) as { state?: typeof state };
 		this.socket?.close();

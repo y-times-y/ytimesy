@@ -8,7 +8,10 @@ import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { LocalCommit } from "./device-turn-ports";
-import { localWorkspaceId } from "./local-workspace-machines";
+import {
+	localWorkspaceDirectory,
+	localWorkspaceId,
+} from "./local-workspace-machines";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 
 const run = promisify(execFile);
@@ -171,6 +174,75 @@ export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 }
 
 /**
+ * Where a helper (subagent) of a local chat works on this computer: a
+ * writer in its fork (a worktree beside its lead's, named by its machine id),
+ * a reader in its lead's checkout. Null for the chat itself. Only a worktree
+ * of the chat's own repository is accepted.
+ */
+async function helperCheckout(
+	folder: string,
+	owner: {
+		readonly id: string;
+		readonly parentSessionId?: string | null;
+		readonly providerRef?: string | null;
+		readonly taskPlacement?: string | null;
+	},
+	env?: NodeJS.ProcessEnv,
+) {
+	if (!owner.parentSessionId) return null;
+	const repository = path.resolve(
+		await git(folder, ["rev-parse", "--show-toplevel"], env),
+	);
+	const commonDir = async (directory: string) =>
+		path.resolve(
+			directory,
+			await git(directory, ["rev-parse", "--git-common-dir"], env),
+		);
+	const expected = await commonDir(repository);
+	const ours = async (directory: string) =>
+		fs.existsSync(directory) &&
+		(await commonDir(directory).catch(() => "")) === expected;
+	const fork = localWorkspaceDirectory(owner.providerRef);
+	if (fork) {
+		if (!(await ours(fork)))
+			throw new LocalFolderRefused(
+				"This helper's copy of the chat's checkout is not on this computer.",
+			);
+		return fork;
+	}
+	// A reader shares its lead's checkout (read-only, as on a VM).
+	const lead = chatWorktreePlace(repository, owner.parentSessionId).directory;
+	if (owner.taskPlacement === "shared" && (await ours(lead))) return lead;
+	return null;
+}
+
+/**
+ * A local chat's parents as its helper's tools and report read them: a
+ * local chat has no cloud VM, so a parent's VM is its worktree here (where
+ * a writer's patch is handed back). A parent with no worktree here, or
+ * already a local VM, is left as it is.
+ */
+export async function withLocalParentVms<
+	T extends { readonly id: string; readonly providerRef?: string | null },
+>(
+	folder: string | null,
+	ancestors: readonly T[],
+	env?: NodeJS.ProcessEnv,
+): Promise<T[]> {
+	if (!folder) return [...ancestors];
+	const repository = path.resolve(
+		await git(folder, ["rev-parse", "--show-toplevel"], env),
+	);
+	return ancestors.map((ancestor) => {
+		if (localWorkspaceDirectory(ancestor.providerRef)) return ancestor;
+		const directory = chatWorktreePlace(repository, ancestor.id).directory;
+		return fs.existsSync(directory)
+			? { ...ancestor, providerRef: localWorkspaceId(directory) }
+			: ancestor;
+	});
+}
+
+/**
  * `deferredApiTurnWorkspace` for a device's turn: the chat's folder comes
  * from the edge (`devicePlacement`) and must be one the user picked on this
  * computer (`allowed`): a chat placed anywhere else is refused, so nobody
@@ -200,7 +272,10 @@ export function deviceApiTurnWorkspace(input: {
 				throw new LocalFolderRefused(
 					"This computer did not pick this chat's folder. Start local chats from the desktop app on this computer.",
 				);
-			const worktree = await ensureChatWorktree(folder, owner.id, input.env);
+			const directory = await helperCheckout(folder, owner, input.env);
+			const worktree = directory
+				? { directory }
+				: await ensureChatWorktree(folder, owner.id, input.env);
 			return {
 				machines,
 				vm: localWorkspaceId(worktree.directory),
