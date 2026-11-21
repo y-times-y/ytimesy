@@ -14,11 +14,17 @@
 // computer stays "ready" without claiming turns.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+	createServer as createHttpServer,
+	type IncomingMessage,
+} from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { gunzipSync } from "node:zlib";
 import { _electron, type Page } from "playwright-core";
 import { generateTurnBoxKeyPair } from "../src/domain/turn-box-grant";
 import { FIRST_PAINT_CHATS } from "./first-paint/fixtures";
@@ -159,10 +165,13 @@ Object.assign(process.env, {
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
 	YTIMESY_LOCAL_DEVICES: "*",
+	// Every send opens the machine provider's client (runWithMachines); a
+	// local chat never calls it, so a placeholder key is enough here.
+	FREESTYLE_API_KEY: "desktop-preview-unused",
 	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
 	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,
-	// No edge in this preview: the app's runner finds it offline and waits.
-	YTIMESY_DEVICE_EDGE_URL: "http://127.0.0.1:9/",
+	// The device API is served by this script (below), over this database.
+	YTIMESY_DEVICE_EDGE_URL: `http://127.0.0.1:${Number(values.port) + 100}`,
 });
 const workerEnv = Object.entries(process.env).filter(
 	([key, value]) =>
@@ -190,6 +199,167 @@ await writeFile(join(repo, "README.md"), "# parser\n");
 git("add", ".");
 git("commit", "--quiet", "-m", "first");
 
+// ---- the edge's device API and a scripted model, in this process ----------
+// The edge's real box routes over the real database adapter (what the
+// deployed edge runs, minus its Durable Object: the runner works without the
+// progress socket), and an Anthropic Messages stream in place of the
+// provider, so a local chat runs end to end with nothing hosted.
+const edgePort = Number(values.port) + 100;
+const { routeTurnBoxEdge } = await import("../src/server/edge/turn-box-routes");
+const { createTurnBoxEdgeOps } = await import(
+	"../src/server/adapters/turn-box-edge"
+);
+const { TurnBoxReplayGuard } = await import("../src/domain/turn-box-grant");
+/**
+ * The real ops, but the conversation coordinator (a Durable Object, only on
+ * the deployed edge) answers "this turn is yours", as it does for a turn
+ * nobody else holds.
+ */
+function previewEdgeOps() {
+	const ops = createTurnBoxEdgeOps((run) => run());
+	return {
+		...ops,
+		port: (async (turn, op, args) =>
+			op === "coordinateTurn"
+				? { served: true, result: true }
+				: ops.port(turn, op, args)) as typeof ops.port,
+	};
+}
+const edgeDeps = {
+	publicKey: keys.publicKey,
+	privateKey: keys.privateKey,
+	boxUsers: new Set<string>(),
+	deviceUsers: new Set(["*"]),
+	ops: previewEdgeOps(),
+	replay: new TurnBoxReplayGuard(),
+	forwardSocket: async () => new Response(null, { status: 503 }),
+};
+async function readBody(request: IncomingMessage) {
+	const chunks: Buffer[] = [];
+	for await (const chunk of request) chunks.push(chunk as Buffer);
+	return Buffer.concat(chunks);
+}
+const edgeServer = createHttpServer(async (request, response) => {
+	try {
+		const raw = await readBody(request);
+		const headers = new Headers();
+		for (const [name, value] of Object.entries(request.headers))
+			if (typeof value === "string") headers.set(name, value);
+		const answer = await routeTurnBoxEdge(
+			new Request(`http://127.0.0.1:${edgePort}${request.url}`, {
+				method: request.method,
+				headers,
+				...(raw.length ? { body: raw } : {}),
+			}),
+			edgeDeps as never,
+		);
+		const body = Buffer.from(await answer.arrayBuffer());
+		response.writeHead(
+			answer.status,
+			Object.fromEntries(
+				[...answer.headers].filter(
+					([name]) => name !== "content-length" && name !== "content-encoding",
+				),
+			),
+		);
+		response.end(
+			answer.headers.get("content-encoding") === "gzip"
+				? gunzipSync(body)
+				: body,
+		);
+	} catch (error) {
+		console.log(`edge error: ${String(error)}`);
+		response.writeHead(500);
+		response.end(String(error));
+	}
+});
+await new Promise<void>((done) =>
+	edgeServer.listen(edgePort, "127.0.0.1", done),
+);
+
+const MODEL = "claude-sonnet-5-5";
+const steps: ({ text: string } | { tool: string; input: object })[] = [
+	{ tool: "bash", input: { command: "echo hello > hello.txt && echo wrote" } },
+	{ text: "Added hello.txt on this computer." },
+];
+let modelCalls = 0;
+const modelKeys: string[] = [];
+function stream(step: (typeof steps)[number], index: number) {
+	const event = (type: string, data: object) =>
+		`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+	const block =
+		"text" in step
+			? event("content_block_start", {
+					index: 0,
+					content_block: { type: "text", text: "" },
+				}) +
+				event("content_block_delta", {
+					index: 0,
+					delta: { type: "text_delta", text: step.text },
+				})
+			: event("content_block_start", {
+					index: 0,
+					content_block: {
+						type: "tool_use",
+						id: `toolu_${index}`,
+						name: step.tool,
+						input: {},
+					},
+				}) +
+				event("content_block_delta", {
+					index: 0,
+					delta: {
+						type: "input_json_delta",
+						partial_json: JSON.stringify(step.input),
+					},
+				});
+	return (
+		event("message_start", {
+			message: {
+				id: `msg_${index}`,
+				type: "message",
+				role: "assistant",
+				model: MODEL,
+				content: [],
+				stop_reason: null,
+				stop_sequence: null,
+				usage: { input_tokens: 5, output_tokens: 1 },
+			},
+		}) +
+		block +
+		event("content_block_stop", { index: 0 }) +
+		event("message_delta", {
+			delta: {
+				stop_reason: "text" in step ? "end_turn" : "tool_use",
+				stop_sequence: null,
+			},
+			usage: { output_tokens: 3 },
+		}) +
+		event("message_stop", {})
+	);
+}
+const modelServer = createHttpServer(async (request, response) => {
+	await readBody(request);
+	const url = request.url ?? "";
+	if (url.startsWith("/v1/models/")) {
+		response.setHeader("content-type", "application/json");
+		return response.end(
+			JSON.stringify({ id: MODEL, type: "model", display_name: MODEL }),
+		);
+	}
+	if (url.startsWith("/v1/messages")) {
+		modelKeys.push(String(request.headers["x-api-key"] ?? ""));
+		modelCalls++;
+		const step = steps[Math.min(modelCalls, steps.length) - 1];
+		response.setHeader("content-type", "text/event-stream");
+		return response.end(stream(step as (typeof steps)[number], modelCalls));
+	}
+	response.writeHead(404);
+	response.end();
+});
+await new Promise<void>((done) => modelServer.listen(0, "127.0.0.1", done));
+const modelUrl = `http://127.0.0.1:${(modelServer.address() as { port: number }).port}/v1`;
+
 let server: ChildProcess | undefined;
 const { chats, cookie } = await seed();
 server = await startWorker(
@@ -209,6 +379,8 @@ const app = await _electron.launch({
 		...(process.env as Record<string, string>),
 		HOME: home,
 		XDG_CONFIG_HOME: join(work, "config"),
+		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
+		YTIMESY_LOCAL_POLL_MS: "1000",
 	},
 	timeout: 60_000,
 });
@@ -327,6 +499,50 @@ await step("composer", async () => {
 	console.log("ok   a new chat offers this computer's models and a folder");
 	await page.keyboard.press("Escape");
 	await shot("06-local-new-chat");
+});
+
+await step("local-turn", async () => {
+	// Still in the new chat, on a model of this computer, the folder chosen.
+	await page
+		.getByPlaceholder("What would you like to work on?")
+		.fill("Add hello.txt");
+	page.on("console", (message) => {
+		if (message.type() === "error" || message.type() === "warning")
+			console.log(`[page ${message.type()}] ${message.text().slice(0, 300)}`);
+	});
+	const sendButton = page.getByRole("button", { name: "Send", exact: true });
+	await sendButton.click();
+	await page
+		.getByText("Added hello.txt on this computer.")
+		.first()
+		.waitFor({ timeout: 120_000 });
+	await shot("07-local-reply");
+	const worktrees = join(home, "code", ".ytimesy-worktrees");
+	const made = (await readdir(worktrees).catch(() => [] as string[]))[0];
+	const file = made
+		? await readFile(join(worktrees, made, "hello.txt"), "utf8").catch(() => "")
+		: "";
+	const checks: [string, boolean][] = [
+		["the reply is in the chat", true],
+		["hello.txt is in the chat's worktree", file === "hello\n"],
+		["the user's checkout is untouched", !existsSync(join(repo, "hello.txt"))],
+		[
+			"committed on the chat's branch (no git identity on this computer)",
+			Boolean(made) &&
+				execFileSync("git", ["log", "-1", "--format=%s"], {
+					cwd: join(worktrees, made as string),
+					encoding: "utf8",
+				}).trim() === "Add hello.txt",
+		],
+		[
+			"the model was reached with this computer's key",
+			modelCalls >= 2 && modelKeys.every((key) => key === "sk-ant-preview-key"),
+		],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok))
+		throw new Error("A local-turn check failed.");
 });
 
 console.log(`Screenshots in ${shots}`);
