@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
 	DEFAULT_WINDOW_STATE,
 	fitToWorkArea,
+	keepOnScreen,
 	parseWindowState,
 	visibleOn,
 } from "./window-state.ts";
@@ -54,4 +55,34 @@ it("opens no larger than the screen, so the title bar can always be grabbed", ()
 		width: 480,
 		height: 400,
 	});
+});
+
+it("puts a window back where its title bar can be grabbed, whatever moved it", () => {
+	const screen = { x: 0, y: 0, width: 1440, height: 818 };
+	// Already fine: left alone.
+	expect(
+		keepOnScreen({ x: 40, y: 55, width: 1360, height: 752 }, [screen]),
+	).toBeNull();
+	// Resized to the whole screen by something else: shrunk and centred.
+	expect(
+		keepOnScreen({ x: 0, y: 0, width: 1440, height: 900 }, [screen]),
+	).toEqual({
+		x: 0,
+		y: 33,
+		width: 1440,
+		height: 752,
+	});
+	// Title bar above the top edge: pulled down.
+	expect(
+		keepOnScreen({ x: 100, y: -40, width: 800, height: 600 }, [screen]),
+	).toEqual({
+		x: 100,
+		y: 0,
+		width: 800,
+		height: 600,
+	});
+	// Left on a monitor that was unplugged: brought to the one still there.
+	expect(
+		keepOnScreen({ x: 2000, y: 100, width: 800, height: 600 }, [screen]),
+	).toEqual({ x: 640, y: 100, width: 800, height: 600 });
 });
