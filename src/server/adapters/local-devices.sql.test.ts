@@ -29,7 +29,7 @@ beforeEach(async () => {
 	db = new PGlite();
 	holder.db = db;
 	await db.exec(`create table public.auth_user(id text primary key);
-	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text);
+	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
 	create table public.api_turn(id uuid primary key,session_id uuid,user_id text,state text,
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
@@ -144,6 +144,51 @@ it("moves a local chat to the cloud on the branch its computer pushed", async ()
 		working_branch: branch,
 		selected_branch: branch,
 	});
+});
+
+it("puts a local chat's helper on the same computer and folder, and leaves a cloud chat's in the cloud", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	const helper = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,parent_session_id) values($1,'alice','p1',$2)",
+		[helper, chat],
+	);
+	// Someone else cannot attach a helper to this chat's computer.
+	expect(await devices.inheritDevicePlacement("bob", helper, chat)).toBe(false);
+	expect(await devices.inheritDevicePlacement("alice", helper, chat)).toBe(
+		true,
+	);
+	expect(await devices.chatPlacement("alice", helper)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	// A cloud chat's helper stays in the cloud.
+	const cloudChat = randomUUID();
+	const cloudHelper = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
+		[cloudChat],
+	);
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,parent_session_id) values($1,'alice','p1',$2)",
+		[cloudHelper, cloudChat],
+	);
+	expect(
+		await devices.inheritDevicePlacement("alice", cloudHelper, cloudChat),
+	).toBe(false);
+	expect((await devices.chatPlacement("alice", cloudHelper))?.place).toBe(
+		"cloud",
+	);
 });
 
 async function queueTurn(deviceId: string, user = "alice") {
