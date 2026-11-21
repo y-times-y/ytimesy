@@ -1,0 +1,417 @@
+import "./local-devices.css";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { Folder, KeyRound, Laptop } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
+import { LOCAL_PROVIDERS, type LocalProvider } from "#/domain/local-route";
+import {
+	localDevicesFn,
+	pairLocalDeviceFn,
+	removeLocalDeviceFn,
+	renewLocalDeviceFn,
+} from "./local-devices.fn";
+import { useLocalChats } from "./use-local-chats";
+
+const DEVICES_KEY = ["local-devices"] as const;
+/** Renew the computer's identity when less than this is left of it. */
+const RENEW_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const PROVIDER_LABEL: Record<LocalProvider, string> = {
+	anthropic: "Anthropic",
+	openai: "OpenAI",
+	google: "Google",
+	openrouter: "OpenRouter",
+};
+
+export function defaultComputerName(platform: string | undefined) {
+	if (platform === "darwin") return "My Mac";
+	if (platform === "win32") return "My Windows PC";
+	return "My computer";
+}
+
+/** Whether the computer's identity should be renewed now. */
+export function shouldRenewLocalDevice(
+	state: Pick<LocalChatsState, "paired" | "expiresAt"> | null,
+	now: number,
+) {
+	return Boolean(
+		state?.paired &&
+			state.expiresAt !== null &&
+			state.expiresAt - now < RENEW_BEFORE_MS,
+	);
+}
+
+/**
+ * Settings › This computer (docs/local-execution.md): pair the desktop app
+ * so chats can run here, with the keys and folders kept on this computer.
+ */
+export function LocalDevicesSettings() {
+	const bridge = desktopBridge();
+	const local = useLocalChats();
+	const listDevices = useServerFn(localDevicesFn);
+	const devices = useQuery({
+		queryKey: DEVICES_KEY,
+		queryFn: () => listDevices(),
+	});
+	return (
+		<section className="settings-section">
+			<header className="settings-section-head">
+				<div>
+					<h3>This computer</h3>
+					<p title="The model is reached from this computer with your own key, in a folder you pick. Your chats and history stay in your account.">
+						Run chats on your computer, in your own folders.
+					</p>
+				</div>
+			</header>
+			{!bridge?.local ? (
+				<p className="settings-copy">
+					Open ytimesy in the desktop app to run chats on this computer.
+				</p>
+			) : devices.data && !devices.data.enabled ? (
+				<p className="settings-copy">
+					Local chats are not available for your account yet.
+				</p>
+			) : local ? (
+				<ThisComputer state={local} />
+			) : (
+				<p className="settings-copy">Loading…</p>
+			)}
+			{devices.data?.enabled && devices.data.devices.length > 0 ? (
+				<PairedComputers
+					devices={devices.data.devices}
+					thisDeviceId={local?.deviceId ?? null}
+				/>
+			) : null}
+		</section>
+	);
+}
+
+function ThisComputer({ state }: { state: LocalChatsState }) {
+	const bridge = desktopBridge();
+	const queryClient = useQueryClient();
+	const pair = useServerFn(pairLocalDeviceFn);
+	const renew = useServerFn(renewLocalDeviceFn);
+	const [name, setName] = useState(() => defaultComputerName(bridge?.platform));
+	const pairing = useMutation({
+		mutationFn: async () => {
+			const local = bridge?.local;
+			if (!local) throw new Error("Open ytimesy in the desktop app.");
+			const paired = await pair({
+				data: {
+					name: name.trim() || defaultComputerName(bridge.platform),
+					platform: bridge.platform,
+					version: bridge.appVersion,
+				},
+			});
+			return local.pair(paired);
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
+	});
+	const unpairing = useMutation({
+		mutationFn: async () => {
+			await bridge?.local?.unpair();
+		},
+	});
+	// The identity lasts 30 days: renewed quietly while the app is open.
+	const renewing = useRef(false);
+	useEffect(() => {
+		const local = bridge?.local;
+		if (!local || !state.deviceId || renewing.current) return;
+		if (!shouldRenewLocalDevice(state, Date.now())) return;
+		renewing.current = true;
+		renew({ data: { deviceId: state.deviceId } })
+			.then((next) => local.pair(next))
+			.catch(() => undefined)
+			.finally(() => {
+				renewing.current = false;
+			});
+	}, [bridge, renew, state]);
+
+	if (!state.paired)
+		return (
+			<form
+				className="settings-group local-pair"
+				onSubmit={(event) => {
+					event.preventDefault();
+					pairing.mutate();
+				}}
+			>
+				<label className="settings-copy" htmlFor="local-computer-name">
+					Name this computer
+				</label>
+				<div className="settings-row-actions">
+					<input
+						id="local-computer-name"
+						className="settings-input"
+						value={name}
+						maxLength={120}
+						onChange={(event) => setName(event.target.value)}
+					/>
+					<button
+						type="submit"
+						className="settings-primary"
+						disabled={pairing.isPending}
+					>
+						{pairing.isPending ? "Turning on…" : "Run chats here"}
+					</button>
+				</div>
+				{pairing.error ? <p role="alert">{pairing.error.message}</p> : null}
+			</form>
+		);
+
+	return (
+		<>
+			<div className="settings-row">
+				<div className="settings-row-main">
+					<span className="settings-row-icon">
+						<Laptop size={16} />
+					</span>
+					<div className="settings-row-text">
+						<span className="settings-row-title">
+							{state.runner === "running"
+								? state.running > 0
+									? `Running ${state.running} chat${state.running === 1 ? "" : "s"}`
+									: "Ready for local chats"
+								: state.runner === "refused"
+									? "Paused"
+									: "Off"}
+						</span>
+						<span className="settings-row-meta">
+							{state.message ??
+								(state.providers.length === 0
+									? "Add a model key to start a local chat."
+									: "Pick a model marked “on this computer” in a new chat.")}
+						</span>
+					</div>
+				</div>
+				<div className="settings-row-actions">
+					<button
+						type="button"
+						className="settings-secondary"
+						disabled={unpairing.isPending}
+						onClick={() => unpairing.mutate()}
+					>
+						Turn off
+					</button>
+				</div>
+			</div>
+			<h4 className="settings-subhead">Model keys</h4>
+			<ul className="settings-group">
+				{LOCAL_PROVIDERS.map((provider) => (
+					<ProviderKeyRow
+						key={provider}
+						provider={provider}
+						saved={state.providers.includes(provider)}
+					/>
+				))}
+			</ul>
+			<h4 className="settings-subhead">Folders</h4>
+			<FolderRows folders={state.folders} />
+		</>
+	);
+}
+
+function ProviderKeyRow({
+	provider,
+	saved,
+}: {
+	provider: LocalProvider;
+	saved: boolean;
+}) {
+	const [key, setKey] = useState("");
+	const [editing, setEditing] = useState(false);
+	const saving = useMutation({
+		mutationFn: async (next: string | null) => {
+			await desktopBridge()?.local?.setModelKey(provider, next);
+		},
+		onSuccess: () => {
+			setKey("");
+			setEditing(false);
+		},
+	});
+	return (
+		<li className="settings-row">
+			<div className="settings-row-main">
+				<span className="settings-row-icon">
+					<KeyRound size={16} />
+				</span>
+				<div className="settings-row-text">
+					<span className="settings-row-title">{PROVIDER_LABEL[provider]}</span>
+					<span className="settings-row-meta">
+						{saved ? "Saved in this computer's keychain" : "No key"}
+					</span>
+				</div>
+			</div>
+			<div className="settings-row-actions">
+				{editing ? (
+					<form
+						className="settings-row-actions"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (key.trim()) saving.mutate(key.trim());
+						}}
+					>
+						<input
+							type="password"
+							className="settings-input"
+							autoComplete="off"
+							aria-label={`${PROVIDER_LABEL[provider]} API key`}
+							placeholder="API key"
+							value={key}
+							onChange={(event) => setKey(event.target.value)}
+						/>
+						<button
+							type="submit"
+							className="settings-primary"
+							disabled={!key.trim() || saving.isPending}
+						>
+							Save
+						</button>
+						<button
+							type="button"
+							className="settings-secondary"
+							onClick={() => setEditing(false)}
+						>
+							Cancel
+						</button>
+					</form>
+				) : (
+					<>
+						<button
+							type="button"
+							className="settings-secondary"
+							onClick={() => setEditing(true)}
+						>
+							{saved ? "Replace" : "Add key"}
+						</button>
+						{saved ? (
+							<button
+								type="button"
+								className="settings-danger"
+								disabled={saving.isPending}
+								onClick={() => saving.mutate(null)}
+							>
+								Remove
+							</button>
+						) : null}
+					</>
+				)}
+			</div>
+			{saving.error ? <p role="alert">{saving.error.message}</p> : null}
+		</li>
+	);
+}
+
+function FolderRows({ folders }: { folders: readonly string[] }) {
+	const adding = useMutation({
+		mutationFn: async () => {
+			await desktopBridge()?.local?.addFolder();
+		},
+	});
+	return (
+		<ul className="settings-group">
+			{folders.map((folder) => (
+				<li key={folder} className="settings-row">
+					<div className="settings-row-main">
+						<span className="settings-row-icon">
+							<Folder size={16} />
+						</span>
+						<div className="settings-row-text">
+							<span className="settings-row-title" title={folder}>
+								{folder}
+							</span>
+						</div>
+					</div>
+					<div className="settings-row-actions">
+						<button
+							type="button"
+							className="settings-secondary"
+							onClick={() => void desktopBridge()?.local?.removeFolder(folder)}
+						>
+							Remove
+						</button>
+					</div>
+				</li>
+			))}
+			<li className="settings-row">
+				<div className="settings-row-main">
+					<span className="settings-row-text settings-row-meta">
+						{folders.length === 0
+							? "Local chats work only in folders you add here."
+							: "Each chat works in its own git worktree beside the folder."}
+					</span>
+				</div>
+				<div className="settings-row-actions">
+					<button
+						type="button"
+						className="settings-secondary"
+						disabled={adding.isPending}
+						onClick={() => adding.mutate()}
+					>
+						Add folder…
+					</button>
+				</div>
+			</li>
+		</ul>
+	);
+}
+
+function PairedComputers({
+	devices,
+	thisDeviceId,
+}: {
+	devices: readonly {
+		readonly id: string;
+		readonly name: string;
+		readonly platform: string | null;
+		readonly online: boolean;
+	}[];
+	thisDeviceId: string | null;
+}) {
+	const queryClient = useQueryClient();
+	const remove = useServerFn(removeLocalDeviceFn);
+	const removing = useMutation({
+		mutationFn: async (deviceId: string) => {
+			await remove({ data: { deviceId } });
+			if (deviceId === thisDeviceId) await desktopBridge()?.local?.unpair();
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
+	});
+	return (
+		<>
+			<h4 className="settings-subhead">Your computers</h4>
+			<ul className="settings-group">
+				{devices.map((device) => (
+					<li key={device.id} className="settings-row">
+						<div className="settings-row-main">
+							<span className="settings-row-icon">
+								<Laptop size={16} />
+							</span>
+							<div className="settings-row-text">
+								<span className="settings-row-title">
+									{device.name}
+									{device.id === thisDeviceId ? " (this computer)" : ""}
+								</span>
+								<span className="settings-row-meta">
+									{device.online ? "Online" : "Offline"}
+								</span>
+							</div>
+						</div>
+						<div className="settings-row-actions">
+							<button
+								type="button"
+								className="settings-danger"
+								disabled={removing.isPending}
+								onClick={() => removing.mutate(device.id)}
+							>
+								Remove
+							</button>
+						</div>
+					</li>
+				))}
+			</ul>
+			{removing.error ? <p role="alert">{removing.error.message}</p> : null}
+		</>
+	);
+}

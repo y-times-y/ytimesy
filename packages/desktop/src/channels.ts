@@ -7,6 +7,17 @@ export const CHANNELS = {
 	handoffProgress: "ytimesy:handoff-progress",
 	/** What the app saw, for the page's analytics (consent applies there). */
 	appEvent: "ytimesy:app-event",
+	// Local chats on this computer (docs/local-execution.md).
+	localStatus: "ytimesy:local-status",
+	localPair: "ytimesy:local-pair",
+	localUnpair: "ytimesy:local-unpair",
+	localSetKey: "ytimesy:local-set-key",
+	localAddFolder: "ytimesy:local-add-folder",
+	localRemoveFolder: "ytimesy:local-remove-folder",
+	localWake: "ytimesy:local-wake",
+	localPushBranch: "ytimesy:local-push-branch",
+	/** Pushed to app pages whenever the runner or the saved state changes. */
+	localState: "ytimesy:local-state",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */

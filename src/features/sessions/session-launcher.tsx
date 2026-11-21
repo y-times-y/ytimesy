@@ -68,6 +68,11 @@ import {
 	listedModelDisplayName,
 } from "#/domain/listed-model";
 import {
+	composerModelPlaces,
+	localModelOptions,
+	parseLocalRouteId,
+} from "#/domain/local-route";
+import {
 	type IncomingAttachment,
 	safeAttachmentName,
 } from "#/domain/message-attachment";
@@ -125,6 +130,15 @@ import {
 } from "#/features/app/keyboard-shortcuts";
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
+import {
+	LocalChatPlace,
+	useChatPlacement,
+} from "#/features/local-devices/local-chat-place";
+import { LocalFolderChip } from "#/features/local-devices/local-folder-chip";
+import {
+	localChatsReady,
+	useLocalChats,
+} from "#/features/local-devices/use-local-chats";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import type { OpenChatSide } from "#/server/services/open-chat-side";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
@@ -337,6 +351,11 @@ export function SessionLauncher({
 			readonly attachments?: readonly IncomingAttachment[];
 			/** The branch a new chat starts from, when the person picked one. */
 			readonly baseBranch?: string;
+			/** A new local chat: the computer and the folder it works in. */
+			readonly localPlace?: {
+				readonly deviceId: string;
+				readonly folder: string;
+			};
 		},
 	) => Promise<ComposerSendResult> | undefined;
 	onConnect: () => void;
@@ -467,7 +486,34 @@ export function SessionLauncher({
 	});
 	const withoutClaudeCode =
 		branchless && !(claudeView.data?.enabled && claudeView.data.ySquaredRunner);
-	const models = useMemo(() => {
+	// Local chats (docs/local-execution.md): this computer's models, offered
+	// beside the cloud's to a new chat and alone to a chat that runs here.
+	const localChats = useLocalChats();
+	const ranLocally = Boolean(
+		session.agentSessionId &&
+			session.listedModelId &&
+			parseLocalRouteId(session.listedModelId),
+	);
+	const placement = useChatPlacement(session.agentSessionId, ranLocally);
+	const modelPlaces = composerModelPlaces({
+		localReady: localChatsReady(localChats),
+		listedModelId: session.listedModelId || null,
+		newChat: !session.agentSessionId,
+		chatPlace: placement.data?.place ?? null,
+	});
+	const localModels = useMemo(
+		() =>
+			harnessId === "api" && modelPlaces.local && localChats
+				? sessionModelsFromListed(localModelOptions(localChats.providers))
+				: [],
+		[harnessId, modelPlaces.local, localChats],
+	);
+	const [localFolderPick, setLocalFolderPick] = useState<string | null>(null);
+	const localFolder =
+		localFolderPick && localChats?.folders.includes(localFolderPick)
+			? localFolderPick
+			: (localChats?.folders[0] ?? null);
+	const cloudModels = useMemo(() => {
 		const listed = sessionModelsFromListed(
 			composerListedModels({
 				sessionModels: session.models,
@@ -487,6 +533,10 @@ export function SessionLauncher({
 		listedCatalog,
 		catalog.data,
 	]);
+	const models = useMemo(
+		() => [...(modelPlaces.cloud ? cloudModels : []), ...localModels],
+		[modelPlaces.cloud, cloudModels, localModels],
+	);
 	const [attachments, setAttachments] = useState<File[]>([]);
 	/** The branch picked for a new chat, for the project it was picked in. */
 	const [basePick, setBasePick] = useState<{
@@ -986,12 +1036,16 @@ export function SessionLauncher({
 			listedTitle,
 		});
 	// The runtime's live model list; null while it is unknown.
-	const availableModelIds =
+	const cloudModelIds =
 		catalog.data && !catalog.isError
 			? catalog.data.map((model) => model.id)
 			: connectedProviderId(session.connection) === harnessId
 				? session.models.map((model) => model.id)
 				: null;
+	const localModelChosen = localModels.some((model) => model.id === modelId);
+	const availableModelIds = localModelChosen
+		? localModels.map((model) => model.id)
+		: cloudModelIds;
 	const sendBlock = composerSendBlock({
 		harnessId,
 		blockers: session.sendBlockers,
@@ -1286,8 +1340,21 @@ export function SessionLauncher({
 		const reasoning = resolveReasoningLevel(selectedModel, reasoningId);
 		// Only a new chat's first message carries a base; the server ignores it later.
 		const startBranch = followUpLayout ? null : baseBranch;
+		// A new local chat names the folder it works in on this computer.
+		const localPlace =
+			!followUpLayout && parseLocalRouteId(modelId) && localChats?.deviceId
+				? localFolder
+					? { deviceId: localChats.deviceId, folder: localFolder }
+					: null
+				: undefined;
+		if (localPlace === null) {
+			unsend(true);
+			setAttachmentError("Choose a folder on this computer for this chat.");
+			return;
+		}
 		const send = (encoded: readonly IncomingAttachment[]) =>
 			onSend(text, modelId, {
+				...(localPlace ? { localPlace } : {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
 				alternateContext:
@@ -1608,9 +1675,28 @@ export function SessionLauncher({
 						branchless={branchless}
 					/>
 				) : null}
+				{!side &&
+				session.agentSessionId &&
+				placement.data?.place === "device" ? (
+					<LocalChatPlace
+						sessionId={session.agentSessionId}
+						placement={placement.data}
+						local={localChats}
+					/>
+				) : null}
+				{!side && !followUpLayout && localModelChosen && localChats ? (
+					<LocalFolderChip
+						state={localChats}
+						folder={localFolder}
+						onFolderChange={(folder) => {
+							setLocalFolderPick(folder);
+							setAttachmentError(null);
+						}}
+					/>
+				) : null}
 				<div className="composer-shell">
 					<ComposerSignIn
-						harnessReady={harnessReady}
+						harnessReady={harnessReady || localModelChosen}
 						harnessId={harnessId}
 						connection={session.connection}
 						busy={busy}

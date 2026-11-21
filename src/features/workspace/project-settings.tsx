@@ -8,6 +8,7 @@ import {
 	Folder,
 	Gauge,
 	Import,
+	Laptop,
 	Mail,
 	Plug,
 	Shield,
@@ -46,6 +47,7 @@ import {
 	xaiSubscriptionNeedsSignIn,
 } from "#/domain/xai-subscription";
 import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting";
+import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
 import { authClient } from "../auth/client";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
 import { PastImports } from "../local-import/past-imports";
@@ -119,6 +121,7 @@ const sectionIcon = {
 	memory: BookMarked,
 	github: GithubMark,
 	import: Import,
+	computer: Laptop,
 	project: Folder,
 	agents: Bot,
 	plugins: Blocks,
@@ -284,6 +287,7 @@ export function ProjectSettings({
 								) : null}
 								{section === "memory" ? <MemorySettings /> : null}
 								{section === "archived" ? <ArchivedSettings /> : null}
+								{section === "computer" ? <LocalDevicesSettings /> : null}
 								{section === "usage" ? (
 									<UsageSection
 										planConnected={

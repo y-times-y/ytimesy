@@ -12,6 +12,7 @@ import { childTaskPublicItems } from "#/domain/child-task-activity";
 import { savedDefaultBranchesFromCookies } from "#/domain/default-branch-cookie";
 import { isEnvironmentSetupPrompt } from "#/domain/environment-setup";
 import { savedInspectorFromCookies } from "#/domain/inspector-split";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { incomingAttachments } from "#/domain/message-attachment";
 import { openChatFromCookies } from "#/domain/open-chat-cookie";
 import { isValidBranchName } from "#/domain/session-branch";
@@ -595,6 +596,19 @@ const baseBranchInput = z
 	.max(255)
 	.refine(isValidBranchName, "Choose a valid branch to start from.");
 
+/** A local chat's computer (a paired device) and an absolute folder on it. */
+const localPlaceInput = z.object({
+	deviceId: z.uuid(),
+	folder: z
+		.string()
+		.min(1)
+		.max(1024)
+		.refine(
+			(value) => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value),
+			"Choose a folder on this computer.",
+		),
+});
+
 export const sendCodexSessionTask = createServerFn({ method: "POST" })
 	.validator(
 		(data: {
@@ -619,6 +633,8 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 			baseBranch?: string;
 			/** A project setup request: the chat becomes a setup chat. */
 			environmentSetup?: boolean;
+			/** A new local chat's computer and folder (docs/local-execution.md). */
+			localPlace?: unknown;
 		}) => {
 			const attachments =
 				data.attachments === undefined
@@ -630,13 +646,20 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 			const modelId = data.modelId.trim();
 			if (!text) throw new Error("Task text is required");
 			const variant = data.variant?.trim();
+			const local = parseLocalRouteId(modelId) !== null;
 			return {
 				text,
 				modelId,
 				projectId: data.projectId?.trim() || undefined,
-				harnessId: data.harnessId
-					? parseHarnessId(data.harnessId)
-					: DEFAULT_COMPOSER_HARNESS_ID,
+				// A local model runs ytimesy's own harness, on the user's computer.
+				harnessId: local
+					? ("api" as const)
+					: data.harnessId
+						? parseHarnessId(data.harnessId)
+						: DEFAULT_COMPOSER_HARNESS_ID,
+				...(local && data.localPlace !== undefined
+					? { localPlace: localPlaceInput.parse(data.localPlace) }
+					: {}),
 				sessionId: data.sessionId?.trim() || undefined,
 				createNew: data.createNew === true,
 				...(variant ? { variant } : {}),

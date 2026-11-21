@@ -5,6 +5,7 @@ import {
 	ENVIRONMENT_SETUP_PROMPT,
 	initialSetupMessageId,
 } from "#/domain/environment-setup";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type { MessageAttachment } from "#/domain/message-attachment";
 import { withAttachmentNote } from "#/domain/message-attachment";
 import { QUEUED_MESSAGES_PER_CHAT_LIMIT } from "#/domain/peer-inbox-injection";
@@ -334,7 +335,13 @@ async function holdUntilEnvironmentReady(
 	input: ComposerSend,
 	known: { readonly session?: AgentSessionRecord | null },
 ): Promise<PublicCodexSession | null> {
-	if (!scope.projectId || !sendWaitsForEnvironment(input)) return null;
+	// A local chat runs on the user's computer: no cloud environment to wait for.
+	if (
+		!scope.projectId ||
+		parseLocalRouteId(input.modelId) ||
+		!sendWaitsForEnvironment(input)
+	)
+		return null;
 	const projectId = scope.projectId;
 	const workspace = await workspaceForProject(scope.userId, projectId);
 	if (!workspace || workspaceEnvironmentIsReady(workspace)) return null;
@@ -418,7 +425,12 @@ async function startProjectSetupBesideTask(
 	scope: HarnessSessionScope,
 	input: ComposerSend,
 ) {
-	if (!scope.projectId || !startsSetupBesideTask(input)) return;
+	if (
+		!scope.projectId ||
+		parseLocalRouteId(input.modelId) ||
+		!startsSetupBesideTask(input)
+	)
+		return;
 	const projectId = scope.projectId;
 	try {
 		const workspace = await workspaceForProject(scope.userId, projectId);

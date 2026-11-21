@@ -1,0 +1,86 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { type Cipher, LocalChatsStore } from "./store.ts";
+
+const cipher: Cipher = {
+	encrypt: (plain) => `sealed:${Buffer.from(plain).toString("base64")}`,
+	decrypt: (sealed) =>
+		Buffer.from(sealed.replace(/^sealed:/, ""), "base64").toString("utf8"),
+};
+const IDENTITY = "ytdi1.eyJ1IjoiYSJ9.c2lnbmF0dXJl";
+const DEVICE = "44444444-4444-4444-8444-444444444444";
+let directory: string;
+
+beforeEach(() => {
+	directory = fs.mkdtempSync(path.join(os.tmpdir(), "yt-store-"));
+});
+afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+it("keeps the identity and keys sealed on disk and out of the page's state", () => {
+	const store = new LocalChatsStore(directory, cipher);
+	store.pair({
+		deviceId: DEVICE,
+		identity: IDENTITY,
+		edgeUrl: "https://edge.ytimesy.com/box/v1",
+		expiresAt: 123,
+	});
+	store.setKey("anthropic", "  sk-ant-secret  ");
+	const raw = fs.readFileSync(path.join(directory, "local-chats.json"), "utf8");
+	expect(raw).not.toContain(IDENTITY);
+	expect(raw).not.toContain("sk-ant-secret");
+	const state = store.state({ status: "running", running: 1 });
+	expect(state).toEqual({
+		paired: true,
+		deviceId: DEVICE,
+		expiresAt: 123,
+		runner: "running",
+		running: 1,
+		providers: ["anthropic"],
+		folders: [],
+	});
+	expect(JSON.stringify(state)).not.toContain("sk-ant");
+	// A new process reads the same, unsealed only for the runner.
+	const reopened = new LocalChatsStore(directory, cipher);
+	expect(reopened.device()).toEqual({
+		deviceId: DEVICE,
+		identity: IDENTITY,
+		edgeUrl: "https://edge.ytimesy.com",
+		expiresAt: 123,
+	});
+	expect(reopened.keys()).toEqual({ anthropic: "sk-ant-secret" });
+	reopened.setKey("anthropic", null);
+	expect(reopened.keys()).toEqual({});
+	reopened.unpair();
+	expect(reopened.device()).toBeNull();
+});
+
+it("refuses a malformed pairing and a plain-http edge", () => {
+	const store = new LocalChatsStore(directory, cipher);
+	const pairing = {
+		deviceId: DEVICE,
+		identity: IDENTITY,
+		edgeUrl: "https://edge.ytimesy.com",
+		expiresAt: 1,
+	};
+	expect(() => store.pair({ ...pairing, deviceId: "x" })).toThrow();
+	expect(() => store.pair({ ...pairing, identity: "ytbi1.box.sig" })).toThrow();
+	expect(() =>
+		store.pair({ ...pairing, edgeUrl: "http://edge.evil.test" }),
+	).toThrow(/https/);
+	expect(() =>
+		store.pair({ ...pairing, edgeUrl: "http://localhost:8787" }),
+	).not.toThrow();
+});
+
+it("allows only the folders picked here", () => {
+	const store = new LocalChatsStore(directory, cipher);
+	const picked = store.addFolder(path.join(directory, "code", "app", "."));
+	expect(picked).toBe(path.join(directory, "code", "app"));
+	expect(store.allows(path.join(directory, "code", "app"))).toBe(true);
+	expect(store.allows(path.join(directory, "code"))).toBe(false);
+	expect(store.allows("/")).toBe(false);
+	store.removeFolder(picked);
+	expect(store.allows(picked)).toBe(false);
+});

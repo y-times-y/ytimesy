@@ -1,0 +1,146 @@
+import {
+	issueDeviceIdentity,
+	verifyDeviceIdentity,
+} from "#/domain/turn-box-grant";
+import { localDevicesEnabledFor } from "#/domain/turn-executor";
+import {
+	chatPlacement,
+	createLocalDevice,
+	DEVICE_ONLINE_MS,
+	listLocalDevices,
+	localDeviceActive,
+	placeChatInCloud,
+	revokeLocalDevice,
+} from "../adapters/local-devices";
+
+/**
+ * A user's computers running local chats (docs/local-execution.md): pairing
+ * the signed-in desktop app, renewing its identity, listing and removing
+ * computers, moving a chat to the cloud. The identity is signed with the
+ * edge's box key; the edge checks it and the device row on every claim.
+ */
+
+export class LocalDevicesUnavailable extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "LocalDevicesUnavailable";
+	}
+}
+
+function signingKeys(env: NodeJS.ProcessEnv = process.env) {
+	const privateKey = env.TURN_BOX_EDGE_PRIVATE_KEY?.trim();
+	const publicKey = env.TURN_BOX_EDGE_PUBLIC_KEY?.trim();
+	if (!privateKey || !publicKey)
+		throw new LocalDevicesUnavailable(
+			"Local chats are not set up on this server yet.",
+		);
+	return { privateKey, publicKey };
+}
+
+/**
+ * Where the desktop app reaches the edge's box API: YTIMESY_DEVICE_EDGE_URL,
+ * else `edge.<app host>` for the production app (wrangler.edge-executor.jsonc).
+ */
+export function deviceEdgeUrl(env: NodeJS.ProcessEnv = process.env) {
+	const configured = env.YTIMESY_DEVICE_EDGE_URL?.trim();
+	if (configured) return new URL(configured).origin;
+	const app = env.APP_URL?.trim();
+	if (app) {
+		const host = new URL(app).hostname;
+		if (host === "ytimesy.com") return "https://edge.ytimesy.com";
+	}
+	throw new LocalDevicesUnavailable(
+		"Local chats are not set up on this server yet.",
+	);
+}
+
+function assertEnabled(userId: string) {
+	if (!localDevicesEnabledFor(userId))
+		throw new LocalDevicesUnavailable(
+			"Local chats are not enabled for your account yet.",
+		);
+}
+
+export async function pairLocalDevice(
+	userId: string,
+	input: {
+		readonly name: string;
+		readonly platform?: string;
+		readonly version?: string;
+	},
+) {
+	assertEnabled(userId);
+	const keys = signingKeys();
+	const edgeUrl = deviceEdgeUrl();
+	const deviceId = await createLocalDevice({ userId, ...input });
+	const identity = await issueDeviceIdentity(keys.privateKey, {
+		userId,
+		deviceId,
+	});
+	const verified = await verifyDeviceIdentity(keys.publicKey, identity);
+	return {
+		deviceId,
+		identity,
+		edgeUrl,
+		expiresAt: verified?.expiresAt ?? Date.now(),
+	};
+}
+
+/** A fresh identity for a paired device that is still the user's (the app renews it). */
+export async function renewLocalDevice(userId: string, deviceId: string) {
+	assertEnabled(userId);
+	const keys = signingKeys();
+	if (!(await localDeviceActive(userId, deviceId)))
+		throw new LocalDevicesUnavailable(
+			"This computer was removed from your account. Pair it again.",
+		);
+	const identity = await issueDeviceIdentity(keys.privateKey, {
+		userId,
+		deviceId,
+	});
+	const verified = await verifyDeviceIdentity(keys.publicKey, identity);
+	return {
+		deviceId,
+		identity,
+		edgeUrl: deviceEdgeUrl(),
+		expiresAt: verified?.expiresAt ?? Date.now(),
+	};
+}
+
+export async function localDevicesView(userId: string, now = Date.now()) {
+	if (!localDevicesEnabledFor(userId))
+		return { enabled: false as const, devices: [] };
+	const devices = await listLocalDevices(userId);
+	return {
+		enabled: true as const,
+		devices: devices.map((device) => ({
+			id: device.id,
+			name: device.name,
+			platform: device.platform,
+			online:
+				device.last_seen_at !== null &&
+				now - new Date(device.last_seen_at).getTime() < DEVICE_ONLINE_MS,
+			running: device.running,
+		})),
+	};
+}
+
+export function removeLocalDevice(userId: string, deviceId: string) {
+	return revokeLocalDevice(userId, deviceId);
+}
+
+/**
+ * Moves a local chat to the cloud: its next turn runs on a VM. The desktop
+ * app pushed the chat's branch first (with the user's git), so the VM checks
+ * out the same work.
+ */
+export async function moveChatToCloud(userId: string, sessionId: string) {
+	const placement = await chatPlacement(userId, sessionId);
+	if (!placement) throw new Error("Session is not available.");
+	if (placement.place === "cloud") return { moved: false as const };
+	if (!(await placeChatInCloud(userId, sessionId)))
+		throw new Error("Stop the running turn before moving the chat.");
+	return { moved: true as const };
+}
+
+export { chatPlacement };

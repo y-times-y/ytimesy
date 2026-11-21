@@ -8,6 +8,7 @@ export type SettingsSection =
 	| "memory"
 	| "github"
 	| "import"
+	| "computer"
 	| "project"
 	| "agents"
 	| "plugins"
@@ -25,6 +26,7 @@ export function settingsNavItems(): readonly {
 		{ id: "memory", label: "Memory" },
 		{ id: "github", label: "GitHub" },
 		{ id: "import", label: "Import" },
+		{ id: "computer", label: "This computer" },
 		{ id: "project", label: "Project" },
 		{ id: "agents", label: "Agents" },
 		{ id: "plugins", label: "Plugins" },

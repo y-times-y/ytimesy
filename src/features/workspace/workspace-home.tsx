@@ -52,6 +52,7 @@ import {
 	NO_SAVED_DEFAULT_BRANCHES,
 	type SavedDefaultBranches,
 } from "#/domain/default-branch-cookie";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import {
 	ENVIRONMENT_SETUP_PROMPT,
 	setupRequestKeeping,
@@ -73,6 +74,7 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
 	base64ByteLength,
@@ -395,6 +397,8 @@ type PendingSend = {
 	readonly attachments?: readonly IncomingAttachment[];
 	/** The branch a new chat starts from, when the person picked one. */
 	readonly baseBranch?: string;
+	/** A new local chat: the computer and the folder it works in. */
+	readonly localPlace?: { readonly deviceId: string; readonly folder: string };
 	/** Sent in the chat project setup opened: it becomes a setup chat. */
 	readonly environmentSetup?: boolean;
 	/**
@@ -3361,6 +3365,7 @@ export function WorkspaceHome({
 							? { attachments: [...pending.attachments] }
 							: {}),
 						...(pending.baseBranch ? { baseBranch: pending.baseBranch } : {}),
+						...(pending.localPlace ? { localPlace: pending.localPlace } : {}),
 						...(pending.environmentSetup ? { environmentSetup: true } : {}),
 					},
 				}),
@@ -3387,6 +3392,8 @@ export function WorkspaceHome({
 			}
 			applySessionView(epoch, next);
 			pending.settle("sent");
+			// A local chat runs on this computer: claim it now, not at the next poll.
+			if (parseLocalRouteId(resolvedModel)) desktopBridge()?.local?.wake();
 		} catch (cause) {
 			if (requested && (await sendLanded(pending, view))) {
 				pending.settle("sent");
@@ -4369,7 +4376,11 @@ export function WorkspaceHome({
 															: projectSetup.data?.status;
 													// Only the setup request waits for the environment (the
 													// server holds it in its chat); a task goes at once.
+													// A local chat works in a folder on this computer: the cloud
+													// environment never holds it.
+													const localSend = parseLocalRouteId(modelId) !== null;
 													const heldForSetup =
+														!localSend &&
 														Boolean(selectedProject) &&
 														setupStatus !== "missing" &&
 														sendWaitsForSetup(setupStatus, {
@@ -4410,6 +4421,9 @@ export function WorkspaceHome({
 															...(options?.baseBranch
 																? { baseBranch: options.baseBranch }
 																: {}),
+															...(options?.localPlace
+																? { localPlace: options.localPlace }
+																: {}),
 															...(environmentSetup
 																? { environmentSetup: true }
 																: {}),
@@ -4420,7 +4434,11 @@ export function WorkspaceHome({
 														// tab until there is one (the server cannot store it).
 														// Otherwise a send during setup, or after a failed setup,
 														// goes to the server, which keeps it in the chat.
-														if (selectedProject && setupStatus === "missing") {
+														if (
+															selectedProject &&
+															setupStatus === "missing" &&
+															!localSend
+														) {
 															if (heldForSetupRef.current)
 																abandonSend(heldForSetupRef.current, null);
 															heldForSetupRef.current = pending;
@@ -4436,7 +4454,10 @@ export function WorkspaceHome({
 														// A newer send replaces one still waiting for sign-in.
 														if (pendingSendRef.current)
 															abandonSend(pendingSendRef.current, null);
-														if (session.connection.status === "authenticated") {
+														if (
+															session.connection.status === "authenticated" ||
+															localSend
+														) {
 															// A new chat's first message never falls back to the old chat.
 															void deliverSend(
 																pending,

@@ -74,6 +74,8 @@ export async function deviceTurnPorts(
 		readonly workspace: TurnPorts["deferredApiTurnWorkspace"];
 		readonly commit: LocalCommit;
 		readonly fetch?: typeof fetch;
+		/** Another base URL for a provider (a local proxy the user runs; tests). */
+		readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -84,9 +86,10 @@ export async function deviceTurnPorts(
 	if (!apiKey) throw new LocalLoginMissing(route.provider);
 	const connection = (id: string): PublicModelConnection | null => {
 		const provider = parseLocalConnectionId(id);
-		return provider === route.provider
-			? localConnection(provider, { includeRetired: true })
-			: null;
+		if (provider !== route.provider) return null;
+		const base = localConnection(provider, { includeRetired: true });
+		const override = input.modelBaseUrl?.[provider];
+		return override ? { ...base, baseUrl: override } : base;
 	};
 	/** The workspace this turn prepared (its commit happens there). */
 	let prepared: AgentToolWorkspace | undefined;
@@ -108,7 +111,9 @@ export async function deviceTurnPorts(
 		modelAccess: {
 			loadConnection: async (_userId, connectionId) => connection(connectionId),
 			// The provider's own API: the SDK appends its paths to this.
-			baseUrl: localConnection(route.provider).baseUrl,
+			baseUrl:
+				input.modelBaseUrl?.[route.provider] ??
+				localConnection(route.provider).baseUrl,
 			apiKey,
 			fetch: input.fetch ?? globalThis.fetch,
 		},

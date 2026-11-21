@@ -26,7 +26,12 @@ function turnProperties(session: TurnAnalyticsSession) {
 		runtime: session.harness === "codex" ? "codex" : "api",
 		role: analyticsAgentRole(session),
 		...(session.executor
-			? { place: session.executor === "device" ? "device" : "cloud" }
+			? {
+					place:
+						session.executor === "device"
+							? ("device" as const)
+							: ("cloud" as const),
+				}
 			: {}),
 	} as const;
 }

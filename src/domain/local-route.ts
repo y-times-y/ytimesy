@@ -126,11 +126,40 @@ export function localConnection(
 	};
 }
 
+/**
+ * Which models a composer offers (docs/local-execution.md): a local chat
+ * keeps to this computer's models, a cloud chat to the cloud's, and a new
+ * chat may start either way. The server enforces the same rule.
+ */
+export function composerModelPlaces(input: {
+	/** The desktop app is paired and has at least one provider key. */
+	readonly localReady: boolean;
+	/** The open chat's model (its last send), or null. */
+	readonly listedModelId: string | null;
+	readonly newChat: boolean;
+	/** Where the chat runs, once read; it wins over the model (Move to cloud). */
+	readonly chatPlace?: "cloud" | "device" | null;
+}) {
+	const chatIsLocal =
+		!input.newChat &&
+		(input.chatPlace
+			? input.chatPlace === "device"
+			: input.listedModelId !== null &&
+				parseLocalRouteId(input.listedModelId) !== null);
+	return {
+		cloud: !chatIsLocal,
+		local: input.localReady && (input.newChat || chatIsLocal),
+		chatIsLocal,
+	};
+}
+
 /** What the composer's picker lists for one provider on this computer. */
-export type LocalModelOption = {
+export type LocalModelOption = Omit<
+	ReturnType<typeof availableConnectionModels>[number],
+	"id"
+> & {
 	/** `local/<provider>/<model>`: what the send carries. */
 	readonly id: string;
-	readonly label: string;
 	readonly provider: LocalProvider;
 };
 
@@ -143,11 +172,7 @@ export function localModelOptions(
 			const modelId = decodeURIComponent(
 				route.id.slice(`api/${localConnectionId(provider)}/`.length),
 			);
-			return {
-				id: localRouteId(provider, modelId),
-				label: route.label,
-				provider,
-			};
+			return { ...route, id: localRouteId(provider, modelId), provider };
 		}),
 	);
 }

@@ -1,5 +1,9 @@
 import { SessionItemId } from "#/domain/ids";
-import { localConnectionId, parseLocalRevision } from "#/domain/local-route";
+import {
+	type LocalProvider,
+	localConnectionId,
+	parseLocalRevision,
+} from "#/domain/local-route";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
@@ -7,7 +11,7 @@ import {
 import type { ApiTurn } from "../adapters/api-turns";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
-import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-runner";
+import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import {
 	type DeviceModelLogins,
 	deviceTurnPorts,
@@ -53,6 +57,8 @@ export type DeviceRunnerOptions = {
 	readonly pollMs?: number;
 	readonly fetch?: typeof fetch;
 	readonly env?: NodeJS.ProcessEnv;
+	/** Another base URL for a provider (a local proxy the user runs; tests). */
+	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** Tests: shared machines and model loop. */
 	readonly machines?: WorkspaceMachines;
 	readonly run?: typeof runApiTurn;
@@ -88,7 +94,7 @@ export async function runDeviceTurn(
 	session: TurnBoxTurnSession,
 	options: Pick<
 		DeviceRunnerOptions,
-		"logins" | "allowed" | "fetch" | "env" | "machines" | "run"
+		"logins" | "allowed" | "fetch" | "env" | "machines" | "run" | "modelBaseUrl"
 	>,
 ) {
 	let ports: Awaited<ReturnType<typeof deviceTurnPorts>>;
@@ -102,6 +108,7 @@ export async function runDeviceTurn(
 			}),
 			commit: localTurnCommit(options.env),
 			...(options.fetch ? { fetch: options.fetch } : {}),
+			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 		});
 	} catch (error) {
 		await failBeforeStart(

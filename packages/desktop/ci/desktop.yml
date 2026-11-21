@@ -36,9 +36,22 @@ jobs:
       - name: Test the desktop's local side
         if: runner.os != 'Windows'
         run: pnpm vitest run packages/desktop
+      # The local runner's sources reach the edge's Cloudflare types.
+      - name: Cloudflare types for the typecheck
+        run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
       - name: Typecheck
         run: pnpm typecheck
         working-directory: packages/desktop
+      - name: Build
+        run: pnpm build
+        working-directory: packages/desktop
+      # Local chats end to end in the real app (pair, key, folder, a turn
+      # claimed and run in a worktree), against a fake edge and model.
+      - name: Local chats end to end
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node --import tsx packages/desktop/harness/local-serve.mts
+        env:
+          HARNESS_DRIVE: "1"
       - name: Build installers
         run: pnpm dist
         working-directory: packages/desktop

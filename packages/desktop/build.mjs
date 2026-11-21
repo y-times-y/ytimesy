@@ -18,6 +18,8 @@ const common = {
 	sourcemap: "linked",
 	legalComments: "none",
 	logLevel: "warning",
+	// The app's sources use the repository's "#/" paths.
+	tsconfig: here("../../tsconfig.json"),
 	// The CLI's version constant: the desktop reports its own.
 	define: { __YTIMESY_VERSION__: JSON.stringify(`desktop-${version}`) },
 };
@@ -41,6 +43,13 @@ await Promise.all([
 		...common,
 		entryPoints: [here("./src/local/worker.ts")],
 		outfile: here("./dist/local-worker.cjs"),
+	}),
+	// Local chats' runner: ytimesy's harness on this computer (large).
+	build({
+		...common,
+		entryPoints: [here("./src/local/runner-worker.ts")],
+		outfile: here("./dist/local-runner.cjs"),
+		sourcemap: false,
 	}),
 ]);
 copyFileSync(here("./src/offline.html"), here("./dist/offline.html"));
