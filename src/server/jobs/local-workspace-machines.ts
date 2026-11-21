@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { WorkspaceId as toWorkspaceId, type WorkspaceId } from "#/domain/ids";
+import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { COMMAND_TMUX_SOCKET } from "../services/api-agent-command-tools";
 import type {
 	CommandOutput,
@@ -116,8 +117,106 @@ export function localShell(
 }
 
 /** The workspace id a local chat's tools run against (one machine: this computer). */
-export function localWorkspaceId(sessionId: string): WorkspaceId {
-	return toWorkspaceId(`local:${sessionId}`);
+/**
+ * A workspace on this computer is a folder (a chat's git worktree): its id
+ * names it, so any turn's machines can find any chat's checkout (a writer's
+ * fork, its lead's) without sharing state.
+ */
+const LOCAL_WORKSPACE_PREFIX = "local-dir:";
+
+export function localWorkspaceId(directory: string): WorkspaceId {
+	return toWorkspaceId(`${LOCAL_WORKSPACE_PREFIX}${path.resolve(directory)}`);
+}
+
+/** The folder a local workspace id names, or null for any other id. */
+export function localWorkspaceDirectory(workspace: string | null | undefined) {
+	return workspace?.startsWith(LOCAL_WORKSPACE_PREFIX)
+		? workspace.slice(LOCAL_WORKSPACE_PREFIX.length)
+		: null;
+}
+
+/** Runs git in a folder; its trimmed output (throws with stderr on failure). */
+function gitIn(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv) {
+	return execFileSync("git", [...args], {
+		cwd,
+		env: env ?? process.env,
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+	}).trim();
+}
+
+/**
+ * A writer subagent's copy of its lead's checkout on this computer: a new
+ * git worktree beside the lead's (same repository, so the lead sees its
+ * commits), on its own branch, holding the lead's work as it is now,
+ * uncommitted changes and new files included, uncommitted again (the fork
+ * base script commits them as the fork's base, as on a VM). The lead's own
+ * index and files are not touched.
+ */
+export function forkLocalWorktree(
+	parentDirectory: string,
+	slug: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const started = Date.now();
+	const top = gitIn(parentDirectory, ["rev-parse", "--show-toplevel"], env);
+	const common = path.resolve(
+		top,
+		gitIn(top, ["rev-parse", "--git-common-dir"], env),
+	);
+	const repository = path.dirname(common);
+	const directory = path.join(
+		path.dirname(repository),
+		".ytimesy-worktrees",
+		`${path.basename(repository)}-${slug}`,
+	);
+	if (!fs.existsSync(directory)) {
+		// The lead's whole working state as a commit, through a scratch index.
+		const index = path.join(
+			common,
+			`ytimesy-fork-index-${process.pid}-${Date.now()}`,
+		);
+		const withIndex = { ...(env ?? process.env), GIT_INDEX_FILE: index };
+		try {
+			gitIn(top, ["read-tree", "HEAD"], withIndex);
+			gitIn(top, ["add", "-A"], withIndex);
+			const tree = gitIn(top, ["write-tree"], withIndex);
+			const snapshot = gitIn(
+				top,
+				[
+					"-c",
+					"user.name=ytimesy",
+					"-c",
+					"user.email=ytimesy@users.noreply.ytimesy.com",
+					"commit-tree",
+					tree,
+					"-p",
+					"HEAD",
+					"-m",
+					"ytimesy fork snapshot",
+				],
+				env,
+			);
+			gitIn(
+				top,
+				[
+					"worktree",
+					"add",
+					"-q",
+					"-b",
+					`ytimesy/local-${slug}`,
+					directory,
+					snapshot,
+				],
+				env,
+			);
+			// The branch starts at the lead's commit; its work stays in the files.
+			gitIn(directory, ["reset", "-q", "HEAD~1"], env);
+		} finally {
+			fs.rmSync(index, { force: true });
+		}
+	}
+	return { vm: localWorkspaceId(directory), forkMs: Date.now() - started };
 }
 
 function kill(child: ReturnType<typeof spawn>) {
@@ -323,11 +422,16 @@ export function localWorkspaceMachines(
 				},
 			),
 		writeTextFile: async (_workspace, file, contents) => {
+			// A workspace's folder is its id here (localWorkspaceId).
+			if (file === PROJECT_CWD_PATH) return;
 			const target = native(file);
 			await fs.promises.mkdir(path.dirname(target), { recursive: true });
 			await fs.promises.writeFile(target, contents, "utf8");
 		},
-		readTextFile: async (_workspace, file) => {
+		readTextFile: async (workspace, file) => {
+			// "Where is this workspace's repository": the folder its id names.
+			if (file === PROJECT_CWD_PATH)
+				return localWorkspaceDirectory(workspace) ?? null;
 			try {
 				return await fs.promises.readFile(native(file), "utf8");
 			} catch {
@@ -345,6 +449,15 @@ export function localWorkspaceMachines(
 		ensureRunning: async (workspace) => workspace,
 		isRunning: async () => true,
 		destroy: async () => undefined,
+		// A writer subagent's fork: a worktree beside its lead's.
+		forkWorkspace: async (source, slug) => {
+			const parent = localWorkspaceDirectory(source);
+			if (!parent)
+				throw new DeviceWorkspaceFailure(
+					"This chat's checkout on this computer is not known; a writer cannot be started from it.",
+				);
+			return forkLocalWorktree(parent, slug, options.env);
+		},
 		destroyOrphans: async () => [],
 		exposeHttp: cloudOnly("Publishing a preview on the internet"),
 		createProofWorkspace: cloudOnly("A proof workspace"),
