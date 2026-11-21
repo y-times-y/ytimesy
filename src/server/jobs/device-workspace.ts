@@ -203,7 +203,7 @@ export function deviceApiTurnWorkspace(input: {
 			const worktree = await ensureChatWorktree(folder, owner.id, input.env);
 			return {
 				machines,
-				vm: localWorkspaceId(owner.id),
+				vm: localWorkspaceId(worktree.directory),
 				cwd: worktree.directory,
 			};
 		};
