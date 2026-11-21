@@ -252,6 +252,8 @@ export async function helperForksDueForRelease(
 		 where s.agent_role='writer' and s.parent_session_id is not null
 		   and s.task_placement is distinct from 'shared'
 		   and s.agent_fork ? 'vmId'
+		   -- A fork on the user's computer is the computer's to clean up.
+		   and s.agent_fork->>'vmId' not like 'local-dir:%'
 		   and not (s.agent_fork ? 'deletedAt')
 		   and (s.agent_fork ? 'releasingAt' or (
 		     s.agent_fork ? 'reportedAt'

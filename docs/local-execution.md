@@ -57,8 +57,21 @@ lasts 30 days, is renewed while the app runs, and is revocable
 
 **Chat placement.** `agent_session.execution_place` (`cloud` | `device`),
 `device_id`, and the repository folder on that device. A new chat picks
-*This computer* or *Cloud* in the composer (desktop only). Helper chats of a
-local chat run on the same device, in their own worktrees.
+*This computer* or *Cloud* in the composer (desktop only).
+
+**Helpers.** A local chat's helper chats run on the same computer, on the
+lead's own model and key (no cloud role models). A writer works in its own
+worktree forked from the lead's (`local-dir:` workspace ids); a reader works
+in the lead's worktree. The edge still opens, starts and records helpers
+(`subagent` port), and counts a helper's steps and its budget
+(`recordStep`, `descendantUsage`); a helper may read its lead's tree. A
+computer's port calls end with its turn, so a helper's report (with its
+patch and ref already in the lead's repository) is made before finalize and
+sent with it; the edge files it and wakes the lead (`afterDeviceTurnSettled`,
+which also releases a lead's held reports and starts the chat's next queued
+message). The cloud never acts on a `local-dir:` workspace: its machines
+refuse one (deleting is a no-op), and the fork sweep skips them; the
+computer keeps those worktrees.
 
 **Routing.** When a local chat's turn is queued, `executor = 'device'`
 (a new value, migration). Its model route is a revision `local:{provider}`,

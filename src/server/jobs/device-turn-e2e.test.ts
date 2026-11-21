@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { localRevision } from "../../domain/local-route";
+import { localRevision, localRouteId } from "../../domain/local-route";
 import {
 	FAKE_DEVICE,
 	FAKE_TURN,
@@ -169,6 +169,10 @@ async function scenario(input: {
 	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
 	/** Sees each port call the turn makes (op and arguments). */
 	onPort?: (op: string, args: unknown) => void;
+	/** The edge's answers to helper operations (subagent port), by dep. */
+	subagent?: Record<string, (args: unknown[]) => unknown>;
+	/** The user's harness variant, as the edge answers. */
+	variant?: Record<string, unknown>;
 	/** The helper's parents (the lead first), as the edge answers. */
 	ancestors?: unknown[];
 	/** The chat as the edge describes it (a helper's role, fork, parent). */
@@ -237,6 +241,8 @@ async function scenario(input: {
 	// The helper operations (subagent-tools deps) the edge answers.
 	ports.subagent = async (args: { dep: string; args: unknown[] }) => {
 		input.onPort?.("subagent", args);
+		const answer = input.subagent?.[args.dep];
+		if (answer) return answer(args.args);
 		if (args.dep === "ancestors") return input.ancestors ?? [];
 		// The lead's tree: the lead (the last ancestor) and this helper.
 		if (args.dep === "tree")
@@ -279,6 +285,7 @@ async function scenario(input: {
 		"crewWaiting",
 	])
 		ports[op] = async () => defaults[op] ?? null;
+	if (input.variant) ports.harnessVariant = async () => input.variant;
 	// The real handlers refuse a device's machine ports; so does this fake.
 	for (const op of ["commitTurn", "writeSecretsToVm", "ensureCodePoint"])
 		ports[op] = async () => {
@@ -411,9 +418,12 @@ describe("a local chat's turn on this computer", () => {
 		expect(s.modelCalls()).toBe(2);
 		expect(new Set(s.modelKeys)).toEqual(new Set([KEY]));
 		expect(s.requests.some((label) => label.startsWith("model/"))).toBe(false);
-		// Helper chats and the cloud machine's environment setup are not offered here.
-		for (const name of ["agent", "agent_send", "save_project_environment"])
-			expect(s.offeredTools[0]).not.toContain(name);
+		// Helpers run on this computer too; the cloud machine's environment
+		// setup is not offered here.
+		expect(s.offeredTools[0]).toEqual(
+			expect.arrayContaining(["agent", "agent_send"]),
+		);
+		expect(s.offeredTools[0]).not.toContain("save_project_environment");
 		expect(s.offeredTools[0]).toContain("bash");
 		// The chat shows the commit notice; nothing reached a database.
 		expect(JSON.stringify(s.edge.row.items)).toContain("on this computer");
@@ -648,6 +658,76 @@ describe("a local chat's turn on this computer", () => {
 		};
 		expect(finalized.report?.eventType).toBe("completed");
 		expect(finalized.report?.summary).toContain("parser.txt");
+	}, 60_000);
+
+	it("lets a local chat start a writer helper: its fork is a worktree on this computer", async () => {
+		const { localWorkspaceDirectory } = await import(
+			"./local-workspace-machines"
+		);
+		const CHILD = "77777777-7777-4777-8777-777777777777";
+		const calls: { dep: string; args: unknown[] }[] = [];
+		const LOCAL_MODEL = localRouteId("anthropic", MODEL);
+		const s = await scenario({
+			// A local chat's model is its local route (enqueueApiTurn's routeId).
+			owner: { listedModelId: LOCAL_MODEL },
+			model: [
+				{
+					tool: "agent",
+					input: {
+						role: "writer",
+						title: "Write the parser",
+						brief: "Add parser.txt with the word parsed.",
+					},
+				},
+				{ text: "A helper is writing the parser." },
+			],
+			onPort: (op, args) => {
+				if (op === "subagent") calls.push(args as never);
+			},
+			subagent: {
+				openTask: (args) => {
+					const input = args[0] as { modelId: string; title: string };
+					return {
+						id: CHILD,
+						userId: FAKE_TURN.user_id,
+						projectId: "p1",
+						parentSessionId: FAKE_TURN.session_id,
+						title: input.title,
+						harness: "api",
+						listedModelId: input.modelId,
+						agentRole: null,
+						createdAt: new Date().toISOString(),
+						updatedAt: new Date().toISOString(),
+						items: [],
+					};
+				},
+				start: () => ({ id: CHILD, machineId: null }),
+				usageWindowsOpen: () => true,
+			},
+		});
+		expect(await s.run()).toBe("completed");
+		expect(dbCalls.stacks).toEqual([]);
+		const deps = calls.map((call) => call.dep);
+		// The edge opens and starts the helper; the fork is made here.
+		expect(deps).toEqual(expect.arrayContaining(["openTask", "start"]));
+		expect(deps).not.toContain("fork");
+		// It runs on the lead's own (local) model: no cloud role model.
+		const opened = calls.find((call) => call.dep === "openTask")?.args[0] as {
+			modelId: string;
+			placement: string;
+		};
+		expect(opened.modelId).toBe(LOCAL_MODEL);
+		expect(opened.placement).toBe("fresh");
+		const saved = calls.find((call) => call.dep === "saveProviderRef");
+		const forkDirectory = localWorkspaceDirectory(saved?.args[1] as string);
+		expect(forkDirectory).toBeTruthy();
+		// A worktree of the chat's repository, beside the lead's.
+		expect(
+			execFileSync("git", ["rev-parse", "--git-common-dir"], {
+				cwd: forkDirectory as string,
+				encoding: "utf8",
+			}).trim(),
+		).toBe(path.join(repo, ".git"));
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {

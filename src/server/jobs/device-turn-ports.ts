@@ -9,6 +9,7 @@ import {
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import { forkWriterWorkspace } from "../services/subagent-writer";
 import { withLocalParentVms } from "./device-workspace";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -26,26 +27,28 @@ import type { TurnPorts } from "./turn-ports";
  * - the workspace: the chat's git worktree (device-workspace.ts);
  * - the turn's commit: in that worktree, on the chat's branch, not pushed;
  * - secrets: the user's own environment; no file is written for them;
- * - helper chats (subagents), the fusion lead and Y are off: they create
- *   chats through the database, which a device does not reach.
+ * - helper chats (subagents) run on this computer too, a writer in its own
+ *   worktree forked from its lead's; the edge opens and starts them (the
+ *   database stays there). The fusion lead and Y are off.
  */
 
-/** What of the harness a device turn does not run (they create chats through the database). */
+/**
+ * What of the harness a device turn does not run: the fusion lead and Y.
+ * Helpers follow the user's setting, on the lead's own model and key (role
+ * models name cloud routes this computer has no key for).
+ */
 export const DEVICE_VARIANT = {
-	subagents: "off",
 	lead: "off",
 	y: "off",
+	roleModels: {},
 } as const;
 
 /**
- * Tools a device turn does not offer: helper chats, the cloud machine's
- * environment setup and push approval. They stay in cloud chats; moving the
- * chat there brings them. The canvas and project secrets work here (through
- * the edge, secret values kept in this computer's memory).
+ * Tools a device turn does not offer: the cloud machine's environment setup
+ * (a computer has its own). It stays in cloud chats; moving the chat there
+ * brings it. Helpers, the canvas, project secrets and push approval work here.
  */
 export const DEVICE_HIDDEN_TOOLS: readonly string[] = [
-	"agent",
-	"agent_send",
 	"save_project_environment",
 ];
 
@@ -199,6 +202,12 @@ export async function deviceTurnPorts(
 		},
 		subagentToolDeps: {
 			...box.subagentToolDeps,
+			// A writer's fork is a worktree here, made from its lead's (the
+			// cloud's machines refuse a computer's folder).
+			fork: (fork) => forkWriterWorkspace(fork),
+			// No role models: a helper runs on its lead's model, with this
+			// computer's key.
+			routes: async () => [],
 			// A local parent's VM is its worktree on this computer.
 			ancestors: async (userId, sessionId) => {
 				const list = await (

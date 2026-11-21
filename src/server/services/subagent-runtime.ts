@@ -1,5 +1,4 @@
 import type { ModelMessage } from "ai";
-import type { SubagentToolDeps } from "./subagent-tools";
 import { type ApiTokenUsage, addApiTokenUsage } from "#/domain/api-token-usage";
 import {
 	CHECKER_FINAL_NOTICE,
@@ -7,6 +6,7 @@ import {
 	checkerWrapUpLeadMs,
 	hasCheckerFinalNotice,
 } from "#/domain/checker-brief";
+import { isComputerWorkspace } from "#/domain/computer-workspace";
 import { WorkspaceId } from "#/domain/ids";
 import { sessionBilling } from "#/domain/model-pricing";
 import type { RoleModels } from "#/domain/role-models";
@@ -88,6 +88,7 @@ import {
 	type SidekickRoundChanges,
 	sidekickRoundChanges,
 } from "./sidekick-workspace";
+import type { SubagentToolDeps } from "./subagent-tools";
 import {
 	applyWriterPatchToParent,
 	transferWriterPatch,
@@ -748,6 +749,8 @@ export async function teardownSubagentForks(
 		graceMinutes,
 	)) {
 		if (helperForkReleaseBlocker(fork, now, graceMinutes)) continue;
+		// A fork on the user's computer is the computer's to clean up.
+		if (isComputerWorkspace(fork.vmId)) continue;
 		try {
 			if (
 				!fork.fork.releasingAt &&
