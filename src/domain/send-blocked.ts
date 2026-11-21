@@ -1,5 +1,6 @@
 import type { AgentProviderId } from "./agent-provider";
 import { parseClaudeCodeRouteId } from "./claude-code-route";
+import { parseLocalRouteId } from "./local-route";
 import { isRetiredModel } from "./retired-model";
 import type { SettingsSection } from "./workspace-settings";
 
@@ -65,6 +66,9 @@ export function composerSendBlock(input: {
 		const modelBlock = apiModelBlock(input, blockers);
 		if (modelBlock) return modelBlock;
 	}
+	// A local chat works in the person's own folder with their own git
+	// (docs/local-execution.md): it needs no GitHub connection.
+	if (parseLocalRouteId(input.modelId)) return null;
 	return blockers.includes("github") ? BLOCKS.github : null;
 }
 
