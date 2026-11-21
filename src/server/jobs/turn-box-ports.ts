@@ -566,7 +566,7 @@ export function boxSubagentToolDeps(
 				"start",
 				{ userId: scope.userId, sessionId: scope.sessionId },
 				taskId,
-				options,
+				...(options ? [options] : []),
 			),
 		routes: (userId) => dep("routes", userId),
 		markFailed: (sessionId) => dep("markFailed", sessionId),
