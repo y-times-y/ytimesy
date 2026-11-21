@@ -1,0 +1,299 @@
+// The desktop app on the real web app, signed in, with no hosted services:
+// serves a production build of the web Worker locally (as the first-paint
+// guard does: wrangler dev --local, a throwaway Postgres with every migration,
+// fixture chats), opens the desktop app on it, and walks through local chats
+// (Settings › This computer, then a new chat's composer), taking screenshots.
+//
+//   YTIMESY_TARGET=cloudflare pnpm build
+//   node --import tsx scripts/desktop-preview.ts --shots /tmp/desktop-preview
+//   ... --hold        # leave the app open afterwards
+//
+// Needs Docker (the database) and the desktop's Electron
+// (packages/desktop: pnpm install, node build.mjs). Pairing works (the Worker
+// signs the identity with a throwaway key); the edge is not run, so the
+// computer stays "ready" without claiming turns.
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { _electron, type Page } from "playwright-core";
+import { generateTurnBoxKeyPair } from "../src/domain/turn-box-grant";
+import { FIRST_PAINT_CHATS } from "./first-paint/fixtures";
+import { freshDatabase } from "./rehearsal/db";
+import { applyRehearsalEnvironment } from "./rehearsal/env";
+
+const { values } = parseArgs({
+	options: {
+		dist: { type: "string", default: "dist" },
+		port: { type: "string", default: "8799" },
+		shots: { type: "string", default: join(tmpdir(), "desktop-preview") },
+		hold: { type: "boolean", default: false },
+		/** Only sign in and open the app: for a person to try it (implies --hold). */
+		try: { type: "boolean", default: false },
+	},
+});
+const root = resolve(import.meta.dirname, "..");
+const dist = resolve(values.dist);
+const origin = `http://127.0.0.1:${values.port}`;
+const shots = values.shots;
+await mkdir(shots, { recursive: true });
+
+async function seed() {
+	const { seedOwner, createRehearsalUser } = await import("./rehearsal/seed");
+	const { harnessVariantFromFlags } = await import(
+		"../src/domain/harness-variant"
+	);
+	const { insertAgentSession } = await import(
+		"../src/server/adapters/agent-sessions"
+	);
+	const { database } = await import("../src/server/adapters/database");
+	const { recordLegalAcceptance } = await import(
+		"../src/server/adapters/legal-acceptance"
+	);
+	const owner = await seedOwner();
+	const user = await createRehearsalUser(
+		owner,
+		"desktop preview",
+		harnessVariantFromFlags(),
+	);
+	await recordLegalAcceptance(user.userId, "signup");
+	const chats: Record<string, string> = {};
+	for (const [index, chat] of FIRST_PAINT_CHATS.entries()) {
+		const session = await insertAgentSession({
+			userId: user.userId,
+			projectId: user.projectId,
+			workspaceId: user.workspaceId,
+			harness: "api",
+			title: chat.title,
+			listedModelId: "gpt-6.1-sol",
+		});
+		await database().query(
+			`update agent_session set status='ready', items=$2::jsonb,
+				updated_at=now() - make_interval(hours => $3), created_at=now() - make_interval(hours => $3)
+			 where id=$1`,
+			[session.id, JSON.stringify(chat.items), index + 1],
+		);
+		chats[chat.key] = session.id;
+	}
+	const token = randomBytes(24).toString("base64url");
+	await database().query(
+		`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
+		[randomUUID(), token, user.userId],
+	);
+	const signature = createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? "")
+		.update(token)
+		.digest("base64");
+	return { chats, cookie: encodeURIComponent(`${token}.${signature}`) };
+}
+
+async function startWorker(work: string, databaseUrl: string, env: string) {
+	const built = JSON.parse(
+		await readFile(join(dist, "server", "wrangler.json"), "utf8"),
+	);
+	for (const key of ["services", "vpc_networks", "artifacts", "send_email"])
+		delete built[key];
+	const config = join(dist, "server", "wrangler.desktop-preview.json");
+	await writeFile(config, JSON.stringify(built));
+	const envFile = join(work, "worker.env");
+	await writeFile(envFile, env);
+	const server = spawn(
+		join(root, "node_modules/.bin/wrangler"),
+		[
+			"dev",
+			"--local",
+			"-c",
+			config,
+			"--env-file",
+			envFile,
+			"--port",
+			values.port,
+			"--ip",
+			"127.0.0.1",
+			"--inspector-port",
+			"0",
+			"--show-interactive-dev-session=false",
+		],
+		{
+			cwd: root,
+			env: {
+				...process.env,
+				CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: databaseUrl,
+				WRANGLER_SEND_METRICS: "false",
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
+	let log = "";
+	server.stdout?.on("data", (chunk) => {
+		log += chunk;
+	});
+	server.stderr?.on("data", (chunk) => {
+		log += chunk;
+	});
+	setInterval(
+		() => void writeFile(join(shots, "worker.log"), log).catch(() => undefined),
+		2000,
+	).unref();
+	for (let attempt = 0; attempt < 90; attempt++) {
+		if (server.exitCode !== null) break;
+		const status = await fetch(`${origin}/privacy`)
+			.then((response) => response.status)
+			.catch(() => 0);
+		if (status === 200) return server;
+		await delay(1000);
+	}
+	server.kill();
+	throw new Error(`The local Worker did not start.\n${log.slice(-3000)}`);
+}
+
+const work = await mkdtemp(join(tmpdir(), "ytimesy-desktop-preview-"));
+const databaseUrl = await freshDatabase(root, "desktop_preview");
+const before = { ...process.env };
+applyRehearsalEnvironment(databaseUrl);
+const keys = await generateTurnBoxKeyPair();
+Object.assign(process.env, {
+	APP_URL: origin,
+	BETTER_AUTH_URL: origin,
+	YTIMESY_LOCAL_DEVICES: "*",
+	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
+	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,
+	// No edge in this preview: the app's runner finds it offline and waits.
+	YTIMESY_DEVICE_EDGE_URL: "http://127.0.0.1:9/",
+});
+const workerEnv = Object.entries(process.env).filter(
+	([key, value]) =>
+		before[key] !== value && value !== undefined && key !== "DATABASE_URL",
+);
+
+// A project folder on "this computer" for local chats.
+const home = join(work, "home");
+const repo = join(home, "code", "parser");
+await mkdir(repo, { recursive: true });
+const git = (...args: string[]) =>
+	execFileSync("git", args, {
+		cwd: repo,
+		env: {
+			...process.env,
+			GIT_AUTHOR_NAME: "Preview",
+			GIT_AUTHOR_EMAIL: "preview@example.com",
+			GIT_COMMITTER_NAME: "Preview",
+			GIT_COMMITTER_EMAIL: "preview@example.com",
+		},
+		stdio: "ignore",
+	});
+git("init", "--quiet", "-b", "main");
+await writeFile(join(repo, "README.md"), "# parser\n");
+git("add", ".");
+git("commit", "--quiet", "-m", "first");
+
+let server: ChildProcess | undefined;
+const { chats, cookie } = await seed();
+server = await startWorker(
+	work,
+	databaseUrl,
+	[...workerEnv, ["DATABASE_URL", "hyperdrive"]]
+		.map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+		.join("\n"),
+);
+console.log(`Web app: ${origin}`);
+
+const desktop = join(root, "packages", "desktop");
+const app = await _electron.launch({
+	executablePath: join(desktop, "node_modules", "electron", "dist", "electron"),
+	args: [desktop, `--app-url=${origin}`, "--no-sandbox"],
+	env: {
+		...(process.env as Record<string, string>),
+		HOME: home,
+		XDG_CONFIG_HOME: join(work, "config"),
+	},
+	timeout: 60_000,
+});
+await app.evaluate(
+	async ({ session, dialog, BrowserWindow }, input) => {
+		await session.defaultSession.cookies.set({
+			url: input.origin,
+			name: "better-auth.session_token",
+			value: input.cookie,
+		});
+		dialog.showOpenDialog = (async () => ({
+			canceled: false,
+			filePaths: [input.repo],
+		})) as never;
+		for (const window of BrowserWindow.getAllWindows())
+			window.setSize(1440, 900);
+	},
+	{ origin, cookie, repo },
+);
+const page: Page = await app.firstWindow();
+const shot = async (name: string) => {
+	await delay(800);
+	await page.screenshot({ path: join(shots, `${name}.png`) });
+	console.log(`shot ${name}`);
+};
+const step = async (name: string, run: () => Promise<void>) => {
+	try {
+		await run();
+	} catch (error) {
+		console.log(`step ${name} failed: ${String(error).split("\n")[0]}`);
+		await page
+			.screenshot({ path: join(shots, `failed-${name}.png`) })
+			.catch(() => undefined);
+	}
+};
+
+if (values.try) {
+	await page.goto(origin);
+	console.log("Signed in; the app is yours to try. Stop this command to close it.");
+	await new Promise(() => undefined);
+}
+await step("home", async () => {
+	await page.goto(origin);
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	await shot("01-home");
+});
+await step("chat", async () => {
+	await page.goto(`${origin}/?chat=${chats.rich}`);
+	await page.getByText("Nothing else changes.").first().waitFor();
+	await shot("02-chat");
+});
+await step("settings", async () => {
+	await page.goto(`${origin}/?settings=computer`);
+	await page.getByText("Name this computer").waitFor({ timeout: 20_000 });
+	await shot("03-this-computer");
+});
+await step("pair", async () => {
+	await page.fill("#local-computer-name", "Studio MacBook");
+	await page.getByRole("button", { name: "Run chats here" }).click();
+	await page.getByText("Add a model key to start a local chat.").waitFor();
+	const row = page.locator("li.settings-row", { hasText: "Anthropic" });
+	await row.getByRole("button", { name: "Add key" }).click();
+	await row.locator("input[type=password]").fill("sk-ant-preview-key");
+	await row.getByRole("button", { name: "Save" }).click();
+	await page.getByText("Saved in this computer's keychain").waitFor();
+	await page.getByRole("button", { name: "Add folder…" }).click();
+	await page.getByText(repo, { exact: true }).waitFor();
+	await shot("04-paired");
+});
+await step("composer", async () => {
+	await page.goto(origin);
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	await page.locator("#session-harness-select").click();
+	await shot("05-model-picker");
+	const local = page.getByText(/on this computer/).first();
+	await local.click();
+	await page.locator("[data-kind=local-folder]").waitFor();
+	await page.keyboard.press("Escape");
+	await shot("06-local-new-chat");
+});
+
+console.log(`Screenshots in ${shots}`);
+if (values.hold) {
+	console.log("The app stays open; stop this command to close it.");
+	await new Promise(() => undefined);
+}
+await app.close();
+server?.kill();
+process.exit(0);
