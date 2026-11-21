@@ -132,6 +132,49 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 		expect(calls).toHaveLength(3);
 	});
 
+	it("starts a helper with no options sent as null (JSON), as a box sends them", async () => {
+		const w = world();
+		const family2 = async () =>
+			[
+				...(await family()),
+				{
+					id: STRANGER,
+					userId: "u1",
+					projectId: "p1",
+					parentSessionId: ROOT,
+					providerRef: null,
+					harness: "api",
+				},
+			] as never;
+		const calls: unknown[][] = [];
+		const run = new Proxy(
+			{},
+			{
+				get:
+					() =>
+					async (...args: unknown[]) => {
+						calls.push(args);
+						return { id: STRANGER, machineId: null };
+					},
+			},
+		) as never;
+		await subagentPort(
+			turn,
+			"start",
+			JSON.parse(
+				JSON.stringify([
+					{ userId: "u1", sessionId: ROOT },
+					STRANGER,
+					undefined,
+				]),
+			),
+			{ run, family: family2 },
+		);
+		expect(calls[0]?.[1]).toBe(STRANGER);
+		expect(calls[0]?.[2]).toBeUndefined();
+		expect(w.calls).toEqual([]);
+	});
+
 	it("records a helper's folder on a computer only for a computer's turn", async () => {
 		const calls: string[] = [];
 		const deps = {
