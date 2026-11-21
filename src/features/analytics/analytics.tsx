@@ -13,6 +13,7 @@ import {
 } from "./client";
 import { ConsentBanner, consentBannerVisible } from "./consent-banner";
 import { captureFirstTouch, firstTouchEventProperties } from "./first-touch";
+import { useInDesktopApp } from "./usage-choice";
 import { useReplayChoice } from "./use-replay-choice";
 import { startWebVitals } from "./web-vitals";
 
@@ -26,6 +27,8 @@ export function Analytics() {
 	const replay = userId === null || legalAccepted;
 	const saved = useReplayChoice();
 	const choice = saved?.choice ?? null;
+	// The desktop app asks in its one privacy step (usage-choice.tsx), not here.
+	const desktop = useInDesktopApp();
 	// Before any effect below can start the client.
 	setConsentTier(tier);
 	// The first-touch cookie is non-essential: not before an Accept in the
@@ -67,6 +70,7 @@ export function Analytics() {
 	}, [isPending, pathname, analyticsOn]);
 	if (
 		!saved ||
+		desktop ||
 		!consentBannerVisible({
 			tier,
 			choice: saved.choice,
