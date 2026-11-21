@@ -150,7 +150,8 @@ async function startWorker(work: string, databaseUrl: string, env: string) {
 }
 
 const work = await mkdtemp(join(tmpdir(), "ytimesy-desktop-preview-"));
-const databaseUrl = await freshDatabase(root, "desktop_preview");
+// One database per port: a second preview never wipes a running one.
+const databaseUrl = await freshDatabase(root, `desktop_preview_${values.port}`);
 const before = { ...process.env };
 applyRehearsalEnvironment(databaseUrl);
 const keys = await generateTurnBoxKeyPair();
@@ -254,6 +255,31 @@ if (values.try) {
 	);
 	await new Promise(() => undefined);
 }
+await step("privacy", async () => {
+	// The desktop app's one privacy step: training and analytics together,
+	// and no cookie banner beside it.
+	await page.goto(origin);
+	await page.getByText("Your privacy choice").waitFor({ timeout: 30_000 });
+	await page.locator("#usage-choice").waitFor();
+	if (await page.locator("[data-consent-banner]").count())
+		throw new Error("The cookie banner shows beside the privacy step.");
+	await shot("00-privacy-step");
+	await page.locator("#usage-choice").click();
+	await page.getByRole("button", { name: "Continue" }).click();
+	await page.getByText("Your privacy choice").waitFor({ state: "hidden" });
+	const choice = await page.evaluate(() =>
+		localStorage.getItem("ytimesy.replay-consent"),
+	);
+	if (choice !== "allowed")
+		throw new Error(`The analytics choice was not saved: ${choice}`);
+	await page.reload();
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	if (await page.getByText("Your privacy choice").count())
+		throw new Error("The privacy step asked again after Continue.");
+	if (await page.locator("[data-consent-banner]").count())
+		throw new Error("The cookie banner showed after Continue.");
+	console.log("ok   one privacy step: both choices saved, nothing asked again");
+});
 await step("home", async () => {
 	await page.goto(origin);
 	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
@@ -285,6 +311,9 @@ await step("pair", async () => {
 await step("composer", async () => {
 	await page.goto(origin);
 	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	// A new chat: the only place local models are offered.
+	await page.keyboard.press("Control+Shift+O");
+	await page.getByPlaceholder("What would you like to work on?").waitFor();
 	await page.locator("#session-harness-select").click();
 	await shot("05-model-picker");
 	const local = page.getByText(/on this computer/).first();

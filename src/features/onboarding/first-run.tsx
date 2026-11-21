@@ -11,6 +11,11 @@ import {
 	firstRunStep,
 } from "#/domain/first-run";
 import type { RepositoryChoice } from "#/domain/projects";
+import {
+	UsageChoice,
+	useInDesktopApp,
+	useUsageChoice,
+} from "../analytics/usage-choice";
 import { useTrainingChoiceDefault } from "../app/privacy-region";
 import { YtimesyBrand } from "../auth/onboarding-shell";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
@@ -298,11 +303,20 @@ export function PrivacyStep({
 }) {
 	const [enabled, setEnabled] = useState(useTrainingChoiceDefault());
 	const save = useTrainingChoiceSave(userId);
+	// The desktop app asks about analytics here too, not in a second banner.
+	const desktop = useInDesktopApp();
+	const usage = useUsageChoice();
 	return (
 		<>
 			<TrainingChoice
 				enabled={enabled}
 				onChange={setEnabled}
+				disabled={save.isPending}
+			/>
+			<UsageChoice
+				tier={usage.tier}
+				enabled={usage.enabled}
+				onChange={usage.setEnabled}
 				disabled={save.isPending}
 			/>
 			{save.error ? <p role="alert">{save.error.message}</p> : null}
@@ -311,7 +325,14 @@ export function PrivacyStep({
 					type="button"
 					className="first-run-primary"
 					disabled={save.isPending}
-					onClick={() => save.mutate(enabled, { onSuccess: onDone })}
+					onClick={() =>
+						save.mutate(enabled, {
+							onSuccess: () => {
+								if (desktop) usage.save();
+								onDone();
+							},
+						})
+					}
 				>
 					{save.isPending ? "Saving…" : "Continue"}
 				</button>

@@ -1,0 +1,8 @@
+/* The analytics switch belongs to the desktop app's single privacy step
+   (usage-choice.tsx); <html data-desktop> is set before the first paint. */
+.usage-choice {
+	display: none;
+}
+html[data-desktop] .usage-choice {
+	display: flex;
+}
