@@ -35,6 +35,7 @@ import {
 import { fixShellPath } from "./shell-path.ts";
 import {
 	fitToWorkArea,
+	keepOnScreen,
 	readWindowState,
 	visibleOn,
 	type WindowState,
@@ -139,6 +140,36 @@ function rememberState(window: BrowserWindow) {
 	window.on("close", save);
 }
 
+/** Puts a window back where its title bar can be grabbed (keepOnScreen). */
+function keepWindowOnScreen(window: BrowserWindow) {
+	if (
+		window.isDestroyed() ||
+		window.isMaximized() ||
+		window.isFullScreen() ||
+		window.isMinimized()
+	)
+		return;
+	const next = keepOnScreen(
+		window.getBounds(),
+		screen.getAllDisplays().map((display) => display.workArea),
+	);
+	if (next) window.setBounds(next);
+}
+
+/** After the displays change, and after any resize or move settles. */
+function guardWindowPlacement(window: BrowserWindow) {
+	let timer: NodeJS.Timeout | undefined;
+	// Settled, not during a drag: the person may pass over an edge on purpose.
+	const later = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => keepWindowOnScreen(window), 400);
+	};
+	window.on("resize", later);
+	// "move", not "moved": "moved" fires only on macOS and Windows.
+	window.on("move", later);
+	window.on("closed", () => clearTimeout(timer));
+}
+
 function createWindow(target = APP_ORIGIN) {
 	const saved = readWindowState(app.getPath("userData"));
 	const placed = visibleOn(
@@ -179,6 +210,7 @@ function createWindow(target = APP_ORIGIN) {
 	if (saved.maximized && !others) window.maximize();
 	window.once("ready-to-show", () => window.show());
 	rememberState(window);
+	guardWindowPlacement(window);
 	// The main frame failed to load (offline, DNS, server down): say so, with Retry.
 	window.webContents.on(
 		"did-fail-load",
@@ -456,6 +488,13 @@ app.on("activate", () => {
 });
 
 void app.whenReady().then(() => {
+	// A monitor unplugged or rescaled: every window stays reachable.
+	const recheck = () => {
+		for (const window of BrowserWindow.getAllWindows())
+			keepWindowOnScreen(window);
+	};
+	screen.on("display-removed", recheck);
+	screen.on("display-metrics-changed", recheck);
 	// git and gh as the user's terminal finds them (the hand-off pushes with them).
 	fixShellPath();
 	app.userAgentFallback = `${app.userAgentFallback} ${DESKTOP_USER_AGENT_PRODUCT}/${APP_VERSION}`;
