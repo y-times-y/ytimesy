@@ -1,10 +1,13 @@
 import { Paperclip } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
+import type { LocalPickerModel } from "./harness-picker";
 import { HarnessPicker } from "./harness-picker";
 import type { ComposerSpeed, SessionModel } from "./model-capabilities";
 
 interface SessionControlsProps {
+	/** Models this computer runs (the desktop app): the picker's "This computer". */
+	localModels?: readonly LocalPickerModel[];
 	contextIndicator?: ReactNode;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
@@ -47,6 +50,7 @@ export function SessionControls({
 	catalogStatus,
 	providerConnected,
 	withoutClaudeCode,
+	localModels,
 }: SessionControlsProps) {
 	const fileInput = useRef<HTMLInputElement>(null);
 	const model = models.find((candidate) => candidate.id === modelId);
@@ -86,6 +90,7 @@ export function SessionControls({
 					catalogStatus={catalogStatus}
 					providerConnected={providerConnected}
 					withoutClaudeCode={withoutClaudeCode}
+					localModels={localModels}
 					reasoningId={reasoningId}
 					onReasoningIdChange={onReasoningIdChange}
 					speed={speed}
