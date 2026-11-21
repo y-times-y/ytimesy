@@ -1,3 +1,4 @@
+import { localChatBranch } from "#/domain/local-route";
 import {
 	issueDeviceIdentity,
 	verifyDeviceIdentity,
@@ -134,11 +135,18 @@ export function removeLocalDevice(userId: string, deviceId: string) {
  * app pushed the chat's branch first (with the user's git), so the VM checks
  * out the same work.
  */
-export async function moveChatToCloud(userId: string, sessionId: string) {
+export async function moveChatToCloud(
+	userId: string,
+	sessionId: string,
+	/** What the app pushed; only the chat's own branch is accepted. */
+	branch?: string,
+) {
 	const placement = await chatPlacement(userId, sessionId);
 	if (!placement) throw new Error("Session is not available.");
 	if (placement.place === "cloud") return { moved: false as const };
-	if (!(await placeChatInCloud(userId, sessionId)))
+	if (branch !== undefined && branch !== localChatBranch(sessionId))
+		throw new Error("That is not this chat's branch.");
+	if (!(await placeChatInCloud(userId, sessionId, branch)))
 		throw new Error("Stop the running turn before moving the chat.");
 	return { moved: true as const };
 }

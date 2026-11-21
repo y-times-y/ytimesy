@@ -135,12 +135,18 @@ export async function placeNewChatOnDevice(input: {
 }
 
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
-export async function placeChatInCloud(userId: string, sessionId: string) {
+export async function placeChatInCloud(
+	userId: string,
+	sessionId: string,
+	/** The branch the computer pushed: the cloud chat continues on it. */
+	branch?: string,
+) {
 	const result = await database().query(
-		`update agent_session set execution_place='cloud',device_id=null,updated_at=now()
+		`update agent_session set execution_place='cloud',device_id=null,updated_at=now(),
+		 selected_branch=coalesce($3,selected_branch),working_branch=coalesce($3,working_branch)
 		 where id=$1 and user_id=$2 and execution_place='device'
 		 and turn_status is distinct from 'running'`,
-		[sessionId, userId],
+		[sessionId, userId, branch ?? null],
 	);
 	return (result.rowCount ?? 0) > 0;
 }

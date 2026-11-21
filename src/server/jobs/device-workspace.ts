@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import { localChatBranch } from "../../domain/local-route";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -56,7 +57,7 @@ export function chatWorktreePlace(repository: string, sessionId: string) {
 			".ytimesy-worktrees",
 			`${path.basename(repository)}-${short}`,
 		),
-		branch: `ytimesy/local-${short}`,
+		branch: localChatBranch(sessionId),
 	};
 }
 
@@ -223,6 +224,12 @@ export async function pushChatBranch(
 		await git(folder, ["rev-parse", "--show-toplevel"], env),
 	);
 	const place = chatWorktreePlace(repository, sessionId);
+	// What the chat changed since its last turn's commit goes too: moving to
+	// the cloud must not leave work behind on this computer.
+	await localTurnCommit(env)(
+		{ cwd: place.directory } as never,
+		"Work from this computer before moving to the cloud",
+	).catch(() => undefined);
 	await git(
 		repository,
 		["push", "--quiet", "origin", `${place.branch}:${place.branch}`],

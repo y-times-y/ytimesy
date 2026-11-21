@@ -2,7 +2,9 @@ import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Laptop } from "lucide-react";
+import { toast } from "sonner";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
+import { localChatBranch } from "#/domain/local-route";
 import { chatPlacementFn, moveChatToCloudFn } from "./local-devices.fn";
 import { folderName } from "./local-folder-chip";
 
@@ -30,6 +32,7 @@ export function LocalChatPlace({
 	sessionId,
 	placement,
 	local,
+	onMoved,
 }: {
 	sessionId: string;
 	placement: {
@@ -38,6 +41,8 @@ export function LocalChatPlace({
 		readonly folder: string | null;
 	};
 	local: LocalChatsState | null;
+	/** The chat now runs in the cloud: the composer picks a cloud model. */
+	onMoved?: () => void;
 }) {
 	const queryClient = useQueryClient();
 	const move = useServerFn(moveChatToCloudFn);
@@ -49,11 +54,21 @@ export function LocalChatPlace({
 			const bridge = desktopBridge()?.local;
 			if (!bridge || !placement.folder)
 				throw new Error("Open this chat on the computer it runs on.");
-			await bridge.pushChatBranch({ folder: placement.folder, sessionId });
-			return move({ data: { sessionId } });
+			const { branch } = await bridge.pushChatBranch({
+				folder: placement.folder,
+				sessionId,
+			});
+			return move({ data: { sessionId, branch } });
 		},
-		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: chatPlacementKey(sessionId) }),
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({
+				queryKey: chatPlacementKey(sessionId),
+			});
+			onMoved?.();
+			toast(
+				`This chat now runs in the cloud, on ${localChatBranch(sessionId)}. Your next message starts there.`,
+			);
+		},
 	});
 	return (
 		<div className="local-chat-place" data-kind="local-chat-place">

@@ -87,10 +87,16 @@ export const chatPlacementFn = createServerFn({ method: "GET" })
 /** A local chat continues in the cloud (its branch was pushed by the app first). */
 export const moveChatToCloudFn = createServerFn({ method: "POST" })
 	.validator((data: unknown) =>
-		z.object({ sessionId: z.uuid() }).strict().parse(data),
+		z
+			.object({
+				sessionId: z.uuid(),
+				branch: z.string().min(1).max(200).optional(),
+			})
+			.strict()
+			.parse(data),
 	)
 	.handler(async ({ data }) => {
 		requireSameOrigin(getRequest());
 		const user = await requireUser(getRequest().headers);
-		return moveChatToCloud(user.id, data.sessionId);
+		return moveChatToCloud(user.id, data.sessionId, data.branch);
 	});

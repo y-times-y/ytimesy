@@ -198,6 +198,10 @@ git("init", "--quiet", "-b", "main");
 await writeFile(join(repo, "README.md"), "# parser\n");
 git("add", ".");
 git("commit", "--quiet", "-m", "first");
+// Its GitHub stand-in: "Move to cloud" pushes the chat's branch here.
+const remote = join(work, "remote.git");
+execFileSync("git", ["init", "--bare", "--quiet", remote]);
+git("remote", "add", "origin", remote);
 
 // ---- the edge's device API and a scripted model, in this process ----------
 // The edge's real box routes over the real database adapter (what the
@@ -543,6 +547,52 @@ await step("local-turn", async () => {
 		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
 	if (!checks.every(([, ok]) => ok))
 		throw new Error("A local-turn check failed.");
+});
+
+await step("move-to-cloud", async () => {
+	await page.getByRole("button", { name: "Move to cloud" }).click();
+	await page
+		.locator("[data-kind=local-chat-place]")
+		.waitFor({ state: "detached", timeout: 30_000 });
+	await shot("08-moved-to-cloud");
+	const { database } = await import("../src/server/adapters/database");
+	const row = (
+		await database().query<{
+			id: string;
+			execution_place: string;
+			working_branch: string | null;
+		}>(
+			"select id,execution_place,working_branch from agent_session where device_folder is not null order by updated_at desc limit 1",
+		)
+	).rows[0];
+	const branch = row ? `ytimesy/local-${row.id.slice(0, 8)}` : "";
+	const pushed = branch
+		? execFileSync(
+				"git",
+				["--git-dir", remote, "ls-tree", "-r", "--name-only", branch],
+				{ encoding: "utf8" },
+			)
+		: "";
+	const trigger = await page.locator("#session-harness-select").innerText();
+	const checks: [string, boolean][] = [
+		["the chat now runs in the cloud", row?.execution_place === "cloud"],
+		[
+			"it continues on the branch its computer pushed",
+			row?.working_branch === branch,
+		],
+		[
+			"the branch with the chat's work is on the remote",
+			pushed.includes("hello.txt"),
+		],
+		[
+			"the composer switched to a cloud model",
+			!/on this computer/.test(trigger),
+		],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok))
+		throw new Error("A move-to-cloud check failed.");
 });
 
 console.log(`Screenshots in ${shots}`);

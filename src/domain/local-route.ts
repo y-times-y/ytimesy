@@ -176,3 +176,11 @@ export function localModelOptions(
 		}),
 	);
 }
+
+/**
+ * A local chat's branch: made in its worktree on the computer, pushed there
+ * by "Move to cloud", then the branch the cloud chat continues on.
+ */
+export function localChatBranch(sessionId: string) {
+	return `ytimesy/local-${sessionId.slice(0, 8)}`;
+}
