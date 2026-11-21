@@ -198,10 +198,23 @@ git("init", "--quiet", "-b", "main");
 await writeFile(join(repo, "README.md"), "# parser\n");
 git("add", ".");
 git("commit", "--quiet", "-m", "first");
-// Its GitHub stand-in: "Move to cloud" pushes the chat's branch here.
+// Its GitHub stand-in: the repository's GitHub URL reaches this bare
+// repository (the user's git config, as a mirror would), so the computer's
+// push guard sees a GitHub remote: "Move to cloud" and an approved push go here.
 const remote = join(work, "remote.git");
+const GITHUB_URL = "https://github.com/acme/parser.git";
 execFileSync("git", ["init", "--bare", "--quiet", remote]);
-git("remote", "add", "origin", remote);
+await writeFile(
+	join(home, ".gitconfig"),
+	`[url "${remote}"]\n\tinsteadOf = ${GITHUB_URL}\n`,
+);
+git("remote", "add", "origin", GITHUB_URL);
+git("push", "--quiet", remote, "main");
+const remoteMain = () =>
+	execFileSync("git", ["--git-dir", remote, "rev-parse", "main"], {
+		encoding: "utf8",
+	}).trim();
+const mainBefore = remoteMain();
 
 // ---- the edge's device API and a scripted model, in this process ----------
 // The edge's real box routes over the real database adapter (what the
@@ -285,6 +298,20 @@ const MODEL = "claude-sonnet-5-5";
 const steps: ({ text: string } | { tool: string; input: object })[] = [
 	{ tool: "bash", input: { command: "echo hello > hello.txt && echo wrote" } },
 	{ text: "Added hello.txt on this computer." },
+	// The next turn: the agent's own push to main is refused on this computer
+	// and it asks; the push card is answered in the app.
+	{
+		tool: "bash",
+		input: {
+			command:
+				"echo pushed > pushed.txt && git add pushed.txt && git -c user.name=A -c user.email=a@b.c commit -qm 'Add pushed.txt' && git push origin HEAD:main",
+		},
+	},
+	{
+		tool: "request_push_approval",
+		input: { repo: "acme/parser", branch: "main", summary: "Add pushed.txt" },
+	},
+	{ text: "Asked you to approve the push to main." },
 ];
 let modelCalls = 0;
 const modelKeys: string[] = [];
@@ -549,12 +576,62 @@ await step("local-turn", async () => {
 		throw new Error("A local-turn check failed.");
 });
 
+await step("push-approval", async () => {
+	await page
+		.getByPlaceholder(/Follow up…|What would you like/)
+		.first()
+		.fill("Push it to main");
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	const card = page.locator('[aria-label="Push approval"]').last();
+	await card
+		.getByText("Waiting for you")
+		.waitFor({ timeout: 90_000 })
+		.catch(async (error: unknown) => {
+			// What the turn's tools answered, to say why no card showed.
+			const { database } = await import("../src/server/adapters/database");
+			const items = (
+				await database().query<{ items: { kind: string }[] }>(
+					"select items from agent_session where device_folder is not null order by updated_at desc limit 1",
+				)
+			).rows[0]?.items;
+			for (const item of items ?? [])
+				if (item.kind !== "userMessage" && item.kind !== "agentMessage")
+					console.log(`item ${JSON.stringify(item).slice(0, 600)}`);
+			throw error;
+		});
+	const refusedFirst = remoteMain() === mainBefore;
+	await shot("08-push-card");
+	await card.getByRole("button", { name: "Push", exact: true }).click();
+	await card.getByText("Waiting for you").waitFor({
+		state: "detached",
+		timeout: 60_000,
+	});
+	await shot("09-pushed");
+	const files = execFileSync(
+		"git",
+		["--git-dir", remote, "ls-tree", "-r", "--name-only", "main"],
+		{ encoding: "utf8" },
+	);
+	const status = await card.locator(".plan-proposal-status").innerText();
+	const checks: [string, boolean][] = [
+		["the agent's own push to main was refused", refusedFirst],
+		["the card says it was pushed", /pushed/i.test(status)],
+		["main on the remote has the commit", files.includes("pushed.txt")],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok)) {
+		console.log(`card status: ${status}`);
+		throw new Error("A push-approval check failed.");
+	}
+});
+
 await step("move-to-cloud", async () => {
 	await page.getByRole("button", { name: "Move to cloud" }).click();
 	await page
 		.locator("[data-kind=local-chat-place]")
 		.waitFor({ state: "detached", timeout: 30_000 });
-	await shot("08-moved-to-cloud");
+	await shot("10-moved-to-cloud");
 	const { database } = await import("../src/server/adapters/database");
 	const row = (
 		await database().query<{

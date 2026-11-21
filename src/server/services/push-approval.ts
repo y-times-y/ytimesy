@@ -78,6 +78,14 @@ export type PushApprovalDependencies = {
 		sessionId: string,
 	): Promise<AgentSessionRecord | null>;
 	card?(userId: string, sessionId: string, itemId: string): Promise<unknown>;
+	/**
+	 * Where the chat runs (chatPlacement): a local chat's card is pushed by
+	 * the desktop app with the user's own git, never from here.
+	 */
+	placement?(
+		userId: string,
+		sessionId: string,
+	): Promise<{ readonly place: string } | null>;
 	/** The project repository's installation; null when it left the project. */
 	installation(
 		userId: string,
@@ -149,6 +157,34 @@ async function cardRequest(input: CardInput, deps: PushApprovalDependencies) {
 }
 
 /**
+ * What makes a card stale without GitHub: its age and a newer refused push
+ * of the branch. A local chat's card is checked only this way here: its
+ * repository need not be one of the project's (the user's own git pushes
+ * it), and whether the branch moved is checked by the desktop app against
+ * the remote it pushes to (pushApprovedLocally).
+ */
+async function localStaleness(
+	userId: string,
+	request: PushRequestRecord,
+	deps: PushApprovalDependencies,
+): Promise<{ answer: PushAnswer; detail: string } | null> {
+	const posted = (request.requestedAt ?? request.createdAt).getTime();
+	if (deps.now() - posted > PUSH_CARD_LIFETIME_MS)
+		return { answer: "expired", detail: "no answer within 24 hours" };
+	if (await deps.requests.newerRefused(userId, request))
+		return { answer: "outdated", detail: BRANCH_MOVED };
+	return null;
+}
+
+async function onComputer(
+	userId: string,
+	sessionId: string,
+	deps: PushApprovalDependencies,
+) {
+	return (await deps.placement?.(userId, sessionId))?.place === "device";
+}
+
+/**
  * Why a pending card can no longer be pushed, from what needs no workspace:
  * its age, a newer refused push of the branch, and the default branch on
  * GitHub having moved past the commit's base.
@@ -159,11 +195,9 @@ async function staleness(
 	request: PushRequestRecord,
 	deps: PushApprovalDependencies,
 ): Promise<{ answer: PushAnswer; detail: string } | null> {
-	const posted = (request.requestedAt ?? request.createdAt).getTime();
-	if (deps.now() - posted > PUSH_CARD_LIFETIME_MS)
-		return { answer: "expired", detail: "no answer within 24 hours" };
-	if (await deps.requests.newerRefused(userId, request))
-		return { answer: "outdated", detail: BRANCH_MOVED };
+	const local = await localStaleness(userId, request, deps);
+	if (local) return local;
+	if (await onComputer(userId, session.id, deps)) return null;
 	const installation = await deps.installation(userId, request);
 	if (!installation)
 		return {
@@ -273,6 +307,11 @@ export async function pushApprovedChange(
 ): Promise<PushCardState> {
 	const { session, request } = await cardRequest(input, deps);
 	if (request.answer) return stateOf(request);
+	// A local chat's commit is on its computer: the desktop app pushes it.
+	if (await onComputer(input.userId, session.id, deps))
+		throw new Error(
+			"Push it from the desktop app on the computer this chat runs on.",
+		);
 	const stale = await staleness(input.userId, session, request, deps);
 	if (stale) return settle(input.userId, session, request, stale, deps);
 	if (!(await deps.requests.claimPush(input.userId, request.id)))
@@ -465,6 +504,7 @@ export async function withPushResultNotices(
 
 export const pushApprovalDependencies: PushApprovalDependencies = {
 	requests: gitPushRequests,
+	placement: (userId, sessionId) => chatPlacement(userId, sessionId),
 	session: (userId, sessionId) => agentSessionForOwner(userId, sessionId),
 	metadata: async (userId, sessionId) =>
 		(await agentSessionMetadataForOwner(
@@ -553,13 +593,7 @@ export async function claimLocalPush(
 		throw new Error("Push it from the computer this chat runs on.");
 	const { session, request } = await cardRequest(input, deps);
 	if (request.answer) return { state: stateOf(request) };
-	const posted = (request.requestedAt ?? request.createdAt).getTime();
-	const stale =
-		deps.now() - posted > PUSH_CARD_LIFETIME_MS
-			? { answer: "expired" as const, detail: "no answer within 24 hours" }
-			: (await deps.requests.newerRefused(input.userId, request))
-				? { answer: "outdated" as const, detail: BRANCH_MOVED }
-				: null;
+	const stale = await localStaleness(input.userId, request, deps);
 	if (stale)
 		return { state: await settle(input.userId, session, request, stale, deps) };
 	if (!(await deps.requests.claimPush(input.userId, request.id)))

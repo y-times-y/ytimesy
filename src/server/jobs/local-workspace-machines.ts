@@ -320,6 +320,18 @@ export async function localCommandEnvironment(input: {
 			env,
 		),
 	);
+	// ytimesy's own tmux server, private to this app: a server of the same
+	// name started elsewhere (another tool, an earlier login with other
+	// settings) would give the agent's long commands its environment, not
+	// this computer's chat's.
+	const tmuxFolder = path.join(
+		env.HOME ?? process.env.HOME ?? ".",
+		".ytimesy",
+		"tmux-server",
+	);
+	await fs.promises.mkdir(tmuxFolder, { recursive: true, mode: 0o700 });
+	env.TMUX_TMPDIR = tmuxFolder;
+	delete env.TMUX;
 	if (env.YTIMESY_FORCE_TMUX_SHIM !== "1" && (await has("tmux"))) return env;
 	const directory =
 		input.shimDirectory ??

@@ -464,6 +464,35 @@ describe("a local chat's push card (the desktop app pushes)", () => {
 		expect(JSON.stringify(items())).toContain(commit.slice(0, 7));
 	});
 
+	it("stays pending for a repository that is not one of the project's, and asks nothing of GitHub", async () => {
+		// The folder's repository is the user's own: the app pushes it with
+		// their git, so it need not be linked to the cloud project.
+		const { deps } = harness({ remote: "f".repeat(40) });
+		deps.installation = vi.fn(async () => null);
+		deps.placement = async () => ({ place: "device" });
+		expect(await pushApprovalCardStatus(input, deps)).toEqual({
+			answer: "pending",
+		});
+		expect(deps.installation).not.toHaveBeenCalled();
+		expect(deps.remoteBranchSha).not.toHaveBeenCalled();
+		// Still expires, and a newer refused push still outdates it.
+		const old = harness({ newer: true });
+		old.deps.placement = async () => ({ place: "device" });
+		expect((await pushApprovalCardStatus(input, old.deps)).answer).toBe(
+			"outdated",
+		);
+	});
+
+	it("is never pushed from the cloud", async () => {
+		const { deps, state } = harness();
+		deps.placement = async () => ({ place: "device" });
+		await expect(pushApprovedChange(input, deps)).rejects.toThrow(
+			"Push it from the desktop app on the computer this chat runs on.",
+		);
+		expect(state.approvedAt).toBeFalsy();
+		expect(deps.push).not.toHaveBeenCalled();
+	});
+
 	it("is never a local push in a cloud chat", async () => {
 		placed.value = { place: "cloud" };
 		const { deps } = harness();
