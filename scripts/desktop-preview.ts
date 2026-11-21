@@ -225,6 +225,11 @@ await app.evaluate(
 	},
 	{ origin, cookie, repo },
 );
+// Closing the app ends the preview (and its local Worker).
+app.on("close", () => {
+	server?.kill();
+	process.exit(0);
+});
 const page: Page = await app.firstWindow();
 const shot = async (name: string) => {
 	await delay(800);
