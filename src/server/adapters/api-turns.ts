@@ -440,6 +440,7 @@ export async function enqueueApiTurn(input: {
 				harness: subscription ? "codex" : "api",
 				parentSessionId: checked.parent_session_id ?? null,
 				taskAccess: checked.task_access ?? null,
+				executor,
 			};
 			// The turn and the chat's running state in one statement.
 			const append = input.appendItems !== undefined;
@@ -1067,7 +1068,7 @@ export async function finalizeApiTurn(
 	>(
 		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},messages=coalesce($5::jsonb,messages),
 		 base_turn_id=case when $5::jsonb is null then base_turn_id end,updated_at=now()
-		 where id=$1 and lease_id=$2 and state='running' and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)
+		 where id=$1 and lease_id=$2 and state='running' and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at,executor)
 		 update agent_session s set items=${write.session},turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
 		 task_state=case when parent_session_id is null then task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
 		 updated_at=now() from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS},
@@ -1141,7 +1142,7 @@ export async function cancelApiTurn(userId: string, sessionId: string) {
 		{ id: string; lease_id: string | null } & Partial<SettledTurnRow>
 	>(
 		`with cancelled as (update api_turn set cancel_requested=true,state=case when state='queued' then 'cancelled' else state end
-		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at),
+		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at,executor),
 		 updated as (update agent_session s set turn_status='idle',updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
 		  returning ${SETTLED_TURN_COLUMNS.replaceAll("saved.", "c.")})
 		 select c.id,c.lease_id,u.* from cancelled c left join updated u on u.turn_id=c.id`,
@@ -1232,7 +1233,7 @@ export async function cancelWaitingApiTurn(turnId: string, leaseId: string) {
 	const result = await database().query<SettledTurnRow>(
 		`with saved as (update api_turn set state='cancelled',updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and cancel_requested and executor='durable-object'
-		 returning id,session_id,state,created_at),
+		 returning id,session_id,state,created_at,executor),
 		 busy as (select exists (select 1 from api_turn o join saved on o.session_id=saved.session_id
 		  where o.id<>saved.id and o.state in ('queued','running')) as running)
 		 update agent_session s set
@@ -1255,9 +1256,10 @@ type SettledTurnRow = {
 	harness: string;
 	parent_session_id: string | null;
 	task_access: string | null;
+	executor?: string | null;
 };
 const SETTLED_TURN_COLUMNS =
-	"saved.id as turn_id,saved.state,saved.created_at as started_at,s.user_id,s.harness,s.parent_session_id,s.task_access";
+	"saved.id as turn_id,saved.state,saved.created_at as started_at,saved.executor,s.user_id,s.harness,s.parent_session_id,s.task_access";
 
 function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 	const endedAt = new Date();
@@ -1268,6 +1270,7 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 				harness: row.harness,
 				parentSessionId: row.parent_session_id,
 				taskAccess: row.task_access,
+				executor: row.executor ?? null,
 			},
 			row.turn_id,
 			row.state,
@@ -1298,7 +1301,7 @@ export async function abandonApiTurn(turnId: string, leaseId: string) {
 		`with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running'
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
 	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
@@ -1395,7 +1398,7 @@ export async function expireApiTurnLeases() {
 	 update api_turn set state='failed',updated_at=now()
 	 where state='running' and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
 	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()

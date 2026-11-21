@@ -195,7 +195,7 @@ it("checks owner subscription and queues Codex without an API connection", async
 	expect(mocks.capture).toHaveBeenCalledWith(
 		"owner",
 		"turn_started",
-		{ runtime: "codex", role: "lead" },
+		{ runtime: "codex", role: "lead", place: "cloud" },
 		expect.objectContaining({
 			key: expect.stringMatching(/^turn:.+:started$/),
 		}),

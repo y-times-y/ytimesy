@@ -42,6 +42,17 @@ if (appOrigin && window.location.origin === appOrigin) {
 				ipcRenderer.removeListener(CHANNELS.handoffProgress, forward);
 			};
 		},
+		onAppEvent: (listener) => {
+			const forward = (_event: unknown, name: unknown) => {
+				if (typeof name === "string") listener(name as never);
+			};
+			ipcRenderer.on(CHANNELS.appEvent, forward);
+			// The page is listening: the app hands over what it kept meanwhile.
+			ipcRenderer.send(CHANNELS.appEvent);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.appEvent, forward);
+			};
+		},
 	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", bridge);
 }

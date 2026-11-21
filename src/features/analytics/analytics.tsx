@@ -1,6 +1,7 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { analyticsSurface } from "#/domain/analytics";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { authClient } from "#/features/auth/client";
 import { useLegalAcceptedForReplay } from "#/features/auth/legal-acceptance-prompt";
 import { useConsentTier } from "../app/privacy-region";
@@ -47,6 +48,16 @@ export function Analytics() {
 	useEffect(() => {
 		if (!isPending) setAnalyticsUser(userId, { replay });
 	}, [isPending, userId, replay, choice]);
+	// In the desktop app: that it opened, and what the app itself reports
+	// (relayed here so the same consent applies; the app sends nothing).
+	useEffect(() => {
+		const desktop = desktopBridge();
+		if (!desktop || !analyticsOn) return;
+		captureAnalytics("desktop_opened", {});
+		return desktop.onAppEvent?.((name) =>
+			captureAnalytics("desktop_event", { name }),
+		);
+	}, [analyticsOn]);
 	useEffect(() => {
 		if (!isPending && analyticsOn)
 			captureAnalytics("app_viewed", {
