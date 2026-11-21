@@ -8,6 +8,7 @@ import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { LocalCommit } from "./device-turn-ports";
+import { takeHelperFork } from "./local-helper-forks";
 import {
 	localWorkspaceDirectory,
 	localWorkspaceId,
@@ -204,6 +205,13 @@ async function helperCheckout(
 		(await commonDir(directory).catch(() => "")) === expected;
 	const fork = localWorkspaceDirectory(owner.providerRef);
 	if (fork) {
+		// In use again; a worktree removed after its report is added back
+		// from the fork's branch (local-helper-forks.ts).
+		try {
+			takeHelperFork(fork, env);
+		} catch {
+			// Refused below when it is not there.
+		}
 		if (!(await ours(fork)))
 			throw new LocalFolderRefused(
 				"This helper's copy of the chat's checkout is not on this computer.",
