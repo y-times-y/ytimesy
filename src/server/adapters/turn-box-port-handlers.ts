@@ -1,4 +1,5 @@
 import { WorkspaceId } from "#/domain/ids";
+import { sessionReceivesProjectSecrets } from "#/domain/project-secret";
 import type { BoxPortArgs, BoxPortOp } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import { subscriptionRefusalOf } from "#/domain/turn-box-subscription";
@@ -7,6 +8,9 @@ import { ensureConversationCodePoint } from "../services/conversation-recovery";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import {
 	loadAgentProjectSecrets,
+	loadAgentProjectSecretValues,
+	saveAccountWideSecret,
+	saveVisibleProjectSecret,
 	writeAgentProjectSecrets,
 } from "../services/project-secrets";
 import { commitSessionTurn } from "../services/turn-commit";
@@ -129,6 +133,36 @@ async function handle(
 			)
 				throw new TurnBoxPortForbidden(call.op);
 			return { folder: placement.folder };
+		}
+		case "deviceProjectSecrets": {
+			// Only the computer running this local chat, for its own project;
+			// a reader helper gets none (as on a VM).
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			const placement = await chatPlacement(user, session);
+			if (
+				placement?.place !== "device" ||
+				placement.deviceId !== turn.device_id
+			)
+				throw new TurnBoxPortForbidden(call.op);
+			const owner = await agentSessionMetadataForOwner(user, session);
+			if (!owner?.projectId || !sessionReceivesProjectSecrets(owner))
+				return { secrets: [], names: [] };
+			return loadAgentProjectSecretValues(user, owner.projectId);
+		}
+		case "deviceSaveSecret": {
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			const owner = await agentSessionMetadataForOwner(user, session);
+			// A root chat of the user's own project, as the tool is offered.
+			if (!owner?.projectId || owner.parentSessionId)
+				throw new TurnBoxPortForbidden(call.op);
+			const { scope, ...secret } = call.args;
+			return scope === "account"
+				? saveAccountWideSecret({ userId: user, ...secret })
+				: saveVisibleProjectSecret({
+						userId: user,
+						projectId: owner.projectId,
+						...secret,
+					});
 		}
 		case "importedSessions":
 			await ownProject(turn, call.args.projectId, call.op);

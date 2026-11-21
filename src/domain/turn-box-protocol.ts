@@ -248,6 +248,23 @@ export const boxPortArgs = {
 	sessionAncestors: z.object({}),
 	importedSessions: z.object({ projectId: portText }),
 	projectYMode: z.object({ projectId: portText }),
+	/**
+	 * A local chat's project secret values, for the computer running its turn
+	 * (docs/local-execution.md): kept in its memory, passed to its commands.
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceProjectSecrets: z.object({}),
+	/**
+	 * save_project_secret in a local chat: a value the agent found on the
+	 * user's computer, saved to the turn's own project (or the account).
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceSaveSecret: z.object({
+		scope: z.enum(["project", "account"]),
+		name: portText,
+		kind: portText,
+		value: z.string().min(1).max(65_536),
+	}),
 	/** The highest revision of a canvas title in the turn's own chat. */
 	savedCanvasRevision: z.object({ title: portText }),
 	/** The connection WITHOUT its sealed credential. */

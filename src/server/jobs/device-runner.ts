@@ -14,6 +14,7 @@ import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import {
 	type DeviceModelLogins,
+	deviceSecretMemory,
 	deviceTurnPorts,
 	LocalLoginMissing,
 } from "./device-turn-ports";
@@ -97,9 +98,13 @@ export async function runDeviceTurn(
 		"logins" | "allowed" | "fetch" | "env" | "machines" | "run" | "modelBaseUrl"
 	>,
 ) {
+	// The chat's project secrets, in this turn's memory only: the ports load
+	// them from the edge, the commands receive them as variables.
+	const secrets = deviceSecretMemory();
 	let ports: Awaited<ReturnType<typeof deviceTurnPorts>>;
 	try {
 		ports = await deviceTurnPorts(session, {
+			secrets,
 			logins: options.logins,
 			workspace: deviceApiTurnWorkspace({
 				session,
@@ -120,7 +125,8 @@ export async function runDeviceTurn(
 		return "failed" as const;
 	}
 	const machines =
-		options.machines ?? localWorkspaceMachines({ env: options.env });
+		options.machines ??
+		localWorkspaceMachines({ env: options.env, extraEnv: secrets.commandEnv });
 	const deps = edgeTurnDeps(session, ports, options.run);
 	// Tool calls are journaled here, in memory: a device has no database.
 	try {

@@ -58,6 +58,12 @@ export const DEVICE_LOCAL_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"ensureCodePoint",
 ]);
 
+/** Ports only a device holding the turn may call (its own chat's secrets). */
+export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"deviceProjectSecrets",
+	"deviceSaveSecret",
+]);
+
 export function createTurnBoxEdgeOps(
 	scope: <T>(run: () => Promise<T>) => Promise<T>,
 	options: { readonly machines?: () => WorkspaceMachines } = {},
@@ -150,7 +156,8 @@ export function createTurnBoxEdgeOps(
 		authorizeModel: (grant) => scope(() => authorizeTurnBoxModel(grant, scope)),
 		port: (turn, op, args) =>
 			// A device has no cloud machine: the ports that act on one are its own.
-			turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)
+			(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
+			(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
 				? Promise.reject(new TurnBoxPortForbidden("machine"))
 				: scope(() =>
 						turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {

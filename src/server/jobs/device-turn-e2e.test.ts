@@ -167,6 +167,11 @@ async function scenario(input: {
 	allowed?: (folder: string) => boolean;
 	env?: Record<string, string>;
 	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
+	/** What the edge answers for the chat's project secrets. */
+	secrets?: {
+		secrets: { name: string; kind: string; value: string }[];
+		names: { name: string; kind: string }[];
+	};
 }) {
 	const edge = await fakeEdge({ users: "", deviceUsers: FAKE_TURN.user_id });
 	const queued: FakeRow = {
@@ -218,6 +223,7 @@ async function scenario(input: {
 		sessionMetadata: owner,
 		devicePlacement: { folder: repo },
 		savedCanvasRevision: 2,
+		deviceProjectSecrets: input.secrets ?? { secrets: [], names: [] },
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
 	for (const op of [
@@ -400,6 +406,69 @@ describe("a local chat's turn on this computer", () => {
 		expect(canvas?.revision).toBe(3);
 		expect(s.requests).toContain("port:savedCanvasRevision");
 		expect(s.offeredTools[0]).toContain("canvas");
+	}, 60_000);
+
+	it("gives a local chat's commands its project secrets, in memory and hidden from the chat", async () => {
+		const value = "tok-live-4c8e1f0a9b";
+		const s = await scenario({
+			secrets: {
+				secrets: [{ name: "API_TOKEN", kind: "runtime", value }],
+				names: [{ name: "API_TOKEN", kind: "runtime" }],
+			},
+			model: [
+				{
+					tool: "bash",
+					input: {
+						command:
+							'printf "%s" "$API_TOKEN" > used.txt && echo "token is $API_TOKEN"',
+					},
+				},
+				{ text: "Used the token." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		// The command had the value...
+		expect(fs.readFileSync(path.join(worktree(), "used.txt"), "utf8")).toBe(
+			value,
+		);
+		// ...but nothing the chat keeps or the model reads holds it.
+		expect(JSON.stringify(s.edge.row.items)).not.toContain(value);
+		expect(JSON.stringify(s.edge.row.messages)).not.toContain(value);
+		expect(s.requests).toContain("port:deviceProjectSecrets");
+		// Kept in memory: no secrets file on this computer.
+		const file = "/tmp/ytimesy-secrets/agent.env";
+		expect(
+			!fs.existsSync(file) || !fs.readFileSync(file, "utf8").includes(value),
+		).toBe(true);
+		expect(s.offeredTools[0]).toContain("request_project_secret");
+		expect(s.offeredTools[0]).toContain("save_project_secret");
+	}, 60_000);
+
+	it("gives secrets to commands on a computer without tmux (the stand-in) too", async () => {
+		const value = "tok-shim-77aa01";
+		const s = await scenario({
+			secrets: {
+				secrets: [{ name: "API_TOKEN", kind: "runtime", value }],
+				names: [{ name: "API_TOKEN", kind: "runtime" }],
+			},
+			model: [
+				{
+					tool: "bash",
+					input: { command: 'printf "%s" "$API_TOKEN" > used.txt' },
+				},
+				{ text: "Done." },
+			],
+			env: {
+				YTIMESY_FORCE_TMUX_SHIM: "1",
+				HOME: base,
+				YTIMESY_TMUX_DIR: path.join(base, "tmux"),
+			},
+		});
+		expect(await s.run()).toBe("completed");
+		expect(fs.readFileSync(path.join(worktree(), "used.txt"), "utf8")).toBe(
+			value,
+		);
+		expect(JSON.stringify(s.edge.row.messages)).not.toContain(value);
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {
