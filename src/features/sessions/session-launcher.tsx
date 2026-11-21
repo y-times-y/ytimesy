@@ -187,6 +187,7 @@ import { MentionPopover } from "./mention-popover";
 import {
 	type ComposerSpeed,
 	composerListedModels,
+	preferredSessionModelId,
 	resolveReasoningLevel,
 	sessionModelsFromListed,
 } from "./model-capabilities";
@@ -1711,6 +1712,14 @@ export function SessionLauncher({
 						sessionId={session.agentSessionId}
 						placement={placement.data}
 						local={localChats}
+						// Its next turn runs in the cloud: on a cloud model.
+						onMoved={() => {
+							const cloud = preferredSessionModelId(cloudModels, {
+								lastUsedId: lastModelByHarness.api,
+							});
+							setModelId(cloud);
+							if (cloud) writeComposerChoice({ harnessId, modelId: cloud });
+						}}
 					/>
 				) : null}
 				{!side && !followUpLayout && localModelChosen && localChats ? (

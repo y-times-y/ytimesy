@@ -3,7 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { LOCAL_COMMIT_FALLBACK, localTurnCommit } from "./device-workspace";
+import {
+	ensureChatWorktree,
+	LOCAL_COMMIT_FALLBACK,
+	localTurnCommit,
+	pushChatBranch,
+} from "./device-workspace";
 
 let base: string;
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -63,4 +68,28 @@ it("keeps the person's own git identity when there is one", async () => {
 	);
 	await localTurnCommit(env)({ cwd } as never, "Add hello.txt");
 	expect(git("log", "-1", "--format=%an <%ae>")).toBe("Ada <ada@example.com>");
+});
+
+it("moves a chat to the cloud with all its work, the uncommitted part too", async () => {
+	const { cwd, env, git } = computer("");
+	const remote = path.join(base, "remote.git");
+	execFileSync("git", ["init", "--bare", "--quiet", remote], { env });
+	git("remote", "add", "origin", remote);
+	fs.rmSync(path.join(cwd, "hello.txt"));
+	const session = "abcdef12-0000-4000-8000-000000000000";
+	const worktree = await ensureChatWorktree(cwd, session, env);
+	// A turn committed one file; the chat then left another uncommitted.
+	fs.writeFileSync(path.join(worktree.directory, "a.txt"), "a\n");
+	await localTurnCommit(env)({ cwd: worktree.directory } as never, "Add a");
+	fs.writeFileSync(path.join(worktree.directory, "b.txt"), "b\n");
+	const branch = await pushChatBranch(cwd, session, env);
+	expect(branch).toBe("ytimesy/local-abcdef12");
+	const pushed = execFileSync(
+		"git",
+		["--git-dir", remote, "ls-tree", "-r", "--name-only", branch],
+		{ env, encoding: "utf8" },
+	);
+	expect(pushed.split("\n")).toEqual(
+		expect.arrayContaining(["README.md", "a.txt", "b.txt"]),
+	);
 });

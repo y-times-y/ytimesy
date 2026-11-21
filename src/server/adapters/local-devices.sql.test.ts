@@ -29,7 +29,7 @@ beforeEach(async () => {
 	db = new PGlite();
 	holder.db = db;
 	await db.exec(`create table public.auth_user(id text primary key);
-	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz);
+	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text);
 	create table public.api_turn(id uuid primary key,session_id uuid,user_id text,state text,
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
@@ -113,6 +113,36 @@ it("places a chat opened ahead of its first message, never one that already ran"
 		place: "device",
 		deviceId: laptop,
 		folder: "/Users/alice/code/app",
+	});
+});
+
+it("moves a local chat to the cloud on the branch its computer pushed", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	const branch = `ytimesy/local-${chat.slice(0, 8)}`;
+	expect(await devices.placeChatInCloud("alice", chat, branch)).toBe(true);
+	const row = (
+		await db.query<{
+			execution_place: string;
+			working_branch: string;
+			selected_branch: string;
+		}>(
+			"select execution_place,working_branch,selected_branch from agent_session where id=$1",
+			[chat],
+		)
+	).rows[0];
+	expect(row).toEqual({
+		execution_place: "cloud",
+		working_branch: branch,
+		selected_branch: branch,
 	});
 });
 
