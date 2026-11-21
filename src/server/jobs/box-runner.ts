@@ -7,7 +7,11 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
 import { assertTurnBoxHoldsNoSecrets } from "./box-secrets-guard";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
-import { TurnBoxEdgeClient, type TurnBoxTurnSession } from "./turn-box-client";
+import {
+	TurnBoxEdgeClient,
+	TurnBoxIdentityRejected,
+	type TurnBoxTurnSession,
+} from "./turn-box-client";
 import { boxTurnPorts } from "./turn-box-ports";
 import {
 	type BoxWorkspaceMachines,
@@ -92,6 +96,8 @@ export type TurnRunnerBoxOptions = {
 	readonly client?: TurnBoxEdgeClient;
 	readonly run?: typeof runApiTurn;
 	readonly signalHandlers?: boolean;
+	/** Called when the edge rejects the box's identity (expired or unknown). */
+	readonly onIdentityRejected?: () => void;
 };
 
 export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
@@ -189,8 +195,21 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 				revoked = true;
 				console.error("This turn runner box was revoked; no new turns.");
 			}
-		} catch {
-			console.warn("Box registration deferred.");
+		} catch (error) {
+			console.warn(
+				error instanceof TurnBoxIdentityRejected
+					? error.message
+					: "Box registration deferred.",
+			);
+			// An EC2 box's service starts by enrolling for a fresh identity
+			// (infra/turn-box/start.mjs): leaving is how it gets one.
+			if (error instanceof TurnBoxIdentityRejected)
+				(
+					options.onIdentityRejected ??
+					(env.YTIMESY_BOX_EXIT_ON_REJECTED === "1"
+						? () => process.exit(1)
+						: () => undefined)
+				)();
 		}
 	};
 	await register();
@@ -225,4 +244,14 @@ if (
 	import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
 	await runTurnRunnerBox();
+	// The runner's own timers are unref'd (so tests and embedders can exit);
+	// as the box's process this one keeps it alive, and logs its memory so a
+	// box's capacity can be sized from what turns really use.
+	setInterval(() => {
+		const { rss, heapUsed } = process.memoryUsage();
+		console.info("turn box memory", {
+			rssMb: Math.round(rss / 1_048_576),
+			heapMb: Math.round(heapUsed / 1_048_576),
+		});
+	}, 300_000);
 }

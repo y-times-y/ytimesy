@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mcpToolName } from "../../domain/mcp-tool-call";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
@@ -166,6 +167,7 @@ async function scenario(input: {
 			revision: "rev-1",
 		},
 		commitTurn: input.commit === undefined ? { publish: false } : input.commit,
+		mcpListing: { catalog: [], purposes: {}, unavailable: [] },
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
 	for (const op of [
@@ -341,6 +343,179 @@ describe("a coding turn on a box, claim to finalize", () => {
 	});
 });
 
+describe("helpers from a box (the subagent port)", () => {
+	it("starts a reader, waits for its report and finishes, all through the edge", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "agent",
+					input: {
+						role: "researcher",
+						title: "Read package metadata",
+						brief: "Read package.json and report its name.",
+						wait: true,
+					},
+				},
+				{ text: "The package is called demo." },
+			],
+		});
+		// The chat's model: a helper inherits it.
+		Object.assign(s.owner, { listedModelId: "c1:m1" });
+		const child = {
+			...s.owner,
+			id: "22222222-2222-4222-8222-222222222222",
+			parentSessionId: s.owner.id,
+			title: "Read package metadata",
+			taskState: "draft",
+			taskPlacement: "shared",
+			taskAccess: "read_only",
+		};
+		const deps: string[] = [];
+		let reports = 0;
+		(s.edge.state.ports as Record<string, unknown>).subagent = async (args: {
+			dep: string;
+			args: unknown[];
+		}) => {
+			deps.push(args.dep);
+			switch (args.dep) {
+				case "usageWindowsOpen":
+				case "saveSpec":
+				case "mergeFork":
+				case "markFailed":
+				case "stop":
+					return null;
+				case "routes":
+					return [];
+				case "ancestors":
+					return [];
+				case "tree":
+					return [s.owner, ...(deps.includes("openTask") ? [child] : [])];
+				case "itemsOfKinds":
+					return [];
+				case "openTask":
+					return child;
+				case "start":
+					return { id: child.id, machineId: null };
+				case "takeReport":
+					reports += 1;
+					return reports < 2
+						? null
+						: { outcome: "completed", report: "The name is demo." };
+				default:
+					throw new Error(`unexpected dep ${args.dep}`);
+			}
+		};
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(dbCalls.stacks).toEqual([]);
+		expect(s.reads).toEqual([]);
+		expect(deps).toContain("openTask");
+		expect(deps).toContain("start");
+		expect(deps.filter((dep) => dep === "takeReport").length).toBe(2);
+		const result = JSON.stringify(s.edge.row.items);
+		expect(result).toContain("The name is demo.");
+		console.log("E2E helper", deps.join(" "));
+	}, 60_000);
+});
+
+describe("MCP servers from a box (listed and called by the edge)", () => {
+	it("offers the edge's MCP tools and sends the call there", async () => {
+		const name = mcpToolName("docs", "search");
+		const s = await scenario({
+			model: [{ tool: name, input: { query: "box" } }, { text: "Found it." }],
+		});
+		const calls: unknown[] = [];
+		const ports = s.edge.state.ports as Record<string, unknown>;
+		ports.mcpListing = async () => ({
+			catalog: [
+				{
+					name,
+					server: "docs",
+					tool: "search",
+					description: "Search the docs",
+					inputSchema: {
+						type: "object",
+						properties: { query: { type: "string" } },
+						required: ["query"],
+					},
+				},
+			],
+			purposes: {},
+			unavailable: [],
+		});
+		ports.mcpCall = async (args: unknown) => {
+			calls.push(args);
+			return { content: [{ type: "text", text: "box docs page" }] };
+		};
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(dbCalls.stacks).toEqual([]);
+		expect(s.reads).toEqual([]);
+		expect(calls).toEqual([
+			{ server: "docs", tool: "search", input: { query: "box" } },
+		]);
+		expect(JSON.stringify(s.edge.row.items)).toContain("box docs page");
+		// Listed once for the turn, whatever the number of steps.
+		expect(s.requests.filter((r) => r === "port:mcpListing").length).toBe(1);
+	}, 60_000);
+});
+
+describe("memory from a box (read and written by the edge)", () => {
+	it("adds the edge's instructions and recalled lines, clones and saves through the edge", async () => {
+		const s = await scenario({
+			model: [
+				{ tool: "execute_command", input: { command: "echo hi" } },
+				{ text: "Done." },
+			],
+		});
+		const ops: string[] = [];
+		(s.edge.state.ports as Record<string, unknown>).memory = async (args: {
+			op: string;
+			items?: unknown[];
+			messages?: unknown[];
+		}) => {
+			ops.push(args.op);
+			switch (args.op) {
+				case "init":
+					return { mode: "full", instructions: "MEMORY-INSTRUCTIONS-XYZ" };
+				case "prepareVm":
+					return { tokens: ["mem-token-123"] };
+				case "parts":
+					return {
+						parts: ["<memory>\nRecalled: the user prefers pnpm.\n</memory>"],
+						recall: { head: "h1", lines: [] },
+					};
+				case "recordSaved":
+					return args.items ?? [];
+				default:
+					return null;
+			}
+		};
+		const bodies: string[] = [];
+		const deps = s.edge.deps as unknown as {
+			upstream: (request: unknown, init?: RequestInit) => Promise<unknown>;
+		};
+		const upstream = deps.upstream;
+		deps.upstream = async (request: unknown, init?: RequestInit) => {
+			const copy = new Request(request as RequestInfo, init);
+			bodies.push(await copy.clone().text());
+			return upstream(copy);
+		};
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(dbCalls.stacks).toEqual([]);
+		expect(s.reads).toEqual([]);
+		expect(ops).toContain("init");
+		expect(ops).toContain("parts");
+		// The save hook is the edge's, after finalize (afterBoxTurnSettled).
+		expect(ops).not.toContain("afterTurn");
+		expect(ops).toContain("recordSaved");
+		const first = bodies[0] ?? "";
+		expect(first).toContain("MEMORY-INSTRUCTIONS-XYZ");
+		expect(first).toContain("the user prefers pnpm");
+	}, 60_000);
+});
+
 describe("Stop and lease loss mid-step", () => {
 	it("Stop requested while the model streams: the box stops, commits nothing, publishes nothing", async () => {
 		const s = await scenario({
@@ -441,4 +616,16 @@ describe("request counts (Worker requests a box makes to the edge)", () => {
 			JSON.stringify(Object.fromEntries(counts)),
 		);
 	}, 120_000);
+});
+
+describe("MCP listing failure on a box", () => {
+	it("leaves the turn without MCP tools instead of failing it", async () => {
+		const s = await scenario({ model: [{ text: "Done." }] });
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		(s.edge.state.ports as Record<string, unknown>).mcpListing = async () => {
+			throw new Error("edge could not list");
+		};
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+	});
 });

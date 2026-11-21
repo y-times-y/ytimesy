@@ -14,6 +14,10 @@ export const TURN_BOX_API_PREFIX = "/box/v1";
 export const TURN_BOX_PATHS = {
 	register: `${TURN_BOX_API_PREFIX}/register`,
 	claim: `${TURN_BOX_API_PREFIX}/claim`,
+	/** POST, no identity: an EC2 box proves its instance role through STS and is given an identity. */
+	enroll: `${TURN_BOX_API_PREFIX}/enroll`,
+	/** GET, by identity: where a new box downloads its program (a short-lived link). */
+	bundle: `${TURN_BOX_API_PREFIX}/bundle`,
 	renew: `${TURN_BOX_API_PREFIX}/renew`,
 	checkpoint: `${TURN_BOX_API_PREFIX}/checkpoint`,
 	progress: `${TURN_BOX_API_PREFIX}/progress`,
@@ -75,6 +79,15 @@ export const registerRequest = z.object({
 	capacity: z.number().int().min(1).max(64),
 	running: z.number().int().min(0).max(64),
 	version: z.string().max(128).optional(),
+	refreshIdentity: z.literal(true).optional(),
+});
+export const registerResponse = z.object({
+	ok: z.literal(true),
+	identity: z
+		.string()
+		.max(1024)
+		.regex(/^ytbi1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)
+		.optional(),
 });
 export const claimRequest = z.object({
 	perUserLimit: z.number().int().min(1).max(64).optional(),
@@ -188,6 +201,35 @@ export const TURN_BOX_REQUEST_BUDGET = {
 	workerRequests: 100,
 	durableObjectRequests: 10,
 } as const;
+
+/**
+ * The helper (subagent) operations a box's agent tools reach through the
+ * edge (`subagent` port, turn-box-subagent-port.ts): the members of
+ * SubagentToolDeps that read or write the database or act on another VM.
+ * Lead mode fusion's three (round start, sidekick state, retirement) are not
+ * served: routing keeps fusion turns off boxes.
+ */
+export const SUBAGENT_PORT_DEPS = [
+	"ancestors",
+	"tree",
+	"itemsOfKinds",
+	"openTask",
+	"saveSpec",
+	"fork",
+	"saveProviderRef",
+	"mergeFork",
+	"start",
+	"routes",
+	"markFailed",
+	"releaseStart",
+	"takeReport",
+	"message",
+	"queueAfterTurn",
+	"interrupt",
+	"stop",
+	"usageWindowsOpen",
+] as const;
+export type SubagentPortDep = (typeof SUBAGENT_PORT_DEPS)[number];
 
 const portText = z.string().min(1).max(512);
 const portKey = z.string().min(1).max(256);
@@ -303,6 +345,42 @@ export const boxPortArgs = {
 	 * chat, never from the box); `cwd` is the checkout path the box read.
 	 */
 	ensureCodePoint: z.object({ messageId: portKey, cwd: z.string().max(4096) }),
+	/**
+	 * One helper operation of the turn's own agent tools. Every chat, VM and
+	 * user it names is checked against the turn's own chat and its helpers
+	 * (the edge's handler); records travel as ids and are reloaded there.
+	 */
+	subagent: z.object({
+		dep: z.enum(SUBAGENT_PORT_DEPS),
+		args: z.array(z.unknown()).max(8),
+	}),
+	/**
+	 * Cross-chat memory for the turn's own chat (turn-box-memory-port.ts): the
+	 * edge reads the memory repo, embeds, clones onto the chat's own VM and
+	 * queues the save hook; the box applies the recalled parts. `wording` and
+	 * `writer` are the harness variant's memory options.
+	 */
+	memory: z.object({
+		op: z.enum([
+			"init",
+			"prepareVm",
+			"releaseVm",
+			"parts",
+			"recordSaved",
+			"afterTurn",
+		]),
+		wording: portText.optional(),
+		writer: portText.optional(),
+		vm: portText.nullable().optional(),
+		scrub: z.boolean().optional(),
+		cwd: z.string().max(4096).optional(),
+		messages: messages.optional(),
+		items: items.optional(),
+	}),
+	/** The turn's MCP tools as data (names, descriptions, input schemas); credentials stay on the edge. */
+	mcpListing: z.object({}),
+	/** One MCP tool call, made by the edge on one of the turn's own servers. */
+	mcpCall: z.object({ server: portText, tool: portText, input: z.unknown() }),
 } as const;
 export type BoxPortOp = keyof typeof boxPortArgs;
 export const boxPortOps = Object.keys(boxPortArgs) as BoxPortOp[];

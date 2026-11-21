@@ -63,6 +63,7 @@ import {
 	loadAgentProjectSecrets,
 	saveAccountWideSecret,
 	saveVisibleProjectSecret,
+	setSecretDescription,
 	writeAgentProjectSecrets,
 } from "../services/project-secrets";
 import { withPushResultNotices } from "../services/push-approval";
@@ -138,6 +139,7 @@ export const localTurnPorts: TurnPorts = {
 	loadAgentProjectSecrets: lazy(() => loadAgentProjectSecrets),
 	saveAccountWideSecret: lazy(() => saveAccountWideSecret),
 	saveVisibleProjectSecret: lazy(() => saveVisibleProjectSecret),
+	setSecretDescription: lazy(() => setSecretDescription),
 	writeAgentProjectSecrets: lazy(() => writeAgentProjectSecrets),
 	startQueuedUserTurn: lazy(() => startQueuedUserTurn),
 	commitSessionTurn: lazy(() => commitSessionTurn),
@@ -146,4 +148,8 @@ export const localTurnPorts: TurnPorts = {
 	turnMemory: lazy(() => turnMemory),
 	subagentMemory: lazy(() => subagentMemory),
 	withPushResultNotices: lazy(() => withPushResultNotices),
+	// The agent tools call their own database functions here.
+	subagentToolDeps: undefined,
+	// The loop connects to the user's MCP servers itself.
+	mcpTools: undefined,
 };

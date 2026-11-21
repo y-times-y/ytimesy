@@ -1,9 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { issueTurnBoxGrant } from "../../domain/turn-box-grant";
+import {
+	issueTurnBoxGrant,
+	TURN_BOX_IDENTITY_REFRESH_MS,
+	TURN_BOX_IDENTITY_TTL_MS,
+	verifyTurnBoxIdentity,
+} from "../../domain/turn-box-grant";
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
 import { FAKE_TURN, fakeEdge } from "./turn-box-fake-edge";
 import { turnBoxEdgeConfig } from "./turn-box-routes";
 import { answerTurnBoxSocketMessage } from "./turn-box-socket";
+
+describe("runner identity renewal", () => {
+	it("returns a non-cacheable replacement for the same box only when requested", async () => {
+		const edge = await fakeEdge();
+		edge.state.now += TURN_BOX_IDENTITY_TTL_MS - TURN_BOX_IDENTITY_REFRESH_MS;
+		const body = { capacity: 4, running: 1 };
+		const legacy = await post(
+			edge,
+			TURN_BOX_PATHS.register,
+			edge.identity,
+			body,
+		);
+		expect(await legacy.json()).toEqual({ ok: true });
+		const renewed = await post(edge, TURN_BOX_PATHS.register, edge.identity, {
+			...body,
+			refreshIdentity: true,
+		});
+		expect(renewed.status).toBe(200);
+		expect(renewed.headers.get("cache-control")).toBe("no-store");
+		const { identity } = await renewed.json();
+		const verified = await verifyTurnBoxIdentity(
+			edge.keys.publicKey,
+			identity,
+			edge.state.now,
+		);
+		expect(verified).toMatchObject({
+			boxId: "box-a",
+			expiresAt: edge.state.now + TURN_BOX_IDENTITY_TTL_MS,
+		});
+	});
+
+	it("refuses renewal if the identity expires during registration", async () => {
+		const edge = await fakeEdge();
+		edge.state.now += TURN_BOX_IDENTITY_TTL_MS - 1;
+		edge.ops.register = async () => {
+			edge.state.now += 1;
+			return true;
+		};
+		const response = await post(edge, TURN_BOX_PATHS.register, edge.identity, {
+			capacity: 1,
+			running: 0,
+			refreshIdentity: true,
+		});
+		expect(response.status).toBe(401);
+		expect(await response.json()).toEqual({ error: "unauthorized" });
+	});
+});
 
 const grantFor = async (
 	edge: Awaited<ReturnType<typeof fakeEdge>>,
@@ -263,6 +315,39 @@ describe("turn box edge: claim and identity", () => {
 		expect(register.status).toBe(403);
 	});
 
+	it("serves the box program to a live identity only", async () => {
+		const bundle = {
+			url: "https://r2.test/turn-box/a.mjs.gz?sig",
+			sha256: "a".repeat(64),
+			version: "a",
+		};
+		const edge = await fakeEdge({ bundle: async () => bundle });
+		const url = "https://edge.test/box/v1/bundle";
+		const get = (token: string | null) =>
+			edge.fetchEdge(url, {
+				headers: token ? { authorization: `Bearer ${token}` } : {},
+			});
+		expect((await get(null)).status).toBe(401);
+		// A grant is not an identity.
+		expect((await get(await grantFor(edge))).status).toBe(401);
+		const served = await get(edge.identity);
+		expect(served.status).toBe(200);
+		expect(await served.json()).toEqual(bundle);
+		expect(
+			(await edge.fetchEdge(url, { method: "POST", headers: {} })).status,
+		).toBe(405);
+		edge.state.revoked = true;
+		expect((await get(edge.identity)).status).toBe(403);
+		const none = await fakeEdge();
+		expect(
+			(
+				await none.fetchEdge(url, {
+					headers: { authorization: `Bearer ${none.identity}` },
+				})
+			).status,
+		).toBe(404);
+	});
+
 	it("releases a claimed turn of a user not enabled for boxes", async () => {
 		const edge = await fakeEdge({ users: "someone-else" });
 		edge.queue.push({ ...edge.row });
@@ -381,5 +466,38 @@ describe("turn box socket (Durable Object side)", () => {
 			edge.ops,
 		);
 		expect(revoked).toEqual({ reply: [{ t: "lease-lost" }], close: true });
+	});
+});
+
+describe("EC2 enrollment", () => {
+	const url = "https://edge.test/box/v1/enroll";
+	const send = (
+		edge: Awaited<ReturnType<typeof fakeEdge>>,
+		headers: unknown = { x: 1 },
+	) =>
+		edge.fetchEdge(url, { method: "POST", body: JSON.stringify({ headers }) });
+
+	it("is off (404) unless configured", async () => {
+		expect((await send(await fakeEdge())).status).toBe(404);
+	});
+
+	it("gives an identity for the instance STS vouches for, and refuses the rest", async () => {
+		let asked: string | null = "i-0123456789abcdef0";
+		const edge = await fakeEdge({ enroll: async () => asked });
+		const ok = await send(edge);
+		expect(ok.status).toBe(200);
+		expect(ok.headers.get("cache-control")).toBe("no-store");
+		const { identity } = (await ok.json()) as { identity: string };
+		const verified = await verifyTurnBoxIdentity(
+			edge.keys.publicKey,
+			identity,
+			edge.state.now,
+		);
+		expect(verified?.boxId).toBe("i-0123456789abcdef0");
+		asked = null;
+		expect((await send(edge)).status).toBe(401);
+		asked = "i-0123456789abcdef0";
+		edge.state.revoked = true;
+		expect((await send(edge)).status).toBe(403);
 	});
 });

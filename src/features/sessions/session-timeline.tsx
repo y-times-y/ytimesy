@@ -353,12 +353,59 @@ export function SessionTimeline({
 
 	// Each row of the list, in order; the list mounts only those near the view.
 	const entries: TranscriptEntry[] = [];
-	const add = (entry: Omit<TranscriptEntry, "follows">) =>
+	type Quiet = {
+		readonly group: "started" | "finished";
+		readonly entry: Omit<TranscriptEntry, "follows">;
+		/** A helper that failed or never got going: counted in its row's title. */
+		readonly failed?: boolean;
+	};
+	const quiet: Quiet[] = [];
+	const append = (entry: Omit<TranscriptEntry, "follows">) =>
 		entries.push({ ...entry, follows: entries.at(-1)?.kind });
+	// Runs of helper starts, and runs of finished helpers, fold into one row
+	// each, so a burst of helpers never pushes the reply out of view.
+	const flushQuiet = () => {
+		const queued = quiet.splice(0);
+		for (let from = 0; from < queued.length; ) {
+			let to = from;
+			while (queued[to + 1]?.group === queued[from]?.group) to += 1;
+			const run = queued.slice(from, to + 1);
+			const entry = helperRunEntry(
+				run.map((item) => item.entry),
+				run[0]?.group ?? "started",
+				run.filter((item) => item.failed).length,
+			);
+			if (entry) append(entry);
+			from = to + 1;
+		}
+	};
+	const add = (entry: Omit<TranscriptEntry, "follows">) => {
+		flushQuiet();
+		append(entry);
+	};
+	const queueLaunch = (entry: Omit<TranscriptEntry, "follows">) =>
+		quiet.push({ group: "started", entry });
+	const addHelperStart = (task: AgentTaskActivity) => {
+		quiet.push({
+			group: "started",
+			entry: helperStartEntry(task, stableHelperLines),
+			failed: task.status === "failed",
+		});
+	};
+	const addHelperFinish = (task: AgentTaskActivity) => {
+		// Failures fold too (a wall of "Couldn't start" cards is the clutter);
+		// their row's title says how many, and each card is inside it.
+		quiet.push({
+			group: "finished",
+			entry: helperFinishEntry(task, stableHelperLines),
+			failed: task.status === "failed",
+		});
+	};
 	for (const row of rows) {
 		const rowId = row.kind === "item" ? row.item.id : row.id;
+		const addRow = isLaunchNotice(row) ? queueLaunch : add;
 		if (!startsHelper(row))
-			add({
+			addRow({
 				key:
 					rowKeys.get(row) ??
 					(row.kind === "item" ? row.item.id : `${row.kind}:${row.id}`),
@@ -433,16 +480,16 @@ export function SessionTimeline({
 		for (const { task } of helperMarks.filter((mark) =>
 			rowHas(row, mark.start),
 		))
-			add(helperStartEntry(task, stableHelperLines));
+			addHelperStart(task);
 		for (const { task } of helperMarks.filter((mark) =>
 			rowHas(row, mark.finish),
 		))
-			add(helperFinishEntry(task, stableHelperLines));
+			addHelperFinish(task);
 	}
 	for (const { task } of helperMarks.filter((mark) => !mark.start))
-		add(helperStartEntry(task, stableHelperLines));
+		addHelperStart(task);
 	for (const { task } of helperMarks.filter((mark) => mark.finish === null))
-		add(helperFinishEntry(task, stableHelperLines));
+		addHelperFinish(task);
 	if (showTurnWorking(items, turnStatus))
 		add({
 			key: "working",
@@ -514,6 +561,7 @@ export function SessionTimeline({
 			estimate: 220,
 			content: trailing,
 		});
+	flushQuiet();
 
 	return (
 		<TimelineProviders
@@ -650,6 +698,45 @@ function sentMessageId(items: readonly SessionItem[]) {
 
 /** The row above a chat's loaded turns while it holds older ones (px, styled to match). */
 const OLDER_ROW_HEIGHT = 28;
+
+function isLaunchNotice(row: TimelineRow) {
+	if (row.kind !== "item" || row.item.kind !== "dynamicToolCall") return false;
+	if (row.item.tool !== "agent" || row.item.status !== "completed")
+		return false;
+	const call = agentCall(row.item);
+	return !!call && !call.explore && !call.report;
+}
+
+function helperRunEntry(
+	notices: readonly Omit<TranscriptEntry, "follows">[],
+	group: "started" | "finished",
+	failed = 0,
+): Omit<TranscriptEntry, "follows"> | undefined {
+	const first = notices[0];
+	if (!first || notices.length === 1) return first;
+	return {
+		key: first.key,
+		kind: "helper-launches",
+		estimate: 26,
+		content: (
+			<LazyDetails className="helper-launches">
+				<summary className="helper-line">
+					<ChevronRight
+						size={14}
+						strokeWidth={1.5}
+						className="session-activity-chevron"
+					/>
+					{`${notices.length} helpers ${group}${failed ? ` · ${failed} failed` : ""}`}
+				</summary>
+				<div>
+					{notices.map((notice) => (
+						<div key={notice.key}>{notice.content}</div>
+					))}
+				</div>
+			</LazyDetails>
+		),
+	};
+}
 
 function helperStartEntry(
 	task: AgentTaskActivity,
@@ -1226,45 +1313,25 @@ function SessionItemView({
 					</div>
 				);
 			}
-			// One line says it all: shown whole as readable text, not as a cut-off
-			// row that opens onto the same words.
-			const only = summaries.length === 1 ? summaries[0] : undefined;
-			if (only !== undefined && !only.trim().includes("\n"))
-				return (
-					<div
-						className="session-activity session-narration"
-						data-kind="reasoning"
-						data-live={live ? "true" : undefined}
-					>
-						<p>
-							<span className={titleClass}>
-								{only.trim().replace(/^#+\s*|\*\*/g, "")}
-							</span>
-						</p>
-					</div>
-				);
+			// Thinking reads whole as text, however long: a row that has to be
+			// opened to read the agent's words is not worth the click.
 			return (
-				<LiveCollapsible
-					className="session-activity"
+				<div
+					className="session-activity session-narration"
 					data-kind="reasoning"
 					data-live={live ? "true" : undefined}
-					live={live}
 				>
-					<summary>
-						<span className={titleClass}>
-							{summaries[0]?.split("\n")[0].replace(/^#+\s*|\*\*/g, "") ||
-								title}
-						</span>
-						<ChevronRight
-							size={14}
-							strokeWidth={1.5}
-							className="session-activity-chevron"
-						/>
-					</summary>
-					{summaries.map((summary) => (
-						<p key={`${item.id}:${summary}`}>{summary}</p>
-					))}
-				</LiveCollapsible>
+					{summaries
+						.flatMap((summary) => summary.split(/\n\s*\n/))
+						.map((paragraph) => paragraph.trim().replace(/^#+\s*|\*\*/gm, ""))
+						.filter(Boolean)
+						.map((paragraph, index) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: paragraphs can repeat; their order is their identity
+							<p key={`${item.id}:${index}`}>
+								<span className={titleClass}>{paragraph}</span>
+							</p>
+						))}
+				</div>
 			);
 		}
 		case "plan":

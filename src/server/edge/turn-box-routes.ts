@@ -4,8 +4,10 @@ import { readBoundedRequestBody } from "../../domain/bounded-request-body";
 import {
 	deviceRunnerId,
 	issueTurnBoxGrant,
+	issueTurnBoxIdentity,
 	presentedTurnBoxToken,
 	TURN_BOX_GRANT_REFRESH_MS,
+	TURN_BOX_IDENTITY_REFRESH_MS,
 	type TurnBoxGrant,
 	type TurnBoxReplayGuard,
 	verifyDeviceIdentity,
@@ -111,6 +113,13 @@ export interface TurnBoxEdgeOps {
 	): Promise<{ served: true; result: unknown } | { served: false }>;
 }
 
+/** Where a box downloads its program: gzip, checked against `sha256` of the inflated file. */
+export type TurnBoxBundle = {
+	readonly url: string;
+	readonly sha256: string;
+	readonly version: string;
+};
+
 export type TurnBoxEdgeDeps = {
 	readonly publicKey: string;
 	readonly privateKey: string;
@@ -128,6 +137,13 @@ export type TurnBoxEdgeDeps = {
 	readonly countRequest?: (userId: string | null) => void;
 	/** The `vm/*` endpoints (turn-box-vm-routes.ts); absent: they answer 404. */
 	readonly vm?: TurnBoxVmOps;
+	/**
+	 * Who STS says signed an enrollment request (its instance id), or null;
+	 * absent: enrollment is off (docs/turn-runner-boxes.md, "Enrollment").
+	 */
+	readonly enroll?: (headers: unknown) => Promise<string | null>;
+	/** The box program to download (a short-lived link and its checksum); absent: none is served. */
+	readonly bundle?: () => Promise<TurnBoxBundle | null>;
 	readonly upstream?: typeof fetch;
 	readonly now?: () => number;
 	readonly log?: (message: string, detail: Record<string, unknown>) => void;
@@ -291,6 +307,61 @@ export async function routeTurnBoxEdge(
 		}
 	}
 
+	// An EC2 box's first call: proof of its instance role (STS), answered with an
+	// identity for that instance. A revoked instance id is refused.
+	if (path === TURN_BOX_PATHS.enroll) {
+		if (!deps.enroll) {
+			await drop();
+			return new Response(null, { status: 404 });
+		}
+		if (request.method !== "POST") return new Response(null, { status: 405 });
+		deps.countRequest?.(null);
+		const body = await readJson(request);
+		if (body === undefined) return refuse("too-large", 413);
+		try {
+			const boxId = await deps.enroll(
+				(body as { headers?: unknown } | null)?.headers,
+			);
+			if (!boxId) return refuse("unauthorized", 401);
+			if (!(await deps.ops.boxActive(boxId))) return refuse("forbidden", 403);
+			return Response.json(
+				{
+					identity: await issueTurnBoxIdentity(
+						deps.privateKey,
+						{ boxId },
+						now(),
+					),
+				},
+				{ headers: { "cache-control": "no-store" } },
+			);
+		} catch {
+			log("Turn box enrollment failed.", { path });
+			return refuse("unavailable", 503);
+		}
+	}
+
+	// A new box's program: by identity alone, so a box can start before it has
+	// registered. A revoked box is given nothing.
+	if (path === TURN_BOX_PATHS.bundle) {
+		if (request.method !== "GET") return new Response(null, { status: 405 });
+		const identity = await verifyTurnBoxIdentity(
+			deps.publicKey,
+			presentedTurnBoxToken(request.headers),
+			now(),
+		);
+		deps.countRequest?.(null);
+		if (!identity) return refuse("unauthorized", 401);
+		try {
+			if (!(await deps.ops.boxActive(identity.boxId)))
+				return refuse("forbidden", 403);
+			const bundle = await deps.bundle?.();
+			return bundle ? json(bundle) : refuse("not-served", 404);
+		} catch {
+			log("Turn box bundle request failed.", { path });
+			return refuse("unavailable", 503);
+		}
+	}
+
 	// Box identity endpoints.
 	if (path === TURN_BOX_PATHS.claim || path === TURN_BOX_PATHS.register) {
 		if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -310,10 +381,23 @@ export async function routeTurnBoxEdge(
 			if (path === TURN_BOX_PATHS.register) {
 				const input = registerRequest.safeParse(body);
 				if (!input.success) return refuse("bad-request", 400);
-				// Revoked boxes are told so; their next claim fails too.
-				return (await deps.ops.register(identity.boxId, input.data))
-					? json({ ok: true })
-					: refuse("forbidden", 403);
+				const { refreshIdentity, ...heartbeat } = input.data;
+				if (!(await deps.ops.register(identity.boxId, heartbeat)))
+					return refuse("forbidden", 403);
+				if (!refreshIdentity) return json({ ok: true });
+				const signingTime = now();
+				const remaining = identity.expiresAt - signingTime;
+				if (remaining <= 0) return refuse("unauthorized", 401);
+				if (remaining > TURN_BOX_IDENTITY_REFRESH_MS) return json({ ok: true });
+				const replacement = await issueTurnBoxIdentity(
+					deps.privateKey,
+					{ boxId: identity.boxId },
+					signingTime,
+				);
+				return Response.json(
+					{ ok: true, identity: replacement },
+					{ headers: { "cache-control": "no-store" } },
+				);
 			}
 			const input = claimRequest.safeParse(body);
 			if (!input.success) return refuse("bad-request", 400);
