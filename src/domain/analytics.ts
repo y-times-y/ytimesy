@@ -14,6 +14,8 @@ export const DESKTOP_EVENT_NAMES = [
 	"local_runner_started",
 	"local_runner_refused",
 	"local_turn_failed",
+	"update_ready",
+	"update_failed",
 ] as const;
 const desktopEventName = z.enum(DESKTOP_EVENT_NAMES);
 export type DesktopEventName = (typeof DESKTOP_EVENT_NAMES)[number];

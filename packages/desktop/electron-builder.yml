@@ -46,3 +46,11 @@ linux:
   maintainer: ytimesy <support@ytimesy.com>
   synopsis: ytimesy on your desktop
   syncDesktopName: true
+
+# Auto-update (src/updates.ts): each build writes latest*.yml beside its
+# installers; served from this URL, installed apps update themselves.
+# Hosting it is a release step (the files from CI's artifacts); macOS only
+# installs signed updates.
+publish:
+  provider: generic
+  url: https://ytimesy.com/desktop/updates
