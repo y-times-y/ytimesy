@@ -271,6 +271,10 @@ const edgeServer = createHttpServer(async (request, response) => {
 			edgeDeps as never,
 		);
 		const body = Buffer.from(await answer.arrayBuffer());
+		if (answer.status >= 400)
+			console.log(
+				`edge ${answer.status} ${request.url}: ${(answer.headers.get("content-encoding") === "gzip" ? gunzipSync(body) : body).toString("utf8").slice(0, 300)}`,
+			);
 		response.writeHead(
 			answer.status,
 			Object.fromEntries(
@@ -295,6 +299,7 @@ await new Promise<void>((done) =>
 );
 
 const MODEL = "claude-sonnet-5-5";
+const HELPER_BRIEF = "Add notes.txt with the word notes, then report.";
 const steps: ({ text: string } | { tool: string; input: object })[] = [
 	{ tool: "bash", input: { command: "echo hello > hello.txt && echo wrote" } },
 	{ text: "Added hello.txt on this computer." },
@@ -312,8 +317,37 @@ const steps: ({ text: string } | { tool: string; input: object })[] = [
 		input: { repo: "acme/parser", branch: "main", summary: "Add pushed.txt" },
 	},
 	{ text: "Asked you to approve the push to main." },
+	// The next turn starts a writer helper; its report wakes this chat.
+	{
+		tool: "agent",
+		input: { role: "writer", title: "Write notes", brief: HELPER_BRIEF },
+	},
+	{ text: "A helper is writing notes." },
+	{ text: "The helper's notes are ready." },
+];
+/** The helper's own chat (its first message is its brief). */
+const helperSteps: typeof steps = [
+	{ tool: "bash", input: { command: "echo notes > notes.txt && echo ok" } },
+	{ text: "Wrote notes.txt." },
 ];
 let modelCalls = 0;
+let helperCalls = 0;
+/** The first user message's text: which chat a model request is for. */
+function firstUserText(body: string) {
+	try {
+		const first = (
+			JSON.parse(body) as {
+				messages?: { role: string; content: string | { text?: string }[] }[];
+			}
+		).messages?.find((message) => message.role === "user");
+		const content = first?.content;
+		return typeof content === "string"
+			? content
+			: (content ?? []).map((block) => block.text ?? "").join("");
+	} catch {
+		return "";
+	}
+}
 const modelKeys: string[] = [];
 function stream(step: (typeof steps)[number], index: number) {
 	const event = (type: string, data: object) =>
@@ -370,7 +404,7 @@ function stream(step: (typeof steps)[number], index: number) {
 	);
 }
 const modelServer = createHttpServer(async (request, response) => {
-	await readBody(request);
+	const body = (await readBody(request)).toString("utf8");
 	const url = request.url ?? "";
 	if (url.startsWith("/v1/models/")) {
 		response.setHeader("content-type", "application/json");
@@ -380,9 +414,16 @@ const modelServer = createHttpServer(async (request, response) => {
 	}
 	if (url.startsWith("/v1/messages")) {
 		modelKeys.push(String(request.headers["x-api-key"] ?? ""));
+		response.setHeader("content-type", "text/event-stream");
+		if (firstUserText(body).includes(HELPER_BRIEF)) {
+			helperCalls++;
+			const step = helperSteps[Math.min(helperCalls, helperSteps.length) - 1];
+			return response.end(
+				stream(step as (typeof steps)[number], 1000 + helperCalls),
+			);
+		}
 		modelCalls++;
 		const step = steps[Math.min(modelCalls, steps.length) - 1];
-		response.setHeader("content-type", "text/event-stream");
 		return response.end(stream(step as (typeof steps)[number], modelCalls));
 	}
 	response.writeHead(404);
@@ -407,11 +448,18 @@ const app = await _electron.launch({
 	executablePath: join(desktop, "node_modules", "electron", "dist", "electron"),
 	args: [desktop, `--app-url=${origin}`, "--no-sandbox"],
 	env: {
-		...(process.env as Record<string, string>),
+		// A user's app: the product's harness variant (helpers on), not this
+		// rehearsal's per-user evaluation variants.
+		...(Object.fromEntries(
+			Object.entries(process.env).filter(
+				([key]) => key !== "YTIMESY_DEV_EVAL_USERS",
+			),
+		) as Record<string, string>),
 		HOME: home,
 		XDG_CONFIG_HOME: join(work, "config"),
 		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
 		YTIMESY_LOCAL_POLL_MS: "1000",
+		YTIMESY_DEBUG_TOOL_ERRORS: "1",
 	},
 	timeout: 60_000,
 });
@@ -429,6 +477,16 @@ await app.evaluate(
 	},
 	{ origin, cookie, repo },
 );
+// The app's own log (its local runner): warnings and errors, for a failed check.
+for (const output of [app.process().stdout, app.process().stderr])
+	output?.on("data", (chunk: Buffer) => {
+		for (const line of chunk.toString("utf8").split("\n"))
+			if (
+				/warn|error|fail|refus|forbidden|debug|\s+at /i.test(line) &&
+				!/dbus/.test(line)
+			)
+				console.log(`[app] ${line.slice(0, 400)}`);
+	});
 // Closing the app ends the preview (and its local Worker).
 app.on("close", () => {
 	server?.kill();
@@ -626,12 +684,134 @@ await step("push-approval", async () => {
 	}
 });
 
+await step("helper", async () => {
+	// The local chat starts a writer helper: it runs on this computer in its
+	// own worktree, and its report reaches the chat.
+	await page
+		.getByPlaceholder(/Follow up…|What would you like/)
+		.first()
+		.fill("Ask a helper to write notes");
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	await page
+		.getByText("A helper is writing notes.")
+		.first()
+		.waitFor({ timeout: 120_000 });
+	const { database } = await import("../src/server/adapters/database");
+	const lead = (
+		await database().query<{ id: string }>(
+			"select id from agent_session where device_folder is not null and parent_session_id is null order by updated_at desc limit 1",
+		)
+	).rows[0]?.id;
+	let event: { id: string; child: string } | undefined;
+	for (let tries = 0; tries < 120 && !event; tries++) {
+		event = (
+			await database().query<{ id: string; child: string }>(
+				"select id, child_session_id child from agent_task_event where parent_session_id=$1 and event_type='completed' limit 1",
+				[lead],
+			)
+		).rows[0];
+		if (!event) await delay(1000);
+	}
+	if (!event) {
+		const items = (
+			await database().query<{ items: { kind: string; tool?: string }[] }>(
+				"select items from agent_session where id=$1",
+				[lead],
+			)
+		).rows[0]?.items;
+		for (const item of items ?? [])
+			if (item.kind === "dynamicToolCall" && item.tool === "agent")
+				console.log(`item ${JSON.stringify(item).slice(0, 900)}`);
+		const children = await database().query(
+			`select s.id, s.device_id, s.execution_place, s.turn_status, s.task_state, s.listed_model_id,
+			  (select json_agg(json_build_object('state',t.state,'executor',t.executor,'device',t.device_id,'error',left(t.items::text, 0)))
+			   from api_turn t where t.session_id=s.id) turns
+			 from agent_session s where s.parent_session_id=$1`,
+			[lead],
+		);
+		console.log(`item children ${JSON.stringify(children.rows).slice(0, 1500)}`);
+	}
+	const child = event
+		? (
+				await database().query<{
+					agent_fork: {
+						vmId?: string;
+						patch?: { files: string[]; ref: string };
+					};
+					device_id: string | null;
+					task_summary: string | null;
+				}>(
+					"select agent_fork, device_id, task_summary from agent_session where id=$1",
+					[event.child],
+				)
+			).rows[0]
+		: undefined;
+	const fork = child?.agent_fork?.vmId?.replace(/^local-dir:/, "") ?? "";
+	const leadFolder = join(
+		home,
+		"code",
+		".ytimesy-worktrees",
+		`parser-${(lead ?? "").slice(0, 8)}`,
+	);
+	const registry = join(home, ".ytimesy", "helper-forks");
+	await shot("11-helper-started");
+	// The report wakes the chat: delivered with the product's handler, as the
+	// edge's queue does (this preview's edge has no queue consumer). Nothing
+	// of the cloud's machines may be used for a local chat.
+	const { deliverAgentTaskEvents } = await import(
+		"../src/server/services/agent-task-event-delivery"
+	);
+	const noCloud = new Proxy(
+		{},
+		{
+			get: (_target, key) => () => {
+				throw new Error(`a cloud machine was used: ${String(key)}`);
+			},
+		},
+	);
+	if (event) await deliverAgentTaskEvents(noCloud as never, event.id);
+	await page
+		.getByText("The helper's notes are ready.")
+		.first()
+		.waitFor({ timeout: 120_000 });
+	await shot("12-helper-reported");
+	const checks: [string, boolean][] = [
+		["the helper's report was filed for the chat", Boolean(event)],
+		["the helper ran on this computer", Boolean(child?.device_id)],
+		[
+			"it wrote in its own worktree",
+			existsSync(join(fork, "notes.txt")) &&
+				fork.includes(".ytimesy-worktrees"),
+		],
+		[
+			"the chat's worktree is untouched until it applies the patch",
+			!existsSync(join(leadFolder, "notes.txt")),
+		],
+		[
+			"its patch reached the chat's repository",
+			JSON.stringify(child?.agent_fork?.patch?.files) === '["notes.txt"]',
+		],
+		[
+			"the report says what it did",
+			/notes\.txt/.test(child?.task_summary ?? ""),
+		],
+		[
+			"this computer will clean up its worktree later",
+			existsSync(registry) && (await readdir(registry)).length === 1,
+		],
+		["the chat woke with the report and answered", true],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok)) throw new Error("A helper check failed.");
+});
+
 await step("move-to-cloud", async () => {
 	await page.getByRole("button", { name: "Move to cloud" }).click();
 	await page
 		.locator("[data-kind=local-chat-place]")
 		.waitFor({ state: "detached", timeout: 30_000 });
-	await shot("10-moved-to-cloud");
+	await shot("13-moved-to-cloud");
 	const { database } = await import("../src/server/adapters/database");
 	const row = (
 		await database().query<{
@@ -639,7 +819,7 @@ await step("move-to-cloud", async () => {
 			execution_place: string;
 			working_branch: string | null;
 		}>(
-			"select id,execution_place,working_branch from agent_session where device_folder is not null order by updated_at desc limit 1",
+			"select id,execution_place,working_branch from agent_session where device_folder is not null and parent_session_id is null order by updated_at desc limit 1",
 		)
 	).rows[0];
 	const branch = row ? `ytimesy/local-${row.id.slice(0, 8)}` : "";

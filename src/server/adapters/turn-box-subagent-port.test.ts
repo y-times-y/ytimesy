@@ -132,6 +132,40 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 		expect(calls).toHaveLength(3);
 	});
 
+	it("records a helper's folder on a computer only for a computer's turn", async () => {
+		const calls: string[] = [];
+		const deps = {
+			run: new Proxy(
+				{},
+				{
+					get:
+						(_t, dep) =>
+						async (...args: unknown[]) => {
+							calls.push(`${String(dep)}:${String(args[1])}`);
+						},
+				},
+			) as never,
+			family,
+		};
+		const folder =
+			"local-dir:/Users/ada/code/.ytimesy-worktrees/app-ytimesy-ag-1";
+		const device = { ...turn, executor: "device" } as ApiTurn;
+		await subagentPort(device, "saveProviderRef", [CHILD, folder], deps);
+		expect(calls).toEqual([`saveProviderRef:${folder}`]);
+		// A cloud turn (a box) never records one; nor a malformed one.
+		await refused(subagentPort(turn, "saveProviderRef", [CHILD, folder], deps));
+		await refused(
+			subagentPort(device, "saveProviderRef", [CHILD, "local-dir:"], deps),
+		);
+		await refused(
+			subagentPort(device, "saveProviderRef", [CHILD, "local-dir:/a\nb"], deps),
+		);
+		await refused(
+			subagentPort(device, "saveProviderRef", [CHILD, "/etc/passwd"], deps),
+		);
+		expect(calls).toHaveLength(1);
+	});
+
 	it("opens a task only under its own chat and project, never as a shared writer", async () => {
 		const w = world();
 		await w.call("openTask", [

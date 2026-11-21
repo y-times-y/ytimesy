@@ -1,4 +1,8 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
+import {
+	COMPUTER_WORKSPACE_PREFIX,
+	isComputerWorkspace,
+} from "#/domain/computer-workspace";
 import { WorkspaceId } from "#/domain/ids";
 import {
 	type SubagentPortDep,
@@ -13,8 +17,8 @@ import {
 	descendantAgentSessionMetadata,
 	descendantTokenUsageItemsForOwner,
 } from "./agent-sessions";
-import { recordSubagentStep } from "./subagents";
 import type { ApiTurn } from "./api-turns";
+import { recordSubagentStep } from "./subagents";
 
 /**
  * The edge's side of the `subagent` port (docs/turn-runner-boxes.md,
@@ -190,8 +194,16 @@ export async function subagentPort(
 			const chat = await ownChat(args[0]);
 			// A VM id the box learned from this turn's own fork answer: only
 			// its shape can be checked here (VM ids are unguessable).
-			const ref = text(args[1], `${dep}:vm`, 256);
-			if (!/^[A-Za-z0-9_-]{4,128}$/.test(ref))
+			const ref = text(args[1], `${dep}:vm`, 4_096);
+			// A computer's helper works in a folder there (a git worktree): its
+			// id names it, and only a computer's turn may record one. The cloud
+			// never acts on it (withoutComputerWorkspaces).
+			const computerFolder =
+				turn.executor === "device" &&
+				isComputerWorkspace(ref) &&
+				ref.length > COMPUTER_WORKSPACE_PREFIX.length + 1 &&
+				!/[\0\r\n]/.test(ref);
+			if (!computerFolder && !/^[A-Za-z0-9_-]{4,128}$/.test(ref))
 				throw new TurnBoxPortForbidden(`${dep}:vm`);
 			return run.saveProviderRef(chat.id, ref);
 		}

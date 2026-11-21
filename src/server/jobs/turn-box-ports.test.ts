@@ -480,6 +480,26 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 		});
 	});
 
+	it("sends the step's analytics before finalize, while the edge still takes them", async () => {
+		const { ports, served, requests } = await setup();
+		const seen = served("analytics");
+		await ports.captureServerAnalytics(
+			USER,
+			"harness_tool_completed",
+			{} as never,
+			{ key: "k", timestamp: new Date(5_000) },
+		);
+		const before = requests.length;
+		await ports.finalizeApiTurn(
+			{} as never,
+			"completed",
+			[] as never,
+		).catch(() => undefined);
+		expect(seen).toHaveBeenCalledOnce();
+		expect(requests.slice(before)[0]).toBe("/box/v1/port");
+		expect(requests.slice(before)).toContain("/box/v1/finalize");
+	});
+
 	it("reads the inbox, saves the history, and only then accepts the rows", async () => {
 		const { ports, served, edge } = await setup();
 		const rows = [
