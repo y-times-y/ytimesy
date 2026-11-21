@@ -212,7 +212,7 @@ const app = await _electron.launch({
 	timeout: 60_000,
 });
 await app.evaluate(
-	async ({ session, dialog, BrowserWindow }, input) => {
+	async ({ session, dialog }, input) => {
 		await session.defaultSession.cookies.set({
 			url: input.origin,
 			name: "better-auth.session_token",
@@ -222,8 +222,6 @@ await app.evaluate(
 			canceled: false,
 			filePaths: [input.repo],
 		})) as never;
-		for (const window of BrowserWindow.getAllWindows())
-			window.setSize(1440, 900);
 	},
 	{ origin, cookie, repo },
 );
@@ -246,7 +244,9 @@ const step = async (name: string, run: () => Promise<void>) => {
 
 if (values.try) {
 	await page.goto(origin);
-	console.log("Signed in; the app is yours to try. Stop this command to close it.");
+	console.log(
+		"Signed in; the app is yours to try. Stop this command to close it.",
+	);
 	await new Promise(() => undefined);
 }
 await step("home", async () => {

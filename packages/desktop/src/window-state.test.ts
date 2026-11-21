@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
 	DEFAULT_WINDOW_STATE,
+	fitToWorkArea,
 	parseWindowState,
 	visibleOn,
 } from "./window-state.ts";
@@ -30,4 +31,27 @@ it("places the window only where a display still shows its title bar", () => {
 	expect(visibleOn(at(100, 100), displays)).toBe(true);
 	expect(visibleOn(at(3000, 100), displays)).toBe(false);
 	expect(visibleOn(DEFAULT_WINDOW_STATE, displays)).toBe(false);
+});
+
+it("opens no larger than the screen, so the title bar can always be grabbed", () => {
+	// The default 1360x880 on a 1366x768 laptop (work area minus the taskbar).
+	expect(
+		fitToWorkArea(DEFAULT_WINDOW_STATE, { width: 1366, height: 728 }),
+	).toEqual({
+		width: 1360,
+		height: 669,
+	});
+	expect(
+		fitToWorkArea(
+			{ width: 2400, height: 1600, maximized: false },
+			{ width: 1440, height: 875 },
+		),
+	).toEqual({ width: 1324, height: 805 });
+	// A tiny screen still gets the window's minimum.
+	expect(
+		fitToWorkArea(DEFAULT_WINDOW_STATE, { width: 320, height: 300 }),
+	).toEqual({
+		width: 480,
+		height: 400,
+	});
 });
