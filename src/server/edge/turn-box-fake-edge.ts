@@ -39,6 +39,8 @@ export async function fakeEdge(
 		revoked?: boolean;
 		/** YTIMESY_LOCAL_DEVICES (none by default). */
 		deviceUsers?: string;
+		bundle?: TurnBoxEdgeDeps["bundle"];
+		enroll?: TurnBoxEdgeDeps["enroll"];
 	} = {},
 ) {
 	const keys = await generateTurnBoxKeyPair();
@@ -188,6 +190,8 @@ export async function fakeEdge(
 		replay: new TurnBoxReplayGuard(),
 		forwardSocket: async () => new Response(null, { status: 204 }),
 		upstream: upstream as unknown as typeof fetch,
+		...(options.bundle ? { bundle: options.bundle } : {}),
+		...(options.enroll ? { enroll: options.enroll } : {}),
 		now: () => state.now,
 		log: () => undefined,
 	};

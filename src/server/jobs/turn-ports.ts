@@ -60,15 +60,18 @@ import type { hasManagedCodexAuth } from "../auth/codex-managed-auth";
 import type { ApiModelAccess } from "../services/api-agent-runtime";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { ensureConversationCodePoint } from "../services/conversation-recovery";
+import type { McpConnection } from "../services/mcp-tools";
 import type { recordCloudProjectReport } from "../services/project-knowledge";
 import type {
 	loadAgentProjectSecrets,
 	saveAccountWideSecret,
 	saveVisibleProjectSecret,
+	setSecretDescription,
 	writeAgentProjectSecrets,
 } from "../services/project-secrets";
 import type { withPushResultNotices } from "../services/push-approval";
 import type { startQueuedUserTurn } from "../services/queued-user-messages";
+import type { SubagentToolDeps } from "../services/subagent-tools";
 import type { commitSessionTurn } from "../services/turn-commit";
 import type { subagentMemory, turnMemory } from "../services/turn-memory";
 import type { enqueueAgentTaskEvent } from "./queue";
@@ -165,6 +168,7 @@ export interface TurnPorts {
 	readonly loadAgentProjectSecrets: typeof loadAgentProjectSecrets;
 	readonly saveAccountWideSecret: typeof saveAccountWideSecret;
 	readonly saveVisibleProjectSecret: typeof saveVisibleProjectSecret;
+	readonly setSecretDescription: typeof setSecretDescription;
 	readonly writeAgentProjectSecrets: typeof writeAgentProjectSecrets;
 	readonly startQueuedUserTurn: typeof startQueuedUserTurn;
 	readonly commitSessionTurn: typeof commitSessionTurn;
@@ -181,6 +185,18 @@ export interface TurnPorts {
 	readonly subagentMemory: typeof subagentMemory;
 	/** Notices for push cards answered meanwhile (reads the push request table). */
 	readonly withPushResultNotices: typeof withPushResultNotices;
+	/**
+	 * Set on a box: the agent tools' database and helper-VM operations, served
+	 * by the edge (turn-box-subagent-port.ts). Unset in the Durable Object,
+	 * where the tools call them directly.
+	 */
+	readonly subagentToolDeps?: Partial<SubagentToolDeps>;
+	/**
+	 * Set on a box: the turn's MCP tools, listed and called by the edge
+	 * (turn-box-mcp-port.ts), so no server credential reaches the box. Unset
+	 * in the Durable Object, which connects to the servers itself.
+	 */
+	readonly mcpTools?: (signal: AbortSignal) => Promise<McpConnection>;
 }
 
 export type TurnPortName = keyof TurnPorts;

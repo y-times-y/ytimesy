@@ -1,12 +1,23 @@
+import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
+import { isUserRequestMessage } from "#/domain/api-conversation";
+import { attachedMemory, withMemoryParts } from "#/domain/memory-repo";
 import {
 	type PeerInboxRow,
 	planPeerInjection,
 } from "#/domain/peer-inbox-injection";
 import { agentSecretsEnvFile } from "#/domain/project-secret";
-import type { BoxPortArgs, BoxPortOp } from "#/domain/turn-box-protocol";
+import type { SessionItem } from "#/domain/session-item";
+import type {
+	BoxPortArgs,
+	BoxPortOp,
+	SubagentPortDep,
+} from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import { subscriptionErrorOf } from "#/domain/turn-box-subscription";
 import type { CodexSelection } from "../adapters/codex-subscription-runtime";
+import type { McpCatalogEntry } from "../services/mcp-tools";
+import type { SubagentToolDeps } from "../services/subagent-tools";
+import type { TurnMemory } from "../services/turn-memory";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type TurnPorts, TurnPortUnavailable } from "./turn-ports";
 
@@ -23,6 +34,7 @@ export const BOX_PORTS_UNAVAILABLE = [
 	// Post-step GitHub publish/PR handoff and the VM: need the edge's Freestyle/GitHub credentials.
 	"saveAccountWideSecret",
 	"saveVisibleProjectSecret",
+	"setSecretDescription",
 	// Claude Code box tool grants and its subscription are never run on a box (Codex and Grok are: stage 3).
 	"turnBoxToolIdentity",
 	"recordTurnBoxToolIdentity",
@@ -226,9 +238,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			ownUser(userId);
 			return once("dev-eval", () => call("isDevEvalUser", {}));
 		},
-		// MCP servers carry credentials (headers, sealed OAuth): not served, so a
-		// box runs without them (the loop's "MCP servers unavailable" notice
-		// covers a failed connection, not an absent one). Missing: docs table.
+		// MCP servers carry credentials (headers, sealed OAuth): never served;
+		// the box's MCP tools come from the edge (mcpTools below).
 		connectableMcpServers: async () => [],
 
 		saveAgentTaskResultAndEvent: async (input) =>
@@ -357,12 +368,58 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		},
 
 		// Decisions (docs/turn-runner-boxes.md, "Whole turn on a box"):
-		// - memory is off on a box (it reads the database and clones a repo onto the VM);
+		// - helpers' memory: helpers never run on a box;
 		// - a push card answered while the turn runs gets no notice from a
 		//   box (the edge-written push tools do not exist yet either);
 		// - the workspace is prepared by the edge's vm/ensure (box-runner
 		//   installs boxApiTurnWorkspace; this placeholder refuses).
-		turnMemory: async () => null,
+		subagentToolDeps: boxSubagentToolDeps(call),
+		// The edge lists the turn's MCP tools once and makes each call.
+		mcpTools: async () => {
+			// As in the Durable Object, MCP never fails a turn: a listing the
+			// edge could not give leaves the turn without MCP tools.
+			// The fallback is kept for the turn too: one request per turn either way.
+			const listing = await once("mcp-listing", () =>
+				call<{
+					catalog: McpCatalogEntry[];
+					purposes: Record<string, string>;
+					unavailable: string[];
+				}>("mcpListing", {}).catch((error: unknown) => {
+					console.warn("MCP tools could not be listed for a box turn.", {
+						message: error instanceof Error ? error.message.slice(0, 200) : "",
+					});
+					return { catalog: [], purposes: {}, unavailable: [] };
+				}),
+			);
+			const tools: ToolSet = {};
+			for (const entry of listing.catalog)
+				tools[entry.name] = tool({
+					description: `[MCP ${entry.server}] ${entry.description || entry.tool}`,
+					inputSchema: jsonSchema(entry.inputSchema),
+					execute: (input: unknown) =>
+						call("mcpCall", {
+							server: entry.server,
+							tool: entry.tool,
+							input,
+						}),
+				});
+			return {
+				tools,
+				catalog: listing.catalog,
+				purposes: listing.purposes,
+				unavailable: listing.unavailable,
+				close: async () => undefined,
+			};
+		},
+		// Memory: the edge reads and writes it on this chat (boxTurnMemory).
+		turnMemory: (async (
+			owner: { id: string; userId: string },
+			options: { wording?: string; writer?: string } = {},
+		) => {
+			ownUser(owner.userId);
+			ownSession(owner.id);
+			return boxTurnMemory(call, options);
+		}) as unknown as TurnPorts["turnMemory"],
 		subagentMemory: async () => null,
 		withPushResultNotices: async () => null,
 		deferredApiTurnWorkspace: unavailable("deferredApiTurnWorkspace"),
@@ -407,6 +464,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		},
 		saveAccountWideSecret: unavailable("saveAccountWideSecret"),
 		saveVisibleProjectSecret: unavailable("saveVisibleProjectSecret"),
+		setSecretDescription: unavailable("setSecretDescription"),
 		turnBoxToolIdentity: unavailable("turnBoxToolIdentity"),
 		recordTurnBoxToolIdentity: unavailable("recordTurnBoxToolIdentity"),
 		clearTurnBoxToolIdentity: unavailable("clearTurnBoxToolIdentity"),
@@ -436,4 +494,196 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		) as TurnPorts["gitPushRequests"],
 	};
 	return Object.assign(ports, { flush });
+}
+
+/** A box waits on a helper's report no more often than this (each look is a Worker request). */
+const BOX_REPORT_POLL_MS = 5_000;
+
+/**
+ * The agent tools' operations on a box (docs/turn-runner-boxes.md, "Helpers
+ * on a box"): the tool logic runs here; each database or helper-VM operation
+ * is one `subagent` port call. Records cross as their id (the edge reloads
+ * them) and machines are never sent (the edge uses its own).
+ */
+export function boxSubagentToolDeps(
+	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
+): Partial<SubagentToolDeps> {
+	const dep = <T>(name: SubagentPortDep, ...args: unknown[]) =>
+		call<T>("subagent", { dep: name, args });
+	const ref = (value: { readonly id: string }) => ({ id: value.id });
+	const unavailable = (name: string) => () => {
+		throw new TurnPortUnavailable(`subagent.${name}`);
+	};
+	return {
+		sleep: (ms, signal) =>
+			new Promise((resolve) => {
+				const timer = setTimeout(done, Math.max(ms, BOX_REPORT_POLL_MS));
+				function done() {
+					clearTimeout(timer);
+					signal.removeEventListener("abort", done);
+					resolve();
+				}
+				signal.addEventListener("abort", done, { once: true });
+			}),
+		ancestors: (userId, sessionId) => dep("ancestors", userId, sessionId),
+		tree: (userId, rootId) => dep("tree", userId, rootId),
+		itemsOfKinds: (userId, sessionId, kinds) =>
+			dep("itemsOfKinds", userId, sessionId, [...kinds]),
+		openTask: (input) => dep("openTask", input),
+		saveSpec: (userId, sessionId, spec) =>
+			dep("saveSpec", userId, sessionId, spec),
+		fork: (input) =>
+			dep("fork", { parentVm: input.parentVm, slug: input.slug }),
+		saveProviderRef: (sessionId, providerRef) =>
+			dep("saveProviderRef", sessionId, providerRef),
+		mergeFork: (sessionId, fields) => dep("mergeFork", sessionId, fields),
+		start: (scope, taskId, options) =>
+			dep(
+				"start",
+				{ userId: scope.userId, sessionId: scope.sessionId },
+				taskId,
+				options,
+			),
+		routes: (userId) => dep("routes", userId),
+		markFailed: (sessionId) => dep("markFailed", sessionId),
+		releaseStart: (userId, projectId, taskId) =>
+			dep("releaseStart", userId, projectId, taskId),
+		takeReport: (childId) => dep("takeReport", childId),
+		message: (sender, recipientId, message, requestId) =>
+			dep("message", ref(sender), recipientId, message, requestId),
+		queueAfterTurn: (sender, recipientId, message, requestId) =>
+			dep("queueAfterTurn", ref(sender), recipientId, message, requestId),
+		interrupt: (_machines, sender, recipientId, message, requestId) =>
+			dep("interrupt", null, ref(sender), recipientId, message, requestId),
+		stop: (sessionId, options) => dep("stop", sessionId, options ?? {}),
+		usageWindowsOpen: async (userId) => {
+			await dep("usageWindowsOpen", userId);
+		},
+		// Lead mode fusion: routing keeps it off boxes.
+		markRoundStart: unavailable("markRoundStart"),
+		saveSidekick: unavailable("saveSidekick"),
+		retireSidekick: unavailable("retireSidekick"),
+	} as Partial<SubagentToolDeps>;
+}
+
+/**
+ * Cross-chat memory on a box (docs/turn-runner-boxes.md, "Memory on a box"):
+ * every operation is the edge's (`memory` port, turn-box-memory-port.ts) on
+ * this turn's own chat and VM; here only the recalled parts are added to the
+ * current request. Memory never fails a turn: a failed call degrades to none.
+ */
+export async function boxTurnMemory(
+	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
+	options: { readonly wording?: string; readonly writer?: string },
+): Promise<TurnMemory | null> {
+	const base = {
+		...(options.wording ? { wording: options.wording } : {}),
+		...(options.writer ? { writer: options.writer } : {}),
+	};
+	const memory = <T>(op: string, args: Record<string, unknown> = {}) =>
+		call<T>("memory", { ...base, op, ...args });
+	const quiet = <T>(work: Promise<T>, fallback: T) =>
+		work.catch((error: unknown) => {
+			console.warn("Memory is unavailable for this box step.", {
+				message: error instanceof Error ? error.message.slice(0, 200) : "",
+			});
+			return fallback;
+		});
+	const init = await quiet(
+		memory<{ mode: TurnMemory["mode"]; instructions: string } | null>("init"),
+		null,
+	);
+	if (!init) return null;
+	const tokens: string[] = [];
+	const parts: TurnMemory["memoryParts"] = async (
+		messages,
+		items,
+		workspace,
+	) => {
+		let at = -1;
+		for (let index = messages.length - 1; index >= 0; index--)
+			if (isUserRequestMessage(items, messages[index] as ModelMessage)) {
+				at = index;
+				break;
+			}
+		if (at < 0) return null;
+		const current = messages[at] as ModelMessage;
+		if (attachedMemory([current]).length) return null;
+		// What the edge needs: the memory already shown, the request's text
+		// (no image or file bytes) and the person's own messages.
+		const shown = messages.filter(
+			(message, index) => index !== at && attachedMemory([message]).length,
+		);
+		const request = {
+			...current,
+			content: Array.isArray(current.content)
+				? (current.content as { type: string }[]).filter(
+						(part) => part.type === "text",
+					)
+				: current.content,
+		} as ModelMessage;
+		const found = await memory<{
+			parts: string[];
+			recall: NonNullable<
+				Awaited<ReturnType<TurnMemory["memoryParts"]>>
+			>["recall"];
+		} | null>("parts", {
+			messages: [...shown, request],
+			items: items.filter((item) => item.kind === "userMessage"),
+			cwd: (await workspace()).cwd,
+		});
+		return found ? { at, parts: found.parts, recall: found.recall } : null;
+	};
+	return {
+		mode: init.mode,
+		instructions: init.instructions,
+		prepareVm: async (workspace, beforeVm) => {
+			const minted = await quiet(
+				memory<{ tokens: string[] }>("prepareVm", { vm: workspace.vm }),
+				{ tokens: [] },
+			);
+			for (const token of minted.tokens) {
+				tokens.push(token);
+				beforeVm?.(token);
+			}
+		},
+		vmTokens: () => tokens,
+		releaseVm: async (workspace) => {
+			const scrub = tokens.length > 0;
+			tokens.length = 0;
+			await quiet(
+				memory("releaseVm", { vm: workspace?.vm ?? null, scrub }),
+				null,
+			);
+		},
+		memoryParts: (messages, items, workspace) =>
+			quiet(parts(messages, items, workspace), null),
+		attach: async (messages, items, workspace) => {
+			const found = await quiet(parts(messages, items, workspace), null);
+			if (!found) return { messages, recall: null };
+			if (!found.parts.length) return { messages, recall: found.recall };
+			const next = [...messages];
+			next[found.at] = withMemoryParts(
+				messages[found.at] as { role: "user"; content: string },
+				[...found.parts],
+			) as ModelMessage;
+			return { messages: next, recall: found.recall };
+		},
+		recordSaved: async (items, turnId) => {
+			let user = items.length - 1;
+			while (user >= 0 && items[user]?.kind !== "userMessage") user--;
+			if (user < 0) return [...items];
+			const tail = await quiet(
+				memory<SessionItem[] | null>("recordSaved", {
+					items: items.slice(user),
+				}),
+				null,
+			);
+			void turnId;
+			return tail ? [...items.slice(0, user), ...tail] : [...items];
+		},
+		// The save hook runs after finalize, where the box's port calls are no
+		// longer lease-checked: the edge queues it then (turn-box-edge-work.ts).
+		afterTurn: async () => undefined,
+	};
 }

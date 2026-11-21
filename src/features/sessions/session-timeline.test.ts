@@ -395,18 +395,22 @@ describe("session timeline live collapse", () => {
 		expect(live).toContain("Looking at the session timeline");
 	});
 
-	it("keeps a thought with a body collapsible, open while live and closed when done", () => {
+	it("shows a thought with a body whole as text too, live or done", () => {
 		const long = (inProgress: boolean): SessionItem => ({
 			kind: "reasoning",
 			id: SessionItemId("r2"),
 			summaries: ["Looking at the timeline\n\nIt folds each turn's work."],
 			durationSeconds: inProgress ? undefined : 4,
 		});
-		const live = renderTimeline([long(true)], "running");
-		expect(live).toMatch(/data-kind="reasoning"[^>]*open/);
-		const done = renderTimeline([long(false)], "completed");
-		expect(done).not.toMatch(/data-kind="reasoning"[^>]*open/);
-		expect(done).toContain("Looking at the timeline");
+		for (const [inProgress, status] of [
+			[true, "running"],
+			[false, "completed"],
+		] as const) {
+			const html = renderTimeline([long(inProgress)], status);
+			expect(html).toContain("Looking at the timeline");
+			expect(html).toContain("It folds each turn&#x27;s work.");
+			expect(html).not.toMatch(/<details[^>]*data-kind="reasoning"/);
+		}
 	});
 
 	it("renders mentioned files as clickable text with a file icon", () => {
@@ -475,6 +479,101 @@ const spawn: SessionItem = {
 	input: JSON.stringify({ role: "writer", title: "Fix the parser" }),
 	status: "completed",
 };
+
+describe("helper launch notices", () => {
+	const launch = (
+		id: string,
+		status: "completed" | "failed" = "completed",
+	) => ({
+		...spawn,
+		id: SessionItemId(id),
+		status,
+		input: JSON.stringify({ role: "writer", title: id }),
+	});
+
+	it("folds adjacent notices on first render without folding assistant text, single starts, or failures", () => {
+		const html = render(
+			[
+				user("ask"),
+				answer("progress", "I split the parser and formatter work."),
+				launch("Fix parser"),
+				launch("Fix formatter"),
+				answer("update", "Both changes are underway."),
+				launch("Add tests"),
+				launch("Failed launch", "failed"),
+			],
+			"running",
+		);
+		expect(html.match(/class="helper-launches"/g)).toHaveLength(1);
+		expect(html).toMatch(
+			/I split the parser and formatter work\.[\s\S]*2 helpers started<\/summary><\/details>[\s\S]*Both changes are underway/,
+		);
+		expect(html).not.toContain("Fix formatter");
+		expect(html).toContain("Add tests");
+		expect(html).toContain("Failed launch");
+		expect(html).toContain('data-kind="agentCall" data-status="failed"');
+	});
+
+	it("folds a run of finished helpers into one row, and keeps one or a failed helper whole", () => {
+		const done = (id: string, status = "done") =>
+			({
+				id,
+				parentSessionId: "root",
+				title: `Task ${id}`,
+				label: id,
+				depth: 1,
+				status,
+				prompt: "",
+				placement: "fresh",
+				access: "read_write",
+				summary: `Report of ${id}.`,
+				harnessId: "api",
+				listedModelId: null,
+				createdAt: new Date(1_000).toISOString(),
+				updatedAt: new Date(2_000).toISOString(),
+				items: [],
+				turnStatus: "completed",
+			}) as AgentTaskActivity;
+		const many = render(
+			[user("ask"), answer("a1", "The helpers are done.")],
+			"completed",
+			[done("h1"), done("h2"), done("h3")],
+		);
+		expect(many).toMatch(/3 helpers finished<\/summary>/);
+		// The starts fold into their own row.
+		expect(many).toMatch(/3 helpers started<\/summary>/);
+		expect(many.match(/class="helper-launches"/g)).toHaveLength(2);
+		// The cards are inside the closed disclosure, not in the chat's flow.
+		expect(many).not.toContain('data-verb="finished"');
+		// Failures fold into the run too; its title counts them.
+		const mixed = render([user("ask"), answer("a1", "Mixed.")], "completed", [
+			done("h1"),
+			done("h2", "failed"),
+			done("h3", "failed"),
+		]);
+		expect(mixed).toMatch(/3 helpers finished · 2 failed<\/summary>/);
+		const one = render(
+			[user("ask"), answer("a1", "One helper.")],
+			"completed",
+			[done("h1")],
+		);
+		expect(one).not.toContain("helpers finished");
+		expect(one).toContain('data-verb="finished"');
+	});
+
+	it("retains each original launch row inside the disclosure", () => {
+		const html = renderTimeline(
+			[user("ask"), launch("Fix parser"), launch("Fix formatter")],
+			"running",
+		);
+		expect(html).toMatch(
+			/2 helpers started[\s\S]*Fix parser[\s\S]*Fix formatter/,
+		);
+		expect(
+			html.match(/data-kind="agentCall" data-status="completed"/g),
+		).toHaveLength(2);
+	});
+});
 
 /** The "Worked" groups' HTML (nested <details> included), and what shows outside them. */
 function split(html: string) {

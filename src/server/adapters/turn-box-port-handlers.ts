@@ -278,6 +278,30 @@ async function handle(
 			});
 			return null;
 		}
+		case "subagent":
+			// Loaded on first use: the helper tools pull in the task services.
+			return (await import("./turn-box-subagent-port")).subagentPort(
+				turn,
+				call.args.dep,
+				call.args.args,
+				{
+					...(deps.machines ? { machines: deps.machines } : {}),
+				},
+			);
+		case "memory":
+			return (await import("./turn-box-memory-port")).memoryPort(
+				turn,
+				call.args,
+				{ ...(deps.machines ? { machines: deps.machines } : {}) },
+			);
+		case "mcpListing":
+			return (await import("./turn-box-mcp-port")).mcpListingPort(turn);
+		case "mcpCall":
+			return (await import("./turn-box-mcp-port")).mcpCallPort(turn, {
+				server: call.args.server,
+				tool: call.args.tool,
+				input: call.args.input,
+			});
 		default:
 			return NOT_SERVED;
 	}
