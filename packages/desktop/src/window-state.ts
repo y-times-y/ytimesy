@@ -66,6 +66,28 @@ export function visibleOn(
 	);
 }
 
+/** What a window that does not fit keeps free around it (title bar, taskbar). */
+const FIT_MARGIN = 0.92;
+
+/**
+ * The size to open at on this display. A window that does not fit is shrunk
+ * to most of the work area (not all of it: some window managers add their
+ * title bar outside the size asked for), so the title bar, which the window
+ * is dragged by, is always on screen, on a small laptop screen too. Never
+ * below the window's minimum.
+ */
+export function fitToWorkArea(
+	state: WindowState,
+	area: { readonly width: number; readonly height: number },
+): Pick<WindowState, "width" | "height"> {
+	const fit = (wanted: number, room: number, min: number) =>
+		Math.max(min, wanted <= room ? wanted : Math.floor(room * FIT_MARGIN));
+	return {
+		width: fit(state.width, area.width, MIN.width),
+		height: fit(state.height, area.height, MIN.height),
+	};
+}
+
 export function windowStateFile(userData: string) {
 	return path.join(userData, "window-state.json");
 }

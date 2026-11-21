@@ -34,6 +34,7 @@ import {
 } from "./navigation.ts";
 import { fixShellPath } from "./shell-path.ts";
 import {
+	fitToWorkArea,
 	readWindowState,
 	visibleOn,
 	type WindowState,
@@ -146,10 +147,16 @@ function createWindow(target = APP_ORIGIN) {
 	);
 	// A second window opens beside the first, not on top of it.
 	const others = BrowserWindow.getAllWindows().length;
+	const area = (
+		placed && saved.x !== undefined && saved.y !== undefined
+			? screen.getDisplayNearestPoint({ x: saved.x, y: saved.y })
+			: screen.getPrimaryDisplay()
+	).workArea;
+	const size = fitToWorkArea(saved, area);
 	const window = new BrowserWindow({
-		width: saved.width,
-		height: saved.height,
-		...(placed && !others ? { x: saved.x, y: saved.y } : {}),
+		width: size.width,
+		height: size.height,
+		...(placed && !others ? { x: saved.x, y: saved.y } : { center: true }),
 		minWidth: 480,
 		minHeight: 400,
 		title: "ytimesy",
