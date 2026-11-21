@@ -217,6 +217,7 @@ async function scenario(input: {
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		devicePlacement: { folder: repo },
+		savedCanvasRevision: 2,
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
 	for (const op of [
@@ -371,18 +372,34 @@ describe("a local chat's turn on this computer", () => {
 		expect(new Set(s.modelKeys)).toEqual(new Set([KEY]));
 		expect(s.requests.some((label) => label.startsWith("model/"))).toBe(false);
 		// What needs a cloud machine or the database is not offered here.
-		for (const name of [
-			"agent",
-			"agent_send",
-			"canvas",
-			"request_push_approval",
-		])
+		for (const name of ["agent", "agent_send", "request_push_approval"])
 			expect(s.offeredTools[0]).not.toContain(name);
 		expect(s.offeredTools[0]).toContain("bash");
 		// The chat shows the commit notice; nothing reached a database.
 		expect(JSON.stringify(s.edge.row.items)).toContain("on this computer");
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
+	}, 60_000);
+
+	it("draws a canvas in a local chat, numbered after the chat's saved revisions", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "canvas",
+					input: { title: "Pricing page", html: "<!doctype html><p>Plans</p>" },
+				},
+				{ text: "Here is the pricing page." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		const canvas = (s.edge.row.items as { kind?: string }[]).find(
+			(item) => item.kind === "canvas",
+		) as { title?: string; revision?: number } | undefined;
+		expect(canvas?.title).toBe("Pricing page");
+		// Two revisions were saved in earlier turns (the edge's answer).
+		expect(canvas?.revision).toBe(3);
+		expect(s.requests).toContain("port:savedCanvasRevision");
+		expect(s.offeredTools[0]).toContain("canvas");
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {

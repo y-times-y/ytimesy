@@ -34,8 +34,9 @@ export const DEVICE_VARIANT = {
 
 /**
  * Tools a device turn does not offer: helper chats, and what needs a cloud
- * machine or the database (project secrets and environments, push approval,
- * the canvas). They stay in cloud chats; moving the chat there brings them.
+ * machine or the database (project secrets and environments, push approval).
+ * They stay in cloud chats; moving the chat there brings them. The canvas
+ * runs here (its revision number comes through the edge).
  */
 export const DEVICE_HIDDEN_TOOLS: readonly string[] = [
 	"agent",
@@ -44,7 +45,6 @@ export const DEVICE_HIDDEN_TOOLS: readonly string[] = [
 	"save_project_secret",
 	"save_project_environment",
 	"request_push_approval",
-	"canvas",
 ];
 
 /** The user's model logins on this computer (the desktop's keychain). */

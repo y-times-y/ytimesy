@@ -19,6 +19,7 @@ import type {
 	turnBoxToolIdentity,
 } from "../adapters/api-turns";
 import type { reserveApiTokens } from "../adapters/api-usage-budget";
+import type { savedCanvasRevision } from "../adapters/canvas-revisions";
 import type { pinnedClaudeRunner } from "../adapters/claude-runner-placement";
 import type { claudeSubscriptionStatus } from "../adapters/claude-subscription";
 import type { warmCodexSubscriptionCatalog } from "../adapters/codex-subscription";
@@ -111,6 +112,7 @@ export interface TurnPorts {
 	readonly subagentAncestors: typeof subagentAncestors;
 	readonly projectImportedSessions: typeof projectImportedSessions;
 	readonly projectYMode: typeof projectYMode;
+	readonly savedCanvasRevision: typeof savedCanvasRevision;
 	readonly loadModelConnection: typeof loadModelConnection;
 	readonly completedLifecycleContinuations: typeof completedLifecycleContinuations;
 	readonly conversationPointCodeRef: typeof conversationPointCodeRef;
