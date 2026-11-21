@@ -51,6 +51,7 @@ import {
 	machineBudgetSpent,
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
+import { inheritDevicePlacement } from "../adapters/local-devices";
 import { prewarmedMachine } from "../adapters/machine-prewarm";
 import { readWakeFailureStreak } from "../adapters/machine-wake-failures";
 import { purgeConversationState } from "../adapters/realtime-delivery";
@@ -288,6 +289,8 @@ export async function openAgentTask(input: {
 			access: input.access,
 		},
 	});
+	// A local chat's helper runs on the same computer (docs/local-execution.md).
+	await inheritDevicePlacement(input.userId, session.id, input.parentSessionId);
 	return session;
 }
 

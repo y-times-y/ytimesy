@@ -134,6 +134,26 @@ export async function placeNewChatOnDevice(input: {
 	return (result.rowCount ?? 0) > 0;
 }
 
+/**
+ * A helper (subagent) of a local chat runs where its parent does: on the
+ * same computer, in the same folder. A cloud parent's helper stays in the
+ * cloud (nothing changes).
+ */
+export async function inheritDevicePlacement(
+	userId: string,
+	childId: string,
+	parentId: string,
+) {
+	const result = await database().query(
+		`update agent_session c set execution_place=p.execution_place,device_id=p.device_id,device_folder=p.device_folder
+		 from agent_session p
+		 where c.id=$1 and c.user_id=$3 and c.parent_session_id=p.id
+		 and p.id=$2 and p.user_id=$3 and p.execution_place='device'`,
+		[childId, parentId, userId],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
 export async function placeChatInCloud(
 	userId: string,
