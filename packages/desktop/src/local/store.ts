@@ -13,7 +13,9 @@ import type {
 } from "../../../../src/domain/desktop-bridge.ts";
 import {
 	isLocalProvider,
+	isLocalSignInProvider,
 	LOCAL_PROVIDERS,
+	type LocalPlanModel,
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
 
@@ -32,6 +34,8 @@ type Saved = {
 	};
 	keys: Partial<Record<LocalProvider, string>>;
 	folders: string[];
+	/** A plan's own models (the ChatGPT plan's catalog); not secret. */
+	planModels?: Partial<Record<LocalProvider, LocalPlanModel[]>>;
 };
 
 const EMPTY: Saved = { version: 1, keys: {}, folders: [] };
@@ -64,6 +68,7 @@ export class LocalChatsStore {
 				folders: (value.folders ?? []).filter(
 					(folder): folder is string => typeof folder === "string",
 				),
+				...(value.planModels ? { planModels: value.planModels } : {}),
 			};
 		} catch {
 			return structuredClone(EMPTY);
@@ -120,10 +125,37 @@ export class LocalChatsStore {
 	setKey(provider: LocalProvider, key: string | null) {
 		if (!isLocalProvider(provider)) throw new Error("Unknown provider.");
 		const trimmed = key?.trim();
-		if (trimmed && trimmed.length > 500)
+		// A plan's sign-in (tokens) is longer than any API key.
+		if (
+			trimmed &&
+			trimmed.length > (isLocalSignInProvider(provider) ? 32_000 : 500)
+		)
 			throw new Error("That key is too long.");
 		if (trimmed) this.saved.keys[provider] = this.cipher.encrypt(trimmed);
-		else delete this.saved.keys[provider];
+		else {
+			delete this.saved.keys[provider];
+			if (this.saved.planModels) delete this.saved.planModels[provider];
+		}
+		this.write();
+	}
+
+	/** A plan's models, as last read from its catalog (shown in the picker). */
+	setPlanModels(provider: LocalProvider, models: readonly LocalPlanModel[]) {
+		this.saved.planModels = {
+			...this.saved.planModels,
+			[provider]: models
+				.filter(
+					(model) =>
+						typeof model?.id === "string" &&
+						model.id.length > 0 &&
+						model.id.length <= 200,
+				)
+				.slice(0, 100)
+				.map((model) => ({
+					id: model.id,
+					label: String(model.label || model.id).slice(0, 120),
+				})),
+		};
 		this.write();
 	}
 
@@ -182,6 +214,7 @@ export class LocalChatsStore {
 				Boolean(this.saved.keys[provider]),
 			),
 			folders: this.folders(),
+			...(this.saved.planModels ? { planModels: this.saved.planModels } : {}),
 		};
 	}
 }

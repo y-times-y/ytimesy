@@ -22,6 +22,7 @@ export const LOCAL_PROVIDERS = [
 	"google",
 	"openrouter",
 	"xai",
+	"codex",
 ] as const;
 export type LocalProvider = (typeof LOCAL_PROVIDERS)[number];
 
@@ -40,6 +41,30 @@ const LOCAL_ONLY_PROVIDERS: Record<
 		kind: "compatible",
 		author: "x-ai",
 	},
+	// The user's ChatGPT plan, signed in on this computer (device-codex.ts).
+	codex: {
+		label: "ChatGPT plan (Codex)",
+		baseUrl: "https://chatgpt.com/backend-api",
+		kind: "openai",
+		author: "openai",
+	},
+};
+
+/**
+ * Providers signed in to on this computer (a plan's login, kept in its
+ * keychain) rather than reached with a pasted API key.
+ */
+export const LOCAL_SIGN_IN_PROVIDERS = [
+	"codex",
+] as const satisfies readonly LocalProvider[];
+export function isLocalSignInProvider(provider: LocalProvider) {
+	return (LOCAL_SIGN_IN_PROVIDERS as readonly string[]).includes(provider);
+}
+
+/** A model of the user's own plan catalog (the ChatGPT plan), as the app lists it. */
+export type LocalPlanModel = {
+	readonly id: string;
+	readonly label: string;
 };
 const localOnly = (provider: LocalProvider) =>
 	(
@@ -131,9 +156,26 @@ export function parseLocalConnectionId(value: string): LocalProvider | null {
  */
 export function localConnection(
 	provider: LocalProvider,
-	options: { readonly includeRetired?: boolean } = {},
+	options: {
+		readonly includeRetired?: boolean;
+		/** A plan's own models (its account catalog), in place of the curated list. */
+		readonly planModels?: readonly LocalPlanModel[];
+	} = {},
 ): PublicModelConnection {
 	const list = options.includeRetired ? API_MODEL_LIST : OFFERED_API_MODELS;
+	if (options.planModels)
+		return {
+			id: localConnectionId(provider),
+			provider: localOnly(provider)?.kind ?? (provider as ModelProvider),
+			label: `${localProviderLabel(provider)} on this computer`,
+			baseUrl: localProviderBaseUrl(provider),
+			revision: localRevision(provider),
+			models: options.planModels.map((model) => ({
+				id: model.id,
+				label: model.label,
+				toolStreamingVerified: false,
+			})),
+		};
 	return {
 		id: localConnectionId(provider),
 		provider: localOnly(provider)?.kind ?? (provider as ModelProvider),
@@ -195,9 +237,18 @@ export type LocalModelOption = Omit<
 /** The picker's models for the providers the user has a login for on this computer. */
 export function localModelOptions(
 	providers: readonly LocalProvider[],
+	/** The ChatGPT plan's models, as this computer's app last read them. */
+	planModels: Partial<Record<LocalProvider, readonly LocalPlanModel[]>> = {},
 ): LocalModelOption[] {
 	return providers.flatMap((provider) =>
-		availableConnectionModels([localConnection(provider)], []).map((route) => {
+		availableConnectionModels(
+			[
+				localConnection(provider, {
+					...(planModels[provider] ? { planModels: planModels[provider] } : {}),
+				}),
+			],
+			[],
+		).map((route) => {
 			const modelId = decodeURIComponent(
 				route.id.slice(`api/${localConnectionId(provider)}/`.length),
 			);

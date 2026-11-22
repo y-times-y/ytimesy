@@ -84,3 +84,34 @@ it("allows only the folders picked here", () => {
 	store.removeFolder(picked);
 	expect(store.allows(picked)).toBe(false);
 });
+
+it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on sign-out", () => {
+	const store = new LocalChatsStore(directory, cipher);
+	const login = JSON.stringify({
+		auth_mode: "chatgpt",
+		tokens: {
+			access_token: "a".repeat(3000),
+			refresh_token: "r",
+			account_id: "x",
+		},
+	});
+	store.setKey("codex", login);
+	store.setPlanModels("codex", [
+		{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
+		{ id: "", label: "dropped" },
+	]);
+	const raw = fs.readFileSync(path.join(directory, "local-chats.json"), "utf8");
+	expect(raw).not.toContain("a".repeat(100));
+	expect(store.keys().codex).toBe(login);
+	const state = store.state({ status: "off", running: 0 });
+	expect(state.providers).toContain("codex");
+	expect(state.planModels).toEqual({
+		codex: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" }],
+	});
+	expect(JSON.stringify(state)).not.toContain("refresh_token");
+	// A pasted key stays short; a plan's login may be long.
+	expect(() => store.setKey("openai", "k".repeat(600))).toThrow("too long");
+	store.setKey("codex", null);
+	expect(store.keys().codex).toBeUndefined();
+	expect(store.state({ status: "off", running: 0 }).planModels).toEqual({});
+});

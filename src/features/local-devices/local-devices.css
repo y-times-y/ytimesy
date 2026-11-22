@@ -31,3 +31,15 @@
 	color: var(--muted-foreground);
 	font-size: 0.8125rem;
 }
+
+/* A sign-in's code and where to approve it, under its row. */
+.settings-row-note {
+	flex-basis: 100%;
+	margin: 0.25rem 0 0;
+	font-size: 0.8125rem;
+	color: var(--text-muted, inherit);
+}
+.settings-row-note strong {
+	font-family: var(--font-mono, ui-monospace, monospace);
+	letter-spacing: 0.04em;
+}

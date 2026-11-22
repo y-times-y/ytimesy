@@ -4,6 +4,7 @@ import {
 	localConnectionId,
 	parseLocalRevision,
 } from "#/domain/local-route";
+import { subscriptionTurnRevision } from "#/domain/subscription-turn";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
@@ -88,9 +89,22 @@ async function failBeforeStart(session: TurnBoxTurnSession, message: string) {
 /** The turn row a device step runs on: its local route as the connection. */
 function localTurn(session: TurnBoxTurnSession, turn: ApiTurn): ApiTurn {
 	const route = parseLocalRevision(session.turn.connection_revision);
-	return route
-		? { ...turn, connection_id: localConnectionId(route.provider) }
-		: turn;
+	if (!route) return turn;
+	// The ChatGPT plan runs as a plan turn (the Codex runtime), with this
+	// computer's login as its model access (device-codex.ts).
+	if (route.provider === "codex") {
+		const reasoning = (turn.settings as { reasoning?: unknown } | null)
+			?.reasoning;
+		return {
+			...turn,
+			connection_id: null,
+			connection_revision: subscriptionTurnRevision(
+				typeof reasoning === "string" ? reasoning : undefined,
+				false,
+			),
+		};
+	}
+	return { ...turn, connection_id: localConnectionId(route.provider) };
 }
 
 export async function runDeviceTurn(

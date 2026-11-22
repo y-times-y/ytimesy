@@ -64,6 +64,8 @@ if (appOrigin && window.location.origin === appOrigin) {
 		removeFolder: (folder) =>
 			ipcRenderer.invoke(CHANNELS.localRemoveFolder, folder),
 		wake: () => ipcRenderer.send(CHANNELS.localWake),
+		codexSignIn: () => ipcRenderer.invoke(CHANNELS.localCodexSignIn),
+		codexSignOut: () => ipcRenderer.invoke(CHANNELS.localCodexSignOut),
 		pushChatBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
 		pushApproved: (input) =>

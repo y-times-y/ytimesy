@@ -4,7 +4,11 @@ import { useServerFn } from "@tanstack/react-start";
 import { Folder, KeyRound, Laptop } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
-import { LOCAL_PROVIDERS, type LocalProvider } from "#/domain/local-route";
+import {
+	isLocalSignInProvider,
+	LOCAL_PROVIDERS,
+	type LocalProvider,
+} from "#/domain/local-route";
 import {
 	localDevicesFn,
 	pairLocalDeviceFn,
@@ -23,6 +27,7 @@ const PROVIDER_LABEL: Record<LocalProvider, string> = {
 	google: "Google",
 	openrouter: "OpenRouter",
 	xai: "xAI (Grok)",
+	codex: "ChatGPT plan (Codex)",
 };
 
 export function defaultComputerName(platform: string | undefined) {
@@ -197,9 +202,18 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 					</button>
 				</div>
 			</div>
+			<h4 className="settings-subhead">Plans</h4>
+			<ul className="settings-group">
+				<CodexSignInRow
+					signedIn={state.providers.includes("codex")}
+					signIn={state.codexSignIn}
+				/>
+			</ul>
 			<h4 className="settings-subhead">Model keys</h4>
 			<ul className="settings-group">
-				{LOCAL_PROVIDERS.map((provider) => (
+				{LOCAL_PROVIDERS.filter(
+					(provider) => !isLocalSignInProvider(provider),
+				).map((provider) => (
 					<ProviderKeyRow
 						key={provider}
 						provider={provider}
@@ -210,6 +224,85 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 			<h4 className="settings-subhead">Folders</h4>
 			<FolderRows folders={state.folders} />
 		</>
+	);
+}
+
+/**
+ * The user's ChatGPT plan on this computer (Codex): the app signs in with
+ * ChatGPT's device code; the login stays in this computer's keychain.
+ */
+function CodexSignInRow({
+	signedIn,
+	signIn,
+}: {
+	signedIn: boolean;
+	signIn: LocalChatsState["codexSignIn"];
+}) {
+	const starting = useMutation({
+		mutationFn: async () => {
+			await desktopBridge()?.local?.codexSignIn?.();
+		},
+	});
+	const leaving = useMutation({
+		mutationFn: async () => {
+			await desktopBridge()?.local?.codexSignOut?.();
+		},
+	});
+	const available = Boolean(desktopBridge()?.local?.codexSignIn);
+	return (
+		<li className="settings-row" data-kind="codex-sign-in">
+			<div className="settings-row-main">
+				<span className="settings-row-icon">
+					<KeyRound size={16} />
+				</span>
+				<div className="settings-row-text">
+					<span className="settings-row-title">{PROVIDER_LABEL.codex}</span>
+					<span className="settings-row-meta">
+						{signedIn
+							? "Signed in on this computer"
+							: signIn?.status === "pending"
+								? "Waiting for you to approve the code"
+								: available
+									? "Use your ChatGPT plan for local chats"
+									: "Update the desktop app to sign in"}
+					</span>
+				</div>
+			</div>
+			<div className="settings-row-actions">
+				{signedIn ? (
+					<button
+						type="button"
+						className="settings-danger"
+						disabled={leaving.isPending}
+						onClick={() => leaving.mutate()}
+					>
+						Sign out
+					</button>
+				) : signIn?.status === "pending" ? null : (
+					<button
+						type="button"
+						className="settings-secondary"
+						disabled={!available || starting.isPending}
+						onClick={() => starting.mutate()}
+					>
+						Sign in with ChatGPT
+					</button>
+				)}
+			</div>
+			{signIn?.status === "pending" && !signedIn ? (
+				<p className="settings-row-note">
+					Enter <strong data-kind="codex-code">{signIn.userCode}</strong> at{" "}
+					<a href={signIn.verificationUrl} target="_blank" rel="noreferrer">
+						{signIn.verificationUrl.replace(/^https:\/\//, "")}
+					</a>
+					. This page updates when you approve it.
+				</p>
+			) : null}
+			{signIn?.status === "failed" && !signedIn ? (
+				<p role="alert">{signIn.message}</p>
+			) : null}
+			{starting.error ? <p role="alert">{starting.error.message}</p> : null}
+		</li>
 	);
 }
 

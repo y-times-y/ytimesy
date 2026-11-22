@@ -225,7 +225,7 @@ async function scenario(input: {
 	/** Sees each port call the turn makes (op and arguments). */
 	onPort?: (op: string, args: unknown) => void;
 	/** The provider this computer reaches (default Anthropic) and its model. */
-	provider?: "anthropic" | "xai";
+	provider?: "anthropic" | "xai" | "codex";
 	modelId?: string;
 	/** The edge's answers to helper operations (subagent port), by dep. */
 	subagent?: Record<string, (args: unknown[]) => unknown>;
@@ -358,6 +358,25 @@ async function scenario(input: {
 		const url = new URL(
 			String(target instanceof Request ? target.url : target),
 		);
+		if (url.hostname === "chatgpt.com") {
+			// The ChatGPT plan's Codex backend (device-codex.ts).
+			const headers = new Headers(init?.headers ?? {});
+			modelKeys.push(
+				(headers.get("authorization") ?? "").replace(/^Bearer /, ""),
+			);
+			if (url.pathname === "/backend-api/codex/models")
+				return Response.json({
+					models: [{ slug: input.modelId, display_name: "Plan model" }],
+				});
+			if (url.pathname !== "/backend-api/codex/responses")
+				throw new Error(`unexpected ChatGPT request ${url.pathname}`);
+			modelCalls += 1;
+			const step = input.model[Math.min(modelCalls, input.model.length) - 1];
+			return responsesStream(
+				"text" in (step as object) ? (step as { text: string }).text : "",
+				input.modelId ?? "gpt",
+			);
+		}
 		if (url.hostname === "api.x.ai") {
 			// xAI's own API: OpenAI's Responses API (a text step only here).
 			if ((init?.method ?? "GET") === "GET")
@@ -838,6 +857,33 @@ describe("a local chat's turn on this computer", () => {
 		expect(new Set(s.modelKeys)).toEqual(new Set([KEY]));
 		expect(JSON.stringify(s.edge.row.items)).toContain(
 			"Hello from Grok on this computer.",
+		);
+		expect(dbCalls.stacks).toEqual([]);
+	}, 60_000);
+
+	it("runs a local chat on the user's ChatGPT plan with this computer's sign-in", async () => {
+		const { fakeChatgptToken } = await import("./device-codex-fixtures");
+		const access = fakeChatgptToken({ exp: Date.now() + 3_600_000 });
+		const s = await scenario({
+			provider: "codex",
+			modelId: "gpt-6.1-sol",
+			key: JSON.stringify({
+				auth_mode: "chatgpt",
+				tokens: {
+					access_token: access,
+					refresh_token: "refresh-1",
+					account_id: "acct-1",
+				},
+			}),
+			model: [{ text: "Hello from the ChatGPT plan on this computer." }],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.modelCalls()).toBe(1);
+		// ChatGPT was reached with this computer's login, never through ytimesy.
+		expect(new Set(s.modelKeys)).toEqual(new Set([access]));
+		expect(s.requests.some((label) => label.startsWith("model/"))).toBe(false);
+		expect(JSON.stringify(s.edge.row.items)).toContain(
+			"Hello from the ChatGPT plan on this computer.",
 		);
 		expect(dbCalls.stacks).toEqual([]);
 	}, 60_000);
