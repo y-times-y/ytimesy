@@ -778,11 +778,42 @@ await step("helper", async () => {
 			)
 		).rows[0];
 		console.log(`item delivered ${delivered} ${JSON.stringify(row)}`);
+		await delay(8000);
+		const turns = (
+			await database().query(
+				"select state, executor, device_id is not null as on_device, left(coalesce(items::text,''),0) x, created_at from api_turn where session_id=$1 order by created_at",
+				[lead],
+			)
+		).rows;
+		console.log(`item lead turns ${JSON.stringify(turns)}`);
+		const lead2 = (
+			await database().query(
+				"select turn_status, execution_place, device_id is not null as on_device, listed_model_id from agent_session where id=$1",
+				[lead],
+			)
+		).rows[0];
+		console.log(`item lead ${JSON.stringify(lead2)}`);
 	}
+	// The wake-up turn is started by the server: this preview has no realtime
+	// service to show it live, so its answer is read back, then the chat reloaded.
+	let woke = false;
+	for (let tries = 0; tries < 120 && !woke; tries++) {
+		woke = (
+			await database().query<{ found: boolean }>(
+				`select coalesce(s.items::text, '') like '%The helper''s notes are ready.%'
+				   or exists (select 1 from agent_session_item i where i.session_id=s.id
+				     and i.item::text like '%The helper''s notes are ready.%') found
+				 from agent_session s where s.id=$1`,
+				[lead],
+			)
+		).rows[0]?.found === true;
+		if (!woke) await delay(1000);
+	}
+	await page.reload();
 	await page
 		.getByText("The helper's notes are ready.")
 		.first()
-		.waitFor({ timeout: 120_000 });
+		.waitFor({ timeout: 60_000 });
 	await shot("12-helper-reported");
 	const checks: [string, boolean][] = [
 		["the helper's report was filed for the chat", Boolean(event)],
