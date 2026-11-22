@@ -158,6 +158,16 @@ branch, with the same chat history.
   the real desktop app paired through the real settings section, its runner
   worker claiming and running a turn against the fake edge's real routes and
   a scripted model; `HARNESS_APP=<packaged binary>` runs a packaged build.
+- `xvfb-run -a node --import tsx scripts/desktop-preview.ts` (after
+  `YTIMESY_TARGET=cloudflare vite build` and `node packages/desktop/build.mjs`):
+  the desktop app against a local web Worker and an in-process edge over a
+  fresh database, with a scripted model. It checks, in the app: the one
+  privacy step, a local chat's turn in its worktree with this computer's key,
+  the agent's push to main refused and the push card clicked through (the
+  computer pushes), a writer helper run on the computer with its report
+  waking the chat, and Move to cloud. Screenshots go to `--shots`
+  (default `/tmp/desktop-preview`); `--try` only signs in for a person.
+  `YTIMESY_DEBUG_TOOL_ERRORS=1` (set there) logs a failed tool's raw error.
 
 ## Cost
 
