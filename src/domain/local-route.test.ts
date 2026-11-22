@@ -3,6 +3,7 @@ import {
 	composerModelPlaces,
 	isLocalRevision,
 	localConnection,
+	localConnectionId,
 	localModelOptions,
 	localRevision,
 	localRouteId,
@@ -86,4 +87,23 @@ it("keeps a local chat to local models and a cloud chat to cloud ones", () => {
 			newChat: true,
 		}),
 	).toEqual({ cloud: true, local: false, chatIsLocal: false });
+});
+
+it("reaches Grok with an xAI key on this computer, as a cloud OpenAI-compatible connection to api.x.ai does", () => {
+	const connection = localConnection("xai");
+	expect(connection.provider).toBe("compatible");
+	expect(connection.baseUrl).toBe("https://api.x.ai/v1");
+	expect(connection.label).toBe("xAI (Grok) on this computer");
+	const ids = connection.models.map((model) => model.id);
+	expect(ids.length).toBeGreaterThan(0);
+	expect(ids.every((id) => id.startsWith("grok-"))).toBe(true);
+	// Its routes round-trip, and its turns name the provider.
+	const [option] = localModelOptions(["xai"]);
+	expect(option?.provider).toBe("xai");
+	expect(parseLocalRouteId(option?.id ?? "")).toEqual({
+		provider: "xai",
+		modelId: ids[0],
+	});
+	expect(parseLocalRevision(localRevision("xai"))).toEqual({ provider: "xai" });
+	expect(parseLocalConnectionId(localConnectionId("xai"))).toBe("xai");
 });
