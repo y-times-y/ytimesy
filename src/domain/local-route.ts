@@ -21,8 +21,30 @@ export const LOCAL_PROVIDERS = [
 	"openai",
 	"google",
 	"openrouter",
-] as const satisfies readonly ModelProvider[];
+	"xai",
+] as const;
 export type LocalProvider = (typeof LOCAL_PROVIDERS)[number];
+
+/**
+ * Providers a computer reaches that are not a cloud connection kind of their
+ * own: Grok with an xAI key is an OpenAI-compatible endpoint (as a cloud
+ * "compatible" connection to api.x.ai is).
+ */
+const LOCAL_ONLY_PROVIDERS: Record<
+	Exclude<LocalProvider, ModelProvider>,
+	{ label: string; baseUrl: string; kind: ModelProvider; author: string }
+> = {
+	xai: {
+		label: "xAI (Grok)",
+		baseUrl: "https://api.x.ai/v1",
+		kind: "compatible",
+		author: "x-ai",
+	},
+};
+const localOnly = (provider: LocalProvider) =>
+	(
+		LOCAL_ONLY_PROVIDERS as Record<string, (typeof LOCAL_ONLY_PROVIDERS)["xai"]>
+	)[provider];
 
 const localProvider = z.enum(LOCAL_PROVIDERS);
 const REVISION_PREFIX = "local:";
@@ -33,12 +55,18 @@ export function isLocalProvider(value: unknown): value is LocalProvider {
 }
 
 export function localProviderLabel(provider: LocalProvider) {
-	return MODEL_PROVIDERS[provider].label;
+	return (
+		localOnly(provider)?.label ??
+		MODEL_PROVIDERS[provider as ModelProvider].label
+	);
 }
 
 /** The provider's own API, which the desktop calls directly. */
 export function localProviderBaseUrl(provider: LocalProvider) {
-	return MODEL_PROVIDERS[provider].baseUrl as string;
+	return (
+		localOnly(provider)?.baseUrl ??
+		(MODEL_PROVIDERS[provider as ModelProvider].baseUrl as string)
+	);
 }
 
 export function localRouteId(provider: LocalProvider, modelId: string) {
@@ -108,15 +136,16 @@ export function localConnection(
 	const list = options.includeRetired ? API_MODEL_LIST : OFFERED_API_MODELS;
 	return {
 		id: localConnectionId(provider),
-		provider,
+		provider: localOnly(provider)?.kind ?? (provider as ModelProvider),
 		label: `${localProviderLabel(provider)} on this computer`,
 		baseUrl: localProviderBaseUrl(provider),
 		revision: localRevision(provider),
 		models: list.flatMap((entry) => {
+			const author = localOnly(provider)?.author ?? provider;
 			const id =
 				provider === "openrouter"
 					? entry.openRouterId
-					: entry.author === provider
+					: entry.author === author
 						? entry.directId
 						: undefined;
 			return id
