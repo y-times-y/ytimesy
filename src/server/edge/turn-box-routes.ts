@@ -662,8 +662,14 @@ export async function routeTurnBoxEdge(
 				return failed();
 			throw error;
 		}
-	} catch {
-		log("Turn box edge request failed.", { path });
+	} catch (error) {
+		log("Turn box edge request failed.", {
+			path,
+			error:
+				error instanceof Error
+					? `${error.name}: ${error.message.slice(0, 200)}`
+					: typeof error,
+		});
 		return refuse("unavailable", 503);
 	}
 }
