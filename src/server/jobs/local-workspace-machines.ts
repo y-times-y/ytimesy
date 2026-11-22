@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { COMPUTER_WORKSPACE_PREFIX } from "#/domain/computer-workspace";
@@ -295,10 +296,11 @@ export async function localCommandEnvironment(input: {
 	readonly platform?: NodeJS.Platform;
 }): Promise<NodeJS.ProcessEnv> {
 	const env = { ...(input.env ?? process.env) };
-	if ((input.platform ?? process.platform) === "win32")
-		throw new CloudOnlyFeature(
-			"Running commands in a local chat on Windows (not supported yet: the agent's command runner needs a POSIX system; WSL support is planned)",
-		);
+	const windows = (input.platform ?? process.platform) === "win32";
+	// Windows keeps the user's folder in USERPROFILE (Git Bash sets HOME itself).
+	const home =
+		env.HOME ?? env.USERPROFILE ?? process.env.HOME ?? os.homedir() ?? ".";
+	const directory = input.shimDirectory ?? path.join(home, ".ytimesy", "bin");
 	const has = async (program: string) =>
 		(
 			await runLocalCommand(input.shell, `command -v ${program}`, {
@@ -306,7 +308,21 @@ export async function localCommandEnvironment(input: {
 				env,
 			})
 		).exitCode === 0;
-	if (!(await has("python3")))
+	if (windows) {
+		// Git Bash has no python3 of its own: the user's Python (the `py`
+		// launcher or `python`), behind a `python3` the runner can call. A
+		// `python3` that is only the Microsoft Store stub does not count.
+		const found = await windowsPython(input.shell, env);
+		if (!found)
+			throw new DeviceWorkspaceFailure(
+				'Local chats on Windows need Python 3 to run commands. Install it from https://www.python.org/downloads/ (tick "Add python.exe to PATH"), then send again.',
+			);
+		await fs.promises.mkdir(directory, { recursive: true });
+		await writeIfChanged(
+			path.join(directory, "python3"),
+			`#!/usr/bin/env bash\nexec "${found.replace(/\\/g, "/")}" "$@"\n`,
+		);
+	} else if (!(await has("python3")))
 		throw new DeviceWorkspaceFailure(
 			process.platform === "darwin"
 				? "Local chats need Python 3 to run commands. Install Apple's command line tools (xcode-select --install), then send again."
@@ -315,35 +331,62 @@ export async function localCommandEnvironment(input: {
 	// The agent's pushes to the default branch wait for the user's approval.
 	Object.assign(
 		env,
-		await localGitGuard(
-			path.join(env.HOME ?? process.env.HOME ?? ".", ".ytimesy", "git-hooks"),
-			env,
-		),
+		await localGitGuard(path.join(home, ".ytimesy", "git-hooks"), env),
 	);
 	// ytimesy's own tmux server, private to this app: a server of the same
 	// name started elsewhere (another tool, an earlier login with other
 	// settings) would give the agent's long commands its environment, not
 	// this computer's chat's.
-	const tmuxFolder = path.join(
-		env.HOME ?? process.env.HOME ?? ".",
-		".ytimesy",
-		"tmux-server",
-	);
+	const tmuxFolder = path.join(home, ".ytimesy", "tmux-server");
 	await fs.promises.mkdir(tmuxFolder, { recursive: true, mode: 0o700 });
 	env.TMUX_TMPDIR = tmuxFolder;
 	delete env.TMUX;
-	if (env.YTIMESY_FORCE_TMUX_SHIM !== "1" && (await has("tmux"))) return env;
-	const directory =
-		input.shimDirectory ??
-		path.join(env.HOME ?? process.env.HOME ?? ".", ".ytimesy", "bin");
+	if (!windows && env.YTIMESY_FORCE_TMUX_SHIM !== "1" && (await has("tmux")))
+		return env;
 	await fs.promises.mkdir(directory, { recursive: true });
 	const shim = path.join(directory, "tmux");
-	const current = await fs.promises.readFile(shim, "utf8").catch(() => "");
-	if (current !== LOCAL_TMUX_SHIM)
-		await fs.promises.writeFile(shim, LOCAL_TMUX_SHIM, { mode: 0o755 });
-	await fs.promises.chmod(shim, 0o755);
-	env.PATH = [directory, env.PATH].filter(Boolean).join(path.delimiter);
+	await writeIfChanged(shim, LOCAL_TMUX_SHIM);
+	// Windows: Python starts the stand-in itself (it cannot run a script named tmux).
+	if (windows) env.YTIMESY_TMUX_PY = shim;
+	prependPath(env, directory, windows);
 	return env;
+}
+
+async function writeIfChanged(file: string, content: string) {
+	const current = await fs.promises.readFile(file, "utf8").catch(() => "");
+	if (current !== content)
+		await fs.promises.writeFile(file, content, { mode: 0o755 });
+	await fs.promises.chmod(file, 0o755);
+}
+
+/**
+ * Puts a folder first on the commands' PATH. Windows names it `Path` (any
+ * case, one variable): the existing name is kept, and its separator is `;`.
+ */
+export function prependPath(
+	env: NodeJS.ProcessEnv,
+	directory: string,
+	windows = process.platform === "win32",
+) {
+	const key = windows
+		? (Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "Path")
+		: "PATH";
+	env[key] = [directory, env[key]].filter(Boolean).join(windows ? ";" : ":");
+}
+
+/** The user's Python 3 on Windows, as a native path; null when there is none. */
+async function windowsPython(shell: LocalShell, env: NodeJS.ProcessEnv) {
+	for (const candidate of ["py -3", "python", "python3"]) {
+		const result = await runLocalCommand(
+			shell,
+			`${candidate} -c "import sys; assert sys.version_info >= (3, 8); print(sys.executable)"`,
+			{ timeoutMs: 15_000, env },
+		);
+		const executable = result.stdout.trim().split(/\r?\n/).at(-1) ?? "";
+		if (result.exitCode === 0 && /python[0-9.]*\.exe$/i.test(executable))
+			return executable;
+	}
+	return null;
 }
 
 /**

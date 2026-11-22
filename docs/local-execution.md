@@ -96,6 +96,16 @@ model) is filled in by the desktop with the provider's own URL, the user's
 key from the keychain and a local `fetch`. `loadConnection` answers from the
 local route. Failover is off, as on a box.
 
+**Logins.** API keys (Anthropic, OpenAI, Google, OpenRouter, xAI) are pasted
+in Settings › This computer and kept in the keychain. Grok with an xAI key is
+an OpenAI-compatible connection to `api.x.ai`, as in the cloud. The ChatGPT
+plan (Codex) is signed in to from the app (`device-codex.ts`): the device-code
+flow the cloud uses, the login kept in the keychain as the `codex` entry (a
+page can never write it), refreshed by the runner and saved back. A Codex turn
+runs as a plan turn with the Codex runtime a box uses; its model access is
+this computer's login, and the model is chosen from the account's own catalog
+(the picker lists it). Nothing of a key or a login reaches ytimesy.
+
 **Workspace.** `LocalWorkspaceMachines` implements `WorkspaceMachines` over
 a folder: `exec` runs the command in the user's shell (bash or zsh on macOS
 and Linux, Git Bash on Windows), and file reads and writes go to disk. The
@@ -103,6 +113,16 @@ local `deferredApiTurnWorkspace` makes the chat's worktree on its first turn:
 `git worktree add <repo>/../.ytimesy-worktrees/<name>-<chat> -b ytimesy/<slug>`.
 VM-only features (the cloud Desktop, published previews, VM forks) say they
 are cloud-only.
+
+**Windows.** Commands run in Git Bash (Git for Windows). The user's Python
+(the `py` launcher or `python`) is put behind a `python3` wrapper; there is no
+tmux, so the stand-in (`local-tmux-shim.ts`) runs each session through a small
+relay that feeds it what `send-keys` appends to an input file, asks Windows
+whether a session lives, and stops it with its whole process tree
+(`taskkill /T`). The runner's Python helpers start the stand-in through Python
+(`YTIMESY_TMUX_PY`). Checked on Windows by the desktop workflow
+(`local-windows.test.ts`); the relay itself also runs on Linux in the device
+tests (`YTIMESY_TMUX_RELAY=1`).
 
 **Turn commit.** As in the cloud, each completed turn is committed on the
 chat's branch, in the worktree. It is pushed only when the user asks, or when
@@ -119,10 +139,9 @@ branch, with the same chat history.
    *This computer* choice; move to the cloud. Verified end to end with the
    real `runApiTurn`, the real box routes over the fake edge
    (`turn-box-fake-edge.ts`), a real git worktree and a fake model server.
-2. **Subscription logins on the computer:** ChatGPT through the local Codex
-   login (`~/.codex/auth.json`, the existing Codex transport with a local
-   token); Claude Code through the local `claude` login (the Agent SDK in the
-   desktop, cwd = worktree, events into the chat's Claude stream); Grok.
+2. **Logins on the computer:** Grok (an xAI key) and the ChatGPT plan (signed
+   in from the app) are done. Claude Code through the user's installed
+   `claude` CLI and its own login is next. Windows runs on Git Bash.
 
 ## In the app
 

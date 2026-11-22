@@ -36,6 +36,11 @@ jobs:
       - name: Test the desktop's local side
         if: runner.os != 'Windows'
         run: pnpm vitest run packages/desktop
+      # Local chats on Windows: the agent's commands in Git Bash, with the
+      # user's Python and ytimesy's tmux stand-in (src/server/jobs/local-windows.test.ts).
+      - name: Local chats on Windows (Git Bash)
+        if: runner.os == 'Windows'
+        run: pnpm vitest run src/server/jobs/local-windows.test.ts src/server/jobs/local-command-environment.test.ts
       # The local runner's sources reach the edge's Cloudflare types.
       - name: Cloudflare types for the typecheck
         run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
