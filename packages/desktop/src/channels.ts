@@ -17,6 +17,8 @@ export const CHANNELS = {
 	localWake: "ytimesy:local-wake",
 	localPushBranch: "ytimesy:local-push-branch",
 	localPushApproved: "ytimesy:local-push-approved",
+	localCodexSignIn: "ytimesy:local-codex-sign-in",
+	localCodexSignOut: "ytimesy:local-codex-sign-out",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
 } as const;

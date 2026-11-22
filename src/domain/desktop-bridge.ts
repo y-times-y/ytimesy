@@ -11,7 +11,7 @@
  */
 import type { DesktopEventName } from "./analytics";
 import type { LocalAgent } from "./local-import-view";
-import type { LocalProvider } from "./local-route";
+import type { LocalPlanModel, LocalProvider } from "./local-route";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
 
@@ -167,8 +167,23 @@ export type LocalChatsState = {
 	/** Local chats running on this computer now. */
 	readonly running: number;
 	readonly message?: string;
-	/** Providers with a key saved on this computer. */
+	/** Providers with a key (or a plan's sign-in) saved on this computer. */
 	readonly providers: readonly LocalProvider[];
+	/** A plan's own models (the ChatGPT plan's catalog), as the app last read them. */
+	readonly planModels?: Partial<
+		Record<LocalProvider, readonly LocalPlanModel[]>
+	>;
+	/**
+	 * A ChatGPT sign-in in progress (the code to approve at the link), or why
+	 * the last one failed. Absent in older apps.
+	 */
+	readonly codexSignIn?:
+		| {
+				readonly status: "pending";
+				readonly userCode: string;
+				readonly verificationUrl: string;
+		  }
+		| { readonly status: "failed"; readonly message: string };
 	/** Folders the user picked on this computer; only these may be worked in. */
 	readonly folders: readonly string[];
 };
@@ -182,6 +197,14 @@ export interface LocalChatsBridge {
 		provider: LocalProvider,
 		key: string | null,
 	): Promise<LocalChatsState>;
+	/**
+	 * Starts signing in to the user's ChatGPT plan on this computer (Codex):
+	 * the state carries the code to approve; the app finishes by itself.
+	 * Absent in older apps.
+	 */
+	codexSignIn?(): Promise<LocalChatsState>;
+	/** Forgets the ChatGPT plan's sign-in on this computer. */
+	codexSignOut?(): Promise<LocalChatsState>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
 	removeFolder(folder: string): Promise<LocalChatsState>;

@@ -2,14 +2,17 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+	isLocalSignInProvider,
 	type LocalProvider,
 	localConnection,
 	parseLocalConnectionId,
 	parseLocalRevision,
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
+import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { forkWriterWorkspace } from "../services/subagent-writer";
+import { deviceCodexAccess } from "./device-codex";
 import { withLocalParentVms } from "./device-workspace";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
 import { noteHelperForkReported } from "./local-helper-forks";
@@ -115,13 +118,18 @@ async function takeRefusedPush(cwd: string | undefined) {
 
 /** The user's model logins on this computer (the desktop's keychain). */
 export type DeviceModelLogins = {
+	/** A provider's key, or a plan's sign-in (its login, as JSON). */
 	apiKey(provider: LocalProvider): Promise<string | null>;
+	/** Keeps a plan's refreshed login (the keychain). */
+	saveLogin?(provider: LocalProvider, login: string): Promise<void>;
 };
 
 export class LocalLoginMissing extends Error {
 	constructor(readonly provider: LocalProvider) {
 		super(
-			`No ${localConnection(provider).label.replace(" on this computer", "")} key on this computer. Add it in the desktop app (Settings › This computer), then send again.`,
+			isLocalSignInProvider(provider)
+				? "This computer is not signed in to your ChatGPT plan. Sign in in the desktop app (Settings › This computer), then send again."
+				: `No ${localConnection(provider).label.replace(" on this computer", "")} key on this computer. Add it in the desktop app (Settings › This computer), then send again.`,
 		);
 		this.name = "LocalLoginMissing";
 	}
@@ -176,9 +184,21 @@ export async function deviceTurnPorts(
 			pinnedBaseFile: deferred.pinnedBaseFile,
 		}) as ReturnType<TurnPorts["deferredApiTurnWorkspace"]>;
 	};
+	// The ChatGPT plan: ChatGPT's Codex backend with this computer's login,
+	// as a turn runner box reaches it through the edge (device-codex.ts).
+	const codexAccess =
+		route.provider === "codex"
+			? deviceCodexAccess({
+					login: managedAuth(JSON.parse(apiKey)),
+					save: async (login) =>
+						input.logins.saveLogin?.("codex", JSON.stringify(login)),
+					userId: session.turn.user_id,
+					...(input.fetch ? { fetch: input.fetch } : {}),
+				})
+			: null;
 	const ports: TurnPorts = {
 		...box,
-		modelAccess: {
+		modelAccess: codexAccess ?? {
 			loadConnection: async (_userId, connectionId) => connection(connectionId),
 			// The provider's own API: the SDK appends its paths to this.
 			baseUrl:
@@ -187,6 +207,15 @@ export async function deviceTurnPorts(
 			apiKey,
 			fetch: input.fetch ?? globalThis.fetch,
 		},
+		...(codexAccess
+			? {
+					// The plan's login is this computer's, checked above.
+					hasManagedCodexAuth: (async () =>
+						true) as unknown as TurnPorts["hasManagedCodexAuth"],
+					warmCodexSubscriptionCatalog: (() =>
+						undefined) as unknown as TurnPorts["warmCodexSubscriptionCatalog"],
+				}
+			: {}),
 		loadModelConnection: (async (_userId: string, id: string) =>
 			connection(id)) as unknown as TurnPorts["loadModelConnection"],
 		variantOverride: DEVICE_VARIANT,
@@ -319,8 +348,12 @@ export async function deviceTurnPorts(
 			})) as unknown as TurnPorts["saveAccountWideSecret"],
 		// Recovery points (rewind) are not kept for local chats yet.
 		ensureConversationCodePoint: async () => undefined,
-		hasManagedCodexAuth: (async () =>
-			false) as unknown as TurnPorts["hasManagedCodexAuth"],
+		...(codexAccess
+			? {}
+			: {
+					hasManagedCodexAuth: (async () =>
+						false) as unknown as TurnPorts["hasManagedCodexAuth"],
+				}),
 		deferredApiTurnWorkspace: workspace,
 		commitSessionTurn: async (owner) => {
 			// A helper's work reaches its lead as its patch and ref (a writer)

@@ -22,9 +22,15 @@ import type {
 } from "../../../../src/domain/desktop-bridge.ts";
 import {
 	isLocalProvider,
+	isLocalSignInProvider,
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
+import {
+	codexPlanModels,
+	pollCodexSignIn,
+	startCodexSignIn,
+} from "../../../../src/server/jobs/device-codex.ts";
 import {
 	pushApprovedLocally,
 	pushChatBranch,
@@ -87,7 +93,12 @@ export function startLocalChats(input: {
 		message?: string;
 	} = { status: "off", running: 0 };
 
-	const state = () => store.state(runner);
+	/** A ChatGPT sign-in in progress, or why the last one failed. */
+	let codexSignIn: LocalChatsState["codexSignIn"];
+	const state = (): LocalChatsState => ({
+		...store.state(runner),
+		...(codexSignIn ? { codexSignIn } : {}),
+	});
 	const broadcast = () => {
 		const current = state();
 		for (const window of BrowserWindow.getAllWindows()) {
@@ -145,6 +156,15 @@ export function startLocalChats(input: {
 			if (worker !== started) return;
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
+				return;
+			}
+			if (message.type === "save-login") {
+				// Only a sign-in provider's login, and only one already signed in.
+				if (
+					isLocalSignInProvider(message.provider) &&
+					store.keys()[message.provider]
+				)
+					store.setKey(message.provider, message.login);
 				return;
 			}
 			const next: typeof runner = {
@@ -205,6 +225,9 @@ export function startLocalChats(input: {
 			key?: unknown;
 		};
 		if (!isLocalProvider(provider)) throw new Error("Unknown provider.");
+		// A plan's login is written by the app's own sign-in, never by a page.
+		if (isLocalSignInProvider(provider))
+			throw new Error("Sign in to that plan from Settings › This computer.");
 		store.setKey(provider, typeof key === "string" ? key : null);
 		updateRunner();
 		return state();
@@ -268,6 +291,77 @@ export function startLocalChats(input: {
 			throw new Error("This computer did not pick that folder.");
 		return { branch: await pushChatBranch(folder, sessionId) };
 	});
+	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the
+	// page, approved at auth.openai.com, and finished here; the login goes to
+	// the keychain and never to the page.
+	let codexPolling: ReturnType<typeof setTimeout> | undefined;
+	const codexState = state;
+	const refreshCodexModels = async () => {
+		const login = store.keys().codex;
+		if (!login) return;
+		try {
+			store.setPlanModels(
+				"codex",
+				await codexPlanModels(JSON.parse(login), (next) => {
+					store.setKey("codex", JSON.stringify(next));
+					return Promise.resolve();
+				}),
+			);
+			broadcast();
+		} catch {
+			// The picker keeps the models it last read.
+		}
+	};
+	handle(CHANNELS.localCodexSignIn, async () => {
+		if (codexSignIn?.status === "pending") return codexState();
+		clearTimeout(codexPolling);
+		const pending = await startCodexSignIn();
+		codexSignIn = {
+			status: "pending",
+			userCode: pending.userCode,
+			verificationUrl: pending.verificationUrl,
+		};
+		const poll = async () => {
+			const result = await pollCodexSignIn(pending).catch(
+				(error: unknown) =>
+					({
+						status: "failed",
+						message:
+							error instanceof Error
+								? error.message.slice(0, 200)
+								: "ChatGPT sign-in failed.",
+					}) as const,
+			);
+			if (result.status === "pending") {
+				codexPolling = setTimeout(
+					() => void poll(),
+					pending.intervalSeconds * 1000,
+				);
+				return;
+			}
+			if (result.status === "connected") {
+				store.setKey("codex", JSON.stringify(result.login));
+				codexSignIn = undefined;
+				updateRunner();
+				await refreshCodexModels();
+			} else codexSignIn = result;
+			broadcast();
+		};
+		codexPolling = setTimeout(
+			() => void poll(),
+			pending.intervalSeconds * 1000,
+		);
+		return codexState();
+	});
+	handle(CHANNELS.localCodexSignOut, () => {
+		clearTimeout(codexPolling);
+		codexSignIn = undefined;
+		store.setKey("codex", null);
+		updateRunner();
+		return codexState();
+	});
+	void refreshCodexModels();
+
 	ipcMain.on(CHANNELS.localWake, (event) => {
 		const url = event.senderFrame?.url;
 		if (url && input.isAppUrl(url))

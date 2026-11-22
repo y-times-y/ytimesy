@@ -513,7 +513,9 @@ export function SessionLauncher({
 	const localModels = useMemo(
 		() =>
 			modelPlaces.local && localChats
-				? sessionModelsFromListed(localModelOptions(localChats.providers))
+				? sessionModelsFromListed(
+						localModelOptions(localChats.providers, localChats.planModels),
+					)
 				: [],
 		[modelPlaces.local, localChats],
 	);

@@ -27,7 +27,13 @@ export type RunnerWorkerData = {
 
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
-	| { readonly type: "turn-failed" };
+	| { readonly type: "turn-failed" }
+	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
+	| {
+			readonly type: "save-login";
+			readonly provider: LocalProvider;
+			readonly login: string;
+	  };
 
 /** What the main process sends: keys and folders change in place. */
 export type RunnerWorkerCommand =
@@ -47,7 +53,17 @@ let failures = 0;
 const runner = startDeviceRunner({
 	edgeUrl: data.edgeUrl,
 	identity: data.identity,
-	logins: { apiKey: async (provider) => keys[provider] ?? null },
+	logins: {
+		apiKey: async (provider) => keys[provider] ?? null,
+		saveLogin: async (provider, login) => {
+			keys = { ...keys, [provider]: login };
+			parentPort?.postMessage({
+				type: "save-login",
+				provider,
+				login,
+			} satisfies RunnerWorkerMessage);
+		},
+	},
 	allowed: (folder) => folders.has(path.resolve(folder)),
 	name: data.name,
 	platform: data.platform,
