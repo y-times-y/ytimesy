@@ -913,6 +913,40 @@ describe("a local chat's turn on this computer", () => {
 		expect(JSON.stringify(s.edge.row.messages)).toContain("ran");
 	}, 60_000);
 
+	it("runs commands as on Windows: sessions fed by a relay, the runner reaching the stand-in through Python", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "bash",
+					input: {
+						command: "sleep 1 && echo relay > relay.txt && echo ran-relay",
+					},
+				},
+				{ text: "Done." },
+			],
+			env: {
+				YTIMESY_FORCE_TMUX_SHIM: "1",
+				// What Git Bash gets on Windows (local-workspace-machines.ts).
+				YTIMESY_TMUX_RELAY: "1",
+				YTIMESY_TMUX_PY: path.join(base, ".ytimesy", "bin", "tmux"),
+				HOME: base,
+				YTIMESY_TMUX_DIR: path.join(base, "tmux"),
+			},
+		});
+		expect(await s.run()).toBe("completed");
+		expect(fs.readFileSync(path.join(worktree(), "relay.txt"), "utf8")).toBe(
+			"relay\n",
+		);
+		expect(JSON.stringify(s.edge.row.messages)).toContain("ran-relay");
+		// The session's input file, not a named pipe.
+		const sessions = fs.readdirSync(path.join(base, "tmux", "ytimesy-api"));
+		expect(sessions.some((name) => name.endsWith(".in"))).toBe(true);
+		for (const name of sessions.filter((entry) => entry.endsWith(".in")))
+			expect(
+				fs.statSync(path.join(base, "tmux", "ytimesy-api", name)).isFIFO(),
+			).toBe(false);
+	}, 60_000);
+
 	it("says so in the chat when this computer has no key for the provider", async () => {
 		const s = await scenario({ model: [{ text: "never" }], key: null });
 		expect(await s.run()).toBe("failed");

@@ -28,5 +28,19 @@ it("gives the agent's commands ytimesy's own tmux server, never another of the s
 	const folder = path.join(home, ".ytimesy", "tmux-server");
 	expect(env.TMUX_TMPDIR).toBe(folder);
 	expect(env.TMUX).toBeUndefined();
-	expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
+	// Windows has no POSIX permission bits.
+	if (process.platform !== "win32")
+		expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
+});
+
+it("puts ytimesy's folder first on PATH, keeping Windows' own name for it", async () => {
+	const { prependPath } = await import("./local-workspace-machines");
+	const windows: NodeJS.ProcessEnv = { Path: "C:\\Windows;C:\\Git\\usr\\bin" };
+	prependPath(windows, "C:\\Users\\ada\\.ytimesy\\bin", true);
+	expect(windows).toEqual({
+		Path: "C:\\Users\\ada\\.ytimesy\\bin;C:\\Windows;C:\\Git\\usr\\bin",
+	});
+	const posix: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+	prependPath(posix, "/home/ada/.ytimesy/bin", false);
+	expect(posix.PATH).toBe("/home/ada/.ytimesy/bin:/usr/bin");
 });
