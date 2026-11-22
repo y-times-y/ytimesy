@@ -769,7 +769,16 @@ await step("helper", async () => {
 			},
 		},
 	);
-	if (event) await deliverAgentTaskEvents(noCloud as never, event.id);
+	if (event) {
+		const delivered = await deliverAgentTaskEvents(noCloud as never, event.id);
+		const row = (
+			await database().query(
+				"select status, last_error, available_at > now() as later from agent_task_event where id=$1",
+				[event.id],
+			)
+		).rows[0];
+		console.log(`item delivered ${delivered} ${JSON.stringify(row)}`);
+	}
 	await page
 		.getByText("The helper's notes are ready.")
 		.first()
