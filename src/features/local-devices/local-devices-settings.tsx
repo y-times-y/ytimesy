@@ -22,6 +22,7 @@ const PROVIDER_LABEL: Record<LocalProvider, string> = {
 	openai: "OpenAI",
 	google: "Google",
 	openrouter: "OpenRouter",
+	xai: "xAI (Grok)",
 };
 
 export function defaultComputerName(platform: string | undefined) {

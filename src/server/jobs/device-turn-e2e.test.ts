@@ -58,6 +58,61 @@ type ModelStep =
 	| { tool: string; input: Record<string, unknown> };
 
 /** One Anthropic Messages API stream for a step. */
+/** One OpenAI Responses API stream with a text answer (xAI's API). */
+function responsesStream(text: string, model: string) {
+	const event = (data: object) =>
+		`event: ${(data as { type: string }).type}\ndata: ${JSON.stringify(data)}\n\n`;
+	const message = {
+		type: "message",
+		id: "msg_1",
+		role: "assistant",
+		status: "completed",
+		content: [{ type: "output_text", text, annotations: [] }],
+	};
+	const body =
+		event({
+			type: "response.created",
+			response: { id: "resp_1", created_at: 1, model, service_tier: null },
+		}) +
+		event({
+			type: "response.output_item.added",
+			output_index: 0,
+			item: { ...message, status: "in_progress", content: [] },
+		}) +
+		event({
+			type: "response.output_text.delta",
+			item_id: "msg_1",
+			output_index: 0,
+			content_index: 0,
+			delta: text,
+		}) +
+		event({
+			type: "response.output_item.done",
+			output_index: 0,
+			item: message,
+		}) +
+		event({
+			type: "response.completed",
+			response: {
+				id: "resp_1",
+				created_at: 1,
+				model,
+				status: "completed",
+				incomplete_details: null,
+				service_tier: null,
+				usage: {
+					input_tokens: 5,
+					input_tokens_details: { cached_tokens: 0 },
+					output_tokens: 3,
+					output_tokens_details: { reasoning_tokens: 0 },
+				},
+			},
+		});
+	return new Response(body, {
+		headers: { "content-type": "text/event-stream" },
+	});
+}
+
 function anthropicStream(step: ModelStep, index: number) {
 	const event = (type: string, data: unknown) =>
 		`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -169,6 +224,9 @@ async function scenario(input: {
 	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
 	/** Sees each port call the turn makes (op and arguments). */
 	onPort?: (op: string, args: unknown) => void;
+	/** The provider this computer reaches (default Anthropic) and its model. */
+	provider?: "anthropic" | "xai";
+	modelId?: string;
 	/** The edge's answers to helper operations (subagent port), by dep. */
 	subagent?: Record<string, (args: unknown[]) => unknown>;
 	/** The user's harness variant, as the edge answers. */
@@ -190,8 +248,8 @@ async function scenario(input: {
 		executor: "device",
 		device_id: FAKE_DEVICE,
 		connection_id: null,
-		connection_revision: localRevision("anthropic"),
-		model_id: MODEL,
+		connection_revision: localRevision(input.provider ?? "anthropic"),
+		model_id: input.modelId ?? MODEL,
 		messages: [{ role: "user", content: "add a file" }],
 		items: [{ kind: "userMessage", id: "m1", text: "add a file" } as never],
 	};
@@ -300,6 +358,27 @@ async function scenario(input: {
 		const url = new URL(
 			String(target instanceof Request ? target.url : target),
 		);
+		if (url.hostname === "api.x.ai") {
+			// xAI's own API: OpenAI's Responses API (a text step only here).
+			if ((init?.method ?? "GET") === "GET")
+				return Response.json({ id: input.modelId, object: "model" });
+			modelCalls += 1;
+			const headers = new Headers(init?.headers ?? {});
+			modelKeys.push(
+				(headers.get("authorization") ?? "").replace(/^Bearer /, ""),
+			);
+			const raw = typeof init?.body === "string" ? init.body : "";
+			offeredTools.push(
+				((JSON.parse(raw || "{}").tools ?? []) as { name: string }[]).map(
+					(tool) => tool.name,
+				),
+			);
+			const step = input.model[Math.min(modelCalls, input.model.length) - 1];
+			return responsesStream(
+				"text" in (step as object) ? (step as { text: string }).text : "",
+				input.modelId ?? "grok",
+			);
+		}
 		if (url.hostname === "api.anthropic.com") {
 			if (!url.pathname.startsWith("/v1/models/")) modelCalls += 1;
 			const headers = new Headers(
@@ -357,7 +436,7 @@ async function scenario(input: {
 		return runDeviceTurn(session, {
 			logins: {
 				apiKey: async (provider) =>
-					provider === "anthropic"
+					provider === (input.provider ?? "anthropic")
 						? input.key === undefined
 							? KEY
 							: input.key
@@ -746,6 +825,21 @@ describe("a local chat's turn on this computer", () => {
 				encoding: "utf8",
 			}).trim(),
 		).toBe(path.join(repo, ".git"));
+	}, 60_000);
+
+	it("runs a local chat on Grok with this computer's xAI key, straight to api.x.ai", async () => {
+		const s = await scenario({
+			provider: "xai",
+			modelId: "grok-4.7",
+			model: [{ text: "Hello from Grok on this computer." }],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.modelCalls()).toBe(1);
+		expect(new Set(s.modelKeys)).toEqual(new Set([KEY]));
+		expect(JSON.stringify(s.edge.row.items)).toContain(
+			"Hello from Grok on this computer.",
+		);
+		expect(dbCalls.stacks).toEqual([]);
 	}, 60_000);
 
 	it("runs commands through the tmux stand-in on a computer without tmux (a Mac)", async () => {
