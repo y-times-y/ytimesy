@@ -8,6 +8,8 @@ import {
 	HUB_BUILD_CONFIRM_MS,
 	IDLE_BEFORE_RELOAD_MS,
 	isChunkLoadFailure,
+	isStaleBuildError,
+	reloadForStaleBuild,
 	STALE_TURN_HOLD_MS,
 	safeToReload,
 	TURN_IDLE_BEFORE_RELOAD_MS,
@@ -157,5 +159,84 @@ describe("buildCheckDue", () => {
 				}),
 			).toBe(true);
 		}
+	});
+});
+
+describe("isStaleBuildError (what production showed on the error screen)", () => {
+	const withStack = (error: Error, stack: string) => {
+		error.stack = `${error.name}: ${error.message}\n${stack}`;
+		return error;
+	};
+	it("a route chunk that no longer parses (preload helper) is a stale build", () => {
+		expect(
+			isStaleBuildError(
+				withStack(
+					new SyntaxError("Unexpected token '{'"),
+					"    at /assets/preload-helper-BZ1Pz5am.js:1:800",
+				),
+			),
+		).toBe(true);
+	});
+	it("a lazy route component that resolved to nothing is a stale build", () => {
+		expect(
+			isStaleBuildError(
+				withStack(
+					new TypeError(
+						"Cannot read properties of undefined (reading 'component')",
+					),
+					"    at /assets/lazyRouteComponent-Bb_N39dA.js:1:3688",
+				),
+			),
+		).toBe(true);
+	});
+	it("still recognizes the browser's own chunk load messages", () => {
+		expect(
+			isStaleBuildError(
+				new Error("Failed to fetch dynamically imported module: /assets/a.js"),
+			),
+		).toBe(true);
+	});
+	it("does not call ordinary faults stale", () => {
+		expect(isStaleBuildError(new SyntaxError("Unexpected token '{'"))).toBe(
+			false,
+		);
+		expect(
+			isStaleBuildError(
+				new TypeError("Cannot read properties of undefined (reading 'filter')"),
+			),
+		).toBe(false);
+		expect(isStaleBuildError("Unexpected token '{'")).toBe(false);
+	});
+});
+
+describe("reloadForStaleBuild", () => {
+	const page = (stored: string | null) => {
+		const state = { stored, reloaded: 0 };
+		return {
+			state,
+			io: {
+				storage: {
+					getItem: () => state.stored,
+					setItem: (_: string, value: string) => {
+						state.stored = value;
+					},
+				},
+				now: () => 1_800_000_000_000,
+				reload: () => {
+					state.reloaded++;
+				},
+			},
+		};
+	};
+	it("reloads once, then not again within the guard period (no reload loop)", () => {
+		const { state, io } = page(null);
+		expect(reloadForStaleBuild(io)).toBe(true);
+		expect(reloadForStaleBuild(io)).toBe(false);
+		expect(state.reloaded).toBe(1);
+	});
+	it("lets the error surface when there is no storage to guard with", () => {
+		const { state, io } = page(null);
+		expect(reloadForStaleBuild({ ...io, storage: null })).toBe(false);
+		expect(state.reloaded).toBe(0);
 	});
 });

@@ -6740,3 +6740,23 @@ body:has([data-new-version]) .usage-warning-banner {
 	max-width: 15rem;
 	padding: 3px 8px;
 }
+
+/* One route's own error panel (features/app/app-status.tsx RouteError). */
+.route-error {
+	margin: 4rem auto;
+	max-width: 28rem;
+	padding: 1.25rem 1.5rem;
+	display: grid;
+	gap: 0.75rem;
+	border: 1px solid var(--border, rgb(128 128 128 / 0.3));
+	border-radius: 0.75rem;
+	text-align: center;
+}
+.route-error h2 {
+	font-size: 1rem;
+	font-weight: 600;
+}
+.route-error p {
+	color: var(--muted-foreground, rgb(128 128 128));
+	font-size: 0.875rem;
+}
