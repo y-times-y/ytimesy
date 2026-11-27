@@ -25,6 +25,8 @@ export const Route = createFileRoute("/api/client-error")({
 					stack: cut(body.stack, 3_000),
 					path: cut(body.path, 200).replace(/[?#].*$/, ""),
 					build: cut(body.build, 64),
+					kind: cut(body.kind, 24),
+					boundary: cut(body.boundary, 24),
 				});
 				return new Response(null, { status: 204 });
 			},
