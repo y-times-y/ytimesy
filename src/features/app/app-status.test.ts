@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { appErrorDetail, reloadWhenSignedOut } from "./app-status";
+import {
+	appErrorDetail,
+	appErrorKind,
+	reloadWhenSignedOut,
+} from "./app-status";
 
 it("uses a short product message when one exists", () => {
 	expect(appErrorDetail(new Error("Database is down"))).toBe(
@@ -58,4 +62,17 @@ it("reloads once when the session is gone, never when signed in or offline", asy
 	now += 60_000;
 	expect(await reloadWhenSignedOut(answer(null), page)).toBe(true);
 	expect(reloads).toBe(2);
+});
+
+it("names the class of an error for the digest, never its content", () => {
+	const stale = new SyntaxError("Unexpected token '{'");
+	stale.stack = "SyntaxError: x\n    at /assets/preload-helper-A.js:1:800";
+	expect(appErrorKind(stale)).toBe("stale-build");
+	expect(
+		appErrorKind(
+			new TypeError("Cannot read properties of undefined (reading 'x')"),
+		),
+	).toBe("type-error");
+	expect(appErrorKind(new Error("Sign in required"))).toBe("error");
+	expect(appErrorKind("boom")).toBe("unknown");
 });
