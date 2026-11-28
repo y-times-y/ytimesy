@@ -9,10 +9,12 @@ import {
 const vm = (storage: number) => ({ resources: { storage } });
 
 describe("storageUsage", () => {
-	it("adds every machine's disk and charges each snapshot a full default disk", () => {
-		const usage = storageUsage([vm(32768), vm(16384)], 2, 3125);
-		expect(usage.usedGiB).toBe(32 + 16 + 64);
-		expect(usage.fraction).toBeCloseTo(112 / 3125);
+	it("adds every machine's disk; snapshots are not counted (their size is not exposed) and the basis says so", () => {
+		const usage = storageUsage([vm(32768), vm(16384)], 24, 3125);
+		expect(usage.usedGiB).toBe(32 + 16);
+		expect(usage.fraction).toBeCloseTo(48 / 3125);
+		expect(usage.basis).toContain("24 snapshots");
+		expect(usage.basis).toContain("does not expose snapshot size");
 	});
 });
 
@@ -40,6 +42,16 @@ describe("storageAlert", () => {
 		expect(alert?.kind).toBe("storage-quota");
 		expect(alert?.key).toBe("warn-90:2026-11-26");
 		expect(alert?.text).toContain("2900");
+	});
+	it("names the basis it measured in the email", () => {
+		const alert = storageAlert(
+			"warn-80",
+			2600,
+			3125,
+			now,
+			"2600 GiB of machine disks (measured)",
+		);
+		expect(alert?.text).toContain("(2600 GiB of machine disks (measured))");
 	});
 	it("treats the 95% guard as the 90% alert's day key too", () => {
 		expect(storageAlert("full", 3000, 3125, now)?.key).toBe("full:2026-11-26");
