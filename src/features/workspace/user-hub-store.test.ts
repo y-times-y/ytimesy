@@ -7,12 +7,12 @@ import {
 	backgroundCommandHubTopics,
 	createUserHubStore,
 	EMPTY_HUB_MEMORY,
+	focusRefetchWanted,
 	type HubChange,
 	hubChangeConcerns,
 	hubChangeFromMessage,
 	hubDelivery,
 	hubReadDelayMs,
-	focusRefetchWanted,
 	pollUnlessPushed,
 	tabWasAway,
 } from "./user-hub-store";
@@ -226,5 +226,22 @@ describe("focusRefetchWanted", () => {
 	it("everything reads on return when the hub is down or the tab was away", () => {
 		expect(focusRefetchWanted(polling, true, false, 1_000)).toBe(true);
 		expect(focusRefetchWanted(pushing, true, true, 1_000)).toBe(true);
+	});
+});
+
+describe("the hub's last turn status of a chat", () => {
+	it("is what the page last heard, and nothing for a chat it never heard of", () => {
+		const store = createUserHubStore();
+		expect(store.turnStatus("a")).toBeUndefined();
+		store.receive({
+			type: "state",
+			full: true,
+			chats: { a: { turnStatus: "running" } },
+			signals: {},
+		});
+		expect(store.turnStatus("a")).toBe("running");
+		store.receive({ type: "state", chats: { a: { turnStatus: "completed" } } });
+		expect(store.turnStatus("a")).toBe("completed");
+		expect(store.turnStatus("b")).toBeUndefined();
 	});
 });
