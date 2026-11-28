@@ -60,11 +60,6 @@ export type YSquaredSettings = {
 	/** The person's IANA time zone; null until one was saved (schedules then use UTC). */
 	readonly timezone: string | null;
 };
-export const Y_SQUARED_DEFAULT_SETTINGS: YSquaredSettings = {
-	stallNudges: true,
-	modelChoice: true,
-	timezone: null,
-};
 
 /** A settings patch from the wire; unusable parts are dropped. */
 export function parseSettingsPatch(value: unknown): Partial<YSquaredSettings> {

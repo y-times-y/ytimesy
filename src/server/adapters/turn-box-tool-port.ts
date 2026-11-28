@@ -31,14 +31,6 @@ import { agentSessionMetadataForOwner } from "./agent-sessions";
 import type { ApiTurn } from "./api-turns";
 import { gitPushRequests } from "./git-push-requests";
 
-/** The tools a box runs on the edge whole: their work needs a value or a record the box must not hold. */
-export const REMOTE_TOOLS = [
-	SAVE_PROJECT_SECRET_TOOL,
-	DESCRIBE_SECRET_TOOL,
-	REQUEST_PUSH_APPROVAL_TOOL,
-	SAVE_PROJECT_ENVIRONMENT_TOOL,
-] as const;
-
 /**
  * Tools a box runs on the edge whole (docs/turn-runner-boxes.md, "Tools the
  * edge runs"): saving the project's environment setup (project settings and

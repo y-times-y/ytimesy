@@ -211,8 +211,6 @@ export function summarizeUsage(
 	};
 }
 
-export type HeatmapDay = DayTokens & { turns: number };
-
 /** Per-day provider tokens and turns, for the heatmap. */
 export function heatmapDays(
 	rows: readonly UsageDailyRow[],

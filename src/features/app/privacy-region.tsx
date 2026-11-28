@@ -46,11 +46,6 @@ export function useStrictPrivacyRegion() {
 	return useContext(PrivacyRegion).strict;
 }
 
-/** Analytics waits for consent here: no session replay, nothing kept in the browser. */
-export function useAnalyticsOptInRegion() {
-	return useContext(PrivacyRegion).analyticsOptIn;
-}
-
 /** Which consent rule applies here (consent-tier.ts). */
 export function useConsentTier(): ConsentTier {
 	const region = useContext(PrivacyRegion);

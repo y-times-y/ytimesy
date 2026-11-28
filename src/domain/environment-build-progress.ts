@@ -100,11 +100,6 @@ export function stepDuration(
 		: `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/** Whether the live view should keep reading: a build is still running. */
-export function buildProgressIsLive(progress: EnvironmentBuildProgress | null) {
-	return progress?.build?.status === "running";
-}
-
 /**
  * A setup command that failed, with what the person needs to fix it. The
  * output is already a redacted tail (buildOutputTail).

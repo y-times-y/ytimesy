@@ -205,10 +205,6 @@ export function crewWakeDelayMs(state: CrewState | "started") {
 		: CREW_WAKE_DELAY_MS;
 }
 
-/** A change a person is waiting on: always wakes at once, outside the soft hourly cap. */
-export const crewEventIsUrgent = (kind: string) =>
-	kind === "waiting" || kind === "failed";
-
 /** When a wake asked for at `now` is due: at once, unless the previous wake was under CREW_BURST_GAP_MS ago (then one wake covers the burst). */
 export function crewWakeDueAt(
 	lastWakeAt: number,

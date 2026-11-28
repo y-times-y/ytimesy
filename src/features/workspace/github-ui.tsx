@@ -83,19 +83,6 @@ export function displayName(person: PullRequestPerson) {
 	return person.login.replace(/\[bot\]$/, "");
 }
 
-export function timeAgo(iso: string) {
-	const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
-	if (minutes < 1) return "just now";
-	if (minutes < 60) return `${minutes}m ago`;
-	const hours = Math.round(minutes / 60);
-	if (hours < 24) return `${hours}h ago`;
-	const days = Math.round(hours / 24);
-	if (days < 30) return `${days}d ago`;
-	const months = Math.round(days / 30);
-	if (months < 12) return `${months}mo ago`;
-	return `${Math.round(months / 12)}y ago`;
-}
-
 export function Time({ iso, href }: { iso: string; href?: string | null }) {
 	// Stable on the server and browser, including different time zones.
 	const label = iso.slice(0, 10);

@@ -24,13 +24,6 @@ export function newTurnItemsColumn(
 	return null;
 }
 
-/** A turn row's items as an array of this turn's items, in either shape. */
-export function turnRowItems(raw: unknown, sessionItems: unknown): unknown {
-	return Array.isArray(raw) || raw === null || raw === undefined
-		? raw
-		: sessionItems;
-}
-
 export type ItemsWrite = {
 	/** `set` expression for api_turn.items. */
 	apiTurn: string;

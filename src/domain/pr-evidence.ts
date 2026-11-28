@@ -74,7 +74,6 @@ export const evidenceFlowStep = z.discriminatedUnion("action", [
 			.optional(),
 	}),
 ]);
-export type EvidenceFlowStep = z.infer<typeof evidenceFlowStep>;
 
 const command = z
 	.string()

@@ -290,17 +290,11 @@ export type MemoryWording = HarnessVariant["memoryWording"];
 export type MemoryWriter = HarnessVariant["memoryWriter"];
 export type HarnessToolSurfaceId = HarnessVariant["toolSurface"];
 export type PromptCacheScope = HarnessVariant["promptCacheScope"];
-export type CodeMode = HarnessVariant["codeMode"];
-export type SubagentsMode = HarnessVariant["subagents"];
-export type PrEvidence = HarnessVariant["prEvidence"];
 export type InstructionVariant = HarnessVariant["instructions"];
-export type AttemptsMode = HarnessVariant["attempts"];
-export type ReviewMode = HarnessVariant["review"];
 export type CheckerMode = HarnessVariant["checkerMode"];
 export type LeadMode = HarnessVariant["lead"];
 export type LeadTools = HarnessVariant["leadTools"];
 export type LeadEffort = HarnessVariant["leadEffort"];
-export type RigorMode = HarnessVariant["rigor"];
 export type OutputCap = HarnessVariant["outputCap"];
 
 export const DEFAULT_HARNESS_VARIANT: HarnessVariant = {
