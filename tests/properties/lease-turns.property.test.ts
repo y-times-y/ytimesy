@@ -232,11 +232,6 @@ async function deliverQueued() {
 }
 
 const claim = () => claimApiTurn(2, 10, "node", chat);
-async function _claimed() {
-	const turn = await claim();
-	if (!turn) throw new Error("expected a queued turn to claim");
-	return turn;
-}
 const finish = (turn: ApiTurn, answer: string) =>
 	finalizeApiTurn(turn, "completed", [...turn.items, answerItem(answer)]);
 
@@ -249,19 +244,6 @@ const lapseClaims = () =>
 	db.query(
 		`update agent_peer_inbox set queued_send=jsonb_set(queued_send,'{claimedAt}',to_jsonb((extract(epoch from now())*1000)::bigint - ${QUEUED_CLAIM_TTL_MS + 1000}))`,
 	);
-const _turns = async () =>
-	(
-		await db.query<{
-			id: string;
-			state: string;
-			run_attempts: number;
-			messages: { content: string }[];
-		}>(
-			"select id,state,run_attempts,messages from api_turn order by created_at",
-		)
-	).rows;
-const _inboxRows = async () =>
-	(await db.query<{ id: string }>("select id from agent_peer_inbox")).rows;
 const sessionRow = async () =>
 	(
 		await db.query<{ turn_status: string; items: SessionItem[] }>(
@@ -269,8 +251,6 @@ const sessionRow = async () =>
 			[chat],
 		)
 	).rows[0] as { turn_status: string; items: SessionItem[] };
-const _texts = async () =>
-	(await sessionRow()).items.map((item) => (item as { text?: string }).text);
 const userTexts = async () =>
 	(await sessionRow()).items
 		.filter((item) => item.kind === "userMessage")

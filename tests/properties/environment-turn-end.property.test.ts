@@ -65,7 +65,10 @@ describe("conversation step receipts (8b342995)", () => {
 					const storage: ConversationStepStorage = {
 						read: (step) => table.get(keyOf(step)),
 						insert: (step, startedAt) => {
-							table.set(keyOf(step), { state: "processing", startedAt });
+							table.set(keyOf(step), {
+								state: "processing",
+								startedAt,
+							} as StepReceipt);
 						},
 						finish: (step, outcome) => {
 							const row = table.get(keyOf(step));

@@ -160,7 +160,7 @@ describe("queued messages never lost, duplicated or reordered (5399f26c, 554e8e2
 			} else {
 				const batch = batches[c.batch % Math.max(1, batches.length)];
 				if (!batch) continue;
-				const ids = batch.map((s) => s.item.id);
+				const ids: string[] = batch.map((s) => s.item.id);
 				if (c.kind === "deliver") {
 					// The turn's own transaction: it deletes the rows and holds the items.
 					if (!ids.every((id) => inbox.some((r) => r.id === id))) continue;
