@@ -864,7 +864,7 @@ export async function executeSessionMachinePlan(input: {
 				// All slots busy: keep waiting on the old VM (the caller's retry),
 				// never a burst of creates against an overloaded provider.
 				if (!releaseSlot) throw cause;
-				let replacement: string;
+				let replacement: WorkspaceId;
 				try {
 					replacement = await copyAgentSessionFromTemplate(
 						input,
