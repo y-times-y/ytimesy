@@ -35,6 +35,11 @@ import { chatCanvases } from "#/domain/canvas";
 import { chatAddress, chatIdInAddress } from "#/domain/chat-address";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
+	heldViewConfirmation,
+	liveChatTurnStatus,
+	overlayLiveStatus,
+} from "#/domain/chat-switch-view";
+import {
 	type AgentTaskActivity,
 	HELPER_FULL_READ_MS,
 	knownHelperRevisions,
@@ -970,6 +975,8 @@ export function WorkspaceHome({
 	const sessionViews = useRef(new Map<string, PublicCodexSession>());
 	/** Chats running in the background: their views stay (rememberView). */
 	const keepViewIds = useRef<readonly string[]>([]);
+	/** When each held view was last read from the server (none: a copy restored from storage). */
+	const viewHeldAt = useRef(new Map<string, number>());
 	/** Held views that came from the browser's cache, not yet read again. */
 	const restoredChats = useRef(new Set<string>());
 	/** The epoch whose open chat has shown a server view (a cached one then stays out). */
@@ -1035,6 +1042,7 @@ export function WorkspaceHome({
 		(next: PublicCodexSession) => {
 			if (!next.agentSessionId) return;
 			// Older pages the reader loaded stay with the chat's newer view.
+			viewHeldAt.current.set(next.agentSessionId, Date.now());
 			rememberView(
 				sessionViews.current,
 				next.agentSessionId,
@@ -3059,7 +3067,17 @@ export function WorkspaceHome({
 			}),
 		);
 		if (cached) {
-			setSession(cached);
+			// The held transcript may be minutes old; whether the chat is running
+			// comes from what the page knows now (the hub, then the sidebar).
+			setSession(
+				overlayLiveStatus(
+					cached,
+					liveChatTurnStatus({
+						hub: userHubStore.turnStatus(id),
+						listed: listedChatTurnStatus(listed, id),
+					}),
+				),
+			);
 			return;
 		}
 		const listedTurn = listedChatTurnStatus(listed, id);
@@ -3208,10 +3226,23 @@ export function WorkspaceHome({
 	 * latest chats once the page is idle), so opening it shows the transcript
 	 * at once; the open reads it again. Never replaces a view the page holds.
 	 */
-	function readAheadChat(chatId: string) {
+	function readAheadChat(chatId: string, replaceStale = false) {
+		const held = sessionViews.current.get(chatId);
+		const heldIsStale =
+			replaceStale &&
+			held !== undefined &&
+			heldViewConfirmation({
+				heldAt: viewHeldAt.current.get(chatId) ?? 0,
+				now: Date.now(),
+				viewStatus: held.turnStatus,
+				live: liveChatTurnStatus({
+					hub: userHubStore.turnStatus(chatId),
+				}),
+			}) === "unconfirmed";
 		if (
-			(sessionViews.current.has(chatId) &&
-				!restoredChats.current.has(chatId)) ||
+			(held !== undefined &&
+				!restoredChats.current.has(chatId) &&
+				!heldIsStale) ||
 			viewReads.current.has(chatId)
 		)
 			return;
@@ -3234,10 +3265,15 @@ export function WorkspaceHome({
 				}
 				if (
 					!sessionViews.current.has(chatId) ||
-					restoredChats.current.has(chatId)
+					restoredChats.current.has(chatId) ||
+					heldIsStale
 				) {
-					sessionViews.current.set(chatId, view);
-					restoredChats.current.delete(chatId);
+					// Never over a chat that is open now: its own read is the truth.
+					if (selectedSessionIdRef.current !== chatId) {
+						sessionViews.current.set(chatId, view);
+						restoredChats.current.delete(chatId);
+						viewHeldAt.current.set(chatId, Date.now());
+					}
 				}
 				chatCache?.write(listed.project.id, view);
 				return view;
@@ -4102,7 +4138,7 @@ export function WorkspaceHome({
 								if (compact) setProjectsOpen(false);
 							}}
 							memoryActive={memoryPageOpen}
-							onChatIntent={readAheadChat}
+							onChatIntent={(chatId) => readAheadChat(chatId, true)}
 							onProjectIntent={(projectId) => {
 								readAheadProjectStatus(queryClient, projectId);
 								const latest = queryClient.getQueryData<readonly SidebarChat[]>(
