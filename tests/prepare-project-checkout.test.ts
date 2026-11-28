@@ -7,9 +7,6 @@ vi.mock("../src/server/adapters/github/installation-token", () => ({
 vi.mock("../src/server/adapters/github/git-broker", () => ({
 	receiveBrokeredRepository: vi.fn(async () => "updated"),
 }));
-vi.mock("../src/server/adapters/github/bot-identity", () => ({
-	resolveGithubAppBot: async () => ({ name: "Bot", email: "bot@test.invalid" }),
-}));
 
 it("shares authenticated checkout logic without putting tokens in host commands", async () => {
 	const host = {

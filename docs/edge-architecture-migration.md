@@ -272,7 +272,6 @@ pnpm exec vitest run tests/conversation-step-runtime.test.ts tests/conversation-
 node --env-file=.env --import tsx scripts/deploy-edge-development.ts
 node --env-file=.env --import tsx scripts/verify-edge-development.ts
 node --env-file=.env --import tsx scripts/verify-edge-git-transfer.ts
-node --env-file=.env --import tsx scripts/deploy-turn-executor-development.ts --apply
 node --env-file=.env --import tsx scripts/verify-edge-model-routing.ts
 # Operator proofs require explicit subscription/compute authorization.
 EDGE_SUBSCRIPTION_PROOF=1 node --env-file=.env --import tsx scripts/verify-subscription-egress.ts
