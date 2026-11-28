@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
 	childTaskEventQueueText,
 	childTaskPublicItems,
+	INTERNAL_EVENT_PREFIX,
 } from "./child-task-activity";
 import { SessionItemId } from "./ids";
+import type { SessionItem } from "./session-item";
 import {
 	HELD_DELIVERY_POLL_MS,
 	LIVE_STREAM_RECONCILE_MS,
@@ -33,7 +35,9 @@ const user = {
 	text: "hello",
 };
 it("rejects a previous turn even when the user repeats the same prompt", () => {
-	expect(progressMatchesTurn([user, user], [user])).toBe(false);
+	// Two sends of the same words are two messages, each with its own id.
+	const again = { ...user, id: SessionItemId("u-again") };
+	expect(progressMatchesTurn([user, again], [user])).toBe(false);
 	expect(progressMatchesTurn([user], [user])).toBe(true);
 });
 
@@ -168,5 +172,34 @@ describe("withinTimeout", () => {
 		await expect(
 			withinTimeout(new Promise(() => {}), 10, SEND_TIMEOUT_MESSAGE),
 		).rejects.toThrow(SEND_TIMEOUT_MESSAGE);
+	});
+});
+
+describe("progressMatchesTurn with a repeated message", () => {
+	const person = (id: string, text: string): SessionItem => ({
+		kind: "userMessage",
+		id: SessionItemId(id),
+		text,
+	});
+	const wakeStart = (id: string): SessionItem => ({
+		kind: "userMessage",
+		id: SessionItemId(id),
+		text: `${INTERNAL_EVENT_PREFIX}y2:1\nSomething changed in this project's threads.`,
+	});
+
+	it("a snapshot lacking the newest 'yes' does not match, even with a wake message shifting the count", () => {
+		const current = [person("p1", "yes"), person("p2", "yes")];
+		const snapshot = [wakeStart("w1"), person("p1", "yes")];
+		expect(progressMatchesTurn(current, snapshot)).toBe(false);
+	});
+
+	it("a snapshot holding both ids matches, and extra wake messages are fine", () => {
+		const current = [person("p1", "yes"), person("p2", "yes")];
+		const snapshot = [
+			person("p1", "yes"),
+			wakeStart("w1"),
+			person("p2", "yes"),
+		];
+		expect(progressMatchesTurn(current, snapshot)).toBe(true);
 	});
 });
