@@ -55,9 +55,13 @@ function newRoom() {
 }
 /** What the room stores as its active turn, whichever lease. */
 const activeTurn = (room: ConversationRoom) =>
-	stores
-		.get(room)
-		?.get<{ turnId: string; cancelled: boolean; hold?: string }>("active-turn");
+	stores.get(room)?.get<{
+		turnId: string;
+		leaseId: string;
+		expiresAt: number;
+		cancelled: boolean;
+		hold?: string;
+	}>("active-turn");
 
 type Action =
 	| "acquire"

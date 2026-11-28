@@ -117,7 +117,7 @@ describe("mention lists (259fa0ca)", () => {
 					const identities = new Map(entries);
 					const ids = [MAIN_MENTION_ID, ...entries.map(([id]) => id)];
 					const self = ids[pick % ids.length] as string;
-					const agents = mentionAgents(identities, self);
+					const agents = mentionAgents(identities as never, self);
 					expect(agents.map((a) => a.id)).not.toContain(self);
 					expect(agents.map((a) => a.id)).toEqual(
 						ids.filter((id) => id !== self),
