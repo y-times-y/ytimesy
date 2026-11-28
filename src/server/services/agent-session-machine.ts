@@ -733,7 +733,9 @@ export async function executeSessionMachinePlan(input: {
 		| "writeTextFile"
 		| "rebindRetainedSession"
 		| "replacementSessionSlug"
-	>;
+	> &
+		// Only to drop an unbound copy that lost the race (see the replacement branch).
+		Partial<Pick<WorkspaceMachines, "destroy">>;
 	readonly sessionId: string;
 	readonly sessionProviderRef: string | null;
 	readonly replaceMissingReadOnly?: boolean;
@@ -864,16 +866,52 @@ export async function executeSessionMachinePlan(input: {
 				// All slots busy: keep waiting on the old VM (the caller's retry),
 				// never a burst of creates against an overloaded provider.
 				if (!releaseSlot) throw cause;
-				let replacement: WorkspaceId;
-				try {
-					replacement = await copyAgentSessionFromTemplate(
-						input,
-						snapshotId,
-						slug,
+				// A race, never two owners: the old VM's own start keeps retrying
+				// (jittered backoff, Retry-After, capped: ensureRunning's ladder)
+				// while the copy is made. Whichever is ready first is the chat's
+				// machine; the loser is dropped (the unbound copy is destroyed; the
+				// old VM, which may hold unpushed work, never is).
+				const copying = copyAgentSessionFromTemplate(
+					input,
+					snapshotId,
+					slug,
+				).then(
+					(id) => ({ id }),
+					(error: unknown) => ({ error }),
+				);
+				const oldStarted = input.machines
+					.ensureRunning(WorkspaceId(plan.providerRef))
+					.then(
+						() => "old" as const,
+						// A failed retry is not a win: wait for the copy.
+						() => new Promise<never>(() => undefined),
 					);
-				} finally {
-					await releaseSlot();
+				const first = await Promise.race([
+					oldStarted,
+					copying.then(() => "new" as const),
+				]);
+				if (first === "old") {
+					void copying
+						.then(async (made) => {
+							if ("id" in made)
+								await input.machines
+									.destroy?.(WorkspaceId(made.id))
+									.catch(() => undefined);
+						})
+						.finally(() => releaseSlot());
+					void recordInterruption({
+						kind: "machine.start_fallback",
+						sessionId: input.sessionId,
+						cause: "old VM started first; replacement dropped",
+						recovered: true,
+						userVisible: false,
+					}).catch(() => undefined);
+					return { providerRef: plan.providerRef, planKind: "resume" };
 				}
+				const made = await copying;
+				await releaseSlot();
+				if ("error" in made) throw made.error;
+				const replacement = made.id;
 				await input.machines.rebindRetainedSession?.(
 					input.sessionId,
 					plan.providerRef,
