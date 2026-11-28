@@ -78,6 +78,7 @@ import {
 	CLAUDE_STEP_MIN_AWAKE_MS,
 	CLAUDE_STEP_PAUSE_MS,
 } from "./claude-step-pause";
+import { turnSpan } from "./turn-timing";
 
 /**
  * One durable step of a Claude Code turn: the Claude Agent SDK runs Claude
@@ -551,10 +552,12 @@ async function claudeCodeStep(
 	for (let attempt = 0; machineState === null; attempt++) {
 		input.signal.throwIfAborted();
 		try {
-			machineState = await readMachineAndRunState(
-				shell,
-				turnId,
-				Math.max(1, Math.min(30_000, input.deadline - now() - 10_000)),
+			machineState = await turnSpan("claude:state", () =>
+				readMachineAndRunState(
+					shell,
+					turnId,
+					Math.max(1, Math.min(30_000, input.deadline - now() - 10_000)),
+				),
 			);
 		} catch (error) {
 			if (
@@ -1167,22 +1170,28 @@ async function launchRun(
 	// disk), the SDK check and probing the machine for the chat's session each
 	// cost a round trip, the grant none. Nothing launches until all are done,
 	// so a refused check still means no run.
-	const checking = input.beforeLaunch?.();
+	const before = input.beforeLaunch;
+	const checking = before
+		? turnSpan("claude:check", () => before())
+		: undefined;
 	checking?.catch(() => {});
 	const [sdk, resumeId, grant] = await Promise.all([
-		ensureClaudeAgentSdk({
-			shell,
-			turnId: input.turnId,
-			deadline: input.deadline,
-			signal: input.signal,
-			redact: input.redact,
-			sleep: input.sleep,
-		}),
+		turnSpan("claude:sdk", () =>
+			ensureClaudeAgentSdk({
+				shell,
+				turnId: input.turnId,
+				deadline: input.deadline,
+				signal: input.signal,
+				redact: input.redact,
+				sleep: input.sleep,
+			}),
+		),
 		input.reader
 			? turnSessionId
-			: (turnSessionId ?? restoredSession(input, home)),
+			: (turnSessionId ??
+				turnSpan("claude:session", () => restoredSession(input, home))),
 		input.issueGrant
-			? input.issueGrant()
+			? turnSpan("claude:grant", input.issueGrant)
 			: issueClaudeCodeGrant(requiredGrantSecret(input.grantSecret), {
 					userId: input.userId,
 					sessionId: input.sessionId,
@@ -1350,7 +1359,10 @@ exec ${argv.map(quote).join(" ")} </dev/null`;
 	// were written above, before they were handed over.
 	if (input.reader)
 		await checked(shell, launch, "Claude Code could not be started.");
-	else await writeFilesThenRun(shell, runDirectory, inputFiles, launch);
+	else
+		await turnSpan("claude:launch", () =>
+			writeFilesThenRun(shell, runDirectory, inputFiles, launch),
+		);
 	return { run };
 }
 
