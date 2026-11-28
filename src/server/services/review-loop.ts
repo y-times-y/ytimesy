@@ -913,5 +913,3 @@ export function createReviewLoop(input: ReviewLoopInput) {
 		},
 	};
 }
-
-export type ReviewLoop = ReturnType<typeof createReviewLoop>;

@@ -29,10 +29,6 @@ export type AgentConnection =
 			readonly message: string;
 	  };
 
-export function canStartAgentTurn(connection: AgentConnection): boolean {
-	return connection.status === "authenticated";
-}
-
 export function connectedProviderId(
 	connection: AgentConnection,
 ): AgentProviderId | null {

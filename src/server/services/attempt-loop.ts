@@ -1155,5 +1155,3 @@ export function createAttemptLoop(input: AttemptLoopInput) {
 		},
 	};
 }
-
-export type AttemptLoop = ReturnType<typeof createAttemptLoop>;

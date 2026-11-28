@@ -7,8 +7,8 @@ import { build } from "esbuild";
 
 /**
  * Bundles the turn runner box's process (src/server/jobs/box-runner.ts) into
- * one Node ES module, .ytimesy/turn-box.mjs, which infra/turn-box/provision.py
- * puts on each box (docs/turn-runner-boxes.md). It holds code and no secret.
+ * one Node ES module, .ytimesy/turn-box.mjs, which scripts/publish-turn-box.ts
+ * uploads for each box to download (docs/turn-runner-boxes.md). It holds code and no secret.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const TURN_BOX_BUNDLE = resolve(root, ".ytimesy/turn-box.mjs");

@@ -298,8 +298,6 @@ export interface TurnPorts {
 	) => Promise<unknown>;
 }
 
-export type TurnPortName = keyof TurnPorts;
-
 /** A port the box has no edge endpoint for yet (docs/turn-runner-boxes.md). */
 export class TurnPortUnavailable extends Error {
 	constructor(readonly port: string) {

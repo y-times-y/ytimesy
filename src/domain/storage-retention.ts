@@ -6,8 +6,6 @@ export const FREESTYLE_STORAGE_QUOTA_GIB = 3125;
 export const SNAPSHOT_ASSUMED_GIB = 32;
 /** A chat machine nobody used for this long goes (its checkpoint is the recovery). */
 export const IDLE_WORKSPACE_DAYS = 7;
-/** An unreferenced snapshot older than this goes. */
-export const ORPHAN_SNAPSHOT_DAYS = 7;
 
 export type StorageLevel = "ok" | "warn-80" | "warn-90" | "full";
 

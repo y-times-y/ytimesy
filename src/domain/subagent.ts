@@ -16,7 +16,6 @@ export const SUBAGENT_ROLES = [
 	"checker",
 ] as const;
 export type SubagentRole = (typeof SUBAGENT_ROLES)[number];
-export type ReaderRole = Exclude<SubagentRole, "writer">;
 
 export function isSubagentRole(value: unknown): value is SubagentRole {
 	return (SUBAGENT_ROLES as readonly unknown[]).includes(value);
@@ -280,10 +279,6 @@ export function subagentAdmission(
 /** Positional ids: 1, 1.2, 1.2.1 (the decision's "id"). */
 export function subagentLabelFromTaskLabel(label: string) {
 	return label.replace(/^Task\s+/, "");
-}
-
-export function subagentLevelFromLabel(label: string) {
-	return label.split(".").length;
 }
 
 export type SubagentOutcome = "finished" | "failed" | "budget exhausted";

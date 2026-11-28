@@ -154,7 +154,6 @@ export const Y_SQUARED_MESSAGE_THREAD_DESCRIPTION =
 	'Send a message to one of this project\'s threads. Never use it to forward, paraphrase or repeat what the person already told that thread (a wake says so): the call is refused unless you pass addsNewInformation true with a reason and put only the new fact in text. Pass the id from the threads list. An idle thread starts a turn with it (which may itself queue behind the budget or concurrency limit), whatever the mode. For a working thread, mode decides: "queue" (default) puts it behind the running turn, which starts its next turn with it when it ends (several may wait, in order, at most 50); "steer" delivers it at the thread\'s next step, with no extra turn, for a correction while it works (a Claude Code thread takes it only after its next tool call; a thread on a runner box may see it up to 10 s late; a turn that ends first starts its next turn with it); "interrupt" stops the running turn first, then sends it. Steer for a correction while it works, queue when it can wait for the turn to end, interrupt only to stop wrong work.';
 /** How message_thread reaches a working thread. */
 export const Y_SQUARED_MESSAGE_MODES = ["queue", "interrupt", "steer"] as const;
-export type YSquaredMessageMode = (typeof Y_SQUARED_MESSAGE_MODES)[number];
 export const Y_SQUARED_STOP_THREAD_DESCRIPTION =
 	"Stop the running turn of one of this project's threads. Messages already queued in it still go on. Pass the id from the threads list.";
 

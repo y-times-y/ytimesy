@@ -25,5 +25,3 @@ export const DEMO_AGENTS = [
 		done: false,
 	},
 ] as const;
-
-export type DemoAgent = (typeof DEMO_AGENTS)[number];

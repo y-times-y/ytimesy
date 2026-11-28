@@ -452,8 +452,3 @@ export function isClaudeCodeSessionId(value: unknown): value is string {
 		/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
 	);
 }
-
-/** ytimesy's MCP tool name as Claude Code calls it. */
-export function claudeCodeMcpToolName(name: string) {
-	return `${MCP_PREFIX}${name}`;
-}

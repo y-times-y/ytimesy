@@ -83,13 +83,6 @@ export type BackgroundRun = {
 	readonly endedAt?: number | null;
 };
 
-/** A steering message to a helper that its next step has not taken yet. */
-export type QueuedSteering = {
-	readonly id: string;
-	readonly from: "parent" | "user";
-	readonly text: string;
-};
-
 export type AgentPanelRow = {
 	/** The helper's session id; the lead's row uses LEAD_ROW_ID. */
 	readonly id: string;

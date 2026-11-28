@@ -99,15 +99,6 @@ export function detectEnvironment(
 	return { label: null, checks: [] };
 }
 
-/** A repository without its own setup (saved or in the repository). */
-export function setupIsMissing(setup: Pick<RepositorySetup, "source">) {
-	return (
-		setup.source === "none" ||
-		setup.source === "plain" ||
-		setup.source === "detected"
-	);
-}
-
 /**
  * What the agent is told when a repository has no verified setup: install
  * what the task needs, and point the user at Rerun setup.

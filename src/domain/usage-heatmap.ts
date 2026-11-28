@@ -30,9 +30,6 @@ export const USAGE_PROVIDER_HUES: Record<UsageProvider, string> = {
 	google: "#0072b2",
 	other: "#8a8a8a",
 };
-
-/** Intensity levels 1 to 4; 0 is an empty day. */
-export const USAGE_INTENSITY_LEVELS = 4;
 /** Share of the strongest colour at each level; level 0 is the empty cell. */
 export const USAGE_LEVEL_STRENGTH = [0, 28, 50, 75, 100] as const;
 
