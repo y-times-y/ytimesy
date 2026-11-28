@@ -6,6 +6,7 @@ import type {
 	SubagentFork,
 	SubagentRole,
 } from "#/domain/subagent";
+import { FAILED_FORK_RELEASE_MINUTES } from "#/domain/subagent";
 import {
 	type AgentSessionRecord,
 	agentSessionAncestorMetadata,
@@ -219,6 +220,7 @@ type HelperForkRow = {
 	open_background_command: boolean;
 	held_elsewhere: boolean;
 	active_sidekick: boolean;
+	idle_minutes: number;
 };
 
 /**
@@ -246,14 +248,18 @@ export async function helperForksDueForRelease(
 		     and (i.item #> '{background,exitCode}') is null) open_background_command,
 		   (exists (select 1 from agent_session o where o.provider_ref=s.agent_fork->>'vmId' and o.id<>s.id)
 		     or exists (select 1 from workspace w where w.provider_ref=s.agent_fork->>'vmId')) held_elsewhere,
-		   (s.agent_budget ? 'sidekick' and not (s.agent_budget->'sidekick' ? 'retired')) active_sidekick
+		   (s.agent_budget ? 'sidekick' and not (s.agent_budget->'sidekick' ? 'retired')) active_sidekick,
+		   extract(epoch from now() - s.updated_at) / 60 idle_minutes
 		 from agent_session s
 		 left join agent_session parent on parent.id=s.parent_session_id
 		 where s.agent_role='writer' and s.parent_session_id is not null
 		   and s.task_placement is distinct from 'shared'
 		   and s.agent_fork ? 'vmId'
 		   and not (s.agent_fork ? 'deletedAt')
-		   and (s.agent_fork ? 'releasingAt' or (
+		   and (s.agent_fork ? 'releasingAt'
+		     or (not (s.agent_fork ? 'reportedAt') and s.turn_status='failed'
+		       and s.updated_at < now() - make_interval(mins => $3))
+		     or (
 		     s.agent_fork ? 'reportedAt'
 		     and (s.agent_fork->>'reportedAt')::timestamptz < now() - make_interval(mins => $1)
 		     and coalesce(s.agent_fork->>'patchError','')=''
@@ -261,7 +267,7 @@ export async function helperForksDueForRelease(
 		   ))
 		 order by s.agent_fork ? 'releasingAt' desc, (s.agent_fork->>'reportedAt') asc
 		 limit $2`,
-		[graceMinutes, limit],
+		[graceMinutes, limit, FAILED_FORK_RELEASE_MINUTES],
 	);
 	return result.rows.map((row) => ({
 		sessionId: row.id,
@@ -278,6 +284,7 @@ export async function helperForksDueForRelease(
 		openBackgroundCommand: row.open_background_command,
 		heldElsewhere: row.held_elsewhere,
 		activeSidekick: row.active_sidekick,
+		idleMinutes: Number(row.idle_minutes),
 	}));
 }
 
