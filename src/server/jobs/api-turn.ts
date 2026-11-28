@@ -1203,6 +1203,11 @@ async function runApiTurnAttempt(
 		timing?.mark("leaseRenewed");
 		const owner = metadata && { ...metadata, items: turn.items };
 		if (!owner) throw new Error("Task no longer exists.");
+		// A box asks the edge for the chat's workspace now, beside the
+		// settings, routes and tools read below (each a round trip from a box).
+		// Only a first step always prepares it; a later one may not need the
+		// machine (a thinking pause may hold it), so it is not woken early.
+		if (!step || step.index === 1) ports.warmWorkspace?.(owner);
 		sideConversation = isSideChat(owner);
 		// While Main's turn runs, a side turn reads the shared checkout but
 		// cannot write it, so it can never undo or break Main's work.
