@@ -788,13 +788,11 @@ export function itemsWithSendRegistered(
 }
 
 function holdsSend(items: readonly SessionItem[], send: SendRecord) {
+	// By the send's own client id only. The same words sent again ("yes",
+	// "continue") are a different message: matching by text took an earlier
+	// copy for the new one and let the new one blink out.
 	return items.some(
-		(item) =>
-			item.kind === "userMessage" &&
-			(item.id === send.id ||
-				// Stored under another id from the same moment, with the same words.
-				(item.text.trim() === send.text.trim() &&
-					(item.timing?.startedAt ?? 0) >= send.sentAt - 5_000)),
+		(item) => item.kind === "userMessage" && item.id === send.id,
 	);
 }
 

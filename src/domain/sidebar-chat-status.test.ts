@@ -225,3 +225,22 @@ it("marks a chat holding a message for setup, below asking and working", async (
 		}).kind,
 	).toBe("asking");
 });
+
+describe("a starting thread shows as working", () => {
+	it("working, with the time it began when known, before any turn runs", () => {
+		expect(
+			sidebarChatStatus({
+				running: false,
+				starting: true,
+				workingSince: "2026-11-28T10:00:00.000Z",
+			}),
+		).toEqual({ kind: "working", since: "2026-11-28T10:00:00.000Z" });
+		expect(sidebarChatStatus({ running: false, starting: true })).toEqual({
+			kind: "working",
+			since: null,
+		});
+	});
+	it("a finished thread is not working", () => {
+		expect(sidebarChatStatus({ running: false })).toEqual({ kind: "idle" });
+	});
+});
