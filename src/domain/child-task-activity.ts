@@ -331,9 +331,30 @@ export function childTaskEventQueueText(eventId: string) {
 	return `${INTERNAL_EVENT_PREFIX}${eventId}`;
 }
 
+/**
+ * The openings of the notes ytimesy itself writes into the Super agent's
+ * chat as input (the crew's wake, its proactive check-in, a wake that arrives
+ * in the middle of a turn). They are never the person's words: whatever
+ * happens to the invisible marker in front of them, they are not a message.
+ */
+export const WAKE_OPENING_CHANGED =
+	"Something changed in this project's threads.";
+export const WAKE_OPENING_PROACTIVE = "Proactive check-in: no thread changed.";
+export const WAKE_OPENING_STEERED =
+	"This arrived while you were working on your current reply.";
+export const INTERNAL_INPUT_OPENINGS = [
+	WAKE_OPENING_CHANGED,
+	WAKE_OPENING_PROACTIVE,
+	WAKE_OPENING_STEERED,
+] as const;
+/** The marker's name, with or without the invisible character in front of it. */
+export const INTERNAL_EVENT_NAME = INTERNAL_EVENT_PREFIX.slice(1);
+
 export function isInternalChildTaskMessage(text: string): boolean {
 	return (
 		text.startsWith(INTERNAL_EVENT_PREFIX) ||
+		text.startsWith(INTERNAL_EVENT_NAME) ||
+		INTERNAL_INPUT_OPENINGS.some((opening) => text.startsWith(opening)) ||
 		((/^[^\n]+ (finished|failed)\. Its final summary is below:\n\n/.test(
 			text,
 		) ||
