@@ -159,6 +159,7 @@ export async function routeTurnBoxVm(
 	if (body === undefined) return refuse("bad-request", 413);
 	if (body === null) return refuse("bad-request", 400);
 	const log = deps.log ?? ((m, d) => console.warn(m, d));
+	const startedAt = Date.now();
 	try {
 		// The three checks read only what the grant names, so they go together
 		// (each is a database round trip); they are still answered in this order.
@@ -182,7 +183,12 @@ export async function routeTurnBoxVm(
 		if (path === TURN_BOX_VM_PATHS.ensure) {
 			const input = vmEnsureRequest.safeParse(body);
 			if (!input.success) return refuse("bad-request", 400);
-			return await ensure(deps, turn, input.data);
+			return await ensure(
+				deps,
+				turn,
+				input.data,
+				ensureTiming(turn, startedAt),
+			);
 		}
 		// pause and op act on the VM the chat holds now, nothing else.
 		const input = (
@@ -214,8 +220,10 @@ async function ensure(
 	deps: TurnBoxVmRouteDeps,
 	turn: ApiTurn,
 	input: z.infer<typeof vmEnsureRequest>,
+	timing: EnsureTiming,
 ): Promise<Response> {
 	const { vm } = deps;
+	timing.mark("checked");
 	// Runtime secrets: the box's VM token could read them (the identity runs
 	// as the Linux user that owns the env file), so tools stay off the box
 	// unless the owner allows it, as for the Claude runner. Admission is read
@@ -237,6 +245,7 @@ async function ensure(
 	};
 	if (secrets && !vm.allowRuntimeSecrets())
 		return (await handOff("secrets")) ?? refuse("secrets", 403);
+	timing.mark("admitted");
 	if (!admitted.ok)
 		return refuse("admission", 429, {
 			reason: admitted.reason,
@@ -277,6 +286,7 @@ async function ensure(
 	try {
 		vmId = await vm.prepare(turn, {
 			onRunning: (running) => {
+				timing.mark("running");
 				early ??= grantFor(running);
 			},
 		});
@@ -286,9 +296,12 @@ async function ensure(
 		await early?.catch(() => undefined);
 		throw error;
 	}
+	timing.mark("prepared");
 	let decided = await (early ?? grantFor(vmId));
 	// The VM was replaced after it first ran: the grant is for the new one.
 	if (decided.vm !== vmId) decided = await grantFor(vmId);
+	timing.mark("granted");
+	timing.write();
 	if ("kept" in decided)
 		return reply(vmEnsureResponse.parse({ vm: vmId, grant: null }));
 	const granted = decided.granted;
@@ -307,6 +320,25 @@ async function ensure(
 			},
 		}),
 	);
+}
+
+type EnsureTiming = ReturnType<typeof ensureTiming>;
+
+/**
+ * One log line per vm/ensure (`box-vm-ensure`): ms from the request's start
+ * to each phase it reached, so the box path's workspace time can be split
+ * on a deployed edge. The turn id and phase names only.
+ */
+function ensureTiming(turn: ApiTurn, startedAt: number) {
+	const phases: Record<string, number> = {};
+	return {
+		mark(phase: "checked" | "admitted" | "running" | "prepared" | "granted") {
+			phases[phase] ??= Date.now() - startedAt;
+		},
+		write() {
+			console.info("box-vm-ensure", JSON.stringify({ turn: turn.id, phases }));
+		},
+	};
 }
 
 /** The turn the grant names, for the checks that need only who it is. */
