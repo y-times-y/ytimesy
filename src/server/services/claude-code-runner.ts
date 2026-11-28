@@ -1162,10 +1162,13 @@ async function launchRun(
 	const { shell } = input;
 	if (run > 50)
 		throw new ClaudeCodeRunFailure("this turn ran Claude Code too many times.");
-	await input.beforeLaunch?.();
 	const runDirectory = `${turnDirectory}/${run}`;
-	// Independent of each other: the SDK check and probing the machine for
-	// the chat's session each cost a round trip, the grant none.
+	// Independent of each other: the runner's own check before a launch (its
+	// disk), the SDK check and probing the machine for the chat's session each
+	// cost a round trip, the grant none. Nothing launches until all are done,
+	// so a refused check still means no run.
+	const checking = input.beforeLaunch?.();
+	checking?.catch(() => {});
 	const [sdk, resumeId, grant] = await Promise.all([
 		ensureClaudeAgentSdk({
 			shell,
@@ -1186,6 +1189,7 @@ async function launchRun(
 					turnId: input.turnId,
 				}),
 	]);
+	await checking;
 	if (sdk === "pending") return { pending: true };
 	const request = claudeCodePrompt(input.messages, Boolean(resumeId));
 	if (!request.trim()) return null;
