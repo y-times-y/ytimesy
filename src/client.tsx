@@ -2,6 +2,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { hydrateStart } from "@tanstack/react-start/client";
 import { StrictMode, startTransition } from "react";
 import { hydrateRoot } from "react-dom/client";
+import { startHeapWatch } from "./features/app/heap-watch";
 import { readyToHydrate } from "./features/app/hydration-ready";
 import {
 	recoverFromStaleChunks,
@@ -24,4 +25,5 @@ void hydrateStart().then(async (router) => {
 		);
 	});
 	watchForNewBuild(router);
+	startHeapWatch();
 });
