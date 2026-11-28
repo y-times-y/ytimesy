@@ -315,8 +315,15 @@ export type RateLimitClass =
  */
 export function rateLimitClass(detail: string): RateLimitClass {
 	// Not an account limit: the provider's hosts are full ("server is at
-	// capacity; try again shortly", 429 TOO_MANY_REQUESTS, 2026-11-26).
-	if (/at capacity|try again shortly/i.test(detail)) return "provider-capacity";
+	// capacity; try again shortly", 429 TOO_MANY_REQUESTS, 2026-11-26; and
+	// "infrastructure overloaded: VM start capacity queue wait expired", 429
+	// INFRASTRUCTURE_OVERLOADED on /start, all 126 hits of 2026-11-28).
+	if (
+		/at capacity|try again shortly|INFRASTRUCTURE_OVERLOADED|infrastructure overloaded|start capacity queue/i.test(
+			detail,
+		)
+	)
+		return "provider-capacity";
 	if (/limit of \d+ VMs|at its VM limit|concurrent|running VMs?/i.test(detail))
 		return "running-vm-cap";
 	if (/storage/i.test(detail)) return "storage";
