@@ -1140,6 +1140,23 @@ describe("Claude Code runner", () => {
 		expect(refused.launched).toEqual([]);
 	});
 
+	it("asks before launching beside the SDK check and the session restore (one round trip less)", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, success);
+		vm.status = "0";
+		let sdkCheckedMeanwhile = false;
+		const beforeLaunch = vi.fn(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			sdkCheckedMeanwhile = vm.shell.mock.calls.some(([command]) =>
+				String(command).includes(CLAUDE_AGENT_SDK_MODULE),
+			);
+		});
+		await runClaudeCodeStep(input(vm, { beforeLaunch }));
+		expect(beforeLaunch).toHaveBeenCalledTimes(1);
+		expect(sdkCheckedMeanwhile).toBe(true);
+		expect(vm.launched).toHaveLength(1);
+	});
+
 	it("on the chat's own machine saves the session only when the run ends", async () => {
 		const vm = new FakeVm();
 		vm.emit(init);
