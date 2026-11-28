@@ -128,8 +128,8 @@ user stop-button or worker-loss recovery drill.
   Reproduce with `REALTIME_MODEL_PROOF=1 node --env-file=.env --import tsx
   scripts/prove-realtime-model-turn.ts`; this explicitly runs subscription inference.
 
-Reproduce with `scripts/deploy-realtime-development.ts --apply`,
-`pnpm worker:vm`, then `scripts/prove-realtime-development.ts --worker`. These need the
+Deploy the realtime Worker with `node --import tsx scripts/infra.ts deploy cloudflare --stage development`
+and apply migrations with `pnpm db:migrate --apply`, then run `scripts/prove-realtime-development.ts --worker`. These need the
 existing server environment and appropriate deployment authorization; they do not
 authorize production changes. Signing secrets are never in source or browser payloads.
 
