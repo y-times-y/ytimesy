@@ -14,7 +14,10 @@ import type { AgentTaskAccess, AgentTaskPlacement } from "#/domain/agent-task";
 import { failureMessage, workspaceLooksGone } from "#/domain/failure-message";
 import { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import { listedModelPreferenceFromSessions } from "#/domain/listed-model";
-import { machineStartAbandoned } from "#/domain/machine-replacement";
+import {
+	MACHINE_START_OVERLOAD_ABANDON_WINDOW_MS,
+	machineStartAbandoned,
+} from "#/domain/machine-replacement";
 import type { MachineSizeId } from "#/domain/machine-size";
 import { sessionTitleFromText } from "#/domain/session-item";
 import { sharesParentMachine } from "#/domain/subagent";
@@ -36,6 +39,7 @@ import {
 	reusableEmptyChat,
 	saveAgentSessionProviderRef,
 	selectAgentSessionHarness,
+	swapAgentSessionProviderRef,
 } from "#/server/adapters/agent-sessions";
 import { projectMachineSize } from "#/server/adapters/project-machine-size";
 import { projectNetworkPolicy } from "#/server/adapters/project-network-policy";
@@ -53,9 +57,15 @@ import {
 import { conversationForkPending } from "../adapters/conversation-fork";
 import {
 	machineBudgetSpent,
+	machineStartOverloaded,
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
+import { recordInterruption } from "../adapters/interruption-events";
 import { prewarmedMachine } from "../adapters/machine-prewarm";
+import {
+	acquireReplacementSlot,
+	releaseReplacementSlot,
+} from "../adapters/machine-replacement-slots";
 import { readWakeFailureStreak } from "../adapters/machine-wake-failures";
 import { purgeConversationState } from "../adapters/realtime-delivery";
 import { markFreshChatMachine } from "../adapters/setup-catch-up";
@@ -420,10 +430,19 @@ export async function bindAgentSessionMachine(
 			if (machineBudgetSpent(cause)) return true;
 			if (!machineStartUnstartable(cause)) return false;
 			const streak = await readWakeFailureStreak(vmId);
+			// The provider's start queue already waited for this VM: one
+			// exhausted ladder is enough, a new VM may land on a freer host.
+			const overloaded = machineStartOverloaded(cause);
 			return machineStartAbandoned({
 				firstFailureAt: streak?.firstAt ?? null,
 				failures: streak?.failures,
 				now: new Date(),
+				...(overloaded
+					? {
+							windowMs: MACHINE_START_OVERLOAD_ABANDON_WINDOW_MS,
+							minFailures: 1,
+						}
+					: {}),
 			});
 		},
 		workspaceId: workspace.id,
@@ -446,6 +465,17 @@ export async function bindAgentSessionMachine(
 			saveAgentSessionProviderRef(session.id, providerRef).then(
 				() => undefined,
 			),
+		swapSessionProviderRef: (from, to) =>
+			swapAgentSessionProviderRef(session.id, from, to),
+		replacementSlot: {
+			acquire: async () => {
+				const holder = `${session.id}:${Date.now()}`;
+				const slot = await acquireReplacementSlot(holder);
+				return slot === null
+					? null
+					: () => releaseReplacementSlot(slot, holder);
+			},
+		},
 		freshBoot: {
 			snapshotId: workspaceBootSnapshotId,
 			record: () => markFreshChatMachine(session.id),
@@ -725,6 +755,15 @@ export async function executeSessionMachinePlan(input: {
 	readonly templateProviderRef: string | null;
 	readonly saveTemplateSnapshot: (snapshotId: string) => Promise<void>;
 	readonly saveSessionProviderRef: (providerRef: string) => Promise<void>;
+	/** Atomic: true only for the caller that still sees `from` as the chat's machine. */
+	readonly swapSessionProviderRef?: (
+		from: string,
+		to: string,
+	) => Promise<boolean>;
+	/** A small limit on replacement machines made at once across isolates. */
+	readonly replacementSlot?: {
+		readonly acquire: () => Promise<(() => Promise<void>) | null>;
+	};
 	readonly wait?: (ms: number) => Promise<void>;
 	/**
 	 * A chat whose project has no template yet: the image it boots from, and
@@ -819,17 +858,46 @@ export async function executeSessionMachinePlan(input: {
 							plan.providerRef,
 						)
 					: nextAgentSessionMachineSlug(input.sessionId, null);
-				const replacement = await copyAgentSessionFromTemplate(
-					input,
-					snapshotId,
-					slug,
-				);
+				const releaseSlot = input.replacementSlot
+					? await input.replacementSlot.acquire()
+					: async () => undefined;
+				// All slots busy: keep waiting on the old VM (the caller's retry),
+				// never a burst of creates against an overloaded provider.
+				if (!releaseSlot) throw cause;
+				let replacement: string;
+				try {
+					replacement = await copyAgentSessionFromTemplate(
+						input,
+						snapshotId,
+						slug,
+					);
+				} finally {
+					await releaseSlot();
+				}
 				await input.machines.rebindRetainedSession?.(
 					input.sessionId,
 					plan.providerRef,
 					replacement,
 				);
-				await input.saveSessionProviderRef(replacement);
+				if (input.swapSessionProviderRef) {
+					const swapped = await input.swapSessionProviderRef(
+						plan.providerRef,
+						replacement,
+					);
+					if (!swapped)
+						// Another turn replaced it first (the same slug, so the same
+						// copy, or a newer one): this turn binds again on its retry.
+						throw new Error(
+							"This chat's machine was just replaced by another turn; retrying.",
+						);
+				} else await input.saveSessionProviderRef(replacement);
+				void recordInterruption({
+					kind: "machine.start_fallback",
+					sessionId: input.sessionId,
+					cause: "replace-unstartable (provider start queue overloaded)",
+					recovered: true,
+					userVisible: false,
+				}).catch(() => undefined);
 				await resetCopiedSessionScratch(input.machines, replacement);
 				return {
 					providerRef: replacement,
