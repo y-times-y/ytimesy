@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
 import {
 	MACHINE_START_ABANDON_WINDOW_MS,
+	MACHINE_START_OVERLOAD_ABANDON_WINDOW_MS,
 	machineStartAbandoned,
 } from "#/domain/machine-replacement";
-import { machineStartUnstartable } from "../adapters/freestyle/machine-failure.ts";
+import {
+	machineStartOverloaded,
+	machineStartUnstartable,
+} from "../adapters/freestyle/machine-failure.ts";
 import { executeSessionMachinePlan } from "./agent-session-machine.ts";
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
@@ -230,5 +234,79 @@ describe("a deleted VM with no checkpoint", () => {
 		} as never);
 		expect(result.planKind).toBe("recover-read-only");
 		expect(saved).toEqual([result.providerRef]);
+	});
+});
+
+describe("provider start-queue overload", () => {
+	const OVERLOADED = Object.assign(new Error("Workspace VM did not start."), {
+		detail:
+			"FreestyleApiError 429 INFRASTRUCTURE_OVERLOADED /v5/vms/vm-x/start: infrastructure overloaded: VM start capacity queue wait expired",
+	});
+
+	it("counts as a VM that cannot start, and is recognised as an overload", () => {
+		expect(machineStartUnstartable(OVERLOADED)).toBe(true);
+		expect(machineStartOverloaded(OVERLOADED)).toBe(true);
+		expect(machineStartOverloaded(STUCK)).toBe(false);
+	});
+
+	it("is abandoned after one exhausted ladder over 45 s, not a two-minute streak", () => {
+		const input = {
+			firstFailureAt: new Date(0),
+			failures: 1,
+			windowMs: MACHINE_START_OVERLOAD_ABANDON_WINDOW_MS,
+			minFailures: 1,
+		};
+		expect(machineStartAbandoned({ ...input, now: new Date(44_999) })).toBe(
+			false,
+		);
+		expect(machineStartAbandoned({ ...input, now: new Date(45_000) })).toBe(
+			true,
+		);
+	});
+
+	it("makes no replacement while every shared slot is busy: the old VM keeps retrying", async () => {
+		const f = fleet();
+		await expect(
+			executeSessionMachinePlan(
+				f.input(START + WINDOW, {
+					replacementSlot: { acquire: async () => null },
+				}),
+			),
+		).rejects.toBe(STUCK);
+		expect(f.calls.provisioned).toEqual([]);
+		expect(f.calls.saved).toEqual([]);
+	});
+
+	it("releases its slot whether the copy succeeds or fails", async () => {
+		const f = fleet();
+		let released = 0;
+		await executeSessionMachinePlan(
+			f.input(START + WINDOW, {
+				replacementSlot: {
+					acquire: async () => async () => {
+						released += 1;
+					},
+				},
+			}),
+		);
+		expect(released).toBe(1);
+	});
+
+	it("swaps the chat's machine atomically: a turn that lost the race saves nothing", async () => {
+		const f = fleet();
+		const swaps: string[] = [];
+		await expect(
+			executeSessionMachinePlan(
+				f.input(START + WINDOW, {
+					swapSessionProviderRef: async (from: string, to: string) => {
+						swaps.push(`${from}>${to}`);
+						return false;
+					},
+				}),
+			),
+		).rejects.toThrow(/just replaced by another turn/);
+		expect(swaps).toEqual(["stuck-vm>vm-for-ytimesy-ag-1111111122223333-r2"]);
+		expect(f.calls.saved).toEqual([]);
+		expect(f.calls.destroyed).toEqual([]);
 	});
 });

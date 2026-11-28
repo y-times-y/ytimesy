@@ -1433,6 +1433,24 @@ export async function saveAgentSessionProviderRef(
 	return toSession(result.rows[0]);
 }
 
+/**
+ * Compare-and-swap of a chat's machine: only the caller that still sees `from`
+ * wins, so two turns replacing the same unstartable VM can never leave a chat
+ * owned by two machines. Returns whether this call made the swap.
+ */
+export async function swapAgentSessionProviderRef(
+	sessionId: string,
+	from: string,
+	to: string,
+) {
+	const result = await database().query(
+		`/* swapAgentSessionProviderRef */ update agent_session set provider_ref=$3, status='ready', updated_at=now()
+		 where id=$1 and provider_ref=$2 returning id`,
+		[sessionId, from, to],
+	);
+	return result.rows.length === 1;
+}
+
 export async function saveAgentSessionItems(
 	sessionId: string,
 	items: unknown,

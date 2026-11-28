@@ -38,7 +38,9 @@ const NOT_RUNNING_IN_TIME =
  * on another host, so these count toward replacing it.
  */
 const HOST_CANNOT_RUN_VM =
-	/started but is not answering|server is at capacity/i;
+	/started but is not answering|server is at capacity|INFRASTRUCTURE_OVERLOADED|start capacity queue/i;
+/** The provider's start queue gave up on this VM (2026-11-28: 126 hits, starts recovered only after minutes). */
+const START_QUEUE_OVERLOAD = /INFRASTRUCTURE_OVERLOADED|start capacity queue/i;
 const LEASE_BUSY = /another operation is updating this machine/i;
 const QUOTA =
 	/LIMIT_EXCEEDED|limit of \d+ VMs|at its VM limit|allowance for vcpu_time|memory_time has been used|compute allowance|workspace storage is nearly full/i;
@@ -458,4 +460,15 @@ export async function resumableMachineStart<T>(
 			await wait(delay);
 		}
 	}
+}
+
+/** Whether a failed start was the provider's start queue giving up (a new VM may land on a freer host). */
+export function machineStartOverloaded(error: unknown): boolean {
+	const detail =
+		error && typeof error === "object"
+			? String((error as { detail?: unknown }).detail ?? "")
+			: "";
+	return START_QUEUE_OVERLOAD.test(
+		`${error instanceof Error ? error.message : ""} ${detail}`,
+	);
 }
