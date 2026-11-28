@@ -6760,3 +6760,11 @@ body:has([data-new-version]) .usage-warning-banner {
 	color: var(--muted-foreground, rgb(128 128 128));
 	font-size: 0.875rem;
 }
+
+/* A message sent from this page that no server view holds yet (a few seconds). */
+.session-message-sending {
+	display: block;
+	margin-top: 0.25rem;
+	color: var(--muted-foreground, rgb(128 128 128));
+	font-size: 0.75rem;
+}
