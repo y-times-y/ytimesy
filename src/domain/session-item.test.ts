@@ -8,10 +8,12 @@ import {
 	fileChangesFromSessionItems,
 	isQueuedUserMessage,
 	isTurnRunning,
+	itemsKeepingSends,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
 	type SessionItem,
+	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
@@ -686,4 +688,44 @@ it("keeps a released held message shown until the transcript holds it, never twi
 	expect(messageDelivered(delivered, "m")).toBe(true);
 	// A message taken back here stays gone.
 	expect(itemsKeepingMessageInFlight([], [], "m")).toEqual([]);
+});
+
+describe("a repeated message is matched by its client id, never by its words", () => {
+	const now = 1_800_000_000_000;
+	const person = (id: string, text: string, at: number): SessionItem => ({
+		kind: "userMessage",
+		id: SessionItemId(id),
+		text,
+		timing: { startedAt: at },
+	});
+	const reply = (id: string): SessionItem => ({
+		kind: "agentMessage",
+		id: SessionItemId(id),
+		text: "an answer",
+	});
+
+	it("a new 'ok' sent seconds after an earlier 'ok' is not taken as already held", () => {
+		const first = person("srv1", "ok", now - 3_000);
+		const second = person("m2", "ok", now);
+		const sends = [{ id: "m2", text: "ok", sentAt: now }];
+		const kept = itemsKeepingSends(
+			[reply("r0"), first, second],
+			[reply("r0"), first],
+			sends,
+			now,
+		);
+		expect(kept.map((item) => item.id)).toEqual(["r0", "srv1", "m2"]);
+	});
+
+	it("a send is confirmed only by a view that holds its own id", () => {
+		const first = person("srv1", "continue", now - 2_000);
+		const sends = [{ id: "m2", text: "continue", sentAt: now }];
+		expect(
+			sendsAfterView(sends, [reply("r0"), first], now)[0]?.confirmedAt,
+		).toBeUndefined();
+		const held = person("m2", "continue", now);
+		expect(
+			sendsAfterView(sends, [reply("r0"), first, held], now)[0]?.confirmedAt,
+		).toBe(now);
+	});
 });

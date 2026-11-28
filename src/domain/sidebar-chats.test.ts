@@ -25,6 +25,7 @@ import {
 	sidebarChatsEmptyCopy,
 	sidebarIsPinnedInStorage,
 	sidebarPinnedStorageValue,
+	sidebarStatusGroup,
 	toggleCollapsedProjectIds,
 	togglePinnedChatIds,
 	unsentSendReturnsHere,
@@ -699,5 +700,31 @@ describe("chats holding a message for setup", () => {
 		expect(sidebarStatusGroup({ running: false, waitsForSetup: true })).toBe(
 			"working",
 		);
+	});
+});
+
+describe("a thread that has not run yet is Working, never Recently finished", () => {
+	it("created, queued or starting (no turn running yet) is working from the first paint", () => {
+		expect(sidebarStatusGroup({ running: false, starting: true })).toBe(
+			"working",
+		);
+	});
+	it("a thread that finished stays finished, and one that waits on the person still needs them", () => {
+		expect(sidebarStatusGroup({ running: false })).toBe("done");
+		expect(sidebarStatusGroup({ running: false, waitingOn: "question" })).toBe(
+			"needs-you",
+		);
+		expect(
+			sidebarStatusGroup({ running: false, starting: false, waitingOn: null }),
+		).toBe("done");
+	});
+	it("a starting thread that already asks the person is still Needs you", () => {
+		expect(
+			sidebarStatusGroup({
+				running: false,
+				starting: true,
+				waitingOn: "question",
+			}),
+		).toBe("needs-you");
 	});
 });
