@@ -1047,3 +1047,23 @@ describe("the person's message is always in the Super agent's transcript", () =>
 		expect(html).toContain("tell ");
 	});
 });
+
+describe("a message still being sent", () => {
+	it("shows a subtle Sending… note until a view holds it, and not once it does", () => {
+		const sending: SessionItem = {
+			kind: "userMessage",
+			id: SessionItemId("m1"),
+			text: "my message",
+			sending: true,
+		};
+		const shown = render([sending], "running");
+		expect(shown).toContain("my message");
+		expect(shown).toContain("Sending…");
+		const { sending: _flag, ...confirmed } = sending as typeof sending & {
+			sending?: true;
+		};
+		expect(render([confirmed as SessionItem], "running")).not.toContain(
+			"Sending…",
+		);
+	});
+});

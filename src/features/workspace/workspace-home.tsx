@@ -80,6 +80,7 @@ import {
 	safeAttachmentName,
 } from "#/domain/message-attachment";
 import { openChatCookie } from "#/domain/open-chat-cookie";
+import { reconcileOpenView } from "#/domain/open-view-reconcile";
 import {
 	projectSetupChat,
 	setupComposerPlaceholder,
@@ -108,19 +109,19 @@ import {
 	fileChangesFromSessionItems,
 	heldForSetupMessage,
 	isTurnRunning,
-	itemsKeepingFreshSend,
-	itemsKeepingMessageInFlight,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
 	messageDelivered,
+	SENDING_AFTER_MS,
+	type SendRecord,
 	type SessionTurnStatus,
+	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
-	sessionViewShouldReplaceOpenTurn,
 	sessionWithoutFailedSend,
 } from "#/domain/session-item";
 import {
@@ -970,6 +971,8 @@ export function WorkspaceHome({
 	const sessionViews = useRef(new Map<string, PublicCodexSession>());
 	/** Chats running in the background: their views stay (rememberView). */
 	const keepViewIds = useRef<readonly string[]>([]);
+	/** What this page sent that no server view is known to hold yet (session-item.ts). */
+	const sendsRef = useRef<SendRecord[]>([]);
 	/** Held views that came from the browser's cache, not yet read again. */
 	const restoredChats = useRef(new Set<string>());
 	/** The epoch whose open chat has shown a server view (a cached one then stays out). */
@@ -1121,68 +1124,35 @@ export function WorkspaceHome({
 			}
 			serverViewEpoch.current = epoch;
 			setSession((current) => {
-				if (
-					next.turnStatus === "running" &&
-					progressIsFresh(liveProgress.current, next.agentSessionId, Date.now())
-				)
-					next = {
-						...next,
-						items: current.items,
-						hasOlderItems: current.hasOlderItems,
-					};
-				// The server sends the chat's last turns; older ones read stay above.
-				next = withEarlierPages(current, next);
-				// A view from before the stop settled must not bring the stopped turn back.
-				if (
-					progressRevivesStoppedTurn({
-						stopRequested: Boolean(
-							next.agentSessionId &&
-								stopRequestedFor.current === next.agentSessionId,
+				// Confirmed by what the server's view held (not by what is shown).
+				const serverItems = next.items;
+				const reconciled = reconcileOpenView({
+					current,
+					received: next,
+					sends: sendsRef.current,
+					progressFresh:
+						next.turnStatus === "running" &&
+						progressIsFresh(
+							liveProgress.current,
+							next.agentSessionId,
+							Date.now(),
 						),
-						current: current.items,
-						next: next.items,
-						nextStatus: next.turnStatus,
-					})
-				)
-					return current;
-				const awaited = awaitedHeldRef.current;
-				if (
-					awaited &&
-					awaited.chatId === next.agentSessionId &&
-					current.agentSessionId === next.agentSessionId
-				)
-					next = {
-						...next,
-						items: [
-							...itemsKeepingMessageInFlight(
-								current.items,
-								next.items,
-								awaited.messageId,
-							),
-						],
-					};
-				// What the person just sent stays shown until a view holds it.
-				if (
-					next.agentSessionId &&
-					current.agentSessionId === next.agentSessionId
-				) {
-					const kept = itemsKeepingFreshSend(current.items, next.items);
-					if (kept !== next.items) next = { ...next, items: [...kept] };
-				}
-				if (
-					!sessionViewShouldReplaceOpenTurn({
-						currentStatus: current.turnStatus,
-						nextStatus: next.turnStatus,
-						currentItems: current.items,
-						nextItems: next.items,
-						stopRequested: Boolean(
-							next.agentSessionId &&
-								stopRequestedFor.current === next.agentSessionId,
-						),
-					})
-				) {
-					return current;
-				}
+					stopRequested: Boolean(
+						next.agentSessionId &&
+							stopRequestedFor.current === next.agentSessionId,
+					),
+					awaitedHeldMessageId:
+						awaitedHeldRef.current?.chatId === next.agentSessionId
+							? awaitedHeldRef.current?.messageId
+							: undefined,
+				});
+				sendsRef.current = sendsAfterView(
+					sendsRef.current,
+					serverItems,
+					Date.now(),
+				);
+				if (!reconciled) return current;
+				next = reconciled;
 				rememberSessionView(next);
 				if (next.agentSessionId) setSelectedSessionId(next.agentSessionId);
 				const provider = connectedProviderId(next.connection);
@@ -3253,6 +3223,9 @@ export function WorkspaceHome({
 	function abandonSend(pending: PendingSend, message: string | null) {
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		if (message) toast.error(message);
+		sendsRef.current = sendsRef.current.filter(
+			(send) => send.id !== pending.messageId,
+		);
 		// Keyed by the message id, so it only touches a view that still shows
 		// this send: its "Thinking" never outlives the send, even if the chat
 		// was reselected meanwhile.
@@ -3348,6 +3321,33 @@ export function WorkspaceHome({
 		);
 	}
 
+	/**
+	 * Remembers a message just shown as sent, so no server view takes it off
+	 * the screen before one holds it. Unconfirmed after a few seconds it shows
+	 * a subtle "Sending…" and the chat is read once more.
+	 */
+	function registerSend(pending: PendingSend) {
+		sendsRef.current = [
+			...sendsRef.current.filter((send) => send.id !== pending.messageId),
+			{ id: pending.messageId, text: pending.text, sentAt: Date.now() },
+		];
+		window.setTimeout(() => {
+			const record = sendsRef.current.find(
+				(send) => send.id === pending.messageId,
+			);
+			if (!record || record.confirmedAt !== undefined) return;
+			setSession((current) => ({
+				...current,
+				items: current.items.map((item) =>
+					item.kind === "userMessage" && item.id === pending.messageId
+						? { ...item, sending: true as const }
+						: item,
+				),
+			}));
+			refetchOpenSession.current();
+		}, SENDING_AFTER_MS + 250);
+	}
+
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		const { epoch, scope, chatId } = pending;
@@ -3361,6 +3361,7 @@ export function WorkspaceHome({
 					excludedIds: view.blockedListedModelIds,
 				});
 			if (!resolvedModel) throw new Error("Select a model before sending.");
+			if (epoch === sessionEpoch.current) registerSend(pending);
 			if (epoch === sessionEpoch.current && pending.heldForSetup) {
 				// Shown held at once; no turn starts until the environment is ready.
 				setSession((current) => ({
