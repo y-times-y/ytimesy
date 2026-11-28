@@ -1,4 +1,8 @@
-import { INTERNAL_EVENT_PREFIX } from "#/domain/child-task-activity";
+import {
+	INTERNAL_EVENT_NAME,
+	INTERNAL_EVENT_PREFIX,
+	INTERNAL_INPUT_OPENINGS,
+} from "#/domain/child-task-activity";
 import {
 	TRANSCRIPT_PAGE_ANCHOR_ITEMS,
 	TRANSCRIPT_PAGE_BYTES,
@@ -22,7 +26,13 @@ import {
 export function hiddenWakeStartSql(row = "i") {
 	const text = `${row}.item->>'text'`;
 	const prefix = INTERNAL_EVENT_PREFIX.replace(/'/g, "''");
+	const quote = (value: string) => value.replace(/'/g, "''");
+	const openings = INTERNAL_INPUT_OPENINGS.map(
+		(opening) => `${text} like '${quote(opening)}%'`,
+	).join("\n	 or ");
 	return `(${row}.kind='userMessage' and (${text} like '${prefix}%'
+	 or ${text} like '${quote(INTERNAL_EVENT_NAME)}%'
+	 or ${openings}
 	 or ((${text} ~ E'^[^\\n]+ (finished|failed)\\\\. Its final summary is below:\\n\\n'
 	   or ${text} ~ E'^[^\\n]+ is blocked and needs your decision:\\n\\n')
 	  and (${text} like '%Inspect its evidence and diff before accepting or publishing the result.'
