@@ -334,6 +334,8 @@ describe("secret redaction (cb9e5d23, 20f03eff)", () => {
 				),
 				body(3),
 				(name, value) => {
+					// A value that is part of the field name would survive in the name.
+					fc.pre(!`${name}[redacted]ok`.includes(value));
 					expect(
 						redactSecrets(`https://x.test/p?${name}=${value}&ok=1`),
 					).not.toContain(value);
@@ -348,6 +350,8 @@ describe("secret redaction (cb9e5d23, 20f03eff)", () => {
 				fc.constantFrom("code", "key", "signature", "state", "sig"),
 				body(3),
 				(name, value) => {
+					// A value that is part of the field name would survive in the name.
+					fc.pre(!`${name}[redacted]ok`.includes(value));
 					expect(
 						redactSecrets(`https://x.test/p?${name}=${value}&ok=1`),
 					).not.toContain(value);
