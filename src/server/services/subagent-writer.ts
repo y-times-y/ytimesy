@@ -11,7 +11,6 @@ import {
 } from "#/domain/subagent";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import {
-	MANAGED_GIT,
 	MANAGED_GIT_TRAILER,
 	managedGitSetupCommand,
 } from "../adapters/managed-git-identity";
@@ -31,17 +30,21 @@ const MAX_BUNDLE_BASE64 = 24_000_000;
 
 /**
  * Run in the fresh fork: commit what the parent had (uncommitted work
- * included). Repair legacy identity in the copied checkout only; the
- * parent's Git configuration is never touched.
+ * included). The fork is a copy of the parent's disk, so it already carries
+ * the parent's managed identity (the user as author, the hooks that check
+ * it): commits are made with that configured identity, never with a bot
+ * override the hooks would refuse. Only a copied checkout without the
+ * managed hooks (legacy) is set up; the parent's own Git configuration is
+ * never touched.
  */
 export function forkBaseScript(cwd: string) {
 	return [
 		"set -e",
 		`cd ${quote(cwd)}`,
-		managedGitSetupCommand(cwd),
+		`case "$(git config --local core.hooksPath)" in */ytimesy-hooks) ;; *) ${managedGitSetupCommand(cwd)} ;; esac`,
 		"parent_head=$(git rev-parse HEAD)",
 		"git add -A",
-		`${MANAGED_GIT} commit -q --allow-empty -m "ytimesy fork base" --trailer ${quote(MANAGED_GIT_TRAILER)}`,
+		`git commit -q --allow-empty -m "ytimesy fork base" --trailer ${quote(MANAGED_GIT_TRAILER)}`,
 		'echo "$parent_head $(git rev-parse HEAD)"',
 	].join("\n");
 }
@@ -109,7 +112,10 @@ export function writerPatchExclusions(
 	);
 }
 
-/** Run in the fork at the end: auto-commit, then write the patch, stats and bundle. */
+/**
+ * Run in the fork at the end: auto-commit with the checkout's configured
+ * (managed) identity, then write the patch, stats and bundle.
+ */
 export function writerExportScript(input: {
 	readonly cwd: string;
 	readonly label: string;
@@ -130,7 +136,7 @@ export function writerExportScript(input: {
 					`rm -f ${quote(input.excludeFile)}`,
 				]
 			: []),
-		`if ! git diff --cached --quiet; then ${MANAGED_GIT} commit -q -m ${quote(`wip (ytimesy agent ${input.label})`)} --trailer ${quote(MANAGED_GIT_TRAILER)}; fi`,
+		`if ! git diff --cached --quiet; then git commit -q -m ${quote(`wip (ytimesy agent ${input.label})`)} --trailer ${quote(MANAGED_GIT_TRAILER)}; fi`,
 		`rm -rf ${out} && mkdir -p ${out}`,
 		`git diff --binary ${input.base} HEAD > ${out}/patch`,
 		`git diff --numstat ${input.base} HEAD > ${out}/numstat`,
