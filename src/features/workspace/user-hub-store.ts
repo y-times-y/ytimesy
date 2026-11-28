@@ -160,6 +160,9 @@ export function createUserHubStore() {
 	};
 	return {
 		connection: () => connection,
+		/** The hub's last pushed turn status for a chat, if it has told this page one. */
+		turnStatus: (chatId: string): SessionTurnStatus | undefined =>
+			memory.turns[chatId],
 		subscribe(listener: () => void) {
 			listeners.add(listener);
 			return () => {
