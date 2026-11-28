@@ -1584,17 +1584,37 @@ export async function reassignStrandedBoxTurns() {
 	return result.rowCount ?? 0;
 }
 
-export async function requeueInterruptedBoxTurns() {
-	await reassignStrandedBoxTurns().catch(() => 0);
-	const result = await database().query(
-		`update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
+/** A box turn whose box stopped renewing goes back to the queue (with its saved progress) while it has takeovers left. */
+const REQUEUE_STALE_BOX_TURNS_SQL = `update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
 		 where state='running' and executor='node' and not cancel_requested
-		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`,
-		[MAX_BOX_TURN_TAKEOVERS],
-	);
+		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`;
+
+/** A stopped turn whose executor died settles as stopped (see settleStoppedAbandonedTurns). */
+const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
+	 update api_turn set state='cancelled',updated_at=now()
+	 where state='running' and cancel_requested and heartbeat_at < now()-case when executor='durable-object'
+	  then interval '3 minutes' else interval '45 seconds' end
+	 returning session_id,id,state,created_at
+	) update agent_session s set turn_status='idle',updated_at=now()
+	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
+
+/** Every other running turn whose lease lapsed fails visibly. */
+const FAIL_STALE_TURNS_SQL = `with saved as (
+	 update api_turn set state='failed',updated_at=now()
+	 where state='running' and heartbeat_at < now()-case when executor='durable-object'
+	  then interval '3 minutes' else interval '45 seconds' end
+	 returning session_id,id,state,created_at
+	) update agent_session s set turn_status='failed',
+	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
+	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
+	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
+
+type RequeuedTurnRow = { id: string; session_id: string };
+
+async function reportRequeuedBoxTurns(rows: readonly RequeuedTurnRow[]) {
 	// Another box resumes each of these from its saved progress.
 	await Promise.all(
-		result.rows.map((row: { id: string; session_id: string }) =>
+		rows.map((row) =>
 			reportInterruption({
 				kind: "lease-takeover",
 				turnId: row.id,
@@ -1605,27 +1625,12 @@ export async function requeueInterruptedBoxTurns() {
 			}),
 		),
 	);
-	return result.rowCount ?? 0;
 }
 
-/**
- * A turn the user asked to stop whose executor then died (its box or object
- * stopped heartbeating) settles as stopped: nothing is left to finish it, the
- * stop was what the user wanted, and the takeover above skips it. It used to
- * fall through to the failure below and show "The worker disconnected"
- * (production 2026-11-25 19:37, three turns). The chat's queued messages run.
- */
-export async function settleStoppedAbandonedTurns() {
-	const result = await database().query<SettledTurnRow>(`with saved as (
-	 update api_turn set state='cancelled',updated_at=now()
-	 where state='running' and cancel_requested and heartbeat_at < now()-case when executor='durable-object'
-	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
-	) update agent_session s set turn_status='idle',updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`);
-	captureSettledTurns(result.rows ?? []);
+async function reportStoppedAbandonedTurns(rows: readonly SettledTurnRow[]) {
+	captureSettledTurns(rows);
 	await Promise.all(
-		(result.rows ?? []).map((row) =>
+		rows.map((row) =>
 			reportInterruption({
 				kind: "turn-abandoned",
 				turnId: row.turn_id,
@@ -1637,7 +1642,7 @@ export async function settleStoppedAbandonedTurns() {
 		),
 	);
 	await noteTurnsSettledElsewhere(
-		(result.rows ?? []).map((row) => ({
+		rows.map((row) => ({
 			userId: row.user_id,
 			sessionId: row.session_id,
 			turnId: row.turn_id,
@@ -1646,32 +1651,97 @@ export async function settleStoppedAbandonedTurns() {
 	);
 }
 
-export async function expireApiTurnLeases() {
-	await requeueInterruptedBoxTurns();
-	await settleStoppedAbandonedTurns().catch(() => {});
-	const result = await database().query<SettledTurnRow>(`with saved as (
-	 update api_turn set state='failed',updated_at=now()
-	 where state='running' and heartbeat_at < now()-case when executor='durable-object'
-	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
-	) update agent_session s set turn_status='failed',
-	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
-	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`);
-	captureSettledTurns(result.rows ?? []);
-	await reportSettledInterruptions(result.rows ?? [], "lease-expired");
+async function reportFailedStaleTurns(rows: readonly SettledTurnRow[]) {
+	captureSettledTurns(rows);
+	await reportSettledInterruptions(rows, "lease-expired");
 	// No executor is left to tell the chat (its object or box stopped): the
 	// crew and the user's hub would show these turns working for good.
 	await noteTurnsSettledElsewhere(
-		(result.rows ?? []).map((row) => ({
+		rows.map((row) => ({
 			userId: row.user_id,
 			sessionId: row.session_id,
 			turnId: row.turn_id,
 			turnStatus: "failed" as const,
 		})),
 	);
+}
+
+export async function requeueInterruptedBoxTurns() {
+	await reassignStrandedBoxTurns().catch(() => 0);
+	const result = await database().query<RequeuedTurnRow>(
+		REQUEUE_STALE_BOX_TURNS_SQL,
+		[MAX_BOX_TURN_TAKEOVERS],
+	);
+	await reportRequeuedBoxTurns(result.rows);
+	return result.rowCount ?? 0;
+}
+
+/**
+ * A turn the user asked to stop whose executor then died (its box or object
+ * stopped heartbeating) settles as stopped: nothing is left to finish it, the
+ * stop was what the user wanted, and the takeover above skips it. It used to
+ * fall through to the failure below and show "The worker disconnected"
+ * (production 2026-11-25 19:37, three turns). The chat's queued messages run.
+ */
+export async function settleStoppedAbandonedTurns() {
+	const result = await database().query<SettledTurnRow>(
+		SETTLE_STOPPED_STALE_TURNS_SQL,
+	);
+	await reportStoppedAbandonedTurns(result.rows ?? []);
+}
+
+/**
+ * The requeue, the stop settlement and the failing update in one
+ * transaction, so all three judge staleness by the same now(). As three
+ * statements, a lease turning 45 s old between them was not requeued but
+ * failed ("The worker disconnected" for a turn with takeovers left), and a
+ * stopped turn was failed instead of settled. A failed stop settlement is
+ * rolled back to its savepoint alone, as before.
+ */
+async function sweepStaleLeasesInOneTransaction() {
+	const client = await database().connect();
+	let discard = false;
+	try {
+		await client.query("begin");
+		const requeued = await client.query<RequeuedTurnRow>(
+			REQUEUE_STALE_BOX_TURNS_SQL,
+			[MAX_BOX_TURN_TAKEOVERS],
+		);
+		await client.query("savepoint stopped_settlement");
+		let stopped: SettledTurnRow[] = [];
+		try {
+			stopped =
+				(await client.query<SettledTurnRow>(SETTLE_STOPPED_STALE_TURNS_SQL))
+					.rows ?? [];
+			await client.query("release savepoint stopped_settlement");
+		} catch {
+			await client.query("rollback to savepoint stopped_settlement");
+		}
+		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL);
+		await client.query("commit");
+		return {
+			requeued: requeued.rows ?? [],
+			stopped,
+			failed: failed.rows ?? [],
+		};
+	} catch (error) {
+		await client.query("rollback").catch(() => {
+			discard = true;
+		});
+		throw error;
+	} finally {
+		client.release(discard);
+	}
+}
+
+export async function expireApiTurnLeases() {
+	await reassignStrandedBoxTurns().catch(() => 0);
+	const swept = await sweepStaleLeasesInOneTransaction();
+	await reportRequeuedBoxTurns(swept.requeued);
+	await reportStoppedAbandonedTurns(swept.stopped).catch(() => {});
+	await reportFailedStaleTurns(swept.failed);
 	/** How many turns were abandoned, for the owner's alert. */
-	return result.rows?.length ?? 0;
+	return swept.failed.length;
 }
 
 /**
