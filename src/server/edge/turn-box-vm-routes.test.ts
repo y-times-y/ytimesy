@@ -517,6 +517,32 @@ describe("vm/* endpoints", () => {
 		expect(edge.state.identity).toBe("identity-2");
 	});
 
+	it("logs where a vm/ensure spent its time: phase names and milliseconds only", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => {});
+		const edge = await vmEdge({
+			prepare: async (hooks) => {
+				hooks?.onRunning?.("vm-1");
+				return "vm-1";
+			},
+		});
+		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, await edge.grant());
+		const lines = info.mock.calls.filter(([tag]) => tag === "box-vm-ensure");
+		expect(lines).toHaveLength(1);
+		const line = JSON.parse(lines[0][1] as string);
+		expect(line.turn).toBe(TURN.id);
+		expect(Object.keys(line.phases)).toEqual([
+			"checked",
+			"admitted",
+			"running",
+			"prepared",
+			"granted",
+		]);
+		for (const value of Object.values(line.phases))
+			expect(typeof value).toBe("number");
+		expect(JSON.stringify(line)).not.toContain("scoped-token");
+		info.mockRestore();
+	});
+
 	it("never sends the Freestyle account key to the box", async () => {
 		const edge = await vmEdge({ secrets: true, allowSecrets: true });
 		const token = await edge.grant();
