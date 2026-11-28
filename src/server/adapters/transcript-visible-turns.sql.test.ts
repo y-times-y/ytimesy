@@ -175,3 +175,29 @@ it("one long turn of the person still splits at the item limit (no wakes to anch
 	expect(ids(read)).not.toContain("p1");
 	expect(read?.hasOlderItems).toBe(true);
 });
+
+it("a wake body stored without its marker is still not a turn of the person", async () => {
+	const bareWake = (n: number): Stored => ({
+		kind: "userMessage",
+		id: `bare-${n}`,
+		text: "Something changed in this project's threads.\nSince your last report:\n- a thread finished.",
+	});
+	const id = await chat([
+		person("p1"),
+		reply("r1"),
+		bareWake(1),
+		reply("w1"),
+		bareWake(2),
+		reply("w2"),
+		bareWake(3),
+		reply("w3"),
+		person("p2"),
+		reply("r2"),
+		bareWake(4),
+		reply("w4"),
+	]);
+	// Two person turns are p2 and p1, whatever the unmarked wake notes between them.
+	const read = await openPageForOwner("alice", id);
+	expect(ids(read)).toContain("p1");
+	expect(ids(read)).toContain("p2");
+});

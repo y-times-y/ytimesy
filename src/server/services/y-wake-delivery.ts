@@ -1,3 +1,4 @@
+import { WAKE_OPENING_STEERED } from "#/domain/child-task-activity";
 import { parseClaudeCodeRouteId } from "#/domain/claude-code-route";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import type { WakeGate } from "./y-wake-gate";
@@ -27,8 +28,7 @@ export type WakeDeliveryDeps = {
 };
 
 /** What Y² reads when a wake arrives in the middle of its own turn. */
-export const STEERED_WAKE_NOTE =
-	"This arrived while you were working on your current reply. Fold it into that reply (do not restart, and do not repeat what you already said); if nothing here needs the person, carry on.";
+export const STEERED_WAKE_NOTE = `${WAKE_OPENING_STEERED} Fold it into that reply (do not restart, and do not repeat what you already said); if nothing here needs the person, carry on.`;
 
 /**
  * Delivers one wake to Y²'s chat. Idle: a new turn. Mid-turn on a route that
