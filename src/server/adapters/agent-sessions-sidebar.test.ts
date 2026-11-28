@@ -284,3 +284,28 @@ it("marks only opened, never-used chats as unused", async () => {
 		[handoff]: false,
 	});
 });
+
+it("lists a thread that has not run yet as starting, and one with a settled turn (or an old one) not", async () => {
+	const fresh = await chat("Fix the parser");
+	const queued = await chat("Add tests");
+	await db.query(
+		"insert into api_turn(id,session_id,state) values($1,$2,'queued')",
+		[randomUUID(), queued],
+	);
+	const finished = await chat("Old work");
+	await db.query(
+		"insert into api_turn(id,session_id,state) values($1,$2,'completed')",
+		[randomUUID(), finished],
+	);
+	const stale = await chat("Never ran");
+	await db.query(
+		"update agent_session set created_at=now() - interval '10 minutes' where id=$1",
+		[stale],
+	);
+	const rows = await listSidebarAgentSessions("alice", project);
+	const by = (id: string) => rows.find((row) => row.id === id);
+	expect(by(fresh)?.starting).toBe(true);
+	expect(by(queued)?.starting).toBe(true);
+	expect(by(finished)?.starting).toBeUndefined();
+	expect(by(stale)?.starting).toBeUndefined();
+});
