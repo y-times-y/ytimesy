@@ -51,15 +51,18 @@ export function createTurnBoxVmOps(
 		allowRuntimeSecrets: () => turnBoxSecretsAllowed(process.env),
 		currentVm: async (turn) =>
 			(await session(turn.user_id, turn.session_id))?.providerRef ?? null,
-		prepare: async (turn) => {
+		prepare: async (turn, hooks) => {
 			const owner = await session(turn.user_id, turn.session_id);
 			if (!owner) throw new Error("Task no longer exists.");
 			const machines = machinesForAgentSession(accountMachines(), owner);
+			const onRunning = hooks?.onRunning;
 			const ready = await scope(() =>
 				deferredApiTurnWorkspace(
 					machines,
 					{ ...owner, items: [] },
 					new AbortController().signal,
+					undefined,
+					onRunning ? { onRunning: (vm) => onRunning(vm) } : {},
 				)(),
 			);
 			return ready.vm;

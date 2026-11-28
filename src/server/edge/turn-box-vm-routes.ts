@@ -17,6 +17,7 @@ import {
 import type { ApiTurn } from "../adapters/api-turns";
 import {
 	type BoxToolIdentityStore,
+	type ClaudeBoxToolGrant,
 	grantClaudeBoxTools,
 	releaseClaudeBoxToolIdentity,
 } from "../services/claude-box-tool-grant";
@@ -35,9 +36,13 @@ export interface TurnBoxVmOps {
 	/**
 	 * The chat's workspace is started or resumed (existing admission-free
 	 * preparation: bind, resume, replace a lost VM, checkout setup) and its VM
-	 * id returned. Throws when the VM cannot start.
+	 * id returned. Throws when the VM cannot start. `onRunning` is told the
+	 * VM once it runs, before its checkout is prepared.
 	 */
-	prepare(turn: ApiTurn): Promise<string>;
+	prepare(
+		turn: ApiTurn,
+		hooks?: { readonly onRunning?: (vm: string) => void },
+	): Promise<string>;
 	/** The VM the chat is bound to now, without starting it; null: none. */
 	currentVm(turn: ApiTurn): Promise<string | null>;
 	/**
@@ -155,13 +160,18 @@ export async function routeTurnBoxVm(
 	if (body === null) return refuse("bad-request", 400);
 	const log = deps.log ?? ((m, d) => console.warn(m, d));
 	try {
-		const turn = await (deps.ops.loadOwnedIdentity
-			? deps.ops.loadOwnedIdentity(grant)
-			: deps.ops.loadOwned(grant));
+		// The three checks read only what the grant names, so they go together
+		// (each is a database round trip); they are still answered in this order.
+		const [turn, active, cancelled] = await Promise.all([
+			deps.ops.loadOwnedIdentity
+				? deps.ops.loadOwnedIdentity(grant)
+				: deps.ops.loadOwned(grant),
+			deps.ops.boxActive(grant.boxId),
+			deps.ops.cancelRequested(grantedTurn(grant)),
+		]);
 		if (!turn) return refuse("lease-lost", 409);
-		if (!(await deps.ops.boxActive(grant.boxId)))
-			return refuse("forbidden", 403);
-		if (await deps.ops.cancelRequested(turn)) {
+		if (!active) return refuse("forbidden", 403);
+		if (cancelled) {
 			await releaseTurnBoxVmIdentity(deps.vm, turn);
 			return refuse("cancelled", 409);
 		}
@@ -208,8 +218,12 @@ async function ensure(
 	const { vm } = deps;
 	// Runtime secrets: the box's VM token could read them (the identity runs
 	// as the Linux user that owns the env file), so tools stay off the box
-	// unless the owner allows it, as for the Claude runner.
-	const secrets = await vm.hasRuntimeSecrets(turn);
+	// unless the owner allows it, as for the Claude runner. Admission is read
+	// beside it (neither changes anything) and applied after it, as before.
+	const [secrets, admitted] = await Promise.all([
+		vm.hasRuntimeSecrets(turn),
+		vm.admit(turn),
+	]);
 	// A turn a box cannot run safely here goes to its chat's object, which
 	// redacts at the edge: the box hears its lease is gone and lets go.
 	const handOff = async (reason: string) => {
@@ -223,30 +237,61 @@ async function ensure(
 	};
 	if (secrets && !vm.allowRuntimeSecrets())
 		return (await handOff("secrets")) ?? refuse("secrets", 403);
-	const admitted = await vm.admit(turn);
 	if (!admitted.ok)
 		return refuse("admission", 429, {
 			reason: admitted.reason,
 			message: admitted.message,
 		});
+	const store = vm.identityStore(turn);
+	// The identity needs a running VM, not its checkout: it is minted as soon
+	// as the VM runs, beside the checkout (each was seconds of provider round
+	// trips on every box turn's first step). grantClaudeBoxTools first deletes
+	// the turn's earlier identity (a lost VM's, or a token the box lost), then
+	// mints for this VM only.
+	type Granting = Promise<
+		| { vm: string; kept: true }
+		| { vm: string; granted: ClaudeBoxToolGrant | null }
+	>;
+	const grantFor = (vmId: string): Granting =>
+		(async () => {
+			if (
+				!input.remint &&
+				input.knownVm === vmId &&
+				(await store.current()) !== null
+			)
+				return { vm: vmId, kept: true as const };
+			return {
+				vm: vmId,
+				granted: await grantClaudeBoxTools({
+					machines: vm.machines,
+					vm: WorkspaceId(vmId),
+					store,
+					redactOnVm: secrets,
+				}),
+			};
+		})();
+	let early: Granting | undefined;
 	// Start/resume (or replace a lost VM) first: an identity cannot, and this
 	// is also what resumes a VM the thinking pause froze.
-	const vmId = await vm.prepare(turn);
-	const store = vm.identityStore(turn);
-	if (
-		!input.remint &&
-		input.knownVm === vmId &&
-		(await store.current()) !== null
-	)
+	let vmId: string;
+	try {
+		vmId = await vm.prepare(turn, {
+			onRunning: (running) => {
+				early ??= grantFor(running);
+			},
+		});
+	} catch (error) {
+		// An identity minted early stays on the turn: its end, Stop or the
+		// sweep deletes it, as for any other.
+		await early?.catch(() => undefined);
+		throw error;
+	}
+	let decided = await (early ?? grantFor(vmId));
+	// The VM was replaced after it first ran: the grant is for the new one.
+	if (decided.vm !== vmId) decided = await grantFor(vmId);
+	if ("kept" in decided)
 		return reply(vmEnsureResponse.parse({ vm: vmId, grant: null }));
-	// grantClaudeBoxTools first deletes the turn's earlier identity (a lost
-	// VM's, or a token the box lost), then mints for this VM only.
-	const granted = await grantClaudeBoxTools({
-		machines: vm.machines,
-		vm: WorkspaceId(vmId),
-		store,
-		redactOnVm: secrets,
-	});
+	const granted = decided.granted;
 	if (!granted)
 		return (
 			(secrets ? await handOff("no-redaction") : null) ??
@@ -262,6 +307,16 @@ async function ensure(
 			},
 		}),
 	);
+}
+
+/** The turn the grant names, for the checks that need only who it is. */
+function grantedTurn(grant: TurnBoxGrant): ApiTurn {
+	return {
+		id: grant.turnId,
+		lease_id: grant.leaseId,
+		user_id: grant.userId,
+		session_id: grant.sessionId,
+	} as ApiTurn;
 }
 
 async function runOp(
