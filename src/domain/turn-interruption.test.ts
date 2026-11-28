@@ -193,11 +193,24 @@ describe("machine refusals that pass with time", () => {
 
 it("retries a local Git step that failed on the machine, never a GitHub fetch refusal", () => {
 	expect(
-		isTransientInfrastructureFailure(new Error("Workspace Git checkout failed")),
+		isTransientInfrastructureFailure(
+			new Error("Workspace Git checkout failed"),
+		),
 	).toBe(true);
 	expect(
 		isTransientInfrastructureFailure(
 			new Error("Workspace Git proxy transfer failed"),
 		),
 	).toBe(false);
+});
+
+import { isMachineRefusalThatPasses as passesForOverload } from "./turn-interruption";
+
+it("a provider start-queue overload is a calm, retried status, not a failed turn", () => {
+	const cause = Object.assign(new Error("Workspace VM did not start."), {
+		name: "WorkspaceProvisionError",
+		detail:
+			"FreestyleApiError 429 INFRASTRUCTURE_OVERLOADED /v5/vms/vm-x/start: infrastructure overloaded: VM start capacity queue wait expired",
+	});
+	expect(passesForOverload(cause)).toBe(true);
 });

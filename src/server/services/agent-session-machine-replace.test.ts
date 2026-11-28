@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
 import {
 	MACHINE_START_ABANDON_WINDOW_MS,
@@ -308,5 +308,79 @@ describe("provider start-queue overload", () => {
 		expect(swaps).toEqual(["stuck-vm>vm-for-ytimesy-ag-1111111122223333-r2"]);
 		expect(f.calls.saved).toEqual([]);
 		expect(f.calls.destroyed).toEqual([]);
+	});
+});
+
+describe("the old VM keeps retrying while the copy is made", () => {
+	it("the copy wins: the chat is swapped once, the old VM is neither destroyed nor left owning the chat", async () => {
+		const f = fleet();
+		const swaps: string[] = [];
+		const result = await executeSessionMachinePlan(
+			f.input(START + WINDOW, {
+				swapSessionProviderRef: async (from: string, to: string) => {
+					swaps.push(`${from}>${to}`);
+					return true;
+				},
+			}),
+		);
+		expect(result.planKind).toBe("replace-unstartable");
+		expect(swaps).toEqual(["stuck-vm>vm-for-ytimesy-ag-1111111122223333-r2"]);
+		expect(f.calls.destroyed).toEqual([]);
+	});
+
+	it("the old VM wins: the chat keeps it, nothing is swapped, and the unbound copy is dropped", async () => {
+		const f = fleet();
+		let starts = 0;
+		let copyStarted = false;
+		let finishCopy: (id: string) => void = () => undefined;
+		const slowMachines = {
+			...f.api,
+			// The copy is still being made when the old VM answers.
+			provisionSession: async () =>
+				new Promise<ReturnType<typeof WorkspaceId>>((resolve) => {
+					copyStarted = true;
+					finishCopy = (id) => resolve(WorkspaceId(id));
+				}),
+			// The first start fails (that is why a replacement is made); the retry made
+			// alongside the copy succeeds.
+			ensureRunning: async (id: string) => {
+				starts += 1;
+				if (starts === 1) throw STUCK;
+				return WorkspaceId(id);
+			},
+		};
+		let released = 0;
+		let swapped = false;
+		const result = await executeSessionMachinePlan(
+			f.input(START + WINDOW, {
+				machines: slowMachines,
+				swapSessionProviderRef: async () => {
+					swapped = true;
+					return true;
+				},
+				replacementSlot: {
+					acquire: async () => async () => {
+						released += 1;
+					},
+				},
+			}),
+		);
+		expect(result).toEqual({
+			providerRef: "stuck-vm",
+			planKind: "resume",
+		});
+		expect(swapped).toBe(false);
+		expect(f.calls.saved).toEqual([]);
+		await vi.waitFor(() => expect(copyStarted).toBe(true));
+		finishCopy("vm-late-copy");
+		await vi.waitFor(() => expect(f.calls.destroyed).toEqual(["vm-late-copy"]));
+		expect(f.calls.destroyed).toEqual(["vm-late-copy"]);
+		expect(released).toBe(1);
+	});
+
+	it("a failing old-VM retry does not win: the copy is used", async () => {
+		const f = fleet();
+		const result = await executeSessionMachinePlan(f.input(START + WINDOW));
+		expect(result.planKind).toBe("replace-unstartable");
 	});
 });
