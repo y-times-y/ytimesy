@@ -359,3 +359,12 @@ describe("provider capacity 429", () => {
 		expect(capacityDelayMs(1_000, 20_000, () => 0)).toBe(20_000);
 	});
 });
+
+it("classifies Freestyle's start-queue overload 429 as provider capacity", async () => {
+	const { rateLimitClass } = await import("./machine-failure");
+	expect(
+		rateLimitClass(
+			"FreestyleApiError 429 INFRASTRUCTURE_OVERLOADED /v5/vms/vm-x/start: infrastructure overloaded: VM start capacity queue wait expired",
+		),
+	).toBe("provider-capacity");
+});
