@@ -26,9 +26,9 @@ import {
 } from "../adapters/server-peer-inbox";
 import type { YSquaredScheduleResult } from "../adapters/y-squared-crew-client";
 import { sendComposerMessage } from "../services/queued-user-messages";
-import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
 import { deliverY2Wake } from "../services/y-wake-delivery";
 import { yWakeGate } from "../services/y-wake-gate";
+import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
 import { runCrewAlarm } from "./crew-alarm";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { SqliteYSquaredCrew } from "./y-squared-crew-store";
