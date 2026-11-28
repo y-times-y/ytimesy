@@ -39,6 +39,7 @@ import {
 	stopClaudeCodeRun,
 } from "./claude-code-runner";
 import { CLAUDE_STEP_PAUSE_MS } from "./claude-step-pause";
+import { withTurnTimingMarks } from "./turn-timing";
 
 it.skipIf(process.platform !== "linux")(
 	"the real poll script checks scoped PID/start ownership, tolerates launch races and detects a reboot-lost record",
@@ -1155,6 +1156,34 @@ describe("Claude Code runner", () => {
 		expect(beforeLaunch).toHaveBeenCalledTimes(1);
 		expect(sdkCheckedMeanwhile).toBe(true);
 		expect(vm.launched).toHaveLength(1);
+	});
+
+	it("times each round trip of a launch in the step's timing line", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, success);
+		vm.status = "0";
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() =>
+				runClaudeCodeStep(
+					input(vm, {
+						beforeLaunch: async () => {},
+						issueGrant: async () => "g",
+					}),
+				),
+			(name) => spans.push(name),
+		);
+		expect(spans).toEqual(
+			expect.arrayContaining([
+				"claude:state",
+				"claude:check",
+				"claude:sdk",
+				"claude:session",
+				"claude:grant",
+				"claude:launch",
+			]),
+		);
 	});
 
 	it("on the chat's own machine saves the session only when the run ends", async () => {
