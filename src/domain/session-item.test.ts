@@ -727,5 +727,20 @@ describe("a repeated message is matched by its client id, never by its words", (
 		expect(
 			sendsAfterView(sends, [reply("r0"), first, held], now)[0]?.confirmedAt,
 		).toBe(now);
+
+describe("internal input is never the person's last message", () => {
+	const person: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("p"),
+		text: "my question",
+	};
+	const wake: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("w"),
+		text: "Something changed in this project's threads.\nSince your last report:\n- done",
+	};
+	it("lastUserMessageText skips a wake note", () => {
+		expect(lastUserMessageText([person, wake])).toBe("my question");
+		expect(lastUserMessageText([wake])).toBeNull();
 	});
 });

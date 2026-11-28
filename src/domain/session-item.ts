@@ -2,6 +2,7 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
+import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
 import {
 	ENVIRONMENT_SETUP_TITLE,
@@ -431,7 +432,8 @@ export function lastUserMessageText(
 		if (
 			item?.kind === "userMessage" &&
 			item.text.trim() &&
-			!isWorkspacePreamble(item.text)
+			!isWorkspacePreamble(item.text) &&
+			!isInternalChildTaskMessage(item.text)
 		) {
 			return item.text;
 		}
@@ -547,7 +549,8 @@ function lastUserMessage(
 		if (
 			item?.kind === "userMessage" &&
 			item.text.trim() &&
-			!isWorkspacePreamble(item.text)
+			!isWorkspacePreamble(item.text) &&
+			!isInternalChildTaskMessage(item.text)
 		) {
 			return item;
 		}
