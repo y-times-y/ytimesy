@@ -482,7 +482,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// - a push card answered while the turn runs gets no notice from a
 		//   box (the edge-written push tools do not exist yet either);
 		// - the workspace is prepared by the edge's vm/ensure (box-runner
-		//   installs boxApiTurnWorkspace; this placeholder refuses).
+		//   installs boxTurnWorkspace; this placeholder refuses).
 		subagentToolDeps: boxSubagentToolDeps(call),
 		savedCanvasRevision: (title) => call<number>("canvasRevision", { title }),
 		machineGit: () => boxMachineGit(call),
