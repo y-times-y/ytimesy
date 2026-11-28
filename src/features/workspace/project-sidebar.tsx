@@ -513,6 +513,7 @@ export function ProjectSidebar({
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
+					onPointerDown={() => onChatIntent?.(chat.id)}
 					onClick={() =>
 						project.id !== selectedProjectId && onSelectChatInProject
 							? onSelectChatInProject(project.id, chat.id)
@@ -780,6 +781,7 @@ export function ProjectSidebar({
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
+					onPointerDown={() => onChatIntent?.(chat.id)}
 					onClick={() =>
 						project && project.id !== selectedProjectId && onSelectChatInProject
 							? onSelectChatInProject(project.id, chat.id)
