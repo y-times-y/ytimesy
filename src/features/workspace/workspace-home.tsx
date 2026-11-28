@@ -260,7 +260,6 @@ import { sentPasteFields } from "../sessions/attachment-tile";
 import { readBackgroundCommandsFn } from "../sessions/background-commands.fn";
 import { chatCacheFor, clearChatCache } from "../sessions/chat-cache";
 import { chatListRetry } from "../sessions/chat-list-retry";
-
 import { ChatRefreshingContext } from "../sessions/chat-refreshing";
 import { chatSideKeys } from "../sessions/chat-side-queries";
 import {
@@ -296,6 +295,7 @@ import {
 	SideChat,
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
+import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
 import { ChatHeaderTitle } from "./chat-header-title";
 import {
@@ -963,6 +963,8 @@ export function WorkspaceHome({
 		(pending: PendingSend, view: PublicCodexSession) => Promise<void>
 	>(async () => undefined);
 	const sessionViews = useRef(new Map<string, PublicCodexSession>());
+	/** Chats running in the background: their views stay (rememberView). */
+	const keepViewIds = useRef<readonly string[]>([]);
 	/** Held views that came from the browser's cache, not yet read again. */
 	const restoredChats = useRef(new Set<string>());
 	/** The epoch whose open chat has shown a server view (a cached one then stays out). */
@@ -1028,9 +1030,17 @@ export function WorkspaceHome({
 		(next: PublicCodexSession) => {
 			if (!next.agentSessionId) return;
 			// Older pages the reader loaded stay with the chat's newer view.
-			sessionViews.current.set(
+			rememberView(
+				sessionViews.current,
 				next.agentSessionId,
 				withEarlierPages(sessionViews.current.get(next.agentSessionId), next),
+				// The open chat and the chats running in the background stay.
+				new Set(
+					[
+						currentSessionRef.current.agentSessionId,
+						...keepViewIds.current,
+					].filter((id): id is string => Boolean(id)),
+				),
 			);
 			restoredChats.current.delete(next.agentSessionId);
 			if (!selectedProject?.id) return;
@@ -2334,6 +2344,7 @@ export function WorkspaceHome({
 		openChatId: activeSessionId,
 		busyChatIds,
 	});
+	keepViewIds.current = backgroundIds;
 	// Each running chat in the background is read as deltas over its last
 	// view (a whole page once, then only the rows written since), not a whole
 	// page every few seconds: those whole reads were most of the database's
