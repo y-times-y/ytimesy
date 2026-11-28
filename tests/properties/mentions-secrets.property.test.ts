@@ -26,6 +26,8 @@ describe("file chips (ab8b491a)", () => {
 			fc.property(fc.array(word, { minLength: 1, maxLength: 4 }), (parts) => {
 				const path = parts.join("/");
 				expect(workspaceFileMention(`${path}/`)).toBeNull();
+				// A folder named like a file ("dist.js/") is still a folder.
+				expect(workspaceFileMention(`${path}.ts/`)).toBeNull();
 				expect(workspaceFileMention(`https://${path}.test/a.ts`)).toBeNull();
 				expect(workspaceFileMention(`#${path}`)).toBeNull();
 				expect(workspaceFileMention(`${path}/*.ts`)).toBeNull();
