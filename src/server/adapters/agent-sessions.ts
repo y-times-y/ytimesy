@@ -359,6 +359,15 @@ export async function listSidebarAgentSessions(
 		  else false end as unused,
 		  exists (select 1 from agent_peer_inbox q where q.recipient_id=s.id
 		   and not q.accepted and q.queued_send is not null and ${heldForSetupSql}) as waits_for_setup,
+		  -- Created or queued, recent, and no turn has settled: its turn is about to
+		  -- run (a machine starting, a queued turn). The sidebar lists it as
+		  -- Working, never as Recently finished.
+		  (s.turn_status <> 'running'
+		   and s.created_at > now() - interval '3 minutes'
+		   and (s.title <> 'New session'
+		    or exists (select 1 from api_turn t where t.session_id=s.id))
+		   and not exists (select 1 from api_turn t where t.session_id=s.id
+		    and t.state in ('completed','failed','cancelled'))) as starting,
 		  (select min(t.created_at) from api_turn t
 		   where t.state in ('queued','running')
 		    and t.session_id in (select s.id union all
@@ -375,17 +384,20 @@ export async function listSidebarAgentSessions(
 			waiting_on,
 			unused,
 			waits_for_setup,
+			starting,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
 			waiting_on: ChatWaitingOn | null;
 			unused: boolean | null;
 			waits_for_setup?: boolean | null;
+			starting?: boolean | null;
 		}) => ({
 			...withoutItems(toSession(row)),
 			waitingOn: waiting_on,
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
+			...(starting ? { starting: true as const } : {}),
 			workingSince:
 				row.working_since instanceof Date
 					? row.working_since.toISOString()

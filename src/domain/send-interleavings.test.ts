@@ -39,7 +39,9 @@ type Event =
 	  }
 	| { kind: "tick"; ms: number };
 
-const text = (n: number) => `message ${n}`;
+/** Both messages say the same words ('yes', 'continue'): only their ids tell them apart. */
+let sameWords = false;
+const text = (n: number) => (sameWords ? "yes" : `message ${n}`);
 const id = (n: number) => `m${n}`;
 const base: SessionItem = {
 	kind: "agentMessage",
@@ -248,6 +250,28 @@ describe("every interleaving around a send keeps the person's message", () => {
 		};
 		walk([]);
 		expect(failures.slice(0, 5)).toEqual([]);
+	});
+
+	it("the same words sent twice: every sequence up to four events keeps both", () => {
+		sameWords = true;
+		try {
+			const failures: string[] = [];
+			const walk = (prefix: Event[]) => {
+				if (prefix.length) {
+					const problem = run(prefix);
+					if (problem) {
+						failures.push(problem);
+						return;
+					}
+				}
+				if (prefix.length === 4) return;
+				for (const event of EVENTS) walk([...prefix, event]);
+			};
+			walk([]);
+			expect(failures.slice(0, 5)).toEqual([]);
+		} finally {
+			sameWords = false;
+		}
 	});
 
 	it("a large seeded sample of longer sequences (up to nine events)", () => {
