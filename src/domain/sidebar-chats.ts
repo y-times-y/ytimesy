@@ -32,6 +32,12 @@ export type SidebarChat = {
 	readonly unused?: boolean;
 	/** A message waits in it for the project's environment (setup running or failed). */
 	readonly waitsForSetup?: boolean;
+	/**
+	 * Created or queued with a message and no turn has settled yet, and recent:
+	 * its turn is about to run (a machine starting, a queued turn). It lists as
+	 * Working from the first paint, never as Recently finished.
+	 */
+	readonly starting?: boolean;
 	/** The project's Y² chat (src/domain/y-squared.ts): always listed first. */
 	readonly role?: "y2";
 	/** The thread's number in its project: with the project's name, its readable name (src/domain/thread-label.ts). */
@@ -622,9 +628,13 @@ export function sidebarStatusGroup(input: {
 	readonly waitingOn?: ChatWaitingOn | null;
 	/** A message waits for the project's setup: still to do, not done. */
 	readonly waitsForSetup?: boolean;
+	/** Created, queued or starting: no turn has settled yet (see SidebarChat.starting). */
+	readonly starting?: boolean;
 }): SidebarStatusGroup {
 	if (input.running || input.waitsForSetup) return "working";
-	return input.waitingOn ? "needs-you" : "done";
+	if (input.waitingOn) return "needs-you";
+	// Finished needs a settled turn: a thread that has not run yet is working.
+	return input.starting ? "working" : "done";
 }
 
 /** Done rows shown before "Show N more". */

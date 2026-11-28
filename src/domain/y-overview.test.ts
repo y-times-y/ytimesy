@@ -180,3 +180,20 @@ describe("repositoryShortName", () => {
 		expect(repositoryShortName("web")).toBe("web");
 	});
 });
+
+describe("a thread that has not run yet is in progress, not finished", () => {
+	it("lists a starting thread under in progress from the first paint", () => {
+		const overview = yOverview({
+			chats: [
+				{
+					id: "new",
+					title: "Fix the parser",
+					turnStatus: "idle",
+					starting: true,
+				},
+			],
+			pullRequests: [],
+		});
+		expect(overview.inProgress.map((row) => row.threadId)).toEqual(["new"]);
+	});
+});

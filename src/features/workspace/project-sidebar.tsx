@@ -327,6 +327,7 @@ export function ProjectSidebar({
 			running: chatRunning(chat),
 			waitingOn: chatWaitingOn(chat),
 			waitsForSetup: chat.waitsForSetup,
+			starting: chat.starting,
 		});
 	}
 
@@ -339,6 +340,7 @@ export function ProjectSidebar({
 		return sidebarChatStatus({
 			running,
 			waitsForSetup: chat.waitsForSetup,
+			starting: chat.starting,
 			workingSince: chat.workingSince,
 			waitingOn: chatWaitingOn(chat),
 			pr: chat.pr,
