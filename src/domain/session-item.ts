@@ -2,7 +2,6 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
-import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
 import {
 	ENVIRONMENT_SETUP_TITLE,
@@ -44,6 +43,11 @@ export type UserMessageItem = {
 	readonly approvesPlan?: true;
 	/** Cross-chat memory read for this request; the model saw it as a separate part. */
 	readonly memory?: MemoryRecall;
+	/**
+	 * Client only (never stored): sent from this page and no server view holds
+	 * it yet after a while; shown with a subtle "Sending…" until one does.
+	 */
+	readonly sending?: true;
 	/** Sent while a turn ran; it waits in this chat until Send or the turn's end. */
 	readonly queued?: true;
 	/** Send was pressed; the next model step takes it. Only set on a waiting message. */
@@ -741,39 +745,127 @@ export function itemsKeepingMessageInFlight(
 	return shown ? [...next, shown] : next;
 }
 
-/** How long the page vouches for a message it just sent that no server view holds yet. */
-export const FRESH_SEND_GRACE_MS = 30_000;
+/**
+ * A message this page sent, until it is safely in the chat's views. The page
+ * keeps one per send (by the send's own id): a server view read before the
+ * server stored the message, a stale view delivered after a newer one, or one
+ * built while a wake-up turn runs, must never take the message off the screen.
+ */
+export type SendRecord = {
+	readonly id: string;
+	readonly text: string;
+	readonly sentAt: number;
+	/** When a view first held it; it is kept a little longer against stale views. */
+	readonly confirmedAt?: number;
+};
+
+/** An unconfirmed send shows a subtle "Sending…" after this long, and the page reads once more. */
+export const SENDING_AFTER_MS = 8_000;
+/** A send no view ever held is shown this long (the person's own words are never dropped quietly). */
+export const UNCONFIRMED_SEND_GRACE_MS = 5 * 60_000;
+/** A confirmed send is still protected from a stale view this long. */
+export const CONFIRMED_SEND_HOLD_MS = 30_000;
+
+/** Records a send the page just added to `items` (by id). */
+export function itemsWithSendRegistered(
+	sends: readonly SendRecord[],
+	items: readonly SessionItem[],
+	messageId: string,
+	now: number,
+): { sends: SendRecord[]; items: readonly SessionItem[] } {
+	const item = items.find(
+		(candidate): candidate is UserMessageItem =>
+			candidate.kind === "userMessage" && candidate.id === messageId,
+	);
+	if (!item) return { sends: [...sends], items };
+	return {
+		sends: [
+			...sends.filter((send) => send.id !== messageId),
+			{ id: messageId, text: item.text, sentAt: now },
+		],
+		items,
+	};
+}
+
+function holdsSend(items: readonly SessionItem[], send: SendRecord) {
+	return items.some(
+		(item) =>
+			item.kind === "userMessage" &&
+			(item.id === send.id ||
+				// Stored under another id from the same moment, with the same words.
+				(item.text.trim() === send.text.trim() &&
+					(item.timing?.startedAt ?? 0) >= send.sentAt - 5_000)),
+	);
+}
 
 /**
- * A server view taken while a send is on its way (a read made before the
- * message reached the stored transcript, or one built from an older copy) has
- * the message nowhere. The page keeps what the person just sent, last, until a
- * view holds it (by id): it never blinks out, never shows twice, and a message
- * the server never took goes after FRESH_SEND_GRACE_MS. Internal wake messages
- * are not the person's and are never kept.
+ * The records after a server view arrived (pass the items the server sent,
+ * never the items shown, which include kept sends): sends it holds become
+ * confirmed, and old ones (never held for the whole grace, or confirmed long
+ * ago) are forgotten.
  */
-export function itemsKeepingFreshSend(
+export function sendsAfterView(
+	sends: readonly SendRecord[],
+	items: readonly SessionItem[],
+	now: number,
+): SendRecord[] {
+	return sends
+		.map((send) =>
+			send.confirmedAt === undefined && holdsSend(items, send)
+				? { ...send, confirmedAt: now }
+				: send,
+		)
+		.filter((send) =>
+			send.confirmedAt === undefined
+				? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
+				: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
+		);
+}
+
+/**
+ * A server view with every message the page sent put back that it does not
+ * hold yet, in the order they were sent (before any later send the view
+ * already holds). A message the person's send removed (failed, or taken out
+ * by hand) is not in `current` and is never brought back. One unconfirmed
+ * for SENDING_AFTER_MS shows as `sending`. The view itself when nothing is
+ * missing.
+ */
+export function itemsKeepingSends(
 	current: readonly SessionItem[],
 	next: readonly SessionItem[],
+	sends: readonly SendRecord[],
 	now: number = Date.now(),
 ): readonly SessionItem[] {
-	const sent = lastUserMessage(current);
-	if (!sent || isInternalChildTaskMessage(sent.text)) return next;
-	const startedAt = sent.timing?.startedAt;
-	if (startedAt === undefined || now - startedAt > FRESH_SEND_GRACE_MS)
-		return next;
-	// Held by id, or stored under another id from the same moment (same words).
-	if (
-		next.some(
-			(item) =>
-				item.kind === "userMessage" &&
-				(item.id === sent.id ||
-					(item.text.trim() === sent.text.trim() &&
-						(item.timing?.startedAt ?? 0) >= startedAt - 5_000)),
+	const live = [...sends]
+		.filter((send) =>
+			send.confirmedAt === undefined
+				? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
+				: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
 		)
-	)
-		return next;
-	return [...next, sent];
+		.sort((a, b) => a.sentAt - b.sentAt);
+	let result: SessionItem[] | null = null;
+	for (const [index, send] of live.entries()) {
+		const working: SessionItem[] = result ?? [...next];
+		if (holdsSend(working, send)) continue;
+		const shown = current.find(
+			(item) => item.kind === "userMessage" && item.id === send.id,
+		);
+		if (!shown || shown.kind !== "userMessage") continue;
+		const item: SessionItem =
+			send.confirmedAt === undefined && now - send.sentAt > SENDING_AFTER_MS
+				? { ...shown, sending: true }
+				: shown;
+		// Before any send made after this one that the view already holds.
+		const later = new Set(live.slice(index + 1).map((other) => other.id));
+		const at = working.findIndex(
+			(candidate: SessionItem) =>
+				candidate.kind === "userMessage" && later.has(candidate.id),
+		);
+		if (at < 0) working.push(item);
+		else working.splice(at, 0, item);
+		result = working;
+	}
+	return result ?? next;
 }
 
 /** The browser's copy of a send made during a run, shown waiting until delivered. */
