@@ -17,6 +17,8 @@ import { runnerRequestHeaders } from "../claude-runner-box";
 export type Ec2WorkspaceHostConfig = {
 	/** Base URLs (YTIMESY_EC2_WORKSPACE_HOSTS). */
 	readonly hosts: readonly string[];
+	/** The current base URLs (the enrolled hosts in workspace_host), asked instead of `hosts` when given. */
+	readonly listHosts?: () => Promise<readonly string[]>;
 	/** Ed25519 private key, base64 PKCS8 DER (YTIMESY_WORKSPACE_HOST_SIGNING_KEY). */
 	readonly signingKey: string;
 	readonly fetch?: typeof fetch;
@@ -152,6 +154,7 @@ export function createEc2WorkspaceMachines(
 	const fetcher = config.fetch ?? fetch;
 	const now = config.now ?? Date.now;
 	const hostOf = new Map<string, string>();
+	const currentHosts = config.listHosts ?? (async () => config.hosts);
 	let health:
 		| {
 				at: number;
@@ -234,20 +237,22 @@ export function createEc2WorkspaceMachines(
 		if (!health || now() - health.at >= HEALTH_FOR_MS)
 			health = {
 				at: now(),
-				hosts: Promise.all(
-					config.hosts.map(async (host) => ({
-						host,
-						health: await call<Ec2WorkspaceHealth>(
+				hosts: currentHosts().then((hosts) =>
+					Promise.all(
+						hosts.map(async (host) => ({
 							host,
-							"health",
-							"GET",
-							"/health",
-							undefined,
-							10_000,
-						)
-							.then(({ value }) => (value.ok === true ? value : null))
-							.catch(() => null),
-					})),
+							health: await call<Ec2WorkspaceHealth>(
+								host,
+								"health",
+								"GET",
+								"/health",
+								undefined,
+								10_000,
+							)
+								.then(({ value }) => (value.ok === true ? value : null))
+								.catch(() => null),
+						})),
+					),
 				),
 			};
 		return health.hosts;
@@ -269,7 +274,7 @@ export function createEc2WorkspaceMachines(
 		const known = hostOf.get(id);
 		if (known) return known;
 		const found = await Promise.all(
-			config.hosts.map((host) =>
+			(await currentHosts()).map((host) =>
 				call<{ state?: string }>(
 					host,
 					"find",

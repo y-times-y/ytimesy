@@ -4,32 +4,83 @@ import {
 	type MachineProviderKind,
 	sessionIdRangeOfMachineSlug,
 } from "#/domain/machine-provider";
+import { workspaceHostSigningKey } from "#/domain/workspace-host-key";
 import {
 	type MachineProviderLookup,
 	providerDispatchingWorkspaceMachines,
 } from "#/server/services/provider-workspace-machines";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
 import { database } from "../database";
+import { liveWorkspaceHostUrls } from "../workspace-hosts";
 import { createEc2WorkspaceMachines } from "./client";
 
-/** A base64 PKCS8 DER Ed25519 private key is 48 bytes: 64 base64 characters. */
-const SIGNING_KEY = /^[A-Za-z0-9+/]{64}$/;
 /** A machine with no EC2 row may be one made a moment ago elsewhere: asked again after this. */
 const NOT_EC2_FOR_MS = 30_000;
 const WARN_EVERY_MS = 60_000;
+/** The enrolled host list is read at most this often per isolate (like the client's health cache). */
+const HOST_LIST_FOR_MS = 10_000;
 
 type Ec2Settings = {
 	readonly YTIMESY_EC2_WORKSPACE_HOSTS?: string;
 	readonly YTIMESY_WORKSPACE_HOST_SIGNING_KEY?: string;
+	readonly YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE?: string;
+	readonly BETTER_AUTH_SECRET?: string;
 };
 
-/** The EC2 hosts and key, or null when this deployment has no EC2 workspaces configured. */
-export function ec2WorkspaceHostConfig(env: Ec2Settings) {
+type RunInDatabase = <T>(query: () => Promise<T>) => Promise<T>;
+
+let enrolledHosts:
+	| { at: number; hosts: Promise<readonly string[]> }
+	| undefined;
+let lastEnrolledHosts: readonly string[] = [];
+let lastHostListWarning = 0;
+
+/** The enrolled, live hosts (workspace_host), cached; a failed read keeps the last list. */
+function enrolledHostList(run: RunInDatabase) {
+	return () => {
+		if (!enrolledHosts || Date.now() - enrolledHosts.at >= HOST_LIST_FOR_MS)
+			enrolledHosts = {
+				at: Date.now(),
+				hosts: run(liveWorkspaceHostUrls).then(
+					(hosts) => {
+						lastEnrolledHosts = hosts;
+						return hosts;
+					},
+					(error: unknown) => {
+						if (Date.now() - lastHostListWarning >= WARN_EVERY_MS) {
+							lastHostListWarning = Date.now();
+							console.warn(
+								"The workspace host list read failed; using the last one.",
+								{
+									error: error instanceof Error ? error.message : String(error),
+								},
+							);
+						}
+						return lastEnrolledHosts;
+					},
+				),
+			};
+		return enrolledHosts.hosts;
+	};
+}
+
+/**
+ * The EC2 hosts and key, or null when this deployment has no EC2 workspaces
+ * configured. With YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE=1 the hosts are the
+ * enrolled ones (listHosts); otherwise the fixed YTIMESY_EC2_WORKSPACE_HOSTS
+ * list (tests, development). The key is derived from the signing root unless
+ * set explicitly.
+ */
+export function ec2WorkspaceHostConfig(
+	env: Ec2Settings,
+	run: RunInDatabase = (query) => query(),
+) {
+	const signingKey = workspaceHostSigningKey(env);
+	if (!signingKey) return null;
+	if (env.YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE === "1")
+		return { hosts: [], listHosts: enrolledHostList(run), signingKey };
 	const hosts = ec2WorkspaceHosts(env.YTIMESY_EC2_WORKSPACE_HOSTS);
-	const signingKey = (env.YTIMESY_WORKSPACE_HOST_SIGNING_KEY ?? "").trim();
-	return hosts.length && SIGNING_KEY.test(signingKey)
-		? { hosts, signingKey }
-		: null;
+	return hosts.length ? { hosts, signingKey } : null;
 }
 
 /** Whether a chat row on EC2 names this machine (its own, or the parent a reader shares). */
@@ -112,7 +163,10 @@ export function withEc2Workspaces(
 		readonly withDatabase?: <T>(query: () => Promise<T>) => Promise<T>;
 	} = {},
 ): WorkspaceMachines {
-	const config = ec2WorkspaceHostConfig(options.env ?? process.env);
+	const config = ec2WorkspaceHostConfig(
+		options.env ?? process.env,
+		options.withDatabase,
+	);
 	if (!config) return freestyle;
 	return providerDispatchingWorkspaceMachines({
 		freestyle,

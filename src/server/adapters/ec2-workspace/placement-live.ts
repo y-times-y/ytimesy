@@ -26,6 +26,8 @@ type PlacementSettings = {
 	readonly YTIMESY_EC2_WORKSPACE_USERS?: string;
 	readonly YTIMESY_EC2_WORKSPACE_HOSTS?: string;
 	readonly YTIMESY_WORKSPACE_HOST_SIGNING_KEY?: string;
+	readonly YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE?: string;
+	readonly BETTER_AUTH_SECRET?: string;
 	readonly YTIMESY_EC2_HOST_HOURLY_USD?: string;
 	readonly YTIMESY_EC2_SLOTS_PER_HOST?: string;
 };
@@ -70,6 +72,7 @@ let placementClient: { key: string; client: Ec2WorkspaceMachines } | undefined;
 /** One client per isolate and configuration, so its 10 s health cache is shared. */
 function placementEc2Client(config: {
 	hosts: readonly string[];
+	listHosts?: () => Promise<readonly string[]>;
 	signingKey: string;
 }) {
 	const key = JSON.stringify(config);

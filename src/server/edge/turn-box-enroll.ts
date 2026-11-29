@@ -1,3 +1,5 @@
+import { WORKSPACE_HOST_ROLE } from "../../domain/workspace-host-protocol";
+
 /**
  * How an EC2 runner box gets its identity (docs/turn-runner-boxes.md,
  * "Enrollment"). The box signs an STS GetCallerIdentity request with its
@@ -24,6 +26,8 @@ const ALLOWED_HEADERS = [
 export type AwsEnrollmentConfig = {
 	readonly accountId: string;
 	readonly roleName: string;
+	/** The audience the signature must carry; default ENROLL_AUDIENCE (turn boxes). */
+	readonly audience?: string;
 };
 
 export function awsEnrollmentConfig(
@@ -34,7 +38,10 @@ export function awsEnrollmentConfig(
 		typeof env.TURN_BOX_AWS_ROLE === "string" && env.TURN_BOX_AWS_ROLE
 			? env.TURN_BOX_AWS_ROLE
 			: "ytimesy-box";
-	return typeof accountId === "string" && /^\d{12}$/.test(accountId)
+	// A workspace host's role is never a turn box's (docs/infrastructure-as-code.md).
+	return typeof accountId === "string" &&
+		/^\d{12}$/.test(accountId) &&
+		roleName !== WORKSPACE_HOST_ROLE
 		? { accountId, roleName }
 		: null;
 }
@@ -57,7 +64,8 @@ export async function verifiedInstanceId(
 		// A role session always carries a token; the audience must be ours.
 		send.set(name, value);
 	}
-	if (send.get("x-ytimesy-audience") !== ENROLL_AUDIENCE) return null;
+	if (send.get("x-ytimesy-audience") !== (config.audience ?? ENROLL_AUDIENCE))
+		return null;
 	const response = await upstream(STS_URL, {
 		method: "POST",
 		headers: send,
