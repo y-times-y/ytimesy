@@ -50,6 +50,11 @@ import { proxyGithubGit } from "../../domain/github-git-proxy";
 import { WorkspaceId } from "../../domain/ids";
 import { LIVE_SOCKET_PONG } from "../../domain/live-progress-socket";
 import {
+	type MachineStartRequester,
+	machineStartRequester,
+	machineStartRetryDelayMs,
+} from "../../domain/machine-start-priority";
+import {
 	modelConversationName,
 	routeModelConversationStep,
 } from "../../domain/model-conversation-routing";
@@ -66,6 +71,7 @@ import {
 } from "../../domain/turn-box-protocol";
 import {
 	isEdgeOutage,
+	isMachineRefusalThatPasses,
 	isTransientInfrastructureFailure,
 	shouldRetryStep,
 	stepRetryDelayMs,
@@ -307,6 +313,37 @@ async function resolveModelConversation(step: WorkflowStep) {
 	return result.rows[0] ?? null;
 }
 
+/** Who waits on the turn's refused machine start, and the user's running machines from a fresh fleet reading (null when stale). */
+async function machineStartWaiter(scope: {
+	userId: string;
+	sessionId: string;
+}): Promise<{ requester: MachineStartRequester; userRunning: number | null }> {
+	const result = await database().query<{
+		agentRole: string | null;
+		taskPlacement: string | null;
+		chatRole: string | null;
+		userRunning: string | null;
+	}>(
+		`select s.agent_role as "agentRole",s.task_placement as "taskPlacement",
+		   s.chat_role as "chatRole",
+		   (select o.projection->'runningByUser'->s.user_id->>'machines'
+		     from infrastructure_fleet_observation o
+		     where o.singleton and o.observed_at > now() - interval '30 minutes') as "userRunning"
+		 from agent_session s where s.id=$1 and s.user_id=$2`,
+		[scope.sessionId, scope.userId],
+	);
+	const row = result.rows[0];
+	if (!row) throw new Error("The turn's chat was not found.");
+	const userRunning = row.userRunning === null ? null : Number(row.userRunning);
+	return {
+		requester: machineStartRequester(row),
+		userRunning: Number.isFinite(userRunning) ? userRunning : null,
+	};
+}
+
+/** The start-priority read may take this long; past it the step retries as before. */
+const MACHINE_START_WAITER_READ_MS = 3_000;
+
 const PURGE_TOMBSTONE_TABLE =
 	"create table if not exists conversation_tombstone(id integer primary key check(id=1),purged_at integer not null)";
 
@@ -526,6 +563,43 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				run,
 			),
 		);
+	}
+	/**
+	 * The step retry after a refused machine start: a watched chat soonest, a
+	 * writer's fork last (machine-start-priority.ts). Any failure to learn who
+	 * waits gives the general step backoff (bookkeeping never blocks).
+	 */
+	private async refusedStartRetryDelayMs(active: ActiveTurn, attempt: number) {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const waiter = await Promise.race([
+				withDatabaseScope(
+					this.env.HYPERDRIVE.connectionString,
+					() => machineStartWaiter(active),
+					null,
+				),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(
+						() => reject(new Error("The start-priority read timed out.")),
+						MACHINE_START_WAITER_READ_MS,
+					);
+				}),
+			]);
+			return machineStartRetryDelayMs({
+				attempt,
+				requester: waiter.requester,
+				watched: waiter.requester === "chat" && this.room.watched(),
+				userRunning: waiter.userRunning,
+			});
+		} catch (error) {
+			console.warn("Start priority unknown; retrying as before.", {
+				message:
+					error instanceof Error ? error.message.slice(0, 200) : "unknown",
+			});
+			return stepRetryDelayMs(attempt);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 	private withLocalConversation<T>(
 		scope: { userId: string; sessionId: string },
@@ -1354,13 +1428,13 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				isEdgeOutage(error);
 			this.stepFailureTransient = transient;
 			this.stepFailuresSince ??= Date.now();
-			return this.wake(
-				"turn",
-				Date.now() +
-					(transient
-						? stepRetryDelayMs(active.resumes + 1)
-						: 5_000 * (active.resumes + 1)),
-			);
+			const attempt = active.resumes + 1;
+			const delay = !transient
+				? 5_000 * attempt
+				: isMachineRefusalThatPasses(error)
+					? await this.refusedStartRetryDelayMs(active, attempt)
+					: stepRetryDelayMs(attempt);
+			return this.wake("turn", Date.now() + delay);
 		} finally {
 			stopRefreshing();
 			unregister();
