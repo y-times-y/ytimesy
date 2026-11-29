@@ -23,9 +23,9 @@ export const ARTIFACT_SPEC_LIMIT = 64_000;
 export const ARTIFACT_HTML_LIMIT = 200_000;
 export const ARTIFACT_LIMITS = {
 	title: 80,
-	label: 40,
-	tabName: 24,
-	cell: 120,
+	label: 80,
+	tabName: 40,
+	cell: 500,
 	text: 200,
 	stats: 8,
 	series: 6,
@@ -67,7 +67,7 @@ const statItem = z.object({
 	label: text(ARTIFACT_LIMITS.label),
 	value: z.union([text(24), finite]),
 	delta: text(16).optional(),
-	note: text(80).optional(),
+	note: text(200).optional(),
 });
 
 /** One typed panel; `extra` adds the fields a position needs (a title, a tab name). */
@@ -125,7 +125,7 @@ function panels<Extra extends z.ZodRawShape>(extra: Extra) {
 			type: z.literal("timeline"),
 			events: list(
 				z.object({
-					label: text(80),
+					label: text(160),
 					at: text(24).optional(),
 					detail: text(ARTIFACT_LIMITS.text).optional(),
 					status: z.enum(["done", "active", "todo"]).optional(),
@@ -139,7 +139,7 @@ function panels<Extra extends z.ZodRawShape>(extra: Extra) {
 			type: z.literal("checklist"),
 			items: list(
 				z.object({
-					text: text(160),
+					text: text(400),
 					done: z.boolean().optional(),
 				}),
 				ARTIFACT_LIMITS.items,
@@ -353,6 +353,34 @@ export const statValue = (stat: ArtifactStat) =>
 export const cellText = (cell: string | number | null) =>
 	cell === null ? "" : typeof cell === "number" ? formatNumber(cell) : cell;
 
+/** Word-wraps text into lines of at most `chars` characters; a word longer than a line is broken. */
+export function wrapText(value: string, chars: number): string[] {
+	const width = Math.max(1, chars);
+	const lines: string[] = [];
+	for (const para of value.split(/\r?\n/)) {
+		let line = "";
+		for (const word of para.split(/\s+/).filter(Boolean)) {
+			let rest = word;
+			while (rest.length > width) {
+				if (line) {
+					lines.push(line);
+					line = "";
+				}
+				lines.push(rest.slice(0, width));
+				rest = rest.slice(width);
+			}
+			if (!line) line = rest;
+			else if (line.length + 1 + rest.length <= width) line += ` ${rest}`;
+			else {
+				lines.push(line);
+				line = rest;
+			}
+		}
+		lines.push(line);
+	}
+	return lines;
+}
+
 const INK = "#ededed";
 const MUTED = "#939393";
 const LINE = "#ffffff1f";
@@ -372,20 +400,62 @@ const label = (
 ) =>
 	`<text x="${x}" y="${y}" font-size="${options.size ?? 12}" fill="${options.fill ?? INK}" font-weight="${options.weight ?? 400}" text-anchor="${options.anchor ?? "start"}">${esc(value)}</text>`;
 
+/** Wrapped text, one <text> per line; `height` is the room it took. */
+const paragraph = (
+	x: number,
+	y: number,
+	value: string,
+	chars: number,
+	options: Parameters<typeof label>[3] = {},
+) => {
+	const lines = wrapText(value, chars);
+	const step = Math.round((options.size ?? 12) * 1.3);
+	return {
+		svg: lines.map((line, i) => label(x, y + i * step, line, options)).join(""),
+		height: lines.length * step,
+	};
+};
+
 type Block = { svg: string; height: number };
 
 function statBlock(stats: readonly ArtifactStat[]): Block {
 	const perRow = Math.min(4, stats.length);
 	const column = (WIDTH - PAD * 2) / perRow;
+	const chars = Math.max(8, Math.floor((column - 8) / 6));
+	const labels = stats.map((stat) => wrapText(stat.label, chars));
 	const rows = Math.ceil(stats.length / perRow);
+	// Each stat row is as tall as its longest label, so nothing overlaps.
+	const tops: number[] = [];
+	let top = 0;
+	for (let r = 0; r < rows; r++) {
+		tops.push(top);
+		const most = Math.max(
+			...labels.slice(r * perRow, (r + 1) * perRow).map((l) => l.length),
+		);
+		top += 52 + most * 14;
+	}
 	const svg = stats
 		.map((stat, i) => {
 			const x = PAD + (i % perRow) * column;
-			const y = Math.floor(i / perRow) * 66;
-			return `${label(x, y + 14, clip(stat.label, 26), { size: 11, fill: MUTED })}${label(x, y + 40, statValue(stat), { size: 22, weight: 600 })}${stat.delta ? label(x, y + 56, stat.delta, { size: 11, fill: ARTIFACT_SERIES_COLORS[0] }) : ""}`;
+			const y = tops[Math.floor(i / perRow)];
+			const lineCount = Math.max(
+				...labels
+					.slice(
+						Math.floor(i / perRow) * perRow,
+						(Math.floor(i / perRow) + 1) * perRow,
+					)
+					.map((l) => l.length),
+			);
+			const base = y + lineCount * 14;
+			const head = labels[i]
+				.map((line, n) =>
+					label(x, y + 14 + n * 14, line, { size: 11, fill: MUTED }),
+				)
+				.join("");
+			return `${head}${label(x, base + 26, statValue(stat), { size: 22, weight: 600 })}${stat.delta ? label(x, base + 42, stat.delta, { size: 11, fill: ARTIFACT_SERIES_COLORS[0] }) : ""}`;
 		})
 		.join("");
-	return { svg, height: rows * 66 + 4 };
+	return { svg, height: top + 4 };
 }
 
 function chartBlock(chart: ArtifactChart): Block {
@@ -436,56 +506,91 @@ function chartBlock(chart: ArtifactChart): Block {
 
 function tableBlock(panel: Extract<ArtifactPanel, { type: "table" }>): Block {
 	const column = (WIDTH - PAD * 2) / panel.columns.length;
-	const chars = Math.max(4, Math.floor(column / 7));
-	const rows = panel.rows.slice(0, 20);
+	const chars = Math.max(4, Math.floor((column - 10) / 6.5));
+	const rows = panel.rows.slice(0, 40);
+	const head = panel.columns.map((name) =>
+		paragraph(0, 0, name, chars, { size: 11, fill: MUTED }),
+	);
+	const headHeight = Math.max(...head.map((h) => h.height));
 	let svg = panel.columns
-		.map((name, i) =>
-			label(PAD + i * column, 14, clip(name, chars), { size: 11, fill: MUTED }),
+		.map(
+			(name, i) =>
+				paragraph(PAD + i * column, 14, name, chars, { size: 11, fill: MUTED })
+					.svg,
 		)
 		.join("");
-	svg += `<line x1="${PAD}" x2="${WIDTH - PAD}" y1="22" y2="22" stroke="${LINE}"/>`;
-	rows.forEach((row, r) => {
-		row.forEach((cell, i) => {
-			svg += label(PAD + i * column, 42 + r * 22, clip(cellText(cell), chars));
+	let y = 14 + headHeight - 6;
+	svg += `<line x1="${PAD}" x2="${WIDTH - PAD}" y1="${y}" y2="${y}" stroke="${LINE}"/>`;
+	y += 20;
+	for (const row of rows) {
+		let rowHeight = 0;
+		panel.columns.forEach((_, i) => {
+			const cell = row[i] ?? null;
+			const numeric = typeof cell === "number";
+			const block = paragraph(
+				numeric ? PAD + (i + 1) * column - 10 : PAD + i * column,
+				y,
+				cellText(cell),
+				chars,
+				numeric ? { anchor: "end" } : {},
+			);
+			svg += block.svg;
+			rowHeight = Math.max(rowHeight, block.height);
 		});
-	});
+		y += rowHeight + 8;
+	}
 	const more = panel.rows.length - rows.length;
-	if (more > 0)
-		svg += label(PAD, 42 + rows.length * 22, `+${more} more rows`, {
-			size: 11,
-			fill: MUTED,
-		});
-	return { svg, height: 30 + (rows.length + (more > 0 ? 1 : 0)) * 22 };
+	if (more > 0) {
+		svg += label(PAD, y, `+${more} more rows`, { size: 11, fill: MUTED });
+		y += 22;
+	}
+	return { svg, height: y };
 }
 
 function timelineBlock(
 	panel: Extract<ArtifactPanel, { type: "timeline" }>,
 ): Block {
+	const wrapped = panel.events.map((event) =>
+		paragraph(PAD + 18, 0, event.label, 68),
+	);
+	const tops: number[] = [];
+	let top = 0;
+	for (const w of wrapped) {
+		tops.push(top);
+		top += Math.max(30, w.height + 10);
+	}
 	const svg = panel.events
 		.map((event, i) => {
-			const y = i * 30;
+			const lines = paragraph(PAD + 18, tops[i] + 12, event.label, 68);
+			const y = tops[i];
 			const fill =
 				event.status === "done"
 					? ARTIFACT_SERIES_COLORS[0]
 					: event.status === "active"
 						? INK
 						: "none";
-			return `<circle cx="${PAD + 4}" cy="${y + 8}" r="4" fill="${fill}" stroke="${fill === "none" ? MUTED : fill}"/>${label(PAD + 18, y + 12, clip(event.label, 60))}${event.at ? label(WIDTH - PAD, y + 12, event.at, { size: 11, fill: MUTED, anchor: "end" }) : ""}`;
+			return `<circle cx="${PAD + 4}" cy="${y + 8}" r="4" fill="${fill}" stroke="${fill === "none" ? MUTED : fill}"/>${lines.svg}${event.at ? label(WIDTH - PAD, y + 12, event.at, { size: 11, fill: MUTED, anchor: "end" }) : ""}`;
 		})
 		.join("");
-	return { svg, height: panel.events.length * 30 };
+	return { svg, height: top };
 }
 
 function checklistBlock(
 	panel: Extract<ArtifactPanel, { type: "checklist" }>,
 ): Block {
+	const tops: number[] = [];
+	let top = 0;
+	for (const item of panel.items) {
+		tops.push(top);
+		top += Math.max(26, paragraph(0, 0, item.text, 78).height + 8);
+	}
 	const svg = panel.items
 		.map((item, i) => {
-			const y = i * 26;
-			return `<rect x="${PAD}" y="${y}" width="12" height="12" rx="3" fill="${item.done ? ARTIFACT_SERIES_COLORS[0] : "none"}" stroke="${item.done ? ARTIFACT_SERIES_COLORS[0] : MUTED}"/>${item.done ? `<path d="M${PAD + 3} ${y + 6} l2.5 2.5 l4 -5" fill="none" stroke="#fff" stroke-width="1.6"/>` : ""}${label(PAD + 22, y + 11, clip(item.text, 70), { fill: item.done ? MUTED : INK })}`;
+			const y = tops[i];
+			return `<rect x="${PAD}" y="${y}" width="12" height="12" rx="3" fill="${item.done ? ARTIFACT_SERIES_COLORS[0] : "none"}" stroke="${item.done ? ARTIFACT_SERIES_COLORS[0] : MUTED}"/>${item.done ? `<path d="M${PAD + 3} ${y + 6} l2.5 2.5 l4 -5" fill="none" stroke="#fff" stroke-width="1.6"/>` : ""}${paragraph(PAD + 22, y + 11, item.text, 78, { fill: item.done ? MUTED : INK }).svg}`;
 		})
 		.join("");
-	return { svg, height: panel.items.length * 26 };
+	return { svg, height: top };
 }
 
 function panelBlock(panel: ArtifactPanel | ArtifactTab): Block {
@@ -514,8 +619,9 @@ export function artifactSvg(artifact: Artifact): string {
 		y += block.height + gap;
 	};
 	const heading = artifact.title || artifactKind(artifact);
-	body += label(PAD, 34, clip(heading, 70), { size: 16, weight: 600 });
-	y = 56;
+	const title = paragraph(PAD, 34, heading, 64, { size: 16, weight: 600 });
+	body += title.svg;
+	y = 34 + title.height + 4;
 	if (artifact.type === "dashboard") {
 		if (artifact.stats?.length) place(statBlock(artifact.stats));
 		for (const tab of artifact.tabs) {
