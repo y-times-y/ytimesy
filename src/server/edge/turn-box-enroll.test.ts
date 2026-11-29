@@ -13,7 +13,8 @@ import {
 
 const config = { accountId: "703705584492", roleName: "ytimesy-box" };
 const headers = {
-	authorization: "AWS4-HMAC-SHA256 Credential=x",
+	authorization:
+		"AWS4-HMAC-SHA256 Credential=x/20261121/us-east-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-ytimesy-audience, Signature=abc",
 	"x-amz-date": "20261121T000000Z",
 	"x-amz-security-token": "token",
 	"x-ytimesy-audience": ENROLL_AUDIENCE,
@@ -53,6 +54,30 @@ describe("verifiedInstanceId", () => {
 		const sent = new Headers(seen?.init?.headers);
 		expect(sent.get("host")).toBeNull();
 		expect(sent.get("x-other")).toBeNull();
+	});
+
+	it("refuses a request whose signature does not cover the audience header", async () => {
+		// The audience value alone proves nothing: it must be one of the signed
+		// headers, or it could be swapped without breaking the signature.
+		const unsigned = {
+			...headers,
+			authorization: headers.authorization.replace(";x-ytimesy-audience", ""),
+		};
+		expect(
+			await verifiedInstanceId(
+				unsigned,
+				config,
+				answer("arn:aws:sts::703705584492:assumed-role/ytimesy-box/i-0123456789abcdef0"),
+			),
+		).toBeNull();
+		const noList = { ...headers, authorization: "AWS4-HMAC-SHA256 Credential=x" };
+		expect(
+			await verifiedInstanceId(
+				noList,
+				config,
+				answer("arn:aws:sts::703705584492:assumed-role/ytimesy-box/i-0123456789abcdef0"),
+			),
+		).toBeNull();
 	});
 
 	it("refuses another account, role, user, a wrong audience and missing headers", async () => {
