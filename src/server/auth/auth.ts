@@ -25,6 +25,7 @@ import {
 	codeSendFailureHook,
 	recordCodeSendFailure,
 } from "./code-send-failures";
+import { desktopSignIn } from "./desktop-sign-in";
 import {
 	loadLocalQaUser,
 	requestAllowsLocalQaIdentity,
@@ -234,6 +235,8 @@ export function authOptions(
 	return {
 		plugins: [
 			...authCaptchaPlugins(config.APP_URL),
+			// The desktop app's GitHub and Google sign-in in the user's browser.
+			desktopSignIn(),
 			// Email is verified with a six-digit code typed into the app, not a
 			// link: the person never leaves the page and no mail client is opened.
 			emailOTP({
