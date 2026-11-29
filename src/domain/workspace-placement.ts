@@ -1,0 +1,96 @@
+/**
+ * Where the next workspace starts: Freestyle while it has room, our own EC2
+ * spot hosts past that, so a user never meets a machine limit
+ * (docs/workspace-capacity-design.md). Pure: callers pass the last fleet
+ * observation and the EC2 fleet state.
+ */
+export const WORKSPACE_OVERFLOW = {
+	/** Freestyle Hobby runs 40 at once; overflow from 36 so a start is never refused. */
+	freestyleSoftCap: 36,
+	/** A daily ceiling on EC2 workspace spend; past it starts wait, as before. */
+	ec2DailyBudgetUsd: 10,
+	/** One user's machines on both providers together; far above the measured peak of 19. */
+	userRunningCeiling: 40,
+} as const;
+
+export type Ec2State = {
+	/** The deployment has EC2 workspaces switched on. */
+	readonly enabled: boolean;
+	/** The user is in the rollout list. */
+	readonly userAllowed: boolean;
+	/** A host answered recently. */
+	readonly healthy: boolean;
+	readonly spentTodayUsd: number;
+};
+
+export type PlacementInput = {
+	/** Freestyle machines running now; null when the reading is missing or stale. */
+	readonly platformRunning: number | null;
+	readonly storage: "ok" | "high" | "full" | null;
+	/** The per-user decision from platform-limits.ts. */
+	readonly userDecision: "start" | "queue";
+	/** The user's running machines on both providers. */
+	readonly userRunningTotal: number;
+	readonly ec2: Ec2State;
+};
+
+export type Placement =
+	| { readonly provider: "freestyle"; readonly reason?: "ec2-unavailable" }
+	| {
+			readonly provider: "ec2";
+			readonly reason: OverflowReason;
+		}
+	| {
+			readonly provider: "queue";
+			readonly reason: OverflowReason | "user-ceiling";
+		};
+
+type OverflowReason = "freestyle-running" | "freestyle-storage" | "user-burst";
+
+function ec2CanTake(ec2: Ec2State) {
+	return (
+		ec2.enabled &&
+		ec2.userAllowed &&
+		ec2.healthy &&
+		ec2.spentTodayUsd < WORKSPACE_OVERFLOW.ec2DailyBudgetUsd
+	);
+}
+
+function overflowReason(input: PlacementInput): OverflowReason | null {
+	if (input.storage === "full") return "freestyle-storage";
+	if (input.userDecision === "queue") return "user-burst";
+	if (
+		input.platformRunning !== null &&
+		input.platformRunning >= WORKSPACE_OVERFLOW.freestyleSoftCap
+	)
+		return "freestyle-running";
+	return null;
+}
+
+export function placeWorkspace(input: PlacementInput): Placement {
+	if (input.userRunningTotal >= WORKSPACE_OVERFLOW.userRunningCeiling)
+		return { provider: "queue", reason: "user-ceiling" };
+	const reason = overflowReason(input);
+	if (!reason) return { provider: "freestyle" };
+	if (ec2CanTake(input.ec2)) return { provider: "ec2", reason };
+	// Without EC2, behave as before: Freestyle still has 4 slots above the soft
+	// cap (and retries its own 429), the storage and user guards keep their queue.
+	if (reason === "freestyle-running")
+		return { provider: "freestyle", reason: "ec2-unavailable" };
+	return { provider: "queue", reason };
+}
+
+/**
+ * Today's EC2 workspace spend: slot-hours priced at the host's hourly price
+ * shared by its slots, but never less than the hosts' own running hours.
+ */
+export function ec2DailySpendUsd(input: {
+	readonly slotHours: number;
+	readonly hostHourlyUsd: number;
+	readonly slotsPerHost: number;
+	readonly hostHours?: number;
+}) {
+	const bySlots =
+		(input.slotHours * input.hostHourlyUsd) / Math.max(1, input.slotsPerHost);
+	return Math.max(bySlots, (input.hostHours ?? 0) * input.hostHourlyUsd);
+}
