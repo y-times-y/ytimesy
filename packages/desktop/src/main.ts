@@ -4,19 +4,27 @@
  * the user's computer can do, through `window.ytimesyDesktop`: list the
  * coding-agent sessions on this computer and continue one in the cloud.
  */
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import {
 	app,
 	BrowserWindow,
+	clipboard,
+	dialog,
 	type IpcMainInvokeEvent,
 	ipcMain,
 	Menu,
 	type MenuItemConstructorOptions,
+	Notification,
+	nativeImage,
+	safeStorage,
 	screen,
 	session,
 	shell,
+	Tray,
 	type WebContents,
 } from "electron";
 import { autoUpdater } from "electron-updater";
@@ -25,6 +33,7 @@ import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
+import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import {
 	type BrowserSignInResult,
 	browserSignInProvider,
@@ -34,14 +43,22 @@ import {
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { diagnosticsText } from "./diagnostics.ts";
 import { startLocalChats } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
+import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import {
 	appOriginFrom,
 	classifyNavigation,
 	deepLinkTarget,
 } from "./navigation.ts";
+import {
+	type Preferences,
+	readPreferences,
+	writePreferences,
+} from "./preferences.ts";
 import { fixShellPath } from "./shell-path.ts";
+import { quitQuestion, trayMenuTemplate } from "./tray.ts";
 import { startUpdates, updateMenuLabel, updatesEnabled } from "./updates.ts";
 import {
 	fitToWorkArea,
@@ -69,6 +86,21 @@ function configuredOrigin() {
 
 const APP_ORIGIN = configuredOrigin();
 const APP_VERSION = app.getVersion();
+const USER_DATA = app.getPath("userData");
+let preferences: Preferences = readPreferences(USER_DATA);
+function setPreferences(change: Partial<Preferences>) {
+	preferences = writePreferences(USER_DATA, change);
+	refreshChrome();
+}
+/** Started by the login item: the tray only, until the person opens a window. */
+const HIDDEN_START = startedHidden(
+	process.argv,
+	process.platform === "darwin" &&
+		preferences.launchAtLogin &&
+		app.getLoginItemSettings().wasOpenedAtLogin,
+);
+/** The person chose Quit (or an update installs): windows close for real. */
+let quitting = false;
 
 // ---- one app, many windows -------------------------------------------------
 
@@ -99,9 +131,7 @@ function focus(window: BrowserWindow) {
 app.on("second-instance", (_event, argv) => {
 	const link = argv.find((value) => value.startsWith(`${PROTOCOL}:`));
 	if (link) return openDeepLink(link);
-	const window = BrowserWindow.getAllWindows()[0];
-	if (window) focus(window);
-	else createWindow();
+	showWindow();
 });
 
 // macOS hands links over before or after the app is ready.
@@ -120,18 +150,106 @@ app.on("open-url", (event, link) => {
  * consent. The app has no tracker of its own. Bounded, oldest dropped.
  */
 const pendingAppEvents: DesktopEventName[] = [];
+/** The same names, kept for diagnostics (no content: names only). */
+const recentAppEvents: DesktopEventName[] = [];
 function reportAppEvent(name: DesktopEventName) {
 	pendingAppEvents.push(name);
 	if (pendingAppEvents.length > 50) pendingAppEvents.shift();
+	recentAppEvents.push(name);
+	if (recentAppEvents.length > 20) recentAppEvents.shift();
 }
 
 // ---- the window ------------------------------------------------------------
 
-function offlinePage(target: string) {
+/**
+ * The page shown when ytimesy cannot be reached. It tries again by itself on
+ * the web app's own reconnect schedule (hub-link.ts: 1, 2, 4 … 30 s with
+ * jitter), at once when the computer comes back online, or on Try again.
+ */
+function offlinePage(target: string, attempt: number) {
 	// pathToFileURL: a plain `file://` + path breaks on Windows drive letters.
 	const url = pathToFileURL(path.join(__dirname, "offline.html"));
 	url.searchParams.set("target", target);
+	url.searchParams.set("retryMs", String(reconnectDelayMs(attempt, true)));
 	return url.toString();
+}
+
+/** Recent renderer exits (reason and code only), for the crash dialog and diagnostics. */
+const crashes: { at: number; reason: string; exitCode: number }[] = [];
+
+function diagnostics() {
+	return diagnosticsText({
+		appVersion: APP_VERSION,
+		versions: process.versions,
+		platform: process.platform,
+		osRelease: os.release(),
+		arch: process.arch,
+		locale: app.getLocale(),
+		packaged: app.isPackaged,
+		uptimeSeconds: process.uptime(),
+		updateChannel: preferences.updateChannel,
+		updateState: updates?.state().kind ?? "off",
+		local: local?.state() ?? null,
+		events: recentAppEvents,
+		crashes,
+		keychain: safeStorage.isEncryptionAvailable(),
+	});
+}
+
+function copyDiagnostics() {
+	clipboard.writeText(diagnostics());
+	notify(
+		"Diagnostics copied",
+		"Paste them into your message to ytimesy support.",
+	);
+}
+
+async function saveDiagnostics() {
+	const window = current();
+	const options = {
+		title: "Save diagnostics",
+		defaultPath: path.join(app.getPath("downloads"), "ytimesy-diagnostics.txt"),
+	};
+	const picked = await (window
+		? dialog.showSaveDialog(window, options)
+		: dialog.showSaveDialog(options));
+	if (picked.canceled || !picked.filePath) return;
+	fs.writeFileSync(picked.filePath, diagnostics());
+}
+
+/** A small system notification from the app itself (not a page's). */
+function notify(title: string, body: string) {
+	if (!Notification.isSupported()) return;
+	new Notification({ title, body, silent: true }).show();
+}
+
+/** A page that keeps crashing: a calm question instead of a reload loop. */
+async function pageCrashed(
+	window: BrowserWindow,
+	reason: string,
+	exitCode: number,
+) {
+	const now = Date.now();
+	crashes.push({ at: now, reason, exitCode });
+	if (crashes.length > 20) crashes.shift();
+	const recent = crashes.filter((crash) => now - crash.at < 60_000).length;
+	if (recent < 2) {
+		window.webContents.reload();
+		return;
+	}
+	const { response } = await dialog.showMessageBox(window, {
+		type: "warning",
+		message: "ytimesy needs to reload",
+		detail:
+			"The window stopped unexpectedly more than once. Your chats are safe: cloud chats keep running, and local chats keep their place on this computer.",
+		buttons: ["Reload", "Copy Diagnostics", "Quit"],
+		defaultId: 0,
+		cancelId: 0,
+		noLink: true,
+	});
+	if (response === 1) copyDiagnostics();
+	if (response === 2) return app.quit();
+	if (!window.isDestroyed()) window.webContents.reload();
 }
 
 // ---- GitHub and Google sign-in in the browser (browser-sign-in.ts) ----------
@@ -237,7 +355,46 @@ function guardWindowPlacement(window: BrowserWindow) {
 	window.on("closed", () => clearTimeout(timer));
 }
 
-function createWindow(target = APP_ORIGIN) {
+/** Closing the last window keeps the app in the tray (local chats keep running). */
+function hidesOnClose() {
+	return (
+		process.platform !== "darwin" &&
+		!quitting &&
+		tray !== null &&
+		preferences.keepRunningInTray &&
+		Boolean(local?.state().paired) &&
+		BrowserWindow.getAllWindows().filter((window) => window.isVisible())
+			.length <= 1
+	);
+}
+
+/** A finished or waiting chat while the window is away: the Dock badge or the taskbar. */
+function markAttention(window: BrowserWindow, title: string) {
+	// The web app's unseen mark (turn-finish-alerts.ts: "● ").
+	const unseen = title.startsWith("● ");
+	if (unseen && window.isFocused()) return;
+	if (process.platform === "darwin") app.dock?.setBadge(unseen ? "•" : "");
+	else window.flashFrame(unseen);
+}
+
+/** After signing in the first time: Settings › This computer, once. */
+function maybeFirstRun(window: BrowserWindow) {
+	if (preferences.firstRunDone || local?.state().paired) return;
+	let url: URL;
+	try {
+		url = new URL(window.webContents.getURL());
+	} catch {
+		return;
+	}
+	if (url.origin !== APP_ORIGIN) return;
+	// Not on the sign-in, sign-up and onboarding pages: signed in and set up.
+	if (/^\/(auth|onboarding)(\/|$)/.test(url.pathname)) return;
+	if (url.pathname !== "/" && !url.pathname.startsWith("/projects")) return;
+	setPreferences({ firstRunDone: true });
+	void window.loadURL(new URL("/?settings=computer", APP_ORIGIN).toString());
+}
+
+function createWindow(target = APP_ORIGIN, show = true) {
 	const saved = readWindowState(app.getPath("userData"));
 	const placed = visibleOn(
 		saved,
@@ -280,11 +437,31 @@ function createWindow(target = APP_ORIGIN) {
 			],
 		},
 	});
-	if (saved.maximized && !others) window.maximize();
-	window.once("ready-to-show", () => window.show());
+	if (saved.maximized && !others && show) window.maximize();
+	window.once("ready-to-show", () => {
+		if (show) window.show();
+	});
 	rememberState(window);
 	guardWindowPlacement(window);
-	// The main frame failed to load (offline, DNS, server down): say so, with Retry.
+	window.on("close", (event) => {
+		if (!hidesOnClose()) return;
+		event.preventDefault();
+		window.hide();
+		if (!preferences.trayNoticeShown) {
+			setPreferences({ trayNoticeShown: true });
+			notify(
+				"ytimesy is still running",
+				"Local chats keep working on this computer. Open ytimesy from the tray icon, or quit it there.",
+			);
+		}
+	});
+	window.on("focus", () => markAttention(window, ""));
+	window.webContents.on("page-title-updated", (_event, title) =>
+		markAttention(window, title),
+	);
+	// The main frame failed to load (offline, DNS, server down): say so, and
+	// retry on the web app's schedule.
+	let failedLoads = 0;
 	window.webContents.on(
 		"did-fail-load",
 		(_event, code, _description, url, isMainFrame) => {
@@ -292,14 +469,23 @@ function createWindow(target = APP_ORIGIN) {
 			if (!isMainFrame || code === -3) return;
 			if (url.startsWith("file:")) return;
 			reportAppEvent("offline_shown");
-			void window.loadURL(offlinePage(url || APP_ORIGIN));
+			void window.loadURL(offlinePage(url || APP_ORIGIN, failedLoads++));
 		},
 	);
-	// A crashed page (out of memory, a renderer bug) comes back on its own.
+	window.webContents.on("did-finish-load", () => {
+		if (window.webContents.getURL().startsWith(APP_ORIGIN)) {
+			failedLoads = 0;
+			maybeFirstRun(window);
+		}
+	});
+	window.webContents.on("did-navigate-in-page", () => maybeFirstRun(window));
+	// A crashed page (out of memory, a renderer bug) comes back on its own;
+	// one that keeps crashing asks first (pageCrashed).
 	window.webContents.on("render-process-gone", (_event, details) => {
 		if (details.reason === "clean-exit") return;
 		reportAppEvent("page_crashed");
-		if (!window.isDestroyed()) window.webContents.reload();
+		if (!window.isDestroyed())
+			void pageCrashed(window, details.reason, details.exitCode);
 	});
 	void window.loadURL(target);
 	return window;
@@ -439,6 +625,12 @@ function registerBridge() {
 		for (const name of pendingAppEvents.splice(0))
 			event.sender.send(CHANNELS.appEvent, name);
 	});
+	ipcMain.on(CHANNELS.focusWindow, (event) => {
+		const url = event.senderFrame?.url;
+		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
+		const window = BrowserWindow.fromWebContents(event.sender);
+		if (window) focus(window);
+	});
 	ipcMain.handle(CHANNELS.listSessions, (event) => {
 		fromApp(event);
 		return runWorker({ ...job, kind: "list" });
@@ -506,9 +698,25 @@ function buildMenu() {
 					click: () => createWindow(),
 				},
 				{
+					label: "Settings…",
+					accelerator: "CmdOrCtrl+,",
+					click: () => openInApp("/?settings=account"),
+				},
+				{
+					label: "This Computer…",
+					click: () => openInApp("/?settings=computer"),
+				},
+				{
 					label: "Continue a Local Session…",
 					accelerator: "CmdOrCtrl+Shift+L",
 					click: () => openInApp("/?settings=import"),
+				},
+				{ type: "separator" },
+				{
+					label: "Launch at Login",
+					type: "checkbox",
+					checked: preferences.launchAtLogin,
+					click: (item) => changeLaunchAtLogin(item.checked),
 				},
 				...(updates && update
 					? [
@@ -522,7 +730,13 @@ function buildMenu() {
 						]
 					: []),
 				{ type: "separator" },
-				mac ? { role: "close" } : { role: "quit" },
+				mac
+					? { role: "close" }
+					: {
+							label: "Quit ytimesy",
+							accelerator: "Ctrl+Q",
+							click: () => quit(),
+						},
 			],
 		},
 		{ role: "editMenu" },
@@ -575,6 +789,9 @@ function buildMenu() {
 							"https://github.com/y-times-y/ytimesy/issues/new",
 						),
 				},
+				{ type: "separator" },
+				{ label: "Copy Diagnostics", click: () => copyDiagnostics() },
+				{ label: "Save Diagnostics…", click: () => void saveDiagnostics() },
 			],
 		},
 	];
@@ -587,9 +804,119 @@ app.on("window-all-closed", () => {
 	if (process.platform !== "darwin") app.quit();
 });
 
-app.on("activate", () => {
-	if (!BrowserWindow.getAllWindows().length) createWindow();
+app.on("activate", () => showWindow());
+
+/** The window again (from the tray, the Dock, a second start), or a new one. */
+function showWindow() {
+	const window = BrowserWindow.getAllWindows()[0];
+	if (window) focus(window);
+	else createWindow();
+}
+
+/** Quit, after asking when local chats are running here. */
+function quit() {
+	app.quit();
+}
+
+// Every way of quitting (the menu, the tray, an update's restart, the OS)
+// asks first while a local chat runs on this computer.
+app.on("before-quit", (event) => {
+	if (quitting) return;
+	const question = quitQuestion(local?.state() ?? null);
+	if (question) {
+		const window = current();
+		const options = {
+			type: "warning" as const,
+			message: question.message,
+			detail: question.detail,
+			buttons: ["Keep Running", "Quit Anyway"],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+		};
+		const answer = window
+			? dialog.showMessageBoxSync(window, options)
+			: dialog.showMessageBoxSync(options);
+		if (answer !== 1) {
+			event.preventDefault();
+			return;
+		}
+	}
+	quitting = true;
+	local?.stop();
 });
+
+function changeLaunchAtLogin(enabled: boolean) {
+	try {
+		setLaunchAtLogin({
+			enabled,
+			platform: process.platform,
+			env: process.env,
+			home: os.homedir(),
+			execPath: process.execPath,
+			setLoginItemSettings: (settings) => app.setLoginItemSettings(settings),
+		});
+		setPreferences({ launchAtLogin: enabled });
+	} catch {
+		notify("Launch at login could not be changed", "Try again from the menu.");
+		refreshChrome();
+	}
+}
+
+// ---- the tray or menu bar icon (tray.ts) -----------------------------------
+
+let tray: Tray | null = null;
+
+function createTray() {
+	const icon = nativeImage
+		.createFromPath(path.join(__dirname, "tray.png"))
+		.resize({ width: process.platform === "darwin" ? 18 : 22 });
+	try {
+		tray = new Tray(icon);
+	} catch {
+		// A Linux desktop without a tray: the window and its menu still work.
+		tray = null;
+		return;
+	}
+	tray.setToolTip("ytimesy");
+	// Windows and Linux open the window on a click; the menu is on right-click.
+	tray.on("click", () => {
+		if (process.platform !== "darwin") showWindow();
+	});
+	refreshChrome();
+}
+
+/** The tray's and the app menu's states, after anything they show changed. */
+function refreshChrome() {
+	if (tray) {
+		const update = updates?.state();
+		tray.setContextMenu(
+			Menu.buildFromTemplate(
+				trayMenuTemplate(
+					{
+						local: local?.state() ?? null,
+						launchAtLogin: preferences.launchAtLogin,
+						keepRunningInTray: preferences.keepRunningInTray,
+						platform: process.platform,
+						updateLabel: update ? updateMenuLabel(update) : null,
+					},
+					{
+						open: showWindow,
+						openComputerSettings: () => openInApp("/?settings=computer"),
+						setLaunchAtLogin: changeLaunchAtLogin,
+						setKeepRunningInTray: (enabled) =>
+							setPreferences({ keepRunningInTray: enabled }),
+						update: () => updates?.menuAction(),
+						quit,
+					},
+				),
+			),
+		);
+	}
+	if (app.isReady()) buildMenu();
+}
+
+let local: ReturnType<typeof startLocalChats> | null = null;
 
 void app.whenReady().then(() => {
 	// A monitor unplugged or rescaled: every window stays reachable.
@@ -616,15 +943,15 @@ void app.whenReady().then(() => {
 	);
 	registerBridge();
 	// Local chats: this computer runs its paired user's local chats.
-	const local = startLocalChats({
+	local = startLocalChats({
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,
 		fromApp,
 		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
 		report: reportAppEvent,
+		onChange: () => scheduleRefresh(),
 	});
-	app.on("before-quit", () => local.stop());
 	if (
 		updatesEnabled({
 			packaged: app.isPackaged,
@@ -634,7 +961,7 @@ void app.whenReady().then(() => {
 	)
 		updates = startUpdates({
 			updater: autoUpdater,
-			onState: () => buildMenu(),
+			onState: () => refreshChrome(),
 			report: reportAppEvent,
 			// Another feed (a staging channel; the update test).
 			...(process.env.YTIMESY_UPDATE_URL
@@ -642,10 +969,20 @@ void app.whenReady().then(() => {
 				: {}),
 		});
 	buildMenu();
+	createTray();
 	const link =
 		pendingLink ??
 		process.argv.find((value) => value.startsWith(`${PROTOCOL}:`));
 	pendingLink = null;
 	const target = link ? deepLinkTarget(link, APP_ORIGIN) : null;
-	createWindow(target ?? APP_ORIGIN);
+	// Started at login: the page loads (notifications, local chats) behind
+	// the tray icon, and shows when the person opens it.
+	createWindow(target ?? APP_ORIGIN, !HIDDEN_START || tray === null);
 });
+
+/** Coalesces bursts of local-state changes into one tray and menu rebuild. */
+let refreshTimer: NodeJS.Timeout | undefined;
+function scheduleRefresh() {
+	clearTimeout(refreshTimer);
+	refreshTimer = setTimeout(refreshChrome, 250);
+}

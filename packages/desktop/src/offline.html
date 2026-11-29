@@ -35,6 +35,11 @@
 				font-weight: 600;
 				margin: 0 0 8px;
 			}
+			#next {
+				font-size: 13px;
+				min-height: 1.5em;
+				margin-top: -8px;
+			}
 			p {
 				font-size: 14px;
 				line-height: 1.5;
@@ -63,11 +68,13 @@
 				Check your internet connection. Your chats keep running in the cloud
 				meanwhile.
 			</p>
+			<p id="next" aria-live="polite"></p>
 			<button id="retry" type="button">Try again</button>
 		</main>
 		<script>
 			(() => {
-				const target = new URLSearchParams(location.search).get("target");
+				const query = new URLSearchParams(location.search);
+				const target = query.get("target");
 				let url = null;
 				try {
 					const parsed = new URL(target || "");
@@ -79,6 +86,22 @@
 				};
 				document.getElementById("retry").addEventListener("click", retry);
 				window.addEventListener("online", retry);
+				// The app's schedule (the web app's reconnect backoff): try again
+				// by itself, saying when.
+				const wait = Number(query.get("retryMs"));
+				if (url && Number.isFinite(wait) && wait > 0) {
+					const at = Date.now() + wait;
+					const next = document.getElementById("next");
+					const tick = () => {
+						const left = Math.ceil((at - Date.now()) / 1000);
+						if (left <= 0) return retry();
+						next.textContent = navigator.onLine
+							? `Trying again in ${left} s…`
+							: "Waiting for your connection…";
+						setTimeout(tick, 500);
+					};
+					tick();
+				}
 			})();
 		</script>
 	</body>

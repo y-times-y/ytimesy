@@ -43,3 +43,11 @@
 	font-family: var(--font-mono, ui-monospace, monospace);
 	letter-spacing: 0.04em;
 }
+
+/* What this computer needs: a missing tool reads as a warning, not an error. */
+.local-requirements .settings-row[data-ok="false"] .settings-row-icon {
+	color: #d69e2e;
+}
+.local-requirements .settings-row[data-ok="true"] .settings-row-icon {
+	color: var(--text-muted);
+}

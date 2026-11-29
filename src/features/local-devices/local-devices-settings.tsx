@@ -1,9 +1,19 @@
 import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Folder, KeyRound, Laptop } from "lucide-react";
+import {
+	CircleAlert,
+	CircleCheck,
+	Folder,
+	KeyRound,
+	Laptop,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
+import {
+	CLAUDE_CODE_INSTALL_URL,
+	gitInstallHelp,
+} from "#/domain/local-requirements";
 import {
 	isLocalSignInProvider,
 	LOCAL_PROVIDERS,
@@ -164,6 +174,7 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 					</button>
 				</div>
 				{pairing.error ? <p role="alert">{pairing.error.message}</p> : null}
+				<ComputerRequirements state={state} />
 			</form>
 		);
 
@@ -203,6 +214,7 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 					</button>
 				</div>
 			</div>
+			<ComputerRequirements state={state} />
 			<h4 className="settings-subhead">Plans</h4>
 			<ul className="settings-group">
 				<CodexSignInRow
@@ -507,6 +519,121 @@ function PairedComputers({
 				))}
 			</ul>
 			{removing.error ? <p role="alert">{removing.error.message}</p> : null}
+		</>
+	);
+}
+
+/**
+ * What local chats need on this computer (Git; Git Bash on Windows; Claude
+ * Code for a Claude plan), found or not, with where to get what is missing.
+ * Older apps do not report Git: then nothing is shown.
+ */
+export function ComputerRequirements({ state }: { state: LocalChatsState }) {
+	const bridge = desktopBridge();
+	const [checking, setChecking] = useState(false);
+	if (state.git === undefined) return null;
+	const platform = bridge?.platform ?? "linux";
+	const git = gitInstallHelp(platform);
+	const checkAgain = bridge?.local?.checkClaudeCode
+		? () => {
+				setChecking(true);
+				void bridge.local
+					?.checkClaudeCode?.()
+					.finally(() => setChecking(false));
+			}
+		: null;
+	const rows: {
+		key: string;
+		ok: boolean;
+		title: string;
+		meta: string;
+		link?: { href: string; label: string };
+	}[] = [
+		state.git
+			? {
+					key: "git",
+					ok: true,
+					title: `Git ${state.git}`,
+					meta: "Each local chat works in its own copy of your folder.",
+				}
+			: {
+					key: "git",
+					ok: false,
+					title: "Git not found",
+					meta: git.hint,
+					link: { href: git.url, label: "Get Git" },
+				},
+		...(platform === "win32" && state.git && state.gitBash === false
+			? [
+					{
+						key: "git-bash",
+						ok: false,
+						title: "Git Bash not found",
+						meta: "Install Git for Windows with its default options (it includes Git Bash), then check again.",
+						link: {
+							href: gitInstallHelp("win32").url,
+							label: "Get Git for Windows",
+						},
+					},
+				]
+			: []),
+		state.claudeCode
+			? {
+					key: "claude-code",
+					ok: true,
+					title: `Claude Code ${state.claudeCode.replace(/\s*\(Claude Code\)\s*$/, "")}`,
+					meta: "Local chats can use your Claude plan.",
+				}
+			: {
+					key: "claude-code",
+					ok: false,
+					title: "Claude Code not found",
+					meta: "Optional: install it to run local chats with your Claude plan. Model keys and the ChatGPT plan work without it.",
+					link: { href: CLAUDE_CODE_INSTALL_URL, label: "How to install" },
+				},
+	];
+	return (
+		<>
+			<h4 className="settings-subhead">What this computer needs</h4>
+			<ul className="settings-group local-requirements">
+				{rows.map((row) => (
+					<li key={row.key} className="settings-row" data-ok={row.ok}>
+						<div className="settings-row-main">
+							<span className="settings-row-icon">
+								{row.ok ? <CircleCheck size={16} /> : <CircleAlert size={16} />}
+							</span>
+							<div className="settings-row-text">
+								<span className="settings-row-title">{row.title}</span>
+								<span className="settings-row-meta">{row.meta}</span>
+							</div>
+						</div>
+						{row.ok ? null : (
+							<div className="settings-row-actions">
+								{row.link ? (
+									<a
+										className="settings-secondary"
+										href={row.link.href}
+										target="_blank"
+										rel="noreferrer"
+									>
+										{row.link.label}
+									</a>
+								) : null}
+								{checkAgain ? (
+									<button
+										type="button"
+										className="settings-secondary"
+										disabled={checking}
+										onClick={checkAgain}
+									>
+										{checking ? "Checking…" : "Check again"}
+									</button>
+								) : null}
+							</div>
+						)}
+					</li>
+				))}
+			</ul>
 		</>
 	);
 }
