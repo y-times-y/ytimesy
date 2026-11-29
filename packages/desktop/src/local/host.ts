@@ -21,11 +21,13 @@ import type {
 	LocalChatsState,
 } from "../../../../src/domain/desktop-bridge.ts";
 import {
+	isLocalCliProvider,
 	isLocalProvider,
 	isLocalSignInProvider,
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
+import { claudeCodeInstalled } from "../../../../src/server/jobs/device-claude-code.ts";
 import {
 	codexPlanModels,
 	pollCodexSignIn,
@@ -95,10 +97,25 @@ export function startLocalChats(input: {
 
 	/** A ChatGPT sign-in in progress, or why the last one failed. */
 	let codexSignIn: LocalChatsState["codexSignIn"];
-	const state = (): LocalChatsState => ({
-		...store.state(runner),
-		...(codexSignIn ? { codexSignIn } : {}),
-	});
+	/** The Claude Code CLI on this computer (its version), once looked for. */
+	let claudeCode: string | null = null;
+	const state = (): LocalChatsState => {
+		const saved = store.state(runner);
+		return {
+			...saved,
+			// Claude Code is offered when its CLI is here: it signs in by itself.
+			providers: claudeCode
+				? [...saved.providers, "claude-code"]
+				: saved.providers,
+			claudeCode,
+			...(codexSignIn ? { codexSignIn } : {}),
+		};
+	};
+	const lookForClaudeCode = async () => {
+		claudeCode = await claudeCodeInstalled({ env });
+		broadcast();
+		return state();
+	};
 	const broadcast = () => {
 		const current = state();
 		for (const window of BrowserWindow.getAllWindows()) {
@@ -226,7 +243,7 @@ export function startLocalChats(input: {
 		};
 		if (!isLocalProvider(provider)) throw new Error("Unknown provider.");
 		// A plan's login is written by the app's own sign-in, never by a page.
-		if (isLocalSignInProvider(provider))
+		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
 			throw new Error("Sign in to that plan from Settings › This computer.");
 		store.setKey(provider, typeof key === "string" ? key : null);
 		updateRunner();
@@ -361,6 +378,8 @@ export function startLocalChats(input: {
 		return codexState();
 	});
 	void refreshCodexModels();
+	handle(CHANNELS.localCheckClaudeCode, () => lookForClaudeCode());
+	void lookForClaudeCode();
 
 	ipcMain.on(CHANNELS.localWake, (event) => {
 		const url = event.senderFrame?.url;

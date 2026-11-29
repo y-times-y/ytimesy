@@ -19,6 +19,7 @@ export const CHANNELS = {
 	localPushApproved: "ytimesy:local-push-approved",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
+	localCheckClaudeCode: "ytimesy:local-check-claude-code",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
 } as const;

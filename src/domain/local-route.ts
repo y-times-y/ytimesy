@@ -23,6 +23,7 @@ export const LOCAL_PROVIDERS = [
 	"openrouter",
 	"xai",
 	"codex",
+	"claude-code",
 ] as const;
 export type LocalProvider = (typeof LOCAL_PROVIDERS)[number];
 
@@ -48,7 +49,25 @@ const LOCAL_ONLY_PROVIDERS: Record<
 		kind: "openai",
 		author: "openai",
 	},
+	// The user's own `claude` CLI, signed in as they are (device-claude-code.ts).
+	"claude-code": {
+		label: "Claude Code",
+		baseUrl: "https://api.anthropic.com/v1",
+		kind: "anthropic",
+		author: "anthropic",
+	},
 };
+
+/**
+ * Providers that are a CLI installed on this computer, run with its own
+ * login: nothing is pasted or signed in to from ytimesy.
+ */
+export const LOCAL_CLI_PROVIDERS = [
+	"claude-code",
+] as const satisfies readonly LocalProvider[];
+export function isLocalCliProvider(provider: LocalProvider) {
+	return (LOCAL_CLI_PROVIDERS as readonly string[]).includes(provider);
+}
 
 /**
  * Providers signed in to on this computer (a plan's login, kept in its

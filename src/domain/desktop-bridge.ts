@@ -169,6 +169,8 @@ export type LocalChatsState = {
 	readonly message?: string;
 	/** Providers with a key (or a plan's sign-in) saved on this computer. */
 	readonly providers: readonly LocalProvider[];
+	/** The Claude Code CLI found on this computer (its version), if any. */
+	readonly claudeCode?: string | null;
 	/** A plan's own models (the ChatGPT plan's catalog), as the app last read them. */
 	readonly planModels?: Partial<
 		Record<LocalProvider, readonly LocalPlanModel[]>
@@ -205,6 +207,8 @@ export interface LocalChatsBridge {
 	codexSignIn?(): Promise<LocalChatsState>;
 	/** Forgets the ChatGPT plan's sign-in on this computer. */
 	codexSignOut?(): Promise<LocalChatsState>;
+	/** Looks again for the Claude Code CLI on this computer. */
+	checkClaudeCode?(): Promise<LocalChatsState>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
 	removeFolder(folder: string): Promise<LocalChatsState>;

@@ -13,6 +13,7 @@ import type { ApiTurn } from "../adapters/api-turns";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
+import { runClaudeCodeOnComputer } from "./device-claude-code";
 import {
 	type DeviceModelLogins,
 	deviceSecretMemory,
@@ -114,6 +115,15 @@ export async function runDeviceTurn(
 		"logins" | "allowed" | "fetch" | "env" | "machines" | "run" | "modelBaseUrl"
 	>,
 ) {
+	// Claude Code: the user's own CLI runs the whole turn in the worktree.
+	if (
+		parseLocalRevision(session.turn.connection_revision)?.provider ===
+		"claude-code"
+	)
+		return runClaudeCodeOnComputer(session, {
+			allowed: options.allowed,
+			...(options.env ? { env: options.env } : {}),
+		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
 	const secrets = deviceSecretMemory();
