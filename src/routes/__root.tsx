@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { refetchOnFocusUnlessPushed } from "#/features/workspace/user-hub-store";
+import {
+	refetchOnFocusUnlessPushed,
+	userHubStore,
+} from "#/features/workspace/user-hub-store";
 import interLatin from "../assets/fonts/inter-latin-wght-400-700.woff2?url";
 import { Analytics } from "../features/analytics/analytics";
 import { AppError, AppNotFound } from "../features/app/app-status";
@@ -94,6 +97,16 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			}),
 	);
 	useEffect(() => followOtherTabSaves(queryClient), [queryClient]);
+	// Any successful read shows the connection works (and is the moment to try
+	// the live socket again): the "Reconnecting…" notice never outlives it.
+	useEffect(
+		() =>
+			queryClient.getQueryCache().subscribe((event) => {
+				if (event.type === "updated" && event.action.type === "success")
+					userHubStore.noteHttpOk();
+			}),
+		[queryClient],
+	);
 	const region = Route.useLoaderData();
 	const strictRegion = region?.strict ?? false;
 	const analyticsOptIn = region?.analyticsOptIn ?? strictRegion;

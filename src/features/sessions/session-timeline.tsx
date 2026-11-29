@@ -1,13 +1,22 @@
-import { ChevronRight, Clock3, LoaderCircle, X } from "lucide-react";
+import {
+	Check,
+	ChevronRight,
+	Clock3,
+	Copy,
+	LoaderCircle,
+	X,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import {
 	createContext,
 	memo,
 	useContext,
+	useEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
+import { toast } from "sonner";
 import { agentCall } from "#/domain/agent-call";
 import {
 	MAIN_MENTION_ID,
@@ -1872,6 +1881,42 @@ function AgentReply({
 					/>
 				),
 			)}
+			{streaming || !text.trim() ? null : <CopyReplyButton text={text} />}
+		</div>
+	);
+}
+
+/** How long the copy button shows its check after a copy. */
+const COPIED_FOR_MS = 1500;
+
+/** Copies a finished reply's text (its Markdown) to the clipboard. */
+function CopyReplyButton({ text }: { text: string }) {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), COPIED_FOR_MS);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return (
+		<div className="session-message-actions">
+			<button
+				type="button"
+				className="session-message-copy"
+				aria-label={copied ? "Copied" : "Copy reply"}
+				title={copied ? "Copied" : "Copy reply"}
+				onClick={() => {
+					navigator.clipboard.writeText(text).then(
+						() => setCopied(true),
+						() => toast.error("Couldn't copy to the clipboard."),
+					);
+				}}
+			>
+				{copied ? (
+					<Check aria-hidden size={14} />
+				) : (
+					<Copy aria-hidden size={14} />
+				)}
+			</button>
 		</div>
 	);
 }

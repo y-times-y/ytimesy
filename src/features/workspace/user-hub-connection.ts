@@ -1,10 +1,10 @@
 import { BACKGROUND_TURN_POLL_MS } from "#/domain/harness-access";
+import { reconnectDelayMs } from "#/domain/hub-link";
 import {
 	LIVE_SOCKET_CLOSE,
 	LIVE_SOCKET_PING,
 } from "#/domain/live-progress-socket";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
-import { progressReopenDelayMs } from "#/domain/session-progress";
 import {
 	type HubStateMessage,
 	parseHubStateMessage,
@@ -12,19 +12,6 @@ import {
 	USER_HUB_PING_MS,
 	USER_HUB_SILENCE_MS,
 } from "#/domain/user-hub";
-
-/**
- * Sockets in a row that never delivered the hub's state before this page
- * stops trying and keeps polling (the route is off for this user, a proxy
- * blocks WebSockets).
- */
-export const HUB_FAILURES_BEFORE_POLLING = 3;
-/**
- * After those failures the page keeps polling, and tries the socket again
- * this often (and at once when the person comes back): a deploy restarting
- * the hub or a full hub must not leave a tab without pushes for hours.
- */
-export const HUB_RETRY_AFTER_GIVE_UP_MS = 5 * 60_000;
 
 /**
  * A tab that was away this long may have slept through pushes: its socket can
@@ -155,14 +142,15 @@ export function userHubUrl(location: { protocol: string; host: string }) {
  * the server does not offer it. Returns the
  * function that closes it for good.
  */
-export function openUserHub(options: UserHubOptions): () => void {
+export function openUserHub(
+	options: UserHubOptions,
+): (() => void) & { readonly retryNow: () => void } {
 	const url = userHubUrl(options.location ?? window.location);
 	const createSocket =
 		options.createSocket ??
 		((target: string) => new WebSocket(target) as unknown as SocketLike);
 	let closed = false;
 	let attempt = 0;
-	let failedSockets = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let stopCurrent = () => {};
 	let probeCurrent = () => {};
@@ -191,13 +179,16 @@ export function openUserHub(options: UserHubOptions): () => void {
 			if (closed) return;
 			if (delivering) options.onDrop();
 			if (code === LIVE_SOCKET_CLOSE.notOffered) return;
-			const gaveUp =
-				!delivering && ++failedSockets >= HUB_FAILURES_BEFORE_POLLING;
-			const delay = gaveUp
-				? HUB_RETRY_AFTER_GIVE_UP_MS
-				: code === LIVE_SOCKET_CLOSE.reauthorize
+			// Never gives up (only a server that does not offer the hub stops it):
+			// 1, 2, 4, 8 … 30 s with jitter while the tab is visible, five minutes
+			// hidden; a return to the tab, coming online or "Retry now" tries at once.
+			const visible =
+				typeof document === "undefined" ||
+				document.visibilityState !== "hidden";
+			const delay =
+				code === LIVE_SOCKET_CLOSE.reauthorize
 					? 0
-					: progressReopenDelayMs(attempt++);
+					: reconnectDelayMs(attempt++, visible);
 			retry = setTimeout(() => {
 				retry = undefined;
 				connect();
@@ -246,7 +237,6 @@ export function openUserHub(options: UserHubOptions): () => void {
 				if (!message.full) return;
 				delivering = true;
 				attempt = 0;
-				failedSockets = 0;
 				options.onOpen();
 			}
 			options.onState(message);
@@ -255,21 +245,34 @@ export function openUserHub(options: UserHubOptions): () => void {
 	};
 
 	connect();
-	const stopWatching = (options.watchReturn ?? browserReturns)((awayMs) => {
-		if (closed || awayMs < HUB_PROBE_AFTER_AWAY_MS) return;
+	const retryNow = () => {
+		if (closed) return;
 		if (retry !== undefined) {
-			// A reconnect waiting on a timer a hidden tab slowed: do it now.
+			// A reconnect waiting on a timer (a hidden tab's slow one, a backoff): now.
 			clearTimeout(retry);
 			retry = undefined;
+			attempt = 0;
 			connect();
 			return;
 		}
 		probeCurrent();
-	});
-	return () => {
-		closed = true;
-		clearTimeout(retry);
-		stopWatching();
-		stopCurrent();
 	};
+	const stopWatching = (options.watchReturn ?? browserReturns)((awayMs) => {
+		if (closed) return;
+		// Any return to the tab with a reconnect waiting tries at once.
+		if (retry !== undefined) {
+			retryNow();
+			return;
+		}
+		if (awayMs >= HUB_PROBE_AFTER_AWAY_MS) probeCurrent();
+	});
+	return Object.assign(
+		() => {
+			closed = true;
+			clearTimeout(retry);
+			stopWatching();
+			stopCurrent();
+		},
+		{ retryNow },
+	);
 }

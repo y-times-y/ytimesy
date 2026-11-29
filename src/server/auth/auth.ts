@@ -22,6 +22,10 @@ import { attributeReferral } from "../adapters/referral";
 import { recordUserAttribution } from "../adapters/user-attribution";
 import { serverConfig } from "../config";
 import {
+	codeSendFailureHook,
+	recordCodeSendFailure,
+} from "./code-send-failures";
+import {
 	loadLocalQaUser,
 	requestAllowsLocalQaIdentity,
 } from "./local-qa-identity";
@@ -253,10 +257,20 @@ export function authOptions(
 						subject: `${otp} is your ytimesy code`,
 						purpose: "verify-email",
 						actionUrl: otp,
+					}).catch((error: unknown) => {
+						console.error("Verification code could not be queued.", {
+							message:
+								error instanceof Error
+									? error.message.slice(0, 200)
+									: "unknown",
+						});
+						recordCodeSendFailure(email);
+						throw error;
 					});
 				},
 			}),
 		],
+		hooks: { after: codeSendFailureHook },
 		database: database(),
 		baseURL: config.APP_URL,
 		secret: config.BETTER_AUTH_SECRET,
@@ -360,6 +374,10 @@ export function authOptions(
 		},
 		rateLimit: {
 			enabled: true,
+			// A new code at most every 30 seconds per visitor (the page's cooldown).
+			customRules: {
+				"/email-otp/send-verification-otp": { window: 30, max: 1 },
+			},
 			storage: "database" as const,
 			modelName: "auth_rate_limit",
 		},
