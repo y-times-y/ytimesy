@@ -121,3 +121,28 @@ export function planItemsWrite(
 		bytes: itemsText.length,
 	};
 }
+
+/**
+ * Whether a running turn's items go to the chat's tail column instead of
+ * rewriting `agent_session.items` (supabase/migrations/20261129240000_*).
+ * Off until every reader and whole-array writer of the column is tail-aware
+ * (docs/transcript-append-design.md); the migration must be applied first.
+ */
+export function transcriptTailEnabled(
+	env: Record<string, string | undefined> = process.env,
+) {
+	return env.YTIMESY_TRANSCRIPT_TAIL === "1";
+}
+
+/**
+ * The tail write of a turn in the new shape: its own items (the part of the
+ * chat from its first item) as the tail, the first item's id as its start.
+ * Null when the whole chat must be sent instead (a legacy turn, or an earlier
+ * item changed in memory): those writes keep the column.
+ */
+export function planTailWrite(
+	write: ItemsWrite,
+): { items: string; from: string } | null {
+	if (write.rewroteHistory || write.extra.length !== 1) return null;
+	return { items: write.itemsText, from: write.extra[0] };
+}
