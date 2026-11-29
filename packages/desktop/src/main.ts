@@ -25,6 +25,14 @@ import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
+import {
+	type BrowserSignInResult,
+	browserSignInProvider,
+	exchangeRequest,
+	isBrowserSignInStart,
+	returnToOf,
+	startBrowserSignIn,
+} from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
 import { startLocalChats } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
@@ -124,6 +132,65 @@ function offlinePage(target: string) {
 	const url = pathToFileURL(path.join(__dirname, "offline.html"));
 	url.searchParams.set("target", target);
 	return url.toString();
+}
+
+// ---- GitHub and Google sign-in in the browser (browser-sign-in.ts) ----------
+
+function signInWaitPage(input: {
+	readonly provider: string;
+	readonly start?: string;
+	readonly error?: string;
+}) {
+	const url = pathToFileURL(path.join(__dirname, "sign-in-wait.html"));
+	url.searchParams.set("provider", input.provider);
+	url.searchParams.set("back", new URL("/auth/sign-in", APP_ORIGIN).toString());
+	if (input.start) url.searchParams.set("start", input.start);
+	if (input.error) url.searchParams.set("error", input.error);
+	return url.toString();
+}
+
+const onSignInWaitPage = (window: BrowserWindow) =>
+	window.webContents.getURL().includes("sign-in-wait.html");
+
+let pendingSignIn: { cancel(): void } | null = null;
+
+/** The window's sign-in page started GitHub's or Google's: finish it in the browser. */
+async function signInWithBrowser(
+	window: BrowserWindow,
+	provider: "github" | "google",
+	returnTo: string,
+) {
+	pendingSignIn?.cancel();
+	const settle = (result: BrowserSignInResult) => {
+		if (window.isDestroyed()) return;
+		if (result.kind === "code") {
+			const exchange = exchangeRequest(APP_ORIGIN, result);
+			void window.loadURL(exchange.url, {
+				extraHeaders: exchange.extraHeaders,
+			});
+			focus(window);
+			return;
+		}
+		// Replaced by a newer sign-in, or the person already went elsewhere.
+		if (result.reason === "cancelled" || !onSignInWaitPage(window)) return;
+		void window.loadURL(signInWaitPage({ provider, error: result.reason }));
+		focus(window);
+	};
+	try {
+		const started = await startBrowserSignIn({
+			appOrigin: APP_ORIGIN,
+			provider,
+			returnTo,
+			openExternal: (url) => shell.openExternal(url),
+			onResult: settle,
+		});
+		pendingSignIn = started;
+		void window.loadURL(
+			signInWaitPage({ provider, start: started.startUrl }),
+		);
+	} catch {
+		void window.loadURL(signInWaitPage({ provider, error: "unavailable" }));
+	}
 }
 
 function rememberState(window: BrowserWindow) {
@@ -242,7 +309,21 @@ function createWindow(target = APP_ORIGIN) {
 
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
+	/** Sign-in pages in the browser instead (browser-sign-in.ts); true when handled. */
+	const toBrowser = (url: string) => {
+		if (isBrowserSignInStart(url, APP_ORIGIN)) {
+			void shell.openExternal(url);
+			return true;
+		}
+		const from = contents.getURL();
+		const provider = browserSignInProvider(url, from, APP_ORIGIN);
+		const window = BrowserWindow.fromWebContents(contents);
+		if (!provider || !window) return false;
+		void signInWithBrowser(window, provider, returnToOf(from));
+		return true;
+	};
 	contents.on("will-navigate", (event, url) => {
+		if (toBrowser(url)) return event.preventDefault();
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app" || kind === "sign-in") return;
 		// The offline page's Retry goes to the app (classified "app" above).
@@ -251,12 +332,14 @@ function guardContents(contents: WebContents) {
 	});
 	// Redirects (sign-in back to the app) follow the same rule.
 	contents.on("will-redirect", (event, url) => {
+		if (toBrowser(url)) return event.preventDefault();
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app" || kind === "sign-in") return;
 		event.preventDefault();
 		if (kind === "external") void shell.openExternal(url);
 	});
 	contents.setWindowOpenHandler(({ url }) => {
+		if (toBrowser(url)) return { action: "deny" };
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app") {
 			createWindow(url);
