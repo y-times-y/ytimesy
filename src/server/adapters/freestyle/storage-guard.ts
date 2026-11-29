@@ -1,3 +1,4 @@
+import { machineSize } from "#/domain/machine-size";
 import { runningDecision } from "#/domain/platform-limits";
 import { storageLevel } from "#/domain/storage-retention";
 import { database } from "../database";
@@ -45,6 +46,9 @@ async function latestStorageObservation() {
 	return { at: row.at, fraction: Number(row.fraction) };
 }
 
+/** The size a new machine is assumed to be when the request does not say (the default size). */
+const DEFAULT_START = machineSize();
+
 /** What the user sees while their machines are at the running limit; a calm, retried queue. */
 export const WORKSPACES_BUSY_MESSAGE =
 	"Your workspaces are busy; your chat is queued and starts when one frees up.";
@@ -60,7 +64,10 @@ export async function assertUserMayStart(
 	read: () => Promise<{
 		at: Date;
 		platformRunning: number;
-		runningByUser: Record<string, number>;
+		runningByUser: Record<
+			string,
+			{ machines: number; vcpu: number; memoryGiB: number }
+		>;
 	} | null> = latestRunningObservation,
 	now = new Date(),
 ) {
@@ -75,8 +82,19 @@ export async function assertUserMayStart(
 	}
 	if (!observation || now.getTime() - observation.at.getTime() > FRESH_MS)
 		return;
+	const mine = observation.runningByUser[userId] ?? {
+		machines: 0,
+		vcpu: 0,
+		memoryGiB: 0,
+	};
 	const decision = runningDecision({
-		userRunning: observation.runningByUser[userId] ?? 0,
+		userRunning: mine.machines,
+		userVcpu: mine.vcpu,
+		userMemoryGiB: mine.memoryGiB,
+		candidate: {
+			cpu: DEFAULT_START.cpu,
+			memoryGiB: DEFAULT_START.memory / 1024,
+		},
 		platformRunning: observation.platformRunning,
 	});
 	if (decision === "queue") throw new Error(WORKSPACES_BUSY_MESSAGE);
@@ -86,7 +104,10 @@ async function latestRunningObservation() {
 	const result = await database().query<{
 		at: Date;
 		running: string | null;
-		by_user: Record<string, number> | null;
+		by_user: Record<
+			string,
+			{ machines: number; vcpu: number; memoryGiB: number }
+		> | null;
 	}>(
 		"select observed_at at, projection->>'activeVms' running, projection->'runningByUser' by_user from infrastructure_fleet_observation where singleton",
 	);

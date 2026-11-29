@@ -244,6 +244,7 @@ export async function sendApiWorkspaceTask(
 			projectId: scope.projectId,
 			harness: "api",
 			firstMessage: input.text,
+			machineSize: scope.machineSize,
 		});
 		// Opening claimed the chat; a rejected send hands it back. Its branch
 		// is committed as for a send into an open chat, so the turn knows the
