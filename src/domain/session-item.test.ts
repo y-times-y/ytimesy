@@ -727,6 +727,8 @@ describe("a repeated message is matched by its client id, never by its words", (
 		expect(
 			sendsAfterView(sends, [reply("r0"), first, held], now)[0]?.confirmedAt,
 		).toBe(now);
+	});
+});
 
 describe("internal input is never the person's last message", () => {
 	const person: SessionItem = {
