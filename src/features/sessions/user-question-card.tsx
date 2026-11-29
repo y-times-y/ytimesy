@@ -7,7 +7,10 @@ import {
 } from "#/domain/user-question";
 
 export type UserQuestionActions = {
+	/** An answer or message is being sent: the card waits for it. */
 	readonly disabled: boolean;
+	/** The agent is working: the answer is sent, and waits behind its turn. */
+	readonly working?: boolean;
 	/** Sends the answer as the user's next message. */
 	readonly onAnswer: (text: string) => void;
 };
@@ -33,7 +36,10 @@ export function UserQuestionCard({
 		item.questions.map(() => ""),
 	);
 	const answered = reply !== null;
-	const open = !answered && !!actions;
+	// An unanswered card always shows its choices; without actions here they are
+	// read-only and the card says where to answer.
+	const open = !answered;
+	const inert = !actions || actions.disabled;
 	const answers = item.questions.map((_, index) => [
 		...chosen[index],
 		...(other[index].trim() ? [other[index].trim()] : []),
@@ -66,7 +72,7 @@ export function UserQuestionCard({
 					// biome-ignore lint/suspicious/noArrayIndexKey: a card's questions keep their order
 					key={index}
 					className="user-question-block"
-					disabled={!open || actions?.disabled}
+					disabled={inert}
 				>
 					<legend className="user-question-title">
 						<MessageCircleQuestion size={14} aria-hidden="true" />
@@ -130,12 +136,21 @@ export function UserQuestionCard({
 					) : null}
 				</fieldset>
 			))}
+			{open && (inert || actions?.working) ? (
+				<p className="user-question-note" role="status">
+					{!actions
+						? "Answer in the chat that asked this."
+						: actions.disabled
+							? "Sending…"
+							: "Working: your answer is sent and waits behind the current turn."}
+				</p>
+			) : null}
 			{open ? (
 				<footer className="user-question-actions">
 					<button
 						type="button"
 						className="user-question-send"
-						disabled={!complete || actions?.disabled}
+						disabled={!complete || inert}
 						onClick={() =>
 							actions?.onAnswer(userQuestionAnswerText(item.questions, answers))
 						}
@@ -146,6 +161,7 @@ export function UserQuestionCard({
 			) : reply ? (
 				<p className="user-question-reply">
 					<Check size={14} aria-hidden="true" />
+					<span className="user-question-answered">Answered</span>
 					<span>{reply}</span>
 				</p>
 			) : null}
