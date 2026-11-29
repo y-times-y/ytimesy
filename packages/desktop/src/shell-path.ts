@@ -3,9 +3,12 @@
  * (/usr/bin:/bin…), not the one the user's terminal has, so `git` from
  * Homebrew and the GitHub CLI (`gh`) are not found. The hand-off pushes with
  * the user's own `git` and `gh`, so the app asks the user's login shell for
- * its PATH once at start. Windows apps already get the user's PATH.
+ * its PATH once at start. Windows apps already get the user's PATH, but a
+ * Git for Windows installed without "add to PATH" (or just now, before the
+ * PATH reached running apps) is found in its usual folders instead.
  */
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 const MARK = "__YTIMESY_PATH__";
@@ -31,11 +34,36 @@ export function mergePath(
 	return [...new Set(entries)].join(delimiter);
 }
 
+/** Git for Windows' `cmd` folders that exist here (git.exe without its bash). */
+export function windowsGitFolders(
+	env: NodeJS.ProcessEnv,
+	exists: (file: string) => boolean = fs.existsSync,
+) {
+	const join = path.win32.join;
+	return [
+		join(env.ProgramFiles ?? "C:\\Program Files", "Git", "cmd"),
+		join(env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Git", "cmd"),
+		...(env.LOCALAPPDATA
+			? [join(env.LOCALAPPDATA, "Programs", "Git", "cmd")]
+			: []),
+	].filter((folder) => exists(join(folder, "git.exe")));
+}
+
 export function fixShellPath(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	if (platform === "win32") return;
+	if (platform === "win32") {
+		// Windows names it Path; Node reads either spelling.
+		const key =
+			Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "Path";
+		env[key] = mergePath(
+			env[key],
+			windowsGitFolders(env).join(";") || null,
+			";",
+		);
+		return;
+	}
 	const shell = env.SHELL || (platform === "darwin" ? "/bin/zsh" : "/bin/bash");
 	try {
 		const result = spawnSync(

@@ -144,6 +144,8 @@ export interface DesktopBridge {
 	 * consent: the app has no tracker of its own. Absent in older apps.
 	 */
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
+	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
+	focusWindow?(): void;
 	/** Local chats on this computer (docs/local-execution.md); absent in older apps. */
 	readonly local?: LocalChatsBridge;
 }
@@ -171,6 +173,14 @@ export type LocalChatsState = {
 	readonly providers: readonly LocalProvider[];
 	/** The Claude Code CLI found on this computer (its version), if any. */
 	readonly claudeCode?: string | null;
+	/**
+	 * Git on this computer (its version), or null when the app found none:
+	 * local chats need it (each chat works in a git worktree). Absent in
+	 * older apps, which did not look.
+	 */
+	readonly git?: string | null;
+	/** Windows: Git Bash (Git for Windows), which runs the agent's commands. */
+	readonly gitBash?: boolean;
 	/** A plan's own models (the ChatGPT plan's catalog), as the app last read them. */
 	readonly planModels?: Partial<
 		Record<LocalProvider, readonly LocalPlanModel[]>
@@ -207,7 +217,7 @@ export interface LocalChatsBridge {
 	codexSignIn?(): Promise<LocalChatsState>;
 	/** Forgets the ChatGPT plan's sign-in on this computer. */
 	codexSignOut?(): Promise<LocalChatsState>;
-	/** Looks again for the Claude Code CLI on this computer. */
+	/** Looks again for the Claude Code CLI (and, in newer apps, Git) on this computer. */
 	checkClaudeCode?(): Promise<LocalChatsState>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;

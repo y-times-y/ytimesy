@@ -37,7 +37,9 @@ import {
 	pushApprovedLocally,
 	pushChatBranch,
 } from "../../../../src/server/jobs/device-workspace.ts";
+import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import { CHANNELS } from "../channels.ts";
+import { gitVersion } from "./requirements.ts";
 import type {
 	RunnerWorkerCommand,
 	RunnerWorkerData,
@@ -84,9 +86,12 @@ export function startLocalChats(input: {
 	readonly fromApp: (event: IpcMainInvokeEvent) => void;
 	readonly isAppUrl: (url: string) => boolean;
 	readonly report: (name: DesktopEventName) => void;
+	/** The state changed (the tray and the quit check read it again). */
+	readonly onChange?: () => void;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
 	const env = input.env ?? process.env;
+	const onChange = input.onChange;
 	const store = new LocalChatsStore(input.userData, keychainCipher());
 	let worker: Worker | null = null;
 	let runner: {
@@ -99,6 +104,9 @@ export function startLocalChats(input: {
 	let codexSignIn: LocalChatsState["codexSignIn"];
 	/** The Claude Code CLI on this computer (its version), once looked for. */
 	let claudeCode: string | null = null;
+	/** Git (its version) and, on Windows, Git Bash, once looked for. */
+	let git: string | null | undefined;
+	let gitBash = true;
 	const state = (): LocalChatsState => {
 		const saved = store.state(runner);
 		return {
@@ -108,15 +116,23 @@ export function startLocalChats(input: {
 				? [...saved.providers, "claude-code"]
 				: saved.providers,
 			claudeCode,
+			...(git !== undefined ? { git } : {}),
+			gitBash,
 			...(codexSignIn ? { codexSignIn } : {}),
 		};
 	};
-	const lookForClaudeCode = async () => {
-		claudeCode = await claudeCodeInstalled({ env });
+	/** What local chats need here: looked for at start and on "Check again". */
+	const lookForRequirements = async () => {
+		[claudeCode, git] = await Promise.all([
+			claudeCodeInstalled({ env }),
+			gitVersion(env),
+		]);
+		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
 		broadcast();
 		return state();
 	};
 	const broadcast = () => {
+		onChange?.();
 		const current = state();
 		for (const window of BrowserWindow.getAllWindows()) {
 			const contents = window.webContents;
@@ -378,8 +394,8 @@ export function startLocalChats(input: {
 		return codexState();
 	});
 	void refreshCodexModels();
-	handle(CHANNELS.localCheckClaudeCode, () => lookForClaudeCode());
-	void lookForClaudeCode();
+	handle(CHANNELS.localCheckClaudeCode, () => lookForRequirements());
+	void lookForRequirements();
 
 	ipcMain.on(CHANNELS.localWake, (event) => {
 		const url = event.senderFrame?.url;
@@ -388,5 +404,5 @@ export function startLocalChats(input: {
 	});
 
 	startRunner();
-	return { stop: stopRunner };
+	return { stop: stopRunner, state };
 }
