@@ -85,6 +85,8 @@ export async function withDatabaseScope<T>(
 	connectionString: string,
 	run: () => Promise<T>,
 	sslCa: string | null | undefined = process.env.DATABASE_SSL_CA,
+	/** Lists each query in the running step trace (a traced request). */
+	options: { readonly timeQueries?: boolean } = {},
 ) {
 	const url = new URL(connectionString);
 	if (sslCa) {
@@ -105,7 +107,7 @@ export async function withDatabaseScope<T>(
 		logConnectionFailure("client-error", error, 0, poolStats(pool)),
 	);
 	retryPoolConnects(pool);
-	if (stepTimingEnabled()) timePool(pool);
+	if (options.timeQueries || stepTimingEnabled()) timePool(pool);
 	if (byteAccountingEnabled()) accountQueryBytes(pool);
 	const current: DatabaseScope = { pool, resources: new Map(), cleanup: [] };
 	try {
