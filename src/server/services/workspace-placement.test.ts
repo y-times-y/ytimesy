@@ -1,0 +1,407 @@
+import { describe, expect, it, vi } from "vitest";
+import { WorkspaceId } from "#/domain/ids";
+import type { Placement } from "#/domain/workspace-placement";
+import {
+	assertUserMayStart,
+	STORAGE_FULL_MESSAGE,
+	WORKSPACES_BUSY_MESSAGE,
+} from "../adapters/freestyle/storage-guard";
+import {
+	decideNewMachinePlacement,
+	ec2CheckoutOf,
+	type PlacementReads,
+	placementQueueMessage,
+	placeNewSessionMachine,
+} from "./workspace-placement";
+
+const NOW = new Date("2026-11-29T12:00:00Z");
+const FRESH = new Date("2026-11-29T11:50:00Z");
+const STALE = new Date("2026-11-29T11:00:00Z");
+
+const healthyHost = [
+	{
+		host: "http://host-a",
+		health: {
+			ok: true as const,
+			version: "1",
+			workspaces: 2,
+			capacity: 16,
+			freeSlots: 14,
+			runtime: "runsc" as const,
+		},
+	},
+];
+
+function reads(overrides: Partial<PlacementReads> = {}): PlacementReads {
+	return {
+		running: async () => ({
+			at: FRESH,
+			platformRunning: 10,
+			runningByUser: { user: { machines: 1, vcpu: 2, memoryGiB: 4 } },
+		}),
+		storage: async () => ({ at: FRESH, fraction: 0.5 }),
+		ec2RunningOfUser: async () => 0,
+		ec2SlotHoursToday: async () => 0,
+		ec2HostHealth: async () => healthyHost,
+		...overrides,
+	};
+}
+
+const ec2On = {
+	enabled: true,
+	userAllowed: true,
+	hostHourlyUsd: 0.32,
+	slotsPerHost: 16,
+};
+
+function decide(
+	overrides: Partial<PlacementReads> = {},
+	ec2: Partial<typeof ec2On> = {},
+) {
+	return decideNewMachinePlacement({
+		userId: "user",
+		ec2: { ...ec2On, ...ec2 },
+		reads: reads(overrides),
+		now: NOW,
+	});
+}
+
+describe("decideNewMachinePlacement", () => {
+	it("starts on Freestyle while it has room", async () => {
+		expect(await decide()).toEqual({ provider: "freestyle" });
+	});
+
+	it("overflows to EC2 at the Freestyle soft cap", async () => {
+		// At 36 the per-user rule already holds a new machine back (cap 40 less
+		// a reserve of 4), so the reason is the user's, as the guard says today.
+		expect(
+			await decide({
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 36,
+					runningByUser: {},
+				}),
+			}),
+		).toEqual({ provider: "ec2", reason: "user-burst" });
+	});
+
+	it("overflows to EC2 when Freestyle storage is full", async () => {
+		expect(
+			await decide({ storage: async () => ({ at: FRESH, fraction: 0.96 }) }),
+		).toEqual({ provider: "ec2", reason: "freestyle-storage" });
+	});
+
+	it("overflows to EC2 when the user is at their Freestyle running limit", async () => {
+		expect(
+			await decide({
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 10,
+					runningByUser: { user: { machines: 20, vcpu: 40, memoryGiB: 80 } },
+				}),
+			}),
+		).toEqual({ provider: "ec2", reason: "user-burst" });
+	});
+
+	it("queues at the user ceiling across both providers", async () => {
+		expect(
+			await decide({
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 10,
+					runningByUser: { user: { machines: 30, vcpu: 2, memoryGiB: 4 } },
+				}),
+				ec2RunningOfUser: async () => 10,
+			}),
+		).toEqual({ provider: "queue", reason: "user-ceiling" });
+	});
+
+	it("ignores a stale observation: Freestyle, as the guards would", async () => {
+		expect(
+			await decide({
+				running: async () => ({
+					at: STALE,
+					platformRunning: 39,
+					runningByUser: {},
+				}),
+				storage: async () => ({ at: STALE, fraction: 0.99 }),
+			}),
+		).toEqual({ provider: "freestyle" });
+	});
+
+	it("counts every failed read as unknown and never throws", async () => {
+		const fail = async () => {
+			throw new Error("database down");
+		};
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		expect(
+			await decide({
+				running: fail,
+				storage: fail,
+				ec2RunningOfUser: fail,
+				ec2SlotHoursToday: fail,
+				ec2HostHealth: fail,
+			}),
+		).toEqual({ provider: "freestyle" });
+		warn.mockRestore();
+	});
+
+	it("keeps today's behaviour when the EC2 spend is unknown", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		expect(
+			await decide({
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 36,
+					runningByUser: {},
+				}),
+				ec2SlotHoursToday: async () => {
+					throw new Error("no ledger");
+				},
+			}),
+		).toEqual({ provider: "queue", reason: "user-burst" });
+		warn.mockRestore();
+	});
+
+	it("keeps today's behaviour once the daily EC2 budget is spent", async () => {
+		// 16 slots x 32 h at $0.32 / 16 slots = $10.24 > $10.
+		const spent = { ec2SlotHoursToday: async () => 16 * 32 };
+		expect(
+			await decide({
+				...spent,
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 36,
+					runningByUser: {},
+				}),
+			}),
+		).toEqual({ provider: "queue", reason: "user-burst" });
+		expect(
+			await decide({
+				...spent,
+				storage: async () => ({ at: FRESH, fraction: 0.97 }),
+			}),
+		).toEqual({ provider: "queue", reason: "freestyle-storage" });
+	});
+
+	it("queues without EC2 exactly where today's guards refuse", async () => {
+		const atCap = {
+			at: FRESH,
+			platformRunning: 36,
+			runningByUser: {},
+		};
+		const spent = await decide({
+			running: async () => atCap,
+			ec2SlotHoursToday: async () => 1_000,
+		});
+		expect(spent.provider).toBe("queue");
+		if (spent.provider !== "queue") return;
+		await expect(
+			assertUserMayStart("user", async () => atCap, NOW),
+		).rejects.toThrow(placementQueueMessage(spent.reason));
+		// Below the cap neither holds anyone back.
+		const roomy = { ...atCap, platformRunning: 10 };
+		expect(await decide({ running: async () => roomy })).toEqual({
+			provider: "freestyle",
+		});
+		await expect(
+			assertUserMayStart("user", async () => roomy, NOW),
+		).resolves.toBeUndefined();
+	});
+
+	it("needs a host with a free slot", async () => {
+		const running = async () => ({
+			at: FRESH,
+			platformRunning: 36,
+			runningByUser: {},
+		});
+		expect(
+			await decide({
+				running,
+				ec2HostHealth: async () => [
+					{
+						host: "http://host-a",
+						health: { ...healthyHost[0].health, freeSlots: 0 },
+					},
+					{ host: "http://host-b", health: null },
+				],
+			}),
+		).toEqual({ provider: "queue", reason: "user-burst" });
+	});
+
+	it("with EC2 off reads nothing and leaves today's guards to decide", async () => {
+		const touched = vi.fn(async () => {
+			throw new Error("must not be read");
+		});
+		const everyRead = {
+			running: touched,
+			storage: touched,
+			ec2RunningOfUser: touched,
+			ec2SlotHoursToday: touched,
+			ec2HostHealth: touched,
+		};
+		expect(await decide(everyRead, { enabled: false })).toEqual({
+			provider: "freestyle",
+		});
+		expect(await decide(everyRead, { userAllowed: false })).toEqual({
+			provider: "freestyle",
+		});
+		expect(touched).not.toHaveBeenCalled();
+	});
+});
+
+describe("placementQueueMessage", () => {
+	it("is the guards' own calm message for each reason", () => {
+		expect(placementQueueMessage("freestyle-storage")).toBe(
+			STORAGE_FULL_MESSAGE,
+		);
+		expect(placementQueueMessage("user-burst")).toBe(WORKSPACES_BUSY_MESSAGE);
+		expect(placementQueueMessage("user-ceiling")).toBe(WORKSPACES_BUSY_MESSAGE);
+		expect(placementQueueMessage("freestyle-running")).toBe(
+			WORKSPACES_BUSY_MESSAGE,
+		);
+	});
+});
+
+describe("ec2CheckoutOf", () => {
+	it("clones the session's branch over https with the read token", () => {
+		expect(
+			ec2CheckoutOf(
+				{ fullName: "acme/app", branch: "ytimesy/fix-login" },
+				"ghs_token",
+			),
+		).toEqual({
+			url: "https://github.com/acme/app.git",
+			ref: "ytimesy/fix-login",
+			token: "ghs_token",
+		});
+	});
+});
+
+describe("placeNewSessionMachine", () => {
+	const session = {
+		id: "11111111-2222-3333-4444-555555555555",
+		userId: "user",
+		projectId: "project",
+	};
+
+	function deps(placement: Placement) {
+		const created: unknown[] = [];
+		const saved: Array<[string, string]> = [];
+		const lines: string[] = [];
+		return {
+			created,
+			saved,
+			lines,
+			value: {
+				decide: async () => placement,
+				ec2: {
+					createWorkspace: async (request: { id: string }) => {
+						created.push(request);
+						return WorkspaceId(request.id);
+					},
+				},
+				checkout: async () => ({
+					url: "https://github.com/acme/app.git",
+					ref: "main",
+					token: "ghs_token",
+				}),
+				saveEc2Machine: async (sessionId: string, ref: string) => {
+					saved.push([sessionId, ref]);
+				},
+				log: (line: string) => lines.push(line),
+			},
+		};
+	}
+
+	it("leaves a Freestyle placement to today's path", async () => {
+		const run = deps({ provider: "freestyle" });
+		expect(await placeNewSessionMachine(session, run.value)).toBeNull();
+		expect(run.created).toEqual([]);
+		expect(JSON.parse(run.lines[0] ?? "")).toEqual({
+			event: "machine.placement",
+			session: session.id,
+			provider: "freestyle",
+			reason: null,
+		});
+	});
+
+	it("creates an EC2 workspace with the checkout and names it on the chat", async () => {
+		const run = deps({ provider: "ec2", reason: "freestyle-running" });
+		expect(
+			await placeNewSessionMachine(
+				{ ...session, machineSize: "medium" },
+				run.value,
+			),
+		).toEqual({ providerRef: "ytimesy-ag-1111111122223333" });
+		expect(run.created).toEqual([
+			{
+				id: "ytimesy-ag-1111111122223333",
+				cpu: 4,
+				memoryMiB: 8192,
+				diskMiB: expect.any(Number),
+				checkout: {
+					url: "https://github.com/acme/app.git",
+					ref: "main",
+					token: "ghs_token",
+				},
+			},
+		]);
+		expect(run.saved).toEqual([[session.id, "ytimesy-ag-1111111122223333"]]);
+		expect(JSON.parse(run.lines[0] ?? "")).toEqual({
+			event: "machine.placement",
+			session: session.id,
+			provider: "ec2",
+			reason: "freestyle-running",
+		});
+		// The token is never logged.
+		expect(run.lines.join("\n")).not.toContain("ghs_token");
+	});
+
+	it("throws the calm queue message for a queue placement", async () => {
+		await expect(
+			placeNewSessionMachine(
+				session,
+				deps({ provider: "queue", reason: "freestyle-storage" }).value,
+			),
+		).rejects.toThrow(STORAGE_FULL_MESSAGE);
+		await expect(
+			placeNewSessionMachine(
+				session,
+				deps({ provider: "queue", reason: "user-ceiling" }).value,
+			),
+		).rejects.toThrow(WORKSPACES_BUSY_MESSAGE);
+	});
+
+	it("falls back to Freestyle when the EC2 create fails", async () => {
+		const run = deps({ provider: "ec2", reason: "freestyle-running" });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		expect(
+			await placeNewSessionMachine(session, {
+				...run.value,
+				ec2: {
+					createWorkspace: async () => {
+						throw new Error("No EC2 workspace host has a free slot.");
+					},
+				},
+			}),
+		).toBeNull();
+		expect(run.saved).toEqual([]);
+		warn.mockRestore();
+	});
+
+	it("falls back to Freestyle when the checkout cannot be prepared", async () => {
+		const run = deps({ provider: "ec2", reason: "freestyle-running" });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		expect(
+			await placeNewSessionMachine(session, {
+				...run.value,
+				checkout: async () => {
+					throw new Error("GitHub refused the token");
+				},
+			}),
+		).toBeNull();
+		expect(run.created).toEqual([]);
+		warn.mockRestore();
+	});
+});

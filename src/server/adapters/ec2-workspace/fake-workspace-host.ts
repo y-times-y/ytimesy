@@ -23,6 +23,8 @@ type FakeWorkspace = {
 export type FakeWorkspaceHost = {
 	readonly url: string;
 	readonly workspaces: Map<string, FakeWorkspace>;
+	/** Every create request's body, in order (a retried create included). */
+	readonly created: Record<string, unknown>[];
 	readonly refused: string[];
 	close: () => Promise<void>;
 };
@@ -38,6 +40,7 @@ export async function startFakeWorkspaceHost(input: {
 	const seen = new Map<string, number>();
 	const workspaces = new Map<string, FakeWorkspace>();
 	const refused: string[] = [];
+	const created: Record<string, unknown>[] = [];
 
 	const authorized = (
 		method: string,
@@ -106,6 +109,7 @@ export async function startFakeWorkspaceHost(input: {
 				runtime: "runc",
 			});
 		if (method === "POST" && target === "/v1/workspaces") {
+			created.push(json);
 			const id = String(json.id ?? "");
 			if (!/^[a-z0-9-]{8,64}$/.test(id)) return reply(400, { error: "bad id" });
 			if (!workspaces.has(id)) {
@@ -188,6 +192,7 @@ export async function startFakeWorkspaceHost(input: {
 	return {
 		url: `http://127.0.0.1:${port}`,
 		workspaces,
+		created,
 		refused,
 		close: () => new Promise((resolve) => server.close(() => resolve())),
 	};

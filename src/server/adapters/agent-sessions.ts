@@ -1447,6 +1447,24 @@ export async function saveAgentSessionProviderRef(
 }
 
 /**
+ * Names a new EC2 workspace on a chat that has no machine yet (or already
+ * names this one: a retried placement). False when another turn bound a
+ * machine first.
+ */
+export async function saveAgentSessionEc2Machine(
+	sessionId: string,
+	providerRef: string,
+) {
+	const result = await database().query(
+		`/* saveAgentSessionEc2Machine */ update agent_session
+		 set provider_ref=$2, machine_provider='ec2', status='ready', updated_at=now()
+		 where id=$1 and (provider_ref is null or provider_ref=$2) returning id`,
+		[sessionId, providerRef],
+	);
+	return result.rows.length > 0;
+}
+
+/**
  * Compare-and-swap of a chat's machine: only the caller that still sees `from`
  * wins, so two turns replacing the same unstartable VM can never leave a chat
  * owned by two machines. Returns whether this call made the swap.

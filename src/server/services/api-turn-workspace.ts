@@ -12,6 +12,7 @@ import {
 	type AgentSessionRecord,
 	agentSessionMetadataForOwner,
 } from "../adapters/agent-sessions";
+import { ec2SessionMachinePlacement } from "../adapters/ec2-workspace/placement-live";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { templateCheckoutCommit } from "../adapters/prepared-checkout";
 import {
@@ -230,6 +231,7 @@ export function deferredApiTurnWorkspace(
 					projectId: owner.projectId,
 					sessionId: owner.id,
 					harness: owner.harness,
+					placeNewMachine: ec2SessionMachinePlacement(),
 				});
 		const bound = await turnSpan("ws:bind", () => binding);
 		options.onPhase?.("workspaceBound");
