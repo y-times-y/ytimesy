@@ -170,6 +170,14 @@ export const Y_SQUARED_ARCHIVE_SETTLED_DESCRIPTION =
 export const Y_SQUARED_REUSE_CANDIDATES_DESCRIPTION =
 	"Before `start_thread`, call this with the new task in a sentence: it lists up to 3 idle, finished threads of this project that fit it (same feature, files or pull request, finished recently, machine still warm, context not bloated), each with a short hint. When one fits, prefer `message_thread` to it (it keeps its context and its machine). It lists none for a task needing a clean checkout or another model. Start a new thread when none is listed, the task is independent or runs in parallel with a thread that is still working, or the old thread's context is large or stale.";
 
+/** Optional on start_thread and message_thread: the thread's machine, from its next start (docs/workspace-retention.md). */
+export const threadMachineField = z
+	.enum(["small", "medium", "large"])
+	.optional()
+	.describe(
+		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium.",
+	);
+
 export const startThreadInput = z.object({
 	title: z
 		.string()
@@ -185,6 +193,7 @@ export const startThreadInput = z.object({
 		.describe("The thread's first message: self-contained"),
 	attachments: forwardAttachmentsField,
 	...startThreadModelFields,
+	machine: threadMachineField,
 });
 export const messageThreadInput = z.object({
 	id: z.string().min(1).max(64).describe("The thread's id"),
@@ -202,6 +211,7 @@ export const messageThreadInput = z.object({
 		.max(200)
 		.optional()
 		.describe("What new fact the text adds, in a few words"),
+	machine: threadMachineField,
 	mode: z
 		.enum(Y_SQUARED_MESSAGE_MODES)
 		// Optional, not .default(): the schema every route shows the model keeps
@@ -297,7 +307,7 @@ export function ySquaredInstructions() {
 		'- A digest is the one place for a longer message, only when the person asks ("what needs me?", "summarize today") or a scheduled check-in asks for it: up to about 4 threads at most 10 lines in three groups, Needs you, Done, Working, one line each, nothing else; more than about 4 threads, ONE table or dashboard artifact (thread, status, next step) instead of the lines. Otherwise be quiet: when a wake brings nothing the person must know or decide, say nothing.',
 		`- Name a thread as a link to its id from \`${Y_SQUARED_THREADS_TOOL}\`: [Fix sign-up form](thread:<id>). It shows as a chip the person clicks to open the thread and talk to its Y. Name a pull request by its URL or as pr:owner/repo#123. ${REFERENCE_WRITING_RULE}`,
 		"- Write one thread's status as a normal sentence that starts with :needs-you:, :failed:, :finished: or :merged: and then the thread's link; it shows with a small status icon. One sentence each, for example:\n  :needs-you: [Fix sign-up form](thread:<id>) needs you to merge pr:acme/web#8.\n  :failed: [Nightly import](thread:<id>) failed on its last turn: the database was unreachable.",
-		`- You may run threads: \`${Y_SQUARED_START_THREAD_TOOL}\` (title, brief), \`${Y_SQUARED_MESSAGE_THREAD_TOOL}\` (id, text, mode), \`${Y_SQUARED_STOP_THREAD_TOOL}\` (id). Only when the person asks for work or for a change to a thread; never on your own idea.`,
+		`- You may run threads: \`${Y_SQUARED_START_THREAD_TOOL}\` (title, brief, machine), \`${Y_SQUARED_MESSAGE_THREAD_TOOL}\` (id, text, mode, machine), \`${Y_SQUARED_STOP_THREAD_TOOL}\` (id). Only when the person asks for work or for a change to a thread; never on your own idea. Pick \`machine\` by the job: small for research, reading and small edits; medium for ordinary feature work; large for full test suites, builds and deploys; change it with \`message_thread\` when the job changes.`,
 		ySquaredModelPolicy({
 			start: Y_SQUARED_START_THREAD_TOOL,
 			set: Y_SQUARED_SET_THREAD_MODEL_TOOL,

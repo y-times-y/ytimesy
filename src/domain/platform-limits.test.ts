@@ -57,6 +57,41 @@ describe("runningDecision", () => {
 	});
 });
 
+describe("runningDecision counts vCPU and memory", () => {
+	it("queues a machine that would pass the user's vCPU or memory budget", () => {
+		const base = { userRunning: 2, platformRunning: 10 };
+		expect(
+			runningDecision({
+				...base,
+				userVcpu: 44,
+				userMemoryGiB: 40,
+				candidate: { cpu: 4, memoryGiB: 8 },
+			}),
+		).toBe("start");
+		expect(
+			runningDecision({
+				...base,
+				userVcpu: 46,
+				userMemoryGiB: 40,
+				candidate: { cpu: 4, memoryGiB: 8 },
+			}),
+		).toBe("queue");
+		expect(
+			runningDecision({
+				...base,
+				userVcpu: 8,
+				userMemoryGiB: 92,
+				candidate: { cpu: 4, memoryGiB: 8 },
+			}),
+		).toBe("queue");
+	});
+	it("without resources it counts machines only, as before", () => {
+		expect(runningDecision({ userRunning: 2, platformRunning: 10 })).toBe(
+			"start",
+		);
+	});
+});
+
 describe("forkDecision", () => {
 	it("starts up to 4 at once, queues beyond, and uses a reader after 8 in one turn", () => {
 		expect(forkDecision({ forksRunning: 3, forksThisTurn: 3 })).toBe("start");
@@ -116,6 +151,20 @@ describe("storageEstimate on Hobby", () => {
 });
 
 describe("userUsageLine", () => {
+	it("adds vCPU, memory and sizes when known", () => {
+		expect(
+			userUsageLine("ab12cd34", {
+				running: 2,
+				saved: 17,
+				gib: 272,
+				vcpu: 8,
+				memoryGiB: 24,
+				sizes: { medium: 1, large: 1 },
+			}),
+		).toBe(
+			"user ab12cd34: running 2 (cap 20) (8/48 vCPU, 24/96 GiB RAM), sizes medium 1 large 1, saved 17 (cap 40 at 1 active user), 272 GiB",
+		);
+	});
 	it("reports running, saved and GiB for one hashed user", () => {
 		expect(userUsageLine("ab12cd34", { running: 2, saved: 17, gib: 272 })).toBe(
 			"user ab12cd34: running 2 (cap 20), saved 17 (cap 40 at 1 active user), 272 GiB",

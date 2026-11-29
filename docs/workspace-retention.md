@@ -1,5 +1,27 @@
 # Workspace retention
 
+## Measurements 2026-11-29: what size a job needs (this repo, 541k lines of TypeScript, 4 vCPU / 16 GiB machine)
+
+| Step | Peak memory | Peak / median cores | Time |
+|---|---|---|---|
+| Ordinary turn (read, grep, git status, small edit) | under 0.1 GiB | about 0 | under 1 s |
+| Install (`pnpm install --frozen-lockfile`, warm store) | 0.6 GiB | 2.6 / 0.1 | 20 s |
+| Targeted test run (3 files) | 0.4 GiB | 1.4 / 1.4 | 1.5 s |
+| Type-check (`tsc --noEmit`) | 3.0 GiB | 3.5 / 1.3 | 69 s |
+| Build (`vite build`, to the unresolved production import) | 2.3 GiB | 2.9 / 2.2 | 10 s of a longer build |
+| Full test suite (`vitest run`) | 3.7 GiB | 3.9 / 2.4, 1,301 CPU-s | not finished in 590 s |
+| Deploy (build + Alchemy upload) | not measurable off the production overlay | | about 2 min observed |
+
+Disk actually used: 10 to 12 GiB (a sample of two machines and this one; 51 of
+53 refused the read, their runtime budget is spent). Reading and small edits fit
+a small machine (2 vCPU, 4 GiB); every step above 3 GiB needs 8 GiB, so medium
+(4 vCPU, 8 GiB, 16 GiB disk) is the default and large (16 GiB) is for memory
+pressure. The full suite is CPU-bound. Freestyle rates: running hour small
+$0.132, medium $0.265, large $0.368; paused month (16 GiB disk plus saved
+memory) small $1.24, medium $1.49, large $1.98. A copy of a template cannot be
+smaller than the template, and Freestyle resizes up in place but never down:
+small and medium need the templates rebuilt on a medium base.
+
 ## Proposal 2026-11-29: per-user limits (`src/domain/platform-limits.ts`, one file)
 
 Default disk 16 GiB (new machines only: a copy cannot shrink, so existing

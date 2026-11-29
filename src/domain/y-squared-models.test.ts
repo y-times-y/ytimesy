@@ -249,3 +249,10 @@ describe("the policy and the rubric reach every route", () => {
 			expect(text).toContain(part);
 	});
 });
+
+it("tells the Super agent which machine to pick for which job, in one line", () => {
+	const text = ySquaredInstructions();
+	expect(text).toContain("small for research, reading and small edits");
+	expect(text).toContain("medium for ordinary feature work");
+	expect(text).toContain("large for full test suites, builds and deploys");
+});

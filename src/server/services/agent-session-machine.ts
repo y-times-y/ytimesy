@@ -70,6 +70,10 @@ import { readWakeFailureStreak } from "../adapters/machine-wake-failures";
 import { purgeConversationState } from "../adapters/realtime-delivery";
 import { markFreshChatMachine } from "../adapters/setup-catch-up";
 import { replaceHelperFork } from "../adapters/subagents";
+import {
+	setThreadMachineSize,
+	threadMachineSize,
+} from "../adapters/thread-machine-size";
 import { workspaceBootSnapshotId } from "../records/tools-snapshot-store";
 import { cancelServerTurn } from "./cancel-server-turn";
 import { startEnvironmentServices } from "./environment-services";
@@ -90,6 +94,8 @@ type ResolveAgentSessionInput = {
 	readonly parentSessionId?: string;
 	readonly title?: string;
 	readonly listedModelId?: string;
+	/** A new chat's machine size; stored on the chat before its machine is made. */
+	readonly machineSize?: MachineSizeId;
 	readonly task?: {
 		readonly prompt: string;
 		readonly placement: AgentTaskPlacement;
@@ -181,6 +187,13 @@ async function resolveAgentSessionRecord(
 				input.listedModelId?.trim() || inherited?.listedModelId || null,
 			task: input.task,
 		}));
+	// Before the chat's machine is made, so its first start uses the size.
+	if (!selected && input.machineSize)
+		await setThreadMachineSize(
+			input.userId,
+			session.id,
+			input.machineSize,
+		).catch(() => undefined);
 	return {
 		session,
 		workspace: {
@@ -238,6 +251,7 @@ export async function openAgentSession(input: {
 	readonly title?: string;
 	/** Opened to send this message: the chat is claimed for it in the same step. */
 	readonly firstMessage?: string;
+	readonly machineSize?: MachineSizeId;
 }) {
 	const claimTitle =
 		input.firstMessage === undefined
@@ -250,7 +264,15 @@ export async function openAgentSession(input: {
 			input.harness,
 			claimTitle,
 		);
-		if (empty) return empty;
+		if (empty) {
+			if (input.machineSize)
+				await setThreadMachineSize(
+					input.userId,
+					empty.id,
+					input.machineSize,
+				).catch(() => undefined);
+			return empty;
+		}
 	}
 	const { session } = await resolveAgentSessionRecord({
 		...input,
@@ -457,7 +479,8 @@ export async function bindAgentSessionMachine(
 					}).then(() => undefined),
 		machineSize: selectedSession.providerRef
 			? undefined
-			: await projectMachineSize(input.userId, input.projectId),
+			: ((await threadMachineSize(input.userId, selectedSession.id)) ??
+				(await projectMachineSize(input.userId, input.projectId))),
 		templateProviderRef: input.sourceSnapshotId ? null : workspace.providerRef,
 		saveTemplateSnapshot: (snapshotId) =>
 			saveTemplateSnapshot(workspace.id, snapshotId).then(() => undefined),
