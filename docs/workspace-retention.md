@@ -37,6 +37,20 @@ workspace…" status (retried, never an error). Worst-case storage on Hobby at
 every user at the cap: 1 user 640 GiB, 10 users 3,040, 30 users 2,880, 100 users
 1,600 (1 saved machine each: Pro is needed at that size).
 
+At the provider's running cap (a 429 that `rateLimitClass` names
+`running-vm-cap`), a start makes room instead of only waiting
+(`src/server/adapters/freestyle/make-room.ts`): at most once per 20 s per
+isolate it lists the running workspace VMs, keeps those whose chats have no
+running or queued turn (never a canary, template, build or retiring machine),
+pauses up to 2 of them, longest idle first, through the thinking pause's guards
+(a background command, terminal or desktop viewer keeps a machine running), and
+retries the start at once. There is no queue: the step that still finds no room
+retries sooner the more it matters (`src/domain/machine-start-priority.ts`): a
+watched chat every 3 s doubling to 20 s, an unwatched chat or background work
+as before (5 s to 60 s), a writer's fork 10 s to 90 s, each x1.5 for a user
+running more than 4; the 15-minute window is unchanged. Any failure to make
+room or to learn who waits falls back to the old backoff.
+
 ## Decision 2026-11-26: scheduled storage retention and a creation guard
 
 Freestyle storage (Hobby plan, 3,125 GiB) hit 99.8% on 2026-11-25 and 2026-11-26

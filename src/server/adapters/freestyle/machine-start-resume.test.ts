@@ -4,6 +4,7 @@ import {
 	machineFailureCause,
 	machineFailureMessage,
 } from "#/domain/api-turn-failure";
+import { WorkspaceId } from "#/domain/ids";
 import { createFreestyleWorkspaceMachines } from "./workspace-machines";
 
 /**
@@ -25,6 +26,7 @@ const provider = vi.hoisted(() => {
 		creates: 0,
 		listFailures: [] as unknown[],
 		createFailure: null as unknown,
+		startFailures: [] as unknown[],
 		resize: vi.fn(),
 	};
 });
@@ -59,6 +61,8 @@ vi.mock("freestyle", async (importOriginal) => {
 				Object.assign(find().resources, target);
 			},
 			start: async () => {
+				const failure = provider.startFailures.shift();
+				if (failure) throw failure;
 				find().state = "running";
 			},
 			update: async () => ({}),
@@ -137,6 +141,7 @@ beforeEach(() => {
 	provider.creates = 0;
 	provider.listFailures = [];
 	provider.createFailure = null;
+	provider.startFailures = [];
 	provider.resize.mockClear();
 	vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -251,4 +256,62 @@ it("surfaces a permanent unknown error at once, with its raw cause logged and ke
 	const cause = machineFailureCause(failure);
 	expect(cause).toContain("weird provider state for slug ytimesy-ag-chat");
 	expect(cause).not.toContain("abc123secret");
+});
+
+const runningCap = () =>
+	new FreestyleApiError(
+		429,
+		{
+			code: "LIMIT_EXCEEDED",
+			message: "account is at its VM limit of 40 VMs running",
+		},
+		"/v5/vms/vm-paused/start",
+	);
+
+it("makes room when the provider's 40 running machines refuse a wake, then wakes the chat at once", async () => {
+	provider.vms.push({
+		id: "vm-paused",
+		slug: "ytimesy-ag-chat",
+		state: "paused",
+		resources: { cpu: 2, memory: 4096, storage: 16384 },
+		metadata: {},
+		hiddenFor: 0,
+	});
+	provider.startFailures = [runningCap()];
+	const makeRoom = vi.fn(async () => 1);
+	const startedAt = Date.now();
+	let done = false;
+	const waking = createFreestyleWorkspaceMachines("test", {
+		makeRoom,
+	})
+		.ensureRunning(WorkspaceId("vm-paused"))
+		.finally(() => {
+			done = true;
+		});
+	for (let step = 0; step < 400 && !done; step++)
+		await vi.advanceTimersByTimeAsync(50);
+	expect(await waking).toBe("vm-paused");
+	// The backoff after a running-cap refusal is at least a second; after a
+	// pause made room the start is retried without it.
+	expect(Date.now() - startedAt).toBeLessThan(1_000);
+	expect(makeRoom).toHaveBeenCalledTimes(1);
+	expect(provider.vms[0]?.state).toBe("running");
+});
+
+it("does not make room for a create refused by an ordinary rate limit", async () => {
+	provider.listFailures = [
+		new FreestyleApiError(429, {
+			code: "RATE_LIMITED",
+			message: "Too many requests",
+		}),
+	];
+	const makeRoom = vi.fn(async () => 1);
+	const vm = await settle(
+		createFreestyleWorkspaceMachines("test", { makeRoom }).provisionSession(
+			"ytimesy-ag-chat",
+			"sh-template",
+		),
+	);
+	expect(vm).toBe("vm-1");
+	expect(makeRoom).not.toHaveBeenCalled();
 });

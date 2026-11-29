@@ -55,6 +55,26 @@ export const PLATFORM_LIMITS = {
 	lruEvictSavedMargin: 10,
 	/** Machines one eviction run wakes to checkpoint (as many as a checkpoint tick starts). */
 	lruEvictCapturesPerRun: 2,
+	/**
+	 * When the provider refuses a start at its running cap, pause at most this
+	 * many running chat machines with no turn (the thinking pause's guards
+	 * decide), longest idle first, and retry the start at once.
+	 */
+	makeRoomPauseMax: 2,
+	/** At most one make-room pass per isolate in this many seconds. */
+	makeRoomIntervalSeconds: 20,
+	/** A pass that takes longer is left behind; the start backs off as before. */
+	makeRoomTimeoutSeconds: 15,
+	/**
+	 * Step retry after a refused machine start, doubling from base to cap: who
+	 * goes first is who retries soonest (no queue). Unwatched chats and
+	 * background work keep the general step backoff.
+	 */
+	startRetryWatchedChat: { baseSeconds: 3, capSeconds: 20 },
+	startRetryChat: { baseSeconds: 5, capSeconds: 60 },
+	startRetryWriterFork: { baseSeconds: 10, capSeconds: 90 },
+	/** A user running more than userRunningBase machines waits this much longer. */
+	startRetryBusyUserFactor: 1.5,
 } as const;
 
 const GIB_PER_MACHINE = PLATFORM_LIMITS.defaultDiskMib / 1024;
