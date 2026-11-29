@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 	send: vi.fn(),
 	stop: vi.fn(),
 	view: vi.fn(),
+	store: vi.fn(),
 	withQueued: vi.fn(async (session: unknown) => session),
 }));
 
@@ -45,6 +46,9 @@ vi.mock("../adapters/queued-user-messages", () => ({
 vi.mock("./harness-workspace-session", () => ({
 	sendHarnessWorkspaceTask: mocks.send,
 	stopHarnessWorkspaceTurn: mocks.stop,
+}));
+vi.mock("./message-attachments", () => ({
+	storeMessageAttachments: mocks.store,
 }));
 vi.mock("./queued-user-messages", () => ({
 	publicSessionView: mocks.view,
@@ -87,7 +91,11 @@ beforeEach(() => {
 	mocks.saveState.mockResolvedValue(null);
 });
 
-function send(text = "what is Main doing?") {
+const pasted = [
+	{ name: "pasted-image-1.png", mediaType: "image/png", base64: "AQID" },
+];
+
+function send(text = "what is Main doing?", attachments?: typeof pasted) {
 	return sendSideChatMessage(machines, {
 		userId: "owner",
 		projectId: "project",
@@ -96,6 +104,7 @@ function send(text = "what is Main doing?") {
 		modelId: "model",
 		text,
 		idempotencyKey: messageId,
+		...(attachments ? { attachments } : {}),
 	});
 }
 
@@ -137,4 +146,39 @@ it("queues a follow-up on the side chat, not on Main's running turn", async () =
 	expect(mocks.queue.mock.calls[0]?.[1]).not.toBe("parent");
 	expect(mocks.queue.mock.calls[0]?.[2].message).toContain("Editing auth.ts");
 	expect(mocks.queue.mock.calls[0]?.[2].item.text).toBe("keep going");
+});
+it("hands a pasted image to the side turn as an incoming attachment", async () => {
+	mocks.find.mockResolvedValue(null);
+	mocks.insert.mockResolvedValue({
+		id: "side",
+		userId: "owner",
+		turnStatus: "idle",
+		parentSessionId: "parent",
+	});
+	await send("see this", pasted);
+	expect(mocks.send.mock.calls[0]?.[2].attachments).toEqual(pasted);
+});
+
+it("stores a pasted image once and queues it with the waiting side message", async () => {
+	const stored = [
+		{
+			id: messageId,
+			name: "pasted-image-1.png",
+			mediaType: "image/png",
+			size: 3,
+		},
+	];
+	mocks.store.mockResolvedValue(stored);
+	mocks.find.mockResolvedValue({
+		id: "side",
+		userId: "owner",
+		turnStatus: "running",
+		parentSessionId: "parent",
+		agentBudget: { sideChat: true },
+	});
+	await send("see this", pasted);
+	expect(mocks.store).toHaveBeenCalledWith("owner", "side", pasted);
+	const queued = mocks.queue.mock.calls[0]?.[2];
+	expect(queued.item.attachments).toEqual(stored);
+	expect(queued.message).toContain("pasted-image-1.png");
 });

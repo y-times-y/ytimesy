@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import type { AgentProviderId } from "#/domain/agent-provider";
+import type { IncomingAttachment } from "#/domain/message-attachment";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -85,6 +86,7 @@ export function useSideChat({
 			readonly speed?: string;
 			readonly alternateContext?: boolean;
 			readonly userMessageId?: string;
+			readonly attachments?: readonly IncomingAttachment[];
 		},
 	): Promise<SideSend> {
 		if (!projectId || !parentSessionId) return "unsent";
@@ -98,6 +100,9 @@ export function useSideChat({
 					modelId,
 					text,
 					userMessageId: options?.userMessageId ?? crypto.randomUUID(),
+					...(options?.attachments?.length
+						? { attachments: [...options.attachments] }
+						: {}),
 					...(options?.reasoningId ? { variant: options.reasoningId } : {}),
 					...(options?.speed === "fast" || options?.speed === "ultrafast"
 						? { speed: options.speed }

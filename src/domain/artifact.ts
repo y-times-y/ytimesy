@@ -23,9 +23,9 @@ export const ARTIFACT_SPEC_LIMIT = 64_000;
 export const ARTIFACT_HTML_LIMIT = 200_000;
 export const ARTIFACT_LIMITS = {
 	title: 80,
-	label: 40,
-	tabName: 24,
-	cell: 120,
+	label: 80,
+	tabName: 40,
+	cell: 500,
 	text: 200,
 	stats: 8,
 	series: 6,
@@ -67,7 +67,7 @@ const statItem = z.object({
 	label: text(ARTIFACT_LIMITS.label),
 	value: z.union([text(24), finite]),
 	delta: text(16).optional(),
-	note: text(80).optional(),
+	note: text(200).optional(),
 });
 
 /** One typed panel; `extra` adds the fields a position needs (a title, a tab name). */
@@ -125,7 +125,7 @@ function panels<Extra extends z.ZodRawShape>(extra: Extra) {
 			type: z.literal("timeline"),
 			events: list(
 				z.object({
-					label: text(80),
+					label: text(160),
 					at: text(24).optional(),
 					detail: text(ARTIFACT_LIMITS.text).optional(),
 					status: z.enum(["done", "active", "todo"]).optional(),
@@ -139,7 +139,7 @@ function panels<Extra extends z.ZodRawShape>(extra: Extra) {
 			type: z.literal("checklist"),
 			items: list(
 				z.object({
-					text: text(160),
+					text: text(400),
 					done: z.boolean().optional(),
 				}),
 				ARTIFACT_LIMITS.items,
@@ -222,6 +222,20 @@ export function hasArtifactFence(markdown: string): boolean {
 	return /^[ \t]*(?:`{3,}|~{3,})[ \t]*artifact\b/im.test(markdown);
 }
 
+/**
+ * Makes a block whose JSON sits on the tag line a normal fence: the body
+ * moves to the next line and a closing fence at the end of that line gets its
+ * own line. Without it Markdown reads such a block as an empty code block.
+ */
+export function normalizeArtifactFences(markdown: string): string {
+	if (!markdown.includes("artifact")) return markdown;
+	return markdown.replace(
+		/^([ \t]*)(`{3,}|~{3,})[ \t]*artifact[ \t]*(\{[^\n]*?)[ \t]*(\2)?[ \t]*$/gim,
+		(_all, indent: string, fence: string, body: string, closing?: string) =>
+			`${indent}${fence}artifact\n${indent}${body}${closing ? `\n${indent}${fence}` : ""}`,
+	);
+}
+
 export const artifactKind = (artifact: Artifact): string =>
 	artifact.type === "html"
 		? "HTML"
@@ -229,13 +243,17 @@ export const artifactKind = (artifact: Artifact): string =>
 			? "Dashboard"
 			: artifact.type[0].toUpperCase() + artifact.type.slice(1);
 
+/** The one rule that keeps artifacts and canvases apart; every route's guidance carries it. */
+export const ARTIFACT_VS_CANVAS =
+	"Use an inline artifact (a fenced artifact block) for tables, charts, timelines, checklists and small visuals that belong in the message; use a canvas only for a standalone document or page (a report, a mockup, a long design) that the user will open in the canvas panel. Never put a table or chart into a canvas just to show it, and never call an artifact a canvas.";
+
 /** The few lines of system guidance every runner gets. */
 export function artifactInstructions(): string {
-	return `Artifacts: the default way to show anything visual that fits in a message (a chart, stat card, table, timeline, checklist, small diagram) is a rich card in your reply: a fenced block whose language is artifact and whose body is one JSON object. Use it instead of a canvas; a canvas is only for a large standalone page or document, or when the person asks for one. Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "draw how a request flows" is one "html" artifact with a small inline SVG diagram; "a landing page mockup" is a canvas, not an artifact. Example block:
+	return `Artifacts: ${ARTIFACT_VS_CANVAS} An artifact is a fenced block whose language is artifact and whose body is one JSON object: the \`\`\`artifact tag alone on its line, the JSON on the next lines, the closing \`\`\` on its own line (never all on one line). Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "draw how a request flows" is one "html" artifact with a small inline SVG diagram. Example block:
 \`\`\`artifact
 {"type":"dashboard","title":"Launch, first 5 hours","stats":[{"label":"Views","value":2436},{"label":"Visitors","value":70}],"tabs":[{"name":"Traffic","type":"bar","x":["0h","1h","2h"],"series":[{"name":"Views","y":[210,640,590]}]},{"name":"Pages","type":"table","columns":["Page","Visitors"],"rows":[["/",41],["/docs",17]]}]}
 \`\`\`
-Types: "stat" (stats: label, value, optional delta and note; at most ${ARTIFACT_LIMITS.stats}), "bar" and "line" (x labels and series of name and y numbers, one y per x; at most ${ARTIFACT_LIMITS.series} series and ${ARTIFACT_LIMITS.points} points), "table" (columns and rows of text, numbers or null; at most ${ARTIFACT_LIMITS.columns} columns and ${ARTIFACT_LIMITS.rows} rows), "timeline" (events: label, optional at, detail and status done, active or todo), "checklist" (items: text, optional done), "dashboard" (optional stats and 1 to ${ARTIFACT_LIMITS.tabs} tabs, each a stat, bar, line, table, timeline or checklist panel with a name), and "html" (a title and one self-contained HTML document in html, up to ${Math.round(ARTIFACT_HTML_LIMIT / 1000)} KB, for diagrams and anything else the others cannot show; it runs sandboxed with no network, so inline all CSS, script and data). Add a short "title". Use real numbers only, never invented ones; write plain text, not Markdown or HTML, in every field except html. One per answer, not for decoration, and still say the conclusion in a sentence. The block must be complete valid JSON with no comments; a card that does not parse shows as code. A typed spec is at most ${Math.round(ARTIFACT_SPEC_LIMIT / 1000)} KB.`;
+Types: "stat" (stats: label, value, optional delta and note; at most ${ARTIFACT_LIMITS.stats}), "bar" and "line" (x labels and series of name and y numbers, one y per x; at most ${ARTIFACT_LIMITS.series} series and ${ARTIFACT_LIMITS.points} points), "table" (columns and rows of text, numbers or null; at most ${ARTIFACT_LIMITS.columns} columns and ${ARTIFACT_LIMITS.rows} rows), "timeline" (events: label, optional at, detail and status done, active or todo), "checklist" (items: text, optional done), "dashboard" (optional stats and 1 to ${ARTIFACT_LIMITS.tabs} tabs, each a stat, bar, line, table, timeline or checklist panel with a name), and "html" (a title and one self-contained HTML document in html, up to ${Math.round(ARTIFACT_HTML_LIMIT / 1000)} KB, for diagrams and anything else the others cannot show; it runs sandboxed with no network, so inline all CSS, script and data). Add a short "title". Use real numbers only, never invented ones; write plain text, not Markdown or HTML, in every field except html. One per answer, not for decoration, and still say the conclusion in a sentence. The JSON must be complete, with no comments; one that does not parse shows as code. A typed spec is at most ${Math.round(ARTIFACT_SPEC_LIMIT / 1000)} KB.`;
 }
 
 /* ---------- chart geometry (shared by the chat and the image export) ---------- */
@@ -353,6 +371,34 @@ export const statValue = (stat: ArtifactStat) =>
 export const cellText = (cell: string | number | null) =>
 	cell === null ? "" : typeof cell === "number" ? formatNumber(cell) : cell;
 
+/** Word-wraps text into lines of at most `chars` characters; a word longer than a line is broken. */
+export function wrapText(value: string, chars: number): string[] {
+	const width = Math.max(1, chars);
+	const lines: string[] = [];
+	for (const para of value.split(/\r?\n/)) {
+		let line = "";
+		for (const word of para.split(/\s+/).filter(Boolean)) {
+			let rest = word;
+			while (rest.length > width) {
+				if (line) {
+					lines.push(line);
+					line = "";
+				}
+				lines.push(rest.slice(0, width));
+				rest = rest.slice(width);
+			}
+			if (!line) line = rest;
+			else if (line.length + 1 + rest.length <= width) line += ` ${rest}`;
+			else {
+				lines.push(line);
+				line = rest;
+			}
+		}
+		lines.push(line);
+	}
+	return lines;
+}
+
 const INK = "#ededed";
 const MUTED = "#939393";
 const LINE = "#ffffff1f";
@@ -372,20 +418,62 @@ const label = (
 ) =>
 	`<text x="${x}" y="${y}" font-size="${options.size ?? 12}" fill="${options.fill ?? INK}" font-weight="${options.weight ?? 400}" text-anchor="${options.anchor ?? "start"}">${esc(value)}</text>`;
 
+/** Wrapped text, one <text> per line; `height` is the room it took. */
+const paragraph = (
+	x: number,
+	y: number,
+	value: string,
+	chars: number,
+	options: Parameters<typeof label>[3] = {},
+) => {
+	const lines = wrapText(value, chars);
+	const step = Math.round((options.size ?? 12) * 1.3);
+	return {
+		svg: lines.map((line, i) => label(x, y + i * step, line, options)).join(""),
+		height: lines.length * step,
+	};
+};
+
 type Block = { svg: string; height: number };
 
 function statBlock(stats: readonly ArtifactStat[]): Block {
 	const perRow = Math.min(4, stats.length);
 	const column = (WIDTH - PAD * 2) / perRow;
+	const chars = Math.max(8, Math.floor((column - 8) / 6));
+	const labels = stats.map((stat) => wrapText(stat.label, chars));
 	const rows = Math.ceil(stats.length / perRow);
+	// Each stat row is as tall as its longest label, so nothing overlaps.
+	const tops: number[] = [];
+	let top = 0;
+	for (let r = 0; r < rows; r++) {
+		tops.push(top);
+		const most = Math.max(
+			...labels.slice(r * perRow, (r + 1) * perRow).map((l) => l.length),
+		);
+		top += 52 + most * 14;
+	}
 	const svg = stats
 		.map((stat, i) => {
 			const x = PAD + (i % perRow) * column;
-			const y = Math.floor(i / perRow) * 66;
-			return `${label(x, y + 14, clip(stat.label, 26), { size: 11, fill: MUTED })}${label(x, y + 40, statValue(stat), { size: 22, weight: 600 })}${stat.delta ? label(x, y + 56, stat.delta, { size: 11, fill: ARTIFACT_SERIES_COLORS[0] }) : ""}`;
+			const y = tops[Math.floor(i / perRow)];
+			const lineCount = Math.max(
+				...labels
+					.slice(
+						Math.floor(i / perRow) * perRow,
+						(Math.floor(i / perRow) + 1) * perRow,
+					)
+					.map((l) => l.length),
+			);
+			const base = y + lineCount * 14;
+			const head = labels[i]
+				.map((line, n) =>
+					label(x, y + 14 + n * 14, line, { size: 11, fill: MUTED }),
+				)
+				.join("");
+			return `${head}${label(x, base + 26, statValue(stat), { size: 22, weight: 600 })}${stat.delta ? label(x, base + 42, stat.delta, { size: 11, fill: ARTIFACT_SERIES_COLORS[0] }) : ""}`;
 		})
 		.join("");
-	return { svg, height: rows * 66 + 4 };
+	return { svg, height: top + 4 };
 }
 
 function chartBlock(chart: ArtifactChart): Block {
@@ -436,56 +524,91 @@ function chartBlock(chart: ArtifactChart): Block {
 
 function tableBlock(panel: Extract<ArtifactPanel, { type: "table" }>): Block {
 	const column = (WIDTH - PAD * 2) / panel.columns.length;
-	const chars = Math.max(4, Math.floor(column / 7));
-	const rows = panel.rows.slice(0, 20);
+	const chars = Math.max(4, Math.floor((column - 10) / 6.5));
+	const rows = panel.rows.slice(0, 40);
+	const head = panel.columns.map((name) =>
+		paragraph(0, 0, name, chars, { size: 11, fill: MUTED }),
+	);
+	const headHeight = Math.max(...head.map((h) => h.height));
 	let svg = panel.columns
-		.map((name, i) =>
-			label(PAD + i * column, 14, clip(name, chars), { size: 11, fill: MUTED }),
+		.map(
+			(name, i) =>
+				paragraph(PAD + i * column, 14, name, chars, { size: 11, fill: MUTED })
+					.svg,
 		)
 		.join("");
-	svg += `<line x1="${PAD}" x2="${WIDTH - PAD}" y1="22" y2="22" stroke="${LINE}"/>`;
-	rows.forEach((row, r) => {
-		row.forEach((cell, i) => {
-			svg += label(PAD + i * column, 42 + r * 22, clip(cellText(cell), chars));
+	let y = 14 + headHeight - 6;
+	svg += `<line x1="${PAD}" x2="${WIDTH - PAD}" y1="${y}" y2="${y}" stroke="${LINE}"/>`;
+	y += 20;
+	for (const row of rows) {
+		let rowHeight = 0;
+		panel.columns.forEach((_, i) => {
+			const cell = row[i] ?? null;
+			const numeric = typeof cell === "number";
+			const block = paragraph(
+				numeric ? PAD + (i + 1) * column - 10 : PAD + i * column,
+				y,
+				cellText(cell),
+				chars,
+				numeric ? { anchor: "end" } : {},
+			);
+			svg += block.svg;
+			rowHeight = Math.max(rowHeight, block.height);
 		});
-	});
+		y += rowHeight + 8;
+	}
 	const more = panel.rows.length - rows.length;
-	if (more > 0)
-		svg += label(PAD, 42 + rows.length * 22, `+${more} more rows`, {
-			size: 11,
-			fill: MUTED,
-		});
-	return { svg, height: 30 + (rows.length + (more > 0 ? 1 : 0)) * 22 };
+	if (more > 0) {
+		svg += label(PAD, y, `+${more} more rows`, { size: 11, fill: MUTED });
+		y += 22;
+	}
+	return { svg, height: y };
 }
 
 function timelineBlock(
 	panel: Extract<ArtifactPanel, { type: "timeline" }>,
 ): Block {
+	const wrapped = panel.events.map((event) =>
+		paragraph(PAD + 18, 0, event.label, 68),
+	);
+	const tops: number[] = [];
+	let top = 0;
+	for (const w of wrapped) {
+		tops.push(top);
+		top += Math.max(30, w.height + 10);
+	}
 	const svg = panel.events
 		.map((event, i) => {
-			const y = i * 30;
+			const lines = paragraph(PAD + 18, tops[i] + 12, event.label, 68);
+			const y = tops[i];
 			const fill =
 				event.status === "done"
 					? ARTIFACT_SERIES_COLORS[0]
 					: event.status === "active"
 						? INK
 						: "none";
-			return `<circle cx="${PAD + 4}" cy="${y + 8}" r="4" fill="${fill}" stroke="${fill === "none" ? MUTED : fill}"/>${label(PAD + 18, y + 12, clip(event.label, 60))}${event.at ? label(WIDTH - PAD, y + 12, event.at, { size: 11, fill: MUTED, anchor: "end" }) : ""}`;
+			return `<circle cx="${PAD + 4}" cy="${y + 8}" r="4" fill="${fill}" stroke="${fill === "none" ? MUTED : fill}"/>${lines.svg}${event.at ? label(WIDTH - PAD, y + 12, event.at, { size: 11, fill: MUTED, anchor: "end" }) : ""}`;
 		})
 		.join("");
-	return { svg, height: panel.events.length * 30 };
+	return { svg, height: top };
 }
 
 function checklistBlock(
 	panel: Extract<ArtifactPanel, { type: "checklist" }>,
 ): Block {
+	const tops: number[] = [];
+	let top = 0;
+	for (const item of panel.items) {
+		tops.push(top);
+		top += Math.max(26, paragraph(0, 0, item.text, 78).height + 8);
+	}
 	const svg = panel.items
 		.map((item, i) => {
-			const y = i * 26;
-			return `<rect x="${PAD}" y="${y}" width="12" height="12" rx="3" fill="${item.done ? ARTIFACT_SERIES_COLORS[0] : "none"}" stroke="${item.done ? ARTIFACT_SERIES_COLORS[0] : MUTED}"/>${item.done ? `<path d="M${PAD + 3} ${y + 6} l2.5 2.5 l4 -5" fill="none" stroke="#fff" stroke-width="1.6"/>` : ""}${label(PAD + 22, y + 11, clip(item.text, 70), { fill: item.done ? MUTED : INK })}`;
+			const y = tops[i];
+			return `<rect x="${PAD}" y="${y}" width="12" height="12" rx="3" fill="${item.done ? ARTIFACT_SERIES_COLORS[0] : "none"}" stroke="${item.done ? ARTIFACT_SERIES_COLORS[0] : MUTED}"/>${item.done ? `<path d="M${PAD + 3} ${y + 6} l2.5 2.5 l4 -5" fill="none" stroke="#fff" stroke-width="1.6"/>` : ""}${paragraph(PAD + 22, y + 11, item.text, 78, { fill: item.done ? MUTED : INK }).svg}`;
 		})
 		.join("");
-	return { svg, height: panel.items.length * 26 };
+	return { svg, height: top };
 }
 
 function panelBlock(panel: ArtifactPanel | ArtifactTab): Block {
@@ -504,7 +627,7 @@ function panelBlock(panel: ArtifactPanel | ArtifactTab): Block {
 	}
 }
 
-/** The artifact as one standalone SVG (every tab stacked), for Copy as image and Expand. */
+/** The artifact as one standalone SVG (every tab stacked), for Download image. */
 export function artifactSvg(artifact: Artifact): string {
 	if (artifact.type === "html") return "";
 	let y = 0;
@@ -514,8 +637,9 @@ export function artifactSvg(artifact: Artifact): string {
 		y += block.height + gap;
 	};
 	const heading = artifact.title || artifactKind(artifact);
-	body += label(PAD, 34, clip(heading, 70), { size: 16, weight: 600 });
-	y = 56;
+	const title = paragraph(PAD, 34, heading, 64, { size: 16, weight: 600 });
+	body += title.svg;
+	y = 34 + title.height + 4;
 	if (artifact.type === "dashboard") {
 		if (artifact.stats?.length) place(statBlock(artifact.stats));
 		for (const tab of artifact.tabs) {
@@ -534,12 +658,57 @@ export function artifactSvg(artifact: Artifact): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="${summary}" font-family="${FONT}"><title>${summary}</title><rect width="${WIDTH}" height="${height}" rx="12" fill="#141414"/>${body}</svg>`;
 }
 
+const tsvCell = (value: string) => value.replace(/[\t\r\n]+/g, " ");
+
+function panelText(panel: ArtifactPanel | ArtifactTab): string[] {
+	switch (panel.type) {
+		case "stat":
+			return panel.stats.map(
+				(s) =>
+					`${s.label}: ${statValue(s)}${s.delta ? ` (${s.delta})` : ""}${s.note ? ` - ${s.note}` : ""}`,
+			);
+		case "bar":
+		case "line":
+			return [
+				["", ...panel.series.map((s) => s.name)].map(tsvCell).join("\t"),
+				...panel.x.map((x, i) =>
+					[x, ...panel.series.map((s) => formatNumber(s.y[i]))]
+						.map(tsvCell)
+						.join("\t"),
+				),
+			];
+		case "table":
+			return [
+				panel.columns.map(tsvCell).join("\t"),
+				...panel.rows.map((row) =>
+					panel.columns
+						.map((_, i) => tsvCell(cellText(row[i] ?? null)))
+						.join("\t"),
+				),
+			];
+		case "timeline":
+			return panel.events.map(
+				(e) =>
+					`${e.at ? `${e.at} ` : ""}${e.label}${e.detail ? ` - ${e.detail}` : ""}${e.status ? ` [${e.status}]` : ""}`,
+			);
+		case "checklist":
+			return panel.items.map((i) => `${i.done ? "[x]" : "[ ]"} ${i.text}`);
+	}
+}
+
 /**
- * What the canvas panel shows for an expanded artifact: an HTML card's own
- * markup (the panel's frame sandboxes it), or a static page around the
- * SVG, with no script and nothing to load.
+ * The artifact as plain text for Copy: a table is tab-separated (it pastes
+ * into a spreadsheet or a document as a table), lists are one line per item.
+ * The full text, never cut.
  */
-export function artifactDocument(artifact: Artifact): string {
-	if (artifact.type === "html") return artifact.html;
-	return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(artifact.title || artifactKind(artifact))}</title><style>body{margin:0;padding:24px;background:#080808;color:#ededed}svg{display:block;width:100%;max-width:960px;height:auto;margin:0 auto}</style></head><body>${artifactSvg(artifact)}</body></html>`;
+export function artifactText(artifact: Artifact): string {
+	if (artifact.type === "html") return "";
+	const out: string[] = [];
+	if (artifact.title) out.push(artifact.title, "");
+	if (artifact.type === "dashboard") {
+		if (artifact.stats?.length)
+			out.push(...panelText({ type: "stat", stats: artifact.stats }), "");
+		for (const tab of artifact.tabs) out.push(tab.name, ...panelText(tab), "");
+	} else out.push(...panelText(artifact));
+	return out.join("\n").trim();
 }

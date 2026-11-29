@@ -1,6 +1,11 @@
 import { Effect } from "effect";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import {
+	type IncomingAttachment,
+	type MessageAttachment,
+	withAttachmentNote,
+} from "#/domain/message-attachment";
+import {
 	sessionItemsFromUnknown,
 	sessionItemsQueuedWithUser,
 } from "#/domain/session-item";
@@ -26,6 +31,7 @@ import {
 	type HarnessSessionScope,
 	sendHarnessWorkspaceTask,
 } from "./harness-workspace-session";
+import { storeMessageAttachments } from "./message-attachments";
 import { publicSessionView, withQueuedMessages } from "./queued-user-messages";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -37,6 +43,7 @@ export type SideChatSend = {
 	readonly modelId: string;
 	readonly text: string;
 	readonly idempotencyKey: string;
+	readonly attachments?: readonly IncomingAttachment[];
 	readonly variant?: string;
 	readonly speed?: "standard" | "fast" | "ultrafast";
 	readonly alternateContext?: boolean;
@@ -81,12 +88,20 @@ export async function sendSideChatMessage(
 		harnessId: input.harnessId,
 		createNew: false,
 	};
-	const modelText = sideChatModelText(
-		input.text,
-		sessionItemsFromUnknown(parentItems),
-	);
+	const snapshot = sessionItemsFromUnknown(parentItems);
+	const modelText = sideChatModelText(input.text, snapshot);
+	let stored: readonly MessageAttachment[] | undefined;
 	if (target.queueOn === "side") {
-		const queued = await queueSideTurn(input, side.id, modelText);
+		// Files go to private storage once, whether the message waits or starts now.
+		stored = input.attachments?.length
+			? await storeMessageAttachments(input.userId, side.id, input.attachments)
+			: undefined;
+		const queued = await queueSideTurn(
+			input,
+			side.id,
+			sideChatModelText(withAttachmentNote(input.text, stored), snapshot),
+			stored,
+		);
 		if (queued === "full")
 			throw new Error(
 				"This side chat already has too many messages waiting. Wait for some to be delivered before sending another.",
@@ -100,6 +115,11 @@ export async function sendSideChatMessage(
 			modelId: input.modelId,
 			runtimeText: modelText,
 			idempotencyKey: input.idempotencyKey,
+			...(stored?.length
+				? { storedAttachments: stored }
+				: input.attachments?.length
+					? { attachments: input.attachments }
+					: {}),
 			...(input.variant ? { variant: input.variant } : {}),
 			...(input.speed ? { speed: input.speed } : {}),
 			...(input.alternateContext !== undefined
@@ -181,11 +201,14 @@ async function queueSideTurn(
 	input: SideChatSend,
 	sideSessionId: string,
 	modelText: string,
+	attachments?: readonly MessageAttachment[],
 ) {
 	const item = sessionItemsQueuedWithUser(
 		[],
 		input.text,
 		input.idempotencyKey,
+		false,
+		attachments ? [...attachments] : undefined,
 	).at(-1);
 	if (item?.kind !== "userMessage")
 		throw new Error("Side chat message is empty.");

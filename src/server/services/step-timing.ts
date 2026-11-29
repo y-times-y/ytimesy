@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDevelopmentEnvironment } from "#/domain/development-environment";
+import { tokenMatches } from "#/domain/test-account";
 import { requestShape, turnSpan } from "./turn-timing";
 
 /**
@@ -39,11 +40,43 @@ function isolateColo() {
 	return colo;
 }
 
+/**
+ * A production request may be traced too, by whoever holds the synthetic
+ * test account's capability token (docs/testing-live.md): it sends it as
+ * `x-ytimesy-trace`, and the Worker keeps only its hash. Lines carry phase
+ * names, timings and SQL statement shapes (placeholders), never values.
+ */
+export function requestTraceAllowed(
+	presented: string | null | undefined,
+	env: Record<string, string | undefined> = process.env,
+) {
+	const expected = env.YTIMESY_TEST_SESSION_TOKEN_SHA256;
+	return Boolean(presented && expected && tokenMatches(presented, expected));
+}
+
+/** The running trace's spans as a Server-Timing header value; null outside one. */
+export function serverTimingHeader(): string | null {
+	const trace = traces.getStore();
+	if (!trace) return null;
+	const name = (span: string) =>
+		span.replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 40) || "span";
+	const entries = [...trace.spans]
+		.sort((a, b) => b[1].ms - a[1].ms)
+		.slice(0, 20)
+		.map(
+			([span, timing]) =>
+				`${name(span)};dur=${timing.ms};desc="${timing.count} call${timing.count === 1 ? "" : "s"}"`,
+		);
+	return [`total;dur=${Date.now() - trace.startedAt}`, ...entries].join(", ");
+}
+
 export async function withStepTrace<T>(
 	meta: Record<string, string | number | boolean | null | undefined>,
 	run: () => Promise<T>,
+	/** Trace even outside development (a request traced with the test token). */
+	force = false,
 ): Promise<T> {
-	if (!stepTimingEnabled()) return run();
+	if (!force && !stepTimingEnabled()) return run();
 	const trace: Trace = {
 		startedAt: Date.now(),
 		spans: new Map(),
