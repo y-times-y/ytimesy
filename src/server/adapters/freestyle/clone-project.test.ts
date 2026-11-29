@@ -6,12 +6,14 @@ import { expect, it } from "vitest";
 import {
 	preparedCheckoutFromReuse,
 	preparedCheckoutPathFromReuse,
+	reuseHostClonedCheckoutCommand,
 	reusePreparedCheckoutCommand,
 } from "./clone-project";
 
 it("finds a prepared checkout without network access or credentials", () => {
 	const script = reusePreparedCheckoutCommand("ytimesy");
-	expect(script).toContain('if [ -d "$DEST/.git" ]; then');
+	// -e: a linked worktree's .git is a file.
+	expect(script).toContain('if [ -e "$DEST/.git" ]; then');
 	expect(script).not.toContain("git clone");
 	expect(preparedCheckoutPathFromReuse("present\n/home/ubuntu/ytimesy\n")).toBe(
 		"/home/ubuntu/ytimesy",
@@ -56,4 +58,51 @@ it("reads the checkout's branch and path note in the same command", () => {
 		branch: undefined,
 		cwdNote: undefined,
 	});
+});
+
+it("keeps the Freestyle reuse command exactly as it was", () => {
+	expect(reusePreparedCheckoutCommand("app")).toMatchSnapshot();
+	expect(
+		reusePreparedCheckoutCommand("app", {
+			name: "Octo Cat",
+			email: "1+octocat@users.noreply.github.com",
+		}),
+	).toMatchSnapshot();
+});
+
+it("finds the checkout a workspace host made, in its fixed directory and never under $HOME", () => {
+	const root = mkdtempSync(join(tmpdir(), "host-checkout-"));
+	const home = join(root, "home");
+	const workspace = join(root, "workspace");
+	try {
+		execFileSync("git", ["init", "-q", "-b", "main", workspace]);
+		const script = reuseHostClonedCheckoutCommand(workspace);
+		expect(script).not.toContain("$HOME");
+		const stdout = execFileSync("sh", ["-c", script], {
+			env: { PATH: process.env.PATH, HOME: home },
+			encoding: "utf8",
+		});
+		expect(preparedCheckoutFromReuse(stdout)).toMatchObject({
+			path: workspace,
+			branch: "main",
+		});
+		// The managed identity and hooks are set where the agent works.
+		const config = (key: string) =>
+			execFileSync("git", ["-C", workspace, "config", "--local", key], {
+				encoding: "utf8",
+			}).trim();
+		expect(config("user.name")).toBe("ytimesy-agent[bot]");
+		expect(config("core.hooksPath")).toBe(
+			join(workspace, ".git", "ytimesy-hooks"),
+		);
+		// No checkout there: nothing is reported, so nothing is reused.
+		const missing = execFileSync(
+			"sh",
+			["-c", reuseHostClonedCheckoutCommand(join(root, "absent"))],
+			{ env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8" },
+		);
+		expect(preparedCheckoutFromReuse(missing)).toBeNull();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

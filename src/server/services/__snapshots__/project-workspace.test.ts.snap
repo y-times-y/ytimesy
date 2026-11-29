@@ -1,0 +1,501 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a Freestyle session > sends the same guest calls as before when cloning on a machine without the template 1`] = `
+[
+  [
+    "exec",
+    "vm",
+    "HOME="\${HOME:-/home/ubuntu}"
+DEST="$HOME/"'api'
+if [ -e "$DEST/.git" ]; then
+  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+mkdir -p "$common/ytimesy-hooks" &&
+printf '%s' '#!/bin/sh
+set -eu
+case "$(git var GIT_AUTHOR_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required: the author must be the signed-in user. Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+case "$(git var GIT_COMMITTER_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*|'\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
+' > "$common/ytimesy-hooks/prepare-commit-msg" &&
+printf '%s' '#!/bin/sh
+set -eu
+pending='\\'''\\''
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ -n "\${YTIMESY_CREATE_RECOVERY_REF:-}" ]; then
+    if [ "$remote_ref" != "$YTIMESY_CREATE_RECOVERY_REF" ]; then
+      echo '\\''Recovery push refused: unexpected destination ref.'\\'' >&2; exit 1
+    fi
+    case "$remote_oid" in *[!0]*) echo '\\''Recovery push refused: destination branch already exists.'\\'' >&2; exit 1 ;; esac
+    case "$local_oid" in *[!0]*) ;; *) echo '\\''Recovery push refused: cannot delete a branch.'\\'' >&2; exit 1 ;; esac
+  fi
+  case "$local_oid" in *[!0]*) pending="$pending $local_oid" ;; esac
+done
+[ -n "$pending" ] || exit 0
+scratch=$(mktemp -d "\${TMPDIR:-/tmp}/ytimesy-git-upstream.XXXXXXXX")
+namespace="refs/ytimesy/push-\${scratch##*/}"
+cleanup() {
+  git for-each-ref --format='\\''delete %(refname)'\\'' "$namespace/" | git update-ref --stdin >/dev/null
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+git fetch --quiet --no-write-fetch-head --no-tags -- "$2" "refs/heads/*:$namespace/*"
+for oid in $pending; do
+  pending_commits=$(git --no-replace-objects rev-list "$oid" --not "--glob=$namespace/*") || exit 1
+for pending_commit in $pending_commits; do
+  metadata=$(git --no-replace-objects show -s --format='\\''%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)'\\'' "$pending_commit") || exit 1
+  case "$(printf '\\''%s\\n'\\'' "$metadata" | head -n 1)" in '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>	ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'') managed_identities=1 ;; *) managed_identities=0 ;; esac
+  if [ "$managed_identities" != 1 ] ||
+     ! printf '\\''%s\\n'\\'' "$metadata" | grep -Fx -e '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' >/dev/null; then
+    echo '\\''Push refused: an unpublished commit does not have the managed Git identity and Co-authored-by trailer required for publication. Keep the original branch. To publish its committed changes without rewriting it, follow docs/managed-git-recovery.md from the ytimesy repository.'\\'' >&2
+    exit 1
+  fi
+done
+done
+' > "$common/ytimesy-hooks/pre-push" &&
+chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
+git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
+git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
+git -C "$DEST" config --local user.useConfigOnly true &&
+git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+  echo present
+  echo "$DEST"
+  printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
+  printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
+fi",
+    15000,
+  ],
+  [
+    "exec",
+    "vm",
+    "printf '%s' "\${HOME:-/home/ubuntu}"",
+    15000,
+  ],
+  [
+    "receive",
+    {
+      "branch": "main",
+      "destination": "/home/ubuntu/api",
+      "fullName": "acme/api",
+      "installationId": "1",
+      "mode": "clone",
+      "name": "api",
+      "owner": "acme",
+      "preserveCurrentBranch": true,
+      "workingBranch": "ytimesy/new-chat-1",
+    },
+  ],
+  [
+    "exec",
+    "vm",
+    "common=$(git -C '/home/ubuntu/api' rev-parse --path-format=absolute --git-common-dir) &&
+mkdir -p "$common/ytimesy-hooks" &&
+printf '%s' '#!/bin/sh
+set -eu
+case "$(git var GIT_AUTHOR_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required: the author must be the signed-in user. Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+case "$(git var GIT_COMMITTER_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*|'\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
+' > "$common/ytimesy-hooks/prepare-commit-msg" &&
+printf '%s' '#!/bin/sh
+set -eu
+pending='\\'''\\''
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ -n "\${YTIMESY_CREATE_RECOVERY_REF:-}" ]; then
+    if [ "$remote_ref" != "$YTIMESY_CREATE_RECOVERY_REF" ]; then
+      echo '\\''Recovery push refused: unexpected destination ref.'\\'' >&2; exit 1
+    fi
+    case "$remote_oid" in *[!0]*) echo '\\''Recovery push refused: destination branch already exists.'\\'' >&2; exit 1 ;; esac
+    case "$local_oid" in *[!0]*) ;; *) echo '\\''Recovery push refused: cannot delete a branch.'\\'' >&2; exit 1 ;; esac
+  fi
+  case "$local_oid" in *[!0]*) pending="$pending $local_oid" ;; esac
+done
+[ -n "$pending" ] || exit 0
+scratch=$(mktemp -d "\${TMPDIR:-/tmp}/ytimesy-git-upstream.XXXXXXXX")
+namespace="refs/ytimesy/push-\${scratch##*/}"
+cleanup() {
+  git for-each-ref --format='\\''delete %(refname)'\\'' "$namespace/" | git update-ref --stdin >/dev/null
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+git fetch --quiet --no-write-fetch-head --no-tags -- "$2" "refs/heads/*:$namespace/*"
+for oid in $pending; do
+  pending_commits=$(git --no-replace-objects rev-list "$oid" --not "--glob=$namespace/*") || exit 1
+for pending_commit in $pending_commits; do
+  metadata=$(git --no-replace-objects show -s --format='\\''%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)'\\'' "$pending_commit") || exit 1
+  case "$(printf '\\''%s\\n'\\'' "$metadata" | head -n 1)" in '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>	ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'') managed_identities=1 ;; *) managed_identities=0 ;; esac
+  if [ "$managed_identities" != 1 ] ||
+     ! printf '\\''%s\\n'\\'' "$metadata" | grep -Fx -e '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' >/dev/null; then
+    echo '\\''Push refused: an unpublished commit does not have the managed Git identity and Co-authored-by trailer required for publication. Keep the original branch. To publish its committed changes without rewriting it, follow docs/managed-git-recovery.md from the ytimesy repository.'\\'' >&2
+    exit 1
+  fi
+done
+done
+' > "$common/ytimesy-hooks/pre-push" &&
+chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
+git -C '/home/ubuntu/api' config --local user.name 'ytimesy-agent[bot]' &&
+git -C '/home/ubuntu/api' config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
+git -C '/home/ubuntu/api' config --local user.useConfigOnly true &&
+git -C '/home/ubuntu/api' config --local core.hooksPath "$common/ytimesy-hooks"",
+    15000,
+  ],
+  [
+    "write",
+    "vm",
+    "/tmp/ytimesy-project-cwd",
+    "/home/ubuntu/api
+",
+  ],
+  [
+    "exec",
+    "vm",
+    "HOME="\${HOME:-/home/ubuntu}"
+DEST="$HOME/"'app'
+if [ -e "$DEST/.git" ]; then
+  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+mkdir -p "$common/ytimesy-hooks" &&
+printf '%s' '#!/bin/sh
+set -eu
+case "$(git var GIT_AUTHOR_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required: the author must be the signed-in user. Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+case "$(git var GIT_COMMITTER_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*|'\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
+' > "$common/ytimesy-hooks/prepare-commit-msg" &&
+printf '%s' '#!/bin/sh
+set -eu
+pending='\\'''\\''
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ -n "\${YTIMESY_CREATE_RECOVERY_REF:-}" ]; then
+    if [ "$remote_ref" != "$YTIMESY_CREATE_RECOVERY_REF" ]; then
+      echo '\\''Recovery push refused: unexpected destination ref.'\\'' >&2; exit 1
+    fi
+    case "$remote_oid" in *[!0]*) echo '\\''Recovery push refused: destination branch already exists.'\\'' >&2; exit 1 ;; esac
+    case "$local_oid" in *[!0]*) ;; *) echo '\\''Recovery push refused: cannot delete a branch.'\\'' >&2; exit 1 ;; esac
+  fi
+  case "$local_oid" in *[!0]*) pending="$pending $local_oid" ;; esac
+done
+[ -n "$pending" ] || exit 0
+scratch=$(mktemp -d "\${TMPDIR:-/tmp}/ytimesy-git-upstream.XXXXXXXX")
+namespace="refs/ytimesy/push-\${scratch##*/}"
+cleanup() {
+  git for-each-ref --format='\\''delete %(refname)'\\'' "$namespace/" | git update-ref --stdin >/dev/null
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+git fetch --quiet --no-write-fetch-head --no-tags -- "$2" "refs/heads/*:$namespace/*"
+for oid in $pending; do
+  pending_commits=$(git --no-replace-objects rev-list "$oid" --not "--glob=$namespace/*") || exit 1
+for pending_commit in $pending_commits; do
+  metadata=$(git --no-replace-objects show -s --format='\\''%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)'\\'' "$pending_commit") || exit 1
+  case "$(printf '\\''%s\\n'\\'' "$metadata" | head -n 1)" in '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>	ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'') managed_identities=1 ;; *) managed_identities=0 ;; esac
+  if [ "$managed_identities" != 1 ] ||
+     ! printf '\\''%s\\n'\\'' "$metadata" | grep -Fx -e '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' >/dev/null; then
+    echo '\\''Push refused: an unpublished commit does not have the managed Git identity and Co-authored-by trailer required for publication. Keep the original branch. To publish its committed changes without rewriting it, follow docs/managed-git-recovery.md from the ytimesy repository.'\\'' >&2
+    exit 1
+  fi
+done
+done
+' > "$common/ytimesy-hooks/pre-push" &&
+chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
+git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
+git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
+git -C "$DEST" config --local user.useConfigOnly true &&
+git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+  echo present
+  echo "$DEST"
+  printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
+  printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
+fi",
+    15000,
+  ],
+  [
+    "exec",
+    "vm",
+    "printf '%s' "\${HOME:-/home/ubuntu}"",
+    15000,
+  ],
+  [
+    "receive",
+    {
+      "additionalRepositories": [
+        {
+          "branch": "main",
+          "fullName": "acme/api",
+          "installationId": "1",
+          "name": "api",
+          "owner": "acme",
+          "preserveCurrentBranch": true,
+          "workingBranch": "ytimesy/new-chat-1",
+        },
+      ],
+      "branch": "main",
+      "destination": "/home/ubuntu/app",
+      "fullName": "acme/app",
+      "installationId": "1",
+      "mode": "clone",
+      "name": "app",
+      "owner": "acme",
+      "preserveCurrentBranch": false,
+      "workingBranch": "ytimesy/new-chat-1",
+    },
+  ],
+  [
+    "exec",
+    "vm",
+    "common=$(git -C '/home/ubuntu/app' rev-parse --path-format=absolute --git-common-dir) &&
+mkdir -p "$common/ytimesy-hooks" &&
+printf '%s' '#!/bin/sh
+set -eu
+case "$(git var GIT_AUTHOR_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required: the author must be the signed-in user. Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+case "$(git var GIT_COMMITTER_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*|'\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
+' > "$common/ytimesy-hooks/prepare-commit-msg" &&
+printf '%s' '#!/bin/sh
+set -eu
+pending='\\'''\\''
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ -n "\${YTIMESY_CREATE_RECOVERY_REF:-}" ]; then
+    if [ "$remote_ref" != "$YTIMESY_CREATE_RECOVERY_REF" ]; then
+      echo '\\''Recovery push refused: unexpected destination ref.'\\'' >&2; exit 1
+    fi
+    case "$remote_oid" in *[!0]*) echo '\\''Recovery push refused: destination branch already exists.'\\'' >&2; exit 1 ;; esac
+    case "$local_oid" in *[!0]*) ;; *) echo '\\''Recovery push refused: cannot delete a branch.'\\'' >&2; exit 1 ;; esac
+  fi
+  case "$local_oid" in *[!0]*) pending="$pending $local_oid" ;; esac
+done
+[ -n "$pending" ] || exit 0
+scratch=$(mktemp -d "\${TMPDIR:-/tmp}/ytimesy-git-upstream.XXXXXXXX")
+namespace="refs/ytimesy/push-\${scratch##*/}"
+cleanup() {
+  git for-each-ref --format='\\''delete %(refname)'\\'' "$namespace/" | git update-ref --stdin >/dev/null
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+git fetch --quiet --no-write-fetch-head --no-tags -- "$2" "refs/heads/*:$namespace/*"
+for oid in $pending; do
+  pending_commits=$(git --no-replace-objects rev-list "$oid" --not "--glob=$namespace/*") || exit 1
+for pending_commit in $pending_commits; do
+  metadata=$(git --no-replace-objects show -s --format='\\''%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)'\\'' "$pending_commit") || exit 1
+  case "$(printf '\\''%s\\n'\\'' "$metadata" | head -n 1)" in '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>	ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'') managed_identities=1 ;; *) managed_identities=0 ;; esac
+  if [ "$managed_identities" != 1 ] ||
+     ! printf '\\''%s\\n'\\'' "$metadata" | grep -Fx -e '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' >/dev/null; then
+    echo '\\''Push refused: an unpublished commit does not have the managed Git identity and Co-authored-by trailer required for publication. Keep the original branch. To publish its committed changes without rewriting it, follow docs/managed-git-recovery.md from the ytimesy repository.'\\'' >&2
+    exit 1
+  fi
+done
+done
+' > "$common/ytimesy-hooks/pre-push" &&
+chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
+git -C '/home/ubuntu/app' config --local user.name 'ytimesy-agent[bot]' &&
+git -C '/home/ubuntu/app' config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
+git -C '/home/ubuntu/app' config --local user.useConfigOnly true &&
+git -C '/home/ubuntu/app' config --local core.hooksPath "$common/ytimesy-hooks"",
+    15000,
+  ],
+  [
+    "write",
+    "vm",
+    "/tmp/ytimesy-project-cwd",
+    "/home/ubuntu/app
+",
+  ],
+]
+`;
+
+exports[`a Freestyle session > sends the same guest calls as before when reusing its template's checkout 1`] = `
+[
+  [
+    "exec",
+    "vm",
+    "HOME="\${HOME:-/home/ubuntu}"
+DEST="$HOME/"'api'
+if [ -e "$DEST/.git" ]; then
+  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+mkdir -p "$common/ytimesy-hooks" &&
+printf '%s' '#!/bin/sh
+set -eu
+case "$(git var GIT_AUTHOR_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required: the author must be the signed-in user. Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+case "$(git var GIT_COMMITTER_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*|'\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
+' > "$common/ytimesy-hooks/prepare-commit-msg" &&
+printf '%s' '#!/bin/sh
+set -eu
+pending='\\'''\\''
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ -n "\${YTIMESY_CREATE_RECOVERY_REF:-}" ]; then
+    if [ "$remote_ref" != "$YTIMESY_CREATE_RECOVERY_REF" ]; then
+      echo '\\''Recovery push refused: unexpected destination ref.'\\'' >&2; exit 1
+    fi
+    case "$remote_oid" in *[!0]*) echo '\\''Recovery push refused: destination branch already exists.'\\'' >&2; exit 1 ;; esac
+    case "$local_oid" in *[!0]*) ;; *) echo '\\''Recovery push refused: cannot delete a branch.'\\'' >&2; exit 1 ;; esac
+  fi
+  case "$local_oid" in *[!0]*) pending="$pending $local_oid" ;; esac
+done
+[ -n "$pending" ] || exit 0
+scratch=$(mktemp -d "\${TMPDIR:-/tmp}/ytimesy-git-upstream.XXXXXXXX")
+namespace="refs/ytimesy/push-\${scratch##*/}"
+cleanup() {
+  git for-each-ref --format='\\''delete %(refname)'\\'' "$namespace/" | git update-ref --stdin >/dev/null
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+git fetch --quiet --no-write-fetch-head --no-tags -- "$2" "refs/heads/*:$namespace/*"
+for oid in $pending; do
+  pending_commits=$(git --no-replace-objects rev-list "$oid" --not "--glob=$namespace/*") || exit 1
+for pending_commit in $pending_commits; do
+  metadata=$(git --no-replace-objects show -s --format='\\''%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)'\\'' "$pending_commit") || exit 1
+  case "$(printf '\\''%s\\n'\\'' "$metadata" | head -n 1)" in '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>	ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'') managed_identities=1 ;; *) managed_identities=0 ;; esac
+  if [ "$managed_identities" != 1 ] ||
+     ! printf '\\''%s\\n'\\'' "$metadata" | grep -Fx -e '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' >/dev/null; then
+    echo '\\''Push refused: an unpublished commit does not have the managed Git identity and Co-authored-by trailer required for publication. Keep the original branch. To publish its committed changes without rewriting it, follow docs/managed-git-recovery.md from the ytimesy repository.'\\'' >&2
+    exit 1
+  fi
+done
+done
+' > "$common/ytimesy-hooks/pre-push" &&
+chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
+git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
+git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
+git -C "$DEST" config --local user.useConfigOnly true &&
+git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+  echo present
+  echo "$DEST"
+  printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
+  printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
+fi",
+    15000,
+  ],
+  [
+    "receive",
+    {
+      "branch": "main",
+      "destination": "/home/ubuntu/app",
+      "fullName": "acme/api",
+      "installationId": "1",
+      "mode": "switch",
+      "name": "api",
+      "owner": "acme",
+      "preserveCurrentBranch": true,
+      "workingBranch": "ytimesy/new-chat-1",
+    },
+  ],
+  [
+    "exec",
+    "vm",
+    "HOME="\${HOME:-/home/ubuntu}"
+DEST="$HOME/"'app'
+if [ -e "$DEST/.git" ]; then
+  common=$(git -C "$DEST" rev-parse --path-format=absolute --git-common-dir) &&
+mkdir -p "$common/ytimesy-hooks" &&
+printf '%s' '#!/bin/sh
+set -eu
+case "$(git var GIT_AUTHOR_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required: the author must be the signed-in user. Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+case "$(git var GIT_COMMITTER_IDENT)" in
+  '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*|'\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com> '\\''*) ;;
+  *) echo '\\''Managed Git identity required for the committer (the signed-in user or the ytimesy bot). Remove identity overrides and retry.'\\'' >&2; exit 1 ;;
+esac
+git -c trailer.ifexists=addIfDifferent -c trailer.ifmissing=add interpret-trailers --in-place --trailer '\\''Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' -- "$1"
+' > "$common/ytimesy-hooks/prepare-commit-msg" &&
+printf '%s' '#!/bin/sh
+set -eu
+pending='\\'''\\''
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ -n "\${YTIMESY_CREATE_RECOVERY_REF:-}" ]; then
+    if [ "$remote_ref" != "$YTIMESY_CREATE_RECOVERY_REF" ]; then
+      echo '\\''Recovery push refused: unexpected destination ref.'\\'' >&2; exit 1
+    fi
+    case "$remote_oid" in *[!0]*) echo '\\''Recovery push refused: destination branch already exists.'\\'' >&2; exit 1 ;; esac
+    case "$local_oid" in *[!0]*) ;; *) echo '\\''Recovery push refused: cannot delete a branch.'\\'' >&2; exit 1 ;; esac
+  fi
+  case "$local_oid" in *[!0]*) pending="$pending $local_oid" ;; esac
+done
+[ -n "$pending" ] || exit 0
+scratch=$(mktemp -d "\${TMPDIR:-/tmp}/ytimesy-git-upstream.XXXXXXXX")
+namespace="refs/ytimesy/push-\${scratch##*/}"
+cleanup() {
+  git for-each-ref --format='\\''delete %(refname)'\\'' "$namespace/" | git update-ref --stdin >/dev/null
+  rmdir "$scratch"
+}
+trap cleanup EXIT
+git fetch --quiet --no-write-fetch-head --no-tags -- "$2" "refs/heads/*:$namespace/*"
+for oid in $pending; do
+  pending_commits=$(git --no-replace-objects rev-list "$oid" --not "--glob=$namespace/*") || exit 1
+for pending_commit in $pending_commits; do
+  metadata=$(git --no-replace-objects show -s --format='\\''%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)'\\'' "$pending_commit") || exit 1
+  case "$(printf '\\''%s\\n'\\'' "$metadata" | head -n 1)" in '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>	ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'') managed_identities=1 ;; *) managed_identities=0 ;; esac
+  if [ "$managed_identities" != 1 ] ||
+     ! printf '\\''%s\\n'\\'' "$metadata" | grep -Fx -e '\\''ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'\\'' >/dev/null; then
+    echo '\\''Push refused: an unpublished commit does not have the managed Git identity and Co-authored-by trailer required for publication. Keep the original branch. To publish its committed changes without rewriting it, follow docs/managed-git-recovery.md from the ytimesy repository.'\\'' >&2
+    exit 1
+  fi
+done
+done
+' > "$common/ytimesy-hooks/pre-push" &&
+chmod +x "$common/ytimesy-hooks/prepare-commit-msg" "$common/ytimesy-hooks/pre-push" &&
+git -C "$DEST" config --local user.name 'ytimesy-agent[bot]' &&
+git -C "$DEST" config --local user.email '328807657+ytimesy-agent[bot]@users.noreply.github.com' &&
+git -C "$DEST" config --local user.useConfigOnly true &&
+git -C "$DEST" config --local core.hooksPath "$common/ytimesy-hooks" || exit 1
+  echo present
+  echo "$DEST"
+  printf 'branch:%s\\n' "$(git -C "$DEST" branch --show-current 2>/dev/null)"
+  printf 'cwd:%s\\n' "$(cat '/tmp/ytimesy-project-cwd' 2>/dev/null)"
+fi",
+    15000,
+  ],
+  [
+    "receive",
+    {
+      "additionalRepositories": [
+        {
+          "branch": "main",
+          "fullName": "acme/api",
+          "installationId": "1",
+          "name": "api",
+          "owner": "acme",
+          "preserveCurrentBranch": true,
+          "workingBranch": "ytimesy/new-chat-1",
+        },
+      ],
+      "branch": "main",
+      "destination": "/home/ubuntu/app",
+      "fullName": "acme/app",
+      "installationId": "1",
+      "mode": "switch",
+      "name": "app",
+      "owner": "acme",
+      "preserveCurrentBranch": false,
+      "workingBranch": "ytimesy/new-chat-1",
+    },
+  ],
+]
+`;

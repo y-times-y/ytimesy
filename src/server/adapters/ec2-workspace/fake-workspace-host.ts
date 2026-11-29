@@ -11,8 +11,15 @@ import {
  * routes, signature check (runnerSignedMaterial over method, target, expiry,
  * body hash and nonce; 5-minute expiry; single-use nonces) and JSON shapes,
  * over an in-memory filesystem. Exec understands only `printf %s <text>` and
- * `exit <code>`; anything else exits 0 with the command echoed.
+ * `exit <code>`; anything else exits 0 with the command echoed, unless the
+ * test's `answerExec` answers it (a host-made checkout, say).
  */
+export type FakeExecResult = {
+	readonly stdout: string;
+	readonly stderr: string;
+	readonly exitCode: number;
+};
+
 type FakeWorkspace = {
 	state: "running" | "paused";
 	cpu: number;
@@ -25,6 +32,8 @@ export type FakeWorkspaceHost = {
 	readonly workspaces: Map<string, FakeWorkspace>;
 	/** Every create request's body, in order (a retried create included). */
 	readonly created: Record<string, unknown>[];
+	/** Every exec request, in order. */
+	readonly executed: { workspace: string; command: string }[];
 	readonly refused: string[];
 	close: () => Promise<void>;
 };
@@ -33,6 +42,11 @@ export async function startFakeWorkspaceHost(input: {
 	readonly publicKey: string;
 	readonly capacity?: number;
 	readonly now?: () => number;
+	/** A test's own answer to an exec; undefined falls back to the built-in one. */
+	readonly answerExec?: (
+		workspace: string,
+		command: string,
+	) => FakeExecResult | undefined;
 }): Promise<FakeWorkspaceHost> {
 	const key = runnerPublicKey(input.publicKey);
 	const now = input.now ?? Date.now;
@@ -41,6 +55,7 @@ export async function startFakeWorkspaceHost(input: {
 	const workspaces = new Map<string, FakeWorkspace>();
 	const refused: string[] = [];
 	const created: Record<string, unknown>[] = [];
+	const executed: { workspace: string; command: string }[] = [];
 
 	const authorized = (
 		method: string,
@@ -76,7 +91,10 @@ export async function startFakeWorkspaceHost(input: {
 		return true;
 	};
 
-	const exec = (command: string) => {
+	const exec = (workspace: string, command: string): FakeExecResult => {
+		executed.push({ workspace, command });
+		const answered = input.answerExec?.(workspace, command);
+		if (answered) return answered;
 		const printed = /^printf %s (.*)$/s.exec(command);
 		if (printed) return { stdout: printed[1] ?? "", stderr: "", exitCode: 0 };
 		const exit = /^exit (\d+)$/.exec(command);
@@ -162,7 +180,7 @@ export async function startFakeWorkspaceHost(input: {
 		if (action === "resume") return reply(200, { state: "running" });
 		if (action === "exec")
 			return reply(200, {
-				...exec(String(json.command)),
+				...exec(id, String(json.command)),
 				timedOut: false,
 				truncated: false,
 			});
@@ -193,6 +211,7 @@ export async function startFakeWorkspaceHost(input: {
 		url: `http://127.0.0.1:${port}`,
 		workspaces,
 		created,
+		executed,
 		refused,
 		close: () => new Promise((resolve) => server.close(() => resolve())),
 	};
