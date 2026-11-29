@@ -212,6 +212,7 @@ import {
 	startInteraction,
 } from "#/features/analytics/web-vitals";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
+import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
 	readSavedChoices,
@@ -2376,7 +2377,7 @@ export function WorkspaceHome({
 	const hubSeenWholeMap = useRef(false);
 	const onHubState = useRef<(message: HubStateMessage) => void>(() => {});
 	onHubState.current = (message) => {
-		userHubStore.receive(message);
+		userHubStore.receive(message, Date.now(), BUILD_ID);
 		const { reads, refreshList, readOpenChat } = hubReadsToMake({
 			message,
 			sidebarStatuses: new Map(
@@ -2396,19 +2397,50 @@ export function WorkspaceHome({
 		if (message.full) hubSeenWholeMap.current = true;
 		if (refreshList || reconnected) void chats.refetch();
 	};
+	// A page hidden for navigation closes the hub socket (it stays eligible for
+	// the back/forward cache). If the page then carries on (no restore event),
+	// the socket reopens when the person is back, never staying closed.
+	const [hubEpoch, setHubEpoch] = useState(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reopened when a page restored from the back/forward cache shows again.
 	useEffect(() => {
 		if (!userHub) return;
-		const close = openUserHub({
+		let hiddenForNavigation = false;
+		const reopen = () => {
+			if (!hiddenForNavigation) return;
+			hiddenForNavigation = false;
+			setHubEpoch((epoch) => epoch + 1);
+		};
+		const onVisibility = () => {
+			if (document.visibilityState === "visible") reopen();
+		};
+		const markHidden = () => {
+			hiddenForNavigation = true;
+		};
+		window.addEventListener("pagehide", markHidden);
+		window.addEventListener("pageshow", reopen);
+		window.addEventListener("focus", reopen);
+		window.addEventListener("online", reopen);
+		document.addEventListener("visibilitychange", onVisibility);
+		const hub = openUserHub({
 			onState: (message) => onHubState.current(message),
 			onOpen: () => userHubStore.setOpen(true),
 			onDrop: () => userHubStore.setOpen(false),
 		});
-		return closeOnPageHide(() => {
-			close();
+		userHubStore.setRetry(hub.retryNow);
+		const stopClosing = closeOnPageHide(() => {
+			hub();
 			userHubStore.setOpen(false);
 		});
-	}, [userHub, pageRestores]);
+		return () => {
+			window.removeEventListener("pagehide", markHidden);
+			window.removeEventListener("pageshow", reopen);
+			window.removeEventListener("focus", reopen);
+			window.removeEventListener("online", reopen);
+			document.removeEventListener("visibilitychange", onVisibility);
+			userHubStore.setRetry(null);
+			stopClosing();
+		};
+	}, [userHub, pageRestores, hubEpoch]);
 	const appliedBackgroundReads = useRef(new WeakSet<object>());
 	useEffect(() => {
 		for (const result of backgroundReads) {
