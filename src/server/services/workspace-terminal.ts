@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { PtySession } from "freestyle";
 import { copiedAgentMachineRef } from "#/domain/agent-session";
+import { MachineOperationUnavailable } from "#/domain/machine-provider";
 import {
 	terminalConnectBlockedReason,
 	terminalSessionBlockedReason,
@@ -33,6 +34,9 @@ export async function connectWorkspaceTerminal(input: {
 			sessionId: input.sessionId,
 		}),
 	]);
+	// The terminal speaks Freestyle's PTY: an EC2 workspace has none yet.
+	if (peeked.session?.machineProvider === "ec2")
+		throw new MachineOperationUnavailable("ec2", "The terminal");
 	const blocked = terminalConnectBlockedReason(workspace, peeked.providerRef);
 	if (blocked || !workspace) {
 		throw new Error(
