@@ -72,11 +72,13 @@ export async function runnerRequestEd25519Signature(
 	expires: string,
 	nonce: string,
 	body: string,
+	/** The setting the key came from, named in the error when it is malformed. */
+	setting = "YTIMESY_CLAUDE_RUNNER_SIGNING_KEY",
 ) {
 	return base64url(
 		await crypto.subtle.sign(
 			{ name: "Ed25519" },
-			await ed25519SigningKey(signingKey, "YTIMESY_CLAUDE_RUNNER_SIGNING_KEY"),
+			await ed25519SigningKey(signingKey, setting),
 			await signedMaterial(method, target, expires, nonce, body),
 		),
 	);
@@ -88,10 +90,16 @@ export async function runnerRequestHeaders(
 	path: string,
 	body: string,
 	now = Date.now(),
+	/** The runner box's own requests keep the defaults: POST, 30 s. The EC2 workspace hosts sign GET and DELETE too, for 5 minutes. */
+	options: {
+		readonly method?: string;
+		readonly ttlMs?: number;
+		readonly setting?: string;
+	} = {},
 ): Promise<Record<string, string>> {
-	const expires = String(now + 30_000);
+	const expires = String(now + (options.ttlMs ?? 30_000));
 	const nonce = crypto.randomUUID().replaceAll("-", "");
-	const args = ["POST", path, expires, nonce, body] as const;
+	const args = [options.method ?? "POST", path, expires, nonce, body] as const;
 	return {
 		[EXPIRY_HEADER]: expires,
 		[NONCE_HEADER]: nonce,
@@ -105,6 +113,7 @@ export async function runnerRequestHeaders(
 					[ED25519_HEADER]: await runnerRequestEd25519Signature(
 						box.signingKey,
 						...args,
+						options.setting,
 					),
 				}
 			: {}),

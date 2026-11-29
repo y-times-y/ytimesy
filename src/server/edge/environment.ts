@@ -28,6 +28,12 @@ export interface EdgeExecutorEnvironment {
 	TURN_BOX_AWS_ROLE?: string;
 	/** "1": turn boxes run chats with runtime secrets (the VM redacts its own output). */
 	YTIMESY_TURN_BOX_SECRETS?: string;
+	/** EC2 workspace placement switch and rollout list (machine-provider.ts); off unless "1". */
+	YTIMESY_EC2_WORKSPACES?: string;
+	YTIMESY_EC2_WORKSPACE_USERS?: string;
+	/** EC2 workspace host base URLs and the key that signs their requests (ec2-workspace/live.ts reads them from process.env). */
+	YTIMESY_EC2_WORKSPACE_HOSTS?: string;
+	YTIMESY_WORKSPACE_HOST_SIGNING_KEY?: string;
 	/** Per-user memory repos (Cloudflare Artifacts). */
 	ARTIFACTS?: ArtifactsNamespace;
 	/** Workers AI, for memory line embeddings. */

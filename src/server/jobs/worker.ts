@@ -9,6 +9,7 @@ import { claimApiTurn, expireApiTurnLeases } from "../adapters/api-turns";
 import { sessionsAwaitingCheckpoint } from "../adapters/checkpoints/records";
 import { checkpointStorageConfigured } from "../adapters/checkpoints/storage";
 import { closeDatabase } from "../adapters/database";
+import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { boundedFreestyleFetch } from "../adapters/freestyle/bounded-fetch";
 import { observeFleetCosts } from "../adapters/freestyle/fleet-costs";
@@ -73,8 +74,10 @@ export async function startWorkspaceWorker(machines?: WorkspaceMachines) {
 	const queue = await jobQueue("worker");
 	const taskMachines =
 		machines ??
-		createFreestyleWorkspaceMachines(
-			await Effect.runPromise(readFreestyleApiKey()),
+		withEc2Workspaces(
+			createFreestyleWorkspaceMachines(
+				await Effect.runPromise(readFreestyleApiKey()),
+			),
 		);
 	await queue.work<PeerMessage>(
 		AGENT_PEER_MESSAGE_QUEUE,

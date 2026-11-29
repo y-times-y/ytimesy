@@ -16,6 +16,7 @@ import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { hasActiveApiTurn } from "../adapters/api-turns";
 import { readThreadProgress } from "../adapters/crew-facts";
 import { withDatabaseScope } from "../adapters/database-scope";
+import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
 import {
@@ -190,8 +191,10 @@ export class YSquaredCrew extends DurableObject<EdgeExecutorEnvironment> {
 						send: (gate) =>
 							Effect.runPromise(
 								sendComposerMessage(
-									createFreestyleWorkspaceMachines(
-										Effect.runSync(readFreestyleApiKey()),
+									withEc2Workspaces(
+										createFreestyleWorkspaceMachines(
+											Effect.runSync(readFreestyleApiKey()),
+										),
 									),
 									{
 										userId: target.userId,

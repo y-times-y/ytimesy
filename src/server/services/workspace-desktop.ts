@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { copiedAgentMachineRef } from "#/domain/agent-session";
 import { failureMessage } from "#/domain/failure-message";
 import { WorkspaceId } from "#/domain/ids";
+import { MachineOperationUnavailable } from "#/domain/machine-provider";
 import { workspaceEnvironmentIsReady } from "#/domain/project-workspace";
 import {
 	desktopClientViewerUrl,
@@ -101,6 +102,10 @@ export function ensureSessionMachine(
 			return null;
 		const existing = peeked.session;
 		if (!existing) return null;
+		if (existing.machineProvider === "ec2")
+			return yield* Effect.fail(
+				new MachineOperationUnavailable("ec2", "The desktop"),
+			);
 		let providerRef = copiedAgentMachineRef({
 			sessionProviderRef: peeked.providerRef,
 			templateProviderRef: workspace.providerRef,
@@ -367,6 +372,8 @@ function recoverRunningDesktop(
 				}),
 			]),
 		);
+		// An EC2 workspace never had a desktop to recover.
+		if (peeked.session?.machineProvider === "ec2") return null;
 		const providerRef = copiedAgentMachineRef({
 			sessionProviderRef: peeked.providerRef,
 			templateProviderRef: workspace?.providerRef ?? null,

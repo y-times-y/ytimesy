@@ -18,6 +18,10 @@ import {
 	PREVIOUS_SETUP_TITLES,
 } from "#/domain/environment-setup";
 import { jsonbText } from "#/domain/jsonb";
+import {
+	type MachineProviderKind,
+	parseMachineProviderKind,
+} from "#/domain/machine-provider";
 import { sessionTitleFromText } from "#/domain/session-item";
 import type { ChatWaitingOn } from "#/domain/sidebar-chats";
 import type {
@@ -48,7 +52,7 @@ import { noteUserHub } from "./user-hub-notes";
 import { NOT_UNPINNED_Y_SQUARED_CHAT } from "./y-mode";
 
 const SESSION_COLUMNS =
-	"id,user_id,project_id,workspace_id,harness,provider_ref,parent_session_id,title,briefing,items,listed_model_id,turn_status,status,task_prompt,task_state,task_placement,task_access,task_summary,task_review_state,task_branch,selected_branch,base_branch,working_branch,agent_role,agent_budget,agent_fork,agent_steps,created_at,updated_at";
+	"id,user_id,project_id,workspace_id,harness,provider_ref,parent_session_id,title,briefing,items,listed_model_id,turn_status,status,task_prompt,task_state,task_placement,task_access,task_summary,task_review_state,task_branch,selected_branch,base_branch,working_branch,agent_role,agent_budget,agent_fork,agent_steps,machine_provider,created_at,updated_at";
 
 /**
  * The same row without its transcript (`items` is null). The transcript is
@@ -234,6 +238,12 @@ export type AgentSessionRecord = {
 	agentSteps?: number;
 	/** The thread's number in its project (src/domain/thread-label.ts); null for a subagent, a Y² chat or a row from before the numbers. */
 	threadNumber?: number | null;
+	/**
+	 * Where providerRef lives (provider-workspace-machines.ts routes by it); a
+	 * subagent's is its parent's. Always set on rows read here; absent (a
+	 * record built by hand) means Freestyle.
+	 */
+	machineProvider?: MachineProviderKind;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -267,6 +277,7 @@ interface AgentSessionRow {
 	agent_fork?: SubagentFork | null;
 	agent_steps?: number | null;
 	thread_number?: number | null;
+	machine_provider?: string | null;
 	created_at: Date | string;
 	updated_at: Date | string;
 }
@@ -1293,9 +1304,11 @@ export async function insertAgentSession(input: {
 		`/* insertAgentSession */ insert into agent_session(
 			id,user_id,project_id,workspace_id,harness,provider_ref,
 			parent_session_id,title,listed_model_id,status,
-			task_prompt,task_state,task_placement,task_access
+			task_prompt,task_state,task_placement,task_access,machine_provider
 		)
-			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,'starting',$10,$11,$12,$13)
+			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,'starting',$10,$11,$12,$13,
+			  -- A subagent's machine is its parent's or a fork of it: the same provider.
+			  coalesce((select p.machine_provider from agent_session p where p.id=$7 and p.user_id=$2),'freestyle'))
 		 returning ${SESSION_COLUMNS}`,
 		[
 			id,
@@ -1529,6 +1542,7 @@ function toSession(row: AgentSessionRow): AgentSessionRecord {
 		...(row.thread_number === undefined
 			? {}
 			: { threadNumber: row.thread_number }),
+		machineProvider: parseMachineProviderKind(row.machine_provider),
 		createdAt:
 			row.created_at instanceof Date
 				? row.created_at.toISOString()

@@ -1,0 +1,304 @@
+import { generateKeyPairSync, verify } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { workspaceLooksGone } from "#/domain/failure-message";
+import { WorkspaceId } from "#/domain/ids";
+import { MachineOperationUnavailable } from "#/domain/machine-provider";
+import {
+	runnerPublicKey,
+	runnerSignedMaterial,
+} from "../../../../infra/claude-runner-box/server.mjs";
+import {
+	createEc2WorkspaceMachines,
+	Ec2WorkspaceHostError,
+	roomiestHost,
+} from "./client";
+
+const pair = generateKeyPairSync("ed25519");
+const signingKey = pair.privateKey
+	.export({ format: "der", type: "pkcs8" })
+	.toString("base64");
+const publicKey = pair.publicKey
+	.export({ format: "der", type: "spki" })
+	.toString("base64");
+
+type Seen = {
+	method: string;
+	url: URL;
+	headers: Record<string, string>;
+	body: string;
+};
+
+function health(freeSlots: number) {
+	return {
+		ok: true,
+		version: "1",
+		workspaces: 0,
+		capacity: 8,
+		freeSlots,
+		runtime: "runsc",
+	};
+}
+
+/** A fetch answering by "METHOD host path" with a JSON value and status. */
+function fakeFetch(
+	routes: Record<string, unknown | ((seen: Seen) => [number, unknown])>,
+	seen: Seen[] = [],
+) {
+	const fetcher = (async (input: URL, init: RequestInit) => {
+		const request: Seen = {
+			method: String(init.method),
+			url: input,
+			headers: init.headers as Record<string, string>,
+			body: typeof init.body === "string" ? init.body : "",
+		};
+		seen.push(request);
+		const route = routes[`${request.method} ${input.host}${input.pathname}`];
+		if (route === undefined)
+			return new Response(JSON.stringify({ error: "no such workspace" }), {
+				status: 404,
+			});
+		const [status, value] =
+			typeof route === "function" ? route(request) : [200, route];
+		return new Response(JSON.stringify(value), { status });
+	}) as typeof fetch;
+	return { fetcher, seen };
+}
+
+describe("EC2 workspace client", () => {
+	it("signs every request so the host verifies it with only the public key", async () => {
+		const { fetcher, seen } = fakeFetch({
+			"GET a.test/health": health(2),
+			"POST a.test/v1/workspaces": () => [
+				201,
+				{ id: "ytimesy-ag-0123456789abcdef", state: "running" },
+			],
+			"GET a.test/v1/workspaces/ytimesy-ag-0123456789abcdef": {
+				state: "running",
+			},
+		});
+		const now = 1_800_000_000_000;
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fetcher,
+			now: () => now,
+		});
+		await client.provisionSession(
+			"ytimesy-ag-0123456789abcdef",
+			"snap",
+			"small",
+		);
+		await client.isRunning(WorkspaceId("ytimesy-ag-0123456789abcdef"));
+		const key = runnerPublicKey(publicKey);
+		const nonces = new Set<string>();
+		for (const request of seen) {
+			const expires = request.headers["x-ytimesy-delivery-expires"] ?? "";
+			const nonce = request.headers["x-ytimesy-runner-nonce"] ?? "";
+			expect(Number(expires)).toBe(now + 5 * 60_000);
+			expect(nonces.has(nonce)).toBe(false);
+			nonces.add(nonce);
+			const material = runnerSignedMaterial(
+				request.method,
+				`${request.url.pathname}${request.url.search}`,
+				expires,
+				nonce,
+				request.body,
+			);
+			const signature =
+				request.headers["x-ytimesy-runner-signature-ed25519"] ?? "";
+			expect(
+				verify(
+					null,
+					Buffer.from(material),
+					key,
+					Buffer.from(signature, "base64"),
+				),
+			).toBe(true);
+			// Signed for this method and path only.
+			expect(
+				verify(
+					null,
+					Buffer.from(material.replace(request.method, "PUT")),
+					key,
+					Buffer.from(signature, "base64"),
+				),
+			).toBe(false);
+		}
+		expect(seen.map((request) => request.method)).toEqual([
+			"GET",
+			"POST",
+			"GET",
+		]);
+		expect(JSON.parse(seen[1]?.body ?? "")).toEqual({
+			id: "ytimesy-ag-0123456789abcdef",
+			cpu: 2,
+			memoryMiB: 4096,
+			diskMiB: 16384,
+		});
+		expect(seen[2]?.body).toBe("");
+	});
+
+	it("creates on the host with the most free slots and keeps using it", async () => {
+		const { fetcher, seen } = fakeFetch({
+			"GET a.test/health": health(1),
+			"GET b.test/health": health(5),
+			"GET c.test/health": () => [500, { error: "down" }],
+			"POST b.test/v1/workspaces": () => [
+				201,
+				{ id: "ws-00000001", state: "running" },
+			],
+			"POST b.test/v1/workspaces/ws-00000001/exec": {
+				stdout: "hi",
+				stderr: "",
+				exitCode: 0,
+				timedOut: false,
+				truncated: false,
+			},
+		});
+		let now = 0;
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test", "https://b.test", "https://c.test"],
+			signingKey,
+			fetch: fetcher,
+			now: () => now,
+		});
+		const id = await client.provisionSession("ws-00000001", "snap");
+		expect(await client.exec(id, "echo hi")).toEqual({
+			exitCode: 0,
+			stdout: "hi",
+			stderr: "",
+		});
+		expect(
+			seen.filter((request) => request.url.pathname.endsWith("/exec"))[0]?.url
+				.host,
+		).toBe("b.test");
+		// Health is cached for 10 s.
+		const cached = client.health();
+		expect(client.health()).toBe(cached);
+		await cached;
+		now = 10_001;
+		const before = seen.length;
+		await client.health();
+		expect(seen.length - before).toBe(3);
+	});
+
+	it("picks no host when none has a free slot", () => {
+		expect(
+			roomiestHost([
+				{ host: "a", health: null },
+				{ host: "b", health: health(0) as never },
+			]),
+		).toBeNull();
+	});
+
+	it("maps host answers to typed errors", async () => {
+		const { fetcher } = fakeFetch({
+			"GET a.test/health": health(0),
+			"GET a.test/v1/workspaces/ws-00000002": { state: "running" },
+			"POST a.test/v1/workspaces/ws-00000002/write": () => [
+				507,
+				{ error: "disk full" },
+			],
+			"POST a.test/v1/workspaces/ws-00000002/resume": () => [
+				404,
+				{ error: "gone" },
+			],
+		});
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fetcher,
+		});
+		const id = WorkspaceId("ws-00000002");
+		const full = await client
+			.writeTextFile(id, "/a", "b")
+			.catch((error: unknown) => error);
+		expect(full).toBeInstanceOf(Ec2WorkspaceHostError);
+		expect(full).toMatchObject({
+			operation: "write",
+			status: 507,
+			message: expect.stringContaining("disk full"),
+		});
+		const gone = await client
+			.ensureRunning(id)
+			.catch((error: unknown) => error);
+		expect(gone).toMatchObject({ status: 404 });
+		// The chat's recovery path treats it as a lost machine.
+		expect(workspaceLooksGone((gone as Error).message)).toBe(true);
+		const missing = await client
+			.exec(WorkspaceId("ws-unknown1"), "true")
+			.catch((error: unknown) => error);
+		expect(workspaceLooksGone((missing as Error).message)).toBe(true);
+		await expect(
+			client.provisionSession("ws-00000003", "snap"),
+		).rejects.toMatchObject({
+			status: 503,
+			message: "No EC2 workspace host has a free slot.",
+		});
+		await expect(
+			client.provisionSession("Not Valid", "snap"),
+		).rejects.toBeInstanceOf(Ec2WorkspaceHostError);
+	});
+
+	it("reports a host that cannot be reached as a transport error", async () => {
+		const fetcher = (async () => {
+			throw new TypeError("fetch failed");
+		}) as typeof fetch;
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fetcher,
+		});
+		await expect(
+			client.createWorkspace({
+				id: "ws-00000004",
+				cpu: 1,
+				memoryMiB: 1,
+				diskMiB: 1,
+			}),
+		).rejects.toMatchObject({
+			status: 503,
+		});
+	});
+
+	it("turns a timed-out command into exit 124 and notes truncated output", async () => {
+		const { fetcher } = fakeFetch({
+			"GET a.test/v1/workspaces/ws-00000005": { state: "running" },
+			"POST a.test/v1/workspaces/ws-00000005/exec": {
+				stdout: "",
+				stderr: "x",
+				exitCode: null,
+				timedOut: true,
+				truncated: true,
+			},
+		});
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fetcher,
+		});
+		const output = await client.exec(
+			WorkspaceId("ws-00000005"),
+			"sleep 9999",
+			5_000_000,
+		);
+		expect(output.exitCode).toBe(124);
+		expect(output.stderr).toContain("truncated");
+	});
+
+	it("refuses what it does not have with MachineOperationUnavailable", async () => {
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fakeFetch({}).fetcher,
+		});
+		await expect(
+			client.exposeHttp(WorkspaceId("ws-00000006"), 3000, "x"),
+		).rejects.toBeInstanceOf(MachineOperationUnavailable);
+		await expect(
+			client.snapshotEnvironment(WorkspaceId("ws-00000006"), "s"),
+		).rejects.toThrow(
+			"Environment snapshots is not available on this machine yet.",
+		);
+	});
+});
