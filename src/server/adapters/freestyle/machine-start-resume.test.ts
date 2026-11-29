@@ -169,10 +169,11 @@ it("resumes a start a Durable Object restart cut off: the copy it made is finish
 	);
 	expect(vm).toBe("vm-interrupted");
 	expect(provider.creates).toBe(0);
+	// Large's disk is the platform default since platform-limits (16 GiB).
 	expect(provider.resize).toHaveBeenCalledWith({
 		cpu: 4,
 		memory: 16384,
-		storage: 32768,
+		storage: 16384,
 	});
 });
 
