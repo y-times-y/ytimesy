@@ -47,7 +47,13 @@ describe("assertUserMayStart", () => {
 		async () => ({
 			at: at(ageMin),
 			platformRunning,
-			runningByUser: { u1: userRunning },
+			runningByUser: {
+				u1: {
+					machines: userRunning,
+					vcpu: userRunning * 4,
+					memoryGiB: userRunning * 8,
+				},
+			},
 		});
 	it("holds a user at the hard cap or past the burst on a busy platform, with the calm queued message", async () => {
 		const error = await assertUserMayStart("u1", reading(20, 5), now).catch(
@@ -93,5 +99,18 @@ describe("our own holds are a calm, retried status for the turn, not a failure",
 			detail: message,
 		});
 		expect(isMachineRefusalThatPasses(cause)).toBe(true);
+	});
+});
+
+describe("assertUserMayStart counts vCPU and memory", () => {
+	it("holds a user whose running machines already use their vCPU budget", async () => {
+		const read = async () => ({
+			at: at(1),
+			platformRunning: 5,
+			runningByUser: { u1: { machines: 3, vcpu: 46, memoryGiB: 24 } },
+		});
+		await expect(assertUserMayStart("u1", read, now)).rejects.toThrow(
+			WORKSPACES_BUSY_MESSAGE,
+		);
 	});
 });

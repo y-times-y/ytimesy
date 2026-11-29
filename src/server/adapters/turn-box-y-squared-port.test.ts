@@ -120,6 +120,20 @@ describe("ySquared port: a box's Y² reaches only its own project's threads", ()
 		await refused(w.call("download", ["u1", THREAD, "a1"]));
 	});
 
+	it("forwards only a valid machine size on a new thread's scope", async () => {
+		const w = world();
+		for (const machineSize of ["large", "extra-large", "huge", 4]) {
+			await w.call("send", [
+				{ userId: "u1", projectId: "p1", createNew: true, machineSize },
+				{ text: "n\n\nb", modelId: "m1", idempotencyKey: `k-${machineSize}` },
+			]);
+		}
+		const scopes = w.calls
+			.filter((c) => c.dep === "send")
+			.map((c) => (c.args[1] as { machineSize?: string }).machineSize);
+		expect(scopes).toEqual(["large", undefined, undefined, undefined]);
+	});
+
 	it("sends with the thread's own harness and the edge's machines, never the box's scope", async () => {
 		const w = world();
 		await w.call("send", [

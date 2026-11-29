@@ -8,7 +8,8 @@ export const machineSizeId = z.enum([
 	"extra-large",
 ]);
 export type MachineSizeId = z.infer<typeof machineSizeId>;
-export const DEFAULT_MACHINE_SIZE: MachineSizeId = "large";
+/** Measured sufficient for ordinary work on a 541k-line repo (docs/workspace-retention.md): heavy steps raise it, small is for research. */
+export const DEFAULT_MACHINE_SIZE: MachineSizeId = "medium";
 
 export const MACHINE_SIZES = [
 	{

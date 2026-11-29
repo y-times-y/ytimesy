@@ -145,6 +145,11 @@ export async function ySquaredPort(
 					...(target
 						? { sessionId: target.id, createNew: false }
 						: { createNew: true }),
+					...(scope.machineSize === "small" ||
+					scope.machineSize === "medium" ||
+					scope.machineSize === "large"
+						? { machineSize: scope.machineSize }
+						: {}),
 				} as never,
 				{
 					text: text(input.text, "y2:send:text", 100_000),

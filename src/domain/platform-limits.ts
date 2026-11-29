@@ -17,6 +17,9 @@ export const PLATFORM_LIMITS = {
 	userRunningBase: 4,
 	userRunningBurst: 12,
 	userRunningHard: 20,
+	/** Running vCPU and memory per user (a large machine weighs more than a small one). */
+	userRunningVcpuHard: 48,
+	userRunningMemoryGiBHard: 96,
 	/** Burst to 12 only while the platform runs fewer than this. */
 	burstPlatformCeiling: 32,
 	/** The last 8 machines (12 to 20) only while the platform runs fewer than this. */
@@ -52,9 +55,25 @@ export function savedMachineCap(activeUsers: number) {
 export function runningDecision(input: {
 	readonly userRunning: number;
 	readonly platformRunning: number;
+	/** The user's running vCPU and memory, and the machine about to start. */
+	readonly userVcpu?: number;
+	readonly userMemoryGiB?: number;
+	readonly candidate?: { readonly cpu: number; readonly memoryGiB: number };
 }): "start" | "queue" {
 	const { userRunning, platformRunning } = input;
 	const limits = PLATFORM_LIMITS;
+	if (input.candidate) {
+		if (
+			(input.userVcpu ?? 0) + input.candidate.cpu >
+			limits.userRunningVcpuHard
+		)
+			return "queue";
+		if (
+			(input.userMemoryGiB ?? 0) + input.candidate.memoryGiB >
+			limits.userRunningMemoryGiBHard
+		)
+			return "queue";
+	}
 	if (userRunning >= limits.userRunningHard) return "queue";
 	if (userRunning < limits.userRunningBase)
 		return platformRunning < limits.platformRunningCap - limits.platformReserve
@@ -114,8 +133,24 @@ export function storageEstimate(activeUsers: number) {
 /** One line of the daily digest; `user` is already hashed. */
 export function userUsageLine(
 	user: string,
-	usage: { running: number; saved: number; gib: number },
+	usage: {
+		running: number;
+		saved: number;
+		gib: number;
+		vcpu?: number;
+		memoryGiB?: number;
+		sizes?: Record<string, number>;
+	},
 	activeUsers = 1,
 ) {
-	return `user ${user}: running ${usage.running} (cap ${PLATFORM_LIMITS.userRunningHard}), saved ${usage.saved} (cap ${savedMachineCap(activeUsers)} at ${activeUsers} active user${activeUsers === 1 ? "" : "s"}), ${usage.gib} GiB`;
+	const resources =
+		usage.vcpu === undefined
+			? ""
+			: ` (${usage.vcpu}/${PLATFORM_LIMITS.userRunningVcpuHard} vCPU, ${usage.memoryGiB ?? 0}/${PLATFORM_LIMITS.userRunningMemoryGiBHard} GiB RAM)`;
+	const sizes = usage.sizes
+		? `, sizes ${Object.entries(usage.sizes)
+				.map(([name, n]) => `${name} ${n}`)
+				.join(" ")}`
+		: "";
+	return `user ${user}: running ${usage.running} (cap ${PLATFORM_LIMITS.userRunningHard})${resources}${sizes}, saved ${usage.saved} (cap ${savedMachineCap(activeUsers)} at ${activeUsers} active user${activeUsers === 1 ? "" : "s"}), ${usage.gib} GiB`;
 }
