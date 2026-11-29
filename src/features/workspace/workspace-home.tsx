@@ -109,6 +109,7 @@ import {
 	OPENING_PULL_REQUEST_TEXT,
 } from "#/domain/pull-request-handoff-item";
 import { composerSendBlock } from "#/domain/send-blocked";
+import { createSendConfirmer } from "#/domain/send-confirmer";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
@@ -118,7 +119,6 @@ import {
 	lastUserMessageText,
 	markedQueuedSend,
 	messageDelivered,
-	SENDING_AFTER_MS,
 	type SendRecord,
 	type SessionTurnStatus,
 	sendsAfterView,
@@ -979,6 +979,28 @@ export function WorkspaceHome({
 	const keepViewIds = useRef<readonly string[]>([]);
 	/** What this page sent that no server view is known to hold yet (session-item.ts). */
 	const sendsRef = useRef<SendRecord[]>([]);
+	const sendConfirmer = useRef(
+		createSendConfirmer({
+			reread: () => refetchOpenSession.current(),
+			unconfirmed: (messageId) =>
+				sendsRef.current.some(
+					(send) => send.id === messageId && send.confirmedAt === undefined,
+				),
+			onUnconfirmed: (messageId) =>
+				setSession((current) => ({
+					...current,
+					items: current.items.map((item) =>
+						item.kind === "userMessage" && item.id === messageId
+							? { ...item, sending: true as const }
+							: item,
+					),
+				})),
+		}),
+	);
+	useEffect(() => {
+		const confirmer = sendConfirmer.current;
+		return () => confirmer.stopAll();
+	}, []);
 	/** When each held view was last read from the server (none: a copy restored from storage). */
 	const viewHeldAt = useRef(new Map<string, number>());
 	/** Held views that came from the browser's cache, not yet read again. */
@@ -2378,6 +2400,8 @@ export function WorkspaceHome({
 	const onHubState = useRef<(message: HubStateMessage) => void>(() => {});
 	onHubState.current = (message) => {
 		userHubStore.receive(message, Date.now(), BUILD_ID);
+		// A status or wake change while a send is unconfirmed: read the chat now.
+		sendConfirmer.current.readNow();
 		const { reads, refreshList, readOpenChat } = hubReadsToMake({
 			message,
 			sidebarStatuses: new Map(
@@ -3392,28 +3416,15 @@ export function WorkspaceHome({
 	/**
 	 * Remembers a message just shown as sent, so no server view takes it off
 	 * the screen before one holds it. Unconfirmed after a few seconds it shows
-	 * a subtle "Sending…" and the chat is read once more.
+	 * a subtle "Sending…" and the chat is read over HTTP (2 s, then 1, 2, 4, 8,
+	 * at most 15 s apart) until a view holds it: no socket is involved.
 	 */
 	function registerSend(pending: PendingSend) {
 		sendsRef.current = [
 			...sendsRef.current.filter((send) => send.id !== pending.messageId),
 			{ id: pending.messageId, text: pending.text, sentAt: Date.now() },
 		];
-		window.setTimeout(() => {
-			const record = sendsRef.current.find(
-				(send) => send.id === pending.messageId,
-			);
-			if (!record || record.confirmedAt !== undefined) return;
-			setSession((current) => ({
-				...current,
-				items: current.items.map((item) =>
-					item.kind === "userMessage" && item.id === pending.messageId
-						? { ...item, sending: true as const }
-						: item,
-				),
-			}));
-			refetchOpenSession.current();
-		}, SENDING_AFTER_MS + 250);
+		sendConfirmer.current.watch(pending.messageId);
 	}
 
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
