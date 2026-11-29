@@ -38,11 +38,20 @@ export function isWorkspaceId(id) {
 	return typeof id === "string" && /^[a-z0-9-]{8,64}$/.test(id);
 }
 
-/** The absolute path inside /workspace that `path` names, or null when it escapes it. */
+/**
+ * Directories inside the container the edge may read and write: the checkout,
+ * and the per-session files it keeps in /tmp and the agent's home (prompts,
+ * tool state, model sign-in files). Paths are the container's own: reads and
+ * writes run inside it, never on the host.
+ */
+const FILE_ROOTS = [WORKSPACE_ROOT, "/tmp", `/home/${WORKSPACE_USER}`];
+
+/** The absolute container path `path` names (relative ones under /workspace), or null outside FILE_ROOTS. */
 export function workspacePath(path) {
 	if (typeof path !== "string" || path.length === 0 || path.length > 4096 || path.includes("\0")) return null;
 	const full = posix.resolve(WORKSPACE_ROOT, path);
-	return full === WORKSPACE_ROOT || full.startsWith(`${WORKSPACE_ROOT}/`) ? full : null;
+	if (full === WORKSPACE_ROOT) return full;
+	return FILE_ROOTS.some((root) => full.startsWith(`${root}/`)) ? full : null;
 }
 
 export function containerName(id) {
@@ -95,7 +104,7 @@ export function parseExecRequest(body) {
 	const { command, cwd, timeoutMs = DEFAULT_EXEC_MS, env = {} } = body ?? {};
 	if (typeof command !== "string" || command.length === 0 || command.includes("\0")) throw invalid("command must be a non-empty string");
 	const directory = cwd === undefined ? WORKSPACE_ROOT : workspacePath(cwd);
-	if (!directory) throw invalid("cwd must stay inside /workspace");
+	if (!directory) throw invalid("cwd must stay inside /workspace, /tmp or the agent home");
 	if (!positiveInteger(timeoutMs, MAX_EXEC_MS)) throw invalid(`timeoutMs must be an integer in [1, ${MAX_EXEC_MS}]`);
 	if (!env || typeof env !== "object" || Array.isArray(env)) throw invalid("env must be an object");
 	for (const [name, value] of Object.entries(env)) {

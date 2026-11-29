@@ -146,7 +146,10 @@ describe("validation", () => {
 		assert.equal(workspacePath("/workspace/b"), "/workspace/b");
 		assert.equal(workspacePath("."), WORKSPACE_ROOT);
 		assert.equal(workspacePath("a/../b"), "/workspace/b");
-		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "a\0b", "", 3, undefined])
+		// The edge also keeps per-session files in the container's /tmp and the agent's home.
+		assert.equal(workspacePath("/tmp/ytimesy-sessions/s1/prompt.md"), "/tmp/ytimesy-sessions/s1/prompt.md");
+		assert.equal(workspacePath("/home/agent/.codex/auth.json"), "/home/agent/.codex/auth.json");
+		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "/tmp", "/tmpx/a", "/home/agentx/a", "/home/other/a", "/tmp/../etc/shadow", "a\0b", "", 3, undefined])
 			assert.equal(workspacePath(path), null, String(path));
 	});
 
