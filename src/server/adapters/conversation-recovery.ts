@@ -12,6 +12,7 @@ import {
 	uploadCheckpoint,
 } from "./checkpoints/storage";
 import { database } from "./database";
+import { sessionItemsSql } from "./session-items-sql";
 
 /**
  * A point as stored: older points hold their transcript and messages inline;
@@ -76,7 +77,7 @@ export async function recordConversationPoint(
 	if (message?.kind !== "userMessage" || input.messages.at(-1)?.role !== "user")
 		return;
 	const active = await client.query(
-		`select r.response->'result' as head,s.items from agent_task_command_receipt r join agent_session s on s.id=r.parent_session_id where s.user_id=$1 and s.id=$2 and r.request_id='conversation-head'`,
+		`select r.response->'result' as head,${sessionItemsSql("s")} as items from agent_task_command_receipt r join agent_session s on s.id=r.parent_session_id where s.user_id=$1 and s.id=$2 and r.request_id='conversation-head'`,
 		[input.userId, input.sessionId],
 	);
 	const head = active.rows[0]?.head;
@@ -391,7 +392,7 @@ export async function recoveredConversation(userId: string, sessionId: string) {
 	// long chat) and it matches only until the transcript changes, so read its
 	// small fields first and the messages only when it still matches.
 	const { rows } = await database().query(
-		`select r.response->'result'->>'fingerprint' as fingerprint,s.items from agent_task_command_receipt r
+		`select r.response->'result'->>'fingerprint' as fingerprint,${sessionItemsSql("s")} as items from agent_task_command_receipt r
     join agent_session s on s.id=r.parent_session_id where s.user_id=$1 and s.id=$2 and r.request_id='conversation-head' and r.status='done'`,
 		[userId, sessionId],
 	);

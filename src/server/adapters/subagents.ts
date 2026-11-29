@@ -15,6 +15,7 @@ import {
 	descendantAgentSessionMetadata,
 } from "./agent-sessions";
 import { database } from "./database";
+import { sessionItemsColumn } from "./session-items-sql";
 
 /** Records the role and budget of a child the agent tool just created. */
 export async function saveSubagentSpec(
@@ -181,7 +182,7 @@ export async function addSessionRequestUsage(
 ) {
 	for (let attempt = 0; attempt < 5; attempt++) {
 		const read = await database().query<{ items: unknown[] | null }>(
-			"select items from agent_session where id=$1",
+			`select ${sessionItemsColumn()} from agent_session where id=$1`,
 			[sessionId],
 		);
 		const items = read.rows[0]?.items;
