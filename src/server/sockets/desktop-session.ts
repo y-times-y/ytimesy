@@ -69,7 +69,7 @@ export type OpenDesktopRemote = (
 const CONNECT_WINDOW_MS = 45_000;
 const CONNECT_RETRY_PAUSE_MS = 2_000;
 
-async function connectRemote(
+export async function connectRemote(
 	remote: DesktopRemote,
 	openRemote: OpenDesktopRemote,
 ) {
@@ -80,9 +80,11 @@ async function connectRemote(
 		for (const path of ["", "/websockify"]) {
 			const started = Date.now();
 			try {
-				const socket = await openRemote(`${base}${path}`, {
-					authorization: remote.authorization,
-				});
+				const socket = remote.open
+					? await remote.open(path)
+					: await openRemote(`${base}${path}`, {
+							authorization: remote.authorization,
+						});
 				logRelay("desktop", "upstream-open", {
 					path: path || "/",
 					ms: Date.now() - started,

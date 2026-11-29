@@ -129,9 +129,12 @@ describe("workspace host against local Docker", { skip: !enabled && "set WORKSPA
 	});
 
 	it("forks the filesystem with the same limits", async () => {
+		await exec(ID, "mkdir -p /tmp/ytimesy-sessions/s1 && echo 'parent prompt' > /tmp/ytimesy-sessions/s1/prompt.md");
 		const forked = await timed("forkMs", () => call("POST", `/v1/workspaces/${ID}/fork`, { newId: FORK_ID }));
 		assert.deepEqual(forked, { status: 201, json: { id: FORK_ID, state: "running" } });
 		assert.equal((await exec(FORK_ID, "cat notes/new.txt")).json.stdout, "hello from the host\n");
+		// The edge's per-session files in /tmp reach the fork too (gVisor keeps /tmp out of a commit).
+		assert.equal((await exec(FORK_ID, "cat /tmp/ytimesy-sessions/s1/prompt.md")).json.stdout, "parent prompt\n");
 		assert.deepEqual((await call("GET", `/v1/workspaces/${FORK_ID}`)).json, { id: FORK_ID, state: "running", cpu: 2, memoryMiB: 2048 });
 		await exec(FORK_ID, "echo only-in-fork > fork.txt");
 		assert.deepEqual((await call("POST", `/v1/workspaces/${ID}/read`, { path: "fork.txt" })).json, { base64: null });

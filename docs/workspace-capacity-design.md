@@ -365,12 +365,35 @@ All of it is off by default; with the flags unset, behaviour is today's.
 | Host fleet, its own AWS stack (spot, 0-10 hosts, own role) | `infra/alchemy/aws-hosts.run.ts` | deployed 2026-11-29 at 0 hosts (placeholder bundle URL and key) |
 | Freestyle: pause at turn end, evict least recently used near the caps, make room at 40, priority for watched chats | `thinking-pause.ts`, `storage-retention.ts`, `make-room.ts`, `machine-start-priority.ts` | built, tested; not run live |
 
-Before production (in order): grant the deploy key the IAM permissions in
-[Infrastructure as code](infrastructure-as-code.md); host enrollment with the
-instance identity and a Cloudflare Tunnel per host (no inbound ports); preview,
-terminal and desktop on EC2; one checkout location per workspace (the turn
-still clones its own copy into the home directory); then switch EC2 on for one
-user.
+Built since the first version of this table (all on the branch, tested, not
+deployed): host enrollment with the instance identity (its own role, audience
+and routes, never a turn box's), the host program download, a slot table and
+host discovery from it, Cloudflare Tunnel resources per slot (off by default),
+terminal, previews and desktop on EC2 (host protocol v1.1: signed PTY and HTTP
+proxy WebSockets, tested against real Docker: PTY, both proxy paths and the
+desktop), one checkout per workspace (`/workspace`, cloned once), and `/tmp`
+carried into forks.
+
+Before production (in order):
+
+1. **Fence tunnel slot reuse.** Releasing a slot in the database does not
+   rotate its Cloudflare connector token or disconnect the old connector, so a
+   former host could stay attached to a reassigned hostname. Rotate the slot's
+   tunnel secret (or delete and recreate the tunnel) when a slot is reassigned.
+   Keep `YTIMESY_WORKSPACE_HOST_TUNNELS` off until this exists.
+2. Publish the host bundle (`scripts/publish-workspace-host.ts`), give the
+   edge the tunnel read token, and replace the placeholder user data in the
+   host launch template (the `aws-hosts` deploy).
+3. Measure a tool call end to end through the tunnel, from the edge, against
+   Freestyle (the estimate above is built from measured parts).
+4. Switch EC2 on for one user (`YTIMESY_EC2_WORKSPACES` and
+   `YTIMESY_EC2_WORKSPACE_USERS`), watch the placement log lines and the $10 a
+   day budget, then widen.
+
+Known gaps: projects with several repositories still clone the extra
+repositories into the home directory on EC2; the background setup install
+looks under the home directory; a per-workspace long-lived shell (removing
+most of the 27-41 ms of `docker exec` per command) is not built.
 
 ## 6. Risks and what we lose
 

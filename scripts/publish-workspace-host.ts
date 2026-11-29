@@ -22,7 +22,12 @@ import { fileURLToPath } from "node:url";
 
 const API = "https://api.cloudflare.com/client/v4";
 export const WORKSPACE_HOST_MANIFEST_KEY = "workspace-host/latest.json";
-const CONTENTS = ["infra/workspace-host", "infra/claude-runner-box/server.mjs"];
+const CONTENTS = [
+	"infra/workspace-host",
+	"infra/claude-runner-box/server.mjs",
+	// The agent's WebSockets (PTY, proxy); pinned by the root lockfile.
+	"node_modules/ws",
+];
 const LEFT_OUT = ["*.test.mjs", "bench.mjs", "enroll.mjs"];
 
 export type WorkspaceHostArchive = {
@@ -43,7 +48,8 @@ export async function workspaceHostArchive(
 			"tar",
 			[
 				...LEFT_OUT.flatMap((pattern) => ["--exclude", pattern]),
-				"-czf",
+				// -h: node_modules/ws is a pnpm link; archive the files it points at.
+				"-chzf",
 				file,
 				"-C",
 				repository,

@@ -4,6 +4,7 @@ import {
 	MachineOperationUnavailable,
 	type MachineProviderKind,
 } from "#/domain/machine-provider";
+import { vmEdgeRouteKind } from "#/domain/vm-edge-routes";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /** Which provider a machine (by its plain id) or a machine about to be made (by its slug) is on. */
@@ -55,9 +56,10 @@ function unavailable(operation: string): never {
 /**
  * Sends each machine call to the provider its machine is on. Freestyle
  * machines get exactly the Freestyle call they got before; an EC2 machine
- * gets the EC2 host for exec, files, start, pause, fork, provision and
- * destroy, and a MachineOperationUnavailable for terminal-adjacent features
- * (preview routes, capabilities, snapshots, a restricted network policy).
+ * gets the EC2 host for exec, files, start, pause, fork, provision, destroy
+ * and preview routes, and a MachineOperationUnavailable for capabilities,
+ * snapshots and a restricted network policy. Its desktop viewer is reached
+ * through its host, so publishing the desktop's route is a no-op there.
  * Account-wide calls (snapshots, orphans, proof machines, forward auth) stay
  * on Freestyle. Retention has nothing retained for an EC2 machine: its
  * lookups answer "none" rather than failing the chat's start.
@@ -125,10 +127,11 @@ export function providerDispatchingWorkspaceMachines(input: {
 		destroy: async (id) => (await on(id)).destroy(id),
 		ensureRunning: async (id) => (await on(id)).ensureRunning(id),
 		isRunning: async (id) => (await on(id)).isRunning(id),
-		exposeHttp: async (id, port, hostname) =>
-			(await onEc2(id))
-				? unavailable(previewOperation)
-				: freestyle.exposeHttp(id, port, hostname),
+		exposeHttp: async (id, port, hostname) => {
+			if (!(await onEc2(id))) return freestyle.exposeHttp(id, port, hostname);
+			if (vmEdgeRouteKind(hostname) === "desk") return `https://${hostname}`;
+			return unavailable(previewOperation);
+		},
 		snapshotEnvironment: async (id, slug, size) =>
 			(await on(id)).snapshotEnvironment(id, slug, size),
 		provisionSession: async (slug, snapshotId, size) => {
@@ -204,18 +207,22 @@ export function providerDispatchingWorkspaceMachines(input: {
 		...optional(
 			"publishHttpRoute",
 			(own) => async (id, route) =>
-				(await onEc2(id)) ? unavailable(previewOperation) : own(id, route),
+				(await onEc2(id))
+					? ec2Member("publishHttpRoute", previewOperation)(id, route)
+					: own(id, route),
 		),
 		...optional(
 			"listHttpRoutes",
 			(own) => async (id) =>
-				(await onEc2(id)) ? unavailable(previewOperation) : own(id),
+				(await onEc2(id))
+					? ec2Member("listHttpRoutes", previewOperation)(id)
+					: own(id),
 		),
 		...optional(
 			"withdrawHttpRoutes",
 			(own) => async (id, kinds, port) =>
 				(await onEc2(id))
-					? unavailable(previewOperation)
+					? ec2Member("withdrawHttpRoutes", previewOperation)(id, kinds, port)
 					: own(id, kinds, port),
 		),
 		// The runner box's workspace tools stay on the edge for an EC2 machine (mint grants nothing).

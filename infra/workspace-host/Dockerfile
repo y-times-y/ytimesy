@@ -8,8 +8,16 @@ FROM ${BASE_IMAGE}
 ARG NODE_MAJOR=22
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
+# procps and iproute2 (pgrep, pkill, ss) and python3 serve the terminal, the
+# port relay and the desktop. The desktop packages are the ones
+# START_WORKSPACE_DESKTOP (src/server/adapters/freestyle/start-desktop.ts)
+# would otherwise install on first start: Xvfb, fluxbox and tint2, TigerVNC's
+# X0tigervnc with x11vnc as its fallback, and websockify for the viewer port.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl git sudo gnupg \
+		procps iproute2 python3 wget \
+		xvfb xauth x11vnc tigervnc-scraping-server websockify fluxbox xterm feh tint2 pcmanfm \
+		xdotool scrot x11-utils x11-xserver-utils dbus-x11 fonts-liberation \
 	&& curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
 	&& apt-get install -y --no-install-recommends nodejs \
 	&& rm -rf /var/lib/apt/lists/*
