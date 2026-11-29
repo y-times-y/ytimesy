@@ -1,4 +1,5 @@
 import { isDevelopmentEnvironment } from "./development-environment";
+import { TURN_BOX_HANDOFF_HISTORY_BYTES } from "./turn-box-protocol";
 
 /**
  * Where a queued turn runs: a Node process (a turn runner box), its chat's
@@ -66,13 +67,22 @@ export function chooseTurnExecutor(input: {
 }
 
 /**
+ * Whether a chat's history (its base turn's messages as JSON text, counted in
+ * the database) is small enough to send to a box. A longer one is queued for
+ * its chat's object: a box would claim it, find it too long and hand it back,
+ * and every claim and the object's own load read the row in full.
+ */
+export function historyFitsBox(bytes: number | undefined) {
+	return bytes === undefined || bytes <= TURN_BOX_HANDOFF_HISTORY_BYTES;
+}
+
+/**
  * What keeps one turn off the boxes even though its user is enabled
  * (docs/turn-runner-boxes.md, "Routing"). Decided when the turn is queued,
  * from facts read about its chat; null means the box may run it.
  *
- * - `subagent`: a helper chat (reader, writer, checker, Y-squared worker)
- *   shares its parent's machine and reports through the parent: the box's
- *   workspace port and the edge's post-settle work serve root chats only.
+ * - `subagent`: a child chat without a role (a side chat); helpers with a
+ *   role run on boxes.
  * - `evaluation`: harness evaluation runs stay in Durable Objects.
  * - `runtime-secrets`: the project (or the user's account) holds a
  *   runtime-kind secret. `vm/ensure` answers 403 `secrets` for those unless
@@ -80,14 +90,16 @@ export function chooseTurnExecutor(input: {
  *   YTIMESY_CLAUDE_BOX_TOOLS_SECRETS=1); then the VM redacts its own output.
  * - `lead-fusion`: harness variant lead=fusion; its sidekick's round, state
  *   and retirement are not served to a box.
- * - `y-squared`: a project's Y² chat; its tools read the database by name
- *   (y-squared-tools.ts), which a box cannot.
+ *
+ * A project's Y² chat and helpers with a role run on boxes (their tools and
+ * reports go through the edge: turn-box-y-squared-port.ts,
+ * turn-box-helper-port.ts).
  */
 export type BoxTurnBlock =
 	| "subagent"
 	| "evaluation"
 	| "runtime-secrets"
-	| "y-squared"
+	| "fresh-machine-secrets"
 	| "lead-fusion";
 
 /** Whether turn boxes may run chats whose project or account holds runtime secrets. */
@@ -109,6 +121,13 @@ export function boxTurnBlock(
 		readonly ySquared?: boolean;
 		/** Harness variant lead=fusion (its sidekick work is not served to a box). */
 		readonly leadFusion?: boolean;
+		/**
+		 * The chat has no machine yet (its first turn). A box would boot one,
+		 * find it cannot redact the runtime secrets and hand the turn to the
+		 * chat's object, which queues and locks all over again: with runtime
+		 * secrets the turn goes to the object at once.
+		 */
+		readonly freshMachine?: boolean;
 	},
 	env: {
 		readonly YTIMESY_TURN_BOX_SECRETS?: string;
@@ -117,10 +136,11 @@ export function boxTurnBlock(
 ): BoxTurnBlock | null {
 	if (facts.subagent) return "subagent";
 	if (facts.evaluation) return "evaluation";
-	if (facts.ySquared) return "y-squared";
 	if (facts.leadFusion) return "lead-fusion";
 	if (facts.hasRuntimeSecrets && !turnBoxSecretsAllowed(env))
 		return "runtime-secrets";
+	if (facts.hasRuntimeSecrets && facts.freshMachine)
+		return "fresh-machine-secrets";
 	return null;
 }
 

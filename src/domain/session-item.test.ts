@@ -8,10 +8,12 @@ import {
 	fileChangesFromSessionItems,
 	isQueuedUserMessage,
 	isTurnRunning,
+	itemsKeepingSends,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
 	type SessionItem,
+	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
@@ -447,6 +449,36 @@ describe("message identity", () => {
 		).toBe(true);
 	});
 
+	it("accepts a settled view that holds the sent message although a wake note or later message follows it", () => {
+		const sent = [user("m1")];
+		const wake = user("wake-1");
+		expect(
+			sessionViewShouldReplaceOpenTurn({
+				currentStatus: "running",
+				nextStatus: "idle",
+				currentItems: sent,
+				nextItems: [user("m1"), reply("a1"), wake],
+			}),
+		).toBe(true);
+		expect(
+			sessionViewShouldReplaceOpenTurn({
+				currentStatus: "running",
+				nextStatus: "completed",
+				currentItems: sent,
+				nextItems: [user("m1"), reply("a1"), wake, user("m3")],
+			}),
+		).toBe(true);
+		// A view from before the message landed still never erases it.
+		expect(
+			sessionViewShouldReplaceOpenTurn({
+				currentStatus: "running",
+				nextStatus: "idle",
+				currentItems: sent,
+				nextItems: [wake],
+			}),
+		).toBe(false);
+	});
+
 	it("unlocks the composer when a stopped turn ends idle", () => {
 		const open = [user("m1")];
 		// Stop pressed: the idle view counts even without the live stream.
@@ -656,4 +688,61 @@ it("keeps a released held message shown until the transcript holds it, never twi
 	expect(messageDelivered(delivered, "m")).toBe(true);
 	// A message taken back here stays gone.
 	expect(itemsKeepingMessageInFlight([], [], "m")).toEqual([]);
+});
+
+describe("a repeated message is matched by its client id, never by its words", () => {
+	const now = 1_800_000_000_000;
+	const person = (id: string, text: string, at: number): SessionItem => ({
+		kind: "userMessage",
+		id: SessionItemId(id),
+		text,
+		timing: { startedAt: at },
+	});
+	const reply = (id: string): SessionItem => ({
+		kind: "agentMessage",
+		id: SessionItemId(id),
+		text: "an answer",
+	});
+
+	it("a new 'ok' sent seconds after an earlier 'ok' is not taken as already held", () => {
+		const first = person("srv1", "ok", now - 3_000);
+		const second = person("m2", "ok", now);
+		const sends = [{ id: "m2", text: "ok", sentAt: now }];
+		const kept = itemsKeepingSends(
+			[reply("r0"), first, second],
+			[reply("r0"), first],
+			sends,
+			now,
+		);
+		expect(kept.map((item) => item.id)).toEqual(["r0", "srv1", "m2"]);
+	});
+
+	it("a send is confirmed only by a view that holds its own id", () => {
+		const first = person("srv1", "continue", now - 2_000);
+		const sends = [{ id: "m2", text: "continue", sentAt: now }];
+		expect(
+			sendsAfterView(sends, [reply("r0"), first], now)[0]?.confirmedAt,
+		).toBeUndefined();
+		const held = person("m2", "continue", now);
+		expect(
+			sendsAfterView(sends, [reply("r0"), first, held], now)[0]?.confirmedAt,
+		).toBe(now);
+	});
+});
+
+describe("internal input is never the person's last message", () => {
+	const person: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("p"),
+		text: "my question",
+	};
+	const wake: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("w"),
+		text: "Something changed in this project's threads.\nSince your last report:\n- done",
+	};
+	it("lastUserMessageText skips a wake note", () => {
+		expect(lastUserMessageText([person, wake])).toBe("my question");
+		expect(lastUserMessageText([wake])).toBeNull();
+	});
 });

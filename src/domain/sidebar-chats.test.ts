@@ -25,6 +25,7 @@ import {
 	sidebarChatsEmptyCopy,
 	sidebarIsPinnedInStorage,
 	sidebarPinnedStorageValue,
+	sidebarStatusGroup,
 	toggleCollapsedProjectIds,
 	togglePinnedChatIds,
 	unsentSendReturnsHere,
@@ -571,6 +572,27 @@ describe("chatOpenedWithProject", () => {
 		).toBeUndefined();
 	});
 
+	it("never opens the Super agent by itself: a new project opens on a fresh thread", () => {
+		expect(
+			chatOpenedWithProject({
+				chats: [
+					{ id: "y2", title: "Y²", role: "y2" as const },
+					{ id: "setup", title: "Set up project" },
+				],
+				composerDraft: false,
+			}),
+		).toBeUndefined();
+		expect(
+			chatOpenedWithProject({
+				chats: [
+					{ id: "y2", title: "Y²", role: "y2" as const },
+					{ id: "task", title: "Fix login" },
+				],
+				composerDraft: false,
+			})?.id,
+		).toBe("task");
+	});
+
 	it("background setup start never changes the selected chat: a new project's empty chat stays open through the whole setup", () => {
 		// What the list holds as the background setup goes: created and held
 		// for the build, its turn running once the build is ready, asking for a
@@ -678,5 +700,31 @@ describe("chats holding a message for setup", () => {
 		expect(sidebarStatusGroup({ running: false, waitsForSetup: true })).toBe(
 			"working",
 		);
+	});
+});
+
+describe("a thread that has not run yet is Working, never Recently finished", () => {
+	it("created, queued or starting (no turn running yet) is working from the first paint", () => {
+		expect(sidebarStatusGroup({ running: false, starting: true })).toBe(
+			"working",
+		);
+	});
+	it("a thread that finished stays finished, and one that waits on the person still needs them", () => {
+		expect(sidebarStatusGroup({ running: false })).toBe("done");
+		expect(sidebarStatusGroup({ running: false, waitingOn: "question" })).toBe(
+			"needs-you",
+		);
+		expect(
+			sidebarStatusGroup({ running: false, starting: false, waitingOn: null }),
+		).toBe("done");
+	});
+	it("a starting thread that already asks the person is still Needs you", () => {
+		expect(
+			sidebarStatusGroup({
+				running: false,
+				starting: true,
+				waitingOn: "question",
+			}),
+		).toBe("needs-you");
 	});
 });

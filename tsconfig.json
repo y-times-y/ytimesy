@@ -5,6 +5,7 @@
 		"packages/desktop",
 		"src/workflows",
 		"src/server/edge",
+		"infra/alchemy",
 		".ytimesy",
 		".generated"
 	],

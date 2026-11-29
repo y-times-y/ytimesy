@@ -124,11 +124,12 @@ it("commits a root chat's turn without the verification gate and returns where i
 	expect(runtime.commands[0].argv[5]).toContain(
 		"Agent: Fix parser\n\nRequest: Fix parser",
 	);
+	// The user is the author, so GitHub counts the commit as theirs.
 	expect(runtime.commands[0].argv[5]).toContain(
 		"GIT_AUTHOR_EMAIL='7+het@users.noreply.github.com'",
 	);
 	expect(runtime.commands[0].argv[5]).toContain(
-		"GIT_COMMITTER_EMAIL='7+het@users.noreply.github.com'",
+		"GIT_COMMITTER_EMAIL='328807657+ytimesy-agent[bot]@users.noreply.github.com'",
 	);
 	expect(publication.publish).toHaveBeenCalledWith(
 		chat,
@@ -137,6 +138,7 @@ it("commits a root chat's turn without the verification gate and returns where i
 		expect.objectContaining({ description: null, files: [] }),
 		new Set(["owner/primary"]),
 		undefined,
+		false,
 	);
 	expect(outcome).toEqual({
 		publication: {
@@ -182,45 +184,33 @@ it("neither commits nor pushes a root chat of an eval user or evaluation run", a
 	expect(publication.publish).not.toHaveBeenCalled();
 });
 
-it("credits the GitHub App as Co-authored-by on a turn commit when its identity is configured", async () => {
-	vi.stubEnv("GITHUB_APP_SLUG", "ytimesy-agent");
-	vi.stubEnv("GITHUB_APP_BOT_USER_ID", "328807657");
-	try {
-		lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
-		publication.publish.mockResolvedValue({
-			branch: "ytimesy/fix-parser-0c4a1e",
-			pullRequestUrl: null,
-		});
-		const runtime = new MemoryWorkspaceRuntime();
-		await commitCompletedSessionTurn(chat, items, runtime);
-		expect(runtime.commands).toHaveLength(1);
-		expect(runtime.commands[0].argv[5]).toContain(
-			"-m 'Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>'",
-		);
-		expect(runtime.commands[0].argv[5]).toContain(
-			"GIT_AUTHOR_EMAIL='7+het@users.noreply.github.com'",
-		);
-	} finally {
-		vi.unstubAllEnvs();
-	}
+it("authors the commit as the authenticated GitHub user and credits the bot as co-author", async () => {
+	lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
+	const runtime = new MemoryWorkspaceRuntime();
+	await commitCompletedSessionTurn(chat, items, runtime);
+	expect(runtime.commands[0].argv[5]).toContain(
+		"Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>",
+	);
+	expect(runtime.commands[0].argv[5]).toContain("GIT_AUTHOR_NAME='Het'");
+	expect(runtime.commands[0].argv[5]).not.toContain(
+		"Co-authored-by: Het <7+het@users.noreply.github.com>",
+	);
 });
 
-it("says why a commit kept the ytimesy author when GitHub returned no login", async () => {
+it("keeps the bot as author, without inventing a human, when GitHub cannot verify one", async () => {
 	lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
 	identity.forToken.mockResolvedValue(null);
-	publication.publish.mockResolvedValue({
-		branch: "ytimesy/fix-parser-0c4a1e",
-		pullRequestUrl: "https://github.com/owner/primary/pull/3",
-	});
-	const outcome = await commitCompletedSessionTurn(
-		chat,
-		items,
-		new MemoryWorkspaceRuntime(),
+	const runtime = new MemoryWorkspaceRuntime();
+	await commitCompletedSessionTurn(chat, items, runtime);
+	expect(runtime.commands[0].argv[5]).toContain(
+		"Co-authored-by: ytimesy-agent[bot] <328807657+ytimesy-agent[bot]@users.noreply.github.com>",
 	);
-	expect(outcome?.publication?.pullRequestUrl).toContain("/pull/3");
-	expect(outcome?.notice).toMatch(/ytimesy author/);
-	expect(outcome?.notice).toMatch(/login/);
-	expect(outcome?.notice).not.toMatch(/noreply@ytimesy.com/);
+	expect(runtime.commands[0].argv[5]).not.toContain(
+		"7+het@users.noreply.github.com",
+	);
+	expect(runtime.commands[0].argv[5]).toContain(
+		"GIT_AUTHOR_EMAIL='328807657+ytimesy-agent[bot]@users.noreply.github.com'",
+	);
 });
 
 it("keeps a chat's turn successful and explains when GitHub refuses the push", async () => {
@@ -460,5 +450,74 @@ describe("commitSessionTurn", () => {
 			new MemoryWorkspaceRuntime(),
 		);
 		expect(committed).toEqual({});
+	});
+});
+
+describe("a turn with nothing new to push", () => {
+	const nothingNew = () =>
+		publication.pending.mockResolvedValueOnce(new Set<string>());
+	const opened: SessionItem = {
+		kind: "notice",
+		id: SessionItemId("n1"),
+		message: "Opened draft PR #128",
+		pullRequest: {
+			state: "opened",
+			number: 128,
+			url: "https://github.com/owner/primary/pull/128",
+			draft: true,
+			created: true,
+		},
+	} as SessionItem;
+
+	const commitSessionTurn = async (...args: unknown[]) =>
+		(await import("./turn-commit")).commitSessionTurn(
+			...(args as Parameters<typeof import("./turn-commit").commitSessionTurn>),
+		);
+
+	it("still hands off a pushed branch that has no pull request recorded", async () => {
+		lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
+		publication.publish.mockClear();
+		publication.publish.mockResolvedValue(undefined);
+		nothingNew();
+		const outcome = await commitSessionTurn(
+			chat,
+			items,
+			new MemoryWorkspaceRuntime(),
+		);
+		await (
+			outcome as { publish?: (cb: () => void) => Promise<unknown> }
+		).publish?.(() => undefined);
+		expect(outcome.publish).toBeTypeOf("function");
+		expect(publication.publish).toHaveBeenCalledWith(
+			chat,
+			expect.anything(),
+			expect.any(String),
+			expect.anything(),
+			new Set(["owner/primary"]),
+			expect.anything(),
+			true,
+		);
+	});
+
+	it("leaves a chat that already shows its pull request alone: no GitHub read", async () => {
+		lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
+		nothingNew();
+		const outcome = await commitSessionTurn(
+			chat,
+			[...items, opened],
+			new MemoryWorkspaceRuntime(),
+		);
+		expect(outcome.publish).toBeUndefined();
+	});
+
+	it("does nothing for a chat with no branch yet", async () => {
+		lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
+		nothingNew();
+		const outcome = await commitSessionTurn(
+			{ ...chat, workingBranch: null } as AgentSessionRecord,
+			items,
+			new MemoryWorkspaceRuntime(),
+		);
+		expect(outcome.publish).toBeUndefined();
 	});
 });

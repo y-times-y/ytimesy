@@ -74,6 +74,39 @@ const PAUSING_WAIT_SECONDS = 180;
 const STARTING_REISSUE_SECONDS = 20;
 const MAX_START_REISSUES = 2;
 const STARTING_WAIT_SECONDS = 60;
+const NOT_FOUND_GRACE_SECONDS = 30;
+
+function isNotFound(error: unknown): boolean {
+	const e = error as { status?: unknown; cause?: unknown; error?: unknown };
+	return (
+		e?.status === 404 ||
+		(!!e?.cause && isNotFound(e.cause)) ||
+		(!!e?.error && isNotFound(e.error))
+	);
+}
+
+/** Pauses between reads of a VM that answers 404 (about 6 s in all). */
+export const NOT_FOUND_READ_PAUSES_MS = [1_000, 2_000, 3_000] as const;
+
+/**
+ * Reads a VM, tolerating a few seconds of 404 (a VM made moments ago is not
+ * always readable yet). A VM that stays missing still fails with its 404, so
+ * a deleted VM is replaced after about 6 s.
+ */
+export async function readVmData<T>(
+	read: () => Promise<T>,
+	pauses: readonly number[] = NOT_FOUND_READ_PAUSES_MS,
+): Promise<T> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await read();
+		} catch (error) {
+			if (attempt >= pauses.length || !isNotFound(error)) throw error;
+			await new Promise((resolve) => setTimeout(resolve, pauses[attempt]));
+		}
+	}
+}
+
 /** A machine that reads stopped is started again this many times before giving up. */
 const MAX_STOPPED_RESTARTS = 1;
 /**
@@ -101,6 +134,15 @@ export async function waitUntilVmRunning(
 	let sawPausing = false;
 	const trace = new VmWaitTrace(vm.id);
 	const read = Effect.tryPromise(() => vm.data()).pipe(
+		// A VM read right after its creation can be a 404 for a few seconds
+		// (production 2026-11-27: a new chat failed 8 s after its create). Wait
+		// it out for NOT_FOUND_GRACE_SECONDS; after that it is really gone.
+		Effect.catch((error) =>
+			Date.now() - waitStarted < NOT_FOUND_GRACE_SECONDS * 1000 &&
+			isNotFound(error)
+				? Effect.fail(new VmStillStarting())
+				: Effect.fail(error),
+		),
 		Effect.tap((data) => Effect.sync(() => trace.observe(data))),
 		Effect.flatMap((data) => {
 			if (data.state === "starting") {
@@ -115,7 +157,7 @@ export async function waitUntilVmRunning(
 						Effect.tapError((error) =>
 							Effect.sync(() => trace.startFailed(error)),
 						),
-						Effect.catchAll(() => Effect.void),
+						Effect.catch(() => Effect.void),
 						Effect.flatMap(() => Effect.fail(new VmStillStarting())),
 					);
 				}
@@ -129,7 +171,7 @@ export async function waitUntilVmRunning(
 			) {
 				restartedFromStopped++;
 				return Effect.tryPromise(() => vm.start()).pipe(
-					Effect.catchAll(() => Effect.void),
+					Effect.catch(() => Effect.void),
 					Effect.flatMap(() => Effect.fail(new VmStillStarting())),
 				);
 			}
@@ -146,7 +188,7 @@ export async function waitUntilVmRunning(
 			if (data.state === "paused" && !started) {
 				started = true;
 				return Effect.tryPromise(() => vm.start()).pipe(
-					Effect.catchAll(() => Effect.void),
+					Effect.catch(() => Effect.void),
 					Effect.flatMap(() => Effect.fail(new VmStillStarting())),
 				);
 			}
@@ -159,11 +201,11 @@ export async function waitUntilVmRunning(
 		waitStarted +
 		(sawPausing ? PAUSING_WAIT_SECONDS : STARTING_WAIT_SECONDS) * 1000;
 	for (let pause = FIRST_PAUSE_MS; ; ) {
-		const result = await Effect.runPromise(Effect.either(read), { signal });
-		if (result._tag === "Right") return result.right;
-		if (!(result.left instanceof VmStillStarting)) {
+		const result = await Effect.runPromise(Effect.result(read), { signal });
+		if (result._tag === "Success") return result.success;
+		if (!(result.failure instanceof VmStillStarting)) {
 			trace.log("stopped");
-			throw result.left;
+			throw result.failure;
 		}
 		if (Date.now() + pause > deadline()) break;
 		await new Promise<void>((resolve, reject) => {
@@ -190,12 +232,16 @@ export async function waitUntilVmRunning(
 }
 
 /**
- * Backoff between probes of a guest that just started (about 16 s in all).
- * A resumed guest usually answers within a second, so the first retries come
- * quickly instead of after a full second.
+ * Backoff between probes of a guest that just started (about 70 s of sleeping
+ * in all, plus each probe's own budget). A resumed guest usually answers
+ * within a second, so the first retries come quickly; a slow one (a busy host,
+ * a cold snapshot) gets a long window before the start counts as failed. The
+ * old 16 s window produced "started but did not answer yet" for guests that
+ * would have answered. Past this, the turn step retries the whole start for
+ * 15 minutes and the VM is restarted and replaced (machine-failure.ts).
  */
 export const GUEST_PROBE_RETRY_DELAYS_MS = [
-	250, 500, 1_000, 2_000, 4_000, 8_000,
+	250, 500, 1_000, 2_000, 4_000, 8_000, 10_000, 15_000, 15_000, 15_000,
 ] as const;
 /**
  * How long each probe (`true`) may take before it counts as unanswered and
@@ -247,7 +293,7 @@ export async function waitUntilGuestAnswers(
 		if (!isTransientProviderFailure(cause)) throw cause;
 		throw new WorkspaceProvisionError({
 			operation: "create",
-			message: `${label} started but is not answering yet. Try again in a minute.`,
+			message: `${label} started but is not answering yet. Retrying automatically.`,
 			providerWorkspaceId: vm.id,
 		});
 	}

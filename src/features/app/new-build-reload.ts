@@ -156,6 +156,55 @@ export function isChunkLoadFailure(error: unknown) {
 	return error instanceof Error && CHUNK_LOAD_FAILURE.test(error.message);
 }
 
+/**
+ * Any failure of an old tab asking a newer deploy for code: the browser's
+ * chunk load messages, and the two the router's error screen showed in
+ * production (2026-11-24..27, on lazily loaded routes): a route chunk that no
+ * longer parses (SyntaxError out of the preload helper) and a lazy route
+ * component that resolved to nothing (TypeError reading 'component').
+ */
+export function isStaleBuildError(error: unknown) {
+	if (!(error instanceof Error)) return false;
+	if (isChunkLoadFailure(error)) return true;
+	const stack = error.stack ?? "";
+	if (error instanceof SyntaxError && /preload-helper/.test(stack)) return true;
+	return (
+		/reading 'component'/.test(error.message) &&
+		/lazyRouteComponent/.test(stack)
+	);
+}
+
+type ReloadIo = {
+	readonly storage: Pick<Storage, "getItem" | "setItem"> | null;
+	readonly now: () => number;
+	readonly reload: () => void;
+};
+
+/**
+ * Reloads the tab onto the current deploy, once: not again within
+ * CHUNK_RELOAD_GUARD_MS (sessionStorage), so a broken deploy cannot loop.
+ * False when it did not reload; the caller then shows the calm reload prompt.
+ */
+export function reloadForStaleBuild(
+	io: ReloadIo = {
+		storage: typeof sessionStorage === "undefined" ? null : sessionStorage,
+		now: () => Date.now(),
+		reload: () => window.location.reload(),
+	},
+) {
+	try {
+		if (!io.storage) return false;
+		if (!chunkReloadAllowed(io.storage.getItem(CHUNK_RELOAD_AT_KEY), io.now()))
+			return false;
+		io.storage.setItem(CHUNK_RELOAD_AT_KEY, String(io.now()));
+	} catch {
+		// Without storage there is no loop guard: let the error surface.
+		return false;
+	}
+	io.reload();
+	return true;
+}
+
 /** Whether a stale-chunk reload may run, given the last one's time (sessionStorage). */
 export function chunkReloadAllowed(lastAt: string | null, nowMs: number) {
 	const last = Number(lastAt);
@@ -186,24 +235,11 @@ export function useHoldNewBuildReload(hold: ReloadHold, active: boolean) {
  * the error surfaces as it would have. Install before hydration.
  */
 export function recoverFromStaleChunks() {
-	const reloadOnce = () => {
-		try {
-			const storage = window.sessionStorage;
-			if (!chunkReloadAllowed(storage.getItem(CHUNK_RELOAD_AT_KEY), Date.now()))
-				return false;
-			storage.setItem(CHUNK_RELOAD_AT_KEY, String(Date.now()));
-		} catch {
-			// Without storage there is no loop guard: let the error surface.
-			return false;
-		}
-		window.location.reload();
-		return true;
-	};
 	window.addEventListener("vite:preloadError", (event) => {
-		if (reloadOnce()) event.preventDefault();
+		if (reloadForStaleBuild()) event.preventDefault();
 	});
 	window.addEventListener("unhandledrejection", (event) => {
-		if (isChunkLoadFailure(event.reason) && reloadOnce())
+		if (isStaleBuildError(event.reason) && reloadForStaleBuild())
 			event.preventDefault();
 	});
 }

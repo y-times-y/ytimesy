@@ -45,11 +45,14 @@ import {
 import { forkRunningVm } from "./fork-vm";
 import {
 	logMachineFailure,
+	MACHINE_START_RETRY_DELAYS_MS,
 	machineFailureDetail,
 	machineFailureKind,
 	requestIdRecordingFetch,
 	resumableMachineStart,
+	spentBudgetEvidence,
 } from "./machine-failure";
+import { reportMachineRateLimit } from "./machine-rate-limit-report";
 import {
 	BACKGROUND_IDLE_TIMEOUT_SECONDS,
 	PRODUCT_IDLE_TIMEOUT_SECONDS,
@@ -80,9 +83,11 @@ import {
 	admitVmResume,
 	infrastructureAdmissionEnabled,
 	recentAdmissionCovers,
+	startAdmittedVm,
 } from "./usage-admission";
 import { applyVmNetworkPolicy } from "./vm-network";
 import {
+	readVmData,
 	waitUntilGuestAnswers,
 	waitUntilGuestReady,
 	waitUntilVmRunning,
@@ -350,11 +355,14 @@ export function createFreestyleWorkspaceMachines(
 				await turnSpan("vm:ensureRunning", () =>
 					resumableMachineStart(
 						async () => {
-							const data = await vm.data();
+							const data = await readVmData(() => vm.data());
 							if (!admittedAndRunning(data, 60))
 								await resumeProductVm(vm, "Workspace VM", 60, data);
 						},
 						{ operation: "ensureRunning", vmId: workspaceId },
+						MACHINE_START_RETRY_DELAYS_MS,
+						undefined,
+						reportMachineRateLimit,
 					),
 				);
 				// Never throws; the turn need not wait for the bookkeeping.
@@ -362,11 +370,25 @@ export function createFreestyleWorkspaceMachines(
 				return workspaceId;
 			} catch (cause) {
 				await recordWakeFailure(workspaceId, cause);
+				// A start that "did not become running" on a VM whose runtime cap is
+				// used up is certain, not transient: say so, so the chat gets a new
+				// machine at once (machineBudgetSpent) instead of after four rounds.
+				const spent =
+					machineFailureKind(cause) === "stuck"
+						? spentBudgetEvidence(
+								await freestyle.vms
+									.ref(workspaceId)
+									.data()
+									.catch(() => ({})),
+							)
+						: undefined;
 				throw new WorkspaceProvisionError({
 					operation: "create",
 					message: providerMessage(cause),
 					providerWorkspaceId: workspaceId,
-					detail: machineFailureDetail(cause),
+					detail: [machineFailureDetail(cause), spent]
+						.filter(Boolean)
+						.join(" <- "),
 				});
 			}
 		},
@@ -657,10 +679,13 @@ export function createFreestyleWorkspaceMachines(
 			try {
 				// Slug-keyed: a repeat finds and resumes a VM an earlier attempt
 				// created, so passing failures are waited out, not surfaced.
-				return await resumableMachineStart(provision, {
-					operation: "provisionSession",
-					slug,
-				});
+				return await resumableMachineStart(
+					provision,
+					{ operation: "provisionSession", slug },
+					MACHINE_START_RETRY_DELAYS_MS,
+					undefined,
+					reportMachineRateLimit,
+				);
 			} catch (cause) {
 				throw new WorkspaceProvisionError({
 					operation: "create",
@@ -771,7 +796,7 @@ async function resumeProductVm(
 	const lifecycle = productLifecycleUpdate(data);
 	if (lifecycle) await vm.update(lifecycle).catch(() => undefined);
 	if (data.state === "paused" || data.state === "stopped") {
-		await turnSpan("vm:start", () => vm.start());
+		await turnSpan("vm:start", () => startAdmittedVm(vm, requiredSeconds));
 	}
 	// A machine that was not running yet has a guest that may not answer yet.
 	if (probeGuest || data.state !== "running") {

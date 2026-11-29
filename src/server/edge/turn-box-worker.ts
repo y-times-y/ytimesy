@@ -7,14 +7,15 @@ import {
 } from "../../domain/turn-box-grant";
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
-import { withDatabaseScope } from "../adapters/database-scope";
 import { createTurnBoxEdgeOps } from "../adapters/turn-box-edge";
 import { createTurnBoxVmOps } from "../adapters/turn-box-vm-edge";
+import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { turnBoxBundleFromR2 } from "./turn-box-bundle";
 import { awsEnrollmentConfig, verifiedInstanceId } from "./turn-box-enroll";
 import { routeTurnBoxEdge, turnBoxEdgeConfig } from "./turn-box-routes";
+import { turnBoxRequestScope } from "./turn-box-scope";
 
 const replay = new TurnBoxReplayGuard();
 const asRecord = (env: EdgeExecutorEnvironment) =>
@@ -33,8 +34,9 @@ export function routeTurnBoxWorker(
 	const config = turnBoxEdgeConfig(asRecord(env));
 	if (config.status !== 200)
 		return new Response(null, { status: config.status });
-	const scope = <T>(run: () => Promise<T>) =>
-		withDatabaseScope(env.HYPERDRIVE.connectionString, run, null);
+	const scope = turnBoxRequestScope(env.HYPERDRIVE.connectionString, (job) =>
+		startBackgroundJob(env, job).then(() => undefined),
+	);
 	const vm = createTurnBoxVmOps(scope, env);
 	// A subscription turn's model request leaves from here (the edge holds
 	// the OAuth tokens): over the same Codex egress the Durable Object uses.
@@ -58,7 +60,34 @@ function routeTurnBox(
 		boxUsers: config.boxUsers,
 		// Computers running their users' local chats (YTIMESY_LOCAL_DEVICES).
 		deviceUsers: config.deviceUsers,
-		ops: createTurnBoxEdgeOps(scope, { machines: () => vm.machines }),
+		ops: createTurnBoxEdgeOps(scope, {
+			machines: () => vm.machines,
+			// A Claude Code turn's runner stays the one its chat is pinned to.
+			claudePlacement: (turn, candidate) =>
+				env.MODEL_CONVERSATIONS.getByName(
+					modelConversationName({
+						userId: turn.user_id,
+						sessionId: turn.session_id,
+					}),
+					durableObjectLocation(),
+				).claudeRunnerPlacement(candidate),
+			admit: () => scope(() => admitQueuedTurns(env)),
+			noteChat: (turn, turnStatus, items) =>
+				env.MODEL_CONVERSATIONS.getByName(
+					modelConversationName({
+						userId: turn.user_id,
+						sessionId: turn.session_id,
+					}),
+					durableObjectLocation(),
+				).noteBoxTurn({
+					userId: turn.user_id,
+					sessionId: turn.session_id,
+					turnId: turn.id,
+					leaseId: turn.lease_id ?? "",
+					turnStatus,
+					items: items as never,
+				}),
+		}),
 		vm,
 		bundle: turnBoxBundleFromR2,
 		...(enrollment

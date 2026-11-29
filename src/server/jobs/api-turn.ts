@@ -20,7 +20,11 @@ import {
 	IncompleteAgentTurn,
 	isYSquaredNoWorkspace,
 	LifecycleHookRefusal,
+	MachineNotResponding,
+	machineFailureClass,
+	machineFailureMessage,
 	SafeApiModelFailure,
+	TurnNotStarted,
 	Y_SQUARED_NO_WORKSPACE,
 	YSquaredClaudeRunnerUnreachable,
 } from "#/domain/api-turn-failure";
@@ -39,7 +43,8 @@ import {
 import { type ClaudeRunnerBox, claudeRunnerFor } from "#/domain/claude-runner";
 import {
 	CoordinationFailure,
-	TURN_COORDINATION_LEASE_MS,
+	TURN_COORDINATION_GRACE_MS,
+	TURN_COORDINATION_RENEW_EVERY_MS,
 	type TurnControl,
 } from "#/domain/conversation-turn-control";
 import { isDevelopmentEnvironment } from "#/domain/development-environment";
@@ -61,7 +66,9 @@ import {
 } from "#/domain/harness-variant";
 import { SessionItemId, WorkspaceId } from "#/domain/ids";
 import { prepareInterruptedStep } from "#/domain/interrupted-step";
+import { MACHINE_START_FAILED_KIND } from "#/domain/interruption-report";
 import { HANDOFF_HISTORY_INSTRUCTIONS } from "#/domain/local-import";
+import { MACHINE_RECOVERING_NOTICE } from "#/domain/machine-health";
 import { withMemoryRecall } from "#/domain/memory-marker";
 import { officialProviderEndpoint } from "#/domain/model-connection";
 import {
@@ -94,6 +101,7 @@ import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
 import {
 	agentSecretsEnvFile,
 	SOURCE_AGENT_SECRETS,
+	secretsContextLine,
 	sessionReceivesProjectSecrets,
 } from "#/domain/project-secret";
 import { publicFailureMessage } from "#/domain/project-workspace";
@@ -101,6 +109,7 @@ import {
 	openedPullRequestItem,
 	openingPullRequestItem,
 	pullRequestHandoffItemId,
+	pullRequestNote,
 } from "#/domain/pull-request-handoff-item";
 import { REQUEST_PUSH_APPROVAL_TOOL } from "#/domain/push-approval";
 import type { RoleModels } from "#/domain/role-models";
@@ -126,7 +135,18 @@ import {
 	writesOwnCheckout,
 } from "#/domain/subagent";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
+import { isTemplateRebuilding } from "#/domain/template-rebuild";
+import { startedByPeerMessage } from "#/domain/thread-peer";
 import { withStoppedNotice } from "#/domain/turn-end";
+import {
+	isEdgeOutage,
+	isMachineRefusalThatPasses,
+	isTransientInfrastructureFailure,
+} from "#/domain/turn-interruption";
+import {
+	startingMachineItem,
+	withoutStartingMachine,
+} from "#/domain/turn-machine-status";
 import {
 	savingChangesItem,
 	turnMayHaveChangedWorkspace,
@@ -137,7 +157,10 @@ import { ASK_USER_TOOL } from "#/domain/user-question";
 import { ySquaredInstructions } from "#/domain/y-squared";
 import { ySquaredModelMessages } from "#/domain/y-squared-images";
 import { apiReasoningEffort } from "#/server/adapters/api-reasoning-effort";
-import { isPlatformRestart } from "#/server/adapters/freestyle/provider-retry";
+import {
+	isCutConnection,
+	isPlatformRestart,
+} from "#/server/adapters/freestyle/provider-retry";
 import { lastUserMessageIndex } from "#/server/adapters/turn-items-storage";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { ApiTurn } from "../adapters/api-turns";
@@ -232,10 +255,15 @@ import {
 	lifecycleConfigFromFile,
 	lifecycleHookConfig,
 } from "../services/harness-lifecycle-hooks";
+import { reportInterruption } from "../services/interruption-monitoring";
 import { journaledToolOperation } from "../services/journaled-tool-operation";
 import { registerLiveTurn } from "../services/live-turn-abort";
 import { cancellableMachines } from "../services/machine-call-signal";
 import { type MachineGitStep, machineGitStep } from "../services/machine-git";
+import {
+	recoveringMachines,
+	waitForMachine,
+} from "../services/machine-recovery";
 import { turnOAuthProvider } from "../services/mcp-oauth";
 import { mcpToolSurface } from "../services/mcp-tool-surface";
 import { connectMcpTools } from "../services/mcp-tools";
@@ -282,6 +310,7 @@ import {
 	type SubagentToolContext,
 	subagentTools,
 } from "../services/subagent-tools";
+import { preparingWorkspaceStatus } from "../services/template-rebuild";
 import { thinLeadTools } from "../services/thin-lead-tools";
 import {
 	pauseVmWhileThinkingEnabled,
@@ -289,6 +318,7 @@ import {
 	type ThinkingPauseScheduler,
 	thinkingPauseScheduler,
 } from "../services/thinking-pause";
+import { threadPeerTools } from "../services/thread-peer-tools";
 import { withOutputCap } from "../services/tool-output-cap";
 import { analyticsAgentRole } from "../services/turn-analytics";
 import type { CommittedTurn, PublishedTurn } from "../services/turn-commit";
@@ -312,35 +342,101 @@ import {
 } from "../services/workspace-replaced-note";
 import { ySquaredTools } from "../services/y-squared-tools";
 import { yTools } from "../services/y-tools";
-
 import type { TurnPorts } from "./turn-ports";
 
 /**
- * Acquires the chat's coordination lease, waiting out a brief holder instead
- * of failing: a code restore holds the lease until just before it commits, and
- * a hold whose release failed lapses within one lease period. A turn that was
- * stopped meanwhile ends the wait through its heartbeat's abort.
+ * Takes the chat's coordination lock for a turn, however stale the room's
+ * holder: Postgres allows one active turn per chat, and `takeOver` first
+ * renews this turn there, so when it says yes the turn IS the chat's active
+ * one and whoever the room still names (a turn that ended or was failed
+ * without releasing, a lease that lapsed between steps) is stale and fenced
+ * by the takeover. The one holder that is not a turn, a code restore, is never
+ * taken from: the wait below outlasts it while it stays healthy.
+ *
+ * A later step of a running turn has the lock by right: it takes it back at
+ * once. A turn's first step gives a releasing predecessor a few seconds, then
+ * takes over; it waits out a live restore and a coordinator that is
+ * restarting (a deploy) up to TURN_START_PATIENCE_MS, and a start that still
+ * cannot is retried by its executor (TurnNotStarted), not failed.
  */
-async function acquireConversationTurn(
-	control: TurnControl,
-	signal: AbortSignal,
-	coordinateConversationTurn: TurnPorts["coordinateConversationTurn"],
-) {
-	const deadline = Date.now() + TURN_COORDINATION_LEASE_MS + 5_000;
-	for (;;) {
-		if (await coordinateConversationTurn("acquire", control)) return true;
-		if (signal.aborted || Date.now() >= deadline) return false;
+async function acquireConversationTurn(input: {
+	readonly turnId: string;
+	readonly control: TurnControl;
+	readonly signal: AbortSignal;
+	readonly coordinate: TurnPorts["coordinateConversationTurn"];
+	readonly takeOver: () => Promise<boolean>;
+	readonly starting: boolean;
+}) {
+	const startedAt = Date.now();
+	const deadline = startedAt + (input.starting ? TURN_START_PATIENCE_MS : 0);
+	let delayedLogged = false;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			if (await input.coordinate("acquire", input.control)) return true;
+			// Refused: the room still names another holder. A later step takes
+			// the lock back at once; a first step after a few seconds.
+			if (
+				(!input.starting || Date.now() - startedAt >= TURN_START_GRACE_MS) &&
+				(await input.takeOver())
+			) {
+				console.warn(
+					JSON.stringify({
+						event: "turn.lock_taken_over",
+						turnId: input.turnId,
+						waitedMs: Date.now() - startedAt,
+						step: input.starting ? "first" : "later",
+					}),
+				);
+				return true;
+			}
+		} catch (error) {
+			if (
+				!(error instanceof CoordinationFailure && error.retryable) ||
+				Date.now() >= deadline
+			)
+				throw error;
+			console.warn("The chat's coordinator did not answer; waiting.", {
+				...apiTurnFailureClassification(error),
+			});
+		}
+		if (input.signal.aborted || Date.now() >= deadline) return false;
+		if (!delayedLogged && Date.now() - startedAt >= TURN_START_GRACE_MS) {
+			delayedLogged = true;
+			console.warn(
+				JSON.stringify({
+					event: "turn.start_delayed",
+					turnId: input.turnId,
+					waitedMs: Date.now() - startedAt,
+				}),
+			);
+		}
 		await new Promise<void>((resolve) => {
-			const timer = setTimeout(done, 1000);
+			const timer = setTimeout(done, Math.min(1_000 + attempt * 500, 5_000));
 			function done() {
 				clearTimeout(timer);
-				signal.removeEventListener("abort", done);
+				input.signal.removeEventListener("abort", done);
 				resolve();
 			}
-			signal.addEventListener("abort", done, { once: true });
+			input.signal.addEventListener("abort", done, { once: true });
 		});
-		if (signal.aborted) return false;
+		if (input.signal.aborted) return false;
 	}
+}
+
+/** A first step waits this long for a releasing predecessor before it takes the lock over. */
+const TURN_START_GRACE_MS = 4_000;
+/** How long one attempt to start waits for a live holder (a code restore) or a restarting coordinator. */
+const TURN_START_PATIENCE_MS = 10 * 60_000;
+
+/**
+ * The edge answered a box's workspace request 5xx: the machine provider or
+ * the edge was briefly unavailable (2026-11-22/23: 4 box turns failed this
+ * way, reported as "the model request failed"). The box retries the step.
+ */
+
+/** The person pressed Stop: that ends the turn even if a connection was cut too. */
+function userStopped(reason: unknown) {
+	return reason instanceof ApiTurnCancelled;
 }
 
 type ApiTurnStepOutcome = "continue" | "completed" | "failed" | "cancelled";
@@ -601,7 +697,7 @@ async function runApiTurnAttempt(
 		);
 	step?.signal.addEventListener("abort", stopForDeadline, { once: true });
 	if (step?.signal.aborted) stopForDeadline();
-	let items = turn.items;
+	let items = withoutStartingMachine(turn.items);
 	const previousUsage =
 		step || continued
 			? [...items].reverse().find((item) => item.kind === "userMessage")
@@ -640,7 +736,7 @@ async function runApiTurnAttempt(
 	 * Code turns with box tools on ask; the sweep covers the rest. Never throws.
 	 */
 	const releaseBoxTools = () =>
-		stopClaudeCodeRun && claudeBoxToolsEnabled(process.env)
+		stopClaudeCodeRun && !ports.claudeBox && claudeBoxToolsEnabled(process.env)
 			? releaseClaudeBoxToolIdentity({
 					machines: unscopedMachines,
 					store: boxToolStore,
@@ -675,6 +771,48 @@ async function runApiTurnAttempt(
 	const pausingWhileThinking = pauseVmWhileThinkingEnabled();
 	const plainMachines = machines;
 	if (pausingWhileThinking) machines = resumingAfterThinkingPause(machines);
+	// A machine that is busy, restarting or silent never leaves the turn
+	// "working" in silence: its calls wait for it with the person told
+	// "Recovering…" (machine-recovery.ts), and a machine that stays down fails
+	// the step as a transient failure its executor resumes.
+	// Set once a call of this turn found its machine unhealthy: the commit then
+	// waits for the machine to answer before it starts.
+	let machineTrouble = false;
+	const onMachineRecovery = (
+		state: "recovering" | "recovered" | "failed",
+		vm: string,
+	) => {
+		if (state === "recovering") machineTrouble = true;
+		const noticeId = SessionItemId(`${turn.id}:machine-recovery`);
+		items = items.filter((item) => item.id !== noticeId);
+		if (state === "recovering")
+			items = [
+				...items,
+				{ kind: "notice", id: noticeId, message: MACHINE_RECOVERING_NOTICE },
+			];
+		progress.offer(items);
+		console.warn(
+			JSON.stringify({
+				event: "machine.recovery",
+				turnId: turn.id,
+				state,
+				vm: vm.slice(0, 12),
+			}),
+		);
+		if (state !== "recovering" && !ports.modelAccess)
+			void reportInterruption({
+				kind: "machine-recovery",
+				turnId: turn.id,
+				sessionId: turn.session_id,
+				cause: state === "recovered" ? "machine-unresponsive" : "machine-down",
+				recovered: state === "recovered",
+				userVisible: false,
+			}).catch(() => {});
+	};
+	machines = recoveringMachines(machines, {
+		signal: abort.signal,
+		onState: onMachineRecovery,
+	});
 	let thinkingPause: ThinkingPauseScheduler | undefined;
 	// Subagents address the parent's and forks' VMs directly, so they get the
 	// machines before this session's scoping; the report needs the session.
@@ -845,14 +983,52 @@ async function runApiTurnAttempt(
 	/** The database heartbeat's last success; the lease holds 45 s past it. */
 	let lastDatabaseRenewal = Date.now();
 	let evaluation: EvaluationRun | null = null;
+	/**
+	 * The room let this turn's lease lapse (renewals came late: a box's port
+	 * call hung, the room restarted) though the turn is still running here.
+	 * If Postgres, which fences every write, still confirms this lease and no
+	 * Stop, the turn takes the room back instead of being stopped mid-work;
+	 * the room refuses while another lease holds it or the turn was stopped.
+	 */
+	const resumeLapsedLease = async (
+		action: "resume" | "takeover" = "resume",
+	) => {
+		if (turnSettled || abort.signal.aborted) return false;
+		try {
+			if (!(await renewApiTurn(turn))) return false;
+			const resumed = await coordinateConversationTurn(action, control);
+			if (resumed && action === "resume")
+				console.warn("The chat's lease had lapsed; this turn took it back.", {
+					turnId: turn.id,
+				});
+			return resumed;
+		} catch {
+			return false;
+		}
+	};
 	const heartbeat = setInterval(() => {
 		const guardHeartbeat = (stage: string, operation: Promise<void>) =>
-			operation.catch((error: unknown) => {
+			operation.catch(async (error: unknown) => {
 				if (turnSettled) return;
 				// One failed database renewal (a dropped connection, a blip shared
 				// by every chat at once, Nov 12 00:16 and 00:19) says nothing about
 				// the lease, which holds 45 s past the last success. The next tick
 				// tries again; only a failure that lasts stops the turn.
+				// The same for the chat's coordination lease (3 min, kept in the
+				// chat's object's storage): a deploy moving that object to new
+				// code fails a renewal or two while it restarts, and a turn
+				// running on a box (or any other process) must ride that out.
+				if (
+					stage === "coordination-renewal" &&
+					!isPlatformRestart(error) &&
+					Date.now() - lastCoordinationRenewal < COORDINATION_HEARTBEAT_GRACE_MS
+				) {
+					console.warn("Turn coordination renewal failed; trying again.", {
+						sinceLastRenewalMs: Date.now() - lastCoordinationRenewal,
+						...apiTurnFailureClassification(error),
+					});
+					return;
+				}
 				if (
 					stage === "database-renewal" &&
 					!isPlatformRestart(error) &&
@@ -862,6 +1038,19 @@ async function runApiTurnAttempt(
 						sinceLastRenewalMs: Date.now() - lastDatabaseRenewal,
 						...apiTurnFailureClassification(error),
 					});
+					return;
+				}
+				// The coordinator did not answer for most of the lease, but the
+				// database, which fences every write, still says this turn owns its
+				// lease: take the chat's lock back instead of stopping a healthy turn
+				// (2026-11-24: a pool-starved edge delayed two turns' renewals).
+				if (
+					stage === "coordination-renewal" &&
+					error instanceof CoordinationFailure &&
+					error.retryable &&
+					(await resumeLapsedLease())
+				) {
+					lastCoordinationRenewal = Date.now();
 					return;
 				}
 				heartbeatFailed = true;
@@ -882,13 +1071,13 @@ async function runApiTurnAttempt(
 			(coordinated || leaseCarried) &&
 			!coordinationHeartbeatBusy &&
 			!abort.signal.aborted &&
-			Date.now() - lastCoordinationRenewal >= 10_000
+			Date.now() - lastCoordinationRenewal >= TURN_COORDINATION_RENEW_EVERY_MS
 		) {
 			coordinationHeartbeatBusy = true;
 			coordinationHeartbeatPending = guardHeartbeat(
 				"coordination-renewal",
-				coordinateConversationTurn("renew", control).then((alive) => {
-					if (!alive)
+				coordinateConversationTurn("renew", control).then(async (alive) => {
+					if (!alive && !(await resumeLapsedLease()))
 						abort.abort(new Error("Conversation coordination lease was lost."));
 					else lastCoordinationRenewal = Date.now();
 				}),
@@ -963,6 +1152,22 @@ async function runApiTurnAttempt(
 		turn.user_id,
 		isDevEvalUser,
 	);
+	// Several accounts of the plan's provider: the chat's pinned account, or
+	// Auto's pick, is in use before the turn's first request. One account (the
+	// usual case) and any doubt leave the account in use as it was.
+	let accountProvider: "codex" | "claude" | "grok" | null = claudeCode
+		? "claude"
+		: subscription && !route.connectionId
+			? "codex"
+			: null;
+	if (
+		accountProvider &&
+		ports.subscriptionAccounts &&
+		(step ? step.index === 1 : !continued)
+	)
+		await ports.subscriptionAccounts
+			.prepare(accountProvider, turn)
+			.catch(() => null);
 	for (const loading of [
 		checkingCodexAuth,
 		loadingConnection,
@@ -980,14 +1185,21 @@ async function runApiTurnAttempt(
 		if (
 			!turn.lease_id ||
 			!(await timed("turn:acquire", () =>
-				acquireConversationTurn(
+				acquireConversationTurn({
+					turnId: turn.id,
 					control,
-					abort.signal,
-					coordinateConversationTurn,
-				),
+					signal: abort.signal,
+					coordinate: coordinateConversationTurn,
+					takeOver: () => resumeLapsedLease("takeover"),
+					starting: !continued && (!step || step.index === 1),
+				}),
 			))
-		)
-			throw new Error("The conversation is already running or was stopped.");
+		) {
+			// Stopped before it started: it ends as stopped, not as an error.
+			if (await apiTurnCancelRequested(turn).catch(() => false))
+				abort.abort(new ApiTurnCancelled());
+			throw new TurnNotStarted();
+		}
 		coordinated = true;
 		timing?.mark("leaseAcquired");
 		failureStage = "connection";
@@ -1008,6 +1220,11 @@ async function runApiTurnAttempt(
 		timing?.mark("leaseRenewed");
 		const owner = metadata && { ...metadata, items: turn.items };
 		if (!owner) throw new Error("Task no longer exists.");
+		// A box asks the edge for the chat's workspace now, beside the
+		// settings, routes and tools read below (each a round trip from a box).
+		// Only a first step always prepares it; a later one may not need the
+		// machine (a thinking pause may hold it), so it is not woken early.
+		if (!step || step.index === 1) ports.warmWorkspace?.(owner);
 		sideConversation = isSideChat(owner);
 		// While Main's turn runs, a side turn reads the shared checkout but
 		// cannot write it, so it can never undo or break Main's work.
@@ -1119,22 +1336,35 @@ async function runApiTurnAttempt(
 			// ChatGPT's Codex endpoint accepts the same hosted search as the OpenAI API.
 			webSearch = nativeWebSearchTools("openai");
 		} else if (claudeCode) {
-			if (!claudeSubscriptionEnabled())
+			// A turn box has no such flag: the edge that routed it here checks it.
+			if (!claudeSubscriptionEnabled() && !ports.claudeBox)
 				throw new Error("Claude Code is not available.");
-			if (!step)
+			// A turn box runs it through the edge (turn-box-claude-port.ts).
+			const claudeBox = ports.claudeBox;
+			if (!step && !claudeBox)
 				throw new Error("Claude Code chats run on the durable executor only.");
 			// An earlier step's CLI may still run on the chat's machine.
 			const claudeCodeOwner = owner;
-			const candidate = claudeRunnerFor({
-				env: process.env,
-				userId: turn.user_id,
-				sessionId: owner.id,
+			const runnerFacts = {
 				reader: isReaderRole(owner.agentRole) || sideReadOnly,
 				ySquared: Boolean(ySquared),
-			});
+			};
+			// On a box the edge chooses (and pins) the runner and signs for it.
+			const candidate = claudeBox
+				? await claudeBox.runner(runnerFacts)
+				: claudeRunnerFor({
+						env: process.env,
+						userId: turn.user_id,
+						sessionId: owner.id,
+						...runnerFacts,
+					});
 			// Y² has no machine for the CLI: only a runner box can host it.
 			if (ySquared && !candidate) throw new ClaudeRunnerRequired();
-			activeClaudeRunner = candidate ? pinnedClaudeRunner(candidate) : null;
+			activeClaudeRunner = candidate
+				? claudeBox
+					? candidate
+					: pinnedClaudeRunner(candidate)
+				: null;
 			stopClaudeCodeRun = () =>
 				Promise.all([
 					stopClaudeCodeTurnRun({
@@ -1146,6 +1376,7 @@ async function runApiTurnAttempt(
 								: null),
 						turnId: turn.id,
 						runner: activeClaudeRunner,
+						...(claudeBox ? { machine: claudeBox.host.machine } : {}),
 					}),
 					// The stopped run's box loses its grant with it.
 					releaseBoxTools(),
@@ -1170,6 +1401,17 @@ async function runApiTurnAttempt(
 					"The API connection changed after this turn was submitted.",
 				);
 			if (connection.subscription) prepaidPlan = true;
+			// A Grok plan: its accounts are chosen like Codex's and Claude's.
+			if (
+				connection.subscription?.provider === "xai" &&
+				ports.subscriptionAccounts
+			) {
+				accountProvider = "grok";
+				if (step ? step.index === 1 : !continued)
+					await ports.subscriptionAccounts
+						.prepare("grok", turn)
+						.catch(() => null);
+			}
 			nativePatch =
 				connection.provider === "openai" &&
 				connection.baseUrl.startsWith("https://api.openai.com/");
@@ -1251,7 +1493,10 @@ async function runApiTurnAttempt(
 		/** Told to the agent once, on its first tool result, when its machine was replaced. */
 		let workspaceNote: string | null = null;
 		// Readers' commands run as another user without the network; evaluations never reach GitHub.
-		machineGit = receivesSecrets && !evaluation ? machineGitStep(owner) : null;
+		machineGit =
+			receivesSecrets && !evaluation
+				? (ports.machineGit ?? machineGitStep)(owner)
+				: null;
 		let secretsWritten: Promise<void> | undefined;
 		let attachmentsWritten: Promise<void> | undefined;
 		let handoffWritten: Promise<void> | undefined;
@@ -1948,6 +2193,23 @@ async function runApiTurnAttempt(
 		// private, loopback, link-local and metadata hosts are refused.
 		const webFetch: ToolSet =
 			variant.fetch === "on" ? webFetchTool({ checkHost: nodePublicHost }) : {};
+		// On a box, the tools that need a secret value or a record the box
+		// must not hold run on the edge whole (turn-box-tool-port.ts): the
+		// same tool, only its execution moves.
+		const viaEdge = (set: ToolSet, cwd?: () => Promise<string>): ToolSet => {
+			const remote = ports.remoteTool;
+			if (!remote) return set;
+			return Object.fromEntries(
+				Object.entries(set).map(([name, definition]) => [
+					name,
+					{
+						...definition,
+						execute: async (input: unknown) =>
+							remote(name, input, cwd ? await cwd() : undefined),
+					} as ToolSet[string],
+				]),
+			);
+		};
 		const ownTools = turnTools({
 			surfaceTools,
 			mcp,
@@ -1966,76 +2228,87 @@ async function runApiTurnAttempt(
 						items: () => items,
 						workspace,
 						savedRevision: (title) =>
-							savedCanvasRevision(turn.session_id, title),
+							ports.savedCanvasRevision
+								? ports.savedCanvasRevision(title)
+								: savedCanvasRevision(turn.session_id, title),
 					})
 				: {},
 			environmentSetup:
 				rootChat && owner.projectId
-					? environmentSetupTools({
-							userId: owner.userId,
-							projectId: owner.projectId,
-							sessionId: owner.id,
-						})
+					? viaEdge(
+							environmentSetupTools({
+								userId: owner.userId,
+								projectId: owner.projectId,
+								sessionId: owner.id,
+							}),
+						)
 					: {},
 			saveSecret:
 				rootChat && owner.projectId
-					? saveProjectSecretTools({
-							runInWorkspace: async (command) => {
-								const ready = await workspace();
-								return ready.machines.exec(
-									ready.vm,
-									`${SOURCE_AGENT_SECRETS}\n${command}`,
-									30_000,
-								);
-							},
-							save: async ({ scope, ...secret }) => {
-								if (scope === "account")
-									await saveAccountWideSecret({
-										userId: owner.userId,
-										...secret,
-									});
-								else
-									await saveVisibleProjectSecret({
-										userId: owner.userId,
-										projectId: owner.projectId as string,
-										...secret,
-									});
-							},
-						})
+					? viaEdge(
+							saveProjectSecretTools({
+								runInWorkspace: async (command) => {
+									const ready = await workspace();
+									return ready.machines.exec(
+										ready.vm,
+										`${SOURCE_AGENT_SECRETS}\n${command}`,
+										30_000,
+									);
+								},
+								save: async ({ scope, ...secret }) => {
+									if (scope === "account")
+										await saveAccountWideSecret({
+											userId: owner.userId,
+											...secret,
+										});
+									else
+										await saveVisibleProjectSecret({
+											userId: owner.userId,
+											projectId: owner.projectId as string,
+											...secret,
+										});
+								},
+							}),
+						)
 					: {},
 			describeSecret:
 				rootChat && owner.projectId && receivesSecrets
-					? describeSecretTools({
-							values: () => redact,
-							save: ({ name, description }) =>
-								setSecretDescription({
-									userId: owner.userId,
-									projectId: owner.projectId as string,
-									name,
-									description,
-								}),
-						})
+					? viaEdge(
+							describeSecretTools({
+								values: () => redact,
+								save: ({ name, description }) =>
+									setSecretDescription({
+										userId: owner.userId,
+										projectId: owner.projectId as string,
+										name,
+										description,
+									}),
+							}),
+						)
 					: {},
 			pushApproval:
 				rootChat && owner.projectId
-					? pushApprovalTools({
-							userId: owner.userId,
-							projectId: owner.projectId,
-							sessionId: owner.id,
-							requests: ports.gitPushRequests,
-							countCommits: async (oldId, newId) => {
-								const ready = await workspace();
-								const counted = await ready.machines.exec(
-									ready.vm,
-									`cd ${posixShellQuoted(ready.cwd)} && ${countCommitsCommand(oldId, newId)}`,
-									15_000,
-								);
-								const count = Number(counted.stdout.trim());
-								return counted.exitCode === 0 && Number.isInteger(count)
-									? count
-									: null;
-							},
-						})
+					? viaEdge(
+							pushApprovalTools({
+								userId: owner.userId,
+								projectId: owner.projectId,
+								sessionId: owner.id,
+								requests: ports.gitPushRequests,
+								countCommits: async (oldId, newId) => {
+									const ready = await workspace();
+									const counted = await ready.machines.exec(
+										ready.vm,
+										`cd ${posixShellQuoted(ready.cwd)} && ${countCommitsCommand(oldId, newId)}`,
+										15_000,
+									);
+									const count = Number(counted.stdout.trim());
+									return counted.exitCode === 0 && Number.isInteger(count)
+										? count
+										: null;
+								},
+							}),
+							async () => (await workspace()).cwd,
+						)
 					: {},
 		});
 		// Harness variant plan (on in the product): the root builder's
@@ -2088,7 +2361,7 @@ async function runApiTurnAttempt(
 					})
 				: {};
 		// The thin lead only inspects, so a round needs no write guard.
-		const baseTools: ToolSet = ySquared
+		const leadTools: ToolSet = ySquared
 			? {
 					// Y² asks the person; it has no secret or delegation tools.
 					...(ownTools[ASK_USER_TOOL]
@@ -2106,6 +2379,8 @@ async function runApiTurnAttempt(
 						turnId: turn.id,
 						// To see which canvas revisions Y² already shows (show_canvas).
 						items: () => items,
+						// On a box: its reads and sends go through the edge.
+						...(ports.ySquaredToolDeps ? { deps: ports.ySquaredToolDeps } : {}),
 					}),
 				}
 			: yAgent
@@ -2120,6 +2395,36 @@ async function runApiTurnAttempt(
 							...planning,
 							...goalMode,
 						};
+		// A root thread may read its project's other threads (read-only; appended
+		// so earlier requests' tool lists stay a cached prefix).
+		const peerProject = owner.projectId;
+		const baseTools: ToolSet =
+			ySquared || owner.parentSessionId || !peerProject
+				? leadTools
+				: {
+						...leadTools,
+						...threadPeerTools({
+							read: (id) =>
+								ports.peerThreadRead({
+									userId: owner.userId,
+									projectId: peerProject,
+									selfId: owner.id,
+									id,
+								}),
+							send: ({ id, text, mode }) =>
+								ports.peerThreadSend({
+									userId: owner.userId,
+									projectId: peerProject,
+									selfId: owner.id,
+									id,
+									text,
+									mode,
+									turnId: turn.id,
+									machines: unscopedMachines,
+								}),
+							startedByPeer: () => startedByPeerMessage(items),
+						}),
+					};
 		// Deferred (deferred-tools.ts): in code mode primary the MCP search and
 		// call tools (run_code only). agent, agent_send and
 		// request_project_secret are ordinary tools. Additions append, so
@@ -2475,6 +2780,7 @@ async function runApiTurnAttempt(
 				},
 				memory,
 				handoffSessions.length > 0,
+				pullRequestNote(items),
 			),
 			tools: earlyPromptCheck
 				? withPromptCheckGate(tools, earlyPromptCheck)
@@ -2532,7 +2838,7 @@ async function runApiTurnAttempt(
 						session: owner,
 						items,
 						messages: history,
-						...(ports.subagentStepDeps ? { deps: ports.subagentStepDeps } : {}),
+						...(ports.helperStepDeps ? { deps: ports.helperStepDeps } : {}),
 						onFinalStep: () => {
 							checkerFinal = true;
 						},
@@ -2898,6 +3204,7 @@ async function runApiTurnAttempt(
 				// when the VM redacts them itself (both checked per grant).
 				const offerBoxTools = Boolean(
 					claudeRunner &&
+						!ports.claudeBox &&
 						!ySquared &&
 						surface.lean &&
 						!reader &&
@@ -2930,6 +3237,7 @@ async function runApiTurnAttempt(
 						: undefined;
 				const claudeResult = await timed("turn:claudeCode", () =>
 					runClaudeCodeTurnStep({
+						...(ports.claudeBox ? { host: ports.claudeBox.host } : {}),
 						// Y² has no machine: the CLI runs on the runner box alone,
 						// with Y²'s own prompt and only its tools.
 						...(ySquared
@@ -2940,9 +3248,14 @@ async function runApiTurnAttempt(
 									workspace: checkout,
 									machines: unscopedMachines,
 								}),
+						// The Claude Code prompt has no builder instructions: it gets the names line.
+						...(receivesSecrets && !ySquared
+							? { secretsLine: secretsContextLine(projectSecrets?.names) }
+							: {}),
 						userId: owner.userId,
 						sessionId: owner.id,
 						turnId: turn.id,
+						pullRequestNote: pullRequestNote(items) ?? undefined,
 						modelId: route.modelId,
 						// The effort chosen in the picker (Claude Code's `effort`).
 						effort: apiReasoningEffort(turnReasoning) ?? undefined,
@@ -3268,6 +3581,18 @@ async function runApiTurnAttempt(
 		// A turn that commits nothing (a subagent) keeps its finished answer if the
 		// stop cannot be confirmed.
 		// Commands start only from this turn's tools.
+		// The commit needs a machine that answers: a busy one is waited for
+		// (production 2026-11-25: the handoff failed on an overloaded machine).
+		if (
+			commits &&
+			machineTrouble &&
+			execution?.vm &&
+			!(await waitForMachine(execution.machines, execution.vm, {
+				signal: abort.signal,
+				onState: onMachineRecovery,
+			}))
+		)
+			throw new MachineNotResponding("the machine did not answer at handoff");
 		if (execution && changedWorkspace) {
 			const stop = () =>
 				stopApiTurnCommands(execution as AgentToolWorkspace, turn.id);
@@ -3461,7 +3786,8 @@ async function runApiTurnAttempt(
 				"Completed turn saved, but its project report needs recovery.",
 			);
 		});
-		if (helperReports && !reportedEarly) {
+		// On a box the edge writes and delivers it when the turn settles.
+		if (helperReports && !reportedEarly && !ports.helperReportsAtSettle) {
 			const eventId = await saveAgentTaskResultAndEvent({
 				sessionId: owner.id,
 				turnId: turn.id,
@@ -3484,11 +3810,78 @@ async function runApiTurnAttempt(
 		// A deploy replaced this Worker mid-step: the step is resumed on the new
 		// version from its checkpoint (executor.ts alarm), never failed. The
 		// provider stream may report only "Model run cancelled" after the abort.
-		const platformRestart = [error, abort.signal.reason].find((cause) =>
-			isPlatformRestart(cause),
+		// A cut connection resumes only where an executor retries the step
+		// (a chat object or a box), and never over the person's own Stop.
+		const platformRestart = [
+			error,
+			abort.signal.reason,
+			coordinationFailure,
+		].find(
+			(cause) =>
+				isPlatformRestart(cause) ||
+				(!!step &&
+					!userStopped(abort.signal.reason) &&
+					(isCutConnection(cause) ||
+						isEdgeOutage(cause) ||
+						cause instanceof TurnNotStarted ||
+						isTransientInfrastructureFailure(cause))),
 		);
 		if (platformRestart) {
-			console.warn("Turn step interrupted by a platform reset; it resumes.");
+			// One line per interruption, so they are counted without anyone
+			// reporting them (turn.interrupted in the edge or box logs).
+			console.warn(
+				JSON.stringify({
+					event: "turn.interrupted",
+					turnId: turn.id,
+					step: step?.index ?? null,
+					stage: failureStage,
+					cause: isPlatformRestart(platformRestart)
+						? "reset"
+						: isEdgeOutage(platformRestart)
+							? "edge-outage"
+							: isTransientInfrastructureFailure(platformRestart)
+								? "coordination"
+								: "connection",
+					executor: step ? "step" : "local",
+				}),
+			);
+			// Counted in the database where this process has one (not on a box,
+			// whose edge counts the turn's takeovers); bookkeeping, never awaited.
+			if (!ports.modelAccess)
+				void reportInterruption({
+					kind: "turn.interrupted",
+					turnId: turn.id,
+					sessionId: turn.session_id,
+					cause: isPlatformRestart(platformRestart)
+						? "reset"
+						: isEdgeOutage(platformRestart)
+							? "edge-outage"
+							: "connection-or-coordination",
+					recovered: true,
+					userVisible: false,
+				}).catch(() => {});
+			// A machine that cannot start yet shows a calm status while the
+			// step is retried, never the refusal. Best effort.
+			if (isMachineRefusalThatPasses(platformRestart)) {
+				if (!ports.modelAccess)
+					void reportInterruption({
+						kind: "machine-start-retry",
+						turnId: turn.id,
+						sessionId: turn.session_id,
+						cause: machineFailureClass(platformRestart) ?? "start-not-finished",
+						recovered: true,
+						userVisible: false,
+					}).catch(() => {});
+				await checkpointApiTurn(turn, messages, [
+					...withoutStartingMachine(items),
+					startingMachineItem(
+						turn.id,
+						isTemplateRebuilding(platformRestart)
+							? await preparingWorkspaceStatus(turn.session_id)
+							: undefined,
+					),
+				]).catch(() => {});
+			}
 			throw platformRestart;
 		}
 		// The step's soft deadline passed while its model call was still running and
@@ -3642,6 +4035,65 @@ async function runApiTurnAttempt(
 				? (failoverReason(error) ??
 					(turnFailover(turn.failover) ? fallbackAccountReason(error) : null))
 				: null;
+		// A spent plan with another account of the same provider: that account
+		// takes over and the step runs again on the same route, unseen. Only when
+		// none is left does the turn fall to another provider below.
+		if (
+			reason === "usage-limit" &&
+			accountProvider &&
+			ports.subscriptionAccounts &&
+			!failedAttempt?.inFlight
+		) {
+			try {
+				const rotation = await ports.subscriptionAccounts.rotate(
+					accountProvider,
+					turn,
+					subscriptionLimitResetsAt(error) ?? null,
+				);
+				if (
+					rotation.kind === "rotated" ||
+					(rotation.kind === "stale" &&
+						retried < MODEL_STEP_RETRY_DELAYS_MS.length)
+				) {
+					// The CLI that hit the limit stops; the retry starts a fresh one.
+					if (!abort.signal.aborted) await stopClaudeCodeRun?.();
+					await abortableDelay(
+						rotation.kind === "stale"
+							? (MODEL_STEP_RETRY_DELAYS_MS[retried] ?? 0)
+							: 0,
+						abort.signal,
+					);
+					const partial = failedAttempt?.uncommittedIds ?? [];
+					if (partial.length)
+						items = applyApiProgress(items, turn.id, {
+							type: "retract",
+							ids: step
+								? partial.map((id) => `step-${step.index}:${id}`)
+								: [...partial],
+						});
+					if (failedAttempt?.droppedStepSaved)
+						messages = failedAttempt.committed;
+					const failover = withRouteRetries(
+						turn.failover,
+						route,
+						rotation.kind === "stale" ? retried + 1 : retried,
+					);
+					await checkpointApiTurn(turn, messages, items, failover);
+					console.info("Subscription account switched after a plan limit.", {
+						provider: accountProvider,
+						outcome: rotation.kind,
+					});
+					coordinated = false;
+					leaseCarried = true;
+					return { failedOver: { ...turn, failover, messages, items } };
+				}
+			} catch (cause) {
+				if (!abort.signal.aborted)
+					console.warn("Account switch after a limit failed", {
+						...apiTurnFailureClassification(cause),
+					});
+			}
+		}
 		// A transient failure first runs the step again on the same route, from
 		// the same checkpoint a failover would continue from, after a short
 		// wait. A step whose tools had started is not repeated here: the
@@ -3691,24 +4143,31 @@ async function runApiTurnAttempt(
 		if (!abort.signal.aborted) await stopClaudeCodeRun?.();
 		let paused: ModelSwitchItem | undefined;
 		let exhausted = "";
-		// Failover to another connection plans from the database and is not
-		// served on a turn runner box (docs/turn-runner-boxes.md): a box turn
-		// whose route fails ends with the failure's own message.
+		// Failover to another connection plans from the database: on a turn
+		// runner box the edge makes the plan from the turn's own row
+		// (planFailover port), and the edge's model gateway follows the
+		// switched route the box checkpoints.
 		if (
 			reason &&
 			failoverScope &&
 			!abort.signal.aborted &&
-			!ports.modelAccess
+			(!ports.modelAccess || ports.planFailover)
 		) {
 			const scope = failoverScope;
 			try {
-				const plan = await planModelFailover({
-					turn,
-					reason,
-					evaluation: scope.evaluation,
-					child: scope.child,
-					allowCustom: !step,
-				});
+				const plan = ports.planFailover
+					? await ports.planFailover({
+							reason,
+							child: scope.child,
+							allowCustom: !step,
+						})
+					: await planModelFailover({
+							turn,
+							reason,
+							evaluation: scope.evaluation,
+							child: scope.child,
+							allowCustom: !step,
+						});
 				const { decision } = plan;
 				const analytics = (
 					outcome: "switched" | "asked" | "exhausted",
@@ -3846,6 +4305,16 @@ async function runApiTurnAttempt(
 			outputTokens: null,
 			reason: "error",
 		});
+		// The whole start ladder was spent: counted for the digest and its alert.
+		if (!userCancelled && !ports.modelAccess && machineFailureMessage(error))
+			void reportInterruption({
+				kind: MACHINE_START_FAILED_KIND,
+				turnId: turn.id,
+				sessionId: turn.session_id,
+				cause: `ladder-exhausted/${machineFailureClass(error) ?? "other"}`,
+				recovered: false,
+				userVisible: true,
+			}).catch(() => {});
 		// A turn out of time failed, not stopped: the user and a parent agent both hear why.
 		const timedOut = abort.signal.reason instanceof TurnTimeLimitReached;
 		const settledState =
@@ -3893,6 +4362,15 @@ async function runApiTurnAttempt(
 				eventType: "failed",
 				summary: earlyFailure,
 			});
+		// The chat's lock goes before the turn is settled, as a completed turn's
+		// does: a box asks the edge for it, which serves only a running turn, so
+		// released after settling it was refused and the next turn in the chat
+		// waited ~5.5 s to take the lock over (76 times in the week to
+		// 2026-11-28, every one from a failed or stopped box turn).
+		if (coordinated) {
+			coordinated = false;
+			await coordinateConversationTurn("release", control).catch(() => {});
+		}
 		// Tool calls of the cut-off step are not in the last checkpoint; the next
 		// turn closes them with stand-in results instead of forgetting them.
 		const saved = await (failedAttempt?.inFlight
@@ -3913,7 +4391,12 @@ async function runApiTurnAttempt(
 				fusionLead,
 				saved === "cancelled" ? "Main was stopped" : "Main's turn failed",
 			).catch(() => {});
-		if (saved === "failed" && !sideConversation && earlyFailure === undefined) {
+		if (
+			saved === "failed" &&
+			!sideConversation &&
+			earlyFailure === undefined &&
+			!ports.helperReportsAtSettle
+		) {
 			// A subagent still reports: what it said so far and, for a writer,
 			// the partial patch (its work in progress is committed for it).
 			const summary = await failedReport();
@@ -4192,8 +4675,10 @@ function turnInstructions(
 	memory: { instructions: string } | null,
 	/** The project has imported local sessions on this machine. */
 	handoffHistory = false,
+	/** The pull request the platform opened for this chat (pullRequestNote). */
+	pullRequest: string | null = null,
 ) {
-	return `${agentTurnInstructions(agent)}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
+	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
 }
 
 function modelSwitchItem(
@@ -4247,6 +4732,12 @@ export function untilAborted<T>(
 const PREPARATION_SETTLE_MS = 60_000;
 /** A failing database renewal stops the turn once it has lasted this long: well inside the 45 s lease. */
 const DATABASE_HEARTBEAT_GRACE_MS = 20_000;
+/**
+ * A failing coordination renewal stops the turn once it has lasted this
+ * long: inside the coordination lease (TURN_COORDINATION_LEASE_MS), so a
+ * renewal that then succeeds still holds it.
+ */
+const COORDINATION_HEARTBEAT_GRACE_MS = TURN_COORDINATION_GRACE_MS;
 
 /** Waits for `work` to settle, at most `ms` and never past the signal's abort. */
 function settledWithin(

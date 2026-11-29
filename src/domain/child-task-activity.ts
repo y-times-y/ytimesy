@@ -326,14 +326,35 @@ export function knownHelperRevisions(
 	);
 }
 
-const INTERNAL_EVENT_PREFIX = "\u2063ytimesy-child-event:";
+export const INTERNAL_EVENT_PREFIX = "\u2063ytimesy-child-event:";
 export function childTaskEventQueueText(eventId: string) {
 	return `${INTERNAL_EVENT_PREFIX}${eventId}`;
 }
 
+/**
+ * The openings of the notes ytimesy itself writes into the Super agent's
+ * chat as input (the crew's wake, its proactive check-in, a wake that arrives
+ * in the middle of a turn). They are never the person's words: whatever
+ * happens to the invisible marker in front of them, they are not a message.
+ */
+export const WAKE_OPENING_CHANGED =
+	"Something changed in this project's threads.";
+export const WAKE_OPENING_PROACTIVE = "Proactive check-in: no thread changed.";
+export const WAKE_OPENING_STEERED =
+	"This arrived while you were working on your current reply.";
+export const INTERNAL_INPUT_OPENINGS = [
+	WAKE_OPENING_CHANGED,
+	WAKE_OPENING_PROACTIVE,
+	WAKE_OPENING_STEERED,
+] as const;
+/** The marker's name, with or without the invisible character in front of it. */
+export const INTERNAL_EVENT_NAME = INTERNAL_EVENT_PREFIX.slice(1);
+
 export function isInternalChildTaskMessage(text: string): boolean {
 	return (
 		text.startsWith(INTERNAL_EVENT_PREFIX) ||
+		text.startsWith(INTERNAL_EVENT_NAME) ||
+		INTERNAL_INPUT_OPENINGS.some((opening) => text.startsWith(opening)) ||
 		((/^[^\n]+ (finished|failed)\. Its final summary is below:\n\n/.test(
 			text,
 		) ||
@@ -345,6 +366,22 @@ export function isInternalChildTaskMessage(text: string): boolean {
 					"Answer the child, escalate to the user if necessary, or revise the plan.",
 				)))
 	);
+}
+
+/**
+ * Where a turn the person can see starts: their own message. The hidden start
+ * of a wake-up turn (a helper's report, a crew note) is a turn too, but one a
+ * page must not count: a chat that wakes often (the Super agent) would fill
+ * its newest pages with wake turns and push the person's messages into older
+ * history, leaving only the agent's replies on screen.
+ */
+export function startsVisibleTurn(item: SessionItem): boolean {
+	return item.kind === "userMessage" && !isInternalChildTaskMessage(item.text);
+}
+
+/** A wake-up turn's hidden start message (it shows nothing). */
+export function isHiddenWakeStart(item: SessionItem): boolean {
+	return item.kind === "userMessage" && isInternalChildTaskMessage(item.text);
 }
 
 /** The person's latest request in a chat, skipping internal child-event messages. */
@@ -366,7 +403,14 @@ export function latestUserRequestText(items: readonly SessionItem[]) {
 export function childTaskPublicItems(
 	items: readonly SessionItem[],
 ): SessionItem[] {
+	// Whether the turn being read is a wake: its quiet reply shows nothing. A
+	// person's message in the turn (one that started it, or reached it
+	// mid-turn) makes its reply an answer, never hidden. A page that starts
+	// mid-turn reads as a wake, as before.
+	let wakeTurn = true;
 	return items.flatMap((item): SessionItem[] => {
+		if (item.kind === "userMessage")
+			wakeTurn = isInternalChildTaskMessage(item.text);
 		if (item.kind === "userMessage" && isInternalChildTaskMessage(item.text))
 			return [
 				{
@@ -380,7 +424,11 @@ export function childTaskPublicItems(
 		if (item.kind === "agentMessage" && isInternalChildTaskMessage(item.text))
 			return [];
 		// Y²'s "nothing to report" marker ends a proactive wake: no bubble.
-		if (item.kind === "agentMessage" && isYSquaredQuietReply(item.text))
+		if (
+			item.kind === "agentMessage" &&
+			wakeTurn &&
+			isYSquaredQuietReply(item.text)
+		)
 			return [];
 		return [item];
 	});

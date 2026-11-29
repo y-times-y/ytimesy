@@ -1,4 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+	type HubLinkEvent,
+	type HubLinkState,
+	hubLinkReduce,
+	hubNotice,
+	INITIAL_HUB_LINK,
+} from "#/domain/hub-link";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import { type HubStateMessage, hubTopic } from "#/domain/user-hub";
 
@@ -38,6 +45,8 @@ export type HubMemory = {
 	readonly signals: Readonly<Record<string, number>>;
 	readonly turns: Readonly<Record<string, SessionTurnStatus>>;
 	readonly wholeMaps: number;
+	/** The hub's last event version (HubStateMessage.seq); none from an older hub. */
+	readonly seq?: number;
 };
 export const EMPTY_HUB_MEMORY: HubMemory = {
 	signals: {},
@@ -66,10 +75,20 @@ export function hubChangeFromMessage(
 	if (message.full) {
 		const wholeMaps = memory.wholeMaps + 1;
 		return {
-			memory: { signals: { ...(message.signals ?? {}) }, turns, wholeMaps },
+			memory: {
+				signals: { ...(message.signals ?? {}) },
+				turns,
+				wholeMaps,
+				seq: message.seq,
+			},
 			change: wholeMaps > 1 ? { kind: "resync" } : null,
 		};
 	}
+	// A version skipped: a push was lost, so anything may have changed.
+	const gap =
+		message.seq !== undefined &&
+		memory.seq !== undefined &&
+		message.seq !== memory.seq + 1;
 	const topics = new Set<string>();
 	for (const [topic, at] of Object.entries(message.signals ?? {}))
 		if (memory.signals[topic] !== at) topics.add(topic);
@@ -80,8 +99,13 @@ export function hubChangeFromMessage(
 			...memory,
 			signals: { ...memory.signals, ...(message.signals ?? {}) },
 			turns,
+			seq: message.seq ?? memory.seq,
 		},
-		change: topics.size ? { kind: "topics", topics } : null,
+		change: gap
+			? { kind: "resync" }
+			: topics.size
+				? { kind: "topics", topics }
+				: null,
 	};
 }
 
@@ -129,8 +153,18 @@ export function backgroundCommandHubTopics(
 export function createUserHubStore() {
 	let connection: HubConnection = { open: false, signals: false };
 	let memory = EMPTY_HUB_MEMORY;
+	let link: HubLinkState = INITIAL_HUB_LINK;
+	let retry: (() => void) | null = null;
+	let lastHttpRetryAt = 0;
 	const listeners = new Set<() => void>();
 	const watchers = new Set<(change: HubChange) => void>();
+	/** Listeners hear every change once, however many parts of the state moved. */
+	let pending = false;
+	const flush = () => {
+		if (!pending) return;
+		pending = false;
+		for (const listener of listeners) listener();
+	};
 	const update = (next: HubConnection) => {
 		if (
 			next.open === connection.open &&
@@ -139,20 +173,82 @@ export function createUserHubStore() {
 		)
 			return;
 		connection = next;
-		for (const listener of listeners) listener();
+		pending = true;
+	};
+	const noteLink = (event: HubLinkEvent) => {
+		const next = hubLinkReduce(link, event);
+		if (next === link) return;
+		link = next;
+		pending = true;
 	};
 	return {
 		connection: () => connection,
+		/** The page's live link state (domain/hub-link.ts). */
+		link: () => link,
+		/** What to tell the person about the link now, if anything. */
+		notice: (now: number = Date.now()) => hubNotice(link, now),
+		/** A browser signal: online, offline, visible, hidden. */
+		noteBrowser(
+			kind: "online" | "offline" | "visible" | "hidden",
+			at: number = Date.now(),
+		) {
+			noteLink({ kind, at });
+			flush();
+		},
+		/** Any successful request: the connection works, whatever the socket says. */
+		noteHttpOk(at: number = Date.now()) {
+			// Only while the link is down: a working link needs no signal, and a
+			// request succeeding is also the moment to try the socket again.
+			if (link.open || link.downSince === null) return;
+			noteLink({ kind: "httpOk", at });
+			flush();
+			if (at - lastHttpRetryAt > 5_000) {
+				lastHttpRetryAt = at;
+				retry?.();
+			}
+		},
+		/** The socket was closed by the server's limit, an error, or a code. */
+		noteDrop(
+			kind: "error" | "capReplaced" | "notOffered" | "close" = "close",
+			at: number = Date.now(),
+		) {
+			noteLink({ kind, at });
+			flush();
+		},
+		/** The connection's way to try again now (the notice's button, a focus). */
+		setRetry(next: (() => void) | null) {
+			retry = next;
+		},
+		retryNow() {
+			retry?.();
+		},
+		/** The hub's last pushed turn status for a chat, if it has told this page one. */
+		turnStatus: (chatId: string): SessionTurnStatus | undefined =>
+			memory.turns[chatId],
 		subscribe(listener: () => void) {
 			listeners.add(listener);
 			return () => {
 				listeners.delete(listener);
 			};
 		},
-		setOpen(open: boolean) {
+		setOpen(open: boolean, at: number = Date.now()) {
+			noteLink({ kind: open ? "open" : "close", at });
 			update({ ...connection, open });
+			flush();
 		},
-		receive(message: HubStateMessage) {
+		receive(
+			message: HubStateMessage,
+			at: number = Date.now(),
+			thisBuild?: string,
+		) {
+			noteLink({ kind: "message", at });
+			if (
+				thisBuild &&
+				thisBuild !== "development" &&
+				message.build &&
+				message.build !== thisBuild
+			)
+				noteLink({ kind: "deployMismatch", at });
 			const result = hubChangeFromMessage(memory, message);
 			memory = result.memory;
 			if (message.full)
@@ -161,6 +257,7 @@ export function createUserHubStore() {
 					signals: message.signals !== undefined,
 					build: message.build ?? connection.build,
 				});
+			flush();
 			if (result.change) for (const watcher of watchers) watcher(result.change);
 		},
 		watch(watcher: (change: HubChange) => void) {
@@ -186,14 +283,33 @@ export function useHubConnection(): HubConnection {
 }
 
 /**
- * Whether a tab coming back into focus should re-read its queries: not while
- * the hub pushes (it reports every change, and resyncs on reconnect), so a
- * focus is not a burst of reads. Queries that set their own focus rule keep it.
+ * Whether a tab coming back into focus re-reads a query. Only a query the hub
+ * covers (it has a push-or-poll interval: pollUnlessPushed) skips a quick
+ * return while the hub pushes. A query nothing pushes (no interval, no hub
+ * topic) always reads when stale: before, every query skipped it, so a
+ * settings list or a project row changed elsewhere stayed old until a reload.
  */
-export function refetchOnFocusUnlessPushed() {
-	return (
-		hubDelivery(userHubStore.connection()) !== "push" ||
-		tabWasAway(tabHiddenSince, Date.now())
+export function focusRefetchWanted(
+	connection: HubConnection,
+	coveredByHub: boolean,
+	tabAway: boolean,
+	_now: number,
+) {
+	return !coveredByHub || hubDelivery(connection) !== "push" || tabAway;
+}
+
+export function refetchOnFocusUnlessPushed(query: {
+	// refetchInterval is an observer option: a query is covered when one of
+	// the components watching it sets a push-or-poll interval.
+	observers: readonly { options: { refetchInterval?: unknown } }[];
+}) {
+	return focusRefetchWanted(
+		userHubStore.connection(),
+		query.observers.some(
+			(observer) => observer.options.refetchInterval !== undefined,
+		),
+		tabWasAway(tabHiddenSince, Date.now()),
+		Date.now(),
 	);
 }
 

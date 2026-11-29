@@ -1,10 +1,10 @@
 import { BACKGROUND_TURN_POLL_MS } from "#/domain/harness-access";
+import { reconnectDelayMs } from "#/domain/hub-link";
 import {
 	LIVE_SOCKET_CLOSE,
 	LIVE_SOCKET_PING,
 } from "#/domain/live-progress-socket";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
-import { progressReopenDelayMs } from "#/domain/session-progress";
 import {
 	type HubStateMessage,
 	parseHubStateMessage,
@@ -12,13 +12,6 @@ import {
 	USER_HUB_PING_MS,
 	USER_HUB_SILENCE_MS,
 } from "#/domain/user-hub";
-
-/**
- * Sockets in a row that never delivered the hub's state before this page
- * stops trying and keeps polling (the route is off for this user, a proxy
- * blocks WebSockets).
- */
-export const HUB_FAILURES_BEFORE_POLLING = 3;
 
 /**
  * A tab that was away this long may have slept through pushes: its socket can
@@ -68,30 +61,50 @@ export function backgroundTurnPollIntervalMs(hubOpen: boolean): number | false {
  * running, or, on a whole-map message (a (re)connect), that it does not
  * know as running. `refreshList`: a chat the sidebar shows idle is running
  * now, so the chat list is read again (it then joins the background chats).
- * Chats outside the sidebar and the open chat (its own live socket) are
- * left alone, as polling left them.
+ * `readOpenChat`: the hub's turn status for the open chat disagrees with the
+ * page's (see below). Chats outside the sidebar are left alone, as polling
+ * left them.
  */
 export function hubReadsToMake(input: {
 	readonly message: HubStateMessage;
 	readonly sidebarStatuses: ReadonlyMap<string, SessionTurnStatus | undefined>;
 	readonly backgroundChatIds: readonly string[];
 	readonly openChatId?: string;
-}): { reads: string[]; refreshList: boolean } {
+	/** What the page shows for the open chat's turn right now. */
+	readonly openChatStatus?: SessionTurnStatus;
+}): { reads: string[]; refreshList: boolean; readOpenChat: boolean } {
 	const { message } = input;
 	const reads = new Set<string>();
 	let refreshList = false;
+	let readOpenChat = false;
 	for (const [id, { turnStatus }] of Object.entries(message.chats)) {
-		if (id === input.openChatId || !input.sidebarStatuses.has(id)) continue;
+		if (id === input.openChatId) {
+			// An idle open chat holds no live stream, so a turn a wake started
+			// (a crew note, a helper's report, a queued message) reaches the page
+			// only this way; and a stream that missed the end is caught up.
+			if (
+				isTurnRunning(turnStatus) !==
+				isTurnRunning(input.openChatStatus ?? "idle")
+			)
+				readOpenChat = true;
+			continue;
+		}
+		if (!input.sidebarStatuses.has(id)) continue;
 		if (isTurnRunning(turnStatus)) {
 			if (!isTurnRunning(input.sidebarStatuses.get(id) ?? "idle"))
 				refreshList = true;
-		} else if (input.backgroundChatIds.includes(id)) reads.add(id);
+		} else {
+			// Settled: the sidebar's status (finished, needs you) changed too.
+			if (isTurnRunning(input.sidebarStatuses.get(id) ?? "idle"))
+				refreshList = true;
+			if (input.backgroundChatIds.includes(id)) reads.add(id);
+		}
 	}
 	if (message.full)
 		for (const id of input.backgroundChatIds)
 			if (!isTurnRunning(message.chats[id]?.turnStatus ?? "idle"))
 				reads.add(id);
-	return { reads: [...reads], refreshList };
+	return { reads: [...reads], refreshList, readOpenChat };
 }
 
 type SocketLike = {
@@ -124,18 +137,20 @@ export function userHubUrl(location: { protocol: string; host: string }) {
 /**
  * The signed-in user's hub socket. Reconnects with backoff, and every
  * (re)connect starts with the whole map, so a missed push is caught up.
- * Gives up for the page after HUB_FAILURES_BEFORE_POLLING sockets in a row
- * that never delivered, or when the server does not offer it. Returns the
+ * After HUB_FAILURES_BEFORE_POLLING sockets in a row that never delivered it
+ * polls and retries slowly (HUB_RETRY_AFTER_GIVE_UP_MS); it stops only when
+ * the server does not offer it. Returns the
  * function that closes it for good.
  */
-export function openUserHub(options: UserHubOptions): () => void {
+export function openUserHub(
+	options: UserHubOptions,
+): (() => void) & { readonly retryNow: () => void } {
 	const url = userHubUrl(options.location ?? window.location);
 	const createSocket =
 		options.createSocket ??
 		((target: string) => new WebSocket(target) as unknown as SocketLike);
 	let closed = false;
 	let attempt = 0;
-	let failedSockets = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let stopCurrent = () => {};
 	let probeCurrent = () => {};
@@ -164,11 +179,16 @@ export function openUserHub(options: UserHubOptions): () => void {
 			if (closed) return;
 			if (delivering) options.onDrop();
 			if (code === LIVE_SOCKET_CLOSE.notOffered) return;
-			if (!delivering && ++failedSockets >= HUB_FAILURES_BEFORE_POLLING) return;
+			// Never gives up (only a server that does not offer the hub stops it):
+			// 1, 2, 4, 8 … 30 s with jitter while the tab is visible, five minutes
+			// hidden; a return to the tab, coming online or "Retry now" tries at once.
+			const visible =
+				typeof document === "undefined" ||
+				document.visibilityState !== "hidden";
 			const delay =
 				code === LIVE_SOCKET_CLOSE.reauthorize
 					? 0
-					: progressReopenDelayMs(attempt++);
+					: reconnectDelayMs(attempt++, visible);
 			retry = setTimeout(() => {
 				retry = undefined;
 				connect();
@@ -217,7 +237,6 @@ export function openUserHub(options: UserHubOptions): () => void {
 				if (!message.full) return;
 				delivering = true;
 				attempt = 0;
-				failedSockets = 0;
 				options.onOpen();
 			}
 			options.onState(message);
@@ -226,21 +245,34 @@ export function openUserHub(options: UserHubOptions): () => void {
 	};
 
 	connect();
-	const stopWatching = (options.watchReturn ?? browserReturns)((awayMs) => {
-		if (closed || awayMs < HUB_PROBE_AFTER_AWAY_MS) return;
+	const retryNow = () => {
+		if (closed) return;
 		if (retry !== undefined) {
-			// A reconnect waiting on a timer a hidden tab slowed: do it now.
+			// A reconnect waiting on a timer (a hidden tab's slow one, a backoff): now.
 			clearTimeout(retry);
 			retry = undefined;
+			attempt = 0;
 			connect();
 			return;
 		}
 		probeCurrent();
-	});
-	return () => {
-		closed = true;
-		clearTimeout(retry);
-		stopWatching();
-		stopCurrent();
 	};
+	const stopWatching = (options.watchReturn ?? browserReturns)((awayMs) => {
+		if (closed) return;
+		// Any return to the tab with a reconnect waiting tries at once.
+		if (retry !== undefined) {
+			retryNow();
+			return;
+		}
+		if (awayMs >= HUB_PROBE_AFTER_AWAY_MS) probeCurrent();
+	});
+	return Object.assign(
+		() => {
+			closed = true;
+			clearTimeout(retry);
+			stopWatching();
+			stopCurrent();
+		},
+		{ retryNow },
+	);
 }

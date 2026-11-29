@@ -1,11 +1,13 @@
 import { FreestyleApiError } from "freestyle";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	machineBudgetSpent,
 	machineFailureDetail,
 	machineFailureKind,
 	machineStartUnstartable,
+	rateLimitDelayMs,
 	resumableMachineStart,
+	spentBudgetEvidence,
 } from "./machine-failure";
 import { isPlatformRestart } from "./provider-retry";
 
@@ -207,7 +209,7 @@ it("counts only the VM's own failed starts as unstartable", () => {
 	expect(
 		machineStartUnstartable(
 			new Error(
-				"Workspace VM started but is not answering yet. Try again in a minute.",
+				"Workspace VM started but is not answering yet. Retrying automatically.",
 			),
 		),
 	).toBe(true);
@@ -243,4 +245,126 @@ it("recognises a spent runtime budget so the chat's VM is replaced at once", () 
 		),
 	).toBe(true);
 	expect(machineBudgetSpent(new Error("fetch failed"))).toBe(false);
+});
+
+const limit = () =>
+	api(429, "LIMIT_EXCEEDED", "Account resource limit exceeded");
+
+it("logs machine.rate_limited and reports every provider limit hit, then succeeds without surfacing an error", async () => {
+	const hits: string[] = [];
+	let calls = 0;
+	const result = await resumableMachineStart(
+		async () => {
+			if (++calls < 4) throw limit();
+			return "vm";
+		},
+		{ operation: "provisionSession", slug: "s" },
+		[1, 1, 1, 1],
+		async () => {},
+		(hit) => hits.push(hit.operation),
+	);
+	expect(result).toBe("vm");
+	expect(hits).toHaveLength(3);
+	const lines = vi
+		.mocked(console.warn)
+		.mock.calls.filter((call) => call[0] === "machine.rate_limited");
+	expect(lines).toHaveLength(3);
+	expect(JSON.stringify(lines[0])).not.toMatch(/token|secret/i);
+});
+
+it("waits longer after a provider limit than after a 5xx, with jitter, and honours Retry-After", () => {
+	const base = 8_000;
+	for (const random of [0, 0.5, 0.999]) {
+		const wait = rateLimitDelayMs(base, undefined, () => random);
+		expect(wait).toBeGreaterThanOrEqual(base);
+		expect(wait).toBeLessThanOrEqual(base * 1.5);
+	}
+	expect(rateLimitDelayMs(1_000, 20_000, () => 0)).toBe(20_000);
+	expect(rateLimitDelayMs(1_000, 10 * 60_000, () => 0)).toBe(60_000);
+});
+
+it("names a stopped VM whose runtime cap is used up, so it is replaced at once instead of after four failed wakes (2026-11-26: vm-124b… stopped at 2628 of 2628 s, 4 'did not become running' rounds)", () => {
+	const detail = spentBudgetEvidence({
+		state: "stopped",
+		totalRunSeconds: 2628,
+		maxRunTotalSeconds: 2628,
+	});
+	expect(detail).toMatch(/runtime budget/);
+	expect(machineBudgetSpent({ detail })).toBe(true);
+	expect(
+		spentBudgetEvidence({
+			state: "stopped",
+			totalRunSeconds: 100,
+			maxRunTotalSeconds: 2628,
+		}),
+	).toBeUndefined();
+	expect(spentBudgetEvidence({ state: "stopped" })).toBeUndefined();
+});
+
+describe("provider limit class and start slots (2026-11-27)", () => {
+	it("names which account limit answered", async () => {
+		const { rateLimitClass } = await import("./machine-failure");
+		expect(rateLimitClass("429 LIMIT_EXCEEDED: at its VM limit")).toBe(
+			"running-vm-cap",
+		);
+		expect(rateLimitClass("workspace storage is nearly full")).toBe("storage");
+		expect(rateLimitClass("allowance for vcpu_time used")).toBe(
+			"compute-allowance",
+		);
+		expect(rateLimitClass("429 LIMIT_EXCEEDED")).toBe("unspecified");
+	});
+
+	it("lets only a few starts run at once and runs the rest as slots free", async () => {
+		const { withMachineStartSlot } = await import("./machine-failure");
+		let running = 0;
+		let peak = 0;
+		const gates: Array<() => void> = [];
+		const start = () =>
+			withMachineStartSlot(async () => {
+				running++;
+				peak = Math.max(peak, running);
+				await new Promise<void>((resolve) => gates.push(resolve));
+				running--;
+			}, 2);
+		const all = Promise.all([start(), start(), start(), start(), start()]);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(running).toBe(2);
+		while (gates.length) {
+			gates.shift()?.();
+			await new Promise((resolve) => setTimeout(resolve, 1));
+		}
+		await all;
+		expect(peak).toBe(2);
+	});
+});
+
+describe("provider capacity 429", () => {
+	it("is its own class, not an account limit", async () => {
+		const { rateLimitClass } = await import("./machine-failure");
+		expect(
+			rateLimitClass(
+				"FreestyleApiError 429 TOO_MANY_REQUESTS /v5/vms/vm-x: server is at capacity; try again shortly",
+			),
+		).toBe("provider-capacity");
+		expect(
+			rateLimitClass("429 LIMIT_EXCEEDED: Account resource limit exceeded"),
+		).toBe("unspecified");
+	});
+
+	it("waits at least 5 s with jitter up to double, or the Retry-After, capped at a minute", async () => {
+		const { capacityDelayMs } = await import("./machine-failure");
+		expect(capacityDelayMs(1_000, undefined, () => 0)).toBe(5_000);
+		expect(capacityDelayMs(1_000, undefined, () => 1)).toBe(10_000);
+		expect(capacityDelayMs(30_000, undefined, () => 1)).toBe(60_000);
+		expect(capacityDelayMs(1_000, 20_000, () => 0)).toBe(20_000);
+	});
+});
+
+it("classifies Freestyle's start-queue overload 429 as provider capacity", async () => {
+	const { rateLimitClass } = await import("./machine-failure");
+	expect(
+		rateLimitClass(
+			"FreestyleApiError 429 INFRASTRUCTURE_OVERLOADED /v5/vms/vm-x/start: infrastructure overloaded: VM start capacity queue wait expired",
+		),
+	).toBe("provider-capacity");
 });

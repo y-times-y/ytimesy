@@ -1,5 +1,15 @@
-import type { SessionItem, SessionTurnStatus } from "./session-item";
+import {
+	WAKE_OPENING_CHANGED,
+	WAKE_OPENING_PROACTIVE,
+} from "./child-task-activity";
+import {
+	type SessionItem,
+	type SessionTurnStatus,
+	sessionTitleFromText,
+	UNTITLED_SESSION_TITLE,
+} from "./session-item";
 import { type ChatWaitingOn, chatWaitingOn } from "./sidebar-chats";
+import { parsePeerMessage } from "./thread-peer";
 import {
 	type ThreadDigest,
 	threadHistoryFacts,
@@ -22,18 +32,38 @@ export const CREW_REPLY_LIMIT = 300;
 export const CREW_REQUEST_LIMIT = 200;
 /** Longest canvas line a note carries. */
 export const CREW_CANVAS_LIMIT = 200;
+/** Longest question/secret line a waiting note carries. */
+export const CREW_ASK_LIMIT = 360;
 /** Most canvases one wake line names. */
 const CREW_CANVAS_NAMED = 3;
 /** Rows untouched this long are dropped. */
 export const CREW_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /**
- * A wake for a finished turn (or a thread the person started) never comes
- * sooner than this after the note that asked for it, or the previous wake.
+ * The first event after a quiet period wakes Y² at once: no debounce after
+ * the note (it was 10 s for a finished turn, 5 s for needs-you / failed
+ * until 2026-11-25). Only what arrives while Y² is already working is
+ * batched (steered into its running turn, or one wake right after).
  */
-export const CREW_WAKE_DELAY_MS = 10_000;
-/** The same for a thread that needs the person or failed: they want it sooner. */
-export const CREW_URGENT_WAKE_DELAY_MS = 5_000;
-export const CREW_WAKES_PER_HOUR = 24;
+export const CREW_WAKE_DELAY_MS = 0;
+export const CREW_URGENT_WAKE_DELAY_MS = 0;
+/** Notes closer than this to the previous wake coalesce into one wake (an identical burst). */
+export const CREW_BURST_GAP_MS = 1_000;
+/** Wakes per hour per project, for events that can wait (a finished turn, a started thread). */
+export const CREW_WAKES_PER_HOUR = 60;
+/**
+ * Hard ceiling per hour per project, counting needs-you / failed wakes, which
+ * are exempt from CREW_WAKES_PER_HOUR (a person waits on them) but still
+ * bounded, so a thread that fails again and again cannot loop Y².
+ */
+export const CREW_URGENT_WAKES_PER_HOUR = 120;
+/** A wake into a Y² that is mid-turn and cannot be steered is held and re-checked this often. */
+export const CREW_BUSY_RECHECK_MS = 5_000;
+/** ...for at most this long after its first event, then it queues behind the turn as before. */
+export const CREW_BUSY_HOLD_MAX_MS = 5 * 60_000;
+/** The part of a thread's final reply a wake carries (the row keeps CREW_REPLY_LIMIT). */
+export const CREW_RESULT_LIMIT = 700;
+/** The part of a failure reason a wake carries. */
+export const CREW_FAILURE_LIMIT = 300;
 /** A wake that could not be enqueued is tried again this many times in all. */
 export const CREW_WAKE_RETRIES = 8;
 /** The wait before retry `failures`: 30 s, 1 min, 2 min, then 5 min at most. */
@@ -67,6 +97,15 @@ export type CrewNote = {
 	 * revision only, never html). Told once in the wake; not kept in the rows.
 	 */
 	readonly canvas?: string | null;
+	/**
+	 * What a waiting thread asks, as one line: the question and its options, or
+	 * the NAMES of the secrets it needs (never a value). Told once in the wake.
+	 */
+	readonly ask?: string | null;
+	/** The final reply's first CREW_RESULT_LIMIT characters, told once in the wake (the row keeps 300). */
+	readonly result?: string | null;
+	/** Why a failed turn failed (the error's message, never its raw cause). */
+	readonly failure?: string | null;
 	/** Who to wake, and Y²'s own chat (never woken by its own notes). */
 	readonly userId: string;
 	readonly projectId: string;
@@ -122,6 +161,9 @@ export function parseCrewNote(value: unknown): CrewNote | null {
 		lastReply: text(note.lastReply ?? note.reply, CREW_REPLY_LIMIT) || null,
 		lastRequest: text(note.lastRequest, CREW_REQUEST_LIMIT) || null,
 		canvas: text(note.canvas, CREW_CANVAS_LIMIT) || null,
+		ask: text(note.ask, CREW_ASK_LIMIT) || null,
+		result: text(note.result, CREW_RESULT_LIMIT) || null,
+		failure: text(note.failure, CREW_FAILURE_LIMIT) || null,
 		ySquaredId: text(note.ySquaredId, 64) || null,
 	};
 }
@@ -160,20 +202,24 @@ export function crewNoteMatters(state: CrewState) {
 	return state !== "working";
 }
 
-/** How long a wake for this kind of change waits for more notes to coalesce. */
+/** How long a wake for this kind of change waits after its note: none. */
 export function crewWakeDelayMs(state: CrewState | "started") {
 	return state === "waiting" || state === "failed"
 		? CREW_URGENT_WAKE_DELAY_MS
 		: CREW_WAKE_DELAY_MS;
 }
 
-/** When a wake asked for at `now` is due: after its delay, and its delay after the previous wake. */
+/** A change a person is waiting on: always wakes at once, outside the soft hourly cap. */
+export const crewEventIsUrgent = (kind: string) =>
+	kind === "waiting" || kind === "failed";
+
+/** When a wake asked for at `now` is due: at once, unless the previous wake was under CREW_BURST_GAP_MS ago (then one wake covers the burst). */
 export function crewWakeDueAt(
 	lastWakeAt: number,
 	now: number,
 	delayMs: number,
 ) {
-	return Math.max(now + delayMs, lastWakeAt + delayMs);
+	return Math.max(now + delayMs, lastWakeAt + CREW_BURST_GAP_MS);
 }
 
 /**
@@ -207,6 +253,17 @@ export type CrewWakeEvent = {
 	readonly detail: string | null;
 };
 
+/** Marks a person's own message as already in its thread (see PERSON_MESSAGE_RULE). */
+export const ALREADY_DELIVERED =
+	"Already delivered to the thread by the person; do not re-send.";
+/** Said once in a wake that carries such a message. */
+export const PERSON_MESSAGE_RULE =
+	"Messages the person sent a thread themselves are already delivered: never forward, paraphrase or repeat them there. Message that thread only for a NEW fact it lacks (that fact alone, one line, addsNewInformation=true). In your reply never restate what the person said: lead with the result.";
+
+/** Said in a wake that carries a finished thread: the event-driven trigger for the settled-thread tidy (no timer). */
+export const SETTLED_TIDY_LINE =
+	"Tidy: if you have not called `settled_threads` in the last 6 hours, call it once now and archive what its verdicts allow with one `archive_settled` call (say one line, counts only); skip it otherwise. Before starting a new thread, call `reuse_candidates`.";
+
 const minutesText = (ms: number) =>
 	`${Math.max(1, Math.round(ms / 60_000))} min`;
 
@@ -231,9 +288,13 @@ export function crewWakeBody(input: {
 			case "failed":
 				return `- "${event.title}" failed${detail}.`;
 			case "started":
-				return `- The person started "${event.title}" themselves${detail}.`;
+				return event.detail?.startsWith('From thread "')
+					? `- Another thread started "${event.title}" with a message, not the person${detail}.`
+					: `- The person started "${event.title}" themselves${detail}. ${ALREADY_DELIVERED}`;
 			default:
-				return `- You were not part of this: "${event.title}" got a message from the person${detail}.`;
+				return event.detail?.startsWith('From thread "')
+					? `- You were not part of this: "${event.title}" got a message from another thread, not the person${detail}.`
+					: `- You were not part of this: "${event.title}" got a message from the person${detail}. ${ALREADY_DELIVERED}`;
 		}
 	});
 	const working = input.working.map(
@@ -243,17 +304,32 @@ export function crewWakeBody(input: {
 	const proactive = input.proactive ?? [];
 	return [
 		lines.length || working.length || !proactive.length
-			? "Something changed in this project's threads."
-			: "Proactive check-in: no thread changed.",
+			? WAKE_OPENING_CHANGED
+			: WAKE_OPENING_PROACTIVE,
 		...(lines.length ? ["Since your last report:", ...lines] : []),
 		...(working.length ? ["Still working:", ...working] : []),
 		...proactive,
+		...(input.events.some(
+			(event) =>
+				(event.kind === "started" || event.kind === "direct") &&
+				!event.detail?.startsWith('From thread "'),
+		)
+			? [PERSON_MESSAGE_RULE]
+			: []),
+		...(input.events.some((event) => event.kind === "finished")
+			? [SETTLED_TIDY_LINE]
+			: []),
 		...(input.events.some((event) => event.detail?.includes("showed canvas"))
 			? [
 					"A thread showed a canvas: if it is a new revision of one you displayed here, call `show_canvas` again with the same title so the person sees it in this chat, and say what changed in one or two lines.",
 				]
 			: []),
-		"Call `threads`, then call `thread` for each one that finished or needs the person and give the person a short delta with the substance: what it found or built, the decision they need to make, who is still working and for how long. Never just say it finished; do not list everything again.",
+		...(input.events.some((event) => event.detail?.includes("asks "))
+			? [
+					"A waiting thread's question and options are in its line above: put that question to the person yourself (one decision per message, with your recommendation); you need not read the thread to do it. Never ask for a secret's value in this chat: say which secret the thread needs and that the person enters it from the Needs you list beside this chat (or in the thread).",
+				]
+			: []),
+		"Each line above carries what the thread said (its result, question and options, pull request, canvases, failure reason). Answer from those lines; call `thread` only for a thread whose line is cut off or not enough to act on, and `threads` only when you need the whole list. Give the person a short delta in at most 60 words: lead with what needs them (one decision, with your recommendation), then one line per thread that changed with its substance. Skip anything you already reported, do not re-list open decisions or still-working threads that did not change, and use no markdown tables (more than about 4 changed threads: one artifact card instead).",
 		`If nothing here needs the person and nothing needs an action from you, reply with exactly ${Y_SQUARED_QUIET_REPLY} and nothing else: it shows no message.`,
 	].join("\n");
 }
@@ -275,13 +351,13 @@ export function crewFromSettledItems(
 	| "lastRequest"
 	| "title"
 	| "canvas"
+	| "ask"
+	| "result"
+	| "failure"
 > {
 	const waiting = chatWaitingOn(items, turnStatus);
 	const facts = threadHistoryFacts(items);
 	const pull = facts.pullRequest?.split(" ")[1] ?? null;
-	const firstRequest = items.find(
-		(item) => item.kind === "userMessage" && !("wake" in item && item.wake),
-	);
 	return {
 		state:
 			turnStatus === "failed" ? "failed" : waiting ? "waiting" : "finished",
@@ -295,9 +371,134 @@ export function crewFromSettledItems(
 		lastRequest: facts.lastRequest
 			? facts.lastRequest.slice(0, CREW_REQUEST_LIMIT)
 			: null,
-		title:
-			firstRequest && "text" in firstRequest ? text(firstRequest.text, 80) : "",
+		title: crewTitleFromItems(items),
 		canvas: crewCanvasLine(items),
+		ask: waiting ? crewAskLine(items) : null,
+		result: crewFinalReply(items),
+		failure: turnStatus === "failed" ? crewFailureReason(items) : null,
+	};
+}
+
+/** The last agent message's first CREW_RESULT_LIMIT characters (the thread's result). */
+export function crewFinalReply(items: readonly SessionItem[]): string | null {
+	for (let index = items.length - 1; index >= 0; index--) {
+		const item = items[index];
+		if (item?.kind === "userMessage") break;
+		if (item?.kind === "agentMessage" && item.text.trim())
+			return text(item.text, CREW_RESULT_LIMIT) || null;
+	}
+	return null;
+}
+
+/** The message of the turn's last error item (not its raw cause). */
+export function crewFailureReason(
+	items: readonly SessionItem[],
+): string | null {
+	for (let index = items.length - 1; index >= 0; index--) {
+		const item = items[index];
+		if (item?.kind === "userMessage") break;
+		if (item?.kind === "error")
+			return text(item.message, CREW_FAILURE_LIMIT) || null;
+	}
+	return null;
+}
+
+/**
+ * What the thread's open question or secret request says, in one line, from
+ * the items the chat object already holds (no database read): the first
+ * question with its option labels, or the secret NAMES. Never a secret value
+ * (a request holds none) and never more than CREW_ASK_LIMIT characters.
+ */
+export function crewAskLine(items: readonly SessionItem[]): string | null {
+	for (let index = items.length - 1; index >= 0; index--) {
+		const item = items[index];
+		if (!item || item.kind === "userMessage") break;
+		if (item.kind === "userQuestion") {
+			const questions = item.questions ?? [];
+			const first = questions[0];
+			if (!first) return null;
+			const more = questions.length - 1;
+			return text(
+				`asks "${text(first.question, 160)}" options: ${(first.options ?? [])
+					.map((option) => text(option.label, 40))
+					.join(
+						" / ",
+					)}${more > 0 ? ` (+${more} more question${more > 1 ? "s" : ""})` : ""}`,
+				CREW_ASK_LIMIT,
+			);
+		}
+		if (item.kind === "secretRequest") {
+			const names =
+				"secrets" in item
+					? item.secrets.map((secret) => secret.name)
+					: [item.name];
+			return text(`asks for secrets ${names.join(", ")}`, CREW_ASK_LIMIT);
+		}
+	}
+	return null;
+}
+
+/**
+ * A thread's title as the sidebar shows it (`sessionTitleFromText`: the first
+ * line of its first message, cut at 48 characters), so Y² and the person name
+ * a thread the same way. Empty when there is none (no message yet, an
+ * attachment only), never the "New session" placeholder.
+ */
+export function crewTitle(value: string | null | undefined): string {
+	if (!value?.trim()) return "";
+	const title = sessionTitleFromText(value);
+	return title === UNTITLED_SESSION_TITLE ? "" : title;
+}
+
+/** The title of a chat whose transcript this is: from its first message the person (or Y²) sent, never a wake. */
+export function crewTitleFromItems(items: readonly SessionItem[]): string {
+	const first = items.find(
+		(item) => item.kind === "userMessage" && !("wake" in item && item.wake),
+	);
+	return first && "text" in first ? crewTitle(first.text) : "";
+}
+
+/** A stored title, else one from the request: a row is never shown untitled when it has either. */
+export function crewRowTitle(
+	title: string,
+	lastRequest: string | null | undefined,
+): string {
+	return title || crewTitle(lastRequest);
+}
+
+/**
+ * What a thread's note says, from the transcript its chat object holds (or
+ * the box turn's items). Every note carries a title, the start note too:
+ * before, a start note carried none, so a new thread was "Untitled" to Y²
+ * until its first turn settled, and for good when that note was lost.
+ * `chatTitle` is the chat's own title (read with its crew scope), used when
+ * the transcript has no message yet.
+ */
+export function crewNoteFromItems(
+	items: readonly SessionItem[],
+	turnStatus: SessionTurnStatus,
+	chatTitle?: string | null,
+): ReturnType<typeof crewFromSettledItems> {
+	const derived =
+		turnStatus === "running"
+			? {
+					state: "working" as const,
+					waitingOn: null,
+					prUrl: null,
+					lastReply: null,
+					// The request the turn began with: the crew tells Y² when the
+					// person sent it to the thread directly.
+					lastRequest: crewRequestFromStartItems(items),
+					canvas: null,
+					result: null,
+					failure: null,
+					title: crewTitleFromItems(items),
+				}
+			: crewFromSettledItems(items, turnStatus);
+	return {
+		...derived,
+		title:
+			derived.title || crewTitle(chatTitle) || crewTitle(derived.lastRequest),
 	};
 }
 
@@ -344,6 +545,13 @@ export function crewRequestFromStartItems(items: readonly SessionItem[]) {
 	const last = items.at(-1);
 	if (!last || last.kind !== "userMessage" || ("wake" in last && last.wake))
 		return null;
+	// Another thread's message: say who sent it, not the wrapper's boilerplate.
+	const peer = parsePeerMessage(last.text);
+	if (peer)
+		return (
+			text(`From thread "${peer.from}": ${peer.body}`, CREW_REQUEST_LIMIT) ||
+			null
+		);
 	return text(last.text, CREW_REQUEST_LIMIT) || null;
 }
 
@@ -364,6 +572,9 @@ export type CrewRow = {
 	readonly lastActiveAt: number;
 	/** When the thread's running turn started; null when it is not working. */
 	readonly workingSince: number | null;
+	/** The person's last direct message to the thread since Y² last sent into it (at most 400 characters); null: none. */
+	readonly personMessage?: string | null;
+	readonly personMessageAt?: number;
 };
 
 /** A crew row as the digest the threads tool prints. */
@@ -373,7 +584,7 @@ export function crewDigest(row: CrewRow, now: number): ThreadDigest {
 		(row.state === "failed" ? "failed" : null)) as ChatWaitingOn | null;
 	return {
 		id: row.sessionId,
-		title: row.title || "Untitled",
+		title: crewRowTitle(row.title, row.lastRequest) || "Untitled",
 		status: needs ? "needs you" : row.state === "working" ? "working" : "idle",
 		waitingOn: needs && waitingOn ? waitingOnText(waitingOn) : null,
 		workingForMinutes:
@@ -410,6 +621,8 @@ export type WakeState = {
 export function decideWake(
 	state: WakeState,
 	now: number,
+	/** A needs-you / failed change is in the wake: exempt from the soft cap, bounded by the hard one. */
+	urgent = false,
 ): { action: "none" | "send" | "capped"; next: WakeState; retryAt?: number } {
 	const rolled =
 		now - state.hourStart >= CREW_HOUR_MS
@@ -417,7 +630,10 @@ export function decideWake(
 			: state;
 	const cleared = { ...rolled, alarmAt: null };
 	if (!cleared.pending) return { action: "none", next: cleared };
-	if (cleared.wakesThisHour >= CREW_WAKES_PER_HOUR)
+	if (
+		cleared.wakesThisHour >=
+		(urgent ? CREW_URGENT_WAKES_PER_HOUR : CREW_WAKES_PER_HOUR)
+	)
 		return {
 			action: "capped",
 			next: cleared,

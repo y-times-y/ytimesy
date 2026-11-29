@@ -9,10 +9,12 @@ import {
 	Gauge,
 	Import,
 	Laptop,
+	LifeBuoy,
 	Mail,
 	Plug,
 	Shield,
 	User,
+	UserPlus,
 	X,
 } from "lucide-react";
 import { ScrollArea } from "radix-ui";
@@ -48,6 +50,8 @@ import {
 } from "#/domain/xai-subscription";
 import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting";
 import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
+import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
+import { DiscordMark } from "#/features/landing/discord-mark";
 import { authClient } from "../auth/client";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
 import { PastImports } from "../local-import/past-imports";
@@ -68,6 +72,7 @@ import { McpServers } from "../sessions/mcp-servers";
 import { ModelConnections } from "../sessions/model-connections";
 import { ModelFailoverSettings } from "../sessions/model-failover-settings";
 import { Plugins } from "../sessions/plugins";
+import { SubscriptionAccountsSection } from "../sessions/subscription-accounts";
 import { SubscriptionConnectionRow } from "../sessions/subscription-connection-row";
 import { disconnectXaiSubscriptionFn } from "../sessions/xai-subscription.fn";
 import { XaiSubscriptionSignIn } from "../sessions/xai-subscription-sign-in";
@@ -76,6 +81,7 @@ import { DefaultBranchPushSettings } from "./default-branch-push-settings";
 import { EnvironmentSettings } from "./environment-settings";
 import { GithubMark } from "./github-mark";
 import { InfrastructureUsage } from "./infrastructure-usage";
+import { infrastructureUsageFn } from "./infrastructure-usage.fn";
 import { MachineSizeSettings } from "./machine-size-settings";
 import { MemorySettings } from "./memory-settings";
 import { NetworkAccessSettings } from "./network-access-settings";
@@ -86,12 +92,14 @@ import {
 	listProjectSecretsFn,
 	saveProjectSecretFn,
 } from "./project-secrets.fn";
+import { ReferralSection } from "./referral-invite";
 import { prefetchSettings } from "./settings-prefetch";
 import { codexSubscriptionUsageFn } from "./subscription-usage.fn";
 import {
 	ProjectTrainingSettings,
 	TrainingConsentSettings,
 } from "./training-consent-settings";
+import { UsageReport } from "./usage-report";
 import {
 	anyChatTurn,
 	pollUnlessPushed,
@@ -127,7 +135,9 @@ const sectionIcon = {
 	plugins: Blocks,
 	mcp: Plug,
 	usage: Gauge,
+	referral: UserPlus,
 	archived: Archive,
+	support: LifeBuoy,
 } as const;
 
 export function ProjectSettings({
@@ -186,6 +196,15 @@ export function ProjectSettings({
 		() => void subscriptionUsage.refetch({ cancelRefetch: false }),
 		{ enabled: open && section === "agents", minIntervalMs: 60_000 },
 	);
+	const readUsage = useServerFn(infrastructureUsageFn);
+	// Shared with the usage banner's cache; only the operator's flag is read here.
+	const admin = useQuery({
+		queryKey: ["infrastructure-usage"],
+		queryFn: () => readUsage(),
+		enabled: open && section === "referral",
+		staleTime: 60_000,
+		retry: false,
+	});
 	const account = useQuery({
 		queryKey: ["account"],
 		queryFn: () => requestJson<AccountView>("/api/account"),
@@ -288,6 +307,10 @@ export function ProjectSettings({
 								{section === "memory" ? <MemorySettings /> : null}
 								{section === "archived" ? <ArchivedSettings /> : null}
 								{section === "computer" ? <LocalDevicesSettings /> : null}
+								{section === "support" ? <SupportSection /> : null}
+								{section === "referral" ? (
+									<ReferralSection admin={admin.data?.admin === true} />
+								) : null}
 								{section === "usage" ? (
 									<UsageSection
 										planConnected={
@@ -464,6 +487,57 @@ function SettingsHeader({
 			</div>
 			{action}
 		</header>
+	);
+}
+
+/** Where to get help and follow the project: the community and the source. */
+function SupportSection() {
+	const links = [
+		{
+			href: DISCORD_URL,
+			title: "Join our Discord",
+			meta: "Ask questions, share feedback and meet other users.",
+			label: "Open Discord",
+			mark: <DiscordMark size={16} />,
+		},
+		{
+			href: GITHUB_URL,
+			title: "GitHub",
+			meta: "Report issues and read the source.",
+			label: "Open GitHub",
+			mark: <GithubMark size={16} />,
+		},
+	];
+	return (
+		<section className="settings-section" aria-label="Support">
+			<SettingsHeader
+				title="Support"
+				description="Get help and follow the project."
+			/>
+			<div className="settings-group">
+				{links.map((link) => (
+					<div key={link.href} className="settings-row">
+						<div className="settings-row-main settings-identity">
+							{link.mark}
+							<div className="settings-row-text">
+								<span className="settings-row-title">{link.title}</span>
+								<span className="settings-row-meta">{link.meta}</span>
+							</div>
+						</div>
+						<div className="settings-row-actions">
+							<a
+								className="settings-secondary"
+								href={link.href}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								{link.label}
+							</a>
+						</div>
+					</div>
+				))}
+			</div>
+		</section>
 	);
 }
 
@@ -1068,6 +1142,7 @@ function UsageSection({
 					</div>
 				)}
 			</section>
+			<UsageReport />
 			<InfrastructureUsage />
 		</>
 	);
@@ -1146,6 +1221,7 @@ function AgentsSection({
 					<ClaudeSubscriptionRow />
 				</ul>
 			</section>
+			<SubscriptionAccountsSection />
 			<ModelConnections />
 			<ModelFailoverSettings />
 		</>

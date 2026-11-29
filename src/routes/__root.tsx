@@ -1,8 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import {
+	refetchOnFocusUnlessPushed,
+	userHubStore,
+} from "#/features/workspace/user-hub-store";
 import { DESKTOP_MARK_SCRIPT } from "#/domain/desktop-bridge";
-import { refetchOnFocusUnlessPushed } from "#/features/workspace/user-hub-store";
 import interLatin from "../assets/fonts/inter-latin-wght-400-700.woff2?url";
 import { Analytics } from "../features/analytics/analytics";
 import { AppError, AppNotFound } from "../features/app/app-status";
@@ -13,6 +16,7 @@ import { readPrivacyRegionFn } from "../features/app/privacy-region.fn";
 import { SPECULATION_RULES } from "../features/app/speculation-rules";
 import { AuthProviders } from "../features/auth/auth-providers";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
+import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
 import { followOtherTabSaves } from "../lib/optimistic-mutation";
 import appCss from "../styles.css?url";
 
@@ -94,6 +98,16 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			}),
 	);
 	useEffect(() => followOtherTabSaves(queryClient), [queryClient]);
+	// Any successful read shows the connection works (and is the moment to try
+	// the live socket again): the "Reconnecting…" notice never outlives it.
+	useEffect(
+		() =>
+			queryClient.getQueryCache().subscribe((event) => {
+				if (event.type === "updated" && event.action.type === "success")
+					userHubStore.noteHttpOk();
+			}),
+		[queryClient],
+	);
 	const region = Route.useLoaderData();
 	const strictRegion = region?.strict ?? false;
 	const analyticsOptIn = region?.analyticsOptIn ?? strictRegion;
@@ -131,6 +145,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 							<Analytics />
 							<LegalUpdateNotice />
 							<NewVersionNotice />
+							<ReconnectingNotice />
 							{children}
 						</AuthProviders>
 					</PrivacyRegionProvider>

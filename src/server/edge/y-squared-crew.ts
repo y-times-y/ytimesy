@@ -13,11 +13,22 @@ import {
 	scheduleInput,
 } from "../../domain/y-squared-proactive";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
+import { hasActiveApiTurn } from "../adapters/api-turns";
+import { withBackgroundJobDispatcher } from "../adapters/background-job-dispatch";
+import { readThreadProgress } from "../adapters/crew-facts";
 import { withDatabaseScope } from "../adapters/database-scope";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
+import {
+	removePendingServerPeerMessage,
+	serverPeerMessageAccepted,
+	stageServerPeerMessage,
+} from "../adapters/server-peer-inbox";
 import type { YSquaredScheduleResult } from "../adapters/y-squared-crew-client";
 import { sendComposerMessage } from "../services/queued-user-messages";
+import { deliverY2Wake } from "../services/y-wake-delivery";
+import { yWakeGate } from "../services/y-wake-gate";
+import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
 import { runCrewAlarm } from "./crew-alarm";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { SqliteYSquaredCrew } from "./y-squared-crew-store";
@@ -131,48 +142,96 @@ export class YSquaredCrew extends DurableObject<EdgeExecutorEnvironment> {
 		await runCrewAlarm({
 			store: this.store,
 			now: Date.now(),
-			enqueue: (target, at, body) => this.enqueueWake(target, at, body),
+			enqueue: (target, at, body, options) =>
+				this.enqueueWake(target, at, body, options),
 			setAlarm: (at) => this.ctx.storage.setAlarm(at),
 			log: (line) => console.log(line),
+			// Before "it may be stuck": what the threads' turns really did.
+			progress: (userId, sessionIds) =>
+				withDatabaseScope(
+					this.env.HYPERDRIVE.connectionString,
+					() => readThreadProgress(userId, sessionIds),
+					null,
+				),
 		});
 	}
 
-	/** Exactly one Y² turn, through the same send path as a person's message. */
+	/** One wake into Y²: a turn when idle, a steer into the running turn, or held (see deliverY2Wake). */
 	private enqueueWake(
 		target: { userId: string; sessionId: string },
 		at: number,
 		body: string,
+		options?: { readonly queueBehind?: boolean },
 	) {
 		return withDatabaseScope(
 			this.env.HYPERDRIVE.connectionString,
-			async () => {
-				const chat = await agentSessionMetadataForOwner(
-					target.userId,
-					target.sessionId,
-				);
-				if (!chat?.listedModelId) return false;
-				await Effect.runPromise(
-					sendComposerMessage(
-						createFreestyleWorkspaceMachines(
-							Effect.runSync(readFreestyleApiKey()),
-						),
-						{
-							userId: target.userId,
-							projectId: chat.projectId,
-							sessionId: chat.id,
-							harnessId: chat.harness,
-							createNew: false,
-						},
-						{
-							text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
-							modelId: chat.listedModelId,
-							idempotencyKey: wakeMessageId(`y2:${target.sessionId}:${at}`),
-						},
-					),
-				);
-				return true;
-			},
+			// The send's wake (and any job it starts) needs the edge's binding: an
+			// alarm has none, so its turn waited for the minute's admission sweep.
+			// The admission runs here, in the alarm's own database scope; this
+			// object is no chat, so it never asks itself to start a turn.
+			() =>
+				withBackgroundJobDispatcher(
+					async (job) => {
+						if (job.kind === "model-admission")
+							await admitQueuedTurns(this.env);
+						else await startBackgroundJob(this.env, job);
+					},
+					() => this.sendWake(target, at, body, options),
+				),
 			null,
+		);
+	}
+
+	private async sendWake(
+		target: { userId: string; sessionId: string },
+		at: number,
+		body: string,
+		options?: { readonly queueBehind?: boolean },
+	) {
+		const chat = await agentSessionMetadataForOwner(
+			target.userId,
+			target.sessionId,
+		);
+		if (!chat) return false;
+		return deliverY2Wake(
+			{
+				// Dormant until the person has a connected model that can run
+				// Y² (their own plan or key): no turn, no error, no cost.
+				gate: (c) =>
+					yWakeGate({
+						userId: target.userId,
+						harnessId: c.harness === "codex" ? "codex" : "api",
+						listedModelId: c.listedModelId ?? null,
+					}),
+				busy: async (c) =>
+					c.turnStatus === "running" ||
+					hasActiveApiTurn(target.userId, target.sessionId),
+				stage: (id, message) =>
+					stageServerPeerMessage(target.sessionId, id, message),
+				accepted: (id) => serverPeerMessageAccepted(target.sessionId, id),
+				unstage: (id) => removePendingServerPeerMessage(target.sessionId, id),
+				send: (gate) =>
+					Effect.runPromise(
+						sendComposerMessage(
+							createFreestyleWorkspaceMachines(
+								Effect.runSync(readFreestyleApiKey()),
+							),
+							{
+								userId: target.userId,
+								projectId: chat.projectId,
+								sessionId: chat.id,
+								harnessId: gate.harnessId,
+								createNew: false,
+							},
+							{
+								text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
+								modelId: gate.modelId,
+								idempotencyKey: wakeMessageId(`y2:${target.sessionId}:${at}`),
+							},
+						),
+					).then(() => undefined),
+			},
+			{ target, at, body, chat, queueBehind: options?.queueBehind },
 		);
 	}
 }

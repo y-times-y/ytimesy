@@ -6,6 +6,7 @@ import {
 	type AgentProviderId,
 	parseRuntimeId as parseHarnessId,
 } from "#/domain/agent-provider";
+import { incomingAttachments } from "#/domain/message-attachment";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
@@ -51,6 +52,7 @@ export const sendSideChatFn = createServerFn({ method: "POST" })
 				modelId: z.string().trim().min(1).max(512),
 				text: z.string().trim().min(1).max(400_000),
 				userMessageId: z.uuid(),
+				attachments: incomingAttachments.optional(),
 				variant: z.string().trim().max(64).optional(),
 				speed: z.enum(["standard", "fast", "ultrafast"]).optional(),
 				alternateContext: z.boolean().optional(),
@@ -78,6 +80,7 @@ export const sendSideChatFn = createServerFn({ method: "POST" })
 				modelId: data.modelId,
 				text: data.text,
 				idempotencyKey: data.userMessageId,
+				...(data.attachments?.length ? { attachments: data.attachments } : {}),
 				...(data.variant ? { variant: data.variant } : {}),
 				...("speed" in data && data.speed ? { speed: data.speed } : {}),
 				...(data.alternateContext !== undefined

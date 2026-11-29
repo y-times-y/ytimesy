@@ -73,6 +73,7 @@ import {
 	loadModelConnection,
 } from "../adapters/model-connections";
 import { loadModelFailoverPreferences } from "../adapters/model-failover-preferences";
+import { threadModelSettings } from "../adapters/thread-model";
 import { openAgentSession } from "./agent-session-machine";
 import { cancelServerTurn } from "./cancel-server-turn";
 import {
@@ -82,7 +83,7 @@ import {
 } from "./codex-workspace-session";
 import { storeMessageAttachments } from "./message-attachments";
 import { availableApiModelRoutes } from "./model-connections";
-import { pinnedTurnFailover } from "./model-failover";
+import { pinnedTurnFailover, stickyTurnFailover } from "./model-failover";
 import { githubSendBlocked } from "./send-blockers";
 import { commitChatBranchForSubmission } from "./session-branch";
 
@@ -315,7 +316,7 @@ export async function sendApiWorkspaceTask(
 	const catalog = apiModelCatalog(scope.userId);
 	catalog.catch(() => {});
 	const held = heldTranscript(read, sessionId);
-	const [session, connection, inherited] = await Promise.all([
+	const [session, connection, inherited, selection] = await Promise.all([
 		held && read ? read : agentSessionMetadataForOwner(scope.userId, sessionId),
 		selected ? loadModelConnection(scope.userId, selected.connectionId) : null,
 		selected && inheritsSettings
@@ -325,6 +326,9 @@ export async function sendApiWorkspaceTask(
 					selected.modelId,
 					selected.connectionId,
 				)
+			: null,
+		inheritsSettings && !input.continueOn
+			? threadModelSettings(scope.userId, sessionId, input.modelId)
 			: null,
 	]);
 	if (!session || session.projectId !== scope.projectId)
@@ -340,7 +344,12 @@ export async function sendApiWorkspaceTask(
 			"The selected model is no longer available on this connection.",
 		);
 	const settings = inheritsSettings
-		? (inherited ?? {})
+		? selection
+			? {
+					...(selection.variant ? { reasoning: selection.variant } : {}),
+					...(selection.speed ? { speed: selection.speed } : {}),
+				}
+			: (inherited ?? {})
 		: {
 				...(input.variant ? { reasoning: input.variant } : {}),
 				...(input.speed && input.speed !== "standard"
@@ -367,18 +376,15 @@ export async function sendApiWorkspaceTask(
 	// The send's key is its message id: a replayed request was already queued.
 	if (await alreadySent(scope, session.id, held, input.idempotencyKey))
 		return readApiWorkspaceSession(scope);
+	const route = {
+		connectionId: connection.id,
+		connectionRevision: connection.revision,
+		modelId: selected.modelId,
+		settings,
+	};
 	const failover = input.continueOn
-		? await pinnedTurnFailover(
-				scope.userId,
-				{
-					connectionId: connection.id,
-					connectionRevision: connection.revision,
-					modelId: selected.modelId,
-					settings,
-				},
-				input.continueOn,
-			)
-		: undefined;
+		? await pinnedTurnFailover(scope.userId, route, input.continueOn)
+		: await stickyTurnFailover(scope.userId, session.id, route);
 	const planned = input.approvesPlan
 		? await wholeTranscript(scope, session.id, held)
 		: held;
@@ -586,9 +592,15 @@ async function sendClaudeCodeTask(
 	const catalog = apiModelCatalog(scope.userId);
 	catalog.catch(() => {});
 	const held = heldTranscript(read, sessionId);
-	const [session, connected] = await Promise.all([
+	const [session, connected, selection, inherited] = await Promise.all([
 		held && read ? read : agentSessionMetadataForOwner(scope.userId, sessionId),
 		claudeCodeSendable(scope.userId),
+		input.variant === undefined && !input.continueOn
+			? threadModelSettings(scope.userId, sessionId, input.modelId)
+			: null,
+		input.variant === undefined
+			? inheritedApiTurnSettings(scope.userId, sessionId, modelId, null)
+			: null,
 	]);
 	if (!session || session.projectId !== scope.projectId)
 		throw new Error("Session is not available.");
@@ -602,19 +614,18 @@ async function sendClaudeCodeTask(
 	if (await alreadySent(scope, session.id, held, input.idempotencyKey))
 		return readApiWorkspaceSession(scope);
 	const revision = claudeCodeTurnRevision();
-	const effort = apiReasoningEffort(input.variant);
+	const effort = apiReasoningEffort(
+		input.variant ?? (selection ? selection.variant : inherited?.reasoning),
+	);
+	const route = {
+		connectionId: null,
+		connectionRevision: revision,
+		modelId,
+		settings: effort ? { reasoning: effort } : {},
+	};
 	const failover = input.continueOn
-		? await pinnedTurnFailover(
-				scope.userId,
-				{
-					connectionId: null,
-					connectionRevision: revision,
-					modelId,
-					settings: effort ? { reasoning: effort } : {},
-				},
-				input.continueOn,
-			)
-		: undefined;
+		? await pinnedTurnFailover(scope.userId, route, input.continueOn)
+		: await stickyTurnFailover(scope.userId, session.id, route);
 	const planned = input.approvesPlan
 		? await wholeTranscript(scope, session.id, held)
 		: held;
@@ -849,11 +860,15 @@ async function sentView(
 export async function stopApiWorkspaceTask(scope: CodexSessionScope) {
 	if (!scope.sessionId) throw new Error("Select a chat first.");
 	const { userId, sessionId } = scope;
-	await cancelServerTurn(userId, sessionId);
+	await cancelServerTurn(userId, sessionId, "user-stop");
 	// Stop on a parent stops its whole subagent tree; cancelled children send no reports.
 	await Promise.all(
 		(await descendantAgentSessionMetadata(userId, sessionId))
 			.filter((child) => child.agentRole && child.turnStatus === "running")
-			.map((child) => cancelServerTurn(userId, child.id).catch(() => {})),
+			.map((child) =>
+				cancelServerTurn(userId, child.id, "user-stop-subagent").catch(
+					() => {},
+				),
+			),
 	);
 }

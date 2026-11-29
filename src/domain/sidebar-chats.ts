@@ -32,6 +32,12 @@ export type SidebarChat = {
 	readonly unused?: boolean;
 	/** A message waits in it for the project's environment (setup running or failed). */
 	readonly waitsForSetup?: boolean;
+	/**
+	 * Created or queued with a message and no turn has settled yet, and recent:
+	 * its turn is about to run (a machine starting, a queued turn). It lists as
+	 * Working from the first paint, never as Recently finished.
+	 */
+	readonly starting?: boolean;
 	/** The project's Y² chat (src/domain/y-squared.ts): always listed first. */
 	readonly role?: "y2";
 	/** The thread's number in its project: with the project's name, its readable name (src/domain/thread-label.ts). */
@@ -386,16 +392,19 @@ export function chatsToReadAhead(input: {
  * list arriving with nothing open): its latest, unless a new-chat draft is
  * on screen (the draft keeps the composer). Never the project's setup chat:
  * setup runs in the background and opens only when the person picks it (its
- * row, View, Rerun setup); with nothing else, a new empty chat stays open.
+ * row, View, Rerun setup), and never the Super agent (in the sidebar, it
+ * opens when picked); with nothing else, a new empty chat stays open.
  */
 export function chatOpenedWithProject<
-	Chat extends Pick<SidebarChat, "id" | "title">,
+	Chat extends Pick<SidebarChat, "id" | "title" | "role">,
 >(input: {
 	readonly chats: readonly Chat[] | undefined;
 	readonly composerDraft: boolean;
 }): Chat | undefined {
 	if (input.composerDraft) return undefined;
-	return input.chats?.find((chat) => !isSetupChatTitle(chat.title));
+	return input.chats?.find(
+		(chat) => chat.role !== "y2" && !isSetupChatTitle(chat.title),
+	);
 }
 
 /**
@@ -619,9 +628,13 @@ export function sidebarStatusGroup(input: {
 	readonly waitingOn?: ChatWaitingOn | null;
 	/** A message waits for the project's setup: still to do, not done. */
 	readonly waitsForSetup?: boolean;
+	/** Created, queued or starting: no turn has settled yet (see SidebarChat.starting). */
+	readonly starting?: boolean;
 }): SidebarStatusGroup {
 	if (input.running || input.waitsForSetup) return "working";
-	return input.waitingOn ? "needs-you" : "done";
+	if (input.waitingOn) return "needs-you";
+	// Finished needs a settled turn: a thread that has not run yet is working.
+	return input.starting ? "working" : "done";
 }
 
 /** Done rows shown before "Show N more". */

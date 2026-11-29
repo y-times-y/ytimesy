@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { isTestAddress } from "#/domain/test-account";
 import {
+	AUTH_EMAIL_LEASE_MS,
 	AUTH_EMAIL_MAX_ATTEMPTS,
 	type AuthEmailPurpose,
 	authEmailContent,
@@ -8,6 +10,7 @@ import {
 } from "../../domain/auth-email";
 import { seal, unseal } from "../auth/token-vault";
 import { database } from "./database";
+import { trackInvocationTask } from "./invocation-tasks";
 
 /**
  * Auth email goes out through Cloudflare Email Service: the Workers send_email
@@ -186,30 +189,54 @@ export async function persistAuthEmail(input: {
 	 * flood someone's inbox.
 	 */
 	skipIfQueuedWithinMs?: number;
+	/** Replaces the configured sender (tests). */
+	send?: (message: OutgoingAuthEmail) => Promise<void>;
 }) {
-	const queued = await database().query<{ id: string }>(
-		`insert into auth_email_outbox(to_address, subject, purpose, encrypted_action_url)
+	// The reserved `.test` domain (the synthetic test account) is never mailed.
+	if (isTestAddress(input.to)) return;
+	// The row is written, and awaited, before anything is sent or answered. One
+	// quick retry covers a dropped connection; a second failure reaches the
+	// caller, who must not tell the person a code is on its way.
+	const sealedUrl = await seal(input.actionUrl);
+	const insert = () =>
+		database().query<{ id: string }>(
+			`insert into auth_email_outbox(to_address, subject, purpose, encrypted_action_url)
 		 select $1,$2,$3,$4
 		 where $5::int is null or not exists (
 		  select 1 from auth_email_outbox
 		  where to_address=$1 and purpose=$3
 		   and created_at > now() - ($5::int * interval '1 millisecond'))
 		 returning id::text`,
-		[
-			input.to,
-			input.subject,
-			input.purpose,
-			await seal(input.actionUrl),
-			input.skipIfQueuedWithinMs ?? null,
-		],
-	);
+			[
+				input.to,
+				input.subject,
+				input.purpose,
+				sealedUrl,
+				input.skipIfQueuedWithinMs ?? null,
+			],
+		);
+	const queued = await insert().catch((error: unknown) => {
+		console.warn("Auth email row could not be written; retrying once.", {
+			purpose: input.purpose,
+			message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+		});
+		return insert();
+	});
 	// Nothing was queued: a recent message already went to this address.
 	if (!queued.rows[0]) return;
 	// Send right away so the user is not waiting for the next cron tick; the
 	// row stays queued for the retry loop if this attempt fails.
-	if (authEmailDeliveryConfigured())
-		await deliverAuthEmails({ ids: [queued.rows[0].id] }).catch(() => {
-			console.warn("Auth email could not be sent now; it will be retried.");
+	// The send is tracked so the Worker keeps the invocation alive for it even
+	// if the response has already gone out.
+	if (input.send || authEmailDeliveryConfigured())
+		await trackInvocationTask(
+			deliverAuthEmails({ ids: [queued.rows[0].id], send: input.send }),
+		).catch((error: unknown) => {
+			console.warn("Auth email could not be sent now; it will be retried.", {
+				id: queued.rows[0].id,
+				message:
+					error instanceof Error ? error.message.slice(0, 200) : "unknown",
+			});
 		});
 }
 
@@ -224,7 +251,7 @@ type ClaimedAuthEmail = {
 };
 
 /**
- * Drains due outbox rows: each claimed row is leased for five minutes (so a
+ * Drains due outbox rows: each claimed row is leased for a minute (so a
  * concurrent drain skips it), sent, and then marked sent, rescheduled with
  * backoff, or given up after AUTH_EMAIL_MAX_ATTEMPTS or once its link expired.
  */
@@ -241,7 +268,7 @@ export async function deliverAuthEmails(
 	if (!send) return outcome;
 	const now = options.now ?? (() => new Date());
 	const claimed = await database().query<ClaimedAuthEmail>(
-		`update auth_email_outbox set attempts=attempts+1, next_attempt_at=now()+interval '5 minutes'
+		`update auth_email_outbox set attempts=attempts+1, next_attempt_at=now()+($3::integer * interval '1 millisecond')
 		where id in (
 			select id from auth_email_outbox
 			where sent_at is null and failed_at is null and next_attempt_at<=now()
@@ -249,7 +276,11 @@ export async function deliverAuthEmails(
 			order by id limit $2 for update skip locked
 		)
 		returning id::text,to_address,subject,purpose,encrypted_action_url,attempts,created_at`,
-		[options.ids ? [...options.ids] : null, options.limit ?? 25],
+		[
+			options.ids ? [...options.ids] : null,
+			options.limit ?? 25,
+			AUTH_EMAIL_LEASE_MS,
+		],
 	);
 	for (const row of claimed.rows) {
 		if (authEmailExpired(new Date(row.created_at), now())) {
@@ -275,6 +306,11 @@ export async function deliverAuthEmails(
 			const retryable =
 				!(error instanceof AuthEmailSendError) || error.retryable;
 			if (retryable && row.attempts < AUTH_EMAIL_MAX_ATTEMPTS) {
+				console.warn("Auth email send failed; will retry.", {
+					id: row.id,
+					attempt: row.attempts,
+					message,
+				});
 				await database().query(
 					"update auth_email_outbox set last_error=$2, next_attempt_at=now()+($3::integer * interval '1 millisecond') where id=$1",
 					[row.id, message, authEmailRetryDelayMs(row.attempts)],

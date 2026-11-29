@@ -65,6 +65,8 @@ export async function fakeEdge(
 		deviceRevoked: false,
 		deviceSeen: 0,
 		reserveOk: true,
+		/** Answer of the one-box-at-a-time restart approval; undefined leaves the field out. */
+		restartApproved: undefined as boolean | undefined,
 		now: 1_000_000,
 		/** What the last finalize carried (a computer's helper report). */
 		finalized: null as null | { state: string; report?: unknown },
@@ -76,13 +78,13 @@ export async function fakeEdge(
 			>
 		>,
 	};
-	const holds = (turn: ApiTurn) =>
+	const holds = (turn: ApiTurn, allowStopped = false) =>
 		turn.id === row.id &&
 		turn.lease_id === row.lease_id &&
 		row.state === "running" &&
-		!row.cancel_requested;
-	const fence = (turn: ApiTurn) => {
-		if (!holds(turn)) throw new Error("API turn lease was lost.");
+		(allowStopped || !row.cancel_requested);
+	const fence = (turn: ApiTurn, allowStopped = false) => {
+		if (!holds(turn, allowStopped)) throw new Error("API turn lease was lost.");
 	};
 	const ops: TurnBoxEdgeOps = {
 		boxActive: async () => !state.revoked,
@@ -110,12 +112,33 @@ export async function fakeEdge(
 			Object.assign(row, claimed, { state: "running", executor: "device" });
 			return { ...row };
 		},
+		restartApproved: async () => {
+			if (state.restartApproved === undefined) throw new Error("no answer");
+			return state.restartApproved;
+		},
 		claim: async () => {
 			calls.push("claim");
 			return queue.shift() ?? null;
 		},
+		noteStarted: async () => {
+			calls.push("noteStarted");
+		},
+		handToObject: async () => {
+			calls.push("handToObject");
+			row.state = "queued";
+		},
 		releaseClaim: async () => {
 			calls.push("release");
+		},
+		loadOwnedIdentity: async (grant) => {
+			calls.push("loadOwnedIdentity");
+			return row.state === "running" &&
+				row.id === grant.turnId &&
+				row.lease_id === grant.leaseId &&
+				row.user_id === grant.userId &&
+				row.session_id === grant.sessionId
+				? { ...row, messages: [], items: [] }
+				: null;
 		},
 		loadOwned: async (grant) => {
 			calls.push("loadOwned");
@@ -170,8 +193,11 @@ export async function fakeEdge(
 				: { ok: false, message: "API usage safety budget reached." },
 		port: async (turn, op, args) => {
 			calls.push(`port:${op}`);
-			// Reads and writes are fenced like the SQL: a stale lease reaches nothing.
-			fence(turn);
+			// Release follows the running-identity check and can clear a stopped room lease.
+			const releasing =
+				op === "coordinateTurn" &&
+				(args as { action?: string }).action === "release";
+			fence(turn, releasing);
 			const handler = state.ports[op];
 			if (!handler) return { served: false };
 			return { served: true, result: await handler(args as never, turn) };
@@ -196,6 +222,8 @@ export async function fakeEdge(
 		replay: new TurnBoxReplayGuard(),
 		forwardSocket: async () => new Response(null, { status: 204 }),
 		upstream: upstream as unknown as typeof fetch,
+		// A long-polled claim looks again at once here (no real waiting in tests).
+		sleep: async () => undefined,
 		...(options.bundle ? { bundle: options.bundle } : {}),
 		...(options.enroll ? { enroll: options.enroll } : {}),
 		now: () => state.now,

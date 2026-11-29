@@ -33,11 +33,15 @@ import {
 	listSidebarAgentSessions,
 	sessionItemDetailForOwner,
 } from "#/server/adapters/agent-sessions";
+import { isCanaryChat } from "#/server/adapters/canary-chat";
 import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { listProjects } from "#/server/adapters/projects";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
-import { ySquaredChatsByProject } from "#/server/adapters/y-mode";
+import {
+	ensureYSquaredChat,
+	ySquaredChatsByProject,
+} from "#/server/adapters/y-mode";
 import { requireUser } from "#/server/auth/auth";
 import {
 	advanceCodexDeviceLogin,
@@ -74,6 +78,7 @@ import {
 } from "#/server/services/session-delta";
 import { timed, withStepTrace } from "#/server/services/step-timing";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
+import { repairMissingYSquared } from "#/server/services/y-on-add";
 
 /** A fallback route's key: the connection ("codex" or a connection id), then the model. */
 const failoverRouteKey = z
@@ -360,6 +365,8 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 				renderedAtMs: Date.now(),
 			};
 		}
+		// A project without its Super agent gets it before the lists are read.
+		await repairMissingYSquared(user.id);
 		const listed = listProjects(user.id).catch(() => undefined);
 		// A linked chat without its project: the project it belongs to.
 		const linkedChatProject =
@@ -386,13 +393,24 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 		// project as a plain one.
 		const ySquaredChats = ySquaredChatsByProject(user.id);
 		ySquaredChats.catch(() => undefined);
-		const sidebarChats = (projectId: string) =>
-			listSidebarAgentSessions(user.id, projectId).then(async (sessions) =>
-				pinnedYSquared(
-					chatsFromAgentSessions(sessions),
-					(await ySquaredChats).get(projectId),
-				),
-			);
+		const sidebarChats = async (projectId: string) => {
+			// A Y project that has threads but no Y² chat yet gets it here, as
+			// the browser's own list read does (listProjectAgentSessions), so a
+			// page that loaded before the chat existed still draws its row.
+			const known = (await ySquaredChats).get(projectId);
+			const ySquaredId =
+				known ??
+				((await listed)?.find((project) => project.id === projectId)?.yEnabled
+					? await ensureYSquaredChat(user.id, projectId).catch(
+							(error: unknown) => {
+								console.error("y_squared.ensure_failed", error);
+								return undefined;
+							},
+						)
+					: undefined);
+			const sessions = await listSidebarAgentSessions(user.id, projectId);
+			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredId);
+		};
 		const projectChatReads = listed.then(
 			(projects) =>
 				new Map(
@@ -703,6 +721,12 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 						data.createNew,
 					),
 				);
+				// The canary's chat is read-only for people: it is the canary's alone.
+				if (
+					data.sessionId &&
+					(await isCanaryChat(scope.userId, data.sessionId))
+				)
+					throw new Error("This chat is internal and cannot be messaged.");
 				await timed("send:rate", () =>
 					consumeUserAction(scope.userId, "chat-send"),
 				);

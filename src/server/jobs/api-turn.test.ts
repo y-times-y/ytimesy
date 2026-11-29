@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
-import { CoordinationFailure } from "#/domain/conversation-turn-control";
+import {
+	CoordinationFailure,
+	TURN_COORDINATION_GRACE_MS,
+	TURN_COORDINATION_RENEW_EVERY_MS,
+} from "#/domain/conversation-turn-control";
 import { SessionItemId } from "#/domain/ids";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
 import type { ApiTurn } from "../adapters/api-turns";
@@ -847,6 +851,44 @@ it("stops command groups on abort while the model loop is still awaiting a tool"
 	);
 });
 
+it("lets the chat's lock go before it settles a failed turn (a box cannot release a turn already settled)", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const order: string[] = [];
+	vi.mocked(coordinateConversationTurn).mockImplementation(async (action) => {
+		order.push(action);
+		return true;
+	});
+	mocks.finalize.mockImplementation(async (_turn, state) => {
+		order.push(`finalize ${state}`);
+		return state;
+	});
+	mocks.runtime.mockImplementation(async () => {
+		throw new Error("model down");
+	});
+	await runApiTurn(
+		{} as WorkspaceMachines,
+		{
+			id: "00000000-0000-4000-8000-000000000001",
+			session_id: "session",
+			user_id: "owner",
+			connection_id: "connection",
+			connection_revision: "revision",
+			model_id: "model",
+			state: "running",
+			messages: [],
+			items: [],
+			lease_id: "00000000-0000-4000-8000-000000000002",
+		} as ApiTurn,
+	);
+	const settled = order.findIndex((entry) => entry.startsWith("finalize"));
+	expect(settled).toBeGreaterThan(-1);
+	expect(order.indexOf("release")).toBeGreaterThan(-1);
+	expect(order.indexOf("release")).toBeLessThan(settled);
+	// Released once, not again in the step's cleanup.
+	expect(order.filter((entry) => entry === "release")).toHaveLength(1);
+	warn.mockRestore();
+});
+
 it("classifies heartbeat failures without logging database error details", async () => {
 	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 	vi.useFakeTimers();
@@ -898,12 +940,9 @@ it("keeps coordinator failure primary when renewal aborts the provider stream", 
 	vi.useFakeTimers();
 	try {
 		vi.mocked(coordinateConversationTurn).mockImplementation(async (action) => {
-			if (action === "renew")
-				throw new CoordinationFailure(
-					"renew",
-					{ kind: "http", status: 503 },
-					2,
-				);
+			// A real outage: the room answers neither the renewal nor the take-back.
+			if (action === "renew" || action === "resume")
+				throw new CoordinationFailure(action, { kind: "http", status: 503 }, 2);
 			return true;
 		});
 		mocks.runtime.mockImplementation(async (input) => {
@@ -914,7 +953,11 @@ it("keeps coordinator failure primary when renewal aborts the provider stream", 
 			throw new Error("private provider stream and credentials");
 		});
 		const run = runApiTurn({} as WorkspaceMachines, childTurn);
-		await vi.advanceTimersByTimeAsync(10_001);
+		// One failed renewal is ridden out (a deploy restarting the chat's
+		// object); only failures lasting most of the lease stop the turn.
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_RENEW_EVERY_MS + 1);
+		expect(mocks.stop).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_GRACE_MS);
 		await run;
 		expect(mocks.commit).not.toHaveBeenCalled();
 		expect(mocks.stop).toHaveBeenCalled();
@@ -944,11 +987,61 @@ it("keeps coordinator failure primary when renewal aborts the provider stream", 
 	}
 });
 
+it("rides out a coordination renewal that fails while the chat's object restarts (a deploy)", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	vi.useFakeTimers();
+	try {
+		let renewals = 0;
+		vi.mocked(coordinateConversationTurn).mockImplementation(async (action) => {
+			if (action === "renew" && ++renewals <= 2)
+				throw new CoordinationFailure(
+					"renew",
+					{ kind: "http", status: 503 },
+					3,
+				);
+			return true;
+		});
+		let finish = () => {};
+		let abortedWhileRunning = false;
+		mocks.runtime.mockImplementation(async (input) => {
+			await input.tools.workspace();
+			await new Promise<void>((resolve) => {
+				finish = resolve;
+				input.signal.addEventListener("abort", () => resolve(), { once: true });
+			});
+			abortedWhileRunning = input.signal.aborted;
+			input.signal.throwIfAborted();
+			return { messages: [], outcome: "completed" } as never;
+		});
+		const run = runApiTurn({} as WorkspaceMachines, childTurn);
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_RENEW_EVERY_MS + 5_000);
+		expect(renewals).toBeGreaterThanOrEqual(3);
+		finish();
+		await vi.advanceTimersByTimeAsync(1_000);
+		await run;
+		// The run was never stopped for its coordination lease.
+		expect(abortedWhileRunning).toBe(false);
+		expect(warn).not.toHaveBeenCalledWith(
+			"Turn heartbeat failed",
+			expect.anything(),
+		);
+		expect(warn).toHaveBeenCalledWith(
+			"Turn coordination renewal failed; trying again.",
+			expect.anything(),
+		);
+	} finally {
+		vi.useRealTimers();
+		warn.mockRestore();
+	}
+});
+
 it("stops a writer on lease conflict without retrying inference or publication", async () => {
 	vi.useFakeTimers();
 	try {
+		// Another lease holds the chat: the room refuses the renewal and the
+		// take-back alike.
 		vi.mocked(coordinateConversationTurn).mockImplementation(
-			async (action) => action !== "renew",
+			async (action) => action !== "renew" && action !== "resume",
 		);
 		mocks.runtime.mockImplementation(async (input) => {
 			await input.tools.workspace();
@@ -958,7 +1051,7 @@ it("stops a writer on lease conflict without retrying inference or publication",
 			input.signal.throwIfAborted();
 		});
 		const run = runApiTurn({} as WorkspaceMachines, childTurn);
-		await vi.advanceTimersByTimeAsync(10_001);
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_RENEW_EVERY_MS + 1);
 		expect(await run).toBe("cancelled");
 		expect(mocks.runtime).toHaveBeenCalledOnce();
 		expect(mocks.commit).not.toHaveBeenCalled();
@@ -970,6 +1063,98 @@ it("stops a writer on lease conflict without retrying inference or publication",
 		).toHaveLength(1);
 	} finally {
 		vi.useRealTimers();
+	}
+});
+
+it("keeps a healthy turn whose renewals time out for the whole grace window, when the database still says it owns its lease (2026-11-24)", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	vi.useFakeTimers();
+	try {
+		const actions: string[] = [];
+		vi.mocked(coordinateConversationTurn).mockImplementation(async (action) => {
+			actions.push(action);
+			// The edge's pool is starved: every renewal times out, the take-back works.
+			if (action === "renew")
+				throw new CoordinationFailure(
+					"renew",
+					{ kind: "transport", category: "timeout" },
+					3,
+				);
+			return true;
+		});
+		let stopped = false;
+		mocks.runtime.mockImplementation(async (input) => {
+			let finished = false;
+			await new Promise<void>((resolve) => {
+				input.signal.addEventListener(
+					"abort",
+					() => {
+						if (!finished) stopped = true;
+						resolve();
+					},
+					{ once: true },
+				);
+				setTimeout(() => {
+					finished = true;
+					resolve();
+				}, TURN_COORDINATION_GRACE_MS + 25_000);
+			});
+		});
+		const run = runApiTurn({} as WorkspaceMachines, childTurn);
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_GRACE_MS + 26_000);
+		await run;
+		expect(actions).toContain("resume");
+		expect(stopped).toBe(false);
+		expect(
+			JSON.stringify(mocks.finalize.mock.calls.map((call) => call[2])),
+		).not.toContain("coordination failed");
+	} finally {
+		vi.useRealTimers();
+		warn.mockRestore();
+	}
+});
+
+it("takes back a lapsed chat lease it still owns instead of stopping mid-work (2026-11-23)", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	vi.useFakeTimers();
+	try {
+		const actions: string[] = [];
+		vi.mocked(coordinateConversationTurn).mockImplementation(async (action) => {
+			actions.push(action);
+			return action !== "renew" || actions.includes("resume");
+		});
+		// Stopped while the model call still runs (cleanup after it is not).
+		let aborted = false;
+		mocks.runtime.mockImplementation(async (input) => {
+			let finished = false;
+			await new Promise<void>((resolve) => {
+				input.signal.addEventListener(
+					"abort",
+					() => {
+						if (!finished) aborted = true;
+						resolve();
+					},
+					{ once: true },
+				);
+				setTimeout(() => {
+					finished = true;
+					resolve();
+				}, TURN_COORDINATION_RENEW_EVERY_MS + 15_000);
+			});
+		});
+		const run = runApiTurn({} as WorkspaceMachines, childTurn);
+		await vi.advanceTimersByTimeAsync(
+			TURN_COORDINATION_RENEW_EVERY_MS + 16_000,
+		);
+		await run;
+		expect(actions).toContain("resume");
+		expect(aborted).toBe(false);
+		expect(
+			JSON.stringify(mocks.finalize.mock.calls.map((call) => call[2])),
+		).not.toContain("lease was lost");
+	} finally {
+		vi.useRealTimers();
+		warn.mockRestore();
 	}
 });
 
@@ -1094,7 +1279,7 @@ it("renews coordination while a database heartbeat is waiting", async () => {
 				}),
 		);
 		const run = runApiTurn({} as WorkspaceMachines, childTurn);
-		await vi.advanceTimersByTimeAsync(20_001);
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_RENEW_EVERY_MS * 2 + 1);
 		expect(
 			vi
 				.mocked(coordinateConversationTurn)
@@ -1996,14 +2181,15 @@ it("waits for a code restore's brief hold on the chat instead of failing the tur
 	vi.useFakeTimers();
 	try {
 		let held = 3;
-		vi.mocked(coordinateConversationTurn).mockImplementation(
-			async (action) => action !== "acquire" || --held < 0,
+		vi.mocked(coordinateConversationTurn).mockImplementation(async (action) =>
+			// A live restore is never taken from: only its release ends the wait.
+			action === "takeover" ? false : action !== "acquire" || --held < 0,
 		);
 		mocks.runtime.mockImplementation(async (input) =>
 			input.onEvent({ type: "text-delta", id: "answer", text: "Done" }),
 		);
 		const run = runApiTurn({} as WorkspaceMachines, childTurn);
-		await vi.advanceTimersByTimeAsync(3_500);
+		await vi.advanceTimersByTimeAsync(5_000);
 		expect(await run).toBe("completed");
 		expect(
 			vi
@@ -2016,19 +2202,133 @@ it("waits for a code restore's brief hold on the chat instead of failing the tur
 	}
 });
 
-it("gives up acquiring a chat that stays held past one lease period", async () => {
-	vi.useFakeTimers();
-	try {
-		vi.mocked(coordinateConversationTurn).mockImplementation(
-			async (action) => action !== "acquire",
+describe("a turn whose chat's lock is still named by another holder (2026-11-24: 'This turn did not start' ended a turn that had run 14 minutes)", () => {
+	const lockMock = (answers: {
+		acquire: (now: number) => boolean;
+		takeover: (now: number) => boolean;
+	}) =>
+		vi
+			.mocked(coordinateConversationTurn)
+			.mockImplementation(async (action) =>
+				action === "acquire"
+					? answers.acquire(Date.now())
+					: action === "takeover"
+						? answers.takeover(Date.now())
+						: true,
+			);
+	const quietModel = () =>
+		mocks.runtime.mockImplementation(async (input) =>
+			input.onEvent({ type: "text-delta", id: "answer", text: "Done" }),
 		);
-		const run = runApiTurn({} as WorkspaceMachines, childTurn);
-		await vi.advanceTimersByTimeAsync(40_000);
-		expect(await run).toBe("failed");
-		expect(mocks.runtime).not.toHaveBeenCalled();
-	} finally {
-		vi.useRealTimers();
-	}
+
+	it("takes the lock over from a stale holder after a few seconds, once the database says it is the active turn, and says so in the log", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			lockMock({ acquire: () => false, takeover: () => true });
+			quietModel();
+			const run = runApiTurn({} as WorkspaceMachines, childTurn);
+			await vi.advanceTimersByTimeAsync(6_000);
+			expect(await run).toBe("completed");
+			expect(mocks.runtime).toHaveBeenCalledOnce();
+			expect(mocks.renew).toHaveBeenCalled();
+			expect(JSON.stringify(warn.mock.calls)).toContain("turn.lock_taken_over");
+			expect(
+				JSON.stringify(mocks.finalize.mock.calls.map((call) => call[2])),
+			).not.toContain("did not start");
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+
+	it("waits as long as a live code restore holds the lock, then starts by itself", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			const releasedAt = Date.now() + 5 * 60_000;
+			lockMock({ acquire: (now) => now >= releasedAt, takeover: () => false });
+			quietModel();
+			const run = runApiTurn({} as WorkspaceMachines, childTurn);
+			await vi.advanceTimersByTimeAsync(5 * 60_000 + 10_000);
+			expect(await run).toBe("completed");
+			expect(mocks.runtime).toHaveBeenCalledOnce();
+			expect(JSON.stringify(warn.mock.calls)).toContain("turn.start_delayed");
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+
+	it("never refuses a later step its lock when the database says the turn is active: it takes it back at once", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			lockMock({ acquire: () => false, takeover: () => true });
+			mocks.stepRuntime.mockImplementation(async (input) => ({
+				messages: input.messages,
+				outcome: "completed",
+			}));
+			const run = runApiTurn({} as WorkspaceMachines, childTurn, {
+				index: 4,
+				signal: new AbortController().signal,
+			});
+			run.catch(() => {});
+			await vi.advanceTimersByTimeAsync(1_000);
+			await run.catch(() => {});
+			expect(mocks.stepRuntime).toHaveBeenCalled();
+			expect(
+				JSON.stringify(mocks.finalize.mock.calls.map((call) => call[2])),
+			).not.toContain("locked by earlier work");
+			expect(
+				warn.mock.calls.some((call) =>
+					String(call[0]).includes('"step":"later"'),
+				),
+			).toBe(true);
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+
+	it("hands a start that stayed blocked to its executor to retry, without a word to the person", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			lockMock({ acquire: () => false, takeover: () => false });
+			const run = runApiTurn({} as WorkspaceMachines, childTurn, {
+				index: 1,
+				signal: new AbortController().signal,
+			});
+			run.catch(() => {});
+			await vi.advanceTimersByTimeAsync(10 * 60_000 + 30_000);
+			await expect(run).rejects.toThrow("already running or was stopped");
+			expect(mocks.finalize).not.toHaveBeenCalled();
+			expect(mocks.runtime).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+
+	it("when no executor retries it, ends calmly with what is happening, never asking to send again", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			lockMock({ acquire: () => false, takeover: () => false });
+			const run = runApiTurn({} as WorkspaceMachines, childTurn);
+			await vi.advanceTimersByTimeAsync(10 * 60_000 + 30_000);
+			expect(await run).toBe("failed");
+			const shown = JSON.stringify(
+				mocks.finalize.mock.calls.map((call) => call[2]),
+			);
+			expect(shown).toContain("will run by itself");
+			expect(shown).not.toMatch(/send (your|it|that|the) (message )?again/i);
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
 });
 
 describe("the attempt loop (harness variant attempts=3)", () => {
@@ -2209,10 +2509,17 @@ describe("the attempt loop (harness variant attempts=3)", () => {
 		mocks.lean = null;
 		const [y2] = seen;
 		expect(y2?.tools).toEqual([
+			"archive_settled",
+			"archive_thread",
 			"ask_user",
+			"list_models",
 			"message_thread",
 			"read_canvas",
+			"retry_thread",
+			"reuse_candidates",
 			"schedule",
+			"set_thread_model",
+			"settled_threads",
 			"show_canvas",
 			"start_thread",
 			"stop_thread",
@@ -3635,5 +3942,162 @@ describe("goal mode (the model starts it)", () => {
 			"completed",
 		);
 		expect(calls).toBe(2);
+	});
+});
+
+describe("a turn that cannot take its chat's lease at once (2026-11-23)", () => {
+	const items = () =>
+		JSON.stringify(mocks.finalize.mock.calls.map((call) => call[2]));
+	// A model call that answers at once (other tests leave their own).
+	beforeEach(() => {
+		mocks.runtime.mockReset().mockResolvedValue(undefined);
+	});
+
+	it("waits past a retirement on its first step, then runs", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			const grantedAt = Date.now() + 75_000;
+			vi.mocked(coordinateConversationTurn).mockImplementation(
+				async (action) => action !== "acquire" || Date.now() >= grantedAt,
+			);
+			const run = runApiTurn({} as WorkspaceMachines, childTurn);
+			await vi.advanceTimersByTimeAsync(80_000);
+			await run;
+			expect(mocks.runtime).toHaveBeenCalledOnce();
+			expect(items()).not.toContain("did not start");
+			expect(items()).not.toContain("could not confirm");
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+
+	it("rides out the chat's coordinator restarting before the turn starts", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			let attempts = 0;
+			vi.mocked(coordinateConversationTurn).mockImplementation(
+				async (action) => {
+					if (action === "acquire" && ++attempts <= 3)
+						throw new CoordinationFailure(
+							"acquire",
+							{ kind: "http", status: 503 },
+							1,
+						);
+					return true;
+				},
+			);
+			const run = runApiTurn({} as WorkspaceMachines, childTurn);
+			await vi.advanceTimersByTimeAsync(10_000);
+			await run;
+			expect(mocks.runtime).toHaveBeenCalledOnce();
+			expect(items()).not.toContain("did not start");
+			expect(items()).not.toContain("could not confirm");
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+
+	it("ends as stopped, not as an error, when it is stopped while waiting", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			vi.mocked(coordinateConversationTurn).mockImplementation(
+				async (action) => action !== "acquire" && action !== "takeover",
+			);
+			// Stop sets the flag the database heartbeat reads: it is no longer alive.
+			mocks.renew.mockResolvedValue(false);
+			mocks.cancelRequested.mockResolvedValue(true);
+			const run = runApiTurn({} as WorkspaceMachines, childTurn);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(await run).toBe("cancelled");
+			expect(mocks.runtime).not.toHaveBeenCalled();
+			expect(items()).not.toContain('"kind":"error"');
+		} finally {
+			vi.useRealTimers();
+			warn.mockRestore();
+		}
+	});
+});
+
+describe("a deploy cutting a running step's connection (2026-11-23)", () => {
+	const step = () => ({ index: 1, signal: new AbortController().signal });
+	beforeEach(() => {
+		mocks.runtime.mockReset();
+		mocks.stepRuntime.mockReset();
+	});
+
+	it("resumes a step whose model call lost its connection, instead of failing the turn", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			mocks.stepRuntime.mockRejectedValue(
+				new Error("Network connection lost."),
+			);
+			await expect(
+				runApiTurn({} as WorkspaceMachines, childTurn, step()),
+			).rejects.toThrow("Network connection lost.");
+			expect(mocks.finalize).not.toHaveBeenCalled();
+			expect(JSON.stringify(warn.mock.calls)).toContain("turn.interrupted");
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("resumes a box step whose request to the edge was reset while preparing its machine", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const reset = Object.assign(new Error("read ECONNRESET"), {
+				code: "ECONNRESET",
+			});
+			mocks.stepRuntime.mockImplementation(async (input) => {
+				await input.tools.workspace();
+				return { messages: input.messages, outcome: "completed" };
+			});
+			mocks.workspace.mockRejectedValue(
+				new TypeError("fetch failed", { cause: reset }),
+			);
+			await expect(
+				runApiTurn({} as WorkspaceMachines, childTurn, step()),
+			).rejects.toThrow("fetch failed");
+			expect(mocks.finalize).not.toHaveBeenCalled();
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("retries a box step the edge answered 503 for its machine, instead of 'the model request failed'", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const refused = Object.assign(
+				new Error("The edge refused the workspace request (unavailable)."),
+				{ name: "TurnBoxVmRefused", status: 503, code: "unavailable" },
+			);
+			mocks.stepRuntime.mockImplementation(async (input) => {
+				await input.tools.workspace();
+				return { messages: input.messages, outcome: "completed" };
+			});
+			mocks.workspace.mockRejectedValue(refused);
+			await expect(
+				runApiTurn({} as WorkspaceMachines, childTurn, step()),
+			).rejects.toThrow("unavailable");
+			expect(mocks.finalize).not.toHaveBeenCalled();
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("still settles a turn outside a step (nothing would retry it)", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			mocks.runtime.mockRejectedValue(new Error("Network connection lost."));
+			expect(await runApiTurn({} as WorkspaceMachines, childTurn)).toBe(
+				"failed",
+			);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });

@@ -39,6 +39,7 @@ import {
 	stopClaudeCodeRun,
 } from "./claude-code-runner";
 import { CLAUDE_STEP_PAUSE_MS } from "./claude-step-pause";
+import { withTurnTimingMarks } from "./turn-timing";
 
 it.skipIf(process.platform !== "linux")(
 	"the real poll script checks scoped PID/start ownership, tolerates launch races and detects a reboot-lost record",
@@ -539,6 +540,23 @@ describe("Claude Code runner", () => {
 		}
 	});
 
+	it("puts the delegation rules in the system prompt Claude reads, and none when there is no agent tool", async () => {
+		const withRules = new FakeVm();
+		withRules.emit(init, ...work, success);
+		withRules.status = "0";
+		await runClaudeCodeStep({
+			...input(withRules),
+			delegation: "Subagents: call mcp__ytimesy__agent. RULES-HERE",
+		});
+		const system = withRules.files.get(`${RUNS}/1/system`) ?? "";
+		expect(system).toContain("RULES-HERE");
+		const without = new FakeVm();
+		without.emit(init, ...work, success);
+		without.status = "0";
+		await runClaudeCodeStep(input(without));
+		expect(without.files.get(`${RUNS}/1/system`)).not.toContain("RULES-HERE");
+	});
+
 	it("runs the CLI with a grant, never the token, and maps its stream", async () => {
 		const vm = new FakeVm();
 		vm.emit(init, ...work, success);
@@ -712,7 +730,18 @@ describe("Claude Code runner", () => {
 				{ role: "user", content: "Second." },
 			],
 		});
-		await runClaudeCodeStep(step);
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep(step),
+			(name) => spans.push(name),
+		);
+		expect(spans.filter((name) => name.startsWith("claude:session"))).toEqual([
+			"claude:session-record",
+			"claude:session-probe",
+			"claude:session-download",
+			"claude:session",
+		]);
 		expect(saved.downloadTranscript).toHaveBeenCalledWith(
 			"prefix/claude-code-x.enc",
 		);
@@ -724,7 +753,9 @@ describe("Claude Code runner", () => {
 		expect(
 			JSON.parse(vm.files.get(`${RUNS}/1/options.json`) ?? "").resume,
 		).toBe(CLAUDE_SESSION);
-		expect(vm.files.get(`${RUNS}/1/prompt`)).toBe("Second.");
+		expect(vm.files.get(`${RUNS}/1/prompt`)).toMatch(
+			/^\[ytimesy: GitHub is connected; no gh or token[^\]]*\]\n\nSecond\.$/,
+		);
 	});
 
 	it("starts fresh with the conversation when no session can be restored", async () => {
@@ -1119,6 +1150,56 @@ describe("Claude Code runner", () => {
 			),
 		).rejects.toThrow("its runner is full");
 		expect(refused.launched).toEqual([]);
+	});
+
+	it("asks before launching beside the SDK check and the session restore (one round trip less)", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, success);
+		vm.status = "0";
+		let sdkCheckedMeanwhile = false;
+		const beforeLaunch = vi.fn(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			sdkCheckedMeanwhile = vm.shell.mock.calls.some(([command]) =>
+				String(command).includes(CLAUDE_AGENT_SDK_MODULE),
+			);
+		});
+		await runClaudeCodeStep(input(vm, { beforeLaunch }));
+		expect(beforeLaunch).toHaveBeenCalledTimes(1);
+		expect(sdkCheckedMeanwhile).toBe(true);
+		expect(vm.launched).toHaveLength(1);
+	});
+
+	it("times launch round trips and observes SDK startup milestones without payloads", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, work[0], success);
+		vm.status = "0";
+		const spans: string[] = [];
+		const phases: string[] = [];
+		await withTurnTimingMarks(
+			(phase) => phases.push(phase),
+			() =>
+				runClaudeCodeStep(
+					input(vm, {
+						beforeLaunch: async () => {},
+						issueGrant: async () => "g",
+					}),
+				),
+			(name) => spans.push(name),
+		);
+		expect(spans).toEqual(
+			expect.arrayContaining([
+				"claude:state",
+				"claude:check",
+				"claude:sdk",
+				"claude:session",
+				"claude:session-record",
+				"claude:grant",
+				"claude:launch",
+			]),
+		);
+		expect([
+			...new Set(phases.filter((phase) => phase.startsWith("claude:"))),
+		]).toEqual(["claude:init-observed", "claude:assistant-output-observed"]);
 	});
 
 	it("on the chat's own machine saves the session only when the run ends", async () => {
@@ -1610,7 +1691,20 @@ describe("Claude Code runner", () => {
 		vm.emit(init, success);
 		vm.status = "0";
 		const prepareReader = vi.fn(async () => {});
-		await runClaudeCodeStep(input(vm, { reader: true, prepareReader }));
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep(input(vm, { reader: true, prepareReader })),
+			(name) => spans.push(name),
+		);
+		expect(spans).toEqual(
+			expect.arrayContaining([
+				"claude:reader-settings-write",
+				"claude:reader-prepare",
+				"claude:reader-settings-handoff",
+				"claude:launch",
+			]),
+		);
 		expect(prepareReader).toHaveBeenCalled();
 		const launch = vm.launched[0] ?? "";
 		expect(launch).toContain("sudo -n -u ytimesy-reader");
@@ -2124,7 +2218,15 @@ describe("Claude Code runner: workspace tools on the runner box", () => {
 		}));
 		const step = input(vm, { remote, boxTools: tools });
 		const writeFile = vi.fn(step.writeFile);
-		await runClaudeCodeStep({ ...step, writeFile, mayPause: () => true });
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep({ ...step, writeFile, mayPause: () => true }),
+			(name) => spans.push(name),
+		);
+		expect(
+			spans.filter((name) => name === "claude:box-tools-prepare"),
+		).toHaveLength(1);
 		const module = `${HOME}/.ytimesy/claude-box-tools/${"a".repeat(32)}.mjs`;
 		expect(writeFile).toHaveBeenCalledWith(
 			module,
@@ -2521,5 +2623,86 @@ describe("Y² on a runner box (no machine)", () => {
 		expect(
 			JSON.parse(vm.files.get(`${RUNS}/1/options.json`) ?? "").resume,
 		).toBe(CLAUDE_SESSION);
+	});
+});
+
+describe("the Claude Code system prompt carries the secret names", () => {
+	it("on a VM, a runner box and a resumed step alike, never for Y² or a reader", async () => {
+		const { systemPrompt } = await import("./claude-code-runner");
+		const { secretsContextLine } = await import("#/domain/project-secret");
+		const line = secretsContextLine([
+			{ name: "GITHUB_APP_ID", kind: "runtime" },
+		]);
+		expect(
+			systemPrompt("/repo", false, undefined, undefined, undefined, line),
+		).toContain("GITHUB_APP_ID");
+		expect(
+			systemPrompt(
+				"/repo",
+				false,
+				{ repository: "/repo", workspaceTools: [] },
+				undefined,
+				undefined,
+				line,
+			),
+		).toContain("Before saying a credential");
+		// the prompt is rebuilt every step: same text on a later (resumed) step
+		expect(
+			systemPrompt("/repo", false, undefined, undefined, undefined, line),
+		).toBe(systemPrompt("/repo", false, undefined, undefined, undefined, line));
+		expect(
+			systemPrompt("/repo", true, undefined, undefined, undefined, line),
+		).not.toContain("GITHUB_APP_ID");
+		expect(
+			systemPrompt(
+				"/repo",
+				false,
+				{ repository: "/repo", workspaceTools: [] },
+				{ instructions: "Y2" },
+				undefined,
+				line,
+			),
+		).not.toContain("GITHUB_APP_ID");
+		expect(systemPrompt("/repo", false)).not.toContain("Secrets available");
+	});
+});
+
+describe("the Claude Code system prompt keeps the secrets line and the delegation rules together", () => {
+	it("both appear, small, on the VM and runner routes", async () => {
+		const { systemPrompt } = await import("./claude-code-runner");
+		const { secretsContextLine } = await import("#/domain/project-secret");
+		const line = secretsContextLine([
+			{ name: "GITHUB_APP_ID", kind: "runtime" },
+		]);
+		const rules = "DELEGATION-RULES-MARK";
+		for (const remote of [
+			undefined,
+			{ repository: "/repo", workspaceTools: [] },
+		]) {
+			const text = systemPrompt(
+				"/repo",
+				false,
+				remote,
+				undefined,
+				"PR-NOTE-MARK",
+				line,
+				rules,
+			);
+			expect(text).toContain("GITHUB_APP_ID");
+			expect(text).toContain(rules);
+			expect(text).toContain("PR-NOTE-MARK");
+		}
+		expect(
+			systemPrompt(
+				"/repo",
+				false,
+				undefined,
+				undefined,
+				undefined,
+				"PR-NOTE-MARK",
+				line,
+				rules,
+			).length - systemPrompt("/repo", false).length,
+		).toBeLessThan(line.length + rules.length + 4);
 	});
 });

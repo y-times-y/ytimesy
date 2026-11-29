@@ -44,7 +44,7 @@ beforeEach(async () => {
 	await db.exec("delete from auth_email_outbox");
 });
 
-async function queue(to = "alice@example.test") {
+async function queue(to = "alice@example.com") {
 	await persistAuthEmail({
 		to,
 		subject: "Verify your ytimesy email",
@@ -83,7 +83,7 @@ it("sends due mail once, marks it sent and forgets the link", async () => {
 		sent.push(message);
 	};
 	expect(await deliverAuthEmails({ send })).toMatchObject({ sent: 1 });
-	expect(sent[0].to).toBe("alice@example.test");
+	expect(sent[0].to).toBe("alice@example.com");
 	expect(sent[0].text).toContain("https://ytimesy.test/verify?token=secret");
 	const [row] = await rows();
 	expect(row.sent_at).not.toBeNull();
@@ -107,18 +107,18 @@ it("retries transient failures with backoff and gives up after the cap", async (
 		await deliverAuthEmails({ send });
 	}
 	const [row] = await rows();
-	expect(row.attempts).toBe(6);
+	expect(row.attempts).toBe(4);
 	expect(row.failed_at).not.toBeNull();
 	expect(row.last_error).toBe("Email service returned 503.");
 	expect(row.encrypted_action_url).toBe("");
-	expect(send).toHaveBeenCalledTimes(6);
+	expect(send).toHaveBeenCalledTimes(4);
 });
 
 it("gives up immediately on permanent failures and expired links", async () => {
-	await queue("bounce@example.test");
-	await queue("late@example.test");
+	await queue("bounce@example.com");
+	await queue("late@example.com");
 	await db.exec(
-		"update auth_email_outbox set created_at=now()-interval '2 hours' where to_address='late@example.test'",
+		"update auth_email_outbox set created_at=now()-interval '2 hours' where to_address='late@example.com'",
 	);
 	const send = vi.fn(async () => {
 		throw new AuthEmailSendError("Recipient address bounced.", false);
@@ -137,13 +137,13 @@ it("calls Cloudflare Email Service and classifies its errors", async () => {
 		CLOUDFLARE_EMAIL_ACCOUNT_ID: "f".repeat(32),
 		CLOUDFLARE_EMAIL_API_TOKEN: "t".repeat(40),
 	};
-	const message = { to: "a@example.test", subject: "S", text: "T", html: "H" };
+	const message = { to: "a@example.com", subject: "S", text: "T", html: "H" };
 	const fetch = vi.spyOn(globalThis, "fetch");
 	fetch.mockResolvedValueOnce(
 		Response.json({
 			success: true,
 			errors: [],
-			result: { delivered: ["a@example.test"], permanent_bounces: [] },
+			result: { delivered: ["a@example.com"], permanent_bounces: [] },
 		}),
 	);
 	await sendWithCloudflare(sender, message);
@@ -152,7 +152,7 @@ it("calls Cloudflare Email Service and classifies its errors", async () => {
 		`https://api.cloudflare.com/client/v4/accounts/${"f".repeat(32)}/email/sending/send`,
 	);
 	expect(JSON.parse(String(init?.body))).toMatchObject({
-		to: "a@example.test",
+		to: "a@example.com",
 		from: { address: "auth@ytimesy.test", name: "ytimesy" },
 	});
 	fetch.mockResolvedValueOnce(
@@ -188,7 +188,7 @@ it("sends through the Workers binding without an API token", async () => {
 	vi.stubEnv("CLOUDFLARE_EMAIL_API_TOKEN", "");
 	try {
 		await persistAuthEmail({
-			to: "alice@example.test",
+			to: "alice@example.com",
 			subject: "Verify your email",
 			purpose: "verify-email",
 			actionUrl: "http://127.0.0.1:3001/verify?token=t",
@@ -196,7 +196,7 @@ it("sends through the Workers binding without an API token", async () => {
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).toMatchObject({
 			from: { email: "noreply@ytimesy.com", name: "ytimesy" },
-			to: "alice@example.test",
+			to: "alice@example.com",
 			subject: "Verify your email",
 			replyTo: "support@ytimesy.com",
 		});
@@ -215,7 +215,7 @@ it("retries binding errors except ones a retry cannot fix", async () => {
 			throw Object.assign(new Error("refused"), { code });
 		},
 	});
-	const message = { to: "a@example.test", subject: "s", text: "t", html: "h" };
+	const message = { to: "a@example.com", subject: "s", text: "t", html: "h" };
 	for (const [code, retryable] of [
 		["E_RATE_LIMIT_EXCEEDED", true],
 		["E_DAILY_LIMIT_EXCEEDED", true],

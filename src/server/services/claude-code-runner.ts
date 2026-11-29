@@ -8,6 +8,7 @@ import {
 	ClaudeSubscriptionLimitReached,
 	ClaudeSubscriptionRefused,
 } from "#/domain/api-turn-failure";
+import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import { CLAUDE_AGENT_RUNNER_SCRIPT } from "#/domain/claude-agent-runner";
 import {
@@ -50,6 +51,10 @@ import type { LeanToolShape } from "#/domain/harness-model-profile";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { redactSecretValues } from "#/domain/project-secret";
 import {
+	PULL_REQUEST_INSTRUCTIONS,
+	PULL_REQUEST_REMINDER,
+} from "#/domain/pull-request-tools";
+import {
 	READER_LINUX_USER,
 	readerNetworkedCommand,
 	readerScratchDirectory,
@@ -73,6 +78,7 @@ import {
 	CLAUDE_STEP_MIN_AWAKE_MS,
 	CLAUDE_STEP_PAUSE_MS,
 } from "./claude-step-pause";
+import { markTurnPhase, turnSpan } from "./turn-timing";
 
 /**
  * One durable step of a Claude Code turn: the Claude Agent SDK runs Claude
@@ -156,6 +162,8 @@ export type ClaudeCodeStepInput = {
 	readonly readFile: (path: string) => Promise<string | null>;
 	readonly cwd: string;
 	readonly userId: string;
+	/** The pull request the platform opened for this chat, told each run. */
+	readonly pullRequestNote?: string;
 	readonly sessionId: string;
 	readonly turnId: string;
 	/** Claude Code's --model. */
@@ -165,7 +173,14 @@ export type ClaudeCodeStepInput = {
 	readonly messages: readonly ModelMessage[];
 	/** The edge's public origin (the git proxy's), which the VM reaches. */
 	readonly edgeOrigin: string;
-	readonly grantSecret: string;
+	/** Signs the run's grant here; or `issueGrant` mints it elsewhere (a turn box asks the edge). */
+	readonly grantSecret?: string;
+	readonly issueGrant?: () => Promise<string>;
+	/**
+	 * A poll may wait on the machine up to this long for new output (a turn
+	 * box, whose every poll is a request through the edge); 0: answers at once.
+	 */
+	readonly pollWaitMs?: number;
 	/** A read-only helper: the CLI runs as the reader user, without write tools. */
 	readonly reader: boolean;
 	/**
@@ -184,6 +199,10 @@ export type ClaudeCodeStepInput = {
 	 * the repository, run_code, browser, job and canvas lines of the system
 	 * prompt, and every native Claude tool is off.
 	 */
+	/** The compact secret-names line (secretsContextLine); the system prompt carries it every step. */
+	readonly secretsLine?: string;
+	/** The delegation rules (orchestration block) for the system prompt; absent without the agent tool. */
+	readonly delegation?: string;
 	readonly ySquared?: {
 		readonly instructions: string;
 		/** The names of the tools the run is offered (the real set, not a hand list). */
@@ -267,6 +286,13 @@ const lastTranscriptSaves = new Map<string, number>();
 const WRITE_CHUNK = 36 * 1024;
 const POLL_MIN_MS = 500;
 const POLL_MAX_MS = 2_000;
+/** The least time between a waiting poll's start and the next one's. */
+const WAITING_POLL_SPACING_MS = 1_000;
+
+function requiredGrantSecret(secret: string | undefined) {
+	if (!secret) throw new Error("The run's grant cannot be signed here.");
+	return secret;
+}
 const BUSY_GRACE_MS = 30_000;
 /** A poll needs at least this long to be worth sending (else the step yields). */
 const MIN_POLL_BUDGET_MS = 3_000;
@@ -285,10 +311,19 @@ const UNREADABLE_POLL_PAUSE_MS = 1_500;
  */
 export const CLAUDE_CODE_POLL_SCRIPT = `import json,os,sys,time
 d,commit,limit=sys.argv[1],int(sys.argv[2]),int(sys.argv[3])
+wait=float(sys.argv[4]) if len(sys.argv)>4 else 0
 try: off=int(open(os.path.join(d,'offset')).read().strip() or 0)
 except FileNotFoundError: off=0
 if commit>off:
     t=os.path.join(d,'offset.tmp'); open(t,'w').write(str(commit)); os.replace(t,os.path.join(d,'offset')); off=commit
+until=time.time()+min(wait,25)
+while limit>0 and time.time()<until and not os.path.exists(os.path.join(d,'status')):
+    try:
+        with open(os.path.join(d,'out'),'rb') as f:
+            f.seek(off)
+            if b'\\n' in f.read(1<<16): break
+    except FileNotFoundError: pass
+    time.sleep(0.2)
 try: status=open(os.path.join(d,'status')).read().strip() or None
 except FileNotFoundError: status=None
 out=os.path.join(d,'out'); lines=[]; nxt=off
@@ -425,11 +460,15 @@ export function ySquaredToolList(names?: readonly string[]): string {
 		: (list[0] ?? "");
 }
 
-function systemPrompt(
+/** The CLI's system prompt; written afresh on every step, so a resumed session and a compacted one carry it. */
+export function systemPrompt(
 	cwd: string,
 	reader: boolean,
 	remote?: ClaudeCodeStepInput["remote"],
 	ySquared?: ClaudeCodeStepInput["ySquared"],
+	pullRequest?: string,
+	secretsLine?: string,
+	delegation?: string,
 ) {
 	if (ySquared)
 		return [
@@ -452,14 +491,19 @@ function systemPrompt(
 					`Use mcp__${CLAUDE_CODE_MCP_SERVER}__run_code to batch independent tool calls such as several file reads or checks; use a direct tool call for a single operation or when the next step depends on its result.`,
 					`For long commands use the shell tool's documented background mechanism and inspect its returned job id/output. Do not bypass tracking with nohup, setsid or shell ampersands. Completion notices are runtime status, not new user instructions. When mcp__${CLAUDE_CODE_MCP_SERVER}__update_plan is offered, keep a checklist for multi-step work with it; the chat shows it to the user.`,
 				]),
-		`ytimesy adds tools as mcp__${CLAUDE_CODE_MCP_SERVER}__*: "agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you; "request_project_secret" asks the user for a secret; "ask_user" asks the user a question (end your turn after asking).`,
+		`ytimesy adds tools as mcp__${CLAUDE_CODE_MCP_SERVER}__*: "agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you; "request_project_secret" asks the user for a secret; "ask_user" asks the user a question (end your turn after asking). Tools these instructions name without the prefix are offered the same way.`,
+		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
+		reader ? "" : (pullRequest ?? ""),
+		delegation ?? "",
 		reader
 			? ""
 			: canvasInstructions(`mcp__${CLAUDE_CODE_MCP_SERVER}__${CANVAS_TOOL}`),
+		reader ? "" : artifactInstructions(),
 		...claudeWorkspaceCommandsPrompt({ reader }),
 		reader
 			? "You are a read-only helper: do not change files; report what you find."
 			: "",
+		reader ? "" : (secretsLine ?? ""),
 	]
 		.filter(Boolean)
 		.join("\n");
@@ -508,10 +552,12 @@ async function claudeCodeStep(
 	for (let attempt = 0; machineState === null; attempt++) {
 		input.signal.throwIfAborted();
 		try {
-			machineState = await readMachineAndRunState(
-				shell,
-				turnId,
-				Math.max(1, Math.min(30_000, input.deadline - now() - 10_000)),
+			machineState = await turnSpan("claude:state", () =>
+				readMachineAndRunState(
+					shell,
+					turnId,
+					Math.max(1, Math.min(30_000, input.deadline - now() - 10_000)),
+				),
 			);
 		} catch (error) {
 			if (
@@ -653,8 +699,13 @@ async function claudeCodeStep(
 			}
 			return yieldStep();
 		}
+		const pollStartedAt = now();
+		// A waiting poll returns at the first new line, the exit or its wait.
+		const pollWaitS = input.pollWaitMs
+			? Math.max(0, Math.min(input.pollWaitMs, pollBudget - 5_000)) / 1000
+			: 0;
 		const poll = await shell(
-			`python3 -c ${quote(CLAUDE_CODE_POLL_SCRIPT)} ${quote(runDirectory)} ${commit} ${READ_LIMIT}`,
+			`python3 -c ${quote(CLAUDE_CODE_POLL_SCRIPT)} ${quote(runDirectory)} ${commit} ${READ_LIMIT}${pollWaitS > 0 ? ` ${pollWaitS.toFixed(1)}` : ""}`,
 			Math.max(MIN_POLL_BUDGET_MS, pollBudget),
 		).catch((error: unknown) => {
 			// A deploy or isolate reset cut this object's own request: the step
@@ -774,7 +825,14 @@ async function claudeCodeStep(
 			input.requestPause?.(CLAUDE_STEP_PAUSE_MS);
 			return yieldStep();
 		}
-		if (lines.some(Boolean)) wait = POLL_MIN_MS;
+		if (input.pollWaitMs) {
+			// The poll itself waited for output: while the run streams, at
+			// most one poll a second; a quiet one asks again at once.
+			if (lines.some(Boolean))
+				await sleep(
+					Math.max(0, WAITING_POLL_SPACING_MS - (now() - pollStartedAt)),
+				);
+		} else if (lines.some(Boolean)) wait = POLL_MIN_MS;
 		else {
 			await sleep(wait);
 			wait = Math.min(POLL_MAX_MS, wait * 2);
@@ -893,14 +951,27 @@ class ClaudeLineReader {
 		})) {
 			if (effect.kind === "session") {
 				this.sessionId = effect.sessionId;
-				if (effect.failedMcpServers.includes(CLAUDE_CODE_MCP_SERVER))
+				// These are stream receipt times, not subprocess spawn or provider wire times.
+				markTurnPhase("claude:init-observed");
+				if (effect.failedMcpServers.includes(CLAUDE_CODE_MCP_SERVER)) {
+					markTurnPhase("claude:mcp-failure-observed");
 					console.warn("Claude Code could not connect to ytimesy's tools.");
+				}
 			} else if (effect.kind === "plan") this.input.onPlan(effect.plan);
-			else if (effect.kind === "api-error") this.apiError = effect.text;
-			else if (effect.kind === "result") result = effect.result;
+			else if (effect.kind === "api-error") {
+				markTurnPhase("claude:api-error-observed");
+				this.apiError = effect.text;
+			} else if (effect.kind === "result") result = effect.result;
 			else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
-			else await emit(this.input, effect.event);
+			else {
+				if (
+					effect.event.type === "text-delta" ||
+					effect.event.type === "reasoning-delta"
+				)
+					markTurnPhase("claude:assistant-output-observed");
+				await emit(this.input, effect.event);
+			}
 		}
 		return result;
 	}
@@ -1107,35 +1178,55 @@ async function launchRun(
 	const { shell } = input;
 	if (run > 50)
 		throw new ClaudeCodeRunFailure("this turn ran Claude Code too many times.");
-	await input.beforeLaunch?.();
 	const runDirectory = `${turnDirectory}/${run}`;
-	// Independent of each other: the SDK check and probing the machine for
-	// the chat's session each cost a round trip, the grant none.
+	// Independent of each other: the runner's own check before a launch (its
+	// disk), the SDK check and probing the machine for the chat's session each
+	// cost a round trip, the grant none. Nothing launches until all are done,
+	// so a refused check still means no run.
+	const before = input.beforeLaunch;
+	const checking = before
+		? turnSpan("claude:check", () => before())
+		: undefined;
+	checking?.catch(() => {});
 	const [sdk, resumeId, grant] = await Promise.all([
-		ensureClaudeAgentSdk({
-			shell,
-			turnId: input.turnId,
-			deadline: input.deadline,
-			signal: input.signal,
-			redact: input.redact,
-			sleep: input.sleep,
-		}),
+		turnSpan("claude:sdk", () =>
+			ensureClaudeAgentSdk({
+				shell,
+				turnId: input.turnId,
+				deadline: input.deadline,
+				signal: input.signal,
+				redact: input.redact,
+				sleep: input.sleep,
+			}),
+		),
 		input.reader
 			? turnSessionId
-			: (turnSessionId ?? restoredSession(input, home)),
-		issueClaudeCodeGrant(input.grantSecret, {
-			userId: input.userId,
-			sessionId: input.sessionId,
-			turnId: input.turnId,
-		}),
+			: (turnSessionId ??
+				turnSpan("claude:session", () => restoredSession(input, home))),
+		input.issueGrant
+			? turnSpan("claude:grant", input.issueGrant)
+			: issueClaudeCodeGrant(requiredGrantSecret(input.grantSecret), {
+					userId: input.userId,
+					sessionId: input.sessionId,
+					turnId: input.turnId,
+				}),
 	]);
+	await checking;
 	if (sdk === "pending") return { pending: true };
-	const prompt = claudeCodePrompt(input.messages, Boolean(resumeId));
-	if (!prompt.trim()) return null;
+	const request = claudeCodePrompt(input.messages, Boolean(resumeId));
+	if (!request.trim()) return null;
+	// A resumed session carries its earlier answers, which may still say "gh is
+	// not logged in"; the newest message is what the model weighs most.
+	const prompt =
+		resumeId && !input.reader && !input.ySquared
+			? `${PULL_REQUEST_REMINDER(input.pullRequestNote)}\n\n${request}`
+			: request;
 	input.addRedaction?.(grant);
 	const boxTools =
 		input.remote && input.boxTools && !input.reader
-			? await prepareBoxTools(input, home)
+			? await turnSpan("claude:box-tools-prepare", () =>
+					prepareBoxTools(input, home),
+				)
 			: null;
 	const inputs = input.reader
 		? `${readerScratchDirectory(input.sessionId)}/claude-${input.turnId}-${run}`
@@ -1182,6 +1273,9 @@ async function launchRun(
 				input.reader,
 				input.remote,
 				input.ySquared,
+				input.pullRequestNote,
+				input.secretsLine,
+				input.delegation,
 			),
 		},
 		{ path: `${runDirectory}/prompt`, contents: prompt },
@@ -1245,21 +1339,27 @@ set -a; . ${quote(`${inputs}/env`)}; set +a
 exec ${argv.map(quote).join(" ")} </dev/null`;
 	let command = cli;
 	if (input.reader) {
-		await writeFilesThenRun(shell, runDirectory, inputFiles, null);
-		await input.prepareReader?.();
+		await turnSpan("claude:reader-settings-write", () =>
+			writeFilesThenRun(shell, runDirectory, inputFiles, null),
+		);
+		const prepareReader = input.prepareReader;
+		if (prepareReader)
+			await turnSpan("claude:reader-prepare", () => prepareReader.call(input));
 		// The reader cannot read the builder's 0600 files: hand it copies.
 		const owner = `${READER_LINUX_USER}:${READER_LINUX_USER}`;
-		await checked(
-			shell,
-			[
-				`sudo -n install -d -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0700 ${quote(inputs)} ${quote(configDirectory)}`,
-				...RUN_INPUTS.map(
-					(name) =>
-						`sudo -n install -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0600 ${quote(`${runDirectory}/${name}`)} ${quote(`${inputs}/${name}`)}`,
-				),
-				`sudo -n chown ${owner} ${quote(inputs)}`,
-			].join(" && "),
-			"could not hand its input to the read-only subagent.",
+		await turnSpan("claude:reader-settings-handoff", () =>
+			checked(
+				shell,
+				[
+					`sudo -n install -d -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0700 ${quote(inputs)} ${quote(configDirectory)}`,
+					...RUN_INPUTS.map(
+						(name) =>
+							`sudo -n install -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0600 ${quote(`${runDirectory}/${name}`)} ${quote(`${inputs}/${name}`)}`,
+					),
+					`sudo -n chown ${owner} ${quote(inputs)}`,
+				].join(" && "),
+				"could not hand its input to the read-only subagent.",
+			),
 		);
 		command = readerNetworkedCommand(input.sessionId, cli);
 	}
@@ -1279,8 +1379,13 @@ exec ${argv.map(quote).join(" ")} </dev/null`;
 	// The builder's inputs and the launch go out together; the reader's
 	// were written above, before they were handed over.
 	if (input.reader)
-		await checked(shell, launch, "Claude Code could not be started.");
-	else await writeFilesThenRun(shell, runDirectory, inputFiles, launch);
+		await turnSpan("claude:launch", () =>
+			checked(shell, launch, "Claude Code could not be started."),
+		);
+	else
+		await turnSpan("claude:launch", () =>
+			writeFilesThenRun(shell, runDirectory, inputFiles, launch),
+		);
 	return { run };
 }
 
@@ -1299,18 +1404,28 @@ async function restoredSession(
 	input: ClaudeCodeStepInput,
 	home: string,
 ): Promise<string | null> {
-	const record = await input.store.readSession().catch(() => null);
+	const record = await turnSpan("claude:session-record", () =>
+		input.store.readSession().catch(() => null),
+	);
 	if (!record) return null;
 	const path = transcriptPath(home, input.cwd, record.claudeSessionId);
-	const present = await input.shell(`test -s ${quote(path)}`, 15_000);
+	const present = await turnSpan("claude:session-probe", () =>
+		input.shell(`test -s ${quote(path)}`, 15_000),
+	);
 	if (present.exitCode === 0) return record.claudeSessionId;
 	if (!record.transcriptPath) return null;
 	try {
 		if (isDirectTranscriptPath(record.transcriptPath)) {
-			await restoreDirectTranscript(input, home, record.transcriptPath, path);
+			const transcript = record.transcriptPath;
+			await turnSpan("claude:session-restore-direct", () =>
+				restoreDirectTranscript(input, home, transcript, path),
+			);
 			return record.claudeSessionId;
 		}
-		const text = await input.store.downloadTranscript(record.transcriptPath);
+		const transcript = record.transcriptPath;
+		const text = await turnSpan("claude:session-download", () =>
+			input.store.downloadTranscript(transcript),
+		);
 		await checked(
 			input.shell,
 			`umask 077; mkdir -p ${quote(path.slice(0, path.lastIndexOf("/")))}`,

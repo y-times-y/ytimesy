@@ -1,5 +1,10 @@
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { isUserRequestMessage } from "#/domain/api-conversation";
+import {
+	CoordinationFailure,
+	TURN_COORDINATION_RENEW_EVERY_MS,
+	type TurnControlAction,
+} from "#/domain/conversation-turn-control";
 import { attachedMemory, withMemoryParts } from "#/domain/memory-repo";
 import {
 	type PeerInboxRow,
@@ -11,15 +16,28 @@ import type {
 	BoxPortArgs,
 	BoxPortOp,
 	SubagentPortDep,
+	YSquaredPortDep,
 } from "#/domain/turn-box-protocol";
-import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
+import {
+	TURN_BOX_RENEW_EVERY_MS,
+	TurnBoxPortForbidden,
+} from "#/domain/turn-box-protocol";
 import { subscriptionErrorOf } from "#/domain/turn-box-subscription";
 import type { CodexSelection } from "../adapters/codex-subscription-runtime";
+import type { LimitRotation } from "../adapters/subscription-accounts";
+import type { YSquaredCrewClient } from "../adapters/y-squared-crew-client";
+import type { MachineGitStep } from "../services/machine-git";
 import type { McpCatalogEntry } from "../services/mcp-tools";
+import type { RemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { SubagentToolDeps } from "../services/subagent-tools";
-import type { TurnMemory } from "../services/turn-memory";
+import type { SubagentMemory, TurnMemory } from "../services/turn-memory";
+import type { YSquaredToolDeps } from "../services/y-squared-tools";
 import type { TurnBoxTurnSession } from "./turn-box-client";
-import { type TurnPorts, TurnPortUnavailable } from "./turn-ports";
+import {
+	TurnPortFailed,
+	type TurnPorts,
+	TurnPortUnavailable,
+} from "./turn-ports";
 
 /**
  * The turn runner box's `TurnPorts` (docs/turn-runner-boxes.md): every
@@ -40,7 +58,6 @@ export const BOX_PORTS_UNAVAILABLE = [
 	"recordTurnBoxToolIdentity",
 	"clearTurnBoxToolIdentity",
 	"pinnedClaudeRunner",
-	"claudeSubscriptionStatus",
 	// Harness evaluation runs stay in Durable Objects.
 	"evaluationRunForTask",
 	"assertEvaluationActive",
@@ -56,8 +73,17 @@ export type BoxTurnPorts = TurnPorts & {
 };
 
 const ANALYTICS_BATCH = 20;
-/** The edge confirmed the lease this recently (a renewal, or a checkpoint's own): no renewal request. */
-const RENEW_SKIP_MS = 5_000;
+/** One attempt at a call on the chat's lock; the attempts together stay inside its lease. */
+export const COORDINATION_PORT_TIMEOUT_MS = 6_000;
+export const COORDINATION_PORT_ATTEMPTS = 3;
+const COORDINATION_PORT_BACKOFF_MS = [300, 1_000];
+/**
+ * The edge confirmed the lease this recently (a renewal, or a checkpoint's
+ * own): no renewal request. Postgres' lease lasts 45 s, so this keeps two
+ * renewals inside it; a renewal is an HTTP request to the Worker, not a
+ * socket message, so it never wakes the chat's Durable Object.
+ */
+const RENEW_SKIP_MS = TURN_BOX_RENEW_EVERY_MS;
 /** An empty peer inbox is read again after this long. */
 const INBOX_RECHECK_MS = 10_000;
 
@@ -99,8 +125,72 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		return loading;
 	};
 	let coordinated = false;
+	/** When this box last acquired or renewed the chat's coordination lease. */
+	let coordinationRefreshedAt = 0;
 	let inboxEmptyAt = Number.NEGATIVE_INFINITY;
 	let savedDirectory: string | undefined;
+	/**
+	 * The chat's lock through the edge. An edge answer of 5xx or 429 (the
+	 * edge or the chat's object restarting for a deploy) is the same
+	 * retryable CoordinationFailure the chat's object reports, so a turn that
+	 * has not started waits it out instead of failing (2026-11-21: a box turn
+	 * failed on "Turn port coordinateTurn failed (503)").
+	 */
+	const coordinateTurn = async (action: TurnControlAction) => {
+		// One slow answer never ends the turn: each call is tried a few times
+		// (all of them repeat safely under one lease), the whole inside the
+		// room's lease. A call that hung held the next renewals back until
+		// the lease lapsed and the turn was stopped; one that timed out once
+		// and was never repeated killed two healthy turns (2026-11-24).
+		let failure: CoordinationFailure | undefined;
+		for (let attempt = 1; attempt <= COORDINATION_PORT_ATTEMPTS; attempt++) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				return await Promise.race([
+					call<boolean>("coordinateTurn", { action }),
+					new Promise<never>((_, reject) => {
+						timer = setTimeout(
+							() =>
+								reject(
+									new CoordinationFailure(
+										action,
+										{ kind: "transport", category: "timeout" },
+										attempt,
+									),
+								),
+							COORDINATION_PORT_TIMEOUT_MS,
+						);
+					}),
+				]);
+			} catch (error) {
+				failure =
+					error instanceof CoordinationFailure
+						? error
+						: error instanceof TurnPortFailed &&
+								(error.status === 429 || error.status >= 500)
+							? new CoordinationFailure(
+									action,
+									{ kind: "http", status: error.status },
+									attempt,
+								)
+							: error instanceof TypeError
+								? new CoordinationFailure(
+										action,
+										{ kind: "transport", category: "network" },
+										attempt,
+									)
+								: undefined;
+				if (!failure) throw error;
+				if (attempt < COORDINATION_PORT_ATTEMPTS)
+					await new Promise((resolve) =>
+						setTimeout(resolve, COORDINATION_PORT_BACKOFF_MS[attempt - 1]),
+					);
+			} finally {
+				clearTimeout(timer);
+			}
+		}
+		throw failure;
+	};
 	const sdk = session.modelSdkSettings();
 	const adapters = session.adapters();
 
@@ -132,16 +222,36 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		},
 		// Acquired once per turn; the box's socket and its lease renewals keep
 		// the turn tied to the room. A renewal is still sent (the room's lease
-		// is 30 s), a release once at the end.
+		// is TURN_COORDINATION_LEASE_MS), a release once at the end.
 		coordinateConversationTurn: async (action) => {
 			if (action === "acquire") {
-				if (coordinated) return true;
-				const held = await call<boolean>("coordinateTurn", { action });
+				// A later step of the same turn holds the lease already; it is
+				// refreshed here (a step's own renewal only starts after
+				// TURN_COORDINATION_RENEW_EVERY_MS, so steps shorter than that
+				// once let a 30 s lease lapse mid-turn: a helper was stopped,
+				// 2026-11-22). Refreshed at half that period, so the gap
+				// between two refreshes stays well inside the lease.
+				if (coordinated) {
+					if (
+						Date.now() - coordinationRefreshedAt <
+						TURN_COORDINATION_RENEW_EVERY_MS / 2
+					)
+						return true;
+					const held = await coordinateTurn("renew");
+					coordinated = held !== false;
+					if (coordinated) coordinationRefreshedAt = Date.now();
+					return held;
+				}
+				const held = await coordinateTurn(action);
 				coordinated = held !== false;
+				if (coordinated) coordinationRefreshedAt = Date.now();
 				return held;
 			}
 			if (action === "release") coordinated = false;
-			return call("coordinateTurn", { action });
+			const answer = await coordinateTurn(action);
+			if (action === "renew" && answer !== false)
+				coordinationRefreshedAt = Date.now();
+			return answer;
 		},
 
 		agentSessionMetadataForOwner: async (userId, sessionId) => {
@@ -382,17 +492,28 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// - a push card answered while the turn runs gets no notice from a
 		//   box (the edge-written push tools do not exist yet either);
 		// - the workspace is prepared by the edge's vm/ensure (box-runner
-		//   installs boxApiTurnWorkspace; this placeholder refuses).
+		//   installs boxTurnWorkspace; this placeholder refuses).
 		subagentToolDeps: boxSubagentToolDeps(call),
-		subagentStepDeps: {
-			recordStep: (sessionId) =>
-				call("subagent", { dep: "recordStep", args: [sessionId] }),
-			descendantUsage: (userId, parentSessionId) =>
-				call("subagent", {
-					dep: "descendantUsage",
-					args: [userId, parentSessionId],
+		savedCanvasRevision: (title) => call<number>("canvasRevision", { title }),
+		machineGit: () => boxMachineGit(call),
+		claudeBox: boxClaudeHost(session, call),
+		ySquaredToolDeps: boxYSquaredToolDeps(call),
+		// The edge reads from the grant's own user, project and chat.
+		peerThreadSend: ({ id, text, mode }) =>
+			call<string>("peerSend", { id, text, mode }),
+		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
+		planFailover: (input) => call("planFailover", input),
+		helperStepDeps: {
+			recordStep: async () =>
+				call<{ steps: number; budget: never }>("helperStep", {
+					op: "record",
 				}),
+			descendantUsage: async () =>
+				call<never[]>("helperStep", { op: "descendantUsage" }),
 		},
+		helperReportsAtSettle: true,
+		remoteTool: (name, input, cwd) =>
+			call("remoteTool", { tool: name, input, ...(cwd ? { cwd } : {}) }),
 		// The edge lists the turn's MCP tools once and makes each call.
 		mcpTools: async () => {
 			// As in the Durable Object, MCP never fails a turn: a listing the
@@ -439,8 +560,28 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			ownSession(owner.id);
 			return boxTurnMemory(call, options);
 		}) as unknown as TurnPorts["turnMemory"],
-		subagentMemory: async () => null,
-		withPushResultNotices: async () => null,
+		// A helper's read-only memory: run by the edge (helperMemory port).
+		subagentMemory: (async (
+			owner: { readonly id: string; readonly userId: string },
+			options: { readonly wording?: string } = {},
+		) => {
+			ownUser(owner.userId);
+			ownSession(owner.id);
+			return boxHelperMemory(call, options);
+		}) as unknown as TurnPorts["subagentMemory"],
+		// Push cards answered meanwhile: claimed through the edge, once each.
+		withPushResultNotices: (async (input: never) => {
+			const { withPushResultNotices } = await import(
+				"../services/push-approval"
+			);
+			return withPushResultNotices(input, {
+				claimUnnoticed: (async (userId: string, sessionId: string) => {
+					ownUser(userId);
+					ownSession(sessionId);
+					return call("pushNotices", {});
+				}) as never,
+			});
+		}) as unknown as TurnPorts["withPushResultNotices"],
 		deferredApiTurnWorkspace: unavailable("deferredApiTurnWorkspace"),
 
 		// Post-settle work the edge does at finalize (adapters/turn-box-after-settle.ts):
@@ -488,7 +629,9 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		recordTurnBoxToolIdentity: unavailable("recordTurnBoxToolIdentity"),
 		clearTurnBoxToolIdentity: unavailable("clearTurnBoxToolIdentity"),
 		pinnedClaudeRunner: unavailable("pinnedClaudeRunner"),
-		claudeSubscriptionStatus: unavailable("claudeSubscriptionStatus"),
+		// A Claude Code turn on a box: the plan's status, read by the edge.
+		claudeSubscriptionStatus: (async () =>
+			call("claude", { op: "subscription" })) as never,
 		// Codex subscription turns run on a box (the edge holds the tokens):
 		// the sign-in check is asked once per turn, and there is no catalog
 		// to warm here (the edge reads it when the model is chosen).
@@ -496,6 +639,21 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			once("codex-auth", () =>
 				call<boolean>("codexAuth", {}),
 			)) as unknown as TurnPorts["hasManagedCodexAuth"],
+		// The edge picks and switches the subscription account (it holds the
+		// logins); the owner and chat come from the turn, not from this call.
+		subscriptionAccounts: {
+			prepare: (provider) =>
+				call<{ label: string; switched: boolean } | null>(
+					"subscriptionAccount",
+					{ action: "prepare", provider },
+				),
+			rotate: (provider, _turn, reportedResetAt) =>
+				call<LimitRotation>("subscriptionAccount", {
+					action: "rotate",
+					provider,
+					reportedResetAt,
+				}),
+		},
 		warmCodexSubscriptionCatalog: (() =>
 			undefined) as unknown as TurnPorts["warmCodexSubscriptionCatalog"],
 		evaluationRunForTask: unavailable("evaluationRunForTask"),
@@ -654,7 +812,12 @@ export async function boxTurnMemory(
 		} | null>("parts", {
 			messages: [...shown, request],
 			items: items.filter((item) => item.kind === "userMessage"),
-			cwd: (await workspace()).cwd,
+			// The checkout may not be ready on a first request: the edge then
+			// skips the missing-path marks, as the Durable Object does.
+			...(await workspace().then(
+				(ready) => ({ cwd: ready.cwd }),
+				() => ({}),
+			)),
 		});
 		return found ? { at, parts: found.parts, recall: found.recall } : null;
 	};
@@ -672,12 +835,14 @@ export async function boxTurnMemory(
 			}
 		},
 		vmTokens: () => tokens,
+		// After finalize the box's port calls are no longer lease-checked, so
+		// the edge releases the clone's token when the turn settles
+		// (turn-box-edge-work.ts); a release earlier in the turn is tried here.
 		releaseVm: async (workspace) => {
 			const scrub = tokens.length > 0;
 			tokens.length = 0;
-			await quiet(
-				memory("releaseVm", { vm: workspace?.vm ?? null, scrub }),
-				null,
+			await memory("releaseVm", { vm: workspace?.vm ?? null, scrub }).catch(
+				() => undefined,
 			);
 		},
 		memoryParts: (messages, items, workspace) =>
@@ -709,5 +874,231 @@ export async function boxTurnMemory(
 		// The save hook runs after finalize, where the box's port calls are no
 		// longer lease-checked: the edge queues it then (turn-box-edge-work.ts).
 		afterTurn: async () => undefined,
+	};
+}
+
+/** The chat's tool-call receipts through the edge (registered by box-runner.ts for the running turn's chat). */
+export function boxCommandReceipts(
+	port: (op: string, args: Record<string, unknown>) => Promise<unknown>,
+): RemoteCommandReceipts {
+	return {
+		claim: async (requestId) =>
+			(await port("claim", { requestId })) as Awaited<
+				ReturnType<RemoteCommandReceipts["claim"]>
+			>,
+		complete: async (response) => {
+			await port("complete", { response });
+		},
+		renew: async (requestId) => {
+			await port("renew", { requestId });
+		},
+		retained: async (requestIds) =>
+			new Map(
+				(await port("retained", { requestIds: [...requestIds] })) as [
+					string,
+					unknown,
+				][],
+			),
+	};
+}
+
+/**
+ * Plain git on the VM for a turn on a box: the edge mints and sets up the
+ * step's git proxy token (`machineGit` port, turn-box-machine-git-port.ts)
+ * and answers it for redaction. Never fails a turn. A release after
+ * finalize is refused (no lease); the edge releases when the turn settles.
+ */
+export function boxMachineGit(
+	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
+): MachineGitStep {
+	/** Whether this step set git up: a step that did not has nothing to release. */
+	let prepared = false;
+	return {
+		prepareVm: async (workspace, beforeVm) => {
+			prepared = true;
+			const minted = await call<{ tokens: string[] } | null>("machineGit", {
+				op: "prepareVm",
+				vm: workspace.vm,
+			}).catch(() => null);
+			for (const token of minted?.tokens ?? []) beforeVm?.(token);
+		},
+		releaseVm: async (workspace) => {
+			if (!prepared) return;
+			prepared = false;
+			await call("machineGit", {
+				op: "releaseVm",
+				vm: workspace?.vm ?? null,
+			}).catch(() => undefined);
+		},
+	};
+}
+
+/**
+ * The super agent's (Y²) tool operations on a box (docs/turn-runner-boxes.md,
+ * "The super agent and helpers on a box"): the tools run here; each read,
+ * crew call, send or stop is one `ySquared` port call, checked by the edge
+ * against this turn's own Y² chat and project. Machines are never sent (the
+ * edge uses its own); `now` stays local.
+ */
+export function boxYSquaredToolDeps(
+	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
+): Partial<YSquaredToolDeps> {
+	const dep = <T>(name: YSquaredPortDep, ...args: unknown[]) =>
+		call<T>("ySquared", { dep: name, args });
+	const crew: YSquaredCrewClient = {
+		list: () => dep("crewList"),
+		thread: (sessionId) => dep("crewThread", sessionId),
+		reconcile: async (rows) => {
+			await dep("crewReconcile", [...rows]);
+		},
+		noteY2Sent: async (sessionId) => {
+			await dep("crewNoteY2Sent", sessionId);
+		},
+		noteWaiting: async () => undefined,
+		schedule: (input, _target) => dep("crewSchedule", input),
+	};
+	return {
+		list: (userId, projectId) => dep("list", userId, projectId),
+		metadata: (userId, sessionId) => dep("metadata", userId, sessionId),
+		outcome: (userId, sessionId) => dep("outcome", userId, sessionId),
+		canvas: (userId, sessionId, title) =>
+			dep("canvas", userId, sessionId, title),
+		download: (userId, sessionId, id) => dep("download", userId, sessionId, id),
+		send: (_machines, scope, input) => dep("send", scope, input),
+		stop: (_machines, scope) => dep("stop", scope),
+		archive: async (userId, sessionId) => {
+			await dep("archive", userId, sessionId);
+		},
+		prOpen: (userId, projectId, url) => dep("prOpen", userId, projectId, url),
+		threadExtras: (userId, projectId, ids) =>
+			dep("threadExtras", userId, projectId, [...ids]),
+		logDecisions: async (userId, projectId, rows) => {
+			await dep("logDecisions", userId, projectId, [...rows]);
+		},
+		models: (userId, projectId) => dep("models", userId, projectId),
+		setModel: (change) => dep("setModel", change),
+		// A crew answers through the edge; one that is missing there answers null.
+		crew: () => crew,
+	};
+}
+
+/**
+ * A helper's read-only memory on a box: the edge says whether there is any,
+ * runs its two read tools and gives the parts the current request gets.
+ * Never fails a turn: a failed call reads as no memory, no hits.
+ */
+export async function boxHelperMemory(
+	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
+	options: { readonly wording?: string },
+): Promise<SubagentMemory | null> {
+	const base = options.wording ? { wording: options.wording } : {};
+	const available = await call<boolean>("helperMemory", {
+		...base,
+		op: "available",
+	}).catch(() => false);
+	if (!available) return null;
+	// The tools' names, descriptions and schemas; their work is the edge's.
+	const { memoryReadTools } = await import("../services/memory-read-tools");
+	const shapes = memoryReadTools(() => ({}), {
+		search: "search_memory",
+		read: "read_memory",
+	});
+	const tools: ToolSet = Object.fromEntries(
+		Object.entries(shapes).map(([name, shape]) => [
+			name,
+			{
+				...shape,
+				execute: async (input: unknown) =>
+					call<string>("helperMemory", {
+						...base,
+						op: "tool",
+						tool: name,
+						input,
+					}).catch(() => "Memory is unavailable right now."),
+			},
+		]),
+	);
+	return {
+		tools,
+		attach: async (messages, items) => {
+			const unchanged = { messages, recall: null };
+			const found = await call<Awaited<
+				ReturnType<SubagentMemory["attach"]>
+			> | null>("helperMemory", {
+				...base,
+				op: "attach",
+				messages,
+				items: [...items],
+			}).catch(() => null);
+			return found ?? unchanged;
+		},
+	};
+}
+
+/**
+ * A Claude Code turn's step on this box (docs/turn-runner-boxes.md, "Claude
+ * Code on a box"): every runner command, the run's grant and the chat's
+ * Claude session go through the edge's `claude` port; the run's MCP calls
+ * come over the turn's socket.
+ */
+function boxClaudeHost(
+	session: TurnBoxTurnSession,
+	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
+): NonNullable<TurnPorts["claudeBox"]> {
+	const claude = <T>(args: BoxPortArgs<"claude">) => call<T>("claude", args);
+	return {
+		runner: async (facts) => {
+			const chosen = await claude<{ baseUrl: string } | null>({
+				op: "runner",
+				...facts,
+			});
+			return chosen ? { baseUrl: chosen.baseUrl } : null;
+		},
+		host: {
+			edgeOrigin: session.edgeOrigin(),
+			machine: (runner) => ({
+				shell: (command, timeoutMs) =>
+					claude<{ exitCode: number; stdout: string; stderr: string }>({
+						op: "exec",
+						baseUrl: runner.baseUrl,
+						command,
+						timeoutMs: Math.min(timeoutMs, 15 * 60_000),
+					}),
+				writeFile: async (path, contents) => {
+					await claude({
+						op: "write",
+						baseUrl: runner.baseUrl,
+						path,
+						contents,
+					});
+				},
+				readFile: async (path) =>
+					(
+						await claude<{ contents: string | null }>({
+							op: "read",
+							baseUrl: runner.baseUrl,
+							path,
+						})
+					).contents,
+			}),
+			diskShare: (runner) =>
+				claude<number | null>({ op: "disk", baseUrl: runner.baseUrl }).catch(
+					() => null,
+				),
+			issueGrant: () => claude<string>({ op: "grant" }),
+			store: {
+				readSession: () => claude({ op: "sessionRead" }),
+				saveSession: async (record) => {
+					await claude({ op: "sessionSave", record });
+				},
+				uploadTranscript: (claudeSessionId, text) =>
+					claude<string>({ op: "transcriptUpload", claudeSessionId, text }),
+				downloadTranscript: (path) =>
+					claude<string>({ op: "transcriptDownload", path }),
+				subscriptionStatus: () => claude({ op: "subscription" }),
+			},
+			relay: (handler) => session.claudeRelay(handler),
+			publishTools: (definitions) => session.publishClaudeTools(definitions),
+		},
 	};
 }

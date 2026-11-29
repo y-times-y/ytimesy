@@ -166,8 +166,8 @@ button:enabled:active {
 	color: #111;
 }
 .workspace-shell {
-	min-height: 100dvh;
-	height: 100dvh;
+	min-height: calc(100dvh - var(--consent-banner-height, 0px));
+	height: calc(100dvh - var(--consent-banner-height, 0px));
 	display: grid;
 	position: relative;
 	--sidebar-width: 260px;
@@ -698,8 +698,16 @@ button:enabled:active {
 }
 .sidebar-section-actions {
 	display: flex;
+	flex: 0 0 auto;
 	align-items: center;
 	gap: 2px;
+	/* The last button's icon lines up with the right edge of the rows below. */
+	margin-left: auto;
+	margin-right: -8px;
+}
+.sidebar-section-header .sidebar-section-title {
+	flex: 1 1 auto;
+	min-width: 0;
 }
 .sidebar-section-add {
 	display: grid;
@@ -1464,21 +1472,23 @@ a.session-title-meta:focus-visible {
 }
 .welcome-panel:not([data-layout="chat"]) {
 	justify-content: center;
+	/* Taller than the space left (a phone, the cookie banner): scroll, never clip. */
+	overflow-y: auto;
 }
 .welcome-panel:not([data-layout="chat"]) .welcome-content {
-	flex: 1;
+	flex: 1 0 auto;
 	justify-content: center;
 	max-width: 640px;
 	padding: 32px 24px 48px;
 }
 .welcome-panel[data-layout="chat"] .welcome-content {
-	--chat-gutter: 12px;
+	--chat-gutter: var(--composer-gutter, 12px);
 	flex: 1;
 	min-height: 0;
 	height: 100%;
 	max-width: none;
 	justify-content: stretch;
-	padding: 0 var(--chat-gutter) 8px;
+	padding: 0 var(--chat-gutter) var(--composer-bottom, 8px);
 }
 
 .workspace-inspector {
@@ -2287,7 +2297,7 @@ a.session-title-meta:focus-visible {
 }
 @media (max-width: 1000px) {
 	.welcome-panel {
-		min-height: calc(100dvh - 76px);
+		min-height: calc(100dvh - 76px - var(--consent-banner-height, 0px));
 	}
 	.inspector-empty {
 		padding: 30px;
@@ -2559,7 +2569,7 @@ a.session-title-meta:focus-visible {
 }
 @media (max-width: 600px), (max-width: 900px) and (max-height: 500px) {
 	.workspace-shell {
-		height: 100dvh;
+		height: calc(100dvh - var(--consent-banner-height, 0px));
 		min-height: 0;
 		padding: max(6px, env(safe-area-inset-top))
 			max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom))
@@ -4672,7 +4682,7 @@ a.session-title-meta:focus-visible {
 
 .settings-usage-warning {
 	margin: 8px 0 0;
-	color: #fca5a5;
+	color: #ededed;
 	font-size: 13px;
 }
 .usage-warning-banner {
@@ -4685,17 +4695,12 @@ a.session-title-meta:focus-visible {
 	gap: 12px;
 	max-width: min(440px, calc(100vw - 32px));
 	padding: 10px 12px;
-	border: 1px solid #3a2a12;
-	border-radius: 10px;
-	background: #1a1408;
-	color: #fcd34d;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--popover);
+	color: var(--popover-foreground);
 	font-size: 13px;
 	line-height: 1.4;
-}
-.usage-warning-banner[data-level="exhausted"] {
-	border-color: #4a1d1d;
-	background: #1c0d0d;
-	color: #fca5a5;
 }
 .usage-warning-banner p {
 	margin: 0;
@@ -4709,6 +4714,87 @@ a.session-title-meta:focus-visible {
 	color: #ededed;
 	font-size: 12px;
 	cursor: pointer;
+}
+
+.usage-warning-banner.referral-invite {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 8px;
+	width: min(440px, calc(100vw - 32px));
+}
+.referral-invite p {
+	margin: 0;
+}
+.referral-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.usage-warning-banner .referral-dismiss {
+	padding: 0 6px;
+	border: 0;
+	background: transparent;
+	color: #8f8f8f;
+	font-size: 18px;
+	line-height: 1;
+}
+.referral-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 4px;
+}
+.referral-link {
+	display: flex;
+	flex: 1 1 200px;
+	min-width: 0;
+	gap: 6px;
+}
+.referral-link input {
+	flex: 1;
+	min-width: 0;
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid #2a2a2a;
+	border-radius: 8px;
+	background: #0f0f0f;
+	color: #ededed;
+	font:
+		12px ui-monospace,
+		monospace;
+}
+.usage-warning-banner .referral-icon,
+.referral-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid #2a2a2a;
+	border-radius: 8px;
+	background: transparent;
+	color: #d6d6d6;
+	cursor: pointer;
+}
+.referral-x {
+	gap: 6px;
+}
+.referral-status {
+	min-width: 64px;
+	color: #8f8f8f;
+	font-size: 11px;
+}
+.referral-link-row .settings-row-text {
+	width: 100%;
+}
+.referral-note {
+	margin-top: 10px;
+}
+.referral-admin {
+	margin-top: 16px;
 }
 
 .network-domains {
@@ -5657,6 +5743,65 @@ details.environment-build[open] > summary .session-activity-chevron {
 .y-overview-heading[aria-expanded="false"] .y-overview-chevron {
 	transform: rotate(-90deg);
 }
+/* Inline answers under a Needs-you row (y-inbox-controls.tsx). */
+.y-inbox,
+.y-inbox-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 2px var(--list-row-pad-x) 8px 36px;
+}
+.y-inbox-actions {
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+}
+.y-inbox-button {
+	align-self: flex-start;
+	padding: 4px 10px;
+	border: 1px solid #ffffff22;
+	border-radius: 7px;
+	background: #1a1a1a;
+	color: var(--list-text);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.y-inbox-button[data-primary="true"] {
+	border-color: #e6e6e6;
+	background: #e6e6e6;
+	color: #111;
+}
+.y-inbox-button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+.y-inbox-note,
+.y-inbox-done,
+.y-inbox-error {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	padding: 2px var(--list-row-pad-x) 6px 36px;
+	color: var(--list-text-muted);
+	font-size: 12px;
+}
+.y-inbox-note {
+	padding-left: 0;
+}
+.y-inbox-error {
+	padding-left: 0;
+	color: #ff6764;
+}
+.y-inbox-link {
+	border: 0;
+	background: none;
+	color: var(--list-text);
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
+}
 .y-overview-rows {
 	margin: 0;
 	padding: 0;
@@ -5687,6 +5832,9 @@ details.environment-build[open] > summary .session-activity-chevron {
 	color: var(--list-icon-color);
 }
 .y-overview-row[data-status="needs-you"] .y-overview-icon {
+	color: var(--accent-blue);
+}
+.y-overview-row[data-status="needs-you"] .y-overview-icon .y-overview-failed {
 	color: #f87171;
 }
 .y-overview-row[data-status="pull-request"] .y-overview-icon {
@@ -5825,19 +5973,28 @@ details.environment-build[open] > summary .session-activity-chevron {
    or a pull request as a compact chip in running text, an event as one
    quiet centered line, and a thread's status as prose behind a small icon. Chips keep the reply's 13px text and 18px line, so a
    line with a chip is as tall as one without; the label sits on the text
-   baseline and a long thread title ends in an ellipsis instead of wrapping. */
+   baseline and a long thread title ends in an ellipsis instead of wrapping.
+   A chip never leaves its container (a message bubble, a narrow phone
+   column): it is a flex row that shrinks, the mark and the id keep their size
+   and the title takes what is left and ends in an ellipsis. */
 .reference-chip-label {
-	display: inline-block;
+	display: block;
+	flex: 0 1 auto;
+	min-width: 0;
 	max-width: 240px;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	vertical-align: top;
+	white-space: nowrap;
+}
+.reference-chip > .thread-mark,
+.reference-chip-icon {
+	align-self: flex-start;
 }
 .reference-chip-icon {
-	display: inline-block;
+	display: block;
+	flex: 0 0 auto;
 	margin-top: 2.5px;
 	margin-right: 4px;
-	vertical-align: top;
 }
 .session-event-icon {
 	flex-shrink: 0;
@@ -5845,8 +6002,13 @@ details.environment-build[open] > summary .session-activity-chevron {
 }
 .session-markdown a.reference-chip,
 .mention-text a.reference-chip {
-	display: inline-block;
+	display: inline-flex;
+	/* The id and the title share a text baseline, as they did inline. */
+	align-items: baseline;
+	box-sizing: border-box;
+	min-width: 0;
 	max-width: 100%;
+	overflow: hidden;
 	height: 18px;
 	padding: 0 5px;
 	border-radius: 5px;
@@ -5857,7 +6019,9 @@ details.environment-build[open] > summary .session-activity-chevron {
 	text-decoration: none;
 	white-space: nowrap;
 	overflow-wrap: normal;
-	vertical-align: baseline;
+	/* Not baseline: a box that clips takes its bottom edge for a baseline. The
+	   chip is as tall as the text's line, so top aligns it with the text. */
+	vertical-align: top;
 }
 .session-markdown a.reference-chip:hover,
 .mention-text a.reference-chip:hover {
@@ -6036,12 +6200,17 @@ details.environment-build[open] > summary .session-activity-chevron {
 }
 .reference-chip-group {
 	display: inline-flex;
+	min-width: 0;
 	max-width: 100%;
 	align-items: baseline;
 	gap: 1px;
 	vertical-align: baseline;
 }
+.reference-chip-group > a.reference-chip {
+	flex: 0 1 auto;
+}
 .reference-chip-id {
+	flex: 0 0 auto;
 	margin-right: 5px;
 	font-family: var(--font-mono, ui-monospace, monospace);
 	font-size: 11px;
@@ -6186,4 +6355,434 @@ details.environment-build[open] > summary .session-activity-chevron {
 /* The new-version notice owns the bottom-right corner; the usage banner steps above it. */
 body:has([data-new-version]) .usage-warning-banner {
 	bottom: 72px;
+}
+/* The Threads header's project filter: a quiet MenuSelect beside the + . */
+.sidebar-thread-filter {
+	max-width: 110px;
+	height: 22px;
+	margin: 0 2px 0 0;
+	padding: 0 2px 0 4px;
+	gap: 2px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--list-text-muted);
+	font-size: 11px;
+}
+.sidebar-thread-filter:hover,
+.sidebar-thread-filter:focus-visible,
+.sidebar-thread-filter[data-state="open"] {
+	background: #ffffff14;
+	color: #f2f2f2;
+}
+/* The Threads list's state groups: Needs you, Working, Recently finished. */
+.sidebar-thread-group + .sidebar-thread-group {
+	margin-top: 4px;
+}
+.sidebar-thread-group-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 6px 0 2px;
+	padding-inline: 8px;
+	color: var(--list-text-muted);
+	font: inherit;
+	font-size: 11px;
+	letter-spacing: 0.02em;
+}
+.sidebar-thread-group[data-group-name="needs-you"] .sidebar-thread-group-title {
+	color: var(--list-text-strong);
+}
+
+/* The project's setup as one calm card (setup-card.tsx): neutral while it
+   works, the "needs you" blue when the person must act, red only for a real
+   failure. Fits a 390 px phone: actions wrap, long reasons break. */
+.setup-card {
+	--setup-card-accent: rgba(255, 255, 255, 0.62);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 560px;
+	margin: 8px 0 12px;
+	padding: 12px 14px;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 12px;
+	background: rgba(255, 255, 255, 0.025);
+	color: rgba(255, 255, 255, 0.6);
+	font-size: 13px;
+	line-height: 1.45;
+}
+.setup-card[data-tone="needs-you"] {
+	--setup-card-accent: var(--accent-blue);
+	border-color: color-mix(in srgb, var(--accent-blue) 35%, transparent);
+}
+.setup-card[data-tone="failure"] {
+	--setup-card-accent: #ff6764;
+}
+.setup-card[data-state="ready"] {
+	--setup-card-accent: #40c977;
+}
+.setup-card-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.setup-card-icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--setup-card-accent);
+}
+.setup-card-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	color: rgba(255, 255, 255, 0.9);
+	font-size: 14px;
+	font-weight: 500;
+}
+.setup-card-meta {
+	flex: none;
+	font-size: 12px;
+	color: rgba(255, 255, 255, 0.45);
+}
+.setup-card-reason {
+	margin: 0;
+	color: rgba(255, 255, 255, 0.68);
+	overflow-wrap: anywhere;
+}
+.setup-card-error {
+	margin: 0;
+	color: #ff8a87;
+	overflow-wrap: anywhere;
+}
+.setup-card-progress {
+	display: flex;
+	gap: 14px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: 12px;
+	color: rgba(255, 255, 255, 0.35);
+}
+.setup-card-progress li::before {
+	content: "";
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 6px;
+	border-radius: 50%;
+	background: currentColor;
+	vertical-align: 1px;
+}
+.setup-card-progress li[data-done] {
+	color: rgba(255, 255, 255, 0.6);
+}
+.setup-card-progress li[data-current] {
+	color: rgba(255, 255, 255, 0.92);
+}
+.setup-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 2px;
+}
+.setup-card-actions button {
+	min-height: 36px;
+	padding: 0 14px;
+	border-radius: 8px;
+	font-size: 13px;
+	cursor: pointer;
+}
+.setup-card-primary {
+	border: 0;
+	background: #f2f2f2;
+	color: #0a0a0a;
+	font-weight: 500;
+}
+.setup-card-secondary {
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	background: transparent;
+	color: rgba(255, 255, 255, 0.78);
+}
+.setup-card-actions button:hover:not(:disabled) {
+	filter: brightness(1.12);
+}
+.setup-card-actions button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.setup-card-actions button:focus-visible,
+.setup-card-details > summary:focus-visible {
+	outline: 1px solid #929292;
+	outline-offset: 2px;
+}
+.setup-card-details > summary {
+	cursor: pointer;
+	color: rgba(255, 255, 255, 0.5);
+	font-size: 12px;
+}
+.setup-card-details[open] > summary {
+	margin-bottom: 6px;
+}
+.setup-card-details .environment-build-output {
+	margin-left: 0;
+}
+@media (max-width: 480px) {
+	.setup-card-actions button {
+		flex: 1 1 auto;
+	}
+}
+
+/* Several subscription accounts per provider (Settings > Models). */
+.account-provider {
+	margin-top: 20px;
+}
+.account-provider-head {
+	align-items: center;
+	color: #cfcfcf;
+	display: flex;
+	font-size: 12px;
+	font-weight: 550;
+	gap: 8px;
+	margin: 0 2px 6px;
+}
+.account-count {
+	color: #6f6f6f;
+	font-weight: 400;
+}
+.account-avatar {
+	align-items: center;
+	background: #ffffff0a;
+	border: 1px solid #ffffff1a;
+	border-radius: 50%;
+	color: #d4d4d4;
+	display: inline-flex;
+	flex: none;
+	font-size: 12px;
+	font-weight: 600;
+	height: 28px;
+	justify-content: center;
+	width: 28px;
+}
+.account-inuse {
+	border: 1px solid #ffffff24;
+	border-radius: 99px;
+	color: #a3a3a3;
+	font-size: 10.5px;
+	font-weight: 500;
+	margin-left: 8px;
+	padding: 0 6px;
+	vertical-align: 1px;
+}
+.account-actions {
+	gap: 8px;
+}
+.account-confirm {
+	color: #a3a3a3;
+	font-size: 12px;
+}
+.settings-badge[data-state="limited"]::before {
+	background: transparent;
+	border: 1px solid #8f8f8f;
+}
+.settings-badge[data-state="attention"] {
+	color: #ededed;
+}
+/* Settings is an overlay at z-index 200: its menus must open above it. */
+.recovery-menu.account-menu {
+	z-index: 300;
+}
+.account-menu-trigger {
+	align-items: center;
+	background: transparent;
+	border: 0;
+	border-radius: 6px;
+	color: #8a8a8a;
+	cursor: pointer;
+	display: inline-flex;
+	height: 28px;
+	justify-content: center;
+	width: 28px;
+}
+.account-menu-trigger:hover,
+.account-menu-trigger[data-state="open"] {
+	background: #ffffff0f;
+	color: #ededed;
+}
+.account-menu-trigger:focus-visible {
+	outline: 1px solid #ffffff4d;
+}
+.account-rename {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+}
+.account-add-row {
+	min-height: 44px;
+}
+.account-add {
+	align-items: center;
+	background: transparent;
+	border: 0;
+	color: #9a9a9a;
+	cursor: pointer;
+	display: inline-flex;
+	font: inherit;
+	font-size: 13px;
+	gap: 8px;
+	padding: 0;
+}
+.account-add:hover {
+	color: #ededed;
+}
+.account-add-flow {
+	align-items: stretch;
+	flex-direction: column;
+	gap: 10px;
+}
+.account-add-flow input,
+.account-rename input {
+	background: #ffffff08;
+	border: 1px solid #ffffff24;
+	border-radius: 999px;
+	color: #ededed;
+	font: inherit;
+	font-size: 13px;
+	height: 32px;
+	min-width: 0;
+	outline: none;
+	padding: 0 12px;
+}
+.account-rename input {
+	flex: 1;
+}
+.account-add-flow input:focus,
+.account-rename input:focus {
+	border-color: #ffffff4d;
+}
+.account-add-form {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+}
+.account-add-form input {
+	flex: 1;
+}
+.account-add-hint {
+	color: #7a7a7a;
+	font-size: 12px;
+}
+.account-error {
+	color: #f87171;
+	font-size: 12px;
+	margin: 6px 2px 0;
+}
+.account-note {
+	color: #6f6f6f;
+	font-size: 12px;
+	margin: 12px 2px 0;
+}
+.account-row {
+	flex-direction: row;
+	flex-wrap: nowrap;
+}
+.account-row .settings-row-main {
+	flex: 1;
+	min-width: 0;
+}
+.account-actions {
+	flex: none;
+}
+@media (max-width: 600px) {
+	/* Two lines, the same for every row: name and usage, then status and options. */
+	.account-row {
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 6px 10px;
+	}
+	.account-row .settings-row-title,
+	.account-row .settings-row-meta {
+		white-space: normal;
+	}
+	.account-actions {
+		flex: 1 0 100%;
+		gap: 4px;
+		justify-content: space-between;
+		padding-left: 40px;
+	}
+	.account-add-form {
+		flex-wrap: wrap;
+	}
+	.account-add-form input {
+		flex-basis: 100%;
+	}
+}
+.account-pin {
+	align-items: center;
+	display: flex;
+	font-size: 12px;
+	gap: 8px;
+	padding: 6px 12px;
+}
+.account-pin span {
+	color: #8a8a8a;
+}
+.account-pin select {
+	background: #ffffff08;
+	border: 1px solid #ffffff1a;
+	border-radius: 8px;
+	color: #ededed;
+	font: inherit;
+	max-width: 15rem;
+	padding: 3px 8px;
+}
+
+/* One route's own error panel (features/app/app-status.tsx RouteError). */
+.route-error {
+	margin: 4rem auto;
+	max-width: 28rem;
+	padding: 1.25rem 1.5rem;
+	display: grid;
+	gap: 0.75rem;
+	border: 1px solid var(--border, rgb(128 128 128 / 0.3));
+	border-radius: 0.75rem;
+	text-align: center;
+}
+.route-error h2 {
+	font-size: 1rem;
+	font-weight: 600;
+}
+.route-error p {
+	color: var(--muted-foreground, rgb(128 128 128));
+	font-size: 0.875rem;
+}
+
+/* A message sent from this page that no server view holds yet (a few seconds). */
+.session-message-sending {
+	display: block;
+	margin-top: 0.25rem;
+	color: var(--muted-foreground, rgb(128 128 128));
+	font-size: 0.75rem;
+}
+
+/* The model button before the saved model is known: neutral, not a provider's mark. */
+.harness-select-skeleton {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	background: currentColor;
+	opacity: 0.12;
+}
+.harness-select-skeleton-label {
+	display: inline-block;
+	width: 72px;
+	height: 12px;
+	border-radius: 4px;
+	background: currentColor;
+	opacity: 0.12;
 }

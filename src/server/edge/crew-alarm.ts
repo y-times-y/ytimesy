@@ -1,3 +1,4 @@
+import type { ThreadProgress } from "../adapters/crew-facts";
 import type { SqliteYSquaredCrew } from "./y-squared-crew-store";
 
 /**
@@ -12,16 +13,46 @@ import type { SqliteYSquaredCrew } from "./y-squared-crew-store";
 export async function runCrewAlarm(input: {
 	store: SqliteYSquaredCrew;
 	now: number;
-	/** Resolves true when the wake was enqueued into Y²'s chat (idle: it starts; busy: it queues behind the running turn). */
+	/**
+	 * Resolves true when the wake was enqueued into Y²'s chat (idle: it starts;
+	 * busy: it queues behind the running turn), or \`{ skipped }\` when Y² is
+	 * dormant for this person (no connected model, a nearly full plan, the
+	 * daily cap): no model turn, no error, the wake's changes are dropped.
+	 */
 	enqueue: (
 		target: { userId: string; sessionId: string },
 		at: number,
 		body: string,
-	) => Promise<boolean>;
+		options?: { readonly queueBehind?: boolean },
+	) => Promise<
+		boolean | { readonly skipped: string } | { readonly held: "busy" }
+	>;
 	setAlarm: (at: number) => Promise<void>;
 	log: (line: string) => void;
+	/**
+	 * The real progress of threads whose stall clock ran out (one Postgres
+	 * read, only then). Absent (local development) or failing: the signal
+	 * keeps the crew's own clock, as before.
+	 */
+	progress?: (
+		userId: string,
+		sessionIds: readonly string[],
+	) => Promise<readonly ThreadProgress[]>;
 }) {
 	const { store, now } = input;
+	const checks = input.progress ? store.progressChecks(now) : [];
+	const owner = store.target()?.userId;
+	if (checks.length && owner && input.progress)
+		try {
+			store.applyProgress(checks, await input.progress(owner, checks), now);
+		} catch (error) {
+			input.log(
+				`crew.progress ${JSON.stringify({
+					checked: checks.length,
+					error: error instanceof Error ? error.message.slice(0, 200) : "error",
+				})}`,
+			);
+		}
 	const decided = store.takeWake(now);
 	const log = (extra: Record<string, unknown>) =>
 		input.log(
@@ -56,12 +87,36 @@ export async function runCrewAlarm(input: {
 	}
 	let failure: string | null = null;
 	try {
-		const sent = await input.enqueue(
+		let sent = await input.enqueue(
 			target,
 			decided.next.lastWakeAt,
 			decided.body,
 		);
-		if (sent) {
+		if (typeof sent === "object" && "held" in sent) {
+			// Y² is mid-turn and cannot take a steer: keep the changes and look
+			// again shortly (one batched wake once it is idle).
+			const held = store.holdWake(now);
+			if (held.retryAt !== null) {
+				log({ enqueued: false, held: "busy", retryAt: held.retryAt });
+				await input.setAlarm(held.retryAt);
+				return;
+			}
+			// Held long enough: queue behind the running turn.
+			sent = await input.enqueue(
+				target,
+				decided.next.lastWakeAt,
+				decided.body,
+				{ queueBehind: true },
+			);
+		}
+		if (typeof sent === "object" && "skipped" in sent) {
+			store.wakeSent(decided.eventsUpTo, decided.delivered, now);
+			log({ enqueued: false, skipped: sent.skipped });
+			const next = store.rearmAfterSend(now);
+			if (next !== null) await input.setAlarm(next);
+			return;
+		}
+		if (sent === true) {
 			store.wakeSent(decided.eventsUpTo, decided.delivered, now);
 			log({
 				enqueued: true,

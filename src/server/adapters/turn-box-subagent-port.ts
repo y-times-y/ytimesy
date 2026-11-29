@@ -219,7 +219,7 @@ export async function subagentPort(
 			const task = await ownChat(args[1]);
 			if (task.parentSessionId !== parent.id)
 				throw new TurnBoxPortForbidden(`${dep}:task`);
-			// No options cross JSON as null (an undefined array item).
+			// An omitted argument arrives as null: JSON turns undefined in an array into null.
 			const options = args[2] == null ? undefined : record(args[2], dep);
 			const reasoning =
 				typeof options?.reasoning === "string" ? options.reasoning : undefined;

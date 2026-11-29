@@ -9,6 +9,7 @@ import {
 import "streamdown/styles.css";
 import {
 	CodeBlock,
+	CodeBlockCopyButton,
 	type Components,
 	defaultRehypePlugins,
 	defaultUrlTransform,
@@ -20,6 +21,7 @@ import {
 	echoedTaskLength,
 	type MentionAgent,
 } from "#/domain/agent-mentions";
+import { ARTIFACT_FENCE, normalizeArtifactFences } from "#/domain/artifact";
 import { linkLabel } from "#/domain/link-label";
 import {
 	withoutDanglingMarker,
@@ -34,10 +36,12 @@ import {
 	sharedFileNames,
 	workspaceFileReference,
 } from "#/domain/workspace-file-mention";
+import { ArtifactBlock } from "../artifacts/artifact-block";
 import { AgentChip, AgentMentionContext } from "./agent-chip";
 import {
 	EventLine,
 	IssueChip,
+	NumberChip,
 	PullRequestChip,
 	ReferenceContext,
 	StatusParagraph,
@@ -49,9 +53,10 @@ import {
 	ISSUE_SCHEME,
 	isEventKind,
 	issueReference,
+	NUMBER_SCHEME,
+	numberReference,
 	PULL_REQUEST_SCHEME,
 	pullRequestReference,
-	referenceKey,
 	referenceSegments,
 	statusMarker,
 	THREAD_SCHEME,
@@ -80,6 +85,7 @@ function sanitizeKeepingReferences() {
 					THREAD_SCHEME,
 					PULL_REQUEST_SCHEME,
 					ISSUE_SCHEME,
+					NUMBER_SCHEME,
 				],
 			},
 		},
@@ -91,7 +97,7 @@ function sanitizeKeepingReferences() {
 const markdownPlugins = [defaultRehypePlugins.raw, sanitizeKeepingReferences()];
 
 const REFERENCE_LINK = new RegExp(
-	`^(${THREAD_SCHEME}|${PULL_REQUEST_SCHEME}|${ISSUE_SCHEME}):`,
+	`^(${THREAD_SCHEME}|${PULL_REQUEST_SCHEME}|${ISSUE_SCHEME}|${NUMBER_SCHEME}):`,
 	"i",
 );
 
@@ -224,7 +230,12 @@ function rehypeReferences(options: ReferenceOptions = {}) {
 							? [segment.pullRequest.url, segment.pullRequest.url]
 							: segment.kind === "issue"
 								? [segment.issue.url, issueName(segment.issue)]
-								: [`${THREAD_SCHEME}:${segment.id}`, segment.label];
+								: segment.kind === "number"
+									? [
+											`${NUMBER_SCHEME}:${issueName(segment.number)}`,
+											issueName(segment.number),
+										]
+									: [`${THREAD_SCHEME}:${segment.id}`, segment.label];
 					return {
 						type: "element",
 						tagName: "a",
@@ -262,12 +273,20 @@ export function withoutAgentNames(
 	return new Map([...threads].filter(([name]) => !own.has(name)));
 }
 
+export type MarkdownImage = {
+	readonly src: string;
+	readonly alt?: string;
+	readonly width?: string | number;
+	readonly height?: string | number;
+};
+
 export function AgentMarkdown({
 	text,
 	streaming = false,
 	fileChanges = [],
 	onOpenFile,
 	fileMentions = true,
+	renderImage,
 }: {
 	text: string;
 	streaming?: boolean;
@@ -275,6 +294,8 @@ export function AgentMarkdown({
 	onOpenFile?: (path: string) => void;
 	/** Off for text that is not about this workspace, such as GitHub comments. */
 	fileMentions?: boolean;
+	/** Draws a Markdown image itself (a file preview); otherwise images are links. */
+	renderImage?: (image: MarkdownImage) => ReactNode;
 }) {
 	const mentions = useContext(AgentMentionContext);
 	const agents = mentions?.agents;
@@ -302,7 +323,6 @@ export function AgentMarkdown({
 		() => withoutAgentNames(allThreads, agents),
 		[allThreads, agents],
 	);
-	const projectPullRequests = references?.pullRequests;
 	const rehypePlugins = useMemo<RehypePlugins>(
 		() => [
 			...markdownPlugins,
@@ -358,9 +378,16 @@ export function AgentMarkdown({
 						/>
 					);
 				}
+				const bare = numberReference(href);
+				if (bare)
+					return (
+						<NumberChip
+							number={bare}
+							label={label && label !== issueName(bare) ? children : undefined}
+						/>
+					);
 				const issue = issueReference(href);
 				if (issue) {
-					const asPullRequest = projectPullRequests?.has(referenceKey(issue));
 					const text =
 						label &&
 						label !== href &&
@@ -368,17 +395,7 @@ export function AgentMarkdown({
 						label !== issueName(issue)
 							? children
 							: undefined;
-					return asPullRequest ? (
-						<PullRequestChip
-							pullRequest={{
-								...issue,
-								url: `https://github.com/${issue.owner}/${issue.repo}/pull/${issue.number}`,
-							}}
-							label={text}
-						/>
-					) : (
-						<IssueChip issue={issue} label={text} />
-					);
+					return <IssueChip issue={issue} label={text} />;
 				}
 				const pullRequest = pullRequestReference(href);
 				if (pullRequest)
@@ -420,12 +437,18 @@ export function AgentMarkdown({
 					const agent = agentNameInCode(text, agentNames);
 					return (agent && agentChip(agent)) || <code>{children}</code>;
 				}
-				return (
-					<CodeBlock
-						code={text}
-						lineNumbers={false}
-						language={className?.replace(/^language-/, "") ?? "text"}
-					/>
+				const language = className?.replace(/^language-/, "") ?? "text";
+				const block = (
+					<CodeBlock code={text} lineNumbers={false} language={language}>
+						<CodeBlockCopyButton aria-label="Copy code" title="Copy code" />
+					</CodeBlock>
+				);
+				// An artifact block is typed JSON drawn as a card; one that is not
+				// valid (or still streaming in) never replaces the message's text.
+				return language === ARTIFACT_FENCE ? (
+					<ArtifactBlock source={text} streaming={streaming} fallback={block} />
+				) : (
+					block
 				);
 			},
 			div: ({ node: _node, children, ...props }) => {
@@ -448,7 +471,9 @@ export function AgentMarkdown({
 					(typeof name === "string" && agentChip(name)) || <span {...props} />
 				);
 			},
-			img: ({ src, alt }) => {
+			img: ({ src, alt, width, height }) => {
+				if (renderImage && typeof src === "string")
+					return renderImage({ src, alt, width, height });
 				const safe = safeExternalLink(
 					typeof src === "string" ? src : undefined,
 				);
@@ -470,7 +495,8 @@ export function AgentMarkdown({
 		onOpenAgent,
 		sharedNames,
 		allThreads,
-		projectPullRequests,
+		streaming,
+		renderImage,
 	]);
 	return (
 		<Streamdown
@@ -486,9 +512,11 @@ export function AgentMarkdown({
 			urlTransform={urlTransform}
 		>
 			{withEventLinesAsParagraphs(
-				streaming
-					? withoutDanglingMarker(withoutPullRequestBlock(text))
-					: withoutPullRequestBlock(text),
+				normalizeArtifactFences(
+					streaming
+						? withoutDanglingMarker(withoutPullRequestBlock(text))
+						: withoutPullRequestBlock(text),
+				),
 			)}
 		</Streamdown>
 	);

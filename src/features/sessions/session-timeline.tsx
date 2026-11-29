@@ -1,13 +1,22 @@
-import { ChevronRight, Clock3, LoaderCircle, X } from "lucide-react";
+import {
+	Check,
+	ChevronRight,
+	Clock3,
+	Copy,
+	LoaderCircle,
+	X,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import {
 	createContext,
 	memo,
 	useContext,
+	useEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
+import { toast } from "sonner";
 import { agentCall } from "#/domain/agent-call";
 import {
 	MAIN_MENTION_ID,
@@ -35,6 +44,7 @@ import {
 	childTaskAnchorId,
 	childTaskPublicItems,
 	startsTurn,
+	turnStartTiming,
 	withoutWakeTurnStarts,
 } from "#/domain/child-task-activity";
 import {
@@ -78,6 +88,7 @@ import {
 	type UserMessageItem,
 } from "#/domain/session-item";
 import { thoughtLabel } from "#/domain/thought-label";
+import { parsePeerMessage } from "#/domain/thread-peer";
 import {
 	commandsLabel,
 	explorationGroupIsLive,
@@ -151,6 +162,7 @@ import { ReplyMarkdown } from "./settled-markdown";
 import { ShellCommandCode } from "./shell-command-code";
 import { useSmoothText } from "./smooth-text";
 import { useStableActions, useStableCallback } from "./stable-callbacks";
+import { StartingTurn } from "./starting-turn";
 import { TodoList } from "./todo-list";
 import {
 	AgentCallView,
@@ -490,12 +502,21 @@ export function SessionTimeline({
 		addHelperStart(task);
 	for (const { task } of helperMarks.filter((mark) => mark.finish === null))
 		addHelperFinish(task);
-	if (showTurnWorking(items, turnStatus))
+	const lastItem = presented.at(-1);
+	const awaitingFirstActivity = !lastItem || startsTurn(lastItem);
+	if (showTurnWorking(presented, turnStatus))
 		add({
 			key: "working",
 			kind: "working",
 			estimate: 30,
-			content: (
+			content: awaitingFirstActivity ? (
+				<StartingTurn
+					key={lastItem?.id ?? "empty"}
+					startedAt={
+						lastItem ? turnStartTiming(lastItem)?.startedAt : undefined
+					}
+				/>
+			) : (
 				<p className="session-working session-shimmer">
 					{compactingContext(items) ? "Compacting context" : "Thinking"}
 				</p>
@@ -1225,7 +1246,7 @@ function SessionItemView({
 		? "session-activity-title session-shimmer"
 		: "session-activity-title";
 	switch (item.kind) {
-		case "userMessage":
+		case "userMessage": {
 			if (sender !== null) {
 				const message = steeringSender(item.text, sender);
 				return (
@@ -1272,15 +1293,37 @@ function SessionItemView({
 			}
 			// The setup's own request: one line and the build it ran after.
 			if (isSetupRequestMessage(item.text)) return <SetupRequestItem />;
+			const peer = parsePeerMessage(item.text);
+			if (peer)
+				return (
+					<div className="session-message" data-role="user" data-peer="true">
+						<span className="session-message-sender">
+							From thread {peer.from}
+						</span>
+						<p>
+							<MentionText text={peer.body} />
+						</p>
+					</div>
+				);
 			return (
-				<div className="session-message" data-role="user">
+				<div
+					className="session-message"
+					data-role="user"
+					data-sending={item.sending ? "true" : undefined}
+				>
 					<MessageAttachments attachments={item.attachments} />
 					<p>
 						<MentionText text={item.text} />
 					</p>
+					{item.sending ? (
+						<span className="session-message-sending" role="status">
+							Sending…
+						</span>
+					) : null}
 					{item.memory ? <MemoryRecallNote recall={item.memory} /> : null}
 				</div>
 			);
+		}
 		case "memorySave":
 			return <MemorySaveNote item={item} />;
 		case "agentMessage":
@@ -1722,6 +1765,23 @@ function SessionItemView({
 						{item.message}
 					</p>
 				);
+			if (item.startingMachine)
+				return (
+					<div
+						className="session-activity session-system-notice"
+						data-kind="starting-machine"
+						role="status"
+					>
+						<p>
+							<LoaderCircle
+								size={14}
+								className="workspace-status-spin"
+								aria-hidden="true"
+							/>
+							<span className="session-activity-title">{item.message}</span>
+						</p>
+					</div>
+				);
 			if (item.savingChanges)
 				return (
 					<div
@@ -1821,6 +1881,42 @@ function AgentReply({
 					/>
 				),
 			)}
+			{streaming || !text.trim() ? null : <CopyReplyButton text={text} />}
+		</div>
+	);
+}
+
+/** How long the copy button shows its check after a copy. */
+const COPIED_FOR_MS = 1500;
+
+/** Copies a finished reply's text (its Markdown) to the clipboard. */
+function CopyReplyButton({ text }: { text: string }) {
+	const [copied, setCopied] = useState(false);
+	useEffect(() => {
+		if (!copied) return;
+		const timer = setTimeout(() => setCopied(false), COPIED_FOR_MS);
+		return () => clearTimeout(timer);
+	}, [copied]);
+	return (
+		<div className="session-message-actions">
+			<button
+				type="button"
+				className="session-message-copy"
+				aria-label={copied ? "Copied" : "Copy reply"}
+				title={copied ? "Copied" : "Copy reply"}
+				onClick={() => {
+					navigator.clipboard.writeText(text).then(
+						() => setCopied(true),
+						() => toast.error("Couldn't copy to the clipboard."),
+					);
+				}}
+			>
+				{copied ? (
+					<Check aria-hidden size={14} />
+				) : (
+					<Copy aria-hidden size={14} />
+				)}
+			</button>
 		</div>
 	);
 }

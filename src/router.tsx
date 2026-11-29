@@ -1,5 +1,6 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 import { chatAddressInput, chatAddressOutput } from "./domain/chat-address";
+import { RouteError } from "./features/app/app-status";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
@@ -10,6 +11,8 @@ export function getRouter() {
 		scrollRestoration: true,
 		defaultPreload: "intent",
 		defaultPreloadStaleTime: 0,
+		// A failing route shows its own calm panel, not the whole-app screen.
+		defaultErrorComponent: RouteError,
 	});
 
 	return router;

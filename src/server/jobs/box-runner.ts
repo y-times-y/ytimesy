@@ -1,8 +1,24 @@
 import { hostname } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import { MAX_WORKFLOW_MODEL_STEPS } from "#/domain/model-workflow";
+import { TURN_BOX_CLAIM_WAIT_MS } from "#/domain/turn-box-protocol";
 import { configuredTurnExecutor } from "#/domain/turn-executor";
+import {
+	isEdgeOutage,
+	isTransientInfrastructureFailure,
+	shouldRetryStep,
+	stepRetryDelayMs,
+} from "#/domain/turn-interruption";
+import type { ApiTurn } from "../adapters/api-turns";
+import {
+	isCutConnection,
+	isPlatformRestart,
+} from "../adapters/freestyle/provider-retry";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
+import { provideCodeModeWasmModule } from "../services/code-mode-sandbox";
+import { registerRemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
 import { assertTurnBoxHoldsNoSecrets } from "./box-secrets-guard";
@@ -12,13 +28,13 @@ import {
 	TurnBoxIdentityRejected,
 	type TurnBoxTurnSession,
 } from "./turn-box-client";
-import { boxTurnPorts } from "./turn-box-ports";
+import { boxCommandReceipts, boxTurnPorts } from "./turn-box-ports";
 import {
 	type BoxWorkspaceMachines,
 	boxWorkspaceMachines,
 	turnBoxVmEdgeClient,
 } from "./turn-box-vm-machines";
-import { boxApiTurnWorkspace } from "./turn-box-workspace";
+import { boxTurnWorkspace } from "./turn-box-workspace";
 import { TurnDispatcher } from "./turn-dispatcher";
 
 /**
@@ -34,8 +50,12 @@ import { TurnDispatcher } from "./turn-dispatcher";
  * another: the edge's lease sweep requeues it (requeueInterruptedBoxTurns).
  */
 
-const REGISTER_EVERY_MS = 10_000;
+// Within the edge's 45 s liveness window twice over (turn-runner-boxes.ts).
+const REGISTER_EVERY_MS = 20_000;
 const DEFAULT_POLL_MS = 5_000;
+
+/** Set by scripts/build-turn-box.ts: run_code's QuickJS WebAssembly, base64. */
+declare const __TURN_BOX_QUICKJS_WASM__: string | undefined;
 
 export {
 	edgeTurnDeps,
@@ -98,7 +118,15 @@ export type TurnRunnerBoxOptions = {
 	readonly signalHandlers?: boolean;
 	/** Called when the edge rejects the box's identity (expired or unknown). */
 	readonly onIdentityRejected?: () => void;
+	/**
+	 * Called once a box on an old program has finished its turns: it exits
+	 * and its service starts it again on the published one (default).
+	 */
+	readonly onUpgradeReady?: () => void;
 };
+
+/** How often a box finishing its turns for an upgrade looks whether it is done. */
+const UPGRADE_CHECK_MS = 5_000;
 
 export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 	const env = options.env ?? process.env;
@@ -135,17 +163,31 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 	);
 	let running = 0;
 	let revoked = false;
+	/**
+	 * A newer program is published: no new turns; once those running have
+	 * finished, the box restarts on it. Deploys never cut a running turn.
+	 */
+	let upgrading = false;
+	let claiming = 0;
 	const dispatcher = new TurnDispatcher({
 		concurrency: capacity,
 		// Claimed through the edge (identity + nonce), never from a database.
-		claim: async () => (revoked ? null : client.claim()),
+		// A long poll: the edge holds an empty claim open (TURN_BOX_CLAIM_WAIT_MS),
+		// so an idle box costs one Worker request per wait, not per poll.
+		claim: async () => {
+			if (revoked || upgrading) return null;
+			claiming++;
+			try {
+				const claimed = await client.claim(undefined, TURN_BOX_CLAIM_WAIT_MS);
+				// Counted from the claim on, so an upgrade never exits between
+				// a claim and its run.
+				if (claimed) running++;
+				return claimed;
+			} finally {
+				claiming--;
+			}
+		},
 		run: async (session) => {
-			running++;
-			// The box's ports, with the workspace the edge's vm/ensure prepared.
-			const ports = Object.assign(
-				{ ...boxTurnPorts(session) },
-				{ deferredApiTurnWorkspace: boxApiTurnWorkspace },
-			);
 			const machines =
 				options.machinesFor?.(session) ??
 				options.machines ??
@@ -154,7 +196,32 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 					session,
 					...(options.fetch ? { fetch: options.fetch } : {}),
 				});
+			// The box's ports, with the workspace the edge's vm/ensure prepares,
+			// asked for as soon as the turn knows its chat.
+			const workspace = boxTurnWorkspace(machines, (timing) => {
+				console.info(
+					"box-workspace-checkout-note",
+					JSON.stringify({
+						turn: session.turn.id,
+						...timing,
+					}),
+				);
+			});
+			const ports = Object.assign(
+				{ ...boxTurnPorts(session) },
+				{
+					deferredApiTurnWorkspace: workspace.workspace,
+					warmWorkspace: workspace.warm,
+				},
+			);
 			let settled = false;
+			// The chat's tool receipts are the edge's while this box runs it.
+			const unregister = registerRemoteCommandReceipts(
+				session.turn.session_id,
+				boxCommandReceipts((op, args) =>
+					session.port("commandReceipt", { op, ...args } as never),
+				),
+			);
 			try {
 				await session.openSocket();
 				const history = await session.history();
@@ -168,6 +235,7 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 					outcome === "failed" ||
 					outcome === "cancelled";
 			} finally {
+				unregister();
 				await ports.flush().catch(() => undefined);
 				// finalize and a reported Stop delete the turn's VM identity at the
 				// edge; any other end (an error, a lost lease) asks it to now.
@@ -178,9 +246,22 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 				running--;
 			}
 		},
-		onError: () =>
+		// What failed, so a box's own log says why (never a value: messages and
+		// the first frames of the stack; the box holds no secret to leak).
+		onError: (error: unknown) =>
 			console.warn(
 				"A box turn ended with an error; the queue is checked again.",
+				{
+					name: error instanceof Error ? error.name : typeof error,
+					message:
+						error instanceof Error
+							? error.message.slice(0, 500)
+							: String(error).slice(0, 500),
+					stack:
+						error instanceof Error
+							? (error.stack ?? "").split("\n").slice(1, 9).join(" | ")
+							: undefined,
+				},
 			),
 	});
 	const register = async () => {
@@ -194,6 +275,26 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 			) {
 				revoked = true;
 				console.error("This turn runner box was revoked; no new turns.");
+			}
+			const latest = client.latestVersion;
+			// Until the edge approves, an old-program box keeps claiming: the
+			// edge lets one box at a time leave, so a deploy never takes every
+			// claimer away together. It stays approved once it started draining.
+			if (
+				!upgrading &&
+				latest &&
+				env.YTIMESY_BUILD_ID &&
+				latest !== env.YTIMESY_BUILD_ID &&
+				client.restartApproved !== false
+			) {
+				upgrading = true;
+				console.info(
+					"A newer box program is published; finishing turns first.",
+					{
+						running: env.YTIMESY_BUILD_ID,
+						latest,
+					},
+				);
 			}
 		} catch (error) {
 			console.warn(
@@ -213,8 +314,15 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 		}
 	};
 	await register();
+	let upgraded = false;
 	const timers = [
 		setInterval(() => void register(), REGISTER_EVERY_MS),
+		setInterval(() => {
+			if (!upgrading || upgraded || running > 0 || claiming > 0) return;
+			upgraded = true;
+			console.info("Box turns finished; restarting on the new program.");
+			(options.onUpgradeReady ?? (() => process.exit(0)))();
+		}, UPGRADE_CHECK_MS),
 		// Polling the edge costs a Worker request per claim: no database
 		// LISTEN/NOTIFY wake exists for a box.
 		setInterval(() => dispatcher.wake(), pollMs),
@@ -243,6 +351,12 @@ if (
 	process.argv[1] &&
 	import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
+	// run_code's sandbox: its WebAssembly is inside the program
+	// (scripts/build-turn-box.ts); the box has no node_modules to read it from.
+	if (typeof __TURN_BOX_QUICKJS_WASM__ === "string") {
+		const bytes = Buffer.from(__TURN_BOX_QUICKJS_WASM__, "base64");
+		provideCodeModeWasmModule(() => WebAssembly.compile(bytes));
+	}
 	await runTurnRunnerBox();
 	// The runner's own timers are unref'd (so tests and embedders can exit);
 	// as the box's process this one keeps it alive, and logs its memory so a

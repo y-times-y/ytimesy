@@ -187,7 +187,12 @@ export async function memoryChat(
 	return row ? chatFromRow(row) : null;
 }
 
-/** The model route of the user's latest finished root-chat turn: their own model and credentials. */
+/**
+ * The model route of the user's latest finished root-chat turn that memory
+ * jobs can call: their own model and credentials. A Claude Code turn has no
+ * connection or API route (it runs the `claude` CLI), so it is skipped; else a
+ * user whose newest chat ran on Claude Code never saved or dreamed again.
+ */
 export async function latestUserModelRoute(
 	userId: string,
 ): Promise<(ModelRoute & { sessionId: string }) | null> {
@@ -202,6 +207,7 @@ export async function latestUserModelRoute(
 			`select t.session_id,t.connection_id,t.connection_revision,t.model_id,t.settings
 			 from api_turn t join agent_session s on s.id=t.session_id and s.user_id=t.user_id
 			 where t.user_id=$1 and s.parent_session_id is null and t.state='completed'
+			   and (t.connection_id is not null or t.connection_revision like 'codex-subscription:v1:%')
 			 order by t.updated_at desc limit 1`,
 			[userId],
 		)

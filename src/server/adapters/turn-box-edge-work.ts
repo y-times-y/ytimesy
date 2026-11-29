@@ -1,3 +1,4 @@
+import type { ModelMessage } from "ai";
 import { WorkspaceId } from "#/domain/ids";
 import { posixShellCommand } from "#/domain/posix-command";
 import type { SessionItem } from "#/domain/session-item";
@@ -61,6 +62,7 @@ export async function afterBoxTurnSettled(
 	input: {
 		readonly state: Settled;
 		readonly items: readonly SessionItem[];
+		readonly messages?: readonly ModelMessage[];
 		readonly publish: boolean;
 	},
 	deps: { readonly machines: () => WorkspaceMachines },
@@ -78,10 +80,52 @@ export async function afterBoxTurnSettled(
 				});
 			}
 		};
+		// The memory clone's token: released (scrubbed from the chat's VM and
+		// revoked) however the turn ended; the box's own release came after
+		// its lease and was refused.
+		await run("memory-release", async () => {
+			if (owner.parentSessionId) return;
+			const { memoryPort } = await import("./turn-box-memory-port");
+			await memoryPort(
+				turn,
+				{ op: "releaseVm", vm: owner.providerRef ?? null, scrub: true },
+				{ machines: deps.machines },
+			);
+		});
+		// The step's git proxy token, likewise.
+		await run("machine-git-release", async () => {
+			const { machineGitPort } = await import("./turn-box-machine-git-port");
+			await machineGitPort(
+				turn,
+				{ op: "releaseVm", vm: owner.providerRef ?? null },
+				{ machines: deps.machines },
+			);
+		});
 		if (input.publish)
 			await run("publish", () =>
 				publishCommitted(turn, owner, input.items, deps),
 			);
+		// A helper's report to its parent (runApiTurn writes it after
+		// finalize, where a box's port calls are no longer lease-checked).
+		await run("helper-report", async () => {
+			if (!owner.parentSessionId) return;
+			const { settleHelperReport } = await import("./turn-box-helper-port");
+			await settleHelperReport(turn, owner, input, {
+				machines: deps.machines,
+				// Harness variant y=on (or a Y project): a writer under the root
+				// has its patch applied to the thread's checkout.
+				applyToThread: async () => {
+					const { harnessVariantForUser } = await import("./dev-eval-users");
+					if ((await harnessVariantForUser(turn.user_id)).y === "on")
+						return true;
+					if (!owner.projectId) return false;
+					const { projectYMode } = await import("./y-mode");
+					return Boolean(
+						(await projectYMode(turn.user_id, owner.projectId))?.enabled,
+					);
+				},
+			});
+		});
 		if (input.state !== "completed") return;
 		// The memory save hook (runApiTurn's memory.afterTurn): after finalize
 		// the box's own port calls are no longer lease-checked, so it is here.

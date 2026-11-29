@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	generateTurnBoxKeyPair,
 	issueTurnBoxGrant,
@@ -29,6 +29,17 @@ async function vmEdge(
 		allowSecrets?: boolean;
 		admit?: Awaited<ReturnType<TurnBoxVmOps["admit"]>>;
 		vm?: string;
+		/** The edge can hand a turn back to its chat's object. */
+		handOff?: boolean;
+		/** The VM cannot redact secrets itself (its probe finds no filter). */
+		noRedaction?: boolean;
+		/** Replaces the preparation: told when the VM runs, before its checkout. */
+		prepare?: (
+			hooks: { onRunning?: (vm: string) => void } | undefined,
+			events: string[],
+		) => Promise<string>;
+		/** Each turn check takes this long (ms) and is logged as it starts and ends. */
+		checkMs?: number;
 	} = {},
 ) {
 	const keys = await generateTurnBoxKeyPair();
@@ -44,6 +55,16 @@ async function vmEdge(
 		requests: [] as string[],
 		responses: [] as string[],
 		prepared: 0,
+		handedOff: [] as string[],
+		loads: [] as string[],
+		events: [] as string[],
+	};
+	const check = async <T>(name: string, value: () => T): Promise<T> => {
+		if (!options.checkMs) return value();
+		state.events.push(`start ${name}`);
+		await new Promise((resolve) => setTimeout(resolve, options.checkMs));
+		state.events.push(`end ${name}`);
+		return value();
 	};
 	const machines = {
 		// The account key is in scope here, as in the real machines.
@@ -56,7 +77,7 @@ async function vmEdge(
 					{
 						exitCode: 0,
 						stdout: "",
-						stderr: "\nytimesy-vm-redaction:0\n",
+						stderr: options.noRedaction ? "" : "\nytimesy-vm-redaction:0\n",
 					},
 		keepAwakeForBackground: async () => {
 			state.ops.push("keepAwake");
@@ -78,6 +99,7 @@ async function vmEdge(
 				record: (id: string) => Promise<boolean>,
 			) => {
 				const id = `identity-${state.minted.length + 1}`;
+				state.events.push(`mint ${_vm}`);
 				if (!(await record(id))) return null;
 				state.minted.push(id);
 				return { identityId: id, token: `scoped-token-${id}` };
@@ -89,8 +111,9 @@ async function vmEdge(
 	} as unknown as WorkspaceMachines;
 	const vm: TurnBoxVmOps = {
 		machines,
-		prepare: async () => {
+		prepare: async (_turn, hooks) => {
 			state.prepared += 1;
+			if (options.prepare) return options.prepare(hooks, state.events);
 			return state.vm;
 		},
 		currentVm: async () => state.vm,
@@ -125,11 +148,25 @@ async function vmEdge(
 		grant.userId === TURN.user_id &&
 		grant.sessionId === TURN.session_id;
 	const ops = {
-		boxActive: async () => true,
-		loadOwned: async (grant: Parameters<typeof holds>[0]) =>
-			holds(grant) ? TURN : null,
-		cancelRequested: async () => state.cancel,
+		boxActive: () => check("boxActive", () => true),
+		loadOwned: async (grant: Parameters<typeof holds>[0]) => {
+			state.loads.push("full");
+			return holds(grant) ? TURN : null;
+		},
+		loadOwnedIdentity: (grant: Parameters<typeof holds>[0]) =>
+			check("identity", () => {
+				state.loads.push("identity");
+				return holds(grant) ? TURN : null;
+			}),
+		cancelRequested: () => check("cancel", () => state.cancel),
 		finalize: async () => "completed" as const,
+		...(options.handOff
+			? {
+					handToObject: async (turn: { id: string }) => {
+						state.handedOff.push(turn.id);
+					},
+				}
+			: {}),
 	} as unknown as TurnBoxEdgeOps;
 	const replay = new TurnBoxReplayGuard();
 	const fetchEdge = async (
@@ -217,6 +254,14 @@ describe("vm/* endpoints", () => {
 		);
 		expect(response.status).toBe(404);
 		expect(edge.state.minted).toEqual([]);
+	});
+
+	it("reads the turn's identity alone, never its messages and items (Postgres egress)", async () => {
+		const edge = await vmEdge();
+		const token = await edge.grant();
+		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, token);
+		await edge.fetchEdge(TURN_BOX_VM_PATHS.release, token);
+		expect(edge.state.loads).toEqual(["identity", "identity"]);
 	});
 
 	it("mints the scoped identity once, and again only on remint or a replaced VM", async () => {
@@ -311,6 +356,31 @@ describe("vm/* endpoints", () => {
 		expect(granted.body.grant.redactOnVm).toBe(true);
 	});
 
+	it("hands a turn its box cannot run safely (secrets the VM cannot redact) to its chat's object", async () => {
+		const off = await vmEdge({ secrets: true, handOff: true });
+		const handed = await off.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await off.grant(),
+		);
+		expect(handed.status).toBe(409);
+		expect(handed.body).toEqual({ error: "lease-lost" });
+		expect(off.state.handedOff).toEqual([TURN.id]);
+		expect(off.state.minted).toEqual([]);
+
+		const blind = await vmEdge({
+			secrets: true,
+			allowSecrets: true,
+			noRedaction: true,
+			handOff: true,
+		});
+		const refused = await blind.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await blind.grant(),
+		);
+		expect(refused.status).toBe(409);
+		expect(blind.state.handedOff).toEqual([TURN.id]);
+	});
+
 	it("is refused by admission before the VM starts or an identity is minted", async () => {
 		const edge = await vmEdge({
 			admit: { ok: false, reason: "usage-window", message: "Window used up." },
@@ -362,6 +432,121 @@ describe("vm/* endpoints", () => {
 		});
 		expect(destroy.status).toBe(400);
 		expect(edge.state.ops).toEqual(["keepAwake", "settle", "snapshot"]);
+	});
+
+	it("checks the lease, the box and Stop together, in one round trip's time", async () => {
+		const edge = await vmEdge({ checkMs: 20 });
+		const response = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant(),
+		);
+		expect(response.status).toBe(200);
+		const firstEnd = edge.state.events.findIndex((e) => e.startsWith("end "));
+		const starts = edge.state.events.slice(0, firstEnd);
+		expect(starts).toEqual(
+			expect.arrayContaining([
+				"start identity",
+				"start boxActive",
+				"start cancel",
+			]),
+		);
+	});
+
+	it("still refuses in order: lease lost first, then a revoked box, then Stop", async () => {
+		const edge = await vmEdge({ checkMs: 1 });
+		edge.state.cancel = true;
+		const lost = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant({ leaseId: "99999999-9999-4999-8999-999999999999" }),
+		);
+		expect(lost.body).toEqual({ error: "lease-lost" });
+		const stopped = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant(),
+		);
+		expect(stopped.body).toEqual({ error: "cancelled" });
+		expect(edge.state.prepared).toBe(0);
+	});
+
+	it("mints the identity as soon as the VM runs, while its checkout is still being prepared", async () => {
+		let finishCheckout = () => {};
+		const edge = await vmEdge({
+			prepare: async (hooks, events) => {
+				hooks?.onRunning?.("vm-1");
+				await new Promise<void>((resolve) => {
+					finishCheckout = resolve;
+				});
+				events.push("checkout done");
+				return "vm-1";
+			},
+		});
+		const answering = edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant(),
+		);
+		await vi.waitFor(() => expect(edge.state.events).toContain("mint vm-1"));
+		finishCheckout();
+		const answered = await answering;
+		expect(answered.status).toBe(200);
+		expect(answered.body.grant.token).toBe("scoped-token-identity-1");
+		expect(edge.state.events.indexOf("mint vm-1")).toBeLessThan(
+			edge.state.events.indexOf("checkout done"),
+		);
+		expect(edge.state.minted).toEqual(["identity-1"]);
+	});
+
+	it("mints again for the VM the preparation ended on when it was replaced after it ran", async () => {
+		const edge = await vmEdge({
+			prepare: async (hooks) => {
+				hooks?.onRunning?.("vm-old");
+				return "vm-new";
+			},
+		});
+		const answered = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await edge.grant(),
+		);
+		expect(answered.status).toBe(200);
+		expect(answered.body.vm).toBe("vm-new");
+		expect(edge.state.events.filter((e) => e.startsWith("mint "))).toEqual([
+			"mint vm-old",
+			"mint vm-new",
+		]);
+		// The early identity was deleted before the new one was minted.
+		expect(edge.state.revoked).toEqual(["identity-1"]);
+		expect(edge.state.identity).toBe("identity-2");
+	});
+
+	it("logs where a vm/ensure spent its time: phase names and milliseconds only", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => {});
+		const edge = await vmEdge({
+			prepare: async (hooks) => {
+				hooks?.onPhase?.("workspaceBound");
+				hooks?.onRunning?.("vm-1");
+				hooks?.onPhase?.("checkoutPrepared");
+				hooks?.onPhase?.("baselinesSet");
+				return "vm-1";
+			},
+		});
+		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, await edge.grant());
+		const lines = info.mock.calls.filter(([tag]) => tag === "box-vm-ensure");
+		expect(lines).toHaveLength(1);
+		const line = JSON.parse(lines[0][1] as string);
+		expect(line.turn).toBe(TURN.id);
+		expect(Object.keys(line.phases)).toEqual([
+			"checked",
+			"admitted",
+			"workspaceBound",
+			"running",
+			"checkoutPrepared",
+			"baselinesSet",
+			"prepared",
+			"granted",
+		]);
+		for (const value of Object.values(line.phases))
+			expect(typeof value).toBe("number");
+		expect(JSON.stringify(line)).not.toContain("scoped-token");
+		info.mockRestore();
 	});
 
 	it("never sends the Freestyle account key to the box", async () => {

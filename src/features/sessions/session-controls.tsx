@@ -28,6 +28,8 @@ interface SessionControlsProps {
 	providerConnected: boolean;
 	/** Y²: the picker leaves the Claude subscription out. */
 	withoutClaudeCode?: boolean;
+	/** The saved chat (for pinning one of several plan accounts). */
+	agentSessionId?: string | null;
 }
 
 export function SessionControls({
@@ -51,6 +53,7 @@ export function SessionControls({
 	providerConnected,
 	withoutClaudeCode,
 	localModels,
+	agentSessionId,
 }: SessionControlsProps) {
 	const fileInput = useRef<HTMLInputElement>(null);
 	const model = models.find((candidate) => candidate.id === modelId);
@@ -91,6 +94,7 @@ export function SessionControls({
 					providerConnected={providerConnected}
 					withoutClaudeCode={withoutClaudeCode}
 					localModels={localModels}
+					agentSessionId={agentSessionId}
 					reasoningId={reasoningId}
 					onReasoningIdChange={onReasoningIdChange}
 					speed={speed}

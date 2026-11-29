@@ -13,6 +13,8 @@ export function CanvasFrame({
 	preview,
 	frameRef,
 	onLoad,
+	fixed,
+	lazy,
 }: {
 	html: string;
 	title: string;
@@ -21,6 +23,10 @@ export function CanvasFrame({
 	onLoad?: () => void;
 	/** A small, inert thumbnail: loaded lazily and out of the tab order. */
 	preview?: boolean;
+	/** Sized to its document by the viewer: no scrollbars of its own. */
+	fixed?: boolean;
+	/** Loaded when it nears the screen (an inline artifact far up a long chat). */
+	lazy?: boolean;
 }) {
 	return (
 		<iframe
@@ -31,6 +37,8 @@ export function CanvasFrame({
 			sandbox={CANVAS_SANDBOX}
 			srcDoc={canvasDocument(html)}
 			referrerPolicy="no-referrer"
+			{...(fixed ? { scrolling: "no" } : {})}
+			{...(lazy ? { loading: "lazy" as const } : {})}
 			{...(preview
 				? { loading: "lazy" as const, tabIndex: -1, "aria-hidden": true }
 				: {})}

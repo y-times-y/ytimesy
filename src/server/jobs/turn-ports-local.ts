@@ -52,6 +52,10 @@ import {
 } from "../adapters/prepared-checkout";
 import { injectServerPeerMessages } from "../adapters/server-peer-inbox";
 import { subagentAncestors } from "../adapters/subagents";
+import {
+	prepareTurnAccount,
+	rotateAfterLimit,
+} from "../adapters/subscription-accounts";
 import { readVerificationBaseline } from "../adapters/turn-verification";
 import { noteUserHub } from "../adapters/user-hub-notes";
 import { projectYMode } from "../adapters/y-mode";
@@ -85,6 +89,17 @@ const lazy = <T extends (...args: never[]) => unknown>(get: () => T): T =>
 		(get() as unknown as (...inner: unknown[]) => unknown)(
 			...args,
 		)) as unknown as T;
+
+/** A switched account's login is read afresh (the Codex token read is shared for seconds). */
+const forgetCodexConnection = async (userId: string) => {
+	try {
+		(
+			await import("../adapters/codex-subscription")
+		).forgetSubscriptionConnection(userId);
+	} catch {
+		// A cached read expires in seconds anyway; this never blocks the turn.
+	}
+};
 
 export const localTurnPorts: TurnPorts = {
 	renewApiTurn: lazy(() => renewApiTurn),
@@ -135,6 +150,24 @@ export const localTurnPorts: TurnPorts = {
 	claudeSubscriptionStatus: lazy(() => claudeSubscriptionStatus),
 	warmCodexSubscriptionCatalog: lazy(() => warmCodexSubscriptionCatalog),
 	hasManagedCodexAuth: lazy(() => hasManagedCodexAuth),
+	subscriptionAccounts: {
+		prepare: async (provider, turn) => {
+			const chosen = await prepareTurnAccount(turn.user_id, provider, {
+				sessionId: turn.session_id,
+				turnId: turn.id,
+			});
+			if (chosen?.switched) await forgetCodexConnection(turn.user_id);
+			return chosen;
+		},
+		rotate: async (provider, turn, reportedResetAt) => {
+			const rotation = await rotateAfterLimit(turn.user_id, provider, {
+				reportedResetAt,
+			});
+			if (rotation.kind === "rotated")
+				await forgetCodexConnection(turn.user_id);
+			return rotation;
+		},
+	},
 	get gitPushRequests() {
 		return gitPushRequests;
 	},
@@ -155,4 +188,26 @@ export const localTurnPorts: TurnPorts = {
 	subagentStepDeps: undefined,
 	// The loop connects to the user's MCP servers itself.
 	mcpTools: undefined,
+	// The tools run here, with the database and the secret values.
+	remoteTool: undefined,
+	savedCanvasRevision: undefined,
+	// Git is set up here, with the proxy's secret.
+	machineGit: undefined,
+	// The Y² tools, a helper's step guard and its report read the database here.
+	ySquaredToolDeps: undefined,
+	peerThreadSend: async (input) => {
+		if (!input.machines) return "Threads cannot be messaged here.";
+		return (await import("../services/thread-peer-read")).sendPeerMessage({
+			...input,
+			machines: input.machines,
+		});
+	},
+	peerThreadRead: async (input) =>
+		(await import("../services/thread-peer-read")).readPeerThread(input),
+	// The failover plan reads the database here.
+	planFailover: undefined,
+	helperStepDeps: undefined,
+	// Claude Code runs its own way here (runner keys, grant secret, bridge).
+	claudeBox: undefined,
+	helperReportsAtSettle: undefined,
 };

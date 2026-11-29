@@ -9,6 +9,8 @@ import { fakeEdge } from "../edge/turn-box-fake-edge";
 import { answerTurnBoxSocketMessage } from "../edge/turn-box-socket";
 import {
 	type BoxSocket,
+	TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS,
+	TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
 	TurnBoxEdgeClient,
 	TurnBoxIdentityRejected,
 	TurnBoxLeaseLost,
@@ -80,6 +82,113 @@ async function setup() {
 }
 
 describe("turn box client against the edge", () => {
+	it.each([
+		"relay stopped",
+		"relay changed",
+		"turn finalized",
+		"turn cancelled",
+		"lease lost",
+	])("discards a pending reconnect after %s", async (ending) => {
+		const edge = await fakeEdge();
+		edge.queue.push({ ...edge.row });
+		let finishOpening!: (socket: BoxSocket) => void;
+		const client = new TurnBoxEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.identity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+			socket: () =>
+				new Promise((resolve) => {
+					finishOpening = resolve;
+				}),
+		});
+		const session = await client.claim();
+		if (!session) throw new Error("no turn claimed");
+		vi.useFakeTimers();
+		try {
+			const stop = session.claudeRelay(async () => ({
+				text: "ok",
+				isError: false,
+			}));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(finishOpening).toBeTypeOf("function");
+			if (ending === "relay stopped") stop();
+			else if (ending === "relay changed")
+				session.claudeRelay(async () => ({ text: "new", isError: false }));
+			else if (ending === "turn finalized")
+				await session.finalize("completed", []);
+			else if (ending === "turn cancelled") {
+				edge.row.cancel_requested = true;
+				await expect(session.checkpoint([], [])).rejects.toBeInstanceOf(
+					ApiTurnCancelled,
+				);
+			} else {
+				edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
+				await expect(session.checkpoint([], [])).rejects.toBeInstanceOf(
+					TurnBoxLeaseLost,
+				);
+			}
+			const socket: BoxSocket = {
+				send: vi.fn(),
+				close: vi.fn(),
+				onMessage: vi.fn(),
+				onClose: vi.fn(),
+			};
+			finishOpening(socket);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(socket.close).toHaveBeenCalledOnce();
+			expect(socket.onMessage).not.toHaveBeenCalled();
+			expect(socket.onClose).not.toHaveBeenCalled();
+			expect(socket.send).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+	it("bounds a stuck socket handshake and falls back to HTTP without adopting a late socket", async () => {
+		const edge = await fakeEdge();
+		edge.queue.push({ ...edge.row });
+		let finishOpening!: (socket: BoxSocket) => void;
+		let openingSignal: AbortSignal | undefined;
+		const client = new TurnBoxEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.identity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+			socket: (_url, _grant, signal) => {
+				openingSignal = signal;
+				return new Promise((resolve) => {
+					finishOpening = resolve;
+				});
+			},
+		});
+		const session = await client.claim();
+		if (!session) throw new Error("no turn claimed");
+		vi.useFakeTimers();
+		try {
+			const opening = session.openSocket();
+			await vi.advanceTimersByTimeAsync(TURN_BOX_SOCKET_OPEN_TIMEOUT_MS - 1);
+			expect(openingSignal?.aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			await expect(opening).resolves.toBe(false);
+			expect(openingSignal?.aborted).toBe(true);
+			await expect(session.history()).resolves.toMatchObject({
+				messages: edge.row.messages,
+			});
+			await expect(session.renew()).resolves.toBe("renewed");
+			const socket: BoxSocket = {
+				send: vi.fn(),
+				close: vi.fn(),
+				onMessage: vi.fn(),
+				onClose: vi.fn(),
+			};
+			finishOpening(socket);
+			await Promise.resolve();
+			expect(socket.close).toHaveBeenCalledOnce();
+			expect(socket.onMessage).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it("distinguishes an expired identity from a deferred registration", async () => {
 		const { client, tick } = await setup();
 		const registration = { capacity: 2, running: 0 };
@@ -107,6 +216,41 @@ describe("turn box client against the edge", () => {
 		edge.state.revoked = true;
 		await expect(client.register(heartbeat)).resolves.toBe(false);
 		await expect(client.claim()).rejects.toThrow("Turn claim failed (403).");
+	});
+
+	it("checkpoints a history over the edge's body limit (sent gzipped), and the next step runs on the route a failover saved", async () => {
+		const { client, edge } = await setup();
+		expect(await client.register({ capacity: 2, running: 0 })).toBe(true);
+		const session = await client.claim();
+		const adapters = session?.adapters();
+		// ~9 MB of items as JSON, over the 8 MB body limit uncompressed.
+		const items = Array.from({ length: 3000 }, (_, index) => ({
+			id: `i${index}`,
+			kind: "agentMessage",
+			text: `step ${index} `.repeat(300),
+		}));
+		expect(JSON.stringify(items).length).toBeGreaterThan(8 * 1024 * 1024);
+		const failover = { route: { modelId: "m2" }, switches: 1 } as never;
+		await adapters?.checkpointApiTurn(
+			null,
+			[{ role: "user", content: "hi" }],
+			items as never,
+			failover,
+		);
+		expect(edge.row.items).toHaveLength(3000);
+		expect(session?.turn.failover).toEqual(failover);
+	});
+
+	it("a checkpoint the edge refuses fails the step instead of passing silently", async () => {
+		const { client, edge } = await setup();
+		expect(await client.register({ capacity: 2, running: 0 })).toBe(true);
+		const session = await client.claim();
+		edge.ops.checkpoint = async () => {
+			throw new Error("down");
+		};
+		await expect(
+			session?.adapters().checkpointApiTurn(null, [], [] as never),
+		).rejects.toThrow("Turn box checkpoint failed");
 	});
 
 	it("claims a turn and runs the loop's writes through the grant, no secret needed", async () => {
@@ -222,8 +366,11 @@ describe("turn box client against the edge", () => {
 			const http = requests.length - httpAtStart;
 			const socketMessages = sockets.flatMap((s) => s.sent).length;
 			// Per step: model request + 2 checkpoints (after the model, after the
-			// tools) = 3 Worker requests; progress and renewals are socket messages.
-			expect(http).toBe(40 * 3);
+			// tools) = 3 Worker requests; progress is socket messages. A lease
+			// renewal is an HTTP request too (a socket message would wake the
+			// chat's object for ~10 s each); this test renews every third step
+			// whatever the real skip window, 14 times.
+			expect(http).toBe(40 * 3 + 14);
 			// 1 socket upgrade = 1 DO request; messages bill 1/20.
 			const doRequests = 1 + Math.ceil(socketMessages / 20);
 			// MISSES the ~100 / ~10 targets (120 and ~19 for steps that stream
@@ -265,6 +412,25 @@ describe("turn box client against the edge", () => {
 		expect(await session.cancelRequested()).toBe(true);
 	});
 
+	it("keeps its grant alive through a step longer than the grant (renewing over HTTP throughout)", async () => {
+		const { client, requests, tick } = await setup();
+		const session = await client.claim();
+		if (!session) throw new Error("no turn");
+		await session.openSocket();
+		const httpRenewals = () =>
+			requests.filter((path) => path.endsWith("/renew")).length;
+		// Renewals go over HTTP (never the socket, which wakes the chat's
+		// object), and the grant's replacement comes with the first one in the
+		// grant's last five minutes.
+		for (let minute = 0; minute < 12; minute++) {
+			tick(60_000);
+			expect(await session.renew()).toBe("renewed");
+		}
+		expect(httpRenewals()).toBe(12);
+		// Twelve minutes in, the box's requests are still accepted.
+		await expect(session.history()).resolves.toBeTruthy();
+	});
+
 	it("falls back to HTTP progress when no socket can open", async () => {
 		const edge = await fakeEdge();
 		edge.queue.push({ ...edge.row });
@@ -286,5 +452,38 @@ describe("turn box client against the edge", () => {
 		session?.publishProgress([{ id: "p" } as never]);
 		await vi.waitFor(() => expect(requests).toContain("/box/v1/progress"));
 		await vi.waitFor(() => expect(edge.row.items).toEqual([{ id: "p" }]));
+	});
+	it("a lease renewal that never answers is cut off and retried, so one hung request cannot let the 45 s lease lapse (production 2026-11-25: four takeovers after renewals moved to HTTP)", async () => {
+		const edge = await fakeEdge();
+		edge.queue.push({ ...edge.row });
+		let renewals = 0;
+		const hungFirst = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const path = new URL(String(input instanceof Request ? input.url : input))
+				.pathname;
+			if (path.endsWith("/renew") && ++renewals === 1)
+				return new Promise<Response>((_resolve, reject) =>
+					init?.signal?.addEventListener("abort", () =>
+						reject(init.signal?.reason),
+					),
+				);
+			return edge.fetchEdge(input, init);
+		}) as typeof fetch;
+		const client = new TurnBoxEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.identity,
+			fetch: hungFirst,
+			now: () => edge.state.now,
+		});
+		const session = await client.claim();
+		if (!session) throw new Error("no turn");
+		vi.useFakeTimers();
+		try {
+			const renewal = session.renew();
+			await vi.advanceTimersByTimeAsync(TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS + 1);
+			await expect(renewal).resolves.toBe("renewed");
+			expect(renewals).toBe(2);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

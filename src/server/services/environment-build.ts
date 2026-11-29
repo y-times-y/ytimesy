@@ -23,6 +23,7 @@ import {
 	type EnvironmentModel,
 	environmentModel,
 } from "#/domain/environment-model";
+import { GITHUB_SETUP_MESSAGE } from "#/domain/github-sign-in";
 import { machineSize } from "#/domain/machine-size";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { projectCheckoutPath } from "#/domain/project-checkout";
@@ -37,6 +38,7 @@ import {
 	repositoriesForProject,
 } from "#/domain/projects";
 import { sessionCloneBranch } from "#/domain/session-branch";
+import { TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { hubTopic } from "#/domain/user-hub";
 import { toolsSnapshotIdFromEnv } from "#/domain/workspace-boot-snapshot";
 import { captureServerAnalytics } from "../adapters/analytics";
@@ -50,6 +52,7 @@ import {
 } from "../adapters/environment-build-steps";
 import { latestEnvironmentRecipes } from "../adapters/environment-recipes";
 import { DETACHED_COMMAND_ROOT } from "../adapters/freestyle/detached-command";
+import { resumableMachineStart } from "../adapters/freestyle/machine-failure";
 import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
 import { authorizedRepository, repositoryBranchSha } from "../adapters/github";
 import { receiveBrokeredRepository } from "../adapters/github/git-broker";
@@ -71,6 +74,10 @@ import {
 	restoreDependencyCache,
 	startDependencyCacheUpload,
 } from "./dependency-cache";
+import {
+	EnvironmentMachineFailure,
+	environmentMachineFailure,
+} from "./environment-build-failure";
 import { diagnoseEnvironmentFailure } from "./environment-diagnosis";
 import {
 	releaseUntakenEnvironmentMachine,
@@ -452,15 +459,22 @@ export async function provisionEnvironmentBuild(
 	).catch(() => null);
 	const providerRef =
 		early ??
-		(await runtime
-			.provision(`ytimesy-build-${id}`, {
-				...(from ? { snapshotId: from } : {}),
-				maxRunSeconds: ENVIRONMENT_BUILD_TIMEOUT_SECONDS,
-			})
-			.catch(async (cause: unknown) => {
-				await steps.finish("machine", "failed");
-				throw cause;
-			}));
+		(await resumableMachineStart(
+			// Keyed by the build's slug, so a repeat finds what an earlier try
+			// made; a provider limit or blip is waited out first.
+			() =>
+				runtime.provision(`ytimesy-build-${id}`, {
+					...(from ? { snapshotId: from } : {}),
+					maxRunSeconds: ENVIRONMENT_BUILD_TIMEOUT_SECONDS,
+				}),
+			{
+				operation: "provisionEnvironmentBuild",
+				slug: `ytimesy-build-${id}`,
+			},
+		).catch(async (cause: unknown) => {
+			await steps.finish("machine", "failed");
+			throw environmentMachineFailure(cause);
+		}));
 	await steps.finish(
 		"machine",
 		"done",
@@ -1156,7 +1170,9 @@ export async function finishEnvironmentBuild(
 			cause instanceof EnvironmentCommandFailure ? cause.failure : null;
 		const message = failure
 			? environmentFailureSummary(failure)
-			: "Environment build did not complete. Check the repository setup commands and retry.";
+			: cause instanceof EnvironmentMachineFailure
+				? cause.message
+				: "Environment build did not complete. Check the repository setup commands and retry.";
 		const failed = await database().query(
 			"update environment_build set status='failed',error_message=$2,failure=$3::jsonb,completed_at=now() where id=$1 and status='running' returning id",
 			[id, message, failure ? JSON.stringify(failure) : null],
@@ -1247,9 +1263,28 @@ export async function recoverExpiredEnvironmentBuilds(
 }
 
 /** Authorization/source failures happen before a build claim but must not leave setup queued. */
-export async function failEnvironmentPreflight(workspaceId: string) {
-	const message =
+export async function failEnvironmentPreflight(
+	workspaceId: string,
+	reason?: string,
+) {
+	const generic =
 		"Could not start environment setup. Check repository access and the selected branches, then retry.";
+	// A user whose GitHub link is gone is told so (the UI offers Connect).
+	const owner = (
+		await database().query<{ user_id: string; unlinked: boolean }>(
+			`select w.user_id, not exists(select 1 from github_connection g where g.user_id=w.user_id) as unlinked
+			 from workspace w where w.id=$1`,
+			[workspaceId],
+		)
+	).rows[0];
+	const synthetic = owner?.user_id === TEST_ACCOUNT_ID;
+	// The synthetic account has no GitHub link by design; it gets the real reason (redacted, bounded).
+	const message =
+		owner?.unlinked && !synthetic
+			? GITHUB_SETUP_MESSAGE
+			: synthetic && reason
+				? `${generic} (${reason})`
+				: generic;
 	const failed = await database().query(
 		`update workspace set status='failed',error_message=$2,updated_at=now()
 		 where id=$1 and template_snapshot_id is null

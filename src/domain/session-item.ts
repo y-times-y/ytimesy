@@ -2,6 +2,7 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
+import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
 import {
 	ENVIRONMENT_SETUP_TITLE,
@@ -43,6 +44,11 @@ export type UserMessageItem = {
 	readonly approvesPlan?: true;
 	/** Cross-chat memory read for this request; the model saw it as a separate part. */
 	readonly memory?: MemoryRecall;
+	/**
+	 * Client only (never stored): sent from this page and no server view holds
+	 * it yet after a while; shown with a subtle "Sending…" until one does.
+	 */
+	readonly sending?: true;
 	/** Sent while a turn ran; it waits in this chat until Send or the turn's end. */
 	readonly queued?: true;
 	/** Send was pressed; the next model step takes it. Only set on a waiting message. */
@@ -271,6 +277,12 @@ export type NoticeSessionItem = {
 	 */
 	readonly savingChanges?: true;
 	/**
+	 * The machine could not start yet (the provider's limit) and the turn is
+	 * waiting and retrying: a calm "Starting machine…" line, not an error
+	 * (turn-machine-status.ts). Removed when the step runs again.
+	 */
+	readonly startingMachine?: true;
+	/**
 	 * The turn's goal (goal-notice.ts): the model started goal mode, so the
 	 * harness keeps it working until it marks the goal complete or blocked.
 	 */
@@ -420,7 +432,8 @@ export function lastUserMessageText(
 		if (
 			item?.kind === "userMessage" &&
 			item.text.trim() &&
-			!isWorkspacePreamble(item.text)
+			!isWorkspacePreamble(item.text) &&
+			!isInternalChildTaskMessage(item.text)
 		) {
 			return item.text;
 		}
@@ -536,7 +549,8 @@ function lastUserMessage(
 		if (
 			item?.kind === "userMessage" &&
 			item.text.trim() &&
-			!isWorkspacePreamble(item.text)
+			!isWorkspacePreamble(item.text) &&
+			!isInternalChildTaskMessage(item.text)
 		) {
 			return item;
 		}
@@ -588,8 +602,11 @@ export function sessionViewShouldReplaceOpenTurn(input: {
 	const currentUser = lastUserMessage(input.currentItems);
 	// Nothing was sent from here; the server's state is the only truth.
 	if (!currentUser) return true;
-	const nextUser = lastUserMessage(input.nextItems);
-	if (!nextUser || nextUser.id !== currentUser.id) return false;
+	// The view must hold the message just sent, wherever it sits: a Y² wake note
+	// or a later queued message can come after it, and judging by the last user
+	// message alone refused every settled view, leaving the chat "running"
+	// until a refresh.
+	if (!sendWasQueued(input.nextItems, currentUser.id)) return false;
 	if (input.nextStatus === "idle") return true;
 	return turnSettledAfterUser(input.nextItems, currentUser.id);
 }
@@ -731,6 +748,157 @@ export function itemsKeepingMessageInFlight(
 	return shown ? [...next, shown] : next;
 }
 
+/**
+ * A message this page sent, until it is safely in the chat's views. The page
+ * keeps one per send (by the send's own id): a server view read before the
+ * server stored the message, a stale view delivered after a newer one, or one
+ * built while a wake-up turn runs, must never take the message off the screen.
+ */
+export type SendRecord = {
+	readonly id: string;
+	readonly text: string;
+	readonly sentAt: number;
+	/** When a view first held it; it is kept a little longer against stale views. */
+	readonly confirmedAt?: number;
+};
+
+/** An unconfirmed send shows a subtle "Sending…" after this long (the send confirmer reads again: send-confirmer.ts). */
+export const SENDING_AFTER_MS = 2_000;
+/** A send no view ever held is shown this long (the person's own words are never dropped quietly). */
+export const UNCONFIRMED_SEND_GRACE_MS = 5 * 60_000;
+/** A confirmed send is still protected from a stale view this long. */
+export const CONFIRMED_SEND_HOLD_MS = 30_000;
+
+/** Records a send the page just added to `items` (by id). */
+export function itemsWithSendRegistered(
+	sends: readonly SendRecord[],
+	items: readonly SessionItem[],
+	messageId: string,
+	now: number,
+): { sends: SendRecord[]; items: readonly SessionItem[] } {
+	const item = items.find(
+		(candidate): candidate is UserMessageItem =>
+			candidate.kind === "userMessage" && candidate.id === messageId,
+	);
+	if (!item) return { sends: [...sends], items };
+	return {
+		sends: [
+			...sends.filter((send) => send.id !== messageId),
+			{ id: messageId, text: item.text, sentAt: now },
+		],
+		items,
+	};
+}
+
+function holdsSend(items: readonly SessionItem[], send: SendRecord) {
+	// By the send's own client id only. The same words sent again ("yes",
+	// "continue") are a different message: matching by text took an earlier
+	// copy for the new one and let the new one blink out.
+	return items.some(
+		(item) => item.kind === "userMessage" && item.id === send.id,
+	);
+}
+
+/**
+ * The records after a server view arrived (pass the items the server sent,
+ * never the items shown, which include kept sends): sends it holds become
+ * confirmed, and old ones (never held for the whole grace, or confirmed long
+ * ago) are forgotten.
+ */
+export function sendsAfterView(
+	sends: readonly SendRecord[],
+	items: readonly SessionItem[],
+	now: number,
+): SendRecord[] {
+	return sends
+		.map((send) =>
+			send.confirmedAt === undefined && holdsSend(items, send)
+				? { ...send, confirmedAt: now }
+				: send,
+		)
+		.filter((send) =>
+			send.confirmedAt === undefined
+				? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
+				: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
+		);
+}
+
+/**
+ * A server view with every message the page sent put back that it does not
+ * hold yet, in the order they were sent (before any later send the view
+ * already holds). A message the person's send removed (failed, or taken out
+ * by hand) is not in `current` and is never brought back. One unconfirmed
+ * for SENDING_AFTER_MS shows as `sending`. The view itself when nothing is
+ * missing.
+ */
+export function itemsKeepingSends(
+	current: readonly SessionItem[],
+	next: readonly SessionItem[],
+	sends: readonly SendRecord[],
+	now: number = Date.now(),
+): readonly SessionItem[] {
+	const live = [...sends]
+		.filter((send) =>
+			send.confirmedAt === undefined
+				? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
+				: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
+		)
+		.sort((a, b) => a.sentAt - b.sentAt);
+	let result: SessionItem[] | null = null;
+	for (const [index, send] of live.entries()) {
+		const working: SessionItem[] = result ?? [...next];
+		if (holdsSend(working, send)) continue;
+		const shown = current.find(
+			(item) => item.kind === "userMessage" && item.id === send.id,
+		);
+		if (!shown || shown.kind !== "userMessage") continue;
+		const item: SessionItem =
+			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
+				? { ...shown, sending: true }
+				: shown;
+		// Before any send made after this one that the view already holds.
+		const later = new Set(live.slice(index + 1).map((other) => other.id));
+		const at = working.findIndex(
+			(candidate: SessionItem) =>
+				candidate.kind === "userMessage" && later.has(candidate.id),
+		);
+		if (at < 0) working.push(item);
+		else working.splice(at, 0, item);
+		result = working;
+	}
+	return result ?? next;
+}
+
+/**
+ * Whether a server view is an older state of the chat than the page shows:
+ * its newest item is one the page already has behind newer server items. A
+ * view read before a turn settled, delivered after the settled one, must not
+ * put the old status or items back. Waiting (queued) messages, which are
+ * listed last, and the page's own unconfirmed sends are not part of the
+ * comparison. A view with nothing in common (a new chat, a rewrite) is not
+ * behind. The transcript's own item ids are the counter.
+ */
+export function viewIsBehind(
+	current: readonly SessionItem[],
+	next: readonly SessionItem[],
+	sends: readonly SendRecord[],
+): boolean {
+	const own = new Set(
+		sends.filter((send) => send.confirmedAt === undefined).map((s) => s.id),
+	);
+	const confirmed = (items: readonly SessionItem[]) =>
+		items.filter(
+			(item) =>
+				!(item.kind === "userMessage" && (item.queued || own.has(item.id))),
+		);
+	const shown = confirmed(current);
+	const received = confirmed(next);
+	const newest = received.at(-1);
+	if (!newest || shown.length === 0) return false;
+	const at = shown.findIndex((item) => item.id === newest.id);
+	return at >= 0 && at < shown.length - 1;
+}
+
 /** The browser's copy of a send made during a run, shown waiting until delivered. */
 export function markedQueuedSend(
 	items: readonly SessionItem[],
@@ -803,7 +971,8 @@ export function showTurnWorking(
 		return false;
 	if (last.kind === "reasoning") return false;
 	// It shows its own "Saving changes…" line.
-	if (last.kind === "notice" && last.savingChanges) return false;
+	if (last.kind === "notice" && (last.savingChanges || last.startingMachine))
+		return false;
 	if (last.kind === "commandExecution" && last.status === "inProgress") {
 		return false;
 	}
