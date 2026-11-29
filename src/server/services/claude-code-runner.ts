@@ -1623,13 +1623,15 @@ async function completeRun(
 		);
 	if (result.usage) await input.onEvent({ type: "usage", usage: result.usage });
 	// The composer's context ring: how full the window is after this run.
-	if (contextTokens !== null && result.contextWindow)
+	// The window can be missing from the result: the reading still counts, and
+	// the composer sizes it against the picked model's window.
+	if (contextTokens !== null)
 		await input.onEvent({
 			type: "context",
 			compacting: false,
 			context: {
 				last: { totalTokens: contextTokens },
-				modelContextWindow: result.contextWindow,
+				modelContextWindow: result.contextWindow ?? null,
 			},
 		});
 	await input.onEvent({
