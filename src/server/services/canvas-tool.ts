@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import { ARTIFACT_VS_CANVAS } from "#/domain/artifact";
 import {
 	CANVAS_HTML_LIMIT,
 	CANVAS_TITLE_LIMIT,
@@ -15,7 +16,7 @@ import { redactToolText } from "#/domain/tool-detail";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 
 const DESCRIPTION = `Open a design canvas the user and you iterate on together: a self-contained HTML document shown as a card in the conversation and live beside the chat, where the user zooms and pans it like a design tool's canvas (it opens fitted to the panel), pins notes on its elements, and compares revisions side by side.
-Only for a large standalone page or document: not for anything that fits in a message. Charts, stat cards, tables, timelines, checklists and small diagrams go inline, as a fenced \`\`\`artifact block in your reply (see the Artifacts instructions).
+${ARTIFACT_VS_CANVAS}
 Use it to work on a design with the user:
 - UI mockups and clickable prototypes before you build a frontend change, and the built page after (with path, the real file).
 - Exploration: put two or three options side by side in ONE canvas, each clearly labelled (Option A, B, C) with a one-line rationale, so the user can compare and point at parts of each.
