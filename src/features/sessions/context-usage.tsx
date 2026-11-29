@@ -29,7 +29,6 @@ export function ContextUsage({
 		capacity && used !== undefined
 			? Math.min(100, (used / capacity) * 100)
 			: null;
-	if (percent === null && !compacting && !modelChanged) return null;
 	return (
 		<Popover>
 			<PopoverTrigger
@@ -39,12 +38,13 @@ export function ContextUsage({
 					compacting
 						? "Compacting context…"
 						: percent === null
-							? "Context usage unavailable"
+							? "No usage reported yet"
 							: `Context: ${Math.round(percent)}% used`
 				}
 			>
 				<svg
 					className={compacting ? "context-compacting-ring" : undefined}
+					data-unknown={percent === null && !compacting && !modelChanged}
 					width="19"
 					height="19"
 					viewBox="0 0 24 24"
@@ -58,6 +58,11 @@ export function ContextUsage({
 						stroke="currentColor"
 						strokeOpacity="0.2"
 						strokeWidth="2"
+						strokeDasharray={
+							percent === null && !compacting && !modelChanged
+								? "3 3"
+								: undefined
+						}
 					/>
 					{percent !== null ? (
 						<circle
@@ -84,6 +89,9 @@ export function ContextUsage({
 				<div className="context-usage-title">
 					{compacting ? "Compacting context…" : "Context window:"}
 				</div>
+				{percent === null && !compacting && !modelChanged ? (
+					<p>No usage reported yet</p>
+				) : null}
 				{modelChanged ? (
 					<p>
 						{capacity

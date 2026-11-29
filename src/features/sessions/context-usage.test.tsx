@@ -46,8 +46,21 @@ describe("context usage", () => {
 		expect(html).toContain("Context capacity is unavailable");
 		expect(html).not.toContain("tokens used");
 	});
-	it("hides the ring without a reading", () => {
-		expect(renderToStaticMarkup(<ContextUsage />)).toBe("");
+	it("shows a muted dashed ring saying no usage is reported yet, not nothing", () => {
+		const html = renderToStaticMarkup(<ContextUsage />);
+		expect(html).toContain("No usage reported yet");
+		expect(html).toContain('stroke-dasharray="3 3"');
+		expect(html).not.toContain("tokens used");
+	});
+	it("sizes a reading without a reported window against the picked model", () => {
+		const html = renderToStaticMarkup(
+			<ContextUsage
+				context={{ last: { totalTokens: 50000 }, modelContextWindow: null }}
+				selectedCapacity={200000}
+			/>,
+		);
+		expect(html).toContain("25% full");
+		expect(html).toContain("50K / 200K tokens used");
 	});
 	it("shows compaction without inventing usage", () => {
 		const html = renderToStaticMarkup(<ContextUsage compacting />);
