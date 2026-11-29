@@ -377,9 +377,18 @@ function markAttention(window: BrowserWindow, title: string) {
 	else window.flashFrame(unseen);
 }
 
+/** Whether the window holds a ytimesy session (Better Auth's session cookie). */
+async function signedIn() {
+	const cookies = await session.defaultSession.cookies
+		.get({ url: APP_ORIGIN })
+		.catch(() => []);
+	return cookies.some((cookie) => cookie.name.endsWith("session_token"));
+}
+
 /** After signing in the first time: Settings › This computer, once. */
-function maybeFirstRun(window: BrowserWindow) {
+async function maybeFirstRun(window: BrowserWindow) {
 	if (preferences.firstRunDone || local?.state().paired) return;
+	if (!(await signedIn()) || window.isDestroyed()) return;
 	let url: URL;
 	try {
 		url = new URL(window.webContents.getURL());
@@ -475,10 +484,13 @@ function createWindow(target = APP_ORIGIN, show = true) {
 	window.webContents.on("did-finish-load", () => {
 		if (window.webContents.getURL().startsWith(APP_ORIGIN)) {
 			failedLoads = 0;
-			maybeFirstRun(window);
+			void maybeFirstRun(window);
 		}
 	});
-	window.webContents.on("did-navigate-in-page", () => maybeFirstRun(window));
+	window.webContents.on(
+		"did-navigate-in-page",
+		() => void maybeFirstRun(window),
+	);
 	// A crashed page (out of memory, a renderer bug) comes back on its own;
 	// one that keeps crashing asks first (pageCrashed).
 	window.webContents.on("render-process-gone", (_event, details) => {
