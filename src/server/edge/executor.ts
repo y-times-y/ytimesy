@@ -123,6 +123,7 @@ import { withConversationTurnCoordinator } from "../adapters/conversation-turn-c
 import { readChatCrewScope } from "../adapters/crew-facts";
 import { database } from "../adapters/database";
 import { withDatabaseScope } from "../adapters/database-scope";
+import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
 import { registerAuthEmailBinding } from "../adapters/email";
 import { withExecutorBinding } from "../adapters/executor-fetch";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
@@ -1122,8 +1123,11 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				pendingClaudeCodeCalls(turnId) === 0;
 			const attempt = attemptThinkingPause({
 				vm,
-				machines: createFreestyleWorkspaceMachines(
-					Effect.runSync(readFreestyleApiKey()),
+				machines: withEc2Workspaces(
+					createFreestyleWorkspaceMachines(
+						Effect.runSync(readFreestyleApiKey()),
+					),
+					{ withDatabase: (query) => withDatabaseScope(connection, query) },
 				),
 				otherTurnOnMachine: (target) =>
 					withDatabaseScope(
@@ -1388,8 +1392,10 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 												executeModelStep(
 													step,
 													() =>
-														createFreestyleWorkspaceMachines(
-															Effect.runSync(readFreestyleApiKey()),
+														withEc2Workspaces(
+															createFreestyleWorkspaceMachines(
+																Effect.runSync(readFreestyleApiKey()),
+															),
 														),
 													{
 														claim: (claimed, resumed) =>
@@ -2265,8 +2271,10 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 												authenticated,
 												secrets.MODEL_WORKFLOW_SECRET,
 												() =>
-													createFreestyleWorkspaceMachines(
-														Effect.runSync(readFreestyleApiKey()),
+													withEc2Workspaces(
+														createFreestyleWorkspaceMachines(
+															Effect.runSync(readFreestyleApiKey()),
+														),
 													),
 												{
 													claim: (step) => this.claim(step),
