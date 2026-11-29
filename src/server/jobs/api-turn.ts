@@ -3008,7 +3008,7 @@ async function runApiTurnAttempt(
 				if (event.type === "finish") {
 					progress.offer(items);
 					await progress.drain();
-				} else progress.stream(items, progress.window());
+				} else progress.stream(items, progress.window(items));
 			},
 			onStep: async (history) => {
 				failureStage = "saving";
@@ -3303,7 +3303,7 @@ async function runApiTurnAttempt(
 							if (event.type === "finish") {
 								progress.offer(items);
 								await progress.drain();
-							} else progress.stream(items, progress.window());
+							} else progress.stream(items, progress.window(items));
 						},
 						onPlan: (plan) => {
 							items = applyPlanUpdate(items, turn.id, {

@@ -3,6 +3,8 @@ import { SessionItemId } from "#/domain/ids";
 import type { SessionItem } from "#/domain/session-item";
 import { REVEAL_CATCH_UP_MS } from "#/domain/smooth-reveal";
 import {
+	chatWindowMs,
+	estimatedChatBytes,
 	PROGRESS_WINDOW_MS,
 	progressWindowMs,
 	turnProgressWriter,
@@ -211,4 +213,44 @@ it("widens its stream window after writing a big snapshot", async () => {
 	writer.offer(snapshot("first"));
 	await writer.drain();
 	expect(writer.window()).toBe(1_500);
+});
+
+it("widens the window with the chat's stored size: every progress write rewrites the whole chat row, so a 6,000-item chat is written about once per 5 s, not 4 times a second", () => {
+	const item = (n: number, text: string): SessionItem => ({
+		kind: "agentMessage",
+		id: SessionItemId(`m${n}`),
+		text,
+	});
+	const small = Array.from({ length: 50 }, (_, n) => item(n, "x".repeat(200)));
+	const big = Array.from({ length: 6_000 }, (_, n) =>
+		item(n, "x".repeat(3_000)),
+	);
+	const writer = turnProgressWriter(
+		async () => 2_000,
+		() => {},
+	);
+	expect(writer.window(small)).toBe(PROGRESS_WINDOW_MS);
+	expect(estimatedChatBytes(small)).toBeLessThan(20_000);
+	expect(estimatedChatBytes(big)).toBeGreaterThan(18_000_000);
+	expect(writer.window(big)).toBeGreaterThan(4_000);
+	expect(writer.window(big)).toBeLessThanOrEqual(5_000);
+	// Without a chat, the window follows the payload as before.
+	expect(writer.window()).toBe(PROGRESS_WINDOW_MS);
+	expect(chatWindowMs(1_000_000)).toBe(PROGRESS_WINDOW_MS);
+	expect(chatWindowMs(8_000_000)).toBe(2_000);
+	expect(chatWindowMs(900_000_000)).toBe(5_000);
+});
+
+it("measures each item once: an unchanged chat costs lookups, not serialization", () => {
+	const items = Array.from({ length: 500 }, (_, n) => ({
+		kind: "agentMessage" as const,
+		id: SessionItemId(`m${n}`),
+		text: "y".repeat(100),
+	}));
+	const spy = vi.spyOn(JSON, "stringify");
+	estimatedChatBytes(items);
+	const first = spy.mock.calls.length;
+	estimatedChatBytes(items);
+	expect(spy.mock.calls.length).toBe(first);
+	spy.mockRestore();
 });
