@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-	IDLE_WORKSPACE_DAYS,
+	IDLE_WORKSPACE_HOURS,
 	storageAlert,
 	storageLevel,
 	storageUsage,
@@ -59,7 +59,7 @@ describe("storageAlert", () => {
 });
 
 describe("idle window", () => {
-	it("is seven days", () => {
-		expect(IDLE_WORKSPACE_DAYS).toBe(7);
+	it("is 24 hours", () => {
+		expect(IDLE_WORKSPACE_HOURS).toBe(24);
 	});
 });

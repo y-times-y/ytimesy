@@ -1,3 +1,4 @@
+import { PLATFORM_LIMITS } from "./platform-limits";
 import type { SidekickState } from "./sidekick";
 import { WRITER_PATCH_APPLY } from "./writer-integration";
 
@@ -514,14 +515,16 @@ export type SubagentFork = {
  * gets a fresh fork of the parent's checkout. A paused fork bills its disk
  * and saved memory (about $0.10 a day) until it is deleted.
  */
-export const HELPER_FORK_RELEASE_MINUTES = 10;
+export const HELPER_FORK_RELEASE_MINUTES: number =
+	PLATFORM_LIMITS.forkReleaseAfterExportMinutes;
 
 /**
  * A writer whose turn failed never reports, so its fork would live until the
  * provider's own 30-day window; after this long untouched it is released too
  * (2026-11-28: four such forks held 128 GiB while storage hit 97%).
  */
-export const FAILED_FORK_RELEASE_MINUTES = 24 * 60;
+export const FAILED_FORK_RELEASE_MINUTES: number =
+	PLATFORM_LIMITS.failedForkReleaseHours * 60;
 
 /** What the teardown sweep knows about one writer's fork. */
 export type HelperForkFacts = {

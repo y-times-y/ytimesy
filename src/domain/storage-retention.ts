@@ -1,4 +1,5 @@
 import type { OwnerAlert } from "#/domain/owner-alerts";
+import { PLATFORM_LIMITS } from "./platform-limits";
 
 /** Freestyle Hobby plan storage, in GiB (override with YTIMESY_STORAGE_QUOTA_GIB). */
 export const FREESTYLE_STORAGE_QUOTA_GIB = 3125;
@@ -10,8 +11,8 @@ export const FREESTYLE_STORAGE_QUOTA_GIB = 3125;
  * against the 3,125 GiB cap. Raise this only with a measurement.
  */
 export const SNAPSHOT_ASSUMED_GIB = 0;
-/** A chat machine nobody used for this long goes (its checkpoint is the recovery). */
-export const IDLE_WORKSPACE_DAYS = 7;
+/** A settled chat's machine nobody used for this long goes (its checkpoint or pushed branch is the recovery). */
+export const IDLE_WORKSPACE_HOURS = PLATFORM_LIMITS.settledIdleDeleteHours;
 /** An unreferenced snapshot older than this goes. */
 export const ORPHAN_SNAPSHOT_DAYS = 7;
 

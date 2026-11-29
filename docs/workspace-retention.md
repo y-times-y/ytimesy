@@ -1,5 +1,20 @@
 # Workspace retention
 
+## Proposal 2026-11-29: per-user limits (`src/domain/platform-limits.ts`, one file)
+
+Default disk 16 GiB (new machines only: a copy cannot shrink, so existing
+32 GiB machines are replaced, not resized; templates must be rebuilt from the
+16 GiB base to deliver it). Running machines per user, forks included: base 4,
+burst to 12 while the platform runs under 32, hard cap 20 (only under 24);
+4 platform slots reserved. Saved machines per user: `floor(190 / active users)`
+up to 40. Forks: 4 at once, 8 per turn. Idle pause 60 s (chats), 30 s (forks;
+not wired yet). A settled thread's machine goes after 24 h once safe; a fork
+right after a complete export; a failed, never-exported fork after 24 h; never a
+fork whose export failed. At a limit the chat shows the calm "Starting your
+workspace…" status (retried, never an error). Worst-case storage on Hobby at
+every user at the cap: 1 user 640 GiB, 10 users 3,040, 30 users 2,880, 100 users
+1,600 (1 saved machine each: Pro is needed at that size).
+
 ## Decision 2026-11-26: scheduled storage retention and a creation guard
 
 Freestyle storage (Hobby plan, 3,125 GiB) hit 99.8% on 2026-11-25 and 2026-11-26

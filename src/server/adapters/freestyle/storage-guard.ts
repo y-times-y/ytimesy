@@ -1,3 +1,4 @@
+import { runningDecision } from "#/domain/platform-limits";
 import { storageLevel } from "#/domain/storage-retention";
 import { database } from "../database";
 
@@ -42,4 +43,58 @@ async function latestStorageObservation() {
 	const row = result.rows[0];
 	if (!row || row.fraction === null) return null;
 	return { at: row.at, fraction: Number(row.fraction) };
+}
+
+/** What the user sees while their machines are at the running limit; a calm, retried queue. */
+export const WORKSPACES_BUSY_MESSAGE =
+	"Your workspaces are busy; your chat is queued and starts when one frees up.";
+
+/**
+ * Holds a new machine while the user is at their running limit (base 4, burst
+ * 12 under 32 platform running, hard 20: platform-limits.ts), from the last
+ * fleet observation (no provider call). Bookkeeping never blocks: a missing,
+ * stale or unreadable reading allows.
+ */
+export async function assertUserMayStart(
+	userId: string,
+	read: () => Promise<{
+		at: Date;
+		platformRunning: number;
+		runningByUser: Record<string, number>;
+	} | null> = latestRunningObservation,
+	now = new Date(),
+) {
+	let observation: Awaited<ReturnType<typeof read>>;
+	try {
+		observation = await read();
+	} catch {
+		console.warn(
+			"Running-limit guard could not read the observation; allowing.",
+		);
+		return;
+	}
+	if (!observation || now.getTime() - observation.at.getTime() > FRESH_MS)
+		return;
+	const decision = runningDecision({
+		userRunning: observation.runningByUser[userId] ?? 0,
+		platformRunning: observation.platformRunning,
+	});
+	if (decision === "queue") throw new Error(WORKSPACES_BUSY_MESSAGE);
+}
+
+async function latestRunningObservation() {
+	const result = await database().query<{
+		at: Date;
+		running: string | null;
+		by_user: Record<string, number> | null;
+	}>(
+		"select observed_at at, projection->>'activeVms' running, projection->'runningByUser' by_user from infrastructure_fleet_observation where singleton",
+	);
+	const row = result.rows[0];
+	if (!row || row.running === null || !row.by_user) return null;
+	return {
+		at: row.at,
+		platformRunning: Number(row.running),
+		runningByUser: row.by_user,
+	};
 }

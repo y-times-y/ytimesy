@@ -43,7 +43,7 @@ const HOST_CANNOT_RUN_VM =
 const START_QUEUE_OVERLOAD = /INFRASTRUCTURE_OVERLOADED|start capacity queue/i;
 const LEASE_BUSY = /another operation is updating this machine/i;
 const QUOTA =
-	/LIMIT_EXCEEDED|limit of \d+ VMs|at its VM limit|allowance for vcpu_time|memory_time has been used|compute allowance|workspace storage is nearly full/i;
+	/LIMIT_EXCEEDED|limit of \d+ VMs|at its VM limit|allowance for vcpu_time|memory_time has been used|compute allowance|workspace storage is nearly full|your workspaces are busy/i;
 
 function chain(error: unknown): unknown[] {
 	const seen: unknown[] = [];
