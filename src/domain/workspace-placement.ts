@@ -21,6 +21,11 @@ export type Ec2State = {
 	/** A host answered recently. */
 	readonly healthy: boolean;
 	readonly spentTodayUsd: number;
+	/**
+	 * An owner trial: this user's new workspaces start on EC2 whenever it can
+	 * take them, not only when Freestyle is full. Freestyle is the fallback.
+	 */
+	readonly preferred?: boolean;
 };
 
 export type PlacementInput = {
@@ -39,13 +44,17 @@ export type Placement =
 	| {
 			readonly provider: "ec2";
 			readonly reason: OverflowReason;
-		}
+	  }
 	| {
 			readonly provider: "queue";
 			readonly reason: OverflowReason | "user-ceiling";
-		};
+	  };
 
-type OverflowReason = "freestyle-running" | "freestyle-storage" | "user-burst";
+type OverflowReason =
+	| "freestyle-running"
+	| "freestyle-storage"
+	| "user-burst"
+	| "owner-trial";
 
 function ec2CanTake(ec2: Ec2State) {
 	return (
@@ -70,6 +79,8 @@ function overflowReason(input: PlacementInput): OverflowReason | null {
 export function placeWorkspace(input: PlacementInput): Placement {
 	if (input.userRunningTotal >= WORKSPACE_OVERFLOW.userRunningCeiling)
 		return { provider: "queue", reason: "user-ceiling" };
+	if (input.ec2.preferred && ec2CanTake(input.ec2))
+		return { provider: "ec2", reason: "owner-trial" };
 	const reason = overflowReason(input);
 	if (!reason) return { provider: "freestyle" };
 	if (ec2CanTake(input.ec2)) return { provider: "ec2", reason };

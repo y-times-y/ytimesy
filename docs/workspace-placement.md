@@ -123,3 +123,15 @@ chat's last write, and overcounts one that was paused early.
   as it does for any moved path.
 - Removing an EC2 workspace whose save to the chat failed and whose retry then
   placed the chat on Freestyle.
+
+## Owner trial: prefer EC2 (`YTIMESY_EC2_PREFER_USERS`)
+
+For a controlled trial the placement can prefer EC2 for named users: their
+**new** workspaces start on EC2 whenever it can take them (enabled, the user
+allowed, a healthy host with a free slot, under the $10 a day budget), not only
+when Freestyle is full. The reason logged is `owner-trial`. If EC2 cannot take
+it, the user's workspace starts on Freestyle as for everyone, so the trial
+never blocks work. The list takes explicit user ids only (`*` is ignored), and
+an id counts only when it is also in `YTIMESY_EC2_WORKSPACE_USERS`. Chats that
+already have a machine stay where they are until they end. Back to Freestyle in
+one step: unset `YTIMESY_EC2_PREFER_USERS` (or `YTIMESY_EC2_WORKSPACES`).

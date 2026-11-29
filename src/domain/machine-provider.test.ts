@@ -19,6 +19,7 @@ describe("machine provider", () => {
 		expect(ec2WorkspacesAllowedFor({}, "u1")).toEqual({
 			enabled: false,
 			userAllowed: false,
+			preferred: false,
 		});
 		expect(
 			ec2WorkspacesAllowedFor(
@@ -28,11 +29,29 @@ describe("machine provider", () => {
 				},
 				"u2",
 			),
-		).toEqual({ enabled: true, userAllowed: true });
+		).toEqual({ enabled: true, userAllowed: true, preferred: false });
 		expect(
 			ec2WorkspacesAllowedFor({ YTIMESY_EC2_WORKSPACE_USERS: "*" }, "anyone")
 				.userAllowed,
 		).toBe(true);
+	});
+
+	it('prefers EC2 only for explicitly listed ids that are also allowed, never for "*"', () => {
+		const env = {
+			YTIMESY_EC2_WORKSPACES: "1",
+			YTIMESY_EC2_WORKSPACE_USERS: "owner,other",
+			YTIMESY_EC2_PREFER_USERS: " owner ,*",
+		};
+		expect(ec2WorkspacesAllowedFor(env, "owner").preferred).toBe(true);
+		expect(ec2WorkspacesAllowedFor(env, "other").preferred).toBe(false);
+		expect(ec2WorkspacesAllowedFor(env, "stranger").preferred).toBe(false);
+		// Listed for preference but not allowed: stays on Freestyle.
+		expect(
+			ec2WorkspacesAllowedFor(
+				{ ...env, YTIMESY_EC2_WORKSPACE_USERS: "other" },
+				"owner",
+			).preferred,
+		).toBe(false);
 	});
 
 	it("keeps only http(s) host URLs", () => {
