@@ -219,6 +219,129 @@ tagged `ytimesy=workspace-host`.
   The edge answers with a Cloudflare Tunnel token, so there are no inbound
   ports and no secret is baked into the image or the user data.
 
+### Deploy key policy for the host pool (to attach; not attached yet)
+
+The smallest policy that lets `scripts/infra.ts plan|deploy aws` read the
+turn box chain (the plan stops at `iam:GetRole` today) and create the
+workspace host chain. IAM is limited to the two role and instance-profile
+names, `iam:PassRole` only to EC2, and the one policy the roles use. Logs,
+alarms and Auto Scaling groups are limited by name and `us-east-1`.
+EC2 creates are limited to `us-east-1`, because security groups and launch
+templates have no name in their ARN at creation. There are no `Delete*`
+actions: the stack protects these resources, and the plan guard refuses
+deletions anyway. Account ids are `*` in the ARNs; the policy lives in one
+account.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadAndManageTheTwoFleetRoles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole", "iam:CreateRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
+        "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:GetRolePolicy",
+        "iam:ListRoleTags", "iam:TagRole", "iam:UntagRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/ytimesy-box",
+        "arn:aws:iam::*:role/ytimesy-workspace-host"
+      ]
+    },
+    {
+      "Sid": "OnlyTheCloudWatchAgentPolicyOnThoseRoles",
+      "Effect": "Allow",
+      "Action": ["iam:AttachRolePolicy", "iam:DetachRolePolicy"],
+      "Resource": [
+        "arn:aws:iam::*:role/ytimesy-box",
+        "arn:aws:iam::*:role/ytimesy-workspace-host"
+      ],
+      "Condition": { "ArnEquals": { "iam:PolicyARN": "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy" } }
+    },
+    {
+      "Sid": "TheTwoInstanceProfiles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:AddRoleToInstanceProfile",
+        "iam:ListInstanceProfileTags", "iam:TagInstanceProfile"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:instance-profile/ytimesy-box",
+        "arn:aws:iam::*:instance-profile/ytimesy-workspace-host"
+      ]
+    },
+    {
+      "Sid": "PassTheRolesOnlyToEc2",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::*:role/ytimesy-box",
+        "arn:aws:iam::*:role/ytimesy-workspace-host"
+      ],
+      "Condition": { "StringEquals": { "iam:PassedToService": "ec2.amazonaws.com" } }
+    },
+    {
+      "Sid": "SpotServiceLinkedRoleOnce",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::*:role/aws-service-role/spot.amazonaws.com/AWSServiceRoleForEC2Spot",
+      "Condition": { "StringEquals": { "iam:AWSServiceName": "spot.amazonaws.com" } }
+    },
+    {
+      "Sid": "LogGroupsUnderYtimesy",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:TagResource", "logs:ListTagsForResource"],
+      "Resource": "arn:aws:logs:us-east-1:*:log-group:/ytimesy/*"
+    },
+    {
+      "Sid": "TurnBoxAlarms",
+      "Effect": "Allow",
+      "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource", "cloudwatch:ListTagsForResource"],
+      "Resource": "arn:aws:cloudwatch:us-east-1:*:alarm:ytimesy-*"
+    },
+    {
+      "Sid": "FleetGroupsByName",
+      "Effect": "Allow",
+      "Action": [
+        "autoscaling:CreateAutoScalingGroup", "autoscaling:UpdateAutoScalingGroup",
+        "autoscaling:CreateOrUpdateTags", "autoscaling:PutScalingPolicy"
+      ],
+      "Resource": [
+        "arn:aws:autoscaling:us-east-1:*:autoScalingGroup:*:autoScalingGroupName/ytimesy-turn-box",
+        "arn:aws:autoscaling:us-east-1:*:autoScalingGroup:*:autoScalingGroupName/ytimesy-workspace-host"
+      ]
+    },
+    {
+      "Sid": "SecurityGroupsAndLaunchTemplatesInUsEast1",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateSecurityGroup", "ec2:CreateLaunchTemplate", "ec2:CreateLaunchTemplateVersion",
+        "ec2:ModifyLaunchTemplate", "ec2:RunInstances", "ec2:CreateTags"
+      ],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
+    },
+    {
+      "Sid": "ReadOnlyLookups",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups", "ec2:DescribeImages",
+        "ec2:DescribeLaunchTemplates", "ec2:DescribeLaunchTemplateVersions", "ec2:DescribeInstances", "ec2:DescribeTags",
+        "autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeScalingActivities",
+        "autoscaling:DescribePolicies", "autoscaling:DescribeTags",
+        "logs:DescribeLogGroups", "cloudwatch:DescribeAlarms"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+**Where:** AWS console → IAM → Users → `ytimesy-box` → Permissions → Add
+permissions → Create inline policy → JSON → paste → name it
+`ytimesy-iac-host-pool` → Create policy.
+
 ## Effect 4 in the app (2026-11-24)
 
 The app moved from Effect 3.22 to 4.1.5. What changed, for the next reader:
