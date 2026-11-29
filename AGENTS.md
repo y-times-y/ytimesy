@@ -16,7 +16,7 @@ The first release must include Diff, Terminal, and Desktop. ytimesy runs only it
 
 Before database schema changes, Supabase setup, or migration deployment, read [Supabase and GitHub workflow](PLAN.md#supabase-and-github-workflow). It records the selected provider, migration ownership, integration settings, and unverified setup state.
 
-Workspace VM lifecycle: idle chat VMs pause after 180 s and Freestyle deletes them after 90 days without running. Recycling (snapshot the VM, delete it, restore a new one) was stopped on 2026-11-11 because it saves no storage and returns slower; read the decision at the top of [Workspace retention](docs/workspace-retention.md) before proposing snapshots as a cost saving.
+Workspace VM lifecycle: idle chat VMs pause after 60 s without traffic (180 s while a background command runs, `product-vm.ts`), and pause right at a turn's end when nothing else needs them; Freestyle deletes them after 30 days without running, and a settled thread's machine goes after 24 h once its work is safe (`src/domain/platform-limits.ts`). Recycling (snapshot the VM, delete it, restore a new one) was stopped on 2026-11-11 because it saves no storage and returns slower; read the decision at the top of [Workspace retention](docs/workspace-retention.md) before proposing snapshots as a cost saving.
 
 Cloudflare execution: there are no Workflows. Before adding one, moving work into a Durable Object alarm or cron, or changing how chat turns or environment builds run or resume, read [Cloudflare execution model](docs/edge-architecture-migration.md#cloudflare-execution-model-decision-2026-10-12). Alarms and cron stop after 15 minutes, and Durable Objects restart on every deploy.
 

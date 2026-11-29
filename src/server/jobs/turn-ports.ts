@@ -273,6 +273,11 @@ export interface TurnPorts {
 	 * where the box's port calls are no longer lease-checked.
 	 */
 	readonly helperReportsAtSettle?: boolean;
+	/**
+	 * Set on a box: the edge pauses the chat's machine once the turn settled
+	 * (turn-box-edge-work.ts), after the lease the box's pause route needs.
+	 */
+	readonly machinePauseAtSettle?: boolean;
 	readonly machineGit?: (owner: {
 		userId: string;
 		id: string;

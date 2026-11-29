@@ -25,7 +25,10 @@ import {
 import { deliverAgentTaskEvents } from "../services/agent-task-event-delivery";
 import { wakeChatsForBackgroundCommands } from "../services/background-command-notices";
 import { deliverPrRepairEvents } from "../services/pr-repair";
-import { captureSessionCheckpoint } from "../services/session-checkpoint";
+import {
+	captureSessionCheckpoint,
+	pausingAgainAfterCapture,
+} from "../services/session-checkpoint";
 import { teardownSubagentForks } from "../services/subagent-runtime";
 import { recoverChildTurnEvents } from "../services/subagent-turn-recovery";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -105,6 +108,8 @@ export async function startWorkspaceWorker(machines?: WorkspaceMachines) {
 				taskMachines,
 				job.data.userId,
 				job.data.sessionId,
+				undefined,
+				pausingAgainAfterCapture(taskMachines, job.data.userId),
 			);
 		},
 	);

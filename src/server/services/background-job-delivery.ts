@@ -83,6 +83,7 @@ import {
 import {
 	CHECKPOINT_MAX_ACTIVE_RUNS,
 	captureSessionCheckpoint,
+	pausingAgainAfterCapture,
 	runSessionCheckpoints,
 } from "./session-checkpoint";
 import { recoverStaleQueuedWorkspaces } from "./stale-workspace-queue";
@@ -177,6 +178,7 @@ export async function deliverBackgroundJob(
 												userId,
 												sessionId,
 												progress,
+												pausingAgainAfterCapture(machines, userId),
 											),
 										recordFailure: recordCheckpointFailure,
 									})
@@ -328,7 +330,13 @@ export async function deliverBackgroundJob(
 			}
 			break;
 		case "checkpoint":
-			await captureSessionCheckpoint(machines, job.userId, job.sessionId);
+			await captureSessionCheckpoint(
+				machines,
+				job.userId,
+				job.sessionId,
+				undefined,
+				pausingAgainAfterCapture(machines, job.userId),
+			);
 			break;
 		case "held-sends":
 			// The workspace's environment just became ready. A first build's

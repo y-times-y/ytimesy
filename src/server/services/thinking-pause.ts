@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WorkspaceId } from "#/domain/ids";
+import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { WORKSPACE_PTY_SHELL_ARGS } from "#/domain/workspace-terminal";
 import { backgroundCommandsRunningOn } from "./background-idle-timeout";
@@ -275,6 +276,9 @@ export function resumingAfterThinkingPause<M extends WorkspaceMachines>(
 	return wrapped as M;
 }
 
+/** A pause made outside a step's grace: a parked Claude Code turn, a turn's end, a checkpoint capture that woke the VM. */
+export type ThinkingPauseTrigger = "claude_parked" | "turn_end" | "checkpoint";
+
 /**
  * One pause check of a quiet VM: gathers the facts (stopping at the first
  * known blocker, or once `current` turns false) and pauses the VM if they
@@ -296,7 +300,7 @@ export async function attemptThinkingPause(input: {
 	readonly current: () => boolean;
 	/** Since when nothing of the turn used the VM. */
 	readonly quietSince: number;
-	readonly trigger?: "claude_parked";
+	readonly trigger?: ThinkingPauseTrigger;
 	readonly now?: () => number;
 	readonly log?: Log;
 }): Promise<"paused" | "skipped" | "overtaken"> {
@@ -395,6 +399,75 @@ export async function attemptThinkingPause(input: {
 			}
 		})();
 		return (await record.pausing) ? "paused" : "skipped";
+	} catch {
+		return "skipped";
+	}
+}
+
+export function pauseAtWorkEndEnabled(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+) {
+	return PLATFORM_LIMITS.pauseAtTurnEnd && pauseVmWhileThinkingEnabled(env);
+}
+
+/**
+ * Pauses the VM now that its work ended (a turn finished, or a checkpoint
+ * capture that had to wake it is done) instead of after the idle timeout,
+ * which stays the fallback. The thinking pause's guards decide, with no tool
+ * running: another turn on the machine (a helper sharing it included), a
+ * background command, a desktop viewer, a terminal or a failed check keep it
+ * running. A VM that is not running is never probed (a probe fails on it, or
+ * wakes it). Never throws.
+ */
+export async function pauseVmAtWorkEnd(input: {
+	readonly vm: WorkspaceId;
+	/** Plain machines (not a reader's): the probes run as the default user. */
+	readonly machines: WorkspaceMachines;
+	readonly otherTurnOnMachine: (vm: WorkspaceId) => Promise<boolean>;
+	/** The chat's next queued message just started a turn on the machine. */
+	readonly nextTurnStarted?: boolean;
+	readonly trigger: Exclude<ThinkingPauseTrigger, "claude_parked">;
+	readonly env?: Readonly<Record<string, string | undefined>>;
+	readonly backgroundCommands?: (vm: WorkspaceId) => Promise<number>;
+	readonly attachments?: (
+		vm: WorkspaceId,
+	) => Promise<{ viewers: number; terminals: number }>;
+	readonly now?: () => number;
+	readonly log?: Log;
+}): Promise<"paused" | "skipped" | "overtaken" | "off"> {
+	if (!pauseAtWorkEndEnabled(input.env)) return "off";
+	const { vm, machines } = input;
+	const now = input.now ?? Date.now;
+	const log = input.log ?? console.info;
+	try {
+		if (pausedForThinkingAt(vm) !== null) return "skipped";
+		if (input.nextTurnStarted) {
+			log(
+				JSON.stringify({
+					event: "vm.pause_thinking_skipped",
+					vm,
+					reason: "other-turn",
+					trigger: input.trigger,
+				}),
+			);
+			return "skipped";
+		}
+		if (!(await machines.isRunning(vm))) return "skipped";
+		return await attemptThinkingPause({
+			vm,
+			machines,
+			otherTurnOnMachine: input.otherTurnOnMachine,
+			...(input.backgroundCommands
+				? { backgroundCommands: input.backgroundCommands }
+				: {}),
+			...(input.attachments ? { attachments: input.attachments } : {}),
+			toolsRunning: () => 0,
+			current: () => true,
+			quietSince: now(),
+			trigger: input.trigger,
+			now,
+			log,
+		});
 	} catch {
 		return "skipped";
 	}
