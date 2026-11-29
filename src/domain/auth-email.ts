@@ -4,12 +4,14 @@ export type AuthEmailPurpose =
 	/** Sent when someone signs up with an address that already has an account. */
 	| "account-exists";
 
-/** Attempts before a message is given up. Links expire after an hour anyway. */
-export const AUTH_EMAIL_MAX_ATTEMPTS = 6;
+/** One send plus three retries before a message is given up. */
+export const AUTH_EMAIL_MAX_ATTEMPTS = 4;
+/** A claimed row not sent or rescheduled within this is picked up again. */
+export const AUTH_EMAIL_LEASE_MS = 60_000;
 /** Verification and reset links stop working after Better Auth's default hour. */
 export const AUTH_EMAIL_LINK_LIFETIME_MS = 60 * 60 * 1000;
 
-/** Exponential backoff between attempts: 30s, 1m, 2m, 4m, 8m (capped at 15m). */
+/** Exponential backoff between attempts: 30s, 1m, 2m (capped at 15m). */
 export function authEmailRetryDelayMs(attempts: number) {
 	return Math.min(30_000 * 2 ** Math.max(0, attempts - 1), 15 * 60_000);
 }
