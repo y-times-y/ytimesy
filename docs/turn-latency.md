@@ -96,7 +96,44 @@ runner check goes beside the SDK check; a failed or stopped turn releases
 the chat's lock before it is settled (a box's later release was refused and
 the next turn waited ~5.5 s to take over, 76 times that week).
 
-Measure again: `box-vm-ensure` lines (edge) split the `vm/ensure`; the
-`claude:*` spans (state, check, sdk, session, grant, launch) in the box's
-step line split the Claude Code start; `lock.takeover` (edge) names the
-holder of a taken-over lock.
+### PR #62 follow-up: what the saved captures prove
+
+- **Workspace:** in the saved CloudWatch capture, 694 first-step Claude
+  records reached `checkoutReady`: p50 16.5 s, p95 147.1 s. The edge capture
+  had 299 marked turns: p50 5.27 s, p95 94.22 s. The cohorts aren't matched.
+  The box marker includes more than VM wake and Git checkout: it also waits
+  for the scoped checkout note and turn setup (including the code recovery
+  point). No `box-vm-ensure` lines were present in the saved exports, so the
+  gap cannot be assigned to VM resume, Git, or box-to-edge checks and transit.
+  The 3.5 s → 2.3 s is a model, not a shipped result. The 1.4 s is an earlier
+  opportunity to start preparation, not an observed first-token improvement.
+- **Claude:** on the 676 box records with both markers, subtracting within
+  each record gives 5.68 s p50 / 17.33 s p95 from checkout to first text.
+  The table's ~8.8 s subtracts separate medians, not a paired interval.
+  A standalone SDK startup probe is not the product path: it doesn't measure
+  remote session restore, box tools, or edge delivery. No savings are
+  assigned to the overlapped check without a matched capture.
+- **Lock:** the 150 first-step runner rows represent 69 distinct incoming
+  turns (deduplicated wait p50 5.96 s). The room export has 76 distinct
+  replacements; only 15 incoming IDs match the first-step export. The room
+  counts actual previous-holder replacements, while the runner can count a
+  successful takeover even when it replaces no holder. The historical
+  predecessor analysis attributed the 76 to failed/stopped box turns; it
+  doesn't establish 76 production waits saved. The edge admits release for
+  the running lease, including after Stop, but refuses it after settlement.
+  The local failure-order regression fails against the old code and passes
+  with `2ae9abd8`; the route tests cover both failed and stopped settlement.
+
+On a future approved rollout, correlate `box-vm-ensure` phases on the edge
+with `box-workspace-checkout-note` on the box and the per-step workspace and
+turn spans. On the edge, `workspaceBound` to `running` isolates waiting for
+the VM to run, and `running` to `checkoutPrepared` includes Git work and the
+concurrent guest metadata guard. `baselinesSet` marks the remaining baseline
+work. `prepared` and `granted` may cover overlapping work; don't add their
+durations. For Claude correlate
+`claude:session-*`, `claude:box-tools-prepare`, and the launch/settings spans
+with the first observed SDK and assistant events. The observation marks
+include stream delivery: they are not subprocess spawn, successful MCP
+handshake, or provider wire timings. Compare fresh versus resumed turns and
+warm versus paused VMs before skipping more work. The instrumentation was
+verified locally; this PR follow-up did not deploy it.

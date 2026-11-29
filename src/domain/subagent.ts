@@ -516,6 +516,13 @@ export type SubagentFork = {
  */
 export const HELPER_FORK_RELEASE_MINUTES = 10;
 
+/**
+ * A writer whose turn failed never reports, so its fork would live until the
+ * provider's own 30-day window; after this long untouched it is released too
+ * (2026-11-28: four such forks held 128 GiB while storage hit 97%).
+ */
+export const FAILED_FORK_RELEASE_MINUTES = 24 * 60;
+
 /** What the teardown sweep knows about one writer's fork. */
 export type HelperForkFacts = {
 	readonly vmId: string;
@@ -537,6 +544,8 @@ export type HelperForkFacts = {
 	readonly heldElsewhere: boolean;
 	/** A lead mode sidekick not retired (it keeps its machine while active). */
 	readonly activeSidekick: boolean;
+	/** Minutes since the session last changed. */
+	readonly idleMinutes?: number;
 };
 
 /**
@@ -566,14 +575,20 @@ export function helperForkReleaseBlocker(
 		return "another session holds the machine";
 	if (fork.releasingAt) return null;
 	if (facts.activeSidekick) return "an active sidekick";
-	if (!fork.reportedAt) return "it has not reported";
-	if (Date.parse(fork.reportedAt) > now - delayMinutes * 60_000)
-		return "it finished too recently";
+	const failedAndAbandoned =
+		!fork.reportedAt &&
+		facts.turnStatus === "failed" &&
+		(facts.idleMinutes ?? 0) >= FAILED_FORK_RELEASE_MINUTES;
+	if (!failedAndAbandoned) {
+		if (!fork.reportedAt) return "it has not reported";
+		if (Date.parse(fork.reportedAt) > now - delayMinutes * 60_000)
+			return "it finished too recently";
+	}
 	if (facts.turnStatus === "running" || facts.activeTurn)
 		return "a turn is running or queued";
 	if (facts.pendingMessage) return "a message waits for it";
 	if (facts.reportUndelivered) return "its report is not delivered";
-	if (!("patch" in fork) || fork.patchError)
+	if (!failedAndAbandoned && (!("patch" in fork) || fork.patchError))
 		return "its patch was not captured";
 	if (facts.openBackgroundCommand) return "a background command is running";
 	return null;

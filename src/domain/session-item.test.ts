@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { childTaskEventQueueText } from "./child-task-activity";
 import { SessionItemId } from "./ids";
 import {
 	chatHeaderTitle,
@@ -9,11 +8,12 @@ import {
 	fileChangesFromSessionItems,
 	isQueuedUserMessage,
 	isTurnRunning,
-	itemsKeepingFreshSend,
+	itemsKeepingSends,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
 	type SessionItem,
+	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
@@ -690,13 +690,13 @@ it("keeps a released held message shown until the transcript holds it, never twi
 	expect(itemsKeepingMessageInFlight([], [], "m")).toEqual([]);
 });
 
-describe("itemsKeepingFreshSend (the person's message never blinks out)", () => {
+describe("a repeated message is matched by its client id, never by its words", () => {
 	const now = 1_800_000_000_000;
-	const sent = (id: string, ageMs: number): SessionItem => ({
+	const person = (id: string, text: string, at: number): SessionItem => ({
 		kind: "userMessage",
 		id: SessionItemId(id),
-		text: "my message",
-		timing: { startedAt: now - ageMs },
+		text,
+		timing: { startedAt: at },
 	});
 	const reply = (id: string): SessionItem => ({
 		kind: "agentMessage",
@@ -704,53 +704,45 @@ describe("itemsKeepingFreshSend (the person's message never blinks out)", () => 
 		text: "an answer",
 	});
 
-	it("keeps a just-sent message a server view does not hold yet", () => {
-		const earlier = reply("a0");
-		const result = itemsKeepingFreshSend(
-			[earlier, sent("m1", 1_000)],
-			[earlier],
+	it("a new 'ok' sent seconds after an earlier 'ok' is not taken as already held", () => {
+		const first = person("srv1", "ok", now - 3_000);
+		const second = person("m2", "ok", now);
+		const sends = [{ id: "m2", text: "ok", sentAt: now }];
+		const kept = itemsKeepingSends(
+			[reply("r0"), first, second],
+			[reply("r0"), first],
+			sends,
 			now,
 		);
-		expect(result.map((item) => item.id)).toEqual(["a0", "m1"]);
+		expect(kept.map((item) => item.id)).toEqual(["r0", "srv1", "m2"]);
 	});
 
-	it("adds nothing once the server holds it, so it never shows twice", () => {
-		const held = { ...sent("m1", 1_000), text: "my message" };
-		const next = [reply("a0"), held];
-		expect(itemsKeepingFreshSend([sent("m1", 1_000)], next, now)).toBe(next);
+	it("a send is confirmed only by a view that holds its own id", () => {
+		const first = person("srv1", "continue", now - 2_000);
+		const sends = [{ id: "m2", text: "continue", sentAt: now }];
+		expect(
+			sendsAfterView(sends, [reply("r0"), first], now)[0]?.confirmedAt,
+		).toBeUndefined();
+		const held = person("m2", "continue", now);
+		expect(
+			sendsAfterView(sends, [reply("r0"), first, held], now)[0]?.confirmedAt,
+		).toBe(now);
 	});
+});
 
-	it("does not show it twice when the server stored it under another id", () => {
-		const stored: SessionItem = {
-			kind: "userMessage",
-			id: SessionItemId("server-uuid"),
-			text: "my message",
-			timing: { startedAt: now - 900 },
-		};
-		const next = [reply("a0"), stored];
-		expect(itemsKeepingFreshSend([sent("m1", 1_000)], next, now)).toBe(next);
-	});
-
-	it("lets a message the server never took go once it is old", () => {
-		const next = [reply("a0")];
-		expect(itemsKeepingFreshSend([sent("m1", 60_000)], next, now)).toBe(next);
-	});
-
-	it("ignores internal wake messages and an empty transcript", () => {
-		const wake: SessionItem = {
-			kind: "userMessage",
-			id: SessionItemId("w1"),
-			text: childTaskEventQueueText("6f1c2a9e-0d4b-4c51-9a63-2f8f5b1d7e10"),
-			timing: { startedAt: now },
-		};
-		const next = [reply("a0")];
-		expect(itemsKeepingFreshSend([wake], next, now)).toBe(next);
-		expect(itemsKeepingFreshSend([], next, now)).toBe(next);
-	});
-
-	it("keeps the order of what the server sent and puts the message last", () => {
-		const next = [reply("a0"), reply("a1")];
-		const result = itemsKeepingFreshSend([sent("m1", 500)], next, now);
-		expect(result.map((item) => item.id)).toEqual(["a0", "a1", "m1"]);
+describe("internal input is never the person's last message", () => {
+	const person: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("p"),
+		text: "my question",
+	};
+	const wake: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("w"),
+		text: "Something changed in this project's threads.\nSince your last report:\n- done",
+	};
+	it("lastUserMessageText skips a wake note", () => {
+		expect(lastUserMessageText([person, wake])).toBe("my question");
+		expect(lastUserMessageText([wake])).toBeNull();
 	});
 });
