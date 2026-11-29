@@ -22,7 +22,9 @@ const GOOGLE = `https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirec
 
 describe("which navigations sign in in the browser", () => {
 	it("GitHub and Google sign-in from the sign-in and sign-up pages", () => {
-		expect(browserSignInProvider(GITHUB_AUTHORIZE, SIGN_IN, APP)).toBe("github");
+		expect(browserSignInProvider(GITHUB_AUTHORIZE, SIGN_IN, APP)).toBe(
+			"github",
+		);
 		expect(browserSignInProvider(GITHUB_LOGIN, SIGN_IN, APP)).toBe("github");
 		expect(browserSignInProvider(GOOGLE, `${APP}/auth/sign-up`, APP)).toBe(
 			"google",
@@ -30,7 +32,9 @@ describe("which navigations sign in in the browser", () => {
 	});
 
 	it("not linking an account from settings, an app install, or another server's sign-in", () => {
-		expect(browserSignInProvider(GITHUB_AUTHORIZE, `${APP}/?settings=account`, APP)).toBeNull();
+		expect(
+			browserSignInProvider(GITHUB_AUTHORIZE, `${APP}/?settings=account`, APP),
+		).toBeNull();
 		expect(
 			browserSignInProvider(
 				"https://github.com/apps/ytimesy/installations/new",
@@ -39,16 +43,28 @@ describe("which navigations sign in in the browser", () => {
 			),
 		).toBeNull();
 		expect(
-			browserSignInProvider(GITHUB_AUTHORIZE, "http://localhost:3000/auth/sign-in", "http://localhost:3000"),
+			browserSignInProvider(
+				GITHUB_AUTHORIZE,
+				"http://localhost:3000/auth/sign-in",
+				"http://localhost:3000",
+			),
 		).toBeNull();
 		expect(browserSignInProvider("not a url", SIGN_IN, APP)).toBeNull();
 	});
 
 	it("knows its own start link and the return path", () => {
-		expect(isBrowserSignInStart(`${APP}/api/desktop/sign-in?x=1`, APP)).toBe(true);
-		expect(isBrowserSignInStart(`${APP}/api/desktop/sign-in/other`, APP)).toBe(false);
-		expect(isBrowserSignInStart("https://evil.example/api/desktop/sign-in", APP)).toBe(false);
-		expect(returnToOf(`${SIGN_IN}?redirectTo=%2Fprojects%2Fp1`)).toBe("/projects/p1");
+		expect(isBrowserSignInStart(`${APP}/api/desktop/sign-in?x=1`, APP)).toBe(
+			true,
+		);
+		expect(isBrowserSignInStart(`${APP}/api/desktop/sign-in/other`, APP)).toBe(
+			false,
+		);
+		expect(
+			isBrowserSignInStart("https://evil.example/api/desktop/sign-in", APP),
+		).toBe(false);
+		expect(returnToOf(`${SIGN_IN}?redirectTo=%2Fprojects%2Fp1`)).toBe(
+			"/projects/p1",
+		);
 		expect(returnToOf(`${SIGN_IN}?redirectTo=//evil.example`)).toBe("/");
 		expect(returnToOf(SIGN_IN)).toBe("/");
 	});
@@ -105,10 +121,15 @@ describe("the loopback hand-back", () => {
 		const code = "c".repeat(43);
 		// Another host name for the same port is refused (DNS rebinding).
 		expect(
-			await get(`http://127.0.0.1:${port}/ytimesy-sign-in?code=${code}`, `evil.example:${port}`),
+			await get(
+				`http://127.0.0.1:${port}/ytimesy-sign-in?code=${code}`,
+				`evil.example:${port}`,
+			),
 		).toBe(404);
 		expect(await get(`http://127.0.0.1:${port}/other`)).toBe(404);
-		expect(await get(`http://127.0.0.1:${port}/ytimesy-sign-in?code=${code}`)).toBe(200);
+		expect(
+			await get(`http://127.0.0.1:${port}/ytimesy-sign-in?code=${code}`),
+		).toBe(200);
 		const settled = await result;
 		expect(settled.kind).toBe("code");
 		if (settled.kind !== "code") return;
@@ -130,12 +151,20 @@ describe("the loopback hand-back", () => {
 
 	it("reports a failed browser sign-in, a timeout and a cancel", async () => {
 		const failed = await begin();
-		await get(`http://127.0.0.1:${failed.port}/ytimesy-sign-in?error=sign_in_failed`);
-		expect(await failed.result).toEqual({ kind: "failed", reason: "sign_in_failed" });
+		await get(
+			`http://127.0.0.1:${failed.port}/ytimesy-sign-in?error=sign_in_failed`,
+		);
+		expect(await failed.result).toEqual({
+			kind: "failed",
+			reason: "sign_in_failed",
+		});
 		const slow = await begin(50);
 		expect(await slow.result).toEqual({ kind: "failed", reason: "timeout" });
 		const replaced = await begin();
 		replaced.started.cancel();
-		expect(await replaced.result).toEqual({ kind: "failed", reason: "cancelled" });
+		expect(await replaced.result).toEqual({
+			kind: "failed",
+			reason: "cancelled",
+		});
 	});
 });
