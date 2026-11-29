@@ -1,0 +1,299 @@
+# Workspace capacity design: unlimited-feeling machines on a fixed budget
+
+Design, 2026-11-29. Not built. Read-only research plus this document: no
+deploys, no production changes, no machines created.
+
+**The goal.** A user never runs into a machine limit: no cap on running or
+saved machines, threads or helpers, and no visible queue except in rare
+overload. We stay on Freestyle Hobby, which cannot be upgraded: 40 running
+machines, 200 saved, 3,125 GB of disk. Total infrastructure stays under about
+$1,000 a month at 100 power users. This builds on the
+[Infrastructure overview](infrastructure-overview.md) and [Limits](limits.md).
+
+## The answer
+
+| Question | Answer |
+|---|---|
+| Can all-Freestyle Hobby do it? | **No.** At 100 power users, more than 40 machines want to run at once for about 7-10 hours a day (typical users) and most of the day (users as heavy as today's). Disk runs out at about 97 users even with 2 small saved machines each. |
+| Can the suggested hybrid do it (Freestyle first, EC2 for overflow and bulk)? | **It removes the limits, but not within the budget at list prices.** At 100 typical users it costs about $2,600 a month. A Freestyle hour is 4-6 times dearer than a packed EC2 spot hour, so whatever Freestyle carries dominates the bill. |
+| What fits the budget | **EC2 first.** Our own EC2 spot hosts run workspaces by default, packed several to a host. Freestyle Hobby stays for project snapshot builds, instant burst while EC2 scales up, and fallback. This is about **$1,000 a month at 100 users if they average about 4 machine-hours a day** (130 a month), and about $1,500 at 8-9 hours a day. |
+| Recommendation | Build the machine-provider interface and EC2 workspace hosts. **Milestone 1** (about 4-5 weeks): writers' forks, builds and full test runs on EC2, with work saved through git. That removes the bursty, long-running part from Freestyle first. Then make EC2 the default before the Freestyle credits end (2027-09-15). |
+
+Every cost is an estimate at list prices, from one measured user. The ranges
+are wide; section 5 shows them.
+
+## 1. Concurrency: how many machines run at the same moment
+
+### Measured (production, read-only, last 21 days, one power user: the founder)
+
+| Measure | Value |
+|---|---|
+| Running turns per minute while active | median 1, 75th percentile 2, 95th percentile 4, 99th percentile 6, max 20; mean 1.8 |
+| Running machines (founder's own reading, including writer forks) | median 2, 95th percentile 5, max 19 |
+| Active time | about 7 hours a day, mostly 18:00-04:00 UTC |
+| Machine time | about 12-17 machine-hours a day (Freestyle run time and our compute ledger) |
+| Tool calls in 7 days | 13,440, of which 12,000 need the machine (`bash` 9,619, `run_code` 1,205, `read` 983, `edit`/`write` 216) |
+| Time from a tool call to the next item in the chat | median 5.7 s, 90th percentile 38.8 s |
+| Writers (each a machine fork) | 177 in 30 days, beside 151 chats |
+
+**The duty cycle finding.** Inside a turn, tool calls come every few seconds
+(median gap 5.7 s, 90th percentile 39 s). The 60-second idle pause never
+fires mid-turn, so a running turn holds its machine for the whole turn. On
+Freestyle, "a machine only while a tool runs" therefore saves little: the
+machine is billed at its full size while the model thinks. On our own hosts
+the same waiting machine uses almost no CPU, so many fit on one host. That is
+the main reason EC2 is cheaper per workspace (section 3).
+
+### Modelled: 100 users against the 40-running cap
+
+Method: a simulation of 20 days at minute resolution. Each user follows the
+founder's daily activity curve, scaled by intensity: heavy = like the founder,
+typical = half, light = a quarter. Activity persists in 10-minute blocks. When
+active, each user draws a machine count from the measured turn distribution
+plus a writer 60% of the time, which reproduces the founder's 2 / 5 / 19.
+Users are in one time zone (same), spread within ±3 hours (continent), or
+spread over the whole day (global).
+
+| Users | Who | Spread | Machines running: mean / median / 95th pct / max | Over 40 | Machine-hours per user per day |
+|---|---|---|---|---|---|
+| 10 | heavy | same | 7 / 4 / 21 / 44 | ~0% of the time | 17 |
+| 30 | heavy | same | 21 / 12 / 59 / 99 | 25% (6 h a day) | 17 |
+| 30 | typical | same | 11 / 6 / 33 / 68 | 1% (0.3 h a day) | 8.5 |
+| 100 | heavy | same / continent / global | 71 / 39-70 / 93-189 / 130-256 | 49% / 58% / 100% | 17 |
+| 100 | typical | same / continent / global | 36 / 19-35 / 54-99 / 91-153 | 38% / 41% / 30% (7-10 h a day) | 8.6 |
+| 100 | light | same / continent / global | 18 / 10-17 / 31-53 / 63-116 | 15% / 10% / 0.6% | 4.3 |
+
+**Honest range:** 100 power users would exceed 40 running machines for
+somewhere between about 10 minutes a day (light users spread around the world)
+and all day (users as heavy as today's). The central case, typical users in
+one or two time zones, is **7-10 hours a day**, with peaks of 90-150 machines.
+Average versus peak differs about 3-5 times, so capacity has to be elastic,
+not sized for the average.
+
+What the numbers cannot tell: how heavy real power users will be (we have
+one), how writers and Super agent use will grow, and how activity lines up
+across users.
+
+## 2. The hybrid design
+
+### Placement
+
+```text
+                    ┌───────────────── scheduler (edge Worker + Postgres) ─────────────────┐
+ a thread needs a   │ weighted fair share per user · class: foreground > background >      │
+ machine ─────────► │ writer > build/test · budget dial: Freestyle share of hours           │
+                    └───────┬───────────────────────────┬──────────────────────────┬───────┘
+                            ▼                           ▼                          ▼
+              EC2 spot workspace hosts       Freestyle Hobby (fast path,     Cold: git branch +
+              (default; many per host,       burst, snapshot builds;         project template
+              gVisor containers, overlay     ≤ 35 running, ≤ 2,400 GB       (no machine; reopens
+              on a shared project image)     kept, LRU)                     in ~20-60 s)
+```
+
+- **Hot (running):** placed by policy. With "EC2 first" (recommended), a
+  workspace starts on a warm EC2 host. When no warm slot is free, it starts
+  on Freestyle at once (1 s resume) while EC2 scales up. The next thread goes
+  to EC2. A dial sets how much Freestyle carries, so we can spend the
+  Freestyle credits while they last and turn it down later.
+- **Always on EC2:** writers' forks, builds and full test runs, long
+  background commands, and anything above a user's fair share.
+- **Cold (saved):** a thread nobody is using has no machine. Its state is its
+  git branch, plus a hidden work-in-progress ref for uncommitted files, plus
+  the project template. It reopens on either provider. Freestyle keeps only
+  recently used machines (least recently used first out, under 2,400 GB and
+  150 machines), so the user never sees the 200 or 3,125 GB caps. Reopening an
+  old thread takes about 20-60 s, shown as "Restoring workspace…".
+
+### The machine-provider interface
+
+Today Freestyle is called directly: 28 files import its SDK and 61 import our
+Freestyle adapter. There is no provider abstraction. The interface must cover:
+
+| Capability | Freestyle today | EC2 host |
+|---|---|---|
+| Create from template (project image, size) | snapshot copy | container from a shared read-only image plus a writable overlay |
+| Resume / ensure running | resume from pause, about 1 s | start the container, under 1 s on a warm host |
+| Exec: streaming, detached long commands, terminal (PTY) | `vm.exec`, `long-command.ts`, `detached-command.ts` | host agent: signed `/exec`, PTY over WebSocket |
+| Files: read, write, list, upload, download | VM file APIs | host agent `/read`, `/write`, tar stream |
+| Ports and previews, desktop (VNC) | Freestyle domains, `start-desktop.ts` | per-host Cloudflare Tunnel, routed by workspace id |
+| Checkpoint | memory and disk snapshot | git work-in-progress commit pushed to a hidden ref, optional overlay tarball to S3 |
+| Fork (writer) | snapshot of a running VM, memory included (`fork-vm.ts`) | copy-on-write copy of the parent's overlay plus the git ref; processes are restarted, not copied |
+| Template build | `ProjectEnvironment` snapshot | build the project image on a builder host, push to a registry, cache on hosts |
+| Pause, stop, destroy | pause, delete | freeze or stop the container, delete the overlay |
+| Network policy (allowed domains) | `vm-network.ts` | per-container egress proxy or firewall rules, same policy |
+| Usage metering for the admission ledger | runtime caps | the host reports seconds per workspace |
+| Machine tokens (git, memory) and scrubbing | `scrub-agent-secrets.ts` | the same, through the host agent |
+
+**What already exists on EC2.** The turn box program (`box-runner.ts`) claims
+turns, holds no secrets, registers every 10 s, and has its turns taken over
+45 s after a box dies. It runs in an Alchemy-managed Auto Scaling group. The
+Claude runner boxes already expose a signed `/exec`, `/write`, `/read` and
+`/health` agent through Cloudflare Tunnels
+([Where Claude Code runs](claude-code-placement.md)). That agent is the seed
+of the workspace host agent. The box's identity model (instance signature,
+per-turn grants) carries over.
+
+**How a workspace moves between providers.** No disk copy. The source commits
+work in progress to `refs/ytimesy/wip/<thread>` and pushes it. The target
+starts from the same project template, fetches the ref and checks it out,
+then reruns the template's warm-up (installs are already in the image). What
+moves: every tracked and untracked file that is not ignored. What does not:
+running processes, ignored build output, and anything in /tmp. The turn
+resumes with "the machine changed; check the workspace first", which the
+interruption-proofing path already supports.
+
+## 3. Shapes that fit EC2
+
+- **Many workspaces per host.** Use containers under gVisor (`runsc`), which
+  works on any instance type, with an overlay filesystem from a shared project
+  image. Firecracker microVMs isolate better, but need bare-metal instances
+  (large: 96 vCPU and up) or nested virtualization where AWS offers it. They
+  are a later step once density justifies a large host. Plain Docker is not
+  enough: the agent runs untrusted code with sudo.
+- **Host:** `m7i.4xlarge` class (16 vCPU, 64 GiB), x86, because the chat
+  images and the Claude binary are x86. Use a mixed spot fleet across several
+  families (m6i, m7i, m6a, m7a, c6i) so one spot shortage does not stop us.
+- **Packing:** a waiting workspace uses close to no CPU. Assume about 16
+  "2 vCPU / 8 GiB" workspaces or 8 "4 vCPU / 16 GiB" ones per host, with CPU
+  overcommitted about 2-4 times and memory about 2 times. This is an
+  **assumption to measure first**: a full test run or build uses the real
+  cores, so builds get a reserved share.
+- **Warm pool and scale to zero:** keep 1 warm host while users are active
+  (about $55-110 a month), add hosts at 70% packed, and remove them after
+  15 minutes empty. A cold host takes about 1-2 minutes. Freestyle covers
+  that gap.
+- **Spot interruptions:** AWS gives 2 minutes' notice. The host agent commits
+  and pushes the work-in-progress ref for every workspace, which it also does
+  every 60 s of activity. The turns resume on another host through the
+  existing checkpoints (at most one tool call is redone). Spot interruption
+  for these families is usually under 10% a month (an assumption from AWS's
+  published advisor; check per family).
+- **Egress:** data out of AWS costs $0.09 a GB (previews, desktop streaming,
+  pushes). Assume about $0.01 per workspace-hour.
+
+### Cost per workspace-hour and per saved workspace (list prices, us-east-1)
+
+| Shape | Freestyle | EC2 on-demand, one workspace per slice | EC2 spot, one per slice (assumed about 60% off) | EC2 spot, packed (central estimate) |
+|---|---|---|---|---|
+| 4 vCPU / 16 GiB (today's Large) | $0.368 | $0.202 (a quarter of a $0.806 m7i.4xlarge) | ~$0.08 | **~$0.06** |
+| 2 vCPU / 8 GiB | $0.184 | $0.101 | ~$0.04 | **~$0.035** |
+| 2 vCPU / 4 GiB (Small) | $0.132 | $0.089 (c7i.large) | ~$0.035 | **~$0.027** |
+
+Packed estimates include about 75% average host use, host disk and egress.
+The range is about 0.6-1.6 times, depending on spot prices and how densely
+workspaces really pack.
+
+| Saved workspace, per month | Freestyle | EC2 design |
+|---|---|---|
+| 32 GiB disk kept | $2.01 | not kept |
+| 16 GiB disk kept | $1.00 | not kept |
+| Cold (git ref plus template; optional 2 GiB overlay in S3) | n/a | about $0.00-0.05 |
+
+## 4. Invisible fairness
+
+- **Fair share, not caps.** Each active user is entitled to an equal share of
+  warm capacity, weighted by plan if we ever price tiers. Admission orders
+  requests by deficit (who is furthest under their share goes first), so one
+  user's burst of 19 machines takes spare capacity only.
+- **Overflow before queueing.** A request above the user's share is placed
+  somewhere slower or cheaper (EC2 cold host, smaller shape, Freestyle burst)
+  instead of waiting. The user sees the same chat; only placement differs.
+- **Priority classes.** The thread the person is watching comes first, then
+  background threads, then writers, then builds and tests. Lower classes can
+  be slowed (packed tighter, given fewer cores) before anything waits.
+- **Queues only for seconds.** If every option is full (spot shortage plus
+  the Freestyle cap), the thread shows a calm "Getting a machine ready…" and
+  starts on its own. The target is p99 under 30 s, from 10-20% warm headroom
+  and an on-demand fallback when spot is short. Today's admission queue
+  (`claimApiTurn`) and the turn concurrency settings stay as the backstop.
+- **Budget without refusals.** A heavy user's cost steers placement toward
+  EC2 and smaller shapes. It never turns into a visible limit. The existing
+  usage windows remain the only hard stop.
+
+## 5. Cost model
+
+Monthly total for the whole platform (workspaces plus Cloudflare, Supabase and
+AWS turn boxes, using the "cost-down plus" figures from the
+[Infrastructure overview](infrastructure-overview.md#42-monthly-cost-by-user-count-list-prices-before-credits)).
+Workspaces use 2 vCPU / 8 GiB unless stated.
+
+**Central case: typical power users, 260 machine-hours a month (8.6 a day).**
+
+| Users | All-Freestyle Hobby | All-Freestyle Pro | Hybrid, Freestyle first | EC2 first (recommended) |
+|---|---|---|---|---|
+| 1 | $121 | $571 | $180 | $186 |
+| 10 | $558 | $578 | $356 | $283 |
+| 30 | $1,595 (over 40 running 1-25% of the time) | $1,595 | $935 | $578 |
+| 100 | breaks: over 40 running 7-10 h a day; disk full at about 97 users | $5,303 | $2,593 | **$1,495** |
+
+**At 100 users, by intensity:**
+
+| Machine-hours per user per month | All-Freestyle Pro | Hybrid, Freestyle first | EC2 first |
+|---|---|---|---|
+| 130 (light, 4.3 a day) | $2,911 | $1,571 | **$1,005** |
+| 260 (typical, 8.6 a day) | $5,303 | $2,593 | $1,495 |
+| 520 (heavy, like today's founder) | $10,087 | $4,638 | $2,473 |
+
+Notes:
+
+- All-Freestyle Pro is shown for comparison only: we cannot upgrade.
+- "Hybrid, Freestyle first" puts interactive threads (about 55% of hours) on
+  Freestyle Small, and writers, builds, tests and overflow on EC2.
+- **Cash versus list.** Freestyle usage is paid from promotional credits until
+  2027-09-15 (and the Hobby fee is sponsored until 2027-03-15). While credits
+  last, the Freestyle part of any column costs no cash. At 100 typical users,
+  Freestyle first spends about $1,600 a month of credits, so they would last
+  about 6 months.
+- **The budget holds only below about 4-5 machine-hours per user per day**,
+  or with a cheaper rest of the platform (for example, turn runners sharing
+  the workspace hosts, about -$50). We cannot honestly promise $1,000 at 100
+  users as heavy as today's: that is about $2,500.
+- Each extra user costs about $3.5 a month on EC2 first at 100 machine-hours,
+  against about $13-18 on Freestyle.
+
+**Engineering effort** (weeks of one engineer working with agents; estimates):
+
+| Option | Effort | What is built |
+|---|---|---|
+| All-Freestyle Hobby | 0 | nothing; it breaks at about 30 heavy or 100 typical users |
+| All-Freestyle Pro | 0 | not allowed (no upgrade) |
+| Hybrid, Freestyle first | 8-10 | provider interface (2-3), EC2 host and agent with gVisor (3-4), git checkpoints and moves (1-2), fair-share scheduler (1-2) |
+| EC2 first | 11-14 | the hybrid, plus previews and desktop on EC2 (1-2), template builds on EC2 (1), spot fleet hardening and network policy (1-2) |
+
+**Migration order** (biggest relief first):
+
+1. **Git checkpoints and cold workspaces** (1-2 weeks): work-in-progress refs,
+   reopen from template plus branch. This removes the saved-machine and disk
+   caps, the first thing that breaks today, and is needed by everything else.
+2. **Provider interface plus EC2 bulk runner** (about 3 weeks): writers' forks,
+   builds and full test runs on EC2 spot. Writers are the bursty, long part of
+   the peaks (the 19-machine moments), so this removes most over-40 minutes.
+   Steps 1 and 2 together are **milestone 1** (about 4-5 weeks).
+3. **Fair-share scheduler with overflow** (1-2 weeks).
+4. **Interactive threads on EC2** with previews and desktop (2-3 weeks), then
+   turn the dial to EC2 first before 2027-09-15.
+5. **Firecracker on bare metal** only if density justifies it.
+
+## 6. Risks and what we lose
+
+| Risk or loss | What it means | Mitigation |
+|---|---|---|
+| We run the machines | patching, abuse, on-call, a container escape reaching neighbours | gVisor, one project's workspaces per host where possible, no secrets on hosts (as on the turn boxes) |
+| Forks lose memory | an EC2 writer fork restarts dev servers instead of inheriting them | a template warm-up script; forks happen at turn start |
+| Slower reopen of old threads | 20-60 s instead of 1 s | keep recent ones hot; restore in the background when a chat opens |
+| Spot shortage | hosts unavailable at a peak | several instance families, on-demand fallback, Freestyle burst |
+| Packing assumption wrong | if workspaces use more CPU or memory, fewer fit and EC2 cost rises up to about 1.6 times | measure on milestone 1 before moving interactive threads |
+| Egress costs | desktop streaming and previews leave AWS at $0.09 a GB | compress, stream only while visible, keep previews on Cloudflare |
+| AWS account vCPU quota | not readable with our key; a peak of about 150 workspaces needs about 10-20 hosts | ask AWS for a quota raise before rollout |
+| Two code paths | every workspace feature must work on both providers | one interface with shared tests that run on both |
+| Single region | everything is in us-east | unchanged from today |
+
+**Uncertainty.** The concurrency model rests on one user. The EC2 prices are
+list on-demand, with spot discounts assumed (about 60%). Packing density is
+unmeasured. The effort figures are estimates. Measure on milestone 1: real
+packing, spot interruptions, reopen time, and the share of hours that is
+writers, builds and tests.
+
+Sources: production Postgres (read-only: `api_turn`, `agent_session_item`,
+`agent_session`), the Freestyle VM list, our compute ledger, Freestyle and
+AWS list prices (2026-11), and the simulation described in section 1.
