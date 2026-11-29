@@ -7,6 +7,7 @@ import {
 	byteAccountingEnabled,
 	flushEgressSummaryIfDue,
 } from "./database-byte-accounting";
+import { watchDatabaseWaits } from "./database-waits";
 import {
 	logConnectionFailure,
 	poolStats,
@@ -85,8 +86,12 @@ export async function withDatabaseScope<T>(
 	connectionString: string,
 	run: () => Promise<T>,
 	sslCa: string | null | undefined = process.env.DATABASE_SSL_CA,
-	/** Lists each query in the running step trace (a traced request). */
-	options: { readonly timeQueries?: boolean } = {},
+	options: {
+		/** Lists each query in the running step trace (a traced request). */
+		readonly timeQueries?: boolean;
+		/** Names the pool in db.wait lines: a person's request or turn and background work. */
+		readonly pool?: "interactive" | "background";
+	} = {},
 ) {
 	const url = new URL(connectionString);
 	if (sslCa) {
@@ -107,6 +112,7 @@ export async function withDatabaseScope<T>(
 		logConnectionFailure("client-error", error, 0, poolStats(pool)),
 	);
 	retryPoolConnects(pool);
+	watchDatabaseWaits(pool, options.pool ?? "background");
 	if (options.timeQueries || stepTimingEnabled()) timePool(pool);
 	if (byteAccountingEnabled()) accountQueryBytes(pool);
 	const current: DatabaseScope = { pool, resources: new Map(), cleanup: [] };
