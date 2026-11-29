@@ -544,3 +544,16 @@ describe("a new chat's pinned base", () => {
 		expect(mocks.checkout).toHaveBeenCalledWith(fresh);
 	});
 });
+
+it("tells the caller the VM once it runs, before its checkout", async () => {
+	const order: string[] = [];
+	mocks.checkout.mockImplementationOnce(() => order.push("checkout"));
+	await deferredApiTurnWorkspace(
+		machines,
+		root,
+		new AbortController().signal,
+		undefined,
+		{ onRunning: (vm) => order.push(`running ${vm}`) },
+	)();
+	expect(order).toEqual(["running vm-root", "checkout"]);
+});

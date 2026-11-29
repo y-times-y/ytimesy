@@ -34,7 +34,7 @@ import {
 	boxWorkspaceMachines,
 	turnBoxVmEdgeClient,
 } from "./turn-box-vm-machines";
-import { boxApiTurnWorkspace } from "./turn-box-workspace";
+import { boxTurnWorkspace } from "./turn-box-workspace";
 import { TurnDispatcher } from "./turn-dispatcher";
 import type { TurnPorts } from "./turn-ports";
 
@@ -334,11 +334,6 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 			}
 		},
 		run: async (session) => {
-			// The box's ports, with the workspace the edge's vm/ensure prepared.
-			const ports = Object.assign(
-				{ ...boxTurnPorts(session) },
-				{ deferredApiTurnWorkspace: boxApiTurnWorkspace },
-			);
 			const machines =
 				options.machinesFor?.(session) ??
 				options.machines ??
@@ -347,6 +342,24 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 					session,
 					...(options.fetch ? { fetch: options.fetch } : {}),
 				});
+			// The box's ports, with the workspace the edge's vm/ensure prepares,
+			// asked for as soon as the turn knows its chat.
+			const workspace = boxTurnWorkspace(machines, (timing) => {
+				console.info(
+					"box-workspace-checkout-note",
+					JSON.stringify({
+						turn: session.turn.id,
+						...timing,
+					}),
+				);
+			});
+			const ports = Object.assign(
+				{ ...boxTurnPorts(session) },
+				{
+					deferredApiTurnWorkspace: workspace.workspace,
+					warmWorkspace: workspace.warm,
+				},
+			);
 			let settled = false;
 			// The chat's tool receipts are the edge's while this box runs it.
 			const unregister = registerRemoteCommandReceipts(

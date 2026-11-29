@@ -488,14 +488,20 @@ export async function routeTurnBoxEdge(
 		//   port, vm routes        id, lease_id, user_id, session_id, settings
 		//   history                the whole row: its answer is the history
 		const light = path !== TURN_BOX_PATHS.history && deps.ops.loadOwnedIdentity;
+		// A renewal and a port also check the box is not revoked: that read
+		// needs only the grant, so it goes beside the lease check (one database
+		// round trip less on every port call; answered after it, as before).
+		const checksBox =
+			path === TURN_BOX_PATHS.renew || path === TURN_BOX_PATHS.port;
+		const boxActive = checksBox ? deps.ops.boxActive(grant.boxId) : undefined;
+		boxActive?.catch(() => {});
 		const turn = await (light
 			? deps.ops.loadOwnedIdentity?.(grant)
 			: deps.ops.loadOwned(grant));
 		if (!turn) return refuse("lease-lost", 409);
 
 		if (path === TURN_BOX_PATHS.renew) {
-			if (!(await deps.ops.boxActive(grant.boxId)))
-				return refuse("forbidden", 403);
+			if (!(await boxActive)) return refuse("forbidden", 403);
 			const renewed = await deps.ops.renew(turn);
 			if (!renewed)
 				return json({
@@ -542,8 +548,7 @@ export async function routeTurnBoxEdge(
 		}
 		if (path === TURN_BOX_PATHS.port) {
 			// A revoked box reaches nothing, whatever lease it still holds.
-			if (!(await deps.ops.boxActive(grant.boxId)))
-				return refuse("forbidden", 403);
+			if (!(await boxActive)) return refuse("forbidden", 403);
 			const call = portRequest.safeParse(body);
 			if (!call.success || !Object.hasOwn(boxPortArgs, call.data.op))
 				return refuse("bad-request", 400);

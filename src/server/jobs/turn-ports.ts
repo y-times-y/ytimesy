@@ -200,6 +200,13 @@ export interface TurnPorts {
 	 * `vm/ensure` already did (turn-box-vm-edge.ts `prepare`).
 	 */
 	readonly deferredApiTurnWorkspace: typeof deferredApiTurnWorkspace;
+	/**
+	 * Set on a box: starts the chat's workspace (the edge's vm/ensure) as soon
+	 * as the turn knows its chat, for `deferredApiTurnWorkspace` to take.
+	 */
+	readonly warmWorkspace?: (owner: {
+		readonly providerRef: string | null;
+	}) => void;
 	/** Cross-chat memory (reads the database, clones a repo onto the VM). Off on a box (documented decision). */
 	readonly turnMemory: typeof turnMemory;
 	readonly subagentMemory: typeof subagentMemory;

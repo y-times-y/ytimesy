@@ -1203,6 +1203,11 @@ async function runApiTurnAttempt(
 		timing?.mark("leaseRenewed");
 		const owner = metadata && { ...metadata, items: turn.items };
 		if (!owner) throw new Error("Task no longer exists.");
+		// A box asks the edge for the chat's workspace now, beside the
+		// settings, routes and tools read below (each a round trip from a box).
+		// Only a first step always prepares it; a later one may not need the
+		// machine (a thinking pause may hold it), so it is not woken early.
+		if (!step || step.index === 1) ports.warmWorkspace?.(owner);
 		sideConversation = isSideChat(owner);
 		// While Main's turn runs, a side turn reads the shared checkout but
 		// cannot write it, so it can never undo or break Main's work.
@@ -4284,6 +4289,15 @@ async function runApiTurnAttempt(
 			(abort.signal.aborted && !timedOut && !heartbeatFailed && !progressFailed)
 				? "cancelled"
 				: "failed";
+		// The chat's lock goes before the turn is settled, as a completed turn's
+		// does: a box asks the edge for it, which serves only a running turn, so
+		// released after settling it was refused and the next turn in the chat
+		// waited ~5.5 s to take the lock over (76 times in the week to
+		// 2026-11-28, every one from a failed or stopped box turn).
+		if (coordinated) {
+			coordinated = false;
+			await coordinateConversationTurn("release", control).catch(() => {});
+		}
 		// Tool calls of the cut-off step are not in the last checkpoint; the next
 		// turn closes them with stand-in results instead of forgetting them.
 		const saved = await (failedAttempt?.inFlight
