@@ -31,6 +31,13 @@ import { cloudflareStage, type InfraStage } from "./src/stages.ts";
 import { EDGE_COMPATIBILITY } from "./src/edge-compatibility.ts";
 import { stackState } from "./src/state.ts";
 import { WEB_PLACEMENT } from "./src/web-placement.ts";
+import {
+	INTERACTIVE_CONNECTION_LIMIT,
+	INTERACTIVE_HYPERDRIVE,
+	interactiveOrigin,
+	POOLER_ORIGIN,
+	SUPABASE_CA_CERTIFICATE_ID,
+} from "./src/database-pools.ts";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const path = (relative: string) => join(repository, relative);
@@ -96,6 +103,23 @@ export default Alchemy.Stack(
 		// Created outside the stack (the origin password is write-only):
 		// looked up by name, never created, updated or deleted.
 		const hyperdrive = Cloudflare.Hyperdrive.Connection.lookup({ name: settings.hyperdrive });
+		// The web Worker's own config (src/database-pools.ts): turn writes on
+		// the config above can no longer starve a person's click. Created here
+		// from the web's DATABASE_URL secret; with no secrets file (a plan
+		// without them) it is looked up by name instead.
+		const webDatabaseUrl = secretsFor("web").DATABASE_URL;
+		const interactiveHyperdrive = webDatabaseUrl
+			? yield* Cloudflare.Hyperdrive.Connection("InteractivePostgres", {
+					name: INTERACTIVE_HYPERDRIVE[stage],
+					origin: (() => {
+						const origin = interactiveOrigin(Redacted.value(webDatabaseUrl), POOLER_ORIGIN[stage]);
+						return { ...origin, password: Redacted.make(origin.password) };
+					})(),
+					caching: { disabled: true },
+					mtls: { caCertificateId: SUPABASE_CA_CERTIFICATE_ID, sslmode: "verify-full" },
+					originConnectionLimit: INTERACTIVE_CONNECTION_LIMIT,
+				}).pipe(RemovalPolicy.protect())
+			: Cloudflare.Hyperdrive.Connection.lookup({ name: INTERACTIVE_HYPERDRIVE[stage] });
 		const memory = yield* Cloudflare.Artifacts.Namespace("Memory", { namespace: settings.memory });
 		const email = yield* Cloudflare.Email.SendEmail("Email", {
 			allowedSenderAddresses: ["noreply@ytimesy.com"],
@@ -142,7 +166,7 @@ export default Alchemy.Stack(
 			// detaches it.
 			workersDev: false,
 			env: {
-				HYPERDRIVE: hyperdrive,
+				HYPERDRIVE: interactiveHyperdrive,
 				CODEX_EGRESS: codexEgress,
 				EMAIL: email,
 				ARTIFACTS: memory,
