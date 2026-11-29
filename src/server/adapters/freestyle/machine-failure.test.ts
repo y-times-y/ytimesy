@@ -1,10 +1,12 @@
 import { FreestyleApiError } from "freestyle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import {
 	machineBudgetSpent,
 	machineFailureDetail,
 	machineFailureKind,
 	machineStartUnstartable,
+	makeRoomAtMostEvery,
 	rateLimitDelayMs,
 	resumableMachineStart,
 	spentBudgetEvidence,
@@ -367,4 +369,135 @@ it("classifies Freestyle's start-queue overload 429 as provider capacity", async
 			"FreestyleApiError 429 INFRASTRUCTURE_OVERLOADED /v5/vms/vm-x/start: infrastructure overloaded: VM start capacity queue wait expired",
 		),
 	).toBe("provider-capacity");
+});
+
+describe("making room at the provider's running cap (40 running)", () => {
+	const runningCap = () =>
+		api(429, "LIMIT_EXCEEDED", "account is at its VM limit of 40 VMs running");
+	const startAfter = (failures: Array<() => Error>) => {
+		let calls = 0;
+		return async () => {
+			const failure = failures[calls++];
+			if (failure) throw failure();
+			return "vm";
+		};
+	};
+
+	it("asks for room once per refused attempt and retries at once when machines were paused", async () => {
+		const makeRoom = vi.fn(async () => 2);
+		const waits: number[] = [];
+		const result = await resumableMachineStart(
+			startAfter([runningCap]),
+			{ operation: "ensureRunning", vmId: "vm-x" },
+			[1_000, 2_000],
+			async (ms) => {
+				waits.push(ms);
+			},
+			undefined,
+			makeRoom,
+		);
+		expect(result).toBe("vm");
+		expect(makeRoom).toHaveBeenCalledTimes(1);
+		expect(waits).toEqual([0]);
+	});
+
+	it("backs off as before when nothing could be paused", async () => {
+		const makeRoom = vi.fn(async () => 0);
+		const waits: number[] = [];
+		await resumableMachineStart(
+			startAfter([runningCap, runningCap]),
+			{ operation: "ensureRunning" },
+			[1_000, 2_000],
+			async (ms) => {
+				waits.push(ms);
+			},
+			undefined,
+			makeRoom,
+		);
+		expect(makeRoom).toHaveBeenCalledTimes(2);
+		expect(waits).toHaveLength(2);
+		expect(waits.every((ms) => ms >= 1_000)).toBe(true);
+	});
+
+	it("never asks on any other 429", async () => {
+		const makeRoom = vi.fn(async () => 2);
+		await resumableMachineStart(
+			startAfter([
+				() => api(429, "RATE_LIMITED", "Too many requests"),
+				() =>
+					api(
+						429,
+						"TOO_MANY_REQUESTS",
+						"server is at capacity; try again shortly",
+					),
+				() => api(429, "LIMIT_EXCEEDED", "storage limit reached"),
+			]),
+			{ operation: "ensureRunning" },
+			[1, 1, 1],
+			async () => {},
+			undefined,
+			makeRoom,
+		);
+		expect(makeRoom).not.toHaveBeenCalled();
+	});
+
+	it("ignores a failing make-room: the start backs off and goes on", async () => {
+		const makeRoom = vi.fn(async (): Promise<number> => {
+			throw new Error("database unavailable");
+		});
+		const waits: number[] = [];
+		const result = await resumableMachineStart(
+			startAfter([runningCap]),
+			{ operation: "ensureRunning" },
+			[1_000],
+			async (ms) => {
+				waits.push(ms);
+			},
+			undefined,
+			makeRoom,
+		);
+		expect(result).toBe("vm");
+		expect(waits[0]).toBeGreaterThanOrEqual(1_000);
+	});
+
+	it("does not wait on a make-room that hangs past its time limit", async () => {
+		vi.useFakeTimers();
+		try {
+			const waits: number[] = [];
+			const started = resumableMachineStart(
+				startAfter([runningCap]),
+				{ operation: "ensureRunning" },
+				[1_000],
+				async (ms) => {
+					waits.push(ms);
+				},
+				undefined,
+				() => new Promise<number>(() => {}),
+			);
+			await vi.advanceTimersByTimeAsync(
+				PLATFORM_LIMITS.makeRoomTimeoutSeconds * 1_000,
+			);
+			await expect(started).resolves.toBe("vm");
+			expect(waits[0]).toBeGreaterThanOrEqual(1_000);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("makes room at most once per interval in one isolate", async () => {
+		let now = 0;
+		const pass = vi.fn(async () => 1);
+		const inThisIsolate = makeRoomAtMostEvery(
+			PLATFORM_LIMITS.makeRoomIntervalSeconds * 1_000,
+			() => now,
+		);
+		expect(await inThisIsolate(pass)).toBe(1);
+		now += PLATFORM_LIMITS.makeRoomIntervalSeconds * 1_000 - 1;
+		// Another chat's start in the same isolate shares the interval.
+		expect(await inThisIsolate(vi.fn(pass))).toBe(0);
+		expect(pass).toHaveBeenCalledTimes(1);
+		now += 1;
+		expect(await inThisIsolate(pass)).toBe(1);
+		expect(pass).toHaveBeenCalledTimes(2);
+	});
 });
