@@ -7,6 +7,7 @@ import { wakeConversationProgress } from "./conversation-progress-wake";
 import { database } from "./database";
 import { noteSessionsChanged } from "./list-change-notes";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
+import { sessionItemsSql } from "./session-items-sql";
 
 /** A composer send waiting in the chat's inbox while a turn runs. */
 export type QueuedUserSend = {
@@ -369,8 +370,8 @@ export async function restoreQueuedUserMessages(
 		   case when x.n=1 then '-infinity'::timestamptz else timestamptz 'epoch' + (x.n * interval '1 millisecond') end
 		  from unnest($2::text[],$3::text[],$4::text[]) with ordinality as x(id,message,stored,n)
 		  where not exists(select 1 from agent_session s where s.id=$1
-		   and jsonb_typeof(s.items)='array'
-		   and s.items @> jsonb_build_array(jsonb_build_object('id',x.stored::jsonb->'item'->>'id')))
+		   and jsonb_typeof(${sessionItemsSql("s")})='array'
+		   and ${sessionItemsSql("s")} @> jsonb_build_array(jsonb_build_object('id',x.stored::jsonb->'item'->>'id')))
 		  on conflict(id) do nothing returning recipient_id),
 		 lifted as (
 		  update agent_peer_inbox set queued_send=queued_send - 'claimedAt'

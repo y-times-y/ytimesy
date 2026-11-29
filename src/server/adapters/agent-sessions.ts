@@ -38,6 +38,7 @@ import { database } from "./database";
 import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
+import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
 import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
@@ -56,6 +57,10 @@ const SESSION_COLUMNS =
  * that only `returning`s the updated row, takes these columns.
  */
 const METADATA_COLUMNS = SESSION_COLUMNS.replace(",items,", ",null as items,");
+
+/** The whole row, its transcript read through the tail when that is on. */
+const sessionColumns = (row = "agent_session") =>
+	SESSION_COLUMNS.replace(",items,", `,${sessionItemsColumn(row)},`);
 
 export async function selectAgentSessionHarness(
 	userId: string,
@@ -786,7 +791,7 @@ function noteFullSessionRead(reader: string, row: { items?: unknown }) {
 
 export async function agentSessionForOwner(userId: string, sessionId: string) {
 	const result = await database().query(
-		`/* agentSessionForOwner */ select ${SESSION_COLUMNS} from agent_session where id=$1 and user_id=$2`,
+		`/* agentSessionForOwner */ select ${sessionColumns()} from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
 	if (result.rows[0])
@@ -1047,12 +1052,16 @@ export async function descendantAgentSessions(
 ) {
 	const result = await database().query(
 		`/* descendantAgentSessions */ with recursive descendants as (
-			select ${SESSION_COLUMNS}
+			select ${sessionColumns()}
 			from agent_session
 			where user_id=$1 and parent_session_id=$2
 			union all
 			select ${SESSION_COLUMNS.split(",")
-				.map((column) => `child.${column}`)
+				.map((column) =>
+					column === "items"
+						? `${sessionItemsSql("child")} as items`
+						: `child.${column}`,
+				)
 				.join(",")}
 			from agent_session child
 			join descendants parent on child.parent_session_id=parent.id
@@ -1308,7 +1317,7 @@ export async function insertAgentSession(input: {
 			task_prompt,task_state,task_placement,task_access
 		)
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,'starting',$10,$11,$12,$13)
-		 returning ${SESSION_COLUMNS}`,
+		 returning ${sessionColumns()}`,
 		[
 			id,
 			input.userId,
@@ -1376,7 +1385,7 @@ export async function claimInitialSetupChat(input: {
 		`/* claimInitialSetupChat */ insert into agent_session(id,user_id,project_id,workspace_id,harness,title,status)
 		 values($1,$2,$3,$4,$5,$6,'starting')
 		 on conflict (id) do nothing
-		 returning ${SESSION_COLUMNS}`,
+		 returning ${sessionColumns()}`,
 		[
 			id,
 			input.userId,
@@ -1398,7 +1407,7 @@ export async function claimInitialSetupChat(input: {
 		return { session, created: true };
 	}
 	const existing = await database().query(
-		`/* claimInitialSetupChat */ select ${SESSION_COLUMNS} from agent_session where id=$1 and user_id=$2 and project_id=$3`,
+		`/* claimInitialSetupChat */ select ${sessionColumns()} from agent_session where id=$1 and user_id=$2 and project_id=$3`,
 		[id, input.userId, input.projectId],
 	);
 	return existing.rows[0]
@@ -1486,7 +1495,7 @@ export async function saveAgentSessionItems(
 		     end,
 		     updated_at=now()
 		 where id=$1 and ($6::jsonb is null or (turn_status='running' and items=$6::jsonb))
-		 returning ${SESSION_COLUMNS}`,
+		 returning ${sessionColumns()}`,
 		[
 			sessionId,
 			jsonbText(items),

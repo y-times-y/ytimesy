@@ -5,6 +5,7 @@ import {
 } from "#/domain/interruption-report";
 import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { database } from "./database";
+import { sessionItemsColumn } from "./session-items-sql";
 
 /** A write that is not done by then is left behind: the action goes on. */
 const WRITE_TIMEOUT_MS = 1500;
@@ -172,7 +173,7 @@ export async function canaryLastRunAt() {
 /** The chat's items, for the canary to check (null when the chat is gone). */
 export async function canarySessionItems(userId: string, sessionId: string) {
 	const result = await database().query<{ items: unknown }>(
-		"select items from agent_session where id=$1 and user_id=$2",
+		`select ${sessionItemsColumn()} from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
 	return result.rows[0] ? sessionItemsFromUnknown(result.rows[0].items) : null;
