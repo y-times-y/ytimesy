@@ -20,6 +20,8 @@ import {
 	envOnStdin,
 	execArgs,
 	forkCommitArgs,
+	tmpCopyInArgs,
+	tmpCopyOutArgs,
 	gitTokenEnv,
 	isWorkspaceId,
 	parseCheckpointRequest,
@@ -78,7 +80,7 @@ describe("signature checks", () => {
 		withServer(edge.publicKey, async (base) => {
 			const health = await call(base, "GET", "/health", signedHeaders(edge.privateKey, "GET", "/health", ""));
 			assert.equal(health.status, 200);
-			assert.deepEqual(health.json, { ok: true, version: "workspace-host-v1/1.0.0", workspaces: 0, capacity: 4, freeSlots: 4, runtime: "runc" });
+			assert.deepEqual(health.json, { ok: true, version: "workspace-host-v1/1.1.0", workspaces: 0, capacity: 4, freeSlots: 4, runtime: "runc" });
 			const created = await call(base, "POST", "/v1/workspaces", signedHeaders(edge.privateKey, "POST", "/v1/workspaces", body), body);
 			assert.equal(created.status, 201);
 			assert.deepEqual(created.json, { id: "abcd1234", state: "running" });
@@ -242,6 +244,36 @@ describe("docker command lines", () => {
 		const run = calls.find((call) => call.args[0] === "run").args;
 		assert.ok(calls.some((call) => call.args[0] === "commit"));
 		for (const part of ["--cpus=4", "--memory=16384m", "ytimesy.fork-image=ytimesy-workspace-fork:efgh5678", "ytimesy-workspace-fork:efgh5678"]) assert.ok(run.includes(part), part);
+	});
+
+	it("copies the parent's /tmp into a fork (gVisor keeps /tmp in memory, so a committed image lacks it)", async () => {
+		const out = tmpCopyOutArgs("abcd1234");
+		assert.deepEqual(out.slice(0, 5), ["exec", "--user", "agent", "ytimesy-ws-abcd1234", "bash"]);
+		assert.match(out.at(-1), /tar -C \/tmp -cf -/);
+		const into = tmpCopyInArgs("efgh5678");
+		assert.deepEqual(into.slice(0, 6), ["exec", "--interactive", "--user", "agent", "ytimesy-ws-efgh5678", "bash"]);
+		assert.match(into.at(-1), /base64 -d \| tar -C \/tmp -xf -/);
+		const { docker, calls } = fakeDocker([
+			[is("container", "inspect", "--", "ytimesy-ws-efgh5678"), () => missing],
+			[is("container", "inspect", "--", "ytimesy-ws-abcd1234"), () => inspected("running")],
+			[is("ps"), () => ({ stdout: "abcd1234\n" })],
+			[(args) => args[0] === "exec" && /tar -C \/tmp -cf/.test(args.at(-1)), () => ({ stdout: "dGFyYnl0ZXM=" })],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 2 });
+		await workspaces.fork("abcd1234", "efgh5678");
+		const copy = calls.find((call) => call.args[0] === "exec" && /base64 -d \| tar/.test(call.args.at(-1)));
+		assert.equal(copy.input, "dGFyYnl0ZXM=");
+	});
+
+	it("still forks when the /tmp copy fails: it is best effort", async () => {
+		const { docker } = fakeDocker([
+			[is("container", "inspect", "--", "ytimesy-ws-efgh5678"), () => missing],
+			[is("container", "inspect", "--", "ytimesy-ws-abcd1234"), () => inspected("running")],
+			[is("ps"), () => ({ stdout: "abcd1234\n" })],
+			[(args) => args[0] === "exec" && /tar -C \/tmp/.test(args.at(-1)), () => ({ exitCode: 1, stderr: "boom" })],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 2 });
+		assert.deepEqual(await workspaces.fork("abcd1234", "efgh5678"), { id: "efgh5678", state: "running" });
 	});
 
 	it("builds pause and resume, and resumes a paused workspace before exec", async () => {

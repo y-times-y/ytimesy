@@ -273,6 +273,11 @@ guard refuses that plan, and the turn boxes stay as they are.
   client's hosts are the live enrolled ones (heartbeat in the last 2
   minutes, not revoked; read at most every 10 s per isolate). Otherwise
   the fixed `YTIMESY_EC2_WORKSPACE_HOSTS` list (tests, development).
+- **Do not enable the tunnels yet: slot reuse is not fenced.** Releasing a
+  slot in `workspace_host` does not rotate the Cloudflare connector token or
+  disconnect the old connector, so a former host could stay attached to a
+  reassigned hostname. Rotate the slot's tunnel secret when a slot is
+  reassigned first (the security review of the enrollment code, 2026-11-29).
 - **Tunnels (Cloudflare stack, off by default).** With
   `YTIMESY_WORKSPACE_HOST_TUNNELS=true`, `cloudflare.run.ts` adds 10
   Tunnels `ytimesy-workspace-host-<stage>-<n>` (one per slot, the fleet's

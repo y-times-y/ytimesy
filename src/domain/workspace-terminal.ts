@@ -123,6 +123,14 @@ export function workspacePtyCommand(directory: string) {
 	return `${workspaceGuestIdentityCommand()}; cd ${shellSingleQuote(directory)} && exec bash ${WORKSPACE_PTY_SHELL_ARGS.join(" ")}`;
 }
 
+/**
+ * The same shell on an EC2 workspace host, whose checkout is /workspace: the
+ * repository directory when the turn made one there, otherwise /workspace.
+ */
+export function ec2WorkspacePtyCommand(directory: string) {
+	return `${workspaceGuestIdentityCommand()}; cd ${shellSingleQuote(directory)} 2>/dev/null || cd /workspace; exec bash ${WORKSPACE_PTY_SHELL_ARGS.join(" ")}`;
+}
+
 function shellSingleQuote(value: string) {
 	return `'${value.replaceAll("'", `'\\''`)}'`;
 }

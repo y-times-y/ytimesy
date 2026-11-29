@@ -1,3 +1,4 @@
+import { ec2PreviewDomain } from "#/domain/ec2-preview";
 import type { WorkspaceId } from "#/domain/ids";
 import {
 	ec2WorkspaceHosts,
@@ -12,7 +13,10 @@ import {
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
 import { database } from "../database";
 import { liveWorkspaceHostUrls } from "../workspace-hosts";
-import { createEc2WorkspaceMachines } from "./client";
+import {
+	createEc2WorkspaceMachines,
+	type Ec2WorkspaceMachines,
+} from "./client";
 
 /** A machine with no EC2 row may be one made a moment ago elsewhere: asked again after this. */
 const NOT_EC2_FOR_MS = 30_000;
@@ -25,6 +29,7 @@ type Ec2Settings = {
 	readonly YTIMESY_WORKSPACE_HOST_SIGNING_KEY?: string;
 	readonly YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE?: string;
 	readonly BETTER_AUTH_SECRET?: string;
+	readonly YTIMESY_EC2_PREVIEW_DOMAIN?: string;
 };
 
 type RunInDatabase = <T>(query: () => Promise<T>) => Promise<T>;
@@ -74,13 +79,43 @@ function enrolledHostList(run: RunInDatabase) {
 export function ec2WorkspaceHostConfig(
 	env: Ec2Settings,
 	run: RunInDatabase = (query) => query(),
-) {
+): {
+	readonly hosts: readonly string[];
+	readonly signingKey: string;
+	readonly listHosts?: () => Promise<readonly string[]>;
+	readonly previewDomain?: string;
+} | null {
 	const signingKey = workspaceHostSigningKey(env);
 	if (!signingKey) return null;
+	const previewDomain = ec2PreviewDomain(env.YTIMESY_EC2_PREVIEW_DOMAIN);
+	const preview = previewDomain ? { previewDomain } : {};
 	if (env.YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE === "1")
-		return { hosts: [], listHosts: enrolledHostList(run), signingKey };
+		return {
+			hosts: [],
+			listHosts: enrolledHostList(run),
+			signingKey,
+			...preview,
+		};
 	const hosts = ec2WorkspaceHosts(env.YTIMESY_EC2_WORKSPACE_HOSTS);
-	return hosts.length ? { hosts, signingKey } : null;
+	return hosts.length ? { hosts, signingKey, ...preview } : null;
+}
+
+let shared: { key: string; machines: Ec2WorkspaceMachines } | undefined;
+
+/**
+ * The EC2 client for callers that need what only it has (the terminal, the
+ * desktop viewer, preview forwarding); one per isolate and configuration,
+ * so the host each workspace is on stays remembered. Null without EC2 hosts.
+ */
+export function ec2WorkspaceMachinesFromEnv(
+	env: Ec2Settings = process.env,
+): Ec2WorkspaceMachines | null {
+	const config = ec2WorkspaceHostConfig(env);
+	if (!config) return null;
+	const key = JSON.stringify(config);
+	if (shared?.key !== key)
+		shared = { key, machines: createEc2WorkspaceMachines(config) };
+	return shared.machines;
 }
 
 /** Whether a chat row on EC2 names this machine (its own, or the parent a reader shares). */

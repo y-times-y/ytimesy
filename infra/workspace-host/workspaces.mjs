@@ -4,7 +4,10 @@
 // positional arguments ($1, $2, …) or on stdin. Secrets (git tokens, exec env)
 // travel on stdin, so they never appear in a process list or on disk.
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { connect as connectTcpSocket } from "node:net";
 import { posix } from "node:path";
+import { Duplex } from "node:stream";
 
 export const WORKSPACE_ROOT = "/workspace";
 export const BASE_IMAGE_TAG = "ytimesy-workspace:base";
@@ -128,6 +131,36 @@ export function parseReadRequest(body) {
 	const path = workspacePath(body?.path);
 	if (!path) throw invalid("path must stay inside /workspace");
 	return { path };
+}
+
+/** What a PTY runs when the edge names no command: an interactive login shell. */
+export const PTY_DEFAULT_COMMAND = "exec bash -i";
+export const MAX_PTY_COLS = 1000;
+export const MAX_PTY_ROWS = 1000;
+const PTY_STATE_ROOT = "/tmp/ytimesy-pty";
+
+const sizeParameter = (params, name, fallback, max) => {
+	const raw = params.get(name);
+	if (raw === null) return fallback;
+	const value = Number(raw);
+	if (!Number.isInteger(value) || value < 1 || value > max) throw invalid(`${name} must be an integer in [1, ${max}]`);
+	return value;
+};
+
+/** The PTY upgrade's query (cols, rows, cwd, command) checked; `session` names its state directory in the container. */
+export function parsePtyRequest(params) {
+	const cols = sizeParameter(params, "cols", 80, MAX_PTY_COLS);
+	const rows = sizeParameter(params, "rows", 24, MAX_PTY_ROWS);
+	const cwd = params.has("cwd") ? workspacePath(params.get("cwd")) : WORKSPACE_ROOT;
+	if (!cwd) throw invalid("cwd must stay inside /workspace, /tmp or the agent home");
+	const command = params.get("command") ?? PTY_DEFAULT_COMMAND;
+	if (command.length === 0 || command.length > 65_536 || command.includes("\0")) throw invalid("command must be a non-empty string");
+	return { session: randomBytes(16).toString("hex"), cols, rows, cwd, command };
+}
+
+/** 80, 443 and the unprivileged ports: the ones a workspace's own servers listen on. */
+export function isProxyPort(port) {
+	return Number.isInteger(port) && (port === 80 || port === 443 || (port >= 1024 && port <= 65_535));
 }
 
 export function parseCheckpointRequest(body) {
@@ -321,12 +354,152 @@ export const checkpointArgs = (id, { remote, ref, message }) => scriptArgs(id, W
 export const readArgs = (id, path) => scriptArgs(id, WORKSPACE_USER, READ_SCRIPT, path);
 export const writeArgs = (id, path, mode) =>
 	scriptArgs(id, WORKSPACE_USER, WRITE_SCRIPT, path, mode === undefined ? "" : mode.toString(8).padStart(4, "0"));
+const ptyStateDirectory = (session) => `${PTY_STATE_ROOT}/${session}`;
+
+// Runs under script(1)'s pseudo-terminal: records which terminal it got (for
+// resize and hangup), applies the size, then becomes the requested command.
+// Its inputs are the environment the outer script exports, never spliced in.
+const PTY_INNER_SCRIPT = `mkdir -p -- "$YTIMESY_PTY_DIR" && tty > "$YTIMESY_PTY_DIR/tty"
+stty cols "$YTIMESY_PTY_COLS" rows "$YTIMESY_PTY_ROWS" 2>/dev/null
+cd -- "$YTIMESY_PTY_CWD" || exit 1
+unset YTIMESY_PTY_DIR YTIMESY_PTY_COLS YTIMESY_PTY_ROWS YTIMESY_PTY_CWD
+c=$YTIMESY_PTY_COMMAND; unset YTIMESY_PTY_COMMAND
+exec bash -lc "$c"`;
+
+// docker exec has no TTY without one on the CLI's own stdin, so script(1)
+// makes the pseudo-terminal inside the container (-e: its exit code, -f: no
+// output buffering, /dev/null: no typescript file).
+const PTY_OUTER_SCRIPT = `export SHELL=/bin/bash YTIMESY_PTY_DIR="$1" YTIMESY_PTY_COLS="$2" YTIMESY_PTY_ROWS="$3" YTIMESY_PTY_CWD="$4" YTIMESY_PTY_COMMAND="$5"
+exec script -qefc "$6" /dev/null`;
+
+const PTY_RESIZE_SCRIPT = `tty=$(cat -- "$1/tty" 2>/dev/null) || exit 3
+exec stty -F "$tty" cols "$2" rows "$3"`;
+
+const PTY_HANGUP_SCRIPT = `if [ "$2" = hangup ]; then
+  tty=$(cat -- "$1/tty" 2>/dev/null) && pkill -HUP -t "\${tty#/dev/}"
+fi
+rm -rf -- "$1"`;
+
+export function ptyArgs(id, { session, cols, rows, cwd, command }) {
+	return [
+		"exec",
+		"--interactive",
+		"--user",
+		WORKSPACE_USER,
+		"--workdir",
+		WORKSPACE_ROOT,
+		"--env",
+		"TERM=xterm-256color",
+		containerName(id),
+		"bash",
+		"-c",
+		PTY_OUTER_SCRIPT,
+		"workspace-pty",
+		ptyStateDirectory(session),
+		String(cols),
+		String(rows),
+		cwd,
+		command,
+		PTY_INNER_SCRIPT,
+	];
+}
+
+export const ptyResizeArgs = (id, session, cols, rows) => [
+	"exec",
+	"--user",
+	WORKSPACE_USER,
+	containerName(id),
+	"bash",
+	"-c",
+	PTY_RESIZE_SCRIPT,
+	"workspace-pty-resize",
+	ptyStateDirectory(session),
+	String(cols),
+	String(rows),
+];
+
+/** docker exec leaves the command running when its CLI goes: the hangup ends the PTY's processes too. */
+export const ptyHangupArgs = (id, session, running = true) => [
+	"exec",
+	"--user",
+	WORKSPACE_USER,
+	containerName(id),
+	"bash",
+	"-c",
+	PTY_HANGUP_SCRIPT,
+	"workspace-pty-hangup",
+	ptyStateDirectory(session),
+	running ? "hangup" : "cleanup",
+];
+
+export const containerAddressArgs = (id) => [
+	"container",
+	"inspect",
+	"--format",
+	"{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+	"--",
+	containerName(id),
+];
+
+/** The first IPv4 address in `docker inspect`'s answer, never a loopback one; null when there is none. */
+export function containerAddress(output) {
+	const address = output
+		.split(/\s+/)
+		.find((value) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(value) && value.split(".").every((part) => Number(part) <= 255));
+	return address && !address.startsWith("127.") ? address : null;
+}
+
+// Pipes stdin and stdout to a port on the container's own loopback, for
+// servers that listen on 127.0.0.1 only (a dev server's default, the desktop
+// viewer without a credential). Exits non-zero when nothing listens there.
+const PORT_RELAY_SCRIPT = `const socket = require("node:net").connect(Number(process.argv[1]), "127.0.0.1");
+socket.on("error", (error) => { process.stderr.write(String(error)); process.exit(1); });
+socket.on("close", () => process.exit(0));
+process.stdin.pipe(socket);
+socket.pipe(process.stdout);`;
+
+export const portRelayArgs = (id, port) => [
+	"exec",
+	"--interactive",
+	"--user",
+	WORKSPACE_USER,
+	containerName(id),
+	"node",
+	"-e",
+	PORT_RELAY_SCRIPT,
+	String(port),
+];
+
 export const pauseArgs = (id) => ["pause", containerName(id)];
 export const unpauseArgs = (id) => ["unpause", containerName(id)];
 export const startArgs = (id) => ["start", containerName(id)];
 export const removeArgs = (id) => ["rm", "--force", "--volumes", containerName(id)];
 export const inspectArgs = (id) => ["container", "inspect", "--", containerName(id)];
 /** A paused parent is already frozen; only a running one needs pausing for a consistent copy. */
+/**
+ * gVisor keeps /tmp in memory, so `docker commit` leaves it out of a fork. The
+ * parent's /tmp (per-session prompts, tool state) is copied across as a
+ * base64 tar through exec; over 32 MiB it is not copied at all.
+ */
+export const tmpCopyOutArgs = (id) => [
+	"exec",
+	"--user",
+	WORKSPACE_USER,
+	containerName(id),
+	"bash",
+	"-c",
+	'[ "$(du -sk /tmp 2>/dev/null | cut -f1)" -le 32768 ] && tar -C /tmp -cf - . 2>/dev/null | base64 -w0',
+];
+export const tmpCopyInArgs = (id) => [
+	"exec",
+	"--interactive",
+	"--user",
+	WORKSPACE_USER,
+	containerName(id),
+	"bash",
+	"-c",
+	"base64 -d | tar -C /tmp -xf - 2>/dev/null",
+];
 export const forkCommitArgs = (id, newId, pauseFirst = true) => ["commit", `--pause=${pauseFirst}`, containerName(id), forkImageName(newId)];
 export const listArgs = () => ["ps", "--all", "--filter", `label=${LABEL_ID}`, "--format", `{{.Label "${LABEL_ID}"}}`];
 
@@ -335,11 +508,20 @@ export const listArgs = () => ["ps", "--all", "--filter", `label=${LABEL_ID}`, "
  * `maxOutput` bytes is dropped and flagged, never a reason to kill the command.
  * The CLI sees only the host's PATH and Docker settings.
  */
+const dockerEnvironment = () => {
+	const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/root" };
+	for (const name of ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"]) if (process.env[name]) env[name] = process.env[name];
+	return env;
+};
+
+/** A long-lived docker CLI (a PTY, a port relay) whose stdio the caller streams. */
+export function spawnDockerCli(args) {
+	return spawn("docker", args, { shell: false, env: dockerEnvironment(), stdio: ["pipe", "pipe", "pipe"] });
+}
+
 export function dockerCli(args, { input, timeoutMs = 10 * 60_000, maxOutput = MAX_OUTPUT_BYTES } = {}) {
 	return new Promise((resolve) => {
-		const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/root" };
-		for (const name of ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"]) if (process.env[name]) env[name] = process.env[name];
-		const child = spawn("docker", args, { shell: false, env, stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn("docker", args, { shell: false, env: dockerEnvironment(), stdio: ["pipe", "pipe", "pipe"] });
 		const collect = () => ({ chunks: [], size: 0, truncated: false });
 		const out = collect();
 		const err = collect();
@@ -398,7 +580,15 @@ const failure = (step, result) =>
 	new WorkspaceError(result.exitCode === 127 ? 503 : 500, `${step} failed: ${result.stderr.toString().trim().slice(-1000) || `exit ${result.exitCode}`}`);
 
 /** Every workspace on this host; `docker` is dockerCli or a test double with the same answers. */
-export function createWorkspaces({ docker = dockerCli, runtime, capacity, image = BASE_IMAGE_TAG, diskQuota = false }) {
+export function createWorkspaces({
+	docker = dockerCli,
+	spawnDocker = spawnDockerCli,
+	connectTcp = connectTcpSocket,
+	runtime,
+	capacity,
+	image = BASE_IMAGE_TAG,
+	diskQuota = false,
+}) {
 	const creating = new Map();
 	/** Last checkpoint target per workspace, memory only, for the shutdown checkpoint. */
 	const checkpointTargets = new Map();
@@ -572,6 +762,14 @@ export function createWorkspaces({ docker = dockerCli, runtime, capacity, image 
 				await docker(["image", "rm", "--", forkImage], { timeoutMs: 60_000 });
 				throw error;
 			}
+			// Best effort: a fork without the parent's /tmp still works.
+			try {
+				const copied = await docker(tmpCopyOutArgs(id), { timeoutMs: 120_000 });
+				const packed = copied.exitCode === 0 ? copied.stdout.toString().trim() : "";
+				if (packed) await docker(tmpCopyInArgs(newId), { input: packed, timeoutMs: 120_000 });
+			} catch {
+				// not copied
+			}
 			return { id: newId, state: "running" };
 		});
 	};
@@ -609,5 +807,82 @@ export function createWorkspaces({ docker = dockerCli, runtime, capacity, image 
 			}),
 		);
 
-	return { create, exec, read, write, checkpoint, pause, resume, fork, remove, describe, health, checkpointAll };
+	/**
+	 * A pseudo-terminal in the workspace. `output` carries the terminal's bytes
+	 * (and the docker CLI's own errors); `exited` settles with the exit code
+	 * (null when killed). `close` hangs the terminal up inside the container.
+	 */
+	const openPty = async (id, request) => {
+		await ensureRunning(id);
+		const child = spawnDocker(ptyArgs(id, request));
+		child.stdin.on("error", () => {});
+		child.stderr.pipe(child.stdout, { end: false });
+		let finished = false;
+		const exited = new Promise((resolve) => {
+			const finish = (code) => {
+				finished = true;
+				resolve(code);
+			};
+			child.once("error", () => finish(null));
+			child.once("close", finish);
+		});
+		let closed = false;
+		return {
+			output: child.stdout,
+			exited,
+			write: (bytes) => {
+				if (!closed) child.stdin.write(bytes);
+			},
+			// A resize before the shell recorded its terminal is dropped; the next one applies.
+			resize: async (cols, rows) => {
+				await docker(ptyResizeArgs(id, request.session, cols, rows), { timeoutMs: 15_000 });
+			},
+			close: async () => {
+				if (closed) return;
+				closed = true;
+				// An exited PTY's device may already belong to the next session.
+				try {
+					await docker(ptyHangupArgs(id, request.session, !finished), { timeoutMs: 15_000 });
+				} finally {
+					child.stdin.end();
+					child.kill();
+				}
+			},
+		};
+	};
+
+	const relayToLoopback = (id, port) => {
+		const child = spawnDocker(portRelayArgs(id, port));
+		child.stdin.on("error", () => {});
+		const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
+		stream.on("close", () => child.kill());
+		return stream;
+	};
+
+	/**
+	 * A byte stream to `port` in the workspace: its address on the Docker
+	 * network, or (when nothing listens there) its own loopback through a relay
+	 * inside it. Never the host's loopback.
+	 */
+	const connectPort = async (id, port) => {
+		if (!isProxyPort(port)) throw invalid("port must be 80, 443 or in [1024, 65535]");
+		await ensureRunning(id);
+		const inspected = await run("docker inspect", containerAddressArgs(id), { timeoutMs: 30_000 });
+		const address = containerAddress(inspected.stdout.toString());
+		if (!address) throw new WorkspaceError(502, "the workspace has no network address");
+		return new Promise((resolve, reject) => {
+			const socket = connectTcp(port, address);
+			socket.once("connect", () => {
+				socket.removeAllListeners("error");
+				resolve(socket);
+			});
+			socket.once("error", (error) => {
+				socket.destroy?.();
+				if (error?.code === "ECONNREFUSED") resolve(relayToLoopback(id, port));
+				else reject(new WorkspaceError(502, `the workspace port could not be reached (${error?.code ?? error?.message})`));
+			});
+		});
+	};
+
+	return { create, exec, read, write, checkpoint, pause, resume, fork, remove, describe, health, checkpointAll, openPty, connectPort };
 }
