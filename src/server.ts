@@ -102,6 +102,7 @@ export default createServerEntry({
 					request,
 				),
 			`${request.method} ${new URL(request.url).pathname}`,
+			request.headers.get("x-ytimesy-trace"),
 		);
 	},
 });

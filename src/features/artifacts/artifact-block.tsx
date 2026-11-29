@@ -1,4 +1,4 @@
-import { Check, Copy, Download, Maximize2 } from "lucide-react";
+import { Check, Copy, Download } from "lucide-react";
 import {
 	Component,
 	type KeyboardEvent,
@@ -16,9 +16,9 @@ import {
 	type ArtifactPanel,
 	type ArtifactStat,
 	type ArtifactTab,
-	artifactDocument,
 	artifactKind,
 	artifactSvg,
+	artifactText,
 	cellText,
 	chartLayout,
 	formatNumber,
@@ -26,8 +26,7 @@ import {
 	statValue,
 } from "#/domain/artifact";
 import { CanvasFrame } from "../canvas/canvas-frame";
-import { useCanvasOpener } from "../canvas/canvas-open-context";
-import { artifactPngBlob, copyPng, downloadPng } from "./artifact-image";
+import { artifactPngBlob, downloadPng } from "./artifact-image";
 import "./artifact.css";
 
 /**
@@ -63,7 +62,16 @@ export function ArtifactBlock({
 				</div>
 			</figure>
 		);
-	if (parsed.status === "invalid") return <>{fallback}</>;
+	if (parsed.status === "invalid")
+		return (
+			<>
+				<p className="artifact-invalid">
+					This artifact could not be drawn ({parsed.reason}); its source is
+					shown below.
+				</p>
+				{fallback}
+			</>
+		);
 	return (
 		<ArtifactBoundary fallback={fallback}>
 			<ArtifactCard artifact={parsed.artifact} />
@@ -85,44 +93,49 @@ class ArtifactBoundary extends Component<
 }
 
 function ArtifactCard({ artifact }: { artifact: Artifact }) {
-	const open = useCanvasOpener();
 	const heading = artifact.title || artifactKind(artifact);
 	const [status, setStatus] = useState("");
 	const busy = useRef(false);
-	const image = async (mode: "copy" | "download") => {
+	const flash = (message: string) => {
+		setStatus(message);
+		window.setTimeout(() => setStatus(""), 2_500);
+	};
+	// Copy is text (a table pastes as a table); the picture is a download.
+	const copyText = async () => {
+		try {
+			await navigator.clipboard.writeText(artifactText(artifact));
+			flash("Copied text");
+		} catch {
+			flash("Could not copy");
+		}
+	};
+	const download = async () => {
 		if (busy.current || artifact.type === "html") return;
 		busy.current = true;
 		try {
-			const blob = await artifactPngBlob(artifactSvg(artifact));
-			if (mode === "copy" && (await copyPng(blob))) setStatus("Copied image");
-			else {
-				downloadPng(blob, heading);
-				setStatus("Saved image");
-			}
+			downloadPng(await artifactPngBlob(artifactSvg(artifact)), heading);
+			flash("Saved image");
 		} catch {
-			setStatus("Could not make the image");
+			flash("Could not make the image");
 		} finally {
 			busy.current = false;
-			window.setTimeout(() => setStatus(""), 2_500);
 		}
 	};
 	return (
 		<figure className="artifact" data-kind={artifact.type}>
 			<figcaption className="artifact-head">
-				<strong className="artifact-title" title={heading}>
-					{heading}
-				</strong>
+				<strong className="artifact-title">{heading}</strong>
 				<span className="artifact-kind">{artifactKind(artifact)}</span>
 				<span className="artifact-actions">
 					{artifact.type !== "html" ? (
 						<>
 							<button
 								type="button"
-								aria-label="Copy as image"
-								title="Copy as image"
-								onClick={() => void image("copy")}
+								aria-label="Copy as text"
+								title="Copy as text"
+								onClick={() => void copyText()}
 							>
-								{status === "Copied image" ? (
+								{status === "Copied text" ? (
 									<Check size={14} strokeWidth={1.75} />
 								) : (
 									<Copy size={14} strokeWidth={1.75} />
@@ -132,26 +145,11 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 								type="button"
 								aria-label="Download as image"
 								title="Download as image"
-								onClick={() => void image("download")}
+								onClick={() => void download()}
 							>
 								<Download size={14} strokeWidth={1.75} />
 							</button>
 						</>
-					) : null}
-					{open ? (
-						<button
-							type="button"
-							aria-label="Expand to the canvas panel"
-							title="Expand to the canvas panel"
-							onClick={() =>
-								open({
-									title: `Artifact · ${heading}`.slice(0, 60),
-									document: artifactDocument(artifact),
-								})
-							}
-						>
-							<Maximize2 size={14} strokeWidth={1.75} />
-						</button>
 					) : null}
 				</span>
 				<span className="sr-only" role="status" aria-live="polite">
@@ -471,8 +469,12 @@ function Table({
 						// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
 						<tr key={r}>
 							{row.map((cell, c) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
-								<td key={c} data-number={typeof cell === "number" || undefined}>
+								<td
+									// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
+									key={c}
+									data-label={panel.columns[c]}
+									data-number={typeof cell === "number" || undefined}
+								>
 									{cellText(cell)}
 								</td>
 							))}
