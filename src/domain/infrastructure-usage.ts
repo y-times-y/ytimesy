@@ -15,21 +15,6 @@ export function utcUsageMonth(now = new Date()) {
 	return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
-export function infrastructureBalance(input: {
-	allowanceMicroUsd: number;
-	consumedMicroUsd: number;
-	reservedMicroUsd: number;
-}) {
-	for (const value of Object.values(input)) validUsageAmount(value);
-	return {
-		...input,
-		remainingMicroUsd: Math.max(
-			0,
-			input.allowanceMicroUsd - input.consumedMicroUsd - input.reservedMicroUsd,
-		),
-	};
-}
-
 /**
  * Per-user VM usage is limited over two windows that reset the way Claude's
  * do: a user's first usage after a window ends starts the next one, its

@@ -139,13 +139,6 @@ export const SIDEBAR_PINNED_CHATS_KEY = "ytimesy-pinned-chats";
 export const SIDEBAR_COLLAPSED_PROJECTS_KEY =
 	"ytimesy-sidebar-collapsed-projects";
 
-/** Self-contained: the first-paint script inlines it (src/features/app/first-paint.ts). */
-export const parseCollapsedProjectIds = parseSeenChatKeys;
-
-export function collapsedProjectStorageValue(ids: readonly string[]) {
-	return seenChatStorageValue(ids);
-}
-
 export function projectFolderIsExpanded(input: {
 	readonly projectId: string;
 	readonly selectedProjectId?: string;

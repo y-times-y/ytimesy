@@ -7,11 +7,3 @@ export async function markFirstRunFinished(userId: string) {
 		[userId],
 	);
 }
-
-export async function firstRunFinished(userId: string) {
-	const result = await database().query(
-		"select 1 from user_first_run where user_id=$1",
-		[userId],
-	);
-	return result.rows.length > 0;
-}

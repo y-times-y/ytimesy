@@ -174,14 +174,6 @@ function openByteSource(file: string): ByteSource | undefined {
 	};
 }
 
-/** Complete lines from the first `maxBytes` of a file (a cut-off last line is dropped). */
-export function readHeadLines(file: string, maxBytes: number): string[] {
-	const text = readHeadText(file, maxBytes);
-	const lines = text.split("\n");
-	if (text.length >= maxBytes) lines.pop();
-	return lines.filter((line) => line.trim().length > 0);
-}
-
 /** The first non-empty line of a file, reading forward in small chunks until a newline. */
 export function readFirstLine(file: string): string | undefined {
 	if (isCompressedFile(file)) {

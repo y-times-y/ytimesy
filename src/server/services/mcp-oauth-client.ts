@@ -29,8 +29,6 @@ export const MCP_OAUTH_APPS = [
 	},
 ] as const;
 
-export type McpOAuthApp = (typeof MCP_OAUTH_APPS)[number];
-
 const sameServer = (a: string, b: string) =>
 	a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 

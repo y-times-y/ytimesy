@@ -17,21 +17,6 @@ export type CodexEgressBlock =
 	| "relay-unavailable"
 	| "transport"
 	| "timeout";
-
-export const CODEX_EGRESS_BLOCKS = [
-	"challenge",
-	"cloudflare-block",
-	"forbidden-html",
-	"unauthorized-html",
-	"gateway-error",
-	"redirect",
-	"relay-unavailable",
-	"transport",
-	"timeout",
-] as const satisfies readonly CodexEgressBlock[];
-
-/** Path ids are configuration names, never URLs: `tunnel`, `vpc`, `direct`, `relay-1`... */
-export const CODEX_EGRESS_PATH_ID = /^(vpc|tunnel|direct|relay-[1-8])$/;
 export const MAX_CODEX_RELAYS = 8;
 export const CODEX_EGRESS_COOLDOWN_MS = 5 * 60_000;
 

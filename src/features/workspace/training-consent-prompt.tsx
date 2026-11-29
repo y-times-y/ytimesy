@@ -92,14 +92,6 @@ function useTrainingPrompt() {
 	return { session, userId, prompt };
 }
 
-/** Whether the training card shows or may be about to: other prompts wait. */
-export function useTrainingPromptPending(): boolean {
-	const { session, userId, prompt } = useTrainingPrompt();
-	if (session.isPending) return true;
-	if (!userId || prompt.isError) return false;
-	return prompt.isPending || prompt.data?.due === true;
-}
-
 /**
  * Shown once to an account that never set training consent (accounts from
  * before the first-run card). Continue records the choice; closing it records

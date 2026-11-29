@@ -10,19 +10,6 @@ const primed = new Map<string, Tokens>();
 const primedKey = (text: string, language: SourceLanguage) =>
 	`${language}\u0000${text}`;
 
-/**
- * Lets code whose colours were worked out ahead of time paint coloured on
- * the server render and the first client paint, instead of plain and then
- * coloured once the highlighter has run.
- */
-export function primeHighlightedLines(
-	text: string,
-	language: SourceLanguage,
-	tokens: Tokens,
-) {
-	primed.set(primedKey(text, language), tokens);
-}
-
 export function useHighlightedLines(text: string, language: SourceLanguage) {
 	const ready = primed.get(primedKey(text, language));
 	const [result, setResult] = useState<{

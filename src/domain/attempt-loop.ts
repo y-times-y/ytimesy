@@ -476,21 +476,6 @@ export type AttemptSpend = {
 	readonly estimated: boolean;
 };
 
-export function addSpend(
-	left: AttemptSpend,
-	right: AttemptSpend | null | undefined,
-): AttemptSpend {
-	if (!right) return left;
-	return {
-		tokens: left.tokens + right.tokens,
-		costUsd:
-			left.costUsd === null || right.costUsd === null
-				? null
-				: left.costUsd + right.costUsd,
-		estimated: left.estimated || right.estimated,
-	};
-}
-
 export const NO_ATTEMPT_SPEND: AttemptSpend = {
 	tokens: 0,
 	costUsd: 0,
