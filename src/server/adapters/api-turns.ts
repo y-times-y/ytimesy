@@ -77,7 +77,9 @@ import { mirrorTurnHistory } from "./turn-history-mirror";
 import {
 	newTurnItemsColumn,
 	planItemsWrite,
+	planTailWrite,
 	rebaseAfterWrite,
+	transcriptTailEnabled,
 } from "./turn-items-storage";
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
 import { noteTurnsSettledElsewhere } from "./turn-settle-notes";
@@ -1005,12 +1007,13 @@ export async function checkpointApiTurn(
 	messages = withoutViewedImages(messages);
 	// $5 is the failover, so the first item's id is $6.
 	const write = planItemsWrite(turn, items, 4, "agent_session.items", 6);
+	const tail = transcriptTailEnabled() ? planTailWrite(write) : null;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
 			`with saved as (update api_turn set messages=$3,base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 		 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
-		 update agent_session set items=${write.session},updated_at=now() where id in(select session_id from saved)
+		 update agent_session set ${tail ? "items_tail=$4::jsonb,items_tail_from=$6" : `items=${write.session}`},updated_at=now() where id in(select session_id from saved)
 		 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
 			[
 				turn.id,
@@ -1018,7 +1021,7 @@ export async function checkpointApiTurn(
 				jsonbText(messages),
 				write.itemsText,
 				failover ? JSON.stringify(failover) : null,
-				...write.extra,
+				...(tail ? [tail.from] : write.extra),
 			],
 		),
 	);
@@ -1049,14 +1052,22 @@ export async function publishApiTurnProgress(
 	items: readonly SessionItem[],
 ) {
 	const write = planItemsWrite(turn, items, 3, "agent_session.items");
+	// The turn's own items replace the chat's small tail; the chat's big items
+	// array is not rewritten (it was 98% of the database's WAL).
+	const tail = transcriptTailEnabled() ? planTailWrite(write) : null;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
 			`with saved as (update api_turn set items=${write.apiTurn},updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 	 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
-	 update agent_session set items=${write.session},updated_at=now() where id in(select session_id from saved)
+	 update agent_session set ${tail ? "items_tail=$3::jsonb,items_tail_from=$4" : `items=${write.session}`},updated_at=now() where id in(select session_id from saved)
 	 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
-			[turn.id, turn.lease_id, write.itemsText, ...write.extra],
+			[
+				turn.id,
+				turn.lease_id,
+				write.itemsText,
+				...(tail ? [tail.from] : write.extra),
+			],
 		),
 	);
 	if (result.rows[0]) {
@@ -1124,7 +1135,7 @@ export async function finalizeApiTurn(
 		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},messages=coalesce($5::jsonb,messages),
 		 base_turn_id=case when $5::jsonb is null then base_turn_id end,updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)
-		 update agent_session s set items=${write.session},turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
+		 update agent_session s set items=${write.session},${transcriptTailEnabled() ? "items_tail=null,items_tail_from=null," : ""}turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
 		 task_state=case when parent_session_id is null then task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
 		 updated_at=now() from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS},
 		 saved.updated_at::text as version,${PREVIOUS_VERSION},s.items_rev::text as items_rev`,
