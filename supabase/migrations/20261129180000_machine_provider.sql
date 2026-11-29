@@ -1,3 +1,6 @@
+-- A lock the migration cannot get within 5 s fails (and rolls back) instead of queueing behind a long transaction and blocking writers.
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 -- Where a chat's machine lives: Freestyle (every existing row, and the
 -- default) or an EC2 workspace host (docs: workspace host v1). provider_ref
 -- stays the provider's plain id; this column says which provider it names.
