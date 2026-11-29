@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	ec2DailySpendUsd,
+	type PlacementInput,
 	placeWorkspace,
 	WORKSPACE_OVERFLOW,
-	type PlacementInput,
 } from "./workspace-placement";
 
 const ec2Ready = {
@@ -67,12 +67,14 @@ describe("placeWorkspace", () => {
 				provider: "freestyle",
 				reason: "ec2-unavailable",
 			});
-			expect(
-				placeWorkspace({ ...base, storage: "full", ec2 }),
-			).toEqual({ provider: "queue", reason: "freestyle-storage" });
-			expect(
-				placeWorkspace({ ...base, userDecision: "queue", ec2 }),
-			).toEqual({ provider: "queue", reason: "user-burst" });
+			expect(placeWorkspace({ ...base, storage: "full", ec2 })).toEqual({
+				provider: "queue",
+				reason: "freestyle-storage",
+			});
+			expect(placeWorkspace({ ...base, userDecision: "queue", ec2 })).toEqual({
+				provider: "queue",
+				reason: "user-burst",
+			});
 		}
 	});
 
@@ -86,6 +88,48 @@ describe("placeWorkspace", () => {
 		expect(
 			placeWorkspace({
 				...base,
+				userRunningTotal: WORKSPACE_OVERFLOW.userRunningCeiling,
+			}),
+		).toEqual({ provider: "queue", reason: "user-ceiling" });
+	});
+});
+
+describe("placeWorkspace: owner trial (prefer EC2)", () => {
+	const preferred = { ...ec2Ready, preferred: true } as const;
+
+	it("starts a preferred user's new workspace on EC2 even with Freestyle idle", () => {
+		expect(
+			placeWorkspace({ ...base, platformRunning: 3, ec2: preferred }),
+		).toEqual({
+			provider: "ec2",
+			reason: "owner-trial",
+		});
+	});
+
+	it("falls back to Freestyle when EC2 is unhealthy, off, not allowed or over budget", () => {
+		for (const ec2 of [
+			{ ...preferred, healthy: false },
+			{ ...preferred, enabled: false },
+			{ ...preferred, userAllowed: false },
+			{ ...preferred, spentTodayUsd: WORKSPACE_OVERFLOW.ec2DailyBudgetUsd },
+		]) {
+			expect(placeWorkspace({ ...base, platformRunning: 3, ec2 })).toEqual({
+				provider: "freestyle",
+			});
+		}
+	});
+
+	it("never changes a user who is not preferred", () => {
+		expect(placeWorkspace({ ...base, platformRunning: 3 })).toEqual({
+			provider: "freestyle",
+		});
+	});
+
+	it("keeps the user ceiling across both providers", () => {
+		expect(
+			placeWorkspace({
+				...base,
+				ec2: preferred,
 				userRunningTotal: WORKSPACE_OVERFLOW.userRunningCeiling,
 			}),
 		).toEqual({ provider: "queue", reason: "user-ceiling" });

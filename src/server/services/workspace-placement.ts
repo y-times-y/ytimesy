@@ -40,6 +40,7 @@ export type PlacementReads = {
 export type Ec2PlacementSettings = {
 	readonly enabled: boolean;
 	readonly userAllowed: boolean;
+	readonly preferred?: boolean;
 	readonly hostHourlyUsd: number;
 	readonly slotsPerHost: number;
 };
@@ -123,6 +124,7 @@ export async function decideNewMachinePlacement(input: {
 		ec2: {
 			enabled: ec2.enabled,
 			userAllowed: ec2.userAllowed,
+			preferred: ec2.preferred ?? false,
 			healthy: health !== null && roomiestHost(health) !== null,
 			spentTodayUsd:
 				slotHours === null
