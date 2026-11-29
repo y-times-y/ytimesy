@@ -29,6 +29,43 @@ export function progressWindowMs(snapshotBytes: number) {
 	);
 }
 
+/**
+ * What a progress write costs the database is the whole chat, not the
+ * snapshot: the SQL rebuilds `agent_session.items` (and the log, the TOAST
+ * table and the mirror rows) from the chat's earlier items on every write.
+ * On 2026-11-29 those statements were 98% of the database's WAL (289 of
+ * 295 GB since 2026-10-27, about 1 MB of WAL per write, 1.5-7.8 MB on the
+ * 6,000-item Super agent chat) and exhausted its Disk IO budget. The window
+ * therefore also grows with the chat's stored size: one write per
+ * CHAT_BYTES_PER_MS of chat, so small and ordinary chats (under 1 MB) keep
+ * the 250 ms cadence, and the biggest one is written about every 5 s.
+ */
+const CHAT_BYTES_PER_MS = 4_000;
+const CHAT_MAX_WINDOW_MS = 5_000;
+
+export function chatWindowMs(chatBytes: number) {
+	return Math.min(
+		CHAT_MAX_WINDOW_MS,
+		Math.max(PROGRESS_WINDOW_MS, Math.round(chatBytes / CHAT_BYTES_PER_MS)),
+	);
+}
+
+/** Items are replaced, never mutated, so each is serialized once. */
+const itemBytes = new WeakMap<object, number>();
+
+export function estimatedChatBytes(items: readonly SessionItem[]) {
+	let total = 0;
+	for (const item of items) {
+		let bytes = itemBytes.get(item);
+		if (bytes === undefined) {
+			bytes = JSON.stringify(item).length;
+			itemBytes.set(item, bytes);
+		}
+		total += bytes;
+	}
+	return total;
+}
+
 /** Streams do not wait on storage; checkpoint/finalization must drain this writer first. */
 export function turnProgressWriter(
 	/** Resolves to the snapshot's size in bytes when it knows it. */
@@ -85,7 +122,11 @@ export function turnProgressWriter(
 	return {
 		offer,
 		/** The window a stream delta waits for, sized to what a write costs now. */
-		window: () => progressWindowMs(lastBytes),
+		window: (chat?: readonly SessionItem[]) =>
+			Math.max(
+				progressWindowMs(lastBytes),
+				chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
+			),
 		/** A checkpoint stored `items` with the model history, so writing them again is wasted. */
 		markStored(items: readonly SessionItem[]) {
 			stored = items;

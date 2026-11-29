@@ -261,21 +261,11 @@ describe("canvasInstructions", () => {
 });
 
 describe("canvas versus inline artifacts", () => {
-	it("tells agents to prefer an inline artifact for anything that fits in a message, with examples both ways", () => {
+	it("sends small visuals to an inline artifact and a standalone page to a canvas", () => {
 		const text = canvasInstructions();
-		expect(text).toContain(
-			"prefer an inline artifact for anything that fits in a message",
-		);
-		expect(text).toContain("```artifact");
-		expect(text).toMatch(/chart of weekly signups.*inline/is);
-		expect(text).toMatch(/landing page mockup.*canvas/is);
-		expect(text).not.toContain("secondary use");
-	});
-
-	it("keeps the canvas for large standalone pages and for when the person asks", () => {
-		const text = canvasInstructions();
-		expect(text).toMatch(/large standalone/);
-		expect(text).toMatch(/asks for a canvas/);
+		expect(text).toContain("Use an inline artifact (a fenced artifact block)");
+		expect(text).toMatch(/standalone document or page/);
+		expect(text).toMatch(/never call an artifact a canvas/);
 	});
 
 	it("names the tool it was given, so Claude Code's MCP name works", () => {

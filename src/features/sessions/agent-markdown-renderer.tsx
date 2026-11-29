@@ -21,7 +21,7 @@ import {
 	echoedTaskLength,
 	type MentionAgent,
 } from "#/domain/agent-mentions";
-import { ARTIFACT_FENCE } from "#/domain/artifact";
+import { ARTIFACT_FENCE, normalizeArtifactFences } from "#/domain/artifact";
 import { linkLabel } from "#/domain/link-label";
 import {
 	withoutDanglingMarker,
@@ -512,9 +512,11 @@ export function AgentMarkdown({
 			urlTransform={urlTransform}
 		>
 			{withEventLinesAsParagraphs(
-				streaming
-					? withoutDanglingMarker(withoutPullRequestBlock(text))
-					: withoutPullRequestBlock(text),
+				normalizeArtifactFences(
+					streaming
+						? withoutDanglingMarker(withoutPullRequestBlock(text))
+						: withoutPullRequestBlock(text),
+				),
 			)}
 		</Streamdown>
 	);

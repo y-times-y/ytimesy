@@ -179,6 +179,7 @@ import {
 	sessionModelsFromListed,
 } from "./model-capabilities";
 import { getAgentModelCatalog } from "./model-catalog.fn";
+import { pastedImages } from "./pasted-images";
 import { readPastedTextFn } from "./pasted-text.fn";
 import { useMarkPlanLimitFromSwitches } from "./plan-usage";
 import { ProjectContext } from "./project-context";
@@ -1753,6 +1754,17 @@ export function SessionLauncher({
 							onPaste={(event) => {
 								// Helpers take text only; a large paste there stays inline.
 								if (selectedHelper) return;
+								const images = pastedImages(event.clipboardData);
+								if (images.kind === "attach") {
+									event.preventDefault();
+									attachFiles(images.files);
+									return;
+								}
+								if (images.kind === "unsupported") {
+									event.preventDefault();
+									setAttachmentError(images.message);
+									return;
+								}
 								const text = event.clipboardData.getData("text/plain");
 								if (!isLargePaste(text)) return;
 								event.preventDefault();
@@ -2038,6 +2050,9 @@ export function SideChat({
 							: {}),
 						...(options?.userMessageId
 							? { userMessageId: options.userMessageId }
+							: {}),
+						...(options?.attachments?.length
+							? { attachments: options.attachments }
 							: {}),
 					})
 				}

@@ -43,6 +43,7 @@ import {
 	workspaceHostTunnelSlots,
 	workspaceHostTunnelsEnabled,
 } from "./src/workspace-host-tunnels.ts";
+import { WEB_PLACEMENT } from "./src/web-placement.ts";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const path = (relative: string) => join(repository, relative);
@@ -189,7 +190,7 @@ export default Alchemy.Stack(
 			assets: path("dist/client"),
 			compatibility,
 			observability: { enabled: true },
-			placement: { mode: "smart" },
+			placement: WEB_PLACEMENT[stage],
 			// Not public until launch: no workers.dev URL and no preview URLs.
 			// No `domain`: the public app route stays unmanaged here (the deploy
 			// script's YTIMESY_GO_LIVE gate owns it), and omitting it never

@@ -688,10 +688,9 @@ export function removeQueuedComposerMessage(
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
 		if (!scope.sessionId) throw new Error("Select a chat first.");
-		if (
-			!(await removeQueuedUserMessage(scope.userId, scope.sessionId, messageId))
-		)
-			throw new Error("That message was already delivered.");
+		// Already delivered (a step took it first) is the effect the person wanted
+		// (it no longer waits): success, with the chat's current state.
+		await removeQueuedUserMessage(scope.userId, scope.sessionId, messageId);
 		return publicSessionView(scope);
 	});
 }
@@ -722,14 +721,19 @@ export function releaseQueuedComposerMessage(
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
 		if (!scope.sessionId) throw new Error("Select a chat first.");
-		if (text !== undefined) await rewriteQueuedText(scope, messageId, text);
+		// A message a step already took cannot be edited or sent again: it is
+		// delivered, which is where Send now was taking it. Not an error.
+		if (
+			text !== undefined &&
+			!(await rewriteQueuedText(scope, messageId, text))
+		)
+			return publicSessionView(scope);
 		const outcome = await releaseQueuedUserMessage(
 			scope.userId,
 			scope.sessionId,
 			messageId,
 		);
-		if (outcome.status === "missing")
-			throw new Error("That message was already delivered.");
+		if (outcome.status === "missing") return publicSessionView(scope);
 		// Marked for the running turn: the chat's object gets the view now, not
 		// at its next step, and tells a Claude Code run's hooks to fetch it
 		// (claude-feed.ts). A failed relay keeps its receipt for the step.
@@ -745,12 +749,20 @@ export function releaseQueuedComposerMessage(
 				scope.sessionId,
 				[outcome.send],
 			);
-			if (!started) throw new Error("That message could not be sent.");
+			if (!started) {
+				// Another turn started first (a wake, another send): the message is
+				// back in the queue, released, and goes with that turn's next step or
+				// end. The chat's state says so; it is not a failure.
+				const current = await publicSessionView(scope);
+				if (current.turnStatus === "running") return current;
+				throw new Error("That message could not be sent.");
+			}
 		}
 		return publicSessionView(scope);
 	});
 }
 
+/** Whether the message was still waiting and its text was replaced. */
 async function rewriteQueuedText(
 	scope: HarnessSessionScope,
 	messageId: string,
@@ -762,7 +774,8 @@ async function rewriteQueuedText(
 	if (!trimmed) throw new Error("Message text is required.");
 	const waiting = await queuedUserMessageItems(scope.sessionId);
 	const current = waiting.find((item) => item.id === messageId);
-	if (!current) throw new Error("That message was already delivered.");
+	// Already delivered: nothing to edit (the caller returns the current view).
+	if (!current) return false;
 	const {
 		queued: _queued,
 		released: _released,
@@ -783,7 +796,8 @@ async function rewriteQueuedText(
 			environmentSetup,
 		))
 	)
-		throw new Error("That message was already delivered.");
+		return false;
+	return true;
 }
 
 /**

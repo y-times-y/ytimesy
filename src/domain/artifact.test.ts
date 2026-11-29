@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
+import * as domain from "./artifact";
 import {
 	ARTIFACT_HTML_LIMIT,
 	ARTIFACT_SPEC_LIMIT,
-	artifactDocument,
+	ARTIFACT_VS_CANVAS,
 	artifactInstructions,
 	artifactSvg,
+	artifactText,
 	chartLayout,
 	hasArtifactFence,
+	normalizeArtifactFences,
 	parseArtifact,
 } from "./artifact";
 
@@ -236,16 +239,48 @@ describe("export and expand documents", () => {
 		expect(artifactSvg(ready({ ...bar, type: "line" }))).toContain("<path");
 	});
 
-	it("expands to a static document with no script and no external load", () => {
-		const html = artifactDocument(ready(dashboard));
-		expect(html).not.toMatch(/<script/i);
-		expect(html).not.toMatch(/(src|href)=/i);
-		expect(html).toContain("<svg");
+	it("copies a table as whole, tab-separated text", () => {
+		const long = "About $0.06 per GiB-month, billed on the written volume";
+		const table = ready({
+			type: "table",
+			title: "T",
+			columns: ["Item", "Cost"],
+			rows: [[long, 3]],
+		});
+		expect(artifactText(table)).toBe(`T\n\nItem\tCost\n${long}\t3`);
 	});
 
-	it("passes an HTML card through untouched; the sandbox is the frame's job", () => {
-		const artifact = ready({ type: "html", html: "<p>hi</p>" });
-		expect(artifactDocument(artifact)).toBe("<p>hi</p>");
+	it("has no document for the canvas panel", () => {
+		expect("artifactDocument" in domain).toBe(false);
+	});
+});
+
+describe("normalizeArtifactFences", () => {
+	const json = '{"type":"stat","stats":[{"label":"A","value":1}]}';
+	it("moves JSON from the tag line to the next line", () => {
+		expect(normalizeArtifactFences("```artifact " + json)).toBe(
+			"```artifact\n" + json,
+		);
+	});
+	it("splits a one-line block into opening, body and closing fence", () => {
+		expect(normalizeArtifactFences("hi\n```artifact" + json + "```\nbye")).toBe(
+			"hi\n```artifact\n" + json + "\n```\nbye",
+		);
+	});
+	it("leaves a normal fence and other languages alone", () => {
+		const ok = "```artifact\n" + json + "\n```";
+		expect(normalizeArtifactFences(ok)).toBe(ok);
+		expect(normalizeArtifactFences("```json {}\n```")).toBe("```json {}\n```");
+	});
+});
+
+describe("agent guidance", () => {
+	it("keeps artifacts and canvases apart, in a few lines", () => {
+		const text = artifactInstructions();
+		expect(text).toContain(ARTIFACT_VS_CANVAS);
+		expect(ARTIFACT_VS_CANVAS).toMatch(/never call an artifact a canvas/);
+		expect(text).toMatch(/closing ``` on its own line/);
+		expect(text).not.toMatch(/expand/i);
 	});
 });
 
@@ -322,10 +357,9 @@ describe("chart axes", () => {
 
 describe("artifact guidance is the default for what fits in a message", () => {
 	const text = artifactInstructions();
-	it("says it is the default and keeps the canvas for large pages", () => {
-		expect(text).toMatch(/default/i);
-		expect(text).toMatch(/fits in a message/);
-		expect(text).toMatch(/large standalone/);
+	it("sends what belongs in the message to an artifact and a standalone page to a canvas", () => {
+		expect(text).toMatch(/belong in the message/);
+		expect(text).toMatch(/standalone document or page/);
 	});
 	it("gives short concrete examples, including a small diagram as an html card with inline SVG", () => {
 		expect(text).toMatch(/chart of weekly signups/);
