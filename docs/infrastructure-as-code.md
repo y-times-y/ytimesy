@@ -181,7 +181,7 @@ step 4, read the live role's attached and inline policies. The stack
 declares exactly `CloudWatchAgentServerPolicy`, and adoption would detach
 anything else.
 
-## Workspace host fleet (not deployed)
+## Workspace host fleet (deployed 2026-11-29, 0 hosts)
 
 An EC2 fleet of workspace hosts, in its own stack `infra/alchemy/aws-hosts.run.ts`
 (`ytimesy-aws-hosts`), separate from the turn boxes so nothing has to be
@@ -197,7 +197,15 @@ YTIMESY_WORKSPACE_HOST_BUNDLE_URL=https://... YTIMESY_WORKSPACE_HOST_PUBLIC_KEY=
 ```
 
 The plan on 2026-11-29 passed the guard: 6 creates, no adoption, no
-replacement or deletion. The turn box stack (`aws`) still cannot adopt its
+replacement or deletion. Deployed the same day with exactly those 6 creates
+(the plan was re-run right before the apply and matched). After the apply:
+the group is min 0, desired 0, max 10, with no instances; production has no
+EC2 placement or host settings (the placement code is only on the
+`ytimesy/workspace-overflow` branch). The launch template holds placeholder
+values: the bundle URL is the planned edge route `/host/v1/bundle` (not built
+yet) and the public key's private half was discarded, so a host started from
+this template could not serve the edge; the deploy that switches hosts on
+replaces both. The turn box stack (`aws`) still cannot adopt its
 profile, security group and group (Alchemy adopts only its own tagged security
 groups, and looks the others up by generated names without prior state); the
 guard refuses that plan, and the turn boxes stay as they are.

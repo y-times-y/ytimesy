@@ -320,7 +320,7 @@ All of it is off by default; with the flags unset, behaviour is today's.
 | Placement at machine start (a new chat's machine starts on EC2 with its repository checked out) | `src/server/services/workspace-placement.ts`, `docs/workspace-placement.md` | built, tested with a fake host |
 | Machine-provider seam (`agent_session.machine_provider`, dispatcher, EC2 client) | `src/server/services/provider-workspace-machines.ts`, `src/server/adapters/ec2-workspace/` | built, tested against the real host program in-process |
 | Workspace host agent (gVisor containers, signed requests, checkpoint, fork, spot notice) | `infra/workspace-host/` | built, run on a real EC2 spot host |
-| Host fleet, its own AWS stack (spot, 0-10 hosts, own role) | `infra/alchemy/aws-hosts.run.ts` | written; read-only plan passes (6 creates); not deployed |
+| Host fleet, its own AWS stack (spot, 0-10 hosts, own role) | `infra/alchemy/aws-hosts.run.ts` | deployed 2026-11-29 at 0 hosts (placeholder bundle URL and key) |
 | Freestyle: pause at turn end, evict least recently used near the caps, make room at 40, priority for watched chats | `thinking-pause.ts`, `storage-retention.ts`, `make-room.ts`, `machine-start-priority.ts` | built, tested; not run live |
 
 Before production (in order): grant the deploy key the IAM permissions in
