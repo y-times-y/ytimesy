@@ -50,6 +50,8 @@ export function sidebarChatStatus(input: {
 	readonly running: boolean;
 	/** A message waits in the chat for the project's environment. */
 	readonly waitsForSetup?: boolean;
+	/** Created or queued and no turn has settled yet (SidebarChat.starting). */
+	readonly starting?: boolean;
 	/** When Main or a helper started its active turn, if known. */
 	readonly workingSince?: string | null;
 	readonly waitingOn?: ChatWaitingOn | null;
@@ -58,7 +60,7 @@ export function sidebarChatStatus(input: {
 }): SidebarChatStatus {
 	const waitingOn = input.waitingOn ?? null;
 	if (waitingOn && waitingOn !== "failed") return { kind: "asking", waitingOn };
-	if (input.running)
+	if (input.running || input.starting)
 		return { kind: "working", since: input.workingSince ?? null };
 	if (input.waitsForSetup) return { kind: "setup" };
 	if (waitingOn === "failed") return { kind: "failed" };

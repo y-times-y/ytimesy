@@ -106,6 +106,7 @@ import {
 } from "#/domain/slash-command";
 import { turnSavingChanges } from "#/domain/turn-saving";
 import { hubTopic } from "#/domain/user-hub";
+import { questionActionsState } from "#/domain/user-question";
 import type { SettingsSection } from "#/domain/workspace-settings";
 import { displayWelcome, welcomeOnlyText } from "#/domain/y-default";
 import {
@@ -1580,7 +1581,7 @@ export function SessionLauncher({
 							: undefined
 					}
 					questionActions={{
-						disabled: busy || turnStatus === "running",
+						...questionActionsState({ busy, turnStatus }),
 						onAnswer: (text) => sendText(text),
 					}}
 					failoverActions={{

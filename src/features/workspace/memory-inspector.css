@@ -99,6 +99,10 @@
 		top: 0;
 		flex: 0 0 300px;
 		padding: 18px 20px 20px 0;
+		/* Sticky but never taller than the pane: the rest scrolls, not clipped. */
+		max-height: 100%;
+		box-sizing: border-box;
+		overflow-y: auto;
 	}
 }
 
@@ -605,6 +609,16 @@ a.memory-row-action:hover {
 	padding: 8px 0 0;
 	border-top: 1px solid #ffffff0a;
 	list-style: none;
+	/* Long change lists scroll inside the card instead of being cut off. */
+	max-height: min(50dvh, 360px);
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+}
+.memory-dreams-changes p {
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .memory-dreams-changes li {
 	display: grid;

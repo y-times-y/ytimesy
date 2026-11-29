@@ -1,7 +1,9 @@
 import { WorkspaceId } from "#/domain/ids";
+import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
+import type { WorkspaceMachines } from "../services/workspace-machines";
 
 /**
  * Where the repository path note lives on the VM (the edge's `vm/ensure`
@@ -9,6 +11,33 @@ import { machinesForAgentSession } from "../services/session-workspace-machines"
  * PROJECT_CWD_PATH, repeated here so a box does not load that adapter).
  */
 export const BOX_PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
+
+type CheckoutNoteTiming = {
+	elapsedMs: number;
+	outcome: "ready" | "failed";
+};
+
+async function readPreparedDirectory(
+	machines: WorkspaceMachines,
+	vm: WorkspaceId,
+	report: (timing: CheckoutNoteTiming) => void,
+): Promise<string> {
+	const startedAt = performance.now();
+	let outcome: CheckoutNoteTiming["outcome"] = "failed";
+	try {
+		const cwd = (await machines.readTextFile(vm, BOX_PROJECT_CWD_PATH))?.trim();
+		if (!cwd?.startsWith("/"))
+			throw new Error("Prepared repository path is unavailable.");
+		outcome = "ready";
+		return cwd;
+	} finally {
+		try {
+			report({ elapsedMs: performance.now() - startedAt, outcome });
+		} catch {
+			// Timing must not change the result of workspace preparation.
+		}
+	}
+}
 
 /**
  * A turn runner box's `deferredApiTurnWorkspace`: it prepares nothing. The
@@ -23,33 +52,64 @@ export const BOX_PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
  * base for an early first request (`pinnedBase`, null), and the verification
  * baselines' timing. Subagents never run on a box (they are routed away),
  * so there is no shared-parent attach.
+ *
+ * Built per box run, with a warm-up: `warm` sends the edge's
+ * `vm/ensure` as soon as the turn knows its chat (its lease is renewed),
+ * instead of after the step's settings, routes and tools are read (2.8 s
+ * at the median on a box, 10.5 s at p95, in the week to 2026-11-28). The
+ * step's workspace then takes that request's answer instead of sending
+ * another. A chat without a machine is not warmed (Y² has none; a new
+ * chat's machine is made by its workspace as before), and a failed warm-up
+ * is asked again by the workspace, so it never fails a turn by itself.
  */
-export const boxApiTurnWorkspace: typeof deferredApiTurnWorkspace = (
-	machines,
-	owner,
-	signal,
-) => {
-	let prepared: Promise<AgentToolWorkspace> | undefined;
-	const prepare = async (): Promise<AgentToolWorkspace> => {
-		signal.throwIfAborted();
-		const vm = await machines.ensureRunning(
-			WorkspaceId(owner.providerRef ?? "pending"),
-		);
-		const scoped = machinesForAgentSession(machines, owner);
-		const cwd = (await scoped.readTextFile(vm, BOX_PROJECT_CWD_PATH))?.trim();
-		if (!cwd?.startsWith("/"))
-			throw new Error("Prepared repository path is unavailable.");
-		return { machines: scoped, vm, cwd };
+export function boxTurnWorkspace(
+	machines: WorkspaceMachines,
+	reportCheckoutNote: (timing: CheckoutNoteTiming) => void = () => {},
+) {
+	let warming: Promise<WorkspaceId> | undefined;
+	const take = async () => {
+		const pending = warming;
+		warming = undefined;
+		return pending?.catch(() => undefined);
 	};
-	const workspace = () => {
-		signal.throwIfAborted();
-		prepared ??= prepare();
-		return prepared;
+	return {
+		warm(owner: Pick<AgentSessionRecord, "providerRef">) {
+			if (warming || !owner.providerRef) return;
+			warming = machines.ensureRunning(WorkspaceId(owner.providerRef));
+			warming.catch(() => {});
+		},
+		workspace: boxWorkspaceFrom(take, reportCheckoutNote),
 	};
-	return Object.assign(workspace, {
-		checkedOut: workspace,
-		pinnedBase: async () => null,
-		plannedDirectory: async () => null,
-		pinnedBaseFile: async () => null,
-	});
-};
+}
+
+function boxWorkspaceFrom(
+	warmed: () => Promise<WorkspaceId | undefined> | undefined,
+	reportCheckoutNote: (timing: CheckoutNoteTiming) => void,
+): typeof deferredApiTurnWorkspace {
+	return (machines, owner, signal) => {
+		let prepared: Promise<AgentToolWorkspace> | undefined;
+		const prepare = async (): Promise<AgentToolWorkspace> => {
+			signal.throwIfAborted();
+			const vm =
+				(await warmed()) ??
+				(await machines.ensureRunning(
+					WorkspaceId(owner.providerRef ?? "pending"),
+				));
+			signal.throwIfAborted();
+			const scoped = machinesForAgentSession(machines, owner);
+			const cwd = await readPreparedDirectory(scoped, vm, reportCheckoutNote);
+			return { machines: scoped, vm, cwd };
+		};
+		const workspace = () => {
+			signal.throwIfAborted();
+			prepared ??= prepare();
+			return prepared;
+		};
+		return Object.assign(workspace, {
+			checkedOut: workspace,
+			pinnedBase: async () => null,
+			plannedDirectory: async () => null,
+			pinnedBaseFile: async () => null,
+		});
+	};
+}

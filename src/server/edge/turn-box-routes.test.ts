@@ -150,6 +150,57 @@ describe("turn box edge: lease and user checks", () => {
 		});
 	}
 
+	it("a port call and a renewal check the box beside the lease (one round trip), and still answer lease loss first", async () => {
+		const edge = await fakeEdge();
+		const grant = await grantFor(edge);
+		edge.state.ports.harnessVariant = () => ({}) as never;
+		const events: string[] = [];
+		const slow =
+			<T>(name: string, run: () => Promise<T>) =>
+			async () => {
+				events.push(`start ${name}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				events.push(`end ${name}`);
+				return run();
+			};
+		const identity = edge.ops.loadOwnedIdentity?.bind(edge.ops);
+		const active = edge.ops.boxActive.bind(edge.ops);
+		edge.ops.loadOwnedIdentity = (g) =>
+			slow("identity", async () => identity?.(g) ?? null)();
+		edge.ops.boxActive = (id) => slow("box", () => active(id))();
+		for (const [path, body] of [
+			[TURN_BOX_PATHS.port, { op: "harnessVariant", args: {} }],
+			[TURN_BOX_PATHS.renew, {}],
+		] as const) {
+			events.length = 0;
+			expect((await post(edge, path, grant, body)).status, path).toBe(200);
+			expect(events.slice(0, 2).sort(), path).toEqual([
+				"start box",
+				"start identity",
+			]);
+		}
+		edge.state.revoked = true;
+		expect(
+			(
+				await post(edge, TURN_BOX_PATHS.port, grant, {
+					op: "harnessVariant",
+					args: {},
+				})
+			).status,
+		).toBe(403);
+		const stale = await grantFor(edge, {
+			leaseId: "44444444-4444-4444-8444-444444444444",
+		});
+		expect(
+			(
+				await post(edge, TURN_BOX_PATHS.port, stale, {
+					op: "harnessVariant",
+					args: {},
+				})
+			).status,
+		).toBe(409);
+	});
+
 	it("a zombie box whose lease was taken over is fenced at the write, even holding a valid grant", async () => {
 		const edge = await fakeEdge();
 		const grant = await grantFor(edge);
@@ -222,6 +273,32 @@ describe("turn box edge: lease and user checks", () => {
 			).status,
 		).toBe(409);
 	});
+
+	it.each(["failed", "cancelled"] as const)(
+		"allows lock release while running, but not after the turn settles as %s",
+		async (state) => {
+			const edge = await fakeEdge();
+			const grant = await grantFor(edge);
+			edge.row.cancel_requested = state === "cancelled";
+			let releases = 0;
+			edge.state.ports.coordinateTurn = () => {
+				releases++;
+				return true;
+			};
+			const releaseLock = () =>
+				post(edge, TURN_BOX_PATHS.port, grant, {
+					op: "coordinateTurn",
+					args: { action: "release" },
+				});
+
+			expect((await releaseLock()).status).toBe(200);
+			edge.row.state = state;
+			const settledRelease = await releaseLock();
+			expect(settledRelease.status).toBe(409);
+			expect(await settledRelease.json()).toEqual({ error: "lease-lost" });
+			expect(releases).toBe(1);
+		},
+	);
 
 	it("reads the turn's identity alone on every endpoint but history (Postgres egress: a renewal every 15 s read the whole row, 2-8 MB, 4.2 GB on 2026-11-23)", async () => {
 		const endpoints: [string, string, unknown][] = [

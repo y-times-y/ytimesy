@@ -74,23 +74,33 @@ export async function grantClaudeBoxTools(input: {
 	const identities = input.machines.boxToolIdentities;
 	if (!identities) return null;
 	try {
-		// One identity per run: the previous run's (same turn) goes first, so
-		// no token outlives the run it was minted for.
-		await revokeCurrent(identities, input.store);
-		// Identity requests are not run as background requests: a paused or
-		// stopped VM must be running before the box calls it.
-		const vm = await input.machines.ensureRunning(input.vm);
-		const probe = await input.machines.exec(vm, "id -un", 30_000);
-		const linuxUser = probe.stdout.trim();
-		if (probe.exitCode !== 0 || !LINUX_USER.test(linuxUser))
-			throw new Error("the VM's default Linux user could not be read");
-		if (
-			input.redactOnVm &&
-			!vmRedactionReady(
-				await input.machines.exec(vm, vmRedactionProbe(input.envPath), 30_000),
-			)
-		)
-			throw new Error("the VM cannot redact the project's secrets itself");
+		// One identity per run: the previous run's (same turn) is deleted before
+		// a new one is minted, so no token outlives the run it was minted for.
+		// The delete and the VM's checks touch different things, so they overlap
+		// (each is a provider round trip; in sequence they held up every box
+		// turn's first step).
+		const revoking = revokeCurrent(identities, input.store);
+		revoking.catch(() => {});
+		const checking = (async () => {
+			// Identity requests are not run as background requests: a paused or
+			// stopped VM must be running before the box calls it.
+			const vm = await input.machines.ensureRunning(input.vm);
+			const [probe, redaction] = await Promise.all([
+				input.machines.exec(vm, "id -un", 30_000),
+				input.redactOnVm
+					? input.machines.exec(vm, vmRedactionProbe(input.envPath), 30_000)
+					: undefined,
+			]);
+			const linuxUser = probe.stdout.trim();
+			if (probe.exitCode !== 0 || !LINUX_USER.test(linuxUser))
+				throw new Error("the VM's default Linux user could not be read");
+			if (redaction && !vmRedactionReady(redaction))
+				throw new Error("the VM cannot redact the project's secrets itself");
+			return { vm, linuxUser };
+		})();
+		checking.catch(() => {});
+		await revoking;
+		const { vm, linuxUser } = await checking;
 		const grant = await identities.mint(vm, linuxUser, input.store.record);
 		if (!grant) return null;
 		return {

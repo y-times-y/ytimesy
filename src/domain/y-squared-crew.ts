@@ -1,4 +1,8 @@
 import {
+	WAKE_OPENING_CHANGED,
+	WAKE_OPENING_PROACTIVE,
+} from "./child-task-activity";
+import {
 	type SessionItem,
 	type SessionTurnStatus,
 	sessionTitleFromText,
@@ -300,8 +304,8 @@ export function crewWakeBody(input: {
 	const proactive = input.proactive ?? [];
 	return [
 		lines.length || working.length || !proactive.length
-			? "Something changed in this project's threads."
-			: "Proactive check-in: no thread changed.",
+			? WAKE_OPENING_CHANGED
+			: WAKE_OPENING_PROACTIVE,
 		...(lines.length ? ["Since your last report:", ...lines] : []),
 		...(working.length ? ["Still working:", ...working] : []),
 		...proactive,

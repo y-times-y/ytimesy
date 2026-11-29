@@ -3346,3 +3346,18 @@ button.helper-card:hover {
 	flex: none;
 	opacity: 0.7;
 }
+
+/* Why a question card cannot be answered right now, and what an answer will do. */
+.user-question-note {
+	margin: 0;
+	color: var(--muted-foreground, #9a9a9a);
+	font-size: 12px;
+}
+.user-question-answered {
+	color: var(--muted-foreground, #9a9a9a);
+	font-size: 12px;
+}
+.user-question-block:disabled .user-question-option {
+	opacity: 0.6;
+	cursor: not-allowed;
+}

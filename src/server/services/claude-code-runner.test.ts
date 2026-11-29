@@ -39,6 +39,7 @@ import {
 	stopClaudeCodeRun,
 } from "./claude-code-runner";
 import { CLAUDE_STEP_PAUSE_MS } from "./claude-step-pause";
+import { withTurnTimingMarks } from "./turn-timing";
 
 it.skipIf(process.platform !== "linux")(
 	"the real poll script checks scoped PID/start ownership, tolerates launch races and detects a reboot-lost record",
@@ -729,7 +730,18 @@ describe("Claude Code runner", () => {
 				{ role: "user", content: "Second." },
 			],
 		});
-		await runClaudeCodeStep(step);
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep(step),
+			(name) => spans.push(name),
+		);
+		expect(spans.filter((name) => name.startsWith("claude:session"))).toEqual([
+			"claude:session-record",
+			"claude:session-probe",
+			"claude:session-download",
+			"claude:session",
+		]);
 		expect(saved.downloadTranscript).toHaveBeenCalledWith(
 			"prefix/claude-code-x.enc",
 		);
@@ -1138,6 +1150,56 @@ describe("Claude Code runner", () => {
 			),
 		).rejects.toThrow("its runner is full");
 		expect(refused.launched).toEqual([]);
+	});
+
+	it("asks before launching beside the SDK check and the session restore (one round trip less)", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, success);
+		vm.status = "0";
+		let sdkCheckedMeanwhile = false;
+		const beforeLaunch = vi.fn(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			sdkCheckedMeanwhile = vm.shell.mock.calls.some(([command]) =>
+				String(command).includes(CLAUDE_AGENT_SDK_MODULE),
+			);
+		});
+		await runClaudeCodeStep(input(vm, { beforeLaunch }));
+		expect(beforeLaunch).toHaveBeenCalledTimes(1);
+		expect(sdkCheckedMeanwhile).toBe(true);
+		expect(vm.launched).toHaveLength(1);
+	});
+
+	it("times launch round trips and observes SDK startup milestones without payloads", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, work[0], success);
+		vm.status = "0";
+		const spans: string[] = [];
+		const phases: string[] = [];
+		await withTurnTimingMarks(
+			(phase) => phases.push(phase),
+			() =>
+				runClaudeCodeStep(
+					input(vm, {
+						beforeLaunch: async () => {},
+						issueGrant: async () => "g",
+					}),
+				),
+			(name) => spans.push(name),
+		);
+		expect(spans).toEqual(
+			expect.arrayContaining([
+				"claude:state",
+				"claude:check",
+				"claude:sdk",
+				"claude:session",
+				"claude:session-record",
+				"claude:grant",
+				"claude:launch",
+			]),
+		);
+		expect([
+			...new Set(phases.filter((phase) => phase.startsWith("claude:"))),
+		]).toEqual(["claude:init-observed", "claude:assistant-output-observed"]);
 	});
 
 	it("on the chat's own machine saves the session only when the run ends", async () => {
@@ -1629,7 +1691,20 @@ describe("Claude Code runner", () => {
 		vm.emit(init, success);
 		vm.status = "0";
 		const prepareReader = vi.fn(async () => {});
-		await runClaudeCodeStep(input(vm, { reader: true, prepareReader }));
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep(input(vm, { reader: true, prepareReader })),
+			(name) => spans.push(name),
+		);
+		expect(spans).toEqual(
+			expect.arrayContaining([
+				"claude:reader-settings-write",
+				"claude:reader-prepare",
+				"claude:reader-settings-handoff",
+				"claude:launch",
+			]),
+		);
 		expect(prepareReader).toHaveBeenCalled();
 		const launch = vm.launched[0] ?? "";
 		expect(launch).toContain("sudo -n -u ytimesy-reader");
@@ -2143,7 +2218,15 @@ describe("Claude Code runner: workspace tools on the runner box", () => {
 		}));
 		const step = input(vm, { remote, boxTools: tools });
 		const writeFile = vi.fn(step.writeFile);
-		await runClaudeCodeStep({ ...step, writeFile, mayPause: () => true });
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep({ ...step, writeFile, mayPause: () => true }),
+			(name) => spans.push(name),
+		);
+		expect(
+			spans.filter((name) => name === "claude:box-tools-prepare"),
+		).toHaveLength(1);
 		const module = `${HOME}/.ytimesy/claude-box-tools/${"a".repeat(32)}.mjs`;
 		expect(writeFile).toHaveBeenCalledWith(
 			module,
