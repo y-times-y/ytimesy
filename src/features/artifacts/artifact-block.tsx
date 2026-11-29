@@ -19,6 +19,7 @@ import {
 	artifactDocument,
 	artifactKind,
 	artifactSvg,
+	artifactText,
 	cellText,
 	chartLayout,
 	formatNumber,
@@ -27,7 +28,7 @@ import {
 } from "#/domain/artifact";
 import { CanvasFrame } from "../canvas/canvas-frame";
 import { useCanvasOpener } from "../canvas/canvas-open-context";
-import { artifactPngBlob, copyPng, downloadPng } from "./artifact-image";
+import { artifactPngBlob, downloadPng } from "./artifact-image";
 import "./artifact.css";
 
 /**
@@ -89,21 +90,29 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 	const heading = artifact.title || artifactKind(artifact);
 	const [status, setStatus] = useState("");
 	const busy = useRef(false);
-	const image = async (mode: "copy" | "download") => {
+	const flash = (message: string) => {
+		setStatus(message);
+		window.setTimeout(() => setStatus(""), 2_500);
+	};
+	// Copy is text (a table pastes as a table); the picture is a download.
+	const copyText = async () => {
+		try {
+			await navigator.clipboard.writeText(artifactText(artifact));
+			flash("Copied text");
+		} catch {
+			flash("Could not copy");
+		}
+	};
+	const download = async () => {
 		if (busy.current || artifact.type === "html") return;
 		busy.current = true;
 		try {
-			const blob = await artifactPngBlob(artifactSvg(artifact));
-			if (mode === "copy" && (await copyPng(blob))) setStatus("Copied image");
-			else {
-				downloadPng(blob, heading);
-				setStatus("Saved image");
-			}
+			downloadPng(await artifactPngBlob(artifactSvg(artifact)), heading);
+			flash("Saved image");
 		} catch {
-			setStatus("Could not make the image");
+			flash("Could not make the image");
 		} finally {
 			busy.current = false;
-			window.setTimeout(() => setStatus(""), 2_500);
 		}
 	};
 	return (
@@ -116,11 +125,11 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 						<>
 							<button
 								type="button"
-								aria-label="Copy as image"
-								title="Copy as image"
-								onClick={() => void image("copy")}
+								aria-label="Copy as text"
+								title="Copy as text"
+								onClick={() => void copyText()}
 							>
-								{status === "Copied image" ? (
+								{status === "Copied text" ? (
 									<Check size={14} strokeWidth={1.75} />
 								) : (
 									<Copy size={14} strokeWidth={1.75} />
@@ -130,7 +139,7 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 								type="button"
 								aria-label="Download as image"
 								title="Download as image"
-								onClick={() => void image("download")}
+								onClick={() => void download()}
 							>
 								<Download size={14} strokeWidth={1.75} />
 							</button>
