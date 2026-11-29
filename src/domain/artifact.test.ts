@@ -5,6 +5,7 @@ import {
 	artifactDocument,
 	artifactInstructions,
 	artifactSvg,
+	artifactText,
 	chartLayout,
 	hasArtifactFence,
 	parseArtifact,
@@ -241,6 +242,20 @@ describe("export and expand documents", () => {
 		expect(html).not.toMatch(/<script/i);
 		expect(html).not.toMatch(/(src|href)=/i);
 		expect(html).toContain("<svg");
+	});
+
+	it("expands a table as real text, whole, and copies it tab-separated", () => {
+		const long = "About $0.06 per GiB-month, billed on the written volume";
+		const table = ready({
+			type: "table",
+			title: "T",
+			columns: ["Item", "Cost"],
+			rows: [[long, 3]],
+		});
+		const html = artifactDocument(table);
+		expect(html).toContain(`<td>${long}</td>`);
+		expect(html).not.toContain("<svg");
+		expect(artifactText(table)).toBe(`T\n\nItem\tCost\n${long}\t3`);
 	});
 
 	it("passes an HTML card through untouched; the sandbox is the frame's job", () => {
