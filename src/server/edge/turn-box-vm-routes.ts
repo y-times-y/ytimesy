@@ -32,6 +32,11 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
  * the account key. Nothing in a response carries the account key: every body
  * is parsed through a strict schema before it is sent.
  */
+type BoxPreparationPhase =
+	| "workspaceBound"
+	| "checkoutPrepared"
+	| "baselinesSet";
+
 export interface TurnBoxVmOps {
 	/**
 	 * The chat's workspace is started or resumed (existing admission-free
@@ -41,7 +46,10 @@ export interface TurnBoxVmOps {
 	 */
 	prepare(
 		turn: ApiTurn,
-		hooks?: { readonly onRunning?: (vm: string) => void },
+		hooks?: {
+			readonly onRunning?: (vm: string) => void;
+			readonly onPhase?: (phase: BoxPreparationPhase) => void;
+		},
 	): Promise<string>;
 	/** The VM the chat is bound to now, without starting it; null: none. */
 	currentVm(turn: ApiTurn): Promise<string | null>;
@@ -285,6 +293,7 @@ async function ensure(
 	let vmId: string;
 	try {
 		vmId = await vm.prepare(turn, {
+			onPhase: timing.mark,
 			onRunning: (running) => {
 				timing.mark("running");
 				early ??= grantFor(running);
@@ -332,7 +341,15 @@ type EnsureTiming = ReturnType<typeof ensureTiming>;
 function ensureTiming(turn: ApiTurn, startedAt: number) {
 	const phases: Record<string, number> = {};
 	return {
-		mark(phase: "checked" | "admitted" | "running" | "prepared" | "granted") {
+		mark(
+			phase:
+				| BoxPreparationPhase
+				| "checked"
+				| "admitted"
+				| "running"
+				| "prepared"
+				| "granted",
+		) {
 			phases[phase] ??= Date.now() - startedAt;
 		},
 		write() {

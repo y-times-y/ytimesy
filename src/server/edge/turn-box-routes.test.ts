@@ -274,6 +274,32 @@ describe("turn box edge: lease and user checks", () => {
 		).toBe(409);
 	});
 
+	it.each(["failed", "cancelled"] as const)(
+		"allows lock release while running, but not after the turn settles as %s",
+		async (state) => {
+			const edge = await fakeEdge();
+			const grant = await grantFor(edge);
+			edge.row.cancel_requested = state === "cancelled";
+			let releases = 0;
+			edge.state.ports.coordinateTurn = () => {
+				releases++;
+				return true;
+			};
+			const releaseLock = () =>
+				post(edge, TURN_BOX_PATHS.port, grant, {
+					op: "coordinateTurn",
+					args: { action: "release" },
+				});
+
+			expect((await releaseLock()).status).toBe(200);
+			edge.row.state = state;
+			const settledRelease = await releaseLock();
+			expect(settledRelease.status).toBe(409);
+			expect(await settledRelease.json()).toEqual({ error: "lease-lost" });
+			expect(releases).toBe(1);
+		},
+	);
+
 	it("reads the turn's identity alone on every endpoint but history (Postgres egress: a renewal every 15 s read the whole row, 2-8 MB, 4.2 GB on 2026-11-23)", async () => {
 		const endpoints: [string, string, unknown][] = [
 			["renew", TURN_BOX_PATHS.renew, {}],

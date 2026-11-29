@@ -521,7 +521,10 @@ describe("vm/* endpoints", () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => {});
 		const edge = await vmEdge({
 			prepare: async (hooks) => {
+				hooks?.onPhase?.("workspaceBound");
 				hooks?.onRunning?.("vm-1");
+				hooks?.onPhase?.("checkoutPrepared");
+				hooks?.onPhase?.("baselinesSet");
 				return "vm-1";
 			},
 		});
@@ -533,7 +536,10 @@ describe("vm/* endpoints", () => {
 		expect(Object.keys(line.phases)).toEqual([
 			"checked",
 			"admitted",
+			"workspaceBound",
 			"running",
+			"checkoutPrepared",
+			"baselinesSet",
 			"prepared",
 			"granted",
 		]);
