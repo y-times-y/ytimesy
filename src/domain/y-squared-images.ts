@@ -56,7 +56,8 @@ export function findAttachment(
 const LINE =
 	/^- \/tmp\/ytimesy-attachments\/([0-9a-f-]{36})\/(.+) \((.+), (empty|[\d.]+ (?:KB|MB))\)$/;
 
-const NOTE_START = /\n\nThe user attached (?:a file|files), saved on your machine:\n/;
+const NOTE_START =
+	/\n\nThe user attached (?:a file|files), saved on your machine:\n/;
 
 /** The files a message's attachment note lists, for loading their text. */
 export function ySquaredNoteAttachments(text: string) {
