@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 import { MachineNotResponding } from "#/domain/api-turn-failure";
 import { guestMetadataBlockCommand } from "#/domain/guest-network-guard";
 import { WorkspaceId } from "#/domain/ids";
+import { DEFAULT_MACHINE_PROVIDER } from "#/domain/machine-provider";
 import {
 	type ProjectCheckout,
 	projectCheckoutPath,
@@ -272,6 +273,8 @@ export function deferredApiTurnWorkspace(
 					checkout && pinnedRevision
 						? { ...checkout, pinnedRevision }
 						: checkout,
+					// An EC2 host cloned the repository into /workspace already.
+					bound.session.machineProvider ?? DEFAULT_MACHINE_PROVIDER,
 				);
 			}),
 		);
