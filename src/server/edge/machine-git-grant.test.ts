@@ -362,4 +362,57 @@ describe("machineGitHooks", () => {
 			newId: update.newId,
 		});
 	});
+
+	describe("workflow files", () => {
+		const workflowPush = () => ({
+			env: {},
+			projectAllows: async () => true,
+			branchProtected: async () => false,
+			mint: vi.fn(async () => "workflow-token"),
+			record: async () => {},
+			log: () => {},
+		});
+
+		it("keeps the ordinary token for a branch GitHub has not refused a workflow file on", async () => {
+			const push = workflowPush();
+			const hooks = machineGitHooks(
+				sources({ workflowRefusals: async () => 0, workflowPush: push }),
+			);
+			expect(await hooks.workflowToken?.(grant, "feature", "main")).toBeNull();
+			expect(push.mint).not.toHaveBeenCalled();
+		});
+
+		it("asks for it on the retry after GitHub refused the branch's workflow file, never for main", async () => {
+			const push = workflowPush();
+			const recordWorkflowPush = vi.fn(async () => {});
+			const hooks = machineGitHooks(
+				sources({
+					workflowRefusals: async ({ branch }) => (branch ? 1 : 0),
+					recordWorkflowPush,
+					workflowPush: push,
+				}),
+			);
+			await hooks.workflowRefused?.(grant, "feature");
+			expect(recordWorkflowPush).toHaveBeenCalledWith(
+				expect.objectContaining({ outcome: "refused", branch: "feature" }),
+			);
+			expect(await hooks.workflowToken?.(grant, "feature", "main")).toBe(
+				"workflow-token",
+			);
+			expect(await hooks.workflowToken?.(grant, "main", "main")).toBeNull();
+			expect(push.mint).toHaveBeenCalledOnce();
+		});
+
+		it("keeps the ordinary token with the kill switch off", async () => {
+			const push = {
+				...workflowPush(),
+				env: { YTIMESY_ALLOW_WORKFLOW_PUSH: "off" },
+			};
+			const hooks = machineGitHooks(
+				sources({ workflowRefusals: async () => 1, workflowPush: push }),
+			);
+			expect(await hooks.workflowToken?.(grant, "feature", "main")).toBeNull();
+			expect(push.mint).not.toHaveBeenCalled();
+		});
+	});
 });

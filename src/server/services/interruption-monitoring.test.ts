@@ -70,6 +70,7 @@ it("sends yesterday's digest keyed by day", async () => {
 		],
 		canary: async () => ({ runs: 48, failures: 0 }),
 		turns: async () => 500,
+		workflowPushes: async () => 2,
 		alert,
 		prune: async () => {},
 	});
@@ -78,6 +79,9 @@ it("sends yesterday's digest keyed by day", async () => {
 			kind: "interruption-digest",
 			key: "2026-11-23",
 			subject: expect.stringContaining("1 interruptions"),
+			text: expect.stringContaining(
+				"Branch pushes granted the workflows permission: 2.",
+			),
 		}),
 	);
 });

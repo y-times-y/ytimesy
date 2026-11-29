@@ -7,9 +7,16 @@ import { authorizedRepository, githubClient } from "../adapters/github";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
 import { githubAccessToken } from "../auth/github-connection";
 import { timed } from "../services/step-timing";
+import {
+	workflowPushDeps,
+	workflowPushToken,
+} from "../services/workflow-push-permission";
 
 /** Re-check current owner and GitHub access on every operation, including after disconnect. */
-export async function authorizeGitProxy(grant: GitProxyGrant) {
+export async function authorizeGitProxy(
+	grant: GitProxyGrant,
+	context: { pushing: boolean } = { pushing: false },
+) {
 	// The owner's row, their GitHub connection and the installation token are
 	// independent reads: they run together, and the token is only returned
 	// once every check passed.
@@ -35,13 +42,16 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 							repo: grant.name,
 						}),
 					).then(
-						(access) => Boolean(access.data.permissions?.push),
+						(access) => ({
+							push: Boolean(access.data.permissions?.push),
+							defaultBranch: access.data.default_branch ?? "",
+						}),
 						() => {
 							throw new GitProxyFailure("repository-access");
 						},
 					),
 				)
-			: Promise.resolve(true);
+			: Promise.resolve({ push: true, defaultBranch: "" });
 	// Settled here so a refusal before they are awaited is not unhandled.
 	userTokenRead.catch(() => undefined);
 	installationTokenRead.catch(() => undefined);
@@ -122,7 +132,33 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 	).catch(() => {
 		throw new GitProxyFailure("repository-access");
 	});
-	if (!(await pushAllowedRead)) return null;
+	const allowed = await pushAllowedRead;
+	if (!allowed.push) return null;
+	// A branch push the workspace counted workflow files in; never an
+	// approved default-branch push (it names its commit).
+	if (
+		context.pushing &&
+		grant.access === "write" &&
+		grant.branch &&
+		grant.workflowPaths &&
+		!grant.commit
+	) {
+		const workflow = await workflowPushToken(
+			{
+				userId: grant.userId,
+				projectId: grant.projectId,
+				sessionId: grant.sessionId ?? null,
+				installationId: grant.installationId,
+				owner: grant.owner,
+				name: grant.name,
+				branch: grant.branch,
+				defaultBranch: allowed.defaultBranch,
+				workflowPathCount: grant.workflowPaths,
+			},
+			workflowPushDeps,
+		);
+		if (workflow) return workflow;
+	}
 	return installationTokenRead;
 }
 

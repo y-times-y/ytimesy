@@ -5,9 +5,9 @@ import {
 	canaryVerdict,
 } from "#/domain/canary-timeline";
 import {
+	canaryWatchdogProblem,
 	dailyInterruptionReport,
 	type InterruptionEvent,
-	canaryWatchdogProblem,
 	interruptionDigestText,
 	MACHINE_FAILURE_TARGET_PER_1000,
 	MACHINE_START_FAILED_KIND,
@@ -30,6 +30,7 @@ import {
 	turnsCreatedOnDay,
 } from "../adapters/interruption-events";
 import { alertOwner } from "../adapters/owner-alerts";
+import { workflowPushGrants } from "../adapters/workflow-push-grants";
 
 /**
  * The one entry point for code that notices an interruption of a chat turn
@@ -73,6 +74,7 @@ export async function sendInterruptionDigest(
 		alert?: typeof alertOwner;
 		prune?: typeof pruneInterruptionHistory;
 		turns?: (day: string) => Promise<number>;
+		workflowPushes?: (day: string) => Promise<number>;
 	} = {},
 ) {
 	const day = utcDay(new Date(now.getTime() - 24 * 3_600_000));
@@ -90,6 +92,9 @@ export async function sendInterruptionDigest(
 	).length;
 	const turns = await (deps.turns ?? turnsCreatedOnDay)(day).catch(() => 0);
 	const machine = { turns, machineFailures };
+	const workflowPushes = await (
+		deps.workflowPushes ?? workflowPushGrants.requestedOnDay
+	)(day).catch(() => undefined);
 	if (machineFailureRateExceeded(machineFailures, turns))
 		await (deps.alert ?? alertOwner)({
 			kind: "machine-failure-rate",
@@ -101,7 +106,14 @@ export async function sendInterruptionDigest(
 		kind: "interruption-digest",
 		key: day,
 		subject: `ytimesy: ${found?.total ?? 0} interruptions on ${day} (${found?.userVisible ?? 0} user-visible)`,
-		text: interruptionDigestText(days, day, canary, rows, machine),
+		text: interruptionDigestText(
+			days,
+			day,
+			canary,
+			rows,
+			machine,
+			workflowPushes,
+		),
 	});
 	await (deps.prune ?? pruneInterruptionHistory)().catch(() => undefined);
 }

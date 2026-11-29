@@ -235,6 +235,8 @@ export async function pushBrokeredRepository(
 		directory: string;
 		baseBranch?: string;
 		revision?: string;
+		/** The chat being published (the workflow push audit line names it). */
+		sessionId?: string;
 	},
 ): Promise<void> {
 	if (gitProxyConfiguration()) return pushProxiedRepository(host, input);

@@ -5,6 +5,8 @@ import {
 	verifyDeliveryRequest,
 } from "./delivery-auth";
 
+import { isGithubWorkflowRefusal } from "./workflow-push";
+
 export const repositoryPart = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 /**
  * A write grant names the one branch it may update and carries a nonce the
@@ -34,12 +36,21 @@ const grantSchema = z
 			.string()
 			.regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/)
 			.optional(),
+		/** The chat a server push publishes, for the workflow push audit line. */
+		sessionId: z.uuid().optional(),
+		/**
+		 * Workflow files the branch changes against the chat's base, counted on
+		 * the workspace before the grant; set only when there are any, and never
+		 * with `commit` (an approved default-branch push).
+		 */
+		workflowPaths: z.number().int().positive().max(100_000).optional(),
 	})
 	.strict()
 	.refine((grant) =>
 		grant.access === "write"
-			? Boolean(grant.branch && grant.nonce)
-			: !grant.branch && !grant.nonce && !grant.commit,
+			? Boolean(grant.branch && grant.nonce) &&
+				!(grant.workflowPaths && grant.commit)
+			: !grant.branch && !grant.nonce && !grant.commit && !grant.workflowPaths,
 	);
 export type GitProxyGrant = z.infer<typeof grantSchema>;
 type GitProxyGrantInput = Omit<GitProxyGrant, "nonce">;
@@ -392,7 +403,47 @@ export type MachineGitHooks = {
 		grant: MachineGitGrant,
 		update: RefUpdate,
 	): Promise<boolean>;
+	/**
+	 * A token with `workflows: write` for a push of one branch that is not
+	 * the default, when it changes workflow files (known from GitHub's
+	 * refusal of this chat's last push of it); null keeps the ordinary token.
+	 */
+	workflowToken?(
+		grant: MachineGitGrant,
+		branch: string,
+		defaultBranch: string,
+	): Promise<string | null>;
+	/** GitHub refused this push of a branch for lacking `workflows`; the retry may ask for it. */
+	workflowRefused?(grant: MachineGitGrant, branch: string): Promise<void>;
 };
+
+/**
+ * A push's answer streamed to Git unchanged, watched for GitHub's refusal
+ * of a workflow file; `onRefusal` runs before the stream ends and never
+ * fails it.
+ */
+function watchedForWorkflowRefusal(
+	body: ReadableStream<Uint8Array>,
+	onRefusal: () => Promise<void>,
+) {
+	const decoder = new TextDecoder();
+	let tail = "";
+	let seen = false;
+	return body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, controller) {
+				controller.enqueue(chunk);
+				if (seen) return;
+				const text = tail + decoder.decode(chunk, { stream: true });
+				seen = isGithubWorkflowRefusal(text);
+				tail = text.slice(-200);
+			},
+			async flush() {
+				if (seen) await onRefusal().catch(() => undefined);
+			},
+		}),
+	);
+}
 
 /** Most ref updates one workspace push may carry. */
 const MAX_MACHINE_UPDATES = 32;
@@ -584,7 +635,11 @@ type ReceivePackCommands = NonNullable<
 export async function proxyGithubGit(
 	request: Request,
 	secret: string,
-	authorize: (grant: GitProxyGrant) => Promise<string | null>,
+	/** pushing: this request updates a ref (not the refs listing or Git's empty probe). */
+	authorize: (
+		grant: GitProxyGrant,
+		context?: { pushing: boolean },
+	) => Promise<string | null>,
 	upstream: typeof fetch = fetch,
 	claimGrant: (
 		nonce: string,
@@ -652,12 +707,14 @@ export async function proxyGithubGit(
 		// request that updates a ref spends the grant.
 		pushed = commands.updates.length ? commands : null;
 	}
+	/** The branch of a workspace push sent with the ordinary token, whose refusal is watched for. */
+	let workflowBranch: string | null = null;
 	try {
 		let token: string | null;
 		if (!("kind" in grant) || !hooks) {
 			token = await (grant.access === "read"
 				? authorizeReadOnce(signed, () => authorize(grant as GitProxyGrant))
-				: authorize(grant as GitProxyGrant));
+				: authorize(grant as GitProxyGrant, { pushing: pushed !== null }));
 			if (!token) return new Response(null, { status: 403 });
 		} else {
 			const access = await (grant.access === "read"
@@ -689,6 +746,26 @@ export async function proxyGithubGit(
 						pushed.capabilities,
 						defaultBranchExplanation(grant, access.defaultBranch),
 					);
+				// Only a push of exactly one branch other than the default may
+				// carry `workflows: write`; one that also moves the default
+				// branch (a project that allows it) never does.
+				const [only] = pushed.updates;
+				const branch = only.ref.slice("refs/heads/".length);
+				if (
+					pushed.updates.length === 1 &&
+					branch.toLowerCase() !== access.defaultBranch.toLowerCase()
+				) {
+					workflowBranch = branch;
+					const workflow = await hooks.workflowToken?.(
+						grant,
+						branch,
+						access.defaultBranch,
+					);
+					if (workflow) {
+						token = workflow;
+						workflowBranch = null;
+					}
+				}
 			}
 		}
 		if (
@@ -736,14 +813,23 @@ export async function proxyGithubGit(
 				status: response.status === 401 || response.status === 403 ? 403 : 502,
 			});
 		}
-		return new Response(response.body, {
-			status: response.status,
-			headers: {
-				"content-type":
-					response.headers.get("content-type") ?? "application/octet-stream",
-				"cache-control": "no-store",
+		const refused = hooks?.workflowRefused;
+		const watchedBranch = workflowBranch;
+		return new Response(
+			watchedBranch !== null && "kind" in grant && refused && response.body
+				? watchedForWorkflowRefusal(response.body, () =>
+						refused(grant, watchedBranch),
+					)
+				: response.body,
+			{
+				status: response.status,
+				headers: {
+					"content-type":
+						response.headers.get("content-type") ?? "application/octet-stream",
+					"cache-control": "no-store",
+				},
 			},
-		});
+		);
 	} catch (cause) {
 		console.warn("Git proxy operation failed.", {
 			stage: cause instanceof GitProxyFailure ? cause.stage : "transport",
