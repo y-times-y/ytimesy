@@ -48,12 +48,18 @@ export function ec2WorkspacesAllowedFor(
 	env: {
 		readonly YTIMESY_EC2_WORKSPACES?: string;
 		readonly YTIMESY_EC2_WORKSPACE_USERS?: string;
+		readonly YTIMESY_EC2_PREFER_USERS?: string;
 	},
 	userId: string,
 ) {
 	const enabled = /^(1|true)$/i.test(env.YTIMESY_EC2_WORKSPACES?.trim() ?? "");
 	const users = ec2WorkspaceUsers(env.YTIMESY_EC2_WORKSPACE_USERS);
-	return { enabled, userAllowed: users.has("*") || users.has(userId) };
+	const userAllowed = users.has("*") || users.has(userId);
+	// An owner trial names its users one by one ("*" never means everyone here)
+	// and only counts for a user who is also allowed.
+	const preferred =
+		userAllowed && ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS).has(userId);
+	return { enabled, userAllowed, preferred };
 }
 
 /** YTIMESY_EC2_WORKSPACE_HOSTS: comma-separated base URLs (http or https); others are dropped. */

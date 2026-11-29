@@ -50,6 +50,7 @@ function reads(overrides: Partial<PlacementReads> = {}): PlacementReads {
 const ec2On = {
 	enabled: true,
 	userAllowed: true,
+	preferred: false,
 	hostHourlyUsd: 0.32,
 	slotsPerHost: 16,
 };
@@ -68,6 +69,28 @@ function decide(
 
 describe("decideNewMachinePlacement", () => {
 	it("starts on Freestyle while it has room", async () => {
+		expect(await decide()).toEqual({ provider: "freestyle" });
+	});
+
+	it("starts an owner-trial user's new workspace on EC2 with Freestyle idle, and falls back when EC2 is down", async () => {
+		expect(await decide({}, { preferred: true })).toEqual({
+			provider: "ec2",
+			reason: "owner-trial",
+		});
+		expect(
+			await decide({ ec2HostHealth: async () => [] }, { preferred: true }),
+		).toEqual({ provider: "freestyle" });
+		expect(
+			await decide(
+				{
+					ec2HostHealth: async () => {
+						throw new Error("hosts unreachable");
+					},
+				},
+				{ preferred: true },
+			),
+		).toEqual({ provider: "freestyle" });
+		// Not preferred: unchanged, Freestyle while it has room.
 		expect(await decide()).toEqual({ provider: "freestyle" });
 	});
 
