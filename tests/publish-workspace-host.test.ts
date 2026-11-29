@@ -31,6 +31,8 @@ describe("publish-workspace-host", () => {
 		expect(names).toContain("infra/workspace-host/workspaces.mjs");
 		expect(names).toContain("infra/workspace-host/Dockerfile");
 		expect(names).toContain("infra/claude-runner-box/server.mjs");
+		// The PTY and proxy WebSockets use the lockfile's ws (a pnpm link: its files are archived).
+		expect(names).toContain("node_modules/ws/package.json");
 		// Tests, benchmarks and the boot-time enrollment (in the user data) stay out.
 		expect(names.some((name) => /\.test\.mjs$|bench\.mjs$/.test(name))).toBe(
 			false,

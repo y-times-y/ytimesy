@@ -182,6 +182,29 @@ describe("providerDispatchingWorkspaceMachines", () => {
 		]);
 	});
 
+	it("routes an EC2 machine's preview routes to EC2 and answers its desktop route without a call", async () => {
+		const { machines, freestyle, ec2 } = setup();
+		const preview = "ytimesy-pv-0123456789abcdef01234567-3000.style.dev";
+		await machines.publishHttpRoute?.(EC2_VM, {
+			hostname: preview,
+			port: 3000,
+			forwardAuthId: "auth",
+		});
+		await machines.listHttpRoutes?.(EC2_VM);
+		await machines.withdrawHttpRoutes?.(EC2_VM, ["pv"]);
+		// The desktop relay reaches an EC2 viewer through the host, not this route.
+		const desk = "ytimesy-desk-0123456789abcdef01234567.style.dev";
+		expect(await machines.exposeHttp(EC2_VM, 6080, desk)).toBe(
+			`https://${desk}`,
+		);
+		expect(freestyle.calls).toEqual([]);
+		expect(ec2.calls).toEqual([
+			`publishHttpRoute:${EC2_VM}`,
+			`listHttpRoutes:${EC2_VM}`,
+			`withdrawHttpRoutes:${EC2_VM}`,
+		]);
+	});
+
 	it("provisions a chat placed on EC2 there and keeps its new machines there before any row names them", async () => {
 		const { machines, freestyle, ec2, lookup } = setup("ec2");
 		const vm = await machines.provisionSession(
@@ -210,9 +233,6 @@ describe("providerDispatchingWorkspaceMachines", () => {
 		const signal = new AbortController().signal;
 		for (const call of [
 			() => machines.exposeHttp(EC2_VM, 3000, "h"),
-			() => machines.publishHttpRoute?.(EC2_VM, { hostname: "h", port: 1 }),
-			() => machines.listHttpRoutes?.(EC2_VM),
-			() => machines.withdrawHttpRoutes?.(EC2_VM, ["pv"]),
 			() =>
 				machines.runCapability?.(
 					EC2_VM,

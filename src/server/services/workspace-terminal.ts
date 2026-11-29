@@ -1,11 +1,13 @@
 import { Effect } from "effect";
-import type { PtySession } from "freestyle";
 import { copiedAgentMachineRef } from "#/domain/agent-session";
-import { MachineOperationUnavailable } from "#/domain/machine-provider";
+import { WorkspaceId } from "#/domain/ids";
 import {
+	ec2WorkspacePtyCommand,
 	terminalConnectBlockedReason,
 	terminalSessionBlockedReason,
 } from "#/domain/workspace-terminal";
+import type { WorkspacePty } from "../adapters/ec2-workspace/client";
+import { ec2WorkspaceMachinesFromEnv } from "../adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import {
 	openWorkspacePty,
@@ -15,7 +17,7 @@ import { readyWorkspaceForOwner } from "../adapters/workspaces";
 import { peekAgentSessionMachine } from "./agent-session-machine";
 import { startTerminalMachineGit } from "./terminal-machine-git";
 
-export async function connectWorkspaceTerminal(input: {
+type TerminalRequest = {
 	readonly userId: string;
 	readonly projectId: string;
 	readonly sessionId?: string;
@@ -24,7 +26,13 @@ export async function connectWorkspaceTerminal(input: {
 	readonly rows: number;
 	readonly onData: (data: Uint8Array) => void;
 	readonly onError: (cause: unknown) => void;
-}): Promise<{ pty: PtySession; release(): Promise<void> }> {
+};
+
+type ConnectedTerminal = { pty: WorkspacePty; release(): Promise<void> };
+
+export async function connectWorkspaceTerminal(
+	input: TerminalRequest,
+): Promise<ConnectedTerminal> {
 	// Independent reads: opening the terminal waits on all of them.
 	const [workspace, peeked] = await Promise.all([
 		readyWorkspaceForOwner(input.userId, input.projectId),
@@ -34,9 +42,14 @@ export async function connectWorkspaceTerminal(input: {
 			sessionId: input.sessionId,
 		}),
 	]);
-	// The terminal speaks Freestyle's PTY: an EC2 workspace has none yet.
+	if (input.sessionId && peeked.session?.projectId !== input.projectId)
+		throw new Error("The terminal session is not in this project.");
 	if (peeked.session?.machineProvider === "ec2")
-		throw new MachineOperationUnavailable("ec2", "The terminal");
+		return connectEc2WorkspaceTerminal(input, {
+			sessionId: peeked.session.id,
+			sessionProjectId: peeked.session.projectId,
+			providerRef: peeked.providerRef,
+		});
 	const blocked = terminalConnectBlockedReason(workspace, peeked.providerRef);
 	if (blocked || !workspace) {
 		throw new Error(
@@ -86,6 +99,49 @@ export async function connectWorkspaceTerminal(input: {
 					userId: input.userId,
 					sessionId: chat.id,
 					exec: workspaceVmExec(apiKey, providerRef),
+				}).catch(() => null)
+			: Promise.resolve(null);
+	return { pty, release: async () => (await git)?.stop() };
+}
+
+/**
+ * The chat's own EC2 workspace through its host's PTY. Never the project's
+ * template: that one is a Freestyle machine, and an EC2 chat has its own
+ * container from its first turn.
+ */
+async function connectEc2WorkspaceTerminal(
+	input: TerminalRequest,
+	chat: {
+		readonly sessionId: string;
+		readonly sessionProjectId: string;
+		readonly providerRef: string | null;
+	},
+): Promise<ConnectedTerminal> {
+	if (!chat.providerRef)
+		throw new Error("Connect an agent before opening the terminal.");
+	const machines = ec2WorkspaceMachinesFromEnv();
+	if (!machines)
+		throw new Error(
+			"Workspace hosting is not connected. Retry after the workspace host is available.",
+		);
+	const id = WorkspaceId(chat.providerRef);
+	const pty = await machines.openPty(
+		id,
+		{
+			cols: input.cols,
+			rows: input.rows,
+			command: ec2WorkspacePtyCommand(input.directory),
+		},
+		{ onData: input.onData, onError: input.onError },
+	);
+	const git =
+		chat.sessionProjectId === input.projectId
+			? startTerminalMachineGit({
+					userId: input.userId,
+					sessionId: chat.sessionId,
+					exec: async (command, timeoutMs) => ({
+						exitCode: (await machines.exec(id, command, timeoutMs)).exitCode,
+					}),
 				}).catch(() => null)
 			: Promise.resolve(null);
 	return { pty, release: async () => (await git)?.stop() };

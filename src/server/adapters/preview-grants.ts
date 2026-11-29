@@ -36,10 +36,37 @@ export type PreviewGrantStore = {
 	}): Promise<void>;
 };
 
+/** The chat a preview route's grant names (EC2 previews find their machine through it). */
+export type PreviewRouteScopes = {
+	scope(ruleId: string): Promise<{
+		userId: string;
+		projectId: string;
+		sessionId: string;
+	} | null>;
+};
+
 const asVersion = (value: string | number | undefined) =>
 	value === undefined ? null : Number(value);
 
-export const previewGrants: PreviewGrantStore = {
+export const previewGrants: PreviewGrantStore & PreviewRouteScopes = {
+	async scope(ruleId) {
+		const result = await database().query<{
+			user_id: string;
+			project_id: string;
+			session_id: string;
+		}>(
+			"select user_id, project_id, session_id from preview_route_grant where rule_id=$1",
+			[ruleId],
+		);
+		const row = result.rows[0];
+		return row
+			? {
+					userId: row.user_id,
+					projectId: row.project_id,
+					sessionId: row.session_id,
+				}
+			: null;
+	},
 	async grant(input) {
 		// Same owner keeps the version (existing cookies stay valid); a new owner bumps it.
 		const result = await database().query<{ version: string }>(

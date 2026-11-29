@@ -1,3 +1,4 @@
+import { ec2PreviewHostname, ec2PreviewRuleId } from "#/domain/ec2-preview";
 import { WorkspaceId } from "#/domain/ids";
 import { MachineOperationUnavailable } from "#/domain/machine-provider";
 import { type MachineSizeId, machineSize } from "#/domain/machine-size";
@@ -5,7 +6,13 @@ import type {
 	CommandOutput,
 	WorkspaceMachines,
 } from "#/server/services/workspace-machines";
+import type { RemoteSocket } from "#/server/sockets/client-socket";
 import { runnerRequestHeaders } from "../claude-runner-box";
+import {
+	type HostSocketRequest,
+	type OpenHostSocket,
+	openHostSocket,
+} from "./host-socket";
 
 /**
  * WorkspaceMachines over the EC2 workspace hosts ("workspace host v1": one
@@ -23,7 +30,52 @@ export type Ec2WorkspaceHostConfig = {
 	readonly signingKey: string;
 	readonly fetch?: typeof fetch;
 	readonly now?: () => number;
+	/** Where the edge serves EC2 previews (YTIMESY_EC2_PREVIEW_DOMAIN); without it previews are refused. */
+	readonly previewDomain?: string;
+	readonly openSocket?: OpenHostSocket;
 };
+
+/** A workspace terminal as the terminal socket drives it (the subset of Freestyle's PtySession it uses). */
+export type WorkspacePty = {
+	write(data: Uint8Array | string): void;
+	resize(size: { cols: number; rows: number }): void;
+	detach(): void;
+};
+
+export type WorkspacePtyEvents = {
+	readonly onData: (data: Uint8Array) => void;
+	/** The socket failed, or the terminal ended without the edge detaching it. */
+	readonly onError: (cause: unknown) => void;
+};
+
+/** The cookie the edge's preview sign-in sets (vm-edge-auth.ts PREVIEW_COOKIE); never forwarded to the app. */
+const PREVIEW_COOKIE = "__Host-ytimesy-preview";
+/** Headers the edge adds or Cloudflare sets, none of which is the app's business. */
+const UNFORWARDED_REQUEST_HEADERS =
+	/^(host|cookie|connection|keep-alive|upgrade|cf-.*|x-ytimesy-.*|x-forwarded-.*|x-real-ip)$/i;
+
+function cookiesWithout(header: string | null, name: string) {
+	const kept = (header ?? "")
+		.split(";")
+		.map((part) => part.trim())
+		.filter((part) => part && part.split("=")[0] !== name);
+	return kept.length ? kept.join("; ") : null;
+}
+
+/** What a workspace app sees of a browser's preview request: its own headers, the browser's host, no preview cookie. */
+export function previewForwardHeaders(request: Request) {
+	const headers = new Headers();
+	for (const [name, value] of request.headers)
+		if (!UNFORWARDED_REQUEST_HEADERS.test(name)) headers.set(name, value);
+	const cookie = cookiesWithout(request.headers.get("cookie"), PREVIEW_COOKIE);
+	if (cookie) headers.set("cookie", cookie);
+	if (request.headers.get("upgrade")) {
+		headers.set("upgrade", request.headers.get("upgrade") ?? "websocket");
+		headers.set("connection", "Upgrade");
+	}
+	headers.set("x-ytimesy-forwarded-host", new URL(request.url).host);
+	return headers;
+}
 
 export type Ec2WorkspaceHealth = {
 	readonly ok: true;
@@ -127,9 +179,38 @@ export function roomiestHost(
 	return best?.host ?? null;
 }
 
-/** WorkspaceMachines plus what only an EC2 host does (a create with a checkout, checkpoints, health). */
+/** WorkspaceMachines plus what only an EC2 host does (a create with a checkout, checkpoints, health, its terminal and ports). */
 export type Ec2WorkspaceMachines = WorkspaceMachines &
-	Required<Pick<WorkspaceMachines, "pause" | "readFile" | "forkWorkspace">> & {
+	Required<
+		Pick<
+			WorkspaceMachines,
+			| "pause"
+			| "readFile"
+			| "forkWorkspace"
+			| "publishHttpRoute"
+			| "listHttpRoutes"
+			| "withdrawHttpRoutes"
+		>
+	> & {
+		/** A terminal in the workspace over the host's signed PTY WebSocket. */
+		readonly openPty: (
+			id: WorkspaceId,
+			size: { cols: number; rows: number; cwd?: string; command?: string },
+			events: WorkspacePtyEvents,
+		) => Promise<WorkspacePty>;
+		/** A browser's request to one of the workspace's ports, sent through its host; the answer streams back as is. */
+		readonly forwardHttp: (
+			id: WorkspaceId,
+			port: number,
+			request: Request,
+		) => Promise<Response>;
+		/** A WebSocket to one of the workspace's ports (the desktop viewer). */
+		readonly openPortSocket: (
+			id: WorkspaceId,
+			port: number,
+			path: string,
+			request: HostSocketRequest,
+		) => Promise<RemoteSocket>;
 		readonly createWorkspace: (
 			request: Ec2WorkspaceCreate,
 		) => Promise<WorkspaceId>;
@@ -153,6 +234,7 @@ export function createEc2WorkspaceMachines(
 ): Ec2WorkspaceMachines {
 	const fetcher = config.fetch ?? fetch;
 	const now = config.now ?? Date.now;
+	const openSocket = config.openSocket ?? openHostSocket;
 	const hostOf = new Map<string, string>();
 	const currentHosts = config.listHosts ?? (async () => config.hosts);
 	let health:
@@ -361,6 +443,141 @@ export function createEc2WorkspaceMachines(
 		(..._args: unknown[]): Promise<never> =>
 			Promise.reject(new MachineOperationUnavailable("ec2", operation));
 
+	/** The URL and signature for a streamed request (PTY, proxy): the body is not covered, as the host expects. */
+	async function signedStream(
+		operation: string,
+		id: string,
+		method: string,
+		suffix: string,
+	) {
+		const host = await locate(id);
+		if (!host)
+			throw new Ec2WorkspaceHostError(
+				operation,
+				404,
+				`EC2 workspace not found (${operation}): ${id}`,
+			);
+		const url = new URL(
+			`v1/workspaces/${encodeURIComponent(id)}${suffix}`,
+			host.endsWith("/") ? host : `${host}/`,
+		);
+		const headers = await runnerRequestHeaders(
+			{ signingKey: config.signingKey },
+			`${url.pathname}${url.search}`,
+			"",
+			now(),
+			{ method, ttlMs: SIGNED_FOR_MS, setting: SETTING },
+		);
+		return { url, headers };
+	}
+
+	const socketUrl = (url: URL) => url.href.replace(/^http/i, "ws");
+
+	const openPty: Ec2WorkspaceMachines["openPty"] = async (id, size, events) => {
+		const query = new URLSearchParams({
+			cols: String(size.cols),
+			rows: String(size.rows),
+			...(size.cwd ? { cwd: size.cwd } : {}),
+			...(size.command ? { command: size.command } : {}),
+		});
+		const { url, headers } = await signedStream(
+			"terminal",
+			id,
+			"GET",
+			`/pty?${query}`,
+		);
+		const socket = await openSocket(socketUrl(url), { headers });
+		let detached = false;
+		socket.onMessage((data, binary) => {
+			if (binary && typeof data !== "string") events.onData(data);
+		});
+		socket.onClose(() => {
+			if (!detached) events.onError(new Error("The terminal session ended."));
+		});
+		const encoder = new TextEncoder();
+		return {
+			// Text frames are the host's control messages: keystrokes always go as bytes.
+			write: (data) => {
+				if (socket.open)
+					socket.send(typeof data === "string" ? encoder.encode(data) : data);
+			},
+			resize: ({ cols, rows }) => {
+				if (socket.open)
+					socket.send(JSON.stringify({ type: "resize", cols, rows }));
+			},
+			detach: () => {
+				detached = true;
+				socket.close(1000);
+			},
+		};
+	};
+
+	const forwardHttp: Ec2WorkspaceMachines["forwardHttp"] = async (
+		id,
+		port,
+		request,
+	) => {
+		const incoming = new URL(request.url);
+		const { url, headers } = await signedStream(
+			"preview",
+			id,
+			request.method,
+			`/http/${port}${incoming.pathname}${incoming.search}`,
+		);
+		const forwarded = previewForwardHeaders(request);
+		for (const [name, value] of Object.entries(headers))
+			forwarded.set(name, value);
+		const hasBody =
+			request.method !== "GET" &&
+			request.method !== "HEAD" &&
+			request.body !== null;
+		return fetcher(url, {
+			method: request.method,
+			headers: forwarded,
+			redirect: "manual",
+			...(hasBody ? { body: request.body, duplex: "half" } : {}),
+		} as RequestInit);
+	};
+
+	const openPortSocket: Ec2WorkspaceMachines["openPortSocket"] = async (
+		id,
+		port,
+		path,
+		request,
+	) => {
+		const { url, headers } = await signedStream(
+			"port",
+			id,
+			"GET",
+			`/http/${port}${path.startsWith("/") ? path : `/${path}`}`,
+		);
+		return openSocket(socketUrl(url), {
+			...request,
+			headers: { ...request.headers, ...headers },
+		});
+	};
+
+	/**
+	 * An EC2 preview has no route to publish: the edge serves its name itself
+	 * and forwards through the host. Public links would need a record of which
+	 * ports are shared, which EC2 does not keep yet.
+	 */
+	const publishHttpRoute: Ec2WorkspaceMachines["publishHttpRoute"] = async (
+		_id,
+		route,
+	) => {
+		if (!route.forwardAuthId)
+			throw new MachineOperationUnavailable("ec2", "A public preview link");
+		const hostname = config.previewDomain
+			? ec2PreviewHostname(route.hostname, config.previewDomain)
+			: null;
+		if (!hostname) throw new MachineOperationUnavailable("ec2", "Preview");
+		return {
+			origin: `https://${hostname}`,
+			ruleId: ec2PreviewRuleId(hostname),
+		};
+	};
+
 	return {
 		createWorkspace,
 		describe: (id) => onHost(id, "describe", "GET", ""),
@@ -459,6 +676,13 @@ export function createEc2WorkspaceMachines(
 			health = undefined;
 			return { vm: WorkspaceId(newId), forkMs: now() - startedAt };
 		},
+		openPty,
+		forwardHttp,
+		openPortSocket,
+		publishHttpRoute,
+		listHttpRoutes: async () => [],
+		// Nothing published to take down; a preview's cookies are revoked through its grant.
+		withdrawHttpRoutes: async () => 0,
 		createProofWorkspace: unavailable("A proof workspace"),
 		destroySnapshot: unavailable("Snapshots"),
 		snapshotEnvironment: unavailable("Environment snapshots"),

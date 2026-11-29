@@ -1,6 +1,6 @@
 # Workspace host agent
 
-A small Node 22 program (no dependencies) that runs on an EC2 spot host and
+A small Node 22 program that runs on an EC2 spot host and
 serves the edge one Docker container per workspace: the EC2 side of the
 machine-provider interface in `docs/workspace-capacity-design.md` §2. It holds
 no production secrets, only the edge's Ed25519 public key and its slot's
@@ -161,9 +161,13 @@ again. Workspaces keep running in Docker meanwhile.
 
 The bundle is published by `scripts/publish-workspace-host.ts` (`--dry-run`
 builds it and prints what it would upload): a `.tar.gz` of
-`infra/workspace-host/` and `infra/claude-runner-box/server.mjs` with their
-paths kept (the agent imports the runner box's signing helpers), without
-tests, the benchmark and `enroll.mjs`.
+`infra/workspace-host/`, `infra/claude-runner-box/server.mjs` and
+`node_modules/ws` (the lockfile's pinned version; the PTY and proxy
+WebSockets use it) with their paths kept (the agent imports the runner box's
+signing helpers), without tests, the benchmark and `enroll.mjs`.
+
+`-h` follows pnpm’s symlink so the extracted archive has the actual `ws`
+package. The host does not install packages at boot.
 
 gVisor is registered with `--overlay2=none`, so container writes land in
 Docker's overlay and `docker commit` (fork) sees them. A DOCKER-USER rule
