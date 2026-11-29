@@ -393,6 +393,9 @@ const appEnv: Record<string, string> = {
 	YTIMESY_LOCAL_POLL_MS: "1000",
 	ELECTRON_ENABLE_LOGGING: "1",
 	XDG_CONFIG_HOME: path.join(base, "config"),
+	// The run goes through the key it adds, whether or not this machine has
+	// Claude Code installed (a missing binary reads as "not installed").
+	YTIMESY_CLAUDE_BIN: path.join(base, "no-claude-here"),
 };
 const desktop = path.resolve(here, "..");
 // The app keeps its store under the OS config folder (here, the throwaway one).
