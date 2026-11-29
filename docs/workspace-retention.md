@@ -1,5 +1,7 @@
 # Workspace retention
 
+New chat machines may start on EC2 workspace hosts when Freestyle is near its caps: see [Workspace placement](workspace-placement.md) (built, off by default).
+
 ## Measurements 2026-11-29: what size a job needs (this repo, 541k lines of TypeScript, 4 vCPU / 16 GiB machine)
 
 | Step | Peak memory | Peak / median cores | Time |
