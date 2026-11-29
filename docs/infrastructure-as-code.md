@@ -23,7 +23,9 @@ and the trade-offs are in [alchemy-assessment.md](alchemy-assessment.md).
   - the `vpc_network` Worker binding (`CODEX_EGRESS`). Without it Alchemy
     would turn the binding into a JSON variable, and Codex subscription
     traffic would break;
-  - `blockDeviceMappings` on the launch template (the boxes' 20 GB gp3 disk).
+  - `blockDeviceMappings` on the launch template (the boxes' 20 GB gp3 disk),
+    and `instanceMarketOptions` (spot, for the workspace host fleet below),
+    both passed through to EC2 as-is.
 
   An Alchemy upgrade must re-create both patches, or drop them once
   upstream supports these.
@@ -171,6 +173,51 @@ Scaling writes. It is missing:
 step 4, read the live role's attached and inline policies. The stack
 declares exactly `CloudWatchAgentServerPolicy`, and adoption would detach
 anything else.
+
+## Workspace host fleet (not deployed)
+
+An EC2 fleet of workspace hosts, declared in `aws.run.ts` beside the turn
+box fleet with its own chain: `HostRole`, `HostProfile`,
+`HostSecurityGroup`, `HostLogGroup`, `HostTemplate` and `HostFleet`. They
+are named `ytimesy-workspace-host` (log group `/ytimesy/workspace-host`) and
+tagged `ytimesy=workspace-host`.
+
+- **Instances.** Spot `m6i.4xlarge` (x86), set through the plain launch
+  template: one-time requests, terminated on interruption. The root disk is
+  200 GiB gp3 and IMDSv2 is required. The group runs 0 to 10 hosts and sets
+  no `desiredCapacity` (it is created at 0), so a scaler owns the count.
+- **Role.** `ytimesy-workspace-host`, not `ytimesy-box`: a workspace host
+  must never carry the turn box identity. Its only policy is
+  `CloudWatchAgentServerPolicy`.
+- **Network.** The security group has no inbound rules and the default
+  outbound rule.
+- **User data.** `infra/workspace-host/user-data.sh`, with
+  `__WORKSPACE_HOST_BUNDLE_URL__` and `__WORKSPACE_HOST_PUBLIC_KEY__` filled
+  in by `src/workspace-host-user-data.ts` (16 KB cap, like the turn box).
+  Neither value is a secret.
+- **Enable switch.** The fleet is declared only with
+  `YTIMESY_FLEET_WORKSPACE_HOSTS=true` (`FLEET_WORKSPACE_HOSTS`, false by
+  default). Enabling it also needs `YTIMESY_WORKSPACE_HOST_BUNDLE_URL`
+  (https) and `YTIMESY_WORKSPACE_HOST_PUBLIC_KEY`. Off, the stack declares
+  exactly what it did before.
+- **Missing permissions.** Any AWS deploy needs the permissions listed
+  above. Creating this fleet also needs:
+  - `iam:CreateRole` and `iam:CreateInstanceProfile`;
+  - `iam:PassRole` on `role/ytimesy-workspace-host`;
+  - `logs:CreateLogGroup`;
+  - `ec2:CreateSecurityGroup` and `ec2:CreateLaunchTemplate`;
+  - `autoscaling:CreateAutoScalingGroup`;
+  - and, for spot, the `AWSServiceRoleForEC2Spot` service-linked role (or
+    `iam:CreateServiceLinkedRole` to create it).
+- **Mixed instance types.** Several spot types for capacity would need a
+  third local patch: an `InstancesDistribution` pass-through on
+  `AutoScalingGroup`, plus capacity rebalance. AWS refuses spot market
+  options inside a mixed instances policy, so `instanceRequirements` stays
+  unset until then.
+- **Edge connection (planned).** Each host enrolls with its instance
+  identity, like a turn box but with a separate audience and its own role.
+  The edge answers with a Cloudflare Tunnel token, so there are no inbound
+  ports and no secret is baked into the image or the user data.
 
 ## Effect 4 in the app (2026-11-24)
 
