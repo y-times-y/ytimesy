@@ -66,6 +66,7 @@ if (appOrigin && window.location.origin === appOrigin) {
 		wake: () => ipcRenderer.send(CHANNELS.localWake),
 		codexSignIn: () => ipcRenderer.invoke(CHANNELS.localCodexSignIn),
 		codexSignOut: () => ipcRenderer.invoke(CHANNELS.localCodexSignOut),
+		checkClaudeCode: () => ipcRenderer.invoke(CHANNELS.localCheckClaudeCode),
 		pushChatBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
 		pushApproved: (input) =>
