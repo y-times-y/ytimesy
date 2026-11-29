@@ -131,3 +131,125 @@ describe("saved-machine cap", () => {
 		expect(d.destroyVm).not.toHaveBeenCalled();
 	});
 });
+
+describe("least recently used eviction near the caps", () => {
+	/** 88 x 32 GiB = 90.1% of 3,125 GiB: 5 must go to be under 85%. */
+	const nearFull = () => [
+		...Array.from({ length: 80 }, (_, i) => vm(`vm-f${i}`, "paused", 0.01)),
+		...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => vm(`vm-${n}`, "paused", n)),
+	];
+
+	it("deletes the oldest checkpointed paused machines, never records a build release, and counts them", async () => {
+		const destroyVm = vi.fn(async (_id: string) => undefined);
+		const d = deps({
+			destroyVm,
+			listVms: vi.fn(async () => nearFull()),
+			idleChatMachines: vi.fn(async () => []),
+			evictionCandidates: vi.fn(async () =>
+				[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+					vmId: `vm-${n}`,
+					checkpointed: true as const,
+				})),
+			),
+		});
+		const result = await sweepStorage(d);
+		expect(destroyVm.mock.calls.map(([id]) => id)).toEqual([
+			"vm-8",
+			"vm-7",
+			"vm-6",
+			"vm-5",
+			"vm-4",
+		]);
+		expect(d.markBuildReleased).not.toHaveBeenCalled();
+		expect(result.deletedLeastRecentlyUsed).toBe(5);
+	});
+
+	it("queues a capture for a candidate without a current checkpoint instead of deleting it", async () => {
+		const captureCheckpoints = vi.fn(async () => undefined);
+		const d = deps({
+			listVms: vi.fn(async () => nearFull()),
+			idleChatMachines: vi.fn(async () => []),
+			evictionCandidates: vi.fn(async () => [
+				{
+					vmId: "vm-8",
+					checkpointed: false as const,
+					sessionsToCapture: [{ user_id: "u1", id: "s8" }],
+				},
+			]),
+			captureCheckpoints,
+		});
+		const result = await sweepStorage(d);
+		expect(d.destroyVm).not.toHaveBeenCalled();
+		expect(captureCheckpoints).toHaveBeenCalledWith([
+			{ user_id: "u1", id: "s8" },
+		]);
+		expect(result.checkpointsRequested).toBe(1);
+	});
+
+	it("does not look for candidates when storage and the saved count are fine", async () => {
+		const evictionCandidates = vi.fn(async () => []);
+		await sweepStorage(deps({ evictionCandidates }));
+		expect(evictionCandidates).not.toHaveBeenCalled();
+	});
+
+	it("measures after the earlier steps, so machines they deleted count as freed", async () => {
+		// 89 machines; the idle sweep deletes one old one, leaving 88: still 5 to go.
+		const vms = [...nearFull(), vm("vm-idle", "paused", 30)];
+		const d = deps({
+			listVms: vi.fn(async () => vms),
+			idleChatMachines: vi.fn(async () => ["vm-idle"]),
+			evictionCandidates: vi.fn(async () =>
+				[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+					vmId: `vm-${n}`,
+					checkpointed: true as const,
+				})),
+			),
+		});
+		const result = await sweepStorage(d);
+		expect(result.deletedIdle).toBe(1);
+		expect(result.deletedLeastRecentlyUsed).toBe(5);
+	});
+
+	it("a failing candidate query, delete or capture never stops the other steps or fails the job", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const d = deps({
+			listVms: vi.fn(async () => nearFull()),
+			idleChatMachines: vi.fn(async () => []),
+			staleBuildMachines: vi.fn(async () => ["vm-f0"]),
+			evictionCandidates: vi.fn(async () => {
+				throw new Error("db down");
+			}),
+		});
+		const result = await sweepStorage(d);
+		expect(result.deletedBuilds).toBe(1);
+		expect(d.alert).toHaveBeenCalled();
+
+		const failingCapture = deps({
+			listVms: vi.fn(async () => nearFull()),
+			idleChatMachines: vi.fn(async () => []),
+			destroyVm: vi.fn(async (id: string) => {
+				if (id === "vm-7") throw new Error("provider down");
+			}),
+			evictionCandidates: vi.fn(async () => [
+				{
+					vmId: "vm-8",
+					checkpointed: false as const,
+					sessionsToCapture: [{ user_id: "u1", id: "s8" }],
+				},
+				...[1, 2, 3, 4, 5, 6, 7].map((n) => ({
+					vmId: `vm-${n}`,
+					checkpointed: true as const,
+				})),
+			]),
+			captureCheckpoints: vi.fn(async () => {
+				throw new Error("lease table down");
+			}),
+		});
+		const second = await sweepStorage(failingCapture);
+		// vm-7's delete failed: retried next run, the rest still went.
+		expect(second.deletedLeastRecentlyUsed).toBe(3);
+		expect(second.checkpointsRequested).toBe(0);
+		expect(failingCapture.alert).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+});

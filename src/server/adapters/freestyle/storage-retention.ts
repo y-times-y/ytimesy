@@ -5,8 +5,12 @@ import {
 	savedMachineCap,
 } from "#/domain/platform-limits";
 import {
+	type CheckpointSession,
+	type EvictionCandidate,
 	FREESTYLE_STORAGE_QUOTA_GIB,
 	IDLE_WORKSPACE_HOURS,
+	leastRecentlyUsedEviction,
+	needsLeastRecentlyUsedEviction,
 	storageAlert,
 	storageLevel,
 	storageUsage,
@@ -35,6 +39,10 @@ export type SweepDeps = {
 	staleBuildMachines: () => Promise<string[]>;
 	/** VM ids beyond a user's saved-machine cap: their oldest settled, pushed machines (platform-limits.ts). */
 	overSavedCapMachines?: () => Promise<string[]>;
+	/** Settled chat machines that may go near the storage or saved caps; asked only then. */
+	evictionCandidates?: () => Promise<EvictionCandidate[]>;
+	/** Starts checkpoint captures, oldest machine first, so those machines may go on a later run. */
+	captureCheckpoints?: (sessions: CheckpointSession[]) => Promise<unknown>;
 	destroyVm: (id: string) => Promise<void>;
 	markBuildReleased: (id: string) => Promise<void>;
 	alert: (alert: OwnerAlert) => Promise<unknown>;
@@ -49,14 +57,25 @@ export type SweepDeps = {
 export async function sweepStorage(deps: SweepDeps) {
 	const cutoff = deps.now.getTime() - IDLE_WORKSPACE_HOURS * HOUR_MS;
 	let vms = await deps.listVms();
+	let snapshotCount: Promise<number> | undefined;
+	const snapshots = () => {
+		snapshotCount ??= deps.snapshotCount();
+		return snapshotCount;
+	};
 	const result = {
 		deletedIdle: 0,
 		deletedBuilds: 0,
 		deletedOverCap: 0,
+		deletedLeastRecentlyUsed: 0,
+		checkpointsRequested: 0,
 		level: "ok" as ReturnType<typeof storageLevel>,
 	};
 
-	const remove = async (ids: string[], onlyIdle: boolean) => {
+	const remove = async (
+		ids: string[],
+		onlyIdle: boolean,
+		releasesBuild = !onlyIdle,
+	) => {
 		let deleted = 0;
 		for (const id of ids) {
 			const vm = vms.find((candidate) => candidate.id === id);
@@ -67,7 +86,7 @@ export async function sweepStorage(deps: SweepDeps) {
 			if (onlyIdle && last > cutoff) continue;
 			try {
 				await deps.destroyVm(id);
-				if (!onlyIdle) await deps.markBuildReleased(id);
+				if (releasesBuild) await deps.markBuildReleased(id);
 				deleted += 1;
 				vms = vms.filter((candidate) => candidate.id !== id);
 			} catch {
@@ -97,8 +116,34 @@ export async function sweepStorage(deps: SweepDeps) {
 	} catch {
 		console.warn("Storage retention: stale build sweep failed.");
 	}
+	let capture: CheckpointSession[] = [];
 	try {
-		const usage = storageUsage(vms, await deps.snapshotCount(), deps.quotaGiB);
+		const fleet = {
+			vms,
+			snapshotCount: await snapshots(),
+			quotaGiB: deps.quotaGiB,
+		};
+		if (needsLeastRecentlyUsedEviction(fleet) && deps.evictionCandidates) {
+			const plan = leastRecentlyUsedEviction({
+				...fleet,
+				candidates: await deps.evictionCandidates(),
+			});
+			capture = plan.capture;
+			result.deletedLeastRecentlyUsed = await remove(plan.evict, false, false);
+		}
+	} catch {
+		console.warn("Storage retention: least recently used eviction failed.");
+	}
+	try {
+		if (capture.length && deps.captureCheckpoints) {
+			await deps.captureCheckpoints(capture);
+			result.checkpointsRequested = capture.length;
+		}
+	} catch {
+		console.warn("Storage retention: eviction checkpoint captures failed.");
+	}
+	try {
+		const usage = storageUsage(vms, await snapshots(), deps.quotaGiB);
 		result.level = storageLevel(usage.fraction);
 		const alert = storageAlert(
 			result.level,
@@ -113,6 +158,19 @@ export async function sweepStorage(deps: SweepDeps) {
 	return result;
 }
 
+/** SQL over agent_session `s`: no running or queued turn. */
+const CHAT_SETTLED =
+	"s.turn_status not in ('running','queued') and s.status not in ('running','queued')";
+/** SQL over `s`: a workspace checkpoint newer than the chat's last change, taken on this very machine (the recovery path). */
+const CHECKPOINT_ON_THIS_MACHINE =
+	"exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at)";
+/** SQL over `s`: the chat's work survives its machine going. */
+const CHAT_WORK_SAFE = `(s.archived_at is not null or ${CHECKPOINT_ON_THIS_MACHINE})`;
+/** SQL over `s`: the machine is no project's template, no build's and not mid-retention. */
+const NOT_TEMPLATE_BUILD_OR_RETAINED = `not exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
+		   and not exists (select 1 from environment_build b where b.provider_ref=s.provider_ref)
+		   and not exists (select 1 from workspace_retention r where r.vm_id=s.provider_ref and r.phase<>'active')`;
+
 /**
  * Chat machines that may go: every chat bound to the VM is not canary, has no
  * running or queued turn, has not changed for the idle window, and is either
@@ -126,12 +184,10 @@ export async function idleChatMachineIds(hours = IDLE_WORKSPACE_HOURS) {
 		 where s.provider_ref like 'vm-%'
 		 group by s.provider_ref
 		 having bool_and(${NOT_CANARY_CHAT})
-		   and bool_and(s.turn_status not in ('running','queued') and s.status not in ('running','queued'))
+		   and bool_and(${CHAT_SETTLED})
 		   and bool_and(s.updated_at < now() - make_interval(hours => $1))
-		   and bool_and(s.archived_at is not null or exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at))
-		   and not exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
-		   and not exists (select 1 from environment_build b where b.provider_ref=s.provider_ref)
-		   and not exists (select 1 from workspace_retention r where r.vm_id=s.provider_ref and r.phase<>'active')`,
+		   and bool_and(${CHAT_WORK_SAFE})
+		   and ${NOT_TEMPLATE_BUILD_OR_RETAINED}`,
 		[hours],
 	);
 	return result.rows.map((row) => row.provider_ref);
@@ -171,15 +227,13 @@ export async function overSavedCapMachineIds() {
 	}>(
 		`select s.user_id, s.provider_ref,
 		   extract(epoch from now() - max(s.updated_at)) / 3600 hours,
-		   bool_and(${NOT_CANARY_CHAT} and s.turn_status not in ('running','queued') and s.status not in ('running','queued')
+		   bool_and(${NOT_CANARY_CHAT} and ${CHAT_SETTLED}
 		     and s.parent_session_id is null
-		     and (s.archived_at is not null or exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at))) safe,
+		     and ${CHAT_WORK_SAFE}) safe,
 		   (select count(distinct user_id) from agent_session where updated_at > now() - interval '7 days') active_users
 		 from agent_session s
 		 where s.provider_ref like 'vm-%'
-		   and not exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
-		   and not exists (select 1 from environment_build b where b.provider_ref=s.provider_ref)
-		   and not exists (select 1 from workspace_retention r where r.vm_id=s.provider_ref and r.phase<>'active')
+		   and ${NOT_TEMPLATE_BUILD_OR_RETAINED}
 		 group by s.user_id, s.provider_ref`,
 	);
 	const byUser = new Map<string, typeof result.rows>();
@@ -199,6 +253,45 @@ export async function overSavedCapMachineIds() {
 	);
 }
 
+/**
+ * Machines least recently used eviction may take: every chat on the VM (any
+ * user's) is settled, not canary and a root chat (no helper shares it), and
+ * the VM is no template, build or retention VM. Stricter than the idle sweep:
+ * archived is not enough, every chat needs its checkpoint taken on this VM;
+ * the chats that lack one (and are not backing off a failed capture) are
+ * returned to be captured instead.
+ */
+export async function leastRecentlyUsedEvictionCandidates(): Promise<
+	EvictionCandidate[]
+> {
+	const result = await database().query<{
+		provider_ref: string;
+		checkpointed: boolean;
+		sessions_to_capture: CheckpointSession[];
+	}>(
+		`select s.provider_ref,
+		   bool_and(${CHECKPOINT_ON_THIS_MACHINE}) checkpointed,
+		   coalesce(json_agg(json_build_object('user_id', s.user_id, 'id', s.id))
+		     filter (where not ${CHECKPOINT_ON_THIS_MACHINE}
+		       and not exists (select 1 from session_checkpoint_failure f where f.session_id=s.id and f.retry_after>now())),
+		     '[]') sessions_to_capture
+		 from agent_session s
+		 where s.provider_ref like 'vm-%'
+		   and ${NOT_TEMPLATE_BUILD_OR_RETAINED}
+		 group by s.provider_ref
+		 having bool_and(${NOT_CANARY_CHAT} and ${CHAT_SETTLED} and s.parent_session_id is null)`,
+	);
+	return result.rows.map((row) =>
+		row.checkpointed
+			? { vmId: row.provider_ref, checkpointed: true }
+			: {
+					vmId: row.provider_ref,
+					checkpointed: false,
+					sessionsToCapture: row.sessions_to_capture,
+				},
+	);
+}
+
 export function storageQuotaGiB(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ) {
@@ -206,7 +299,10 @@ export function storageQuotaGiB(
 	return value > 0 ? value : FREESTYLE_STORAGE_QUOTA_GIB;
 }
 
-export async function runStorageRetention(client: Freestyle) {
+export async function runStorageRetention(
+	client: Freestyle,
+	captureCheckpoints?: SweepDeps["captureCheckpoints"],
+) {
 	return sweepStorage({
 		now: new Date(),
 		quotaGiB: storageQuotaGiB(),
@@ -225,6 +321,8 @@ export async function runStorageRetention(client: Freestyle) {
 		idleChatMachines: () => idleChatMachineIds(),
 		staleBuildMachines: staleBuildMachineIds,
 		overSavedCapMachines: overSavedCapMachineIds,
+		evictionCandidates: leastRecentlyUsedEvictionCandidates,
+		captureCheckpoints,
 		destroyVm: (id) =>
 			client.vms
 				.ref(id)
