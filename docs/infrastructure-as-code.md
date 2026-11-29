@@ -176,11 +176,24 @@ anything else.
 
 ## Workspace host fleet (not deployed)
 
-An EC2 fleet of workspace hosts, declared in `aws.run.ts` beside the turn
-box fleet with its own chain: `HostRole`, `HostProfile`,
-`HostSecurityGroup`, `HostLogGroup`, `HostTemplate` and `HostFleet`. They
-are named `ytimesy-workspace-host` (log group `/ytimesy/workspace-host`) and
-tagged `ytimesy=workspace-host`.
+An EC2 fleet of workspace hosts, in its own stack `infra/alchemy/aws-hosts.run.ts`
+(`ytimesy-aws-hosts`), separate from the turn boxes so nothing has to be
+adopted: `HostRole`, `HostProfile`, `HostSecurityGroup`, `HostLogGroup`,
+`HostTemplate` and `HostFleet`, named `ytimesy-workspace-host` (log group
+`/ytimesy/workspace-host`) and tagged `ytimesy=workspace-host`.
+
+Plan (read-only) and, with the owner's go, deploy:
+
+```bash
+YTIMESY_WORKSPACE_HOST_BUNDLE_URL=https://... YTIMESY_WORKSPACE_HOST_PUBLIC_KEY=... \
+  node --import tsx scripts/infra.ts plan aws-hosts --stage production
+```
+
+The plan on 2026-11-29 passed the guard: 6 creates, no adoption, no
+replacement or deletion. The turn box stack (`aws`) still cannot adopt its
+profile, security group and group (Alchemy adopts only its own tagged security
+groups, and looks the others up by generated names without prior state); the
+guard refuses that plan, and the turn boxes stay as they are.
 
 - **Instances.** Spot `m6i.4xlarge` (x86), set through the plain launch
   template: one-time requests, terminated on interruption. The root disk is
@@ -195,11 +208,8 @@ tagged `ytimesy=workspace-host`.
   `__WORKSPACE_HOST_BUNDLE_URL__` and `__WORKSPACE_HOST_PUBLIC_KEY__` filled
   in by `src/workspace-host-user-data.ts` (16 KB cap, like the turn box).
   Neither value is a secret.
-- **Enable switch.** The fleet is declared only with
-  `YTIMESY_FLEET_WORKSPACE_HOSTS=true` (`FLEET_WORKSPACE_HOSTS`, false by
-  default). Enabling it also needs `YTIMESY_WORKSPACE_HOST_BUNDLE_URL`
-  (https) and `YTIMESY_WORKSPACE_HOST_PUBLIC_KEY`. Off, the stack declares
-  exactly what it did before.
+- **Settings.** The stack needs `YTIMESY_WORKSPACE_HOST_BUNDLE_URL` (https)
+  and `YTIMESY_WORKSPACE_HOST_PUBLIC_KEY`; neither is a secret.
 - **Missing permissions.** Any AWS deploy needs the permissions listed
   above. Creating this fleet also needs:
   - `iam:CreateRole` and `iam:CreateInstanceProfile`;
