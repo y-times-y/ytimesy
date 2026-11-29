@@ -9,6 +9,7 @@ import {
 import "streamdown/styles.css";
 import {
 	CodeBlock,
+	CodeBlockCopyButton,
 	type Components,
 	defaultRehypePlugins,
 	defaultUrlTransform,
@@ -438,7 +439,9 @@ export function AgentMarkdown({
 				}
 				const language = className?.replace(/^language-/, "") ?? "text";
 				const block = (
-					<CodeBlock code={text} lineNumbers={false} language={language} />
+					<CodeBlock code={text} lineNumbers={false} language={language}>
+						<CodeBlockCopyButton aria-label="Copy code" title="Copy code" />
+					</CodeBlock>
 				);
 				// An artifact block is typed JSON drawn as a card; one that is not
 				// valid (or still streaming in) never replaces the message's text.

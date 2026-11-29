@@ -3361,3 +3361,37 @@ button.helper-card:hover {
 	opacity: 0.6;
 	cursor: not-allowed;
 }
+
+/* Copy a finished reply: shown on hover or keyboard focus, always on touch. */
+.session-message-actions {
+	display: flex;
+	margin-top: 4px;
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+.session-message:hover .session-message-actions,
+.session-message-actions:focus-within {
+	opacity: 1;
+}
+@media (hover: none) {
+	.session-message-actions {
+		opacity: 1;
+	}
+}
+.session-message-copy {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted-foreground, rgb(128 128 128));
+	cursor: pointer;
+}
+.session-message-copy:hover,
+.session-message-copy:focus-visible {
+	background: rgba(255, 255, 255, 0.08);
+	color: inherit;
+}

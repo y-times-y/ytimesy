@@ -54,12 +54,17 @@ export function ReplyMarkdown({
 				// biome-ignore lint/security/noDangerouslySetInnerHtml: the server's own render of this reply, read back from the page.
 				dangerouslySetInnerHTML={{ __html: adopted.html as string }}
 				onClick={(event) => {
-					const button =
-						event.target instanceof Element
-							? event.target.closest<HTMLElement>(
-									"button.session-file-open[data-path]",
-								)
-							: null;
+					if (!(event.target instanceof Element)) return;
+					const copy = event.target.closest<HTMLButtonElement>(
+						'button[data-streamdown="code-block-copy-button"]',
+					);
+					if (copy) {
+						copyAdoptedCodeBlock(copy);
+						return;
+					}
+					const button = event.target.closest<HTMLElement>(
+						"button.session-file-open[data-path]",
+					);
 					if (button?.dataset.path) onOpenFile?.(button.dataset.path);
 				}}
 			/>
@@ -94,6 +99,32 @@ export function settledMarkdownAdoptable(
 		!mentions?.agents?.length &&
 		!/```\s*mermaid/i.test(text) &&
 		!hasArtifactFence(text)
+	);
+}
+
+/** The code of the block a copy button sits in (its body's text). */
+export function adoptedCodeBlockText(button: Element): string | null {
+	const body = button
+		.closest('[data-streamdown="code-block"]')
+		?.querySelector('[data-streamdown="code-block-body"]');
+	return body?.textContent ?? null;
+}
+
+/**
+ * An adopted (server HTML) code block's copy button has no React handler:
+ * the delegated click copies the block's code here.
+ */
+function copyAdoptedCodeBlock(button: HTMLButtonElement) {
+	const code = adoptedCodeBlockText(button);
+	if (code === null) return;
+	navigator.clipboard.writeText(code).then(
+		() => {
+			button.title = "Copied";
+			setTimeout(() => {
+				button.title = "Copy code";
+			}, 1500);
+		},
+		() => {},
 	);
 }
 

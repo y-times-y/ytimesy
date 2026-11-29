@@ -245,3 +245,49 @@ describe("the hub's last turn status of a chat", () => {
 		expect(store.turnStatus("b")).toBeUndefined();
 	});
 });
+
+describe("the store's live link and notice", () => {
+	const message = (full: boolean) => ({
+		type: "state" as const,
+		...(full ? { full: true as const } : {}),
+		chats: {},
+		signals: {},
+	});
+	it("a hub message, a reopened socket or a successful request clears the notice after a drop", () => {
+		for (const signal of ["message", "open", "http"] as const) {
+			const store = createUserHubStore();
+			store.setOpen(true, 1_000);
+			store.setOpen(false, 2_000);
+			expect(store.notice(9_000)).toEqual({ kind: "reconnecting" });
+			if (signal === "message") store.receive(message(false), 9_500);
+			else if (signal === "open") store.setOpen(true, 9_500);
+			else store.noteHttpOk(9_500);
+			expect(store.notice(20_000)).toBeNull();
+		}
+	});
+	it("says nothing for a short blip", () => {
+		const store = createUserHubStore();
+		store.setOpen(true, 1_000);
+		store.setOpen(false, 2_000);
+		expect(store.notice(3_000)).toBeNull();
+	});
+	it("a hub reporting another build is the update prompt, not Reconnecting", () => {
+		const store = createUserHubStore();
+		store.setOpen(true, 1_000);
+		store.receive(
+			{ ...message(true), build: "a-newer-build" },
+			1_100,
+			"this-build",
+		);
+		expect(store.notice(1_200)).toEqual({ kind: "update" });
+	});
+	it("retry now asks the connection to try at once", () => {
+		const store = createUserHubStore();
+		let tries = 0;
+		store.setRetry(() => {
+			tries++;
+		});
+		store.retryNow();
+		expect(tries).toBe(1);
+	});
+});

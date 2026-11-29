@@ -418,11 +418,30 @@ function deployedSecretNames(config: string[]): string[] {
 }
 
 // Who uploads the Workers: "alchemy" (the infra/alchemy Cloudflare stack,
-// through scripts/infra.ts) or, until its first production apply is
-// verified, "wrangler". docs/infrastructure-as-code.md has the rollout.
+// through scripts/infra.ts), the default since production was adopted on
+// 2026-11-24: Cloudflare now refuses a wrangler upload of the edge, whose
+// Durable Objects the stack declares. YTIMESY_DEPLOY_ENGINE=wrangler keeps
+// the old path for development. docs/infrastructure-as-code.md has the rollout.
 const deployEngine =
-	process.env.YTIMESY_DEPLOY_ENGINE === "alchemy" ? "alchemy" : "wrangler";
+	process.env.YTIMESY_DEPLOY_ENGINE === "wrangler" ? "wrangler" : "alchemy";
 console.log(`Workers upload with ${deployEngine}.`);
+// Fail before the build, not after it, when the stack's package is missing.
+if (
+	deployEngine === "alchemy" &&
+	!existsSync(
+		join(
+			import.meta.dirname,
+			"..",
+			"infra",
+			"alchemy",
+			"node_modules",
+			"alchemy",
+		),
+	)
+)
+	throw new Error(
+		"Install the infra package first: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile",
+	);
 
 // One production deploy at a time (scripts/deploy-lock.ts).
 if (!preflightOnly) {

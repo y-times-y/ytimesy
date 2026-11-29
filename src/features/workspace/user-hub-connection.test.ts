@@ -5,10 +5,8 @@ import type { SessionTurnStatus } from "#/domain/session-item";
 import { hubStateMessage, USER_HUB_PING_MS } from "#/domain/user-hub";
 import {
 	backgroundTurnPollIntervalMs,
-	HUB_FAILURES_BEFORE_POLLING,
 	HUB_PROBE_AFTER_AWAY_MS,
 	HUB_PROBE_REPLY_MS,
-	HUB_RETRY_AFTER_GIVE_UP_MS,
 	hubReadsToMake,
 	openUserHub,
 } from "./user-hub-connection";
@@ -218,23 +216,17 @@ describe("openUserHub", () => {
 		expect(events.slice(3)).toEqual(["open", "state:full"]);
 	});
 
-	it("after sockets in a row that never delivered it retries slowly instead of giving up for the page", () => {
+	it("never gives up: after any number of failed sockets it keeps retrying with backoff (at most 30 s apart)", () => {
 		const { sockets } = harness();
-		for (let index = 0; index < HUB_FAILURES_BEFORE_POLLING; index++) {
-			sockets[index].onclose?.({ code: 1006 });
-			vi.advanceTimersByTime(20_000);
+		for (let index = 0; index < 12; index++) {
+			sockets[index]?.onclose?.({ code: 1006 });
+			// The longest wait is the 30 s cap plus a quarter of jitter.
+			vi.advanceTimersByTime(38_000);
 		}
-		// Quiet while polling covers the gap (a deploy restart, a refused socket)...
-		expect(sockets).toHaveLength(HUB_FAILURES_BEFORE_POLLING);
-		// ...then one more try, and on, for as long as the page is open.
-		vi.advanceTimersByTime(HUB_RETRY_AFTER_GIVE_UP_MS);
-		expect(sockets).toHaveLength(HUB_FAILURES_BEFORE_POLLING + 1);
-		sockets[HUB_FAILURES_BEFORE_POLLING].onmessage?.({
-			data: hubStateMessage({}, true),
-		});
+		expect(sockets.length).toBeGreaterThanOrEqual(12);
 	});
 
-	it("a slow retry waiting is done at once when the person comes back", () => {
+	it("retries at once when the person comes back (visible, focus, online), however briefly they were away", () => {
 		const sockets: FakeSocket[] = [];
 		let wake: (awayMs: number) => void = () => {};
 		openUserHub({
@@ -252,12 +244,33 @@ describe("openUserHub", () => {
 				return () => {};
 			},
 		});
-		for (let index = 0; index < HUB_FAILURES_BEFORE_POLLING; index++) {
-			sockets[index].onclose?.({ code: 1006 });
-			vi.advanceTimersByTime(20_000);
+		for (let index = 0; index < 4; index++) {
+			sockets[index]?.onclose?.({ code: 1006 });
+			vi.advanceTimersByTime(35_000);
 		}
-		wake(Number.POSITIVE_INFINITY);
-		expect(sockets).toHaveLength(HUB_FAILURES_BEFORE_POLLING + 1);
+		const before = sockets.length;
+		sockets[before - 1]?.onclose?.({ code: 1006 });
+		wake(500);
+		expect(sockets).toHaveLength(before + 1);
+	});
+
+	it("'Retry now' connects at once and starts the backoff over", () => {
+		const sockets: FakeSocket[] = [];
+		const close = openUserHub({
+			location,
+			createSocket: () => {
+				const socket = new FakeSocket();
+				sockets.push(socket);
+				return socket;
+			},
+			onState: () => {},
+			onOpen: () => {},
+			onDrop: () => {},
+		});
+		sockets[0]?.onclose?.({ code: 1006 });
+		expect(sockets).toHaveLength(1);
+		close.retryNow();
+		expect(sockets).toHaveLength(2);
 	});
 
 	it("stops when the server does not offer it", () => {
