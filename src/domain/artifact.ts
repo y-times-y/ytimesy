@@ -222,6 +222,20 @@ export function hasArtifactFence(markdown: string): boolean {
 	return /^[ \t]*(?:`{3,}|~{3,})[ \t]*artifact\b/im.test(markdown);
 }
 
+/**
+ * Makes a block whose JSON sits on the tag line a normal fence: the body
+ * moves to the next line and a closing fence at the end of that line gets its
+ * own line. Without it Markdown reads such a block as an empty code block.
+ */
+export function normalizeArtifactFences(markdown: string): string {
+	if (!markdown.includes("artifact")) return markdown;
+	return markdown.replace(
+		/^([ \t]*)(`{3,}|~{3,})[ \t]*artifact[ \t]*(\{[^\n]*?)[ \t]*(\2)?[ \t]*$/gim,
+		(_all, indent: string, fence: string, body: string, closing?: string) =>
+			`${indent}${fence}artifact\n${indent}${body}${closing ? `\n${indent}${fence}` : ""}`,
+	);
+}
+
 export const artifactKind = (artifact: Artifact): string =>
 	artifact.type === "html"
 		? "HTML"
@@ -229,13 +243,17 @@ export const artifactKind = (artifact: Artifact): string =>
 			? "Dashboard"
 			: artifact.type[0].toUpperCase() + artifact.type.slice(1);
 
+/** The one rule that keeps artifacts and canvases apart; every route's guidance carries it. */
+export const ARTIFACT_VS_CANVAS =
+	"Use an inline artifact (a fenced artifact block) for tables, charts, timelines, checklists and small visuals that belong in the message; use a canvas only for a standalone document or page (a report, a mockup, a long design) that the user will open in the canvas panel. Never put a table or chart into a canvas just to show it, and never call an artifact a canvas.";
+
 /** The few lines of system guidance every runner gets. */
 export function artifactInstructions(): string {
-	return `Artifacts: the default way to show anything visual that fits in a message (a chart, stat card, table, timeline, checklist, small diagram) is a rich card in your reply: a fenced block whose language is artifact and whose body is one JSON object. Use it instead of a canvas; a canvas is only for a large standalone page or document, or when the person asks for one. Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "draw how a request flows" is one "html" artifact with a small inline SVG diagram; "a landing page mockup" is a canvas, not an artifact. Example block:
+	return `Artifacts: ${ARTIFACT_VS_CANVAS} An artifact is a fenced block whose language is artifact and whose body is one JSON object: the \`\`\`artifact tag alone on its line, the JSON on the next lines, the closing \`\`\` on its own line (never all on one line). Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "draw how a request flows" is one "html" artifact with a small inline SVG diagram. Example block:
 \`\`\`artifact
 {"type":"dashboard","title":"Launch, first 5 hours","stats":[{"label":"Views","value":2436},{"label":"Visitors","value":70}],"tabs":[{"name":"Traffic","type":"bar","x":["0h","1h","2h"],"series":[{"name":"Views","y":[210,640,590]}]},{"name":"Pages","type":"table","columns":["Page","Visitors"],"rows":[["/",41],["/docs",17]]}]}
 \`\`\`
-Types: "stat" (stats: label, value, optional delta and note; at most ${ARTIFACT_LIMITS.stats}), "bar" and "line" (x labels and series of name and y numbers, one y per x; at most ${ARTIFACT_LIMITS.series} series and ${ARTIFACT_LIMITS.points} points), "table" (columns and rows of text, numbers or null; at most ${ARTIFACT_LIMITS.columns} columns and ${ARTIFACT_LIMITS.rows} rows), "timeline" (events: label, optional at, detail and status done, active or todo), "checklist" (items: text, optional done), "dashboard" (optional stats and 1 to ${ARTIFACT_LIMITS.tabs} tabs, each a stat, bar, line, table, timeline or checklist panel with a name), and "html" (a title and one self-contained HTML document in html, up to ${Math.round(ARTIFACT_HTML_LIMIT / 1000)} KB, for diagrams and anything else the others cannot show; it runs sandboxed with no network, so inline all CSS, script and data). Add a short "title". Use real numbers only, never invented ones; write plain text, not Markdown or HTML, in every field except html. One per answer, not for decoration, and still say the conclusion in a sentence. The block must be complete valid JSON with no comments; a card that does not parse shows as code. A typed spec is at most ${Math.round(ARTIFACT_SPEC_LIMIT / 1000)} KB.`;
+Types: "stat" (stats: label, value, optional delta and note; at most ${ARTIFACT_LIMITS.stats}), "bar" and "line" (x labels and series of name and y numbers, one y per x; at most ${ARTIFACT_LIMITS.series} series and ${ARTIFACT_LIMITS.points} points), "table" (columns and rows of text, numbers or null; at most ${ARTIFACT_LIMITS.columns} columns and ${ARTIFACT_LIMITS.rows} rows), "timeline" (events: label, optional at, detail and status done, active or todo), "checklist" (items: text, optional done), "dashboard" (optional stats and 1 to ${ARTIFACT_LIMITS.tabs} tabs, each a stat, bar, line, table, timeline or checklist panel with a name), and "html" (a title and one self-contained HTML document in html, up to ${Math.round(ARTIFACT_HTML_LIMIT / 1000)} KB, for diagrams and anything else the others cannot show; it runs sandboxed with no network, so inline all CSS, script and data). Add a short "title". Use real numbers only, never invented ones; write plain text, not Markdown or HTML, in every field except html. One per answer, not for decoration, and still say the conclusion in a sentence. The JSON must be complete, with no comments; one that does not parse shows as code. A typed spec is at most ${Math.round(ARTIFACT_SPEC_LIMIT / 1000)} KB.`;
 }
 
 /* ---------- chart geometry (shared by the chat and the image export) ---------- */
@@ -693,52 +711,4 @@ export function artifactText(artifact: Artifact): string {
 		for (const tab of artifact.tabs) out.push(tab.name, ...panelText(tab), "");
 	} else out.push(...panelText(artifact));
 	return out.join("\n").trim();
-}
-
-function panelHtml(panel: ArtifactPanel | ArtifactTab): string {
-	switch (panel.type) {
-		case "table":
-			return `<table><thead><tr>${panel.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${panel.rows
-				.map(
-					(row) =>
-						`<tr>${panel.columns
-							.map((_, i) => {
-								const cell = row[i] ?? null;
-								return `<td${typeof cell === "number" ? ' class="n"' : ""}>${esc(cellText(cell))}</td>`;
-							})
-							.join("")}</tr>`,
-				)
-				.join("")}</tbody></table>`;
-		case "bar":
-		case "line":
-			// A chart is a drawing; its numbers follow as text.
-			return `${artifactSvg(panel)}<pre>${esc(panelText(panel).join("\n"))}</pre>`;
-		default:
-			return `<ul>${panelText(panel)
-				.map((line) => `<li>${esc(line)}</li>`)
-				.join("")}</ul>`;
-	}
-}
-
-/**
- * What the canvas panel shows for an expanded artifact: an HTML card's own
- * markup (the panel's frame sandboxes it), or a static page of real,
- * selectable text (charts are drawn, with their numbers as text below),
- * with no script and nothing to load.
- */
-export function artifactDocument(artifact: Artifact): string {
-	if (artifact.type === "html") return artifact.html;
-	const heading = artifact.title || artifactKind(artifact);
-	const sections =
-		artifact.type === "dashboard"
-			? [
-					...(artifact.stats?.length
-						? [panelHtml({ type: "stat", stats: artifact.stats })]
-						: []),
-					...artifact.tabs.map(
-						(tab) => `<h2>${esc(tab.name)}</h2>${panelHtml(tab)}`,
-					),
-				]
-			: [panelHtml(artifact)];
-	return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(heading)}</title><style>body{margin:0;padding:24px;background:#080808;color:#ededed;font:14px/1.5 Inter,system-ui,sans-serif}main{max-width:960px;margin:0 auto}h1{font-size:18px}h2{font-size:14px;color:#939393;margin:24px 0 8px}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid #ffffff1f;overflow-wrap:break-word}th{color:#939393;font-weight:500}td.n{text-align:right}ul{padding-left:20px}pre{color:#939393;white-space:pre-wrap}svg{display:block;width:100%;height:auto}</style></head><body><main><h1>${esc(heading)}</h1>${sections.join("")}</main></body></html>`;
 }
