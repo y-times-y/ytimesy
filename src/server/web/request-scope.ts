@@ -104,7 +104,7 @@ export function withWebRequestScope(
 						),
 				),
 			null,
-			{ timeQueries: traced },
+			{ timeQueries: traced, pool: "interactive" },
 		);
 		work.catch((error) => {
 			if (!responded) fail(error);
