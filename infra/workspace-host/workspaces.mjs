@@ -1,0 +1,586 @@
+// Workspaces as Docker containers: every docker call goes through `docker`
+// (argv only, never a shell string). Where a step must run a script inside the
+// container, the script is a constant and user input reaches it only as
+// positional arguments ($1, $2, …) or on stdin. Secrets (git tokens, exec env)
+// travel on stdin, so they never appear in a process list or on disk.
+import { spawn } from "node:child_process";
+import { posix } from "node:path";
+
+export const WORKSPACE_ROOT = "/workspace";
+export const BASE_IMAGE_TAG = "ytimesy-workspace:base";
+export const WORKSPACE_USER = "agent";
+export const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+export const MAX_EXEC_MS = 900_000;
+export const DEFAULT_EXEC_MS = 120_000;
+export const MAX_FILE_BYTES = 32 * 1024 * 1024;
+/** The default workspace (2 vCPU, 8 GiB) that capacity is counted in. */
+export const DEFAULT_WORKSPACE = { cpu: 2, memoryMiB: 8192 };
+const CONTAINER_PREFIX = "ytimesy-ws-";
+const FORK_IMAGE_REPOSITORY = "ytimesy-workspace-fork";
+const LABEL_ID = "ytimesy.workspace";
+const LABEL_CPU = "ytimesy.cpu";
+const LABEL_MEMORY = "ytimesy.memory-mib";
+const LABEL_DISK = "ytimesy.disk-mib";
+const LABEL_FORK_IMAGE = "ytimesy.fork-image";
+const BOT_NAME = "ytimesy-agent[bot]";
+const BOT_EMAIL = "328807657+ytimesy-agent[bot]@users.noreply.github.com";
+
+export class WorkspaceError extends Error {
+	constructor(status, message) {
+		super(message);
+		this.status = status;
+	}
+}
+
+const invalid = (message) => new WorkspaceError(400, message);
+
+export function isWorkspaceId(id) {
+	return typeof id === "string" && /^[a-z0-9-]{8,64}$/.test(id);
+}
+
+/** The absolute path inside /workspace that `path` names, or null when it escapes it. */
+export function workspacePath(path) {
+	if (typeof path !== "string" || path.length === 0 || path.length > 4096 || path.includes("\0")) return null;
+	const full = posix.resolve(WORKSPACE_ROOT, path);
+	return full === WORKSPACE_ROOT || full.startsWith(`${WORKSPACE_ROOT}/`) ? full : null;
+}
+
+export function containerName(id) {
+	return `${CONTAINER_PREFIX}${id}`;
+}
+
+export function forkImageName(newId) {
+	return `${FORK_IMAGE_REPOSITORY}:${newId}`;
+}
+
+/** floor(host memory × 2 / a default workspace's memory): memory is overcommitted 2:1. */
+export function defaultCapacity(totalMemoryBytes) {
+	return Math.floor((totalMemoryBytes * 2) / (DEFAULT_WORKSPACE.memoryMiB * 1024 * 1024));
+}
+
+const isGitUrl = (url) => typeof url === "string" && url.length <= 2048 && /^(https:\/\/|file:\/\/\/)[^\s\0]+$/.test(url);
+const isGitRef = (ref) =>
+	typeof ref === "string" && /^(?!-)[A-Za-z0-9._/-]{1,255}$/.test(ref) && !ref.includes("..") && !ref.includes("//");
+const isToken = (token) => typeof token === "string" && token.length > 0 && token.length <= 4096 && !/[\0\r\n]/.test(token);
+const isImage = (image) => typeof image === "string" && /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/.test(image);
+const isEnvName = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+const positiveInteger = (value, max) => Number.isInteger(value) && value > 0 && value <= max;
+
+/** A create request checked against the protocol; throws a 400 on anything else. */
+export function parseCreateRequest(body) {
+	const { id, cpu, memoryMiB, diskMiB, image, checkout } = body ?? {};
+	if (!isWorkspaceId(id)) throw invalid("id must match ^[a-z0-9-]{8,64}$");
+	if (typeof cpu !== "number" || !(cpu > 0 && cpu <= 64)) throw invalid("cpu must be a number in (0, 64]");
+	if (!positiveInteger(memoryMiB, 262_144) || memoryMiB < 256) throw invalid("memoryMiB must be an integer in [256, 262144]");
+	if (!positiveInteger(diskMiB, 4_194_304)) throw invalid("diskMiB must be a positive integer");
+	if (image !== undefined && !isImage(image)) throw invalid("image is not a valid image reference");
+	if (checkout !== undefined) {
+		if (!checkout || typeof checkout !== "object") throw invalid("checkout must be an object");
+		if (!isGitUrl(checkout.url)) throw invalid("checkout.url must be an https:// or file:/// URL");
+		if (!isGitRef(checkout.ref)) throw invalid("checkout.ref is not a valid ref");
+		if (checkout.token !== undefined && !isToken(checkout.token)) throw invalid("checkout.token is not valid");
+		if (checkout.wipRef !== undefined && !isGitRef(checkout.wipRef)) throw invalid("checkout.wipRef is not a valid ref");
+	}
+	return {
+		id,
+		cpu,
+		memoryMiB,
+		diskMiB,
+		image,
+		checkout: checkout && { url: checkout.url, ref: checkout.ref, token: checkout.token, wipRef: checkout.wipRef },
+	};
+}
+
+export function parseExecRequest(body) {
+	const { command, cwd, timeoutMs = DEFAULT_EXEC_MS, env = {} } = body ?? {};
+	if (typeof command !== "string" || command.length === 0 || command.includes("\0")) throw invalid("command must be a non-empty string");
+	const directory = cwd === undefined ? WORKSPACE_ROOT : workspacePath(cwd);
+	if (!directory) throw invalid("cwd must stay inside /workspace");
+	if (!positiveInteger(timeoutMs, MAX_EXEC_MS)) throw invalid(`timeoutMs must be an integer in [1, ${MAX_EXEC_MS}]`);
+	if (!env || typeof env !== "object" || Array.isArray(env)) throw invalid("env must be an object");
+	for (const [name, value] of Object.entries(env)) {
+		if (!isEnvName(name) || typeof value !== "string" || value.includes("\0")) throw invalid(`env ${name} is not valid`);
+	}
+	return { command, cwd: directory, timeoutMs, env };
+}
+
+export function parseWriteRequest(body) {
+	const path = workspacePath(body?.path);
+	if (!path || path === WORKSPACE_ROOT) throw invalid("path must name a file inside /workspace");
+	if (typeof body.base64 !== "string") throw invalid("base64 must be a string");
+	const mode = body.mode;
+	if (mode !== undefined && !(Number.isInteger(mode) && mode >= 0 && mode <= 0o7777)) throw invalid("mode must be an integer in [0, 0o7777]");
+	const bytes = Buffer.from(body.base64, "base64");
+	if (bytes.length > MAX_FILE_BYTES) throw new WorkspaceError(413, "file too large");
+	return { path, bytes, mode };
+}
+
+export function parseReadRequest(body) {
+	const path = workspacePath(body?.path);
+	if (!path) throw invalid("path must stay inside /workspace");
+	return { path };
+}
+
+export function parseCheckpointRequest(body) {
+	const { remote, ref, token, message = "ytimesy checkpoint" } = body ?? {};
+	if (!isGitUrl(remote)) throw invalid("remote must be an https:// or file:/// URL");
+	if (!isGitRef(ref) || !ref.startsWith("refs/")) throw invalid("ref must be a full ref under refs/");
+	if (token !== undefined && !isToken(token)) throw invalid("token is not valid");
+	if (typeof message !== "string" || message.length === 0 || message.length > 4096 || message.includes("\0")) throw invalid("message is not valid");
+	return { remote, ref, token, message };
+}
+
+/** NUL-separated NAME=value pairs: the in-container scripts export them before running anything. */
+export function envOnStdin(env) {
+	return Buffer.from(Object.entries(env).map(([name, value]) => `${name}=${value}\0`).join(""), "utf8");
+}
+
+/** Git settings that send `token` with this one git command only (never stored in .git/config). */
+export function gitTokenEnv(token) {
+	if (!token) return {};
+	const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+	return { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}` };
+}
+
+const READ_STDIN_ENV = `while IFS= read -r -d '' pair; do export "$pair"; done`;
+
+const EXEC_SCRIPT = `${READ_STDIN_ENV}; cd -- "$2" || exit 1; exec bash -lc "$1"`;
+
+const CHECKOUT_SCRIPT = `set -euo pipefail
+url=$1; ref=$2; wip=$3
+${READ_STDIN_ENV}
+export GIT_TERMINAL_PROMPT=0
+cd ${WORKSPACE_ROOT}
+if [ ! -d .git ]; then
+	git -c init.defaultBranch=ytimesy-checkout init -q
+	git remote add origin "$url"
+fi
+git fetch -q origin
+if git rev-parse -q --verify "refs/remotes/origin/$ref" >/dev/null; then
+	git checkout -q -B "$ref" "refs/remotes/origin/$ref"
+	git branch -q --set-upstream-to="origin/$ref" "$ref"
+else
+	git fetch -q origin "$ref"
+	git checkout -q --detach FETCH_HEAD
+fi
+if [ -n "$wip" ]; then
+	git fetch -q origin "$wip"
+	git restore -q --source=FETCH_HEAD --worktree -- .
+fi`;
+
+// A scratch index seeded from the user's index: the user's branch, HEAD and
+// index stay as they were, and only the pushed ref learns the new commit.
+const CHECKPOINT_SCRIPT = `set -euo pipefail
+remote=$1; ref=$2; message=$3
+${READ_STDIN_ENV}
+export GIT_TERMINAL_PROMPT=0
+cd ${WORKSPACE_ROOT}
+git_dir=$(git rev-parse --absolute-git-dir)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+export GIT_INDEX_FILE="$scratch/index"
+if [ -f "$git_dir/index" ]; then cp "$git_dir/index" "$GIT_INDEX_FILE"; fi
+head=$(git rev-parse -q --verify 'HEAD^{commit}' || true)
+git add -A
+tree=$(git write-tree)
+if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then exit 0; fi
+export GIT_AUTHOR_NAME="$(git config user.name || echo '${BOT_NAME}')"
+export GIT_AUTHOR_EMAIL="$(git config user.email || echo '${BOT_EMAIL}')"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+if [ -n "$head" ]; then
+	commit=$(git commit-tree "$tree" -p "$head" -m "$message")
+else
+	commit=$(git commit-tree "$tree" -m "$message")
+fi
+echo "commit $commit"
+git push -q "$remote" "+$commit:$ref"
+echo pushed`;
+
+const READ_SCRIPT = `[ -f "$1" ] || exit 3
+exec cat -- "$1"`;
+
+const WRITE_SCRIPT = `set -euo pipefail
+mkdir -p -- "$(dirname -- "$1")"
+cat > "$1"
+if [ -n "$2" ]; then chmod -- "$2" "$1"; fi`;
+
+export function createArgs({ id, cpu, memoryMiB, diskMiB, image, runtime, diskQuota = false }, forkImage) {
+	return [
+		"run",
+		"--detach",
+		"--name",
+		containerName(id),
+		"--label",
+		`${LABEL_ID}=${id}`,
+		"--label",
+		`${LABEL_CPU}=${cpu}`,
+		"--label",
+		`${LABEL_MEMORY}=${memoryMiB}`,
+		"--label",
+		`${LABEL_DISK}=${diskMiB}`,
+		...(forkImage ? ["--label", `${LABEL_FORK_IMAGE}=${forkImage}`] : []),
+		`--runtime=${runtime}`,
+		`--cpus=${cpu}`,
+		`--memory=${memoryMiB}m`,
+		// Swap would let a workspace exceed its memory share of the host.
+		`--memory-swap=${memoryMiB}m`,
+		"--pids-limit=8192",
+		...(diskQuota ? ["--storage-opt", `size=${diskMiB}m`] : []),
+		"--restart=unless-stopped",
+		"--init",
+		"--hostname=workspace",
+		`--workdir=${WORKSPACE_ROOT}`,
+		"--",
+		image,
+		"sleep",
+		"infinity",
+	];
+}
+
+/**
+ * `timeout` runs inside the container, so a timed-out command dies there too,
+ * not only the docker CLI. The script changes into `cwd` itself so a missing
+ * directory is an ordinary failed command, not a Docker error.
+ */
+export function execArgs(id, { command, cwd, timeoutMs }) {
+	return [
+		"exec",
+		"--interactive",
+		"--user",
+		WORKSPACE_USER,
+		"--workdir",
+		WORKSPACE_ROOT,
+		containerName(id),
+		"timeout",
+		"--kill-after=5",
+		`${timeoutMs / 1000}s`,
+		"bash",
+		"-c",
+		EXEC_SCRIPT,
+		"workspace-exec",
+		command,
+		cwd,
+	];
+}
+
+const scriptArgs = (id, user, script, ...args) => [
+	"exec",
+	"--interactive",
+	"--user",
+	user,
+	containerName(id),
+	"bash",
+	"-c",
+	script,
+	"workspace-script",
+	...args,
+];
+
+export const prepareRootArgs = (id) => [
+	"exec",
+	"--user",
+	"0",
+	containerName(id),
+	"install",
+	"-d",
+	"-o",
+	WORKSPACE_USER,
+	"-g",
+	WORKSPACE_USER,
+	WORKSPACE_ROOT,
+];
+export const checkoutArgs = (id, { url, ref, wipRef }) => scriptArgs(id, WORKSPACE_USER, CHECKOUT_SCRIPT, url, ref, wipRef ?? "");
+export const checkpointArgs = (id, { remote, ref, message }) => scriptArgs(id, WORKSPACE_USER, CHECKPOINT_SCRIPT, remote, ref, message);
+export const readArgs = (id, path) => scriptArgs(id, WORKSPACE_USER, READ_SCRIPT, path);
+export const writeArgs = (id, path, mode) =>
+	scriptArgs(id, WORKSPACE_USER, WRITE_SCRIPT, path, mode === undefined ? "" : mode.toString(8).padStart(4, "0"));
+export const pauseArgs = (id) => ["pause", containerName(id)];
+export const unpauseArgs = (id) => ["unpause", containerName(id)];
+export const startArgs = (id) => ["start", containerName(id)];
+export const removeArgs = (id) => ["rm", "--force", "--volumes", containerName(id)];
+export const inspectArgs = (id) => ["container", "inspect", "--", containerName(id)];
+/** A paused parent is already frozen; only a running one needs pausing for a consistent copy. */
+export const forkCommitArgs = (id, newId, pauseFirst = true) => ["commit", `--pause=${pauseFirst}`, containerName(id), forkImageName(newId)];
+export const listArgs = () => ["ps", "--all", "--filter", `label=${LABEL_ID}`, "--format", `{{.Label "${LABEL_ID}"}}`];
+
+/**
+ * Runs the docker CLI with an argv array (shell: false). Output beyond
+ * `maxOutput` bytes is dropped and flagged, never a reason to kill the command.
+ * The CLI sees only the host's PATH and Docker settings.
+ */
+export function dockerCli(args, { input, timeoutMs = 10 * 60_000, maxOutput = MAX_OUTPUT_BYTES } = {}) {
+	return new Promise((resolve) => {
+		const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/root" };
+		for (const name of ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"]) if (process.env[name]) env[name] = process.env[name];
+		const child = spawn("docker", args, { shell: false, env, stdio: ["pipe", "pipe", "pipe"] });
+		const collect = () => ({ chunks: [], size: 0, truncated: false });
+		const out = collect();
+		const err = collect();
+		const take = (sink) => (chunk) => {
+			const room = maxOutput - sink.size;
+			if (room <= 0) return void (sink.truncated = true);
+			if (chunk.length > room) sink.truncated = true;
+			const kept = chunk.length > room ? chunk.subarray(0, room) : chunk;
+			sink.chunks.push(kept);
+			sink.size += kept.length;
+		};
+		child.stdout.on("data", take(out));
+		child.stderr.on("data", take(err));
+		let killed = false;
+		const timer = setTimeout(() => {
+			killed = true;
+			child.kill("SIGKILL");
+		}, timeoutMs);
+		const finish = (exitCode, signal, failure) => {
+			clearTimeout(timer);
+			resolve({
+				stdout: Buffer.concat(out.chunks),
+				stderr: failure ? Buffer.from(String(failure)) : Buffer.concat(err.chunks),
+				exitCode,
+				signal,
+				killed,
+				truncated: out.truncated || err.truncated,
+				stdoutTruncated: out.truncated,
+				stderrTruncated: err.truncated,
+			});
+		};
+		child.once("error", (error) => finish(127, null, `docker could not start (${error.code ?? error.message})`));
+		child.once("close", (code, signal) => finish(code, signal));
+		child.stdin.on("error", () => {});
+		child.stdin.end(input ?? Buffer.alloc(0));
+	});
+}
+
+export async function detectRuntime(docker) {
+	const result = await docker(["info", "--format", "{{json .Runtimes}}"], { timeoutMs: 30_000 });
+	if (result.exitCode !== 0) throw new Error(`docker info failed: ${result.stderr.toString().trim()}`);
+	return Object.hasOwn(JSON.parse(result.stdout.toString() || "{}"), "runsc") ? "runsc" : "runc";
+}
+
+/** Builds ytimesy-workspace:base from the Dockerfile in `directory` unless it is already there. */
+export async function ensureBaseImage(docker, { directory, baseImage = "ubuntu:24.04" }) {
+	if ((await docker(["image", "inspect", "--", BASE_IMAGE_TAG], { timeoutMs: 30_000 })).exitCode === 0) return { built: false };
+	const result = await docker(["build", "--build-arg", `BASE_IMAGE=${baseImage}`, "--tag", BASE_IMAGE_TAG, "--", directory], {
+		timeoutMs: 30 * 60_000,
+	});
+	if (result.exitCode !== 0) throw new Error(`docker build failed: ${result.stderr.toString().slice(-2000)}`);
+	return { built: true };
+}
+
+const failure = (step, result) =>
+	new WorkspaceError(result.exitCode === 127 ? 503 : 500, `${step} failed: ${result.stderr.toString().trim().slice(-1000) || `exit ${result.exitCode}`}`);
+
+/** Every workspace on this host; `docker` is dockerCli or a test double with the same answers. */
+export function createWorkspaces({ docker = dockerCli, runtime, capacity, image = BASE_IMAGE_TAG, diskQuota = false }) {
+	const creating = new Map();
+	/** Last checkpoint target per workspace, memory only, for the shutdown checkpoint. */
+	const checkpointTargets = new Map();
+
+	const inspect = async (id) => {
+		const result = await docker(inspectArgs(id), { timeoutMs: 30_000 });
+		if (result.exitCode !== 0) {
+			if (/no such (container|object)/i.test(result.stderr.toString())) return null;
+			throw failure("docker inspect", result);
+		}
+		const [container] = JSON.parse(result.stdout.toString());
+		const labels = container.Config?.Labels ?? {};
+		return {
+			id,
+			paused: Boolean(container.State?.Paused),
+			running: Boolean(container.State?.Running),
+			cpu: Number(labels[LABEL_CPU]),
+			memoryMiB: Number(labels[LABEL_MEMORY]),
+			diskMiB: Number(labels[LABEL_DISK]),
+			forkImage: labels[LABEL_FORK_IMAGE] || null,
+		};
+	};
+
+	const run = async (step, args, options) => {
+		const result = await docker(args, options);
+		if (result.exitCode !== 0) throw failure(step, result);
+		return result;
+	};
+
+	const list = async () => {
+		const result = await run("docker ps", listArgs(), { timeoutMs: 30_000 });
+		return result.stdout.toString().split("\n").filter(isWorkspaceId);
+	};
+
+	/** Existing workspaces plus those being made, other than `except`. */
+	const usedSlots = async (except) => {
+		const existing = new Set(await list());
+		for (const id of creating.keys()) existing.add(id);
+		existing.delete(except);
+		return existing.size;
+	};
+
+	/** The workspace running again, whatever state it was left in; 404 when it does not exist. */
+	const ensureRunning = async (id) => {
+		const container = await inspect(id);
+		if (!container) throw new WorkspaceError(404, "workspace not found");
+		if (container.paused) await run("docker unpause", unpauseArgs(id), { timeoutMs: 60_000 });
+		else if (!container.running) await run("docker start", startArgs(id), { timeoutMs: 60_000 });
+		return container;
+	};
+
+	const claimSlot = async (id) => {
+		if ((await usedSlots(id)) >= capacity) throw new WorkspaceError(503, "host full");
+	};
+
+	/** One create (or fork) per id at a time; a second call for the same id waits for the first. */
+	const once = (id, start) => {
+		const pending = creating.get(id);
+		if (pending) return pending;
+		const promise = start().finally(() => creating.delete(id));
+		creating.set(id, promise);
+		return promise;
+	};
+
+	const startContainer = async (spec, forkImage) => {
+		await run("docker run", createArgs({ ...spec, runtime, diskQuota }, forkImage), { timeoutMs: 10 * 60_000 });
+		await run("workspace setup", prepareRootArgs(spec.id), { timeoutMs: 60_000 });
+	};
+
+	const create = async (spec) => {
+		if (await inspect(spec.id)) {
+			await ensureRunning(spec.id);
+			return { id: spec.id, state: "running" };
+		}
+		return once(spec.id, async () => {
+			await claimSlot(spec.id);
+			try {
+				await startContainer({ ...spec, image: spec.image ?? image });
+				if (spec.checkout) {
+					await run("checkout", checkoutArgs(spec.id, spec.checkout), {
+						input: envOnStdin(gitTokenEnv(spec.checkout.token)),
+						timeoutMs: 15 * 60_000,
+					});
+				}
+			} catch (error) {
+				// A half-made workspace would make the retried create look done.
+				await docker(removeArgs(spec.id), { timeoutMs: 60_000 });
+				throw error;
+			}
+			return { id: spec.id, state: "running" };
+		});
+	};
+
+	const exec = async (id, request) => {
+		await ensureRunning(id);
+		const started = Date.now();
+		const result = await docker(execArgs(id, request), {
+			input: envOnStdin(request.env),
+			timeoutMs: request.timeoutMs + 30_000,
+			maxOutput: MAX_OUTPUT_BYTES,
+		});
+		// `timeout` exits 124 (or 137 after --kill-after); a command exiting 124 on its own finishes early.
+		const timedOut = result.killed || ([124, 137].includes(result.exitCode) && Date.now() - started >= request.timeoutMs);
+		return {
+			stdout: result.stdout.toString("utf8"),
+			stderr: result.stderr.toString("utf8"),
+			exitCode: timedOut ? null : result.exitCode,
+			timedOut,
+			truncated: result.truncated,
+		};
+	};
+
+	const read = async (id, { path }) => {
+		await ensureRunning(id);
+		const result = await docker(readArgs(id, path), { timeoutMs: 120_000, maxOutput: MAX_FILE_BYTES });
+		if (result.exitCode === 3) return { base64: null };
+		if (result.exitCode !== 0) throw failure("read", result);
+		if (result.stdoutTruncated) throw new WorkspaceError(413, "file too large");
+		return { base64: result.stdout.toString("base64") };
+	};
+
+	const write = async (id, { path, bytes, mode }) => {
+		await ensureRunning(id);
+		await run("write", writeArgs(id, path, mode), { input: bytes, timeoutMs: 120_000 });
+		return { ok: true };
+	};
+
+	const checkpoint = async (id, target) => {
+		await ensureRunning(id);
+		checkpointTargets.set(id, target);
+		const result = await docker(checkpointArgs(id, target), {
+			input: envOnStdin(gitTokenEnv(target.token)),
+			timeoutMs: 10 * 60_000,
+		});
+		const commit = /^commit ([0-9a-f]{40,64})$/m.exec(result.stdout.toString())?.[1] ?? null;
+		if (result.exitCode !== 0 && !commit) throw failure("checkpoint", result);
+		return { commit, pushed: result.exitCode === 0 && /^pushed$/m.test(result.stdout.toString()) };
+	};
+
+	const pause = async (id) => {
+		const container = await inspect(id);
+		if (!container) throw new WorkspaceError(404, "workspace not found");
+		if (!container.running) await run("docker start", startArgs(id), { timeoutMs: 60_000 });
+		if (!container.paused) await run("docker pause", pauseArgs(id), { timeoutMs: 60_000 });
+		return { state: "paused" };
+	};
+
+	const resume = async (id) => {
+		await ensureRunning(id);
+		return { state: "running" };
+	};
+
+	const fork = async (id, newId) => {
+		if (await inspect(newId)) {
+			await ensureRunning(newId);
+			return { id: newId, state: "running" };
+		}
+		const source = await inspect(id);
+		if (!source) throw new WorkspaceError(404, "workspace not found");
+		return once(newId, async () => {
+			await claimSlot(newId);
+			const forkImage = forkImageName(newId);
+			try {
+				await run("docker commit", forkCommitArgs(id, newId, !source.paused), { timeoutMs: 30 * 60_000 });
+				await startContainer(
+					{ id: newId, cpu: source.cpu, memoryMiB: source.memoryMiB, diskMiB: source.diskMiB, image: forkImage },
+					forkImage,
+				);
+			} catch (error) {
+				await docker(removeArgs(newId), { timeoutMs: 60_000 });
+				await docker(["image", "rm", "--", forkImage], { timeoutMs: 60_000 });
+				throw error;
+			}
+			return { id: newId, state: "running" };
+		});
+	};
+
+	const remove = async (id) => {
+		const container = await inspect(id);
+		checkpointTargets.delete(id);
+		if (!container) return { ok: true };
+		await run("docker rm", removeArgs(id), { timeoutMs: 120_000 });
+		// A fork's image is used by that fork alone; a failure here only leaves disk behind.
+		if (container.forkImage) await docker(["image", "rm", "--", container.forkImage], { timeoutMs: 120_000 });
+		return { ok: true };
+	};
+
+	const describe = async (id) => {
+		const container = await inspect(id);
+		if (!container) return { id, state: "missing" };
+		return { id, state: container.running && !container.paused ? "running" : "paused", cpu: container.cpu, memoryMiB: container.memoryMiB };
+	};
+
+	const health = async () => {
+		const workspaces = await usedSlots();
+		return { workspaces, capacity, freeSlots: Math.max(0, capacity - workspaces), runtime };
+	};
+
+	/** Checkpoints every workspace that was given a remote; failures are reported, never thrown. */
+	const checkpointAll = async () =>
+		Promise.all(
+			[...checkpointTargets].map(async ([id, target]) => {
+				try {
+					return { id, ...(await checkpoint(id, target)) };
+				} catch (error) {
+					return { id, error: error.message };
+				}
+			}),
+		);
+
+	return { create, exec, read, write, checkpoint, pause, resume, fork, remove, describe, health, checkpointAll };
+}

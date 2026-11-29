@@ -1,0 +1,323 @@
+// Unit tests: signatures, validation and the docker command lines (docker mocked).
+// Run: node --test infra/workspace-host/server.test.mjs
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { once } from "node:events";
+import { describe, it } from "node:test";
+import { runnerSignedMaterial } from "../claude-runner-box/server.mjs";
+import { createWorkspaceHostServer, shutdownOnce, watchSpotInterruption } from "./server.mjs";
+import {
+	WORKSPACE_ROOT,
+	createArgs,
+	createWorkspaces,
+	defaultCapacity,
+	envOnStdin,
+	execArgs,
+	forkCommitArgs,
+	gitTokenEnv,
+	isWorkspaceId,
+	parseCheckpointRequest,
+	parseCreateRequest,
+	parseExecRequest,
+	parseWriteRequest,
+	pauseArgs,
+	workspacePath,
+} from "./workspaces.mjs";
+
+const keyPair = () => {
+	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+	return { publicKey: publicKey.export({ format: "der", type: "spki" }).toString("base64"), privateKey };
+};
+
+/** The edge's signing, as runnerRequestHeaders / runnerRequestEd25519Signature do it. */
+export function signedHeaders(privateKey, method, target, body, { now = Date.now(), nonce = randomBytes(16).toString("hex"), expiresIn = 300_000 } = {}) {
+	const expires = String(now + expiresIn);
+	const signature = sign(null, Buffer.from(runnerSignedMaterial(method, target, expires, nonce, body)), privateKey).toString("base64url");
+	return {
+		"x-ytimesy-delivery-expires": expires,
+		"x-ytimesy-runner-nonce": nonce,
+		"x-ytimesy-runner-signature-ed25519": signature,
+	};
+}
+
+const fakeWorkspaces = () => ({
+	health: async () => ({ workspaces: 0, capacity: 4, freeSlots: 4, runtime: "runc" }),
+	create: async (spec) => ({ id: spec.id, state: "running" }),
+	describe: async (id) => ({ id, state: "missing" }),
+	exec: async (_id, request) => ({ stdout: request.command, stderr: "", exitCode: 0, timedOut: false, truncated: false }),
+});
+
+async function withServer(publicKey, run, workspaces = fakeWorkspaces()) {
+	const server = createWorkspaceHostServer({ publicKey, workspaces, log: { error() {} } });
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const base = `http://127.0.0.1:${server.address().port}`;
+	try {
+		await run(base);
+	} finally {
+		server.close();
+	}
+}
+
+const call = async (base, method, target, headers, body = "") => {
+	const response = await fetch(base + target, { method, headers, body: method === "GET" ? undefined : body });
+	return { status: response.status, json: await response.json() };
+};
+
+describe("signature checks", () => {
+	const edge = keyPair();
+	const body = JSON.stringify({ id: "abcd1234", cpu: 2, memoryMiB: 8192, diskMiB: 20480 });
+
+	it("accepts a valid signature", () =>
+		withServer(edge.publicKey, async (base) => {
+			const health = await call(base, "GET", "/health", signedHeaders(edge.privateKey, "GET", "/health", ""));
+			assert.equal(health.status, 200);
+			assert.deepEqual(health.json, { ok: true, version: "workspace-host-v1/1.0.0", workspaces: 0, capacity: 4, freeSlots: 4, runtime: "runc" });
+			const created = await call(base, "POST", "/v1/workspaces", signedHeaders(edge.privateKey, "POST", "/v1/workspaces", body), body);
+			assert.equal(created.status, 201);
+			assert.deepEqual(created.json, { id: "abcd1234", state: "running" });
+		}));
+
+	it("signs the target with its query", () =>
+		withServer(edge.publicKey, async (base) => {
+			const headers = signedHeaders(edge.privateKey, "GET", "/v1/workspaces/abcd1234", "");
+			assert.equal((await call(base, "GET", "/v1/workspaces/abcd1234?x=1", headers)).status, 403);
+		}));
+
+	it("refuses an expired request and one expiring too far ahead", () =>
+		withServer(edge.publicKey, async (base) => {
+			const expired = signedHeaders(edge.privateKey, "GET", "/health", "", { now: Date.now() - 301_000 });
+			assert.deepEqual(await call(base, "GET", "/health", expired), { status: 403, json: { error: "forbidden: expired" } });
+			const ahead = signedHeaders(edge.privateKey, "GET", "/health", "", { expiresIn: 10 * 60_000 });
+			assert.deepEqual(await call(base, "GET", "/health", ahead), { status: 403, json: { error: "forbidden: expiry too far ahead" } });
+		}));
+
+	it("refuses a signature by another key", () =>
+		withServer(edge.publicKey, async (base) => {
+			const stranger = keyPair();
+			const headers = signedHeaders(stranger.privateKey, "GET", "/health", "");
+			assert.deepEqual(await call(base, "GET", "/health", headers), { status: 403, json: { error: "forbidden: bad signature" } });
+		}));
+
+	it("refuses a replayed nonce", () =>
+		withServer(edge.publicKey, async (base) => {
+			const headers = signedHeaders(edge.privateKey, "GET", "/health", "");
+			assert.equal((await call(base, "GET", "/health", headers)).status, 200);
+			assert.deepEqual(await call(base, "GET", "/health", headers), { status: 403, json: { error: "forbidden: replayed nonce" } });
+		}));
+
+	it("refuses a tampered body, method or path", () =>
+		withServer(edge.publicKey, async (base) => {
+			const headers = signedHeaders(edge.privateKey, "POST", "/v1/workspaces", body);
+			const tampered = body.replace('"cpu":2', '"cpu":64');
+			assert.deepEqual(await call(base, "POST", "/v1/workspaces", headers, tampered), { status: 403, json: { error: "forbidden: bad signature" } });
+			const forPost = signedHeaders(edge.privateKey, "POST", "/v1/workspaces/abcd1234", "");
+			assert.equal((await call(base, "DELETE", "/v1/workspaces/abcd1234", forPost)).status, 403);
+			const forOther = signedHeaders(edge.privateKey, "GET", "/v1/workspaces/abcd1234", "");
+			assert.equal((await call(base, "GET", "/v1/workspaces/zzzz1234", forOther)).status, 403);
+		}));
+
+	it("refuses unsigned requests, including /health", () =>
+		withServer(edge.publicKey, async (base) => {
+			assert.deepEqual(await call(base, "GET", "/health", {}), { status: 403, json: { error: "forbidden: missing expiry" } });
+		}));
+
+	it("answers JSON errors for bad ids, unknown routes and bad JSON", () =>
+		withServer(edge.publicKey, async (base) => {
+			const get = (target) => call(base, "GET", target, signedHeaders(edge.privateKey, "GET", target, ""));
+			assert.deepEqual(await get("/v1/workspaces/BAD"), { status: 400, json: { error: "id must match ^[a-z0-9-]{8,64}$" } });
+			assert.deepEqual(await get("/v1/nothing"), { status: 404, json: { error: "not found" } });
+			assert.deepEqual(await get("/v1/workspaces/abcd1234/exec"), { status: 405, json: { error: "method not allowed" } });
+			const target = "/v1/workspaces/abcd1234/exec";
+			const bad = await call(base, "POST", target, signedHeaders(edge.privateKey, "POST", target, "{"), "{");
+			assert.deepEqual(bad, { status: 400, json: { error: "body is not JSON" } });
+		}));
+});
+
+describe("validation", () => {
+	it("accepts only ^[a-z0-9-]{8,64}$ ids", () => {
+		for (const id of ["abcd1234", "a".repeat(64), "chat-0123-abcd"]) assert.equal(isWorkspaceId(id), true, id);
+		for (const id of ["short", "a".repeat(65), "ABCD1234", "abcd_1234", "../abcdef12", "abcd1234\n", 12345678, undefined])
+			assert.equal(isWorkspaceId(id), false, String(id));
+	});
+
+	it("keeps paths inside /workspace", () => {
+		assert.equal(workspacePath("src/a.ts"), "/workspace/src/a.ts");
+		assert.equal(workspacePath("/workspace/b"), "/workspace/b");
+		assert.equal(workspacePath("."), WORKSPACE_ROOT);
+		assert.equal(workspacePath("a/../b"), "/workspace/b");
+		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "a\0b", "", 3, undefined])
+			assert.equal(workspacePath(path), null, String(path));
+	});
+
+	it("checks create, exec, write and checkpoint requests", () => {
+		const base = { id: "abcd1234", cpu: 2, memoryMiB: 8192, diskMiB: 20480 };
+		assert.deepEqual(parseCreateRequest(base), { ...base, image: undefined, checkout: undefined });
+		assert.throws(() => parseCreateRequest({ ...base, cpu: 0 }), { status: 400 });
+		assert.throws(() => parseCreateRequest({ ...base, image: "--privileged" }), { status: 400 });
+		assert.throws(() => parseCreateRequest({ ...base, checkout: { url: "ext::sh -c id", ref: "main" } }), { status: 400 });
+		assert.throws(() => parseCreateRequest({ ...base, checkout: { url: "https://github.com/a/b", ref: "--upload-pack=x" } }), { status: 400 });
+		assert.throws(() => parseExecRequest({ command: "ls", cwd: "../" }), { status: 400 });
+		assert.throws(() => parseExecRequest({ command: "ls", timeoutMs: 900_001 }), { status: 400 });
+		assert.throws(() => parseExecRequest({ command: "ls", env: { "A-B": "x" } }), { status: 400 });
+		assert.deepEqual(parseExecRequest({ command: "ls", cwd: "src" }), { command: "ls", cwd: "/workspace/src", timeoutMs: 120_000, env: {} });
+		assert.throws(() => parseWriteRequest({ path: "../x", base64: "" }), { status: 400 });
+		assert.throws(() => parseWriteRequest({ path: "x", base64: "", mode: 0o10000 }), { status: 400 });
+		assert.throws(() => parseCheckpointRequest({ remote: "https://github.com/a/b", ref: "main" }), { status: 400 });
+		assert.equal(parseCheckpointRequest({ remote: "file:///tmp/r.git", ref: "refs/ytimesy/wip/abcd1234" }).message, "ytimesy checkpoint");
+	});
+
+	it("counts capacity in default 8 GiB workspaces at 2:1", () => {
+		assert.equal(defaultCapacity(64 * 1024 ** 3), 16);
+		assert.equal(defaultCapacity(16 * 1024 ** 3 - 1), 3);
+	});
+});
+
+/** A docker double: answers by the first matching rule, records every call. */
+function fakeDocker(rules) {
+	const calls = [];
+	const docker = async (args, options = {}) => {
+		calls.push({ args, input: options.input?.toString() ?? "" });
+		const rule = rules.find(([match]) => match(args));
+		const answer = rule ? rule[1](args) : {};
+		return {
+			stdout: Buffer.from(answer.stdout ?? ""),
+			stderr: Buffer.from(answer.stderr ?? ""),
+			exitCode: answer.exitCode ?? 0,
+			killed: false,
+			truncated: false,
+			stdoutTruncated: false,
+		};
+	};
+	return { docker, calls };
+}
+
+const inspected = (state, labels = {}) => ({
+	stdout: JSON.stringify([
+		{ State: { Running: state !== "exited", Paused: state === "paused" }, Config: { Labels: { "ytimesy.cpu": "2", "ytimesy.memory-mib": "8192", "ytimesy.disk-mib": "20480", ...labels } } },
+	]),
+});
+const missing = { exitCode: 1, stderr: "Error: No such container: x" };
+const is = (...prefix) => (args) => prefix.every((part, index) => args[index] === part);
+
+describe("docker command lines", () => {
+	it("builds create with runtime, limits and the /workspace working dir", () => {
+		const args = createArgs({ id: "abcd1234", cpu: 2, memoryMiB: 8192, diskMiB: 20480, image: "ytimesy-workspace:base", runtime: "runsc" });
+		assert.deepEqual(args, [
+			"run", "--detach", "--name", "ytimesy-ws-abcd1234",
+			"--label", "ytimesy.workspace=abcd1234", "--label", "ytimesy.cpu=2", "--label", "ytimesy.memory-mib=8192", "--label", "ytimesy.disk-mib=20480",
+			"--runtime=runsc", "--cpus=2", "--memory=8192m", "--memory-swap=8192m", "--pids-limit=8192",
+			"--restart=unless-stopped", "--init", "--hostname=workspace", "--workdir=/workspace",
+			"--", "ytimesy-workspace:base", "sleep", "infinity",
+		]);
+		assert.ok(createArgs({ id: "abcd1234", cpu: 1, memoryMiB: 512, diskMiB: 1024, image: "i", runtime: "runc", diskQuota: true }).includes("size=1024m"));
+	});
+
+	it("builds exec as bash -lc for user agent with the command as one argument", () => {
+		const args = execArgs("abcd1234", { command: "ls && echo $(whoami); rm -rf /", cwd: "/workspace/src", timeoutMs: 1500 });
+		assert.deepEqual(args.slice(0, 12), ["exec", "--interactive", "--user", "agent", "--workdir", "/workspace", "ytimesy-ws-abcd1234", "timeout", "--kill-after=5", "1.5s", "bash", "-c"]);
+		assert.match(args[12], /cd -- "\$2" \|\| exit 1; exec bash -lc "\$1"$/);
+		assert.deepEqual(args.slice(13), ["workspace-exec", "ls && echo $(whoami); rm -rf /", "/workspace/src"]);
+	});
+
+	it("builds fork as docker commit plus a container with the parent's limits", async () => {
+		assert.deepEqual(forkCommitArgs("abcd1234", "efgh5678"), ["commit", "--pause=true", "ytimesy-ws-abcd1234", "ytimesy-workspace-fork:efgh5678"]);
+		assert.equal(forkCommitArgs("abcd1234", "efgh5678", false)[1], "--pause=false");
+		const { docker, calls } = fakeDocker([
+			[is("container", "inspect", "--", "ytimesy-ws-efgh5678"), () => missing],
+			[is("container", "inspect", "--", "ytimesy-ws-abcd1234"), () => inspected("running", { "ytimesy.cpu": "4", "ytimesy.memory-mib": "16384" })],
+			[is("ps"), () => ({ stdout: "abcd1234\n" })],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 2 });
+		assert.deepEqual(await workspaces.fork("abcd1234", "efgh5678"), { id: "efgh5678", state: "running" });
+		const run = calls.find((call) => call.args[0] === "run").args;
+		assert.ok(calls.some((call) => call.args[0] === "commit"));
+		for (const part of ["--cpus=4", "--memory=16384m", "ytimesy.fork-image=ytimesy-workspace-fork:efgh5678", "ytimesy-workspace-fork:efgh5678"]) assert.ok(run.includes(part), part);
+	});
+
+	it("builds pause and resume, and resumes a paused workspace before exec", async () => {
+		assert.deepEqual(pauseArgs("abcd1234"), ["pause", "ytimesy-ws-abcd1234"]);
+		const { docker, calls } = fakeDocker([[is("container", "inspect"), () => inspected("paused")]]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 2 });
+		const result = await workspaces.exec("abcd1234", parseExecRequest({ command: "true", env: { SECRET: "s3cret" } }));
+		assert.equal(result.exitCode, 0);
+		assert.deepEqual(calls.map((call) => call.args[0]), ["container", "unpause", "exec"]);
+		assert.equal(calls[2].input, "SECRET=s3cret\0");
+		assert.ok(!calls[2].args.join(" ").includes("s3cret"), "env values never reach argv");
+	});
+
+	it("creates once per id, clones with the token on stdin only, and refuses when full", async () => {
+		let exists = false;
+		const { docker, calls } = fakeDocker([
+			[is("container", "inspect", "--", "ytimesy-ws-abcd1234"), () => (exists ? inspected("running") : missing)],
+			[is("container", "inspect"), () => missing],
+			[is("ps"), () => ({ stdout: exists ? "abcd1234\n" : "" })],
+			[is("run"), () => ((exists = true), {})],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 1 });
+		const spec = parseCreateRequest({ id: "abcd1234", cpu: 2, memoryMiB: 8192, diskMiB: 20480, checkout: { url: "https://github.com/octocat/Hello-World", ref: "master", token: "ghs_secret" } });
+		assert.deepEqual(await workspaces.create(spec), { id: "abcd1234", state: "running" });
+		assert.deepEqual(await workspaces.create(spec), { id: "abcd1234", state: "running" });
+		assert.equal(calls.filter((call) => call.args[0] === "run").length, 1);
+		const clone = calls.find((call) => call.args.includes("https://github.com/octocat/Hello-World"));
+		assert.deepEqual(clone.args.slice(-3), ["https://github.com/octocat/Hello-World", "master", ""]);
+		assert.ok(!clone.args.join(" ").includes("ghs_secret"));
+		assert.equal(clone.input, envOnStdin(gitTokenEnv("ghs_secret")).toString());
+		await assert.rejects(workspaces.create({ ...spec, id: "other123", checkout: undefined }), { status: 503, message: "host full" });
+	});
+
+	it("removes a half-made workspace when its checkout fails", async () => {
+		const { docker, calls } = fakeDocker([
+			[is("container", "inspect"), () => missing],
+			[(args) => args.includes("https://github.com/a/b"), () => ({ exitCode: 128, stderr: "fatal: repository not found" })],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 1 });
+		const spec = parseCreateRequest({ id: "abcd1234", cpu: 1, memoryMiB: 1024, diskMiB: 1024, checkout: { url: "https://github.com/a/b", ref: "main" } });
+		await assert.rejects(workspaces.create(spec), /checkout failed: fatal: repository not found/);
+		assert.deepEqual(calls.at(-1).args, ["rm", "--force", "--volumes", "ytimesy-ws-abcd1234"]);
+	});
+
+	it("remembers checkpoint targets for shutdown and forgets them on delete", async () => {
+		const { docker, calls } = fakeDocker([
+			[is("container", "inspect"), () => inspected("running")],
+			[(args) => args.includes("refs/ytimesy/wip/abcd1234"), () => ({ stdout: `commit ${"a".repeat(40)}\npushed\n` })],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 1 });
+		const target = parseCheckpointRequest({ remote: "https://github.com/a/b", ref: "refs/ytimesy/wip/abcd1234", token: "t0ken" });
+		assert.deepEqual(await workspaces.checkpoint("abcd1234", target), { commit: "a".repeat(40), pushed: true });
+		assert.deepEqual(await workspaces.checkpointAll(), [{ id: "abcd1234", commit: "a".repeat(40), pushed: true }]);
+		assert.ok(calls.every((call) => !call.args.join(" ").includes("t0ken")));
+		await workspaces.remove("abcd1234");
+		assert.deepEqual(await workspaces.checkpointAll(), []);
+	});
+
+	it("reads a missing file as null", async () => {
+		const { docker } = fakeDocker([
+			[is("container", "inspect"), () => inspected("running")],
+			[is("exec"), () => ({ exitCode: 3 })],
+		]);
+		assert.deepEqual(await createWorkspaces({ docker, runtime: "runc", capacity: 1 }).read("abcd1234", { path: "/workspace/x" }), { base64: null });
+	});
+});
+
+describe("shutdown", () => {
+	it("checkpoints on a spot notice, polled only when IMDS answers", async () => {
+		assert.equal(await watchSpotInterruption({ onNotice() {}, fetcher: async () => { throw new Error("no IMDS"); } }), false);
+		const notices = [];
+		let polls = 0;
+		const fetcher = async (url) => {
+			if (url.endsWith("/api/token")) return new Response("token");
+			polls += 1;
+			return polls < 2 ? new Response("", { status: 404 }) : new Response('{"action":"terminate"}');
+		};
+		assert.equal(await watchSpotInterruption({ onNotice: (notice) => notices.push(notice), fetcher, intervalMs: 5 }), true);
+		while (notices.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+		assert.deepEqual(notices, ['{"action":"terminate"}']);
+
+		const exits = [];
+		let checkpoints = 0;
+		const shutdown = shutdownOnce({ server: { close() {} }, workspaces: { checkpointAll: async () => [++checkpoints] }, exit: (code) => exits.push(code), log: { log() {} } });
+		await Promise.all([shutdown("SIGTERM"), shutdown("spot")]);
+		assert.deepEqual([checkpoints, exits], [1, [0]]);
+	});
+});
