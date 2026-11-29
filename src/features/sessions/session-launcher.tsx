@@ -1833,6 +1833,7 @@ export function SessionLauncher({
 											<ContextUsage {...selectedTask.contextUsage} />
 										) : null
 									) : harnessId === "codex" ||
+										(claudeRoute && session.agentSessionId) ||
 										recordedContextUsage(session.items) ? (
 										<ContextUsage
 											selectedCapacity={
