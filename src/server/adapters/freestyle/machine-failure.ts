@@ -391,10 +391,30 @@ export const MACHINE_START_RETRY_DELAYS_MS = [
 ] as const;
 
 /**
- * Frees running slots after the provider refused a start at its running cap;
- * resolves to how many machines it paused.
+ * What a refusal says about the running cap: the provider named it, or it is
+ * an account resource limit that names none. The only such text captured so
+ * far ("Account resource limit exceeded", LIMIT_EXCEEDED) was the disk cap,
+ * so that one needs the fleet reading to confirm it.
  */
-export type MakeRoom = () => Promise<number>;
+export type RunningCapEvidence = "provider-named" | "account-limit";
+
+const ACCOUNT_RESOURCE_LIMIT = /LIMIT_EXCEEDED|resource limit/i;
+
+export function runningCapEvidence(
+	limit: RateLimitClass,
+	detail: string,
+): RunningCapEvidence | null {
+	if (limit === "running-vm-cap") return "provider-named";
+	if (limit === "unspecified" && ACCOUNT_RESOURCE_LIMIT.test(detail))
+		return "account-limit";
+	return null;
+}
+
+/**
+ * Frees running slots after the provider refused a start, maybe at its
+ * running cap; resolves to how many machines it paused.
+ */
+export type MakeRoom = (evidence: RunningCapEvidence) => Promise<number>;
 
 /**
  * One make-room pass per interval for every start that shares the returned
@@ -404,7 +424,7 @@ export type MakeRoom = () => Promise<number>;
 export function makeRoomAtMostEvery(
 	intervalMs: number,
 	now: () => number = Date.now,
-): (pass: MakeRoom) => Promise<number> {
+): (pass: () => Promise<number>) => Promise<number> {
 	let lastPassAt = Number.NEGATIVE_INFINITY;
 	return async (pass) => {
 		if (now() - lastPassAt < intervalMs) return 0;
@@ -419,12 +439,13 @@ export function makeRoomAtMostEvery(
  */
 async function pausedToMakeRoom(
 	makeRoom: MakeRoom,
+	evidence: RunningCapEvidence,
 	context: { readonly operation: string; readonly slug?: string },
 ): Promise<number> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const paused = await Promise.race([
-			makeRoom(),
+			makeRoom(evidence),
 			new Promise<number>((resolve) => {
 				timer = setTimeout(
 					() => resolve(0),
@@ -432,7 +453,7 @@ async function pausedToMakeRoom(
 				);
 			}),
 		]);
-		console.info("machine.make_room", { ...context, paused });
+		console.info("machine.make_room", { ...context, evidence, paused });
 		return paused;
 	} catch (error) {
 		console.warn("Make room failed; the start backs off as before.", {
@@ -451,9 +472,9 @@ async function pausedToMakeRoom(
  * succeeds, waiting out transient provider errors, rate limits, a slug
  * another attempt is still creating and a held usage lease. A permanent
  * failure, or one that outlasts the backoff, propagates. Every failed
- * attempt is logged with its raw (redacted) cause. A refusal at the
- * provider's running cap first asks `makeRoom` (once per attempt); when it
- * paused a machine the start is retried without waiting.
+ * attempt is logged with its raw (redacted) cause. A refusal that may be the
+ * provider's running cap (runningCapEvidence) first asks `makeRoom` (once per
+ * attempt); when it paused a machine the start is retried without waiting.
  */
 export async function resumableMachineStart<T>(
 	operation: () => Promise<T>,
@@ -514,11 +535,12 @@ export async function resumableMachineStart<T>(
 					limit === "provider-capacity"
 						? capacityDelayMs(delay, retryAfter)
 						: rateLimitDelayMs(delay, retryAfter);
+				const evidence = runningCapEvidence(limit, machineFailureDetail(error));
 				if (
 					willRetry &&
-					limit === "running-vm-cap" &&
+					evidence &&
 					makeRoom &&
-					(await pausedToMakeRoom(makeRoom, context)) > 0
+					(await pausedToMakeRoom(makeRoom, evidence, context)) > 0
 				)
 					delay = 0;
 			}

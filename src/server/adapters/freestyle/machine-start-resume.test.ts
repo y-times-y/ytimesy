@@ -294,7 +294,7 @@ it("makes room when the provider's 40 running machines refuse a wake, then wakes
 	// The backoff after a running-cap refusal is at least a second; after a
 	// pause made room the start is retried without it.
 	expect(Date.now() - startedAt).toBeLessThan(1_000);
-	expect(makeRoom).toHaveBeenCalledTimes(1);
+	expect(makeRoom).toHaveBeenCalledExactlyOnceWith("provider-named");
 	expect(provider.vms[0]?.state).toBe("running");
 });
 
@@ -314,4 +314,30 @@ it("does not make room for a create refused by an ordinary rate limit", async ()
 	);
 	expect(vm).toBe("vm-1");
 	expect(makeRoom).not.toHaveBeenCalled();
+});
+
+it("asks to make room on an unnamed account limit, for the fleet reading to confirm", async () => {
+	provider.vms.push({
+		id: "vm-paused",
+		slug: "ytimesy-ag-chat",
+		state: "paused",
+		resources: { cpu: 2, memory: 4096, storage: 16384 },
+		metadata: {},
+		hiddenFor: 0,
+	});
+	provider.startFailures = [
+		new FreestyleApiError(
+			429,
+			{ code: "LIMIT_EXCEEDED", message: "Account resource limit exceeded" },
+			"/v5/vms/vm-paused/start",
+		),
+	];
+	const makeRoom = vi.fn(async () => 0);
+	const vm = await settle(
+		createFreestyleWorkspaceMachines("test", { makeRoom }).ensureRunning(
+			WorkspaceId("vm-paused"),
+		),
+	);
+	expect(vm).toBe("vm-paused");
+	expect(makeRoom).toHaveBeenCalledExactlyOnceWith("account-limit");
 });

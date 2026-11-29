@@ -1,8 +1,11 @@
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import {
+	fleetAtRunningCap,
 	IDLE_SESSION_MACHINES_SQL,
 	makeRoomCandidates,
+	makeRoomForRefusal,
 	pauseIdleMachinesForRoom,
 } from "./make-room";
 
@@ -134,5 +137,54 @@ describe("the idle-machine query", () => {
 			[all],
 		);
 		expect(result.rows).toEqual([{ provider_ref: "vm-idle", user_id: "u1" }]);
+	});
+});
+
+describe("when a refusal is the running cap", () => {
+	const now = new Date("2026-11-29T12:00:00Z");
+	const minutesAgo = (minutes: number) =>
+		new Date(now.getTime() - minutes * 60_000);
+	const atCap =
+		PLATFORM_LIMITS.platformRunningCap - PLATFORM_LIMITS.platformReserve;
+
+	it("trusts a fresh fleet reading at the cap less the reserve, never a stale or missing one", () => {
+		expect(
+			fleetAtRunningCap({ at: minutesAgo(5), platformRunning: atCap }, now),
+		).toBe(true);
+		expect(
+			fleetAtRunningCap({ at: minutesAgo(5), platformRunning: atCap - 1 }, now),
+		).toBe(false);
+		expect(
+			fleetAtRunningCap({ at: minutesAgo(31), platformRunning: 40 }, now),
+		).toBe(false);
+		expect(fleetAtRunningCap(null, now)).toBe(false);
+	});
+
+	it("makes room for a refusal the provider named the running cap without reading the fleet", async () => {
+		const fleetReading = vi.fn(async () => null);
+		const pass = vi.fn(async () => 2);
+		expect(
+			await makeRoomForRefusal("provider-named", {
+				fleetReading,
+				pass,
+				now: () => now,
+			}),
+		).toBe(2);
+		expect(fleetReading).not.toHaveBeenCalled();
+	});
+
+	it("makes room for an unnamed account limit only while the fleet reads at the cap", async () => {
+		const pass = vi.fn(async () => 1);
+		const at = (platformRunning: number) =>
+			makeRoomForRefusal("account-limit", {
+				fleetReading: async () => ({ at: minutesAgo(2), platformRunning }),
+				pass,
+				now: () => now,
+			});
+		expect(await at(38)).toBe(1);
+		expect(pass).toHaveBeenCalledTimes(1);
+		// The disk cap answers with the same LIMIT_EXCEEDED: pausing frees no disk.
+		expect(await at(12)).toBe(0);
+		expect(pass).toHaveBeenCalledTimes(1);
 	});
 });
