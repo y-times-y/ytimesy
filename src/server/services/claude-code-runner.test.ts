@@ -730,7 +730,18 @@ describe("Claude Code runner", () => {
 				{ role: "user", content: "Second." },
 			],
 		});
-		await runClaudeCodeStep(step);
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep(step),
+			(name) => spans.push(name),
+		);
+		expect(spans.filter((name) => name.startsWith("claude:session"))).toEqual([
+			"claude:session-record",
+			"claude:session-probe",
+			"claude:session-download",
+			"claude:session",
+		]);
 		expect(saved.downloadTranscript).toHaveBeenCalledWith(
 			"prefix/claude-code-x.enc",
 		);
@@ -1158,13 +1169,14 @@ describe("Claude Code runner", () => {
 		expect(vm.launched).toHaveLength(1);
 	});
 
-	it("times each round trip of a launch in the step's timing line", async () => {
+	it("times launch round trips and observes SDK startup milestones without payloads", async () => {
 		const vm = new FakeVm();
-		vm.emit(init, success);
+		vm.emit(init, work[0], success);
 		vm.status = "0";
 		const spans: string[] = [];
+		const phases: string[] = [];
 		await withTurnTimingMarks(
-			() => {},
+			(phase) => phases.push(phase),
 			() =>
 				runClaudeCodeStep(
 					input(vm, {
@@ -1180,10 +1192,14 @@ describe("Claude Code runner", () => {
 				"claude:check",
 				"claude:sdk",
 				"claude:session",
+				"claude:session-record",
 				"claude:grant",
 				"claude:launch",
 			]),
 		);
+		expect([
+			...new Set(phases.filter((phase) => phase.startsWith("claude:"))),
+		]).toEqual(["claude:init-observed", "claude:assistant-output-observed"]);
 	});
 
 	it("on the chat's own machine saves the session only when the run ends", async () => {
@@ -1675,7 +1691,20 @@ describe("Claude Code runner", () => {
 		vm.emit(init, success);
 		vm.status = "0";
 		const prepareReader = vi.fn(async () => {});
-		await runClaudeCodeStep(input(vm, { reader: true, prepareReader }));
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep(input(vm, { reader: true, prepareReader })),
+			(name) => spans.push(name),
+		);
+		expect(spans).toEqual(
+			expect.arrayContaining([
+				"claude:reader-settings-write",
+				"claude:reader-prepare",
+				"claude:reader-settings-handoff",
+				"claude:launch",
+			]),
+		);
 		expect(prepareReader).toHaveBeenCalled();
 		const launch = vm.launched[0] ?? "";
 		expect(launch).toContain("sudo -n -u ytimesy-reader");
@@ -2189,7 +2218,15 @@ describe("Claude Code runner: workspace tools on the runner box", () => {
 		}));
 		const step = input(vm, { remote, boxTools: tools });
 		const writeFile = vi.fn(step.writeFile);
-		await runClaudeCodeStep({ ...step, writeFile, mayPause: () => true });
+		const spans: string[] = [];
+		await withTurnTimingMarks(
+			() => {},
+			() => runClaudeCodeStep({ ...step, writeFile, mayPause: () => true }),
+			(name) => spans.push(name),
+		);
+		expect(
+			spans.filter((name) => name === "claude:box-tools-prepare"),
+		).toHaveLength(1);
 		const module = `${HOME}/.ytimesy/claude-box-tools/${"a".repeat(32)}.mjs`;
 		expect(writeFile).toHaveBeenCalledWith(
 			module,
