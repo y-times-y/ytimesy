@@ -23,8 +23,11 @@ import {
 } from "./agent-task-events";
 import { captureServerAnalytics } from "./analytics";
 import { type ApiTurn, otherRunningTurnOnMachine } from "./api-turns";
+import {
+	codexSubscriptionSelection,
+	forgetSubscriptionConnection,
+} from "./codex-subscription";
 import { savedCanvasRevision } from "./canvas-revisions";
-import { codexSubscriptionSelection } from "./codex-subscription";
 import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { coordinateConversationTurn } from "./conversation-turn-control";
@@ -44,6 +47,7 @@ import {
 } from "./prepared-checkout";
 import { acceptPeerInbox, readPeerInbox } from "./server-peer-inbox";
 import { subagentAncestors } from "./subagents";
+import { prepareTurnAccount, rotateAfterLimit } from "./subscription-accounts";
 import { gitRuntimeOverMachines } from "./turn-box-edge-work";
 import { readVerificationBaseline } from "./turn-verification";
 import { noteUserHub } from "./user-hub-notes";
@@ -63,6 +67,11 @@ import { noteCrewWaiting } from "./y-squared-crew-client";
 export type TurnBoxPortDeps = {
 	/** The edge's account-key machines (Freestyle); read only by the ops that act on the chat's VM. */
 	readonly machines?: () => WorkspaceMachines;
+	/** The chat's pinned Claude runner (its Durable Object), for Claude Code turns on a box. */
+	readonly claudePlacement?: (
+		turn: ApiTurn,
+		candidate: string,
+	) => Promise<string>;
 };
 
 export async function turnBoxPort<Op extends BoxPortOp>(
@@ -221,6 +230,24 @@ async function handle(
 			);
 		case "codexAuth":
 			return hasManagedCodexAuth(user);
+		case "subscriptionAccount": {
+			const result =
+				call.args.action === "prepare"
+					? await prepareTurnAccount(user, call.args.provider, {
+							sessionId: session,
+							turnId: turn.id,
+						})
+					: await rotateAfterLimit(user, call.args.provider, {
+							reportedResetAt: call.args.reportedResetAt ?? null,
+						});
+			// A switched account's login is read afresh, not from the shared read.
+			if (
+				result &&
+				("switched" in result ? result.switched : result.kind === "rotated")
+			)
+				forgetSubscriptionConnection(user);
+			return result;
+		}
 		case "lifecycleContinuations":
 			return completedLifecycleContinuations(session, turn.id);
 		case "conversationPointCodeRef":
@@ -361,6 +388,126 @@ async function handle(
 				call.args,
 				{ ...(deps.machines ? { machines: deps.machines } : {}) },
 			);
+		case "planFailover": {
+			const { planModelFailover } = await import("../services/model-failover");
+			return planModelFailover({
+				turn,
+				reason: call.args.reason as never,
+				evaluation: false,
+				child: call.args.child,
+				allowCustom: call.args.allowCustom,
+			});
+		}
+		case "peerThread": {
+			const { agentSessionMetadataForOwner } = await import("./agent-sessions");
+			const self = await agentSessionMetadataForOwner(user, turn.session_id);
+			if (!self?.projectId || self.parentSessionId)
+				throw new TurnBoxPortForbidden("peerThread:session");
+			return (await import("../services/thread-peer-read")).readPeerThread({
+				userId: user,
+				projectId: self.projectId,
+				selfId: self.id,
+				id: call.args.id,
+			});
+		}
+		case "peerSend": {
+			const { agentSessionMetadataForOwner } = await import("./agent-sessions");
+			const self = await agentSessionMetadataForOwner(user, turn.session_id);
+			if (!self?.projectId || self.parentSessionId || !deps.machines)
+				throw new TurnBoxPortForbidden("peerSend:session");
+			return (await import("../services/thread-peer-read")).sendPeerMessage({
+				userId: user,
+				projectId: self.projectId,
+				selfId: self.id,
+				id: call.args.id,
+				text: call.args.text,
+				mode: call.args.mode,
+				turnId: turn.id,
+				machines: deps.machines(),
+			});
+		}
+		case "ySquared":
+			// Loaded on first use: the super agent's tools pull in the send path.
+			return (await import("./turn-box-y-squared-port")).ySquaredPort(
+				turn,
+				call.args.dep,
+				call.args.args,
+				{ ...(deps.machines ? { machines: deps.machines } : {}) },
+			);
+		case "helperMemory":
+			return (await import("./turn-box-helper-port")).helperMemoryPort(
+				turn,
+				call.args,
+			);
+		case "helperStep":
+			return (await import("./turn-box-helper-port")).helperStepPort(
+				turn,
+				call.args,
+			);
+		case "claude":
+			return (await import("./turn-box-claude-port")).claudePort(
+				turn,
+				call.args,
+				deps.claudePlacement ? { placement: deps.claudePlacement } : {},
+			);
+		case "machineGit":
+			return (await import("./turn-box-machine-git-port")).machineGitPort(
+				turn,
+				call.args,
+				{ ...(deps.machines ? { machines: deps.machines } : {}) },
+			);
+		case "commandReceipt": {
+			const receipts = await import("./agent-task-command-receipts");
+			const requestId = call.args.requestId ?? "";
+			switch (call.args.op) {
+				case "claim":
+					return receipts.claimAgentTaskCommand(session, requestId);
+				case "renew":
+					return receipts.renewAgentTaskCommandClaim(session, requestId);
+				case "complete": {
+					const response = call.args.response as
+						| Parameters<typeof receipts.completeAgentTaskCommand>[1]
+						| undefined;
+					if (typeof response?.id !== "string")
+						throw new TurnBoxPortForbidden(call.op);
+					return receipts.completeAgentTaskCommand(session, response);
+				}
+				case "retained": {
+					const metadata = await ownMetadata(turn);
+					if (!metadata.projectId) return [];
+					return [
+						...(
+							await receipts.retainedTaskCheckResults({
+								userId: user,
+								projectId: metadata.projectId,
+								sessionId: session,
+								requestIds: call.args.requestIds ?? [],
+							})
+						).entries(),
+					];
+				}
+			}
+			return null;
+		}
+		case "canvasRevision":
+			return (await import("./canvas-revisions")).savedCanvasRevision(
+				session,
+				call.args.title,
+			);
+		case "remoteTool":
+			return (await import("./turn-box-tool-port")).remoteToolPort(
+				turn,
+				{
+					tool: call.args.tool,
+					input: call.args.input,
+					...(call.args.cwd ? { cwd: call.args.cwd } : {}),
+				},
+				{ ...(deps.machines ? { machines: deps.machines } : {}) },
+			);
+		case "pushNotices":
+			return (
+				await import("./git-push-requests")
+			).gitPushRequests.claimUnnoticed(user, session);
 		case "mcpListing":
 			return (await import("./turn-box-mcp-port")).mcpListingPort(turn);
 		case "mcpCall":

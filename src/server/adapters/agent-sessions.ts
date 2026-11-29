@@ -33,15 +33,19 @@ import {
 } from "#/domain/transcript-page";
 import { hubTopic } from "#/domain/user-hub";
 import { captureServerAnalytics } from "./analytics";
+import { NOT_CANARY_CHAT } from "./canary-chat";
 import { database } from "./database";
 import { recordPageRead } from "./database-byte-accounting";
+import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
 import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
 	pageItemSql,
+	visibleTurnStartSql,
 } from "./transcript-page-sql";
 import { noteUserHub } from "./user-hub-notes";
+import { NOT_UNPINNED_Y_SQUARED_CHAT } from "./y-mode";
 
 const SESSION_COLUMNS =
 	"id,user_id,project_id,workspace_id,harness,provider_ref,parent_session_id,title,briefing,items,listed_model_id,turn_status,status,task_prompt,task_state,task_placement,task_access,task_summary,task_review_state,task_branch,selected_branch,base_branch,working_branch,agent_role,agent_budget,agent_fork,agent_steps,created_at,updated_at";
@@ -58,12 +62,13 @@ export async function selectAgentSessionHarness(
 	projectId: string,
 	sessionId: string,
 	harness: AgentProviderId,
+	preserveModelId?: string,
 ): Promise<AgentSessionRecord> {
 	const result = await database().query(
-		`/* selectAgentSessionHarness */ update agent_session set harness=$4,listed_model_id=null,updated_at=now()
+		`/* selectAgentSessionHarness */ update agent_session set harness=$4,listed_model_id=case when listed_model_id=$5 then listed_model_id else null end,updated_at=now()
 		 where user_id=$1 and project_id=$2 and id=$3 and turn_status <> 'running'
 		 returning ${METADATA_COLUMNS}`,
-		[userId, projectId, sessionId, harness],
+		[userId, projectId, sessionId, harness, preserveModelId ?? null],
 	);
 	if (!result.rows[0])
 		throw new Error(
@@ -103,6 +108,7 @@ export async function reusableEmptyChat(
 		 returning ${SESSION_COLUMNS.replace(",items,", ",'[]'::jsonb as items,")}`,
 		[userId, projectId, harness, claimTitle ?? null],
 	);
+	if (result.rows[0]) noteSessionsChanged(userId, projectId);
 	return result.rows[0] ? toSession(result.rows[0]) : null;
 }
 
@@ -190,6 +196,7 @@ export async function titleUntitledAgentSession(
 		"/* titleUntitledAgentSession */ update agent_session set title=$3 where user_id=$1 and id=$2 and title='New session'",
 		[userId, sessionId, title],
 	);
+	if (result.rowCount) noteSessionsChanged(userId);
 	return (result.rowCount ?? 0) > 0;
 }
 
@@ -288,10 +295,11 @@ export async function listAgentSessions(
 ): Promise<Omit<AgentSessionRecord, "items">[]> {
 	const result = await database().query(
 		`/* listAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")}
-		 from agent_session
-		 where user_id=$1 and project_id=$2 and parent_session_id is null
-		   and archived_at is null
-		 order by updated_at desc`,
+		 from agent_session s
+		 where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
+		   and s.archived_at is null and ${NOT_CANARY_CHAT}
+		   and ${NOT_UNPINNED_Y_SQUARED_CHAT}
+		 order by s.updated_at desc`,
 		[userId, projectId],
 	);
 	return result.rows.map((row: AgentSessionRow) =>
@@ -351,13 +359,23 @@ export async function listSidebarAgentSessions(
 		  else false end as unused,
 		  exists (select 1 from agent_peer_inbox q where q.recipient_id=s.id
 		   and not q.accepted and q.queued_send is not null and ${heldForSetupSql}) as waits_for_setup,
+		  -- Created or queued, recent, and no turn has settled: its turn is about to
+		  -- run (a machine starting, a queued turn). The sidebar lists it as
+		  -- Working, never as Recently finished.
+		  (s.turn_status <> 'running'
+		   and s.created_at > now() - interval '3 minutes'
+		   and (s.title <> 'New session'
+		    or exists (select 1 from api_turn t where t.session_id=s.id))
+		   and not exists (select 1 from api_turn t where t.session_id=s.id
+		    and t.state in ('completed','failed','cancelled'))) as starting,
 		  (select min(t.created_at) from api_turn t
 		   where t.state in ('queued','running')
 		    and t.session_id in (select s.id union all
 		     select c.id from agent_session c where c.parent_session_id=s.id)) as working_since
 		 from agent_session s
 		 where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
-		   and s.archived_at is null
+		   and s.archived_at is null and ${NOT_CANARY_CHAT}
+		   and ${NOT_UNPINNED_Y_SQUARED_CHAT}
 		 order by s.updated_at desc`,
 		[userId, projectId],
 	);
@@ -366,17 +384,20 @@ export async function listSidebarAgentSessions(
 			waiting_on,
 			unused,
 			waits_for_setup,
+			starting,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
 			waiting_on: ChatWaitingOn | null;
 			unused: boolean | null;
 			waits_for_setup?: boolean | null;
+			starting?: boolean | null;
 		}) => ({
 			...withoutItems(toSession(row)),
 			waitingOn: waiting_on,
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
+			...(starting ? { starting: true as const } : {}),
 			workingSince:
 				row.working_since instanceof Date
 					? row.working_since.toISOString()
@@ -472,7 +493,7 @@ async function readPageOnce(
 		   else (select min(i.position) from agent_session_item i where i.session_id=$1 and i.item_id=$3::text) end as stop),
 		 turn_bounds as (select st.stop, (select case when count(*) < $4 then 0 else min(t.position) end
 		  from (select i.position from agent_session_item i
-		   where i.session_id=$1 and i.starts_turn and i.position < st.stop
+		   where i.session_id=$1 and ${visibleTurnStartSql("i")} and i.position < st.stop
 		   order by i.position desc limit $4) t) as first from st),
 		 b as (select stop,case when stop is null then 0 else ${boundedPageStartSql("$1", "turn_bounds.first", "turn_bounds.stop")} end as first from turn_bounds)
 		 select s.*, ${LATEST_CONTEXT_USAGE_SQL} as context_usage,
@@ -1241,7 +1262,13 @@ export async function providerRefsHeldOutside(
 ) {
 	const result = await database().query<{ provider_ref: string }>(
 		`/* providerRefsHeldOutside */ select distinct provider_ref from agent_session
-		where user_id=$1 and provider_ref is not null and not (id::text = any($2::text[]))`,
+		where user_id=$1 and provider_ref is not null and not (id::text = any($2::text[]))
+		union
+		/* a project's template VM is never a chat's to delete (2026-11-27: an old project's template was gone) */
+		select provider_ref from workspace where user_id=$1 and provider_ref is not null
+		union
+		select b.provider_ref from environment_build b join workspace w on w.id=b.workspace_id
+		where w.user_id=$1 and b.provider_ref is not null and b.provider_released_at is null and b.status<>'failed'`,
 		[userId, sessionIds],
 	);
 	return new Set(result.rows.map((row) => row.provider_ref));
@@ -1255,6 +1282,7 @@ export async function deleteAgentSessionForOwner(
 		`/* deleteAgentSessionForOwner */ delete from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
+	noteSessionsChanged(userId);
 }
 
 export async function insertAgentSession(input: {
@@ -1301,6 +1329,8 @@ export async function insertAgentSession(input: {
 	const session = toSession(result.rows[0]);
 	if (session.parentSessionId)
 		noteUserHub(session.userId, [hubTopic.agents(session.parentSessionId)]);
+	// A new thread (by a person, another session, or Y²) joins every open tab's list.
+	noteSessionsChanged(session.userId, session.projectId);
 	void captureServerAnalytics(
 		session.userId,
 		"agent_created",
@@ -1358,6 +1388,7 @@ export async function claimInitialSetupChat(input: {
 	);
 	if (inserted.rows[0]) {
 		const session = toSession(inserted.rows[0]);
+		noteSessionsChanged(session.userId, session.projectId);
 		void captureServerAnalytics(
 			session.userId,
 			"agent_created",
@@ -1397,6 +1428,7 @@ export async function saveAgentTaskState(
 	const session = result.rows[0] ? toSession(result.rows[0]) : null;
 	if (session?.parentSessionId)
 		noteUserHub(session.userId, [hubTopic.agents(session.parentSessionId)]);
+	if (session) noteSessionsChanged(session.userId, session.projectId);
 	return session;
 }
 
@@ -1411,6 +1443,24 @@ export async function saveAgentSessionProviderRef(
 		[sessionId, providerRef],
 	);
 	return toSession(result.rows[0]);
+}
+
+/**
+ * Compare-and-swap of a chat's machine: only the caller that still sees `from`
+ * wins, so two turns replacing the same unstartable VM can never leave a chat
+ * owned by two machines. Returns whether this call made the swap.
+ */
+export async function swapAgentSessionProviderRef(
+	sessionId: string,
+	from: string,
+	to: string,
+) {
+	const result = await database().query(
+		`/* swapAgentSessionProviderRef */ update agent_session set provider_ref=$3, status='ready', updated_at=now()
+		 where id=$1 and provider_ref=$2 returning id`,
+		[sessionId, from, to],
+	);
+	return result.rows.length === 1;
 }
 
 export async function saveAgentSessionItems(

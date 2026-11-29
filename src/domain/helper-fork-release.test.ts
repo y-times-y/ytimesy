@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	FAILED_FORK_RELEASE_MINUTES,
 	HELPER_FORK_RELEASE_MINUTES,
 	type HelperForkFacts,
 	helperForkReleaseBlocker,
@@ -143,5 +144,47 @@ describe("helperForkReleaseBlocker", () => {
 				NOW,
 			),
 		).toBe("already released");
+	});
+});
+
+describe("a writer whose turn failed and never reported", () => {
+	const unreported = (overrides: Partial<HelperForkFacts> = {}) =>
+		facts({
+			turnStatus: "failed",
+			idleMinutes: FAILED_FORK_RELEASE_MINUTES,
+			fork: {
+				vmId: "vm-fork",
+				sourceVmId: "vm-parent",
+				bootedAt: minutesAgo(3 * 24 * 60),
+			} as HelperForkFacts["fork"],
+			...overrides,
+		});
+
+	it("keeps its fork for a day, then releases it", () => {
+		expect(
+			helperForkReleaseBlocker(
+				unreported({ idleMinutes: FAILED_FORK_RELEASE_MINUTES - 1 }),
+				NOW,
+			),
+		).toBe("it has not reported");
+		expect(helperForkReleaseBlocker(unreported(), NOW)).toBeNull();
+	});
+
+	it("never releases a fork a turn, a message or another session still needs", () => {
+		expect(
+			helperForkReleaseBlocker(unreported({ activeTurn: true }), NOW),
+		).toBe("a turn is running or queued");
+		expect(
+			helperForkReleaseBlocker(unreported({ pendingMessage: true }), NOW),
+		).toBe("a message waits for it");
+		expect(
+			helperForkReleaseBlocker(unreported({ heldElsewhere: true }), NOW),
+		).toBe("another session holds the machine");
+	});
+
+	it("does not release an unreported writer whose turn did not fail", () => {
+		expect(
+			helperForkReleaseBlocker(unreported({ turnStatus: "idle" }), NOW),
+		).toBe("it has not reported");
 	});
 });

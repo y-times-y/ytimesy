@@ -16,6 +16,7 @@ import {
 	type ActiveConversationTurn,
 	conversationPurgeSchema,
 	RETIRED_TURN_MS,
+	retiredLeaseKey,
 	TURN_COORDINATION_LEASE_MS,
 	turnControlSchema,
 } from "../domain/conversation-turn-control";
@@ -592,8 +593,65 @@ export class ConversationRoom {
 				if (expiry <= Date.now()) delete retired[id];
 			const same =
 				current?.turnId === input.turnId && current?.leaseId === input.leaseId;
+			if (action === "takeover") {
+				const live = current && current.expiresAt > Date.now();
+				if (
+					current &&
+					((live && !same && current.hold === "restore") ||
+						(current.turnId === input.turnId && current.cancelled))
+				)
+					return new Response(null, { status: 409 });
+				if (current && !same) {
+					retired[retiredLeaseKey(current)] = Date.now() + RETIRED_TURN_MS;
+					console.warn(
+						JSON.stringify({
+							event: "lock.takeover",
+							from: current.turnId,
+							fromHold: current.hold ?? "turn",
+							fromExpiresInMs: current.expiresAt - Date.now(),
+							to: input.turnId,
+						}),
+					);
+				}
+				delete retired[retiredLeaseKey(input)];
+				await storage.put("retired-turns", retired);
+				const next: ActiveConversationTurn = {
+					...input,
+					expiresAt: Date.now() + TURN_COORDINATION_LEASE_MS,
+					cancelled: false,
+				};
+				await storage.put("active-turn", next);
+				await this.schedule(next.expiresAt);
+				return new Response(null, { status: 204 });
+			}
+			if (action === "resume") {
+				if (
+					current &&
+					(same
+						? current.cancelled
+						: current.expiresAt > Date.now() ||
+							(current.turnId === input.turnId && current.cancelled))
+				)
+					return new Response(null, { status: 409 });
+				delete retired[retiredLeaseKey(input)];
+				if (current && !same)
+					retired[retiredLeaseKey(current)] = Date.now() + RETIRED_TURN_MS;
+				await storage.put("retired-turns", retired);
+				const next: ActiveConversationTurn = {
+					...input,
+					expiresAt: Date.now() + TURN_COORDINATION_LEASE_MS,
+					cancelled: false,
+				};
+				await storage.put("active-turn", next);
+				await this.schedule(next.expiresAt);
+				return new Response(null, { status: 204 });
+			}
 			if (action === "acquire") {
-				if (retired[input.turnId] || Object.keys(retired).length >= 256)
+				if (
+					retired[retiredLeaseKey(input)] ||
+					retired[input.turnId] ||
+					Object.keys(retired).length >= 256
+				)
 					return new Response(null, { status: 409 });
 				if (
 					current &&
@@ -603,19 +661,26 @@ export class ConversationRoom {
 					return new Response(null, { status: 409 });
 			} else if (
 				!same ||
-				(current?.cancelled && action !== "release" && action !== "cancel") ||
+				(current?.cancelled &&
+					action !== "release" &&
+					action !== "handoff" &&
+					action !== "cancel") ||
 				(action === "renew" && current.expiresAt <= Date.now())
 			) {
 				return new Response(null, { status: 409 });
 			}
-			if (action === "release") {
-				retired[input.turnId] = Date.now() + RETIRED_TURN_MS;
+			if (action === "handoff") {
+				// Not retired: the turn goes on under another executor's new lease.
+				await storage.delete("active-turn");
+				await this.schedule(null);
+			} else if (action === "release") {
+				retired[retiredLeaseKey(input)] = Date.now() + RETIRED_TURN_MS;
 				await storage.put("retired-turns", retired);
 				await storage.delete("active-turn");
 				await this.schedule(null);
 			} else {
 				if (current && !same)
-					retired[current.turnId] = Date.now() + RETIRED_TURN_MS;
+					retired[retiredLeaseKey(current)] = Date.now() + RETIRED_TURN_MS;
 				await storage.put("retired-turns", retired);
 				const next: ActiveConversationTurn = {
 					...input,
@@ -645,6 +710,7 @@ export class ConversationRoom {
 			}
 			const retired =
 				(await storage.get<Record<string, number>>("retired-turns")) ?? {};
+			// Only the legacy turn-ID entry can refuse a rotated lease.
 			delete retired[input.turnId];
 			await storage.put("retired-turns", retired);
 			const identity = await storage.get<{ userId: string; sessionId: string }>(
@@ -715,7 +781,7 @@ export class ConversationRoom {
 					(await storage.get<Record<string, number>>("retired-turns")) ?? {};
 				for (const [id, expiry] of Object.entries(retired))
 					if (expiry <= Date.now()) delete retired[id];
-				retired[turn.turnId] = Date.now() + RETIRED_TURN_MS;
+				retired[retiredLeaseKey(turn)] = Date.now() + RETIRED_TURN_MS;
 				await storage.put("retired-turns", retired);
 				await storage.delete("active-turn");
 			} else await this.schedule(turn.expiresAt);
@@ -744,7 +810,8 @@ export default {
 };
 
 /** Turn coordination paths of a chat's room; other /turn/* paths are not the room's. */
-const ROOM_TURN_PATH = /^\/turn\/(acquire|renew|release|cancel)$/;
+const ROOM_TURN_PATH =
+	/^\/turn\/(acquire|renew|release|handoff|resume|takeover|cancel)$/;
 
 /**
  * Whether a path is the chat room's (snapshots, the stream, purge and turn

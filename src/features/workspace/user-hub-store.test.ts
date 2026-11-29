@@ -7,6 +7,7 @@ import {
 	backgroundCommandHubTopics,
 	createUserHubStore,
 	EMPTY_HUB_MEMORY,
+	focusRefetchWanted,
 	type HubChange,
 	hubChangeConcerns,
 	hubChangeFromMessage,
@@ -166,5 +167,127 @@ describe("coming back to a tab that was away", () => {
 		expect(tabWasAway(1_000, 1_000 + AWAY_REREAD_MS)).toBe(true);
 		expect(tabWasAway(1_000, 1_000 + AWAY_REREAD_MS - 1)).toBe(false);
 		expect(tabWasAway(null, 99_999)).toBe(false);
+	});
+});
+
+describe("event versions detect a gap", () => {
+	const start = hubChangeFromMessage(EMPTY_HUB_MEMORY, {
+		type: "state",
+		full: true,
+		chats: {},
+		signals: {},
+		seq: 10,
+	});
+	it("takes the next version as a normal change", () => {
+		const next = hubChangeFromMessage(start.memory, {
+			type: "state",
+			chats: {},
+			signals: { projects: 1 },
+			seq: 11,
+		});
+		expect(next.change).toEqual({
+			kind: "topics",
+			topics: new Set(["projects"]),
+		});
+		expect(next.memory.seq).toBe(11);
+	});
+	it("asks a resync when a version was skipped, even if the message moved nothing", () => {
+		const gap = hubChangeFromMessage(start.memory, {
+			type: "state",
+			chats: {},
+			signals: { projects: 1 },
+			seq: 14,
+		});
+		expect(gap.change).toEqual({ kind: "resync" });
+		expect(gap.memory.seq).toBe(14);
+	});
+	it("ignores versions from a hub that sends none", () => {
+		const plain = hubChangeFromMessage(EMPTY_HUB_MEMORY, {
+			type: "state",
+			chats: {},
+			signals: { projects: 1 },
+		});
+		expect(plain.change).toEqual({
+			kind: "topics",
+			topics: new Set(["projects"]),
+		});
+	});
+});
+
+describe("focusRefetchWanted", () => {
+	const pushing = { open: true, signals: true };
+	const polling = { open: false, signals: false };
+	it("a query the hub pushes (it has a push-or-poll interval) skips a quick return while pushed", () => {
+		expect(focusRefetchWanted(pushing, true, false, 1_000)).toBe(false);
+	});
+	it("a query nothing pushes (no interval, no hub topic) reads on every return", () => {
+		expect(focusRefetchWanted(pushing, false, false, 1_000)).toBe(true);
+	});
+	it("everything reads on return when the hub is down or the tab was away", () => {
+		expect(focusRefetchWanted(polling, true, false, 1_000)).toBe(true);
+		expect(focusRefetchWanted(pushing, true, true, 1_000)).toBe(true);
+	});
+});
+
+describe("the hub's last turn status of a chat", () => {
+	it("is what the page last heard, and nothing for a chat it never heard of", () => {
+		const store = createUserHubStore();
+		expect(store.turnStatus("a")).toBeUndefined();
+		store.receive({
+			type: "state",
+			full: true,
+			chats: { a: { turnStatus: "running" } },
+			signals: {},
+		});
+		expect(store.turnStatus("a")).toBe("running");
+		store.receive({ type: "state", chats: { a: { turnStatus: "completed" } } });
+		expect(store.turnStatus("a")).toBe("completed");
+		expect(store.turnStatus("b")).toBeUndefined();
+	});
+});
+
+describe("the store's live link and notice", () => {
+	const message = (full: boolean) => ({
+		type: "state" as const,
+		...(full ? { full: true as const } : {}),
+		chats: {},
+		signals: {},
+	});
+	it("a hub message, a reopened socket or a successful request clears the notice after a drop", () => {
+		for (const signal of ["message", "open", "http"] as const) {
+			const store = createUserHubStore();
+			store.setOpen(true, 1_000);
+			store.setOpen(false, 2_000);
+			expect(store.notice(9_000)).toEqual({ kind: "reconnecting" });
+			if (signal === "message") store.receive(message(false), 9_500);
+			else if (signal === "open") store.setOpen(true, 9_500);
+			else store.noteHttpOk(9_500);
+			expect(store.notice(20_000)).toBeNull();
+		}
+	});
+	it("says nothing for a short blip", () => {
+		const store = createUserHubStore();
+		store.setOpen(true, 1_000);
+		store.setOpen(false, 2_000);
+		expect(store.notice(3_000)).toBeNull();
+	});
+	it("a hub reporting another build is the update prompt, not Reconnecting", () => {
+		const store = createUserHubStore();
+		store.setOpen(true, 1_000);
+		store.receive(
+			{ ...message(true), build: "a-newer-build" },
+			1_100,
+			"this-build",
+		);
+		expect(store.notice(1_200)).toEqual({ kind: "update" });
+	});
+	it("retry now asks the connection to try at once", () => {
+		const store = createUserHubStore();
+		let tries = 0;
+		store.setRetry(() => {
+			tries++;
+		});
+		store.retryNow();
+		expect(tries).toBe(1);
 	});
 });

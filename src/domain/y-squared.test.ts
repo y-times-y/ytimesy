@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { claudeCodeListedModels } from "./claude-code-route";
 import { SessionItemId } from "./ids";
+import { REFERENCE_WRITING_RULE } from "./reference-writing";
 import type { SessionItem } from "./session-item";
 import { chatsWithPinnedFirst } from "./sidebar-chats";
+import { peerMessageText } from "./thread-peer";
 import { turnMayHaveChangedWorkspace } from "./turn-saving";
 import {
 	openChatIsSuperAgent,
@@ -16,6 +18,7 @@ import {
 	Y_SQUARED_TOOLS,
 	ySquaredInstructions,
 } from "./y-squared";
+import { crewWakeBody } from "./y-squared-crew";
 
 const id = (value: string) => SessionItemId(value);
 const NOW = Date.parse("2026-11-12T12:00:00Z");
@@ -108,10 +111,17 @@ describe("threadsOverview", () => {
 describe("Y² surface", () => {
 	it("keeps only its read tools and the person's questions", () => {
 		expect([...Y_SQUARED_TOOLS].sort()).toEqual([
+			"archive_settled",
+			"archive_thread",
 			"ask_user",
+			"list_models",
 			"message_thread",
 			"read_canvas",
+			"retry_thread",
+			"reuse_candidates",
 			"schedule",
+			"set_thread_model",
+			"settled_threads",
 			"show_canvas",
 			"start_thread",
 			"stop_thread",
@@ -130,7 +140,7 @@ describe("Y² surface", () => {
 		expect(text).toContain("SAME canvas title");
 		expect(text).toContain("call `show_canvas` again with the same title");
 		expect(text).toContain("`read_canvas`");
-		expect(text).toContain("never its HTML");
+		expect(text).toContain("a bounded window of the source");
 	});
 
 	it("tells Y² to read the threads before answering and never to work", () => {
@@ -167,6 +177,9 @@ describe("Y² surface", () => {
 		const text = ySquaredInstructions();
 		expect(text).toContain("[Fix sign-up form](thread:<id>)");
 		expect(text).toContain("pr:owner/repo#123");
+		expect(text).toContain(REFERENCE_WRITING_RULE);
+		expect(text).toContain("issue:owner/repo#123");
+		expect(text).toContain("Never write a bare #123");
 		expect(text).toMatch(/^ {2}::finished All 3 threads finished$/m);
 		expect(text).toContain("at most 6 words and no links");
 		expect(text).toMatch(
@@ -220,7 +233,7 @@ describe("Y² write tools", () => {
 		expect(text).toContain("self-contained brief");
 		expect(text).toContain("how many were started and how many are queued");
 		expect(text).toContain("Never poll");
-		expect(text).toContain("at most 100 words");
+		expect(text).toContain("at most 60 words in all");
 	});
 
 	it("keeps the write tools out of the workspace-changing set (Y² has no checkout)", () => {
@@ -303,6 +316,96 @@ describe("Y² on a Claude runner", () => {
 	});
 });
 
+describe("Y² reports briefly and quietly (instructions)", () => {
+	const text = ySquaredInstructions();
+
+	it("uses one length rule: 60 words in all, never the old per-thread 100", () => {
+		expect(text).toContain(
+			"at most 60 words in all, however many threads changed",
+		);
+		expect(text).not.toContain("about 100 for each thread");
+		expect(text).not.toContain("100 words");
+	});
+
+	it("forbids markdown tables and long bullet lists, and sends table-like content to an inline artifact", () => {
+		expect(text).toContain(
+			"no markdown tables, no headings and at most 3 bullets",
+		);
+		expect(text).toContain("as ONE inline artifact instead");
+		expect(text).not.toContain("no tables, no headings");
+		expect(text).not.toContain("unless the person asks for a table");
+	});
+	it("makes the inline artifact the default for numeric comparisons, big digests, timelines and charts, and keeps short answers plain", () => {
+		expect(text).toMatch(/Visuals: the inline artifact is your default/);
+		expect(text).toContain("more than about 4 threads");
+		expect(text).toContain("cost, usage or limits comparison");
+		expect(text).toContain("timeline of what shipped");
+		expect(text).toContain("Short answers");
+		expect(text).toContain("stay plain text");
+		expect(text).toContain("an artifact card is not counted");
+		expect(text).not.toContain("never add one to a status report");
+		expect(text).not.toContain("only when the person asks for one");
+	});
+	it("carries the artifact types and limits the card needs", () => {
+		expect(text).toContain("```artifact");
+		expect(text).toContain('"timeline"');
+	});
+
+	it("puts one decision per message and counts the rest", () => {
+		expect(text).toContain("at most ONE decision to the person per message");
+		expect(text).toContain("with your recommendation");
+		expect(text).toContain("2 more need you");
+	});
+
+	it("never repeats reported threads, asked decisions or old open items", () => {
+		expect(text).toContain("Never repeat yourself");
+		expect(text).toContain("restate a decision you already put to the person");
+		expect(text).toContain(
+			"unless something about it changed since your last message",
+		);
+		expect(text).toContain("Resolved items are never mentioned again");
+		expect(text).toContain(
+			"status card above this chat already shows what is open",
+		);
+	});
+
+	it("groups finished threads on one line and keeps digests to 10 lines on request", () => {
+		expect(text).toContain("3 threads finished: A, B, C");
+		expect(text).toContain(
+			"at most 10 lines in three groups, Needs you, Done, Working",
+		);
+		expect(text).toContain("say nothing");
+	});
+
+	it("the wake text asks for the same short, non-repeating delta", () => {
+		const wake = crewWakeBody({
+			events: [],
+			working: [],
+			now: 0,
+			proactive: ["x"],
+		});
+		expect(wake).toContain("at most 60 words");
+		expect(wake).toContain("Skip anything you already reported");
+		expect(wake).toContain("use no markdown tables");
+		expect(wake).toContain("one artifact card instead");
+		expect(wake).not.toContain("Never just say it finished");
+	});
+});
+
+describe("Y² cleans up after failed threads (instructions)", () => {
+	const text = ySquaredInstructions();
+	it("retries a transient failure once and archives old failed threads in one line", () => {
+		expect(text).toContain("`retry_thread`");
+		expect(text).toContain("when the cause looks transient");
+		expect(text).toContain("a second failure for the same reason is a blocker");
+		expect(text).toContain("`archive_thread`");
+		expect(text).toContain(
+			"not working, not waiting on the person, no open pull request",
+		);
+		expect(text).toContain("Archived 5 old failed threads.");
+	});
+});
+
 describe("Y² stays in the loop (instructions)", () => {
 	const text = ySquaredInstructions();
 
@@ -338,7 +441,7 @@ describe("Y² stays in the loop (instructions)", () => {
 		expect(text).toContain("The Overview beside this chat lists every thread");
 		expect(text).toContain("Prefer steer over interrupt");
 		expect(text).toContain("never repeat its content");
-		expect(text).toContain("Report in at most 100 words");
+		expect(text).toContain("Report in at most 60 words in all");
 		expect(text).toContain("Never poll.");
 	});
 
@@ -421,5 +524,29 @@ describe("openChatIsSuperAgent", () => {
 		expect(openChatIsSuperAgent({ activeSessionId: undefined, project })).toBe(
 			false,
 		);
+	});
+});
+
+describe("threadHistoryFacts and a peer message", () => {
+	it("reads a peer message as its sender and body, so Y² sees the content", () => {
+		const text = peerMessageText(
+			{ title: "Fix login", id: "t1" },
+			"Please rebase on main",
+		);
+		const facts = threadHistoryFacts([
+			{ kind: "userMessage", id: "m1", text } as never,
+			{ kind: "agentMessage", id: "a1", text: "On it" } as never,
+		]);
+		expect(facts.lastRequest).toBe(
+			'From thread "Fix login": Please rebase on main',
+		);
+	});
+});
+
+describe("Y² message mode rule", () => {
+	it("tells Y² to pass the mode and report the result as returned", () => {
+		const text = ySquaredInstructions();
+		expect(text).toContain("Always pass `mode` explicitly");
+		expect(text).toContain("never say you steered when it says queued");
 	});
 });

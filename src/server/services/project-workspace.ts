@@ -13,6 +13,7 @@ import {
 	projectFolderName,
 	repositoriesForProject,
 } from "#/domain/projects";
+import type { PublicationAuthor } from "#/domain/publication";
 import { sessionCloneBranch } from "#/domain/session-branch";
 import {
 	agentSessionMetadataForOwner,
@@ -30,8 +31,10 @@ import {
 } from "#/server/adapters/github";
 import { receiveBrokeredRepository } from "#/server/adapters/github/git-broker";
 import { githubInstallationAccessToken } from "#/server/adapters/github/installation-token";
+import { managedGitSetupCommand } from "#/server/adapters/managed-git-identity";
 import { listProjects, projectForOwner } from "#/server/adapters/projects";
 import { githubAccessToken } from "#/server/auth/github-connection";
+import { managedGitAuthorForUser } from "./managed-git-author";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /** Effect wraps what a promise throws, so the message may sit a few causes down. */
@@ -74,13 +77,20 @@ function ensureSingleProjectCheckout(
 		if (!checkout) {
 			return null;
 		}
+		const author = yield* Effect.promise(() =>
+			managedGitAuthorForUser(checkout.userId),
+		);
 		const reused = yield* Effect.tryPromise(() =>
 			machines.exec(
 				workspaceId,
-				reusePreparedCheckoutCommand(checkout.name),
+				reusePreparedCheckoutCommand(checkout.name, author),
 				15_000,
 			),
 		);
+		if (reused.exitCode !== 0)
+			return yield* Effect.fail(
+				new Error("Could not prepare the existing managed checkout."),
+			);
 		const prepared = preparedCheckoutFromReuse(reused.stdout);
 		if (prepared) {
 			const reusedPath = prepared.path;
@@ -128,7 +138,7 @@ function ensureSingleProjectCheckout(
 					},
 				),
 			).pipe(
-				Effect.catchAll((error) => {
+				Effect.catch((error) => {
 					// A checkout on another branch than the one on record, with work
 					// of its own: switching would overwrite it. The chat's agent (or
 					// the user) moved it there, so the turn goes on where it is.
@@ -166,6 +176,7 @@ function ensureSingleProjectCheckout(
 				{ ...checkout, destination, mode: "clone" },
 			),
 		);
+		yield* configureManagedCheckout(machines, workspaceId, destination, author);
 		// As a reused checkout does: a machine booted without the project's
 		// template (no build wrote it) finds its repository here. The primary
 		// repository is cloned last, so its path is the one left.
@@ -174,6 +185,23 @@ function ensureSingleProjectCheckout(
 		);
 		return destination;
 	}).pipe(Effect.mapError((cause) => new Error(failureMessage(cause))));
+}
+
+function configureManagedCheckout(
+	machines: WorkspaceMachines,
+	workspaceId: WorkspaceId,
+	directory: string,
+	author: PublicationAuthor | null,
+) {
+	return Effect.tryPromise(async () => {
+		const result = await machines.exec(
+			workspaceId,
+			managedGitSetupCommand(directory, author),
+			15_000,
+		);
+		if (result.exitCode !== 0)
+			throw new Error("Could not configure the managed Git identity.");
+	});
 }
 
 /**
@@ -324,6 +352,6 @@ function guestHome(
 			const home = result.stdout.trim();
 			return home || "/home/ubuntu";
 		}),
-		Effect.catchAll(() => Effect.succeed("/home/ubuntu")),
+		Effect.catch(() => Effect.succeed("/home/ubuntu")),
 	);
 }

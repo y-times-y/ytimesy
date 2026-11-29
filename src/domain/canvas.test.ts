@@ -5,7 +5,9 @@ import {
 	CANVAS_CSP,
 	CANVAS_HTML_LIMIT,
 	CANVAS_SANDBOX,
+	canvasConfirmation,
 	canvasDocument,
+	canvasInstructions,
 	canvasStandalonePage,
 	chatCanvases,
 	latestCanvasRevision,
@@ -240,5 +242,62 @@ describe("applyApiProgress", () => {
 			}),
 		]);
 		expect(turnMayHaveChangedWorkspace(failed, "turn")).toBe(false);
+	});
+});
+
+describe("canvasInstructions", () => {
+	it("tells agents to show the real UI with the app's own CSS and assets, on isolated artboards, checked against the app", () => {
+		const text = canvasInstructions();
+		expect(text).toContain("show the real thing");
+		expect(text).toContain("compiled CSS");
+		expect(text).toContain("assets");
+		expect(text).toContain("artboard");
+		expect(text).toContain("data-artboard");
+		expect(text).toContain("never assume the panel is wide");
+		expect(text).toContain("fixed size");
+		expect(text).toContain("compare it with the real app");
+		expect(text).toContain("cannot reproduce");
+	});
+});
+
+describe("canvas versus inline artifacts", () => {
+	it("sends small visuals to an inline artifact and a standalone page to a canvas", () => {
+		const text = canvasInstructions();
+		expect(text).toContain("Use an inline artifact (a fenced artifact block)");
+		expect(text).toMatch(/standalone document or page/);
+		expect(text).toMatch(/never call an artifact a canvas/);
+	});
+
+	it("names the tool it was given, so Claude Code's MCP name works", () => {
+		expect(canvasInstructions("mcp__ytimesy__canvas")).toContain(
+			"mcp__ytimesy__canvas",
+		);
+	});
+
+	it("nudges the model, not the person, when a canvas is small enough to have been inline", () => {
+		const small =
+			'<!doctype html><svg viewBox="0 0 10 10"><rect width="5" height="5"/></svg>';
+		const sentence = canvasConfirmation({
+			title: "Chart",
+			revision: 1,
+			html: small,
+		});
+		expect(sentence).toContain("small enough to show inline");
+		expect(sentence).toContain("```artifact");
+	});
+
+	it("does not nudge a real design: artboards, prompts, large or non-chart documents", () => {
+		const note = (html: string) =>
+			canvasConfirmation({ title: "T", revision: 1, html });
+		expect(note("<div data-artboard><svg></svg></div>")).not.toContain(
+			"inline",
+		);
+		expect(
+			note('<button data-ytimesy-prompt="Go"></button><svg></svg>'),
+		).not.toContain("small enough");
+		expect(
+			note(`<table>${"<tr><td>x</td></tr>".repeat(600)}</table>`),
+		).not.toContain("small enough");
+		expect(note("<h1>Hi</h1>")).not.toContain("small enough");
 	});
 });

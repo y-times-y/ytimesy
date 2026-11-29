@@ -48,11 +48,21 @@ export const deviceRegisterRequest = z.object({
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
 export const TURN_BOX_MAX_BODY_BYTES = 8 * 1024 * 1024;
+/** A box gzips a request body larger than this (a long chat's history). */
+export const TURN_BOX_GZIP_ABOVE_BYTES = 256 * 1024;
+/** Largest body the edge inflates a gzipped request to. */
+export const TURN_BOX_MAX_INFLATED_BYTES = 64 * 1024 * 1024;
 /** Largest history the edge returns; a bigger turn must be compacted first. */
-export const TURN_BOX_MAX_HISTORY_BYTES = 8 * 1024 * 1024;
+export const TURN_BOX_MAX_HISTORY_BYTES = 16 * 1024 * 1024;
+/**
+ * A turn claimed with more history than this runs in its chat's Durable
+ * Object instead: it can still grow during the turn within the limit above
+ * (a long Y² chat once had 8.5 MB and failed on a box).
+ */
+export const TURN_BOX_HANDOFF_HISTORY_BYTES = 8 * 1024 * 1024;
 /** Progress is sent at most this often (a WebSocket message bills 1/20 request). */
 export const TURN_BOX_PROGRESS_EVERY_MS = 500;
-/** The lease heartbeat rides the socket (or HTTP) this often; the lease lasts 45 s. */
+/** The lease heartbeat goes over HTTP (a socket message wakes the chat's object) this often; the lease lasts 45 s. */
 export const TURN_BOX_RENEW_EVERY_MS = 15_000;
 
 // Messages and items are validated by the server's own writers; here only
@@ -83,6 +93,18 @@ export const registerRequest = z.object({
 });
 export const registerResponse = z.object({
 	ok: z.literal(true),
+	/**
+	 * The program version published now: a box running another finishes its
+	 * turns, takes no new ones and restarts on it (box-runner.ts).
+	 */
+	latestVersion: z.string().max(128).optional(),
+	/**
+	 * Only with `latestVersion` on a box running another program: whether this
+	 * box may stop claiming and restart now. The edge approves one box at a
+	 * time, so a deploy never takes every claimer away together (2026-11-27:
+	 * 12 turns waited 45 s or more at deploys). Absent: restart as before.
+	 */
+	restartApproved: z.boolean().optional(),
 	identity: z
 		.string()
 		.max(1024)
@@ -91,7 +113,17 @@ export const registerResponse = z.object({
 });
 export const claimRequest = z.object({
 	perUserLimit: z.number().int().min(1).max(64).optional(),
+	/**
+	 * A long poll: with nothing queued the edge keeps looking (every
+	 * TURN_BOX_CLAIM_RECHECK_MS) for up to this long before answering 204, so
+	 * an idle box makes one Worker request per wait instead of one per poll.
+	 */
+	waitMs: z.number().int().min(0).max(25_000).optional(),
 });
+/** How often a long-polled claim looks at the queue again. */
+export const TURN_BOX_CLAIM_RECHECK_MS = 2_000;
+/** The longest a box asks the edge to hold an empty claim. */
+export const TURN_BOX_CLAIM_WAIT_MS = 20_000;
 export const claimResponse = z.object({
 	turn: turnIdentity,
 	grant: z.string(),
@@ -192,6 +224,29 @@ export const boxSocketMessage = z.discriminatedUnion("t", [
 	/** Coalesced progress: the turn's full item list (the latest replaces older ones). */
 	z.object({ t: z.literal("progress"), seq: z.number().int(), items }),
 	z.object({ t: z.literal("renew"), seq: z.number().int() }),
+	/** A Claude Code turn's MCP tools, for the edge to list to the run (claude-relay.ts). */
+	z.object({
+		t: z.literal("claude-tools"),
+		seq: z.number().int(),
+		definitions: z.array(z.unknown()).max(1000),
+	}),
+	/** The relayed calls the box has taken (it runs each once). */
+	z.object({
+		t: z.literal("claude-ack"),
+		seq: z.number().int(),
+		ids: z.array(z.string().min(1).max(64)).max(200),
+	}),
+	/** A relayed call's answer. */
+	z.object({
+		t: z.literal("claude-reply"),
+		seq: z.number().int(),
+		id: z.string().min(1).max(64),
+		reply: z.object({
+			text: z.string(),
+			isError: z.boolean(),
+			content: z.array(z.unknown()).max(1000).optional(),
+		}),
+	}),
 ]);
 export type TurnBoxSocketMessage = z.infer<typeof boxSocketMessage>;
 export const edgeSocketMessage = z.discriminatedUnion("t", [
@@ -203,6 +258,19 @@ export const edgeSocketMessage = z.discriminatedUnion("t", [
 	}),
 	z.object({ t: z.literal("cancel") }),
 	z.object({ t: z.literal("lease-lost") }),
+	/**
+	 * One of the Claude Code run's MCP calls, relayed by the edge to the box
+	 * running the turn (claude-relay.ts); sent again until the box acks it.
+	 */
+	z.object({
+		t: z.literal("claude-call"),
+		id: z.string().min(1).max(64),
+		name: z.string().min(1).max(256),
+		args: z.record(z.string(), z.unknown()),
+		invocationId: z.string().max(256).optional(),
+		timeoutMs: z.number().int().positive(),
+		graceMs: z.number().int().nonnegative(),
+	}),
 ]);
 export type TurnBoxEdgeSocketMessage = z.infer<typeof edgeSocketMessage>;
 
@@ -245,6 +313,33 @@ export const SUBAGENT_PORT_DEPS = [
 	"descendantUsage",
 ] as const;
 export type SubagentPortDep = (typeof SUBAGENT_PORT_DEPS)[number];
+
+/**
+ * The super agent's (Y²) operations a box's Y² tools reach through the edge
+ * (`ySquared` port, turn-box-y-squared-port.ts): the members of the tools'
+ * Deps that read the database, the project's crew or another thread.
+ */
+export const Y_SQUARED_PORT_DEPS = [
+	"list",
+	"metadata",
+	"outcome",
+	"canvas",
+	"download",
+	"send",
+	"stop",
+	"archive",
+	"prOpen",
+	"crewList",
+	"crewThread",
+	"crewReconcile",
+	"crewNoteY2Sent",
+	"crewSchedule",
+	"models",
+	"setModel",
+	"threadExtras",
+	"logDecisions",
+] as const;
+export type YSquaredPortDep = (typeof Y_SQUARED_PORT_DEPS)[number];
 
 const portText = z.string().min(1).max(512);
 const portKey = z.string().min(1).max(256);
@@ -316,6 +411,17 @@ export const boxPortArgs = {
 	 * on that device. Answered for device turns only.
 	 */
 	devicePlacement: z.object({}),
+	/**
+	 * Several subscription accounts of one provider (subscription-accounts.ts):
+	 * the edge puts the chat's pinned or Auto's account in use before a turn
+	 * (`prepare`), or moves to the next one when the plan hit a limit
+	 * (`rotate`). The owner and chat come from the turn, never from the box.
+	 */
+	subscriptionAccount: z.object({
+		action: z.enum(["prepare", "rotate"]),
+		provider: z.enum(["codex", "claude", "grok"]),
+		reportedResetAt: z.number().finite().nullable().optional(),
+	}),
 	lifecycleContinuations: z.object({}),
 	conversationPointCodeRef: z.object({ messageId: portKey }),
 	verificationBaseline: z.object({ directory: z.string().max(4096) }),
@@ -372,7 +478,14 @@ export const boxPortArgs = {
 	peerInboxRead: z.object({}),
 	peerInboxAccept: z.object({ ids: z.array(portText).min(1).max(16) }),
 	coordinateTurn: z.object({
-		action: z.enum(["acquire", "renew", "release", "cancel"]),
+		action: z.enum([
+			"acquire",
+			"renew",
+			"release",
+			"resume",
+			"takeover",
+			"cancel",
+		]),
 	}),
 	/**
 	 * The edge writes the turn's project secrets (env file) onto the chat's
@@ -425,10 +538,138 @@ export const boxPortArgs = {
 		messages: messages.optional(),
 		items: items.optional(),
 	}),
+	/**
+	 * Plain git on the turn's own VM (turn-box-machine-git-port.ts): the edge
+	 * mints the step's git proxy token and sets git up, or removes and
+	 * revokes it. `vm` must be the chat's own.
+	 */
+	machineGit: z.object({
+		op: z.enum(["prepareVm", "releaseVm"]),
+		vm: portText.nullable().optional(),
+	}),
+	/**
+	 * A tool the edge runs whole for the turn's own chat (turn-box-tool-port.ts):
+	 * saving or describing a secret, asking for a push approval. `cwd` is the
+	 * checkout path the box read (for counting the push's commits).
+	 */
+	remoteTool: z.object({
+		tool: z.enum([
+			"save_project_secret",
+			"describe_secret",
+			"request_push_approval",
+			"save_project_environment",
+		]),
+		input: z.unknown(),
+		cwd: z.string().max(4096).optional(),
+	}),
+	/**
+	 * The chat's tool-call receipts (agent-task-command-receipts.ts), which
+	 * keep a resumed step from running a journaled tool call twice.
+	 */
+	commandReceipt: z.object({
+		op: z.enum(["claim", "complete", "renew", "retained"]),
+		requestId: portText.optional(),
+		requestIds: z.array(portText).max(64).optional(),
+		response: z.record(z.string(), z.unknown()).optional(),
+	}),
+	/** The highest revision a canvas with this title has in the turn's chat. */
+	canvasRevision: z.object({ title: z.string().min(1).max(200) }),
+	/** The next route after this turn's route failed (planModelFailover on the turn's own row). */
+	planFailover: z.object({
+		reason: z.string().min(1).max(64),
+		child: z.boolean(),
+		allowCustom: z.boolean(),
+	}),
+	/** One of the super agent's tool operations (turn-box-y-squared-port.ts). */
+	ySquared: z.object({
+		dep: z.enum(Y_SQUARED_PORT_DEPS),
+		args: z.array(z.unknown()).max(8),
+	}),
+	/** One read of another thread of the turn's project (read_thread); the edge takes the user, project and chat from the grant. */
+	peerThread: z.object({ id: portText }),
+	/** One message from the turn's chat to another thread of its project (message_thread); user, project and chat come from the grant. */
+	peerSend: z.object({
+		id: portText,
+		text: z.string().min(1).max(8_000),
+		mode: z.enum(["queue", "steer"]),
+	}),
+	/** A helper's step count and its own helpers' token use (guardSubagentStep). */
+	helperStep: z.object({ op: z.enum(["record", "descendantUsage"]) }),
+	/**
+	 * A helper's read-only memory (subagentMemory), run by the edge: whether
+	 * there is any, one of its two read tools, or the parts its request gets.
+	 */
+	helperMemory: z.object({
+		op: z.enum(["available", "tool", "attach"]),
+		wording: portText.optional(),
+		tool: z.enum(["search_memory", "read_memory"]).optional(),
+		input: z.unknown().optional(),
+		messages: messages.optional(),
+		items: items.optional(),
+	}),
+	/** Push cards of this chat answered meanwhile, claimed once (gitPushRequests.claimUnnoticed). */
+	pushNotices: z.object({}),
 	/** The turn's MCP tools as data (names, descriptions, input schemas); credentials stay on the edge. */
 	mcpListing: z.object({}),
 	/** One MCP tool call, made by the edge on one of the turn's own servers. */
 	mcpCall: z.object({ server: portText, tool: portText, input: z.unknown() }),
+	/**
+	 * A Claude Code turn on a box (turn-box-claude-port.ts): its runner box
+	 * (chosen and signed for by the edge), the run's grant, the chat's Claude
+	 * session record and transcripts, and the plan's status.
+	 */
+	claude: z.discriminatedUnion("op", [
+		z.object({
+			op: z.literal("runner"),
+			reader: z.boolean(),
+			ySquared: z.boolean(),
+		}),
+		z.object({
+			op: z.literal("exec"),
+			baseUrl: portText,
+			command: z
+				.string()
+				.min(1)
+				.max(256 * 1024),
+			timeoutMs: z
+				.number()
+				.int()
+				.positive()
+				.max(15 * 60_000),
+		}),
+		z.object({
+			op: z.literal("write"),
+			baseUrl: portText,
+			path: z.string().min(1).max(4096),
+			contents: z.string().max(TURN_BOX_MAX_INFLATED_BYTES),
+		}),
+		z.object({
+			op: z.literal("read"),
+			baseUrl: portText,
+			path: z.string().min(1).max(4096),
+		}),
+		z.object({ op: z.literal("disk"), baseUrl: portText }),
+		z.object({ op: z.literal("grant") }),
+		z.object({ op: z.literal("sessionRead") }),
+		z.object({
+			op: z.literal("sessionSave"),
+			record: z.object({
+				claudeSessionId: portText,
+				transcriptPath: z.string().max(4096).nullable(),
+				cwd: z.string().min(1).max(4096),
+			}),
+		}),
+		z.object({
+			op: z.literal("transcriptUpload"),
+			claudeSessionId: portText,
+			text: z.string().max(TURN_BOX_MAX_INFLATED_BYTES),
+		}),
+		z.object({
+			op: z.literal("transcriptDownload"),
+			path: z.string().min(1).max(4096),
+		}),
+		z.object({ op: z.literal("subscription") }),
+	]),
 } as const;
 export type BoxPortOp = keyof typeof boxPortArgs;
 export const boxPortOps = Object.keys(boxPortArgs) as BoxPortOp[];

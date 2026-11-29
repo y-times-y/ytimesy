@@ -1,8 +1,14 @@
+import { gzipSync } from "node:zlib";
 import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import type { McpCallResult } from "#/domain/claude-code-mcp";
 import { LatestCoalescer } from "#/domain/latest-coalescer";
 import type { TurnFailoverColumn } from "#/domain/model-failover";
 import type { SessionItem } from "#/domain/session-item";
+import {
+	TURN_BOX_GRANT_REFRESH_MS,
+	TURN_BOX_GRANT_TTL_MS,
+} from "#/domain/turn-box-grant";
 import {
 	type BoxPortArgs,
 	type BoxPortOp,
@@ -12,6 +18,7 @@ import {
 	portResponse,
 	registerResponse,
 	renewResponse,
+	TURN_BOX_GZIP_ABOVE_BYTES,
 	TURN_BOX_PATHS,
 	TURN_BOX_PROGRESS_EVERY_MS,
 	type TurnBoxEdgeSocketMessage,
@@ -22,7 +29,13 @@ import {
 	SUBSCRIPTION_ERROR_HEADER,
 	subscriptionErrorOf,
 } from "#/domain/turn-box-subscription";
-import { TurnPortUnavailable } from "./turn-ports";
+import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
+
+/** A relayed Claude Code MCP call as the edge pushes it. */
+export type ClaudeRelayFrame = Extract<
+	TurnBoxEdgeSocketMessage,
+	{ t: "claude-call" }
+>;
 
 /**
  * A turn runner box's client of the edge's thin-client API
@@ -108,10 +121,13 @@ export type BoxSocket = {
 export type BoxSocketFactory = (
 	url: string,
 	grant: string,
+	signal?: AbortSignal,
 ) => Promise<BoxSocket>;
 
+export const TURN_BOX_SOCKET_OPEN_TIMEOUT_MS = 5_000;
+
 /** The runtime's WebSocket (Node 22+, Bun, Deno), with the grant as the bearer. Not run against a real edge yet. */
-export const runtimeBoxSocket: BoxSocketFactory = (url, grant) =>
+export const runtimeBoxSocket: BoxSocketFactory = (url, grant, signal) =>
 	new Promise((resolve, reject) => {
 		const socket = new (
 			WebSocket as unknown as new (
@@ -121,25 +137,42 @@ export const runtimeBoxSocket: BoxSocketFactory = (url, grant) =>
 		)(url.replace(/^http/, "ws"), {
 			headers: { authorization: `Bearer ${grant}` },
 		});
+		const abort = () => {
+			try {
+				socket.close();
+			} catch {}
+			reject(new Error("socket opening aborted"));
+		};
+		if (signal?.aborted) abort();
+		else signal?.addEventListener("abort", abort, { once: true });
 		const messages: ((data: string) => void)[] = [];
 		const closes: (() => void)[] = [];
-		socket.addEventListener("open", () =>
+		socket.addEventListener("open", () => {
+			signal?.removeEventListener("abort", abort);
 			resolve({
 				send: (data) => socket.send(data),
 				close: () => socket.close(),
 				onMessage: (handler) => messages.push(handler),
 				onClose: (handler) => closes.push(handler),
-			}),
-		);
+			});
+		});
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string")
 				for (const handler of messages) handler(event.data);
 		});
 		socket.addEventListener("close", () => {
+			signal?.removeEventListener("abort", abort);
+			reject(new Error("socket closed before opening"));
 			for (const handler of closes) handler();
 		});
-		socket.addEventListener("error", () => reject(new Error("socket failed")));
+		socket.addEventListener("error", () => {
+			signal?.removeEventListener("abort", abort);
+			reject(new Error("socket failed"));
+		});
 	});
+
+/** One lease-renewal request waits this long; two attempts stay well inside the 45 s lease. */
+export const TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS = 8_000;
 
 type ClientOptions = {
 	/** The edge Worker's origin, e.g. https://ytimesy.example. */
@@ -150,6 +183,8 @@ type ClientOptions = {
 	readonly now?: () => number;
 	readonly randomNonce?: () => string;
 	readonly socket?: BoxSocketFactory;
+	/** Renew the lease over the open socket, which wakes the chat's object each time. Off: HTTP. */
+	readonly renewOverSocket?: boolean;
 };
 
 function nonce() {
@@ -168,6 +203,12 @@ export class TurnBoxIdentityRejected extends Error {
 
 export class TurnBoxEdgeClient {
 	private identity: string;
+
+	/** The program version the edge says is published (from the last registration). */
+	latestVersion: string | null = null;
+
+	/** The edge's answer to "may this box restart on the published program now"; null when it did not say. */
+	restartApproved: boolean | null = null;
 
 	constructor(private readonly options: ClientOptions) {
 		this.identity = options.identity;
@@ -211,15 +252,24 @@ export class TurnBoxEdgeClient {
 		// A delayed response cannot overwrite a replacement we already adopted.
 		if (result.data.identity && this.identity === presented)
 			this.identity = result.data.identity;
+		if (result.data.latestVersion)
+			this.latestVersion = result.data.latestVersion;
+		this.restartApproved = result.data.restartApproved ?? null;
 		return true;
 	}
 
 	/** Claims one queued turn; null when there is none. */
-	async claim(perUserLimit?: number): Promise<TurnBoxTurnSession | null> {
+	async claim(
+		perUserLimit?: number,
+		waitMs?: number,
+	): Promise<TurnBoxTurnSession | null> {
 		const response = await this.call(
 			TURN_BOX_PATHS.claim,
 			this.identity,
-			perUserLimit ? { perUserLimit } : {},
+			{
+				...(perUserLimit ? { perUserLimit } : {}),
+				...(waitMs ? { waitMs } : {}),
+			},
 			{
 				"x-ytimesy-nonce": (this.options.randomNonce ?? nonce)(),
 				"x-ytimesy-ts": String((this.options.now ?? Date.now)()),
@@ -306,6 +356,8 @@ export class DeviceNotAuthorized extends Error {
 
 export class TurnBoxTurnSession {
 	private grantToken: string;
+	/** When this box got its current grant (a claim's, or a renewal's replacement). */
+	private grantIssuedAt: number;
 	/** Set when the edge committed changes it must still push at finalize. */
 	publishAfterFinalize = false;
 	/** A helper's report, sent with finalize (a computer's turn). */
@@ -330,13 +382,26 @@ export class TurnBoxTurnSession {
 	private readonly progressSender: LatestCoalescer<readonly SessionItem[]>;
 	/** Called once when Stop reaches the box (socket push, or a heartbeat/write refusal). */
 	onCancel?: () => void;
+	/** A Claude Code turn's relayed MCP calls (claude-relay.ts): who runs them. */
+	private claudeHandler:
+		| ((call: ClaudeRelayFrame) => Promise<McpCallResult>)
+		| null = null;
+	/** Each relayed call taken: its answer once it has one (sent again if asked again). */
+	private readonly claudeSeen = new Map<string, string | null>();
+	/** Relay frames written while the socket was down; sent once it is back. */
+	private claudeBacklog: string[] = [];
+	private claudeTools: string | null = null;
+	private finished = false;
+	private reconnecting = false;
 
 	constructor(
 		private readonly options: ClientOptions,
-		readonly turn: TurnBoxTurnIdentity,
+		/** The claimed turn; its failover follows this box's own checkpoints. */
+		public turn: TurnBoxTurnIdentity,
 		grant: string,
 	) {
 		this.grantToken = grant;
+		this.grantIssuedAt = this.clock();
 		this.progressSender = new LatestCoalescer(
 			(items) => this.sendProgress(items),
 			{
@@ -377,7 +442,18 @@ export class TurnBoxTurnSession {
 		};
 	}
 
-	private async post(path: string, body: unknown) {
+	private async post(path: string, body: unknown, timeoutMs?: number) {
+		const json = JSON.stringify(body);
+		// A long chat's history can pass the edge's body limit as JSON; sent
+		// gzipped (the edge inflates it with its own, larger, limit).
+		const gzipped = json.length > TURN_BOX_GZIP_ABOVE_BYTES;
+		const cutoff = timeoutMs ? new AbortController() : undefined;
+		const timer = cutoff
+			? setTimeout(
+					() => cutoff.abort(new Error("request timed out")),
+					timeoutMs,
+				)
+			: undefined;
 		const response = await (this.options.fetch ?? fetch)(
 			new URL(path, this.options.edgeUrl).href,
 			{
@@ -385,10 +461,12 @@ export class TurnBoxTurnSession {
 				headers: {
 					authorization: `Bearer ${this.grantToken}`,
 					"content-type": "application/json",
+					...(gzipped ? { "content-encoding": "gzip" } : {}),
 				},
-				body: JSON.stringify(body),
+				body: gzipped ? new Uint8Array(gzipSync(json)) : json,
+				...(cutoff ? { signal: cutoff.signal } : {}),
 			},
-		);
+		).finally(() => clearTimeout(timer));
 		if (response.status === 409) {
 			const refused = (await response.json().catch(() => ({}))) as {
 				reason?: string;
@@ -407,6 +485,34 @@ export class TurnBoxTurnSession {
 		return response;
 	}
 
+	/**
+	 * The renewal request, cut off after TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS and
+	 * sent once more: a request that never answers must not pin the turn's
+	 * one in-flight heartbeat until its 45 s lease lapses and another box takes
+	 * over a turn that is running fine (production 2026-11-25, after renewals
+	 * moved from the socket to HTTP).
+	 */
+	private async postRenewal() {
+		try {
+			return await this.post(
+				TURN_BOX_PATHS.renew,
+				{},
+				TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS,
+			);
+		} catch (error) {
+			if (
+				error instanceof ApiTurnCancelled ||
+				error instanceof TurnBoxLeaseLost
+			)
+				throw error;
+			return this.post(
+				TURN_BOX_PATHS.renew,
+				{},
+				TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS,
+			);
+		}
+	}
+
 	private markCancelled() {
 		if (this.cancelled) return;
 		this.cancelled = true;
@@ -414,23 +520,53 @@ export class TurnBoxTurnSession {
 	}
 
 	/** Opens the turn's ONE socket (progress, renewals, Stop); falls back to HTTP when it cannot. */
-	async openSocket() {
+	async openSocket(stillNeeded: () => boolean = () => true) {
 		const factory = this.options.socket ?? runtimeBoxSocket;
+		let timedOut = false;
+		const openingAbort = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			const socket = await factory(
+			const opening = factory(
 				new URL(TURN_BOX_PATHS.socket, this.options.edgeUrl).href,
 				this.grantToken,
-			);
-			socket.onMessage((data) => this.socketMessage(data));
-			socket.onClose(() => {
-				if (this.socket === socket) this.socket = null;
-				for (const done of this.waiting.values()) done(false);
-				this.waiting.clear();
+				openingAbort.signal,
+			).then((socket) => {
+				if (
+					timedOut ||
+					this.finished ||
+					this.lost ||
+					this.cancelled ||
+					!stillNeeded()
+				) {
+					socket.close();
+					return false;
+				}
+				socket.onMessage((data) => this.socketMessage(data));
+				socket.onClose(() => {
+					if (this.socket === socket) this.socket = null;
+					for (const done of this.waiting.values()) done(false);
+					this.waiting.clear();
+					// A Claude Code turn hears its tool calls only over the socket.
+					if (this.claudeHandler) this.reconnectSoon();
+				});
+				this.socket = socket;
+				this.flushClaudeBacklog();
+				return true;
 			});
-			this.socket = socket;
-			return true;
+			return await Promise.race([
+				opening,
+				new Promise<false>((resolve) => {
+					timer = setTimeout(() => {
+						timedOut = true;
+						resolve(false);
+						openingAbort.abort();
+					}, TURN_BOX_SOCKET_OPEN_TIMEOUT_MS);
+				}),
+			]);
 		} catch {
 			return false;
+		} finally {
+			if (timer) clearTimeout(timer);
 		}
 	}
 
@@ -439,6 +575,10 @@ export class TurnBoxTurnSession {
 		try {
 			message = edgeSocketMessage.parse(JSON.parse(data));
 		} catch {
+			return;
+		}
+		if (message.t === "claude-call") {
+			this.claudeCall(message);
 			return;
 		}
 		if (message.t === "cancel") this.markCancelled();
@@ -470,15 +610,25 @@ export class TurnBoxTurnSession {
 		}
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => undefined);
-			throw new Error(`Turn port ${op} failed (${response.status}).`);
+			throw new TurnPortFailed(op, response.status);
 		}
 		return portResponse.parse(await response.json()).result;
 	}
 
-	/** Lease renewal: over the socket when open, else HTTP. */
+	/**
+	 * Lease renewal: over HTTP, a request to the Worker that never wakes the
+	 * chat's Durable Object. A socket message does wake it, and Cloudflare bills
+	 * the object for every second it then stays awake (about 10 s each), which
+	 * kept it awake for a whole turn when a renewal went every 5 s. The socket
+	 * carries renewals only when `renewOverSocket` asks for it. An HTTP renewal
+	 * also replaces the grant (10 min) when it is near its end.
+	 */
 	async renew(): Promise<"renewed" | "cancel" | "lost"> {
 		if (this.cancelled) return "cancel";
-		if (this.socket) {
+		const grantAging =
+			this.clock() - this.grantIssuedAt >=
+			TURN_BOX_GRANT_TTL_MS - TURN_BOX_GRANT_REFRESH_MS;
+		if (this.socket && this.options.renewOverSocket && !grantAging) {
 			const seq = ++this.seq;
 			const acked = await new Promise<boolean>((resolve) => {
 				const timer = setTimeout(() => resolve(false), 10_000);
@@ -498,9 +648,12 @@ export class TurnBoxTurnSession {
 			// No answer: the HTTP path decides.
 		}
 		const response = renewResponse.parse(
-			await (await this.post(TURN_BOX_PATHS.renew, {})).json(),
+			await (await this.postRenewal()).json(),
 		);
-		if (response.grant) this.grantToken = response.grant;
+		if (response.grant) {
+			this.grantToken = response.grant;
+			this.grantIssuedAt = this.clock();
+		}
 		if (response.renewed) {
 			this.renewedAt = this.clock();
 			return "renewed";
@@ -537,6 +690,12 @@ export class TurnBoxTurnSession {
 			items,
 			failover,
 		});
+		// A checkpoint the edge did not store is a failed step, never ignored
+		// (a long chat's history over the limit was once lost silently).
+		if (!response.ok)
+			throw new Error(`Turn box checkpoint failed (${response.status}).`);
+		// The next step runs on the route this checkpoint moved the turn to.
+		if (failover !== undefined) this.turn = { ...this.turn, failover };
 		const body = (await response.json().catch(() => ({}))) as {
 			renewed?: boolean;
 		};
@@ -557,6 +716,117 @@ export class TurnBoxTurnSession {
 		return this.clock() - this.renewedAt < ms;
 	}
 
+	/** The edge's public origin (what a Claude runner's CLI reaches it at). */
+	edgeOrigin() {
+		return new URL(this.options.edgeUrl).origin;
+	}
+
+	/**
+	 * Runs the Claude Code run's relayed MCP calls with `handler` from now on
+	 * (claude-relay.ts); the returned function stops it. The socket is kept
+	 * open (reopened when it drops) while a handler is set.
+	 */
+	claudeRelay(
+		handler: (call: ClaudeRelayFrame) => Promise<McpCallResult>,
+	): () => void {
+		this.claudeHandler = handler;
+		if (!this.socket) this.reconnectSoon(0);
+		return () => {
+			if (this.claudeHandler === handler) this.claudeHandler = null;
+		};
+	}
+
+	/** The run's MCP tools, which the edge lists to it (sent again after a reconnect). */
+	publishClaudeTools(definitions: readonly unknown[]) {
+		this.claudeTools = JSON.stringify({
+			t: "claude-tools",
+			seq: ++this.seq,
+			definitions,
+		});
+		this.sendClaudeFrame(this.claudeTools, false);
+	}
+
+	private claudeCall(call: ClaudeRelayFrame) {
+		const handler = this.claudeHandler;
+		// Not taken: the edge sends it again once a step listens.
+		if (!handler) return;
+		this.sendClaudeFrame(
+			JSON.stringify({ t: "claude-ack", seq: ++this.seq, ids: [call.id] }),
+			false,
+		);
+		if (this.claudeSeen.has(call.id)) {
+			// Asked again (its edge request reconnected): the answer, if any.
+			const answered = this.claudeSeen.get(call.id);
+			if (answered) this.sendClaudeFrame(answered, true);
+			return;
+		}
+		this.claudeSeen.set(call.id, null);
+		void handler(call)
+			.catch(
+				(error: unknown): McpCallResult => ({
+					text:
+						error instanceof Error ? error.message : "The tool call failed.",
+					isError: true,
+				}),
+			)
+			.then((reply) => {
+				const frame = JSON.stringify({
+					t: "claude-reply",
+					seq: ++this.seq,
+					id: call.id,
+					reply,
+				});
+				this.claudeSeen.set(call.id, frame);
+				this.sendClaudeFrame(frame, true);
+			});
+	}
+
+	/** Sends a relay frame now, or (`keep`) after the socket is back. */
+	private sendClaudeFrame(text: string, keep: boolean) {
+		if (this.socket) {
+			try {
+				this.socket.send(text);
+				return;
+			} catch {}
+		}
+		if (keep && this.claudeBacklog.length < 500) this.claudeBacklog.push(text);
+	}
+
+	private flushClaudeBacklog() {
+		if (this.claudeTools) this.sendClaudeFrame(this.claudeTools, false);
+		const backlog = this.claudeBacklog;
+		this.claudeBacklog = [];
+		for (const text of backlog) this.sendClaudeFrame(text, true);
+	}
+
+	private reconnectSoon(delayMs = 1_000) {
+		if (this.reconnecting || this.finished || this.lost || this.cancelled)
+			return;
+		this.reconnecting = true;
+		const attempt = (wait: number) =>
+			setTimeout(async () => {
+				if (
+					this.finished ||
+					this.lost ||
+					this.cancelled ||
+					!this.claudeHandler
+				) {
+					this.reconnecting = false;
+					return;
+				}
+				const handler = this.claudeHandler;
+				if (
+					this.socket ||
+					(await this.openSocket(() => this.claudeHandler === handler))
+				) {
+					this.reconnecting = false;
+					return;
+				}
+				attempt(Math.min(10_000, Math.max(1_000, wait * 2)));
+			}, wait);
+		attempt(delayMs);
+	}
+
 	/** What this box last checkpointed (null before the first): the turn's history without a request. */
 	savedHistory() {
 		return this.saved;
@@ -568,6 +838,7 @@ export class TurnBoxTurnSession {
 		messages?: readonly ModelMessage[],
 	) {
 		this.progressSender.close();
+		this.finished = true;
 		const response = await this.post(TURN_BOX_PATHS.finalize, {
 			state,
 			items,
@@ -575,6 +846,8 @@ export class TurnBoxTurnSession {
 			...(this.publishAfterFinalize ? { publish: true } : {}),
 			...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
 		});
+		if (!response.ok)
+			throw new Error(`Turn box finalize failed (${response.status}).`);
 		const body = (await response.json()) as { state?: typeof state };
 		this.socket?.close();
 		return body.state ?? null;
@@ -585,6 +858,10 @@ export class TurnBoxTurnSession {
 		const response = await this.post(TURN_BOX_PATHS.history, {
 			version: this.historyCache?.version,
 		});
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Turn box history failed (${response.status}).`);
+		}
 		const body = historyResponse.parse(await response.json());
 		if (body.notModified && this.historyCache) return this.historyCache;
 		if (body.notModified) throw new Error("History cache lost.");

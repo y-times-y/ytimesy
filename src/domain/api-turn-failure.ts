@@ -381,6 +381,45 @@ export function failureCause(error: unknown): string | null {
 	return redactSecrets(lines.join(" <- "), 600) || null;
 }
 
+/** Reasons no retry can fix: the person or the deployment must act. */
+const TERMINAL_MACHINE_REASONS =
+	/machine size|missing a machine setting|usage limit|plan is at its limit/;
+
+/**
+ * A provider-reported machine failure (create, start, fork, resume, exec: any
+ * 4xx/5xx or error body) that the turn's executor waits out and retries for
+ * 15 minutes, restarting then replacing the VM on the way. False for the
+ * terminal ones (usage allowance, a rejected machine size, a missing deploy
+ * setting) and for failures that are not machine failures at all.
+ */
+export function machineFailureRetryable(error: unknown): boolean {
+	// GitHub access (revoked, repository deleted) is terminal; a local Git step on the machine is not.
+	if (repositoryFetchFailed(error)) return false;
+	if (workspaceGitFailed(error)) return true;
+	if (usageCapFailure(error)) return false;
+	const found = machineError(error);
+	if (!found || found.message === PROJECT_SECRETS_PREPARATION_FAILED)
+		return false;
+	if (found instanceof ProjectSecretsPreparationFailure) return false;
+	const reason = machineFailureReason(found.message);
+	return reason !== null && !TERMINAL_MACHINE_REASONS.test(reason);
+}
+
+/** A short class of a machine failure for the digest: http-<status> or a word. Null for a non-machine error. */
+export function machineFailureClass(error: unknown): string | null {
+	const found = machineError(error);
+	if (!found) return null;
+	const detail = String((found as { detail?: unknown }).detail ?? "");
+	const status = /(?:FreestyleApiError|HTTP|status)\s*(\d{3})/i.exec(
+		`${detail} ${found.message}`,
+	);
+	if (status) return `http-${status[1]}`;
+	if (/not answering/i.test(found.message)) return "guest-not-answering";
+	if (/did not become running|stopped before/i.test(found.message))
+		return "not-running";
+	return "other";
+}
+
 export function machineFailureMessage(error: unknown): string | null {
 	if (repositoryFetchFailed(error)) return REPOSITORY_FETCH_FAILURE;
 	if (workspaceGitFailed(error)) return WORKSPACE_GIT_FAILURE;
@@ -400,6 +439,12 @@ export function machineFailureMessage(error: unknown): string | null {
 		found.name === "WorkspaceCommandError"
 			? "could not be reached"
 			: "could not start";
+	// Only reached after the whole retry ladder (15 minutes of retries, a
+	// restart, a replacement) failed: calm wording, no red-alert text.
+	if (machineFailureRetryable(error))
+		return action === "could not start"
+			? "Couldn't start your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message."
+			: "Couldn't reach your workspace right now. Your message and work are saved; ytimesy tries again when you send your next message.";
 	return `The chat's machine ${action}: ${reason}. Retry; your work is preserved.`;
 }
 
@@ -1073,6 +1118,22 @@ export class LifecycleHookRefusal extends Error {
 	}
 }
 
+/** Raised when a turn could not take its chat's coordination lease: it is retried by its executor, never shown. */
+export const TURN_NOT_STARTED =
+	"The conversation is already running or was stopped.";
+/**
+ * If it is ever shown (the chat stayed locked through every retry, about half
+ * an hour), it says what is happening and that nothing is asked of the person.
+ */
+export const TURN_NOT_STARTED_MESSAGE =
+	"This chat was still locked by earlier work that never released it, so this message has been waiting. It is saved and will run by itself as soon as the chat is free.";
+export class TurnNotStarted extends Error {
+	constructor() {
+		super(TURN_NOT_STARTED);
+		this.name = "TurnNotStarted";
+	}
+}
+
 export function apiTurnFailureMessage(
 	stage: ApiTurnFailureStage,
 	error?: unknown,
@@ -1131,6 +1192,8 @@ export function apiTurnFailureMessage(
 		case "saving":
 			return "The run could not save its latest progress. Check the workspace and connection before retrying.";
 		case "coordination":
+			if (error instanceof Error && error.message === TURN_NOT_STARTED)
+				return TURN_NOT_STARTED_MESSAGE;
 			return "The conversation coordinator could not confirm this turn's ownership or completion. Work is preserved; inspect the latest task state before continuing.";
 		case "commit":
 			return "The model finished, but automatic Git handoff failed. Your edits and local commits remain in the workspace. Check Git status, commit hooks, and GitHub access before continuing.";
@@ -1149,3 +1212,6 @@ export class DeviceWorkspaceFailure extends Error {
 		this.name = "DeviceWorkspaceFailure";
 	}
 }
+/** A send found its chat's turn already running (a Y² wake, say, started it a moment before). */
+export const TURN_ALREADY_RUNNING =
+	"Finish or stop the current turn before sending another prompt.";

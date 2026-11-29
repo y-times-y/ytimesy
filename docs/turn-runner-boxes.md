@@ -54,8 +54,8 @@ From a box that is ~360 requests an hour for renewals alone and thousands for
 progress, against ~10,000 Durable Object requests per user per month. So the box
 must not talk to the room over HTTP per event. **Before the boxes are enabled for
 any user**, coordination and progress go over one hibernatable WebSocket per
-turn (a WebSocket message bills at 1/20 of a request), with renewals every 30 s
-or less often and progress coalesced. Until then `YTIMESY_BOX_TURN_USERS` stays
+turn (a WebSocket message bills at 1/20 of a request), with the Postgres lease renewed over HTTP
+(a Worker request; a socket message wakes the object) and the room lease every 90 s and progress coalesced. Until then `YTIMESY_BOX_TURN_USERS` stays
 empty and nothing is routed to a box.
 
 ## No secrets on a box (decided 2026-11-15)
@@ -618,15 +618,86 @@ are separate work: verify each new instance’s identity, enroll it under a uniq
 revocable box ID, and protect credential delivery and storage. The heartbeat
 does not provide those guarantees.
 
-## Not yet done
+## The fleet on AWS (2026-11-21)
 
-- Everything under "What the box still cannot do" above and "Still
-  unavailable on a box" in stage 2b. Required before enabling any user.
-- The box's bootstrap (systemd unit, its identity) with no secrets in it.
-- AWS: launching the boxes (the current key cannot create or list resources).
-- Subscription routes (stage 3) were never run against a real Worker, ChatGPT, xAI
-  or an AWS box; see its risks.
-- Measure per-turn memory on a real box to set `YTIMESY_TURN_BOX_CAPACITY`.
+`infra/turn-box/fleet.py` keeps an Auto Scaling group `ytimesy-turn-box`
+(default 2 to 6 `t3.small`, us-east-1) on a launch template that holds no
+credential. Each box runs `infra/turn-box/bootstrap.sh` once; the systemd unit
+then runs `start.mjs` (as root) before every start of the box process:
+
+- **Enrollment.** The box signs an STS `GetCallerIdentity` request with its
+  instance role's short-lived keys (`sigv4.mjs`) and posts only the signature
+  headers to `POST /box/v1/enroll`. The edge builds the request itself (fixed
+  URL and body), sends it to STS, and accepts
+  `arn:aws:sts::<TURN_BOX_AWS_ACCOUNT_ID>:assumed-role/<TURN_BOX_AWS_ROLE, default ytimesy-box>/<instance id>`.
+  The instance id becomes the box id (revocable as any other); the answer is
+  a 24-hour identity. `x-ytimesy-audience` is signed into the request, so a
+  signature made for anything else is refused. Off (404) without
+  `TURN_BOX_AWS_ACCOUNT_ID`.
+- **Program.** `GET /box/v1/bundle` (identity only) answers a five-minute R2
+  link and the SHA-256 of the current program, which
+  `scripts/publish-turn-box.ts` uploads (`turn-box/<hash>.mjs.gz`, then the
+  manifest `turn-box/latest.json`). A restart picks up a new program.
+- **Identity loss.** A rejected identity (401) makes the process exit
+  (`YTIMESY_BOX_EXIT_ON_REJECTED=1`); systemd restarts it and `start.mjs`
+  enrolls again. The heartbeat also renews an identity in its last hour.
+- **Logs.** The process logs to `/var/log/ytimesy-turn-box.log`, shipped to
+  CloudWatch `/ytimesy/box` (14 days) by the agent with the instance role; it
+  logs its memory every five minutes.
+
+## Everything a root chat uses, on a box (2026-11-21)
+
+The box runs the product's whole tool surface; what needs the database, a
+credential or a record the box must not hold goes through the edge, checked
+against the turn's own user, chat, helpers, project and VM. The box test
+`box-turn-e2e.test.ts` ("every product tool on a box") runs each offered tool
+with a real shell as the VM and the database mocked to throw, and pins the
+offered tool list, so a new tool fails it until it is checked here.
+
+- **Helpers** (`agent`, `agent_send`): the tools run on the box; their
+  database and helper-VM operations (`SubagentToolDeps`) are the `subagent`
+  port (`turn-box-subagent-port.ts`). Every chat must be the turn's chat or a
+  descendant, every VM one of theirs, a fork named for one of them; records
+  cross as ids and are reloaded on the edge. The helpers themselves run in
+  Durable Objects (routing keeps helper chats off boxes). A box polls a
+  helper's report no more than every 5 s. Lead mode fusion is kept off boxes.
+- **MCP**: `mcpListing` gives the turn's tools as data (no URL, header or
+  token), once per turn; `mcpCall` connects the edge to the named server of
+  the turn's own user and project for that one call. A failed listing leaves
+  the turn without MCP tools, as in the Durable Object.
+- **Memory**: the `memory` port (`turn-box-memory-port.ts`) runs
+  `turnMemory` on the edge for the chat's own VM: instructions, the clone (its
+  short-lived token comes back to the box only for redaction), the recall
+  parts (the box adds them to the request), the saved-lines marker, release.
+  The save hook is queued by the edge after finalize.
+- **Tool receipts** (bash, write, edit, run_code, completion checks): the
+  adapter asks `remote-command-receipts.ts` first; the box registers its
+  running chat there, so receipts go through the `commandReceipt` port.
+- **Canvas** revisions: the `canvasRevision` port.
+- **Run whole on the edge** (`remoteTool`, `turn-box-tool-port.ts`): saving
+  a secret (its value is read on the chat's VM by the edge and never passes
+  through the box), describing one (checked against values only the edge
+  holds), asking for a push approval, saving the environment setup. Push
+  cards answered meanwhile are claimed through `pushNotices`.
+- **Routing**: lead mode fusion, side chats (children without a role),
+  evaluation runs and Claude Code stay in Durable Objects. Y² chats and
+  helpers with a role run on boxes (next section). `YTIMESY_TURN_BOX_SECRETS=1` lets chats whose project or
+  account holds runtime secrets run on a box (the VM redacts its own output),
+  without changing the Claude runner's `YTIMESY_CLAUDE_BOX_TOOLS_SECRETS`.
+
+Still not on a box: the @mention note
+(`withMentionNote` reads sessions; it degrades to no note).
+
+- **Plain git on the VM.** The edge holds the git proxy's signing secret, so
+  the `machineGit` port mints the step's machine token and sets git up on the
+  chat's own VM (turn-box-machine-git-port.ts); the box only gets the token
+  back to redact it. The box releases it at the end of a step that set it up;
+  after finalize that release is refused (no lease), so the edge also releases
+  it (scrub and revoke every token of the chat) when the turn settles.
+- **No per-turn state on the edge between requests.** A Worker cannot settle
+  a promise created by a request that has ended, so the memory port builds
+  the turn's memory in every request instead of keeping it (it once failed
+  recall with a 503 for exactly that reason).
 
 ## Sizing
 
@@ -634,3 +705,182 @@ does not provide those guarantees.
 turns. A `t4g.small` is ~20% cheaper but the Claude runner boxes are x86
 (pinned x64 Claude binary), so ARM needs a test box first. Size the fleet from
 measured concurrency.
+
+## The super agent and helpers on a box (2026-11-22)
+
+- **Y²** (`ySquared` port, `turn-box-y-squared-port.ts`): the box runs the Y²
+  tools; their Deps (thread list, metadata, outcome, canvas, attachment
+  download, send, stop and the project crew's list, thread, reconcile,
+  sent-note and schedule) are port calls. The edge serves them only when the
+  turn's chat is its project's Y² chat; every user is the turn's, every
+  project the chat's, a named thread must be a root chat of that project and
+  not Y² itself, a send or stop uses that thread's harness and the edge's
+  machines, a schedule is always this Y² chat's.
+- **Helpers with a role** run their own turns on boxes. Each step's budget
+  count and their helpers' token use are the `helperStep` port; their
+  read-only memory (`search_memory`, `read_memory`, the recall parts) is the
+  `helperMemory` port, built on the edge in every request. Their report to
+  the parent comes after finalize, so the edge writes it when the turn settles
+  (`settleHelperReport`: final words or failure, a writer's patch moved with
+  the edge's machines, the task result saved and its event queued); the box
+  skips that block (`helperReportsAtSettle`). Plain git, the server-run tools
+  and the git-token release now serve helper chats too.
+- **Still in Durable Objects:** side chats, lead mode fusion, evaluation runs,
+  Claude Code turns (their loop is the CLI on the Claude runner).
+- **Model failover** works on a box: a failing route asks the edge for the
+  plan (`planFailover` port: `planModelFailover` on the turn's own row, with
+  the user's connections and preferences), the box checkpoints the switch as
+  the Durable Object does, and the edge's model gateway
+  (`authorizeTurnBoxModel`) serves the turn's failover route from then on.
+  Without it a Y² turn on a spent Grok plan failed instead of moving to the
+  next model (2026-11-22).
+- **Long chats and a failover's route across steps.** A box gzips a request
+  body over 256 KB (`content-encoding: gzip`); the edge holds the compressed
+  body to 8 MB and inflates it to at most 64 MB. A checkpoint or finalize the
+  edge refuses now fails the step: a Y² chat's 8.3 MB history was once refused
+  (413) on every checkpoint and the box carried on, and since its failover was
+  never saved each step started on the spent route again (a loop, stopped by
+  hand on 2026-11-22). The box also keeps the failover it checkpoints on its
+  own turn identity, so the next step runs on the fallback route.
+- **The chat's coordination lease across short steps.** A box acquires the
+  chat room's coordination lease once per turn (180 s, renewed every 90 s: a
+  renewal wakes the chat's Durable Object, which Cloudflare bills for every
+  second it stays awake, so a 30 s lease renewed every 10 s kept it awake for
+  a whole turn); a later step's acquire now renews it when 45 s have passed. Before, only a step's own heartbeat
+  renewed it, and only after 10 s inside the step, so a helper whose steps
+  were all shorter let it lapse and was stopped mid-turn (2026-11-22).
+
+## Claude Code on a box (2026-11-22)
+
+Measured before the move: Claude Code turns were ~85% of the chat objects'
+billed duration (three Claude chats: ~160k of 189k awake-seconds in 48 h, at
+almost no CPU). The object stayed awake holding the run's MCP requests while
+tools ran and awaiting the runner while Claude worked. Now a root chat's
+Claude Code turn can run its step on a turn box, per user:
+`YTIMESY_BOX_CLAUDE_USERS` (ids or `*`; helpers and side chats stay in the
+object).
+
+- **The box holds no secret.** The edge's `claude` port
+  (`turn-box-claude-port.ts`) chooses the chat's runner (and pins it in the
+  chat's object, `claudeRunnerPlacement`), signs every `/exec`, `/write`,
+  `/read` for it with the runner key (only a configured runner or the chat's
+  pinned one), mints the run's grant (marked `relay: "box"`), and reads/writes
+  the chat's Claude session record, transcripts and plan status. A reader
+  chat never gets a runner whatever the box says.
+- **MCP relay** (`claude-relay.ts`): the run's CLI calls
+  `/claude-code/mcp` as before. For a box grant the edge Worker holds the
+  request (stateless, no duration) and opens a hibernatable socket to the
+  chat's object; the object stores the call and pushes it over the box's own
+  turn socket (`claude-call`), resending until the box acks. The box queues it
+  in its local bridge and takes it at once; its `claude-reply` goes back to
+  the call's socket. The box publishes the run's tool list (`claude-tools`)
+  for `tools/list`. The box client reopens its socket while a Claude step
+  listens, and replays answers written while it was down.
+- **No feed, no park on a box:** polls wait on the runner for new output (up
+  to 20 s, at most one a second while Claude streams), so a quiet run costs
+  one edge request per ~20 s and the object nothing.
+- Deploy order: edge first (it accepts the new socket messages), then the
+  box bundle, then the switch.
+- Tests: `claude-relay.test.ts`, `turn-box-claude-port.test.ts`,
+  `box-claude-turn-e2e.test.ts` (whole turn through the real routes and relay,
+  including a socket dropped before the call).
+- **Hand-off to the object** (`handToObject`, 2026-11-22): a claimed turn
+  whose history is over 8 MB (`TURN_BOX_HANDOFF_HISTORY_BYTES`; the box limit
+  is 16 MB), or whose VM cannot redact the account's runtime secrets itself
+  (a fresh VM: its first turn), is queued again for its chat's Durable Object
+  instead of failing: the edge releases the box's coordination lease, queues
+  the turn, then sets its executor (an admitted turn's executor is
+  immutable), and the admission sweep starts it. The box hears lease-lost.
+- **The chat's lock across a change of owner** (2026-11-23): the hand-off lets
+  the chat's coordination lease go with `handoff`, which does not retire the
+  turn, and then runs an admission at once (the turn no longer waits up to a
+  minute for the sweep). The room retires a released or lapsed lease by
+  turn *and lease* (`retiredLeaseKey`): every claim gives the turn a new
+  lease that Postgres checks on every write, so the turn's next owner (the
+  object after a hand-off, a box after a takeover) is never refused for its
+  predecessor. Retiring the turn ID refused them for 70 s; the object's
+  35 s acquire gave up and the chat showed "could not confirm this turn's
+  ownership" (chats 3b8ac257 and f4c33192, a new chat's first turn). A
+  turn's first step waits up to `TURN_START_WAIT_MS` (105 s) for the lease,
+  rides out the coordinator restarting, and ends as stopped (not failed)
+  when Stop came meanwhile. Tests: `tests/conversation-room-handoff.test.ts`,
+  `api-turn.test.ts` ("a turn that cannot take its chat's lease at once").
+- Live (2026-11-22): a Claude Sonnet turn ran on a box with one relayed
+  `bash` call; a fresh-VM chat was handed off and completed in its object.
+  Switch: `YTIMESY_BOX_CLAUDE_USERS=*`.
+
+## Thread status from box turns (2026-11-23)
+
+The edge tells the chat's object when a box turn starts (claim) and settles
+(finalize), `noteBoxTurn`, so the crew (Y²) and the user's hub hear it. Two
+gaps kept threads "working" there:
+
+- The object read its crew scope through the turn's durable-object lease, so
+  for a box turn it found none and sent nothing (logged `crew.note …
+  skipped: "no-scope"`). It now reads it by the chat
+  (`readChatCrewScope`), at each box start and at any settle with none.
+- A turn the lease sweep fails (`expireApiTurnLeases`: a box out of
+  takeovers, a dead object) settled in Postgres only. The sweep now tells
+  the chat's object (`noteTurnsSettledElsewhere`), which sends the notes.
+
+The crew's stall signal reads the turn's real progress (last checkpoint or
+progress write, last renewal) before calling a thread stuck (docs/y.md,
+"Stall / follow-up signals").
+
+## Deploying while turns run (2026-11-23)
+
+- **One slow renewal never ends a turn** (2026-11-24): two box turns died at
+  18:41 UTC on "coordination failed during renew (timeout, 1 attempt)". The
+  edge's pool of two database connections was busy: every box port call,
+  even the chat's lock renewal, first loaded the whole turn row (megabytes
+  on a long chat), and the renewal waited for a free connection past the
+  box's single 8 s attempt ("Timed out while waiting for an open slot in the
+  pool", op coordinateTurn). Now the lock calls read the turn's identity
+  only, the box repeats each of them (3 attempts of 6 s with 0.3 s and 1 s
+  between, 19 s in all, inside the lease), and a renewal that still
+  fails after the grace window first asks the database whether the turn
+  owns its lease and takes the lock back (`resume`) before stopping it.
+  Only a real outage stops a turn. No production Worker changed at that
+  moment (the 18:32 deploy and the 18:45 one bracket it; the Alchemy work
+  touched the development Worker only).
+
+- **Cut connections resume, they do not fail** (2026-11-23 evening): a deploy
+  cuts a chat object's outbound calls about a second before resetting it
+  ("Network connection lost."), and resets a box's requests to the edge
+  (ECONNRESET, "fetch failed"); the edge answers a box's workspace request
+  503 while the machine provider is briefly down. A step that hits any of
+  these (`isCutConnection`, `isEdgeOutage` in api-turn.ts) is not settled: it
+  rethrows like a platform reset, its executor retries it from the checkpoint
+  (3 times), and a Claude Code run is left running for the resumed step to
+  re-attach to (`leavesClaudeCodeRunning`). Each logs `turn.interrupted`
+  (cause reset, connection or edge-outage). Measured before the fix: 3 turns
+  failed at deploys in 48 h (21:03, 21:16, 21:31 on Nov 23) and 4 box turns
+  on edge 503s.
+
+- **Edge and web deploys** restart chat objects (each moves to the new code
+  once idle or after a delay). A turn rides that out: a failed coordination
+  renewal is retried for up to 120 s of the 180 s lease
+  (`TURN_COORDINATION_GRACE_MS`; the lease is in the object's storage),
+  the box's socket falls back to HTTP and reconnects, and a relayed Claude
+  call reconnects for the same call (the object keeps an answer meanwhile).
+- **A Claude turn's MCP calls through its chat object** (2026-11-23): an
+  object reset (a deploy, or its isolate out of memory) failed every MCP
+  POST it held, and the edge answered an empty 503, which Claude Code shows
+  as "Error POSTing to endpoint:". The edge (`forwardClaudeCodeMcp`) now
+  sends again, up to 3 times, only what is safe to repeat
+  (`claude-code-mcp-retry.ts`: protocol messages, read-only tools, and
+  `start_thread`/`message_thread` deduped by their send key, but not
+  interrupt). Anything else gets an MCP answer naming the hop and the cause.
+  A relayed call's socket that cannot open is reopened for the same call id.
+- **Box program updates** need no instance refresh: `scripts/publish-turn-box.ts`
+  is the deploy. Every registration answers with the published version
+  (`latestVersion`, read from the manifest at most once a minute per edge
+  isolate); a box on another version takes no new turns, finishes the ones
+  it holds (and any claim in flight), then exits, and its service starts it
+  again on the published program. Other boxes take new turns meanwhile.
+  An instance refresh (which kills running turns; another box takes them
+  over after 45 s) is only for launch template changes.
+
+## A turn that cannot start waits, then takes the lock
+
+A turn never ends red with "did not start". If the chat's lock is held, the first step waits 4 s, then takes the lock over (`takeover` in the room: the active-turn row is the owner, so the old holder is retired). A live code restore is never taken; the turn waits up to 10 min for it. After that the turn throws `TurnNotStarted`, the executor retries the step, and a calm saved/will-run-by-itself message is the only thing shown. Logs: `lock.takeover` (room), `turn.lock_taken_over`, `turn.start_delayed` (runner).

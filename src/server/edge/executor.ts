@@ -1,4 +1,5 @@
 /// <reference path="../../../.ytimesy/edge-executor-runtime.d.ts" />
+
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -10,6 +11,7 @@ import {
 } from "../../domain/background-exit-wake";
 import { backgroundJob } from "../../domain/background-job";
 import { readBoundedRequestBody } from "../../domain/bounded-request-body";
+import type { McpCallResult } from "../../domain/claude-code-mcp";
 import {
 	CLAUDE_CODE_FEED_PATH,
 	CLAUDE_FEED_MAX_MESSAGE,
@@ -58,17 +60,22 @@ import {
 	workflowTurnSchema,
 } from "../../domain/model-workflow";
 import type { SessionItem, SessionTurnStatus } from "../../domain/session-item";
-import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
+import {
+	boxSocketMessage,
+	TURN_BOX_PATHS,
+} from "../../domain/turn-box-protocol";
+import {
+	isEdgeOutage,
+	isTransientInfrastructureFailure,
+	shouldRetryStep,
+	stepRetryDelayMs,
+} from "../../domain/turn-interruption";
 import {
 	parseHubNote,
 	settledHubTurnStatus,
 	userHubEnabledFor,
 } from "../../domain/user-hub";
-import {
-	crewFromSettledItems,
-	crewProjectFor,
-	crewRequestFromStartItems,
-} from "../../domain/y-squared-crew";
+import { crewNoteFromItems, crewProjectFor } from "../../domain/y-squared-crew";
 import { BUILD_ID } from "../../lib/build-id";
 import { socketPair } from "../../realtime/socket-upgrade";
 import {
@@ -82,6 +89,7 @@ import {
 	abandonApiTurn,
 	apiTurnLeaseFreshSql,
 	cancelWaitingApiTurn,
+	keepTurnItemsInChat,
 	otherRunningTurnOnMachine,
 	refreshWaitingApiTurns,
 	renewParkedClaudeTurn,
@@ -91,6 +99,7 @@ import {
 	backgroundJobId,
 	withBackgroundJobDispatcher,
 } from "../adapters/background-job-dispatch";
+import { boundedWait } from "../adapters/bounded";
 import {
 	ClaudeRunnerPlacement,
 	withClaudeRunnerPlacement,
@@ -99,13 +108,22 @@ import {
 	probeCodexEgress,
 	withCodexSubscriptionEgress,
 } from "../adapters/codex-subscription-transport";
-import { withConversationProgressWake } from "../adapters/conversation-progress-wake";
+import {
+	wakeConversationProgress,
+	withConversationProgressWake,
+} from "../adapters/conversation-progress-wake";
 import { storeTurnMessages } from "../adapters/conversation-recovery";
 import { withConversationTurnCoordinator } from "../adapters/conversation-turn-control";
+import { readChatCrewScope } from "../adapters/crew-facts";
 import { database } from "../adapters/database";
 import { withDatabaseScope } from "../adapters/database-scope";
 import { registerAuthEmailBinding } from "../adapters/email";
+import { withExecutorBinding } from "../adapters/executor-fetch";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
+import {
+	isCutConnection,
+	isPlatformRestart,
+} from "../adapters/freestyle/provider-retry";
 import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
 import { registerMemoryEmbeddings } from "../adapters/memory-embeddings";
 import { registerMemoryRepos } from "../adapters/memory-repos";
@@ -140,6 +158,7 @@ import {
 	pauseVmWhileThinkingEnabled,
 	THINKING_PAUSE_GRACE_MS,
 } from "../services/thinking-pause";
+import { awakeReasonsEnabled, PendingTracker } from "./awake-reasons";
 import {
 	admitQueuedTurns,
 	runBackgroundJob,
@@ -152,8 +171,17 @@ import {
 	isClaudeCodeEdgePath,
 	routeClaudeCodeEdge,
 	verifiedClaudeFeedGrant,
+	verifiedClaudeRelayGrant,
 } from "./claude-code-routes";
 import { SqliteClaudeFeed } from "./claude-feed-storage";
+import {
+	CLAUDE_RELAY_CALL_PATH,
+	CLAUDE_RELAY_CALL_TAG,
+	ClaudeRelay,
+	claudeRelayCallTag,
+	isClaudeRelayBoxMessage,
+	relayCallMessage,
+} from "./claude-relay";
 import { SqliteClaudeVmQuiet } from "./claude-vm-quiet-storage";
 import { SqliteConversationSteps } from "./conversation-step-storage";
 import { durableObjectLocation } from "./durable-object-location";
@@ -172,6 +200,7 @@ import {
 import { withEdgeModelEndpoints } from "./model-endpoint";
 import { stepFailureCause } from "./step-failure-cause";
 import { isTurnBoxEdgePath } from "./turn-box-routes";
+import { turnBoxRequestScope } from "./turn-box-scope";
 import {
 	answerTurnBoxSocketMessage,
 	pushCancelToTurnBox,
@@ -233,10 +262,10 @@ const environmentSecrets = z.object({
 	ENVIRONMENT_EXECUTION_ENABLED: z.literal("1"),
 });
 
-/** Consecutive unfinished attempts (restarts or infrastructure errors) of one step before the turn is abandoned. */
-const MAX_STEP_RESUMES = 3;
 /** Well inside the 45 seconds after which a turn's lease counts as stale. */
 const WAITING_TURN_REFRESH_MS = 15_000;
+/** The longest a best-effort tail (a note, a store) holds the object after a turn. */
+const BEST_EFFORT_TAIL_MS = 30_000;
 
 type ActiveTurn = {
 	userId: string;
@@ -262,8 +291,12 @@ async function resolveModelConversation(step: WorkflowStep) {
 		ySquaredId: string | null;
 	}>(
 		`select t.user_id as "userId",t.session_id as "sessionId",
-		   s.project_id as "projectId",p.y_enabled as "yEnabled",
-		   case when p.y_enabled then (select y.id from agent_session y
+		   s.project_id as "projectId",
+		   -- Helper chats are not threads: they never join the crew.
+		   (p.y_enabled and s.parent_session_id is null
+		     and s.chat_role is distinct from 'canary') as "yEnabled",
+		   case when p.y_enabled and s.parent_session_id is null
+		     and s.chat_role is distinct from 'canary' then (select y.id from agent_session y
 		     where y.user_id=s.user_id and y.project_id=s.project_id
 		       and y.chat_role='y2' and y.archived_at is null limit 1) end as "ySquaredId"
 		 from api_turn t join agent_session s on s.id=t.session_id and s.user_id=t.user_id
@@ -292,10 +325,14 @@ type FeedAttachment = {
 export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private readonly steps: SqliteConversationSteps;
 	private readonly claudeFeed: SqliteClaudeFeed;
+	/** Claude Code turns on a box: their MCP calls pass through here (claude-relay.ts). */
+	private readonly claudeRelay: ClaudeRelay;
 	/** The Claude Code turn's VM quiet, for pausing it while parked. */
 	private readonly vmQuiet: SqliteClaudeVmQuiet;
 	/** A feed step waiting for lines (claude-feed.ts); called when lines or the exit arrive. */
 	private readonly feedWaiters = new Set<() => void>();
+	/** When the latest step stopped running; the rest of its alarm is the tail. */
+	private stepEndedAt: number | null = null;
 	/** Lines arrived since the turn's last step started: when the first did, and whether any is urgent. */
 	private feedPending: { since: number; urgent: boolean } | null = null;
 	private readonly history: TurnHistoryCache;
@@ -382,6 +419,41 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if ("yEnabled" in scope) this.rememberCrewScope(scope);
 		return true;
 	}
+	/**
+	 * A turn that runs on a turn box (its loop is not here) tells the crew and
+	 * the user's hub what this object's own loop would: when it starts and how
+	 * it settled (worker RPC from the edge's claim and finalize). Without it
+	 * Y² heard nothing of any chat once turns moved to boxes.
+	 */
+	async noteBoxTurn(input: {
+		userId: string;
+		sessionId: string;
+		turnId: string;
+		leaseId: string;
+		turnStatus: SessionTurnStatus;
+		items: readonly SessionItem[];
+	}) {
+		if (!this.bindIdentity(input)) return false;
+		// Read by the chat at each start (the Y switch is refreshed per turn, as
+		// for this object's own turns), and at a settle that has none: a box
+		// turn's notes (or one a sweep failed) are often this chat's first word
+		// to its crew.
+		if (input.turnStatus === "running" || !this.crewScope())
+			await this.resolveCrewScope(input);
+		this.noteTurnStatus(input, input.turnStatus, input.items);
+		// The turn started or settled in Postgres just before this call: the
+		// open pages hear it now, not at the next sweep.
+		await this.relayToViewers(input, () =>
+			withDatabaseScope(
+				this.env.HYPERDRIVE.connectionString,
+				() => wakeConversationProgress(),
+				null,
+			),
+		).catch(() => {});
+		return true;
+	}
+	/** This chat's own title, read with its crew scope (not stored): a start note's title before the transcript has a message. */
+	private chatTitle: string | null = null;
 	private readonly crewScopes = new SqliteCrewScope(this.ctx.storage.sql);
 	private crewScope() {
 		return this.crewScopes.read();
@@ -397,21 +469,63 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	 * Turns are started with a bare identity (budget admission, /turn-start),
 	 * and their steps run here in process, never through the step route that
 	 * carries the Y switch: without this read the crew scope was never stored
-	 * and no thread ever told its crew anything.
+	 * and no thread ever told its crew anything. Read by the chat, never by the
+	 * turn: the turn's lookup matched durable-object leases only, so a box
+	 * turn's note (and a first turn a box claimed and handed back) found no
+	 * scope and the crew never heard of that thread (crew-facts.ts).
 	 */
-	private async resolveCrewScope(turn: WorkflowTurn) {
+	private async resolveCrewScope(scope: { userId: string; sessionId: string }) {
 		try {
 			const resolved = await withDatabaseScope(
 				this.env.HYPERDRIVE.connectionString,
-				() => resolveModelConversation({ ...turn, index: 1 }),
+				() => readChatCrewScope(scope.userId, scope.sessionId),
 				null,
 			);
-			if (resolved) this.rememberCrewScope(resolved);
+			if (resolved) {
+				this.rememberCrewScope(resolved);
+				this.chatTitle = resolved.title;
+			}
 		} catch (error) {
 			console.warn("Crew scope was not resolved.", {
 				cause: stepFailureCause(error),
 			});
 		}
+	}
+	/** Updates for this chat go straight to its room, with no HTTP hop. */
+	private withLocalPublisher<T>(
+		scope: { userId: string; sessionId: string },
+		run: () => Promise<T>,
+	) {
+		return withConversationPublisher(async (update) => {
+			if (
+				update.userId !== scope.userId ||
+				update.sessionId !== scope.sessionId
+			)
+				return false;
+			const response = await this.room.publish(update);
+			// A delta the room cannot merge: the publisher sends the full snapshot.
+			if (response.status === 409) return "resync";
+			return response.status === 204;
+		}, run);
+	}
+	/**
+	 * Runs a box turn's write so that, while someone watches the chat, the
+	 * newest saved snapshot goes to its open pages as soon as the write lands:
+	 * the same relay the chat's own loop runs after each progress write
+	 * (wakeConversationProgress). Without a viewer the write is all there is;
+	 * a page that opens later is seeded from Postgres.
+	 */
+	private relayToViewers<T>(
+		scope: { userId: string; sessionId: string },
+		run: () => Promise<T>,
+	) {
+		if (!this.room.watched()) return run();
+		return this.withLocalPublisher(scope, () =>
+			withConversationProgressWake(
+				() => relayConversationDeliveriesOnce(scope.sessionId),
+				run,
+			),
+		);
 	}
 	private withLocalConversation<T>(
 		scope: { userId: string; sessionId: string },
@@ -433,30 +547,18 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				return true;
 			},
 			() =>
-				withConversationPublisher(
-					async (update) => {
-						if (
-							update.userId !== scope.userId ||
-							update.sessionId !== scope.sessionId
-						)
-							return false;
-						const response = await this.room.publish(update);
-						// A delta the room cannot merge: the publisher sends the full snapshot.
-						if (response.status === 409) return "resync";
-						return response.status === 204;
-					},
-					() =>
-						withCodexSubscriptionEgress(
-							(input, options) => this.env.CODEX_EGRESS.fetch(input, options),
-							() =>
-								withClaudeRunnerPlacement(
-									(candidate) =>
-										new ClaudeRunnerPlacement(this.ctx.storage.sql).assign(
-											candidate,
-										),
-									() => withEdgeModelEndpoints(run),
-								),
-						),
+				this.withLocalPublisher(scope, () =>
+					withCodexSubscriptionEgress(
+						(input, options) => this.env.CODEX_EGRESS.fetch(input, options),
+						() =>
+							withClaudeRunnerPlacement(
+								(candidate) =>
+									new ClaudeRunnerPlacement(this.ctx.storage.sql).assign(
+										candidate,
+									),
+								() => withEdgeModelEndpoints(run),
+							),
+					),
 				),
 		);
 	}
@@ -488,7 +590,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			}
 		}
 		// The caller's scope carries no Y switch: read it once per turn start.
-		if (!("yEnabled" in scope)) await this.resolveCrewScope(turn);
+		if (!("yEnabled" in scope)) await this.resolveCrewScope(scope);
 		const active = this.activeTurn();
 		if (active?.turnId === turn.turnId) return active.leaseId === turn.leaseId;
 		if (active) {
@@ -519,8 +621,9 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private noteTurnStatus(
 		scope: { userId: string; sessionId: string },
 		turnStatus: SessionTurnStatus,
+		items?: readonly SessionItem[],
 	) {
-		this.noteCrew(scope, turnStatus);
+		this.noteCrew(scope, turnStatus, items);
 		if (!userHubEnabledFor(process.env.YTIMESY_USER_HUB_USERS, scope.userId))
 			return;
 		const warn = (error: unknown) =>
@@ -529,10 +632,17 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				cause: stepFailureCause(error),
 			});
 		try {
-			this.ctx.waitUntil(
-				this.env.USER_HUBS.getByName(scope.userId, durableObjectLocation())
-					.noteTurn({ sessionId: scope.sessionId, turnStatus, at: Date.now() })
-					.catch(warn),
+			this.background(
+				boundedWait(
+					this.env.USER_HUBS.getByName(scope.userId, durableObjectLocation())
+						.noteTurn({
+							sessionId: scope.sessionId,
+							turnStatus,
+							at: Date.now(),
+						})
+						.catch(warn),
+					BEST_EFFORT_TAIL_MS,
+				),
 			);
 		} catch (error) {
 			warn(error);
@@ -547,6 +657,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private noteCrew(
 		scope: { userId: string; sessionId: string },
 		turnStatus: SessionTurnStatus,
+		/** The turn's items when it ran elsewhere (a box); else this object's copy. */
+		fromBox?: readonly SessionItem[],
 	) {
 		try {
 			const crew = this.crewScope();
@@ -565,29 +677,14 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				);
 				return;
 			}
-			let derived: ReturnType<typeof crewFromSettledItems> = {
-				state: "working",
-				waitingOn: null,
-				prUrl: null,
-				lastReply: null,
-				lastRequest: null,
-				canvas: null,
-				title: "",
-			};
-			let items: SessionItem[] = [];
-			try {
-				items = this.history.chatCopy()?.items ?? [];
-			} catch {}
-			if (turnStatus !== "running")
-				derived = crewFromSettledItems(items, turnStatus);
-			// The request the turn began with: the crew tells Y² when the person
-			// sent it to the thread directly. It rides the start note (no extra
-			// request).
-			else
-				derived = {
-					...derived,
-					lastRequest: crewRequestFromStartItems(items),
-				};
+			let items: SessionItem[] = fromBox ? [...fromBox] : [];
+			if (!fromBox)
+				try {
+					items = this.history.chatCopy()?.items ?? [];
+				} catch {}
+			// Every note names the thread (the start note too) and carries the
+			// request the turn began with (no extra request).
+			const derived = crewNoteFromItems(items, turnStatus, this.chatTitle);
 			console.log(
 				`crew.note ${JSON.stringify({
 					session: scope.sessionId.slice(0, 8),
@@ -611,7 +708,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				).noteThread(note);
 			// A turn end is what Y² wakes for: one more try if the note's request
 			// to the crew failed, so a blip does not lose it.
-			this.ctx.waitUntil(
+			this.background(
 				send().catch(async (error: unknown) => {
 					console.warn("Crew was not told the thread's state; trying again.", {
 						cause: stepFailureCause(error),
@@ -757,7 +854,16 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			await this.usage.timeStep(() => this.advanceTurn(now - turnAt));
 		} finally {
 			this.stepping = false;
-			this.ctx.waitUntil(this.rollupUsage());
+			// What an alarm does after its step is billed too: a finished
+			// turn's alarm once stayed open 6-14 minutes in its tail.
+			if (this.stepEndedAt !== null) {
+				const tailMs = Date.now() - this.stepEndedAt;
+				this.stepEndedAt = null;
+				if (tailMs >= 30_000)
+					console.warn("Chat alarm tail ran long.", { tailMs });
+			}
+			this.background(this.rollupUsage());
+			this.awakeReasons("alarm");
 		}
 	}
 	/** The Claude Code turn parked here, if any (its next turn wake only renews). */
@@ -960,7 +1066,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				if (outcome === "paused" && pausedAt !== null)
 					this.vmQuiet.markPaused(turnId, pausedAt);
 			});
-			this.ctx.waitUntil(
+			this.background(
 				attempt.catch((error) =>
 					console.warn("Parked turn's VM pause check failed.", {
 						cause: stepFailureCause(error),
@@ -988,6 +1094,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if (ended) takeClaudeTurnQuiet(ended.turnId);
 		this.vmQuiet.write(null);
 		this.ctx.storage.sql.exec("delete from turn_loop");
+		// A turn whose start found no crew scope still settles to its crew.
+		if (ended && !this.crewScope()) await this.resolveCrewScope(ended);
 		const next = this.queue.take();
 		if (next) {
 			await this.refreshWaiting([next]);
@@ -1016,16 +1124,20 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		// Only a settled copy is the history Postgres keeps (and a send names).
 		if (!copy || copy.turnId !== ended.turnId || !copy.settled) return;
 		const { messages } = copy;
-		this.ctx.waitUntil(
-			storeTurnMessages({
-				userId: ended.userId,
-				sessionId: ended.sessionId,
-				turnId: ended.turnId,
-				messages,
-			}).catch((error) =>
-				console.warn("Turn history object was not stored.", {
-					cause: stepFailureCause(error),
-				}),
+		this.background(
+			boundedWait(
+				storeTurnMessages({
+					userId: ended.userId,
+					sessionId: ended.sessionId,
+					turnId: ended.turnId,
+					messages,
+				}).catch((error) =>
+					console.warn("Turn history object was not stored.", {
+						cause: stepFailureCause(error),
+					}),
+				),
+				BEST_EFFORT_TAIL_MS,
+				() => console.warn("Turn history object store timed out."),
 			),
 		);
 	}
@@ -1038,6 +1150,37 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			null,
 		).catch(() => console.warn("Waiting turn refresh failed."));
 	}
+	/** Best-effort promises still pending (what keeps this object from hibernating). */
+	private readonly pendingBackground = new PendingTracker();
+	/** Waiting-turn refresh intervals running (one per step, cleared when it ends). */
+	private refreshTimers = 0;
+	/**
+	 * ctx.waitUntil with a count: a pending promise keeps the object in memory
+	 * (and billed) until it settles, up to 15 minutes. Callers keep these short
+	 * and bounded; awakeReasons() shows what is left when a handler ends.
+	 */
+	private background(promise: Promise<unknown>) {
+		this.pendingBackground.track(promise, (tracked) =>
+			this.ctx.waitUntil(tracked),
+		);
+	}
+	/**
+	 * Off by default (YTIMESY_DO_AWAKE_REASONS=1): what a finished handler leaves
+	 * behind that stops this object hibernating, so the development edge can
+	 * confirm it is eligible between events. Counts only; no data.
+	 */
+	private awakeReasons(handler: string) {
+		if (!awakeReasonsEnabled(process.env.YTIMESY_DO_AWAKE_REASONS)) return;
+		console.info(
+			`awake-reasons ${JSON.stringify({
+				handler,
+				waitUntil: this.pendingBackground.count,
+				refreshTimers: this.refreshTimers,
+				feedWaiters: this.feedWaiters.size,
+				stepping: this.stepping,
+			})}`,
+		);
+	}
 	/** Refreshes waiting turns now and while the active turn's step runs. */
 	private keepWaitingTurnsFresh() {
 		void this.refreshWaiting();
@@ -1045,7 +1188,15 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			() => void this.refreshWaiting(),
 			WAITING_TURN_REFRESH_MS,
 		);
-		return () => clearInterval(timer);
+		this.refreshTimers += 1;
+		let cleared = false;
+		return () => {
+			clearInterval(timer);
+			if (!cleared) {
+				cleared = true;
+				this.refreshTimers -= 1;
+			}
+		};
 	}
 	/**
 	 * Stop on a turn still waiting here settles it now; the room never knew it,
@@ -1069,6 +1220,9 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		this.queue.remove(control.turnId, control.leaseId);
 		return true;
 	}
+	/** Kind and start of the current run of failed attempts of one step (null: none, or this object restarted). */
+	private stepFailureTransient: boolean | null = null;
+	private stepFailuresSince: number | null = null;
 	private async advanceTurn(alarmDelayMs = 0) {
 		const active = this.activeTurn();
 		if (!active) return this.wake("turn", null);
@@ -1090,7 +1244,20 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			leaseId: active.leaseId,
 			index: active.stepIndex,
 		};
-		if (active.resumes >= MAX_STEP_RESUMES) {
+		// Infrastructure trouble (the coordinator, the edge, a cut connection) is
+		// waited out with backoff for a long window, never failed; only a step
+		// that keeps failing for another reason is abandoned (turn-interruption.ts).
+		// A restart of this object forgets the kind: it then gets the long window
+		// too (a platform reset is not the turn's fault).
+		const transientFailing = this.stepFailureTransient !== false;
+		if (
+			!shouldRetryStep({
+				transient: transientFailing,
+				failures: active.resumes + 1,
+				firstFailureAt: this.stepFailuresSince ?? Date.now(),
+				now: Date.now(),
+			})
+		) {
 			// Stop driving it and fail it now, so the chat is free and the user is
 			// told why. If that write fails, lease expiry still marks it failed.
 			console.warn("Chat step kept failing; turn abandoned.", {
@@ -1180,12 +1347,28 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				index: step.index,
 				cause: stepFailureCause(error),
 			});
-			return this.wake("turn", Date.now() + 5_000 * (active.resumes + 1));
+			const transient =
+				isTransientInfrastructureFailure(error) ||
+				isCutConnection(error) ||
+				isPlatformRestart(error) ||
+				isEdgeOutage(error);
+			this.stepFailureTransient = transient;
+			this.stepFailuresSince ??= Date.now();
+			return this.wake(
+				"turn",
+				Date.now() +
+					(transient
+						? stepRetryDelayMs(active.resumes + 1)
+						: 5_000 * (active.resumes + 1)),
+			);
 		} finally {
 			stopRefreshing();
 			unregister();
 			this.settleVmQuiet(step.turnId);
+			this.stepEndedAt = Date.now();
 		}
+		this.stepFailureTransient = null;
+		this.stepFailuresSince = null;
 		// The step's checkpoint is saved: so is where it read the run's feed.
 		feed?.commit();
 		// The lines that arrived during the step were read: the next batch's
@@ -1263,6 +1446,35 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		}
 	}
 	/**
+	 * A turn row still holding the whole transcript (a box's turn handed here)
+	 * moves to the chat-items shape first, so this step loads, writes and
+	 * mirrors only the turn's own items, not the chat's megabytes
+	 * (keepTurnItemsInChat). Best effort: when it cannot, the step runs on
+	 * the whole array as before.
+	 */
+	private async keepItemsInChat(
+		row: { id: string; items_from: string | null; version: string },
+		leaseId: string,
+	) {
+		try {
+			const kept = await keepTurnItemsInChat(row.id, leaseId);
+			console.info(
+				JSON.stringify({
+					event: "turn.items_kept_in_chat",
+					turnId: row.id,
+					kept: kept !== null,
+				}),
+			);
+			if (!kept) return;
+			row.items_from = kept.from;
+			row.version = kept.version;
+		} catch (error) {
+			console.warn("Turn items stay whole on the turn row this step.", {
+				cause: stepFailureCause(error),
+			});
+		}
+	}
+	/**
 	 * Runs after Postgres committed the write: a local storage failure must not
 	 * fail the step, it only costs the next step a read from Postgres.
 	 */
@@ -1317,6 +1529,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			await database().query<
 				Omit<ApiTurn, "messages" | "items" | "items_from"> & {
 					items_from: string | null;
+					items_whole?: boolean;
 					fresh: boolean;
 					cancel_requested: boolean;
 					past_deadline?: boolean;
@@ -1326,6 +1539,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			>(
 				`select t.id,t.session_id,t.user_id,t.connection_id,t.connection_revision,t.model_id,t.settings,t.failover,
 			 t.state,t.lease_id,t.cancel_requested,t.updated_at::text as version,t.items->>'from' as items_from,
+			 jsonb_typeof(t.items)='array' as items_whole,
 			 (extract(epoch from t.created_at)*1000)::float8 as queued_at_ms,
 			 ${apiTurnLeaseFreshSql("t")} as fresh,
 			 ${turnPastDeadlineSql("t")} as past_deadline,
@@ -1356,6 +1570,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			);
 			row.cancel_requested = true;
 		}
+		if (row.items_from === null && row.items_whole)
+			await this.keepItemsInChat(row, leaseId);
 		let history = this.cachedTurnHistory(row.id, row.version, row.items_from);
 		const loadedFromDatabase = !history;
 		if (!history) {
@@ -1387,7 +1603,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			history,
 			loadedFromDatabase ? "database" : "cache",
 		);
-		const { items_from: itemsFrom, ...identity } = row;
+		const { items_from: itemsFrom, items_whole: _whole, ...identity } = row;
 		const turn = {
 			...identity,
 			...history,
@@ -1751,6 +1967,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			leaseId: grant.leaseId,
 			boxId: grant.boxId,
 		} satisfies TurnBoxSocketAttachment);
+		// A reconnected box gets the Claude calls it has not taken yet.
+		this.claudeRelay.deliver(grant.turnId, true);
 		return new Response(null, {
 			status: 101,
 			webSocket: client,
@@ -1763,15 +1981,110 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		const attachment =
 			socket.deserializeAttachment() as TurnBoxSocketAttachment | null;
 		if (!attachment) return socket.close(1008, "unknown turn");
-		const { reply, close } = await answerTurnBoxSocketMessage(
-			attachment,
-			message,
-			createTurnBoxEdgeOps((run) =>
-				withDatabaseScope(this.env.HYPERDRIVE.connectionString, run, null),
+		// A Claude Code turn's relay messages need no database: they only pass
+		// calls and answers between the box and the calls' edge requests.
+		const relayed = this.claudeRelayBoxMessage(attachment.turnId, message);
+		this.claudeRelay.deliver(attachment.turnId);
+		if (relayed) return;
+		const { reply, close } = await this.relayToViewers(attachment, () =>
+			answerTurnBoxSocketMessage(
+				attachment,
+				message,
+				createTurnBoxEdgeOps(
+					turnBoxRequestScope(this.env.HYPERDRIVE.connectionString, (job) =>
+						startBackgroundJob(this.env, job).then(() => undefined),
+					),
+				),
 			),
 		);
 		for (const item of reply) socket.send(JSON.stringify(item));
 		if (close) socket.close(1008, "refused");
+	}
+	/** A box's Claude relay message (true when it was one). */
+	private claudeRelayBoxMessage(turnId: string, message: string | ArrayBuffer) {
+		if (typeof message !== "string" || !message.startsWith('{"t":"claude-'))
+			return false;
+		const parsed = boxSocketMessage.safeParse(
+			(() => {
+				try {
+					return JSON.parse(message);
+				} catch {
+					return null;
+				}
+			})(),
+		);
+		if (!parsed.success || !isClaudeRelayBoxMessage(parsed.data)) return false;
+		const data = parsed.data;
+		if (data.t === "claude-tools")
+			this.claudeRelay.tools(turnId, data.definitions);
+		else if (data.t === "claude-ack") this.claudeRelay.ack(data.ids);
+		else if (data.t === "claude-reply")
+			this.claudeRelay.reply(data.id, data.reply as McpCallResult, turnId);
+		return true;
+	}
+	/** A relayed Claude Code call's edge request: one hibernatable socket per call. */
+	private async acceptClaudeRelayCall(request: Request) {
+		if (this.purged) return new Response(null, { status: 410 });
+		const id = new URL(request.url).searchParams.get("id") ?? "";
+		if (!/^[0-9a-f-]{36}$/.test(id)) return new Response(null, { status: 400 });
+		const grant = await verifiedClaudeRelayGrant(request, this.env, (name) =>
+			this.identityNameIs(name),
+		);
+		if (grant instanceof Response) return grant;
+		const { client, server } = socketPair();
+		this.ctx.acceptWebSocket(server as unknown as WebSocket, [
+			CLAUDE_RELAY_CALL_TAG,
+			claudeRelayCallTag(id),
+		]);
+		server.serializeAttachment({ turnId: grant.turnId, id });
+		return new Response(null, {
+			status: 101,
+			webSocket: client,
+		} as ResponseInit);
+	}
+	private identityNameIs(name: string) {
+		return (
+			this.ctx.storage.sql
+				.exec<{ name: string }>("select name from conversation_identity")
+				.toArray()[0]?.name === name
+		);
+	}
+	private isClaudeRelayCall(socket: WebSocket) {
+		try {
+			return this.ctx.getTags(socket).includes(CLAUDE_RELAY_CALL_TAG);
+		} catch {
+			return false;
+		}
+	}
+	private claudeRelayCallMessage(
+		socket: WebSocket,
+		message: string | ArrayBuffer,
+	) {
+		const attachment = socket.deserializeAttachment() as {
+			turnId: string;
+			id: string;
+		} | null;
+		if (!attachment || typeof message !== "string")
+			return socket.close(1008, "refused");
+		let parsed: ReturnType<typeof relayCallMessage.safeParse>;
+		try {
+			parsed = relayCallMessage.safeParse(JSON.parse(message));
+		} catch {
+			return socket.close(1008, "refused");
+		}
+		if (!parsed.success) return socket.close(1008, "refused");
+		this.claudeRelay.call(attachment.turnId, attachment.id, parsed.data);
+	}
+	/**
+	 * The tools a box published for its Claude Code turn (worker RPC, after
+	 * the worker checked the run's grant for this chat).
+	 */
+	claudeRelayTools(turnId: string) {
+		return this.claudeRelay.listedTools(turnId);
+	}
+	/** The chat's pinned Claude runner for a box's turn (worker RPC; claude-runner-placement.ts). */
+	claudeRunnerPlacement(candidate: string) {
+		return new ClaudeRunnerPlacement(this.ctx.storage.sql).assign(candidate);
 	}
 	private isTurnBoxSocket(socket: WebSocket) {
 		try {
@@ -1793,6 +2106,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if (path === CLAUDE_CODE_FEED_PATH) return this.acceptClaudeFeed(request);
 		if (path === TURN_BOX_PATHS.socket)
 			return this.acceptTurnBoxSocket(request);
+		if (path === CLAUDE_RELAY_CALL_PATH)
+			return this.acceptClaudeRelayCall(request);
 		// The VM's Claude Code asking for ytimesy's tools; the turn's step runs them.
 		if (path === CLAUDE_CODE_MCP_PATH) {
 			if (this.purged) return new Response(null, { status: 410 });
@@ -1902,11 +2217,17 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	// object's hibernatable sockets, told apart by tag.
 	async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
 		this.usage.record({ wsMsgs: 1 });
-		if (this.isTurnBoxSocket(socket))
-			return this.turnBoxSocketMessage(socket, message);
-		if (this.isClaudeFeed(socket))
-			return this.claudeFeedMessage(socket, message);
-		this.room.webSocketMessage(socket, message);
+		try {
+			if (this.isTurnBoxSocket(socket))
+				return await this.turnBoxSocketMessage(socket, message);
+			if (this.isClaudeRelayCall(socket))
+				return await this.claudeRelayCallMessage(socket, message);
+			if (this.isClaudeFeed(socket))
+				return await this.claudeFeedMessage(socket, message);
+			this.room.webSocketMessage(socket, message);
+		} finally {
+			this.awakeReasons("socket");
+		}
 	}
 	webSocketClose(
 		socket: WebSocket,
@@ -1916,6 +2237,17 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	) {
 		// A box reconnects with a fresh grant; the lease decides whether it still owns the turn.
 		if (this.isTurnBoxSocket(socket)) {
+			try {
+				socket.close(code === 1005 || code === 1006 ? 1000 : code, reason);
+			} catch {}
+			return;
+		}
+		// A relayed call's edge request ended: a call not yet taken is dropped.
+		if (this.isClaudeRelayCall(socket)) {
+			const attachment = socket.deserializeAttachment() as {
+				id?: string;
+			} | null;
+			if (attachment?.id) this.claudeRelay.callClosed(attachment.id);
 			try {
 				socket.close(code === 1005 || code === 1006 ? 1000 : code, reason);
 			} catch {}
@@ -1932,7 +2264,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		this.syncClaudeFeeds();
 	}
 	webSocketError(socket: WebSocket, error: unknown) {
-		if (this.isClaudeFeed(socket) || this.isTurnBoxSocket(socket)) return;
+		if (
+			this.isClaudeFeed(socket) ||
+			this.isTurnBoxSocket(socket) ||
+			this.isClaudeRelayCall(socket)
+		)
+			return;
 		this.room.webSocketError(socket, error);
 	}
 
@@ -1946,6 +2283,13 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		);
 		this.steps = new SqliteConversationSteps(ctx.storage.sql);
 		this.claudeFeed = new SqliteClaudeFeed(ctx.storage.sql);
+		this.claudeRelay = new ClaudeRelay(ctx.storage.sql, {
+			box: (turnId) =>
+				ctx
+					.getWebSockets(turnId)
+					.filter((socket) => this.isTurnBoxSocket(socket)),
+			call: (id) => ctx.getWebSockets(claudeRelayCallTag(id)),
+		});
 		this.vmQuiet = new SqliteClaudeVmQuiet(ctx.storage.sql);
 		// A newer snapshot may list a sent message (or no longer): the runner hears it.
 		this.room.onAdopted(() => this.syncClaudeFeeds());
@@ -1982,12 +2326,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 const CRON_EVERY_MINUTES: Readonly<Record<string, number>> = {
 	infrastructure: 5,
 	"memory-dreams": 5,
-	refresh: 60,
+	refresh: 360,
 	"evidence-expiry": 360,
 	"archive-expiry": 360,
 };
 
-export default {
+const edgeExecutorWorker = {
 	async scheduled(
 		controller: ScheduledController,
 		env: EdgeExecutorEnvironment,
@@ -2075,7 +2419,10 @@ export default {
 					action: "archive-expiry",
 				}),
 			);
-		if (minute % 60 === 0)
+		// Every 6 hours, not hourly: each refresh boots a VM per ready workspace
+		// and holds a Durable Object awake for it (about 9.5k GB-s a day by
+		// Nov 24, for 10 workspaces).
+		if (minute % 360 === 0)
 			jobs.push(
 				backgroundJob.parse({
 					id: backgroundJobId(`cron:${minute}:refresh`),
@@ -2118,7 +2465,7 @@ export default {
 		request: Request,
 		env: EdgeExecutorEnvironment,
 		ctx?: ExecutionContext,
-	) {
+	): Promise<Response> {
 		registerAuthEmailBinding(env.EMAIL);
 		registerMemoryRepos(env.ARTIFACTS);
 		registerMemoryEmbeddings(env.AI);
@@ -2439,7 +2786,20 @@ export default {
 				);
 			}
 			if (isTurnBoxEdgePath(new URL(request.url).pathname))
-				return await routeTurnBoxWorker(request, env);
+				// A box's turn coordinates with, and publishes to, its chat's
+				// object through this same Worker's realtime routes: in process,
+				// since a Worker cannot fetch its own public URL.
+				return await withExecutorBinding(
+					(input, init): Promise<Response> =>
+						(
+							edgeExecutorWorker.fetch as (
+								request: Request,
+								env: EdgeExecutorEnvironment,
+								ctx?: ExecutionContext,
+							) => Promise<Response>
+						)(new Request(input, init), env, ctx),
+					async () => routeTurnBoxWorker(request, env),
+				);
 			if (isClaudeCodeEdgePath(new URL(request.url).pathname))
 				return await routeClaudeCodeEdge(
 					request,
@@ -2548,3 +2908,4 @@ export default {
 		}
 	},
 };
+export default edgeExecutorWorker;

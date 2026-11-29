@@ -74,6 +74,15 @@ function fixture(seed: (crew: SqliteYSquaredCrew) => void = () => {}) {
 			updatedAt: null,
 			unused: true,
 		},
+		// Root threads the crew rows below belong to; a crew row of a chat the
+		// list leaves out (a helper chat, an archived thread) is not listed.
+		...["t2", "t4"].map((id) => ({
+			id,
+			title: id,
+			waitingOn: null,
+			workingSince: null,
+			updatedAt: null,
+		})),
 	]);
 	const tools = ySquaredTools({
 		userId: "u",
@@ -145,7 +154,51 @@ describe("ySquaredTools", () => {
 		expect(text).toContain("working for 5 min");
 		expect(text).toContain("pull request: https://github.com/a/b/pull/8");
 		expect(requests).toEqual({ list: 1, thread: 0, reconcile: 0 });
-		expect(list).not.toHaveBeenCalled();
+		// One metadata read (which chats are root threads), no transcript.
+		expect(list).toHaveBeenCalledTimes(1);
+	});
+
+	it("threads: leaves out crew rows of helper chats and archived threads", async () => {
+		const crew = store();
+		seeded(crew);
+		crew.noteThread(
+			{
+				userId: "u",
+				projectId: "p",
+				ySquaredId: "y2",
+				prUrl: null,
+				lastReply: null,
+				waitingOn: null,
+				sessionId: "builder-1",
+				title: "Old builder",
+				state: "failed",
+			},
+			NOW - 60_000,
+		);
+		const client = { list: async () => crew.list() };
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				// builder-1 is a child chat: the root list does not have it.
+				list: (async () => [
+					{
+						id: "t1",
+						title: "Verbose flag",
+						waitingOn: null,
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				crew: () => client as never,
+				now: () => NOW,
+			},
+		});
+		const text = await run(tools, "threads", {});
+		expect(text).toContain("Verbose flag");
+		expect(text).not.toContain("Old builder");
+		expect(text).not.toContain("builder-1");
 	});
 
 	it("thread: one row in one request; another project's id and Y² are refused", async () => {
@@ -171,7 +224,8 @@ describe("ySquaredTools", () => {
 		expect(list).toHaveBeenCalledTimes(1);
 		expect(requests.reconcile).toBe(1);
 		await run(tools, "threads", {});
-		expect(list).toHaveBeenCalledTimes(1);
+		// The root list is read each time (to drop helper chats); the crew is filled once.
+		expect(list).toHaveBeenCalledTimes(2);
 		expect(requests.reconcile).toBe(1);
 	});
 
@@ -206,7 +260,7 @@ describe("ySquaredTools write tools", () => {
 		projectId: "p",
 		title: "Verbose flag",
 		harness: "api",
-		listedModelId: "m-thread",
+		listedModelId: "claude-code/m-thread",
 		parentSessionId: null,
 		agentRole: null,
 		turnStatus: "idle",
@@ -315,8 +369,12 @@ describe("ySquaredTools write tools", () => {
 	it("message_thread queues into a running thread and starts a turn in an idle one", async () => {
 		const running = writeFixture({ t1: chat({ turnStatus: "running" }) });
 		expect(
-			await run(running.tools, "message_thread", { id: "t1", text: "also" }),
-		).toContain("Queued the message");
+			await run(running.tools, "message_thread", {
+				id: "t1",
+				text: "also",
+				mode: "queue",
+			}),
+		).toContain("QUEUED (not steered)");
 		const idle = writeFixture({ t1: chat() }, "running");
 		expect(
 			await run(idle.tools, "message_thread", { id: "t1", text: "go" }),
@@ -333,6 +391,74 @@ describe("ySquaredTools write tools", () => {
 			createNew: false,
 			harnessId: "api",
 		});
+	});
+
+	it("message_thread does not re-send what the person already told the thread", async () => {
+		const crew = store();
+		const note = {
+			userId: "u",
+			projectId: "p",
+			ySquaredId: "y2",
+			sessionId: "t1",
+			title: "Verbose flag",
+			prUrl: null,
+			lastReply: null,
+			waitingOn: null,
+		};
+		const said =
+			"Add a --verbose flag to the CLI and print debug lines to stderr";
+		crew.noteThread(
+			{ ...note, state: "working", lastRequest: said } as never,
+			NOW - 120_000,
+		);
+		const send = vi.fn(async () => ({ turnStatus: "running" }) as never);
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			machines: {} as never,
+			modelId: "m-y2",
+			harnessId: "api",
+			turnId: "turn-1",
+			deps: {
+				metadata: (async () => chat({ turnStatus: "running" })) as never,
+				send: send as never,
+				list: vi.fn() as never,
+				now: () => NOW,
+				crew: () =>
+					({
+						thread: async (id: string) => crew.thread(id),
+						noteY2Sent: async (id: string | null) => crew.noteY2Sent(id, NOW),
+					}) as never,
+			},
+		});
+		const copy = await run(tools, "message_thread", {
+			id: "t1",
+			text: "Please add a --verbose flag to the CLI, printing debug lines to stderr.",
+		});
+		expect(copy).toContain("already told this thread");
+		const fresh = "The CLI entry is src/cli.ts; run tests with pnpm test";
+		expect(
+			await run(tools, "message_thread", { id: "t1", text: fresh }),
+		).toContain("addsNewInformation=true");
+		expect(send).not.toHaveBeenCalled();
+		expect(
+			await run(tools, "message_thread", {
+				id: "t1",
+				text: fresh,
+				addsNewInformation: true,
+				reason: "entry point",
+			}),
+		).toContain("STEERED");
+		expect(send).toHaveBeenCalledTimes(1);
+		// Y² has spoken: the person's earlier message no longer blocks.
+		expect(
+			await run(tools, "message_thread", {
+				id: "t1",
+				text: "Also run the linter",
+				mode: "queue",
+			}),
+		).toContain("QUEUED (not steered)");
 	});
 
 	it("rejects an oversized message in the schema", () => {
@@ -358,14 +484,103 @@ describe("ySquaredTools write tools", () => {
 		expect(idle.stop).not.toHaveBeenCalled();
 	});
 
+	it("retry_thread continues only a failed thread, through the send path", async () => {
+		const f = writeFixture(
+			{ t1: chat({ turnStatus: "failed" }), t2: chat({ id: "t2" }) },
+			"running",
+		);
+		expect(await run(f.tools, "retry_thread", { id: "t1" })).toContain(
+			"Retrying",
+		);
+		expect(f.send).toHaveBeenCalledTimes(1);
+		const [, , sent] = f.send.mock.calls[0] as unknown as [
+			unknown,
+			unknown,
+			{ text: string; modelId: string },
+		];
+		expect(sent.text).toContain("Your last turn failed");
+		expect(sent.modelId).toBe("claude-code/m-thread");
+		expect(await run(f.tools, "retry_thread", { id: "t2" })).toContain(
+			"nothing to retry",
+		);
+		expect(f.send).toHaveBeenCalledTimes(1);
+		expect(await run(f.tools, "retry_thread", { id: "nope" })).toBe(
+			"No such thread in this project.",
+		);
+	});
+
+	it("archive_thread: failed and merged-PR threads go; open PRs, waiting, working and helper chats are refused with a reason", async () => {
+		const archive = vi.fn(async () => undefined);
+		const prOpen = vi.fn(async (_u: string, _p: string, url: string) =>
+			url.endsWith("/1") ? true : url.endsWith("/2") ? false : null,
+		);
+		const rows: Record<string, unknown> = {
+			t1: { waitingOn: "failed", prUrl: null },
+			t2: { waitingOn: "question", prUrl: null },
+			open: { waitingOn: null, prUrl: "https://github.com/o/r/pull/1" },
+			merged: { waitingOn: null, prUrl: "https://github.com/o/r/pull/2" },
+			unknown: { waitingOn: null, prUrl: "https://github.com/o/r/pull/3" },
+			unpushed: { waitingOn: null, prUrl: null },
+			pushing: { waitingOn: null, prUrl: null },
+		};
+		const chats: Record<string, unknown> = {
+			w: chat({ id: "w", turnStatus: "running" }),
+			builder: chat({
+				id: "builder",
+				parentSessionId: "t1",
+				agentRole: "writer",
+			}),
+			other: chat({ id: "other", projectId: "q" }),
+			...Object.fromEntries(
+				Object.keys(rows).map((id) => [id, chat({ id, turnStatus: "failed" })]),
+			),
+		};
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				metadata: (async (_u: string, id: string) =>
+					chats[id] ?? null) as never,
+				crew: (() => ({
+					thread: async (id: string) => rows[id] ?? null,
+				})) as never,
+				archive,
+				prOpen,
+				threadExtras: (async (_u: string, _p: string, ids: string[]) =>
+					ids.map((id) => ({
+						id,
+						unpushed: id === "unpushed",
+						pendingPush: id === "pushing",
+					}))) as never,
+			},
+		});
+		const go = (id: string) => run(tools, "archive_thread", { id });
+		expect(await go("t1")).toContain("Archived");
+		expect(await go("merged")).toContain("Archived");
+		expect(archive.mock.calls.map((c) => c[1])).toEqual(["t1", "merged"]);
+		expect(await go("open")).toContain("open pull request");
+		expect(await go("unknown")).toContain("could not be checked");
+		expect(await go("unpushed")).toContain("was not pushed");
+		expect(await go("pushing")).toContain("approval");
+		expect(await go("t2")).toContain("waiting on the person");
+		expect(await go("w")).toContain("is working");
+		// A helper chat is explained, never reported as missing.
+		expect(await go("builder")).toContain("helper chat");
+		expect(await go("builder")).not.toContain("No such thread");
+		for (const id of ["other", "nope", "y2"])
+			expect(await go(id)).toBe("No such thread in this project.");
+		expect(archive).toHaveBeenCalledTimes(2);
+	});
+
 	it("reads no sidebar and no crew for any write tool", async () => {
 		const f = writeFixture({ t1: chat({ turnStatus: "running" }) });
 		await run(f.tools, "start_thread", { title: "A", brief: "B" });
 		await run(f.tools, "message_thread", { id: "t1", text: "x" });
 		await run(f.tools, "stop_thread", { id: "t1" });
 		expect(f.list).not.toHaveBeenCalled();
-		// the crew is only told of Y²'s own sends (start, message), never read
-		expect(f.crew).toHaveBeenCalledTimes(2);
+		// the crew is told of Y²'s own sends (start, message) and read once for the person's message to the thread, never read
+		expect(f.crew).toHaveBeenCalledTimes(3);
 	});
 
 	it("marks its own sends in the crew before sending, so they are not taken for the person's", async () => {
@@ -396,11 +611,15 @@ describe("ySquaredTools write tools", () => {
 	});
 
 	it("message_thread modes: queue (default) waits for the turn's end, steer is released for the next step, interrupt stops first", async () => {
-		for (const mode of [undefined, "queue"]) {
+		for (const mode of ["queue"]) {
 			const f = writeFixture({ t1: chat({ turnStatus: "running" }) });
-			expect(
-				await run(f.tools, "message_thread", { id: "t1", text: "x", mode }),
-			).toContain("Queued the message");
+			const result = await run(f.tools, "message_thread", {
+				id: "t1",
+				text: "x",
+				mode,
+			});
+			expect(result).toContain("QUEUED (not steered)");
+			expect(result).toContain("only when its current turn ends");
 			expect(f.stop).not.toHaveBeenCalled();
 			expect(f.send).toHaveBeenCalledTimes(1);
 			// not released: it waits for the turn's end (or Send)
@@ -414,7 +633,7 @@ describe("ySquaredTools write tools", () => {
 			text: "use port 4001",
 			mode: "steer",
 		});
-		expect(steered).toContain("Steering");
+		expect(steered).toContain("STEERED");
 		expect(steered).toContain("next step");
 		expect(steer.stop).not.toHaveBeenCalled();
 		expect(steer.send).toHaveBeenCalledTimes(1);
@@ -453,7 +672,7 @@ describe("ySquaredTools write tools", () => {
 			mode: "interrupt",
 		});
 		expect(order).toEqual(["stop", "send"]);
-		expect(text).toContain("Stopped the running turn");
+		expect(text).toContain("INTERRUPTED");
 		expect(text).toContain("its new turn started");
 		// an idle thread has nothing to interrupt
 		const idle = writeFixture({ t1: chat() }, "running");
@@ -463,6 +682,27 @@ describe("ySquaredTools write tools", () => {
 			mode: "interrupt",
 		});
 		expect(idle.stop).not.toHaveBeenCalled();
+	});
+
+	it("with no mode, a running thread is steered (released, no wait) and the result says so; an idle one is just sent", async () => {
+		const f = writeFixture({ t1: chat({ turnStatus: "running" }) });
+		const text = await run(f.tools, "message_thread", {
+			id: "t1",
+			text: "use port 4001",
+		});
+		expect(text).toContain("STEERED");
+		expect(text).toContain("no mode given, so steer");
+		expect(text).not.toContain("QUEUED");
+		expect((f.send.mock.calls[0] as unknown[] | undefined)?.[2]).toMatchObject({
+			released: true,
+		});
+		const idle = writeFixture({ t1: chat() }, "running");
+		expect(
+			await run(idle.tools, "message_thread", { id: "t1", text: "go" }),
+		).toContain("its turn started");
+		expect(
+			(idle.send.mock.calls[0] as unknown[] | undefined)?.[2],
+		).not.toHaveProperty("released");
 	});
 
 	it("the message_thread schema leaves the mode optional (queue is applied in execute) and rejects an unknown one; the description no longer says steer is queue", () => {
@@ -627,6 +867,72 @@ describe("ySquaredTools: which thread did what, and when", () => {
 		void tools;
 		expect(await run(failing, "thread", { id: "t4" })).toContain(
 			"Last reply: Done.",
+		);
+	});
+});
+
+describe("a thread Y² just started can be found and linked", () => {
+	const created = {
+		id: "t-new",
+		projectId: "p",
+		title: "Add health",
+		harness: "api",
+		listedModelId: "m-y2",
+		parentSessionId: null,
+		agentRole: null,
+		turnStatus: "running",
+		createdAt: "2026-11-12T11:59:00Z",
+		updatedAt: "2026-11-12T11:59:30Z",
+	};
+	function startFixture() {
+		const crew = store();
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			machines: {} as never,
+			modelId: "m-y2",
+			harnessId: "api",
+			turnId: "turn-1",
+			deps: {
+				now: () => NOW,
+				metadata: (async (_user: string, id: string) =>
+					id === created.id ? created : null) as never,
+				send: (async () => ({
+					turnStatus: "running",
+					sessionId: created.id,
+				})) as never,
+				outcome: (async () => null) as never,
+				// The crew has not heard of the new thread yet.
+				crew: () =>
+					({
+						list: async () => crew.list(),
+						thread: async (id: string) => crew.thread(id),
+						reconcile: async () => undefined,
+						noteY2Sent: async () => undefined,
+					}) as never,
+			},
+		});
+		return { tools };
+	}
+
+	it("start_thread names the new thread's id", async () => {
+		const { tools } = startFixture();
+		expect(
+			await run(tools, "start_thread", {
+				title: "Add health",
+				brief: "Add GET /health.",
+			}),
+		).toMatch(/^Started "Add health" \(id t-new\)/);
+	});
+
+	it("thread reads a thread the crew has not noted yet from its own row", async () => {
+		const { tools } = startFixture();
+		const text = await run(tools, "thread", { id: "t-new" });
+		expect(text).toContain('"Add health" (id t-new)');
+		expect(text).toContain("Status: working");
+		expect(await run(tools, "thread", { id: "nope" })).toBe(
+			"No such thread in this project.",
 		);
 	});
 });

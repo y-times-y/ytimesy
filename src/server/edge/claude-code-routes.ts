@@ -4,7 +4,14 @@ import {
 	presentedClaudeCodeGrant,
 	verifyClaudeCodeGrant,
 } from "../../domain/claude-code-grant";
-import { handleMcpMessage } from "../../domain/claude-code-mcp";
+import {
+	handleMcpMessage,
+	type McpToolDefinition,
+} from "../../domain/claude-code-mcp";
+import {
+	type McpMessageRetry,
+	mcpMessageRetry,
+} from "../../domain/claude-code-mcp-retry";
 import {
 	CLAUDE_CODE_PROXY_PREFIX,
 	proxyClaudeCode,
@@ -24,10 +31,16 @@ import {
 import { withDatabaseScope } from "../adapters/database-scope";
 import { queuedMessageMaybeSent } from "../adapters/peer-inbox-observation";
 import {
+	CLAUDE_CODE_CALL_TIMEOUT_MS,
 	CLAUDE_CODE_INBOX_CALL,
 	claudeCodeBridgeTools,
 	requestClaudeCodeCall,
 } from "../services/claude-code-bridge";
+import {
+	relayClaudeCall,
+	relayedClaudeTools,
+	relaysToBox,
+} from "./claude-relay";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 
@@ -112,20 +125,20 @@ export async function routeClaudeCodeEdge(
 			presentedClaudeCodeGrant(request.headers),
 		);
 		if (!grant) return new Response(null, { status: 401 });
-		return env.MODEL_CONVERSATIONS.getByName(
+		const chat = env.MODEL_CONVERSATIONS.getByName(
 			modelConversationName(grant),
 			durableObjectLocation(),
-		).fetch(
-			new Request(`https://chat.internal${CLAUDE_CODE_MCP_PATH}`, {
-				method: request.method,
-				headers: {
-					authorization: request.headers.get("authorization") ?? "",
-					"content-type": "application/json",
-				},
-				body: request.method === "POST" ? request.body : null,
-				duplex: "half",
-			} as RequestInit),
 		);
+		// A turn on a box: this request holds the call, the box runs it.
+		if (relaysToBox(grant))
+			return answerRelayedClaudeCodeMcp(
+				request,
+				chat,
+				() => chat.claudeRelayTools(grant.turnId),
+				request.headers.get("authorization") ??
+					`Bearer ${presentedClaudeCodeGrant(request.headers) ?? ""}`,
+			);
+		return forwardClaudeCodeMcp(request, chat);
 	}
 	const connection = env.HYPERDRIVE.connectionString;
 	return proxyClaudeCode(request, {
@@ -160,6 +173,147 @@ export async function routeClaudeCodeEdge(
 	});
 }
 
+/** Waits before each repeat of a message the chat's object did not answer. */
+const MCP_FORWARD_RETRY_PAUSES_MS = [250, 1_000, 2_500];
+
+/**
+ * In the edge Worker: one MCP message for a turn whose step runs in the
+ * chat's Durable Object, passed to that object. The object resets on a
+ * deploy and when its isolate runs out of memory, failing every request it
+ * holds; the Worker used to answer those with an empty 503, which the run
+ * showed as "Error POSTing to endpoint:" (2026-11-21, 2026-11-23). A
+ * message that is safe to send again (claude-code-mcp-retry.ts) is sent
+ * again a few times; any other failure is answered with what failed.
+ */
+export async function forwardClaudeCodeMcp(
+	request: Request,
+	chat: { fetch(request: Request): Promise<Response> },
+	pause: (ms: number) => Promise<void> = (ms) =>
+		new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<Response> {
+	const authorization = request.headers.get("authorization") ?? "";
+	const body = request.method === "POST" ? await request.text() : null;
+	if (body !== null && body.length > MAX_MCP_BODY)
+		return new Response(null, { status: 413 });
+	let parsed: unknown = null;
+	try {
+		parsed = body === null ? null : JSON.parse(body);
+	} catch {}
+	const retry = mcpMessageRetry(parsed);
+	const send = () =>
+		chat.fetch(
+			new Request(`https://chat.internal${CLAUDE_CODE_MCP_PATH}`, {
+				method: request.method,
+				headers: {
+					authorization,
+					"content-type": "application/json",
+				},
+				body,
+			}),
+		);
+	for (let attempts = 1; ; attempts++) {
+		let failure: string;
+		let errorName: string | undefined;
+		try {
+			const response = await send();
+			if (response.status < 500) return response;
+			failure = `it answered HTTP ${response.status}`;
+			await response.body?.cancel().catch(() => undefined);
+		} catch (error) {
+			failure = chatObjectFailure(error);
+			errorName = error instanceof Error ? error.name : typeof error;
+		}
+		console.warn("Claude Code MCP message to the chat object failed.", {
+			message: retry.label,
+			attempt: attempts,
+			repeatable: retry.repeatable,
+			failure,
+			...(errorName ? { errorName } : {}),
+		});
+		const wait = MCP_FORWARD_RETRY_PAUSES_MS[attempts - 1];
+		if (!retry.repeatable || wait === undefined)
+			return mcpForwardFailure(retry, failure, attempts);
+		await pause(wait);
+	}
+}
+
+/**
+ * Why the chat's object failed a request, in words the run can show. Only
+ * the runtime's own reset and network messages are named: an error the
+ * object threw may carry database or provider details.
+ */
+function chatObjectFailure(error: unknown): string {
+	const text = error instanceof Error ? error.message : String(error);
+	if (/code was updated/i.test(text)) return "it restarted for a deploy";
+	if (/memory limit/i.test(text)) return "it ran out of memory and restarted";
+	if (/overloaded/i.test(text)) return "it was overloaded";
+	if (/network connection lost|disconnected|connection reset/i.test(text))
+		return "the connection to it was lost";
+	return "it failed with an internal error";
+}
+
+/** The answer to a message the chat's object did not answer: never an empty error. */
+function mcpForwardFailure(
+	retry: McpMessageRetry,
+	failure: string,
+	attempts: number,
+): Response {
+	const text = [
+		`ytimesy's edge could not get an answer from this chat's server (its Durable Object) for ${retry.label}: ${failure}${
+			attempts > 1 ? ` (tried ${attempts} times)` : ""
+		}.`,
+		retry.repeatable
+			? "This call is safe to repeat; try it again."
+			: "The call may have run before that; its outcome is unknown. Check its effect before repeating it.",
+	].join(" ");
+	// A notification has no id to answer; its text still reaches the run.
+	if (retry.id === undefined)
+		return new Response(text, {
+			status: 503,
+			headers: { "content-type": "text/plain; charset=utf-8" },
+		});
+	return Response.json(
+		retry.toolCall
+			? {
+					jsonrpc: "2.0",
+					id: retry.id,
+					result: { content: [{ type: "text", text }], isError: true },
+				}
+			: {
+					jsonrpc: "2.0",
+					id: retry.id,
+					error: { code: -32603, message: text },
+				},
+	);
+}
+
+/**
+ * Inside the chat's Durable Object: the grant of a relayed call's socket
+ * (claude-relay.ts), checked against this chat and marked for a box.
+ */
+export async function verifiedClaudeRelayGrant(
+	request: Request,
+	env: EdgeExecutorEnvironment,
+	expectedName: (name: string) => boolean,
+): Promise<ClaudeCodeGrant | Response> {
+	if (!claudeSubscriptionEnabled()) return new Response(null, { status: 404 });
+	const secrets = claudeCodeSecrets.safeParse(env);
+	if (!secrets.success) return new Response(null, { status: 503 });
+	if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+		return new Response(null, { status: 426 });
+	const grant = await verifyClaudeCodeGrant(
+		secrets.data.GIT_PROXY_SECRET,
+		presentedClaudeCodeGrant(request.headers),
+	);
+	if (
+		!grant ||
+		!relaysToBox(grant) ||
+		!expectedName(modelConversationName(grant))
+	)
+		return new Response(null, { status: 401 });
+	return grant;
+}
+
 /**
  * Inside the chat's Durable Object: the grant of a feed upgrade, checked
  * again against this chat, or the response refusing it.
@@ -184,6 +338,68 @@ export async function verifiedClaudeFeedGrant(
 	return grant;
 }
 
+/** The JSON-RPC message of an MCP POST, or the response refusing it. */
+async function mcpRequestMessage(
+	request: Request,
+): Promise<{ message: unknown } | Response> {
+	// No server-sent stream and no session to end: plain JSON per POST.
+	if (request.method !== "POST")
+		return new Response(null, { status: 405, headers: { allow: "POST" } });
+	const text = await request.text();
+	if (text.length > MAX_MCP_BODY) return new Response(null, { status: 413 });
+	try {
+		return { message: JSON.parse(text) };
+	} catch {
+		return Response.json(
+			{
+				jsonrpc: "2.0",
+				id: null,
+				error: { code: -32700, message: "Parse error." },
+			},
+			{ status: 400 },
+		);
+	}
+}
+
+/**
+ * In the edge Worker: one MCP message for a turn whose step runs on a box
+ * (claude-relay.ts). Calls are held here while the box runs them; the
+ * chat's object only passes them on.
+ */
+export async function answerRelayedClaudeCodeMcp(
+	request: Request,
+	chat: { fetch(request: Request): Promise<Response> },
+	listedTools: () => Promise<readonly McpToolDefinition[] | null>,
+	grantHeader: string,
+): Promise<Response> {
+	const parsed = await mcpRequestMessage(request);
+	if (parsed instanceof Response) return parsed;
+	const reply = await handleMcpMessage(parsed.message, {
+		tools: () => relayedClaudeTools(listedTools),
+		call: (name, args, invocationId) =>
+			relayClaudeCall(chat, grantHeader, {
+				name,
+				args,
+				...(invocationId === undefined ? {} : { invocationId }),
+				timeoutMs: CLAUDE_CODE_CALL_TIMEOUT_MS,
+				graceMs: 0,
+			}),
+		// The box knows whether the user sent a message meanwhile.
+		inbox: async () => {
+			const reply = await relayClaudeCall(chat, grantHeader, {
+				name: CLAUDE_CODE_INBOX_CALL,
+				args: {},
+				timeoutMs: 20_000,
+				graceMs: 120_000,
+			});
+			return reply.isError ? "" : reply.text;
+		},
+	});
+	return reply.body === undefined
+		? new Response(null, { status: reply.status })
+		: Response.json(reply.body, { status: reply.status });
+}
+
 /**
  * Inside the chat's Durable Object: one MCP message for the turn the grant
  * names. Tools run in the turn's step (claude-code-bridge.ts).
@@ -202,25 +418,9 @@ export async function answerClaudeCodeMcp(
 	);
 	if (!grant || !expectedName(modelConversationName(grant)))
 		return new Response(null, { status: 401 });
-	// No server-sent stream and no session to end: plain JSON per POST.
-	if (request.method !== "POST")
-		return new Response(null, { status: 405, headers: { allow: "POST" } });
-	const text = await request.text();
-	if (text.length > MAX_MCP_BODY) return new Response(null, { status: 413 });
-	let message: unknown;
-	try {
-		message = JSON.parse(text);
-	} catch {
-		return Response.json(
-			{
-				jsonrpc: "2.0",
-				id: null,
-				error: { code: -32700, message: "Parse error." },
-			},
-			{ status: 400 },
-		);
-	}
-	const reply = await handleMcpMessage(message, {
+	const parsed = await mcpRequestMessage(request);
+	if (parsed instanceof Response) return parsed;
+	const reply = await handleMcpMessage(parsed.message, {
 		tools: async () => (await claudeCodeBridgeTools(grant.turnId)) ?? [],
 		call: (name, args, invocationId) =>
 			requestClaudeCodeCall(

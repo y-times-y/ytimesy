@@ -1,5 +1,7 @@
 import { Y_SQUARED_THREAD_LIMIT } from "../../domain/y-squared";
 import {
+	CREW_BUSY_HOLD_MAX_MS,
+	CREW_BUSY_RECHECK_MS,
 	CREW_EVENT_LIMIT,
 	CREW_REPLY_LIMIT,
 	CREW_REQUEST_LIMIT,
@@ -14,6 +16,7 @@ import {
 	type CrewWaitingHint,
 	type CrewWakeEvent,
 	crewNoteMatters,
+	crewTitle,
 	crewWakeBody,
 	crewWakeDelayMs,
 	crewWakeDueAt,
@@ -22,6 +25,7 @@ import {
 	type WakeState,
 	wakeRetryDelayMs,
 } from "../../domain/y-squared-crew";
+import { PERSON_MESSAGE_KEEP } from "../../domain/y-squared-duplicate";
 import {
 	decideProactive,
 	nextDueAt,
@@ -33,6 +37,8 @@ import {
 	type ScheduleView,
 	type StallRow,
 	type StallSignal,
+	stallAfterMs,
+	stallClockFrom,
 	stallDueAt,
 	stallSignals,
 	Y_SQUARED_DAY_MS,
@@ -69,6 +75,7 @@ type WakeRow = {
 	proactive_today: number;
 	proactive_hold_until: number;
 	stall_nudges: number;
+	model_choice: number;
 	timezone: string | null;
 };
 
@@ -127,17 +134,27 @@ export class SqliteYSquaredCrew {
 		}
 		if (!columns.has("working_since"))
 			sql.exec("alter table crew add column working_since integer");
+		// The person's last direct message to the thread, kept until Y² sends into it.
+		if (!columns.has("person_msg"))
+			sql.exec("alter table crew add column person_msg text");
+		if (!columns.has("person_msg_at"))
+			sql.exec(
+				"alter table crew add column person_msg_at integer not null default 0",
+			);
 		if (!columns.has("start_wake_at"))
 			sql.exec(
 				"alter table crew add column start_wake_at integer not null default 0",
 			);
 		// Stall signals: a moving average of this thread's turn durations, the
-		// working run already nudged, and the waiting reminders already sent.
+		// working run already nudged, the waiting reminders already sent, and
+		// the last real progress its running turn showed (checked in Postgres
+		// when a stall comes due; 0: not checked this run).
 		for (const column of [
 			"typical_work_ms",
 			"stall_nudged_for",
 			"reminded_at",
 			"remind_n",
+			"progress_at",
 		])
 			if (!columns.has(column))
 				sql.exec(
@@ -173,6 +190,7 @@ export class SqliteYSquaredCrew {
 			["proactive_today", "integer not null default 0"],
 			["proactive_hold_until", "integer not null default 0"],
 			["stall_nudges", "integer not null default 1"],
+			["model_choice", "integer not null default 1"],
 			["timezone", "text"],
 		] as const)
 			if (!wakeColumns.has(column))
@@ -337,7 +355,8 @@ export class SqliteYSquaredCrew {
 				note.sessionId,
 			)
 			.toArray()[0];
-		const title = existing?.title || note.title;
+		// A row never stays untitled while its note or its request names it.
+		const title = existing?.title || note.title || crewTitle(note.lastRequest);
 		const reply = note.lastReply?.slice(0, CREW_REPLY_LIMIT) ?? null;
 		const request = note.lastRequest?.slice(0, CREW_REQUEST_LIMIT) || null;
 		const unchanged =
@@ -347,6 +366,7 @@ export class SqliteYSquaredCrew {
 			existing.pr_url === note.prUrl &&
 			// A turn that showed a canvas is news even when its reply is the same.
 			!note.canvas &&
+			!note.ask &&
 			// A working note carries no reply: keep the last one shown.
 			(note.state === "working" || existing.last_reply === reply) &&
 			// A start note may carry no request: keep the last one.
@@ -363,6 +383,7 @@ export class SqliteYSquaredCrew {
 				 last_request=coalesce(excluded.last_request,crew.last_request),
 				 updated_at=excluded.updated_at,last_active_at=excluded.last_active_at,
 				 reminded_at=0,remind_n=0,
+				 progress_at=case when excluded.state='working' and crew.state='working' then crew.progress_at else 0 end,
 				 working_since=case when excluded.state='working'
 				  then coalesce(case when crew.state='working' then crew.working_since end,excluded.working_since)
 				  else null end`,
@@ -406,6 +427,13 @@ export class SqliteYSquaredCrew {
 		if (note.state === "working" && existing?.state !== "working") {
 			const byY2 = this.takeY2Sent(note.sessionId, !existing, now);
 			if (!byY2 && request) {
+				if (!request.startsWith('From thread "'))
+					this.sql.exec(
+						"update crew set person_msg=?,person_msg_at=? where session_id=?",
+						request.slice(0, PERSON_MESSAGE_KEEP),
+						now,
+						note.sessionId,
+					);
 				startedWake =
 					now - (existing?.start_wake_at ?? 0) >= CREW_STARTED_WAKE_EVERY_MS;
 				this.addEvent(
@@ -434,8 +462,16 @@ export class SqliteYSquaredCrew {
 								: note.prUrl
 									? `pull request ${note.prUrl}`
 									: null,
+							// What it asks: the question and options, or the secrets' names.
+							note.ask,
 							// One line from titles and revisions the thread already held.
 							note.canvas,
+							// What the thread said (its result) or why it failed: Y² answers
+							// from the line, so it needs fewer `thread` calls.
+							note.state === "failed" && note.failure
+								? `failure: ${note.failure}`
+								: null,
+							note.result ? `said: "${note.result}"` : null,
 						]
 							.filter(Boolean)
 							.join("; ") || null,
@@ -496,6 +532,12 @@ export class SqliteYSquaredCrew {
 	 * Made before the send, so it is always there when the start note comes.
 	 */
 	noteY2Sent(sessionId: string | null, now: number) {
+		// Y² speaking to the thread closes the person's earlier message.
+		if (sessionId)
+			this.sql.exec(
+				"update crew set person_msg=null,person_msg_at=0 where session_id=?",
+				sessionId,
+			);
 		this.sql.exec(
 			"insert into y2_sent(session_id,at) values(?,?)",
 			sessionId ?? "",
@@ -585,8 +627,9 @@ export class SqliteYSquaredCrew {
 				stall_nudged_for: number;
 				reminded_at: number;
 				remind_n: number;
+				progress_at: number;
 			}>(
-				"select session_id,title,state,working_since,updated_at,typical_work_ms,stall_nudged_for,reminded_at,remind_n from crew where state in ('working','waiting','failed')",
+				"select session_id,title,state,working_since,updated_at,typical_work_ms,stall_nudged_for,reminded_at,remind_n,progress_at from crew where state in ('working','waiting','failed')",
 			)
 			.toArray()
 			.map((row) => ({
@@ -599,7 +642,90 @@ export class SqliteYSquaredCrew {
 				stallNudgedFor: row.stall_nudged_for,
 				remindedAt: row.reminded_at,
 				remindCount: row.remind_n,
+				progressAt: row.progress_at,
 			}));
+	}
+
+	/**
+	 * Working threads whose stall clock ran out, to check against their turns'
+	 * real progress before Y² is told they may be stuck (stall signals came from
+	 * the start note alone, so a long tool call or a Claude run on a box read as
+	 * stuck). Rows past the 6-hour mark are included: those never get a signal,
+	 * and the check settles the ones whose settle note was lost.
+	 */
+	progressChecks(now: number, limit = 20): string[] {
+		if (this.wakeRow().stall_nudges !== 1) return [];
+		return this.stallRows()
+			.filter(
+				(row) =>
+					row.state === "working" &&
+					row.workingSince !== null &&
+					row.stallNudgedFor !== row.workingSince &&
+					now - stallClockFrom(row) >= stallAfterMs(row.typicalWorkMs),
+			)
+			.slice(0, limit)
+			.map((row) => row.sessionId);
+	}
+
+	/**
+	 * What the checked threads' turns really did. A running turn that renewed
+	 * its lease or wrote progress moves its stall clock to then; one waiting
+	 * in the queue is not stuck either. A thread with no queued or running
+	 * turn lost its settle note: its row settles now (finished, or failed as
+	 * the chat says) and Y² hears that instead of "it may be stuck". A thread
+	 * that no longer exists is dropped. Runs at the alarm, before `takeWake`,
+	 * which then decides the signals and the next alarm from these rows.
+	 */
+	applyProgress(
+		checked: readonly string[],
+		facts: readonly {
+			readonly sessionId: string;
+			readonly active: boolean;
+			readonly queued: boolean;
+			readonly progressAt: number | null;
+			readonly turnStatus: string | null;
+		}[],
+		now: number,
+	): void {
+		const bySession = new Map(facts.map((fact) => [fact.sessionId, fact]));
+		const wake = this.wakeRow();
+		for (const sessionId of checked) {
+			const fact = bySession.get(sessionId);
+			if (!fact) {
+				this.sql.exec("delete from crew where session_id=?", sessionId);
+				continue;
+			}
+			// Running (or a turn this crew cannot see, such as a chat the
+			// Postgres row still calls running): progress, or now while queued.
+			if (fact.active || fact.turnStatus === "running") {
+				const at =
+					fact.queued || fact.progressAt === null
+						? now
+						: Math.min(now, fact.progressAt);
+				this.sql.exec(
+					"update crew set progress_at=max(progress_at,?) where session_id=? and state='working'",
+					at,
+					sessionId,
+				);
+				continue;
+			}
+			const row = this.thread(sessionId);
+			if (row?.state !== "working" || !wake.user_id) continue;
+			this.noteThread(
+				{
+					sessionId,
+					title: row.title,
+					state: fact.turnStatus === "failed" ? "failed" : "finished",
+					waitingOn: null,
+					prUrl: row.prUrl,
+					lastReply: null,
+					userId: wake.user_id,
+					projectId: "",
+					ySquaredId: wake.y2_session_id,
+				},
+				now,
+			);
+		}
 	}
 
 	/** After a wake went out the alarm may need to move to the next schedule or signal. */
@@ -611,7 +737,11 @@ export class SqliteYSquaredCrew {
 
 	settings(): YSquaredSettings {
 		const row = this.wakeRow();
-		return { stallNudges: row.stall_nudges === 1, timezone: row.timezone };
+		return {
+			stallNudges: row.stall_nudges === 1,
+			modelChoice: row.model_choice !== 0,
+			timezone: row.timezone,
+		};
 	}
 
 	saveSettings(patch: Partial<YSquaredSettings>, now: number) {
@@ -619,6 +749,11 @@ export class SqliteYSquaredCrew {
 			this.sql.exec(
 				"update wake_state set stall_nudges=? where id=1",
 				patch.stallNudges ? 1 : 0,
+			);
+		if (patch.modelChoice !== undefined)
+			this.sql.exec(
+				"update wake_state set model_choice=? where id=1",
+				patch.modelChoice ? 1 : 0,
 			);
 		if (patch.timezone !== undefined)
 			this.sql.exec(
@@ -890,6 +1025,30 @@ export class SqliteYSquaredCrew {
 		const proactive = this.dueProactive(now, row);
 		const hasProactive =
 			proactive.schedules.length > 0 || proactive.signals.length > 0;
+		// A due wake with no change to tell and nothing proactive is only a
+		// "still working" heartbeat: the model could answer nothing but
+		// NOTHING_TO_REPORT (212 of 389 production wakes in 3 days), so it
+		// costs a model turn for no message. Skip it; the heartbeat clock moves
+		// on and the stall signals (proactive) still wake Y².
+		if (
+			baseDue &&
+			!hasProactive &&
+			this.sql
+				.exec<{ n: number }>("select count(*) n from wake_events")
+				.toArray()[0]?.n === 0
+		) {
+			this.sql.exec(
+				"update wake_state set pending=0,pending_due_at=null,last_heartbeat_at=case when ? then ? else last_heartbeat_at end where id=1",
+				heartbeatDue ? 1 : 0,
+				now,
+			);
+			this.saveWake({ ...state, pending: false, alarmAt: null });
+			return {
+				action: "none" as const,
+				next: { ...state, pending: false, alarmAt: null },
+				rearmAt: this.rearm(now),
+			};
+		}
 		if (!baseDue && !hasProactive) {
 			// An early or stale alarm: nothing to send; set the next one.
 			this.saveWake({ ...state, alarmAt: null });
@@ -901,7 +1060,13 @@ export class SqliteYSquaredCrew {
 		}
 		let next: WakeState = { ...state, alarmAt: null, lastWakeAt: now };
 		if (baseDue) {
-			const decided = decideWake({ ...state, pending: true }, now);
+			const urgent =
+				(this.sql
+					.exec<{ n: number }>(
+						"select count(*) n from wake_events where kind in ('waiting','failed')",
+					)
+					.toArray()[0]?.n ?? 0) > 0;
+			const decided = decideWake({ ...state, pending: true }, now, urgent);
 			if (decided.action === "capped") {
 				// A heartbeat held by the cap is not a pending wake. Due
 				// schedules and signals wait for the window too.
@@ -1010,6 +1175,35 @@ export class SqliteYSquaredCrew {
 	}
 
 	/**
+	 * Y² is mid-turn on a route that cannot take a steer: keep the wake (and
+	 * every event that arrives meanwhile) and look again shortly, so they go
+	 * out as ONE wake once the turn ends. No failure is counted and the hour's
+	 * slot is given back. Held at most CREW_BUSY_HOLD_MAX_MS after the oldest
+	 * event (the caller queues behind the turn then). Null: not held (too long).
+	 */
+	holdWake(now: number): { retryAt: number | null } {
+		const oldest = this.sql
+			.exec<{ at: number | null }>("select min(at) at from wake_events")
+			.toArray()[0]?.at;
+		if (
+			oldest !== null &&
+			oldest !== undefined &&
+			now - oldest >= CREW_BUSY_HOLD_MAX_MS
+		)
+			return { retryAt: null };
+		const state = this.wakeState();
+		const retryAt = now + CREW_BUSY_RECHECK_MS;
+		this.saveWake({
+			...state,
+			pending: true,
+			wakesThisHour: Math.max(0, state.wakesThisHour - 1),
+			alarmAt: null,
+		});
+		this.sql.exec("update wake_state set pending_due_at=? where id=1", retryAt);
+		return { retryAt: this.rearm(now) ?? retryAt };
+	}
+
+	/**
 	 * The wake could not be enqueued (a database hiccup, Y²'s chat not
 	 * readable): it stays pending with its changes, due again after a growing
 	 * wait, and the alarm is re-armed for it. Returns when to retry, null once
@@ -1054,6 +1248,8 @@ function toRow(row: {
 	created_at: number;
 	last_active_at: number;
 	working_since?: number | null;
+	person_msg?: string | null;
+	person_msg_at?: number | null;
 }): CrewRow {
 	return {
 		sessionId: row.session_id,
@@ -1067,5 +1263,7 @@ function toRow(row: {
 		createdAt: row.created_at,
 		lastActiveAt: row.last_active_at || row.updated_at,
 		workingSince: row.state === "working" ? (row.working_since ?? null) : null,
+		personMessage: row.person_msg ?? null,
+		personMessageAt: row.person_msg_at ?? 0,
 	};
 }

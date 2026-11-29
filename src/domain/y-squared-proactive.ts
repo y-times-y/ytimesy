@@ -55,11 +55,14 @@ const WORKING_MAX_MS = 6 * 60 * 60 * 1000;
 export type YSquaredSettings = {
 	/** Stall nudges and waiting reminders (default on). */
 	readonly stallNudges: boolean;
+	/** Y² may choose and change a thread's model (default on; src/domain/y-squared-models.ts). */
+	readonly modelChoice: boolean;
 	/** The person's IANA time zone; null until one was saved (schedules then use UTC). */
 	readonly timezone: string | null;
 };
 export const Y_SQUARED_DEFAULT_SETTINGS: YSquaredSettings = {
 	stallNudges: true,
+	modelChoice: true,
 	timezone: null,
 };
 
@@ -67,8 +70,13 @@ export const Y_SQUARED_DEFAULT_SETTINGS: YSquaredSettings = {
 export function parseSettingsPatch(value: unknown): Partial<YSquaredSettings> {
 	if (!value || typeof value !== "object") return {};
 	const raw = value as Record<string, unknown>;
-	const patch: { stallNudges?: boolean; timezone?: string | null } = {};
+	const patch: {
+		stallNudges?: boolean;
+		modelChoice?: boolean;
+		timezone?: string | null;
+	} = {};
 	if (typeof raw.stallNudges === "boolean") patch.stallNudges = raw.stallNudges;
+	if (typeof raw.modelChoice === "boolean") patch.modelChoice = raw.modelChoice;
 	if (raw.timezone !== undefined) {
 		const zone = validTimeZone(raw.timezone);
 		if (zone) patch.timezone = zone;
@@ -443,7 +451,18 @@ export type StallRow = {
 	readonly stallNudgedFor: number;
 	readonly remindedAt: number;
 	readonly remindCount: number;
+	/**
+	 * The last real progress of its running turn, as read from the turn itself
+	 * (a checkpoint, a progress write or a lease renewal; 0: not read this run).
+	 * The stall clock runs from the later of this and `workingSince`.
+	 */
+	readonly progressAt?: number;
 };
+
+/** When a working row's stall clock started: its start, or its last real progress. */
+export function stallClockFrom(row: StallRow) {
+	return Math.max(row.workingSince ?? 0, row.progressAt ?? 0);
+}
 
 /** How long a working thread may run before it counts as stalled. */
 export function stallAfterMs(typicalWorkMs: number) {
@@ -463,7 +482,7 @@ export function stallDueAt(row: StallRow, now: number): number | null {
 	if (row.state === "working" && row.workingSince !== null) {
 		if (row.stallNudgedFor === row.workingSince) return null;
 		if (now - row.workingSince >= WORKING_MAX_MS) return null;
-		return row.workingSince + stallAfterMs(row.typicalWorkMs);
+		return stallClockFrom(row) + stallAfterMs(row.typicalWorkMs);
 	}
 	if (
 		(row.state === "waiting" || row.state === "failed") &&
@@ -484,6 +503,8 @@ export type StallSignal =
 			readonly workingMs: number;
 			readonly typicalMs: number;
 			readonly workingSince: number;
+			/** How long its turn has shown no progress; absent when that was never read. */
+			readonly quietMs?: number;
 	  }
 	| {
 			readonly kind: "reminder";
@@ -510,6 +531,7 @@ export function stallSignals(
 				workingMs: now - row.workingSince,
 				typicalMs: row.typicalWorkMs,
 				workingSince: row.workingSince,
+				...(row.progressAt ? { quietMs: now - stallClockFrom(row) } : {}),
 			});
 		} else
 			out.push({
@@ -545,7 +567,7 @@ export function proactiveWakeLines(input: {
 		for (const signal of input.signals)
 			lines.push(
 				signal.kind === "stalled"
-					? `- "${signal.title}" has worked ${minutes(signal.workingMs)}${signal.typicalMs ? `, its usual turn is ${minutes(signal.typicalMs)}` : ""}: it may be stuck.`
+					? `- "${signal.title}" has worked ${minutes(signal.workingMs)}${signal.typicalMs ? `, its usual turn is ${minutes(signal.typicalMs)}` : ""}${signal.quietMs !== undefined ? `, and its turn has shown no progress (no model output, tool result or runner heartbeat) for ${minutes(signal.quietMs)}` : ""}: it may be stuck.`
 					: `- "${signal.title}" has been ${signal.failed ? "failed" : "waiting on the person"} for ${minutes(signal.waitingMs)}.`,
 			);
 	}

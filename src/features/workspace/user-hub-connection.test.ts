@@ -5,7 +5,6 @@ import type { SessionTurnStatus } from "#/domain/session-item";
 import { hubStateMessage, USER_HUB_PING_MS } from "#/domain/user-hub";
 import {
 	backgroundTurnPollIntervalMs,
-	HUB_FAILURES_BEFORE_POLLING,
 	HUB_PROBE_AFTER_AWAY_MS,
 	HUB_PROBE_REPLY_MS,
 	hubReadsToMake,
@@ -16,6 +15,63 @@ describe("backgroundTurnPollIntervalMs", () => {
 	it("polls exactly as before without the hub, never with it", () => {
 		expect(backgroundTurnPollIntervalMs(false)).toBe(BACKGROUND_TURN_POLL_MS);
 		expect(backgroundTurnPollIntervalMs(true)).toBe(false);
+	});
+});
+
+describe("hubReadsToMake: the open chat (a wake starts its turn with nothing open)", () => {
+	const idleOpen = {
+		sidebarStatuses: new Map<string, SessionTurnStatus | undefined>([
+			["y2", "completed"],
+		]),
+		backgroundChatIds: [] as string[],
+		openChatId: "y2",
+		openChatStatus: "completed" as SessionTurnStatus,
+	};
+	it("reads the open chat when the hub says its turn started and the page shows it idle (a crew wake)", () => {
+		expect(
+			hubReadsToMake({
+				...idleOpen,
+				message: { type: "state", chats: { y2: { turnStatus: "running" } } },
+			}),
+		).toEqual({ reads: [], refreshList: false, readOpenChat: true });
+	});
+	it("reads it when the hub says it settled and the page still shows it running (a stream that missed the end)", () => {
+		expect(
+			hubReadsToMake({
+				...idleOpen,
+				openChatStatus: "running",
+				message: { type: "state", chats: { y2: { turnStatus: "completed" } } },
+			}),
+		).toEqual({ reads: [], refreshList: false, readOpenChat: true });
+	});
+	it("reads nothing while the page and the hub agree", () => {
+		expect(
+			hubReadsToMake({
+				...idleOpen,
+				openChatStatus: "running",
+				message: { type: "state", chats: { y2: { turnStatus: "running" } } },
+			}),
+		).toMatchObject({ readOpenChat: false });
+	});
+	it("on a reconnect's whole map, catches a turn that started while no socket listened", () => {
+		expect(
+			hubReadsToMake({
+				...idleOpen,
+				message: {
+					type: "state",
+					full: true,
+					chats: { y2: { turnStatus: "running" } },
+				},
+			}),
+		).toMatchObject({ readOpenChat: true });
+	});
+	it("a hub that does not know the open chat says nothing about it", () => {
+		expect(
+			hubReadsToMake({
+				...idleOpen,
+				message: { type: "state", full: true, chats: {} },
+			}),
+		).toMatchObject({ readOpenChat: false });
 	});
 });
 
@@ -37,7 +93,16 @@ describe("hubReadsToMake", () => {
 				...base,
 				message: { type: "state", chats: { bg: { turnStatus: "completed" } } },
 			}),
-		).toEqual({ reads: ["bg"], refreshList: false });
+		).toEqual({ reads: ["bg"], refreshList: true, readOpenChat: false });
+	});
+	it("reads the chat list when a chat the sidebar shows running settles (finished, needs you)", () => {
+		expect(
+			hubReadsToMake({
+				...base,
+				backgroundChatIds: [],
+				message: { type: "state", chats: { bg2: { turnStatus: "completed" } } },
+			}),
+		).toEqual({ reads: [], refreshList: true, readOpenChat: false });
 	});
 	it("reads the chat list when an idle chat starts running", () => {
 		expect(
@@ -45,7 +110,7 @@ describe("hubReadsToMake", () => {
 				...base,
 				message: { type: "state", chats: { idle: { turnStatus: "running" } } },
 			}),
-		).toEqual({ reads: [], refreshList: true });
+		).toEqual({ reads: [], refreshList: true, readOpenChat: false });
 	});
 	it("leaves the open chat and chats outside the sidebar alone", () => {
 		expect(
@@ -59,7 +124,7 @@ describe("hubReadsToMake", () => {
 					},
 				},
 			}),
-		).toEqual({ reads: [], refreshList: false });
+		).toEqual({ reads: [], refreshList: false, readOpenChat: false });
 	});
 	it("on a whole map, reads background chats it does not show running", () => {
 		expect(
@@ -71,7 +136,7 @@ describe("hubReadsToMake", () => {
 					chats: { bg: { turnStatus: "running" } },
 				},
 			}),
-		).toEqual({ reads: ["bg2"], refreshList: false });
+		).toEqual({ reads: ["bg2"], refreshList: false, readOpenChat: false });
 	});
 	it("a change alone does not read chats it does not mention", () => {
 		expect(
@@ -79,7 +144,7 @@ describe("hubReadsToMake", () => {
 				...base,
 				message: { type: "state", chats: {} },
 			}),
-		).toEqual({ reads: [], refreshList: false });
+		).toEqual({ reads: [], refreshList: false, readOpenChat: false });
 	});
 });
 
@@ -151,13 +216,61 @@ describe("openUserHub", () => {
 		expect(events.slice(3)).toEqual(["open", "state:full"]);
 	});
 
-	it("gives up for the page after sockets in a row that never delivered", () => {
+	it("never gives up: after any number of failed sockets it keeps retrying with backoff (at most 30 s apart)", () => {
 		const { sockets } = harness();
-		for (let index = 0; index < HUB_FAILURES_BEFORE_POLLING; index++) {
-			sockets[index].onclose?.({ code: 1006 });
-			vi.advanceTimersByTime(20_000);
+		for (let index = 0; index < 12; index++) {
+			sockets[index]?.onclose?.({ code: 1006 });
+			// The longest wait is the 30 s cap plus a quarter of jitter.
+			vi.advanceTimersByTime(38_000);
 		}
-		expect(sockets).toHaveLength(HUB_FAILURES_BEFORE_POLLING);
+		expect(sockets.length).toBeGreaterThanOrEqual(12);
+	});
+
+	it("retries at once when the person comes back (visible, focus, online), however briefly they were away", () => {
+		const sockets: FakeSocket[] = [];
+		let wake: (awayMs: number) => void = () => {};
+		openUserHub({
+			location,
+			createSocket: () => {
+				const socket = new FakeSocket();
+				sockets.push(socket);
+				return socket;
+			},
+			onState: () => {},
+			onOpen: () => {},
+			onDrop: () => {},
+			watchReturn: (next) => {
+				wake = next;
+				return () => {};
+			},
+		});
+		for (let index = 0; index < 4; index++) {
+			sockets[index]?.onclose?.({ code: 1006 });
+			vi.advanceTimersByTime(35_000);
+		}
+		const before = sockets.length;
+		sockets[before - 1]?.onclose?.({ code: 1006 });
+		wake(500);
+		expect(sockets).toHaveLength(before + 1);
+	});
+
+	it("'Retry now' connects at once and starts the backoff over", () => {
+		const sockets: FakeSocket[] = [];
+		const close = openUserHub({
+			location,
+			createSocket: () => {
+				const socket = new FakeSocket();
+				sockets.push(socket);
+				return socket;
+			},
+			onState: () => {},
+			onOpen: () => {},
+			onDrop: () => {},
+		});
+		sockets[0]?.onclose?.({ code: 1006 });
+		expect(sockets).toHaveLength(1);
+		close.retryNow();
+		expect(sockets).toHaveLength(2);
 	});
 
 	it("stops when the server does not offer it", () => {

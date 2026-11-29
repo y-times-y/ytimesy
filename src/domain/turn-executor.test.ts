@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { TURN_BOX_HANDOFF_HISTORY_BYTES } from "./turn-box-protocol";
 import {
 	boxTurnBlock,
 	boxTurnUsers,
 	chooseTurnExecutor,
+	historyFitsBox,
 	localTurnsEnabled,
 } from "./turn-executor";
 
@@ -95,13 +97,40 @@ describe("boxTurnBlock (what keeps a turn off the boxes)", () => {
 	});
 });
 
+describe("boxTurnBlock: a chat's first turn on a machine it does not have yet", () => {
+	const none = { subagent: false, evaluation: false, hasRuntimeSecrets: false };
+	const allowed = { YTIMESY_CLAUDE_BOX_TOOLS_SECRETS: "1" };
+	// A box boots that machine (about a minute), finds it cannot redact the
+	// runtime secrets, and hands the turn to the chat's object, which waits
+	// for admission and the chat's lock all over again (2026-11-23: 137 s and
+	// 129 s before the first reply of a new project's first chats).
+	it("goes straight to the chat's object when the chat holds runtime secrets", () => {
+		expect(
+			boxTurnBlock(
+				{ ...none, hasRuntimeSecrets: true, freshMachine: true },
+				allowed,
+			),
+		).toBe("fresh-machine-secrets");
+	});
+	it("still runs on a box once the chat has its machine, or without runtime secrets", () => {
+		expect(
+			boxTurnBlock(
+				{ ...none, hasRuntimeSecrets: true, freshMachine: false },
+				allowed,
+			),
+		).toBeNull();
+		expect(boxTurnBlock({ ...none, freshMachine: true }, allowed)).toBeNull();
+	});
+});
+
 describe("turn box routing: Y² and the turn-box secrets switch", () => {
 	const none = { subagent: false, evaluation: false, hasRuntimeSecrets: false };
 	it("keeps lead mode fusion off the boxes", () => {
 		expect(boxTurnBlock({ ...none, leadFusion: true }, {})).toBe("lead-fusion");
 	});
 	it("keeps a Y² chat off the boxes", () => {
-		expect(boxTurnBlock({ ...none, ySquared: true }, {})).toBe("y-squared");
+		// Y² runs on a box: its tools go through the edge.
+		expect(boxTurnBlock({ ...none, ySquared: true }, {})).toBeNull();
 	});
 	it("lets runtime-secret chats on with YTIMESY_TURN_BOX_SECRETS=1 alone", () => {
 		const secrets = { ...none, hasRuntimeSecrets: true };
@@ -109,5 +138,19 @@ describe("turn box routing: Y² and the turn-box secrets switch", () => {
 		expect(boxTurnBlock(secrets, { YTIMESY_TURN_BOX_SECRETS: "0" })).toBe(
 			"runtime-secrets",
 		);
+	});
+});
+
+describe("historyFitsBox", () => {
+	it("queues a chat whose counted history passes the hand-off size for its object, never for a box", () => {
+		expect(historyFitsBox(TURN_BOX_HANDOFF_HISTORY_BYTES + 1)).toBe(false);
+		expect(historyFitsBox(8_350_000 * 1.0)).toBe(true);
+		expect(historyFitsBox(9 * 1024 * 1024)).toBe(false);
+	});
+
+	it("keeps the box for a chat of the allowed size, or one whose size is not known", () => {
+		expect(historyFitsBox(TURN_BOX_HANDOFF_HISTORY_BYTES)).toBe(true);
+		expect(historyFitsBox(0)).toBe(true);
+		expect(historyFitsBox(undefined)).toBe(true);
 	});
 });

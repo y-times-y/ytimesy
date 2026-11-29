@@ -1,4 +1,5 @@
 import type { HarnessVariant } from "#/domain/harness-variant";
+import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type {
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
@@ -59,6 +60,7 @@ import type {
 	recordSubagentStep,
 	subagentAncestors,
 } from "../adapters/subagents";
+import type { LimitRotation } from "../adapters/subscription-accounts";
 import type { readVerificationBaseline } from "../adapters/turn-verification";
 import type { noteUserHub } from "../adapters/user-hub-notes";
 import type { projectYMode } from "../adapters/y-mode";
@@ -66,8 +68,11 @@ import type { noteCrewWaiting } from "../adapters/y-squared-crew-client";
 import type { hasManagedCodexAuth } from "../auth/codex-managed-auth";
 import type { ApiModelAccess } from "../services/api-agent-runtime";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
+import type { ClaudeCodeTurnHost } from "../services/claude-code-turn";
 import type { ensureConversationCodePoint } from "../services/conversation-recovery";
+import type { MachineGitStep } from "../services/machine-git";
 import type { McpConnection } from "../services/mcp-tools";
+import type { FailoverPlan } from "../services/model-failover";
 import type { recordCloudProjectReport } from "../services/project-knowledge";
 import type {
 	loadAgentProjectSecrets,
@@ -81,6 +86,8 @@ import type { startQueuedUserTurn } from "../services/queued-user-messages";
 import type { SubagentToolDeps } from "../services/subagent-tools";
 import type { commitSessionTurn } from "../services/turn-commit";
 import type { subagentMemory, turnMemory } from "../services/turn-memory";
+import type { WorkspaceMachines } from "../services/workspace-machines";
+import type { YSquaredToolDeps } from "../services/y-squared-tools";
 import type { enqueueAgentTaskEvent } from "./queue";
 
 /**
@@ -156,6 +163,22 @@ export interface TurnPorts {
 	readonly claudeSubscriptionStatus: typeof claudeSubscriptionStatus;
 	readonly warmCodexSubscriptionCatalog: typeof warmCodexSubscriptionCatalog;
 	readonly hasManagedCodexAuth: typeof hasManagedCodexAuth;
+	/**
+	 * Several accounts of one subscription provider: pick the chat's account
+	 * before a turn, switch to the next one on a plan limit. Optional: absent,
+	 * the account in use serves the turn as it always has.
+	 */
+	readonly subscriptionAccounts?: {
+		readonly prepare: (
+			provider: "codex" | "claude" | "grok",
+			turn: { id: string; user_id: string; session_id: string },
+		) => Promise<{ label: string; switched: boolean } | null>;
+		readonly rotate: (
+			provider: "codex" | "claude" | "grok",
+			turn: { user_id: string },
+			reportedResetAt: number | null,
+		) => Promise<LimitRotation>;
+	};
 
 	/**
 	 * Set on a box: how the model is reached (the edge's proxy with the turn's
@@ -188,6 +211,13 @@ export interface TurnPorts {
 	 * `vm/ensure` already did (turn-box-vm-edge.ts `prepare`).
 	 */
 	readonly deferredApiTurnWorkspace: typeof deferredApiTurnWorkspace;
+	/**
+	 * Set on a box: starts the chat's workspace (the edge's vm/ensure) as soon
+	 * as the turn knows its chat, for `deferredApiTurnWorkspace` to take.
+	 */
+	readonly warmWorkspace?: (owner: {
+		readonly providerRef: string | null;
+	}) => void;
 	/** Cross-chat memory (reads the database, clones a repo onto the VM). Off on a box (documented decision). */
 	readonly turnMemory: typeof turnMemory;
 	readonly subagentMemory: typeof subagentMemory;
@@ -219,6 +249,85 @@ export interface TurnPorts {
 	 * in the Durable Object, which connects to the servers itself.
 	 */
 	readonly mcpTools?: (signal: AbortSignal) => Promise<McpConnection>;
+	/**
+	 * Set on a box: runs one of the tools whose work needs a secret value or a
+	 * record the box must not hold (save/describe a secret, push approval) on
+	 * the edge (turn-box-tool-port.ts). Unset in the Durable Object.
+	 */
+	/**
+	 * Set on a box: plain git on the VM through the edge, which holds the git
+	 * proxy's secret (turn-box-machine-git-port.ts). Unset in the Durable
+	 * Object, which sets git up itself (machine-git.ts).
+	 */
+	/**
+	 * Set on a box: the super agent's (Y²) tool operations through the edge
+	 * (turn-box-y-squared-port.ts). Unset in the Durable Object.
+	 */
+	readonly ySquaredToolDeps?: Partial<YSquaredToolDeps>;
+	/**
+	 * read_thread's read of another thread of the project (thread-peer-read.ts):
+	 * here in the Durable Object, through the edge on a box.
+	 */
+	/** message_thread's send to another thread (sendPeerMessage); `machines` only where the turn has them (the edge uses its own). */
+	readonly peerThreadSend: (input: {
+		readonly userId: string;
+		readonly projectId: string;
+		readonly selfId: string;
+		readonly id: string;
+		readonly text: string;
+		readonly mode: "queue" | "steer";
+		readonly turnId: string;
+		readonly machines?: WorkspaceMachines;
+	}) => Promise<string>;
+	readonly peerThreadRead: (input: {
+		readonly userId: string;
+		readonly projectId: string;
+		readonly selfId: string;
+		readonly id: string;
+	}) => Promise<string>;
+	/**
+	 * Set on a box: the failover plan, made by the edge from the turn's own
+	 * row (model-failover.ts reads the user's connections and preferences).
+	 */
+	readonly planFailover?: (input: {
+		readonly reason: string;
+		readonly child: boolean;
+		readonly allowCustom: boolean;
+	}) => Promise<FailoverPlan>;
+	/** Set on a box: a helper's step count and its helpers' token use (guardSubagentStep's deps). */
+	readonly helperStepDeps?: {
+		readonly recordStep: typeof recordSubagentStep;
+		readonly descendantUsage: typeof descendantTokenUsageItemsForOwner;
+	};
+	/**
+	 * Set on a box: a helper's report to its parent is written by the edge
+	 * when the turn settles (turn-box-edge-work.ts): it comes after finalize,
+	 * where the box's port calls are no longer lease-checked.
+	 */
+	readonly helperReportsAtSettle?: boolean;
+	readonly machineGit?: (owner: {
+		userId: string;
+		id: string;
+	}) => MachineGitStep | null;
+	/** Set on a box: a canvas's highest saved revision, read by the edge (canvas-revisions.ts). */
+	readonly savedCanvasRevision?: (title: string) => Promise<number>;
+	/**
+	 * A Claude Code turn on a turn runner box: the runner the edge chose for
+	 * it and the step's way through the edge (turn-box-claude-port.ts). Absent
+	 * in the chat's Durable Object.
+	 */
+	readonly claudeBox?: {
+		readonly runner: (facts: {
+			readonly reader: boolean;
+			readonly ySquared: boolean;
+		}) => Promise<ClaudeRunnerBox | null>;
+		readonly host: ClaudeCodeTurnHost;
+	};
+	readonly remoteTool?: (
+		name: string,
+		input: unknown,
+		cwd?: string,
+	) => Promise<unknown>;
 }
 
 export type TurnPortName = keyof TurnPorts;
@@ -230,5 +339,19 @@ export class TurnPortUnavailable extends Error {
 			`${port} is not available on a turn runner box (no edge endpoint yet).`,
 		);
 		this.name = "TurnPortUnavailable";
+	}
+}
+
+/**
+ * The edge answered a box's port call with an error status (not one of the
+ * typed refusals): a 5xx or 429 is the edge or the chat's object restarting.
+ */
+export class TurnPortFailed extends Error {
+	constructor(
+		readonly port: string,
+		readonly status: number,
+	) {
+		super(`Turn port ${port} failed (${status}).`);
+		this.name = "TurnPortFailed";
 	}
 }

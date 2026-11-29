@@ -20,8 +20,10 @@ import {
 import { SettingsSwitch } from "./settings-switch";
 import {
 	cancelYScheduleFn,
+	readUserYDefaultFn,
 	readYModeFn,
 	readYProactiveFn,
+	saveUserYDefaultFn,
 	saveYModeFn,
 	saveYProactiveFn,
 } from "./y-mode.fn";
@@ -52,7 +54,17 @@ export function yModeChange(
 	};
 }
 
-/** Project settings: Y for this project's chats, with a Y² chat above them (src/domain/y-agent.ts). */
+/** The Y² switch's wording: every chat is Y, so the setting names only Y². */
+export const Y_SQUARED_SWITCH_COPY = {
+	section: "Y²",
+	sectionMeta: "The Super agent above this project's chats.",
+	title: "Use Y²",
+	description:
+		"On by default. Y² stays quiet until you connect a model, and it runs only on your own plan or key. Off: each chat does the work itself.",
+	hint: "Y², the Super agent, is pinned above the chats and tells you what is going on across them. Each chat is Y: it hands the work to builders and keeps you posted, and builders' changes go to the chat's pull request.",
+} as const;
+
+/** Project settings: Y² (the Super agent) for this project, pinned above its chats (src/domain/y-agent.ts). */
 export function YModeSettings({ projectId }: { projectId: string }) {
 	const read = useServerFn(readYModeFn);
 	const save = useServerFn(saveYModeFn);
@@ -67,21 +79,21 @@ export function YModeSettings({ projectId }: { projectId: string }) {
 		<section className="settings-section">
 			<header className="settings-section-head">
 				<div>
-					<h3>Y</h3>
-					<p>How this project's chats work.</p>
+					<h3>{Y_SQUARED_SWITCH_COPY.section}</h3>
+					<p>{Y_SQUARED_SWITCH_COPY.sectionMeta}</p>
 				</div>
 			</header>
 			<div className="settings-group">
 				<div className="settings-row">
 					<div className="settings-row-text">
 						<label htmlFor="project-y-mode" className="settings-row-title">
-							Use Y and Y²
+							{Y_SQUARED_SWITCH_COPY.title}
 						</label>
 						<span
 							className="settings-row-meta"
-							title="Each chat is Y: it hands the work to builders and keeps you posted, and builders' changes go to the chat's pull request. Y², pinned above the chats, tells you what is going on across them."
+							title={Y_SQUARED_SWITCH_COPY.hint}
 						>
-							Off: each chat does the work itself.
+							{Y_SQUARED_SWITCH_COPY.description}
 						</span>
 					</div>
 					<div className="settings-row-actions">
@@ -94,10 +106,56 @@ export function YModeSettings({ projectId }: { projectId: string }) {
 				</div>
 			</div>
 			{error ? <p role="alert">{error}</p> : null}
+			<YUserDefaultSwitch />
 			{setting.data?.enabled ? (
 				<YProactiveSettings projectId={projectId} />
 			) : null}
 		</section>
+	);
+}
+
+/**
+ * The user-level off switch: Y² for all of this person's projects, now and
+ * the ones they add later (Settings and Project settings > Y² show the same).
+ */
+function YUserDefaultSwitch() {
+	const read = useServerFn(readUserYDefaultFn);
+	const save = useServerFn(saveUserYDefaultFn);
+	const queryClient = useQueryClient();
+	const setting = useQuery({
+		queryKey: ["user-y-default"],
+		queryFn: () => read(),
+	});
+	const change = useMutation({
+		mutationFn: (enabled: boolean) => save({ data: { enabled } }),
+		onSuccess: () => {
+			queryClient.setQueryData(["user-y-default"], undefined);
+			void queryClient.invalidateQueries({ queryKey: ["user-y-default"] });
+			void queryClient.invalidateQueries({ queryKey: ["project-y-mode"] });
+			void queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
+		},
+	});
+	return (
+		<div className="settings-group">
+			<div className="settings-row">
+				<div className="settings-row-text">
+					<label htmlFor="user-y-default" className="settings-row-title">
+						Y² for all my projects
+					</label>
+					<span className="settings-row-meta">
+						Turn it off to switch Y² off for every project you have and the ones
+						you add later.
+					</span>
+				</div>
+				<div className="settings-row-actions">
+					<SettingsSwitch
+						id="user-y-default"
+						checked={setting.data?.enabled}
+						onCheckedChange={(enabled) => change.mutate(enabled)}
+					/>
+				</div>
+			</div>
+		</div>
 	);
 }
 
@@ -113,11 +171,13 @@ export function YProactiveView({
 	data,
 	pending,
 	onStallNudges,
+	onModelChoice,
 	onCancel,
 }: {
 	readonly data: ProactiveData;
 	readonly pending: boolean;
 	readonly onStallNudges: (enabled: boolean) => void;
+	readonly onModelChoice: (enabled: boolean) => void;
 	readonly onCancel: (id: string) => void;
 }) {
 	const zone = data.settings.timezone;
@@ -139,6 +199,26 @@ export function YProactiveView({
 						checked={data.settings.stallNudges}
 						disabled={pending}
 						onCheckedChange={onStallNudges}
+					/>
+				</div>
+			</div>
+			<div className="settings-row">
+				<div className="settings-row-text">
+					<label htmlFor="y-model-choice" className="settings-row-title">
+						Let Y² choose a thread's model
+					</label>
+					<span className="settings-row-meta">
+						Y² may start a thread on a stronger or cheaper model and switch a
+						thread's model; a model you name is used exactly. Off: Y² cannot
+						choose or change models and threads use the default.
+					</span>
+				</div>
+				<div className="settings-row-actions">
+					<SettingsSwitch
+						id="y-model-choice"
+						checked={data.settings.modelChoice}
+						disabled={pending}
+						onCheckedChange={onModelChoice}
 					/>
 				</div>
 			</div>
@@ -215,8 +295,11 @@ function YProactiveSettings({ projectId }: { projectId: string }) {
 	});
 	const refresh = () => queryClient.invalidateQueries({ queryKey });
 	const saveMutation = useMutation({
-		mutationFn: (patch: { stallNudges?: boolean; timezone?: string }) =>
-			save({ data: { projectId, ...patch } }),
+		mutationFn: (patch: {
+			stallNudges?: boolean;
+			modelChoice?: boolean;
+			timezone?: string;
+		}) => save({ data: { projectId, ...patch } }),
 		onSuccess: refresh,
 	});
 	const cancelMutation = useMutation({
@@ -238,6 +321,7 @@ function YProactiveSettings({ projectId }: { projectId: string }) {
 			data={status.data}
 			pending={saveMutation.isPending || cancelMutation.isPending}
 			onStallNudges={(stallNudges) => saveMutation.mutate({ stallNudges })}
+			onModelChoice={(modelChoice) => saveMutation.mutate({ modelChoice })}
 			onCancel={(id) => cancelMutation.mutate(id)}
 		/>
 	);

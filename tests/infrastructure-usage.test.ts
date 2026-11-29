@@ -11,6 +11,7 @@ import {
 	recentAdmissionCovers,
 	reconcileInfrastructureVms,
 	reconcilePausedVm,
+	START_GRACE_SECONDS,
 } from "../src/server/adapters/freestyle/usage-admission";
 import {
 	adjustInfrastructureAllowance,
@@ -81,6 +82,10 @@ beforeAll(async () => {
 			"utf8",
 		),
 	);
+	await db.exec(
+		`alter table auth_user add column email text, add column "emailVerified" boolean;` +
+			readFileSync("supabase/migrations/20261125150000_referral.sql", "utf8"),
+	);
 });
 beforeEach(async () => {
 	vi.stubEnv("YTIMESY_ADMIN_USER_IDS", "admin");
@@ -90,7 +95,7 @@ beforeEach(async () => {
 	vi.stubEnv("YTIMESY_FLEET_LIFETIME_MICRO_USD", "1000");
 	vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "false");
 	await db.exec(
-		"truncate infrastructure_usage_window,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,infrastructure_usage_adjustment,infrastructure_usage_policy,api_turn;",
+		"truncate referral_reward,referral,infrastructure_usage_window,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,infrastructure_usage_adjustment,infrastructure_usage_policy,api_turn;",
 	);
 });
 afterAll(async () => {
@@ -399,6 +404,9 @@ it("resolves setup ownership through the workspace and funds long preparation wi
 	);
 });
 
+/** A reconcile run after a fresh admission's start grace (START_GRACE_SECONDS). */
+const pastStartGrace = () => Date.now() + (START_GRACE_SECONDS + 1) * 1000;
+
 it("retains a paused hold if the provider fails to confirm revocation", async () => {
 	enableVmAllowance();
 	await admitVmCreate(
@@ -416,7 +424,10 @@ it("retains a paused hold if the provider fails to confirm revocation", async ()
 	} as VmData;
 	const vm = { data: async () => data, update: async () => {} };
 	await expect(
-		reconcilePausedVm(vm as unknown as ReturnType<Freestyle["vms"]["ref"]>),
+		reconcilePausedVm(
+			vm as unknown as ReturnType<Freestyle["vms"]["ref"]>,
+			pastStartGrace(),
+		),
 	).rejects.toThrow("confirmed");
 	expect((await userInfrastructureUsage("alice")).reservedMicroUsd).toBe(13224);
 });
@@ -447,6 +458,7 @@ it.each([0, 23])(
 		};
 		await reconcilePausedVm(
 			vm as unknown as ReturnType<Freestyle["vms"]["ref"]>,
+			pastStartGrace(),
 		);
 		expect(data.maxRunTotalSeconds).toBe(runtime);
 		expect(await userInfrastructureUsage("alice")).toMatchObject({
@@ -795,6 +807,33 @@ it("uses UTC month boundaries and keeps infrastructure tables unavailable to bro
 	).toEqual([{ allowed: false }]);
 });
 
+it("leaves a just-admitted paused VM's cap alone while its start is still in flight", async () => {
+	// 2026-11-19: the minute sweep revoked a fresh cap 66 s into a 93 s start,
+	// and the start failed on "used its total runtime budget of 188s".
+	enableVmAllowance();
+	await admitVmCreate(
+		{} as Freestyle,
+		"ytimesy-ws-00000000-0000-4000-8000-0000000000a1",
+		"freestyle/ubuntu-sm",
+		async () => "vm",
+	);
+	const data = {
+		id: "vm",
+		slug: "ytimesy-ws-00000000-0000-4000-8000-0000000000a1",
+		state: "paused",
+		resources: { cpu: 2, memory: 4096, storage: 16384 },
+		totalRunSeconds: 0,
+		maxRunTotalSeconds: 300,
+	} as VmData;
+	const vm = { data: async () => data, update: vi.fn() };
+	await reconcileInfrastructureVms({
+		vms: { ref: () => vm },
+	} as unknown as Freestyle);
+	expect(vm.update).not.toHaveBeenCalled();
+	expect(data.maxRunTotalSeconds).toBe(300);
+	expect((await userInfrastructureUsage("alice")).reservedMicroUsd).toBe(13224);
+});
+
 it("settles stopped VMs like paused ones and converts a deleted VM's hold into usage", async () => {
 	enableVmAllowance();
 	await admitVmCreate(
@@ -834,7 +873,7 @@ it("settles stopped VMs like paused ones and converts a deleted VM's hold into u
 			}),
 		},
 	} as unknown as Freestyle;
-	await reconcileInfrastructureVms(client);
+	await reconcileInfrastructureVms(client, pastStartGrace());
 	const usage = await userInfrastructureUsage("alice");
 	expect(usage.reservedMicroUsd).toBe(0);
 	// The stopped VM pays for its 10 seconds; the deleted one keeps its whole hold.
@@ -849,6 +888,81 @@ it("holds back a new turn while a window is exhausted, naming when it reopens", 
 		/reached your weekly cloud usage limit, so new work cannot start until/,
 	);
 	await assertUsageWindowsOpen("bob");
+});
+
+async function earnReferralReset(userId: string, referredId = "bob") {
+	await query(
+		"insert into referral(referred_user_id,referrer_user_id,code,status) values($1,$2,'r-aaaaaaaa','granted') on conflict do nothing",
+		[referredId, userId === referredId ? "admin" : userId],
+	);
+	await query(
+		"insert into referral_reward(referred_user_id,user_id,role) values($1,$2,$3)",
+		[referredId, userId, userId === referredId ? "referred" : "referrer"],
+	);
+}
+
+it("spends an earned referral reset once, when a new turn would be held back", async () => {
+	vi.stubEnv("YTIMESY_FLEET_MONTHLY_MICRO_USD", "1000");
+	await reserveInfrastructureUsage(reservation("alice", 100));
+	await earnReferralReset("alice");
+	await assertUsageWindowsOpen("alice");
+	const reset = await db.query<{ reason: string }>(
+		"select reason from infrastructure_usage_adjustment where user_id='alice' and kind='window_reset'",
+	);
+	expect(reset.rows.length).toBeGreaterThan(0);
+	expect(reset.rows.every((row) => row.reason === "referral reset")).toBe(true);
+	expect(
+		(
+			await db.query<{ redeemed_at: Date | null }>(
+				"select redeemed_at from referral_reward",
+			)
+		).rows[0].redeemed_at,
+	).not.toBeNull();
+	// The reward is spent: the next time the window fills, the turn is held back as before.
+	await reserveInfrastructureUsage({
+		...reservation("alice", 100),
+		resourceKey: "vm:two",
+	});
+	await expect(assertUsageWindowsOpen("alice")).rejects.toThrow(/reached your/);
+});
+
+it("spends an earned referral reset when a machine start would be refused", async () => {
+	vi.stubEnv("YTIMESY_FLEET_MONTHLY_MICRO_USD", "1000");
+	await reserveInfrastructureUsage(reservation("alice", 100));
+	await expect(
+		reserveInfrastructureUsage({
+			...reservation("alice", 50),
+			resourceKey: "vm:two",
+		}),
+	).rejects.toThrow(/reached your/);
+	await earnReferralReset("alice");
+	await reserveInfrastructureUsage({
+		...reservation("alice", 50),
+		resourceKey: "vm:two",
+	});
+	expect(
+		Number(
+			(
+				await db.query<{ count: string }>(
+					"select count(*) from referral_reward where redeemed_at is not null",
+				)
+			).rows[0].count,
+		),
+	).toBe(1);
+});
+
+it("does not spend a referral reset while no window is exhausted", async () => {
+	await earnReferralReset("alice");
+	await assertUsageWindowsOpen("alice");
+	expect(
+		Number(
+			(
+				await db.query<{ count: string }>(
+					"select count(*) from referral_reward where redeemed_at is null",
+				)
+			).rows[0].count,
+		),
+	).toBe(1);
 });
 
 it("keeps the running fleet totals equal to summing every reservation", async () => {

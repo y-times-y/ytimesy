@@ -112,7 +112,9 @@ import {
 } from "#/domain/slash-command";
 import { turnSavingChanges } from "#/domain/turn-saving";
 import { hubTopic } from "#/domain/user-hub";
+import { questionActionsState } from "#/domain/user-question";
 import type { SettingsSection } from "#/domain/workspace-settings";
+import { displayWelcome, welcomeOnlyText } from "#/domain/y-default";
 import {
 	withoutClaudeCodeModels,
 	Y_SQUARED_CLAUDE_CODE_NOTE,
@@ -193,6 +195,7 @@ import {
 	sessionModelsFromListed,
 } from "./model-capabilities";
 import { getAgentModelCatalog } from "./model-catalog.fn";
+import { pastedImages } from "./pasted-images";
 import { readPastedTextFn } from "./pasted-text.fn";
 import { useMarkPlanLimitFromSwitches } from "./plan-usage";
 import { ProjectContext } from "./project-context";
@@ -288,7 +291,7 @@ export function SessionLauncher({
 	 * Drawn instead of the transcript while the chat has no messages; `send`
 	 * sends a message the way the message box does.
 	 */
-	emptyState?: (send: (text: string) => void) => ReactNode;
+	emptyState?: (send: (text: string) => void, welcome?: string) => ReactNode;
 	/** The project's setup runs in the background: the empty composer says so. */
 	setupPlaceholder?: string | null;
 	/** Opens Settings at a section: the fix a blocked send points to. */
@@ -488,8 +491,14 @@ export function SessionLauncher({
 		staleTime: 30_000,
 		enabled: branchless,
 	});
+	// Only an answer that says no hides Claude for Y² (and shows the note):
+	// "not loaded yet" (a phone on a slow network) used to show it on every
+	// visit, and a check that failed kept it. A send is still refused by the
+	// server when there really is no runner.
 	const withoutClaudeCode =
-		branchless && !(claudeView.data?.enabled && claudeView.data.ySquaredRunner);
+		branchless &&
+		claudeView.data !== undefined &&
+		!(claudeView.data.enabled && claudeView.data.ySquaredRunner);
 	// Local chats (docs/local-execution.md): this computer's models, offered
 	// beside the cloud's to a new chat and alone to a chat that runs here.
 	const localChats = useLocalChats();
@@ -887,15 +896,21 @@ export function SessionLauncher({
 	// The message held for setup shows in the setup block (with its own
 	// Edit and Remove), not again as a queued message.
 	const heldMessageId = setupHold?.messageId;
-	const timelineItems = useMemo(
-		() =>
-			heldMessageId
-				? items.filter(
-						(item) => !(item.id === heldMessageId && isQueuedUserMessage(item)),
-					)
-				: items,
-		[items, heldMessageId],
-	);
+	const timelineItems = useMemo(() => {
+		const shown = heldMessageId
+			? items.filter(
+					(item) => !(item.id === heldMessageId && isQueuedUserMessage(item)),
+				)
+			: items;
+		// An old stored welcome is drawn without the "turn me off" sentence.
+		return shown.map((item) =>
+			item.kind === "agentMessage" &&
+			String(item.id).startsWith("welcome-") &&
+			displayWelcome(item.text) !== item.text
+				? { ...item, text: displayWelcome(item.text) }
+				: item,
+		);
+	}, [items, heldMessageId]);
 	const turnStatus = session.turnStatus;
 	// Goal mode (the model started it): the composer says so while it runs.
 	const goal = activeGoal(items, turnStatus);
@@ -918,6 +933,13 @@ export function SessionLauncher({
 	const identities = useMemo(() => helperIdentities(childTasks), [childTasks]);
 	const [selectedAgentId, setSelectedAgentId] = useState(LEAD_ROW_ID);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
+	// A fresh thread is ready to type in; on a phone the keyboard waits for a tap.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per opened chat.
+	useEffect(() => {
+		if (session.agentSessionId || !window.matchMedia("(pointer: fine)").matches)
+			return;
+		textareaRef.current?.focus({ preventScroll: true });
+	}, [session.agentSessionId, selectedProject?.id]);
 	/** The composer's caret, for the "@" popover. */
 	const [caret, setCaret] = useState(0);
 	const [mentionIndex, setMentionIndex] = useState(0);
@@ -1619,10 +1641,13 @@ export function SessionLauncher({
 				</>
 			) : emptyState &&
 				!setupHold &&
-				timelineItems.length === 0 &&
+				(timelineItems.length === 0 || welcomeOnlyText(timelineItems)) &&
 				turnStatus !== "running" ? (
 				<div className="session-empty-state">
-					{emptyState((text) => sendText(text))}
+					{emptyState(
+						(text) => sendText(text),
+						welcomeOnlyText(timelineItems) ?? undefined,
+					)}
 				</div>
 			) : (
 				<SessionTimeline
@@ -1687,7 +1712,7 @@ export function SessionLauncher({
 							: undefined
 					}
 					questionActions={{
-						disabled: busy || turnStatus === "running",
+						...questionActionsState({ busy, turnStatus }),
 						onAnswer: (text) => sendText(text),
 					}}
 					failoverActions={{
@@ -1886,6 +1911,17 @@ export function SessionLauncher({
 							onPaste={(event) => {
 								// Helpers take text only; a large paste there stays inline.
 								if (selectedHelper) return;
+								const images = pastedImages(event.clipboardData);
+								if (images.kind === "attach") {
+									event.preventDefault();
+									attachFiles(images.files);
+									return;
+								}
+								if (images.kind === "unsupported") {
+									event.preventDefault();
+									setAttachmentError(images.message);
+									return;
+								}
 								const text = event.clipboardData.getData("text/plain");
 								if (!isLargePaste(text)) return;
 								event.preventDefault();
@@ -1946,6 +1982,7 @@ export function SessionLauncher({
 						) : null}
 						<div className="session-toolbar">
 							<SessionControls
+								agentSessionId={session.agentSessionId}
 								contextIndicator={
 									selectedTask ? (
 										// A sub-agent has its own context window: show its own.
@@ -2171,6 +2208,9 @@ export function SideChat({
 							: {}),
 						...(options?.userMessageId
 							? { userMessageId: options.userMessageId }
+							: {}),
+						...(options?.attachments?.length
+							? { attachments: options.attachments }
 							: {}),
 					})
 				}

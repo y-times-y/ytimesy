@@ -1,10 +1,14 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	childTaskAnchorId,
 	childTaskEventQueueText,
 	childTaskPromptId,
 	childTaskPublicItems,
+	isHiddenWakeStart,
+	isInternalChildTaskMessage,
 	isWakeTurnStart,
+	latestUserRequestText,
+	startsVisibleTurn,
 	withoutWakeTurnStarts,
 } from "./child-task-activity";
 import { SessionItemId } from "./ids";
@@ -159,4 +163,92 @@ it("anchors every batched child to its launch card rather than another prompt", 
 		expect(childTaskPromptId(task, items)).toBe("prompt");
 		expect(childTaskAnchorId(task, items)).toBe("batch");
 	}
+});
+
+describe("a quiet wake reply never hides the answer to a person's message", () => {
+	const wake = {
+		kind: "userMessage",
+		id: "w1",
+		text: `${childTaskEventQueueText("y2:1")}\nSomething changed.`,
+	} as never;
+	const person = {
+		kind: "userMessage",
+		id: "p1",
+		text: "which threads?",
+	} as never;
+	const quiet = {
+		kind: "agentMessage",
+		id: "a1",
+		text: "NOTHING_TO_REPORT",
+	} as never;
+	it("hides it in a wake turn", () => {
+		expect(
+			childTaskPublicItems([wake, quiet]).some(
+				(item) => item.kind === "agentMessage",
+			),
+		).toBe(false);
+	});
+	it("shows it when a person's message is in the turn", () => {
+		expect(
+			childTaskPublicItems([wake, person, quiet]).some(
+				(item) => item.kind === "agentMessage",
+			),
+		).toBe(true);
+		expect(
+			childTaskPublicItems([person, quiet]).some(
+				(item) => item.kind === "agentMessage",
+			),
+		).toBe(true);
+	});
+});
+
+describe("internal inputs never read as the person's message", () => {
+	const wakeBody = [
+		"Something changed in this project's threads.",
+		"Since your last report:",
+		'- "Fix the parser" finished.',
+		"Still working:",
+		'- "Add tests" still working, 4 min.',
+		"Tidy: nothing else needs you.",
+	].join("\n");
+	const user = (text: string) => ({
+		kind: "userMessage" as const,
+		id: "u1" as never,
+		text,
+	});
+
+	it("recognizes the crew wake body by its own opening, with or without the marker", () => {
+		for (const text of [
+			wakeBody,
+			`⁣ytimesy-child-event:y2:1764000000000\n${wakeBody}`,
+			`ytimesy-child-event:y2:1764000000000\n${wakeBody}`,
+			"Proactive check-in: no thread changed.\nIf nothing here needs the person, reply NOTHING_TO_REPORT.",
+			`This arrived while you were working on your current reply. Fold it into that reply (do not restart, and do not repeat what you already said); if nothing here needs the person, carry on.\n\n${wakeBody}`,
+		])
+			expect(isInternalChildTaskMessage(text)).toBe(true);
+	});
+
+	it("never takes the person's own words for internal ones", () => {
+		for (const text of [
+			"Something changed in my plan, can you re-check?",
+			"something changed in this project's threads?",
+			"What did the check-in say?",
+			"ytimesy-child-event is the name of a marker",
+		])
+			expect(isInternalChildTaskMessage(text)).toBe(false);
+	});
+
+	it("hides a marker-less wake body in the feed: it becomes a silent wake notice", () => {
+		const shown = childTaskPublicItems([user(wakeBody)]);
+		expect(shown).toHaveLength(1);
+		expect(shown[0]).toMatchObject({ kind: "notice", wake: true, message: "" });
+	});
+
+	it("is not the person's latest request, a visible turn start, or a counted page turn", () => {
+		expect(latestUserRequestText([user("my question"), user(wakeBody)])).toBe(
+			"my question",
+		);
+		expect(startsVisibleTurn(user(wakeBody))).toBe(false);
+		expect(isHiddenWakeStart(user(wakeBody))).toBe(true);
+	});
 });

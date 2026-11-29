@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { ModelMessage } from "ai";
 import { Effect, Schedule } from "effect";
 import type { PoolClient } from "pg";
-import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import {
+	ApiTurnCancelled,
+	TURN_ALREADY_RUNNING,
+} from "#/domain/api-turn-failure";
 import {
 	type ApiTurnSettings,
 	apiTurnSettings,
@@ -29,12 +32,15 @@ import {
 	boxTurnUsers,
 	chooseTurnExecutor,
 	configuredTurnExecutor,
+	historyFitsBox,
 	localTurnsEnabled,
 	type TurnExecutor,
 } from "#/domain/turn-executor";
+import { turnUsageFact } from "#/domain/usage-report";
 import { Y_SQUARED_CLAUDE_CODE_REFUSAL } from "#/domain/y-squared";
 import { withoutViewedImages } from "#/domain/y-squared-images";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
+import { reportInterruption } from "../services/interruption-monitoring";
 import { withStepTrace } from "../services/step-timing";
 import {
 	captureTurnFinished,
@@ -66,6 +72,7 @@ import { infrastructureAdmissionEnabled } from "./freestyle/usage-admission";
 import { evaluationRunForTask } from "./harness-evaluation";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { observePeerInbox } from "./peer-inbox-observation";
+import { inboxId } from "./queued-user-messages";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
 import {
@@ -74,7 +81,9 @@ import {
 	rebaseAfterWrite,
 } from "./turn-items-storage";
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
+import { noteTurnsSettledElsewhere } from "./turn-settle-notes";
 import { startQueuedTurnsDirectly } from "./turn-start";
+import { recordTurnUsage } from "./usage-rollup";
 import { claudeCodeYSquaredAvailable, isActiveYSquaredChat } from "./y-mode";
 
 export type ApiTurn = {
@@ -101,6 +110,11 @@ export type ApiTurn = {
 	executor?: string;
 	/** A local chat's device (docs/local-execution.md). */
 	device_id?: string | null;
+	/**
+	 * A box claim's size of the history it did not read (messages plus items as
+	 * JSON text, counted in the database): the row's content stays in Postgres.
+	 */
+	history_bytes?: number;
 };
 
 /** Internal child starts and wakeups retain the nearest same-model subscription selection. */
@@ -130,7 +144,7 @@ export async function inheritedApiTurnSettings(
 	userId: string,
 	sessionId: string,
 	modelId: string,
-	connectionId: string,
+	connectionId: string | null,
 ) {
 	const result = await database().query<{ settings: unknown }>(
 		`with recursive ancestors as (
@@ -138,7 +152,8 @@ export async function inheritedApiTurnSettings(
 		 union all select p.id,p.parent_session_id,a.depth+1 from agent_session p
 		 join ancestors a on p.id=a.parent_session_id where p.user_id=$2 and a.depth<8
 		) select t.settings from ancestors a join api_turn t on t.session_id=a.id
-		 where t.user_id=$2 and t.model_id=$3 and t.connection_id=$4
+		 where t.user_id=$2 and t.model_id=$3 and t.connection_id is not distinct from $4::uuid
+		 and ($4::uuid is not null or t.connection_revision like 'claude-code:v1:%')
 		 order by a.depth,t.created_at desc limit 1`,
 		[sessionId, userId, modelId, connectionId],
 	);
@@ -184,6 +199,40 @@ export async function otherRunningTurnOnMachine(
 		[userId, turnId, vm],
 	);
 	return result.rows[0]?.shared ?? true;
+}
+
+/**
+ * The waiting rows of the messages this turn starts with, deleted in the
+ * transaction that creates the turn: a queued message leaves the chat's
+ * queue exactly when a turn that holds it exists, never before (taking one
+ * only claims it, queued-user-messages.ts). Rows that do not exist (a send
+ * that never waited) delete nothing.
+ */
+async function deleteDeliveredQueuedMessages(
+	client: { query: (sql: string, values: unknown[]) => Promise<unknown> },
+	input: {
+		readonly sessionId: string;
+		readonly items: readonly SessionItem[];
+		readonly appendItems?: readonly SessionItem[];
+	},
+) {
+	const sent = (input.appendItems ?? input.items)
+		.filter((item) => item.kind === "userMessage")
+		.slice(-100)
+		.map((item) => inboxId(item.id));
+	if (!sent.length) return;
+	const result = (await client.query(
+		"delete from agent_peer_inbox where recipient_id=$1 and id=any($2::text[]) and not accepted and queued_send is not null",
+		[input.sessionId, sent],
+	)) as { rowCount?: number | null };
+	if (result.rowCount)
+		console.info(
+			JSON.stringify({
+				event: "queued_message.delivered",
+				sessionId: input.sessionId,
+				count: result.rowCount,
+			}),
+		);
 }
 
 export async function enqueueApiTurn(input: {
@@ -249,7 +298,16 @@ export async function enqueueApiTurn(input: {
 	// Codex and Grok subscription turns run on a box too (the edge holds
 	// their tokens, docs/turn-runner-boxes.md "Subscription routes"); Claude
 	// Code has its own runner path.
-	let eligibleForBox = !isClaudeCodeRevision(input.revision) && !local;
+	// Claude Code's own path moves to the boxes per user
+	// (YTIMESY_BOX_CLAUDE_USERS, docs/turn-runner-boxes.md "Claude Code on a
+	// box"), root chats only.
+	const claudeCode = isClaudeCodeRevision(input.revision);
+	const claudeBoxUsers = boxTurnUsers(process.env.YTIMESY_BOX_CLAUDE_USERS);
+	let eligibleForBox =
+		(!claudeCode ||
+			claudeBoxUsers.has("*") ||
+			claudeBoxUsers.has(input.userId)) &&
+		!local;
 	// Only read when the user may use boxes at all (flag off: no extra query,
 	// the Durable Object path is exactly as before). A routing read that fails
 	// keeps the turn in its object.
@@ -277,8 +335,24 @@ export async function enqueueApiTurn(input: {
 			: true;
 		eligibleForBox =
 			!!facts &&
-			boxTurnBlock({ ...facts, evaluation, leadFusion }, process.env) === null;
+			!(claudeCode && facts.child) &&
+			boxTurnBlock(
+				{
+					...facts,
+					// Only Claude Code's box path hands a fresh machine's turn back.
+					freshMachine: claudeCode && facts.freshMachine,
+					evaluation,
+					leadFusion,
+				},
+				process.env,
+			) === null;
 	}
+	// A chat whose history already passes what a box may be sent stays in its
+	// object (which holds it): the box would claim it, find it too long and hand
+	// it back, two full reads of the row for nothing. `base.bytes` was counted
+	// in the database when the base turn was read, so this costs no query.
+	if (eligibleForBox && !historyFitsBox(input.base?.bytes))
+		eligibleForBox = false;
 	const chosenExecutor = chooseTurnExecutor({
 		configured: configuredExecutor,
 		userId: input.userId,
@@ -363,6 +437,7 @@ export async function enqueueApiTurn(input: {
 					"The model connection changed or is no longer available.",
 				);
 			if (checked.existing) {
+				await deleteDeliveredQueuedMessages(client, input);
 				await client.query("commit");
 				client.release();
 				return;
@@ -407,9 +482,7 @@ export async function enqueueApiTurn(input: {
 						checked.task_state === "working"
 					))
 			)
-				throw new Error(
-					"Finish or stop the current turn before sending another prompt.",
-				);
+				throw new Error(TURN_ALREADY_RUNNING);
 			if (input.base) {
 				// The history it continues, unchanged since it was planned (share-locked
 				// until commit); otherwise the caller plans the send again.
@@ -490,6 +563,7 @@ export async function enqueueApiTurn(input: {
 					deviceId,
 				],
 			);
+			await deleteDeliveredQueuedMessages(client, input);
 			await client.query("commit");
 			client.release();
 			break;
@@ -519,6 +593,7 @@ export async function enqueueApiTurn(input: {
 		}
 	}
 	if (turnId && started) void captureTurnStarted(started, turnId, new Date());
+
 	if (turnId && executor === "node" && runsLocally) {
 		const { runQueuedLocalTurn } = await import("../jobs/local-turn");
 		// Runs for the turn's length, past this request's response.
@@ -753,6 +828,17 @@ export async function previousTurnMessages(
 const CLAIM_IDENTITY_COLUMNS =
 	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,'[]'::jsonb as messages,'[]'::jsonb as items";
 
+/**
+ * What a turn runner box's claim returns: the turn's identity and its history
+ * size, never the history. A claimed row's messages and items were megabytes
+ * (a Y² chat's turn is up to 8 MB), read in full on every claim and again by
+ * the chat's object when the box handed the turn over (Supabase egress, about
+ * 25 GB a day on 2026-11-23/24). The box loads its history with its own
+ * request (loadOwned) and only when the turn is small enough to run there.
+ */
+const BOX_CLAIM_COLUMNS =
+	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,(octet_length(messages::text)+octet_length(items::text)) as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms";
+
 export async function claimApiTurn(
 	perUserLimit = 2,
 	fleetLimit = modelConcurrencyLimits().fleet,
@@ -760,6 +846,8 @@ export async function claimApiTurn(
 	sessionId?: string,
 	/** Users whose turns stay queued this pass (compute budget); ids that are not plain are ignored. */
 	excludedUserIds: readonly string[] = [],
+	/** "box": the turn runner boxes' claim, which returns no history (BOX_CLAIM_COLUMNS). */
+	shape: "full" | "box" = "full",
 ): Promise<ApiTurn | null> {
 	if (
 		!Number.isInteger(perUserLimit) ||
@@ -772,6 +860,8 @@ export async function claimApiTurn(
 		throw new Error("Turn admission limits must be positive bounded integers.");
 	if (executor !== "node" && executor !== "durable-object")
 		throw new Error("Unknown turn executor.");
+	if (shape !== "full" && shape !== "box")
+		throw new Error("Unknown claim shape.");
 	if (sessionId !== undefined && !UUID.test(sessionId))
 		throw new Error("Invalid chat id.");
 	const lease = randomUUID();
@@ -801,7 +891,7 @@ with admission as (select pg_try_advisory_xact_lock(81738419) as acquired)
  and (select count(*) from api_turn r where r.user_id=q.user_id and r.state='running')<${perUserLimit}
  and (select count(*) from api_turn r where r.state='running')<${fleetLimit}
  order by q.created_at for update skip locked limit 1)
- returning ${executor === "durable-object" ? CLAIM_IDENTITY_COLUMNS : "*"};
+ returning ${executor === "durable-object" ? CLAIM_IDENTITY_COLUMNS : shape === "box" ? BOX_CLAIM_COLUMNS : "*"};
 commit;`;
 	const client = await database().connect();
 	let discardConnection = false;
@@ -930,10 +1020,8 @@ export async function renewApiTurn(turn: ApiTurn): Promise<boolean> {
 			catch: (error) => error,
 		}).pipe(
 			Effect.retry({
-				schedule: Schedule.intersect(
-					Schedule.recurs(1),
-					Schedule.spaced("250 millis"),
-				),
+				schedule: Schedule.spaced("250 millis"),
+				times: 1,
 				while: (error) =>
 					typeof error === "object" &&
 					error !== null &&
@@ -941,11 +1029,11 @@ export async function renewApiTurn(turn: ApiTurn): Promise<boolean> {
 						("code" in error &&
 							["ECONNRESET", "EPIPE", "08006"].includes(String(error.code)))),
 			}),
-			Effect.either,
+			Effect.result,
 		),
 	);
-	if (result._tag === "Left") throw result.left;
-	return Boolean(result.right.rowCount);
+	if (result._tag === "Failure") throw result.failure;
+	return Boolean(result.success.rowCount);
 }
 
 /** `failover`, when given, moves the rest of the turn to its route (or records its same-route retries) in the same write. */
@@ -1105,6 +1193,8 @@ export async function finalizeApiTurn(
 			settledRow.items_rev,
 			true,
 		);
+		// Bookkeeping: never fails the settled turn (recordTurnUsage catches).
+		await recordTurnUsage(turn.id, turn.model_id, turnUsageFact(items));
 		await wakeConversationProgress();
 	}
 	return settledRow?.state ?? null;
@@ -1207,6 +1297,103 @@ export async function releaseClaimedApiTurn(
 	return (result.rowCount ?? 0) > 0;
 }
 
+/**
+ * The two items the chat's crew note needs when a box turn starts (the first
+ * user message, for the title, then the last item, the request the turn began
+ * with), read in the database so the turn's whole history never leaves it.
+ * Empty when the turn's items are not a stored array (a chat-items turn
+ * keeps its items elsewhere) or the lease no longer matches.
+ */
+export async function readTurnNoteItems(
+	turnId: string,
+	leaseId: string,
+): Promise<SessionItem[]> {
+	const result = await database().query<{
+		first_user: SessionItem | null;
+		last_item: SessionItem | null;
+	}>(
+		`select (select e from jsonb_array_elements(t.items) e
+		   where e->>'kind'='userMessage' and coalesce(e->>'wake','false')<>'true' limit 1) as first_user,
+		   t.items->-1 as last_item
+		 from api_turn t where t.id=$1 and t.lease_id=$2 and jsonb_typeof(t.items)='array'`,
+		[turnId, leaseId],
+	);
+	const row = result.rows[0];
+	if (!row?.last_item) return [];
+	return row.first_user && row.first_user !== row.last_item
+		? [row.first_user, row.last_item]
+		: [row.last_item];
+}
+
+/**
+ * A turn a box claimed but should not run (too long for a box): queued again
+ * for its chat's Durable Object, whose admission sweep starts it.
+ */
+export async function handClaimedApiTurnToObject(
+	turnId: string,
+	leaseId: string,
+) {
+	// Two statements, one transaction: an admitted turn's executor is
+	// immutable (api_turn_executor_immutable), so it is queued first.
+	const client = await database().connect();
+	let discard = false;
+	try {
+		await client.query("begin");
+		const queued = await client.query(
+			`update api_turn set state='queued',lease_id=null,updated_at=now()
+			 where id=$1 and lease_id=$2 and state='running' and executor='node'`,
+			[turnId, leaseId],
+		);
+		if (!queued.rowCount) {
+			await client.query("rollback");
+			return false;
+		}
+		await client.query(
+			`update api_turn set executor='durable-object' where id=$1 and state='queued'`,
+			[turnId],
+		);
+		await client.query("commit");
+		return true;
+	} catch (error) {
+		await client.query("rollback").catch(() => {
+			discard = true;
+		});
+		throw error;
+	} finally {
+		client.release(discard);
+	}
+}
+
+/**
+ * A running object turn whose row still holds the whole transcript (queued
+ * for a box, then handed to its chat's object) keeps only `{"from": <id>}`
+ * instead, so the object's steps load, write and mirror only the turn's own
+ * items. A box keeps the whole array, so the hand-off cannot set it when the
+ * turn is queued (Y² chat, 2026-11-23: a 9 MB transcript in every step
+ * reset the object for memory 38 times an hour).
+ *
+ * Only when the row's array is exactly the chat's transcript: the new shape
+ * then rebuilds the very same history, so no item is lost or changed. The
+ * marker is the chat's last turn start, by position, whose id is not
+ * repeated after it (activeTurnHistory anchors on the last row with that
+ * id). Fenced by the lease; null leaves the row as it was.
+ */
+export async function keepTurnItemsInChat(turnId: string, leaseId: string) {
+	const result = await database().query<{ from: string; version: string }>(
+		`with marker as (select i.session_id,i.item_id,i.position from api_turn a join agent_session_item i on i.session_id=a.session_id
+		 where a.id=$1 and i.starts_turn and i.item_id is not null order by i.position desc limit 1)
+		 update api_turn t set items=jsonb_build_object('from',m.item_id),updated_at=now()
+		 from marker m, agent_session s
+		 where t.id=$1 and t.lease_id=$2 and t.state='running' and t.executor='durable-object'
+		 and jsonb_typeof(t.items)='array' and s.id=t.session_id and s.items=t.items
+		 and not exists(select 1 from agent_session_item k
+		  where k.session_id=m.session_id and k.item_id=m.item_id and k.position>m.position)
+		 returning m.item_id as "from",t.updated_at::text as version`,
+		[turnId, leaseId],
+	);
+	return result.rows[0] ?? null;
+}
+
 /** Turn ids whose budget notice this isolate already wrote or found, so repeated admission passes ask the database nothing. */
 const budgetNoticed = new Set<string>();
 
@@ -1259,6 +1446,7 @@ export async function cancelWaitingApiTurn(turnId: string, leaseId: string) {
 /** The settled turn plus the session fields its analytics event is categorized by. */
 type SettledTurnRow = {
 	turn_id: string;
+	session_id: string;
 	state: "completed" | "failed" | "cancelled";
 	started_at: Date | string | null;
 	user_id: string;
@@ -1268,7 +1456,7 @@ type SettledTurnRow = {
 	executor?: string | null;
 };
 const SETTLED_TURN_COLUMNS =
-	"saved.id as turn_id,saved.state,saved.created_at as started_at,saved.executor,s.user_id,s.harness,s.parent_session_id,s.task_access";
+	"saved.id as turn_id,saved.session_id,saved.state,saved.created_at as started_at,saved.executor,s.user_id,s.harness,s.parent_session_id,s.task_access";
 
 function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 	const endedAt = new Date();
@@ -1318,7 +1506,30 @@ export async function abandonApiTurn(turnId: string, leaseId: string) {
 		[turnId, leaseId, ABANDONED_TURN_MESSAGE],
 	);
 	captureSettledTurns(result.rows ?? []);
+	await reportSettledInterruptions(result.rows ?? [], "executor-stopped");
 	return (result.rows?.length ?? 0) > 0;
+}
+
+/**
+ * Turns failed for an infrastructure cause: one interruption each, which
+ * the user saw (the chat shows the error item). Best effort, never throws.
+ */
+async function reportSettledInterruptions(
+	rows: readonly Pick<SettledTurnRow, "turn_id" | "session_id">[],
+	cause: string,
+) {
+	await Promise.all(
+		rows.map((row) =>
+			reportInterruption({
+				kind: "turn-abandoned",
+				turnId: row.turn_id,
+				sessionId: row.session_id,
+				cause,
+				recovered: false,
+				userVisible: true,
+			}),
+		),
+	);
 }
 
 /**
@@ -1379,8 +1590,28 @@ export async function claimDeviceTurn(
 	return result.rows[0] ?? null;
 }
 
-/** How many times a box-run turn is handed to another box after its box stopped heartbeating. */
-export const MAX_BOX_TURN_TAKEOVERS = 3;
+/**
+ * The running turn's identity only (no messages or items): what a box
+ * socket's renewal and progress need. A long chat's full row is megabytes,
+ * and progress arrives twice a second.
+ */
+export async function readRunningApiTurnIdentity(
+	turnId: string,
+	leaseId: string,
+): Promise<ApiTurn | null> {
+	const result = await database().query<ApiTurn>(
+		`select ${CLAIM_IDENTITY_COLUMNS} from api_turn where id=$1 and lease_id=$2 and state='running'`,
+		[turnId, leaseId],
+	);
+	return result.rows[0] ?? null;
+}
+
+/**
+ * How many times a box-run turn is handed to another box after its box stopped
+ * heartbeating. Each takeover resumes from a checkpoint, so a fleet replacement
+ * or a few crashes in a row must not fail a turn (was 3).
+ */
+export const MAX_BOX_TURN_TAKEOVERS = 10;
 
 /**
  * A turn running on a box whose heartbeat stopped (the box died, lost its
@@ -1389,21 +1620,56 @@ export const MAX_BOX_TURN_TAKEOVERS = 3;
  * lease's writes are then refused). After MAX_BOX_TURN_TAKEOVERS it is left
  * to expireApiTurnLeases, which fails it. A turn asked to stop is not resumed.
  */
-export async function requeueInterruptedBoxTurns() {
-	const result = await database().query(
-		// A device's turn (a local chat) waits for its own computer to come back
-		// (asleep, offline); it is never handed to anyone else.
-		`update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
-		 where state='running' and executor in ('node','device') and not cancel_requested
-		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds'`,
-		[MAX_BOX_TURN_TAKEOVERS],
+/**
+ * A turn queued for a box that no box takes within this many seconds goes to
+ * its chat's Durable Object instead. A claim is a long poll answered in
+ * seconds, so a longer wait means no box can take it: every live box is
+ * draining for a new program with a long turn still running, restarting,
+ * full, or gone. Production, 2026-11-24 19:18 UTC: three turns waited 16
+ * minutes ("thinking", no tokens) behind one box's 32-minute turn.
+ */
+export const STRANDED_BOX_TURN_SECONDS = 20;
+
+export async function reassignStrandedBoxTurns() {
+	const result = await database().query<{ id: string; session_id: string }>(
+		`update api_turn set executor='durable-object',updated_at=now()
+		 where state='queued' and executor='node' and not cancel_requested
+		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`,
+		[STRANDED_BOX_TURN_SECONDS],
+	);
+	await Promise.all(
+		result.rows.map((row) =>
+			reportInterruption({
+				kind: "delayed-start",
+				turnId: row.id,
+				sessionId: row.session_id,
+				cause: "no-box-took-turn",
+				recovered: true,
+				userVisible: false,
+			}),
+		),
 	);
 	return result.rowCount ?? 0;
 }
 
-export async function expireApiTurnLeases() {
-	await requeueInterruptedBoxTurns();
-	const result = await database().query<SettledTurnRow>(`with saved as (
+/** A box turn whose box stopped renewing goes back to the queue (with its saved progress) while it has takeovers left. */
+// A device's turn (a local chat) waits for its own computer to come back
+// (asleep, offline); it is never handed to anyone else.
+const REQUEUE_STALE_BOX_TURNS_SQL = `update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
+		 where state='running' and executor in ('node','device') and not cancel_requested
+		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`;
+
+/** A stopped turn whose executor died settles as stopped (see settleStoppedAbandonedTurns). */
+const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
+	 update api_turn set state='cancelled',updated_at=now()
+	 where state='running' and cancel_requested and heartbeat_at < now()-case when executor='durable-object'
+	  then interval '3 minutes' else interval '45 seconds' end
+	 returning session_id,id,state,created_at
+	) update agent_session s set turn_status='idle',updated_at=now()
+	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
+
+/** Every other running turn whose lease lapsed fails visibly. */
+const FAIL_STALE_TURNS_SQL = `with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where state='running' and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
@@ -1411,10 +1677,141 @@ export async function expireApiTurnLeases() {
 	) update agent_session s set turn_status='failed',
 	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`);
-	captureSettledTurns(result.rows ?? []);
+	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
+
+type RequeuedTurnRow = { id: string; session_id: string };
+
+async function reportRequeuedBoxTurns(rows: readonly RequeuedTurnRow[]) {
+	// Another box resumes each of these from its saved progress.
+	await Promise.all(
+		rows.map((row) =>
+			reportInterruption({
+				kind: "lease-takeover",
+				turnId: row.id,
+				sessionId: row.session_id,
+				cause: "box-heartbeat-lost",
+				recovered: true,
+				userVisible: false,
+			}),
+		),
+	);
+}
+
+async function reportStoppedAbandonedTurns(rows: readonly SettledTurnRow[]) {
+	captureSettledTurns(rows);
+	await Promise.all(
+		rows.map((row) =>
+			reportInterruption({
+				kind: "turn-abandoned",
+				turnId: row.turn_id,
+				sessionId: row.session_id,
+				cause: "stopped-executor-lost",
+				recovered: true,
+				userVisible: false,
+			}),
+		),
+	);
+	await noteTurnsSettledElsewhere(
+		rows.map((row) => ({
+			userId: row.user_id,
+			sessionId: row.session_id,
+			turnId: row.turn_id,
+			turnStatus: "idle" as const,
+		})),
+	);
+}
+
+async function reportFailedStaleTurns(rows: readonly SettledTurnRow[]) {
+	captureSettledTurns(rows);
+	await reportSettledInterruptions(rows, "lease-expired");
+	// No executor is left to tell the chat (its object or box stopped): the
+	// crew and the user's hub would show these turns working for good.
+	await noteTurnsSettledElsewhere(
+		rows.map((row) => ({
+			userId: row.user_id,
+			sessionId: row.session_id,
+			turnId: row.turn_id,
+			turnStatus: "failed" as const,
+		})),
+	);
+}
+
+export async function requeueInterruptedBoxTurns() {
+	await reassignStrandedBoxTurns().catch(() => 0);
+	const result = await database().query<RequeuedTurnRow>(
+		REQUEUE_STALE_BOX_TURNS_SQL,
+		[MAX_BOX_TURN_TAKEOVERS],
+	);
+	await reportRequeuedBoxTurns(result.rows);
+	return result.rowCount ?? 0;
+}
+
+/**
+ * A turn the user asked to stop whose executor then died (its box or object
+ * stopped heartbeating) settles as stopped: nothing is left to finish it, the
+ * stop was what the user wanted, and the takeover above skips it. It used to
+ * fall through to the failure below and show "The worker disconnected"
+ * (production 2026-11-25 19:37, three turns). The chat's queued messages run.
+ */
+export async function settleStoppedAbandonedTurns() {
+	const result = await database().query<SettledTurnRow>(
+		SETTLE_STOPPED_STALE_TURNS_SQL,
+	);
+	await reportStoppedAbandonedTurns(result.rows ?? []);
+}
+
+/**
+ * The requeue, the stop settlement and the failing update in one
+ * transaction, so all three judge staleness by the same now(). As three
+ * statements, a lease turning 45 s old between them was not requeued but
+ * failed ("The worker disconnected" for a turn with takeovers left), and a
+ * stopped turn was failed instead of settled. A failed stop settlement is
+ * rolled back to its savepoint alone, as before.
+ */
+async function sweepStaleLeasesInOneTransaction() {
+	const client = await database().connect();
+	let discard = false;
+	try {
+		await client.query("begin");
+		const requeued = await client.query<RequeuedTurnRow>(
+			REQUEUE_STALE_BOX_TURNS_SQL,
+			[MAX_BOX_TURN_TAKEOVERS],
+		);
+		await client.query("savepoint stopped_settlement");
+		let stopped: SettledTurnRow[] = [];
+		try {
+			stopped =
+				(await client.query<SettledTurnRow>(SETTLE_STOPPED_STALE_TURNS_SQL))
+					.rows ?? [];
+			await client.query("release savepoint stopped_settlement");
+		} catch {
+			await client.query("rollback to savepoint stopped_settlement");
+		}
+		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL);
+		await client.query("commit");
+		return {
+			requeued: requeued.rows ?? [],
+			stopped,
+			failed: failed.rows ?? [],
+		};
+	} catch (error) {
+		await client.query("rollback").catch(() => {
+			discard = true;
+		});
+		throw error;
+	} finally {
+		client.release(discard);
+	}
+}
+
+export async function expireApiTurnLeases() {
+	await reassignStrandedBoxTurns().catch(() => 0);
+	const swept = await sweepStaleLeasesInOneTransaction();
+	await reportRequeuedBoxTurns(swept.requeued);
+	await reportStoppedAbandonedTurns(swept.stopped).catch(() => {});
+	await reportFailedStaleTurns(swept.failed);
 	/** How many turns were abandoned, for the owner's alert. */
-	return result.rows?.length ?? 0;
+	return swept.failed.length;
 }
 
 /**

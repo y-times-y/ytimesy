@@ -614,13 +614,89 @@ it("stops before reading the chat, and reads its view once", async () => {
 	expect(order).toEqual(["stop", "read"]);
 });
 
-it("removes a waiting message, and says so when it was already delivered", async () => {
+it("removes a waiting message; one already delivered is not an error, the chat's current view comes back", async () => {
 	await Effect.runPromise(removeQueuedComposerMessage(scope, messageId));
 	expect(mocks.remove).toHaveBeenCalledWith("owner", "chat", messageId);
+	// A step took it a moment before: the effect (it is no longer waiting) already happened.
 	mocks.remove.mockResolvedValue(false);
-	await expect(
-		Effect.runPromise(removeQueuedComposerMessage(scope, messageId)),
-	).rejects.toThrow("already delivered");
+	const current = await Effect.runPromise(
+		removeQueuedComposerMessage(scope, messageId),
+	);
+	expect(current).toBeDefined();
+});
+
+describe("controls on a waiting message never fail for an effect that already happened", () => {
+	it("Send now (steer) on a message a step already took returns the current view", async () => {
+		mocks.release.mockResolvedValue({ status: "missing" });
+		const current = await Effect.runPromise(
+			releaseQueuedComposerMessage(machines, scope, messageId),
+		);
+		expect(current).toBeDefined();
+		expect(mocks.send).not.toHaveBeenCalled();
+	});
+
+	it("editing a message already delivered returns the current view, the edit is not applied", async () => {
+		mocks.queued.mockResolvedValue([]);
+		const current = await Effect.runPromise(
+			updateQueuedComposerMessage(scope, messageId, "Too late"),
+		);
+		expect(current).toBeDefined();
+		expect(mocks.update).not.toHaveBeenCalled();
+	});
+
+	it("an edit that loses the race at the write returns the current view", async () => {
+		mocks.queued.mockResolvedValue([
+			{ kind: "userMessage", id: messageId, text: "Old" },
+		]);
+		mocks.update.mockResolvedValue(false);
+		const current = await Effect.runPromise(
+			updateQueuedComposerMessage(scope, messageId, "Edited"),
+		);
+		expect(current).toBeDefined();
+	});
+
+	it("Send now + edit on a delivered message resolves too", async () => {
+		mocks.queued.mockResolvedValue([]);
+		mocks.release.mockResolvedValue({ status: "missing" });
+		const current = await Effect.runPromise(
+			releaseQueuedComposerMessage(machines, scope, messageId, "Edited"),
+		);
+		expect(current).toBeDefined();
+	});
+
+	it("Send now when another turn started first leaves the message waiting and succeeds", async () => {
+		mocks.release.mockResolvedValue({
+			status: "taken",
+			send: {
+				item: { kind: "userMessage", id: messageId, text: "Then deploy" },
+				message: "Then deploy",
+				harnessId: "api",
+				modelId: "connection|model",
+				released: true,
+			},
+		});
+		mocks.session.mockResolvedValue({
+			id: "chat",
+			projectId: "project",
+			harness: "api",
+			turnStatus: "idle",
+			items: [],
+		});
+		// The send is refused (a turn started a moment before) and the message goes back to the queue.
+		mocks.send.mockImplementation(
+			() =>
+				Effect.fail(
+					new Error(
+						"Finish or stop the current turn before sending another prompt.",
+					),
+				) as never,
+		);
+		mocks.read.mockReturnValue(Effect.succeed(view("running")));
+		const current = await Effect.runPromise(
+			releaseQueuedComposerMessage(machines, scope, messageId),
+		);
+		expect(current).toBeDefined();
+	});
 });
 
 it("edits a waiting message in place", async () => {
@@ -1162,4 +1238,41 @@ describe("messages held while the project's environment is set up", () => {
 			},
 		]);
 	});
+});
+
+it("queues a person's send that lost the race to a Y² wake's turn, instead of refusing it (2026-11-24)", async () => {
+	// The chat looked idle at the send's check; a wake started its turn before
+	// the send's own insert, which refused it as "already running".
+	mocks.session.mockResolvedValueOnce({
+		id: "chat",
+		projectId: "project",
+		harness: "api",
+		turnStatus: "idle",
+		items: [],
+	});
+	mocks.send.mockReturnValue(
+		Effect.fail(
+			new Error(
+				"Finish or stop the current turn before sending another prompt.",
+			),
+		),
+	);
+	mocks.queued.mockResolvedValue([]);
+	const result = await Effect.runPromise(
+		sendComposerMessage(machines, scope, {
+			text: "which threads can be removed",
+			modelId: "connection|model",
+			idempotencyKey: messageId,
+		}),
+	);
+	expect(mocks.send).toHaveBeenCalledOnce();
+	expect(mocks.queue).toHaveBeenCalledOnce();
+	expect(mocks.queue.mock.calls[0]?.[2]).toMatchObject({
+		item: {
+			kind: "userMessage",
+			id: messageId,
+			text: "which threads can be removed",
+		},
+	});
+	expect(result.turnStatus).toBe("running");
 });

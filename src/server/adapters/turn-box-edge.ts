@@ -1,4 +1,6 @@
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
+import { turnFailover } from "#/domain/model-failover";
+import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import type { TurnBoxGrant } from "#/domain/turn-box-grant";
 import type { TurnBoxModelAuthorization } from "#/domain/turn-box-model-proxy";
@@ -7,11 +9,13 @@ import {
 	type BoxPortOp,
 	TurnBoxPortForbidden,
 } from "#/domain/turn-box-protocol";
+import { settledHubTurnStatus } from "#/domain/user-hub";
 import { xaiSubscriptionFetch } from "../auth/xai-subscription";
 import type { TurnBoxEdgeOps } from "../edge/turn-box-routes";
 import { connectionApiKey } from "../services/model-connections";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { modelConcurrencyLimits } from "./agent-capacity";
+import type { ApiTurn } from "./api-turns";
 import {
 	apiTurnCancelRequested,
 	apiTurnLeaseFreshSql,
@@ -19,14 +23,18 @@ import {
 	claimApiTurn,
 	claimDeviceTurn,
 	finalizeApiTurn,
+	handClaimedApiTurnToObject,
 	publishApiTurnProgress,
 	readRunningApiTurn,
+	readRunningApiTurnIdentity,
+	readTurnNoteItems,
 	releaseClaimedApiTurn,
 	renewApiTurn,
 } from "./api-turns";
 import { reserveApiTokens } from "./api-usage-budget";
 import { CODEX_BACKEND } from "./codex-subscription-runtime";
 import { subscriptionFetch } from "./codex-subscription-transport";
+import { coordinateConversationTurn } from "./conversation-turn-control";
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
@@ -37,6 +45,7 @@ import {
 import { turnBoxPort } from "./turn-box-port-handlers";
 import {
 	registerTurnRunnerBox,
+	turnRunnerBoxMayRestart,
 	turnRunnerBoxActive,
 } from "./turn-runner-boxes";
 
@@ -71,9 +80,50 @@ export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 
 export function createTurnBoxEdgeOps(
 	scope: <T>(run: () => Promise<T>) => Promise<T>,
-	options: { readonly machines?: () => WorkspaceMachines } = {},
+	options: {
+		readonly machines?: () => WorkspaceMachines;
+		readonly claudePlacement?: (
+			turn: ApiTurn,
+			candidate: string,
+		) => Promise<string>;
+		/**
+		 * Starts queued chat turns in their objects now (the admission the
+		 * minute's sweep runs): a turn handed to its object does not wait for
+		 * that sweep, up to a minute with the chat showing nothing.
+		 */
+		readonly admit?: () => Promise<void>;
+		/** Tells the chat's object a box turn started or settled (its crew and hub notes). */
+		readonly noteChat?: (
+			turn: ApiTurn,
+			turnStatus: SessionTurnStatus,
+			items: readonly SessionItem[],
+		) => Promise<unknown>;
+	} = {},
 ): TurnBoxEdgeOps {
+	const noteChat = (
+		turn: ApiTurn,
+		turnStatus: SessionTurnStatus,
+		items: readonly SessionItem[],
+	) =>
+		options.noteChat
+			? options.noteChat(turn, turnStatus, items).catch(() => {
+					console.warn("The chat was not told of its box turn.", {
+						turnStatus,
+					});
+				})
+			: Promise.resolve();
 	return {
+		noteStarted: async (turn) => {
+			// A claim carries no history (claimApiTurn "box"): the note needs only
+			// the first and the last item, read in the database.
+			const items =
+				turn.items?.length || !turn.lease_id
+					? (turn.items ?? [])
+					: await scope(() =>
+							readTurnNoteItems(turn.id, turn.lease_id as string),
+						).catch(() => []);
+			await noteChat(turn, "running", items);
+		},
 		boxActive: (boxId) => scope(() => turnRunnerBoxActive(boxId)),
 		deviceActive: (userId, deviceId) =>
 			scope(() => localDeviceActive(userId, deviceId)),
@@ -83,6 +133,8 @@ export function createTurnBoxEdgeOps(
 			scope(() => claimDeviceTurn(userId, deviceId)),
 		register: (boxId, input) =>
 			scope(() => registerTurnRunnerBox({ id: boxId, ...input })),
+		restartApproved: (boxId, latest) =>
+			scope(() => turnRunnerBoxMayRestart(boxId, latest)),
 		claim: (perUserLimit) =>
 			scope(() => {
 				const limits = modelConcurrencyLimits();
@@ -90,7 +142,44 @@ export function createTurnBoxEdgeOps(
 					perUserLimit ?? limits.perUser,
 					limits.fleet,
 					"node",
-				);
+					undefined,
+					[],
+					"box",
+				).then((turn) => {
+					// Pickup latency, for the p95 target (5 s): only a first claim
+					// measures the queue (a takeover's created_at is old).
+					const waited = (turn as { queue_wait_ms?: number } | null)
+						?.queue_wait_ms;
+					if (turn && !turn.run_attempts && typeof waited === "number")
+						console.info("turn.box_claim_wait", {
+							turnId: turn.id,
+							waitMs: waited,
+						});
+					return turn;
+				});
+			}),
+		handToObject: (turn) =>
+			scope(async () => {
+				const leaseId = turn.lease_id;
+				if (!leaseId) return;
+				// The box may hold the chat's coordination lease for this turn:
+				// let it go, or the object refuses the turn as already running.
+				// A hand-off, not a release: a released turn is retired for 70 s
+				// and the object's acquire of it would be refused until then.
+				await coordinateConversationTurn("handoff", {
+					userId: turn.user_id,
+					sessionId: turn.session_id,
+					turnId: turn.id,
+					leaseId,
+				}).catch(() => {
+					console.warn("Coordination release before a hand-off failed.");
+				});
+				if (!(await handClaimedApiTurnToObject(turn.id, leaseId))) return;
+				await options.admit?.().catch(() => {
+					console.warn(
+						"A handed-over turn waits for the admission sweep; starting it now failed.",
+					);
+				});
 			}),
 		releaseClaim: (turnId, leaseId) =>
 			scope(async () => {
@@ -99,6 +188,19 @@ export function createTurnBoxEdgeOps(
 		loadOwned: (grant) =>
 			scope(async () => {
 				const turn = await readRunningApiTurn(grant.turnId, grant.leaseId);
+				return turn &&
+					turn.lease_id === grant.leaseId &&
+					turn.user_id === grant.userId &&
+					turn.session_id === grant.sessionId
+					? turn
+					: null;
+			}),
+		loadOwnedIdentity: (grant) =>
+			scope(async () => {
+				const turn = await readRunningApiTurnIdentity(
+					grant.turnId,
+					grant.leaseId,
+				);
 				return turn &&
 					turn.lease_id === grant.leaseId &&
 					turn.user_id === grant.userId &&
@@ -123,6 +225,9 @@ export function createTurnBoxEdgeOps(
 					input.items,
 					input.messages,
 				);
+				// What the chat's own loop tells Y² and the open tabs when a turn ends.
+				if (saved)
+					await noteChat(turn, settledHubTurnStatus(saved), input.items);
 				// What the Durable Object's turn does after it is settled and needs
 				// the account key (the push, the queued message): the edge does it.
 				const machines = options.machines;
@@ -138,6 +243,7 @@ export function createTurnBoxEdgeOps(
 						{
 							state: saved,
 							items: input.items,
+							messages: input.messages,
 							publish: input.publish === true,
 						},
 						{ machines },
@@ -176,6 +282,9 @@ export function createTurnBoxEdgeOps(
 				: scope(() =>
 						turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
 							machines: options.machines,
+							...(options.claudePlacement
+								? { claudePlacement: options.claudePlacement }
+								: {}),
 						}),
 					),
 	};
@@ -195,17 +304,28 @@ export async function authorizeTurnBoxModel(
 	grant: TurnBoxGrant,
 	scope: <T>(run: () => Promise<T>) => Promise<T> = (run) => run(),
 ): Promise<TurnBoxModelAuthorization> {
-	const row = (
+	const turnRow = (
 		await database().query<{
 			connection_id: string | null;
 			connection_revision: string;
+			failover: unknown;
 		}>(
-			`select connection_id, connection_revision from api_turn where id=$1 and lease_id=$2 and user_id=$3 and session_id=$4
+			`select connection_id, connection_revision, failover from api_turn where id=$1 and lease_id=$2 and user_id=$3 and session_id=$4
 			 and state='running' and not cancel_requested and ${apiTurnLeaseFreshSql()}`,
 			[grant.turnId, grant.leaseId, grant.userId, grant.sessionId],
 		)
 	).rows[0];
-	if (!row) return { kind: "refused", status: 401 };
+	if (!turnRow) return { kind: "refused", status: 401 };
+	// After a failover the turn runs on its fallback route (the box saved it
+	// with its checkpoint), as in the Durable Object. Always one of this
+	// user's own connections: loadModelConnection is scoped to the user.
+	const switched = turnFailover(turnRow.failover)?.route;
+	const row = switched
+		? {
+				connection_id: switched.connectionId,
+				connection_revision: switched.connectionRevision,
+			}
+		: turnRow;
 	if (!row.connection_id) {
 		// The ChatGPT Codex plan: no connection row, a revision that says so.
 		if (!subscriptionTurnSettings(row.connection_revision))

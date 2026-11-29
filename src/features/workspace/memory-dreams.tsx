@@ -30,11 +30,13 @@ function day(iso: string) {
 export function MemoryDreams({
 	status,
 	now = new Date(),
+	defaultOpen = false,
 }: {
 	status: MemoryDreamStatus | null | undefined;
 	now?: Date;
+	defaultOpen?: boolean;
 }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(defaultOpen);
 	if (!status) return null;
 	const summary = status.lastChange?.summary;
 	const counts = summary
@@ -89,7 +91,13 @@ export function MemoryDreams({
 				</div>
 			</dl>
 			{open && summary ? (
-				<ul className="memory-dreams-changes">
+				// Focusable so the keyboard can scroll a list taller than its box.
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable region
+				<ul
+					className="memory-dreams-changes"
+					tabIndex={0}
+					aria-label="Dreaming changes"
+				>
 					{summary.merged.map((merge) => (
 						<li key={`m:${merge.into}`} data-change="merged">
 							<span>Merged</span>

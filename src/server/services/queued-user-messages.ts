@@ -70,6 +70,7 @@ import {
 	stopHarnessWorkspaceTurn,
 } from "./harness-workspace-session";
 import { storeMessageAttachments } from "./message-attachments";
+import { sendQueuingBehindRace } from "./send-race";
 import { timed } from "./step-timing";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -137,19 +138,34 @@ export function sendComposerMessage(
 		(queued) =>
 			"view" in queued
 				? Effect.succeed(queued.view)
-				: sendHarnessWorkspaceTask(
-						machines,
-						queued.scope,
-						{
-							...harnessTask(input),
-							...(queued.storedAttachments
-								? {
-										attachments: undefined,
-										storedAttachments: queued.storedAttachments,
-									}
-								: {}),
-						},
-						queued.session,
+				: sendQueuingBehindRace(
+						sendHarnessWorkspaceTask(
+							machines,
+							queued.scope,
+							{
+								...harnessTask(input),
+								...(queued.storedAttachments
+									? {
+											attachments: undefined,
+											storedAttachments: queued.storedAttachments,
+										}
+									: {}),
+							},
+							queued.session,
+						),
+						// A merged batch and a message the queue delivers go back to the
+						// queue themselves (deliverQueuedSend); queueing one again here
+						// would split or reorder them.
+						input.merged || input.released
+							? null
+							: async () => {
+									const again = await queueBehindRunningTurn(
+										machines,
+										queued.scope,
+										input,
+									);
+									return "view" in again ? again.view : null;
+								},
 					),
 	);
 }
@@ -543,7 +559,9 @@ async function deliverHeldSendsInChat(
 ) {
 	// Released first: if the start below fails, the message stays in the
 	// chat as an ordinary waiting one (Send, Edit, Remove), never dropped.
-	if (!(await releaseHeldUserMessages(sessionId))) return false;
+	// Also the sweep's other catch: a waiting message nothing took (its
+	// claim lapsed, or its turn's end never drained it).
+	await releaseHeldUserMessages(sessionId);
 	const next = await takeNextQueuedUserMessage(userId, sessionId);
 	if (!next) return false;
 	return deliverQueuedSend(machines, userId, sessionId, [next]);
@@ -640,7 +658,12 @@ async function deliverQueuedSend(
 			throw new Error(view.connection.message);
 		return true;
 	} catch (cause) {
-		await restore().catch(() => {});
+		await restore().catch(() =>
+			// The claim stays on the rows and lapses; they are taken again.
+			console.warn(
+				JSON.stringify({ event: "queued_message.restore_failed", sessionId }),
+			),
+		);
 		console.warn(
 			"A queued message could not start its turn; it waits in the chat.",
 			cause instanceof Error ? cause.name : "unknown",
@@ -677,10 +700,9 @@ export function removeQueuedComposerMessage(
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
 		if (!scope.sessionId) throw new Error("Select a chat first.");
-		if (
-			!(await removeQueuedUserMessage(scope.userId, scope.sessionId, messageId))
-		)
-			throw new Error("That message was already delivered.");
+		// Already delivered (a step took it first) is the effect the person wanted
+		// (it no longer waits): success, with the chat's current state.
+		await removeQueuedUserMessage(scope.userId, scope.sessionId, messageId);
 		return publicSessionView(scope);
 	});
 }
@@ -711,14 +733,19 @@ export function releaseQueuedComposerMessage(
 ): Effect.Effect<PublicCodexSession> {
 	return Effect.promise(async () => {
 		if (!scope.sessionId) throw new Error("Select a chat first.");
-		if (text !== undefined) await rewriteQueuedText(scope, messageId, text);
+		// A message a step already took cannot be edited or sent again: it is
+		// delivered, which is where Send now was taking it. Not an error.
+		if (
+			text !== undefined &&
+			!(await rewriteQueuedText(scope, messageId, text))
+		)
+			return publicSessionView(scope);
 		const outcome = await releaseQueuedUserMessage(
 			scope.userId,
 			scope.sessionId,
 			messageId,
 		);
-		if (outcome.status === "missing")
-			throw new Error("That message was already delivered.");
+		if (outcome.status === "missing") return publicSessionView(scope);
 		// Marked for the running turn: the chat's object gets the view now, not
 		// at its next step, and tells a Claude Code run's hooks to fetch it
 		// (claude-feed.ts). A failed relay keeps its receipt for the step.
@@ -734,12 +761,20 @@ export function releaseQueuedComposerMessage(
 				scope.sessionId,
 				[outcome.send],
 			);
-			if (!started) throw new Error("That message could not be sent.");
+			if (!started) {
+				// Another turn started first (a wake, another send): the message is
+				// back in the queue, released, and goes with that turn's next step or
+				// end. The chat's state says so; it is not a failure.
+				const current = await publicSessionView(scope);
+				if (current.turnStatus === "running") return current;
+				throw new Error("That message could not be sent.");
+			}
 		}
 		return publicSessionView(scope);
 	});
 }
 
+/** Whether the message was still waiting and its text was replaced. */
 async function rewriteQueuedText(
 	scope: HarnessSessionScope,
 	messageId: string,
@@ -751,7 +786,8 @@ async function rewriteQueuedText(
 	if (!trimmed) throw new Error("Message text is required.");
 	const waiting = await queuedUserMessageItems(scope.sessionId);
 	const current = waiting.find((item) => item.id === messageId);
-	if (!current) throw new Error("That message was already delivered.");
+	// Already delivered: nothing to edit (the caller returns the current view).
+	if (!current) return false;
 	const {
 		queued: _queued,
 		released: _released,
@@ -772,7 +808,8 @@ async function rewriteQueuedText(
 			environmentSetup,
 		))
 	)
-		throw new Error("That message was already delivered.");
+		return false;
+	return true;
 }
 
 /**

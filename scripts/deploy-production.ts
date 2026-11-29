@@ -8,10 +8,15 @@ import {
 	codexRelaySettingNames,
 	codexRelaySettingsProblem,
 } from "../src/domain/codex-egress";
+import {
+	deriveTestSessionToken,
+	hashTestSessionToken,
+} from "../src/domain/test-account";
 import { acquireDeployLock } from "./deploy-lock";
 import {
 	IN_FLIGHT_WORK_NOTE,
 	productionDeploySteps,
+	rollbackDecision,
 	rollbackStep,
 	type ServingVersions,
 	servingVersions,
@@ -38,6 +43,11 @@ import {
 } from "./production-source";
 import { readRunningTurns, runningTurnsDecision } from "./running-turns-check";
 import { supabaseCertificate } from "./supabase-certificate";
+import {
+	DEFAULT_USER_SHORT_WINDOW_MICRO_USD,
+	DEFAULT_USER_WEEKLY_MICRO_USD,
+} from "./usage-allowance-defaults";
+import { liveWorkerBindingProblems } from "./worker-bindings-guard";
 
 /**
  * Production deploy for the edge executor and the web Worker. It refuses to
@@ -175,9 +185,9 @@ if (!/^\d+$/.test(secrets.GITHUB_APP_BOT_USER_ID))
 // Per-user rolling usage windows (micro-USD of VM cost); the deployment's
 // environment tunes them, these are the defaults.
 secrets.YTIMESY_USER_5H_MICRO_USD =
-	process.env.YTIMESY_USER_5H_MICRO_USD || "5000000";
+	process.env.YTIMESY_USER_5H_MICRO_USD || DEFAULT_USER_SHORT_WINDOW_MICRO_USD;
 secrets.YTIMESY_USER_WEEKLY_MICRO_USD =
-	process.env.YTIMESY_USER_WEEKLY_MICRO_USD || "25000000";
+	process.env.YTIMESY_USER_WEEKLY_MICRO_USD || DEFAULT_USER_WEEKLY_MICRO_USD;
 
 const database = new URL(secrets.DATABASE_URL);
 if (
@@ -259,6 +269,15 @@ secrets.PR_REPAIR_INGRESS_SECRET = derived(
 	"ytimesy:pr-repair-ingress:production:v1",
 );
 secrets.YTIMESY_REALTIME_SECRET = derived("ytimesy:realtime:production:v1");
+// The synthetic test account's capability (docs/testing-live.md): the Worker
+// keeps only the hash. Set YTIMESY_TEST_SESSION_TOKEN_VERSION to a new value
+// to revoke every copy of the token.
+secrets.YTIMESY_TEST_SESSION_TOKEN_SHA256 = hashTestSessionToken(
+	deriveTestSessionToken(
+		root,
+		process.env.YTIMESY_TEST_SESSION_TOKEN_VERSION || "1",
+	),
+);
 secrets.YTIMESY_GIT_PROXY_SECRET = secrets.GIT_PROXY_SECRET;
 // Background delivery and recovery address the same chat objects as inference.
 secrets.YTIMESY_REALTIME_URL = secrets.YTIMESY_GIT_PROXY_URL;
@@ -398,6 +417,32 @@ function deployedSecretNames(config: string[]): string[] {
 	}
 }
 
+// Who uploads the Workers: "alchemy" (the infra/alchemy Cloudflare stack,
+// through scripts/infra.ts), the default since production was adopted on
+// 2026-11-24: Cloudflare now refuses a wrangler upload of the edge, whose
+// Durable Objects the stack declares. YTIMESY_DEPLOY_ENGINE=wrangler keeps
+// the old path for development. docs/infrastructure-as-code.md has the rollout.
+const deployEngine =
+	process.env.YTIMESY_DEPLOY_ENGINE === "wrangler" ? "wrangler" : "alchemy";
+console.log(`Workers upload with ${deployEngine}.`);
+// Fail before the build, not after it, when the stack's package is missing.
+if (
+	deployEngine === "alchemy" &&
+	!existsSync(
+		join(
+			import.meta.dirname,
+			"..",
+			"infra",
+			"alchemy",
+			"node_modules",
+			"alchemy",
+		),
+	)
+)
+	throw new Error(
+		"Install the infra package first: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile",
+	);
+
 // One production deploy at a time (scripts/deploy-lock.ts).
 if (!preflightOnly) {
 	const releaseDeployLock = acquireDeployLock("production");
@@ -507,6 +552,9 @@ const workers = {
 	web: { config: WEB_CONFIG, previous: currentVersions(WEB_CONFIG) },
 };
 const deployedWorkers: (keyof typeof workers)[] = [];
+/** What each Worker served right after this deploy; a rollback is only safe while that is still live. */
+const deployedVersions: Partial<Record<keyof typeof workers, ServingVersions>> =
+	{};
 
 // Code and secrets go up together as one version per Worker, so new code
 // never boots without a setting it needs and each Worker restarts once.
@@ -517,19 +565,68 @@ try {
 	const webSecretsFile = join(secretsDirectory, "web.json");
 	await writeFile(edgeSecretsFile, JSON.stringify(secrets), { mode: 0o600 });
 	await writeFile(webSecretsFile, JSON.stringify(webSecrets), { mode: 0o600 });
-	// Masked like a stdin secret call: wrangler's error never shows a value.
-	for (const args of productionDeploySteps({
-		edgeConfig: EDGE_CONFIG,
-		webConfig: WEB_CONFIG,
-		edgeSecretsFile,
-		webSecretsFile,
-	})) {
-		run("pnpm", ["exec", "wrangler", ...args], { masked: true });
-		deployedWorkers.push(args.includes(edgeSecretsFile) ? "edge" : "web");
+	if (deployEngine === "alchemy") {
+		// The same files wrangler would upload (its dry run bundles the edge;
+		// the web was built above), uploaded by the infra/alchemy Cloudflare
+		// stack with the secrets as one version per Worker. scripts/infra.ts
+		// plans first and refuses any removal, replacement or lost binding.
+		run(
+			"pnpm",
+			[
+				"exec",
+				"wrangler",
+				"deploy",
+				"--dry-run",
+				"--outdir",
+				".ytimesy/edge-upload",
+				...EDGE_CONFIG,
+			],
+			{ masked: true },
+		);
+		const infraSecretsFile = join(secretsDirectory, "infra.json");
+		await writeFile(
+			infraSecretsFile,
+			JSON.stringify({ edge: secrets, web: webSecrets }),
+			{ mode: 0o600 },
+		);
+		run(
+			"node",
+			[
+				"--import",
+				"tsx",
+				"scripts/infra.ts",
+				"deploy",
+				"cloudflare",
+				"--stage",
+				"production",
+				"--prebuilt",
+				"--confirm-production",
+				"--secrets-file",
+				infraSecretsFile,
+				...(process.env.YTIMESY_INFRA_ADOPT === "1"
+					? ["--adopt-existing"]
+					: []),
+			],
+			{ masked: true },
+		);
+		deployedWorkers.push("edge", "web");
+	} else {
+		// Masked like a stdin secret call: wrangler's error never shows a value.
+		for (const args of productionDeploySteps({
+			edgeConfig: EDGE_CONFIG,
+			webConfig: WEB_CONFIG,
+			edgeSecretsFile,
+			webSecretsFile,
+		})) {
+			run("pnpm", ["exec", "wrangler", ...args], { masked: true });
+			deployedWorkers.push(args.includes(edgeSecretsFile) ? "edge" : "web");
+		}
 	}
 } finally {
 	await rm(secretsDirectory, { recursive: true, force: true });
 }
+for (const name of deployedWorkers)
+	deployedVersions[name] = currentVersions(workers[name].config);
 
 // Smoke check: each Worker answers with this build, retried for about a
 // minute while the new versions reach every location. Otherwise every Worker
@@ -554,6 +651,16 @@ const smokeProblems = await runSmokeChecks(
 	},
 	{ attempts: 7, delayMs: 10_000, log: (line) => console.log(line) },
 );
+// The Workers must still carry the bindings they cannot work without (the
+// Codex egress network); a deploy that dropped one is rolled back like a
+// failed smoke check (2026-11-25 incident review).
+const cloudflareToken =
+	process.env.CLOUDFLARE_API_TOKEN ?? process.env.CLOUDFLARE_DEPLOY_TOKEN;
+smokeProblems.push(
+	...(cloudflareToken
+		? await liveWorkerBindingProblems(cloudflareToken)
+		: ["No Cloudflare token to check the live Worker bindings."]),
+);
 if (smokeProblems.length) {
 	console.error(
 		`Production smoke check failed for build ${buildId}:\n- ${smokeProblems.join("\n- ")}`,
@@ -561,8 +668,20 @@ if (smokeProblems.length) {
 	const notRolledBack: string[] = [];
 	for (const name of [...deployedWorkers].reverse()) {
 		const { config, previous } = workers[name];
-		if (!previous.length) {
+		const decision = rollbackDecision({
+			deployed: deployedVersions[name] ?? [],
+			previous,
+			current: currentVersions(config),
+		});
+		if (decision === "no-previous") {
 			notRolledBack.push(`${name}: no earlier version to roll back to`);
+			continue;
+		}
+		if (decision === "already-previous") continue;
+		if (decision === "superseded") {
+			notRolledBack.push(
+				`${name}: another deploy replaced this one; left as it is (check which build is wanted, then redeploy main)`,
+			);
 			continue;
 		}
 		const step = rollbackStep(config, previous);
@@ -585,6 +704,24 @@ if (smokeProblems.length) {
 	process.exit(1);
 }
 console.log(`Production smoke check passed for build ${buildId}.`);
+
+// The turn box program goes out with the edge it talks to (boxes move to
+// it once their running turns finish; an unchanged program is the same
+// object and moves nobody). Bookkeeping-style: a failed publish is reported,
+// it does not undo the deploy, and the next deploy publishes again.
+try {
+	run("node", ["--import", "tsx", "scripts/publish-turn-box.ts"], {
+		masked: true,
+		env: {
+			CLOUDFLARE_API_TOKEN:
+				process.env.CLOUDFLARE_API_TOKEN ?? process.env.CLOUDFLARE_DEPLOY_TOKEN,
+		},
+	});
+} catch {
+	console.error(
+		"The turn box program was not published; boxes keep the previous one. Run node --import tsx scripts/publish-turn-box.ts.",
+	);
+}
 
 // What actually landed: every required name on each Worker.
 const missing = [

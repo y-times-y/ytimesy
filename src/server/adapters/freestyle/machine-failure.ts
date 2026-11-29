@@ -38,10 +38,12 @@ const NOT_RUNNING_IN_TIME =
  * on another host, so these count toward replacing it.
  */
 const HOST_CANNOT_RUN_VM =
-	/started but is not answering|server is at capacity/i;
+	/started but is not answering|server is at capacity|INFRASTRUCTURE_OVERLOADED|start capacity queue/i;
+/** The provider's start queue gave up on this VM (2026-11-28: 126 hits, starts recovered only after minutes). */
+const START_QUEUE_OVERLOAD = /INFRASTRUCTURE_OVERLOADED|start capacity queue/i;
 const LEASE_BUSY = /another operation is updating this machine/i;
 const QUOTA =
-	/LIMIT_EXCEEDED|limit of \d+ VMs|at its VM limit|allowance for vcpu_time|memory_time has been used|compute allowance/i;
+	/LIMIT_EXCEEDED|limit of \d+ VMs|at its VM limit|allowance for vcpu_time|memory_time has been used|compute allowance|workspace storage is nearly full/i;
 
 function chain(error: unknown): unknown[] {
 	const seen: unknown[] = [];
@@ -103,6 +105,24 @@ export function machineBudgetSpent(error: unknown): boolean {
 }
 
 /**
+ * Evidence, read from the VM's own data after a start that never ran, that
+ * its runtime cap is used up (the provider then accepts the start and never
+ * reports it running, so the error alone says only "did not become running").
+ * Returns text machineBudgetSpent recognises, or undefined.
+ */
+export function spentBudgetEvidence(data: {
+	readonly state?: string | null;
+	readonly totalRunSeconds?: number | null;
+	readonly maxRunTotalSeconds?: number | null;
+}): string | undefined {
+	if (data.totalRunSeconds == null || data.maxRunTotalSeconds == null) return;
+	if (data.state === "running") return;
+	return data.totalRunSeconds >= data.maxRunTotalSeconds
+		? `runtime budget is spent (${Math.floor(data.totalRunSeconds)} of ${data.maxRunTotalSeconds} s)`
+		: undefined;
+}
+
+/**
  * A failed start of an existing VM that is the VM's own (the provider never
  * brought it up: a 5xx/timeout, "did not become running"), not our account's
  * (capacity, usage allowance, quota, auth) and not a gone VM. Works on the
@@ -124,7 +144,9 @@ export function machineStartUnstartable(error: unknown): boolean {
 		// 2026-11-16: a chat stuck on "isn't responding" for hours, its VM's
 		// host full, because neither failure counted and it was never replaced.
 		HOST_CANNOT_RUN_VM.test(text) ||
-		/FreestyleApiError 5\d\d|PROVIDER_TIMEOUT/.test(detail)
+		// Any other provider-reported failure of the VM's own start (a 400/409/
+		// 410/422 body or a 5xx): a new VM may succeed. Auth and quota never.
+		/FreestyleApiError (?:4(?:00|09|10|22)|5\d\d)|PROVIDER_TIMEOUT/.test(detail)
 	);
 }
 
@@ -142,6 +164,8 @@ export function machineFailureRetryable(kind: MachineFailureKind) {
 /** Freestyle's x-request-id of recent failed responses, by method and path (bounded). */
 const failedRequestIds = new Map<string, string>();
 const FAILED_REQUEST_IDS_KEPT = 200;
+/** Retry-After (ms) the provider sent with its latest 429, by path. */
+const retryAfterMs = new Map<string, number>();
 
 function requestKey(path: string) {
 	return path.split("?")[0] ?? path;
@@ -156,6 +180,18 @@ export function requestIdRecordingFetch(transport: typeof fetch): typeof fetch {
 		const response = await transport(request, init);
 		if (!response.ok && response.status !== 202) {
 			const id = response.headers.get("x-request-id");
+			const retryAfter = Number(response.headers.get("retry-after"));
+			if (
+				response.status === 429 &&
+				Number.isFinite(retryAfter) &&
+				retryAfter > 0
+			) {
+				const url = new URL(
+					request instanceof Request ? request.url : String(request),
+				);
+				if (retryAfterMs.size > FAILED_REQUEST_IDS_KEPT) retryAfterMs.clear();
+				retryAfterMs.set(requestKey(url.pathname), retryAfter * 1000);
+			}
 			if (id) {
 				const url = new URL(
 					request instanceof Request ? request.url : String(request),
@@ -226,6 +262,123 @@ export function logMachineFailure(input: {
 }
 
 const MAX_STUCK_REPEATS = 1;
+const RATE_LIMIT_DELAY_CAP_MS = 60_000;
+
+/**
+ * How long to wait after a provider limit: the backoff step with up to 50%
+ * jitter (several chats hitting the limit together must not retry in step),
+ * or the provider's Retry-After when it sent a longer one, capped at a minute.
+ */
+export function rateLimitDelayMs(
+	baseMs: number,
+	retryAfter: number | undefined,
+	random: () => number = Math.random,
+): number {
+	const jittered = baseMs * (1 + random() * 0.5);
+	return Math.min(Math.max(jittered, retryAfter ?? 0), RATE_LIMIT_DELAY_CAP_MS);
+}
+
+/**
+ * Wait after a provider-capacity 429: the host is full, so every chat that
+ * hit it is waiting for the same thing. At least 5 s, then up to double that
+ * again as jitter so they do not return together, or the provider's
+ * Retry-After when longer; capped at a minute.
+ */
+export function capacityDelayMs(
+	baseMs: number,
+	retryAfter: number | undefined,
+	random: () => number = Math.random,
+): number {
+	const jittered = Math.max(baseMs, 5_000) * (1 + random());
+	return Math.min(Math.max(jittered, retryAfter ?? 0), RATE_LIMIT_DELAY_CAP_MS);
+}
+
+export type MachineRateLimitHit = {
+	readonly operation: string;
+	readonly slug?: string;
+	readonly attempt: number;
+	readonly status?: number;
+	readonly retryAfterMs?: number;
+	/** Which provider limit answered, read from the error text (see rateLimitClass). */
+	readonly limit?: RateLimitClass;
+};
+
+export type RateLimitClass =
+	| "running-vm-cap"
+	| "storage"
+	| "compute-allowance"
+	| "provider-capacity"
+	| "unspecified";
+
+/**
+ * Which Freestyle account limit a 429 LIMIT_EXCEEDED was (docs/limits.md 2a):
+ * the cap on VMs running at once (40 on Hobby), the storage cap, or the
+ * vCPU/memory time allowance. Before 2026-11-27 only the log line held it.
+ */
+export function rateLimitClass(detail: string): RateLimitClass {
+	// Not an account limit: the provider's hosts are full ("server is at
+	// capacity; try again shortly", 429 TOO_MANY_REQUESTS, 2026-11-26; and
+	// "infrastructure overloaded: VM start capacity queue wait expired", 429
+	// INFRASTRUCTURE_OVERLOADED on /start, all 126 hits of 2026-11-28).
+	if (
+		/at capacity|try again shortly|INFRASTRUCTURE_OVERLOADED|infrastructure overloaded|start capacity queue/i.test(
+			detail,
+		)
+	)
+		return "provider-capacity";
+	if (/limit of \d+ VMs|at its VM limit|concurrent|running VMs?/i.test(detail))
+		return "running-vm-cap";
+	if (/storage/i.test(detail)) return "storage";
+	if (/allowance|vcpu_time|memory_time/i.test(detail))
+		return "compute-allowance";
+	return "unspecified";
+}
+
+/**
+ * At most this many machine starts run at once in one isolate; a burst (a
+ * fork, writer subagents, a build) queues behind it instead of tripping the
+ * provider's account limit together. A start waits at most
+ * MACHINE_START_SLOT_WAIT_MS for a slot, then goes anyway (never a deadlock).
+ */
+export const MAX_CONCURRENT_MACHINE_STARTS = 4;
+const MACHINE_START_SLOT_WAIT_MS = 60_000;
+const startWaiters: Array<() => void> = [];
+let startsRunning = 0;
+
+export async function withMachineStartSlot<T>(
+	run: () => Promise<T>,
+	max = MAX_CONCURRENT_MACHINE_STARTS,
+	waitMs = MACHINE_START_SLOT_WAIT_MS,
+): Promise<T> {
+	if (startsRunning >= max) {
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(() => {
+				const at = startWaiters.indexOf(release);
+				if (at >= 0) startWaiters.splice(at, 1);
+				resolve();
+			}, waitMs);
+			const release = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			startWaiters.push(release);
+		});
+	}
+	startsRunning++;
+	try {
+		return await run();
+	} finally {
+		startsRunning--;
+		startWaiters.shift()?.();
+	}
+}
+
+function rateLimitedRetryAfter(error: unknown): number | undefined {
+	for (const link of chain(error))
+		if (link instanceof FreestyleApiError && link.path)
+			return retryAfterMs.get(requestKey(link.path));
+	return undefined;
+}
 
 /**
  * Backoff for a machine start that met a passing condition: about 90 s in
@@ -254,11 +407,12 @@ export async function resumableMachineStart<T>(
 	delaysMs: readonly number[] = MACHINE_START_RETRY_DELAYS_MS,
 	wait: (ms: number) => Promise<void> = (ms) =>
 		new Promise((resolve) => setTimeout(resolve, ms)),
+	onRateLimited?: (hit: MachineRateLimitHit) => void,
 ): Promise<T> {
 	let stuckRepeats = 0;
 	for (let attempt = 0; ; attempt++) {
 		try {
-			return await operation();
+			return await withMachineStartSlot(operation);
 		} catch (error) {
 			const kind = machineFailureKind(error);
 			// A machine that stayed stuck gets one more start, not the full
@@ -271,8 +425,50 @@ export async function resumableMachineStart<T>(
 				!stuckExhausted;
 			if (kind === "stuck" && willRetry) stuckRepeats++;
 			logMachineFailure({ ...context, error, attempt: attempt + 1, willRetry });
+			let delay = delaysMs[attempt] ?? 0;
+			if (kind === "rate-limited") {
+				const retryAfter = rateLimitedRetryAfter(error);
+				const limit = rateLimitClass(machineFailureDetail(error));
+				// One email-free line and one monitoring row per hit, whether or
+				// not the user ever sees anything.
+				console.warn("machine.rate_limited", {
+					operation: context.operation,
+					slug: context.slug,
+					attempt: attempt + 1,
+					retryAfterMs: retryAfter,
+					limit,
+					willRetry,
+					detail: machineFailureDetail(error),
+				});
+				try {
+					onRateLimited?.({
+						operation: context.operation,
+						slug: context.slug,
+						attempt: attempt + 1,
+						retryAfterMs: retryAfter,
+						limit,
+					});
+				} catch {
+					// Bookkeeping never blocks the start.
+				}
+				delay =
+					limit === "provider-capacity"
+						? capacityDelayMs(delay, retryAfter)
+						: rateLimitDelayMs(delay, retryAfter);
+			}
 			if (!willRetry) throw error;
-			await wait(delaysMs[attempt] ?? 0);
+			await wait(delay);
 		}
 	}
+}
+
+/** Whether a failed start was the provider's start queue giving up (a new VM may land on a freer host). */
+export function machineStartOverloaded(error: unknown): boolean {
+	const detail =
+		error && typeof error === "object"
+			? String((error as { detail?: unknown }).detail ?? "")
+			: "";
+	return START_QUEUE_OVERLOAD.test(
+		`${error instanceof Error ? error.message : ""} ${detail}`,
+	);
 }

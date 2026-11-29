@@ -101,6 +101,27 @@ describe("messages sent while a Claude Code run works", () => {
 });
 
 describe("leavesClaudeCodeRunning", () => {
+	it("lets Claude Code keep running when a deploy cut the step's connection first (2026-11-23)", () => {
+		expect(
+			leavesClaudeCodeRunning([
+				new Error("Network connection lost."),
+				undefined,
+			]),
+		).toBe(true);
+		const reset = Object.assign(new Error("read ECONNRESET"), {
+			code: "ECONNRESET",
+		});
+		expect(
+			leavesClaudeCodeRunning([
+				new TypeError("fetch failed", { cause: reset }),
+				undefined,
+			]),
+		).toBe(true);
+		expect(leavesClaudeCodeRunning([new Error("Model run cancelled")])).toBe(
+			false,
+		);
+	});
+
 	it("lets Claude Code keep running when a deploy reset the Durable Object", () => {
 		const reset = new Error(
 			"Durable Object reset because its code was updated.",
@@ -229,5 +250,19 @@ describe("claudeCodeBridgeToolSet", () => {
 		expect(
 			Object.keys(claudeCodeBridgeToolSet(tools, ["web_fetch"], true)).sort(),
 		).toEqual(["agent", "bash", "read", "run_code", "update_plan"]);
+	});
+});
+
+describe("claudeCodeDelegation", () => {
+	it("teaches the agent tools by their mcp names only when the run is offered them", async () => {
+		const { claudeCodeDelegation } = await import("./claude-code-turn");
+		const main = claudeCodeDelegation(["bash", "agent", "agent_send"], null);
+		expect(main).toContain("mcp__ytimesy__agent");
+		expect(main).toContain("one reader per file or question");
+		expect(main).toContain("one writer per part");
+		expect(main).not.toMatch(/sparingly|one at a time/i);
+		expect(claudeCodeDelegation(["bash"], null)).toBeUndefined();
+		const reader = claudeCodeDelegation(["agent"], "researcher") ?? "";
+		expect(reader).not.toContain("one writer per part");
 	});
 });

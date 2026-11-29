@@ -3,6 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	lastMemoryReview,
+	latestUserModelRoute,
 	memoryChat,
 	memoryChatsSince,
 	memoryProject,
@@ -337,4 +338,35 @@ it("records recalls by normalized text and reads when each line was last used", 
 	);
 	expect(counts.rows.map((row) => row.recall_count)).toEqual([2, 1]);
 	expect((await memoryRecalls("u2", ["Uses pnpm"])).since).toBeNull();
+});
+
+it("keeps memory jobs on a route they can use when the latest turn ran on Claude Code", async () => {
+	await db.exec(
+		"alter table api_turn add column connection_id uuid, add column connection_revision text not null default 'r', add column model_id text not null default 'm', add column settings jsonb",
+	);
+	const session = await chat({ items: [] });
+	const usable = randomUUID();
+	await db.query(
+		"update api_turn set connection_id=$1, connection_revision='rev', model_id='api-model', updated_at=now()-interval '2 hours' where session_id=$2",
+		[usable, session],
+	);
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state,updated_at,connection_id,connection_revision,model_id) values($1,$2,'u1','completed',now(),null,'claude-code:v1:{}','claude-sonnet-5-5')",
+		[randomUUID(), session],
+	);
+	const route = await latestUserModelRoute("u1");
+	expect(route?.connectionId).toBe(usable);
+	expect(route?.modelId).toBe("api-model");
+});
+
+it("has no route when every turn ran on Claude Code", async () => {
+	await db.exec(
+		"alter table api_turn add column connection_id uuid, add column connection_revision text not null default 'r', add column model_id text not null default 'm', add column settings jsonb",
+	);
+	const session = await chat({ items: [] });
+	await db.query(
+		"update api_turn set connection_revision='claude-code:v1:{}' where session_id=$1",
+		[session],
+	);
+	expect(await latestUserModelRoute("u1")).toBeNull();
 });

@@ -1,4 +1,6 @@
-"use client";
+import { trackAuthFunnel } from "#/features/auth/funnel";
+
+("use client");
 
 import { useAuth, useFetchOptions } from "@better-auth-ui/react";
 import { useEffect, useRef, useState } from "react";
@@ -24,7 +26,7 @@ type VerifyEmailProps = {
 };
 
 /** Seconds the resend button stays disabled to prevent spamming the endpoint. */
-const RESEND_COOLDOWN_SECONDS = 60;
+const RESEND_COOLDOWN_SECONDS = 30;
 const CODE_LENGTH = 6;
 
 /** What went wrong, in words, for the codes Better Auth answers with. */
@@ -34,6 +36,10 @@ function codeProblem(error: { code?: string; message?: string }) {
 			return "That code isn't right. Check the email and try again.";
 		case "OTP_EXPIRED":
 			return "That code has expired. Send a new one.";
+		case "EMAIL_SEND_FAILED":
+			return "We couldn't send the code. Please try again in a moment.";
+		case "TOO_MANY_REQUESTS":
+			return "Please wait a few seconds before asking for another code.";
 		case "TOO_MANY_ATTEMPTS":
 			return "Too many tries. Send a new code.";
 		default:
@@ -85,6 +91,7 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 		setError(null);
 		const result = await client.emailOtp.verifyEmail({ email, otp: value });
 		if (result.error) {
+			trackAuthFunnel("error", { error: result.error });
 			setError(codeProblem(result.error));
 			setCode("");
 			setChecking(false);
@@ -92,6 +99,7 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 			requestAnimationFrame(() => otp.current?.focus());
 			return;
 		}
+		trackAuthFunnel("verified");
 		sessionStorage.removeItem("better-auth-ui.verify-email");
 		// A full load, so the page starts with the new session.
 		window.location.assign(safeReturnTo(redirectTo));
@@ -114,9 +122,16 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 		resetFetchOptions();
 		setSending(false);
 		if (result.error) {
-			toast.error(codeProblem(result.error));
+			// Shown on the page, not only in a toast that disappears.
+			setError(
+				result.error.status === 429
+					? codeProblem({ code: "TOO_MANY_REQUESTS" })
+					: codeProblem(result.error),
+			);
 			return;
 		}
+		setError(null);
+		trackAuthFunnel("code_sent");
 		toast.success("We sent you a new code.");
 		setCooldown(RESEND_COOLDOWN_SECONDS);
 		setCode("");
@@ -126,7 +141,9 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 	return (
 		<Card className={cn("w-full max-w-sm", className)}>
 			<CardHeader>
-				<CardTitle className="text-xl font-semibold">Enter your code</CardTitle>
+				<CardTitle className="text-xl font-semibold">
+					Check your email
+				</CardTitle>
 			</CardHeader>
 
 			<CardContent>
@@ -181,14 +198,17 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 							onClick={() => void resend()}
 						>
 							{sending && <Spinner />}
-							{cooldown > 0
-								? `Send a new code in ${cooldown}s`
-								: "Send a new code"}
+							{cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}
 						</Button>
 					)}
 				</div>
 
 				<div className="mt-4 flex w-full flex-col items-center gap-3">
+					{email && (
+						<FieldDescription className="text-center">
+							Check your spam folder if it doesn't arrive within a minute.
+						</FieldDescription>
+					)}
 					{email && (
 						<FieldDescription className="text-center">
 							No code? If this address already has an account, we emailed you a

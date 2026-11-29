@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
-import { readBoundedRequestBody } from "../../domain/bounded-request-body";
+import {
+	readBoundedRequestBody,
+	readBoundedRequestBytes,
+} from "../../domain/bounded-request-body";
 import {
 	deviceRunnerId,
 	issueTurnBoxGrant,
@@ -31,8 +34,11 @@ import {
 	registerRequest,
 	reserveRequest,
 	TURN_BOX_API_PREFIX,
+	TURN_BOX_CLAIM_RECHECK_MS,
+	TURN_BOX_HANDOFF_HISTORY_BYTES,
 	TURN_BOX_MAX_BODY_BYTES,
 	TURN_BOX_MAX_HISTORY_BYTES,
+	TURN_BOX_MAX_INFLATED_BYTES,
 	TURN_BOX_PATHS,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
@@ -73,14 +79,29 @@ export interface TurnBoxEdgeOps {
 		boxId: string,
 		input: { capacity: number; running: number; version?: string },
 	): Promise<boolean>;
+	/**
+	 * Whether a box on a program other than `latest` may restart now: true for
+	 * only one such box at a time (the lowest id of those seen lately), so
+	 * the others keep claiming while it is away.
+	 */
+	restartApproved?(boxId: string, latest: string): Promise<boolean>;
 	claim(perUserLimit?: number): Promise<ApiTurn | null>;
 	releaseClaim(turnId: string, leaseId: string): Promise<void>;
+	/**
+	 * A claimed turn too long for a box goes back to the queue for its chat's
+	 * Durable Object (its admission sweep starts it).
+	 */
+	handToObject?(turn: ApiTurn): Promise<void>;
+	/** Tells the chat's object a turn started on a box (Y² and the user's hub hear it). */
+	noteStarted?(turn: ApiTurn): Promise<void>;
 	/**
 	 * The turn the grant names while it is running under the grant's lease
 	 * (id, lease_id, state='running'), and only if it is the grant's user's
 	 * chat; null otherwise.
 	 */
 	loadOwned(grant: TurnBoxGrant): Promise<ApiTurn | null>;
+	/** loadOwned without the messages and items (a socket's renewal and progress). */
+	loadOwnedIdentity?(grant: TurnBoxGrant): Promise<ApiTurn | null>;
 	renew(turn: ApiTurn): Promise<boolean>;
 	checkpoint(
 		turn: ApiTurn,
@@ -145,6 +166,8 @@ export type TurnBoxEdgeDeps = {
 	/** The box program to download (a short-lived link and its checksum); absent: none is served. */
 	readonly bundle?: () => Promise<TurnBoxBundle | null>;
 	readonly upstream?: typeof fetch;
+	/** Test hook: the pause between a long-polled claim's looks at the queue. */
+	readonly sleep?: (ms: number) => Promise<void>;
 	readonly now?: () => number;
 	readonly log?: (message: string, detail: Record<string, unknown>) => void;
 };
@@ -384,18 +407,29 @@ export async function routeTurnBoxEdge(
 				const { refreshIdentity, ...heartbeat } = input.data;
 				if (!(await deps.ops.register(identity.boxId, heartbeat)))
 					return refuse("forbidden", 403);
-				if (!refreshIdentity) return json({ ok: true });
+				const latest = await latestBoxVersion(deps, now());
+				const extra: { latestVersion?: string; restartApproved?: boolean } =
+					latest ? { latestVersion: latest } : {};
+				if (latest && heartbeat.version && heartbeat.version !== latest) {
+					// Bookkeeping never blocks: without an answer the box restarts as before.
+					const approved = await deps.ops
+						.restartApproved?.(identity.boxId, latest)
+						.catch(() => undefined);
+					if (approved !== undefined) extra.restartApproved = approved;
+				}
+				if (!refreshIdentity) return json({ ok: true, ...extra });
 				const signingTime = now();
 				const remaining = identity.expiresAt - signingTime;
 				if (remaining <= 0) return refuse("unauthorized", 401);
-				if (remaining > TURN_BOX_IDENTITY_REFRESH_MS) return json({ ok: true });
+				if (remaining > TURN_BOX_IDENTITY_REFRESH_MS)
+					return json({ ok: true, ...extra });
 				const replacement = await issueTurnBoxIdentity(
 					deps.privateKey,
 					{ boxId: identity.boxId },
 					signingTime,
 				);
 				return Response.json(
-					{ ok: true, identity: replacement },
+					{ ok: true, identity: replacement, ...extra },
 					{ headers: { "cache-control": "no-store" } },
 				);
 			}
@@ -417,7 +451,16 @@ export async function routeTurnBoxEdge(
 				return refuse("unauthorized", 401);
 			if (!(await deps.ops.boxActive(identity.boxId)))
 				return refuse("forbidden", 403);
-			const turn = await deps.ops.claim(input.data.perUserLimit);
+			let turn = await deps.ops.claim(input.data.perUserLimit);
+			// A long poll: look again until something is queued or the wait ends.
+			const waits = Math.floor(
+				(input.data.waitMs ?? 0) / TURN_BOX_CLAIM_RECHECK_MS,
+			);
+			for (let wait = 0; !turn && wait < waits; wait++) {
+				await (deps.sleep ?? sleepFor)(TURN_BOX_CLAIM_RECHECK_MS);
+				if (request.signal?.aborted) break;
+				turn = await deps.ops.claim(input.data.perUserLimit);
+			}
 			if (!turn) return new Response(null, { status: 204 });
 			const leaseId = turn.lease_id;
 			if (
@@ -427,6 +470,23 @@ export async function routeTurnBoxEdge(
 				// Not enabled for this user: back to the queue, not a stranded turn.
 				if (leaseId)
 					await deps.ops.releaseClaim(turn.id, leaseId).catch(() => undefined);
+				return new Response(null, { status: 204 });
+			}
+			// A chat whose history is near what a box may be sent runs in its
+			// object instead (which holds it already), never stranded on a box.
+			// A box claim counts the history in the database (history_bytes) and
+			// carries none of it; a claim that does carry it is measured here.
+			const historyBytes =
+				turn.history_bytes ??
+				JSON.stringify({ m: turn.messages ?? [], i: turn.items ?? [] }).length;
+			if (
+				deps.ops.handToObject &&
+				historyBytes > TURN_BOX_HANDOFF_HISTORY_BYTES
+			) {
+				console.info("Turn too long for a box; handed to its chat's object.", {
+					turnId: turn.id,
+				});
+				await deps.ops.handToObject(turn).catch(() => undefined);
 				return new Response(null, { status: 204 });
 			}
 			const grant = await issueTurnBoxGrant(
@@ -441,6 +501,7 @@ export async function routeTurnBoxEdge(
 				now(),
 			);
 			const verified = await verifyTurnBoxGrant(deps.publicKey, grant, now());
+			await deps.ops.noteStarted?.(turn).catch(() => undefined);
 			return json({
 				turn: identityOf(turn, leaseId),
 				grant,
@@ -523,11 +584,38 @@ export async function routeTurnBoxEdge(
 	try {
 		// The lease check every endpoint starts with: the turn must be running
 		// under exactly the grant's lease and belong to the grant's user and chat.
-		const turn = await deps.ops.loadOwned(grant);
+		// Every endpoint but `history` needs only who the turn is, never its
+		// messages and items (megabytes on a long chat, up to 8 MB for the Y²
+		// chat): read whole they held the edge's two database connections for
+		// seconds and a renewal waited past its timeout (2026-11-24: two turns
+		// died on it), and a renewal every 15 s read the whole row from Postgres
+		// each time (4.2 GB on 2026-11-23, 3.4 GB on 2026-11-24). Columns each
+		// handler uses, all in the identity row:
+		//   renew, cancel          id, lease_id, user_id, session_id
+		//   reserve                (grant only)
+		//   checkpoint, progress   id, lease_id, user_id, session_id (the writers
+		//                          send what they write; planItemsWrite reads
+		//                          turn.items only for a row with items_from,
+		//                          which only the chat object's rows have)
+		//   finalize               the same plus model_id; a helper checker's
+		//                          report reads the final messages the box sends
+		//   port, vm routes        id, lease_id, user_id, session_id, settings
+		//   history                the whole row: its answer is the history
+		const light = path !== TURN_BOX_PATHS.history && deps.ops.loadOwnedIdentity;
+		// A renewal and a port also check the box (or device) is not revoked: that read
+		// needs only the grant, so it goes beside the lease check (one database
+		// round trip less on every port call; answered after it, as before).
+		const checksBox =
+			path === TURN_BOX_PATHS.renew || path === TURN_BOX_PATHS.port;
+		const boxActive = checksBox ? runnerActive(grant) : undefined;
+		boxActive?.catch(() => {});
+		const turn = await (light
+			? deps.ops.loadOwnedIdentity?.(grant)
+			: deps.ops.loadOwned(grant));
 		if (!turn) return refuse("lease-lost", 409);
 
 		if (path === TURN_BOX_PATHS.renew) {
-			if (!(await runnerActive(grant))) return refuse("forbidden", 403);
+			if (!(await boxActive)) return refuse("forbidden", 403);
 			const renewed = await deps.ops.renew(turn);
 			if (!renewed)
 				return json({
@@ -541,7 +629,20 @@ export async function routeTurnBoxEdge(
 				grant.expiresAt - now() < TURN_BOX_GRANT_REFRESH_MS &&
 				deps.replay.consume(`grant:${grant.nonce}`, grant.expiresAt, now())
 			) {
-				const next = await issueTurnBoxGrant(deps.privateKey, grant, now());
+				// A fresh lifetime: passing the old grant whole copied its expiry,
+				// so a "replacement" died with it and every box turn longer than
+				// ten minutes lost its grant (Nov 23).
+				const next = await issueTurnBoxGrant(
+					deps.privateKey,
+					{
+						userId: grant.userId,
+						sessionId: grant.sessionId,
+						turnId: grant.turnId,
+						leaseId: grant.leaseId,
+						boxId: grant.boxId,
+					},
+					now(),
+				);
 				const parsed = await verifyTurnBoxGrant(deps.publicKey, next, now());
 				if (parsed)
 					replacement = { grant: next, grantExpiresAt: parsed.expiresAt };
@@ -561,7 +662,7 @@ export async function routeTurnBoxEdge(
 		}
 		if (path === TURN_BOX_PATHS.port) {
 			// A revoked box or device reaches nothing, whatever lease it still holds.
-			if (!(await runnerActive(grant))) return refuse("forbidden", 403);
+			if (!(await boxActive)) return refuse("forbidden", 403);
 			const call = portRequest.safeParse(body);
 			if (!call.success || !Object.hasOwn(boxPortArgs, call.data.op))
 				return refuse("bad-request", 400);
@@ -577,10 +678,15 @@ export async function routeTurnBoxEdge(
 				if (error instanceof ApiTurnCancelled)
 					return json({ ok: false, reason: "cancelled" }, 409);
 				if (error instanceof TurnBoxPortForbidden) {
-					// Which check refused it (an op and a field name, never a value).
-					log("Turn port refused.", {
-						op,
-						scope: error.message.slice(0, 120),
+					// Which check refused (an op name, never a value).
+					log("Turn box port refused.", {
+						op: opOf(body),
+						check: error.message.slice(0, 120),
+						stack: (error.stack ?? "")
+							.split("\n")
+							.slice(1, 4)
+							.join(" | ")
+							.slice(0, 400),
 					});
 					return refuse("forbidden", 403);
 				}
@@ -610,7 +716,11 @@ export async function routeTurnBoxEdge(
 					"content-encoding": "gzip",
 					"cache-control": "no-store",
 				},
-			});
+				// The body is already gzip: without "manual" the Workers runtime
+				// compresses it again for the content-encoding header, and the
+				// box, decoding one layer, reads gzip bytes as JSON.
+				encodeBody: "manual",
+			} as ResponseInit);
 		}
 		if (path === TURN_BOX_PATHS.reserve) {
 			const input = reserveRequest.safeParse(body);
@@ -663,15 +773,24 @@ export async function routeTurnBoxEdge(
 			throw error;
 		}
 	} catch (error) {
+		// Why, never a value: the error's name and message, cut short.
 		log("Turn box edge request failed.", {
 			path,
-			error:
-				error instanceof Error
-					? `${error.name}: ${error.message.slice(0, 200)}`
-					: typeof error,
+			...(path === TURN_BOX_PATHS.port && opOf(body) ? { op: opOf(body) } : {}),
+			name: error instanceof Error ? error.name : typeof error,
+			message: error instanceof Error ? error.message.slice(0, 300) : "",
 		});
 		return refuse("unavailable", 503);
 	}
+}
+
+function opOf(body: unknown) {
+	const op = (body as { op?: unknown } | null)?.op;
+	const inner = (body as { args?: { op?: unknown; dep?: unknown } } | null)
+		?.args;
+	return typeof op === "string"
+		? `${op}${typeof inner?.op === "string" ? `:${inner.op}` : ""}${typeof inner?.dep === "string" ? `:${inner.dep}` : ""}`
+		: undefined;
 }
 
 function identityOf(turn: ApiTurn, leaseId: string): TurnBoxTurnIdentity {
@@ -696,12 +815,60 @@ export function versionOf(turn: ApiTurn) {
 	return typeof value === "string" ? value : "0";
 }
 
-/** The JSON body, `{}` when empty, or undefined when it is over the limit. */
+/**
+ * The JSON body, `{}` when empty, or undefined when it is over the limit. A
+ * box gzips a large one (a long chat's history): the compressed body is held
+ * to the usual limit and what it inflates to, to a larger one.
+ */
 async function readJson(request: Request): Promise<unknown> {
 	try {
-		const text = await readBoundedRequestBody(request, TURN_BOX_MAX_BODY_BYTES);
+		const text =
+			request.headers.get("content-encoding") === "gzip"
+				? new TextDecoder("utf-8", { fatal: true }).decode(
+						await readBoundedRequestBytes(
+							{
+								body: new Blob([
+									(await readBoundedRequestBytes(
+										request,
+										TURN_BOX_MAX_BODY_BYTES,
+									)) as BlobPart,
+								])
+									.stream()
+									.pipeThrough(new DecompressionStream("gzip")),
+							},
+							TURN_BOX_MAX_INFLATED_BYTES,
+						),
+					)
+				: await readBoundedRequestBody(request, TURN_BOX_MAX_BODY_BYTES);
 		return text ? JSON.parse(text) : {};
 	} catch (error) {
 		return error instanceof SyntaxError ? null : undefined;
 	}
+}
+
+const sleepFor = (ms: number) =>
+	new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The published program's version, read at most once a minute per isolate (plain data, no I/O kept). */
+let latestBox: { version: string | null; at: number } | null = null;
+const LATEST_BOX_TTL_MS = 60_000;
+
+async function latestBoxVersion(
+	deps: Pick<TurnBoxEdgeDeps, "bundle">,
+	at: number,
+): Promise<string | null> {
+	if (!deps.bundle) return null;
+	if (latestBox && at - latestBox.at < LATEST_BOX_TTL_MS)
+		return latestBox.version;
+	const version = await deps
+		.bundle()
+		.then((bundle) => bundle?.version ?? null)
+		.catch(() => latestBox?.version ?? null);
+	latestBox = { version, at };
+	return version;
+}
+
+/** Tests only. */
+export function forgetLatestBoxVersionForTests() {
+	latestBox = null;
 }

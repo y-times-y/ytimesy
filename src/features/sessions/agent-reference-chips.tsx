@@ -21,8 +21,10 @@ import {
 	type EventKind,
 	type IssueReference,
 	type PullRequestReference,
+	referenceKey,
 	threadReference,
 } from "./agent-references";
+import { type ReferenceRepository, useReferenceKind } from "./reference-kind";
 
 /**
  * What the workspace tells the chips: the project's repository (a bare
@@ -33,6 +35,8 @@ export type ReferenceContextValue = {
 	readonly defaultRepository?: string | null;
 	/** Lowercase "owner/repo#12" keys of the project's pull requests. */
 	readonly pullRequests?: ReadonlySet<string>;
+	/** Lowercase "owner/repo" to the ids a type lookup needs, for the project's repositories. */
+	readonly repositories?: ReadonlyMap<string, ReferenceRepository>;
 	readonly threads?: ThreadDirectory;
 };
 export const ReferenceContext = createContext<ReferenceContextValue | null>(
@@ -42,7 +46,8 @@ export const ReferenceContext = createContext<ReferenceContextValue | null>(
 /** Fired by a pull request or issue chip; a listener that opens it in the app sets `handled`. */
 export const OPEN_REFERENCE_EVENT = "ytimesy:open-reference";
 export type OpenReferenceDetail = {
-	readonly kind: "pull-request" | "issue";
+	/** "number": a bare `#12` whose type the workspace looks up. */
+	readonly kind: "pull-request" | "issue" | "number";
 	readonly owner: string;
 	readonly repo: string;
 	readonly number: number;
@@ -62,7 +67,7 @@ function openReferenceInApp(event: MouseEvent) {
 	)
 		return;
 	const chip = event.target.closest(
-		'a[data-reference="pull-request"], a[data-reference="issue"]',
+		'a[data-reference="pull-request"], a[data-reference="issue"], a[data-reference="number"]',
 	);
 	const match = /^([^/\s]+)\/([^#\s]+)#(\d+)$/.exec(
 		chip?.getAttribute("data-ref") ?? "",
@@ -72,7 +77,9 @@ function openReferenceInApp(event: MouseEvent) {
 		kind:
 			chip.getAttribute("data-reference") === "issue"
 				? "issue"
-				: "pull-request",
+				: chip.getAttribute("data-reference") === "number"
+					? "number"
+					: "pull-request",
 		owner: match[1] ?? "",
 		repo: match[2] ?? "",
 		number: Number(match[3]),
@@ -119,6 +126,13 @@ if (typeof document !== "undefined") {
 	document.addEventListener("click", openReferenceInApp);
 }
 
+/** The plain text of a chip's title (a string, or the strings of a reply's link text); "" when it has none. */
+export function titleText(node: ReactNode): string {
+	if (typeof node === "string" || typeof node === "number") return String(node);
+	if (Array.isArray(node)) return node.map(titleText).join("");
+	return "";
+}
+
 /** A thread of this project, by its title and its short label; opens it. */
 export function ThreadChip({
 	id,
@@ -133,11 +147,14 @@ export function ThreadChip({
 	/** "ytimesy-12": the thread's name in the project. */
 	label?: string;
 }) {
+	// The title may be cut to fit a narrow bubble: the whole of it is the tooltip.
+	const full = titleText(title);
 	return (
 		<a
 			className="reference-chip"
 			data-reference="thread"
 			href={`/thread/${id}`}
+			title={[label, full].filter(Boolean).join(" · ") || undefined}
 			style={
 				{ "--thread-color": threadColor({ id, threadNumber }) } as CSSProperties
 			}
@@ -253,6 +270,100 @@ export function IssueChip({
 				</span>
 			</a>
 			<GitHubLink url={issue.url} name={display} />
+		</span>
+	);
+}
+
+/**
+ * A bare `#12` (or `owner/repo#12`): an issue or a pull request, GitHub
+ * does not say which from the number. A pull request the project lists is
+ * known at once; any other number in the project's repositories is looked up
+ * once (reference-kind.ts). Until then, and for a repository the workspace
+ * cannot read, the chip is neutral: the number with no issue or PR icon.
+ */
+export function NumberChip({
+	number,
+	label,
+}: {
+	number: IssueReference;
+	label?: ReactNode;
+}) {
+	const context = useContext(ReferenceContext);
+	const key = referenceKey(number);
+	if (context?.pullRequests?.has(key))
+		return (
+			<PullRequestChip
+				pullRequest={{
+					...number,
+					url: `https://github.com/${number.owner}/${number.repo}/pull/${number.number}`,
+				}}
+				label={label}
+			/>
+		);
+	const repository = context?.repositories?.get(
+		`${number.owner}/${number.repo}`.toLowerCase(),
+	);
+	return repository ? (
+		<LookedUpChip number={number} repository={repository} label={label} />
+	) : (
+		<NeutralNumberChip number={number} label={label} />
+	);
+}
+
+function LookedUpChip({
+	number,
+	repository,
+	label,
+}: {
+	number: IssueReference;
+	repository: ReferenceRepository;
+	label?: ReactNode;
+}) {
+	const kind = useReferenceKind(
+		referenceKey(number),
+		repository,
+		number.number,
+	);
+	if (kind === "pull-request")
+		return (
+			<PullRequestChip
+				pullRequest={{
+					...number,
+					url: `https://github.com/${number.owner}/${number.repo}/pull/${number.number}`,
+				}}
+				label={label}
+			/>
+		);
+	if (kind === "issue") return <IssueChip issue={number} label={label} />;
+	return <NeutralNumberChip number={number} label={label} />;
+}
+
+/** A number not yet known to be an issue or a pull request: no icon; a click opens it in the app once its type is read, else GitHub. */
+function NeutralNumberChip({
+	number,
+	label,
+}: {
+	number: IssueReference;
+	label?: ReactNode;
+}) {
+	const context = useContext(ReferenceContext);
+	const name = `${number.owner}/${number.repo}#${number.number}`;
+	return (
+		<span className="reference-chip-group">
+			<a
+				className="reference-chip"
+				data-reference="number"
+				data-ref={name}
+				href={number.url}
+				title={name}
+				target="_blank"
+				rel="noopener noreferrer"
+			>
+				<span className="reference-chip-label">
+					{label ?? numberLabel(number, context?.defaultRepository)}
+				</span>
+			</a>
+			<GitHubLink url={number.url} name={name} />
 		</span>
 	);
 }

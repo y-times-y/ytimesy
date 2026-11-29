@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+	CoordinationFailure,
+	TURN_COORDINATION_RENEW_EVERY_MS,
+} from "#/domain/conversation-turn-control";
 import { boxPortOps, TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
 import { TurnBoxEdgeClient, TurnBoxLeaseLost } from "./turn-box-client";
-import { BOX_PORTS_UNAVAILABLE, boxTurnPorts } from "./turn-box-ports";
+import {
+	BOX_PORTS_UNAVAILABLE,
+	boxTurnPorts,
+	COORDINATION_PORT_ATTEMPTS,
+} from "./turn-box-ports";
 import { TurnPortUnavailable } from "./turn-ports";
 import { localTurnPorts } from "./turn-ports-local";
 
@@ -41,7 +49,115 @@ async function setup() {
 	return { edge, client, session, ports, requests, served };
 }
 
+const realSetTimeout = globalThis.setTimeout;
+/** Advances fake time in slices, letting the real signing and answering of a request finish between them. */
+async function advanceInSlices(totalMs: number, sliceMs = 250) {
+	for (let elapsed = 0; elapsed < totalMs; elapsed += sliceMs) {
+		await vi.advanceTimersByTimeAsync(sliceMs);
+		await new Promise((resolve) => realSetTimeout(resolve, 8));
+	}
+}
+
 describe("boxTurnPorts over the edge's port endpoint", () => {
+	it("repeats a lock call that timed out, so one slow answer never ends a turn (2026-11-24: two turns died on a single timeout)", async () => {
+		const { ports, edge } = await setup();
+		let calls = 0;
+		(edge.state.ports as Record<string, unknown>).coordinateTurn = () =>
+			++calls < 3 ? new Promise(() => {}) : true;
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		try {
+			const renewed = ports.coordinateConversationTurn("renew", {
+				userId: USER,
+				sessionId: SESSION,
+				turnId: TURN,
+				leaseId: "l",
+			});
+			renewed.catch(() => {});
+			await advanceInSlices(30_000);
+			expect(await renewed).toBe(true);
+			expect(calls).toBe(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("gives up a lock call that never answers, as a retryable failure, still inside the 30 s lease", async () => {
+		const { ports, edge } = await setup();
+		(edge.state.ports as Record<string, unknown>).coordinateTurn = () =>
+			new Promise(() => {});
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		try {
+			const started = Date.now();
+			const call = ports
+				.coordinateConversationTurn("renew", {
+					userId: USER,
+					sessionId: SESSION,
+					turnId: TURN,
+					leaseId: "l",
+				})
+				.catch((error: unknown) => error);
+			await advanceInSlices(30_000);
+			const failure = await call;
+			expect(failure).toBeInstanceOf(CoordinationFailure);
+			expect((failure as CoordinationFailure).retryable).toBe(true);
+			expect((failure as CoordinationFailure).attempts).toBe(
+				COORDINATION_PORT_ATTEMPTS,
+			);
+			void started;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reports an edge error on the chat's lock as a retryable coordination failure (2026-11-21: a box turn failed on its 503)", async () => {
+		const { ports, edge } = await setup();
+		(edge.state.ports as Record<string, unknown>).coordinateTurn = () => {
+			throw new Error("the chat's object is restarting");
+		};
+		const failure = await ports
+			.coordinateConversationTurn("acquire", {
+				userId: USER,
+				sessionId: SESSION,
+				turnId: TURN,
+				leaseId: "l",
+			})
+			.catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(CoordinationFailure);
+		expect((failure as CoordinationFailure).retryable).toBe(true);
+	});
+
+	it("a later step's acquire renews the chat's coordination lease once half a renewal period has passed (short steps once let it lapse)", async () => {
+		const { ports, served } = await setup();
+		const seen = served("coordinateTurn", true);
+		const control = {
+			userId: USER,
+			sessionId: SESSION,
+			turnId: TURN,
+			leaseId: "l",
+		};
+		let now = Date.parse("2026-11-22T04:48:00Z");
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+		try {
+			expect(await ports.coordinateConversationTurn("acquire", control)).toBe(
+				true,
+			);
+			now += TURN_COORDINATION_RENEW_EVERY_MS / 2 - 1_000;
+			expect(await ports.coordinateConversationTurn("acquire", control)).toBe(
+				true,
+			);
+			now += 2_000;
+			expect(await ports.coordinateConversationTurn("acquire", control)).toBe(
+				true,
+			);
+			expect(seen.mock.calls.map(([args]) => args)).toEqual([
+				{ action: "acquire" },
+				{ action: "renew" },
+			]);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("serves each read and write through one lease-checked endpoint, never sending the user or turn", async () => {
 		const { ports, served, requests } = await setup();
 		const cases: [string, () => Promise<unknown>, unknown, unknown][] = [
@@ -70,10 +186,31 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				null,
 			],
 			[
-				"savedCanvasRevision",
-				() => ports.savedCanvasRevision(SESSION, "Pricing page"),
-				{ title: "Pricing page" },
-				2,
+				"peerThread",
+				() =>
+					ports.peerThreadRead({
+						userId: USER,
+						projectId: "p1",
+						selfId: SESSION,
+						id: "t2",
+					}),
+				{ id: "t2" },
+				"Thread text",
+			],
+			[
+				"peerSend",
+				() =>
+					ports.peerThreadSend({
+						userId: USER,
+						projectId: "p1",
+						selfId: SESSION,
+						id: "t2",
+						text: "hi",
+						mode: "queue",
+						turnId: "turn-1",
+					}),
+				{ id: "t2", text: "hi", mode: "queue" },
+				"Sent",
 			],
 			[
 				"modelConnection",
@@ -203,6 +340,36 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			],
 			["codexAuth", () => ports.hasManagedCodexAuth(USER), {}, true],
 			[
+				"subscriptionAccount",
+				() =>
+					(
+						ports.subscriptionAccounts as NonNullable<
+							typeof ports.subscriptionAccounts
+						>
+					).prepare("codex", {
+						id: "turn-1",
+						user_id: USER,
+						session_id: SESSION,
+					}),
+				{ action: "prepare", provider: "codex" },
+				null,
+			],
+			[
+				"subscriptionAccount",
+				() =>
+					(
+						ports.subscriptionAccounts as NonNullable<
+							typeof ports.subscriptionAccounts
+						>
+					).rotate("claude", { user_id: USER }, 1_800_000_000_000),
+				{
+					action: "rotate",
+					provider: "claude",
+					reportedResetAt: 1_800_000_000_000,
+				},
+				{ kind: "none" },
+			],
+			[
 				"commitTurn",
 				() => ports.commitSessionTurn({} as never, []),
 				{ items: [] },
@@ -264,6 +431,21 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						"mcpCall",
 						// Memory: turn-box-memory-port.test.ts and box-turn-e2e.test.ts.
 						"memory",
+						// Tools the edge runs whole: turn-box-tool-port.test.ts and box-turn-e2e.test.ts.
+						"remoteTool",
+						"pushNotices",
+						"commandReceipt",
+						"canvasRevision",
+						// Plain git on the VM: turn-box-machine-git-port.test.ts.
+						"machineGit",
+						// Y² and helpers: turn-box-y-squared-port.test.ts, turn-box-helper-port.test.ts, box-turn-e2e.test.ts.
+						"ySquared",
+						"helperStep",
+						"helperMemory",
+						// Failover: box-turn-e2e.test.ts ("model failover on a box").
+						"planFailover",
+						// Claude Code on a box: turn-box-claude-port.test.ts and box-claude-turn-e2e.test.ts.
+						"claude",
 					].includes(op),
 			),
 		).toEqual([]);

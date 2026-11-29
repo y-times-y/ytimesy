@@ -1,0 +1,12 @@
+# Inline artifacts
+
+A reply can hold rich cards: a fenced block whose language is `artifact` and whose body is one JSON object (stat, bar, line, table, timeline, checklist, a tabbed dashboard of those, or an `html` card). Code: `src/domain/artifact.ts` (schema, limits, streaming parse, SVG export, instructions), `src/features/artifacts/` (card, CSS, PNG copy/download), the `code` branch of `agent-markdown-renderer.tsx`.
+
+- **Persisted** as ordinary message text: nothing new to store, no tool, no Durable Object, no machine. Every runner can write one.
+- **Taught** by `artifactInstructions()` in the box turn prompts (`agent-turn-instructions.ts`, both shapes), the Claude Code runner prompt (not read-only helpers) and Y² (`ySquaredInstructions`, default for table-like or numeric content and digests of more than about 4 threads; see docs/y.md "Visuals").
+- **Safe**: typed JSON validated by one zod schema (unknown fields dropped, text stripped of control and bidi characters and truncated, lists cut to limits: 8 stats, 6 series, 200 points, 12 columns, 200 rows, 6 tabs, 24 items, 64 KB typed, 200 KB html). React draws the SVG and text, so model text is never markup. An `html` card runs only in a sandboxed frame (`sandbox="allow-scripts"`, opaque origin, offline CSP). Never `allow-same-origin`.
+- **Streaming**: JSON that has not closed yet is a placeholder while the reply streams; a settled block that is not valid shows as code. A card that throws falls back to code (`ArtifactBoundary`).
+- **Settled replies** with an artifact are drawn by the live renderer, not adopted from server HTML (`settledMarkdownAdoptable`), so tabs work.
+- **Artifacts and canvases are separate (2026-11-29).** An artifact stays inline in its message: no Expand, no canvas panel, no link to the `canvas` tool. It is readable in place (cells wrap; a wide table scrolls; under 440 px rows stack as labelled cards), **Copy as text** (tables tab-separated, `artifactText`) and **Download as image** (the static SVG as a 2x PNG, text wrapped). Agent guidance carries one rule (`ARTIFACT_VS_CANVAS`, in the Artifacts and Canvas instructions and the canvas tool description).
+- **Fence tolerance**: a block with its JSON on the tag line (and even the closing fence on that line) is rewritten into a normal fence before rendering (`normalizeArtifactFences`); an invalid block shows a one-line note above its source as code, never an empty card.
+- Not built: a separate `artifact` tool, the per-message cap of 8, a light theme (the app has none).

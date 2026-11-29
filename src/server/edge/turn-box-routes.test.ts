@@ -5,9 +5,16 @@ import {
 	TURN_BOX_IDENTITY_TTL_MS,
 	verifyTurnBoxIdentity,
 } from "../../domain/turn-box-grant";
-import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
+import {
+	TURN_BOX_HANDOFF_HISTORY_BYTES,
+	TURN_BOX_MAX_HISTORY_BYTES,
+	TURN_BOX_PATHS,
+} from "../../domain/turn-box-protocol";
 import { FAKE_TURN, fakeEdge } from "./turn-box-fake-edge";
-import { turnBoxEdgeConfig } from "./turn-box-routes";
+import {
+	forgetLatestBoxVersionForTests,
+	turnBoxEdgeConfig,
+} from "./turn-box-routes";
 import { answerTurnBoxSocketMessage } from "./turn-box-socket";
 
 describe("runner identity renewal", () => {
@@ -129,7 +136,9 @@ describe("turn box edge: lease and user checks", () => {
 			});
 			expect((await post(edge, path, otherChat, body)).status).toBe(409);
 			expect(
-				edge.calls.filter((call) => !["loadOwned"].includes(call)),
+				edge.calls.filter(
+					(call) => !["loadOwned", "loadOwnedIdentity"].includes(call),
+				),
 			).toEqual([]);
 			expect((await post(edge, path, "ytbg1.forged.sig", body)).status).toBe(
 				401,
@@ -141,12 +150,68 @@ describe("turn box edge: lease and user checks", () => {
 		});
 	}
 
+	it("a port call and a renewal check the box beside the lease (one round trip), and still answer lease loss first", async () => {
+		const edge = await fakeEdge();
+		const grant = await grantFor(edge);
+		edge.state.ports.harnessVariant = () => ({}) as never;
+		const events: string[] = [];
+		const slow =
+			<T>(name: string, run: () => Promise<T>) =>
+			async () => {
+				events.push(`start ${name}`);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				events.push(`end ${name}`);
+				return run();
+			};
+		const identity = edge.ops.loadOwnedIdentity?.bind(edge.ops);
+		const active = edge.ops.boxActive.bind(edge.ops);
+		edge.ops.loadOwnedIdentity = (g) =>
+			slow("identity", async () => identity?.(g) ?? null)();
+		edge.ops.boxActive = (id) => slow("box", () => active(id))();
+		for (const [path, body] of [
+			[TURN_BOX_PATHS.port, { op: "harnessVariant", args: {} }],
+			[TURN_BOX_PATHS.renew, {}],
+		] as const) {
+			events.length = 0;
+			expect((await post(edge, path, grant, body)).status, path).toBe(200);
+			expect(events.slice(0, 2).sort(), path).toEqual([
+				"start box",
+				"start identity",
+			]);
+		}
+		edge.state.revoked = true;
+		expect(
+			(
+				await post(edge, TURN_BOX_PATHS.port, grant, {
+					op: "harnessVariant",
+					args: {},
+				})
+			).status,
+		).toBe(403);
+		const stale = await grantFor(edge, {
+			leaseId: "44444444-4444-4444-8444-444444444444",
+		});
+		expect(
+			(
+				await post(edge, TURN_BOX_PATHS.port, stale, {
+					op: "harnessVariant",
+					args: {},
+				})
+			).status,
+		).toBe(409);
+	});
+
 	it("a zombie box whose lease was taken over is fenced at the write, even holding a valid grant", async () => {
 		const edge = await fakeEdge();
 		const grant = await grantFor(edge);
 		// Another box took the turn over between the load and the write.
 		const loaded = { ...edge.row };
 		edge.ops.loadOwned = async () => loaded;
+		edge.ops.loadOwnedIdentity = async () => ({
+			...loaded,
+			messages: [],
+			items: [],
+		});
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
 		const response = await post(edge, TURN_BOX_PATHS.checkpoint, grant, {
 			messages: [{ role: "user", content: "x" }],
@@ -173,6 +238,101 @@ describe("turn box edge: lease and user checks", () => {
 			await post(edge, TURN_BOX_PATHS.renew, grant)
 		).json();
 		expect(renewed).toMatchObject({ renewed: false, cancelRequested: true });
+	});
+
+	it("answers the chat's lock calls from the turn's identity alone, never loading its messages and items (2026-11-24: whole-row reads starved the edge's pool and two turns died on a renewal timeout)", async () => {
+		const edge = await fakeEdge();
+		const grant = await grantFor(edge);
+		edge.state.ports.coordinateTurn = () => true;
+		edge.calls.length = 0;
+		const lock = await post(edge, TURN_BOX_PATHS.port, grant, {
+			op: "coordinateTurn",
+			args: { action: "renew" },
+		});
+		expect(lock.status).toBe(200);
+		expect(edge.calls).toContain("loadOwnedIdentity");
+		expect(edge.calls).not.toContain("loadOwned");
+		// Any other port reads the identity too: no port handler uses the turn's
+		// messages or items (they take what they write from the call's arguments).
+		edge.state.ports.harnessVariant = () => ({}) as never;
+		edge.calls.length = 0;
+		await post(edge, TURN_BOX_PATHS.port, grant, {
+			op: "harnessVariant",
+			args: {},
+		});
+		expect(edge.calls).toContain("loadOwnedIdentity");
+		expect(edge.calls).not.toContain("loadOwned");
+		// A stale lease is refused as before.
+		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
+		expect(
+			(
+				await post(edge, TURN_BOX_PATHS.port, grant, {
+					op: "coordinateTurn",
+					args: { action: "renew" },
+				})
+			).status,
+		).toBe(409);
+	});
+
+	it.each(["failed", "cancelled"] as const)(
+		"allows lock release while running, but not after the turn settles as %s",
+		async (state) => {
+			const edge = await fakeEdge();
+			const grant = await grantFor(edge);
+			edge.row.cancel_requested = state === "cancelled";
+			let releases = 0;
+			edge.state.ports.coordinateTurn = () => {
+				releases++;
+				return true;
+			};
+			const releaseLock = () =>
+				post(edge, TURN_BOX_PATHS.port, grant, {
+					op: "coordinateTurn",
+					args: { action: "release" },
+				});
+
+			expect((await releaseLock()).status).toBe(200);
+			edge.row.state = state;
+			const settledRelease = await releaseLock();
+			expect(settledRelease.status).toBe(409);
+			expect(await settledRelease.json()).toEqual({ error: "lease-lost" });
+			expect(releases).toBe(1);
+		},
+	);
+
+	it("reads the turn's identity alone on every endpoint but history (Postgres egress: a renewal every 15 s read the whole row, 2-8 MB, 4.2 GB on 2026-11-23)", async () => {
+		const endpoints: [string, string, unknown][] = [
+			["renew", TURN_BOX_PATHS.renew, {}],
+			["cancel", TURN_BOX_PATHS.cancel, {}],
+			["reserve", TURN_BOX_PATHS.reserve, { tokens: 10 }],
+			["progress", TURN_BOX_PATHS.progress, { items: [] }],
+			["checkpoint", TURN_BOX_PATHS.checkpoint, { messages: [], items: [] }],
+		];
+		for (const [name, path, body] of endpoints) {
+			const edge = await fakeEdge();
+			const grant = await grantFor(edge);
+			edge.calls.length = 0;
+			const response = await post(edge, path, grant, body);
+			expect(response.status, name).toBe(200);
+			expect(edge.calls, name).toContain("loadOwnedIdentity");
+			expect(edge.calls, name).not.toContain("loadOwned");
+		}
+		const finalizing = await fakeEdge();
+		const finalGrant = await grantFor(finalizing);
+		finalizing.calls.length = 0;
+		await post(finalizing, TURN_BOX_PATHS.finalize, finalGrant, {
+			state: "completed",
+			items: [],
+		});
+		expect(finalizing.calls).toContain("loadOwnedIdentity");
+		expect(finalizing.calls).not.toContain("loadOwned");
+		// History is the one answer that is the whole row.
+		const history = await fakeEdge();
+		const historyGrant = await grantFor(history);
+		history.calls.length = 0;
+		await post(history, TURN_BOX_PATHS.history, historyGrant);
+		expect(history.calls).toContain("loadOwned");
+		expect(history.calls).not.toContain("loadOwnedIdentity");
 	});
 
 	it("a successful write lands, and finalize reports the effective state", async () => {
@@ -227,7 +387,7 @@ describe("turn box edge: lease and user checks", () => {
 		).json();
 		expect(cached).toEqual({ notModified: true, version: body.version });
 		edge.row.messages = [
-			{ role: "user", content: "x".repeat(9 * 1024 * 1024) },
+			{ role: "user", content: "x".repeat(TURN_BOX_MAX_HISTORY_BYTES + 1) },
 		] as never;
 		expect((await post(edge, TURN_BOX_PATHS.history, grant)).status).toBe(413);
 	});
@@ -286,6 +446,40 @@ describe("turn box edge: claim and identity", () => {
 		expect((await claim(edge, "0123456789abcdef")).status).toBe(204);
 	});
 
+	it("holds an empty claim open as a long poll: a turn queued during the wait is handed over, an empty wait answers 204", async () => {
+		const longPoll = (
+			edge: Awaited<ReturnType<typeof fakeEdge>>,
+			nonce: string,
+		) =>
+			edge.fetchEdge("https://edge.test/box/v1/claim", {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${edge.identity}`,
+					"x-ytimesy-nonce": nonce,
+					"x-ytimesy-ts": String(edge.state.now),
+				},
+				body: JSON.stringify({ waitMs: 20_000 }),
+			});
+		const edge = await fakeEdge();
+		let pauses = 0;
+		(edge.deps as { sleep?: unknown }).sleep = async () => {
+			pauses += 1;
+			// A turn is queued while the box's claim waits.
+			if (pauses === 3) edge.queue.push({ ...edge.row });
+		};
+		const found = await longPoll(edge, "1111111111111111");
+		expect(found.status).toBe(200);
+		expect((await asBody(found)).turn?.id).toBe(FAKE_TURN.id);
+		expect(pauses).toBe(3);
+		// Nothing queued: it looks every 2 s for the 20 s, then answers 204.
+		pauses = 0;
+		(edge.deps as { sleep?: unknown }).sleep = async () => {
+			pauses += 1;
+		};
+		expect((await longPoll(edge, "2222222222222222")).status).toBe(204);
+		expect(pauses).toBe(10);
+	});
+
 	it("refuses a forged identity, a stale timestamp and a revoked box", async () => {
 		const edge = await fakeEdge();
 		expect((await claim(edge, "aaaaaaaaaaaaaaaa", "ytbi1.x.y")).status).toBe(
@@ -313,6 +507,61 @@ describe("turn box edge: claim and identity", () => {
 			body: JSON.stringify({ capacity: 2, running: 0 }),
 		});
 		expect(register.status).toBe(403);
+	});
+
+	it("tells a registering box which program is published, so an old one upgrades itself", async () => {
+		forgetLatestBoxVersionForTests();
+		const edge = await fakeEdge({
+			bundle: async () => ({
+				url: "https://r2.test/turn-box/b.mjs.gz?sig",
+				sha256: "b".repeat(64),
+				version: "b-version",
+			}),
+		});
+		const response = await post(edge, TURN_BOX_PATHS.register, edge.identity, {
+			capacity: 1,
+			running: 0,
+			version: "a-version",
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({
+			ok: true,
+			latestVersion: "b-version",
+		});
+		forgetLatestBoxVersionForTests();
+	});
+
+	it("approves a restart for one old box at a time, and says nothing when it cannot tell", async () => {
+		forgetLatestBoxVersionForTests();
+		const edge = await fakeEdge({
+			bundle: async () => ({
+				url: "https://r2.test/turn-box/b.mjs.gz?sig",
+				sha256: "b".repeat(64),
+				version: "b-version",
+			}),
+		});
+		const register = async (version: string) =>
+			(await (
+				await post(edge, TURN_BOX_PATHS.register, edge.identity, {
+					capacity: 1,
+					running: 0,
+					version,
+				})
+			).json()) as Record<string, unknown>;
+		edge.state.restartApproved = false;
+		expect(await register("a-version")).toMatchObject({
+			restartApproved: false,
+		});
+		edge.state.restartApproved = true;
+		expect(await register("a-version")).toMatchObject({
+			restartApproved: true,
+		});
+		// A box already on the published program is not asked to restart.
+		expect(await register("b-version")).not.toHaveProperty("restartApproved");
+		// No answer: the field is left out and the box restarts as before.
+		edge.state.restartApproved = undefined;
+		expect(await register("a-version")).not.toHaveProperty("restartApproved");
+		forgetLatestBoxVersionForTests();
 	});
 
 	it("serves the box program to a live identity only", async () => {
@@ -353,6 +602,58 @@ describe("turn box edge: claim and identity", () => {
 		edge.queue.push({ ...edge.row });
 		expect((await claim(edge)).status).toBe(204);
 		expect(edge.calls).toContain("release");
+	});
+
+	it("tells the chat's object a claimed turn started (Y² hears box turns)", async () => {
+		const edge = await fakeEdge();
+		edge.queue.push({ ...edge.row });
+		expect((await claim(edge)).status).toBe(200);
+		expect(edge.calls).toContain("noteStarted");
+	});
+
+	it("does not tell it of a turn handed back to the object (the object's loop does)", async () => {
+		const edge = await fakeEdge();
+		edge.row.messages = [
+			{ role: "user", content: "x".repeat(TURN_BOX_HANDOFF_HISTORY_BYTES) },
+		];
+		edge.queue.push({ ...edge.row });
+		await claim(edge);
+		expect(edge.calls).not.toContain("noteStarted");
+	});
+
+	it("hands a turn with a history too long for a box to its chat's object", async () => {
+		const edge = await fakeEdge();
+		edge.row.messages = [
+			{ role: "user", content: "x".repeat(TURN_BOX_HANDOFF_HISTORY_BYTES) },
+		];
+		edge.queue.push({ ...edge.row });
+		expect((await claim(edge)).status).toBe(204);
+		expect(edge.calls).toContain("handToObject");
+	});
+
+	it("hands a turn over on the size the database counted, without any history in the claim", async () => {
+		const edge = await fakeEdge();
+		edge.queue.push({
+			...edge.row,
+			messages: [],
+			items: [],
+			history_bytes: TURN_BOX_HANDOFF_HISTORY_BYTES + 1,
+		});
+		expect((await claim(edge)).status).toBe(204);
+		expect(edge.calls).toContain("handToObject");
+		expect(edge.calls).not.toContain("noteStarted");
+	});
+
+	it("keeps a turn on the box when the counted history fits", async () => {
+		const edge = await fakeEdge();
+		edge.queue.push({
+			...edge.row,
+			messages: [],
+			items: [],
+			history_bytes: TURN_BOX_HANDOFF_HISTORY_BYTES,
+		});
+		expect((await claim(edge)).status).toBe(200);
+		expect(edge.calls).not.toContain("handToObject");
 	});
 
 	it("revoking a box stops its renewals and model requests", async () => {

@@ -1,4 +1,4 @@
-import { Effect, Either } from "effect";
+import { Effect, Result } from "effect";
 import { MachineNotResponding } from "#/domain/api-turn-failure";
 import { guestMetadataBlockCommand } from "#/domain/guest-network-guard";
 import { WorkspaceId } from "#/domain/ids";
@@ -85,6 +85,8 @@ export function deferredApiTurnWorkspace(
 				| "checkoutPrepared"
 				| "baselinesSet",
 		) => void;
+		/** The chat's VM runs (before its checkout): what needs only a running VM may start. */
+		onRunning?: (vm: WorkspaceId) => void;
 	} = {},
 ) {
 	let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -172,7 +174,7 @@ export function deferredApiTurnWorkspace(
 		const earlyCheckout = owner.parentSessionId
 			? undefined
 			: Effect.runPromise(
-					Effect.either(loadTenantProjectCheckout(checkoutScope)),
+					Effect.result(loadTenantProjectCheckout(checkoutScope)),
 				);
 		earlyCheckout?.catch(() => {});
 		if (earlyCheckout) void turnSpan("ws:checkoutPlan", () => earlyCheckout);
@@ -186,7 +188,7 @@ export function deferredApiTurnWorkspace(
 			!owner.parentSessionId
 		) {
 			const fresh = earlyCheckout.then((planned) =>
-				Either.isRight(planned) ? planned.right : null,
+				Result.isSuccess(planned) ? planned.success : null,
 			);
 			const newBranch = fresh.then(
 				(planned) => !!planned && startsNewChatBranch(planned),
@@ -239,6 +241,7 @@ export function deferredApiTurnWorkspace(
 		await turnSpan("ws:ensureRunning", () => scoped.ensureRunning(vm));
 		options.onPhase?.("workspaceRunning");
 		signal.throwIfAborted();
+		options.onRunning?.(vm);
 		// Cloud metadata is refused for every user on the VM, re-applied each
 		// turn (a cold boot drops the rules); it overlaps the checkout.
 		const metadataBlocked = turnSpan("ws:metadataGuard", () =>
@@ -250,9 +253,9 @@ export function deferredApiTurnWorkspace(
 		const checkingOut = Effect.runPromise(
 			Effect.gen(function* () {
 				const checkout = earlyCheckout
-					? yield* Either.match(yield* Effect.promise(() => earlyCheckout), {
-							onLeft: Effect.fail,
-							onRight: Effect.succeed,
+					? yield* Result.match(yield* Effect.promise(() => earlyCheckout), {
+							onFailure: Effect.fail,
+							onSuccess: Effect.succeed,
 						})
 					: yield* loadTenantProjectCheckout(checkoutScope);
 				additionalRepositoryNames = (

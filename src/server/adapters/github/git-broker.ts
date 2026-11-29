@@ -9,9 +9,15 @@ import {
 	fetchedBranchCommand,
 } from "#/domain/git-branch-switch";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
+import type { PublicationAuthor } from "#/domain/publication";
 
 export { switchBrokeredBranchCommand } from "#/domain/git-branch-switch";
 
+import {
+	hasManagedPushMetadata,
+	MANAGED_PUSH_METADATA_FORMAT,
+	MANAGED_PUSH_REFUSED,
+} from "../managed-git-identity";
 import {
 	gitProxyConfiguration,
 	pushProxiedRepository,
@@ -43,6 +49,8 @@ export interface GitTransferHost {
 
 type Repository = {
 	userId?: string;
+	/** The user's GitHub identity the pushed commits must be authored by (the bot when absent). */
+	author?: PublicationAuthor | null;
 	projectId?: string;
 	owner: string;
 	name: string;
@@ -297,6 +305,39 @@ base64 < ${quote(transfer)} > ${quote(`${transfer}.b64`)}`,
 			bundle,
 			`${revision}:refs/heads/publish`,
 		]);
+		await git(
+			[
+				"-C",
+				"repo.git",
+				"fetch",
+				"--no-tags",
+				url,
+				"refs/heads/*:refs/ytimesy/upstream/*",
+			],
+			token,
+		);
+		const commits = await git([
+			"-C",
+			"repo.git",
+			"--no-replace-objects",
+			"rev-list",
+			"refs/heads/publish",
+			"--not",
+			"--glob=refs/ytimesy/upstream/*",
+		]);
+		for (const commit of commits.split("\n").filter(Boolean)) {
+			const metadata = await git([
+				"-C",
+				"repo.git",
+				"--no-replace-objects",
+				"show",
+				"-s",
+				`--format=${MANAGED_PUSH_METADATA_FORMAT}`,
+				commit,
+			]);
+			if (!hasManagedPushMetadata(metadata, input.author))
+				throw new Error(MANAGED_PUSH_REFUSED);
+		}
 		await git(
 			[
 				"-C",

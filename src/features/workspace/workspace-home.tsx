@@ -35,6 +35,11 @@ import { chatCanvases } from "#/domain/canvas";
 import { chatAddress, chatIdInAddress } from "#/domain/chat-address";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
+	heldViewConfirmation,
+	liveChatTurnStatus,
+	overlayLiveStatus,
+} from "#/domain/chat-switch-view";
+import {
 	type AgentTaskActivity,
 	HELPER_FULL_READ_MS,
 	knownHelperRevisions,
@@ -82,6 +87,7 @@ import {
 	safeAttachmentName,
 } from "#/domain/message-attachment";
 import { openChatCookie } from "#/domain/open-chat-cookie";
+import { reconcileOpenView } from "#/domain/open-view-reconcile";
 import {
 	projectSetupChat,
 	setupComposerPlaceholder,
@@ -105,23 +111,24 @@ import {
 	OPENING_PULL_REQUEST_TEXT,
 } from "#/domain/pull-request-handoff-item";
 import { composerSendBlock } from "#/domain/send-blocked";
+import { createSendConfirmer } from "#/domain/send-confirmer";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
 	heldForSetupMessage,
 	isTurnRunning,
-	itemsKeepingMessageInFlight,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
 	messageDelivered,
+	type SendRecord,
 	type SessionTurnStatus,
+	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
-	sessionViewShouldReplaceOpenTurn,
 	sessionWithoutFailedSend,
 } from "#/domain/session-item";
 import {
@@ -210,6 +217,7 @@ import {
 	startInteraction,
 } from "#/features/analytics/web-vitals";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
+import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
 	readSavedChoices,
@@ -291,6 +299,7 @@ import {
 	preferredSessionModelId,
 	sessionModelsFromListed,
 } from "../sessions/model-capabilities";
+import { referenceKindQuery } from "../sessions/reference-kind";
 import { createSessionDeltaReader } from "../sessions/session-delta-reader";
 import {
 	COMPOSER_INPUT_ID,
@@ -299,6 +308,7 @@ import {
 	SideChat,
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
+import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
 import { ChatHeaderTitle } from "./chat-header-title";
 import {
@@ -318,6 +328,11 @@ import {
 	STREAMED_CHANGES_READ_MS,
 } from "./git-changes-polling";
 import { UsageWarningBanner } from "./infrastructure-usage";
+import {
+	followListChanges,
+	openChatReadOn,
+	SIDEBAR_REVALIDATE_MS,
+} from "./live-freshness";
 import { openLiveProgress } from "./live-progress-connection";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
 import {
@@ -335,6 +350,7 @@ import {
 } from "./pull-request-detail-query";
 import type { PullRequestChat } from "./pull-request-marks";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
+import { ThreadEmptyState } from "./thread-empty-state";
 import { useCompactLayout } from "./use-compact-layout";
 import {
 	askForFinishNotifications,
@@ -355,7 +371,8 @@ import {
 	useHubRead,
 	userHubStore,
 } from "./user-hub-store";
-import type { WorkItemsKind } from "./work-items-page";
+import { workItemsTarget } from "./work-items-focus";
+import type { WorkItemsFocus, WorkItemsKind } from "./work-items-page";
 import {
 	issuesKey,
 	issuesRequest,
@@ -598,6 +615,10 @@ export function WorkspaceHome({
 		queryKey: ["projects"],
 		queryFn: () => requestJson<Project[]>("/api/projects"),
 		initialData: initialProjects,
+		// Catch-all: a project added elsewhere has no hub signal, so a visible
+		// tab re-reads the list now and then (and on focus).
+		refetchInterval: SIDEBAR_REVALIDATE_MS,
+		refetchOnWindowFocus: true,
 		retry: retryTransientRead,
 		retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
 	});
@@ -670,6 +691,8 @@ export function WorkspaceHome({
 		// The sidebar reads every project's list (below); switching to a
 		// project does not read its list again within that window.
 		staleTime: 30_000,
+		refetchInterval: SIDEBAR_REVALIDATE_MS,
+		refetchOnWindowFocus: true,
 		...chatListRetry,
 	});
 	// Every project's chats, for the sidebar's Recent list and project order;
@@ -680,6 +703,8 @@ export function WorkspaceHome({
 			queryFn: () =>
 				listProjectAgentSessions({ data: { projectId: project.id } }),
 			staleTime: 30_000,
+			refetchInterval: SIDEBAR_REVALIDATE_MS,
+			refetchOnWindowFocus: true,
 			...chatListRetry,
 		})),
 	});
@@ -687,6 +712,14 @@ export function WorkspaceHome({
 		project,
 		chats: projectChatLists[index]?.data ?? [],
 	}));
+	// How many chats the user has in all: starter prompts are for a new user only.
+	const allChatListsLoaded =
+		projects.data !== undefined &&
+		projectChatLists.every((list) => list.data !== undefined);
+	const totalChatCount = projectChats.reduce(
+		(sum, group) => sum + group.chats.length,
+		0,
+	);
 	// Every repository connected to a project: the Pull requests and Issues pages
 	// list these, and the sidebar badge counts what waits on the user in them.
 	const workRepositories = useMemo(
@@ -698,7 +731,12 @@ export function WorkspaceHome({
 			queryKey: pullRequestsKey(repository.repositoryId, "open"),
 			queryFn: () => pullRequestsRequest(repository, "open"),
 			staleTime: 60_000,
-			refetchInterval: 120_000,
+			// The sidebar's waiting-on-you counts: a visible tab refreshes them
+			// every 5 min (and on focus); an idle tab costs 2 requests per 5 min.
+			// Nothing pushes GitHub changes, so a return to the tab reads them
+			// (once older than staleTime) even while the user hub pushes.
+			refetchOnWindowFocus: true,
+			refetchInterval: 300_000,
 		})),
 	});
 	const workIssues = useQueries({
@@ -706,7 +744,12 @@ export function WorkspaceHome({
 			queryKey: issuesKey(repository.repositoryId, "open"),
 			queryFn: () => issuesRequest(repository, "open"),
 			staleTime: 60_000,
-			refetchInterval: 120_000,
+			// The sidebar's waiting-on-you counts: a visible tab refreshes them
+			// every 5 min (and on focus); an idle tab costs 2 requests per 5 min.
+			// Nothing pushes GitHub changes, so a return to the tab reads them
+			// (once older than staleTime) even while the user hub pushes.
+			refetchOnWindowFocus: true,
+			refetchInterval: 300_000,
 		})),
 	});
 	const waitingOnYou = {
@@ -733,6 +776,8 @@ export function WorkspaceHome({
 	const [memoryPageOpen, setMemoryPageOpen] = useState(false);
 	/** The full-page Pull requests or Issues view from the left sidebar, in place of the chat. */
 	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(null);
+	/** The pull request or issue a chat chip opened in that page. */
+	const [workFocus, setWorkFocus] = useState<WorkItemsFocus | null>(null);
 	/** Leaves whichever full page (Memory, Pull requests, Issues) is open. */
 	const closeFullPages = () => {
 		setMemoryPageOpen(false);
@@ -951,6 +996,34 @@ export function WorkspaceHome({
 		(pending: PendingSend, view: PublicCodexSession) => Promise<void>
 	>(async () => undefined);
 	const sessionViews = useRef(new Map<string, PublicCodexSession>());
+	/** Chats running in the background: their views stay (rememberView). */
+	const keepViewIds = useRef<readonly string[]>([]);
+	/** What this page sent that no server view is known to hold yet (session-item.ts). */
+	const sendsRef = useRef<SendRecord[]>([]);
+	const sendConfirmer = useRef(
+		createSendConfirmer({
+			reread: () => refetchOpenSession.current(),
+			unconfirmed: (messageId) =>
+				sendsRef.current.some(
+					(send) => send.id === messageId && send.confirmedAt === undefined,
+				),
+			onUnconfirmed: (messageId) =>
+				setSession((current) => ({
+					...current,
+					items: current.items.map((item) =>
+						item.kind === "userMessage" && item.id === messageId
+							? { ...item, sending: true as const }
+							: item,
+					),
+				})),
+		}),
+	);
+	useEffect(() => {
+		const confirmer = sendConfirmer.current;
+		return () => confirmer.stopAll();
+	}, []);
+	/** When each held view was last read from the server (none: a copy restored from storage). */
+	const viewHeldAt = useRef(new Map<string, number>());
 	/** Held views that came from the browser's cache, not yet read again. */
 	const restoredChats = useRef(new Set<string>());
 	/** The epoch whose open chat has shown a server view (a cached one then stays out). */
@@ -1016,9 +1089,18 @@ export function WorkspaceHome({
 		(next: PublicCodexSession) => {
 			if (!next.agentSessionId) return;
 			// Older pages the reader loaded stay with the chat's newer view.
-			sessionViews.current.set(
+			viewHeldAt.current.set(next.agentSessionId, Date.now());
+			rememberView(
+				sessionViews.current,
 				next.agentSessionId,
 				withEarlierPages(sessionViews.current.get(next.agentSessionId), next),
+				// The open chat and the chats running in the background stay.
+				new Set(
+					[
+						currentSessionRef.current.agentSessionId,
+						...keepViewIds.current,
+					].filter((id): id is string => Boolean(id)),
+				),
 			);
 			restoredChats.current.delete(next.agentSessionId);
 			if (!selectedProject?.id) return;
@@ -1094,60 +1176,35 @@ export function WorkspaceHome({
 			}
 			serverViewEpoch.current = epoch;
 			setSession((current) => {
-				if (
-					next.turnStatus === "running" &&
-					progressIsFresh(liveProgress.current, next.agentSessionId, Date.now())
-				)
-					next = {
-						...next,
-						items: current.items,
-						hasOlderItems: current.hasOlderItems,
-					};
-				// The server sends the chat's last turns; older ones read stay above.
-				next = withEarlierPages(current, next);
-				// A view from before the stop settled must not bring the stopped turn back.
-				if (
-					progressRevivesStoppedTurn({
-						stopRequested: Boolean(
-							next.agentSessionId &&
-								stopRequestedFor.current === next.agentSessionId,
+				// Confirmed by what the server's view held (not by what is shown).
+				const serverItems = next.items;
+				const reconciled = reconcileOpenView({
+					current,
+					received: next,
+					sends: sendsRef.current,
+					progressFresh:
+						next.turnStatus === "running" &&
+						progressIsFresh(
+							liveProgress.current,
+							next.agentSessionId,
+							Date.now(),
 						),
-						current: current.items,
-						next: next.items,
-						nextStatus: next.turnStatus,
-					})
-				)
-					return current;
-				const awaited = awaitedHeldRef.current;
-				if (
-					awaited &&
-					awaited.chatId === next.agentSessionId &&
-					current.agentSessionId === next.agentSessionId
-				)
-					next = {
-						...next,
-						items: [
-							...itemsKeepingMessageInFlight(
-								current.items,
-								next.items,
-								awaited.messageId,
-							),
-						],
-					};
-				if (
-					!sessionViewShouldReplaceOpenTurn({
-						currentStatus: current.turnStatus,
-						nextStatus: next.turnStatus,
-						currentItems: current.items,
-						nextItems: next.items,
-						stopRequested: Boolean(
-							next.agentSessionId &&
-								stopRequestedFor.current === next.agentSessionId,
-						),
-					})
-				) {
-					return current;
-				}
+					stopRequested: Boolean(
+						next.agentSessionId &&
+							stopRequestedFor.current === next.agentSessionId,
+					),
+					awaitedHeldMessageId:
+						awaitedHeldRef.current?.chatId === next.agentSessionId
+							? awaitedHeldRef.current?.messageId
+							: undefined,
+				});
+				sendsRef.current = sendsAfterView(
+					sendsRef.current,
+					serverItems,
+					Date.now(),
+				);
+				if (!reconciled) return current;
+				next = reconciled;
 				rememberSessionView(next);
 				if (next.agentSessionId) setSelectedSessionId(next.agentSessionId);
 				const provider = connectedProviderId(next.connection);
@@ -2322,6 +2379,7 @@ export function WorkspaceHome({
 		openChatId: activeSessionId,
 		busyChatIds,
 	});
+	keepViewIds.current = backgroundIds;
 	// Each running chat in the background is read as deltas over its last
 	// view (a whole page once, then only the rows written since), not a whole
 	// page every few seconds: those whole reads were most of the database's
@@ -2346,39 +2404,88 @@ export function WorkspaceHome({
 			refetchIntervalInBackground: false,
 		})),
 	});
+	// A pushed list change (thread created, renamed, archived, started,
+	// settled, needs you; a project added) reads exactly the lists it names;
+	// a reconnect or a skipped event version reads them all.
+	useEffect(() => followListChanges(userHubStore, queryClient), [queryClient]);
+	// A gap in the hub's events (or a reconnect): the open chat may have missed
+	// a wake's turn too, so it reads once as well.
+	useEffect(
+		() =>
+			userHubStore.watch((change) => {
+				if (openChatReadOn(change)) refetchOpenSession.current();
+			}),
+		[],
+	);
 	const hubSeenWholeMap = useRef(false);
 	const onHubState = useRef<(message: HubStateMessage) => void>(() => {});
 	onHubState.current = (message) => {
-		userHubStore.receive(message);
-		const { reads, refreshList } = hubReadsToMake({
+		userHubStore.receive(message, Date.now(), BUILD_ID);
+		// A status or wake change while a send is unconfirmed: read the chat now.
+		sendConfirmer.current.readNow();
+		const { reads, refreshList, readOpenChat } = hubReadsToMake({
 			message,
 			sidebarStatuses: new Map(
 				sidebarChats.map((chat) => [chat.id, chat.turnStatus]),
 			),
 			backgroundChatIds: backgroundIds,
 			openChatId: activeSessionId,
+			openChatStatus: currentSessionRef.current.turnStatus,
 		});
 		for (const id of reads)
 			void backgroundReads[backgroundIds.indexOf(id)]?.refetch();
+		// A turn a wake started in the open chat: read it, and its stream opens.
+		if (readOpenChat) refetchOpenSession.current();
 		// A reconnect also reads the chat list once: a turn may have started
 		// or a chat appeared while no socket listened.
 		const reconnected = message.full === true && hubSeenWholeMap.current;
 		if (message.full) hubSeenWholeMap.current = true;
 		if (refreshList || reconnected) void chats.refetch();
 	};
+	// A page hidden for navigation closes the hub socket (it stays eligible for
+	// the back/forward cache). If the page then carries on (no restore event),
+	// the socket reopens when the person is back, never staying closed.
+	const [hubEpoch, setHubEpoch] = useState(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reopened when a page restored from the back/forward cache shows again.
 	useEffect(() => {
 		if (!userHub) return;
-		const close = openUserHub({
+		let hiddenForNavigation = false;
+		const reopen = () => {
+			if (!hiddenForNavigation) return;
+			hiddenForNavigation = false;
+			setHubEpoch((epoch) => epoch + 1);
+		};
+		const onVisibility = () => {
+			if (document.visibilityState === "visible") reopen();
+		};
+		const markHidden = () => {
+			hiddenForNavigation = true;
+		};
+		window.addEventListener("pagehide", markHidden);
+		window.addEventListener("pageshow", reopen);
+		window.addEventListener("focus", reopen);
+		window.addEventListener("online", reopen);
+		document.addEventListener("visibilitychange", onVisibility);
+		const hub = openUserHub({
 			onState: (message) => onHubState.current(message),
 			onOpen: () => userHubStore.setOpen(true),
 			onDrop: () => userHubStore.setOpen(false),
 		});
-		return closeOnPageHide(() => {
-			close();
+		userHubStore.setRetry(hub.retryNow);
+		const stopClosing = closeOnPageHide(() => {
+			hub();
 			userHubStore.setOpen(false);
 		});
-	}, [userHub, pageRestores]);
+		return () => {
+			window.removeEventListener("pagehide", markHidden);
+			window.removeEventListener("pageshow", reopen);
+			window.removeEventListener("focus", reopen);
+			window.removeEventListener("online", reopen);
+			document.removeEventListener("visibilitychange", onVisibility);
+			userHubStore.setRetry(null);
+			stopClosing();
+		};
+	}, [userHub, pageRestores, hubEpoch]);
 	const appliedBackgroundReads = useRef(new WeakSet<object>());
 	useEffect(() => {
 		for (const result of backgroundReads) {
@@ -2420,6 +2527,9 @@ export function WorkspaceHome({
 	const projectSetup = useQuery({
 		...workspaceStatusQuery(selectedProject?.id ?? ""),
 		enabled: Boolean(selectedProject?.id),
+		// Catch-all: a setup change nobody signalled shows within a minute.
+		refetchInterval: SIDEBAR_REVALIDATE_MS,
+		refetchOnWindowFocus: true,
 	});
 	const projectSetupStatus = projectSetup.data?.status;
 	// A new project's setup runs in its own chat, started by the server
@@ -3004,7 +3114,17 @@ export function WorkspaceHome({
 			}),
 		);
 		if (cached) {
-			setSession(cached);
+			// The held transcript may be minutes old; whether the chat is running
+			// comes from what the page knows now (the hub, then the sidebar).
+			setSession(
+				overlayLiveStatus(
+					cached,
+					liveChatTurnStatus({
+						hub: userHubStore.turnStatus(id),
+						listed: listedChatTurnStatus(listed, id),
+					}),
+				),
+			);
 			return;
 		}
 		const listedTurn = listedChatTurnStatus(listed, id);
@@ -3153,10 +3273,23 @@ export function WorkspaceHome({
 	 * latest chats once the page is idle), so opening it shows the transcript
 	 * at once; the open reads it again. Never replaces a view the page holds.
 	 */
-	function readAheadChat(chatId: string) {
+	function readAheadChat(chatId: string, replaceStale = false) {
+		const held = sessionViews.current.get(chatId);
+		const heldIsStale =
+			replaceStale &&
+			held !== undefined &&
+			heldViewConfirmation({
+				heldAt: viewHeldAt.current.get(chatId) ?? 0,
+				now: Date.now(),
+				viewStatus: held.turnStatus,
+				live: liveChatTurnStatus({
+					hub: userHubStore.turnStatus(chatId),
+				}),
+			}) === "unconfirmed";
 		if (
-			(sessionViews.current.has(chatId) &&
-				!restoredChats.current.has(chatId)) ||
+			(held !== undefined &&
+				!restoredChats.current.has(chatId) &&
+				!heldIsStale) ||
 			viewReads.current.has(chatId)
 		)
 			return;
@@ -3179,10 +3312,15 @@ export function WorkspaceHome({
 				}
 				if (
 					!sessionViews.current.has(chatId) ||
-					restoredChats.current.has(chatId)
+					restoredChats.current.has(chatId) ||
+					heldIsStale
 				) {
-					sessionViews.current.set(chatId, view);
-					restoredChats.current.delete(chatId);
+					// Never over a chat that is open now: its own read is the truth.
+					if (selectedSessionIdRef.current !== chatId) {
+						sessionViews.current.set(chatId, view);
+						restoredChats.current.delete(chatId);
+						viewHeldAt.current.set(chatId, Date.now());
+					}
 				}
 				chatCache?.write(listed.project.id, view);
 				return view;
@@ -3198,6 +3336,9 @@ export function WorkspaceHome({
 	function abandonSend(pending: PendingSend, message: string | null) {
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		if (message) toast.error(message);
+		sendsRef.current = sendsRef.current.filter(
+			(send) => send.id !== pending.messageId,
+		);
 		// Keyed by the message id, so it only touches a view that still shows
 		// this send: its "Thinking" never outlives the send, even if the chat
 		// was reselected meanwhile.
@@ -3293,6 +3434,20 @@ export function WorkspaceHome({
 		);
 	}
 
+	/**
+	 * Remembers a message just shown as sent, so no server view takes it off
+	 * the screen before one holds it. Unconfirmed after a few seconds it shows
+	 * a subtle "Sending…" and the chat is read over HTTP (2 s, then 1, 2, 4, 8,
+	 * at most 15 s apart) until a view holds it: no socket is involved.
+	 */
+	function registerSend(pending: PendingSend) {
+		sendsRef.current = [
+			...sendsRef.current.filter((send) => send.id !== pending.messageId),
+			{ id: pending.messageId, text: pending.text, sentAt: Date.now() },
+		];
+		sendConfirmer.current.watch(pending.messageId);
+	}
+
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		const { epoch, scope, chatId } = pending;
@@ -3306,6 +3461,7 @@ export function WorkspaceHome({
 					excludedIds: view.blockedListedModelIds,
 				});
 			if (!resolvedModel) throw new Error("Select a model before sending.");
+			if (epoch === sessionEpoch.current) registerSend(pending);
 			if (epoch === sessionEpoch.current && pending.heldForSetup) {
 				// Shown held at once; no turn starts until the environment is ready.
 				setSession((current) => ({
@@ -3523,6 +3679,9 @@ export function WorkspaceHome({
 				`${chat.role === "y2" ? "y2" : ""}${chat.id}\u0000${chat.title}\u0000${chat.threadNumber ?? ""}`,
 		)
 		.join("\n");
+	const repositoriesKey = projectRepositories
+		.map((repository) => `${repository.fullName}#${repository.repositoryId}`)
+		.join("\n");
 	const pullRequestUrlsKey = listedPullRequests.map((pr) => pr.url).join("\n");
 	// Chips in replies read these: the project's repository, its pull
 	// requests (a `#12` that is one gets the PR icon) and its threads' labels.
@@ -3536,12 +3695,28 @@ export function WorkspaceHome({
 					return ref ? [referenceKey(ref)] : [];
 				}),
 			),
+			repositories: new Map(
+				projectRepositories.flatMap((repository) =>
+					repository.installationId && repository.repositoryId
+						? [
+								[
+									repository.fullName.toLowerCase(),
+									{
+										installationId: repository.installationId,
+										repositoryId: repository.repositoryId,
+									},
+								] as const,
+							]
+						: [],
+				),
+			),
 			threads: threadDirectory(
 				labelProjectName,
 				sidebarChats.filter((chat) => chat.role !== "y2"),
 			),
 		}),
 		[
+			repositoriesKey,
 			selectedProject?.fullName,
 			labelProjectName,
 			threadsKey,
@@ -3577,23 +3752,69 @@ export function WorkspaceHome({
 	 */
 	function openReferenceInApp(detail: OpenReferenceDetail) {
 		const repository = `${detail.owner}/${detail.repo}`.toLowerCase();
-		if (
-			!projectRepositories.some(
-				(candidate) => candidate.fullName.toLowerCase() === repository,
-			)
-		)
-			return;
+		const connected = projectRepositories.find(
+			(candidate) => candidate.fullName.toLowerCase() === repository,
+		);
+		if (!connected) return;
 		const key = referenceKey(detail);
+		if (detail.kind === "number") {
+			// A bare #12: a listed pull request is known; any other number is
+			// read once (cached, the chip's own query), and GitHub opens only
+			// when that read fails.
+			if (
+				listedPullRequests.some((pr) => {
+					const ref = pullRequestReference(pr.url);
+					return ref ? referenceKey(ref) === key : false;
+				})
+			) {
+				openReferenceInApp({ ...detail, kind: "pull-request" });
+				detail.handled = true;
+				return;
+			}
+			if (!connected.installationId || !connected.repositoryId) return;
+			detail.handled = true;
+			void queryClient
+				.fetchQuery(
+					referenceKindQuery(
+						{
+							installationId: connected.installationId,
+							repositoryId: connected.repositoryId,
+						},
+						detail.number,
+					),
+				)
+				.then(
+					(kind) => openReferenceInApp({ ...detail, kind, handled: false }),
+					() =>
+						window.open(
+							`https://github.com/${detail.owner}/${detail.repo}/issues/${detail.number}`,
+							"_blank",
+							"noopener,noreferrer",
+						),
+				);
+			return;
+		}
 		const pullRequest = listedPullRequests.find((pr) => {
 			const ref = pullRequestReference(pr.url);
 			return ref ? referenceKey(ref) === key : false;
 		});
-		if (!pullRequest) {
-			if (detail.kind === "pull-request") return;
+		const openInWorkPage = () => {
+			const target = workItemsTarget(
+				detail,
+				projectRepositories.filter((candidate) =>
+					workRepositories.some(
+						(work) => work.repositoryId === candidate.repositoryId,
+					),
+				),
+				Date.now(),
+			);
+			if (!target) return;
 			detail.handled = true;
-			openInspector("issues");
-			return;
-		}
+			setMemoryPageOpen(false);
+			setWorkFocus(target.focus);
+			setWorkPage(target.page);
+		};
+		if (!pullRequest) return openInWorkPage();
 		const owner = sidebarChats.find((chat) => {
 			if (chat.role === "y2") return false;
 			const head =
@@ -3604,7 +3825,7 @@ export function WorkspaceHome({
 				(pullRequest.head === head || pullRequest.head.endsWith(`:${head}`))
 			);
 		});
-		if (!owner) return;
+		if (!owner) return openInWorkPage();
 		detail.handled = true;
 		if (owner.id !== activeSessionId) openChat(owner.id);
 		openInspector("pr");
@@ -3971,6 +4192,7 @@ export function WorkspaceHome({
 							}}
 							onOpenWorkItems={(kind) => {
 								setMemoryPageOpen(false);
+								setWorkFocus(null);
 								setWorkPage(kind);
 								if (compact) setProjectsOpen(false);
 							}}
@@ -3984,7 +4206,7 @@ export function WorkspaceHome({
 								if (compact) setProjectsOpen(false);
 							}}
 							memoryActive={memoryPageOpen}
-							onChatIntent={readAheadChat}
+							onChatIntent={(chatId) => readAheadChat(chatId, true)}
 							onProjectIntent={(projectId) => {
 								readAheadProjectStatus(queryClient, projectId);
 								const latest = queryClient.getQueryData<readonly SidebarChat[]>(
@@ -4013,7 +4235,9 @@ export function WorkspaceHome({
 							onClose={() => setSettingsOpen(false)}
 							initialSection={settingsSection}
 						/>
-						<UsageWarningBanner />
+						<UsageWarningBanner
+							turnRunning={session?.turnStatus === "running"}
+						/>
 						<ChatRefreshingContext.Provider value={refreshingChat}>
 							<main
 								ref={workspaceMainRef}
@@ -4084,6 +4308,7 @@ export function WorkspaceHome({
 									<Suspense fallback={null}>
 										<WorkItemsPage
 											kind={workPage}
+											focus={workFocus}
 											repositories={workRepositories}
 											chatsOf={(repositoryId) =>
 												pullRequestChatsByRepository.get(repositoryId) ??
@@ -4207,8 +4432,23 @@ export function WorkspaceHome({
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen
-														? (send) => <YSquaredEmptyState onSend={send} />
-														: undefined
+														? (send, welcome) => (
+																<YSquaredEmptyState
+																	onSend={send}
+																	{...(welcome ? { welcome } : {})}
+																/>
+															)
+														: selectedProject
+															? (send) => (
+																	<ThreadEmptyState
+																		onSend={send}
+																		projectCount={projects.data?.length ?? 0}
+																		chatCount={
+																			allChatListsLoaded ? totalChatCount : null
+																		}
+																	/>
+																)
+															: undefined
 												}
 												setupHold={
 													heldView && selectedProject

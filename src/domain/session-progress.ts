@@ -1,4 +1,4 @@
-import { startsTurn } from "./child-task-activity";
+import { isInternalChildTaskMessage, startsTurn } from "./child-task-activity";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 
 /** When the live progress stream last delivered this chat's turn. */
@@ -37,14 +37,19 @@ export function progressMatchesTurn(
 	current: readonly SessionItem[],
 	next: readonly SessionItem[],
 ) {
-	const users = (items: readonly SessionItem[]) =>
-		items.filter((item) => item.kind === "userMessage");
-	const expected = users(current);
-	const received = users(next);
-	return (
-		expected.length === 0 ||
-		(received.length >= expected.length &&
-			expected.at(-1)?.text === received[expected.length - 1]?.text)
+	// By the messages' own ids, never their words: the same words sent twice
+	// ("yes") are two messages, and a hidden wake start in the snapshot shifts
+	// positions. Every message the page shows must be in the snapshot.
+	const received = new Set(
+		next
+			.filter(
+				(item) =>
+					item.kind === "userMessage" && !isInternalChildTaskMessage(item.text),
+			)
+			.map((item) => item.id),
+	);
+	return current.every(
+		(item) => item.kind !== "userMessage" || received.has(item.id),
 	);
 }
 

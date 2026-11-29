@@ -5,6 +5,7 @@ import type {
 	RepositoryChoice,
 } from "../../domain/projects";
 import { database } from "./database";
+import { noteProjectsChanged } from "./list-change-notes";
 
 const projectColumns = `p.id,p.name,p.repository_id::float8 as "repositoryId",p.installation_id::float8 as "installationId",p.full_name as "fullName",p.branch,p.machine_size as "machineSize",p.y_enabled as "yEnabled",
   (select json_agg(json_build_object('repositoryId',r.repository_id::float8,'installationId',r.installation_id::float8,'fullName',r.full_name,'branch',r.branch) order by r.position)
@@ -38,7 +39,12 @@ function projectFromRow(row: Project): Project {
 	return legacy;
 }
 
-/** One statement commits the project and its complete, pre-authorized repository set. */
+/**
+ * One statement commits the project and its complete, pre-authorized
+ * repository set. A new project is a Y project unless the user turned Y² off
+ * for everything: its Y² (the super agent) is created when it is added
+ * (services/projects.ts, \`createProjectYSquared\`).
+ */
 export async function saveProjectGroup(
 	userId: string,
 	name: string,
@@ -49,8 +55,8 @@ export async function saveProjectGroup(
 	const id = randomUUID();
 	await database().query(
 		`with saved as (
-    insert into project(id,user_id,repository_id,installation_id,full_name,branch,name,repository_set_key)
-    values($1,$2,$3,$4,$5,$6,$7,$9) returning id
+    insert into project(id,user_id,repository_id,installation_id,full_name,branch,name,repository_set_key,y_enabled)
+    values($1,$2,$3,$4,$5,$6,$7,$9,coalesce((select enabled from user_y_setting where user_id=$2),true)) returning id
   ) insert into project_repository(project_id,repository_id,installation_id,full_name,branch,position)
     select saved.id,r."repositoryId",r."installationId",r."fullName",r.branch,r.position
     from saved,jsonb_to_recordset($8::jsonb) as r("repositoryId" bigint,"installationId" bigint,"fullName" text,branch text,position integer)`,
@@ -70,6 +76,7 @@ export async function saveProjectGroup(
 	);
 	const project = await projectForOwner(userId, id);
 	if (!project) throw new Error("Project could not be saved.");
+	noteProjectsChanged(userId);
 	return project;
 }
 /**
@@ -150,7 +157,7 @@ export async function saveProject(
 	branch: string,
 ): Promise<Project> {
 	const result = await database().query(
-		'insert into project(id,user_id,repository_id,installation_id,full_name,branch) values($1,$2,$3,$4,$5,$6) on conflict(user_id,repository_id,repository_set_key) do update set installation_id=excluded.installation_id,full_name=excluded.full_name,branch=excluded.branch,archived_at=null returning id,repository_id::float8 as "repositoryId",installation_id::float8 as "installationId",full_name as "fullName",branch',
+		'insert into project(id,user_id,repository_id,installation_id,full_name,branch,y_enabled) values($1,$2,$3,$4,$5,$6,coalesce((select enabled from user_y_setting where user_id=$2),true)) on conflict(user_id,repository_id,repository_set_key) do update set installation_id=excluded.installation_id,full_name=excluded.full_name,branch=excluded.branch,archived_at=null returning id,repository_id::float8 as "repositoryId",installation_id::float8 as "installationId",full_name as "fullName",branch',
 		[
 			randomUUID(),
 			userId,
@@ -160,6 +167,7 @@ export async function saveProject(
 			branch,
 		],
 	);
+	noteProjectsChanged(userId);
 	return result.rows[0];
 }
 
@@ -170,4 +178,5 @@ export async function deleteProjectForOwner(userId: string, projectId: string) {
 	);
 	if (!result.rows[0])
 		throw new Response("Project is not available.", { status: 403 });
+	noteProjectsChanged(userId);
 }

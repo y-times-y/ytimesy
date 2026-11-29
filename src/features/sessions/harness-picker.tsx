@@ -9,6 +9,7 @@ import {
 	Zap,
 } from "lucide-react";
 import { contextWindowLabel } from "#/domain/context-window-option";
+import { modelDisplayName } from "#/domain/model-display";
 import "./model-picker.css";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import {
@@ -64,7 +65,7 @@ import {
 } from "./model-picker-favorites";
 import { nextFocusIndex } from "./model-picker-format";
 import { ModelPickerSettings } from "./model-picker-settings";
-import { ModelProviderLogo, modelLogoProvider } from "./model-provider-logo";
+import { ModelProviderLogo, triggerLogoProvider } from "./model-provider-logo";
 import {
 	CLAUDE_PLAN_USAGE_HINT,
 	SectionPlanUsage,
@@ -73,6 +74,7 @@ import {
 	usePlanUsageLine,
 	usePrefetchPlanUsage,
 } from "./plan-usage";
+import { AccountPin } from "./subscription-accounts";
 import { SubscriptionMark } from "./subscription-mark";
 import { useCodexCatalog } from "./use-codex-catalog";
 
@@ -143,7 +145,10 @@ export function HarnessPicker({
 	onAlternateContextChange,
 	withoutClaudeCode = false,
 	localModels = NO_LOCAL_MODELS,
+	agentSessionId,
 }: {
+	/** The saved chat, for choosing which of several plan accounts it uses. */
+	agentSessionId?: string | null;
 	/** Y²: no Claude subscription section (it has no machine for the CLI). */
 	withoutClaudeCode?: boolean;
 	/**
@@ -246,6 +251,23 @@ export function HarnessPicker({
 	const [detailExpanded, setDetailExpanded] = useState(false);
 	const searching = Boolean(search.trim());
 	const model = models.find((candidate) => candidate.id === modelId);
+	// The button shows what is saved at once: the selected model's mark and name
+	// from its route id, before the model list or the catalog has loaded.
+	const triggerLogo =
+		harnessId === "api"
+			? triggerLogoProvider(
+					modelId,
+					parseModelRouteId(modelId),
+					isClaudeCodeRoute(modelId),
+				)
+			: null;
+	const triggerLabel =
+		model?.label ??
+		(modelId
+			? modelDisplayName(modelId)
+			: catalogStatus === "loading"
+				? null
+				: "Select model");
 	function chooseModel(id: string) {
 		onModelIdChange(id);
 		setOpen(false);
@@ -332,15 +354,11 @@ export function HarnessPicker({
 					setFavorites(readModelFavorites());
 					setSearch("");
 					setDetail(null);
-					// On a phone the card sits under the list, folded: open it
-					// when it carries the reasoning slider.
-					setDetailExpanded(
-						Boolean(
-							model?.reasoning &&
-								model.reasoning.levels.length > 1 &&
-								onReasoningIdChange,
-						),
-					);
+					// On a phone the card sits under the list, always folded: open,
+					// its slider took half the sheet and left one model row to
+					// pick from. The folded row shows the reasoning level; a tap
+					// opens it.
+					setDetailExpanded(false);
 					// Open on the section the chosen model belongs to: Codex,
 					// Claude Code, the Grok plan, or its provider's API keys.
 					const view = pickerViewFor(harnessId, modelId, connections.data);
@@ -362,18 +380,20 @@ export function HarnessPicker({
 				title={`${selected.name}${model ? ` · ${model.label}` : ""}${speed === "ultrafast" ? " · Ultrafast" : speed ? " · Fast" : ""}${alternateContext && model?.contextWindow ? ` · ${contextWindowLabel(model.contextWindow.alternate)} context` : ""}`}
 			>
 				{harnessId === "api" ? (
-					<ModelProviderLogo
-						provider={
-							isClaudeCodeRoute(modelId)
-								? "anthropic"
-								: modelLogoProvider(parseModelRouteId(modelId)?.modelId ?? "")
-						}
-						size={16}
-					/>
+					triggerLogo ? (
+						<ModelProviderLogo provider={triggerLogo} size={16} />
+					) : (
+						// Not known yet: a neutral placeholder, never another provider's mark.
+						<span className="harness-select-skeleton" aria-hidden="true" />
+					)
 				) : (
 					<AgentProviderMark provider={selected.id} size={16} />
 				)}
-				<span>{model?.label ?? "Select model"}</span>
+				{triggerLabel === null ? (
+					<span className="harness-select-skeleton-label" aria-hidden="true" />
+				) : (
+					<span>{triggerLabel}</span>
+				)}
 				{speed ? (
 					<Zap
 						className="size-3 harness-select-speed"
@@ -651,11 +671,17 @@ export function HarnessPicker({
 									renderFavorite={renderFavorite("api")}
 									models={claudeData.models}
 									usage={
-										<SectionPlanUsage
-											line={claudeUsage}
-											label="Claude plan"
-											hint={CLAUDE_PLAN_USAGE_HINT}
-										/>
+										<>
+											<SectionPlanUsage
+												line={claudeUsage}
+												label="Claude plan"
+												hint={CLAUDE_PLAN_USAGE_HINT}
+											/>
+											<AccountPin
+												provider="claude"
+												sessionId={agentSessionId}
+											/>
+										</>
 									}
 									selectedRoute={harnessId === "api" ? modelId : ""}
 									onSelect={(id) => {
@@ -678,7 +704,10 @@ export function HarnessPicker({
 											: undefined
 									}
 									usage={
-										<SectionPlanUsage line={grokUsage} label="Grok plan" />
+										<>
+											<SectionPlanUsage line={grokUsage} label="Grok plan" />
+											<AccountPin provider="grok" sessionId={agentSessionId} />
+										</>
 									}
 									search={search}
 									selectedRoute={modelId}
@@ -707,7 +736,10 @@ export function HarnessPicker({
 										harnessId === "codex" ? connectionContent : null
 									}
 									usage={
-										<SectionPlanUsage line={planUsage} label="ChatGPT plan" />
+										<>
+											<SectionPlanUsage line={planUsage} label="ChatGPT plan" />
+											<AccountPin provider="codex" sessionId={agentSessionId} />
+										</>
 									}
 									renderFavorite={renderFavorite("codex")}
 									onSelect={(id) => {

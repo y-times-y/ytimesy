@@ -61,11 +61,15 @@ export async function turnRunnerBoxAlive(): Promise<boolean> {
 export async function boxRoutingFacts(userId: string, sessionId: string) {
 	const result = await database().query<{
 		subagent: boolean;
+		child: boolean;
 		runtime_secrets: boolean;
 		y_squared: boolean;
+		fresh_machine: boolean;
 	}>(
-		`select s.parent_session_id is not null as subagent,
+		`select (s.parent_session_id is not null and s.agent_role is null) as subagent,
+		 (s.parent_session_id is not null) as child,
 		 (s.chat_role is not distinct from 'y2') as y_squared,
+		 (s.provider_ref is null) as fresh_machine,
 		 (exists(select 1 from project_secret ps where ps.project_id=s.project_id and ps.kind='runtime')
 		  or exists(select 1 from account_secret a where a.user_id=s.user_id and a.kind='runtime')) as runtime_secrets
 		 from agent_session s where s.id=$1 and s.user_id=$2`,
@@ -74,7 +78,32 @@ export async function boxRoutingFacts(userId: string, sessionId: string) {
 	const row = result.rows[0];
 	return {
 		subagent: row?.subagent ?? false,
+		/** Any helper or side chat (a Claude Code turn on a box is a root chat's only). */
+		child: row?.child ?? true,
 		hasRuntimeSecrets: row?.runtime_secrets ?? false,
 		ySquared: row?.y_squared ?? false,
+		/** No machine of its own yet: its first turn boots one. */
+		freshMachine: row?.fresh_machine ?? false,
 	};
+}
+
+/**
+ * One box at a time may leave for a new program: the lowest id among the live
+ * boxes not on `latest`. Boxes that already restarted are on `latest` and no
+ * longer count; the box that is away stays counted until its row goes stale
+ * (45 s), so the next one waits for its return, and the fleet always has a
+ * claimer. A single old box is approved at once.
+ */
+export async function turnRunnerBoxMayRestart(
+	id: string,
+	latest: string,
+): Promise<boolean> {
+	const result = await database().query<{ id: string }>(
+		`select id from turn_runner_box
+		 where revoked_at is null and version is distinct from $1
+		 and last_seen_at > now() - make_interval(secs => $2)
+		 order by id limit 1`,
+		[latest, TURN_RUNNER_BOX_FRESH_SECONDS],
+	);
+	return (result.rows[0]?.id ?? id) === id;
 }

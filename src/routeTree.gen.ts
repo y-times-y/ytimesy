@@ -15,6 +15,7 @@ import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as TrainingRouteImport } from './routes/training'
 import { Route as ApiAccountRouteImport } from './routes/api/account'
+import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiProjectsRouteImport } from './routes/api/projects'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
@@ -38,6 +39,7 @@ import { Route as ApiGithubRepairEventsRouteImport } from './routes/api/github/r
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
 import { Route as ApiIdentityProvidersRouteImport } from './routes/api/identity/providers'
 import { Route as ApiInternalCodexTransportRouteImport } from './routes/api/internal/codex-transport'
+import { Route as ApiInternalTestSessionRouteImport } from './routes/api/internal/test-session'
 import { Route as ApiLocalImportCancelRouteImport } from './routes/api/local-import/cancel'
 import { Route as ApiLocalImportCreateProjectRouteImport } from './routes/api/local-import/create-project'
 import { Route as ApiLocalImportFinishRouteImport } from './routes/api/local-import/finish'
@@ -83,6 +85,11 @@ const TrainingRoute = TrainingRouteImport.update({
 const ApiAccountRoute = ApiAccountRouteImport.update({
   id: '/api/account',
   path: '/api/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
+  id: '/api/client-error',
+  path: '/api/client-error',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiProjectsRoute = ApiProjectsRouteImport.update({
@@ -201,6 +208,11 @@ const ApiInternalCodexTransportRoute =
     path: '/api/internal/codex-transport',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiInternalTestSessionRoute = ApiInternalTestSessionRouteImport.update({
+  id: '/api/internal/test-session',
+  path: '/api/internal/test-session',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiLocalImportCancelRoute = ApiLocalImportCancelRouteImport.update({
   id: '/api/local-import/cancel',
   path: '/api/local-import/cancel',
@@ -295,6 +307,7 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRoute
   '/training': typeof TrainingRoute
   '/api/account': typeof ApiAccountRoute
+  '/api/client-error': typeof ApiClientErrorRoute
   '/api/projects': typeof ApiProjectsRouteWithChildren
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
@@ -318,6 +331,7 @@ export interface FileRoutesByFullPath {
   '/api/github/repositories': typeof ApiGithubRepositoriesRoute
   '/api/identity/providers': typeof ApiIdentityProvidersRoute
   '/api/internal/codex-transport': typeof ApiInternalCodexTransportRoute
+  '/api/internal/test-session': typeof ApiInternalTestSessionRoute
   '/api/local-import/cancel': typeof ApiLocalImportCancelRoute
   '/api/local-import/create-project': typeof ApiLocalImportCreateProjectRoute
   '/api/local-import/finish': typeof ApiLocalImportFinishRoute
@@ -342,6 +356,7 @@ export interface FileRoutesByTo {
   '/terms': typeof TermsRoute
   '/training': typeof TrainingRoute
   '/api/account': typeof ApiAccountRoute
+  '/api/client-error': typeof ApiClientErrorRoute
   '/api/projects': typeof ApiProjectsRouteWithChildren
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
@@ -365,6 +380,7 @@ export interface FileRoutesByTo {
   '/api/github/repositories': typeof ApiGithubRepositoriesRoute
   '/api/identity/providers': typeof ApiIdentityProvidersRoute
   '/api/internal/codex-transport': typeof ApiInternalCodexTransportRoute
+  '/api/internal/test-session': typeof ApiInternalTestSessionRoute
   '/api/local-import/cancel': typeof ApiLocalImportCancelRoute
   '/api/local-import/create-project': typeof ApiLocalImportCreateProjectRoute
   '/api/local-import/finish': typeof ApiLocalImportFinishRoute
@@ -390,6 +406,7 @@ export interface FileRoutesById {
   '/terms': typeof TermsRoute
   '/training': typeof TrainingRoute
   '/api/account': typeof ApiAccountRoute
+  '/api/client-error': typeof ApiClientErrorRoute
   '/api/projects': typeof ApiProjectsRouteWithChildren
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
@@ -413,6 +430,7 @@ export interface FileRoutesById {
   '/api/github/repositories': typeof ApiGithubRepositoriesRoute
   '/api/identity/providers': typeof ApiIdentityProvidersRoute
   '/api/internal/codex-transport': typeof ApiInternalCodexTransportRoute
+  '/api/internal/test-session': typeof ApiInternalTestSessionRoute
   '/api/local-import/cancel': typeof ApiLocalImportCancelRoute
   '/api/local-import/create-project': typeof ApiLocalImportCreateProjectRoute
   '/api/local-import/finish': typeof ApiLocalImportFinishRoute
@@ -439,6 +457,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/training'
     | '/api/account'
+    | '/api/client-error'
     | '/api/projects'
     | '/api/version'
     | '/api/workspaces'
@@ -462,6 +481,7 @@ export interface FileRouteTypes {
     | '/api/github/repositories'
     | '/api/identity/providers'
     | '/api/internal/codex-transport'
+    | '/api/internal/test-session'
     | '/api/local-import/cancel'
     | '/api/local-import/create-project'
     | '/api/local-import/finish'
@@ -486,6 +506,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/training'
     | '/api/account'
+    | '/api/client-error'
     | '/api/projects'
     | '/api/version'
     | '/api/workspaces'
@@ -509,6 +530,7 @@ export interface FileRouteTypes {
     | '/api/github/repositories'
     | '/api/identity/providers'
     | '/api/internal/codex-transport'
+    | '/api/internal/test-session'
     | '/api/local-import/cancel'
     | '/api/local-import/create-project'
     | '/api/local-import/finish'
@@ -533,6 +555,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/training'
     | '/api/account'
+    | '/api/client-error'
     | '/api/projects'
     | '/api/version'
     | '/api/workspaces'
@@ -556,6 +579,7 @@ export interface FileRouteTypes {
     | '/api/github/repositories'
     | '/api/identity/providers'
     | '/api/internal/codex-transport'
+    | '/api/internal/test-session'
     | '/api/local-import/cancel'
     | '/api/local-import/create-project'
     | '/api/local-import/finish'
@@ -581,6 +605,7 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   TrainingRoute: typeof TrainingRoute
   ApiAccountRoute: typeof ApiAccountRoute
+  ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiProjectsRoute: typeof ApiProjectsRouteWithChildren
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWorkspacesRoute: typeof ApiWorkspacesRouteWithChildren
@@ -604,6 +629,7 @@ export interface RootRouteChildren {
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRoute
   ApiIdentityProvidersRoute: typeof ApiIdentityProvidersRoute
   ApiInternalCodexTransportRoute: typeof ApiInternalCodexTransportRoute
+  ApiInternalTestSessionRoute: typeof ApiInternalTestSessionRoute
   ApiLocalImportCancelRoute: typeof ApiLocalImportCancelRoute
   ApiLocalImportCreateProjectRoute: typeof ApiLocalImportCreateProjectRoute
   ApiLocalImportFinishRoute: typeof ApiLocalImportFinishRoute
@@ -661,6 +687,13 @@ declare module '@tanstack/react-router' {
       path: '/api/account'
       fullPath: '/api/account'
       preLoaderRoute: typeof ApiAccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/client-error': {
+      id: '/api/client-error'
+      path: '/api/client-error'
+      fullPath: '/api/client-error'
+      preLoaderRoute: typeof ApiClientErrorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/projects': {
@@ -824,6 +857,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiInternalCodexTransportRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/internal/test-session': {
+      id: '/api/internal/test-session'
+      path: '/api/internal/test-session'
+      fullPath: '/api/internal/test-session'
+      preLoaderRoute: typeof ApiInternalTestSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/local-import/cancel': {
       id: '/api/local-import/cancel'
       path: '/api/local-import/cancel'
@@ -973,6 +1013,7 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRoute,
   TrainingRoute: TrainingRoute,
   ApiAccountRoute: ApiAccountRoute,
+  ApiClientErrorRoute: ApiClientErrorRoute,
   ApiProjectsRoute: ApiProjectsRouteWithChildren,
   ApiVersionRoute: ApiVersionRoute,
   ApiWorkspacesRoute: ApiWorkspacesRouteWithChildren,
@@ -996,6 +1037,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRoute,
   ApiIdentityProvidersRoute: ApiIdentityProvidersRoute,
   ApiInternalCodexTransportRoute: ApiInternalCodexTransportRoute,
+  ApiInternalTestSessionRoute: ApiInternalTestSessionRoute,
   ApiLocalImportCancelRoute: ApiLocalImportCancelRoute,
   ApiLocalImportCreateProjectRoute: ApiLocalImportCreateProjectRoute,
   ApiLocalImportFinishRoute: ApiLocalImportFinishRoute,
@@ -1016,10 +1058,11 @@ export const routeTree = rootRouteImport
   ._addFileTypes<FileRouteTypes>()
 
 import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
+import type { startInstance } from './start.ts'
 declare module '@tanstack/react-start' {
   interface Register {
     ssr: true
     router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }

@@ -14,10 +14,17 @@ import type { AgentTaskAccess, AgentTaskPlacement } from "#/domain/agent-task";
 import { failureMessage, workspaceLooksGone } from "#/domain/failure-message";
 import { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import { listedModelPreferenceFromSessions } from "#/domain/listed-model";
-import { machineStartAbandoned } from "#/domain/machine-replacement";
+import {
+	MACHINE_START_OVERLOAD_ABANDON_WINDOW_MS,
+	machineStartAbandoned,
+} from "#/domain/machine-replacement";
 import type { MachineSizeId } from "#/domain/machine-size";
 import { sessionTitleFromText } from "#/domain/session-item";
 import { sharesParentMachine } from "#/domain/subagent";
+import {
+	TEMPLATE_REBUILDING_DETAIL,
+	TEMPLATE_REBUILDING_MESSAGE,
+} from "#/domain/template-rebuild";
 import {
 	type AgentSessionRecord,
 	agentSessionMetadataForOwner,
@@ -32,6 +39,7 @@ import {
 	reusableEmptyChat,
 	saveAgentSessionProviderRef,
 	selectAgentSessionHarness,
+	swapAgentSessionProviderRef,
 } from "#/server/adapters/agent-sessions";
 import { projectMachineSize } from "#/server/adapters/project-machine-size";
 import { projectNetworkPolicy } from "#/server/adapters/project-network-policy";
@@ -49,10 +57,16 @@ import {
 import { conversationForkPending } from "../adapters/conversation-fork";
 import {
 	machineBudgetSpent,
+	machineStartOverloaded,
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
 import { inheritDevicePlacement } from "../adapters/local-devices";
+import { recordInterruption } from "../adapters/interruption-events";
 import { prewarmedMachine } from "../adapters/machine-prewarm";
+import {
+	acquireReplacementSlot,
+	releaseReplacementSlot,
+} from "../adapters/machine-replacement-slots";
 import { readWakeFailureStreak } from "../adapters/machine-wake-failures";
 import { purgeConversationState } from "../adapters/realtime-delivery";
 import { markFreshChatMachine } from "../adapters/setup-catch-up";
@@ -60,9 +74,11 @@ import { replaceHelperFork } from "../adapters/subagents";
 import { workspaceBootSnapshotId } from "../records/tools-snapshot-store";
 import { cancelServerTurn } from "./cancel-server-turn";
 import { startEnvironmentServices } from "./environment-services";
+import { WorkspaceProvisionError } from "./errors";
 import { detachedFromTurn } from "./machine-call-signal";
 import { restoreSessionWorkspace } from "./session-checkpoint";
 import { forkWriterWorkspace } from "./subagent-writer";
+import { requestTemplateRebuild } from "./template-rebuild";
 import { turnSpan } from "./turn-timing";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -357,8 +373,19 @@ export async function bindAgentSessionMachine(
 		const recovered = await turnSpan("bind:retained", async () =>
 			machines.restoreRetainedSession?.(input.userId, session.id, providerRef),
 		);
+		let running = false;
 		if (recovered) {
-			await machines.ensureRunning(WorkspaceId(recovered));
+			try {
+				await machines.ensureRunning(WorkspaceId(recovered));
+				running = true;
+			} catch (cause) {
+				// The provider deleted this VM (production 2026-11-27: a 404 here
+				// failed a turn in red). Fall through: the plan below replaces
+				// it from the snapshot like any other missing VM.
+				if (!workspaceLooksGone(failureMessage(cause))) throw cause;
+			}
+		}
+		if (recovered && running) {
 			await applyProjectNetworkPolicy(machines, policy, recovered);
 			return {
 				session: { ...selectedSession, providerRef: recovered },
@@ -406,14 +433,31 @@ export async function bindAgentSessionMachine(
 			if (machineBudgetSpent(cause)) return true;
 			if (!machineStartUnstartable(cause)) return false;
 			const streak = await readWakeFailureStreak(vmId);
+			// The provider's start queue already waited for this VM: one
+			// exhausted ladder is enough, a new VM may land on a freer host.
+			const overloaded = machineStartOverloaded(cause);
 			return machineStartAbandoned({
 				firstFailureAt: streak?.firstAt ?? null,
 				failures: streak?.failures,
 				now: new Date(),
+				...(overloaded
+					? {
+							windowMs: MACHINE_START_OVERLOAD_ABANDON_WINDOW_MS,
+							minFailures: 1,
+						}
+					: {}),
 			});
 		},
 		workspaceId: workspace.id,
 		templateSnapshotId,
+		// A fork source is not the project's template: nothing to rebuild for it.
+		rebuildMissingTemplate: input.sourceSnapshotId
+			? undefined
+			: () =>
+					requestTemplateRebuild({
+						workspaceId: workspace.id,
+						sessionId: session.id,
+					}).then(() => undefined),
 		machineSize: selectedSession.providerRef
 			? undefined
 			: await projectMachineSize(input.userId, input.projectId),
@@ -424,6 +468,17 @@ export async function bindAgentSessionMachine(
 			saveAgentSessionProviderRef(session.id, providerRef).then(
 				() => undefined,
 			),
+		swapSessionProviderRef: (from, to) =>
+			swapAgentSessionProviderRef(session.id, from, to),
+		replacementSlot: {
+			acquire: async () => {
+				const holder = `${session.id}:${Date.now()}`;
+				const slot = await acquireReplacementSlot(holder);
+				return slot === null
+					? null
+					: () => releaseReplacementSlot(slot, holder);
+			},
+		},
 		freshBoot: {
 			snapshotId: workspaceBootSnapshotId,
 			record: () => markFreshChatMachine(session.id),
@@ -616,7 +671,8 @@ export async function deleteAgentSessionMachine(
 	);
 	const removed = [session, ...children];
 	// Their running turns stop before their state goes (cancel, then purge).
-	for (const chat of removed) await cancelServerTurn(input.userId, chat.id);
+	for (const chat of removed)
+		await cancelServerTurn(input.userId, chat.id, "chat-delete");
 	if (checkpointStorageConfigured())
 		for (const chat of removed) await removeChatObjects(input.userId, chat.id);
 	for (const chat of removed)
@@ -680,7 +736,9 @@ export async function executeSessionMachinePlan(input: {
 		| "writeTextFile"
 		| "rebindRetainedSession"
 		| "replacementSessionSlug"
-	>;
+	> &
+		// Only to drop an unbound copy that lost the race (see the replacement branch).
+		Partial<Pick<WorkspaceMachines, "destroy">>;
 	readonly sessionId: string;
 	readonly sessionProviderRef: string | null;
 	readonly replaceMissingReadOnly?: boolean;
@@ -694,12 +752,23 @@ export async function executeSessionMachinePlan(input: {
 		cause: unknown,
 	) => Promise<boolean>;
 	readonly restoreMissingWorkspace?: (newId: string) => Promise<void>;
+	/** Rebuilds the project's environment (once) when its template is gone; the start then waits and retries. */
+	readonly rebuildMissingTemplate?: () => Promise<void>;
 	readonly workspaceId: string;
 	readonly templateSnapshotId: string | null;
 	readonly machineSize?: MachineSizeId;
 	readonly templateProviderRef: string | null;
 	readonly saveTemplateSnapshot: (snapshotId: string) => Promise<void>;
 	readonly saveSessionProviderRef: (providerRef: string) => Promise<void>;
+	/** Atomic: true only for the caller that still sees `from` as the chat's machine. */
+	readonly swapSessionProviderRef?: (
+		from: string,
+		to: string,
+	) => Promise<boolean>;
+	/** A small limit on replacement machines made at once across isolates. */
+	readonly replacementSlot?: {
+		readonly acquire: () => Promise<(() => Promise<void>) | null>;
+	};
 	readonly wait?: (ms: number) => Promise<void>;
 	/**
 	 * A chat whose project has no template yet: the image it boots from, and
@@ -760,7 +829,20 @@ export async function executeSessionMachinePlan(input: {
 					replacement,
 				);
 				await resetCopiedSessionScratch(input.machines, replacement);
-				await input.restoreMissingWorkspace(replacement);
+				try {
+					await input.restoreMissingWorkspace(replacement);
+				} catch (restoreFailure) {
+					// No checkpoint: the VM and its unpushed edits are already gone,
+					// so refusing helps nobody. A root chat continues on the fresh
+					// copy (its committed turns are on its branch).
+					if (
+						!input.replaceMissingReadOnly ||
+						!/No checkpoint exists/.test(failureMessage(restoreFailure))
+					)
+						throw restoreFailure;
+					await input.saveSessionProviderRef(replacement);
+					return { providerRef: replacement, planKind: "recover-read-only" };
+				}
 				await input.saveSessionProviderRef(replacement);
 				return { providerRef: replacement, planKind: "recover-checkpoint" };
 			}
@@ -781,23 +863,110 @@ export async function executeSessionMachinePlan(input: {
 							plan.providerRef,
 						)
 					: nextAgentSessionMachineSlug(input.sessionId, null);
-				const replacement = await copyAgentSessionFromTemplate(
+				const releaseSlot = input.replacementSlot
+					? await input.replacementSlot.acquire()
+					: async () => undefined;
+				// All slots busy: keep waiting on the old VM (the caller's retry),
+				// never a burst of creates against an overloaded provider.
+				if (!releaseSlot) throw cause;
+				// A race, never two owners: the old VM's own start keeps retrying
+				// (jittered backoff, Retry-After, capped: ensureRunning's ladder)
+				// while the copy is made. Whichever is ready first is the chat's
+				// machine; the loser is dropped (the unbound copy is destroyed; the
+				// old VM, which may hold unpushed work, never is).
+				const copying = copyAgentSessionFromTemplate(
 					input,
 					snapshotId,
 					slug,
+				).then(
+					(id) => ({ id }),
+					(error: unknown) => ({ error }),
 				);
+				const oldStarted = input.machines
+					.ensureRunning(WorkspaceId(plan.providerRef))
+					.then(
+						() => "old" as const,
+						// A failed retry is not a win: wait for the copy.
+						() => new Promise<never>(() => undefined),
+					);
+				const first = await Promise.race([
+					oldStarted,
+					copying.then(() => "new" as const),
+				]);
+				if (first === "old") {
+					void copying
+						.then(async (made) => {
+							if ("id" in made)
+								await input.machines
+									.destroy?.(WorkspaceId(made.id))
+									.catch(() => undefined);
+						})
+						.finally(() => releaseSlot());
+					void recordInterruption({
+						kind: "machine.start_fallback",
+						sessionId: input.sessionId,
+						cause: "old VM started first; replacement dropped",
+						recovered: true,
+						userVisible: false,
+					}).catch(() => undefined);
+					return { providerRef: plan.providerRef, planKind: "resume" };
+				}
+				const made = await copying;
+				await releaseSlot();
+				if ("error" in made) throw made.error;
+				const replacement = made.id;
 				await input.machines.rebindRetainedSession?.(
 					input.sessionId,
 					plan.providerRef,
 					replacement,
 				);
-				await input.saveSessionProviderRef(replacement);
+				if (input.swapSessionProviderRef) {
+					const swapped = await input.swapSessionProviderRef(
+						plan.providerRef,
+						replacement,
+					);
+					if (!swapped)
+						// Another turn replaced it first (the same slug, so the same
+						// copy, or a newer one): this turn binds again on its retry.
+						throw new Error(
+							"This chat's machine was just replaced by another turn; retrying.",
+						);
+				} else await input.saveSessionProviderRef(replacement);
+				void recordInterruption({
+					kind: "machine.start_fallback",
+					sessionId: input.sessionId,
+					cause: "replace-unstartable (provider start queue overloaded)",
+					recovered: true,
+					userVisible: false,
+				}).catch(() => undefined);
 				await resetCopiedSessionScratch(input.machines, replacement);
 				return {
 					providerRef: replacement,
 					planKind: "replace-unstartable",
 					replacedProviderRef: plan.providerRef,
 				};
+			}
+			// A root chat whose VM is gone and whose project has no snapshot yet
+			// boots fresh (its committed turns are on its branch) instead of failing.
+			if (
+				input.replaceMissingReadOnly &&
+				gone &&
+				!snapshotId &&
+				input.freshBoot
+			) {
+				const booted = await copyAgentSessionFromTemplate(
+					input,
+					await input.freshBoot.snapshotId(),
+				);
+				await input.freshBoot.record();
+				await input.machines.rebindRetainedSession?.(
+					input.sessionId,
+					plan.providerRef,
+					booted,
+				);
+				await input.saveSessionProviderRef(booted);
+				await resetCopiedSessionScratch(input.machines, booted);
+				return { providerRef: booted, planKind: "recover-read-only" };
 			}
 			if (!input.replaceMissingReadOnly || !gone || !snapshotId) {
 				throw cause;
@@ -853,6 +1022,8 @@ async function copyAgentSessionFromTemplate(
 		readonly workspaceId: string;
 		readonly templateProviderRef: string | null;
 		readonly saveTemplateSnapshot: (snapshotId: string) => Promise<void>;
+		readonly templateSnapshotId?: string | null;
+		readonly rebuildMissingTemplate?: () => Promise<void>;
 		readonly wait?: (ms: number) => Promise<void>;
 		readonly machineSize?: MachineSizeId;
 	},
@@ -868,18 +1039,31 @@ async function copyAgentSessionFromTemplate(
 		);
 	} catch (cause) {
 		const message = failureMessage(cause);
+		// Only the project's own template can be rebuilt: not a fork source or the fresh-boot image.
+		const rebuildable =
+			!!input.rebuildMissingTemplate &&
+			snapshotId === input.templateSnapshotId &&
+			workspaceLooksGone(message);
 		if (
 			shouldResealProjectSnapshotAfterCopyFailure(message) &&
 			input.templateProviderRef
 		) {
-			await input.machines.ensureRunning(
-				WorkspaceId(input.templateProviderRef),
-			);
-			const nextSnapshotId = await input.machines.snapshotEnvironment(
-				WorkspaceId(input.templateProviderRef),
-				projectEnvironmentSnapshotSlug(input.workspaceId),
-				input.machineSize,
-			);
+			let nextSnapshotId: string;
+			try {
+				await input.machines.ensureRunning(
+					WorkspaceId(input.templateProviderRef),
+				);
+				nextSnapshotId = await input.machines.snapshotEnvironment(
+					WorkspaceId(input.templateProviderRef),
+					projectEnvironmentSnapshotSlug(input.workspaceId),
+					input.machineSize,
+				);
+			} catch (resealCause) {
+				// The snapshot and the VM it was built from are both gone.
+				if (rebuildable && workspaceLooksGone(failureMessage(resealCause)))
+					return await rebuildTemplateAndWait(input, snapshotId);
+				throw resealCause;
+			}
 			await input.saveTemplateSnapshot(nextSnapshotId);
 			return await input.machines.provisionSession(
 				slug,
@@ -887,12 +1071,32 @@ async function copyAgentSessionFromTemplate(
 				input.machineSize,
 			);
 		}
+		// The snapshot is gone and nothing remains to reseal it from.
+		if (rebuildable && !input.templateProviderRef)
+			return await rebuildTemplateAndWait(input, snapshotId);
 		return await retryCopyAfterCapacityLag(input.machines, slug, snapshotId, {
 			cause,
 			wait: input.wait,
 			machineSize: input.machineSize,
 		});
 	}
+}
+
+/**
+ * Requests the project's environment rebuild (deduplicated by the caller) and
+ * fails this start with the retryable "being rebuilt" error: the turn waits
+ * with a calm status and its next attempt copies the new template.
+ */
+async function rebuildTemplateAndWait(
+	input: { readonly rebuildMissingTemplate?: () => Promise<void> },
+	snapshotId: string,
+): Promise<never> {
+	await input.rebuildMissingTemplate?.().catch(() => undefined);
+	throw new WorkspaceProvisionError({
+		operation: "create",
+		message: TEMPLATE_REBUILDING_MESSAGE,
+		detail: `${TEMPLATE_REBUILDING_DETAIL}: ${snapshotId}`,
+	});
 }
 
 async function retryCopyAfterCapacityLag(

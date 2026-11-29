@@ -123,7 +123,7 @@ describe("Claude box tool grants", () => {
 		});
 		const probe = (probing.value.exec as ReturnType<typeof vi.fn>).mock
 			.calls[1]?.[1] as string;
-		expect(probe).toContain("/tmp/ytimesy-secrets/agent.env");
+		expect(probe).toContain("/var/tmp/ytimesy-secrets/agent.env");
 		// No secrets: no probe, granted as before.
 		const plain = machines();
 		await grantClaudeBoxTools({
@@ -143,12 +143,36 @@ describe("Claude box tool grants", () => {
 			vm: VM,
 			store: turn.value,
 		});
-		expect(fake.calls).toEqual([
-			"revoke ident_old",
-			"start vm-1",
-			"mint vm-1 ubuntu",
-		]);
+		expect(fake.calls).toContain("revoke ident_old");
+		expect(fake.calls.at(-1)).toBe("mint vm-1 ubuntu");
 		expect(turn.held()).toBe("ident_new");
+	});
+
+	it("checks the VM while the previous identity is deleted, and mints only after both", async () => {
+		const fake = machines();
+		let finishRevoke = () => {};
+		fake.revoke.mockImplementation(
+			(id: string) =>
+				new Promise<void>((resolve) => {
+					fake.calls.push(`revoke ${id}`);
+					finishRevoke = () => {
+						fake.calls.push(`revoked ${id}`);
+						resolve();
+					};
+				}),
+		);
+		const granting = grantClaudeBoxTools({
+			machines: fake.value,
+			vm: VM,
+			store: store("ident_old").value,
+		});
+		await vi.waitFor(() => expect(fake.value.exec).toHaveBeenCalled());
+		expect(fake.mint).not.toHaveBeenCalled();
+		finishRevoke();
+		expect(await granting).not.toBeNull();
+		expect(fake.calls.indexOf("revoked ident_old")).toBeLessThan(
+			fake.calls.indexOf("mint vm-1 ubuntu"),
+		);
 	});
 
 	it("leaves the run on the edge when the previous identity cannot be deleted", async () => {
