@@ -3,7 +3,12 @@ import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-tran
 import { withDatabaseScope } from "../adapters/database-scope";
 import { withExecutorBinding } from "../adapters/executor-fetch";
 import { withEdgeModelEndpoints } from "../edge/model-endpoint";
-import { stepTimingEnabled, withStepTrace } from "../services/step-timing";
+import {
+	requestTraceAllowed,
+	serverTimingHeader,
+	stepTimingEnabled,
+	withStepTrace,
+} from "../services/step-timing";
 import type { WebWorkerEnvironment } from "./environment";
 
 /**
@@ -24,10 +29,31 @@ export function withWebRequestScope(
 	 * provider calls.
 	 */
 	traceLabel?: string,
+	/** The request's `x-ytimesy-trace` header (requestTraceAllowed). */
+	traceToken?: string | null,
 ): Promise<Response> {
-	if (traceLabel && stepTimingEnabled()) {
+	const forced = Boolean(traceLabel) && requestTraceAllowed(traceToken);
+	const traced = Boolean(traceLabel) && (forced || stepTimingEnabled());
+	if (traceLabel && traced) {
 		const untraced = handle;
-		handle = () => withStepTrace({ request: traceLabel }, untraced);
+		// Its stages go back on the response too, for the caller to read.
+		handle = () =>
+			withStepTrace(
+				{ request: traceLabel },
+				async () => {
+					const response = await untraced();
+					const timing = serverTimingHeader();
+					if (!timing || response.webSocket) return response;
+					const headers = new Headers(response.headers);
+					headers.set("server-timing", timing);
+					return new Response(response.body, {
+						status: response.status,
+						statusText: response.statusText,
+						headers,
+					});
+				},
+				forced,
+			);
 	}
 	return new Promise<Response>((respond, fail) => {
 		let responded = false;
@@ -78,6 +104,7 @@ export function withWebRequestScope(
 						),
 				),
 			null,
+			{ timeQueries: traced },
 		);
 		work.catch((error) => {
 			if (!responded) fail(error);
