@@ -113,15 +113,21 @@ describe("signing in to the desktop app in the browser", () => {
 		// Better Auth's own state cookie, and the app's challenge.
 		expect(cookies.some((c) => c.includes("state"))).toBe(true);
 		const pending = readPendingCookie(cookies.join("; "));
-		expect(pending).toEqual({ challenge, port: PORT, returnTo: "/projects/p1" });
+		expect(pending).toEqual({
+			challenge,
+			port: PORT,
+			returnTo: "/projects/p1",
+		});
 	});
 
 	it("hands the app a code it spends with its verifier for a session of its own", async () => {
 		const auth = testAuth();
 		const browser = await browserSession(auth);
 		const { start, verifier } = await appStarts();
-		const started = await startDesktopSignIn(new Request(start), appUrl, (input) =>
-			auth.api.signInSocial(input),
+		const started = await startDesktopSignIn(
+			new Request(start),
+			appUrl,
+			(input) => auth.api.signInSocial(input),
 		);
 		const pending = cookiesOf(started).find((c) =>
 			c.startsWith("ytimesy_desktop_sign_in="),
@@ -138,7 +144,10 @@ describe("signing in to the desktop app in the browser", () => {
 		expect(
 			finished.headers
 				.getSetCookie()
-				.some((c) => c.startsWith("ytimesy_desktop_sign_in=;") && /Max-Age=0/i.test(c)),
+				.some(
+					(c) =>
+						c.startsWith("ytimesy_desktop_sign_in=;") && /Max-Age=0/i.test(c),
+				),
 		).toBe(true);
 
 		const spent = await exchange(auth, {
@@ -164,7 +173,9 @@ describe("signing in to the desktop app in the browser", () => {
 			[DESKTOP_EXCHANGE_HEADER.verifier]: verifier,
 		});
 		expect(again.headers.get("location")).toBe(`${appUrl}/auth/sign-in`);
-		expect(cookiesOf(again).some((c) => c.includes("session_token"))).toBe(false);
+		expect(cookiesOf(again).some((c) => c.includes("session_token"))).toBe(
+			false,
+		);
 	});
 
 	it("refuses a code without the app's verifier or headers", async () => {
@@ -176,20 +187,25 @@ describe("signing in to the desktop app in the browser", () => {
 		)}`;
 		const finished = await finishInBrowser(auth, `${browser}; ${pending}`);
 		const code =
-			new URL(finished.headers.get("location") ?? "").searchParams.get("code") ??
-			"";
+			new URL(finished.headers.get("location") ?? "").searchParams.get(
+				"code",
+			) ?? "";
 		// Someone else's verifier (an attacker who saw the code).
 		const stolen = await exchange(auth, {
 			[DESKTOP_EXCHANGE_HEADER.code]: code,
 			[DESKTOP_EXCHANGE_HEADER.verifier]: randomDesktopSignInToken(),
 		});
 		expect(stolen.headers.get("location")).toBe(`${appUrl}/auth/sign-in`);
-		expect(cookiesOf(stolen).some((c) => c.includes("session_token"))).toBe(false);
+		expect(cookiesOf(stolen).some((c) => c.includes("session_token"))).toBe(
+			false,
+		);
 		// A plain link (no headers) never signs a browser in.
 		const linked = await auth.handler(
 			new Request(`${appUrl}/api/auth/desktop/exchange?code=${code}`),
 		);
-		expect(cookiesOf(linked).some((c) => c.includes("session_token"))).toBe(false);
+		expect(cookiesOf(linked).some((c) => c.includes("session_token"))).toBe(
+			false,
+		);
 	});
 
 	it("tells the app when the browser's sign-in failed, and a stale page when nothing is pending", async () => {
@@ -205,7 +221,9 @@ describe("signing in to the desktop app in the browser", () => {
 		// Signed out in the browser: the same.
 		const signedOut = await finishInBrowser(auth, pending);
 		expect(
-			new URL(signedOut.headers.get("location") ?? "").searchParams.get("error"),
+			new URL(signedOut.headers.get("location") ?? "").searchParams.get(
+				"error",
+			),
 		).toBe("sign_in_failed");
 		const stale = await finishInBrowser(auth, "");
 		expect(stale.status).toBe(400);
@@ -216,8 +234,12 @@ describe("signing in to the desktop app in the browser", () => {
 		const link = (query: string) =>
 			parseStartQuery(new URL(`${appUrl}/api/desktop/sign-in?${query}`));
 		const challenge = "a".repeat(43);
-		expect(link(`provider=github&challenge=${challenge}&port=5000`)).not.toBeNull();
-		expect(link(`provider=twitter&challenge=${challenge}&port=5000`)).toBeNull();
+		expect(
+			link(`provider=github&challenge=${challenge}&port=5000`),
+		).not.toBeNull();
+		expect(
+			link(`provider=twitter&challenge=${challenge}&port=5000`),
+		).toBeNull();
 		expect(link(`provider=github&challenge=short&port=5000`)).toBeNull();
 		expect(link(`provider=github&challenge=${challenge}&port=80`)).toBeNull();
 		// A return path elsewhere is replaced by home.

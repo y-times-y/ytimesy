@@ -185,9 +185,7 @@ async function signInWithBrowser(
 			onResult: settle,
 		});
 		pendingSignIn = started;
-		void window.loadURL(
-			signInWaitPage({ provider, start: started.startUrl }),
-		);
+		void window.loadURL(signInWaitPage({ provider, start: started.startUrl }));
 	} catch {
 		void window.loadURL(signInWaitPage({ provider, error: "unavailable" }));
 	}

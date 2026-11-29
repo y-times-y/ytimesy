@@ -148,13 +148,10 @@ export async function startDesktopSignIn(
 
 /** A plain page in the browser for the cases that cannot go back to the app. */
 export function messagePage(status: number, title: string, detail: string) {
-	const escape = (text: string) =>
-		text.replace(
-			/[&<>"']/g,
-			(character) => `&#${character.charCodeAt(0)};`,
-		);
+	const escapeHtml = (text: string) =>
+		text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 	return new Response(
-		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ytimesy</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#ededed;font:15px/1.5 system-ui,sans-serif}main{max-width:380px;padding:24px;text-align:center}h1{font-size:18px;font-weight:600;margin:0 0 8px}p{opacity:.7;margin:0}</style></head><body><main><h1>${escape(title)}</h1><p>${escape(detail)}</p></main></body></html>`,
+		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ytimesy</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0c;color:#ededed;font:15px/1.5 system-ui,sans-serif}main{max-width:380px;padding:24px;text-align:center}h1{font-size:18px;font-weight:600;margin:0 0 8px}p{opacity:.7;margin:0}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`,
 		{
 			status,
 			headers: {
@@ -257,7 +254,9 @@ export function desktopSignIn(): BetterAuthPlugin {
 						);
 					let stored: StoredCode | null = null;
 					try {
-						stored = consumed ? (JSON.parse(consumed.value) as StoredCode) : null;
+						stored = consumed
+							? (JSON.parse(consumed.value) as StoredCode)
+							: null;
 					} catch {
 						stored = null;
 					}
@@ -275,7 +274,10 @@ export function desktopSignIn(): BetterAuthPlugin {
 					);
 					await setSessionCookie(c, { session, user });
 					throw c.redirect(
-						new URL(safeReturnTo(stored.returnTo), c.context.baseURL).toString(),
+						new URL(
+							safeReturnTo(stored.returnTo),
+							c.context.baseURL,
+						).toString(),
 					);
 				},
 			),

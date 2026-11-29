@@ -99,8 +99,8 @@
 				right back here.
 			</p>
 			<div class="actions">
-				<a id="again" class="primary" href="#">Open the browser again</a>
-				<a id="back" href="#">Back to sign in</a>
+				<a id="again" class="primary" href="about:blank">Open the browser again</a>
+				<a id="back" href="about:blank">Back to sign in</a>
 			</div>
 		</main>
 		<script>
@@ -135,9 +135,9 @@
 					document.getElementById("back").textContent = "Try again";
 				}
 				// The app opens the start link in the browser, never in this window.
-				if (error) {
-				} else if (start) document.getElementById("again").href = start;
-				else document.getElementById("again").remove();
+				const again = document.getElementById("again");
+				if (again && start) again.href = start;
+				else again?.remove();
 				if (back) document.getElementById("back").href = back;
 				else document.getElementById("back").remove();
 			})();

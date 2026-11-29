@@ -133,7 +133,8 @@ export async function startBrowserSignIn(input: {
 				"Content-Type": "text/html; charset=utf-8",
 				"Cache-Control": "no-store",
 				Connection: "close",
-				"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+				"Content-Security-Policy":
+					"default-src 'none'; style-src 'unsafe-inline'",
 			})
 			.end(DONE_PAGE(signedIn));
 		finish(
