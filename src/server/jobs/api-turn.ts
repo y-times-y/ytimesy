@@ -4289,6 +4289,15 @@ async function runApiTurnAttempt(
 			(abort.signal.aborted && !timedOut && !heartbeatFailed && !progressFailed)
 				? "cancelled"
 				: "failed";
+		// The chat's lock goes before the turn is settled, as a completed turn's
+		// does: a box asks the edge for it, which serves only a running turn, so
+		// released after settling it was refused and the next turn in the chat
+		// waited ~5.5 s to take the lock over (76 times in the week to
+		// 2026-11-28, every one from a failed or stopped box turn).
+		if (coordinated) {
+			coordinated = false;
+			await coordinateConversationTurn("release", control).catch(() => {});
+		}
 		// Tool calls of the cut-off step are not in the last checkpoint; the next
 		// turn closes them with stand-in results instead of forgetting them.
 		const saved = await (failedAttempt?.inFlight
