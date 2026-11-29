@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiTurn } from "./api-turns";
 
 const mocks = vi.hoisted(() => ({
-	owner: { id: "s1", userId: "u1", parentSessionId: null, providerRef: "vm-1" },
+	owner: {
+		id: "s1",
+		userId: "u1",
+		parentSessionId: null as string | null,
+		providerRef: "vm-1",
+	},
 	order: [] as string[],
 	commit: vi.fn(),
 	finish: vi.fn(),
@@ -10,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 	release: vi.fn(),
 	enqueue: vi.fn(),
 	queued: vi.fn(),
+	pause: vi.fn(),
+	otherTurn: vi.fn(),
 }));
 vi.mock("./agent-sessions", () => ({
 	agentSessionMetadataForOwner: async () => mocks.owner,
@@ -17,7 +24,13 @@ vi.mock("./agent-sessions", () => ({
 vi.mock("./agent-task-events", () => ({
 	releaseHeldAgentTaskEvents: mocks.release,
 }));
-vi.mock("./api-turns", () => ({ replaceSettledTurnItem: vi.fn() }));
+vi.mock("./api-turns", () => ({
+	replaceSettledTurnItem: vi.fn(),
+	otherRunningTurnOnMachine: mocks.otherTurn,
+}));
+vi.mock("../services/thinking-pause", () => ({
+	pauseVmAtWorkEnd: mocks.pause,
+}));
 vi.mock("./after-response", () => ({ startAfterResponse: () => false }));
 vi.mock("../services/project-knowledge", () => ({
 	recordCloudProjectReport: mocks.report,
@@ -42,8 +55,11 @@ beforeEach(() => {
 		mocks.release,
 		mocks.enqueue,
 		mocks.queued,
+		mocks.pause,
+		mocks.otherTurn,
 	])
 		fn.mockReset();
+	mocks.owner.parentSessionId = null;
 	mocks.release.mockResolvedValue(1);
 	vi.spyOn(console, "warn").mockImplementation(() => undefined);
 });
@@ -96,5 +112,55 @@ describe("afterBoxTurnSettled (the edge's work after a box's turn settled)", () 
 			{ machines: () => machines },
 		);
 		expect(mocks.queued).toHaveBeenCalledOnce();
+	});
+
+	it("pauses the chat's machine last, through the turn-end pause's guards", async () => {
+		mocks.queued.mockImplementation(async () => {
+			mocks.order.push("queued");
+			return false;
+		});
+		mocks.pause.mockImplementation(async (input) => {
+			mocks.order.push("pause");
+			await input.otherTurnOnMachine("vm-1");
+			return "paused";
+		});
+		mocks.order.length = 0;
+		await afterBoxTurnSettled(
+			turn,
+			{ state: "completed", items: [], publish: false },
+			{ machines: () => machines },
+		);
+		expect(mocks.order).toEqual(["queued", "pause"]);
+		expect(mocks.pause).toHaveBeenCalledWith(
+			expect.objectContaining({
+				vm: "vm-1",
+				machines,
+				nextTurnStarted: false,
+				trigger: "turn_end",
+			}),
+		);
+		expect(mocks.otherTurn).toHaveBeenCalledWith("u1", "t1", "vm-1");
+	});
+
+	it("tells the pause when the next queued message started a turn", async () => {
+		mocks.queued.mockResolvedValue(true);
+		await afterBoxTurnSettled(
+			turn,
+			{ state: "completed", items: [], publish: false },
+			{ machines: () => machines },
+		);
+		expect(mocks.pause).toHaveBeenCalledWith(
+			expect.objectContaining({ nextTurnStarted: true }),
+		);
+	});
+
+	it("leaves a helper's machine to its own idle pause", async () => {
+		mocks.owner.parentSessionId = "parent";
+		await afterBoxTurnSettled(
+			turn,
+			{ state: "completed", items: [], publish: false },
+			{ machines: () => machines },
+		);
+		expect(mocks.pause).not.toHaveBeenCalled();
 	});
 });

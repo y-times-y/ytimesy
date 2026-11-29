@@ -39,6 +39,11 @@ export const PLATFORM_LIMITS = {
 	forkReleaseAfterExportMinutes: 0,
 	/** A failed fork that never exported goes after this; one whose export failed never goes. */
 	failedForkReleaseHours: 24,
+	/**
+	 * Pause a chat's machine as soon as its turn ends (with YTIMESY_PAUSE_VM_WHILE_THINKING
+	 * on), instead of after the idle pause, which stays the fallback.
+	 */
+	pauseAtTurnEnd: true,
 } as const;
 
 const GIB_PER_MACHINE = PLATFORM_LIMITS.defaultDiskMib / 1024;

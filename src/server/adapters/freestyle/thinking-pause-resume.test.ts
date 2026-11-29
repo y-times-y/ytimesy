@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
 import { resumingAfterThinkingPause } from "#/server/services/thinking-pause";
 import { createFreestyleWorkspaceMachines } from "./workspace-machines";
@@ -108,4 +108,58 @@ it("resumes transparently through the turn's machines", async () => {
 		"exec true",
 		"exec npm test",
 	]);
+});
+
+describe("pausing at a turn's end", () => {
+	const on = { YTIMESY_PAUSE_VM_WHILE_THINKING: "true" };
+	const probes = {
+		otherTurnOnMachine: async () => false,
+		backgroundCommands: async () => 0,
+		attachments: async () => ({ viewers: 0, terminals: 0 }),
+		log: () => undefined,
+	};
+
+	it("pauses through the adapter, and the next turn's start resumes it", async () => {
+		const { pauseVmAtWorkEnd } = await import(
+			"#/server/services/thinking-pause"
+		);
+		const machines = createFreestyleWorkspaceMachines("test");
+		await machines.exec(vm, "true");
+		expect(
+			await pauseVmAtWorkEnd({
+				vm,
+				machines,
+				...probes,
+				trigger: "turn_end",
+				env: on,
+			}),
+		).toBe("paused");
+		expect(provider.state).toBe("paused");
+		await machines.ensureRunning(vm);
+		await machines.exec(vm, "git status");
+		expect(provider.calls.slice(-4)).toEqual([
+			"pause",
+			"start",
+			"exec true",
+			"exec git status",
+		]);
+	});
+
+	it("leaves a VM the idle timeout already paused untouched", async () => {
+		const { pauseVmAtWorkEnd } = await import(
+			"#/server/services/thinking-pause"
+		);
+		provider.state = "paused";
+		const machines = createFreestyleWorkspaceMachines("test");
+		expect(
+			await pauseVmAtWorkEnd({
+				vm: WorkspaceId("vm-thinking-idle"),
+				machines,
+				...probes,
+				trigger: "turn_end",
+				env: on,
+			}),
+		).toBe("skipped");
+		expect(provider.calls).toEqual([]);
+	});
 });
