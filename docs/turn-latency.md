@@ -71,3 +71,32 @@ first word took over 30 s; 7 of those spent over 10 s on machine setup.
    than about 50 turns.
 4. Search the logs for `Slow workspace preparation.` and `Machine command
    returned no exit status.` to see why a machine was slow.
+
+## Box path review (2026-11-28)
+
+Claude Agent turns now run on the AWS turn boxes; their `turn-timing` lines
+are in CloudWatch (`/ytimesy/box`, us-east-1), not Cloudflare, and carry no
+`queuedMs` (join `api_turn.created_at`). Week to 2026-11-28, 438 user turns:
+
+| Stage (box, first step) | p50 | p95 |
+| --- | --- | --- |
+| send to first token | 26.8 s | 93.8 s |
+| box pickup (`turn.box_claim_wait`) | 1.9 s | 7.6 s |
+| step start to `checkoutReady` | 16.5 s | 147 s |
+| `checkoutReady` to `firstToken` (Claude Code start) | ~8.8 s | |
+
+The same preparation on the Durable Object path reaches `checkoutReady` at
+5.5 s: on a box every lease check, setting and workspace step is an edge
+round trip. Changed: the first `vm/ensure` checks the lease, box and Stop
+together and mints the box identity once the VM runs (modelled with
+production per-call medians: 3.5 s to 2.3 s); the box asks for the workspace
+once the chat is read, not after its settings (box p50 1.4 s, p95 4.1 s
+earlier); a port call checks the box beside the lease; a Claude launch's
+runner check goes beside the SDK check; a failed or stopped turn releases
+the chat's lock before it is settled (a box's later release was refused and
+the next turn waited ~5.5 s to take over, 76 times that week).
+
+Measure again: `box-vm-ensure` lines (edge) split the `vm/ensure`; the
+`claude:*` spans (state, check, sdk, session, grant, launch) in the box's
+step line split the Claude Code start; `lock.takeover` (edge) names the
+holder of a taken-over lock.
