@@ -1,4 +1,4 @@
-import { Check, Copy, Download, Maximize2 } from "lucide-react";
+import { Check, Copy, Download } from "lucide-react";
 import {
 	Component,
 	type KeyboardEvent,
@@ -16,7 +16,6 @@ import {
 	type ArtifactPanel,
 	type ArtifactStat,
 	type ArtifactTab,
-	artifactDocument,
 	artifactKind,
 	artifactSvg,
 	artifactText,
@@ -27,7 +26,6 @@ import {
 	statValue,
 } from "#/domain/artifact";
 import { CanvasFrame } from "../canvas/canvas-frame";
-import { useCanvasOpener } from "../canvas/canvas-open-context";
 import { artifactPngBlob, downloadPng } from "./artifact-image";
 import "./artifact.css";
 
@@ -64,7 +62,16 @@ export function ArtifactBlock({
 				</div>
 			</figure>
 		);
-	if (parsed.status === "invalid") return <>{fallback}</>;
+	if (parsed.status === "invalid")
+		return (
+			<>
+				<p className="artifact-invalid">
+					This artifact could not be drawn ({parsed.reason}); its source is
+					shown below.
+				</p>
+				{fallback}
+			</>
+		);
 	return (
 		<ArtifactBoundary fallback={fallback}>
 			<ArtifactCard artifact={parsed.artifact} />
@@ -86,7 +93,6 @@ class ArtifactBoundary extends Component<
 }
 
 function ArtifactCard({ artifact }: { artifact: Artifact }) {
-	const open = useCanvasOpener();
 	const heading = artifact.title || artifactKind(artifact);
 	const [status, setStatus] = useState("");
 	const busy = useRef(false);
@@ -144,21 +150,6 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 								<Download size={14} strokeWidth={1.75} />
 							</button>
 						</>
-					) : null}
-					{open ? (
-						<button
-							type="button"
-							aria-label="Expand to the canvas panel"
-							title="Expand to the canvas panel"
-							onClick={() =>
-								open({
-									title: `Artifact · ${heading}`.slice(0, 60),
-									document: artifactDocument(artifact),
-								})
-							}
-						>
-							<Maximize2 size={14} strokeWidth={1.75} />
-						</button>
 					) : null}
 				</span>
 				<span className="sr-only" role="status" aria-live="polite">
