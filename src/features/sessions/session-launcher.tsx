@@ -2051,6 +2051,9 @@ export function SideChat({
 						...(options?.userMessageId
 							? { userMessageId: options.userMessageId }
 							: {}),
+						...(options?.attachments?.length
+							? { attachments: options.attachments }
+							: {}),
 					})
 				}
 				onConnect={onConnect}
