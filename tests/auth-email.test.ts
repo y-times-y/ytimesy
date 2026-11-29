@@ -52,7 +52,7 @@ it("encrypts verification URLs and keeps them off Data API roles", async () => {
 	const actionUrl =
 		"http://verify.example.test/api/auth/verify-email?token=secret-verify-token&callbackURL=/";
 	await persistAuthEmail({
-		to: "het@example.test",
+		to: "het@example.com",
 		subject: "Verify your ytimesy email",
 		purpose: "verify-email",
 		actionUrl,
@@ -77,7 +77,7 @@ it("encrypts password-reset URLs under the reset-password purpose", async () => 
 	const actionUrl =
 		"http://verify.example.test/api/auth/reset-password/secret-reset-token?callbackURL=/auth/reset-password";
 	await persistAuthEmail({
-		to: "het@example.test",
+		to: "het@example.com",
 		subject: "Reset your ytimesy password",
 		purpose: "reset-password",
 		actionUrl,
@@ -104,10 +104,10 @@ it("queues an account-exists message once per address in the window, however oft
 			actionUrl: "https://app.example.test/auth/sign-in",
 			...(within === undefined ? {} : { skipIfQueuedWithinMs: within }),
 		});
-	await send("owner@example.test", 600_000);
-	await send("owner@example.test", 600_000);
-	await send("owner@example.test", 600_000);
-	await send("other@example.test", 600_000);
+	await send("owner@example.com", 600_000);
+	await send("owner@example.com", 600_000);
+	await send("owner@example.com", 600_000);
+	await send("other@example.com", 600_000);
 	const count = async (to: string) =>
 		(
 			await db.query<{ n: number }>(
@@ -115,25 +115,25 @@ it("queues an account-exists message once per address in the window, however oft
 				[to],
 			)
 		).rows[0].n;
-	expect(await count("owner@example.test")).toBe(1);
+	expect(await count("owner@example.com")).toBe(1);
 	// Another address is not held back by it.
-	expect(await count("other@example.test")).toBe(1);
+	expect(await count("other@example.com")).toBe(1);
 	// Once the window has passed, the owner can be told again.
 	await db.query(
-		"update auth_email_outbox set created_at = now() - interval '11 minutes' where purpose='account-exists' and to_address='owner@example.test'",
+		"update auth_email_outbox set created_at = now() - interval '11 minutes' where purpose='account-exists' and to_address='owner@example.com'",
 	);
-	await send("owner@example.test", 600_000);
-	expect(await count("owner@example.test")).toBe(2);
+	await send("owner@example.com", 600_000);
+	expect(await count("owner@example.com")).toBe(2);
 	// Without the option every call queues, as verification and reset do.
-	await send("plain@example.test");
-	await send("plain@example.test");
-	expect(await count("plain@example.test")).toBe(2);
+	await send("plain@example.com");
+	await send("plain@example.com");
+	expect(await count("plain@example.com")).toBe(2);
 });
 
 it("rejects outbox purposes other than verify-email, reset-password and account-exists", async () => {
 	await expect(
 		db.exec(
-			"insert into auth_email_outbox(to_address, subject, purpose, encrypted_action_url) values('het@example.test','x','welcome','sealed')",
+			"insert into auth_email_outbox(to_address, subject, purpose, encrypted_action_url) values('het@example.com','x','welcome','sealed')",
 		),
 	).rejects.toThrow();
 });

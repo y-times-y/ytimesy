@@ -59,9 +59,13 @@ node --import tsx scripts/infra.ts deploy aws --stage production --confirm-produ
 ```
 
 Production web and edge code still ship only through
-`scripts/deploy-production-from-secret.ts`. With `YTIMESY_DEPLOY_ENGINE=alchemy`
-it uploads through the Cloudflare stack, and it publishes the turn box
-program after every successful smoke check.
+`scripts/deploy-production-from-secret.ts`. It uploads through the
+Cloudflare stack (the default since 2026-11-29; `YTIMESY_DEPLOY_ENGINE=wrangler`
+keeps the old upload for development), so install the infra package first
+(`pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile`), and
+it publishes the turn box program after every successful smoke check.
+Cloudflare refuses a wrangler upload of the production edge since the
+adoption: its Durable Objects are declared by the stack.
 
 ### Why agents cannot easily break it
 
@@ -122,9 +126,12 @@ program after every successful smoke check.
   and 73 web secrets and every binding intact. The first production run with
   those variables used wrangler, because the secret deploy's clean
   environment dropped them; it now passes them through.
-- **Open:** the AWS stack (waits for the IAM permissions below), then make
-  Alchemy the default engine (`deployEngine` in `deploy-production.ts`) and
-  delete the wrangler upload path.
+- **Done 2026-11-29:** Alchemy is the default engine (`deployEngine` in
+  `deploy-production.ts`); a wrangler deploy of production had failed with
+  `provisioned_class_missing_from_config`, nothing went live.
+- **Open:** the AWS stack (the deploy key's IAM policy is attached; the plan
+  cannot adopt the turn box profile, security group and group, so the guard
+  refuses it), then delete the wrangler upload path.
 
 ## Rollout (each step needs the owner's go)
 

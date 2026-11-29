@@ -762,8 +762,8 @@ export type SendRecord = {
 	readonly confirmedAt?: number;
 };
 
-/** An unconfirmed send shows a subtle "Sending…" after this long, and the page reads once more. */
-export const SENDING_AFTER_MS = 8_000;
+/** An unconfirmed send shows a subtle "Sending…" after this long (the send confirmer reads again: send-confirmer.ts). */
+export const SENDING_AFTER_MS = 2_000;
 /** A send no view ever held is shown this long (the person's own words are never dropped quietly). */
 export const UNCONFIRMED_SEND_GRACE_MS = 5 * 60_000;
 /** A confirmed send is still protected from a stale view this long. */
@@ -853,7 +853,7 @@ export function itemsKeepingSends(
 		);
 		if (!shown || shown.kind !== "userMessage") continue;
 		const item: SessionItem =
-			send.confirmedAt === undefined && now - send.sentAt > SENDING_AFTER_MS
+			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
 				? { ...shown, sending: true }
 				: shown;
 		// Before any send made after this one that the view already holds.
