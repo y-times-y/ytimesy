@@ -1297,11 +1297,20 @@ function SessionItemView({
 					</div>
 				);
 			return (
-				<div className="session-message" data-role="user">
+				<div
+					className="session-message"
+					data-role="user"
+					data-sending={item.sending ? "true" : undefined}
+				>
 					<MessageAttachments attachments={item.attachments} />
 					<p>
 						<MentionText text={item.text} />
 					</p>
+					{item.sending ? (
+						<span className="session-message-sending" role="status">
+							Sending…
+						</span>
+					) : null}
 					{item.memory ? <MemoryRecallNote recall={item.memory} /> : null}
 				</div>
 			);

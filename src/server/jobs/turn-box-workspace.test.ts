@@ -19,6 +19,50 @@ function machines(ensure: () => Promise<string>) {
 }
 
 describe("a box turn's workspace", () => {
+	it("measures the scoped checkout note read separately from vm/ensure", async () => {
+		let time = 0;
+		const box = machines(async () => {
+			time += 100;
+			return "vm-1";
+		});
+		vi.mocked(box.readTextFile).mockImplementationOnce(async () => {
+			time += 25;
+			return "/workspace/another-repo\n";
+		});
+		const now = vi.spyOn(performance, "now").mockImplementation(() => time);
+		try {
+			const report = vi.fn(() => {
+				throw new Error("logger failure");
+			});
+			const turn = boxTurnWorkspace(box, report);
+			const prepare = turn.workspace(box, owner, new AbortController().signal);
+			await expect(prepare()).resolves.toMatchObject({
+				cwd: "/workspace/another-repo",
+			});
+			await prepare.checkedOut();
+			expect(box.readTextFile).toHaveBeenCalledTimes(1);
+			expect(report.mock.calls).toEqual([
+				[{ elapsedMs: 25, outcome: "ready" }],
+			]);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it("measures an invalid note without preventing the original failure", async () => {
+		const box = machines(async () => "vm-1");
+		vi.mocked(box.readTextFile).mockResolvedValueOnce("private relative path");
+		const report = vi.fn(() => {
+			throw new Error("logger failure");
+		});
+		const turn = boxTurnWorkspace(box, report);
+		await expect(
+			turn.workspace(box, owner, new AbortController().signal)(),
+		).rejects.toThrow("Prepared repository path is unavailable.");
+		expect(report.mock.calls).toEqual([
+			[{ elapsedMs: expect.any(Number), outcome: "failed" }],
+		]);
+	});
 	it("starts the edge's vm/ensure when warmed, and the workspace uses that one request", async () => {
 		const box = machines(async () => "vm-1");
 		const turn = boxTurnWorkspace(box);
