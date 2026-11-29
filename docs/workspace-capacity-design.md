@@ -310,6 +310,48 @@ What it means:
 - Not measured: a spot interruption, cross-host resume, large repositories,
   egress for previews and desktop.
 
+## Freestyle against EC2, same workload (measured 2026-11-29)
+
+One script ran the same steps on a real Freestyle VM (`ubuntu-sm`, 2 vCPU /
+4 GiB) and on a workspace on one EC2 spot host (`m6i.4xlarge`, gVisor,
+workspace limited to 2 vCPU / 4 GiB), driven from the same client. In-machine
+times come from the machine's own clock. Both machines were deleted.
+
+| Step | Freestyle | EC2 (gVisor) |
+|---|---|---|
+| Create to first command | 0.90 s | **0.54-0.68 s** |
+| `git clone --depth 1` (Express) | 0.64 s | **0.26 s** |
+| `npm install` | 16.2 s | **11.0-11.7 s** |
+| `npm test` (twice) | 3.4 / 3.3 s | **3.1 / 3.1 s** |
+| Pause | 0.37 s | **0.16-0.25 s** |
+| Resume to first command | 0.55 s | **0.20-0.24 s** |
+| Fork with dependencies, to first command | 21.4 s | **2.6 s** (but `/tmp` is not carried: below) |
+| Command round trip from the test client | **34 ms** | 121 ms direct, 159 ms through a quick tunnel |
+
+The round trip is geography, not the host. The test client is itself a
+Freestyle machine: it connects to Freestyle in 7-9 ms and to AWS us-east-1 in
+68-73 ms. Freestyle runs next to AWS us-west-1 (10 ms from the client). The
+host's own cost per command is starting `docker exec` under gVisor: 27-41 ms.
+
+What decides production is the distance from the chat's Durable Object to the
+machine. In the last 7 days production Durable Objects ran in ORD, IAD, ATL,
+EWR and MIA (Cloudflare analytics), so central and eastern US. From the EC2
+host, Cloudflare's edge is 3-18 ms away and Freestyle's API 68 ms. Estimated
+per tool call: Freestyle about 75-95 ms (60-70 ms network plus about 25 ms),
+EC2 in us-east-1 about 40-60 ms (5-20 ms network plus 27-41 ms `docker exec`).
+This is an estimate from measured parts, not an end-to-end edge measurement:
+that needs the host tunnels (being built).
+
+To close the remaining gaps before EC2 takes users:
+
+- a long-lived shell per workspace instead of a `docker exec` per command
+  (removes most of the 27-41 ms);
+- the fork copies `/tmp` explicitly (gVisor mounts `/tmp` as tmpfs, so a
+  committed image lacks it; `/workspace`, where the repository lives, forks
+  correctly);
+- hosts in the region nearest the Durable Objects (us-east-1 today), and the
+  measurement repeated from the edge once tunnels exist.
+
 ## What is built (branch `ytimesy/workspace-overflow`, nothing deployed)
 
 All of it is off by default; with the flags unset, behaviour is today's.
