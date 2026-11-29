@@ -348,3 +348,57 @@ describe("the person's latest message is anchored when wakes follow it", () => {
 		expect(page.hasOlderItems).toBe(true);
 	});
 });
+
+describe("a just-sent message can never fall out of the newest page", () => {
+	const wake = (n: number): SessionItem => ({
+		kind: "userMessage",
+		id: `wk-${n}` as never,
+		text: childTaskEventQueueText(
+			`6f1c2a9e-0d4b-4c51-9a63-2f8f5b1d${String(n).padStart(4, "0")}`,
+		),
+	});
+	const say = (id: string, text = "yes"): SessionItem => ({
+		kind: "userMessage",
+		id: id as never,
+		text,
+	});
+	const answer = (id: string): SessionItem => ({
+		kind: "agentMessage",
+		id: id as never,
+		text: `reply ${id}`,
+	});
+	const wakes = (from: number, count: number) =>
+		Array.from({ length: count }, (_, n) => [
+			wake(from + n),
+			answer(`w-${from + n}`),
+		]).flat();
+
+	it("the newest person turn is always on the open page, however many wake turns follow it", () => {
+		for (const count of [0, 1, 5, 40, 150, 290]) {
+			const items = [
+				say("p1", "earlier"),
+				answer("r1"),
+				say("p2", "latest"),
+				...wakes(0, count),
+			];
+			const page = latestTranscriptPage(items, 1);
+			expect(page.items.map((item) => item.id)).toContain("p2");
+		}
+	});
+
+	it("two identical short messages in a row are both on the page (they are two turns)", () => {
+		const items = [
+			...wakes(0, 60),
+			say("p1"),
+			answer("r1"),
+			...wakes(100, 20),
+			say("p2"),
+			answer("r2"),
+			...wakes(200, 20),
+		];
+		const page = latestTranscriptPage(items, 2);
+		const ids = page.items.map((item) => item.id);
+		expect(ids).toContain("p1");
+		expect(ids).toContain("p2");
+	});
+});
