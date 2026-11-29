@@ -66,6 +66,9 @@ export async function verifiedInstanceId(
 	}
 	if (send.get("x-ytimesy-audience") !== (config.audience ?? ENROLL_AUDIENCE))
 		return null;
+	// The audience binds the signature to this service only if the signature
+	// covers it: SigV4 lets a request carry extra, unsigned headers.
+	if (!signsAudienceHeader(send.get("authorization") ?? "")) return null;
 	const response = await upstream(STS_URL, {
 		method: "POST",
 		headers: send,
@@ -84,4 +87,10 @@ export async function verifiedInstanceId(
 			`^arn:aws:sts::${config.accountId}:assumed-role/${config.roleName.replace(/[^A-Za-z0-9_+=,.@-]/g, "")}/(i-[0-9a-f]{8,32})$`,
 		).exec(arn);
 	return match ? match[1] : null;
+}
+
+/** Whether the SigV4 `Authorization` header lists the audience header among its signed headers. */
+export function signsAudienceHeader(authorization: string) {
+	const list = /SignedHeaders=([^,\s]+)/.exec(authorization)?.[1];
+	return list?.split(";").includes("x-ytimesy-audience") ?? false;
 }
