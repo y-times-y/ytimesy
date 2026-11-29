@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ChevronDown, RefreshCw, Search, Star, Zap } from "lucide-react";
 import { contextWindowLabel } from "#/domain/context-window-option";
+import { modelDisplayName } from "#/domain/model-display";
 import "./model-picker.css";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import {
@@ -56,7 +57,7 @@ import {
 } from "./model-picker-favorites";
 import { nextFocusIndex } from "./model-picker-format";
 import { ModelPickerSettings } from "./model-picker-settings";
-import { ModelProviderLogo, modelLogoProvider } from "./model-provider-logo";
+import { ModelProviderLogo, triggerLogoProvider } from "./model-provider-logo";
 import {
 	CLAUDE_PLAN_USAGE_HINT,
 	SectionPlanUsage,
@@ -229,6 +230,23 @@ export function HarnessPicker({
 	const [detailExpanded, setDetailExpanded] = useState(false);
 	const searching = Boolean(search.trim());
 	const model = models.find((candidate) => candidate.id === modelId);
+	// The button shows what is saved at once: the selected model's mark and name
+	// from its route id, before the model list or the catalog has loaded.
+	const triggerLogo =
+		harnessId === "api"
+			? triggerLogoProvider(
+					modelId,
+					parseModelRouteId(modelId),
+					isClaudeCodeRoute(modelId),
+				)
+			: null;
+	const triggerLabel =
+		model?.label ??
+		(modelId
+			? modelDisplayName(modelId)
+			: catalogStatus === "loading"
+				? null
+				: "Select model");
 	function chooseModel(id: string) {
 		onModelIdChange(id);
 		setOpen(false);
@@ -341,18 +359,20 @@ export function HarnessPicker({
 				title={`${selected.name}${model ? ` · ${model.label}` : ""}${speed === "ultrafast" ? " · Ultrafast" : speed ? " · Fast" : ""}${alternateContext && model?.contextWindow ? ` · ${contextWindowLabel(model.contextWindow.alternate)} context` : ""}`}
 			>
 				{harnessId === "api" ? (
-					<ModelProviderLogo
-						provider={
-							isClaudeCodeRoute(modelId)
-								? "anthropic"
-								: modelLogoProvider(parseModelRouteId(modelId)?.modelId ?? "")
-						}
-						size={16}
-					/>
+					triggerLogo ? (
+						<ModelProviderLogo provider={triggerLogo} size={16} />
+					) : (
+						// Not known yet: a neutral placeholder, never another provider's mark.
+						<span className="harness-select-skeleton" aria-hidden="true" />
+					)
 				) : (
 					<AgentProviderMark provider={selected.id} size={16} />
 				)}
-				<span>{model?.label ?? "Select model"}</span>
+				{triggerLabel === null ? (
+					<span className="harness-select-skeleton-label" aria-hidden="true" />
+				) : (
+					<span>{triggerLabel}</span>
+				)}
 				{speed ? (
 					<Zap
 						className="size-3 harness-select-speed"

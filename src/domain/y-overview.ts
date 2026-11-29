@@ -21,6 +21,8 @@ export type YOverviewThread = {
 	readonly waitingOn?: ChatWaitingOn | null;
 	readonly workingSince?: string | null;
 	readonly unused?: boolean;
+	/** Created or queued, its turn about to run (SidebarChat.starting). */
+	readonly starting?: boolean;
 	readonly role?: "y2";
 	/** The thread's number in its project (src/domain/thread-label.ts). */
 	readonly threadNumber?: number | null;
@@ -78,7 +80,11 @@ function projectThreads(chats: readonly YOverviewThread[]) {
 }
 
 function threadIsRunning(thread: YOverviewThread) {
-	return thread.turnStatus === "running" || Boolean(thread.workingSince);
+	return (
+		thread.turnStatus === "running" ||
+		Boolean(thread.workingSince) ||
+		Boolean(thread.starting)
+	);
 }
 
 const newestFirst = (

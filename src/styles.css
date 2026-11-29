@@ -6768,3 +6768,21 @@ body:has([data-new-version]) .usage-warning-banner {
 	color: var(--muted-foreground, rgb(128 128 128));
 	font-size: 0.75rem;
 }
+
+/* The model button before the saved model is known: neutral, not a provider's mark. */
+.harness-select-skeleton {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	background: currentColor;
+	opacity: 0.12;
+}
+.harness-select-skeleton-label {
+	display: inline-block;
+	width: 72px;
+	height: 12px;
+	border-radius: 4px;
+	background: currentColor;
+	opacity: 0.12;
+}

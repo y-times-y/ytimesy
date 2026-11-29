@@ -14,6 +14,7 @@ import {
 } from "../../domain/y-squared-proactive";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { hasActiveApiTurn } from "../adapters/api-turns";
+import { withBackgroundJobDispatcher } from "../adapters/background-job-dispatch";
 import { readThreadProgress } from "../adapters/crew-facts";
 import { withDatabaseScope } from "../adapters/database-scope";
 import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
@@ -28,6 +29,7 @@ import type { YSquaredScheduleResult } from "../adapters/y-squared-crew-client";
 import { sendComposerMessage } from "../services/queued-user-messages";
 import { deliverY2Wake } from "../services/y-wake-delivery";
 import { yWakeGate } from "../services/y-wake-gate";
+import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
 import { runCrewAlarm } from "./crew-alarm";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { SqliteYSquaredCrew } from "./y-squared-crew-store";
@@ -164,59 +166,75 @@ export class YSquaredCrew extends DurableObject<EdgeExecutorEnvironment> {
 	) {
 		return withDatabaseScope(
 			this.env.HYPERDRIVE.connectionString,
-			async () => {
-				const chat = await agentSessionMetadataForOwner(
-					target.userId,
-					target.sessionId,
-				);
-				if (!chat) return false;
-				return deliverY2Wake(
-					{
-						// Dormant until the person has a connected model that can run
-						// Y² (their own plan or key): no turn, no error, no cost.
-						gate: (c) =>
-							yWakeGate({
-								userId: target.userId,
-								harnessId: c.harness === "codex" ? "codex" : "api",
-								listedModelId: c.listedModelId ?? null,
-							}),
-						busy: async (c) =>
-							c.turnStatus === "running" ||
-							hasActiveApiTurn(target.userId, target.sessionId),
-						stage: (id, message) =>
-							stageServerPeerMessage(target.sessionId, id, message),
-						accepted: (id) => serverPeerMessageAccepted(target.sessionId, id),
-						unstage: (id) =>
-							removePendingServerPeerMessage(target.sessionId, id),
-						send: (gate) =>
-							Effect.runPromise(
-								sendComposerMessage(
-									withEc2Workspaces(
-										createFreestyleWorkspaceMachines(
-											Effect.runSync(readFreestyleApiKey()),
-										),
-									),
-									{
-										userId: target.userId,
-										projectId: chat.projectId,
-										sessionId: chat.id,
-										harnessId: gate.harnessId,
-										createNew: false,
-									},
-									{
-										text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
-										modelId: gate.modelId,
-										idempotencyKey: wakeMessageId(
-											`y2:${target.sessionId}:${at}`,
-										),
-									},
-								),
-							).then(() => undefined),
+			// The send's wake (and any job it starts) needs the edge's binding: an
+			// alarm has none, so its turn waited for the minute's admission sweep.
+			// The admission runs here, in the alarm's own database scope; this
+			// object is no chat, so it never asks itself to start a turn.
+			() =>
+				withBackgroundJobDispatcher(
+					async (job) => {
+						if (job.kind === "model-admission")
+							await admitQueuedTurns(this.env);
+						else await startBackgroundJob(this.env, job);
 					},
-					{ target, at, body, chat, queueBehind: options?.queueBehind },
-				);
-			},
+					() => this.sendWake(target, at, body, options),
+				),
 			null,
+		);
+	}
+
+	private async sendWake(
+		target: { userId: string; sessionId: string },
+		at: number,
+		body: string,
+		options?: { readonly queueBehind?: boolean },
+	) {
+		const chat = await agentSessionMetadataForOwner(
+			target.userId,
+			target.sessionId,
+		);
+		if (!chat) return false;
+		return deliverY2Wake(
+			{
+				// Dormant until the person has a connected model that can run
+				// Y² (their own plan or key): no turn, no error, no cost.
+				gate: (c) =>
+					yWakeGate({
+						userId: target.userId,
+						harnessId: c.harness === "codex" ? "codex" : "api",
+						listedModelId: c.listedModelId ?? null,
+					}),
+				busy: async (c) =>
+					c.turnStatus === "running" ||
+					hasActiveApiTurn(target.userId, target.sessionId),
+				stage: (id, message) =>
+					stageServerPeerMessage(target.sessionId, id, message),
+				accepted: (id) => serverPeerMessageAccepted(target.sessionId, id),
+				unstage: (id) => removePendingServerPeerMessage(target.sessionId, id),
+				send: (gate) =>
+					Effect.runPromise(
+						sendComposerMessage(
+							withEc2Workspaces(
+								createFreestyleWorkspaceMachines(
+									Effect.runSync(readFreestyleApiKey()),
+								),
+							),
+							{
+								userId: target.userId,
+								projectId: chat.projectId,
+								sessionId: chat.id,
+								harnessId: gate.harnessId,
+								createNew: false,
+							},
+							{
+								text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
+								modelId: gate.modelId,
+								idempotencyKey: wakeMessageId(`y2:${target.sessionId}:${at}`),
+							},
+						),
+					).then(() => undefined),
+			},
+			{ target, at, body, chat, queueBehind: options?.queueBehind },
 		);
 	}
 }
