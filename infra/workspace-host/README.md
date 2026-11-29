@@ -73,6 +73,14 @@ any signature problem, 400 for invalid input, 404 for an unknown workspace,
   as a local branch tracking `origin`), a tag or a commit (detached).
   `wipRef` is fetched and its tree restored onto the work tree; HEAD and the
   index stay on `ref`.
+- The checkout is made as `agent`, which owns `/workspace`. It adds
+  `/workspace` to the agent's `safe.directory`, and sets the local
+  `user.name`/`user.email` to `ytimesy-agent[bot]` when none is set. It
+  records `refs/ytimesy/base` at the checked-out commit. `origin` stays the
+  URL given. Each turn, the edge names the signed-in user and installs the
+  managed hooks there. Each agent step points the agent's `~/.gitconfig` at
+  the edge's git proxy grant, as on a Freestyle machine. The edge's turn
+  works in this checkout and does not clone the repository again.
 - Checkpoint copies the user's index to a scratch index, runs `git add -A`
   (so ignored files stay out), writes a tree and, when it differs from HEAD's,
   commits it with HEAD as its parent and force-pushes it to `ref`. The

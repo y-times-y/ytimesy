@@ -59,6 +59,19 @@ A base user is held back from 36 platform machines (cap 40 less a reserve of
   Then `provider_ref` and `machine_provider='ec2'` are saved together on the
   chat. Freestyle admission (its guards and hourly create count) is not run.
   Writer forks inherit the provider.
+
+  The repository is cloned once, by the host, into `/workspace`, as the
+  `agent` user. The host sets the bot as its git identity, adds
+  `safe.directory` and records `refs/ytimesy/base`. The turn then works in
+  `/workspace`: `ensureProjectCheckout` (given the chat's
+  `machine_provider`) reuses that checkout and never clones into
+  `$HOME/<repo>`. It names the signed-in user, installs the managed hooks,
+  starts the chat's own branch from the host's branch, and writes
+  `/tmp/ytimesy-project-cwd`. turn-commit reads that file. The agent step's
+  machine git setup gives the agent's `~/.gitconfig` the git proxy grant, as
+  on Freestyle. An EC2 workspace without that checkout fails the turn rather
+  than cloning a second copy. Additional repositories are still cloned into
+  `$HOME/<repo>`.
 - **Queue:** the guards' own message: `STORAGE_FULL_MESSAGE` for storage,
   `WORKSPACES_BUSY_MESSAGE` otherwise.
 - **Freestyle:** today's copy, with today's guards.
@@ -102,7 +115,11 @@ chat's last write, and overcounts one that was paused early.
   refused with `MachineOperationUnavailable`. The desktop path never places.
 - Host enrollment, tunnels and network isolation for production hosts.
 - A real spend meter.
-- Reconciling the host's `/workspace` clone with the turn's own managed
-  checkout in `$HOME/<repo>`. The turn still runs `ensureProjectCheckout`.
+- A multi-repository project on EC2: turn-commit looks for an additional
+  repository next to the primary one (`/<repo>`). The turn clones it into
+  `$HOME/<repo>` instead.
+- A new chat's early first request guesses `/home/ubuntu/<repo>` before
+  placement is known. On EC2, the turn corrects the guess to `/workspace`,
+  as it does for any moved path.
 - Removing an EC2 workspace whose save to the chat failed and whose retry then
   placed the chat on Freestyle.

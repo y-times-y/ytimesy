@@ -155,11 +155,23 @@ const READ_STDIN_ENV = `while IFS= read -r -d '' pair; do export "$pair"; done`;
 
 const EXEC_SCRIPT = `${READ_STDIN_ENV}; cd -- "$2" || exit 1; exec bash -lc "$1"`;
 
-const CHECKOUT_SCRIPT = `set -euo pipefail
+/**
+ * Run as the agent user, so the checkout is the agent's own and the edge's
+ * turn works in it as it does in a Freestyle machine's $HOME/<repo>: the turn
+ * names the signed-in user and installs the managed hooks there each turn,
+ * and each agent step writes the agent's ~/.gitconfig include that sends
+ * GitHub URLs through the edge's git proxy grant. Until then the bot is the
+ * identity, as when the user is unknown. The token reaches git on stdin
+ * only; origin stays GitHub's plain URL. refs/ytimesy/base records the
+ * chat's base, as a Freestyle clone does.
+ */
+export function checkoutScript(root) {
+	return `set -euo pipefail
 url=$1; ref=$2; wip=$3
 ${READ_STDIN_ENV}
 export GIT_TERMINAL_PROMPT=0
-cd ${WORKSPACE_ROOT}
+git config --global --fixed-value --get safe.directory '${root}' >/dev/null || git config --global --add safe.directory '${root}'
+cd '${root}'
 if [ ! -d .git ]; then
 	git -c init.defaultBranch=ytimesy-checkout init -q
 	git remote add origin "$url"
@@ -172,10 +184,16 @@ else
 	git fetch -q origin "$ref"
 	git checkout -q --detach FETCH_HEAD
 fi
+git config --local user.name >/dev/null || git config --local user.name '${BOT_NAME}'
+git config --local user.email >/dev/null || git config --local user.email '${BOT_EMAIL}'
+git rev-parse -q --verify refs/ytimesy/base >/dev/null || git update-ref refs/ytimesy/base HEAD
 if [ -n "$wip" ]; then
 	git fetch -q origin "$wip"
 	git restore -q --source=FETCH_HEAD --worktree -- .
 fi`;
+}
+
+const CHECKOUT_SCRIPT = checkoutScript(WORKSPACE_ROOT);
 
 // A scratch index seeded from the user's index: the user's branch, HEAD and
 // index stay as they were, and only the pushed ref learns the new commit.

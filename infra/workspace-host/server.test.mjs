@@ -1,13 +1,19 @@
 // Unit tests: signatures, validation and the docker command lines (docker mocked).
 // Run: node --test infra/workspace-host/server.test.mjs
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { runnerSignedMaterial } from "../claude-runner-box/server.mjs";
 import { createWorkspaceHostServer, shutdownOnce, watchSpotInterruption } from "./server.mjs";
 import {
 	WORKSPACE_ROOT,
+	checkoutArgs,
+	checkoutScript,
 	createArgs,
 	createWorkspaces,
 	defaultCapacity,
@@ -267,6 +273,44 @@ describe("docker command lines", () => {
 		assert.ok(!clone.args.join(" ").includes("ghs_secret"));
 		assert.equal(clone.input, envOnStdin(gitTokenEnv("ghs_secret")).toString());
 		await assert.rejects(workspaces.create({ ...spec, id: "other123", checkout: undefined }), { status: 503, message: "host full" });
+	});
+
+	it("clones as the agent user into a checkout git and the edge's turn can use as they are", () => {
+		const root = mkdtempSync(join(tmpdir(), "host-checkout-"));
+		try {
+			const origin = join(root, "origin");
+			const home = join(root, "home");
+			const workspace = join(root, "workspace");
+			const git = (...args) => execFileSync("git", args, { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home } }).trim();
+			for (const dir of [home, workspace]) execFileSync("mkdir", ["-p", dir]);
+			git("init", "-q", "-b", "main", origin);
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+			const args = checkoutArgs("abcd1234", { url: `file://${origin}`, ref: "main" });
+			assert.deepEqual(args.slice(0, 5), ["exec", "--interactive", "--user", "agent", "ytimesy-ws-abcd1234"]);
+			assert.equal(args[args.indexOf("-c") + 1], checkoutScript(WORKSPACE_ROOT));
+			execFileSync("bash", ["-c", checkoutScript(workspace), "workspace-script", `file://${origin}`, "main", ""], {
+				input: "",
+				env: { PATH: process.env.PATH, HOME: home },
+			});
+			assert.equal(git("-C", workspace, "branch", "--show-current"), "main");
+			assert.equal(git("-C", workspace, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main");
+			// The chat's base, as a Freestyle clone records it (refs/ytimesy/base).
+			assert.equal(git("-C", workspace, "rev-parse", "refs/ytimesy/base"), git("-C", workspace, "rev-parse", "HEAD"));
+			// The bot until the edge's turn names the signed-in user, as on Freestyle.
+			assert.equal(git("-C", workspace, "config", "--local", "user.name"), "ytimesy-agent[bot]");
+			assert.equal(git("-C", workspace, "config", "--local", "user.email"), "328807657+ytimesy-agent[bot]@users.noreply.github.com");
+			assert.deepEqual(git("config", "--global", "--get-all", "safe.directory").split("\n"), [workspace]);
+			// The origin is GitHub's plain URL: the edge's git proxy config rewrites it each step.
+			assert.equal(git("-C", workspace, "remote", "get-url", "origin"), `file://${origin}`);
+			// A second run (a retried create) changes nothing and adds no duplicate.
+			execFileSync("bash", ["-c", checkoutScript(workspace), "workspace-script", `file://${origin}`, "main", ""], {
+				input: "",
+				env: { PATH: process.env.PATH, HOME: home },
+			});
+			assert.deepEqual(git("config", "--global", "--get-all", "safe.directory").split("\n"), [workspace]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	it("removes a half-made workspace when its checkout fails", async () => {

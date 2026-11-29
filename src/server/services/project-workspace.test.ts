@@ -1,5 +1,5 @@
 import { Effect, Exit } from "effect";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceId } from "#/domain/ids";
 import type { ProjectCheckout } from "#/domain/project-checkout";
 import { ensureProjectCheckout } from "./project-workspace";
@@ -135,6 +135,130 @@ it("fails instead of keeping a stale checkout when a pinned update fails", async
 	// Unpinned, a failed fast-forward keeps the checkout as it was.
 	expect(Exit.isSuccess(await outcome())).toBe(true);
 	expect(Exit.isFailure(await outcome("b".repeat(40)))).toBe(true);
+});
+
+/**
+ * Every guest call one checkout makes, in order: commands, file writes and
+ * brokered transfers (without their host callbacks).
+ */
+function recordingMachines(answer: (command: string) => string) {
+	const calls: unknown[] = [];
+	const host = {
+		exec: vi.fn(async (vm: unknown, command: string, timeout: number) => {
+			calls.push(["exec", vm, command, timeout]);
+			return { exitCode: 0, stdout: answer(command), stderr: "" };
+		}),
+		writeTextFile: vi.fn(async (vm: unknown, path: string, text: string) => {
+			calls.push(["write", vm, path, text]);
+		}),
+	} as unknown as WorkspaceMachines;
+	receive.mockImplementation((_host: unknown, input: unknown) => {
+		calls.push(["receive", input]);
+	});
+	return { host, calls };
+}
+
+const templateCopy = (command: string) =>
+	command.includes("echo present")
+		? "present\n/home/ubuntu/app\nbranch:main\ncwd:/home/ubuntu/app\n"
+		: "";
+const bootedWithoutTemplate = (command: string) =>
+	command.includes("printf '%s'") ? "/home/ubuntu" : "";
+
+describe("a Freestyle session", () => {
+	const planned = {
+		...checkout,
+		preserveCurrentBranch: false,
+		additionalRepositories: [
+			{ ...checkout, name: "api", fullName: "acme/api" },
+		],
+	};
+	it.each([
+		["reusing its template's checkout", templateCopy],
+		["cloning on a machine without the template", bootedWithoutTemplate],
+	])("sends the same guest calls as before when %s", async (_name, answer) => {
+		const unnamed = recordingMachines(answer);
+		await Effect.runPromise(
+			ensureProjectCheckout(unnamed.host, "vm" as WorkspaceId, planned),
+		);
+		const named = recordingMachines(answer);
+		await Effect.runPromise(
+			ensureProjectCheckout(
+				named.host,
+				"vm" as WorkspaceId,
+				planned,
+				"freestyle",
+			),
+		);
+		expect(named.calls).toEqual(unnamed.calls);
+		expect(unnamed.calls).toMatchSnapshot();
+	});
+});
+
+describe("an EC2 session", () => {
+	/** The host cloned the base branch into /workspace when it made the workspace. */
+	const hostCheckout = (command: string) =>
+		command.includes("DEST='/workspace'") && command.includes("echo present")
+			? "present\n/workspace\nbranch:main\ncwd:\n"
+			: "";
+	const sent = (calls: unknown[]) =>
+		calls.flatMap((call) =>
+			Array.isArray(call) && call[0] === "exec" ? [String(call[2])] : [],
+		);
+
+	it("works in /workspace, the host's checkout, and never clones it again", async () => {
+		const { host, calls } = recordingMachines(hostCheckout);
+		const directory = await Effect.runPromise(
+			ensureProjectCheckout(
+				host,
+				"vm" as WorkspaceId,
+				{ ...checkout, preserveCurrentBranch: false },
+				"ec2",
+			),
+		);
+		expect(directory).toBe("/workspace");
+		const commands = sent(calls);
+		expect(commands).toHaveLength(1);
+		expect(commands[0]).toContain("DEST='/workspace'");
+		expect(commands.join("\n")).not.toContain("$HOME");
+		// The chat's own branch starts in that checkout: a switch, not a clone.
+		expect(receive).toHaveBeenCalledTimes(1);
+		expect(receive).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ destination: "/workspace", mode: "switch" }),
+		);
+		expect(host.writeTextFile).toHaveBeenCalledWith(
+			"vm",
+			"/tmp/ytimesy-project-cwd",
+			"/workspace\n",
+		);
+	});
+
+	it("fetches nothing when the host already checked out the chat's branch", async () => {
+		const { host } = recordingMachines(hostCheckout);
+		await expect(
+			Effect.runPromise(
+				ensureProjectCheckout(
+					host,
+					"vm" as WorkspaceId,
+					{ ...checkout, workingBranch: "main" },
+					"ec2",
+				),
+			),
+		).resolves.toBe("/workspace");
+		expect(receive).not.toHaveBeenCalled();
+	});
+
+	it("fails clearly, without a clone into $HOME, when the host made no checkout", async () => {
+		const { host, calls } = recordingMachines(() => "");
+		await expect(
+			Effect.runPromise(
+				ensureProjectCheckout(host, "vm" as WorkspaceId, checkout, "ec2"),
+			),
+		).rejects.toThrow("/workspace");
+		expect(receive).not.toHaveBeenCalled();
+		expect(sent(calls)).toHaveLength(1);
+	});
 });
 
 const DIRTY_SWITCH =
