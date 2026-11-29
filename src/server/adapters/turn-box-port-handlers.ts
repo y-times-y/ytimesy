@@ -27,7 +27,6 @@ import {
 	codexSubscriptionSelection,
 	forgetSubscriptionConnection,
 } from "./codex-subscription";
-import { savedCanvasRevision } from "./canvas-revisions";
 import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { coordinateConversationTurn } from "./conversation-turn-control";
@@ -206,8 +205,6 @@ async function handle(
 		case "importedSessions":
 			await ownProject(turn, call.args.projectId, call.op);
 			return projectImportedSessions(user, call.args.projectId);
-		case "savedCanvasRevision":
-			return savedCanvasRevision(turn.session_id, call.args.title);
 		case "projectYMode":
 			await ownProject(turn, call.args.projectId, call.op);
 			return projectYMode(user, call.args.projectId);

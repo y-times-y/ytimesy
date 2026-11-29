@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { savedCanvasRevision } from "../adapters/canvas-revisions";
 import type { ModelMessage, ToolSet } from "ai";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
@@ -627,7 +628,6 @@ async function runApiTurnAttempt(
 		subagentAncestors,
 		projectImportedSessions,
 		projectYMode,
-		savedCanvasRevision,
 		loadModelConnection,
 		completedLifecycleContinuations,
 		conversationPointCodeRef,

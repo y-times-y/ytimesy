@@ -290,7 +290,7 @@ async function scenario(input: {
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		devicePlacement: { folder: repo },
-		savedCanvasRevision: 2,
+		canvasRevision: 2,
 		deviceProjectSecrets: input.secrets ?? { secrets: [], names: [] },
 		deviceMarkPushRequested: true,
 		sessionAncestors: input.ancestors ?? [],
@@ -547,7 +547,7 @@ describe("a local chat's turn on this computer", () => {
 		expect(canvas?.title).toBe("Pricing page");
 		// Two revisions were saved in earlier turns (the edge's answer).
 		expect(canvas?.revision).toBe(3);
-		expect(s.requests).toContain("port:savedCanvasRevision");
+		expect(s.requests).toContain("port:canvasRevision");
 		expect(s.offeredTools[0]).toContain("canvas");
 	}, 60_000);
 
