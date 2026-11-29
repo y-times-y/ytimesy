@@ -274,6 +274,62 @@ Notes:
    turn the dial to EC2 first before 2027-09-15.
 5. **Firecracker on bare metal** only if density justifies it.
 
+## Spike results (2026-11-29, one EC2 spot host)
+
+Measured, not modelled. One spot `m6i.4xlarge` (16 vCPU, 62 GiB, us-east-1a,
+spot price that day $0.21-0.25 an hour against $0.77 on demand) ran the
+workspace host agent under gVisor (`runsc`) and `infra/workspace-host/bench.mjs`
+with 16 workspaces. Each workspace was a real repository (Express), with its
+dependencies installed and a Node dev server left running. The host was
+deleted afterwards.
+
+| Measurement | Result |
+|---|---|
+| Workspaces created / failed | 16 / 0 |
+| Create from git (median / 95th percentile) | 1.9 s / 2.2 s |
+| Dependency install (median) | 14 s |
+| Memory at rest per workspace, dev server running | **93 MiB** (1.5 GiB for 16) |
+| Host CPU idle with all 16 at rest | 99.5% |
+| A command on an idle workspace | 80 ms |
+| Resume a paused workspace | **32 ms** (dev server still answering) |
+| A command on a paused workspace (auto-resume) | 96 ms |
+| 8 full test runs at once against 1 | 1.6x slower wall time |
+| Fork with dependencies | 5.3 s |
+| Checkpoint to a hidden git ref | 1.1 s |
+| Base image build, once per host | 50 s |
+
+What it means:
+
+- The packing assumption of section 3 (about 16 "2 vCPU / 8 GiB" workspaces
+  per host) is conservative for small projects: at rest they hold about
+  0.1 GiB each, so memory is not the limit until builds and tests run. Real
+  projects with large dev servers (Next.js, Vite with big graphs) hold several
+  hundred MiB to 1-2 GiB; measure those before raising the packing number.
+- Resume on the same host (32 ms) is faster than Freestyle's ~1 s. Resume
+  after a host change still goes through the git checkpoint (section 2).
+- Not measured: a spot interruption, cross-host resume, large repositories,
+  egress for previews and desktop.
+
+## What is built (branch `ytimesy/workspace-overflow`, nothing deployed)
+
+All of it is off by default; with the flags unset, behaviour is today's.
+
+| Part | Where | State |
+|---|---|---|
+| Placement rule: Freestyle until 36 of 40 running or the disk guard trips, then EC2; EC2 daily budget $10 | `src/domain/workspace-placement.ts` | built, tested |
+| Placement at machine start (a new chat's machine starts on EC2 with its repository checked out) | `src/server/services/workspace-placement.ts`, `docs/workspace-placement.md` | built, tested with a fake host |
+| Machine-provider seam (`agent_session.machine_provider`, dispatcher, EC2 client) | `src/server/services/provider-workspace-machines.ts`, `src/server/adapters/ec2-workspace/` | built, tested against the real host program in-process |
+| Workspace host agent (gVisor containers, signed requests, checkpoint, fork, spot notice) | `infra/workspace-host/` | built, run on a real EC2 spot host |
+| Host fleet in the AWS stack (spot, 0-10 hosts, own role) | `infra/alchemy/aws.run.ts` | written; the plan cannot run until the deploy key can read IAM |
+| Freestyle: pause at turn end, evict least recently used near the caps, make room at 40, priority for watched chats | `thinking-pause.ts`, `storage-retention.ts`, `make-room.ts`, `machine-start-priority.ts` | built, tested; not run live |
+
+Before production (in order): grant the deploy key the IAM permissions in
+[Infrastructure as code](infrastructure-as-code.md); host enrollment with the
+instance identity and a Cloudflare Tunnel per host (no inbound ports); preview,
+terminal and desktop on EC2; one checkout location per workspace (the turn
+still clones its own copy into the home directory); then switch EC2 on for one
+user.
+
 ## 6. Risks and what we lose
 
 | Risk or loss | What it means | Mitigation |
