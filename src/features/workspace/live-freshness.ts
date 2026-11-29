@@ -1,10 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { hubTopic } from "#/domain/user-hub";
-import type {
-	createUserHubStore,
-	HubChange,
-	HubConnection,
-} from "./user-hub-store";
+import type { createUserHubStore, HubChange } from "./user-hub-store";
 
 /**
  * A visible tab re-reads the project and chat lists this often. No hub signal
@@ -14,9 +10,6 @@ import type {
  * is off), and a tab coming back reads on focus.
  */
 export const SIDEBAR_REVALIDATE_MS = 60_000;
-
-/** A socket that stays down this long shows the calm notice; shorter blips stay silent. */
-export const RECONNECT_NOTICE_AFTER_MS = 4_000;
 
 /**
  * The query keys a hub change makes stale: exactly the lists it names. A
@@ -44,20 +37,6 @@ export async function refreshAfterProjectAdded(client: QueryClient) {
 		client.invalidateQueries({ queryKey: ["projects"] }),
 		client.invalidateQueries({ queryKey: ["agent-sessions"] }),
 	]);
-}
-
-/** The notice for stale data, or null: never claims a state the page cannot know. */
-export function reconnectingNotice(input: {
-	readonly connection: HubConnection;
-	readonly everOpen: boolean;
-	readonly droppedForMs: number;
-	readonly online: boolean;
-}): string | null {
-	if (!input.online) return "Offline. Showing the last state.";
-	if (input.connection.open || !input.everOpen) return null;
-	return input.droppedForMs >= RECONNECT_NOTICE_AFTER_MS
-		? "Reconnecting…"
-		: null;
 }
 
 /** Makes the lists a pushed change names stale: the one place the page applies hub list events. */

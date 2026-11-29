@@ -1,4 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+	type HubLinkEvent,
+	type HubLinkState,
+	hubLinkReduce,
+	hubNotice,
+	INITIAL_HUB_LINK,
+} from "#/domain/hub-link";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import { type HubStateMessage, hubTopic } from "#/domain/user-hub";
 
@@ -146,8 +153,18 @@ export function backgroundCommandHubTopics(
 export function createUserHubStore() {
 	let connection: HubConnection = { open: false, signals: false };
 	let memory = EMPTY_HUB_MEMORY;
+	let link: HubLinkState = INITIAL_HUB_LINK;
+	let retry: (() => void) | null = null;
+	let lastHttpRetryAt = 0;
 	const listeners = new Set<() => void>();
 	const watchers = new Set<(change: HubChange) => void>();
+	/** Listeners hear every change once, however many parts of the state moved. */
+	let pending = false;
+	const flush = () => {
+		if (!pending) return;
+		pending = false;
+		for (const listener of listeners) listener();
+	};
 	const update = (next: HubConnection) => {
 		if (
 			next.open === connection.open &&
@@ -156,10 +173,55 @@ export function createUserHubStore() {
 		)
 			return;
 		connection = next;
-		for (const listener of listeners) listener();
+		pending = true;
+	};
+	const noteLink = (event: HubLinkEvent) => {
+		const next = hubLinkReduce(link, event);
+		if (next === link) return;
+		link = next;
+		pending = true;
 	};
 	return {
 		connection: () => connection,
+		/** The page's live link state (domain/hub-link.ts). */
+		link: () => link,
+		/** What to tell the person about the link now, if anything. */
+		notice: (now: number = Date.now()) => hubNotice(link, now),
+		/** A browser signal: online, offline, visible, hidden. */
+		noteBrowser(
+			kind: "online" | "offline" | "visible" | "hidden",
+			at: number = Date.now(),
+		) {
+			noteLink({ kind, at });
+			flush();
+		},
+		/** Any successful request: the connection works, whatever the socket says. */
+		noteHttpOk(at: number = Date.now()) {
+			// Only while the link is down: a working link needs no signal, and a
+			// request succeeding is also the moment to try the socket again.
+			if (link.open || link.downSince === null) return;
+			noteLink({ kind: "httpOk", at });
+			flush();
+			if (at - lastHttpRetryAt > 5_000) {
+				lastHttpRetryAt = at;
+				retry?.();
+			}
+		},
+		/** The socket was closed by the server's limit, an error, or a code. */
+		noteDrop(
+			kind: "error" | "capReplaced" | "notOffered" | "close" = "close",
+			at: number = Date.now(),
+		) {
+			noteLink({ kind, at });
+			flush();
+		},
+		/** The connection's way to try again now (the notice's button, a focus). */
+		setRetry(next: (() => void) | null) {
+			retry = next;
+		},
+		retryNow() {
+			retry?.();
+		},
 		/** The hub's last pushed turn status for a chat, if it has told this page one. */
 		turnStatus: (chatId: string): SessionTurnStatus | undefined =>
 			memory.turns[chatId],
@@ -169,10 +231,24 @@ export function createUserHubStore() {
 				listeners.delete(listener);
 			};
 		},
-		setOpen(open: boolean) {
+		setOpen(open: boolean, at: number = Date.now()) {
+			noteLink({ kind: open ? "open" : "close", at });
 			update({ ...connection, open });
+			flush();
 		},
-		receive(message: HubStateMessage) {
+		receive(
+			message: HubStateMessage,
+			at: number = Date.now(),
+			thisBuild?: string,
+		) {
+			noteLink({ kind: "message", at });
+			if (
+				thisBuild &&
+				thisBuild !== "development" &&
+				message.build &&
+				message.build !== thisBuild
+			)
+				noteLink({ kind: "deployMismatch", at });
 			const result = hubChangeFromMessage(memory, message);
 			memory = result.memory;
 			if (message.full)
@@ -181,6 +257,7 @@ export function createUserHubStore() {
 					signals: message.signals !== undefined,
 					build: message.build ?? connection.build,
 				});
+			flush();
 			if (result.change) for (const watcher of watchers) watcher(result.change);
 		},
 		watch(watcher: (change: HubChange) => void) {
