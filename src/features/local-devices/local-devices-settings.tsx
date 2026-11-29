@@ -28,6 +28,7 @@ const PROVIDER_LABEL: Record<LocalProvider, string> = {
 	openrouter: "OpenRouter",
 	xai: "xAI (Grok)",
 	codex: "ChatGPT plan (Codex)",
+	"claude-code": "Claude Code (your Claude plan)",
 };
 
 export function defaultComputerName(platform: string | undefined) {

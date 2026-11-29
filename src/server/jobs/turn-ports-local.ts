@@ -183,7 +183,6 @@ export const localTurnPorts: TurnPorts = {
 	withPushResultNotices: lazy(() => withPushResultNotices),
 	// The agent tools call their own database functions here.
 	subagentToolDeps: undefined,
-	subagentStepDeps: undefined,
 	// The loop connects to the user's MCP servers itself.
 	mcpTools: undefined,
 	// The tools run here, with the database and the secret values.

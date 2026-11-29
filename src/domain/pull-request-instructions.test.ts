@@ -68,9 +68,9 @@ describe("pull request instructions", () => {
 				if (banned.test(text)) offenders.push(`${file}: ${banned}`);
 		}
 		// Allowed: detection of pasted secrets, the shell-title mapper and the
-		// local-import CLI hand-off (the user's own machine, not the agent's).
+		// local-import CLI and desktop hand-offs (the user's own machine, not the agent's).
 		const allowed =
-			/pasted-secrets\.ts|command-activity-title\.ts|github-credential-request\.ts|local-import/;
+			/pasted-secrets\.ts|command-activity-title\.ts|github-credential-request\.ts|local-import|desktop-handoff\.ts/;
 		expect(offenders.filter((line) => !allowed.test(line))).toEqual([]);
 	});
 });

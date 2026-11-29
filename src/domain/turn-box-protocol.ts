@@ -307,10 +307,6 @@ export const SUBAGENT_PORT_DEPS = [
 	"interrupt",
 	"stop",
 	"usageWindowsOpen",
-	// A helper's own turn (a local chat's helper on its computer): its step
-	// count and its descendants' token use for its budget.
-	"recordStep",
-	"descendantUsage",
 ] as const;
 export type SubagentPortDep = (typeof SUBAGENT_PORT_DEPS)[number];
 

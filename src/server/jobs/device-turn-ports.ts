@@ -222,6 +222,16 @@ export async function deviceTurnPorts(
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,
+		// What a box does through the edge and a computer does itself, or not
+		// at all: the user's own git (never the proxy's setup), the tools that
+		// save secrets and ask for pushes (this computer's ports below), Claude
+		// Code (device-claude-code.ts), and no failover or account rotation to
+		// the cloud's connections (the turn stays on this computer's login).
+		machineGit: () => null,
+		remoteTool: undefined,
+		claudeBox: undefined,
+		planFailover: undefined,
+		subscriptionAccounts: undefined,
 		// A helper's report goes with finalize: the edge files it after.
 		reportBeforeFinalize: true,
 		saveAgentTaskResultAndEvent: async (task) => {

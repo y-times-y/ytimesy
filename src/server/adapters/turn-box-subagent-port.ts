@@ -15,10 +15,8 @@ import {
 	agentSessionAncestorMetadata,
 	agentSessionMetadataForOwner,
 	descendantAgentSessionMetadata,
-	descendantTokenUsageItemsForOwner,
 } from "./agent-sessions";
 import type { ApiTurn } from "./api-turns";
-import { recordSubagentStep } from "./subagents";
 
 /**
  * The edge's side of the `subagent` port (docs/turn-runner-boxes.md,
@@ -36,10 +34,8 @@ export type TurnBoxSubagentDeps = {
 	readonly machines?: () => WorkspaceMachines;
 	/** Test hook: the deps the box's calls end in (default: the product's). */
 	readonly run?: typeof subagentToolDefaultDeps;
-	/** Test hooks: the turn chat's parents, a step's count, descendants' usage. */
+	/** Test hook: the turn chat's parents. */
 	readonly ancestors?: typeof agentSessionAncestorMetadata;
-	readonly recordStep?: typeof recordSubagentStep;
-	readonly descendantUsage?: typeof descendantTokenUsageItemsForOwner;
 	/** Test hook: the chat and its helpers (default: read from the database). */
 	readonly family?: (
 		turn: ApiTurn,
@@ -126,15 +122,6 @@ export async function subagentPort(
 			}
 			return run.tree(userId, id);
 		}
-		case "recordStep":
-			return (deps.recordStep ?? recordSubagentStep)(
-				(await ownChat(args[0])).id,
-			);
-		case "descendantUsage":
-			return (deps.descendantUsage ?? descendantTokenUsageItemsForOwner)(
-				ownUser(args[0]),
-				(await ownChat(args[1])).id,
-			);
 		case "itemsOfKinds": {
 			const kinds = args[2];
 			if (
