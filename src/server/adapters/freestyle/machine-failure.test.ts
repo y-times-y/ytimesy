@@ -7,8 +7,10 @@ import {
 	machineFailureKind,
 	machineStartUnstartable,
 	makeRoomAtMostEvery,
+	rateLimitClass,
 	rateLimitDelayMs,
 	resumableMachineStart,
+	runningCapEvidence,
 	spentBudgetEvidence,
 } from "./machine-failure";
 import { isPlatformRestart } from "./provider-retry";
@@ -398,6 +400,25 @@ describe("making room at the provider's running cap (40 running)", () => {
 		);
 		expect(result).toBe("vm");
 		expect(makeRoom).toHaveBeenCalledTimes(1);
+		expect(makeRoom).toHaveBeenCalledWith("provider-named");
+		expect(waits).toEqual([0]);
+	});
+
+	it("asks on an unnamed account resource limit too, for the fleet reading to confirm (the only captured LIMIT_EXCEEDED text names no limit)", async () => {
+		const makeRoom = vi.fn(async () => 1);
+		const waits: number[] = [];
+		const result = await resumableMachineStart(
+			startAfter([limit]),
+			{ operation: "ensureRunning" },
+			[1_000],
+			async (ms) => {
+				waits.push(ms);
+			},
+			undefined,
+			makeRoom,
+		);
+		expect(result).toBe("vm");
+		expect(makeRoom).toHaveBeenCalledWith("account-limit");
 		expect(waits).toEqual([0]);
 	});
 
@@ -499,5 +520,21 @@ describe("making room at the provider's running cap (40 running)", () => {
 		now += 1;
 		expect(await inThisIsolate(pass)).toBe(1);
 		expect(pass).toHaveBeenCalledTimes(2);
+	});
+
+	it("names the evidence a refusal gives about the running cap", () => {
+		const evidence = (error: Error) => {
+			const detail = machineFailureDetail(error);
+			return runningCapEvidence(rateLimitClass(detail), detail);
+		};
+		expect(evidence(runningCap())).toBe("provider-named");
+		expect(evidence(limit())).toBe("account-limit");
+		for (const other of [
+			api(429, "RATE_LIMITED", "Too many requests"),
+			api(429, "TOO_MANY_REQUESTS", "server is at capacity; try again shortly"),
+			api(429, "LIMIT_EXCEEDED", "storage limit reached"),
+		]) {
+			expect(evidence(other)).toBeNull();
+		}
 	});
 });
