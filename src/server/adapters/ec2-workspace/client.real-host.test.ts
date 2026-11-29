@@ -182,10 +182,10 @@ describe("EC2 workspace client against infra/workspace-host/server.mjs", () => {
 			"ytimesy-ag-b1b2c3d4e5f60718",
 			"snap",
 		);
-		// The host keeps file calls inside /workspace (the edge's /tmp session files are refused).
-		await expect(
-			client.writeTextFile(vm, "/tmp/ytimesy-sessions/x", "y"),
-		).rejects.toMatchObject({
+		// The edge's per-session files in /tmp are allowed; anything outside
+		// /workspace, /tmp and the agent's home is refused.
+		await client.writeTextFile(vm, "/tmp/ytimesy-sessions/x", "y");
+		await expect(client.writeTextFile(vm, "/etc/x", "y")).rejects.toMatchObject({
 			status: 400,
 			message: expect.stringContaining("inside /workspace"),
 		});
