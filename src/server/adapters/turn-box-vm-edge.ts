@@ -62,7 +62,12 @@ export function createTurnBoxVmOps(
 					{ ...owner, items: [] },
 					new AbortController().signal,
 					undefined,
-					onRunning ? { onRunning: (vm) => onRunning(vm) } : {},
+					{
+						onRunning: onRunning ? (vm) => onRunning(vm) : undefined,
+						onPhase: (phase) => {
+							if (phase !== "workspaceRunning") hooks?.onPhase?.(phase);
+						},
+					},
 				)(),
 			);
 			return ready.vm;

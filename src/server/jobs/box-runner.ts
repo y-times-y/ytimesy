@@ -344,7 +344,15 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 				});
 			// The box's ports, with the workspace the edge's vm/ensure prepares,
 			// asked for as soon as the turn knows its chat.
-			const workspace = boxTurnWorkspace(machines);
+			const workspace = boxTurnWorkspace(machines, (timing) => {
+				console.info(
+					"box-workspace-checkout-note",
+					JSON.stringify({
+						turn: session.turn.id,
+						...timing,
+					}),
+				);
+			});
 			const ports = Object.assign(
 				{ ...boxTurnPorts(session) },
 				{

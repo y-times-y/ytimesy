@@ -67,13 +67,13 @@ export async function fakeEdge(
 			>
 		>,
 	};
-	const holds = (turn: ApiTurn) =>
+	const holds = (turn: ApiTurn, allowStopped = false) =>
 		turn.id === row.id &&
 		turn.lease_id === row.lease_id &&
 		row.state === "running" &&
-		!row.cancel_requested;
-	const fence = (turn: ApiTurn) => {
-		if (!holds(turn)) throw new Error("API turn lease was lost.");
+		(allowStopped || !row.cancel_requested);
+	const fence = (turn: ApiTurn, allowStopped = false) => {
+		if (!holds(turn, allowStopped)) throw new Error("API turn lease was lost.");
 	};
 	const ops: TurnBoxEdgeOps = {
 		boxActive: async () => !state.revoked,
@@ -155,8 +155,11 @@ export async function fakeEdge(
 				: { ok: false, message: "API usage safety budget reached." },
 		port: async (turn, op, args) => {
 			calls.push(`port:${op}`);
-			// Reads and writes are fenced like the SQL: a stale lease reaches nothing.
-			fence(turn);
+			// Release follows the running-identity check and can clear a stopped room lease.
+			const releasing =
+				op === "coordinateTurn" &&
+				(args as { action?: string }).action === "release";
+			fence(turn, releasing);
 			const handler = state.ports[op];
 			if (!handler) return { served: false };
 			return { served: true, result: await handler(args as never, turn) };

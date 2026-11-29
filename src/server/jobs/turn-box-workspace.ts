@@ -12,6 +12,33 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
  */
 export const BOX_PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
 
+type CheckoutNoteTiming = {
+	elapsedMs: number;
+	outcome: "ready" | "failed";
+};
+
+async function readPreparedDirectory(
+	machines: WorkspaceMachines,
+	vm: WorkspaceId,
+	report: (timing: CheckoutNoteTiming) => void,
+): Promise<string> {
+	const startedAt = performance.now();
+	let outcome: CheckoutNoteTiming["outcome"] = "failed";
+	try {
+		const cwd = (await machines.readTextFile(vm, BOX_PROJECT_CWD_PATH))?.trim();
+		if (!cwd?.startsWith("/"))
+			throw new Error("Prepared repository path is unavailable.");
+		outcome = "ready";
+		return cwd;
+	} finally {
+		try {
+			report({ elapsedMs: performance.now() - startedAt, outcome });
+		} catch {
+			// Timing must not change the result of workspace preparation.
+		}
+	}
+}
+
 /**
  * A turn runner box's `deferredApiTurnWorkspace`: it prepares nothing. The
  * chat's VM was bound, started, checked out and its guest metadata blocked
@@ -35,7 +62,10 @@ export const BOX_PROJECT_CWD_PATH = "/tmp/ytimesy-project-cwd";
  * chat's machine is made by its workspace as before), and a failed warm-up
  * is asked again by the workspace, so it never fails a turn by itself.
  */
-export function boxTurnWorkspace(machines: WorkspaceMachines) {
+export function boxTurnWorkspace(
+	machines: WorkspaceMachines,
+	reportCheckoutNote: (timing: CheckoutNoteTiming) => void = () => {},
+) {
 	let warming: Promise<WorkspaceId> | undefined;
 	const take = async () => {
 		const pending = warming;
@@ -48,12 +78,13 @@ export function boxTurnWorkspace(machines: WorkspaceMachines) {
 			warming = machines.ensureRunning(WorkspaceId(owner.providerRef));
 			warming.catch(() => {});
 		},
-		workspace: boxWorkspaceFrom(take),
+		workspace: boxWorkspaceFrom(take, reportCheckoutNote),
 	};
 }
 
 function boxWorkspaceFrom(
 	warmed: () => Promise<WorkspaceId | undefined> | undefined,
+	reportCheckoutNote: (timing: CheckoutNoteTiming) => void,
 ): typeof deferredApiTurnWorkspace {
 	return (machines, owner, signal) => {
 		let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -66,9 +97,7 @@ function boxWorkspaceFrom(
 				));
 			signal.throwIfAborted();
 			const scoped = machinesForAgentSession(machines, owner);
-			const cwd = (await scoped.readTextFile(vm, BOX_PROJECT_CWD_PATH))?.trim();
-			if (!cwd?.startsWith("/"))
-				throw new Error("Prepared repository path is unavailable.");
+			const cwd = await readPreparedDirectory(scoped, vm, reportCheckoutNote);
 			return { machines: scoped, vm, cwd };
 		};
 		const workspace = () => {
