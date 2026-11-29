@@ -498,7 +498,7 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			sessionMetadata: { sessionId: SESSION },
 			importedSessions: { projectId: "p" },
 			projectYMode: { projectId: "p" },
-			savedCanvasRevision: { title: "t" },
+			canvasRevision: { title: "t" },
 			modelConnection: { id: "c" },
 			conversationPointCodeRef: { messageId: "m" },
 			verificationBaseline: { directory: "/" },

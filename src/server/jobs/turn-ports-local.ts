@@ -18,7 +18,6 @@ import {
 	turnBoxToolIdentity,
 } from "../adapters/api-turns";
 import { reserveApiTokens } from "../adapters/api-usage-budget";
-import { savedCanvasRevision } from "../adapters/canvas-revisions";
 import { pinnedClaudeRunner } from "../adapters/claude-runner-placement";
 import { claudeSubscriptionStatus } from "../adapters/claude-subscription";
 import { warmCodexSubscriptionCatalog } from "../adapters/codex-subscription";
@@ -118,7 +117,6 @@ export const localTurnPorts: TurnPorts = {
 	subagentAncestors: lazy(() => subagentAncestors),
 	projectImportedSessions: lazy(() => projectImportedSessions),
 	projectYMode: lazy(() => projectYMode),
-	savedCanvasRevision: lazy(() => savedCanvasRevision),
 	loadModelConnection: lazy(() => loadModelConnection),
 	completedLifecycleContinuations: lazy(() => completedLifecycleContinuations),
 	conversationPointCodeRef: lazy(() => conversationPointCodeRef),
