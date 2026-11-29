@@ -8,7 +8,19 @@ export const STORAGE_FULL_MESSAGE =
 	"Workspace storage is nearly full; your chat is queued and starts when space frees up.";
 
 /** Observations older than this are ignored: a stale reading must never hold users back. */
-const FRESH_MS = 30 * 60_000;
+export const FLEET_OBSERVATION_FRESH_MS = 30 * 60_000;
+const FRESH_MS = FLEET_OBSERVATION_FRESH_MS;
+
+export type FleetStorageObservation = { at: Date; fraction: number };
+
+export type FleetRunningObservation = {
+	at: Date;
+	platformRunning: number;
+	runningByUser: Record<
+		string,
+		{ machines: number; vcpu: number; memoryGiB: number }
+	>;
+};
 
 /**
  * Refuses a new machine above 95% of the storage quota, from the last fleet
@@ -37,7 +49,7 @@ export async function assertStorageHasRoom(
 		throw new Error(STORAGE_FULL_MESSAGE);
 }
 
-async function latestStorageObservation() {
+export async function latestStorageObservation() {
 	const result = await database().query<{ at: Date; fraction: string | null }>(
 		"select observed_at at, projection->>'storageFraction' fraction from infrastructure_fleet_observation where singleton",
 	);
@@ -82,12 +94,24 @@ export async function assertUserMayStart(
 	}
 	if (!observation || now.getTime() - observation.at.getTime() > FRESH_MS)
 		return;
+	if (userRunningDecision(observation, userId) === "queue")
+		throw new Error(WORKSPACES_BUSY_MESSAGE);
+}
+
+/** runningDecision for one more default-sized machine of this user, from a fleet observation. */
+export function userRunningDecision(
+	observation: Pick<
+		FleetRunningObservation,
+		"platformRunning" | "runningByUser"
+	>,
+	userId: string,
+) {
 	const mine = observation.runningByUser[userId] ?? {
 		machines: 0,
 		vcpu: 0,
 		memoryGiB: 0,
 	};
-	const decision = runningDecision({
+	return runningDecision({
 		userRunning: mine.machines,
 		userVcpu: mine.vcpu,
 		userMemoryGiB: mine.memoryGiB,
@@ -97,10 +121,9 @@ export async function assertUserMayStart(
 		},
 		platformRunning: observation.platformRunning,
 	});
-	if (decision === "queue") throw new Error(WORKSPACES_BUSY_MESSAGE);
 }
 
-async function latestRunningObservation() {
+export async function latestRunningObservation(): Promise<FleetRunningObservation | null> {
 	const result = await database().query<{
 		at: Date;
 		running: string | null;
