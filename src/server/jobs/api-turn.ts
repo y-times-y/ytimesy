@@ -155,7 +155,6 @@ import {
 import { hubTopic } from "#/domain/user-hub";
 import { ASK_USER_TOOL } from "#/domain/user-question";
 import { ySquaredInstructions } from "#/domain/y-squared";
-import { ySquaredModelMessages } from "#/domain/y-squared-images";
 import { apiReasoningEffort } from "#/server/adapters/api-reasoning-effort";
 import {
 	isCutConnection,
@@ -341,6 +340,7 @@ import {
 	withWorkspaceNote,
 	workspaceReplacedNote,
 } from "../services/workspace-replaced-note";
+import { ySquaredPromptMessages } from "../services/y-squared-text-attachments";
 import { ySquaredTools } from "../services/y-squared-tools";
 import { yTools } from "../services/y-tools";
 import type { TurnPorts } from "./turn-ports";
@@ -2830,7 +2830,11 @@ async function runApiTurnAttempt(
 				}
 				history = withCompactInstruction(history);
 				// Y² reads attachments by name (view_image), never by a path.
-				if (ySquared) history = ySquaredModelMessages(history);
+				if (ySquared)
+					history = await ySquaredPromptMessages(history, {
+						userId: owner.userId,
+						sessionId: owner.id,
+					});
 				// Y² has no checkout to read evidence from and runs no
 				// command, so none of the workspace reads below apply to it.
 				if (!ySquared) history = await repositoryContext.prepare(history);
@@ -3218,6 +3222,12 @@ async function runApiTurnAttempt(
 								},
 							}
 						: undefined;
+				const claudeMessages = ySquared
+					? await ySquaredPromptMessages(messages, {
+							userId: owner.userId,
+							sessionId: owner.id,
+						})
+					: messages;
 				const claudeResult = await timed("turn:claudeCode", () =>
 					runClaudeCodeTurnStep({
 						...(ports.claudeBox ? { host: ports.claudeBox.host } : {}),
@@ -3246,7 +3256,7 @@ async function runApiTurnAttempt(
 						// Claude starts once the checkout is ready; ~/memory keeps
 						// cloning beside it (22-72 s per turn in production), and the
 						// tools that read it wait for it through `workspace`.
-						messages: ySquared ? ySquaredModelMessages(messages) : messages,
+						messages: claudeMessages,
 						// One workspace tool lifecycle on either host: commands must be
 						// registered for completion notices, Stop and restart recovery.
 						tools: claudeCodeBridgeToolSet(

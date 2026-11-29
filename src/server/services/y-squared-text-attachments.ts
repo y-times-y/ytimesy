@@ -3,9 +3,11 @@ import {
 	isTextLikeAttachment,
 	Y_SQUARED_TEXT_FILE_BYTES,
 	Y_SQUARED_TEXT_MESSAGE_BYTES,
+	ySquaredModelMessages,
 	ySquaredNoteAttachments,
 	ySquaredTextBlock,
 } from "#/domain/y-squared-images";
+import { downloadMessageAttachment } from "../adapters/checkpoints/storage";
 
 const MEGABYTE_LABEL = /MB$/;
 
@@ -53,4 +55,15 @@ export async function ySquaredTextExpansions(
 			}
 	}
 	return blocks;
+}
+
+/** Y²'s model input: the attachment note, with the text files shown inline. */
+export async function ySquaredPromptMessages(
+	messages: readonly ModelMessage[],
+	chat: { readonly userId: string; readonly sessionId: string },
+) {
+	const expansions = await ySquaredTextExpansions(messages, (id) =>
+		downloadMessageAttachment(chat.userId, chat.sessionId, id),
+	);
+	return ySquaredModelMessages(messages, expansions);
 }
