@@ -609,7 +609,7 @@ function panelBlock(panel: ArtifactPanel | ArtifactTab): Block {
 	}
 }
 
-/** The artifact as one standalone SVG (every tab stacked), for Copy as image and Expand. */
+/** The artifact as one standalone SVG (every tab stacked), for Download image. */
 export function artifactSvg(artifact: Artifact): string {
 	if (artifact.type === "html") return "";
 	let y = 0;
@@ -640,12 +640,105 @@ export function artifactSvg(artifact: Artifact): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="${summary}" font-family="${FONT}"><title>${summary}</title><rect width="${WIDTH}" height="${height}" rx="12" fill="#141414"/>${body}</svg>`;
 }
 
+const tsvCell = (value: string) => value.replace(/[\t\r\n]+/g, " ");
+
+function panelText(panel: ArtifactPanel | ArtifactTab): string[] {
+	switch (panel.type) {
+		case "stat":
+			return panel.stats.map(
+				(s) =>
+					`${s.label}: ${statValue(s)}${s.delta ? ` (${s.delta})` : ""}${s.note ? ` - ${s.note}` : ""}`,
+			);
+		case "bar":
+		case "line":
+			return [
+				["", ...panel.series.map((s) => s.name)].map(tsvCell).join("\t"),
+				...panel.x.map((x, i) =>
+					[x, ...panel.series.map((s) => formatNumber(s.y[i]))]
+						.map(tsvCell)
+						.join("\t"),
+				),
+			];
+		case "table":
+			return [
+				panel.columns.map(tsvCell).join("\t"),
+				...panel.rows.map((row) =>
+					panel.columns
+						.map((_, i) => tsvCell(cellText(row[i] ?? null)))
+						.join("\t"),
+				),
+			];
+		case "timeline":
+			return panel.events.map(
+				(e) =>
+					`${e.at ? `${e.at} ` : ""}${e.label}${e.detail ? ` - ${e.detail}` : ""}${e.status ? ` [${e.status}]` : ""}`,
+			);
+		case "checklist":
+			return panel.items.map((i) => `${i.done ? "[x]" : "[ ]"} ${i.text}`);
+	}
+}
+
+/**
+ * The artifact as plain text for Copy: a table is tab-separated (it pastes
+ * into a spreadsheet or a document as a table), lists are one line per item.
+ * The full text, never cut.
+ */
+export function artifactText(artifact: Artifact): string {
+	if (artifact.type === "html") return "";
+	const out: string[] = [];
+	if (artifact.title) out.push(artifact.title, "");
+	if (artifact.type === "dashboard") {
+		if (artifact.stats?.length)
+			out.push(...panelText({ type: "stat", stats: artifact.stats }), "");
+		for (const tab of artifact.tabs) out.push(tab.name, ...panelText(tab), "");
+	} else out.push(...panelText(artifact));
+	return out.join("\n").trim();
+}
+
+function panelHtml(panel: ArtifactPanel | ArtifactTab): string {
+	switch (panel.type) {
+		case "table":
+			return `<table><thead><tr>${panel.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${panel.rows
+				.map(
+					(row) =>
+						`<tr>${panel.columns
+							.map((_, i) => {
+								const cell = row[i] ?? null;
+								return `<td${typeof cell === "number" ? ' class="n"' : ""}>${esc(cellText(cell))}</td>`;
+							})
+							.join("")}</tr>`,
+				)
+				.join("")}</tbody></table>`;
+		case "bar":
+		case "line":
+			// A chart is a drawing; its numbers follow as text.
+			return `${artifactSvg(panel)}<pre>${esc(panelText(panel).join("\n"))}</pre>`;
+		default:
+			return `<ul>${panelText(panel)
+				.map((line) => `<li>${esc(line)}</li>`)
+				.join("")}</ul>`;
+	}
+}
+
 /**
  * What the canvas panel shows for an expanded artifact: an HTML card's own
- * markup (the panel's frame sandboxes it), or a static page around the
- * SVG, with no script and nothing to load.
+ * markup (the panel's frame sandboxes it), or a static page of real,
+ * selectable text (charts are drawn, with their numbers as text below),
+ * with no script and nothing to load.
  */
 export function artifactDocument(artifact: Artifact): string {
 	if (artifact.type === "html") return artifact.html;
-	return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(artifact.title || artifactKind(artifact))}</title><style>body{margin:0;padding:24px;background:#080808;color:#ededed}svg{display:block;width:100%;max-width:960px;height:auto;margin:0 auto}</style></head><body>${artifactSvg(artifact)}</body></html>`;
+	const heading = artifact.title || artifactKind(artifact);
+	const sections =
+		artifact.type === "dashboard"
+			? [
+					...(artifact.stats?.length
+						? [panelHtml({ type: "stat", stats: artifact.stats })]
+						: []),
+					...artifact.tabs.map(
+						(tab) => `<h2>${esc(tab.name)}</h2>${panelHtml(tab)}`,
+					),
+				]
+			: [panelHtml(artifact)];
+	return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(heading)}</title><style>body{margin:0;padding:24px;background:#080808;color:#ededed;font:14px/1.5 Inter,system-ui,sans-serif}main{max-width:960px;margin:0 auto}h1{font-size:18px}h2{font-size:14px;color:#939393;margin:24px 0 8px}table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid #ffffff1f;overflow-wrap:break-word}th{color:#939393;font-weight:500}td.n{text-align:right}ul{padding-left:20px}pre{color:#939393;white-space:pre-wrap}svg{display:block;width:100%;height:auto}</style></head><body><main><h1>${esc(heading)}</h1>${sections.join("")}</main></body></html>`;
 }
