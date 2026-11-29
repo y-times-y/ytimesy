@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import {
+	ec2DailySpendUsd,
+	placeWorkspace,
+	WORKSPACE_OVERFLOW,
+	type PlacementInput,
+} from "./workspace-placement";
+
+const ec2Ready = {
+	enabled: true,
+	userAllowed: true,
+	healthy: true,
+	spentTodayUsd: 0,
+} as const;
+
+const base: PlacementInput = {
+	platformRunning: 10,
+	storage: "ok",
+	userDecision: "start",
+	userRunningTotal: 1,
+	ec2: ec2Ready,
+};
+
+describe("placeWorkspace", () => {
+	it("starts on Freestyle while it has room", () => {
+		expect(placeWorkspace(base)).toEqual({ provider: "freestyle" });
+	});
+
+	it("overflows to EC2 at the soft cap (36 of 40 running), before Freestyle refuses", () => {
+		expect(
+			placeWorkspace({
+				...base,
+				platformRunning: WORKSPACE_OVERFLOW.freestyleSoftCap,
+			}),
+		).toEqual({ provider: "ec2", reason: "freestyle-running" });
+		expect(
+			placeWorkspace({
+				...base,
+				platformRunning: WORKSPACE_OVERFLOW.freestyleSoftCap - 1,
+			}),
+		).toEqual({ provider: "freestyle" });
+	});
+
+	it("overflows to EC2 when the disk guard trips", () => {
+		expect(placeWorkspace({ ...base, storage: "full" })).toEqual({
+			provider: "ec2",
+			reason: "freestyle-storage",
+		});
+	});
+
+	it("overflows a user's burst instead of showing them a queue", () => {
+		expect(placeWorkspace({ ...base, userDecision: "queue" })).toEqual({
+			provider: "ec2",
+			reason: "user-burst",
+		});
+	});
+
+	it("keeps today's calm queue when EC2 cannot take it", () => {
+		const full = { ...base, platformRunning: 39 };
+		for (const ec2 of [
+			{ ...ec2Ready, enabled: false },
+			{ ...ec2Ready, userAllowed: false },
+			{ ...ec2Ready, healthy: false },
+			{ ...ec2Ready, spentTodayUsd: WORKSPACE_OVERFLOW.ec2DailyBudgetUsd },
+		]) {
+			expect(placeWorkspace({ ...full, ec2 })).toEqual({
+				provider: "freestyle",
+				reason: "ec2-unavailable",
+			});
+			expect(
+				placeWorkspace({ ...base, storage: "full", ec2 }),
+			).toEqual({ provider: "queue", reason: "freestyle-storage" });
+			expect(
+				placeWorkspace({ ...base, userDecision: "queue", ec2 }),
+			).toEqual({ provider: "queue", reason: "user-burst" });
+		}
+	});
+
+	it("never blocks on missing bookkeeping: an unknown reading starts on Freestyle", () => {
+		expect(
+			placeWorkspace({ ...base, platformRunning: null, storage: null }),
+		).toEqual({ provider: "freestyle" });
+	});
+
+	it("holds a single user above the abuse ceiling across both providers", () => {
+		expect(
+			placeWorkspace({
+				...base,
+				userRunningTotal: WORKSPACE_OVERFLOW.userRunningCeiling,
+			}),
+		).toEqual({ provider: "queue", reason: "user-ceiling" });
+	});
+});
+
+describe("ec2DailySpendUsd", () => {
+	it("prices workspace-hours at the host's hourly price shared by its slots", () => {
+		// 16 workspaces share a $0.32/h host: 2 workspaces for 3 h cost 6 slot-hours.
+		expect(
+			ec2DailySpendUsd({ slotHours: 6, hostHourlyUsd: 0.32, slotsPerHost: 16 }),
+		).toBeCloseTo(0.12, 5);
+	});
+
+	it("counts at least the warm host while one is running", () => {
+		expect(
+			ec2DailySpendUsd({
+				slotHours: 1,
+				hostHourlyUsd: 0.32,
+				slotsPerHost: 16,
+				hostHours: 10,
+			}),
+		).toBeCloseTo(3.2, 5);
+	});
+});
