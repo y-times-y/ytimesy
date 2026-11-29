@@ -7,6 +7,7 @@ import { issueGitProxyGrant } from "#/domain/github-git-proxy";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import type { PublicationAuthor } from "#/domain/publication";
 import { redactSecrets } from "#/domain/redact-secrets";
+import { WORKFLOW_DIRECTORY } from "#/domain/workflow-push";
 import {
 	MANAGED_GIT_TRAILER,
 	MANAGED_PUSH_REFUSED,
@@ -54,11 +55,12 @@ const TRANSFER_FAILED =
 
 /**
  * GitHub refuses a push from an app that adds or changes a workflow file
- * (.github/workflows/...) without the Workflows permission, which ytimesy's
- * app does not have.
+ * (.github/workflows/...) without the Workflows permission, which ytimesy
+ * asks for only on a branch that is neither the default nor protected
+ * (workflow-push-permission.ts).
  */
 const WORKFLOW_PUSH_REFUSED =
-	"GitHub blocked the push: the ytimesy app may not change workflow files under .github/workflows. Remove that file from the commit, or add it yourself.";
+	"GitHub blocked the push: ytimesy changes workflow files under .github/workflows only on a branch that is not the default or protected, and only while workflow pushes are on. Push it on another branch, remove that file from the commit, or add it yourself.";
 const WORKFLOW_PUSH_REFUSED_PATTERN =
 	/without\s+`?workflows`?\s+permission|workflow[^\n]{0,120}permission/i;
 
@@ -381,6 +383,8 @@ type PushInput = Repository & {
 	 * the grant names it, so the proxy refuses any other.
 	 */
 	commit?: string;
+	/** The chat being published, named in the workflow push audit line. */
+	sessionId?: string;
 };
 
 /** GitHub refused the push because the branch has commits the checkout lacks. */
@@ -466,26 +470,36 @@ async function pushOnce(
 	const config = gitProxyConfiguration();
 	if (!config || !input.userId || !input.projectId)
 		throw new Error("Owner-scoped Git proxy configuration is missing.");
-	// Three guest round trips: the branch name and a private directory, the
-	// grant's config file (never in a command's text), then preparing,
-	// pushing and cleaning up in one command.
-	const [headers, prepared] = await Promise.all([
-		issueGitProxyGrant(config.secret, {
-			userId: input.userId,
-			projectId: input.projectId,
-			owner: input.owner,
-			name: input.name,
-			installationId: Number(input.installationId),
-			access: "write",
-			branch: input.branch,
-			...(input.commit ? { commit: input.commit } : {}),
-		}),
-		host.exec(
-			`git check-ref-format --branch ${quote(input.branch)} >/dev/null || exit ${PUSH_EXIT.branchName}
-umask 077; mktemp -d /tmp/ytimesy-git-proxy-XXXXXXXX || exit ${PUSH_EXIT.prepare}`,
-			15_000,
-		),
-	]);
+	// Three guest round trips: the branch name, a private directory and how
+	// many workflow files the branch changes, the grant's config file (never
+	// in a command's text), then preparing, pushing and cleaning up in one
+	// command.
+	const prepared = await host.exec(
+		`git check-ref-format --branch ${quote(input.branch)} >/dev/null || exit ${PUSH_EXIT.branchName}
+umask 077; mktemp -d /tmp/ytimesy-git-proxy-XXXXXXXX || exit ${PUSH_EXIT.prepare}${input.commit ? "" : `\n${workflowPathCountCommand(input.directory, input.revision || "HEAD")}`}`,
+		15_000,
+	);
+	// An approved default-branch push names its commit and is never counted.
+	const workflowPaths = input.commit
+		? 0
+		: Number(prepared.stdout.trim().split("\n")[1] ?? 0) || 0;
+	const headers = await issueGitProxyGrant(config.secret, {
+		userId: input.userId,
+		projectId: input.projectId,
+		owner: input.owner,
+		name: input.name,
+		installationId: Number(input.installationId),
+		access: "write",
+		branch: input.branch,
+		...(input.commit ? { commit: input.commit } : {}),
+		// Only a push that changes workflow files carries these.
+		...(workflowPaths > 0
+			? {
+					workflowPaths,
+					...(input.sessionId ? { sessionId: input.sessionId } : {}),
+				}
+			: {}),
+	});
 	if (prepared.exitCode !== 0) {
 		const cause = stderrTail(prepared, 160);
 		if (
@@ -504,7 +518,7 @@ umask 077; mktemp -d /tmp/ytimesy-git-proxy-XXXXXXXX || exit ${PUSH_EXIT.prepare
 				: "Workspace Git could not prepare its private configuration.",
 		);
 	}
-	const temporary = prepared.stdout.trim();
+	const temporary = prepared.stdout.trim().split("\n")[0] ?? "";
 	if (!/^\/tmp\/ytimesy-git-proxy-[a-zA-Z0-9]+$/.test(temporary))
 		throw new Error("Invalid private Git configuration directory.");
 	const url = `${config.origin}/git/${input.owner}/${input.name}.git`;
@@ -592,6 +606,15 @@ ${git} --git-dir=${publish} push ${quote(url)} ${quote(`refs/heads/publish:refs/
 				.exec(`rm -rf ${quote(temporary)}`, 10_000)
 				.catch(() => undefined);
 	}
+}
+
+/**
+ * Guest shell printing how many files under .github/workflows/ the branch
+ * changes against the chat's base (refs/ytimesy/base); 0 when it cannot
+ * tell, which keeps the ordinary token.
+ */
+function workflowPathCountCommand(directory: string, revision: string) {
+	return `{ git -C ${quote(directory)} diff --no-renames --name-only -z refs/ytimesy/base ${quote(revision)} -- ${quote(WORKFLOW_DIRECTORY)} 2>/dev/null || true; } | tr -cd '\\000' | wc -c | tr -d ' '`;
 }
 
 /** Exit codes of the push's guest commands, one per step that can fail. */

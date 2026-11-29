@@ -8,6 +8,7 @@ type InstallationTokenScope = {
 	pullRequests?: "read" | "write";
 	checks?: "read";
 	actions?: "read";
+	workflows?: "write";
 };
 
 /**
@@ -33,6 +34,8 @@ export async function githubInstallationAccessToken(
 		scope?.pullRequests ?? null,
 		scope?.checks ?? null,
 		scope?.actions ?? null,
+		// Absent for every ordinary token, so their keys are unchanged.
+		...(scope?.workflows ? [scope.workflows] : []),
 	]);
 	const now = Date.now();
 	const cached = tokens.get(key);

@@ -9,7 +9,7 @@
  * for a token.
  */
 export const PULL_REQUEST_INSTRUCTIONS =
-	'GitHub is already connected: never use `gh`, ask for a GH_TOKEN or ask the user to open the pull request. Push your branch; when your turn ends ytimesy opens or updates its draft pull request, so say "Pushed branch <name>; the pull request is opened automatically." and name a number or link only when ytimesy shows one. For the default branch, use request_push_approval.';
+	'GitHub is already connected: never use `gh`, ask for a GH_TOKEN or ask the user to open the pull request. Push your branch; when your turn ends ytimesy opens or updates its draft pull request, so say "Pushed branch <name>; the pull request is opened automatically." and name a number or link only when ytimesy shows one. For the default branch, use request_push_approval. Workflow files (.github/workflows/) can be pushed on branches, never to the default branch; if GitHub refuses one for the workflows permission, push the branch again once.';
 
 /**
  * The same, as one line ahead of a resumed session's newest message: the

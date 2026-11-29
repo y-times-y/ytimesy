@@ -41,6 +41,18 @@ it("reuses a minted token for the same installation and scope", async () => {
 	expect(await githubInstallationAccessToken(8, scope)).toBe("token-3");
 });
 
+it("keeps a workflows token apart from the ordinary write token of the same repository", async () => {
+	const scope = { repositoryNames: ["repo"], contents: "write" as const };
+	expect(await githubInstallationAccessToken(7, scope)).toBe("token-1");
+	expect(
+		await githubInstallationAccessToken(7, { ...scope, workflows: "write" }),
+	).toBe("token-2");
+	expect(await githubInstallationAccessToken(7, scope)).toBe("token-1");
+	expect(mint).toHaveBeenLastCalledWith(
+		expect.objectContaining({ workflows: "write", contents: "write" }),
+	);
+});
+
 it("mints again after the reuse window and after a failed mint", async () => {
 	vi.useFakeTimers();
 	const scope = { repositoryNames: ["repo"] };

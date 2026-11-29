@@ -11,6 +11,10 @@ import {
 	repositoryPart,
 } from "../../domain/github-git-proxy";
 import { MACHINE_GIT_GRANT_ROUTE } from "../../domain/machine-git";
+import {
+	type WorkflowPushRecord,
+	workflowPushEnabled,
+} from "../../domain/workflow-push";
 import { database } from "../adapters/database";
 import { projectAllowsDefaultBranchPush } from "../adapters/default-branch-push";
 import { gitPushRequests } from "../adapters/git-push-requests";
@@ -21,8 +25,14 @@ import {
 	type MachineGitTokenOwner,
 	machineGitTokens,
 } from "../adapters/machine-git-tokens";
+import { workflowPushGrants } from "../adapters/workflow-push-grants";
 import { githubAccessToken } from "../auth/github-connection";
 import { timed } from "../services/step-timing";
+import {
+	type WorkflowPushDeps,
+	workflowPushDeps,
+	workflowPushToken,
+} from "../services/workflow-push-permission";
 
 /** Where plain git on a chat's VM (its credential helper) asks for a grant. */
 export const MACHINE_GIT_GRANT_PATH = MACHINE_GIT_GRANT_ROUTE;
@@ -76,6 +86,15 @@ export type MachineGitSources = {
 		userId: string,
 		projectId: string,
 	): Promise<boolean>;
+	/** Workflow paths in GitHub's recent refusal of this chat's push of this branch; 0 when none. */
+	workflowRefusals?(input: {
+		sessionId: string;
+		owner: string;
+		name: string;
+		branch: string;
+	}): Promise<number>;
+	recordWorkflowPush?(row: WorkflowPushRecord): Promise<void>;
+	workflowPush?: WorkflowPushDeps;
 };
 
 export class MachineGitRefusal extends Error {
@@ -207,6 +226,52 @@ export function machineGitHooks(sources: MachineGitSources): MachineGitHooks {
 			});
 			return false;
 		},
+		// The proxy cannot read a pack's paths, so GitHub's own refusal of
+		// this chat's push of a branch is what marks its retry.
+		async workflowToken(grant, branch, defaultBranch) {
+			if (
+				!grant.installationId ||
+				!sources.workflowRefusals ||
+				!sources.workflowPush ||
+				!workflowPushEnabled(sources.workflowPush.env ?? process.env)
+			)
+				return null;
+			const paths = await sources
+				.workflowRefusals({
+					sessionId: grant.sessionId,
+					owner: grant.owner,
+					name: grant.name,
+					branch,
+				})
+				.catch(() => 0);
+			return workflowPushToken(
+				{
+					userId: grant.userId,
+					projectId: grant.projectId,
+					sessionId: grant.sessionId,
+					installationId: grant.installationId,
+					owner: grant.owner,
+					name: grant.name,
+					branch,
+					defaultBranch,
+					workflowPathCount: paths,
+				},
+				sources.workflowPush,
+			);
+		},
+		async workflowRefused(grant, branch) {
+			await sources.recordWorkflowPush?.({
+				userId: grant.userId,
+				projectId: grant.projectId,
+				sessionId: grant.sessionId,
+				owner: grant.owner,
+				name: grant.name,
+				branch,
+				// GitHub names one workflow file per refusal.
+				pathCount: 1,
+				outcome: "refused",
+			});
+		},
 	};
 }
 
@@ -316,4 +381,7 @@ export const machineGitSources: MachineGitSources = {
 			}),
 		),
 	projectAllowsDefaultBranchPush,
+	workflowRefusals: (input) => workflowPushGrants.recentlyRefused(input),
+	recordWorkflowPush: (row) => workflowPushGrants.record(row),
+	workflowPush: workflowPushDeps,
 };
