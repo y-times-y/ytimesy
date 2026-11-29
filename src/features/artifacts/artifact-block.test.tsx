@@ -60,10 +60,11 @@ describe("ArtifactBlock", () => {
 
 	it("offers Copy as text always and Expand only where a panel can open", () => {
 		expect(render(dashboard)).toContain('aria-label="Copy as text"');
-		expect(render(dashboard)).not.toContain("Expand to the canvas panel");
-		expect(render(dashboard, false, true)).toContain(
-			'aria-label="Expand to the canvas panel"',
-		);
+		for (const open of [false, true]) {
+			const html = render(dashboard, false, open);
+			expect(html).not.toMatch(/expand|canvas/i);
+			expect(html).toContain('aria-label="Download as image"');
+		}
 	});
 
 	it("draws a table, a checklist and a timeline", () => {
@@ -179,5 +180,13 @@ describe("an artifact inside a message", () => {
 			<AgentMarkdown text={'```json\n{"type":"bar"}\n```'} />,
 		);
 		expect(html).not.toContain('class="artifact"');
+	});
+});
+
+describe("an artifact that cannot be drawn", () => {
+	it("shows its source as code under a one-line note, not an empty card", () => {
+		const html = render('{"type":"table","columns":');
+		expect(html).toContain("could not be drawn");
+		expect(html).toContain('data-testid="fallback"');
 	});
 });
