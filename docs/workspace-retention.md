@@ -37,9 +37,13 @@ workspace…" status (retried, never an error). Worst-case storage on Hobby at
 every user at the cap: 1 user 640 GiB, 10 users 3,040, 30 users 2,880, 100 users
 1,600 (1 saved machine each: Pro is needed at that size).
 
-At the provider's running cap (a 429 that `rateLimitClass` names
-`running-vm-cap`), a start makes room instead of only waiting
-(`src/server/adapters/freestyle/make-room.ts`): at most once per 20 s per
+At the provider's running cap a start makes room instead of only waiting
+(`src/server/adapters/freestyle/make-room.ts`). It does so on a 429 that
+`rateLimitClass` names `running-vm-cap`, and on an account resource limit
+(LIMIT_EXCEEDED) that names no limit while the fleet observation (fresh within
+30 min) reads at least 36 running: the only such text captured, "Account
+resource limit exceeded", was the disk cap, where pausing frees nothing. At
+most once per 20 s per
 isolate it lists the running workspace VMs, keeps those whose chats have no
 running or queued turn (never a canary, template, build or retiring machine),
 pauses up to 2 of them, longest idle first, through the thinking pause's guards
