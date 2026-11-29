@@ -91,6 +91,43 @@ import { teardownSubagentForks } from "./subagent-runtime";
 import { recoverChildTurnEvents } from "./subagent-turn-recovery";
 import type { WorkspaceMachines } from "./workspace-machines";
 
+/**
+ * In this Worker (billed for CPU), not in a Durable Object per capture
+ * (billed for every second it waits on the VM); waits up to
+ * CHECKPOINT_RUN_LIMIT_MS. YTIMESY_CHECKPOINT_IN_WORKER=false goes back to the
+ * objects, as do sessions whose lease table is missing.
+ */
+async function captureCheckpoints(
+	machines: WorkspaceMachines,
+	sessions: readonly { user_id: string; id: string }[],
+) {
+	const inWorker = process.env.YTIMESY_CHECKPOINT_IN_WORKER !== "false";
+	const rest = inWorker
+		? (
+				await runSessionCheckpoints(sessions, {
+					claim: (sessionId, leaseId) =>
+						claimSessionCheckpointRun(
+							sessionId,
+							CHECKPOINT_MAX_ACTIVE_RUNS,
+							leaseId,
+						),
+					release: releaseSessionCheckpointRun,
+					capture: (userId, sessionId, progress) =>
+						captureSessionCheckpoint(
+							machines,
+							userId,
+							sessionId,
+							progress,
+							pausingAgainAfterCapture(machines, userId),
+						),
+					recordFailure: recordCheckpointFailure,
+				})
+			).unavailable
+		: sessions;
+	for (const session of rest)
+		await enqueueSessionCheckpoint(session.user_id, session.id);
+}
+
 export async function deliverBackgroundJob(
 	machines: WorkspaceMachines,
 	job: Exclude<BackgroundJob, { kind: "prepare" | "model-admission" }>,
@@ -155,38 +192,11 @@ export async function deliverBackgroundJob(
 						await alertFailedEmails((await deliverAuthEmails()).failed);
 					break;
 				case "checkpoints":
-					if (checkpointStorageConfigured()) {
-						const awaiting = await sessionsAwaitingCheckpoint();
-						// In this Worker (billed for CPU), not in a Durable Object per
-						// capture (billed for every second it waits on the VM).
-						// YTIMESY_CHECKPOINT_IN_WORKER=false goes back to the objects.
-						const inWorker =
-							process.env.YTIMESY_CHECKPOINT_IN_WORKER !== "false";
-						const rest = inWorker
-							? (
-									await runSessionCheckpoints(awaiting, {
-										claim: (sessionId, leaseId) =>
-											claimSessionCheckpointRun(
-												sessionId,
-												CHECKPOINT_MAX_ACTIVE_RUNS,
-												leaseId,
-											),
-										release: releaseSessionCheckpointRun,
-										capture: (userId, sessionId, progress) =>
-											captureSessionCheckpoint(
-												machines,
-												userId,
-												sessionId,
-												progress,
-												pausingAgainAfterCapture(machines, userId),
-											),
-										recordFailure: recordCheckpointFailure,
-									})
-								).unavailable
-							: awaiting;
-						for (const session of rest)
-							await enqueueSessionCheckpoint(session.user_id, session.id);
-					}
+					if (checkpointStorageConfigured())
+						await captureCheckpoints(
+							machines,
+							await sessionsAwaitingCheckpoint(),
+						);
 					break;
 				case "refresh":
 					if (process.env.YTIMESY_ENVIRONMENT_AUTO_REFRESH !== "false")
@@ -233,7 +243,13 @@ export async function deliverBackgroundJob(
 						// Idle chat machines, stale builds, 80/90% alerts (docs/workspace-retention.md).
 						{
 							name: "storage-retention",
-							run: () => runStorageRetention(client),
+							run: () =>
+								runStorageRetention(
+									client,
+									checkpointStorageConfigured()
+										? (sessions) => captureCheckpoints(machines, sessions)
+										: undefined,
+								),
 						},
 						{
 							name: "settle-retained-workspaces",

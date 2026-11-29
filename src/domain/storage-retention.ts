@@ -35,6 +35,98 @@ export function storageUsage(
 	};
 }
 
+/** A chat the sweep asks to checkpoint before its machine may go. */
+export type CheckpointSession = {
+	readonly user_id: string;
+	readonly id: string;
+};
+
+/** A settled chat machine the database allows to go under storage pressure. */
+export type EvictionCandidate =
+	| { readonly vmId: string; readonly checkpointed: true }
+	| {
+			readonly vmId: string;
+			readonly checkpointed: false;
+			/** Its chats without a current checkpoint here and not backing off a failed one. */
+			readonly sessionsToCapture: readonly CheckpointSession[];
+	  };
+
+type ProviderMachine = {
+	readonly id: string;
+	readonly state: string;
+	readonly resources: { readonly storage: number };
+	readonly lastNetworkActivity?: string | null;
+};
+
+function lastActivityMs(machine: ProviderMachine) {
+	return machine.lastNetworkActivity
+		? new Date(machine.lastNetworkActivity).getTime()
+		: 0;
+}
+
+type FleetStorage = {
+	readonly vms: readonly ProviderMachine[];
+	readonly snapshotCount: number;
+	readonly quotaGiB: number;
+};
+
+export function needsLeastRecentlyUsedEviction(fleet: FleetStorage) {
+	return (
+		storageUsage(fleet.vms, fleet.snapshotCount, fleet.quotaGiB).fraction >=
+			PLATFORM_LIMITS.lruEvictAtStorageFraction ||
+		fleet.vms.length >= PLATFORM_LIMITS.savedPool
+	);
+}
+
+/**
+ * Which machines to delete and which chats to checkpoint first, least
+ * recently used first (provider network activity; unknown counts as oldest),
+ * from the provider's paused machines the database named. Starts at
+ * lruEvictAtStorageFraction or the saved pool and stops once under
+ * lruEvictToStorageFraction and lruEvictSavedMargin under the pool. A capture
+ * counts toward that target: its machine goes on a later run, so a newer
+ * machine is not deleted in its place. Past lruEvictCapturesPerRun captures,
+ * uncheckpointed machines are passed over for the next checkpointed ones.
+ */
+export function leastRecentlyUsedEviction(
+	input: FleetStorage & { readonly candidates: readonly EvictionCandidate[] },
+) {
+	const limits = PLATFORM_LIMITS;
+	const plan = { evict: [] as string[], capture: [] as CheckpointSession[] };
+	if (!needsLeastRecentlyUsedEviction(input)) return plan;
+	let fraction = storageUsage(
+		input.vms,
+		input.snapshotCount,
+		input.quotaGiB,
+	).fraction;
+	let saved = input.vms.length;
+	let machinesToCapture = 0;
+	const byId = new Map(input.candidates.map((c) => [c.vmId, c]));
+	const oldestFirst = input.vms
+		.filter((vm) => vm.state === "paused" && byId.has(vm.id))
+		.sort((a, b) => lastActivityMs(a) - lastActivityMs(b));
+	for (const vm of oldestFirst) {
+		if (
+			fraction < limits.lruEvictToStorageFraction &&
+			saved < limits.savedPool - limits.lruEvictSavedMargin
+		)
+			break;
+		const candidate = byId.get(vm.id);
+		if (!candidate) continue;
+		if (candidate.checkpointed) plan.evict.push(vm.id);
+		else if (
+			candidate.sessionsToCapture.length &&
+			machinesToCapture < limits.lruEvictCapturesPerRun
+		) {
+			plan.capture.push(...candidate.sessionsToCapture);
+			machinesToCapture += 1;
+		} else continue;
+		fraction -= vm.resources.storage / 1024 / input.quotaGiB;
+		saved -= 1;
+	}
+	return plan;
+}
+
 export function storageLevel(fraction: number): StorageLevel {
 	if (fraction >= 0.95) return "full";
 	if (fraction >= 0.9) return "warn-90";
