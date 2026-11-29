@@ -1,5 +1,5 @@
 /**
- * An artifact's static SVG (artifactSvg) as a 2x PNG, drawn in the browser:
+ * An artifact's static SVG (artifactSvg) as a 2x PNG, for Download, drawn in the browser:
  * nothing is uploaded. The SVG loads as an image from a blob URL, so it
  * cannot run script or fetch anything.
  */
@@ -29,18 +29,6 @@ export async function artifactPngBlob(svg: string): Promise<Blob> {
 		);
 	} finally {
 		URL.revokeObjectURL(url);
-	}
-}
-
-/** Puts the PNG on the clipboard; false where the browser cannot (the caller then downloads it). */
-export async function copyPng(blob: Blob): Promise<boolean> {
-	if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write)
-		return false;
-	try {
-		await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-		return true;
-	} catch {
-		return false;
 	}
 }
 

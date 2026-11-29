@@ -58,8 +58,8 @@ describe("ArtifactBlock", () => {
 		expect(html).toMatch(/role="tabpanel"[^>]*aria-labelledby=/);
 	});
 
-	it("offers Copy as image always and Expand only where a panel can open", () => {
-		expect(render(dashboard)).toContain('aria-label="Copy as image"');
+	it("offers Copy as text always and Expand only where a panel can open", () => {
+		expect(render(dashboard)).toContain('aria-label="Copy as text"');
 		expect(render(dashboard)).not.toContain("Expand to the canvas panel");
 		expect(render(dashboard, false, true)).toContain(
 			'aria-label="Expand to the canvas panel"',
