@@ -314,6 +314,7 @@ import {
 import { preparingWorkspaceStatus } from "../services/template-rebuild";
 import { thinLeadTools } from "../services/thin-lead-tools";
 import {
+	pauseVmAtWorkEnd,
 	pauseVmWhileThinkingEnabled,
 	resumingAfterThinkingPause,
 	type ThinkingPauseScheduler,
@@ -3759,12 +3760,29 @@ async function runApiTurnAttempt(
 			});
 			if (eventId) await enqueueAgentTaskEvent(eventId).catch(() => {});
 		}
-		await startQueuedUserTurn(
+		const nextTurnStarted = await startQueuedUserTurn(
 			queueMachines,
 			turn.user_id,
 			turn.session_id,
-		).catch(() => {});
+		).catch(() => false);
 		await deliverHeldReports(owner.id, owner.parentSessionId, ports);
+		// Nothing of the turn needs its machine any more: it pauses now rather
+		// than after the idle timeout. A helper's machine keeps its own idle
+		// pause (a shared one is its parent's, whose turn runs).
+		if (
+			execution?.vm &&
+			!ySquared &&
+			!owner.parentSessionId &&
+			!ports.machinePauseAtSettle
+		)
+			await pauseVmAtWorkEnd({
+				vm: execution.vm,
+				machines: plainMachines,
+				otherTurnOnMachine: (vm) =>
+					otherRunningTurnOnMachine(owner.userId, turn.id, vm),
+				nextTurnStarted,
+				trigger: "turn_end",
+			});
 		return "completed";
 	} catch (error) {
 		workspaceReuse?.forget();

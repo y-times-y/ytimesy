@@ -12,7 +12,11 @@ import {
 	agentSessionMetadataForOwner,
 } from "./agent-sessions";
 import { releaseHeldAgentTaskEvents } from "./agent-task-events";
-import { type ApiTurn, replaceSettledTurnItem } from "./api-turns";
+import {
+	type ApiTurn,
+	otherRunningTurnOnMachine,
+	replaceSettledTurnItem,
+} from "./api-turns";
 
 /**
  * Work the Durable Object's turn does inside `runApiTurn` that needs the
@@ -54,7 +58,9 @@ type Settled = "completed" | "failed" | "cancelled";
  * After a box's turn settled (the edge's `finalize`): the push and pull
  * request of changes the edge committed, then, for a completed turn, the
  * cloud project report, held helper reports and the chat's next queued
- * message. Every step is best effort, as it is at the end of `runApiTurn`
+ * message, and last the turn-end pause of the chat's machine (here, not
+ * through the box's pause route: that one needs the turn's lease, gone once
+ * it settled). Every step is best effort, as it is at the end of `runApiTurn`
  * (each one there swallows its own failure).
  */
 export async function afterBoxTurnSettled(
@@ -152,15 +158,30 @@ export async function afterBoxTurnSettled(
 			if (await releaseHeldAgentTaskEvents(owner.id))
 				await (await import("../jobs/queue")).enqueueAgentTaskEvent();
 		});
+		let nextTurnStarted = false;
 		await run("queued", async () => {
 			const { startQueuedUserTurn } = await import(
 				"../services/queued-user-messages"
 			);
-			await startQueuedUserTurn(
+			nextTurnStarted = await startQueuedUserTurn(
 				machinesForAgentSession(deps.machines(), owner),
 				turn.user_id,
 				turn.session_id,
 			);
+		});
+		await run("pause", async () => {
+			// A helper's own machine (a fork) has its short idle pause; one it
+			// shares is its parent's, whose turn is running.
+			if (owner.parentSessionId || !owner.providerRef) return;
+			const { pauseVmAtWorkEnd } = await import("../services/thinking-pause");
+			await pauseVmAtWorkEnd({
+				vm: WorkspaceId(owner.providerRef),
+				machines: deps.machines(),
+				otherTurnOnMachine: (vm) =>
+					otherRunningTurnOnMachine(turn.user_id, turn.id, vm),
+				nextTurnStarted,
+				trigger: "turn_end",
+			});
 		});
 	};
 	// The response goes out first where the platform allows it.

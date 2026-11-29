@@ -11,6 +11,7 @@ import {
 	settleBackgroundIdleTimeout,
 	settleIdleTimeoutAfterTurn,
 } from "./background-idle-timeout";
+import { pauseVmAtWorkEnd } from "./thinking-pause";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 const run = promisify(execFile);
@@ -216,5 +217,50 @@ describe("settling at a turn's end", () => {
 				items: [{ ...card(0) }],
 			}),
 		).toBe("failed");
+	});
+});
+
+describe("pausing at a turn's end after settling", { timeout: 30_000 }, () => {
+	const on = { YTIMESY_PAUSE_VM_WHILE_THINKING: "true" };
+	const endTurn = async (machines: WorkspaceMachines, directory: string) => {
+		await settleBackgroundIdleTimeout(machines, vm, { roots: directory });
+		return pauseVmAtWorkEnd({
+			vm,
+			machines,
+			otherTurnOnMachine: async () => false,
+			backgroundCommands: async (target) =>
+				(await backgroundCommandsRunningOn(machines, target, directory)).length,
+			attachments: async () => ({ viewers: 0, terminals: 0 }),
+			trigger: "turn_end",
+			env: on,
+			log: () => {},
+		});
+	};
+
+	it("pauses once every command has exited, without waiting for the idle timeout", async () => {
+		const directory = await roots();
+		await command(directory, "parent", "exited");
+		const pause = vi.fn(async () => undefined);
+		const machines = hostMachines({
+			pause,
+			isRunning: vi.fn(async () => true),
+		});
+		expect(await endTurn(machines, directory)).toBe("paused");
+		expect(machines.settleIdleTimeout).toHaveBeenCalledOnce();
+		expect(pause).toHaveBeenCalledExactlyOnceWith(vm);
+	});
+
+	it("keeps the VM running while a helper's command on it still runs", async () => {
+		const directory = await roots();
+		await command(directory, "parent", "exited");
+		await command(directory, "helper", "running");
+		const pause = vi.fn(async () => undefined);
+		const machines = hostMachines({
+			pause,
+			isRunning: vi.fn(async () => true),
+		});
+		expect(await endTurn(machines, directory)).toBe("skipped");
+		expect(machines.keepAwakeForBackground).toHaveBeenCalled();
+		expect(pause).not.toHaveBeenCalled();
 	});
 });
