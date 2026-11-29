@@ -201,3 +201,24 @@ it("a wake body stored without its marker is still not a turn of the person", as
 	expect(ids(read)).toContain("p1");
 	expect(ids(read)).toContain("p2");
 });
+
+it("two identical short messages after wake turns are both on the open page, and the newest turn is included", async () => {
+	const yes = (id: string): Stored => ({
+		kind: "userMessage",
+		id,
+		text: "yes",
+	});
+	const id = await chat([
+		...wakeTurns(100, 20),
+		yes("p1"),
+		reply("r1"),
+		...wakeTurns(200, 15),
+		yes("p2"),
+		reply("r2"),
+		...wakeTurns(300, 15),
+	]);
+	const read = await openPageForOwner("alice", id);
+	expect(ids(read)).toContain("p1");
+	expect(ids(read)).toContain("p2");
+	expect(ids(read)).toContain("r2");
+});
