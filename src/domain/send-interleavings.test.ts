@@ -298,7 +298,9 @@ describe("every interleaving around a send keeps the person's message", () => {
 		page.unprotected = true;
 		page.apply({ kind: "send", n: 1 });
 		page.apply({ kind: "send", n: 2 });
-		page.apply({ kind: "view", has: [], status: "running", wake: false });
+		// A newer view (a wake turn's items after the base) that lacks both messages:
+		// not an older state, so only the page's record of its sends keeps them.
+		page.apply({ kind: "view", has: [], status: "running", wake: true });
 		expect(page.violations().join(";")).toContain("missing");
 	});
 

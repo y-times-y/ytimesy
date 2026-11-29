@@ -5,6 +5,7 @@ import {
 	type SessionItem,
 	type SessionTurnStatus,
 	sessionViewShouldReplaceOpenTurn,
+	viewIsBehind,
 } from "./session-item";
 import { progressRevivesStoppedTurn } from "./session-progress";
 import { withEarlierPages } from "./transcript-page";
@@ -36,6 +37,9 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	readonly now?: number;
 }): View | null {
 	const { current } = input;
+	// An older state (read before a newer one, delivered after it) is ignored.
+	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
+		return null;
 	let next = input.received;
 	if (next.turnStatus === "running" && input.progressFresh)
 		next = {
