@@ -49,7 +49,7 @@ export function isEdgeOutage(error: unknown) {
  * "Starting machine" status) instead of failing the turn.
  */
 const MACHINE_REFUSAL_THAT_PASSES =
-	/limiting requests|LIMIT_EXCEEDED|too many new machines|resource limit exceeded/i;
+	/limiting requests|LIMIT_EXCEEDED|too many new machines|resource limit exceeded|workspace storage is nearly full|your workspaces are busy/i;
 
 /**
  * A start that did not finish: the VM never reached running, or reached it
