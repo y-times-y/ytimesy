@@ -178,6 +178,7 @@ import {
 	ConversationRecoverySlot,
 	refreshRecoveredWorkspace,
 } from "./conversation-recovery";
+import { carriesFiles, droppedFiles } from "./dropped-files";
 import { ComposerSignIn } from "./harness-login";
 import { MODEL_PICKER_ID } from "./harness-picker";
 import {
@@ -1829,7 +1830,22 @@ export function SessionLauncher({
 					) : null}
 					{/* Above the composer, not in it: the composer is a grid of named areas and an unplaced card lands in one cell. */}
 					{!side && session.items.length === 0 ? <SetupChecklist /> : null}
-					<div className="session-composer">
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; the paperclip does the same by keyboard. */}
+					<div
+						className="session-composer"
+						// Files dropped on the composer attach like the paperclip
+						// (helpers take text only).
+						onDragOver={(event) => {
+							if (!selectedHelper && carriesFiles(event.dataTransfer))
+								event.preventDefault();
+						}}
+						onDrop={(event) => {
+							const files = droppedFiles(event.dataTransfer);
+							if (selectedHelper || files.length === 0) return;
+							event.preventDefault();
+							attachFiles(files);
+						}}
+					>
 						{visibleMentions.length > 0 ? (
 							<MentionPopover
 								agents={visibleMentions}

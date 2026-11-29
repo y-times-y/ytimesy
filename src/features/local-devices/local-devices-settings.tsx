@@ -610,14 +610,20 @@ export function ComputerRequirements({ state }: { state: LocalChatsState }) {
 						{row.ok ? null : (
 							<div className="settings-row-actions">
 								{row.link ? (
-									<a
+									<button
+										type="button"
 										className="settings-secondary"
-										href={row.link.href}
-										target="_blank"
-										rel="noreferrer"
+										// The desktop app opens it in the person's browser.
+										onClick={() =>
+											window.open(
+												row.link?.href,
+												"_blank",
+												"noopener,noreferrer",
+											)
+										}
 									>
 										{row.link.label}
-									</a>
+									</button>
 								) : null}
 								{checkAgain ? (
 									<button
