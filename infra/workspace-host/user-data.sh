@@ -5,16 +5,17 @@
 # with a self-signed TLS certificate whose SHA-256 fingerprint is printed to
 # the console log (the edge pins it).
 #
-# The launcher fills the two values below (or prepends `export NAME=...`):
+# infra/alchemy/src/workspace-host-user-data.ts fills the two placeholders:
 #   WORKSPACE_HOST_BUNDLE_URL   a .tar.gz holding infra/workspace-host/ and
 #                               infra/claude-runner-box/server.mjs, paths kept
 #   WORKSPACE_HOST_PUBLIC_KEY   the edge's Ed25519 public key (base64 SPKI DER)
-# Optional: WORKSPACE_HOST_BUNDLE_SHA256, WORKSPACE_HOST_CAPACITY,
-# WORKSPACE_HOST_IMAGE. No other secret belongs on this host.
+# Optional (prepend `export NAME=...`): WORKSPACE_HOST_BUNDLE_SHA256,
+# WORKSPACE_HOST_CAPACITY, WORKSPACE_HOST_IMAGE. No other secret belongs on
+# this host.
 set -euo pipefail
 
-WORKSPACE_HOST_BUNDLE_URL="${WORKSPACE_HOST_BUNDLE_URL:-__WORKSPACE_HOST_BUNDLE_URL__}"
-WORKSPACE_HOST_PUBLIC_KEY="${WORKSPACE_HOST_PUBLIC_KEY:-__WORKSPACE_HOST_PUBLIC_KEY__}"
+WORKSPACE_HOST_BUNDLE_URL='__WORKSPACE_HOST_BUNDLE_URL__'
+WORKSPACE_HOST_PUBLIC_KEY='__WORKSPACE_HOST_PUBLIC_KEY__'
 WORKSPACE_HOST_BUNDLE_SHA256="${WORKSPACE_HOST_BUNDLE_SHA256:-}"
 WORKSPACE_HOST_CAPACITY="${WORKSPACE_HOST_CAPACITY:-}"
 WORKSPACE_HOST_IMAGE="${WORKSPACE_HOST_IMAGE:-ubuntu:24.04}"
