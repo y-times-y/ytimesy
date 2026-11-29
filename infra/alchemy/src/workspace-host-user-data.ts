@@ -1,22 +1,24 @@
 /**
  * The workspace host launch template's user data:
  * infra/workspace-host/user-data.sh with its placeholders filled, built like
- * turn-box-user-data.ts. It holds no credential: the bundle URL and the
- * public key are public values, and a host gets its Cloudflare Tunnel token
- * by enrolling with its instance identity (docs/infrastructure-as-code.md).
+ * turn-box-user-data.ts. Its only value is the edge's URL; the rest is code
+ * (the turn box's sigv4.mjs and the host's enroll.mjs). It holds no
+ * credential: a host learns the edge's public key, its tunnel token and the
+ * agent's download link by enrolling with its instance identity
+ * (docs/infrastructure-as-code.md, "Workspace host fleet").
  */
 export function workspaceHostUserData(input: {
 	readonly template: string;
-	readonly bundleUrl: string;
-	readonly publicKey: string;
+	readonly sigv4: string;
+	readonly enroll: string;
+	readonly edgeUrl: string;
 }): string {
-	if (!/^https:\/\/[^\s'"]+$/.test(input.bundleUrl))
-		throw new Error("The workspace host bundle URL must be an https URL without quotes or spaces.");
-	if (/PRIVATE KEY/.test(input.publicKey) || /['\n]/.test(input.publicKey.trim()))
-		throw new Error("The workspace host public key must be a single-line public key.");
+	if (!/^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(input.edgeUrl))
+		throw new Error("The workspace host edge URL must be an https origin (no path, quotes or spaces).");
 	const values: Record<string, string> = {
-		__WORKSPACE_HOST_BUNDLE_URL__: input.bundleUrl,
-		__WORKSPACE_HOST_PUBLIC_KEY__: input.publicKey.trim(),
+		__WORKSPACE_HOST_EDGE_URL__: input.edgeUrl,
+		__SIGV4_MJS__: input.sigv4.replace(/\n$/, ""),
+		__ENROLL_MJS__: input.enroll.replace(/\n$/, ""),
 	};
 	let script = input.template;
 	for (const [placeholder, value] of Object.entries(values)) {

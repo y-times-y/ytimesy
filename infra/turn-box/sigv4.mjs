@@ -8,15 +8,19 @@ export const BODY = "Action=GetCallerIdentity&Version=2011-06-15";
 const sha = (data) => createHash("sha256").update(data).digest("hex");
 const hmac = (key, data) => createHmac("sha256", key).update(data).digest();
 
-/** The headers the edge forwards: `stamp` is YYYYMMDDTHHMMSSZ. */
-export function signStsRequest({ accessKeyId, secretAccessKey, token, stamp }) {
+/**
+ * The headers the edge forwards: `stamp` is YYYYMMDDTHHMMSSZ. `audience`
+ * names which edge enrollment the proof is for (a workspace host passes its
+ * own, infra/workspace-host/enroll.mjs).
+ */
+export function signStsRequest({ accessKeyId, secretAccessKey, token, stamp, audience = AUDIENCE }) {
 	const day = stamp.slice(0, 8);
 	const headers = {
 		"content-type": "application/x-www-form-urlencoded; charset=utf-8",
 		host: "sts.amazonaws.com",
 		"x-amz-date": stamp,
 		"x-amz-security-token": token,
-		"x-ytimesy-audience": AUDIENCE,
+		"x-ytimesy-audience": audience,
 	};
 	const names = Object.keys(headers).sort();
 	const canonical = [
@@ -39,6 +43,6 @@ export function signStsRequest({ accessKeyId, secretAccessKey, token, stamp }) {
 		authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}`,
 		"x-amz-date": stamp,
 		"x-amz-security-token": token,
-		"x-ytimesy-audience": AUDIENCE,
+		"x-ytimesy-audience": audience,
 	};
 }

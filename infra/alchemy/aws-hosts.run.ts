@@ -10,9 +10,9 @@
  *
  *   node --import tsx scripts/infra.ts plan aws-hosts --stage production
  *
- * Needs YTIMESY_WORKSPACE_HOST_BUNDLE_URL (https) and
- * YTIMESY_WORKSPACE_HOST_PUBLIC_KEY (the edge's Ed25519 public key); neither
- * is a secret.
+ * Needs YTIMESY_WORKSPACE_HOST_EDGE_URL (the edge's https origin, not a
+ * secret): a host enrolls there for its tunnel, the edge's public key and
+ * the agent (infra/workspace-host/enroll.mjs).
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,25 +23,13 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import { defaultSubnetIds } from "./src/default-subnets.ts";
 import { stackState } from "./src/state.ts";
+import { WORKSPACE_HOSTS } from "./src/workspace-host-fleet.ts";
 import { workspaceHostUserData } from "./src/workspace-host-user-data.ts";
+
+export { WORKSPACE_HOSTS };
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (path: string) => readFileSync(join(repository, path), "utf8");
-
-/** The workspace host fleet: new names, nothing shared with the turn boxes. */
-export const WORKSPACE_HOSTS = {
-	// Its own role: a workspace host must never carry the turn box identity
-	// (ytimesy-box) the edge's box enrollment accepts.
-	role: "ytimesy-workspace-host",
-	group: "ytimesy-workspace-host",
-	template: "ytimesy-workspace-host",
-	logGroup: "/ytimesy/workspace-host",
-	// x86, the cheapest 16 vCPU / 64 GiB spot type in us-east-1 when chosen.
-	instanceType: "m6i.4xlarge",
-	rootGiB: 200,
-	minSize: 0,
-	maxSize: 10,
-} as const;
 
 const hostTags = { ytimesy: "workspace-host" };
 
@@ -118,8 +106,9 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 			instanceProfileName: profile.instanceProfileName,
 			userData: workspaceHostUserData({
 				template: read("infra/workspace-host/user-data.sh"),
-				bundleUrl: hostSetting("YTIMESY_WORKSPACE_HOST_BUNDLE_URL"),
-				publicKey: hostSetting("YTIMESY_WORKSPACE_HOST_PUBLIC_KEY"),
+				sigv4: read("infra/turn-box/sigv4.mjs"),
+				enroll: read("infra/workspace-host/enroll.mjs"),
+				edgeUrl: hostSetting("YTIMESY_WORKSPACE_HOST_EDGE_URL"),
 			}),
 			metadataOptions: { httpTokens: "required", httpEndpoint: "enabled", httpPutResponseHopLimit: 1 },
 			// patches/@alchemy.run__aws: both passed through to EC2 as-is.

@@ -1,29 +1,25 @@
 #!/bin/bash
 # cloud-init user data for an Ubuntu 24.04 EC2 workspace host. It installs
-# Docker, gVisor (runsc, registered as a Docker runtime), Node 22 and the
-# workspace host agent, then runs the agent as a systemd service on port 8443
-# with a self-signed TLS certificate whose SHA-256 fingerprint is printed to
-# the console log (the edge pins it).
+# Docker, gVisor (runsc, registered as a Docker runtime) and Node 22, then
+# runs the workspace host agent as a systemd service on 127.0.0.1:8443 with a
+# self-signed TLS certificate. The host has no inbound port: the edge reaches
+# it through the host's Cloudflare Tunnel (cloudflared, started by enroll.mjs).
 #
-# infra/alchemy/src/workspace-host-user-data.ts fills the two placeholders:
-#   WORKSPACE_HOST_BUNDLE_URL   a .tar.gz holding infra/workspace-host/ and
-#                               infra/claude-runner-box/server.mjs, paths kept
-#   WORKSPACE_HOST_PUBLIC_KEY   the edge's Ed25519 public key (base64 SPKI DER)
-# Optional (prepend `export NAME=...`): WORKSPACE_HOST_BUNDLE_SHA256,
-# WORKSPACE_HOST_CAPACITY, WORKSPACE_HOST_IMAGE. No other secret belongs on
-# this host.
+# Each time the agent starts, enroll.mjs (embedded below with the turn box's
+# sigv4.mjs, as root) proves this instance's role to the edge, receives a
+# tunnel slot, the edge's public key and a grant, and downloads the agent.
+# infra/alchemy/src/workspace-host-user-data.ts fills the placeholders; the
+# edge URL is the only value: no key, token or bundle link is baked in.
+# Optional (prepend `export NAME=...`): WORKSPACE_HOST_CAPACITY,
+# WORKSPACE_HOST_IMAGE.
 set -euo pipefail
 
-WORKSPACE_HOST_BUNDLE_URL='__WORKSPACE_HOST_BUNDLE_URL__'
-WORKSPACE_HOST_PUBLIC_KEY='__WORKSPACE_HOST_PUBLIC_KEY__'
-WORKSPACE_HOST_BUNDLE_SHA256="${WORKSPACE_HOST_BUNDLE_SHA256:-}"
+WORKSPACE_HOST_EDGE_URL='__WORKSPACE_HOST_EDGE_URL__'
 WORKSPACE_HOST_CAPACITY="${WORKSPACE_HOST_CAPACITY:-}"
 WORKSPACE_HOST_IMAGE="${WORKSPACE_HOST_IMAGE:-ubuntu:24.04}"
-case "$WORKSPACE_HOST_BUNDLE_URL$WORKSPACE_HOST_PUBLIC_KEY" in
-	*__WORKSPACE_HOST_*) echo "workspace-host: bundle URL or public key not filled in" > /dev/console; exit 1 ;;
-esac
 
 APP_DIR=/opt/ytimesy
+ENROLL_DIR=/opt/ytimesy-enroll
 STATE_DIR=/var/lib/workspace-host
 export DEBIAN_FRONTEND=noninteractive
 
@@ -55,34 +51,33 @@ systemctl restart docker
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
 apt-get install -y nodejs
 
-# The agent bundle.
-mkdir -p "$APP_DIR" "$STATE_DIR"
-curl -fsSL --retry 5 -o /tmp/workspace-host.tar.gz "$WORKSPACE_HOST_BUNDLE_URL"
-if [ -n "$WORKSPACE_HOST_BUNDLE_SHA256" ]; then
-	echo "$WORKSPACE_HOST_BUNDLE_SHA256  /tmp/workspace-host.tar.gz" | sha256sum --check --strict
-fi
-tar -xzf /tmp/workspace-host.tar.gz -C "$APP_DIR"
-test -f "$APP_DIR/infra/workspace-host/server.mjs"
-test -f "$APP_DIR/infra/claude-runner-box/server.mjs"
+# The enrollment program (root only); it downloads the agent into $APP_DIR.
+mkdir -p "$APP_DIR" "$STATE_DIR" "$ENROLL_DIR/infra/turn-box" "$ENROLL_DIR/infra/workspace-host"
+cat > "$ENROLL_DIR/infra/turn-box/sigv4.mjs" <<'SIGV4'
+__SIGV4_MJS__
+SIGV4
+cat > "$ENROLL_DIR/infra/workspace-host/enroll.mjs" <<'ENROLL'
+__ENROLL_MJS__
+ENROLL
+chmod -R go-rwx "$ENROLL_DIR"
 
 # The service user can drive Docker (root-equivalent on this host, by design:
 # the host exists only to run workspaces) but holds nothing else.
 id workspace-host >/dev/null 2>&1 || useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin workspace-host
 usermod -aG docker workspace-host
 
-# Self-signed TLS; the edge pins the fingerprint printed below.
+# Self-signed TLS between cloudflared and the agent (the tunnel does not
+# verify it; every request is still checked by the edge's signature).
 if [ ! -f "$STATE_DIR/tls.key" ]; then
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=ytimesy-workspace-host" \
 		-keyout "$STATE_DIR/tls.key" -out "$STATE_DIR/tls.crt"
 fi
 chown -R workspace-host:workspace-host "$STATE_DIR"
 chmod 600 "$STATE_DIR/tls.key"
-FINGERPRINT=$(openssl x509 -noout -fingerprint -sha256 -in "$STATE_DIR/tls.crt" | cut -d= -f2)
-echo "ytimesy-workspace-host tls sha256 fingerprint: $FINGERPRINT" | tee /dev/console
 
 umask 077
 cat > /etc/workspace-host.env <<ENV
-WORKSPACE_HOST_PUBLIC_KEY=$WORKSPACE_HOST_PUBLIC_KEY
+WORKSPACE_HOST_EDGE_URL=$WORKSPACE_HOST_EDGE_URL
 WORKSPACE_HOST_IMAGE=$WORKSPACE_HOST_IMAGE
 WORKSPACE_HOST_TLS_CERT=$STATE_DIR/tls.crt
 WORKSPACE_HOST_TLS_KEY=$STATE_DIR/tls.key
@@ -103,7 +98,12 @@ Wants=network-online.target
 [Service]
 User=workspace-host
 EnvironmentFile=/etc/workspace-host.env
+# Written by enroll.mjs (root only, 0600): the edge's public key, the slot
+# grant and the heartbeat URL. "-": absent until the first enrollment.
+EnvironmentFile=-/etc/workspace-host/agent.env
 ExecStartPre=+/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j DROP 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j DROP'
+# Enroll (a slot, its tunnel, the agent) as root, on every start.
+ExecStartPre=+/usr/bin/node $ENROLL_DIR/infra/workspace-host/enroll.mjs
 ExecStart=/usr/bin/node $APP_DIR/infra/workspace-host/server.mjs
 # SIGTERM to the agent only: it checkpoints through docker CLI children that
 # must outlive the signal. EC2 gives about two minutes after a spot notice.
@@ -119,4 +119,4 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable --now workspace-host
-echo "ytimesy-workspace-host started on :8443" | tee /dev/console
+echo "ytimesy-workspace-host started (enrolled with $WORKSPACE_HOST_EDGE_URL)" | tee /dev/console

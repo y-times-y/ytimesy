@@ -3,15 +3,18 @@
 A small Node 22 program (no dependencies) that runs on an EC2 spot host and
 serves the edge one Docker container per workspace: the EC2 side of the
 machine-provider interface in `docs/workspace-capacity-design.md` §2. It holds
-no production secrets, only the edge's Ed25519 public key. Git tokens arrive
-per request, are used for one clone or push, and stay in memory.
+no production secrets, only the edge's Ed25519 public key and its slot's
+tunnel token and grant, all learned by enrolling. Git tokens arrive per
+request, are used for one clone or push, and stay in memory.
 
 | File | What it is |
 |---|---|
 | `server.mjs` | HTTP(S) server, request signatures, spot-notice and SIGTERM shutdown |
 | `workspaces.mjs` | Docker operations (argv only, never a shell string with user input), id and path validation |
 | `Dockerfile` | `ytimesy-workspace:base`: `WORKSPACE_HOST_IMAGE` (default `ubuntu:24.04`) plus git, curl, sudo, Node 22 and user `agent` |
-| `user-data.sh` | cloud-init for an Ubuntu 24.04 host: Docker, gVisor `runsc`, Node 22, the agent as a systemd service on :8443 with self-signed TLS |
+| `user-data.sh` | cloud-init for an Ubuntu 24.04 host: Docker, gVisor `runsc`, Node 22, the agent as a systemd service on 127.0.0.1:8443 with self-signed TLS, `enroll.mjs` before it |
+| `enroll.mjs` | boot-time enrollment (root): instance identity to the edge, the slot's tunnel (`cloudflared`), the agent download |
+| `enroll.test.mjs` | enrollment against a fake IMDS and a fake edge |
 | `server.test.mjs` | unit tests (docker mocked) |
 | `integration.test.mjs` | against the local Docker, only with `WORKSPACE_HOST_INTEGRATION=1` |
 
@@ -31,7 +34,8 @@ runner box's (`infra/claude-runner-box/server.mjs`, edge side
   `METHOD\nTARGET\nEXPIRES\nsha256hex(body)\nNONCE`, TARGET being the path
   with query.
 
-The host verifies with `WORKSPACE_HOST_PUBLIC_KEY` (base64 SPKI DER). Bodies
+The host verifies with `WORKSPACE_HOST_PUBLIC_KEY` (base64 SPKI DER), which
+an enrolled host gets from the edge. Bodies
 and answers are JSON; errors are `{error}` with a 4xx or 5xx status (403 for
 any signature problem, 400 for invalid input, 404 for an unknown workspace,
 503 `host full`).
@@ -126,16 +130,40 @@ keeps the base image. It checkpoints to a bare repo inside the workspace
 (`file:///tmp/checkpoint-remote.git`), because the push runs in the
 container.
 
-## On EC2
+## On EC2: enrollment
 
-`user-data.sh` is the cloud-init script. The bundle at
-`WORKSPACE_HOST_BUNDLE_URL` is a `.tar.gz` of `infra/workspace-host/` and
-`infra/claude-runner-box/server.mjs` with their paths kept: the agent imports
-the runner box's signing helpers instead of copying them.
+`user-data.sh` is the cloud-init script. Its only value is the edge URL;
+it embeds `enroll.mjs` and the turn box's `infra/turn-box/sigv4.mjs`. Each
+time the agent's unit starts, `enroll.mjs` runs as root first:
 
-```sh
-tar -czf workspace-host.tar.gz infra/workspace-host infra/claude-runner-box/server.mjs
-```
+1. It signs an STS GetCallerIdentity request with the instance role's
+   IMDSv2 credentials, audience `ytimesy-workspace-host-edge` (never the
+   turn box's), and POSTs the signature headers to `/host/v1/enroll`. It
+   retries while the edge answers 503 (all slots held).
+2. The answer: `{hostId, slot, hostname, tunnelToken, edgePublicKey,
+   bundleUrl, heartbeatUrl, grant}`. Links must be on the edge's origin, so
+   the grant goes nowhere else.
+3. `GET /host/v1/bundle` with `authorization: Bearer <grant>` gives
+   `{url, sha256, version}`; the archive is checked and unpacked into
+   `/opt/ytimesy`.
+4. Root-only files (0600): `/etc/workspace-host/agent.env` (public key,
+   grant, heartbeat URL, `WORKSPACE_HOST_LISTEN=127.0.0.1`),
+   `/etc/workspace-host/tunnel.env` (`TUNNEL_TOKEN`),
+   `/etc/workspace-host/edge-public-key`.
+5. `cloudflared` from Cloudflare's apt repository, run as
+   `workspace-host-tunnel.service` (restarted only when the token changed).
+
+The agent then sends `POST /host/v1/heartbeat` every 15 s with the grant and
+`{capacity, freeSlots, version}`, and keeps a renewed grant from the answer.
+A 401 or 403 (the slot went to another host after 2 minutes of silence, or
+the host was revoked) makes it exit; systemd restarts it and it enrolls
+again. Workspaces keep running in Docker meanwhile.
+
+The bundle is published by `scripts/publish-workspace-host.ts` (`--dry-run`
+builds it and prints what it would upload): a `.tar.gz` of
+`infra/workspace-host/` and `infra/claude-runner-box/server.mjs` with their
+paths kept (the agent imports the runner box's signing helpers), without
+tests, the benchmark and `enroll.mjs`.
 
 gVisor is registered with `--overlay2=none`, so container writes land in
 Docker's overlay and `docker commit` (fork) sees them. A DOCKER-USER rule

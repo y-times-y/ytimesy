@@ -301,4 +301,31 @@ describe("EC2 workspace client", () => {
 			"Environment snapshots is not available on this machine yet.",
 		);
 	});
+
+	it("asks listHosts for the current hosts (enrolled hosts), not only the fixed list", async () => {
+		const { fetcher, seen } = fakeFetch({
+			"GET b.test/health": health(3),
+			"GET b.test/v1/workspaces/ytimesy-ag-0123456789abcdef": {
+				state: "running",
+			},
+		});
+		let listed = 0;
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			listHosts: async () => {
+				listed++;
+				return ["https://b.test"];
+			},
+			signingKey,
+			fetch: fetcher,
+		});
+		expect(await client.health()).toEqual([
+			{ host: "https://b.test", health: health(3) },
+		]);
+		expect(
+			await client.isRunning(WorkspaceId("ytimesy-ag-0123456789abcdef")),
+		).toBe(true);
+		expect(listed).toBeGreaterThanOrEqual(2);
+		expect(seen.every((request) => request.url.host === "b.test")).toBe(true);
+	});
 });
