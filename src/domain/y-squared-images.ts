@@ -54,23 +54,113 @@ export function findAttachment(
 }
 
 const LINE =
-	/^- \/tmp\/ytimesy-attachments\/[0-9a-f-]{36}\/(.+) \((.+), (empty|[\d.]+ (?:KB|MB))\)$/;
+	/^- \/tmp\/ytimesy-attachments\/([0-9a-f-]{36})\/(.+) \((.+), (empty|[\d.]+ (?:KB|MB))\)$/;
+
+const NOTE_START = /\n\nThe user attached (?:a file|files), saved on your machine:\n/;
+
+/** The files a message's attachment note lists, for loading their text. */
+export function ySquaredNoteAttachments(text: string) {
+	const at = text.search(NOTE_START);
+	if (at < 0) return [];
+	return text
+		.slice(at)
+		.split("\n")
+		.slice(3)
+		.flatMap((line) => {
+			const match = LINE.exec(line);
+			return match
+				? [
+						{
+							id: match[1] ?? "",
+							name: match[2] ?? "",
+							kind: match[3] ?? "",
+							size: match[4] ?? "",
+						},
+					]
+				: [];
+		});
+}
+
+/** Text Y² reads inline: its share per file and per message. */
+export const Y_SQUARED_TEXT_FILE_BYTES = 24 * 1024;
+export const Y_SQUARED_TEXT_MESSAGE_BYTES = 64 * 1024;
+
+const TEXT_EXTENSIONS =
+	/\.(txt|md|markdown|log|json|jsonl|ya?ml|toml|ini|csv|tsv|diff|patch|xml|html?|css|scss|sql|sh|bash|zsh|env|conf|cfg|properties|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|js|mjs|cjs|jsx|ts|tsx|vue|svelte|lua|pl|r|dart|gradle)$/i;
+
+/** Whether a file is text Y² may be shown (pasted text, a text type or a known text extension). */
+export function isTextLikeAttachment(name: string, mediaType: string) {
+	const type = mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
+	return (
+		/^pasted-\d+\.txt$/.test(name) ||
+		type.startsWith("text/") ||
+		/^application\/(json|x-ndjson|xml|yaml|x-yaml|toml|x-sh|sql|x-patch|x-diff)$/.test(
+			type,
+		) ||
+		TEXT_EXTENSIONS.test(name)
+	);
+}
+
+function sizeLabel(bytes: number) {
+	return bytes < 1024 * 1024
+		? `${Math.max(1, Math.round(bytes / 1024))} KB`
+		: `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * One text attachment as Y² reads it: a fenced block labelled with the name
+ * and size. At most \`allowance\` bytes of it are shown; a longer file gets its
+ * first part and a note on passing the whole file to a thread. Null for a
+ * binary file (a NUL byte in what was read).
+ */
+export function ySquaredTextBlock(
+	name: string,
+	bytes: Uint8Array,
+	allowance: number,
+) {
+	const shown = Math.max(0, Math.min(allowance, Y_SQUARED_TEXT_FILE_BYTES));
+	const head = bytes.subarray(0, shown);
+	if (head.includes(0)) return null;
+	const text = new TextDecoder("utf-8").decode(head).replace(/\uFFFD+$/, "");
+	const longest = Math.max(
+		2,
+		...(text.match(/`+/g) ?? []).map((run) => run.length),
+	);
+	const fence = "`".repeat(longest + 1);
+	const cut =
+		bytes.length > head.length
+			? `\n[Shown: the first ${sizeLabel(head.length)} of ${sizeLabel(bytes.length)}. To pass the whole file to a thread, name it in \`attachments\`.]`
+			: "";
+	return {
+		block: `${fence} ${name} (${sizeLabel(bytes.length)})\n${text}\n${fence}${cut}`,
+		used: head.length,
+	};
+}
 
 /**
  * withAttachmentNote's note, as Y² reads it: each file named, no path (Y² has no
  * machine), images pointing at view_image.
  */
-export function ySquaredAttachmentNote(text: string) {
-	const at = text.search(
-		/\n\nThe user attached (?:a file|files), saved on your machine:\n/,
-	);
+export function ySquaredAttachmentNote(
+	text: string,
+	/** Text blocks by attachment id, from ySquaredTextBlock. */
+	expansions?: ReadonlyMap<string, string>,
+) {
+	const at = text.search(NOTE_START);
 	if (at < 0) return text;
 	const notes: string[] = [];
 	for (const line of text.slice(at).split("\n").slice(3)) {
 		const match = LINE.exec(line);
 		if (!match) continue;
-		const [, name, kind = "", size] = match;
+		const [, id = "", name, kind = "", size] = match;
 		const pasted = kind.startsWith("pasted text");
+		const expanded = expansions?.get(id);
+		if (expanded) {
+			notes.push(
+				`The person attached ${name} (${pasted ? "pasted text" : kind}, ${size}); its text follows. To pass it on to a thread, name it in attachments.\n${expanded}`,
+			);
+			continue;
+		}
 		notes.push(
 			!pasted && isViewableImage(kind)
 				? "The person attached " +
@@ -103,6 +193,7 @@ export function ySquaredAttachmentNote(text: string) {
  */
 export function ySquaredModelMessages(
 	messages: readonly ModelMessage[],
+	expansions?: ReadonlyMap<string, string>,
 ): ModelMessage[] {
 	let lastUser = -1;
 	messages.forEach((message, index) => {
@@ -122,7 +213,7 @@ export function ySquaredModelMessages(
 		}
 		if (message.role !== "user") return [message];
 		if (typeof message.content === "string") {
-			const content = ySquaredAttachmentNote(message.content);
+			const content = ySquaredAttachmentNote(message.content, expansions);
 			return [content === message.content ? message : { ...message, content }];
 		}
 		return [
@@ -130,7 +221,7 @@ export function ySquaredModelMessages(
 				...message,
 				content: message.content.map((part) =>
 					part.type === "text"
-						? { ...part, text: ySquaredAttachmentNote(part.text) }
+						? { ...part, text: ySquaredAttachmentNote(part.text, expansions) }
 						: part,
 				),
 			},
