@@ -87,7 +87,7 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 		expect(w.calls).toEqual([]);
 	});
 
-	it("lets a helper read its lead's tree, count its steps and read its descendants' use", async () => {
+	it("lets a helper read its lead's tree", async () => {
 		const LEAD = "44444444-4444-4444-8444-444444444444";
 		const calls: string[] = [];
 		const helperTurn = { ...turn, session_id: ROOT } as ApiTurn;
@@ -105,37 +105,13 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 			) as never,
 			family,
 			ancestors: async () => [{ id: ROOT }, { id: LEAD }] as never,
-			recordStep: async (id: string) => {
-				calls.push(`recordStep:${id}`);
-				return { steps: 3, budget: null };
-			},
-			descendantUsage: async (_user: string, id: string) => {
-				calls.push(`descendantUsage:${id}`);
-				return [];
-			},
 		};
 		await subagentPort(helperTurn, "tree", ["u1", LEAD], deps);
-		expect(await subagentPort(helperTurn, "recordStep", [ROOT], deps)).toEqual({
-			steps: 3,
-			budget: null,
-		});
-		await subagentPort(helperTurn, "descendantUsage", ["u1", ROOT], deps);
-		expect(calls).toEqual([
-			`tree:${LEAD}`,
-			`recordStep:${ROOT}`,
-			`descendantUsage:${ROOT}`,
-		]);
+		expect(calls).toEqual([`tree:${LEAD}`]);
 		// Not a chat of its family or one of its parents: refused.
 		await refused(subagentPort(helperTurn, "tree", ["u1", STRANGER], deps));
 		await refused(subagentPort(helperTurn, "tree", ["u2", LEAD], deps));
-		await refused(subagentPort(helperTurn, "recordStep", [STRANGER], deps));
-		await refused(
-			subagentPort(helperTurn, "descendantUsage", ["u2", ROOT], deps),
-		);
-		await refused(
-			subagentPort(helperTurn, "descendantUsage", ["u1", STRANGER], deps),
-		);
-		expect(calls).toHaveLength(3);
+		expect(calls).toHaveLength(1);
 	});
 
 	it("starts a helper with no options sent as null (JSON), as a box sends them", async () => {

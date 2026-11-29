@@ -315,9 +315,12 @@ async function scenario(input: {
 						owner,
 					]
 				: [];
-		if (args.dep === "recordStep") return { steps: 1, budget: null };
-		if (args.dep === "descendantUsage") return [];
 		return null;
+	};
+	// A helper's step count and its helpers' use (main's helperStep port).
+	ports.helperStep = async (args: { op: string }) => {
+		input.onPort?.("helperStep", args);
+		return args.op === "record" ? { steps: 1, budget: null } : [];
 	};
 	// The edge records a refused push as the cloud's proxy does (a row).
 	ports.deviceRefusedPush = async (args: Record<string, string>) => ({
@@ -714,6 +717,7 @@ describe("a local chat's turn on this computer", () => {
 				{ text: "Wrote parser.txt." },
 			],
 			onPort: (op, args) => {
+				if (op === "helperStep") subagentCalls.push("helperStep");
 				if (op !== "subagent") return;
 				const call = args as { dep: string; args: unknown[] };
 				subagentCalls.push(call.dep);
@@ -725,7 +729,7 @@ describe("a local chat's turn on this computer", () => {
 		// family reads and the fork record went through the edge.
 		expect(dbCalls.stacks).toEqual([]);
 		expect(subagentCalls).toEqual(
-			expect.arrayContaining(["recordStep", "ancestors", "tree", "mergeFork"]),
+			expect.arrayContaining(["helperStep", "ancestors", "tree", "mergeFork"]),
 		);
 		// The helper worked in its own fork, which saw the lead's work so far;
 		// the lead's checkout is untouched until it applies the patch.

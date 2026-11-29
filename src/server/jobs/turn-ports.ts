@@ -228,19 +228,10 @@ export interface TurnPorts {
 	 */
 	readonly subagentToolDeps?: Partial<SubagentToolDeps>;
 	/**
-	 * Set on a box: a helper's own turn counts its steps and reads its
-	 * descendants' usage (its budget) through the edge too. Unset in the
-	 * Durable Object, where guardSubagentStep reads the database.
-	 */
-	/**
 	 * Set on a computer: its port calls end when its turn is settled, so a
 	 * helper's report is saved before finalize (the edge files it after).
 	 */
 	readonly reportBeforeFinalize?: boolean;
-	readonly subagentStepDeps?: {
-		readonly recordStep: typeof recordSubagentStep;
-		readonly descendantUsage: typeof descendantTokenUsageItemsForOwner;
-	};
 	/**
 	 * Set on a box: the turn's MCP tools, listed and called by the edge
 	 * (turn-box-mcp-port.ts), so no server credential reaches the box. Unset
