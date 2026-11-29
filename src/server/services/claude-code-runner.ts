@@ -78,6 +78,7 @@ import {
 	CLAUDE_STEP_MIN_AWAKE_MS,
 	CLAUDE_STEP_PAUSE_MS,
 } from "./claude-step-pause";
+import { markTurnPhase, turnSpan } from "./turn-timing";
 
 /**
  * One durable step of a Claude Code turn: the Claude Agent SDK runs Claude
@@ -551,10 +552,12 @@ async function claudeCodeStep(
 	for (let attempt = 0; machineState === null; attempt++) {
 		input.signal.throwIfAborted();
 		try {
-			machineState = await readMachineAndRunState(
-				shell,
-				turnId,
-				Math.max(1, Math.min(30_000, input.deadline - now() - 10_000)),
+			machineState = await turnSpan("claude:state", () =>
+				readMachineAndRunState(
+					shell,
+					turnId,
+					Math.max(1, Math.min(30_000, input.deadline - now() - 10_000)),
+				),
 			);
 		} catch (error) {
 			if (
@@ -948,14 +951,27 @@ class ClaudeLineReader {
 		})) {
 			if (effect.kind === "session") {
 				this.sessionId = effect.sessionId;
-				if (effect.failedMcpServers.includes(CLAUDE_CODE_MCP_SERVER))
+				// These are stream receipt times, not subprocess spawn or provider wire times.
+				markTurnPhase("claude:init-observed");
+				if (effect.failedMcpServers.includes(CLAUDE_CODE_MCP_SERVER)) {
+					markTurnPhase("claude:mcp-failure-observed");
 					console.warn("Claude Code could not connect to ytimesy's tools.");
+				}
 			} else if (effect.kind === "plan") this.input.onPlan(effect.plan);
-			else if (effect.kind === "api-error") this.apiError = effect.text;
-			else if (effect.kind === "result") result = effect.result;
+			else if (effect.kind === "api-error") {
+				markTurnPhase("claude:api-error-observed");
+				this.apiError = effect.text;
+			} else if (effect.kind === "result") result = effect.result;
 			else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
-			else await emit(this.input, effect.event);
+			else {
+				if (
+					effect.event.type === "text-delta" ||
+					effect.event.type === "reasoning-delta"
+				)
+					markTurnPhase("claude:assistant-output-observed");
+				await emit(this.input, effect.event);
+			}
 		}
 		return result;
 	}
@@ -1162,30 +1178,40 @@ async function launchRun(
 	const { shell } = input;
 	if (run > 50)
 		throw new ClaudeCodeRunFailure("this turn ran Claude Code too many times.");
-	await input.beforeLaunch?.();
 	const runDirectory = `${turnDirectory}/${run}`;
-	// Independent of each other: the SDK check and probing the machine for
-	// the chat's session each cost a round trip, the grant none.
+	// Independent of each other: the runner's own check before a launch (its
+	// disk), the SDK check and probing the machine for the chat's session each
+	// cost a round trip, the grant none. Nothing launches until all are done,
+	// so a refused check still means no run.
+	const before = input.beforeLaunch;
+	const checking = before
+		? turnSpan("claude:check", () => before())
+		: undefined;
+	checking?.catch(() => {});
 	const [sdk, resumeId, grant] = await Promise.all([
-		ensureClaudeAgentSdk({
-			shell,
-			turnId: input.turnId,
-			deadline: input.deadline,
-			signal: input.signal,
-			redact: input.redact,
-			sleep: input.sleep,
-		}),
+		turnSpan("claude:sdk", () =>
+			ensureClaudeAgentSdk({
+				shell,
+				turnId: input.turnId,
+				deadline: input.deadline,
+				signal: input.signal,
+				redact: input.redact,
+				sleep: input.sleep,
+			}),
+		),
 		input.reader
 			? turnSessionId
-			: (turnSessionId ?? restoredSession(input, home)),
+			: (turnSessionId ??
+				turnSpan("claude:session", () => restoredSession(input, home))),
 		input.issueGrant
-			? input.issueGrant()
+			? turnSpan("claude:grant", input.issueGrant)
 			: issueClaudeCodeGrant(requiredGrantSecret(input.grantSecret), {
 					userId: input.userId,
 					sessionId: input.sessionId,
 					turnId: input.turnId,
 				}),
 	]);
+	await checking;
 	if (sdk === "pending") return { pending: true };
 	const request = claudeCodePrompt(input.messages, Boolean(resumeId));
 	if (!request.trim()) return null;
@@ -1198,7 +1224,9 @@ async function launchRun(
 	input.addRedaction?.(grant);
 	const boxTools =
 		input.remote && input.boxTools && !input.reader
-			? await prepareBoxTools(input, home)
+			? await turnSpan("claude:box-tools-prepare", () =>
+					prepareBoxTools(input, home),
+				)
 			: null;
 	const inputs = input.reader
 		? `${readerScratchDirectory(input.sessionId)}/claude-${input.turnId}-${run}`
@@ -1311,21 +1339,27 @@ set -a; . ${quote(`${inputs}/env`)}; set +a
 exec ${argv.map(quote).join(" ")} </dev/null`;
 	let command = cli;
 	if (input.reader) {
-		await writeFilesThenRun(shell, runDirectory, inputFiles, null);
-		await input.prepareReader?.();
+		await turnSpan("claude:reader-settings-write", () =>
+			writeFilesThenRun(shell, runDirectory, inputFiles, null),
+		);
+		const prepareReader = input.prepareReader;
+		if (prepareReader)
+			await turnSpan("claude:reader-prepare", () => prepareReader.call(input));
 		// The reader cannot read the builder's 0600 files: hand it copies.
 		const owner = `${READER_LINUX_USER}:${READER_LINUX_USER}`;
-		await checked(
-			shell,
-			[
-				`sudo -n install -d -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0700 ${quote(inputs)} ${quote(configDirectory)}`,
-				...RUN_INPUTS.map(
-					(name) =>
-						`sudo -n install -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0600 ${quote(`${runDirectory}/${name}`)} ${quote(`${inputs}/${name}`)}`,
-				),
-				`sudo -n chown ${owner} ${quote(inputs)}`,
-			].join(" && "),
-			"could not hand its input to the read-only subagent.",
+		await turnSpan("claude:reader-settings-handoff", () =>
+			checked(
+				shell,
+				[
+					`sudo -n install -d -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0700 ${quote(inputs)} ${quote(configDirectory)}`,
+					...RUN_INPUTS.map(
+						(name) =>
+							`sudo -n install -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0600 ${quote(`${runDirectory}/${name}`)} ${quote(`${inputs}/${name}`)}`,
+					),
+					`sudo -n chown ${owner} ${quote(inputs)}`,
+				].join(" && "),
+				"could not hand its input to the read-only subagent.",
+			),
 		);
 		command = readerNetworkedCommand(input.sessionId, cli);
 	}
@@ -1345,8 +1379,13 @@ exec ${argv.map(quote).join(" ")} </dev/null`;
 	// The builder's inputs and the launch go out together; the reader's
 	// were written above, before they were handed over.
 	if (input.reader)
-		await checked(shell, launch, "Claude Code could not be started.");
-	else await writeFilesThenRun(shell, runDirectory, inputFiles, launch);
+		await turnSpan("claude:launch", () =>
+			checked(shell, launch, "Claude Code could not be started."),
+		);
+	else
+		await turnSpan("claude:launch", () =>
+			writeFilesThenRun(shell, runDirectory, inputFiles, launch),
+		);
 	return { run };
 }
 
@@ -1365,18 +1404,28 @@ async function restoredSession(
 	input: ClaudeCodeStepInput,
 	home: string,
 ): Promise<string | null> {
-	const record = await input.store.readSession().catch(() => null);
+	const record = await turnSpan("claude:session-record", () =>
+		input.store.readSession().catch(() => null),
+	);
 	if (!record) return null;
 	const path = transcriptPath(home, input.cwd, record.claudeSessionId);
-	const present = await input.shell(`test -s ${quote(path)}`, 15_000);
+	const present = await turnSpan("claude:session-probe", () =>
+		input.shell(`test -s ${quote(path)}`, 15_000),
+	);
 	if (present.exitCode === 0) return record.claudeSessionId;
 	if (!record.transcriptPath) return null;
 	try {
 		if (isDirectTranscriptPath(record.transcriptPath)) {
-			await restoreDirectTranscript(input, home, record.transcriptPath, path);
+			const transcript = record.transcriptPath;
+			await turnSpan("claude:session-restore-direct", () =>
+				restoreDirectTranscript(input, home, transcript, path),
+			);
 			return record.claudeSessionId;
 		}
-		const text = await input.store.downloadTranscript(record.transcriptPath);
+		const transcript = record.transcriptPath;
+		const text = await turnSpan("claude:session-download", () =>
+			input.store.downloadTranscript(transcript),
+		);
 		await checked(
 			input.shell,
 			`umask 077; mkdir -p ${quote(path.slice(0, path.lastIndexOf("/")))}`,

@@ -86,6 +86,8 @@ export function deferredApiTurnWorkspace(
 				| "checkoutPrepared"
 				| "baselinesSet",
 		) => void;
+		/** The chat's VM runs (before its checkout): what needs only a running VM may start. */
+		onRunning?: (vm: WorkspaceId) => void;
 	} = {},
 ) {
 	let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -241,6 +243,7 @@ export function deferredApiTurnWorkspace(
 		await turnSpan("ws:ensureRunning", () => scoped.ensureRunning(vm));
 		options.onPhase?.("workspaceRunning");
 		signal.throwIfAborted();
+		options.onRunning?.(vm);
 		// Cloud metadata is refused for every user on the VM, re-applied each
 		// turn (a cold boot drops the rules); it overlaps the checkout.
 		const metadataBlocked = turnSpan("ws:metadataGuard", () =>

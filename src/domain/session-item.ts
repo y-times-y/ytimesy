@@ -2,6 +2,7 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
+import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
 import {
 	ENVIRONMENT_SETUP_TITLE,
@@ -431,7 +432,8 @@ export function lastUserMessageText(
 		if (
 			item?.kind === "userMessage" &&
 			item.text.trim() &&
-			!isWorkspacePreamble(item.text)
+			!isWorkspacePreamble(item.text) &&
+			!isInternalChildTaskMessage(item.text)
 		) {
 			return item.text;
 		}
@@ -547,7 +549,8 @@ function lastUserMessage(
 		if (
 			item?.kind === "userMessage" &&
 			item.text.trim() &&
-			!isWorkspacePreamble(item.text)
+			!isWorkspacePreamble(item.text) &&
+			!isInternalChildTaskMessage(item.text)
 		) {
 			return item;
 		}
@@ -788,13 +791,11 @@ export function itemsWithSendRegistered(
 }
 
 function holdsSend(items: readonly SessionItem[], send: SendRecord) {
+	// By the send's own client id only. The same words sent again ("yes",
+	// "continue") are a different message: matching by text took an earlier
+	// copy for the new one and let the new one blink out.
 	return items.some(
-		(item) =>
-			item.kind === "userMessage" &&
-			(item.id === send.id ||
-				// Stored under another id from the same moment, with the same words.
-				(item.text.trim() === send.text.trim() &&
-					(item.timing?.startedAt ?? 0) >= send.sentAt - 5_000)),
+		(item) => item.kind === "userMessage" && item.id === send.id,
 	);
 }
 

@@ -24,6 +24,22 @@ export function modelLogoProvider(modelId: string) {
 	return "openrouter";
 }
 
+/**
+ * The mark for the model button's route id, or null while the route is not
+ * known (no selection loaded yet, or an id that is no route): the button then
+ * shows a neutral placeholder. Never another provider's mark: an unknown id
+ * used to come out as OpenRouter's.
+ */
+export function triggerLogoProvider(
+	modelId: string,
+	route: { readonly modelId: string } | null | undefined,
+	isClaudeCodeRoute: boolean,
+): string | null {
+	if (!modelId) return null;
+	if (isClaudeCodeRoute) return "anthropic";
+	return route ? modelLogoProvider(route.modelId) : null;
+}
+
 // Curated local subset of Simple Icons 1.2.97 (CC0); no remote image requests.
 export function ModelProviderLogo({
 	provider,

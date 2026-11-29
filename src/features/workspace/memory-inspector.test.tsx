@@ -124,3 +124,31 @@ describe("Memory view", () => {
 		expect(plain).not.toContain("Run now");
 	});
 });
+
+describe("Dreaming changes list scrolls", () => {
+	it("is a focusable, height-bounded scroll region", async () => {
+		const { MemoryDreams } = await import("./memory-dreams");
+		const long = Array.from({ length: 80 }, (_, i) => `Line ${i}`);
+		const html = renderToStaticMarkup(
+			<MemoryDreams
+				defaultOpen
+				status={{
+					...dreams,
+					lastChange: {
+						...dreams.lastChange!,
+						summary: { ...dreams.lastChange!.summary, added: long },
+					},
+				}}
+			/>,
+		);
+		expect(html).toContain('class="memory-dreams-changes" tabindex="0"');
+		const { readFileSync } = await import("node:fs");
+		const css = readFileSync(
+			new URL("./memory-inspector.css", import.meta.url),
+			"utf8",
+		);
+		const rule = css.match(/\.memory-dreams-changes \{[^}]*\}/)?.[0] ?? "";
+		expect(rule).toMatch(/max-height:/);
+		expect(rule).toMatch(/overflow-y: auto/);
+	});
+});

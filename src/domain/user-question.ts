@@ -115,3 +115,16 @@ export function userQuestionReply(
 		);
 	return reply?.kind === "userMessage" ? reply.text : null;
 }
+
+/**
+ * Whether the question card can be answered now. A running turn does not
+ * stop it: the answer is an ordinary message, which waits behind the turn
+ * (the composer does the same), so the card says that instead of going
+ * inert. It is disabled only while a send is under way.
+ */
+export function questionActionsState(input: {
+	readonly busy: boolean;
+	readonly turnStatus: string | undefined;
+}): { readonly disabled: boolean; readonly working: boolean } {
+	return { disabled: input.busy, working: input.turnStatus === "running" };
+}

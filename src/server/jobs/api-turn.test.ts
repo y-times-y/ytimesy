@@ -851,6 +851,44 @@ it("stops command groups on abort while the model loop is still awaiting a tool"
 	);
 });
 
+it("lets the chat's lock go before it settles a failed turn (a box cannot release a turn already settled)", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const order: string[] = [];
+	vi.mocked(coordinateConversationTurn).mockImplementation(async (action) => {
+		order.push(action);
+		return true;
+	});
+	mocks.finalize.mockImplementation(async (_turn, state) => {
+		order.push(`finalize ${state}`);
+		return state;
+	});
+	mocks.runtime.mockImplementation(async () => {
+		throw new Error("model down");
+	});
+	await runApiTurn(
+		{} as WorkspaceMachines,
+		{
+			id: "00000000-0000-4000-8000-000000000001",
+			session_id: "session",
+			user_id: "owner",
+			connection_id: "connection",
+			connection_revision: "revision",
+			model_id: "model",
+			state: "running",
+			messages: [],
+			items: [],
+			lease_id: "00000000-0000-4000-8000-000000000002",
+		} as ApiTurn,
+	);
+	const settled = order.findIndex((entry) => entry.startsWith("finalize"));
+	expect(settled).toBeGreaterThan(-1);
+	expect(order.indexOf("release")).toBeGreaterThan(-1);
+	expect(order.indexOf("release")).toBeLessThan(settled);
+	// Released once, not again in the step's cleanup.
+	expect(order.filter((entry) => entry === "release")).toHaveLength(1);
+	warn.mockRestore();
+});
+
 it("classifies heartbeat failures without logging database error details", async () => {
 	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 	vi.useFakeTimers();
