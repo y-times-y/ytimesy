@@ -869,6 +869,36 @@ export function itemsKeepingSends(
 	return result ?? next;
 }
 
+/**
+ * Whether a server view is an older state of the chat than the page shows:
+ * its newest item is one the page already has behind newer server items. A
+ * view read before a turn settled, delivered after the settled one, must not
+ * put the old status or items back. Waiting (queued) messages, which are
+ * listed last, and the page's own unconfirmed sends are not part of the
+ * comparison. A view with nothing in common (a new chat, a rewrite) is not
+ * behind. The transcript's own item ids are the counter.
+ */
+export function viewIsBehind(
+	current: readonly SessionItem[],
+	next: readonly SessionItem[],
+	sends: readonly SendRecord[],
+): boolean {
+	const own = new Set(
+		sends.filter((send) => send.confirmedAt === undefined).map((s) => s.id),
+	);
+	const confirmed = (items: readonly SessionItem[]) =>
+		items.filter(
+			(item) =>
+				!(item.kind === "userMessage" && (item.queued || own.has(item.id))),
+		);
+	const shown = confirmed(current);
+	const received = confirmed(next);
+	const newest = received.at(-1);
+	if (!newest || shown.length === 0) return false;
+	const at = shown.findIndex((item) => item.id === newest.id);
+	return at >= 0 && at < shown.length - 1;
+}
+
 /** The browser's copy of a send made during a run, shown waiting until delivered. */
 export function markedQueuedSend(
 	items: readonly SessionItem[],
