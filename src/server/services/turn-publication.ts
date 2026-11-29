@@ -297,6 +297,7 @@ export async function publishCompletedSessionTurn(
 					directory,
 					revision,
 					author,
+					sessionId: session.id,
 				},
 			),
 		);

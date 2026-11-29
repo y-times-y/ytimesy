@@ -134,6 +134,8 @@ export function interruptionDigestText(
 	/** The day's rows (with chat hashes) for the top-causes list. */
 	rows: readonly InterruptionRow[] = [],
 	machine?: { readonly turns: number; readonly machineFailures: number },
+	/** Pushes ytimesy asked GitHub's `workflows: write` for (docs/workflow-push-security.md). */
+	workflowPushes?: number,
 ) {
 	const found = days.find((entry) => entry.day === day);
 	const lines = [
@@ -169,6 +171,11 @@ export function interruptionDigestText(
 		);
 	if (canary)
 		lines.push("", `Canary: ${canary.runs} runs, ${canary.failures} failed.`);
+	if (workflowPushes !== undefined)
+		lines.push(
+			"",
+			`Branch pushes granted the workflows permission: ${workflowPushes}.`,
+		);
 	return lines.join("\n");
 }
 

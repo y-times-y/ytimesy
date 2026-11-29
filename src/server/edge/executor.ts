@@ -2845,11 +2845,11 @@ const edgeExecutorWorker = {
 						proxyGithubGit(
 							request,
 							config.data.GIT_PROXY_SECRET,
-							(grant) =>
+							(grant, context) =>
 								timed("git:authorize", () =>
 									withDatabaseScope(
 										env.HYPERDRIVE.connectionString,
-										() => authorizeGitProxy(grant),
+										() => authorizeGitProxy(grant, context),
 										null,
 									),
 								),
@@ -2865,6 +2865,12 @@ const edgeExecutorWorker = {
 									timed("git:authorizeMachine", () => machine.authorize(grant)),
 								),
 								defaultBranchPush: scoped(machine.defaultBranchPush),
+								...(machine.workflowToken && machine.workflowRefused
+									? {
+											workflowToken: scoped(machine.workflowToken),
+											workflowRefused: scoped(machine.workflowRefused),
+										}
+									: {}),
 							},
 						),
 				);
