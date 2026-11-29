@@ -72,6 +72,56 @@ Expected effect once on: a progress write or checkpoint of a 6,865-item chat
 goes from 1.5-7.8 MB of WAL to a few KB; the chat's array is rewritten once
 per turn instead of once per write. The rewrites were 98% of the WAL.
 
+## Measurements behind the order of work (2026-11-30, production, read-only)
+
+- Where the writes of the chat transcript come from (WAL in a 7-minute
+  window after the progress-window deploy): progress 73% (125 writes, 1.6 MB
+  each), checkpoints 23% (7 writes, 10.5 MB each = 629 MB/h), sends 9%, finalizes 4%.
+  Checkpoints do not dominate; progress does.
+- One chat is 85% of the chat-rewrite volume: the Super agent chat
+  (6,958 items, 12.8 MB stored), written every ~10 s while its turn runs (6
+  writes a minute), by a Claude run whose every event offered a write. The
+  window change cannot slow that (its cadence is already slower than the
+  5 s window); only the tail removes the cost per write.
+- WAL per new item row, before the window deploy and 10+ minutes after:
+  12.9 MB to 4.7 MB (-64%). Per settled turn it moved the other way (111 to
+  176 MB) on 16 turns each, a different mix (long Super agent turns); that
+  comparison is not usable. A clean comparison needs the tail on for the same chat.
+
+## Enablement plan (nothing below is applied or on)
+
+1. Land the code (flag off, no behaviour change: readers go through
+   `session-items-sql.ts`, writers unchanged until the flag). Deploy it.
+2. Apply the migration `20261129240000_agent_session_items_tail.sql`
+   (additive: two nullable columns, three functions, two triggers; takes a
+   brief ACCESS EXCLUSIVE lock for the columns, `lock_timeout` 5 s, no
+   rewrite). Reads and writes on every chat behave as before.
+3. Move the remaining whole-array writers (`REPLACED_ITEM`, the notice
+   append, the two stale-turn sweeps in api-turns.ts, thread-model's items
+   update, subagents' compare-and-set, memory-settings and recovery writes) to
+   fold first (`agent_session_fold_tail(id)` in the same statement or before
+   it), each with a PGlite test. Until then the flag stays off.
+4. Flag on for one chat, not the fleet. It needs a per-chat switch (one more
+   nullable column, `items_tail_enabled`, read by the writers), because the
+   env flag is per deployment. Turn it on for a throwaway chat of the synthetic
+   test account, run a turn with tools, a Stop, a queued message and a failed
+   turn; compare the chat read through rows, the delta and the effective array;
+   check `items_tail` is null after each turn.
+5. Super agent chat: nothing to backfill (the rows mirror holds all 6,958
+   items). Fold it once (`select agent_session_fold_tail(id)`, a no-op while no
+   tail), turn the per-chat switch on between its turns, and watch WAL per
+   write (expect 5-8 MB to a few KB) and its rows against its array.
+6. Then the rest of the chats in batches of ~50 (oldest idle first), 15
+   minutes between batches while watching `db.wait` lines and WAL/s.
+
+**Rollback**, at any step: switch off (env flag or the per-chat column); a
+chat with a live tail finishes its turn and finalize folds it (finalize
+writes the whole array and clears the tail); `select
+agent_session_fold_tail(id)` folds any tail that is left (idle chats). Reads
+work on both formats throughout, so no reader needs a rollback. The migration
+itself is never rolled back (columns stay null): `alter table ... drop column`
+is only for cleanup after weeks of flag off.
+
 ## Not done yet
 
 Moving the readers and the whole-array writers listed above, then turning the
