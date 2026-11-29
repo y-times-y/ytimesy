@@ -142,6 +142,38 @@ export function createWorkspaceHostServer({ publicKey, workspaces, now = Date.no
 	return tls ? createHttpsServer(tls, handle) : createHttpServer(handle);
 }
 
+export const HEARTBEAT_EVERY_MS = 15_000;
+
+/**
+ * Tells the edge every 15 s that this host is alive and how full it is
+ * (POST /host/v1/heartbeat with the slot grant enrollment gave), and keeps a
+ * renewed grant. A 401 or 403 means the host lost its slot: onRejected.
+ */
+export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, intervalMs = HEARTBEAT_EVERY_MS, onRejected, log = console, start = true }) {
+	let current = grant;
+	const beat = async () => {
+		try {
+			const { capacity, freeSlots } = await workspaces.health();
+			const response = await fetcher(url, {
+				method: "POST",
+				headers: { authorization: `Bearer ${current}`, "content-type": "application/json" },
+				body: JSON.stringify({ capacity, freeSlots, version: VERSION }),
+				signal: AbortSignal.timeout(10_000),
+			});
+			if (response.status === 401 || response.status === 403) return onRejected(response.status);
+			if (!response.ok) throw new Error(`edge answered ${response.status}`);
+			const answer = await response.json();
+			if (typeof answer?.grant === "string") current = answer.grant;
+		} catch (error) {
+			log.warn(JSON.stringify({ level: "warn", message: "Heartbeat failed", error: String(error) }));
+		}
+	};
+	const timer = start ? setInterval(beat, intervalMs) : undefined;
+	timer?.unref?.();
+	if (start) beat();
+	return { beat, stop: () => clearInterval(timer) };
+}
+
 const IMDS = "http://169.254.169.254/latest";
 
 /**
@@ -223,6 +255,18 @@ async function main() {
 	const shutdown = shutdownOnce({ server, workspaces });
 	process.once("SIGTERM", () => shutdown("SIGTERM"));
 	process.once("SIGINT", () => shutdown("SIGINT"));
+	// Enrolled hosts (enroll.mjs wrote these): a host that lost its slot exits,
+	// and systemd's restart enrolls it again (workspaces keep running in Docker).
+	if (process.env.WORKSPACE_HOST_HEARTBEAT_URL && process.env.WORKSPACE_HOST_GRANT)
+		startHeartbeats({
+			url: process.env.WORKSPACE_HOST_HEARTBEAT_URL,
+			grant: process.env.WORKSPACE_HOST_GRANT,
+			workspaces,
+			onRejected: (status) => {
+				console.error(JSON.stringify({ level: "error", message: "The edge refused this host's heartbeat; enrolling again", status }));
+				process.exit(1);
+			},
+		});
 	await watchSpotInterruption({ onNotice: (notice) => shutdown(`spot interruption ${notice}`) });
 }
 

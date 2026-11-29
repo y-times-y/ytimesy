@@ -34,6 +34,14 @@ export interface EdgeExecutorEnvironment {
 	/** EC2 workspace host base URLs and the key that signs their requests (ec2-workspace/live.ts reads them from process.env). */
 	YTIMESY_EC2_WORKSPACE_HOSTS?: string;
 	YTIMESY_WORKSPACE_HOST_SIGNING_KEY?: string;
+	/** The signing root; the workspace host key is derived from it when no explicit key is set (workspace-host-key.ts). */
+	BETTER_AUTH_SECRET?: string;
+	/** "1": the EC2 hosts are the enrolled ones in workspace_host, not YTIMESY_EC2_WORKSPACE_HOSTS. */
+	YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE?: string;
+	/** Workspace host enrollment (/host/v1): the tunnel slots and the token that reads their connector tokens (cloudflare.run.ts), and the AWS account (default TURN_BOX_AWS_ACCOUNT_ID). */
+	WORKSPACE_HOST_TUNNELS?: string;
+	WORKSPACE_HOST_TUNNEL_API_TOKEN?: string;
+	YTIMESY_WORKSPACE_HOST_AWS_ACCOUNT_ID?: string;
 	/** Per-user memory repos (Cloudflare Artifacts). */
 	ARTIFACTS?: ArtifactsNamespace;
 	/** Workers AI, for memory line embeddings. */

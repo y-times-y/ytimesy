@@ -81,6 +81,7 @@ import {
 	settledHubTurnStatus,
 	userHubEnabledFor,
 } from "../../domain/user-hub";
+import { isWorkspaceHostEdgePath } from "../../domain/workspace-host-protocol";
 import { crewNoteFromItems, crewProjectFor } from "../../domain/y-squared-crew";
 import { BUILD_ID } from "../../lib/build-id";
 import { socketPair } from "../../realtime/socket-upgrade";
@@ -222,6 +223,7 @@ import { TurnHistoryCache } from "./turn-history-cache";
 import { type QueuedTurn, SqliteTurnQueue } from "./turn-queue";
 import { logTurnStepSizes } from "./turn-step-sizes";
 import { meteredUserId, UsageMeter } from "./usage-meter";
+import { routeWorkspaceHostWorker } from "./workspace-host-worker";
 
 export { BackgroundJobRunner } from "./background-jobs";
 export { ProjectEnvironment } from "./project-environment";
@@ -2867,6 +2869,8 @@ const edgeExecutorWorker = {
 					{ status: 202 },
 				);
 			}
+			if (isWorkspaceHostEdgePath(new URL(request.url).pathname))
+				return await routeWorkspaceHostWorker(request, env);
 			if (isTurnBoxEdgePath(new URL(request.url).pathname))
 				// A box's turn coordinates with, and publishes to, its chat's
 				// object through this same Worker's realtime routes: in process,
