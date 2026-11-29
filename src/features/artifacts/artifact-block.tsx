@@ -109,9 +109,7 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 	return (
 		<figure className="artifact" data-kind={artifact.type}>
 			<figcaption className="artifact-head">
-				<strong className="artifact-title" title={heading}>
-					{heading}
-				</strong>
+				<strong className="artifact-title">{heading}</strong>
 				<span className="artifact-kind">{artifactKind(artifact)}</span>
 				<span className="artifact-actions">
 					{artifact.type !== "html" ? (
@@ -471,8 +469,12 @@ function Table({
 						// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
 						<tr key={r}>
 							{row.map((cell, c) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
-								<td key={c} data-number={typeof cell === "number" || undefined}>
+								<td
+									// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
+									key={c}
+									data-label={panel.columns[c]}
+									data-number={typeof cell === "number" || undefined}
+								>
 									{cellText(cell)}
 								</td>
 							))}
