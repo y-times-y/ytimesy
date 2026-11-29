@@ -16,7 +16,7 @@ function deps(over: Partial<Parameters<typeof sweepStorage>[0]> = {}) {
 		quotaGiB: 3125,
 		listVms: vi.fn(async () => [
 			vm("vm-a", "paused", 8),
-			vm("vm-b", "paused", 1),
+			vm("vm-b", "paused", 0.5),
 		]),
 		snapshotCount: vi.fn(async () => 0),
 		idleChatMachines: vi.fn(async () => ["vm-a", "vm-b"]),
@@ -29,7 +29,7 @@ function deps(over: Partial<Parameters<typeof sweepStorage>[0]> = {}) {
 }
 
 describe("sweepStorage", () => {
-	it("deletes only machines the database allows AND the provider shows idle for 7 days", async () => {
+	it("deletes only machines the database allows AND the provider shows idle for 24 hours", async () => {
 		const d = deps();
 		const result = await sweepStorage(d);
 		expect(d.destroyVm).toHaveBeenCalledTimes(1);
@@ -103,5 +103,31 @@ describe("sweepStorage", () => {
 			}),
 		});
 		await expect(sweepStorage(d)).resolves.toBeDefined();
+	});
+});
+
+describe("saved-machine cap", () => {
+	it("deletes the machines the cap names, through the same provider-idle-free path, and counts them", async () => {
+		const d = deps({
+			idleChatMachines: vi.fn(async () => []),
+			listVms: vi.fn(async () => [
+				vm("vm-old", "paused", 0.1),
+				vm("vm-new", "paused", 0.1),
+			]),
+			overSavedCapMachines: vi.fn(async () => ["vm-old"]),
+		});
+		const result = await sweepStorage(d);
+		expect(d.destroyVm).toHaveBeenCalledWith("vm-old");
+		expect(d.destroyVm).not.toHaveBeenCalledWith("vm-new");
+		expect(result.deletedOverCap).toBe(1);
+	});
+	it("never deletes a running machine even when the cap names it", async () => {
+		const d = deps({
+			idleChatMachines: vi.fn(async () => []),
+			listVms: vi.fn(async () => [vm("vm-run", "running", 0.1)]),
+			overSavedCapMachines: vi.fn(async () => ["vm-run"]),
+		});
+		await sweepStorage(d);
+		expect(d.destroyVm).not.toHaveBeenCalled();
 	});
 });

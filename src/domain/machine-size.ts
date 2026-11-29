@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLATFORM_LIMITS } from "./platform-limits";
 
 export const machineSizeId = z.enum([
 	"small",
@@ -23,7 +24,7 @@ export const MACHINE_SIZES = [
 		name: "Medium",
 		cpu: 4,
 		memory: 8192,
-		storage: 32768,
+		storage: PLATFORM_LIMITS.defaultDiskMib,
 		description: "Everyday development and testing",
 	},
 	{
@@ -31,7 +32,7 @@ export const MACHINE_SIZES = [
 		name: "Large",
 		cpu: 4,
 		memory: 16384,
-		storage: 32768,
+		storage: PLATFORM_LIMITS.defaultDiskMib,
 		description: "Apps, browsers and parallel tests",
 	},
 	{

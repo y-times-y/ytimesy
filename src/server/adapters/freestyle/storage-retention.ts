@@ -1,8 +1,12 @@
 import type { Freestyle } from "freestyle";
 import type { OwnerAlert } from "#/domain/owner-alerts";
 import {
+	machinesOverSavedCap,
+	savedMachineCap,
+} from "#/domain/platform-limits";
+import {
 	FREESTYLE_STORAGE_QUOTA_GIB,
-	IDLE_WORKSPACE_DAYS,
+	IDLE_WORKSPACE_HOURS,
 	storageAlert,
 	storageLevel,
 	storageUsage,
@@ -11,7 +15,7 @@ import { NOT_CANARY_CHAT } from "../canary-chat";
 import { database } from "../database";
 import { alertOwner } from "../owner-alerts";
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 type SweepVm = {
 	id: string;
@@ -29,6 +33,8 @@ export type SweepDeps = {
 	idleChatMachines: () => Promise<string[]>;
 	/** VM ids of failed environment builds nothing refers to any more. */
 	staleBuildMachines: () => Promise<string[]>;
+	/** VM ids beyond a user's saved-machine cap: their oldest settled, pushed machines (platform-limits.ts). */
+	overSavedCapMachines?: () => Promise<string[]>;
 	destroyVm: (id: string) => Promise<void>;
 	markBuildReleased: (id: string) => Promise<void>;
 	alert: (alert: OwnerAlert) => Promise<unknown>;
@@ -41,11 +47,12 @@ export type SweepDeps = {
  * provider's own last activity and state must agree before anything is deleted.
  */
 export async function sweepStorage(deps: SweepDeps) {
-	const cutoff = deps.now.getTime() - IDLE_WORKSPACE_DAYS * DAY_MS;
+	const cutoff = deps.now.getTime() - IDLE_WORKSPACE_HOURS * HOUR_MS;
 	let vms = await deps.listVms();
 	const result = {
 		deletedIdle: 0,
 		deletedBuilds: 0,
+		deletedOverCap: 0,
 		level: "ok" as ReturnType<typeof storageLevel>,
 	};
 
@@ -78,6 +85,14 @@ export async function sweepStorage(deps: SweepDeps) {
 		console.warn("Storage retention: idle chat sweep failed.");
 	}
 	try {
+		result.deletedOverCap = await remove(
+			(await deps.overSavedCapMachines?.()) ?? [],
+			false,
+		);
+	} catch {
+		console.warn("Storage retention: saved-cap sweep failed.");
+	}
+	try {
 		result.deletedBuilds = await remove(await deps.staleBuildMachines(), false);
 	} catch {
 		console.warn("Storage retention: stale build sweep failed.");
@@ -105,19 +120,19 @@ export async function sweepStorage(deps: SweepDeps) {
  * taken on this very machine (the recovery path). Template and build machines
  * are never named here.
  */
-export async function idleChatMachineIds(days = IDLE_WORKSPACE_DAYS) {
+export async function idleChatMachineIds(hours = IDLE_WORKSPACE_HOURS) {
 	const result = await database().query<{ provider_ref: string }>(
 		`select s.provider_ref from agent_session s
 		 where s.provider_ref like 'vm-%'
 		 group by s.provider_ref
 		 having bool_and(${NOT_CANARY_CHAT})
 		   and bool_and(s.turn_status not in ('running','queued') and s.status not in ('running','queued'))
-		   and bool_and(s.updated_at < now() - make_interval(days => $1))
+		   and bool_and(s.updated_at < now() - make_interval(hours => $1))
 		   and bool_and(s.archived_at is not null or exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at))
 		   and not exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
 		   and not exists (select 1 from environment_build b where b.provider_ref=s.provider_ref)
 		   and not exists (select 1 from workspace_retention r where r.vm_id=s.provider_ref and r.phase<>'active')`,
-		[days],
+		[hours],
 	);
 	return result.rows.map((row) => row.provider_ref);
 }
@@ -137,6 +152,50 @@ export async function markBuildMachineReleased(vmId: string) {
 	await database().query(
 		"update environment_build set provider_released_at=now() where provider_ref=$1 and provider_released_at is null",
 		[vmId],
+	);
+}
+
+/**
+ * Machines beyond each active user's saved cap (the cap shrinks as active users
+ * grow): their oldest settled chat machines whose work is safe (archived, or a
+ * checkpoint newer than the chat's last change on this very machine). Never a
+ * running or queued turn, a canary, a template or a build VM.
+ */
+export async function overSavedCapMachineIds() {
+	const result = await database().query<{
+		user_id: string;
+		provider_ref: string;
+		hours: string;
+		safe: boolean;
+		active_users: string;
+	}>(
+		`select s.user_id, s.provider_ref,
+		   extract(epoch from now() - max(s.updated_at)) / 3600 hours,
+		   bool_and(${NOT_CANARY_CHAT} and s.turn_status not in ('running','queued') and s.status not in ('running','queued')
+		     and s.parent_session_id is null
+		     and (s.archived_at is not null or exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at))) safe,
+		   (select count(distinct user_id) from agent_session where updated_at > now() - interval '7 days') active_users
+		 from agent_session s
+		 where s.provider_ref like 'vm-%'
+		   and not exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
+		   and not exists (select 1 from environment_build b where b.provider_ref=s.provider_ref)
+		   and not exists (select 1 from workspace_retention r where r.vm_id=s.provider_ref and r.phase<>'active')
+		 group by s.user_id, s.provider_ref`,
+	);
+	const byUser = new Map<string, typeof result.rows>();
+	for (const row of result.rows)
+		byUser.set(row.user_id, [...(byUser.get(row.user_id) ?? []), row]);
+	const activeUsers = Number(result.rows[0]?.active_users ?? 1);
+	const cap = savedMachineCap(activeUsers);
+	return [...byUser.values()].flatMap((rows) =>
+		machinesOverSavedCap(
+			rows.map((row) => ({
+				id: row.provider_ref,
+				settledAndPushed: row.safe,
+				lastActiveHoursAgo: Number(row.hours),
+			})),
+			cap,
+		),
 	);
 }
 
@@ -165,6 +224,7 @@ export async function runStorageRetention(client: Freestyle) {
 			(await client.vms.snapshots.list({ limit: 1 })).totalCount,
 		idleChatMachines: () => idleChatMachineIds(),
 		staleBuildMachines: staleBuildMachineIds,
+		overSavedCapMachines: overSavedCapMachineIds,
 		destroyVm: (id) =>
 			client.vms
 				.ref(id)

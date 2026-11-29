@@ -16,10 +16,10 @@ import {
 } from "../infrastructure-usage";
 import { loadToolsSnapshotSetting } from "../product-settings";
 import { consumeUserAction, refundUserAction } from "../user-action-rate";
-import { assertStorageHasRoom } from "./storage-guard";
 import { machineBudgetSpent } from "./machine-failure";
 import { CHEAP_BASE_RESOURCES, CHEAP_BASE_SNAPSHOT } from "./product-vm";
 import { sessionSlugMatch, uuidSlugMatch } from "./slug-sql";
+import { assertStorageHasRoom, assertUserMayStart } from "./storage-guard";
 import {
 	assertRetentionTouched,
 	RETENTION_TOUCH_CTES,
@@ -702,6 +702,7 @@ export async function admitVmCreate(
 		owner = verifiedOwner(context);
 		// Before the hourly count is spent: a held-back create costs nothing.
 		await assertStorageHasRoom();
+		await assertUserMayStart(owner);
 		await consumeUserAction(owner, "vm-create", connection);
 		const admitted = await admittedCap(
 			slug,
