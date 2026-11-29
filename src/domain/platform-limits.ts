@@ -44,6 +44,17 @@ export const PLATFORM_LIMITS = {
 	 * on), instead of after the idle pause, which stays the fallback.
 	 */
 	pauseAtTurnEnd: true,
+	/**
+	 * Least recently used eviction (storage retention): at this share of the
+	 * disk, or at the saved pool, the oldest paused, checkpointed chat machines
+	 * go until under the lower share and this many under the saved pool.
+	 * Between the alert at 90% and the 95% refusal, so users rarely see it.
+	 */
+	lruEvictAtStorageFraction: 0.9,
+	lruEvictToStorageFraction: 0.85,
+	lruEvictSavedMargin: 10,
+	/** Machines one eviction run wakes to checkpoint (as many as a checkpoint tick starts). */
+	lruEvictCapturesPerRun: 2,
 } as const;
 
 const GIB_PER_MACHINE = PLATFORM_LIMITS.defaultDiskMib / 1024;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import { isMachineRefusalThatPasses } from "#/domain/turn-interruption";
 import { machineFailureKind } from "./machine-failure";
 import {
@@ -112,5 +113,19 @@ describe("assertUserMayStart counts vCPU and memory", () => {
 		await expect(assertUserMayStart("u1", read, now)).rejects.toThrow(
 			WORKSPACES_BUSY_MESSAGE,
 		);
+	});
+});
+
+describe("assertStorageHasRoom and least recently used eviction", () => {
+	it("still allows between the eviction threshold and the 95% refusal: eviction makes room, it never holds a user back", async () => {
+		await expect(
+			assertStorageHasRoom(
+				async () => ({
+					at: at(1),
+					fraction: PLATFORM_LIMITS.lruEvictAtStorageFraction,
+				}),
+				now,
+			),
+		).resolves.toBeUndefined();
 	});
 });
