@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -18,6 +18,7 @@ import {
 	createArgs,
 	createWorkspaces,
 	defaultCapacity,
+	ensureBaseImage,
 	envOnStdin,
 	execArgs,
 	forkCommitArgs,
@@ -148,6 +149,30 @@ describe("validation", () => {
 		for (const id of ["abcd1234", "a".repeat(64), "chat-0123-abcd"]) assert.equal(isWorkspaceId(id), true, id);
 		for (const id of ["short", "a".repeat(65), "ABCD1234", "abcd_1234", "../abcdef12", "abcd1234\n", 12345678, undefined])
 			assert.equal(isWorkspaceId(id), false, String(id));
+	});
+
+	it("builds the base image again when its Dockerfile changed, and only then", async () => {
+		const calls = [];
+		let label = "";
+		const docker = async (args) => {
+			calls.push(args);
+			if (args[0] === "image") return { exitCode: label ? 0 : 1, stdout: Buffer.from(`${label}\n`), stderr: Buffer.from("") };
+			label = args[args.indexOf("--label") + 1].split("=")[1];
+			return { exitCode: 0, stdout: Buffer.from(""), stderr: Buffer.from("") };
+		};
+		let dockerfile = "FROM ubuntu\n";
+		const readFile = () => dockerfile;
+		assert.deepEqual(await ensureBaseImage(docker, { directory: "/d", readFile }), { built: true });
+		assert.deepEqual(await ensureBaseImage(docker, { directory: "/d", readFile }), { built: false });
+		dockerfile = "FROM ubuntu\nRUN apt-get install -y tmux\n";
+		assert.deepEqual(await ensureBaseImage(docker, { directory: "/d", readFile }), { built: true });
+		assert.equal(calls.filter((args) => args[0] === "build").length, 2);
+	});
+
+	it("installs what every agent command and search needs in the base image", () => {
+		const dockerfile = readFileSync(new URL("./Dockerfile", import.meta.url), "utf8");
+		for (const tool of ["tmux", "python3", "git", "ripgrep", "jq", "acl"])
+			assert.match(dockerfile, new RegExp(`\\s${tool}\\s`), tool);
 	});
 
 	it("keeps paths inside /workspace", () => {

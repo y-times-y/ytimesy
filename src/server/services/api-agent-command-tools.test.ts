@@ -712,3 +712,31 @@ it("records that the agent saw a background command finish, so it gets no notice
 	const notified = await run("cat", [`${sessionRoot}/${id}.notified`]);
 	expect(notified.stdout).toBe("agent");
 });
+
+it("says which program is missing when the runner cannot start a command, instead of a busy machine", async () => {
+	const exec = vi.fn(async () => ({
+		exitCode: 127,
+		stdout: "",
+		stderr: "bash: line 1: tmux: command not found\n",
+	}));
+	const tools = apiAgentCommandTools({
+		machines: { exec } as unknown as WorkspaceMachines,
+		vm: WorkspaceId("vm"),
+		cwd: "/workspace",
+		sessionId: crypto.randomUUID(),
+		turnId: crypto.randomUUID(),
+		readOnly: false,
+		signal: new AbortController().signal,
+		once: (_id: string, run: () => Promise<unknown>) => run(),
+	});
+	const run = tools.execute_command as {
+		execute: (args: object, options: object) => Promise<unknown>;
+	};
+	await expect(
+		run.execute({ command: "echo hi" }, { toolCallId: "t" }),
+	).rejects.toThrow(
+		"This machine cannot run commands: tmux is not installed on it.",
+	);
+	// One launch, no retries or follow-up looks.
+	expect(exec).toHaveBeenCalledTimes(1);
+});
