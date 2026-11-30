@@ -104,6 +104,37 @@ export function turnProgressWriter(
 		later = undefined;
 		laterItems = undefined;
 	};
+	let streamedAt = 0;
+	let streamTimer: ReturnType<typeof setTimeout> | undefined;
+	let pendingStream:
+		| { items: readonly SessionItem[]; windowMs: number }
+		| undefined;
+	const cancelStream = () => {
+		if (streamTimer) clearTimeout(streamTimer);
+		streamTimer = undefined;
+		pendingStream = undefined;
+	};
+	const window = (chat?: readonly SessionItem[]) =>
+		Math.max(
+			progressWindowMs(lastBytes),
+			chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
+			dutyWindowMs(writeMs),
+		);
+	const scheduleStream = () => {
+		if (streamTimer) clearTimeout(streamTimer);
+		streamTimer = undefined;
+		if (!pendingStream || running || failed) return;
+		const wait =
+			streamedAt + Math.max(pendingStream.windowMs, window()) - Date.now();
+		if (wait > 0) {
+			streamTimer = setTimeout(scheduleStream, wait);
+			return;
+		}
+		const { items } = pendingStream;
+		pendingStream = undefined;
+		streamedAt = Date.now();
+		offer(items);
+	};
 	const start = () => {
 		if (running || failed || !latest) return;
 		running = (async () => {
@@ -123,30 +154,26 @@ export function turnProgressWriter(
 				failed = true;
 				failure = error;
 				latest = undefined;
+				cancelStream();
 				onFailure(error);
 			})
 			.finally(() => {
 				running = undefined;
 				start();
+				scheduleStream();
 			});
 	};
-	/** When a stream snapshot last went out (now, or when its window ended). */
-	let streamedAt = 0;
 	const offer = (items: readonly SessionItem[]) => {
 		if (failed) throw failure;
 		cancelLater();
+		cancelStream();
 		latest = items;
 		start();
 	};
 	return {
 		offer,
 		/** The window a stream delta waits for, sized to what a write costs now. */
-		window: (chat?: readonly SessionItem[]) =>
-			Math.max(
-				progressWindowMs(lastBytes),
-				chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
-				dutyWindowMs(writeMs),
-			),
+		window,
 		/** A checkpoint stored `items` with the model history, so writing them again is wasted. */
 		markStored(items: readonly SessionItem[]) {
 			stored = items;
@@ -175,15 +202,13 @@ export function turnProgressWriter(
 		},
 		/**
 		 * Stream deltas: writes at once when `windowMs` has passed since the
-		 * last stream write, else when the window ends, so at most one write
-		 * per window and the newest delta is never older than the window.
+		 * last stream write, else when the window ends. If a write is still in
+		 * flight, recheck its measured cost before sending the newest delta.
 		 */
 		stream(items: readonly SessionItem[], windowMs: number) {
-			const wait = streamedAt + windowMs - Date.now();
-			if (wait <= 0) {
-				streamedAt = Date.now();
-				offer(items);
-			} else this.offerLater(items, wait);
+			if (failed) throw failure;
+			pendingStream = { items, windowMs };
+			scheduleStream();
 		},
 		/**
 		 * Drops a snapshot not yet being written: the caller is about to write
@@ -191,11 +216,13 @@ export function turnProgressWriter(
 		 */
 		supersede() {
 			cancelLater();
+			cancelStream();
 			latest = undefined;
 		},
 		/** Every caller writes the newest items itself next, or already saved them. */
 		async drain() {
 			cancelLater();
+			cancelStream();
 			while (running) await running;
 			if (failed) throw failure;
 		},
