@@ -119,43 +119,6 @@ export async function purgeConversationState(
 		throw new Error(`Chat state could not be deleted (${response.status}).`);
 }
 /**
- * Opens a live viewer's WebSocket on the chat's object (the response to hand
- * the browser), seeding an empty or stale room from `snapshot` (read from
- * Postgres) first. Null when there is no edge to hold it: the socket needs the
- * web Worker's service binding.
- */
-export async function openConversationLiveSocket(
-	snapshot: ConversationSnapshot,
-) {
-	const config = realtimeDeliveryConfiguration();
-	if (!config || !hasExecutorBinding()) return null;
-	const query = new URLSearchParams({
-		userId: snapshot.userId,
-		sessionId: snapshot.sessionId,
-		revision: snapshot.revision,
-	});
-	const url = `${config.url}/live?${query}`;
-	const connect = async () =>
-		executorFetch(url, {
-			headers: {
-				...(await signDeliveryRequest(config.secret, "GET", url)),
-				Upgrade: "websocket",
-			},
-		});
-	let response = await connect();
-	if (response.status === 404 || response.status === 409) {
-		await response.body?.cancel();
-		// Recover an absent/stale room from PG; never rerun inference to rebuild it.
-		await publishConversationSnapshot(snapshot);
-		response = await connect();
-	}
-	if (response.status !== 101) {
-		await response.body?.cancel();
-		throw new Error(`Live progress socket unavailable (${response.status}).`);
-	}
-	return response;
-}
-/**
  * Opens a signed-in tab's socket on the user's hub (the response to hand the
  * browser). Null when there is no edge to hold it: the socket needs the web
  * Worker's service binding.
