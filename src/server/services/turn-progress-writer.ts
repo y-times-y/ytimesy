@@ -50,6 +50,22 @@ export function chatWindowMs(chatBytes: number) {
 	);
 }
 
+/**
+ * What a write cost the database a moment ago bounds the next one: one
+ * write per DUTY_FACTOR times its own duration, so a turn spends at most
+ * about 1/DUTY_FACTOR of a database connection on progress however big its
+ * chat is or however slow the database is right now. A slow database (the
+ * 2026-11-29 overload: 280-540 ms writes, CPU at 95%) therefore gets fewer
+ * writes, not more; with many turns at once the total stays bounded by the
+ * number of turns over DUTY_FACTOR. Fast writes keep the cadences above.
+ */
+const DUTY_FACTOR = 20;
+const DUTY_MAX_WINDOW_MS = 30_000;
+
+export function dutyWindowMs(writeMs: number) {
+	return Math.min(DUTY_MAX_WINDOW_MS, Math.round(writeMs * DUTY_FACTOR));
+}
+
 /** Items are replaced, never mutated, so each is serialized once. */
 const itemBytes = new WeakMap<object, number>();
 
@@ -78,6 +94,8 @@ export function turnProgressWriter(
 	let failure: unknown;
 	/** Size of the last snapshot written. */
 	let lastBytes = 0;
+	/** How long the last writes took (smoothed), in ms. */
+	let writeMs = 0;
 	/** Items history is replaced, never mutated, so the same array is already stored. */
 	let stored: readonly SessionItem[] | undefined;
 	/** A throttled snapshot waiting for its window to end (offerLater). */
@@ -95,7 +113,10 @@ export function turnProgressWriter(
 				const snapshot = latest;
 				latest = undefined;
 				if (snapshot === stored) continue;
+				const startedAt = Date.now();
 				const bytes: unknown = await write(snapshot);
+				const took = Date.now() - startedAt;
+				writeMs = writeMs === 0 ? took : Math.round((writeMs + took) / 2);
 				if (typeof bytes === "number") lastBytes = bytes;
 				stored = snapshot;
 			}
@@ -126,6 +147,7 @@ export function turnProgressWriter(
 			Math.max(
 				progressWindowMs(lastBytes),
 				chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
+				dutyWindowMs(writeMs),
 			),
 		/** A checkpoint stored `items` with the model history, so writing them again is wasted. */
 		markStored(items: readonly SessionItem[]) {
