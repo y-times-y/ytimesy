@@ -86,12 +86,7 @@ let streamedText = "";
 let setView: (items: SessionItem[], running: boolean) => void = () => undefined;
 const root = createRoot(document.getElementById("root") as HTMLElement);
 
-function App() {
-	return null;
-}
-void App;
-
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 function Host() {
 	const [state, set] = useState<{ items: SessionItem[]; running: boolean }>({ items: [], running: false });
 	useEffect(() => {
@@ -106,12 +101,15 @@ function Host() {
 root.render(<Host />);
 
 function scroller() {
-	// The transcript's scroll container: the nearest scrolling ancestor of its list.
-	const list = document.querySelector(".session-timeline");
-	let element = list?.parentElement ?? null;
-	while (element && element.scrollHeight <= element.clientHeight + 1)
-		element = element.parentElement;
-	return element ?? document.scrollingElement;
+	// The transcript's scroll container: the scrolling element with the most to scroll.
+	let best: HTMLElement | null = null;
+	for (const element of document.querySelectorAll<HTMLElement>("*")) {
+		const overflow = getComputedStyle(element).overflowY;
+		if (overflow !== "auto" && overflow !== "scroll") continue;
+		if (element.scrollHeight <= element.clientHeight + 50) continue;
+		if (!best || element.scrollHeight > best.scrollHeight) best = element;
+	}
+	return best ?? (document.scrollingElement as HTMLElement | null);
 }
 
 const api: Api = {
