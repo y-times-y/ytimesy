@@ -307,6 +307,14 @@ export class TurnBoxTurnSession {
 		messages: ModelMessage[];
 		items: SessionItem[];
 	} | null = null;
+	/**
+	 * The id of the turn's first item (what the edge's history named): every
+	 * write sends the turn's own items from it and never the chat's earlier
+	 * ones (turn-box-protocol.ts). Unknown before the first history.
+	 */
+	private itemsFromId: string | null = null;
+	/** How many saved messages precede the ones this box holds (a Claude Code turn is sent only the last). */
+	private messagesOffset = 0;
 	private readonly progressSender: LatestCoalescer<readonly SessionItem[]>;
 	/** Called once when Stop reaches the box (socket push, or a heartbeat/write refusal). */
 	onCancel?: () => void;
@@ -599,14 +607,30 @@ export class TurnBoxTurnSession {
 		return response.cancelRequested ? "cancel" : "lost";
 	}
 
+	/**
+	 * The turn's own items for a write: from the turn's first item to the end.
+	 * Before any history was read (tests, a bare client) the first item is the
+	 * turn's. An item list that lost the first item is a bug, never sent: the
+	 * edge would replace the chat with a slice.
+	 */
+	private turnItems(items: readonly SessionItem[]) {
+		const from = this.itemsFromId ?? items[0]?.id;
+		const start =
+			from === undefined ? -1 : items.findIndex((item) => item.id === from);
+		if (from === undefined || start < 0)
+			throw new Error("The turn's first item is missing from its items.");
+		return { from, items: start === 0 ? items : items.slice(start) };
+	}
+
 	private async sendProgress(items: readonly SessionItem[]) {
+		const own = this.turnItems(items);
 		if (this.socket) {
 			this.socket.send(
-				JSON.stringify({ t: "progress", seq: ++this.seq, items }),
+				JSON.stringify({ t: "progress", seq: ++this.seq, ...own }),
 			);
 			return;
 		}
-		await this.post(TURN_BOX_PATHS.progress, { items });
+		await this.post(TURN_BOX_PATHS.progress, own);
 	}
 
 	/** Coalesced: at most one message per TURN_BOX_PROGRESS_EVERY_MS, the newest items. */
@@ -623,7 +647,8 @@ export class TurnBoxTurnSession {
 		this.progressSender.discard();
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
-			items,
+			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
+			...this.turnItems(items),
 			failover,
 		});
 		// A checkpoint the edge did not store is a failed step, never ignored
@@ -763,6 +788,11 @@ export class TurnBoxTurnSession {
 		attempt(delayMs);
 	}
 
+	/** The id of the turn's first item, once the history named it (the `items_from` of the turn this box runs). */
+	get itemsFrom() {
+		return this.itemsFromId ?? undefined;
+	}
+
 	/** What this box last checkpointed (null before the first): the turn's history without a request. */
 	savedHistory() {
 		return this.saved;
@@ -777,8 +807,11 @@ export class TurnBoxTurnSession {
 		this.finished = true;
 		const response = await this.post(TURN_BOX_PATHS.finalize, {
 			state,
-			items,
+			...this.turnItems(items),
 			messages,
+			...(messages && this.messagesOffset
+				? { messagesFrom: this.messagesOffset }
+				: {}),
 			...(this.publishAfterFinalize ? { publish: true } : {}),
 		});
 		if (!response.ok)
@@ -800,6 +833,8 @@ export class TurnBoxTurnSession {
 		const body = historyResponse.parse(await response.json());
 		if (body.notModified && this.historyCache) return this.historyCache;
 		if (body.notModified) throw new Error("History cache lost.");
+		this.itemsFromId = body.itemsFrom;
+		this.messagesOffset = body.messagesFrom;
 		this.historyCache = {
 			version: body.version,
 			messages: body.messages,
