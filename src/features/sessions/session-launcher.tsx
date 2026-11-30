@@ -269,6 +269,7 @@ export function SessionLauncher({
 	backgroundRuns,
 	onDraftStarted,
 	olderItems,
+	onReaderAtEnd,
 	olderHelperItems,
 	loadedCatalog,
 	variant = "main",
@@ -312,6 +313,8 @@ export function SessionLauncher({
 	variant?: "main" | "side";
 	/** The chat holds turns before those shown; they load as the reader scrolls up. */
 	olderItems?: { readonly loading: boolean; readonly onLoad: () => void };
+	/** The reader is at the chat's end, or has left it (SessionTimeline onReaderAtEnd). */
+	onReaderAtEnd?: (atEnd: boolean) => void;
 	/**
 	 * A helper is read as its last page: its view loads older items as the
 	 * reader nears the top (`loadingId` is the helper being read).
@@ -1735,6 +1738,7 @@ export function SessionLauncher({
 					onSendQueued={onSendQueued}
 					readPastedText={loadPastedText}
 					olderItems={olderItems}
+					onReaderAtEnd={onReaderAtEnd}
 				/>
 			)}
 			<div className="session-dock">
