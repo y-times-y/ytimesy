@@ -45,8 +45,8 @@ import {
 import { turnBoxPort } from "./turn-box-port-handlers";
 import {
 	registerTurnRunnerBox,
-	turnRunnerBoxMayRestart,
 	turnRunnerBoxActive,
+	turnRunnerBoxMayRestart,
 } from "./turn-runner-boxes";
 
 /**

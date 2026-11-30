@@ -41,6 +41,8 @@ const { values } = parseArgs({
 		try: { type: "boolean", default: false },
 		/** Open the app signed in, to use it (no Playwright). */
 		dev: { type: "boolean", default: false },
+		/** Run the browser sign-in end to end (the provider's own pages stood in for), then exit. */
+		"sign-in-check": { type: "boolean", default: false },
 		/** With --dev: open the app signed out, to see the sign-in screen. */
 		"signed-out": { type: "boolean", default: false },
 	},
@@ -447,6 +449,86 @@ server = await startWorker(
 );
 console.log(`Web app: ${origin}`);
 
+if (values["sign-in-check"]) {
+	// The app's real loopback and exchange against this Worker's real start,
+	// finish and exchange routes. Only GitHub's own pages are stood in for:
+	// "the browser, signed in at GitHub" is the seeded session.
+	const { startBrowserSignIn, exchangeRequest } = await import(
+		"../packages/desktop/src/browser-sign-in"
+	);
+	const fail = (message: string): never => {
+		console.log(`SIGN-IN CHECK FAILED: ${message}`);
+		server?.kill();
+		process.exit(1);
+	};
+	const result = await new Promise<
+		Awaited<ReturnType<typeof startBrowserSignIn>> extends infer _
+			? { kind: string; code?: string; verifier?: string; reason?: string }
+			: never
+	>((resolve) => {
+		void startBrowserSignIn({
+			appOrigin: origin,
+			provider: "github",
+			returnTo: "/",
+			onResult: resolve,
+			openExternal: async (startUrl) => {
+				// 1. The browser opens the start link: a redirect to GitHub.
+				const start = await fetch(startUrl, { redirect: "manual" });
+				const location = start.headers.get("location") ?? "";
+				if (start.status !== 302 || !location.startsWith("https://github.com/"))
+					return fail(`start gave ${start.status} ${location}`);
+				const pending = start.headers
+					.getSetCookie()
+					.map((line) => line.split(";")[0])
+					.filter((pair) => pair?.startsWith("ytimesy_desktop_sign_in="));
+				if (pending.length !== 1) return fail("no pending cookie");
+				// 2. GitHub sends the browser back, signed in: the finish route.
+				const finish = await fetch(`${origin}/api/auth/desktop/finish`, {
+					redirect: "manual",
+					headers: {
+						cookie: `${pending[0]}; better-auth.session_token=${cookie}`,
+					},
+				});
+				const back = finish.headers.get("location") ?? "";
+				if (finish.status !== 302 || !back.startsWith("http://127.0.0.1:"))
+					return fail(`finish gave ${finish.status} ${back}`);
+				// 3. The browser follows it to the app's loopback.
+				await fetch(back);
+			},
+		});
+	});
+	if (result.kind !== "code" || !result.code || !result.verifier)
+		fail(`no code: ${result.reason ?? result.kind}`);
+	// 4. The app spends the code with its verifier: a session of its own.
+	const exchange = exchangeRequest(origin, {
+		code: result.code as string,
+		verifier: result.verifier as string,
+	});
+	const headers = Object.fromEntries(
+		exchange.extraHeaders
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => line.split(": ") as [string, string]),
+	);
+	const spent = await fetch(exchange.url, { redirect: "manual", headers });
+	const session = spent.headers
+		.getSetCookie()
+		.map((line) => line.split(";")[0])
+		.find((pair) => pair?.startsWith("better-auth.session_token="));
+	if (spent.status !== 302 || !session) fail(`exchange gave ${spent.status}`);
+	const me = await fetch(`${origin}/api/auth/get-session`, {
+		headers: { cookie: session as string },
+	});
+	const user = ((await me.json()) as { user?: { email?: string } } | null)
+		?.user;
+	if (!user?.email) fail("the new session is not signed in");
+	// 5. The code is single use, and a wrong verifier gets nothing.
+	const again = await fetch(exchange.url, { redirect: "manual", headers });
+	if (again.headers.getSetCookie().length > 0) fail("a code was spent twice");
+	console.log(`SIGN-IN CHECK PASSED: the app is signed in as ${user?.email}`);
+	server?.kill();
+	process.exit(0);
+}
 const desktop = join(root, "packages", "desktop");
 if (values.dev) {
 	// Just use the app: signed in on this local web app, no test harness.

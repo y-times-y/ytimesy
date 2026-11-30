@@ -60,8 +60,8 @@ import {
 	machineStartOverloaded,
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
-import { inheritDevicePlacement } from "../adapters/local-devices";
 import { recordInterruption } from "../adapters/interruption-events";
+import { inheritDevicePlacement } from "../adapters/local-devices";
 import { prewarmedMachine } from "../adapters/machine-prewarm";
 import {
 	acquireReplacementSlot,

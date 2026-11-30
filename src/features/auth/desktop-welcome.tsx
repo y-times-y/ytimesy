@@ -3,6 +3,10 @@ import { Wordmark } from "#/components/brand/wordmark";
 import { Button } from "#/components/ui/button";
 import type { DesktopBridge } from "#/domain/desktop-bridge";
 import type { DesktopSignInProvider } from "#/domain/desktop-sign-in";
+import {
+	fallbackIdentityOptions,
+	useIdentityOptions,
+} from "./identity-options";
 import { OnboardingShell } from "./onboarding-shell";
 
 const PROVIDERS: readonly { id: DesktopSignInProvider; label: string }[] = [
@@ -16,6 +20,9 @@ const PROVIDERS: readonly { id: DesktopSignInProvider; label: string }[] = [
  * sends the person back here.
  */
 export function DesktopWelcome() {
+	// Only the sign-in methods the server has set up.
+	const enabled = (useIdentityOptions().data ?? fallbackIdentityOptions)
+		.socialProviders;
 	const [starting, setStarting] = useState<DesktopSignInProvider | null>(null);
 	const bridge: DesktopBridge | undefined =
 		typeof window === "undefined"
@@ -34,17 +41,19 @@ export function DesktopWelcome() {
 				<Wordmark size={34} />
 				<h1>Sign in to ytimesy</h1>
 				<div className="desktop-welcome-actions">
-					{PROVIDERS.map(({ id, label }) => (
-						<Button
-							key={id}
-							size="lg"
-							variant={id === "github" ? "default" : "outline"}
-							disabled={starting !== null}
-							onClick={() => start(id)}
-						>
-							{starting === id ? "Opening your browser" : label}
-						</Button>
-					))}
+					{PROVIDERS.filter(({ id }) => enabled.includes(id)).map(
+						({ id, label }) => (
+							<Button
+								key={id}
+								size="lg"
+								variant={id === "github" ? "default" : "outline"}
+								disabled={starting !== null}
+								onClick={() => start(id)}
+							>
+								{starting === id ? "Opening your browser" : label}
+							</Button>
+						),
+					)}
 				</div>
 				<a className="desktop-welcome-email" href="/auth/sign-in">
 					Use email instead

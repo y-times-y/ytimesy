@@ -1,5 +1,4 @@
 import { createServerFn } from "@tanstack/react-start";
-import { DESKTOP_USER_AGENT_PRODUCT } from "#/domain/desktop-bridge";
 import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -11,6 +10,7 @@ import {
 import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { childTaskPublicItems } from "#/domain/child-task-activity";
 import { savedDefaultBranchesFromCookies } from "#/domain/default-branch-cookie";
+import { DESKTOP_USER_AGENT_PRODUCT } from "#/domain/desktop-bridge";
 import { isEnvironmentSetupPrompt } from "#/domain/environment-setup";
 import { savedInspectorFromCookies } from "#/domain/inspector-split";
 import { parseLocalRouteId } from "#/domain/local-route";

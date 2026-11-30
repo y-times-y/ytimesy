@@ -55,9 +55,10 @@ export const Route = createFileRoute("/")({
 	head: ({ loaderData }) => ({
 		// Search results show the landing page's own title; the signed-in
 		// app keeps the short tab title.
-		meta: loaderData?.signedIn || loaderData?.desktop
-			? SITE_PREVIEW_META
-			: [{ title: SITE_TITLE }, ...SITE_PREVIEW_META],
+		meta:
+			loaderData?.signedIn || loaderData?.desktop
+				? SITE_PREVIEW_META
+				: [{ title: SITE_TITLE }, ...SITE_PREVIEW_META],
 		links: loaderData?.signedIn
 			? [
 					{
