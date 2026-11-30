@@ -395,6 +395,50 @@ it("measures each item once: an unchanged chat costs lookups, not serialization"
 	spy.mockRestore();
 });
 
+it("paced offers write at once for an ordinary chat and at most once per window for a big one, newest last", async () => {
+	vi.useFakeTimers();
+	try {
+		const item = (n: number, text: string): SessionItem => ({
+			kind: "agentMessage",
+			id: SessionItemId(`p${n}`),
+			text,
+		});
+		const small = [item(0, "short")];
+		const big = Array.from({ length: 6_000 }, (_, n) =>
+			item(n, "x".repeat(3_000)),
+		);
+		const written: number[] = [];
+		const writer = turnProgressWriter(
+			async (snapshot) => {
+				written.push(snapshot.length);
+				return 100;
+			},
+			() => {},
+		);
+		writer.paced([...small, item(1, "a")]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(written).toEqual([2]);
+		// A big chat: the first goes now, the next ones wait for the window and only the newest is written.
+		const window = writer.window(big);
+		expect(window).toBeGreaterThan(4_000);
+		writer.paced([...big, item(9_000, "1")]);
+		await vi.advanceTimersByTimeAsync(0);
+		writer.paced([...big, item(9_000, "1"), item(9_001, "2")]);
+		writer.paced([
+			...big,
+			item(9_000, "1"),
+			item(9_001, "2"),
+			item(9_002, "3"),
+		]);
+		await vi.advanceTimersByTimeAsync(window - 1);
+		expect(written).toEqual([2, 6_001]);
+		await vi.advanceTimersByTimeAsync(2);
+		expect(written).toEqual([2, 6_001, 6_003]);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("backs off when writes are slow: one write per 20 write durations, capped", async () => {
 	expect(dutyWindowMs(0)).toBe(0);
 	expect(dutyWindowMs(10)).toBe(200);

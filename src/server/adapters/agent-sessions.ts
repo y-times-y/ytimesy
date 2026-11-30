@@ -43,6 +43,11 @@ import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
 import {
+	foldTailSetSql,
+	sessionItemsColumn,
+	sessionItemsSql,
+} from "./session-items-sql";
+import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
 	pageItemSql,
@@ -60,6 +65,10 @@ const SESSION_COLUMNS =
  * that only `returning`s the updated row, takes these columns.
  */
 const METADATA_COLUMNS = SESSION_COLUMNS.replace(",items,", ",null as items,");
+
+/** The whole row, its transcript read through the tail when that is on. */
+const sessionColumns = (row = "agent_session") =>
+	SESSION_COLUMNS.replace(",items,", `,${sessionItemsColumn(row)},`);
 
 export async function selectAgentSessionHarness(
 	userId: string,
@@ -696,21 +705,21 @@ export async function applyBackgroundCommandExits(
 	const result = await database().query<{ changed: boolean; open: boolean }>(
 		`/* applyBackgroundCommandExits */ with exits as (select x from jsonb_array_elements($3::jsonb) x),
 		 updated as (
-		  update agent_session s set items = (
+		  update agent_session s set ${foldTailSetSql()}items = (
 		    select jsonb_agg(case when m.x is null then e.it
 		        else jsonb_set(jsonb_set(e.it, '{background,exitCode}', coalesce(m.x->'exitCode','null'::jsonb)), '{background,endedAt}', coalesce(m.x->'endedAt','null'::jsonb)) end
 		        order by e.o)
 		      || coalesce(jsonb_agg(jsonb_build_object('kind', 'notice', 'id', (e.it->>'id') || ':background-exit',
 		           'message', m.x->'message', 'background', true) order by e.o)
 		         filter (where m.x->'message' is not null), '[]'::jsonb)
-		    from jsonb_array_elements(s.items) with ordinality e(it, o)
+		    from jsonb_array_elements(${sessionItemsSql("s")}) with ordinality e(it, o)
 		    left join lateral (select exits.x from exits
 		      where e.it->>'kind'='dynamicToolCall' and e.it->'background'->'exitCode' is null
 		        and exits.x->'id' = e.it->'background'->'id' limit 1) m on true),
 		   updated_at=now()
 		  where s.id=$1 and s.user_id=$2 and s.turn_status is distinct from 'running'
-		    and jsonb_typeof(s.items)='array'
-		    and exists (select 1 from jsonb_array_elements(s.items) e(it) join exits
+		    and jsonb_typeof(${sessionItemsSql("s")})='array'
+		    and exists (select 1 from jsonb_array_elements(${sessionItemsSql("s")}) e(it) join exits
 		      on exits.x->'id' = e.it->'background'->'id'
 		      where e.it->>'kind'='dynamicToolCall' and e.it->'background'->'exitCode' is null)
 		  returning s.items)
@@ -797,7 +806,7 @@ function noteFullSessionRead(reader: string, row: { items?: unknown }) {
 
 export async function agentSessionForOwner(userId: string, sessionId: string) {
 	const result = await database().query(
-		`/* agentSessionForOwner */ select ${SESSION_COLUMNS} from agent_session where id=$1 and user_id=$2`,
+		`/* agentSessionForOwner */ select ${sessionColumns()} from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
 	if (result.rows[0])
@@ -814,7 +823,7 @@ export async function agentSessionItemsFingerprint(
 	sessionId: string,
 ) {
 	const result = await database().query<{ fingerprint: string }>(
-		"/* agentSessionItemsFingerprint */ select md5(items::text) as fingerprint from agent_session where id=$1 and user_id=$2",
+		`/* agentSessionItemsFingerprint */ select md5(${sessionItemsSql()}::text) as fingerprint from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
 	return result.rows[0]?.fingerprint ?? null;
@@ -826,7 +835,7 @@ export async function agentSessionItemsFingerprint(
  */
 export async function agentSessionHasItems(userId: string, sessionId: string) {
 	const result = await database().query<{ has_items: boolean }>(
-		`/* agentSessionHasItems */ select jsonb_typeof(items)='array' and jsonb_array_length(items) > 0 as has_items
+		`/* agentSessionHasItems */ select jsonb_typeof(${sessionItemsSql()})='array' and jsonb_array_length(${sessionItemsSql()}) > 0 as has_items
 		 from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
@@ -1058,12 +1067,16 @@ export async function descendantAgentSessions(
 ) {
 	const result = await database().query(
 		`/* descendantAgentSessions */ with recursive descendants as (
-			select ${SESSION_COLUMNS}
+			select ${sessionColumns()}
 			from agent_session
 			where user_id=$1 and parent_session_id=$2
 			union all
 			select ${SESSION_COLUMNS.split(",")
-				.map((column) => `child.${column}`)
+				.map((column) =>
+					column === "items"
+						? `${sessionItemsSql("child")} as items`
+						: `child.${column}`,
+				)
 				.join(",")}
 			from agent_session child
 			join descendants parent on child.parent_session_id=parent.id
@@ -1321,7 +1334,7 @@ export async function insertAgentSession(input: {
 			 values($1,$2,$3,$4,$5,$6,$7,$8,$9,'starting',$10,$11,$12,$13,
 			  -- A subagent's machine is its parent's or a fork of it: the same provider.
 			  coalesce((select p.machine_provider from agent_session p where p.id=$7 and p.user_id=$2),'freestyle'))
-		 returning ${SESSION_COLUMNS}`,
+		 returning ${sessionColumns()}`,
 		[
 			id,
 			input.userId,
@@ -1389,7 +1402,7 @@ export async function claimInitialSetupChat(input: {
 		`/* claimInitialSetupChat */ insert into agent_session(id,user_id,project_id,workspace_id,harness,title,status)
 		 values($1,$2,$3,$4,$5,$6,'starting')
 		 on conflict (id) do nothing
-		 returning ${SESSION_COLUMNS}`,
+		 returning ${sessionColumns()}`,
 		[
 			id,
 			input.userId,
@@ -1411,7 +1424,7 @@ export async function claimInitialSetupChat(input: {
 		return { session, created: true };
 	}
 	const existing = await database().query(
-		`/* claimInitialSetupChat */ select ${SESSION_COLUMNS} from agent_session where id=$1 and user_id=$2 and project_id=$3`,
+		`/* claimInitialSetupChat */ select ${sessionColumns()} from agent_session where id=$1 and user_id=$2 and project_id=$3`,
 		[id, input.userId, input.projectId],
 	);
 	return existing.rows[0]
@@ -1504,7 +1517,7 @@ export async function saveAgentSessionItems(
 ) {
 	const result = await database().query(
 		`/* saveAgentSessionItems */ update agent_session
-		 set items=$2::jsonb,
+		 set ${foldTailSetSql()}items=$2::jsonb,
 		     title=coalesce($3, title),
 		     listed_model_id=coalesce($4, listed_model_id),
 		     turn_status=coalesce($5, turn_status),
@@ -1516,8 +1529,8 @@ export async function saveAgentSessionItems(
 		       else 'idle'
 		     end,
 		     updated_at=now()
-		 where id=$1 and ($6::jsonb is null or (turn_status='running' and items=$6::jsonb))
-		 returning ${SESSION_COLUMNS}`,
+		 where id=$1 and ($6::jsonb is null or (turn_status='running' and ${sessionItemsSql()}=$6::jsonb))
+		 returning ${sessionColumns()}`,
 		[
 			sessionId,
 			jsonbText(items),

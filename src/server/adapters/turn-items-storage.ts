@@ -121,3 +121,43 @@ export function planItemsWrite(
 		bytes: itemsText.length,
 	};
 }
+
+/**
+ * The tail machinery's mode (supabase/migrations/20261129240000_* and
+ * 20261130010000_*, which must be applied first):
+ *  - "off" (unset, today): nothing reads or writes a tail.
+ *  - "chats" (YTIMESY_TRANSCRIPT_TAIL=1): every reader and whole-array writer
+ *    understands a tail (reads agent_session_effective_items, clears the tail
+ *    in the statement that rewrites the array), and a running turn writes its
+ *    tail only for a chat whose items_tail_enabled is true (read once per turn,
+ *    so a chat's statements never assign the big column when its switch is on).
+ *  - "all" (YTIMESY_TRANSCRIPT_TAIL=all): every chat's turn writes a tail.
+ */
+export type TranscriptTailMode = "off" | "chats" | "all";
+
+export function transcriptTailMode(
+	env: Record<string, string | undefined> = process.env,
+): TranscriptTailMode {
+	if (env.YTIMESY_TRANSCRIPT_TAIL === "all") return "all";
+	return env.YTIMESY_TRANSCRIPT_TAIL === "1" ? "chats" : "off";
+}
+
+/** Whether readers and whole-array writers must understand a tail. */
+export function transcriptTailEnabled(
+	env: Record<string, string | undefined> = process.env,
+) {
+	return transcriptTailMode(env) !== "off";
+}
+
+/**
+ * The tail write of a turn in the new shape: its own items (the part of the
+ * chat from its first item) as the tail, the first item's id as its start.
+ * Null when the whole chat must be sent instead (a legacy turn, or an earlier
+ * item changed in memory): those writes keep the column.
+ */
+export function planTailWrite(
+	write: ItemsWrite,
+): { items: string; from: string } | null {
+	if (write.rewroteHistory || write.extra.length !== 1) return null;
+	return { items: write.itemsText, from: write.extra[0] };
+}

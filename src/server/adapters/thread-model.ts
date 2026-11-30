@@ -5,6 +5,28 @@ import type { SessionItem } from "#/domain/session-item";
 import { wakeConversationProgress } from "./conversation-progress-wake";
 import { database } from "./database";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
+import { sessionItemsSql } from "./session-items-sql";
+import { transcriptTailEnabled } from "./turn-items-storage";
+
+/**
+ * The `set` of the chat's items for the model-change line: appended to the
+ * effective chat (with the tail understood) only while the chat is idle and
+ * lacks the line, and the tail cleared in the same condition; otherwise the
+ * row's columns stay as they are.
+ */
+function lineItemsSql() {
+	const effective = sessionItemsSql("s");
+	const adds = `t.turn_status <> 'running'
+		       and not coalesce(${effective},'[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',$7::text))`;
+	return `items=case when ${adds}
+		       then coalesce(${effective},'[]'::jsonb)||$5::jsonb else s.items end${
+							transcriptTailEnabled()
+								? `,
+		     items_tail=case when ${adds} then null else s.items_tail end,
+		     items_tail_from=case when ${adds} then null else s.items_tail_from end`
+								: ""
+}`;
+}
 
 export type ThreadModelChange = {
 	readonly userId: string;
@@ -86,9 +108,7 @@ export async function setThreadModel(
 		   update agent_session s set listed_model_id=$4, updated_at=now(),
 		     model_selection=jsonb_build_object('modelId',$4::text,'settings',$6::jsonb - 'harnessId' - 'modelId',
 		       'turnCount',(select count(*) from api_turn where session_id=s.id)),
-		     items=case when t.turn_status <> 'running'
-		       and not coalesce(s.items,'[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',$7::text))
-		       then coalesce(s.items,'[]'::jsonb)||$5::jsonb else s.items end
+		     ${lineItemsSql()}
 		   from target t where s.id=t.id and (not $8::boolean or t.turn_status <> 'running') returning t.id, t.turn_status as before),
 		 waiting as (
 		   update agent_peer_inbox q
