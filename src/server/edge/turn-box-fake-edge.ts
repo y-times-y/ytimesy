@@ -1,4 +1,5 @@
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
+import type { SessionItem } from "../../domain/session-item";
 import {
 	generateTurnBoxKeyPair,
 	issueTurnBoxIdentity,
@@ -121,16 +122,22 @@ export async function fakeEdge(
 			const skipped = input.messageTail
 				? Math.max(0, row.messages.length - input.messageTail)
 				: 0;
+			// A turn's items start with its request, the item its row names.
+			const items = row.items.length
+				? row.items
+				: ([
+						{ kind: "userMessage", id: row.items_from, text: "request" },
+					] as unknown as SessionItem[]);
 			state.historySent.push({
 				messages: row.messages.length - skipped,
-				items: row.items.length,
+				items: items.length,
 			});
 			return {
 				notModified: false,
 				version,
 				messages: row.messages.slice(skipped),
 				messagesFrom: skipped,
-				items: row.items,
+				items,
 			};
 		},
 		loadOwned: async (grant) => {
