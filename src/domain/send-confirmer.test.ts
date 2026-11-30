@@ -141,7 +141,9 @@ describe("a send with a dead socket still shows up", () => {
 		expect(page.reads).toHaveLength(2);
 		const confirmed = page.shown("m1");
 		expect(confirmed).toHaveLength(1);
-		expect((confirmed[0] as { sendFailed?: string }).sendFailed).toBeUndefined();
+		expect(
+			(confirmed[0] as { sendFailed?: string }).sendFailed,
+		).toBeUndefined();
 		// Confirmed: no more reads for it.
 		vi.advanceTimersByTime(60_000);
 		expect(page.reads).toHaveLength(2);

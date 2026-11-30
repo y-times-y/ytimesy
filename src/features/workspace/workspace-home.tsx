@@ -128,8 +128,8 @@ import {
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
 	sessionWithFailedSendMarked,
-	sessionWithSendRetried,
 	sessionWithoutFailedSend,
+	sessionWithSendRetried,
 } from "#/domain/session-item";
 import {
 	HELD_DELIVERY_WATCH_MS,
@@ -3347,10 +3347,7 @@ export function WorkspaceHome({
 			return;
 		}
 		setSession((current) => sessionWithSendRetried(current, messageId));
-		void deliverSend(
-			{ ...pending, settle: () => undefined },
-			view,
-		);
+		void deliverSend({ ...pending, settle: () => undefined }, view);
 	}
 
 	function abandonSend(pending: PendingSend, message: string | null) {
