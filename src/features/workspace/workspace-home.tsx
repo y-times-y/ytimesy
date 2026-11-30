@@ -2586,7 +2586,7 @@ export function WorkspaceHome({
 	const heldSetup = useMutation({
 		mutationFn: (mode: WorkspaceRetryMode) => {
 			const workspaceId = projectSetup.data?.id;
-			if (!workspaceId) throw new Error("The project is still loading.");
+			if (!workspaceId) throw new Error("The project is loading.");
 			return retryWorkspace({ workspaceId, mode });
 		},
 		onSuccess: () => {
