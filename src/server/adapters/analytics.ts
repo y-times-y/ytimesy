@@ -97,7 +97,16 @@ function posthogClient(token: string): Promise<PostHog> {
 }
 
 /** Error text with tokens, credentials in URLs and long opaque strings removed. */
-export const redactErrorText = (text: string) => redactSecrets(text);
+const HOME_PATH =
+	/(?:[A-Za-z]:\\Users\\[^\\\s'"]+|\/(?:Users|home)\/[^/\s'"]+)(?:[\\/][^\s'":]*)?/g;
+
+/**
+ * Error text with tokens, credentials in URLs and long opaque strings
+ * removed, and any path under a person's home folder (a local chat's files
+ * and folders live there).
+ */
+export const redactErrorText = (text: string) =>
+	redactSecrets(text).replace(HOME_PATH, "[path]");
 
 /**
  * Best-effort server error tracking (PostHog exceptions): the error's class,

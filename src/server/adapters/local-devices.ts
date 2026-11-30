@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { database } from "./database";
+import { withdrawTrainingForChat } from "./training-consent";
 
 /**
  * A user's computers running local chats (docs/local-execution.md). A row is
@@ -111,6 +112,7 @@ export async function placeChatOnDevice(input: {
 	);
 	if (!result.rowCount)
 		throw new Error("That computer is not paired with your account.");
+	await withdrawTrainingForChat(input.sessionId);
 }
 
 /**
@@ -151,7 +153,9 @@ export async function inheritDevicePlacement(
 		 and p.id=$2 and p.user_id=$3 and p.execution_place='device'`,
 		[childId, parentId, userId],
 	);
-	return (result.rowCount ?? 0) > 0;
+	const moved = (result.rowCount ?? 0) > 0;
+	if (moved) await withdrawTrainingForChat(childId);
+	return moved;
 }
 
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */

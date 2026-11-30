@@ -54,8 +54,10 @@ export function replayRecords(input: {
 	readonly choice: ReplayChoice | null;
 	/** Where replay waits for an Accept: only "allowed" records. */
 	readonly consentRequired?: boolean;
+	/** A chat that runs on the user's computer is open: never recorded. */
+	readonly localChat?: boolean;
 }) {
-	if (!input.allowed || input.block !== null) return false;
+	if (!input.allowed || input.block !== null || input.localChat) return false;
 	return input.consentRequired
 		? input.choice === "allowed"
 		: input.choice !== "declined";

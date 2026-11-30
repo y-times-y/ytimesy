@@ -19,9 +19,24 @@ export function trainingEligibleAtTurnStart(user: string, session: string) {
 	return `coalesce((select c.enabled and not p.training_excluded
 			and s.execution_place='cloud'
 			and not exists (select 1 from api_turn d where d.session_id=s.id and d.executor='device')
+			and not exists (select 1 from agent_session ps where ps.id=s.parent_session_id
+				and (ps.execution_place='device'
+					or exists (select 1 from api_turn pd where pd.session_id=ps.id and pd.executor='device')))
 		from training_consent c
 		join agent_session s on s.user_id=c.user_id join project p on p.id=s.project_id
 		where c.user_id=${user} and s.id=${session}), false)`;
+}
+
+/**
+ * Withdraws the eligibility of every turn a chat already stored (made while
+ * it was in the cloud) when it is placed on a computer: from then on its
+ * history is local and private.
+ */
+export async function withdrawTrainingForChat(sessionId: string) {
+	await database().query(
+		"update api_turn set training_eligible=false where session_id=$1 and training_eligible",
+		[sessionId],
+	);
 }
 
 export async function trainingConsentFor(

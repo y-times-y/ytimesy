@@ -33,7 +33,8 @@ beforeEach(async () => {
 	create table public.api_turn(id uuid primary key,session_id uuid,user_id text,state text,
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
-	 run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz);
+	 run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz,
+	 training_eligible boolean not null default false);
 	create table public.agent_task_command_receipt(parent_session_id uuid,request_id text);
 	insert into auth_user values ('alice'),('bob');
 	create role anon; create role authenticated;`);
