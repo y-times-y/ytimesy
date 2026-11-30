@@ -245,6 +245,7 @@ export function SessionLauncher({
 	memoryActions,
 	stopping,
 	onRemoveQueued,
+	onRetrySend,
 	onEditQueued,
 	onSendQueued,
 	backgroundRuns,
@@ -317,6 +318,7 @@ export function SessionLauncher({
 	stopping?: boolean;
 	/** Takes back a message still waiting behind the running turn. */
 	onRemoveQueued?: (messageId: string) => void;
+	onRetrySend?: (messageId: string) => void;
 	/** Replaces a waiting message's text. */
 	onEditQueued?: (messageId: string, text: string) => void;
 	/** Delivers a waiting message after the current step, or now if the turn ended. */
@@ -1600,6 +1602,7 @@ export function SessionLauncher({
 					}
 					stopping={stopping}
 					onRemoveQueued={onRemoveQueued}
+					onRetrySend={onRetrySend}
 					onEditQueued={onEditQueued}
 					onSendQueued={onSendQueued}
 					readPastedText={loadPastedText}
