@@ -116,3 +116,28 @@ export function forgetUserSessions(userId: string) {
 export function forgetAllSessions() {
 	entries.clear();
 }
+
+/**
+ * The page's own `GET /api/auth/get-session` (Better Auth's client calls it on
+ * load, on focus and from every tab) answered from the same cache that serves
+ * server functions: a cookie Better Auth accepted in the last
+ * SESSION_CACHE_TTL_MS gets the same session and user back with no database
+ * reads and no Better Auth handler. A miss returns null and the handler runs
+ * as before (it also refreshes the cookie, so a miss at least every 30 s keeps
+ * the session extending). Only that exact path; any query string forces the
+ * handler (`disableCookieCache` and the like).
+ */
+export function cachedGetSessionResponse(
+	request: Request,
+	now = Date.now(),
+): Response | null {
+	if (request.method !== "GET") return null;
+	const url = new URL(request.url);
+	if (url.search) return null;
+	if (!url.pathname.replace(/\/+$/, "").endsWith("/api/auth/get-session"))
+		return null;
+	const key = sessionCacheKey(request.headers);
+	const hit = key ? cachedSession<SessionShape>(key, now) : undefined;
+	if (!hit) return null;
+	return Response.json(hit, { headers: { "cache-control": "no-store" } });
+}
