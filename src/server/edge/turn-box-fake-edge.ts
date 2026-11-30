@@ -155,11 +155,7 @@ export async function fakeEdge(
 				: { ok: false, message: "API usage safety budget reached." },
 		port: async (turn, op, args) => {
 			calls.push(`port:${op}`);
-			// Release follows the running-identity check and can clear a stopped room lease.
-			const releasing =
-				op === "coordinateTurn" &&
-				(args as { action?: string }).action === "release";
-			fence(turn, releasing);
+			fence(turn);
 			const handler = state.ports[op];
 			if (!handler) return { served: false };
 			return { served: true, result: await handler(args as never, turn) };

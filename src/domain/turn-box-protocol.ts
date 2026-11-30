@@ -46,10 +46,16 @@ export const TURN_BOX_MAX_HISTORY_BYTES = 16 * 1024 * 1024;
  * (a long Y² chat once had 8.5 MB and failed on a box).
  */
 export const TURN_BOX_HANDOFF_HISTORY_BYTES = 8 * 1024 * 1024;
-/** Progress is sent at most this often (a WebSocket message bills 1/20 request). */
+/** Progress is sent at most this often (a Worker WebSocket message is not a billed request, and the chat's Durable Object is not on the path). */
 export const TURN_BOX_PROGRESS_EVERY_MS = 500;
-/** The lease heartbeat goes over HTTP (a socket message wakes the chat's object) this often; the lease lasts 45 s. */
-export const TURN_BOX_RENEW_EVERY_MS = 15_000;
+/**
+ * The lease heartbeat goes over the box's socket (it ends in the edge Worker,
+ * never the chat's Durable Object) this often; the lease lasts 45 s. The
+ * answer carries Stop, so Stop reaches the box within this long.
+ */
+export const TURN_BOX_RENEW_EVERY_MS = 5_000;
+/** The socket's query value for a Claude Code turn's relay socket, which still ends in the chat's Durable Object (claude-relay.ts). */
+export const TURN_BOX_RELAY_QUERY = "relay=claude";
 
 // Messages and items are validated by the server's own writers; here only
 // their shape (arrays of objects) and size are fixed.
@@ -410,16 +416,6 @@ export const boxPortArgs = {
 	// The chat's peer inbox: read, then accept what a checkpoint has saved.
 	peerInboxRead: z.object({}),
 	peerInboxAccept: z.object({ ids: z.array(portText).min(1).max(16) }),
-	coordinateTurn: z.object({
-		action: z.enum([
-			"acquire",
-			"renew",
-			"release",
-			"resume",
-			"takeover",
-			"cancel",
-		]),
-	}),
 	/**
 	 * The edge writes the turn's project secrets (env file) onto the chat's
 	 * VM with its own machines: the values never reach the box, which sends

@@ -5,7 +5,10 @@ import {
 	TurnBoxReplayGuard,
 	verifyTurnBoxGrant,
 } from "../../domain/turn-box-grant";
-import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
+import {
+	TURN_BOX_PATHS,
+	TURN_BOX_RELAY_QUERY,
+} from "../../domain/turn-box-protocol";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
 import { createTurnBoxEdgeOps } from "../adapters/turn-box-edge";
 import { createTurnBoxVmOps } from "../adapters/turn-box-vm-edge";
@@ -16,6 +19,7 @@ import { turnBoxBundleFromR2 } from "./turn-box-bundle";
 import { awsEnrollmentConfig, verifiedInstanceId } from "./turn-box-enroll";
 import { routeTurnBoxEdge, turnBoxEdgeConfig } from "./turn-box-routes";
 import { turnBoxRequestScope } from "./turn-box-scope";
+import { serveTurnBoxSocket, turnBoxWorkerSocketPair } from "./turn-box-socket";
 
 const replay = new TurnBoxReplayGuard();
 const asRecord = (env: EdgeExecutorEnvironment) =>
@@ -54,38 +58,39 @@ function routeTurnBox(
 	vm: ReturnType<typeof createTurnBoxVmOps>,
 ) {
 	const enrollment = awsEnrollmentConfig(asRecord(env));
+	const ops = createTurnBoxEdgeOps(scope, {
+		machines: () => vm.machines,
+		// A Claude Code turn's runner stays the one its chat is pinned to.
+		claudePlacement: (turn, candidate) =>
+			env.MODEL_CONVERSATIONS.getByName(
+				modelConversationName({
+					userId: turn.user_id,
+					sessionId: turn.session_id,
+				}),
+				durableObjectLocation(),
+			).claudeRunnerPlacement(candidate),
+		admit: () => scope(() => admitQueuedTurns(env)),
+		noteChat: (turn, turnStatus, items) =>
+			env.MODEL_CONVERSATIONS.getByName(
+				modelConversationName({
+					userId: turn.user_id,
+					sessionId: turn.session_id,
+				}),
+				durableObjectLocation(),
+			).noteBoxTurn({
+				userId: turn.user_id,
+				sessionId: turn.session_id,
+				turnId: turn.id,
+				leaseId: turn.lease_id ?? "",
+				turnStatus,
+				items: items as never,
+			}),
+	});
 	return routeTurnBoxEdge(request, {
 		publicKey: config.publicKey,
 		privateKey: config.privateKey,
 		boxUsers: config.boxUsers,
-		ops: createTurnBoxEdgeOps(scope, {
-			machines: () => vm.machines,
-			// A Claude Code turn's runner stays the one its chat is pinned to.
-			claudePlacement: (turn, candidate) =>
-				env.MODEL_CONVERSATIONS.getByName(
-					modelConversationName({
-						userId: turn.user_id,
-						sessionId: turn.session_id,
-					}),
-					durableObjectLocation(),
-				).claudeRunnerPlacement(candidate),
-			admit: () => scope(() => admitQueuedTurns(env)),
-			noteChat: (turn, turnStatus, items) =>
-				env.MODEL_CONVERSATIONS.getByName(
-					modelConversationName({
-						userId: turn.user_id,
-						sessionId: turn.session_id,
-					}),
-					durableObjectLocation(),
-				).noteBoxTurn({
-					userId: turn.user_id,
-					sessionId: turn.session_id,
-					turnId: turn.id,
-					leaseId: turn.lease_id ?? "",
-					turnStatus,
-					items: items as never,
-				}),
-		}),
+		ops,
 		vm,
 		bundle: turnBoxBundleFromR2,
 		...(enrollment
@@ -93,15 +98,41 @@ function routeTurnBox(
 			: {}),
 		replay,
 		forwardSocket: (grant, upgrade) =>
-			env.MODEL_CONVERSATIONS.getByName(
-				modelConversationName(grant),
-				durableObjectLocation(),
-			).fetch(
-				new Request(`https://chat.internal${TURN_BOX_PATHS.socket}`, {
-					headers: upgrade.headers,
-				}),
-			),
+			// Only a Claude Code turn's relay socket ends in the chat's Durable
+			// Object (claude-relay.ts); every other box socket ends HERE, so a
+			// turn's progress and renewals never wake the object.
+			new URL(upgrade.url).search === `?${TURN_BOX_RELAY_QUERY}`
+				? env.MODEL_CONVERSATIONS.getByName(
+						modelConversationName(grant),
+						durableObjectLocation(),
+					).fetch(
+						new Request(`https://chat.internal${TURN_BOX_PATHS.socket}`, {
+							headers: upgrade.headers,
+						}),
+					)
+				: acceptTurnBoxSocketHere(grant, ops),
 	});
+}
+
+/** The box's progress and renewal socket, served by this Worker from Postgres (never the chat's object). */
+function acceptTurnBoxSocketHere(
+	grant: TurnBoxGrant,
+	ops: ReturnType<typeof createTurnBoxEdgeOps>,
+) {
+	const { client, server } = turnBoxWorkerSocketPair();
+	serveTurnBoxSocket(
+		server,
+		{
+			userId: grant.userId,
+			sessionId: grant.sessionId,
+			turnId: grant.turnId,
+			leaseId: grant.leaseId,
+			boxId: grant.boxId,
+		},
+		() => ops,
+		(message, detail) => console.warn(message, detail),
+	);
+	return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }
 
 /** In the chat's Durable Object: the grant of a socket upgrade for THIS chat, or the refusal. */

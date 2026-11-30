@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeCodeTurnRevision } from "../../domain/claude-code-route";
-import { edgeSocketMessage } from "../../domain/turn-box-protocol";
+import {
+	edgeSocketMessage,
+	TURN_BOX_RELAY_QUERY,
+} from "../../domain/turn-box-protocol";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import {
@@ -222,7 +225,24 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 	const objectMessages: string[] = [];
 	let dropped = false;
 	let sockets = 0;
-	const boxSocket = async (): Promise<BoxSocket> => {
+	// The box's progress socket ends in the edge Worker (acked there); only
+	// its `?relay=claude` socket ends in the chat's object, as modelled here.
+	const boxSocket = async (url: string): Promise<BoxSocket> => {
+		const viaObject = new URL(url).search === `?${TURN_BOX_RELAY_QUERY}`;
+		if (!viaObject) {
+			const handlers: ((data: string) => void)[] = [];
+			return {
+				send: (data) =>
+					queueMicrotask(() => {
+						const { seq } = JSON.parse(data) as { seq?: number };
+						for (const handler of handlers)
+							handler(JSON.stringify({ t: "ack", seq: seq ?? 0, ok: true }));
+					}),
+				close: () => {},
+				onMessage: (handler) => handlers.push(handler),
+				onClose: () => {},
+			};
+		}
 		sockets += 1;
 		const messages: ((data: string) => void)[] = [];
 		const closes: (() => void)[] = [];
@@ -406,7 +426,6 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 		otherRunningTurnOnMachine: false,
 		isDevEvalUser: false,
 		peerInboxRead: [],
-		coordinateTurn: true,
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		commitTurn: { publish: false },
