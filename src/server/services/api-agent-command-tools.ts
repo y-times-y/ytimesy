@@ -313,6 +313,17 @@ export function apiAgentCommandTools(
 			`mkdir -p ${quote(root)} && python3 -c ${quote(WRITE_JOB_SCRIPT)} ${quote(script)} ${Buffer.from(job, "utf8").toString("base64")} && : >${quote(path.output)}${marker} && tmux -L ${COMMAND_TMUX_SOCKET} new-session -d -s ${quote(path.session)} bash ${quote(script)}${observation}`,
 			15000 + (observeSeconds ?? 0) * 1000,
 		);
+		// A program the runner needs is not on the machine (an EC2 image without
+		// tmux, 2026-11-30): the command never started, and no wait can change
+		// that. Before, it read as a busy machine and every look failed.
+		const missing =
+			result.exitCode === 127
+				? /(?:^|\s)([\w.+-]+): (?:command )?not found/m.exec(result.stderr)?.[1]
+				: undefined;
+		if (missing)
+			throw new Error(
+				`This machine cannot run commands: ${missing} is not installed on it. Your work is saved; the machine needs it installed.`,
+			);
 		if (result.exitCode) {
 			// Launch and first look are one call: when only the look failed (a
 			// busy machine), the command is running and is reported as such.

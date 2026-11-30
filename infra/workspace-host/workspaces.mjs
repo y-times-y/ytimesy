@@ -4,7 +4,8 @@
 // positional arguments ($1, $2, …) or on stdin. Secrets (git tokens, exec env)
 // travel on stdin, so they never appear in a process list or on disk.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { connect as connectTcpSocket } from "node:net";
 import { posix } from "node:path";
 import { Duplex } from "node:stream";
@@ -582,9 +583,24 @@ export async function detectRuntime(docker) {
 }
 
 /** Builds ytimesy-workspace:base from the Dockerfile in `directory` unless it is already there. */
-export async function ensureBaseImage(docker, { directory, baseImage = "ubuntu:24.04" }) {
-	if ((await docker(["image", "inspect", "--", BASE_IMAGE_TAG], { timeoutMs: 30_000 })).exitCode === 0) return { built: false };
-	const result = await docker(["build", "--build-arg", `BASE_IMAGE=${baseImage}`, "--tag", BASE_IMAGE_TAG, "--", directory], {
+/** The label naming the Dockerfile (and base image) an image was built from. */
+const IMAGE_SOURCE_LABEL = "ytimesy.image-source";
+
+/**
+ * Builds the base image unless the one there was built from this Dockerfile
+ * and base image: a host whose agent was updated (packages added, e.g. tmux,
+ * which every agent command runs in) rebuilds it, where a fixed tag kept the
+ * old image forever. Running workspaces keep the image they started from.
+ */
+export async function ensureBaseImage(docker, { directory, baseImage = "ubuntu:24.04", readFile = readFileSync }) {
+	const source = createHash("sha256")
+		.update(readFile(`${directory}/Dockerfile`))
+		.update(`\0${baseImage}`)
+		.digest("hex")
+		.slice(0, 32);
+	const inspected = await docker(["image", "inspect", "--format", `{{index .Config.Labels "${IMAGE_SOURCE_LABEL}"}}`, "--", BASE_IMAGE_TAG], { timeoutMs: 30_000 });
+	if (inspected.exitCode === 0 && inspected.stdout.toString().trim() === source) return { built: false };
+	const result = await docker(["build", "--build-arg", `BASE_IMAGE=${baseImage}`, "--label", `${IMAGE_SOURCE_LABEL}=${source}`, "--tag", BASE_IMAGE_TAG, "--", directory], {
 		timeoutMs: 30 * 60_000,
 	});
 	if (result.exitCode !== 0) throw new Error(`docker build failed: ${result.stderr.toString().slice(-2000)}`);
