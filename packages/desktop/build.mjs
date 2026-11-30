@@ -61,4 +61,7 @@ copyFileSync(
 	here("./.build/icon.png"),
 );
 // The tray and menu bar icon (scaled down by the app).
-copyFileSync(here("../../public/brand/github-avatar.png"), here("./dist/tray.png"));
+copyFileSync(
+	here("../../public/brand/github-avatar.png"),
+	here("./dist/tray.png"),
+);

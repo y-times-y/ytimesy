@@ -23,6 +23,8 @@ electronFuses:
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
+  # file:// pages (offline, sign-in wait) get no more than an ordinary page.
+  grantFileProtocolExtraPrivileges: false
 mac:
   category: public.app-category.developer-tools
   # One app for Apple silicon and Intel Macs. The zip is what auto-update

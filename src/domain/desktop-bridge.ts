@@ -181,6 +181,11 @@ export type LocalChatsState = {
 	readonly git?: string | null;
 	/** Windows: Git Bash (Git for Windows), which runs the agent's commands. */
 	readonly gitBash?: boolean;
+	/**
+	 * Where keys are kept: "system" is the OS keychain (encrypted); "none" is
+	 * a Linux without a keyring, where they are only obfuscated on disk.
+	 */
+	readonly keychain?: "system" | "none";
 	/** A plan's own models (the ChatGPT plan's catalog), as the app last read them. */
 	readonly planModels?: Partial<
 		Record<LocalProvider, readonly LocalPlanModel[]>

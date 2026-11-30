@@ -20,7 +20,6 @@ import {
 	type MenuItemConstructorOptions,
 	Notification,
 	nativeImage,
-	safeStorage,
 	screen,
 	session,
 	shell,
@@ -44,10 +43,11 @@ import {
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
 import { diagnosticsText } from "./diagnostics.ts";
-import { startLocalChats } from "./local/host.ts";
+import { startLocalChats, systemKeychain } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import {
+	allowedAppOrigin,
 	appOriginFrom,
 	classifyNavigation,
 	deepLinkTarget,
@@ -91,7 +91,8 @@ function configuredOrigin() {
 		?.slice("--app-url=".length);
 	for (const candidate of [flag, process.env.YTIMESY_APP_URL]) {
 		const origin = appOriginFrom(candidate);
-		if (origin) return origin;
+		// A shipped app shows only ytimesy (or a server on this computer).
+		if (origin && allowedAppOrigin(origin, app.isPackaged)) return origin;
 	}
 	return DEFAULT_APP_URL;
 }
@@ -164,9 +165,19 @@ app.on("open-url", (event, link) => {
 const pendingAppEvents: DesktopEventName[] = [];
 /** The same names, kept for diagnostics (no content: names only). */
 const recentAppEvents: DesktopEventName[] = [];
+/** App pages listening now (onAppEvent): they get each event as it happens. */
+const appEventListeners = new Set<WebContents>();
 function reportAppEvent(name: DesktopEventName) {
-	pendingAppEvents.push(name);
-	if (pendingAppEvents.length > 50) pendingAppEvents.shift();
+	const live = [...appEventListeners].filter(
+		(contents) =>
+			!contents.isDestroyed() &&
+			appOriginFrom(contents.getURL()) === APP_ORIGIN,
+	);
+	for (const contents of live) contents.send(CHANNELS.appEvent, name);
+	if (live.length === 0) {
+		pendingAppEvents.push(name);
+		if (pendingAppEvents.length > 50) pendingAppEvents.shift();
+	}
 	recentAppEvents.push(name);
 	if (recentAppEvents.length > 20) recentAppEvents.shift();
 }
@@ -204,7 +215,7 @@ function diagnostics() {
 		local: local?.state() ?? null,
 		events: recentAppEvents,
 		crashes,
-		keychain: safeStorage.isEncryptionAvailable(),
+		keychain: systemKeychain(),
 	});
 }
 
@@ -646,8 +657,16 @@ function registerBridge() {
 	ipcMain.on(CHANNELS.appEvent, (event) => {
 		const url = event.senderFrame?.url;
 		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
+		const contents = event.sender;
+		if (!appEventListeners.has(contents)) {
+			appEventListeners.add(contents);
+			// A new page subscribes again; a closed one is gone.
+			const forget = () => appEventListeners.delete(contents);
+			contents.once("did-navigate", forget);
+			contents.once("destroyed", forget);
+		}
 		for (const name of pendingAppEvents.splice(0))
-			event.sender.send(CHANNELS.appEvent, name);
+			contents.send(CHANNELS.appEvent, name);
 	});
 	ipcMain.on(CHANNELS.focusWindow, (event) => {
 		const url = event.senderFrame?.url;
@@ -703,6 +722,14 @@ function openInApp(pathAndQuery: string) {
 		void window.loadURL(target);
 		focus(window);
 	} else createWindow(target);
+}
+
+/** YTIMESY_UPDATE_URL, when it is this computer or a ytimesy host. */
+function updateFeedOverride() {
+	const origin = appOriginFrom(process.env.YTIMESY_UPDATE_URL);
+	return origin && allowedAppOrigin(origin, true)
+		? process.env.YTIMESY_UPDATE_URL
+		: null;
 }
 
 /** Auto-update (updates.ts); null where this run does not update itself. */
@@ -1043,9 +1070,9 @@ void app.whenReady().then(() => {
 			channel: preferences.updateChannel,
 			onState: () => refreshChrome(),
 			report: reportAppEvent,
-			// Another feed (a staging channel; the update test).
-			...(process.env.YTIMESY_UPDATE_URL
-				? { feedUrl: process.env.YTIMESY_UPDATE_URL }
+			// Another feed: a local one (the update test) or a ytimesy host.
+			...(updateFeedOverride()
+				? { feedUrl: updateFeedOverride() as string }
 				: {}),
 		});
 	buildMenu();

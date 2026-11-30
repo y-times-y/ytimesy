@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	allowedAppOrigin,
 	appOriginFrom,
 	classifyNavigation,
 	deepLinkTarget,
@@ -22,6 +23,32 @@ describe("classifyNavigation", () => {
 		expect(
 			classifyNavigation("https://accounts.google.com/o/oauth2", APP),
 		).toBe("sign-in");
+	});
+
+	it("opens GitHub's other pages (a repository, a pull request) in the browser", () => {
+		expect(
+			classifyNavigation("https://github.com/y-times-y/ytimesy/pull/75", APP),
+		).toBe("external");
+		expect(classifyNavigation("https://github.com/acme", APP)).toBe("external");
+		expect(classifyNavigation("https://github.com/loginx", APP)).toBe(
+			"external",
+		);
+		expect(
+			classifyNavigation("https://github.com/sessions/two-factor/app", APP),
+		).toBe("sign-in");
+		expect(
+			classifyNavigation("https://github.com/settings/installations/42", APP),
+		).toBe("sign-in");
+	});
+
+	it("lets a packaged app show only ytimesy or this computer", () => {
+		expect(allowedAppOrigin("https://evil.example", true)).toBe(false);
+		expect(allowedAppOrigin("https://ytimesy.com.evil.example", true)).toBe(
+			false,
+		);
+		expect(allowedAppOrigin("https://staging.ytimesy.com", true)).toBe(true);
+		expect(allowedAppOrigin("http://127.0.0.1:5199", true)).toBe(true);
+		expect(allowedAppOrigin("https://evil.example", false)).toBe(true);
 	});
 
 	it("sends the rest of the web and mail to the user's own apps", () => {
