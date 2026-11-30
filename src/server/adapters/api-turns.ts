@@ -1698,11 +1698,31 @@ export async function settleStoppedAbandonedTurns() {
  * stopped turn was failed instead of settled. A failed stop settlement is
  * rolled back to its savepoint alone, as before.
  */
+/** Advisory lock key of the lease sweep (the admission claim uses 81738419). */
+const LEASE_SWEEP_LOCK = 81738420;
+
 async function sweepStaleLeasesInOneTransaction() {
 	const client = await database().connect();
 	let discard = false;
 	try {
 		await client.query("begin");
+		// One sweep at a time. Every box and the cron run this, and failing a
+		// stale turn appends an error item to its chat (agent_session.items,
+		// 13 MB for the Super agent chat): on 2026-11-30 one such sweep ran
+		// for almost two minutes while a second waited on its row lock, each
+		// holding one of the few database connections. A sweep that finds
+		// another running does nothing; the next tick repeats it. The
+		// timeouts keep a stuck sweep from holding a connection indefinitely.
+		await client.query("set local lock_timeout = '10s'");
+		await client.query("set local statement_timeout = '120s'");
+		const lock = await client.query<{ acquired: boolean }>(
+			"select pg_try_advisory_xact_lock($1) as acquired",
+			[LEASE_SWEEP_LOCK],
+		);
+		if (!lock.rows?.[0]?.acquired) {
+			await client.query("rollback");
+			return { requeued: [], stopped: [], failed: [] };
+		}
 		const requeued = await client.query<RequeuedTurnRow>(
 			REQUEUE_STALE_BOX_TURNS_SQL,
 			[MAX_BOX_TURN_TAKEOVERS],
