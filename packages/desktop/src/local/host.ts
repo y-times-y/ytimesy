@@ -98,6 +98,12 @@ export function startLocalChats(input: {
 	readonly fromApp: (event: IpcMainInvokeEvent) => void;
 	readonly isAppUrl: (url: string) => boolean;
 	readonly report: (name: DesktopEventName) => void;
+	/**
+	 * Whether a pairing's edge may run this computer's chats: ytimesy's own
+	 * hosts (or this computer, in tests). A page cannot point the runner at
+	 * another server, which would then run commands in the user's folders.
+	 */
+	readonly allowEdge: (origin: string) => boolean;
 	/** The state changed (the tray and the quit check read it again). */
 	readonly onChange?: () => void;
 	readonly env?: NodeJS.ProcessEnv;
@@ -256,7 +262,16 @@ export function startLocalChats(input: {
 
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, (_event, value) => {
-		store.pair(value as DevicePairing);
+		const pairing = value as DevicePairing;
+		let edge: string;
+		try {
+			edge = new URL(pairing?.edgeUrl).origin;
+		} catch {
+			throw new Error("Invalid edge.");
+		}
+		if (!input.allowEdge(edge))
+			throw new Error("This computer pairs only with ytimesy.");
+		store.pair(pairing);
 		startRunner();
 		return state();
 	});

@@ -108,5 +108,8 @@ export function deepLinkTarget(link: string, appOrigin: string) {
 	const target = new URL(rest || "/", appOrigin);
 	target.search = url.search;
 	target.hash = url.hash;
+	// Home and project pages only (never /api/… or sign-in pages).
+	if (target.pathname !== "/" && !target.pathname.startsWith("/projects/"))
+		return null;
 	return target.origin === appOrigin ? target.toString() : null;
 }
