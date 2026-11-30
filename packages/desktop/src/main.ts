@@ -1056,6 +1056,8 @@ void app.whenReady().then(() => {
 		fromApp,
 		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
 		report: reportAppEvent,
+		// ytimesy's hosts only (a local server in development and the harness).
+		allowEdge: (origin) => allowedAppOrigin(origin, true),
 		onChange: () => scheduleRefresh(),
 	});
 	if (

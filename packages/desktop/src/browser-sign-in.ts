@@ -128,6 +128,14 @@ export async function startBrowserSignIn(input: {
 		}
 		const code = url.searchParams.get("code");
 		const signedIn = isDesktopSignInToken(code);
+		const error = url.searchParams.get("error");
+		// Anything but a code or the server's error is ignored, and an error
+		// does not end the sign-in: a page that guessed the port can show a
+		// message at most, never stop a real code from arriving.
+		if (!signedIn && !error) {
+			response.writeHead(404).end();
+			return;
+		}
 		response
 			.writeHead(200, {
 				"Content-Type": "text/html; charset=utf-8",
@@ -137,14 +145,12 @@ export async function startBrowserSignIn(input: {
 					"default-src 'none'; style-src 'unsafe-inline'",
 			})
 			.end(DONE_PAGE(signedIn));
-		finish(
-			signedIn
-				? { kind: "code", code, verifier }
-				: {
-						kind: "failed",
-						reason: url.searchParams.get("error") ?? "sign_in_failed",
-					},
-		);
+		if (signedIn) finish({ kind: "code", code, verifier });
+		else
+			input.onResult({
+				kind: "failed",
+				reason: (error ?? "sign_in_failed").slice(0, 64),
+			});
 	});
 	timer = setTimeout(
 		() => finish({ kind: "failed", reason: "timeout" }),

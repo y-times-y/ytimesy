@@ -16,6 +16,28 @@ import type { AppUpdater } from "electron-updater";
 export type UpdateChannel = "stable" | "beta";
 
 /**
+ * No feed takes an app below this version, a rollback included: raise it
+ * when a release fixes a security problem, so a rolled-back or tampered feed
+ * cannot bring the problem back.
+ */
+export const MINIMUM_VERSION = "0.1.0";
+
+/** Numeric compare of x.y.z (a pre-release counts as its x.y.z). */
+export function atLeast(version: string, minimum: string) {
+	const parts = (value: string) =>
+		value
+			.split("-")[0]
+			?.split(".")
+			.map((part) => Number(part) || 0) ?? [];
+	const a = parts(version);
+	const b = parts(minimum);
+	for (let i = 0; i < 3; i++) {
+		if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+	}
+	return true;
+}
+
+/**
  * Each channel's feed: a GitHub release that only holds the latest*.yml of
  * the version promoted to it (their URLs point at that version's release).
  */
@@ -85,6 +107,7 @@ export function startUpdates(input: {
 	// The channel's feed decides the version, an older one too (a rollback,
 	// or leaving beta for stable).
 	updater.allowDowngrade = true;
+	updater.isUpdateSupported = (info) => atLeast(info.version, MINIMUM_VERSION);
 	updater.allowPrerelease = false;
 	updater.setFeedURL({
 		provider: "generic",
