@@ -48,6 +48,7 @@ import {
 	xaiSubscriptionNeedsSignIn,
 } from "#/domain/xai-subscription";
 import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting";
+import { DiagnosticSwitchesSection } from "#/features/app/diagnostic-switches-section";
 import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
 import { authClient } from "../auth/client";
@@ -299,6 +300,7 @@ export function ProjectSettings({
 									<>
 										<TrainingConsentSettings />
 										<ReplayChoiceSection />
+										<DiagnosticSwitchesSection />
 									</>
 								) : null}
 								{section === "memory" ? <MemorySettings /> : null}
