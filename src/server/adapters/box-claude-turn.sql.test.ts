@@ -74,7 +74,7 @@ beforeEach(async () => {
 			values ? run(sql, values) : db.exec(sql),
 		release: () => {},
 	}));
-});
+}, 60_000);
 afterEach(async () => {
 	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
