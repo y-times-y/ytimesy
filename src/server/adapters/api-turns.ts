@@ -802,7 +802,12 @@ const CLAIM_IDENTITY_COLUMNS =
  * (a Y² chat's turn is up to 8 MB), read in full on every claim and again by
  * the chat's object when the box handed the turn over (Supabase egress, about
  * 25 GB a day on 2026-11-23/24). The box loads its history with its own
- * request (loadOwned) and only when the turn is small enough to run there.
+ * request (boxTurnHistory: the turn's own items and its messages, a Claude
+ * Code turn's last ones) and only when the turn is small enough to run there:
+ * `history_bytes` counts the model messages of a turn that is not Claude Code
+ * (never the chat's items, never a Claude Code turn's), `items_from` names the
+ * turn's first item and `items_whole` marks a row that still holds the whole
+ * transcript as an array (the claim hands that one to the chat's object).
  */
 const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
  case when starts_with(connection_revision,'${CLAUDE_CODE_REVISION_PREFIX}') then 0 else octet_length(messages::text) end as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms`;
