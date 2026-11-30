@@ -196,11 +196,6 @@ const ALLOWED: readonly Allowed[] = [
 	},
 	{
 		file: "src/server/adapters/api-turns.ts",
-		contains: "coalesce((select a.items from agent_session a where a.id=$2)",
-		why: "A new turn seeds its items from the chat inside the database; nothing is returned to the caller.",
-	},
-	{
-		file: "src/server/adapters/api-turns.ts",
 		contains:
 			"select messages,model_id,connection_revision,state,failover from api_turn",
 		why: "previousTurnMessages: the settled previous turn's history, read once when a send continues a chat without a cached copy (a recovery path, not per step). Watch it with db.egress_summary: a Y² send reads up to 8 MB here.",
@@ -221,11 +216,6 @@ const ALLOWED: readonly Allowed[] = [
 		why: "The chat object loads its turn's history once, when the turn starts on the object (not per step). Egress here repeats when the object restarts mid-turn (a long chat reset it 38 times an hour before Nov 23): watch it.",
 	},
 	{
-		file: "src/server/adapters/conversation-recovery.ts",
-		contains: "insert into agent_task_command_receipt",
-		why: "insert ... select copies the transcript inside the database; nothing is returned to the caller.",
-	},
-	{
 		file: "src/server/services/conversation-recovery.ts",
 		contains: "insert into agent_task_command_receipt",
 		why: "insert ... select copies the transcript inside the database; nothing is returned to the caller.",
@@ -239,31 +229,6 @@ const ALLOWED: readonly Allowed[] = [
 		file: "src/server/adapters/agent-sessions.ts",
 		contains: "applyBackgroundCommandExits",
 		why: "Rewrites a chat's legacy `items` column inside the database; `returning s.items` feeds an exists() check in the same statement and is not returned.",
-	},
-	{
-		file: "src/server/adapters/attempt-loop-store.ts",
-		contains: "select turn_status, items from agent_session",
-		why: "Legacy `agent_session.items` read of one subagent's status for a loop; only for a child that never reported. Confirm the column is empty after the agent_session_item migration, then switch to projected item reads.",
-	},
-	{
-		file: "src/server/adapters/memory-settings.ts",
-		contains: "s.items,s.updated_at from agent_session s",
-		why: "Memory settings: one chat's legacy items, read when the user opens a memory view (not per turn). Confirm the column is empty after the migration.",
-	},
-	{
-		file: "src/server/adapters/memory-settings.ts",
-		contains: "select items,turn_status from agent_session",
-		why: "Saves memory lines into one chat's legacy items (up to 3 attempts), once per user action. Confirm the column is empty after the migration.",
-	},
-	{
-		file: "src/server/adapters/subagents.ts",
-		contains: "select items from agent_session where id=$1",
-		why: "Peer message append to a chat's legacy items (up to 5 attempts), once per agent message. Confirm the column is empty after the migration.",
-	},
-	{
-		file: "src/server/adapters/interruption-events.ts",
-		contains: "select items from agent_session where id=$1 and user_id=$2",
-		why: "The interruption canary reads one chat's items to check a run; the canary is off by default and runs a few times a day.",
 	},
 ];
 

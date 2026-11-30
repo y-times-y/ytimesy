@@ -42,7 +42,11 @@ import { database } from "./database";
 import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
-import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
+import {
+	foldTailSetSql,
+	sessionItemsColumn,
+	sessionItemsSql,
+} from "./session-items-sql";
 import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
@@ -701,21 +705,21 @@ export async function applyBackgroundCommandExits(
 	const result = await database().query<{ changed: boolean; open: boolean }>(
 		`/* applyBackgroundCommandExits */ with exits as (select x from jsonb_array_elements($3::jsonb) x),
 		 updated as (
-		  update agent_session s set items = (
+		  update agent_session s set ${foldTailSetSql()}items = (
 		    select jsonb_agg(case when m.x is null then e.it
 		        else jsonb_set(jsonb_set(e.it, '{background,exitCode}', coalesce(m.x->'exitCode','null'::jsonb)), '{background,endedAt}', coalesce(m.x->'endedAt','null'::jsonb)) end
 		        order by e.o)
 		      || coalesce(jsonb_agg(jsonb_build_object('kind', 'notice', 'id', (e.it->>'id') || ':background-exit',
 		           'message', m.x->'message', 'background', true) order by e.o)
 		         filter (where m.x->'message' is not null), '[]'::jsonb)
-		    from jsonb_array_elements(s.items) with ordinality e(it, o)
+		    from jsonb_array_elements(${sessionItemsSql("s")}) with ordinality e(it, o)
 		    left join lateral (select exits.x from exits
 		      where e.it->>'kind'='dynamicToolCall' and e.it->'background'->'exitCode' is null
 		        and exits.x->'id' = e.it->'background'->'id' limit 1) m on true),
 		   updated_at=now()
 		  where s.id=$1 and s.user_id=$2 and s.turn_status is distinct from 'running'
-		    and jsonb_typeof(s.items)='array'
-		    and exists (select 1 from jsonb_array_elements(s.items) e(it) join exits
+		    and jsonb_typeof(${sessionItemsSql("s")})='array'
+		    and exists (select 1 from jsonb_array_elements(${sessionItemsSql("s")}) e(it) join exits
 		      on exits.x->'id' = e.it->'background'->'id'
 		      where e.it->>'kind'='dynamicToolCall' and e.it->'background'->'exitCode' is null)
 		  returning s.items)
@@ -819,7 +823,7 @@ export async function agentSessionItemsFingerprint(
 	sessionId: string,
 ) {
 	const result = await database().query<{ fingerprint: string }>(
-		"/* agentSessionItemsFingerprint */ select md5(items::text) as fingerprint from agent_session where id=$1 and user_id=$2",
+		`/* agentSessionItemsFingerprint */ select md5(${sessionItemsSql()}::text) as fingerprint from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
 	return result.rows[0]?.fingerprint ?? null;
@@ -831,7 +835,7 @@ export async function agentSessionItemsFingerprint(
  */
 export async function agentSessionHasItems(userId: string, sessionId: string) {
 	const result = await database().query<{ has_items: boolean }>(
-		`/* agentSessionHasItems */ select jsonb_typeof(items)='array' and jsonb_array_length(items) > 0 as has_items
+		`/* agentSessionHasItems */ select jsonb_typeof(${sessionItemsSql()})='array' and jsonb_array_length(${sessionItemsSql()}) > 0 as has_items
 		 from agent_session where id=$1 and user_id=$2`,
 		[sessionId, userId],
 	);
@@ -1513,7 +1517,7 @@ export async function saveAgentSessionItems(
 ) {
 	const result = await database().query(
 		`/* saveAgentSessionItems */ update agent_session
-		 set items=$2::jsonb,
+		 set ${foldTailSetSql()}items=$2::jsonb,
 		     title=coalesce($3, title),
 		     listed_model_id=coalesce($4, listed_model_id),
 		     turn_status=coalesce($5, turn_status),
@@ -1525,7 +1529,7 @@ export async function saveAgentSessionItems(
 		       else 'idle'
 		     end,
 		     updated_at=now()
-		 where id=$1 and ($6::jsonb is null or (turn_status='running' and items=$6::jsonb))
+		 where id=$1 and ($6::jsonb is null or (turn_status='running' and ${sessionItemsSql()}=$6::jsonb))
 		 returning ${sessionColumns()}`,
 		[
 			sessionId,

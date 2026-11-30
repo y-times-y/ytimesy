@@ -73,6 +73,7 @@ import { evaluationRunForTask } from "./harness-evaluation";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
+import { foldTailSetSql, sessionItemsSql } from "./session-items-sql";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
 import {
@@ -81,6 +82,7 @@ import {
 	planTailWrite,
 	rebaseAfterWrite,
 	transcriptTailEnabled,
+	transcriptTailMode,
 } from "./turn-items-storage";
 
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
@@ -494,7 +496,7 @@ export async function enqueueApiTurn(input: {
 			// Appending: the stored transcript plus this send's items (the row is
 			// locked above); a turn row keeping whole items gets the same.
 			const whole = append
-				? "coalesce((select a.items from agent_session a where a.id=$2),'[]'::jsonb)||$8::jsonb"
+				? `coalesce((select ${sessionItemsSql("a")} from agent_session a where a.id=$2),'[]'::jsonb)||$8::jsonb`
 				: "$8";
 			// Continuing a turn: its history (copied inside the database) and then
 			// this send's messages.
@@ -504,7 +506,7 @@ export async function enqueueApiTurn(input: {
 			await client.query(
 				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count)
 			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int))
-			 update agent_session set harness=$14,listed_model_id=$13,items=${append ? "coalesce(items,'[]'::jsonb)||$8::jsonb" : "$8"},turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
+			 update agent_session set harness=$14,listed_model_id=$13,${foldTailSetSql()}items=${append ? `coalesce(${sessionItemsSql()},'[]'::jsonb)||$8::jsonb` : "$8"},turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
 					input.sessionId,
@@ -998,6 +1000,32 @@ export async function renewApiTurn(turn: ApiTurn): Promise<boolean> {
 	return Boolean(result.success.rowCount);
 }
 
+/**
+ * Whether this turn's progress and checkpoint writes go to the chat's tail:
+ * never with the tail off, always in "all" mode, and in "chats" mode only for
+ * a chat whose items_tail_enabled is true, read once per turn (the answer
+ * stays for the turn, so one turn is never half tail and half whole-array).
+ */
+const tailForTurn = new WeakMap<object, boolean>();
+async function turnWritesTail(turn: ApiTurn) {
+	const mode = transcriptTailMode();
+	if (mode === "off") return false;
+	if (mode === "all") return true;
+	const known = tailForTurn.get(turn);
+	if (known !== undefined) return known;
+	const result = await database().query<{ enabled: boolean }>(
+		"select coalesce(items_tail_enabled,false) as enabled from agent_session where id=$1",
+		[turn.session_id],
+	);
+	const enabled = result.rows?.[0]?.enabled === true;
+	tailForTurn.set(turn, enabled);
+	return enabled;
+}
+
+/** Clears a leftover tail in a statement that rewrites the chat's whole items array. */
+const CLEAR_TAIL = () =>
+	transcriptTailEnabled() ? ",items_tail=null,items_tail_from=null" : "";
+
 /** `failover`, when given, moves the rest of the turn to its route (or records its same-route retries) in the same write. */
 export async function checkpointApiTurn(
 	turn: ApiTurn,
@@ -1009,13 +1037,13 @@ export async function checkpointApiTurn(
 	messages = withoutViewedImages(messages);
 	// $5 is the failover, so the first item's id is $6.
 	const write = planItemsWrite(turn, items, 4, "agent_session.items", 6);
-	const tail = transcriptTailEnabled() ? planTailWrite(write) : null;
+	const tail = (await turnWritesTail(turn)) ? planTailWrite(write) : null;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
 			`with saved as (update api_turn set messages=$3,base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 		 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
-		 update agent_session set ${tail ? "items_tail=$4::jsonb,items_tail_from=$6" : `items=${write.session}`},updated_at=now() where id in(select session_id from saved)
+		 update agent_session set ${tail ? "items_tail=$4::jsonb,items_tail_from=$6" : `items=${write.session}${CLEAR_TAIL()}`},updated_at=now() where id in(select session_id from saved)
 		 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
 			[
 				turn.id,
@@ -1056,13 +1084,13 @@ export async function publishApiTurnProgress(
 	const write = planItemsWrite(turn, items, 3, "agent_session.items");
 	// The turn's own items replace the chat's small tail; the chat's big items
 	// array is not rewritten (it was 98% of the database's WAL).
-	const tail = transcriptTailEnabled() ? planTailWrite(write) : null;
+	const tail = (await turnWritesTail(turn)) ? planTailWrite(write) : null;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
 			`with saved as (update api_turn set items=${write.apiTurn},updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 	 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
-	 update agent_session set ${tail ? "items_tail=$3::jsonb,items_tail_from=$4" : `items=${write.session}`},updated_at=now() where id in(select session_id from saved)
+	 update agent_session set ${tail ? "items_tail=$3::jsonb,items_tail_from=$4" : `items=${write.session}${CLEAR_TAIL()}`},updated_at=now() where id in(select session_id from saved)
 	 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
 			[
 				turn.id,
@@ -1171,11 +1199,13 @@ export async function finalizeApiTurn(
 	return settledRow?.state ?? null;
 }
 
-/** `items` with the element whose id is $2 replaced by $3 (removed when $3 is null). */
-const REPLACED_ITEM = `(select coalesce(jsonb_agg(case when e->>'id'=$2 then $3::jsonb else e end order by o)
- filter (where e->>'id'<>$2 or $3::jsonb is not null),'[]'::jsonb) from jsonb_array_elements(items) with ordinality x(e,o))`;
-const HAS_ITEM =
-	"jsonb_typeof(items)='array' and items @> jsonb_build_array(jsonb_build_object('id',$2::text))";
+/** `source` (a jsonb array expression) with the element whose id is $2 replaced by $3 (removed when $3 is null). */
+const replacedItem = (
+	source: string,
+) => `(select coalesce(jsonb_agg(case when e->>'id'=$2 then $3::jsonb else e end order by o)
+ filter (where e->>'id'<>$2 or $3::jsonb is not null),'[]'::jsonb) from jsonb_array_elements(${source}) with ordinality x(e,o))`;
+const hasItem = (source: string) =>
+	`jsonb_typeof(${source})='array' and ${source} @> jsonb_build_array(jsonb_build_object('id',$2::text))`;
 
 /**
  * Replaces one item of a turn already marked done (with null, removes it):
@@ -1190,10 +1220,10 @@ export async function replaceSettledTurnItem(
 	item: SessionItem | null,
 ) {
 	const result = await database().query<{ id: string }>(
-		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${REPLACED_ITEM} else items end,updated_at=now()
-		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${HAS_ITEM} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
-		 update agent_session set items=${REPLACED_ITEM},updated_at=now()
-		 where id=$4 and user_id=$5 and ${HAS_ITEM} returning id`,
+		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${replacedItem("items")} else items end,updated_at=now()
+		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
+		 update agent_session set ${foldTailSetSql()}items=${replacedItem(sessionItemsSql())},updated_at=now()
+		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
 		[
 			turn.id,
 			itemId,
@@ -1469,7 +1499,7 @@ export async function abandonApiTurn(turnId: string, leaseId: string) {
 	 where id=$1 and lease_id=$2 and state='running'
 	 returning session_id,id,state,created_at
 	) update agent_session s set turn_status='failed',
-	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
+	 ${foldTailSetSql()}items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
 		[turnId, leaseId, ABANDONED_TURN_MESSAGE],
@@ -1618,13 +1648,13 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
 /** Every other running turn whose lease lapsed fails visibly. */
-const FAIL_STALE_TURNS_SQL = `with saved as (
+const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at
 	) update agent_session s set turn_status='failed',
-	 items=s.items || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
+	 ${foldTailSetSql()}items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
@@ -1786,7 +1816,7 @@ async function sweepStaleLeasesInOneTransaction() {
 			await client.query("rollback to savepoint stopped_settlement");
 			warnSweepStepFailed("stopped_settlement", error);
 		}
-		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL);
+		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL());
 		await client.query("commit");
 		return {
 			reassigned,

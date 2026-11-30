@@ -123,15 +123,30 @@ export function planItemsWrite(
 }
 
 /**
- * Whether a running turn's items go to the chat's tail column instead of
- * rewriting `agent_session.items` (supabase/migrations/20261129240000_*).
- * Off until every reader and whole-array writer of the column is tail-aware
- * (docs/transcript-append-design.md); the migration must be applied first.
+ * The tail machinery's mode (supabase/migrations/20261129240000_* and
+ * 20261130010000_*, which must be applied first):
+ *  - "off" (unset, today): nothing reads or writes a tail.
+ *  - "chats" (YTIMESY_TRANSCRIPT_TAIL=1): every reader and whole-array writer
+ *    understands a tail (reads agent_session_effective_items, clears the tail
+ *    in the statement that rewrites the array), and a running turn writes its
+ *    tail only for a chat whose items_tail_enabled is true (read once per turn,
+ *    so a chat's statements never assign the big column when its switch is on).
+ *  - "all" (YTIMESY_TRANSCRIPT_TAIL=all): every chat's turn writes a tail.
  */
+export type TranscriptTailMode = "off" | "chats" | "all";
+
+export function transcriptTailMode(
+	env: Record<string, string | undefined> = process.env,
+): TranscriptTailMode {
+	if (env.YTIMESY_TRANSCRIPT_TAIL === "all") return "all";
+	return env.YTIMESY_TRANSCRIPT_TAIL === "1" ? "chats" : "off";
+}
+
+/** Whether readers and whole-array writers must understand a tail. */
 export function transcriptTailEnabled(
 	env: Record<string, string | undefined> = process.env,
 ) {
-	return env.YTIMESY_TRANSCRIPT_TAIL === "1";
+	return transcriptTailMode(env) !== "off";
 }
 
 /**
