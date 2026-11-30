@@ -4,6 +4,13 @@ import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 
 const RUN = `import base64, json, os, pathlib, signal, subprocess, sys
+def started(pid):
+    # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
+    if os.path.isdir('/proc/self'):
+        return pathlib.Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
+    value=subprocess.run(['ps','-o','lstart=','-p',str(pid)],capture_output=True,text=True).stdout.strip()
+    if not value: raise ProcessLookupError(pid)
+    return value
 root=pathlib.Path(sys.argv[1]); root.mkdir(parents=True,exist_ok=True)
 try: os.chmod(root,0o1777)
 except OSError: pass
@@ -14,7 +21,7 @@ environment.pop('FORCE_COLOR',None)
 environment['NO_COLOR']='1'
 environment['TERM']='dumb'
 process=subprocess.Popen(['bash','-lc',base64.b64decode(sys.argv[4]).decode('utf-8')],cwd=sys.argv[3],env=environment,start_new_session=True)
-tick=pathlib.Path('/proc/'+str(process.pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
+tick=started(process.pid)
 temporary=record.with_suffix('.tmp')
 temporary.write_text(json.dumps({'pid':process.pid,'start':tick})); temporary.replace(record)
 def stop(*_):
@@ -40,7 +47,14 @@ sys.exit(result if result>=0 else 128-result)`;
  * Stops the recorded process group of one command (argv: scope root, command
  * id) or of every command in the scope (argv: scope root).
  */
-export const COMMAND_STOP_SCRIPT = `import json, os, pathlib, signal, sys, time
+export const COMMAND_STOP_SCRIPT = `import json, os, pathlib, signal, subprocess, sys, time
+def started(pid):
+    # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
+    if os.path.isdir('/proc/self'):
+        return pathlib.Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
+    value=subprocess.run(['ps','-o','lstart=','-p',str(pid)],capture_output=True,text=True).stdout.strip()
+    if not value: raise ProcessLookupError(pid)
+    return value
 root=pathlib.Path(sys.argv[1])
 root.mkdir(parents=True,exist_ok=True)
 command = sys.argv[2] if len(sys.argv)>2 else None
@@ -49,7 +63,7 @@ targets=[]
 for record in ([root/(command+'.json')] if command else root.glob('*.json')):
     try:
         saved=json.loads(record.read_text()); pid=int(saved['pid'])
-        tick=pathlib.Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
+        tick=started(pid)
         if pid>1 and os.getpgid(pid)==pid and tick==saved['start']:
             targets.append(pid); os.killpg(pid,signal.SIGTERM)
     except (FileNotFoundError,ProcessLookupError): pass

@@ -1,0 +1,190 @@
+# PARKED: copy this file to .github/workflows/desktop.yml (the server could not
+# push workflow files). docs/desktop-release.md says how and why.
+#
+# The desktop app's installers and update feeds (docs/desktop-release.md).
+#
+# - A `desktop-v<version>` tag builds macOS (universal dmg + zip), Windows
+#   (NSIS) and Linux (AppImage, deb), and makes a DRAFT GitHub release
+#   `desktop-v<version>` with them. Nothing reaches anyone until a person
+#   publishes the draft and promotes it.
+# - Run by hand with `promote`: copies a published version's update files
+#   (latest*.yml, whose URLs point at that version's release) to the channel's
+#   feed release (`desktop-stable` or `desktop-beta`). Installed apps on that
+#   channel update to it. Promoting an older version rolls the channel back.
+# - Run by hand with `build`: the installers as workflow artifacts only.
+#
+# Installers are unsigned unless the signing secrets exist (the list is in
+# docs/desktop-release.md). Unsigned macOS apps cannot update themselves.
+name: Desktop
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "build: installers only; promote: point a channel at a published version"
+        type: choice
+        options: [build, promote]
+        default: build
+      version:
+        description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published)"
+        required: false
+      channel:
+        description: "promote: the channel"
+        type: choice
+        options: [stable, beta]
+        default: stable
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}-${{ inputs.action || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'push' || inputs.action == 'build'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The tag names the version: the app reports it and the feeds use it.
+      - name: Version from the tag
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          node -e 'const f="packages/desktop/package.json";const p=require("./"+f);p.version=process.argv[1];require("fs").writeFileSync(f,JSON.stringify(p,null,"\t")+"\n")' "$version"
+      # The desktop bundle compiles the app's local-session readers and the
+      # CLI's import with the repository's own esbuild.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: Test the desktop's local side
+        if: runner.os != 'Windows'
+        run: pnpm vitest run packages/desktop src/server/auth/desktop-sign-in.test.ts
+      # Local chats on Windows: the agent's commands in Git Bash, with the
+      # user's Python and ytimesy's tmux stand-in (src/server/jobs/local-windows.test.ts).
+      - name: Local chats on Windows (Git Bash)
+        if: runner.os == 'Windows'
+        run: pnpm vitest run src/server/jobs/local-windows.test.ts src/server/jobs/local-command-environment.test.ts packages/desktop/src/browser-sign-in.test.ts
+      # The local runner's sources reach the edge's Cloudflare types.
+      - name: Cloudflare types for the typecheck
+        run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
+      - name: Typecheck
+        run: pnpm typecheck
+        working-directory: packages/desktop
+      - name: Build
+        run: pnpm build
+        working-directory: packages/desktop
+      # In the real app: local chats (pair, key, folder, a turn claimed and
+      # run in a worktree) and the browser sign-in, against local fakes.
+      - name: End to end (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a node --import tsx packages/desktop/harness/local-serve.mts
+          xvfb-run -a node --import tsx packages/desktop/harness/sign-in-serve.mts
+        env:
+          HARNESS_DRIVE: "1"
+      - name: Build installers
+        run: pnpm exec electron-builder --publish never
+        working-directory: packages/desktop
+        env:
+          # macOS: a Developer ID Application certificate and notarization.
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          # Windows: a code-signing certificate (.pfx, base64) and its password.
+          WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
+          # Without a certificate: an unsigned build, not a search of the keychain.
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK != '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytimesy-desktop-${{ runner.os }}
+          path: |
+            packages/desktop/release/*.dmg
+            packages/desktop/release/*.zip
+            packages/desktop/release/*.exe
+            packages/desktop/release/*.AppImage
+            packages/desktop/release/*.deb
+            packages/desktop/release/latest*.yml
+            packages/desktop/release/*.blockmap
+          if-no-files-found: error
+
+  # A draft release for the tag: a person checks it, then publishes it.
+  draft-release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      # The update files name their installers relative to the feed; the feed
+      # is another release, so they point at this version's release instead.
+      - name: Point the update files at this release
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          for file in artifacts/latest*.yml; do
+            sed -i -E "s#^(\s*-?\s*url: )([^h][^ ]*)\$#\1${base}/\2#; s#^(path: )([^h][^ ]*)\$#\1${base}/\2#" "$file"
+            cat "$file"
+          done
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --draft $prerelease \
+            --title "ytimesy desktop $version" \
+            --notes "Desktop app $version. Installers below; see docs/desktop-release.md before promoting it to a channel."
+
+  # Points a channel's feed at a published version (or back at an older one).
+  promote:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Copy the version's update files to the channel's feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          case "$VERSION" in ''|*[!0-9A-Za-z.-]*) echo "Give a version like 0.2.0"; exit 1 ;; esac
+          source="desktop-v${VERSION}"
+          feed="desktop-${CHANNEL}"
+          if [ "$(gh release view "$source" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "false" ]; then
+            echo "Publish the release $source first."; exit 1
+          fi
+          mkdir feed
+          gh release download "$source" --repo "$GITHUB_REPOSITORY" --pattern 'latest*.yml' --dir feed
+          if ! gh release view "$feed" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$feed" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "Desktop update feed: ${CHANNEL}" \
+              --notes "Installed ytimesy desktop apps on the ${CHANNEL} channel read their updates here. Do not edit by hand: run the Desktop workflow's promote."
+          fi
+          gh release upload "$feed" feed/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
+          echo "The ${CHANNEL} channel now serves ${VERSION}."

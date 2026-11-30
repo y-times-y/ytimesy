@@ -1,0 +1,202 @@
+# Local chats: the ytimesy harness on the user's computer
+
+Status: design, 2026-11-21. Decisions by the owner (2026-11-21):
+
+| Question | Decision |
+|---|---|
+| Where local chats live | **Same account.** Same web app, sidebar and history as cloud chats; the harness and its tools run on the user's computer. |
+| How local chats reach models | **Local logins only.** API keys, ChatGPT (Codex) and Claude Code logins on the user's computer. No model traffic goes through ytimesy's cloud. |
+| Where a local chat changes code | **A git worktree per chat**, on its own `ytimesy/…` branch. The user's checkout is never touched. |
+
+## Shape: the desktop app is the user's own turn runner box
+
+The cloud already runs turns outside its Durable Objects on *turn runner
+boxes* ([turn-runner-boxes.md](turn-runner-boxes.md)): a box claims a queued
+turn through the edge, receives a signed per-turn grant, runs the real
+`runApiTurn` with `boxTurnPorts`, and saves progress, checkpoints and the
+result through the edge's lease-checked endpoints. The chat's Durable Object
+stays the coordinator and the live viewers' hub, so the chat looks the same
+in every browser.
+
+A local chat is a turn routed to **one user's device** instead of a fleet box:
+
+```mermaid
+sequenceDiagram
+  participant Web as Web app (any browser)
+  participant Edge as Edge (Worker + chat DO)
+  participant Desk as Desktop app (user's computer)
+  participant Model as Model provider (user's own login)
+  Web->>Edge: send message in a local chat
+  Edge->>Edge: queue turn, executor = device, device id
+  Desk->>Edge: POST /box/v1/device/claim (device identity)
+  Edge-->>Desk: turn identity + per-turn grant
+  loop each step
+    Desk->>Model: model request with the local key/login
+    Desk->>Desk: tools in the chat's git worktree
+    Desk->>Edge: progress (socket), checkpoint
+  end
+  Desk->>Edge: finalize
+  Edge-->>Web: live updates, as for any chat
+```
+
+Because the device only ever connects **out** to the edge, the user can send
+to a local chat from ytimesy.com on any browser or phone, and it runs on that
+computer. No inbound port, VPN or Tailscale is needed. (Tailscale could later
+reach the computer's localhost previews or terminal from elsewhere; the same
+outbound socket can carry those, so it is not planned.)
+
+## Pieces
+
+**Device identity.** The signed-in desktop app asks the web server (the
+user's session cookie) to pair. It gets a device identity
+`ytdi1.<{u,d,e,n}>.<sig>`: user, device, expiry, nonce, signed with the edge's
+box key (`turn-box-grant.ts`). It is scoped to one user's turns on one device,
+lasts 30 days, is renewed while the app runs, and is revocable
+(`local_device.revoked_at`). It is kept in the OS keychain (Electron
+`safeStorage`).
+
+**Chat placement.** `agent_session.execution_place` (`cloud` | `device`),
+`device_id`, and the repository folder on that device. A new chat picks
+*This computer* or *Cloud* in the composer (desktop only).
+
+**Helpers.** A local chat's helper chats run on the same computer, on the
+lead's own model and key (no cloud role models). A writer works in its own
+worktree forked from the lead's (`local-dir:` workspace ids); a reader works
+in the lead's worktree. The edge still opens, starts and records helpers
+(`subagent` port), and counts a helper's steps and its budget
+(`recordStep`, `descendantUsage`); a helper may read its lead's tree. A
+computer's port calls end with its turn, so a helper's report (with its
+patch and ref already in the lead's repository) is made before finalize and
+sent with it; the edge files it and wakes the lead (`afterDeviceTurnSettled`,
+which also releases a lead's held reports and starts the chat's next queued
+message). The cloud never acts on a `local-dir:` workspace: its machines
+refuse one (deleting is a no-op), and the fork sweep skips them. The
+computer cleans up instead (`local-helper-forks.ts`): a writer's worktree is
+removed `HELPER_FORK_RELEASE_MINUTES` after its report reached the lead, while
+no turn runs there. Its branch (`ytimesy/local-ytimesy-ag-…`, where the export
+committed the writer's work) stays, so a writer resumed later gets its
+worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
+(`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
+
+**Routing.** When a local chat's turn is queued, `executor = 'device'`
+(a new value, migration). Its model route is a revision `local:{provider}`,
+with no `connection_id`: the credentials never reach ytimesy. The Durable
+Object never claims device turns.
+
+**Claim.** `POST /box/v1/device/claim` with the device identity: it claims
+only a queued `device` turn of that user whose chat is on that device, and
+returns the same turn identity and grant as a box claim. Every other endpoint
+(renew, checkpoint, progress socket, history, finalize, cancel, ports) is the
+box's, unchanged, because they are already scoped by the grant. A gate,
+`YTIMESY_LOCAL_DEVICES` (user ids or `*`), turns this on independently of
+`YTIMESY_BOX_TURN_USERS`.
+
+**Model access.** `TurnPorts.modelAccess` (already how a box reaches the
+model) is filled in by the desktop with the provider's own URL, the user's
+key from the keychain and a local `fetch`. `loadConnection` answers from the
+local route. Failover is off, as on a box.
+
+**Logins.** API keys (Anthropic, OpenAI, Google, OpenRouter, xAI) are pasted
+in Settings › This computer and kept in the keychain. Grok with an xAI key is
+an OpenAI-compatible connection to `api.x.ai`, as in the cloud. The ChatGPT
+plan (Codex) is signed in to from the app (`device-codex.ts`): the device-code
+flow the cloud uses, the login kept in the keychain as the `codex` entry (a
+page can never write it), refreshed by the runner and saved back. A Codex turn
+runs as a plan turn with the Codex runtime a box uses; its model access is
+this computer's login, and the model is chosen from the account's own catalog
+(the picker lists it). Nothing of a key or a login reaches ytimesy.
+
+**Workspace.** `LocalWorkspaceMachines` implements `WorkspaceMachines` over
+a folder: `exec` runs the command in the user's shell (bash or zsh on macOS
+and Linux, Git Bash on Windows), and file reads and writes go to disk. The
+local `deferredApiTurnWorkspace` makes the chat's worktree on its first turn:
+`git worktree add <repo>/../.ytimesy-worktrees/<name>-<chat> -b ytimesy/<slug>`.
+VM-only features (the cloud Desktop, published previews, VM forks) say they
+are cloud-only.
+
+**Windows.** Commands run in Git Bash (Git for Windows). The user's Python
+(the `py` launcher or `python`) is put behind a `python3` wrapper; there is no
+tmux, so the stand-in (`local-tmux-shim.ts`) runs each session through a small
+relay that feeds it what `send-keys` appends to an input file, asks Windows
+whether a session lives, and stops it with its whole process tree
+(`taskkill /T`). The runner's Python helpers start the stand-in through Python
+(`YTIMESY_TMUX_PY`). Checked on Windows by the desktop workflow
+(`local-windows.test.ts`); the relay itself also runs on Linux in the device
+tests (`YTIMESY_TMUX_RELAY=1`).
+
+**Turn commit.** As in the cloud, each completed turn is committed on the
+chat's branch, in the worktree. It is pushed only when the user asks, or when
+the chat moves to the cloud.
+
+**Move to the cloud.** Push the worktree's branch with the user's git, set
+`execution_place = 'cloud'`. The next turn runs on a VM that checks out that
+branch, with the same chat history.
+
+## Phases
+
+1. **API keys** (Anthropic, OpenAI, Google, OpenRouter) as local logins;
+   device pairing and claim; routing; worktrees and local tools; the composer's
+   *This computer* choice; move to the cloud. Verified end to end with the
+   real `runApiTurn`, the real box routes over the fake edge
+   (`turn-box-fake-edge.ts`), a real git worktree and a fake model server.
+2. **Logins on the computer:** Grok (an xAI key) and the ChatGPT plan (signed
+   in from the app) are done. Claude Code through the user's installed
+   `claude` CLI and its own login is next. Windows runs on Git Bash.
+
+## In the app
+
+- **Settings › This computer** (`src/features/local-devices/`): *Run chats
+  here* pairs the app (`pairLocalDeviceFn`, identity straight into the app's
+  keychain store), then model keys per provider and the folders chats may
+  work in. The identity lasts 30 days and is renewed while the app is open.
+  *Your computers* lists and removes paired computers.
+- **Composer**: with the app paired and a key saved, a new chat lists the
+  provider's models "on this computer" beside the cloud's, and a folder chip
+  picks where it works; the send carries `localPlace` and wakes the runner.
+  A local chat lists only local models; a cloud chat only cloud ones.
+- **Move to cloud** above a local chat's composer: the app pushes the chat's
+  branch with the user's git, then the chat's next turn runs on a VM.
+- Key and folder changes reach the running runner in place; pairing and
+  unpairing replace it, and a replaced runner finishes its turns first.
+
+## Going live
+
+1. Apply `supabase/migrations/20261121200000_local_devices.sql`.
+2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
+   the web Worker (the Worker signs device identities when pairing).
+3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.
+4. Optional `YTIMESY_DEVICE_EDGE_URL`; defaults to `https://edge.ytimesy.com`
+   when `APP_URL` is ytimesy.com.
+
+## Testing
+
+- `src/server/jobs/device-turn-e2e.test.ts`: a device turn through the real
+  `runApiTurn` and edge routes, with a real worktree and shell.
+- `src/server/adapters/local-devices.sql.test.ts`: the migration on PGlite.
+- `HARNESS_DRIVE=1 node --import tsx packages/desktop/harness/local-serve.mts`:
+  the real desktop app paired through the real settings section, its runner
+  worker claiming and running a turn against the fake edge's real routes and
+  a scripted model; `HARNESS_APP=<packaged binary>` runs a packaged build.
+- `xvfb-run -a node --import tsx scripts/desktop-preview.ts` (after
+  `YTIMESY_TARGET=cloudflare vite build` and `node packages/desktop/build.mjs`):
+  the desktop app against a local web Worker and an in-process edge over a
+  fresh database, with a scripted model. It checks, in the app: the one
+  privacy step, a local chat's turn in its worktree with this computer's key,
+  the agent's push to main refused and the push card clicked through (the
+  computer pushes), a writer helper run on the computer with its report
+  waking the chat, and Move to cloud. Screenshots go to `--shots`
+  (default `/tmp/desktop-preview`); `--try` only signs in for a person.
+  `YTIMESY_DEBUG_TOOL_ERRORS=1` (set there) logs a failed tool's raw error.
+
+## Cost
+
+A local step makes no model request to ytimesy. What it does send is a
+checkpoint (one Worker request) and progress over the turn's socket (Durable
+Object messages, coalesced): about half of a fleet box's two requests per
+step.
+
+## Not decided
+
+- Whether a local chat's history is also mirrored onto the computer (offline
+  reading).
+- Whether a device may run turns while its window is closed (a tray agent).

@@ -59,7 +59,7 @@ export type Discovery = {
 	/** The session to continue, and why it was picked. */
 	readonly continued: {
 		readonly candidate: Candidate;
-		readonly reason: "caller-session" | "caller-latest" | "latest";
+		readonly reason: "caller-session" | "caller-latest" | "latest" | "picked";
 	} | null;
 	readonly caller: CallingAgent | undefined;
 	/** The folder of the session to continue (its work tree root). */
@@ -115,14 +115,17 @@ function candidateFromRef(ref: SessionRef): Candidate {
 	};
 }
 
-export function discover(input: {
-	readonly cwd: string;
+/** A session the user picked by hand (the desktop app's list), not by folder. */
+export type PickedSession = { readonly tool: AgentTool; readonly id: string };
+
+/**
+ * Every session on this machine that records its folder and has messages,
+ * newest first as the readers return them; the rest are only counted.
+ */
+export function machineCandidates(input: {
 	readonly home: string;
-	readonly env: Record<string, string | undefined>;
-	readonly ancestors?: () => AgentTool[];
-	/** Whether node:sqlite works (default: detected); tests pin it. */
 	readonly sqlite?: boolean;
-}): Discovery {
+}) {
 	const machine = discoverAllSessions({
 		home: input.home,
 		...(input.sqlite === undefined ? {} : { sqlite: input.sqlite }),
@@ -150,12 +153,37 @@ export function discover(input: {
 			git,
 		});
 	}
+	return { all, withoutFolder, needsNewerNode: machine.needsNewerNode };
+}
+
+export function discover(input: {
+	readonly cwd: string;
+	readonly home: string;
+	readonly env: Record<string, string | undefined>;
+	readonly ancestors?: () => AgentTool[];
+	/** Whether node:sqlite works (default: detected); tests pin it. */
+	readonly sqlite?: boolean;
+	/** Continue this session instead of the one the folder or caller suggests. */
+	readonly session?: PickedSession;
+}): Discovery {
+	const { all, withoutFolder, needsNewerNode } = machineCandidates(input);
 	const root = resolveRepositoryRoot(input.cwd);
-	const selection = findSessionToImport(root, {
-		home: input.home,
-		env: input.env,
-		...(input.ancestors ? { ancestors: input.ancestors } : {}),
-	});
+	const picked = input.session
+		? all.find(
+				(candidate) =>
+					candidate.tool === input.session?.tool &&
+					candidate.id === input.session.id,
+			)
+		: undefined;
+	const selection = input.session
+		? picked
+			? { ref: picked.ref, caller: undefined, reason: "picked" as const }
+			: undefined
+		: findSessionToImport(root, {
+				home: input.home,
+				env: input.env,
+				...(input.ancestors ? { ancestors: input.ancestors } : {}),
+			});
 	const found = selection
 		? (all.find(
 				(candidate) =>
@@ -180,7 +208,7 @@ export function discover(input: {
 		folder,
 		all,
 		withoutFolder,
-		needsNewerNode: machine.needsNewerNode,
+		needsNewerNode,
 	};
 }
 

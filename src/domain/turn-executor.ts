@@ -1,7 +1,13 @@
 import { isDevelopmentEnvironment } from "./development-environment";
 import { TURN_BOX_HANDOFF_HISTORY_BYTES } from "./turn-box-protocol";
 
-export type TurnExecutor = "node" | "durable-object";
+/**
+ * Where a queued turn runs: a Node process (a turn runner box), its chat's
+ * Durable Object, or the user's own computer (`device`, a local chat:
+ * docs/local-execution.md). `device` is never configured: a chat placed on a
+ * device has all its turns routed there.
+ */
+export type TurnExecutor = "node" | "durable-object" | "device";
 
 export function configuredTurnExecutor(
 	value: string | undefined,
@@ -9,6 +15,24 @@ export function configuredTurnExecutor(
 	if (value === undefined || value === "node") return "node";
 	if (value === "durable-object") return value;
 	throw new Error("Invalid model turn executor selection.");
+}
+
+/**
+ * The users whose local chats may run on their own computers
+ * (YTIMESY_LOCAL_DEVICES: comma separated ids; "*" is everyone). Separate
+ * from the box flag: a device holds no fleet secret and runs only its user's
+ * turns.
+ */
+export function localDeviceUsers(value: string | undefined) {
+	return boxTurnUsers(value);
+}
+
+export function localDevicesEnabledFor(
+	userId: string,
+	value: string | undefined = process.env.YTIMESY_LOCAL_DEVICES,
+) {
+	const users = localDeviceUsers(value);
+	return users.has("*") || users.has(userId);
 }
 
 /** The users whose API turns may run on the turn runner boxes (comma separated ids; "*" is everyone). */

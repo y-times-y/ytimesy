@@ -8,6 +8,7 @@ export type SettingsSection =
 	| "memory"
 	| "github"
 	| "import"
+	| "computer"
 	| "project"
 	| "agents"
 	| "plugins"
@@ -27,6 +28,7 @@ export function settingsNavItems(): readonly {
 		{ id: "memory", label: "Memory" },
 		{ id: "github", label: "GitHub" },
 		{ id: "import", label: "Import" },
+		{ id: "computer", label: "This computer" },
 		{ id: "project", label: "Project" },
 		{ id: "agents", label: "Agents" },
 		{ id: "plugins", label: "Plugins" },
@@ -36,6 +38,14 @@ export function settingsNavItems(): readonly {
 		{ id: "archived", label: "Archived" },
 		{ id: "support", label: "Support" },
 	];
+}
+
+/** `?settings=import` (the desktop app's menu, shared links): the section to open. */
+export function settingsSectionFromSearch(
+	search: string,
+): SettingsSection | null {
+	const value = new URLSearchParams(search).get("settings");
+	return settingsNavItems().find((item) => item.id === value)?.id ?? null;
 }
 
 export function accountDisplayName(input: {

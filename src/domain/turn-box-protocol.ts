@@ -30,7 +30,21 @@ export const TURN_BOX_PATHS = {
 	socket: `${TURN_BOX_API_PREFIX}/socket`,
 	/** `${model}/<provider path>`: the model proxy (API-key connections only). */
 	model: `${TURN_BOX_API_PREFIX}/model`,
+	/**
+	 * A user's own computer (docs/local-execution.md), with its device
+	 * identity: claims only that user's turns routed to that device. The
+	 * claimed turn's grant then works with every path above.
+	 */
+	deviceClaim: `${TURN_BOX_API_PREFIX}/device/claim`,
+	deviceRegister: `${TURN_BOX_API_PREFIX}/device/register`,
 } as const;
+
+export const deviceRegisterRequest = z.object({
+	name: z.string().min(1).max(120).optional(),
+	platform: z.string().max(32).optional(),
+	version: z.string().max(64).optional(),
+	running: z.number().int().min(0).max(64).default(0),
+});
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
 export const TURN_BOX_MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -145,6 +159,17 @@ export const finalizeRequest = z.object({
 	 * GitHub and Freestyle credentials.
 	 */
 	publish: z.boolean().optional(),
+	/**
+	 * A computer's helper turn: its report for its lead, made on the computer
+	 * before the turn settled. The edge files it (and wakes the lead) once
+	 * the turn is settled in this state.
+	 */
+	report: z
+		.object({
+			summary: z.string().min(1).max(200_000),
+			eventType: z.enum(["completed", "failed"]),
+		})
+		.optional(),
 });
 export const finalizeResponse = z.object({
 	state: z.enum(["completed", "failed", "cancelled"]).nullable(),
@@ -329,6 +354,38 @@ export const boxPortArgs = {
 	sessionAncestors: z.object({}),
 	importedSessions: z.object({ projectId: portText }),
 	projectYMode: z.object({ projectId: portText }),
+	/**
+	 * A local chat's project secret values, for the computer running its turn
+	 * (docs/local-execution.md): kept in its memory, passed to its commands.
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceProjectSecrets: z.object({}),
+	/**
+	 * A push to the default branch the local guard refused
+	 * (local-git-guard.ts): recorded as the git proxy records one in the
+	 * cloud, for request_push_approval's card. Answers the recorded row.
+	 */
+	deviceRefusedPush: z.object({
+		owner: portText,
+		name: portText,
+		branch: portText,
+		oldId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+		newId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+	}),
+	/** request_push_approval posted its card in this chat. */
+	deviceMarkPushRequested: z.object({ requestId: z.uuid() }),
+	/**
+	 * save_project_secret in a local chat: a value the agent found on the
+	 * user's computer, saved to the turn's own project (or the account).
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceSaveSecret: z.object({
+		scope: z.enum(["project", "account"]),
+		name: portText,
+		kind: portText,
+		value: z.string().min(1).max(65_536),
+	}),
+	/** The highest revision of a canvas title in the turn's own chat. */
 	/** The connection WITHOUT its sealed credential. */
 	modelConnection: z.object({ id: portKey }),
 	/**
@@ -344,6 +401,11 @@ export const boxPortArgs = {
 	}),
 	/** Whether the account has a Codex sign-in the turn can use. */
 	codexAuth: z.object({}),
+	/**
+	 * Where a device's turn works (docs/local-execution.md): its chat's folder
+	 * on that device. Answered for device turns only.
+	 */
+	devicePlacement: z.object({}),
 	/**
 	 * Several subscription accounts of one provider (subscription-accounts.ts):
 	 * the edge puts the chat's pinned or Auto's account in use before a turn

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { DESKTOP_MARK_SCRIPT } from "#/domain/desktop-bridge";
 import { DIAGNOSTIC_BOOT_SCRIPT } from "#/features/app/diagnostic-switches";
 import {
 	refetchOnFocusUnlessPushed,
@@ -120,6 +121,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: FIRST_PAINT_SCRIPT }}
 					suppressHydrationWarning
+				/>
+				{/* In the desktop app, <html data-desktop> shows its controls from the first paint. */}
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: DESKTOP_MARK_SCRIPT }}
 				/>
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.

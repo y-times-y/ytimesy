@@ -188,6 +188,76 @@ export async function afterBoxTurnSettled(
 	if (!startAfterResponse(work)) await work();
 }
 
+/**
+ * After a computer's turn settled (a local chat, docs/local-execution.md):
+ * nothing is pushed or reported to the cloud project from here (the work is
+ * on the computer), but the chat goes on as in the cloud. A helper's report,
+ * made on the computer, is filed for its lead and wakes it; a lead's held
+ * helper reports are released; the chat's next queued message starts.
+ */
+export async function afterDeviceTurnSettled(
+	turn: ApiTurn,
+	input: {
+		readonly state: Settled;
+		readonly report?: {
+			readonly summary: string;
+			readonly eventType: "completed" | "failed";
+		};
+	},
+	deps: { readonly machines?: () => WorkspaceMachines } = {},
+) {
+	const work = async () => {
+		const owner = await ownerOf(turn);
+		if (!owner) return;
+		const run = async (label: string, step: () => Promise<unknown>) => {
+			try {
+				await step();
+			} catch (error) {
+				console.warn("A computer's turn's post-settle step failed.", {
+					label,
+					message: error instanceof Error ? error.message.slice(0, 200) : "?",
+				});
+			}
+		};
+		const { enqueueAgentTaskEvent } = await import("../jobs/queue");
+		await run("report", async () => {
+			const report = input.report;
+			if (!report || !owner.parentSessionId) return;
+			// Filed only in the state the turn settled in (a stop that raced the
+			// end is no report).
+			if (report.eventType !== input.state) return;
+			const { saveAgentTaskResultAndEvent } = await import(
+				"./agent-task-events"
+			);
+			const eventId = await saveAgentTaskResultAndEvent({
+				sessionId: turn.session_id,
+				turnId: turn.id,
+				eventType: report.eventType,
+				summary: report.summary,
+			});
+			if (eventId) await enqueueAgentTaskEvent(eventId);
+		});
+		await run("held", async () => {
+			if (owner.parentSessionId) return;
+			if (await releaseHeldAgentTaskEvents(owner.id))
+				await enqueueAgentTaskEvent();
+		});
+		const machines = deps.machines;
+		if (machines)
+			await run("queued", async () => {
+				const { startQueuedUserTurn } = await import(
+					"../services/queued-user-messages"
+				);
+				await startQueuedUserTurn(
+					machinesForAgentSession(machines(), owner),
+					turn.user_id,
+					turn.session_id,
+				);
+			});
+	};
+	if (!startAfterResponse(work)) await work();
+}
+
 /** Commits again (an empty commit is skipped) to get this turn's publish, then pushes and opens the pull request. */
 async function publishCommitted(
 	turn: ApiTurn,

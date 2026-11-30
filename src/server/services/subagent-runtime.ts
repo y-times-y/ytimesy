@@ -6,6 +6,7 @@ import {
 	checkerWrapUpLeadMs,
 	hasCheckerFinalNotice,
 } from "#/domain/checker-brief";
+import { isComputerWorkspace } from "#/domain/computer-workspace";
 import { WorkspaceId } from "#/domain/ids";
 import { sessionBilling } from "#/domain/model-pricing";
 import type { RoleModels } from "#/domain/role-models";
@@ -87,6 +88,7 @@ import {
 	type SidekickRoundChanges,
 	sidekickRoundChanges,
 } from "./sidekick-workspace";
+import type { SubagentToolDeps } from "./subagent-tools";
 import {
 	applyWriterPatchToParent,
 	transferWriterPatch,
@@ -241,12 +243,17 @@ export async function subagentReport(input: {
 	const role = session.agentRole;
 	if (!role) return input.text;
 	const now = input.now ?? Date.now();
-	const ancestors = await subagentAncestors(session.userId, session.id);
+	const ancestors = await (input.deps?.ancestors ?? subagentAncestors)(
+		session.userId,
+		session.id,
+	);
 	const root = ancestors.at(-1);
 	const tree = root
 		? subagentTree(
 				root.id,
-				(await loadSubagentTree(session.userId, root.id)).map((entry) =>
+				(
+					await (input.deps?.tree ?? loadSubagentTree)(session.userId, root.id)
+				).map((entry) =>
 					entry.id === session.id ? { ...entry, items: input.items } : entry,
 				),
 				now,
@@ -441,6 +448,10 @@ export function sidekickChangesBlock(
 /** What the sidekick functions touch outside themselves; tests pass fakes. */
 export type SidekickRuntimeDeps = {
 	readonly session?: typeof agentSessionMetadataForOwner;
+	/** The helper's parents, nearest first (a computer reads them through its edge). */
+	readonly ancestors?: SubagentToolDeps["ancestors"];
+	/** The lead's tree of helpers, for the report's label and spend. */
+	readonly tree?: SubagentToolDeps["tree"];
 	readonly transfer?: typeof transferWriterPatch;
 	readonly applyPatch?: typeof applyWriterPatchToParent;
 	readonly roundChanges?: typeof sidekickRoundChanges;
@@ -738,6 +749,8 @@ export async function teardownSubagentForks(
 		graceMinutes,
 	)) {
 		if (helperForkReleaseBlocker(fork, now, graceMinutes)) continue;
+		// A fork on the user's computer is the computer's to clean up.
+		if (isComputerWorkspace(fork.vmId)) continue;
 		try {
 			if (
 				!fork.fork.releasingAt &&

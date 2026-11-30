@@ -60,6 +60,7 @@ import {
 	machineStartOverloaded,
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
+import { inheritDevicePlacement } from "../adapters/local-devices";
 import { recordInterruption } from "../adapters/interruption-events";
 import { prewarmedMachine } from "../adapters/machine-prewarm";
 import {
@@ -327,6 +328,8 @@ export async function openAgentTask(input: {
 			access: input.access,
 		},
 	});
+	// A local chat's helper runs on the same computer (docs/local-execution.md).
+	await inheritDevicePlacement(input.userId, session.id, input.parentSessionId);
 	return session;
 }
 

@@ -1,0 +1,1106 @@
+/**
+ * The ytimesy desktop app: the ytimesy web app in its own window (the same
+ * pages, so cloud chats work exactly as on the web), plus what only an app on
+ * the user's computer can do, through `window.ytimesyDesktop`: list the
+ * coding-agent sessions on this computer and continue one in the cloud.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
+import {
+	app,
+	BrowserWindow,
+	clipboard,
+	dialog,
+	type IpcMainInvokeEvent,
+	ipcMain,
+	Menu,
+	type MenuItemConstructorOptions,
+	Notification,
+	nativeImage,
+	screen,
+	session,
+	shell,
+	Tray,
+	type WebContents,
+} from "electron";
+import { autoUpdater } from "electron-updater";
+import type { DesktopEventName } from "../../../src/domain/analytics.ts";
+import {
+	DESKTOP_USER_AGENT_PRODUCT,
+	type HandoffRequest,
+} from "../../../src/domain/desktop-bridge.ts";
+import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
+import {
+	type BrowserSignInResult,
+	browserSignInProvider,
+	exchangeRequest,
+	isBrowserSignInStart,
+	returnToOf,
+	startBrowserSignIn,
+} from "./browser-sign-in.ts";
+import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { crashPlan } from "./crash-recovery.ts";
+import { diagnosticsText } from "./diagnostics.ts";
+import { startLocalChats, systemKeychain } from "./local/host.ts";
+import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
+import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
+import {
+	allowedAppOrigin,
+	appOriginFrom,
+	classifyNavigation,
+	deepLinkTarget,
+} from "./navigation.ts";
+import {
+	type Preferences,
+	readPreferences,
+	writePreferences,
+} from "./preferences.ts";
+import { fixShellPath } from "./shell-path.ts";
+import { quitQuestion, trayMenuTemplate } from "./tray.ts";
+import {
+	failingVersion,
+	HEALTHY_AFTER_MS,
+	recordHealthy,
+	recordStart,
+	releasePage,
+} from "./update-health.ts";
+import {
+	startUpdates,
+	type UpdateChannel,
+	updateMenuLabel,
+	updatesEnabled,
+} from "./updates.ts";
+import {
+	fitToWorkArea,
+	keepOnScreen,
+	readWindowState,
+	visibleOn,
+	type WindowState,
+	writeWindowState,
+} from "./window-state.ts";
+
+const DEFAULT_APP_URL = "https://ytimesy.com";
+const PROTOCOL = "ytimesy";
+
+/** `--app-url=…`, then YTIMESY_APP_URL, then ytimesy.com. */
+function configuredOrigin() {
+	const flag = process.argv
+		.find((value) => value.startsWith("--app-url="))
+		?.slice("--app-url=".length);
+	for (const candidate of [flag, process.env.YTIMESY_APP_URL]) {
+		const origin = appOriginFrom(candidate);
+		// A shipped app shows only ytimesy (or a server on this computer).
+		if (origin && allowedAppOrigin(origin, app.isPackaged)) return origin;
+	}
+	return DEFAULT_APP_URL;
+}
+
+const APP_ORIGIN = configuredOrigin();
+const APP_VERSION = app.getVersion();
+const USER_DATA = app.getPath("userData");
+let preferences: Preferences = readPreferences(USER_DATA);
+function setPreferences(change: Partial<Preferences>) {
+	preferences = writePreferences(USER_DATA, change);
+	refreshChrome();
+}
+/** Started by the login item: the tray only, until the person opens a window. */
+const HIDDEN_START = startedHidden(
+	process.argv,
+	process.platform === "darwin" &&
+		preferences.launchAtLogin &&
+		app.getLoginItemSettings().wasOpenedAtLogin,
+);
+/** The person chose Quit (or an update installs): windows close for real. */
+let quitting = false;
+
+// ---- one app, many windows -------------------------------------------------
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+if (process.defaultApp && process.argv[1])
+	app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [
+		path.resolve(process.argv[1]),
+	]);
+else app.setAsDefaultProtocolClient(PROTOCOL);
+
+function openDeepLink(link: string) {
+	const target = deepLinkTarget(link, APP_ORIGIN);
+	if (!target) return;
+	const window = BrowserWindow.getAllWindows()[0];
+	if (window) {
+		void window.loadURL(target);
+		focus(window);
+	} else createWindow(target);
+}
+
+function focus(window: BrowserWindow) {
+	if (window.isMinimized()) window.restore();
+	window.show();
+	window.focus();
+}
+
+app.on("second-instance", (_event, argv) => {
+	const link = argv.find((value) => value.startsWith(`${PROTOCOL}:`));
+	if (link) return openDeepLink(link);
+	showWindow();
+});
+
+// macOS hands links over before or after the app is ready.
+let pendingLink: string | null = null;
+app.on("open-url", (event, link) => {
+	event.preventDefault();
+	if (app.isReady()) openDeepLink(link);
+	else pendingLink = link;
+});
+
+// ---- what the app reports ---------------------------------------------------
+
+/**
+ * Events the app itself saw, kept until an app page listens (onAppEvent) and
+ * then handed to it: the page sends them to analytics under the user's
+ * consent. The app has no tracker of its own. Bounded, oldest dropped.
+ */
+const pendingAppEvents: DesktopEventName[] = [];
+/** The same names, kept for diagnostics (no content: names only). */
+const recentAppEvents: DesktopEventName[] = [];
+/** App pages listening now (onAppEvent): they get each event as it happens. */
+const appEventListeners = new Set<WebContents>();
+function reportAppEvent(name: DesktopEventName) {
+	const live = [...appEventListeners].filter(
+		(contents) =>
+			!contents.isDestroyed() &&
+			appOriginFrom(contents.getURL()) === APP_ORIGIN,
+	);
+	for (const contents of live) contents.send(CHANNELS.appEvent, name);
+	if (live.length === 0) {
+		pendingAppEvents.push(name);
+		if (pendingAppEvents.length > 50) pendingAppEvents.shift();
+	}
+	recentAppEvents.push(name);
+	if (recentAppEvents.length > 20) recentAppEvents.shift();
+}
+
+// ---- the window ------------------------------------------------------------
+
+/**
+ * The page shown when ytimesy cannot be reached. It tries again by itself on
+ * the web app's own reconnect schedule (hub-link.ts: 1, 2, 4 … 30 s with
+ * jitter), at once when the computer comes back online, or on Try again.
+ */
+function offlinePage(target: string, attempt: number) {
+	// pathToFileURL: a plain `file://` + path breaks on Windows drive letters.
+	const url = pathToFileURL(path.join(__dirname, "offline.html"));
+	url.searchParams.set("target", target);
+	url.searchParams.set("retryMs", String(reconnectDelayMs(attempt, true)));
+	return url.toString();
+}
+
+/** Recent renderer exits (reason and code only), for the crash dialog and diagnostics. */
+const crashes: { at: number; reason: string; exitCode: number }[] = [];
+
+function diagnostics() {
+	return diagnosticsText({
+		appVersion: APP_VERSION,
+		versions: process.versions,
+		platform: process.platform,
+		osRelease: os.release(),
+		arch: process.arch,
+		locale: app.getLocale(),
+		packaged: app.isPackaged,
+		uptimeSeconds: process.uptime(),
+		updateChannel: preferences.updateChannel,
+		updateState: updates?.state().kind ?? "off",
+		local: local?.state() ?? null,
+		events: recentAppEvents,
+		crashes,
+		keychain: systemKeychain(),
+	});
+}
+
+function copyDiagnostics() {
+	clipboard.writeText(diagnostics());
+	notify(
+		"Diagnostics copied",
+		"Paste them into your message to ytimesy support.",
+	);
+}
+
+async function saveDiagnostics() {
+	const window = current();
+	const options = {
+		title: "Save diagnostics",
+		defaultPath: path.join(app.getPath("downloads"), "ytimesy-diagnostics.txt"),
+	};
+	const picked = await (window
+		? dialog.showSaveDialog(window, options)
+		: dialog.showSaveDialog(options));
+	if (picked.canceled || !picked.filePath) return;
+	fs.writeFileSync(picked.filePath, diagnostics());
+}
+
+/** A small system notification from the app itself (not a page's). */
+function notify(title: string, body: string) {
+	if (!Notification.isSupported()) return;
+	new Notification({ title, body, silent: true }).show();
+}
+
+/** A page that keeps crashing: a calm question instead of a reload loop (crash-recovery.ts). */
+async function pageCrashed(
+	window: BrowserWindow,
+	reason: string,
+	exitCode: number,
+) {
+	const now = Date.now();
+	crashes.push({ at: now, reason, exitCode });
+	if (crashes.length > 20) crashes.shift();
+	const plan = crashPlan(crashes, now);
+	if (plan.action === "reload") {
+		window.webContents.reload();
+		return;
+	}
+	const { response } = await dialog.showMessageBox(window, {
+		type: "warning",
+		message: plan.message,
+		detail: plan.detail,
+		// After a memory crash reloading the same page would only repeat it.
+		buttons: plan.memory
+			? ["Open Home", "Reload This Page", "Copy Diagnostics", "Quit"]
+			: ["Reload", "Open Home", "Copy Diagnostics", "Quit"],
+		defaultId: 0,
+		cancelId: 0,
+		noLink: true,
+	});
+	const choice = plan.memory
+		? (["home", "reload", "copy", "quit"] as const)[response]
+		: (["reload", "home", "copy", "quit"] as const)[response];
+	if (choice === "quit") return app.quit();
+	if (choice === "copy") copyDiagnostics();
+	if (window.isDestroyed()) return;
+	if (choice === "home") void window.loadURL(APP_ORIGIN);
+	else window.webContents.reload();
+}
+
+// ---- GitHub and Google sign-in in the browser (browser-sign-in.ts) ----------
+
+function signInWaitPage(input: {
+	readonly provider: string;
+	readonly start?: string;
+	readonly error?: string;
+}) {
+	const url = pathToFileURL(path.join(__dirname, "sign-in-wait.html"));
+	url.searchParams.set("provider", input.provider);
+	url.searchParams.set("back", new URL("/auth/sign-in", APP_ORIGIN).toString());
+	if (input.start) url.searchParams.set("start", input.start);
+	if (input.error) url.searchParams.set("error", input.error);
+	return url.toString();
+}
+
+const onSignInWaitPage = (window: BrowserWindow) =>
+	window.webContents.getURL().includes("sign-in-wait.html");
+
+let pendingSignIn: { cancel(): void } | null = null;
+
+/** The window's sign-in page started GitHub's or Google's: finish it in the browser. */
+async function signInWithBrowser(
+	window: BrowserWindow,
+	provider: "github" | "google",
+	returnTo: string,
+) {
+	pendingSignIn?.cancel();
+	const settle = (result: BrowserSignInResult) => {
+		if (window.isDestroyed()) return;
+		if (result.kind === "code") {
+			const exchange = exchangeRequest(APP_ORIGIN, result);
+			void window.loadURL(exchange.url, {
+				extraHeaders: exchange.extraHeaders,
+			});
+			focus(window);
+			return;
+		}
+		// Replaced by a newer sign-in, or the person already went elsewhere.
+		if (result.reason === "cancelled" || !onSignInWaitPage(window)) return;
+		void window.loadURL(signInWaitPage({ provider, error: result.reason }));
+		focus(window);
+	};
+	try {
+		const started = await startBrowserSignIn({
+			appOrigin: APP_ORIGIN,
+			provider,
+			returnTo,
+			openExternal: (url) => shell.openExternal(url),
+			onResult: settle,
+		});
+		pendingSignIn = started;
+		void window.loadURL(signInWaitPage({ provider, start: started.startUrl }));
+	} catch {
+		void window.loadURL(signInWaitPage({ provider, error: "unavailable" }));
+	}
+}
+
+function rememberState(window: BrowserWindow) {
+	const save = () => {
+		if (window.isDestroyed()) return;
+		const bounds = window.getNormalBounds();
+		const state: WindowState = {
+			x: bounds.x,
+			y: bounds.y,
+			width: bounds.width,
+			height: bounds.height,
+			maximized: window.isMaximized(),
+		};
+		writeWindowState(app.getPath("userData"), state);
+	};
+	window.on("close", save);
+}
+
+/** Puts a window back where its title bar can be grabbed (keepOnScreen). */
+function keepWindowOnScreen(window: BrowserWindow) {
+	if (
+		window.isDestroyed() ||
+		window.isMaximized() ||
+		window.isFullScreen() ||
+		window.isMinimized()
+	)
+		return;
+	const next = keepOnScreen(
+		window.getBounds(),
+		screen.getAllDisplays().map((display) => display.workArea),
+	);
+	if (next) window.setBounds(next);
+}
+
+/** After the displays change, and after any resize or move settles. */
+function guardWindowPlacement(window: BrowserWindow) {
+	let timer: NodeJS.Timeout | undefined;
+	// Settled, not during a drag: the person may pass over an edge on purpose.
+	const later = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => keepWindowOnScreen(window), 400);
+	};
+	window.on("resize", later);
+	// "move", not "moved": "moved" fires only on macOS and Windows.
+	window.on("move", later);
+	window.on("closed", () => clearTimeout(timer));
+}
+
+/** Closing the last window keeps the app in the tray (local chats keep running). */
+function hidesOnClose() {
+	return (
+		process.platform !== "darwin" &&
+		!quitting &&
+		tray !== null &&
+		preferences.keepRunningInTray &&
+		Boolean(local?.state().paired) &&
+		BrowserWindow.getAllWindows().filter((window) => window.isVisible())
+			.length <= 1
+	);
+}
+
+/** A finished or waiting chat while the window is away: the Dock badge or the taskbar. */
+function markAttention(window: BrowserWindow, title: string) {
+	// The web app's unseen mark (turn-finish-alerts.ts: "● ").
+	const unseen = title.startsWith("● ");
+	if (unseen && window.isFocused()) return;
+	if (process.platform === "darwin") app.dock?.setBadge(unseen ? "•" : "");
+	else window.flashFrame(unseen);
+}
+
+/** Whether the window holds a ytimesy session (Better Auth's session cookie). */
+async function signedIn() {
+	const cookies = await session.defaultSession.cookies
+		.get({ url: APP_ORIGIN })
+		.catch(() => []);
+	return cookies.some((cookie) => cookie.name.endsWith("session_token"));
+}
+
+/** After signing in the first time: Settings › This computer, once. */
+async function maybeFirstRun(window: BrowserWindow) {
+	if (preferences.firstRunDone || local?.state().paired) return;
+	if (!(await signedIn()) || window.isDestroyed()) return;
+	let url: URL;
+	try {
+		url = new URL(window.webContents.getURL());
+	} catch {
+		return;
+	}
+	if (url.origin !== APP_ORIGIN) return;
+	// Only on the plain home page: never instead of a page the person was
+	// going to (a sign-in's return path, a link), nor during onboarding.
+	if (url.pathname !== "/" || url.search) return;
+	setPreferences({ firstRunDone: true });
+	void window.loadURL(new URL("/?settings=computer", APP_ORIGIN).toString());
+}
+
+function createWindow(target = APP_ORIGIN, show = true) {
+	const saved = readWindowState(app.getPath("userData"));
+	const placed = visibleOn(
+		saved,
+		screen.getAllDisplays().map((display) => display.workArea),
+	);
+	// A second window opens beside the first, not on top of it.
+	const others = BrowserWindow.getAllWindows().length;
+	const area = (
+		placed && saved.x !== undefined && saved.y !== undefined
+			? screen.getDisplayNearestPoint({ x: saved.x, y: saved.y })
+			: screen.getPrimaryDisplay()
+	).workArea;
+	const size = fitToWorkArea(saved, area);
+	const window = new BrowserWindow({
+		width: size.width,
+		height: size.height,
+		...(placed && !others ? { x: saved.x, y: saved.y } : { center: true }),
+		minWidth: 480,
+		minHeight: 400,
+		title: "ytimesy",
+		backgroundColor: "#0b0b0c",
+		show: false,
+		autoHideMenuBar: process.platform !== "darwin",
+		webPreferences: {
+			preload: path.join(__dirname, "preload.cjs"),
+			contextIsolation: true,
+			sandbox: true,
+			nodeIntegration: false,
+			webSecurity: true,
+			spellcheck: true,
+			// A chat runs for hours while its window is behind others or
+			// minimised. Chromium's background throttling would hold its timers
+			// to one wake-up a minute (measured: 155 of 420 one-second timers
+			// in 7 hidden minutes), so pings, reconnects and progress stall and
+			// the live connection is dropped. window-lint.test.ts keeps it off.
+			backgroundThrottling: false,
+			additionalArguments: [
+				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
+				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
+			],
+		},
+	});
+	if (saved.maximized && !others && show) window.maximize();
+	window.once("ready-to-show", () => {
+		if (show) window.show();
+	});
+	rememberState(window);
+	guardWindowPlacement(window);
+	window.on("close", (event) => {
+		if (!hidesOnClose()) return;
+		event.preventDefault();
+		window.hide();
+		if (!preferences.trayNoticeShown) {
+			setPreferences({ trayNoticeShown: true });
+			notify(
+				"ytimesy is still running",
+				"Local chats keep working on this computer. Open ytimesy from the tray icon, or quit it there.",
+			);
+		}
+	});
+	window.on("focus", () => markAttention(window, ""));
+	window.webContents.on("page-title-updated", (_event, title) =>
+		markAttention(window, title),
+	);
+	// The main frame failed to load (offline, DNS, server down): say so, and
+	// retry on the web app's schedule.
+	let failedLoads = 0;
+	window.webContents.on(
+		"did-fail-load",
+		(_event, code, _description, url, isMainFrame) => {
+			// -3 is an aborted load (a new navigation replaced it).
+			if (!isMainFrame || code === -3) return;
+			if (url.startsWith("file:")) return;
+			reportAppEvent("offline_shown");
+			void window.loadURL(offlinePage(url || APP_ORIGIN, failedLoads++));
+		},
+	);
+	window.webContents.on("did-finish-load", () => {
+		if (window.webContents.getURL().startsWith(APP_ORIGIN)) {
+			failedLoads = 0;
+			void maybeFirstRun(window);
+		}
+	});
+	window.webContents.on(
+		"did-navigate-in-page",
+		() => void maybeFirstRun(window),
+	);
+	// A crashed page (out of memory, a renderer bug) comes back on its own;
+	// one that keeps crashing asks first (pageCrashed).
+	window.webContents.on("render-process-gone", (_event, details) => {
+		if (details.reason === "clean-exit") return;
+		reportAppEvent("page_crashed");
+		if (!window.isDestroyed())
+			void pageCrashed(window, details.reason, details.exitCode);
+	});
+	void window.loadURL(target);
+	return window;
+}
+
+/** Links and new windows, for every page this app shows. */
+function guardContents(contents: WebContents) {
+	/** Sign-in pages in the browser instead (browser-sign-in.ts); true when handled. */
+	const toBrowser = (url: string) => {
+		if (isBrowserSignInStart(url, APP_ORIGIN)) {
+			void shell.openExternal(url);
+			return true;
+		}
+		const from = contents.getURL();
+		const provider = browserSignInProvider(url, from, APP_ORIGIN);
+		const window = BrowserWindow.fromWebContents(contents);
+		if (!provider || !window) return false;
+		void signInWithBrowser(window, provider, returnToOf(from));
+		return true;
+	};
+	contents.on("will-navigate", (event, url) => {
+		if (toBrowser(url)) return event.preventDefault();
+		const kind = classifyNavigation(url, APP_ORIGIN);
+		if (kind === "app" || kind === "sign-in") return;
+		// The offline page's Retry goes to the app (classified "app" above).
+		event.preventDefault();
+		if (kind === "external") void shell.openExternal(url);
+	});
+	// Redirects (sign-in back to the app) follow the same rule.
+	contents.on("will-redirect", (event, url) => {
+		if (toBrowser(url)) return event.preventDefault();
+		const kind = classifyNavigation(url, APP_ORIGIN);
+		if (kind === "app" || kind === "sign-in") return;
+		event.preventDefault();
+		if (kind === "external") void shell.openExternal(url);
+	});
+	contents.setWindowOpenHandler(({ url }) => {
+		if (toBrowser(url)) return { action: "deny" };
+		const kind = classifyNavigation(url, APP_ORIGIN);
+		if (kind === "app") {
+			createWindow(url);
+			return { action: "deny" };
+		}
+		if (kind !== "block") void shell.openExternal(url);
+		return { action: "deny" };
+	});
+	contents.on("will-attach-webview", (event) => event.preventDefault());
+}
+
+app.on("web-contents-created", (_event, contents) => guardContents(contents));
+
+/** Notifications, clipboard writes and fullscreen for ytimesy; nothing else, for nobody else. */
+const ALLOWED_PERMISSIONS = new Set([
+	"notifications",
+	"clipboard-sanitized-write",
+	"fullscreen",
+]);
+
+function allowPermission(permission: string, origin: string | undefined) {
+	return (
+		origin !== undefined &&
+		appOriginFrom(origin) === APP_ORIGIN &&
+		ALLOWED_PERMISSIONS.has(permission)
+	);
+}
+
+// ---- the local bridge ------------------------------------------------------
+
+/** Only the app's own pages may use the bridge (the preload checks too). */
+function fromApp(event: IpcMainInvokeEvent) {
+	const url = event.senderFrame?.url;
+	if (!url || appOriginFrom(url) !== APP_ORIGIN)
+		throw new Error("Not available on this page.");
+}
+
+function runWorker(job: WorkerJob, onProgress?: (line: string) => void) {
+	return new Promise<unknown>((resolve, reject) => {
+		const worker = new Worker(path.join(__dirname, "local-worker.cjs"), {
+			workerData: job,
+		});
+		let settled = false;
+		worker.on("message", (message: WorkerMessage) => {
+			if (message.type === "progress") onProgress?.(message.line);
+			else if (message.type === "result") {
+				settled = true;
+				resolve(message.result);
+			} else {
+				settled = true;
+				reject(new Error(message.error));
+			}
+		});
+		worker.on("error", (error) => {
+			settled = true;
+			reject(error);
+		});
+		worker.on("exit", (code) => {
+			if (!settled)
+				reject(new Error(`The local reader stopped (exit ${code}).`));
+		});
+	});
+}
+
+function validRequest(value: unknown): HandoffRequest {
+	const request = value as HandoffRequest;
+	if (
+		typeof request?.code !== "string" ||
+		typeof request.session?.tool !== "string" ||
+		typeof request.session?.id !== "string" ||
+		typeof request.choices !== "object" ||
+		request.choices === null
+	)
+		throw new Error("Invalid hand-off request.");
+	return {
+		code: request.code,
+		session: { tool: request.session.tool, id: request.session.id },
+		choices: {
+			pushUntracked: request.choices.pushUntracked === true,
+			allowPublic: request.choices.allowPublic === true,
+			secretNames: Array.isArray(request.choices.secretNames)
+				? request.choices.secretNames.filter(
+						(name): name is string => typeof name === "string",
+					)
+				: [],
+			...(typeof request.choices.createRepository === "string" &&
+			request.choices.createRepository
+				? { createRepository: request.choices.createRepository }
+				: {}),
+		},
+	};
+}
+
+function registerBridge() {
+	const job = { api: APP_ORIGIN, version: APP_VERSION };
+	ipcMain.on(CHANNELS.appEvent, (event) => {
+		const url = event.senderFrame?.url;
+		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
+		const contents = event.sender;
+		if (!appEventListeners.has(contents)) {
+			appEventListeners.add(contents);
+			// A new page subscribes again; a closed one is gone.
+			const forget = () => appEventListeners.delete(contents);
+			contents.once("did-navigate", forget);
+			contents.once("destroyed", forget);
+		}
+		for (const name of pendingAppEvents.splice(0))
+			contents.send(CHANNELS.appEvent, name);
+	});
+	ipcMain.on(CHANNELS.focusWindow, (event) => {
+		const url = event.senderFrame?.url;
+		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
+		const window = BrowserWindow.fromWebContents(event.sender);
+		if (window) focus(window);
+	});
+	ipcMain.handle(CHANNELS.listSessions, (event) => {
+		fromApp(event);
+		return runWorker({ ...job, kind: "list" });
+	});
+	for (const [channel, kind] of [
+		[CHANNELS.planHandoff, "plan"],
+		[CHANNELS.runHandoff, "run"],
+	] as const)
+		ipcMain.handle(channel, (event, value: unknown) => {
+			fromApp(event);
+			const sender = event.sender;
+			return runWorker(
+				{ ...job, kind, request: validRequest(value) },
+				(line) => {
+					if (!sender.isDestroyed())
+						sender.send(CHANNELS.handoffProgress, line);
+				},
+			);
+		});
+	ipcMain.handle(CHANNELS.cancelHandoff, (event, code: unknown) => {
+		fromApp(event);
+		if (typeof code !== "string") throw new Error("Invalid code.");
+		return runWorker({
+			...job,
+			kind: "cancel",
+			request: {
+				code,
+				// Cancel needs only the code; the session is not read.
+				session: { tool: "claude", id: "" },
+				choices: { pushUntracked: false, allowPublic: false, secretNames: [] },
+			},
+		});
+	});
+}
+
+// ---- the menu --------------------------------------------------------------
+
+function current() {
+	return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+}
+
+function openInApp(pathAndQuery: string) {
+	const target = new URL(pathAndQuery, APP_ORIGIN).toString();
+	const window = current();
+	if (window) {
+		void window.loadURL(target);
+		focus(window);
+	} else createWindow(target);
+}
+
+/** YTIMESY_UPDATE_URL, when it is this computer or a ytimesy host. */
+function updateFeedOverride() {
+	const origin = appOriginFrom(process.env.YTIMESY_UPDATE_URL);
+	return origin && allowedAppOrigin(origin, true)
+		? process.env.YTIMESY_UPDATE_URL
+		: null;
+}
+
+/** Auto-update (updates.ts); null where this run does not update itself. */
+let updates: ReturnType<typeof startUpdates> | null = null;
+
+function buildMenu() {
+	const mac = process.platform === "darwin";
+	const update = updates?.state();
+	const template: MenuItemConstructorOptions[] = [
+		...(mac ? [{ role: "appMenu" as const }] : []),
+		{
+			label: "File",
+			submenu: [
+				{
+					label: "New Window",
+					accelerator: "CmdOrCtrl+N",
+					click: () => createWindow(),
+				},
+				{
+					label: "Settings…",
+					accelerator: "CmdOrCtrl+,",
+					click: () => openInApp("/?settings=account"),
+				},
+				{
+					label: "This Computer…",
+					click: () => openInApp("/?settings=computer"),
+				},
+				{
+					label: "Continue a Local Session…",
+					accelerator: "CmdOrCtrl+Shift+L",
+					click: () => openInApp("/?settings=import"),
+				},
+				{ type: "separator" },
+				{
+					label: "Launch at Login",
+					type: "checkbox",
+					checked: preferences.launchAtLogin,
+					click: (item) => changeLaunchAtLogin(item.checked),
+				},
+				...(updates && update
+					? [
+							{ type: "separator" as const },
+							{
+								label: updateMenuLabel(update),
+								enabled:
+									update.kind !== "checking" && update.kind !== "downloading",
+								click: () => updates?.menuAction(),
+							},
+						]
+					: []),
+				{ type: "separator" },
+				mac
+					? { role: "close" }
+					: {
+							label: "Quit ytimesy",
+							accelerator: "Ctrl+Q",
+							click: () => quit(),
+						},
+			],
+		},
+		{ role: "editMenu" },
+		{
+			label: "View",
+			submenu: [
+				{ role: "reload" },
+				{ role: "forceReload" },
+				{ role: "toggleDevTools" },
+				{ type: "separator" },
+				{ role: "resetZoom" },
+				{ role: "zoomIn" },
+				{ role: "zoomOut" },
+				{ type: "separator" },
+				{ role: "togglefullscreen" },
+			],
+		},
+		{
+			label: "Go",
+			submenu: [
+				{
+					label: "Back",
+					accelerator: mac ? "Cmd+[" : "Alt+Left",
+					click: () => current()?.webContents.navigationHistory.goBack(),
+				},
+				{
+					label: "Forward",
+					accelerator: mac ? "Cmd+]" : "Alt+Right",
+					click: () => current()?.webContents.navigationHistory.goForward(),
+				},
+				{
+					label: "Home",
+					accelerator: "CmdOrCtrl+Shift+H",
+					click: () => openInApp("/"),
+				},
+			],
+		},
+		{ role: "windowMenu" },
+		{
+			role: "help",
+			submenu: [
+				...(updates
+					? [
+							{
+								label: "Updates",
+								submenu: (["stable", "beta"] as const).map((channel) => ({
+									label:
+										channel === "stable" ? "Stable" : "Beta (early versions)",
+									type: "radio" as const,
+									checked: preferences.updateChannel === channel,
+									click: () => changeUpdateChannel(channel),
+								})),
+							},
+							{ type: "separator" as const },
+						]
+					: []),
+				{
+					label: "ytimesy Website",
+					click: () => void shell.openExternal(APP_ORIGIN),
+				},
+				{
+					label: "Report an Issue",
+					click: () =>
+						void shell.openExternal(
+							"https://github.com/y-times-y/ytimesy/issues/new",
+						),
+				},
+				{ type: "separator" },
+				{ label: "Copy Diagnostics", click: () => copyDiagnostics() },
+				{ label: "Save Diagnostics…", click: () => void saveDiagnostics() },
+			],
+		},
+	];
+	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---- start -----------------------------------------------------------------
+
+app.on("window-all-closed", () => {
+	if (process.platform !== "darwin") app.quit();
+});
+
+app.on("activate", () => showWindow());
+
+/** The window again (from the tray, the Dock, a second start), or a new one. */
+function showWindow() {
+	const window = BrowserWindow.getAllWindows()[0];
+	if (window) focus(window);
+	else createWindow();
+}
+
+/** Quit, after asking when local chats are running here. */
+function quit() {
+	app.quit();
+}
+
+// Every way of quitting (the menu, the tray, an update's restart, the OS)
+// asks first while a local chat runs on this computer.
+app.on("before-quit", (event) => {
+	if (quitting) return;
+	const question = quitQuestion(local?.state() ?? null);
+	if (question) {
+		const window = current();
+		const options = {
+			type: "warning" as const,
+			message: question.message,
+			detail: question.detail,
+			buttons: ["Keep Running", "Quit Anyway"],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+		};
+		const answer = window
+			? dialog.showMessageBoxSync(window, options)
+			: dialog.showMessageBoxSync(options);
+		if (answer !== 1) {
+			event.preventDefault();
+			return;
+		}
+	}
+	quitting = true;
+	local?.stop();
+});
+
+function changeUpdateChannel(channel: UpdateChannel) {
+	if (preferences.updateChannel === channel) return;
+	setPreferences({ updateChannel: channel });
+	updates?.setChannel(channel);
+}
+
+/**
+ * Rollback (update-health.ts): this start is counted, a start that stays up
+ * a minute marks the version good, and a version that keeps failing to start
+ * checks the feed at once (a rolled-back channel goes back by itself) and
+ * offers the last good version's installer.
+ */
+function guardUpdateHealth() {
+	const health = recordStart(USER_DATA, APP_VERSION);
+	setTimeout(() => {
+		const working = BrowserWindow.getAllWindows().some(
+			(window) => !window.webContents.isCrashed(),
+		);
+		if (working) recordHealthy(USER_DATA, APP_VERSION);
+	}, HEALTHY_AFTER_MS).unref();
+	const failing = failingVersion(health);
+	if (!failing) return;
+	reportAppEvent("update_failed");
+	updates?.checkNow();
+	void dialog
+		.showMessageBox({
+			type: "warning",
+			message: `ytimesy ${failing.failing} isn't starting properly`,
+			detail: `The version before it (${failing.lastGood}) worked on this computer. ytimesy is looking for a fixed version now; you can also download ${failing.lastGood} again.`,
+			buttons: [`Download ${failing.lastGood}`, "Keep This Version"],
+			defaultId: 0,
+			cancelId: 1,
+			noLink: true,
+		})
+		.then(({ response }) => {
+			if (response === 0)
+				void shell.openExternal(releasePage(failing.lastGood));
+		});
+}
+
+function changeLaunchAtLogin(enabled: boolean) {
+	try {
+		setLaunchAtLogin({
+			enabled,
+			platform: process.platform,
+			env: process.env,
+			home: os.homedir(),
+			execPath: process.execPath,
+			setLoginItemSettings: (settings) => app.setLoginItemSettings(settings),
+		});
+		setPreferences({ launchAtLogin: enabled });
+	} catch {
+		notify("Launch at login could not be changed", "Try again from the menu.");
+		refreshChrome();
+	}
+}
+
+// ---- the tray or menu bar icon (tray.ts) -----------------------------------
+
+let tray: Tray | null = null;
+
+function createTray() {
+	const icon = nativeImage
+		.createFromPath(path.join(__dirname, "tray.png"))
+		.resize({ width: process.platform === "darwin" ? 18 : 22 });
+	try {
+		tray = new Tray(icon);
+	} catch {
+		// A Linux desktop without a tray: the window and its menu still work.
+		tray = null;
+		return;
+	}
+	tray.setToolTip("ytimesy");
+	// Windows and Linux open the window on a click; the menu is on right-click.
+	tray.on("click", () => {
+		if (process.platform !== "darwin") showWindow();
+	});
+	refreshChrome();
+}
+
+/** The tray's and the app menu's states, after anything they show changed. */
+function refreshChrome() {
+	if (tray) {
+		const update = updates?.state();
+		tray.setContextMenu(
+			Menu.buildFromTemplate(
+				trayMenuTemplate(
+					{
+						local: local?.state() ?? null,
+						launchAtLogin: preferences.launchAtLogin,
+						keepRunningInTray: preferences.keepRunningInTray,
+						platform: process.platform,
+						updateLabel: update ? updateMenuLabel(update) : null,
+					},
+					{
+						open: showWindow,
+						openComputerSettings: () => openInApp("/?settings=computer"),
+						setLaunchAtLogin: changeLaunchAtLogin,
+						setKeepRunningInTray: (enabled) =>
+							setPreferences({ keepRunningInTray: enabled }),
+						update: () => updates?.menuAction(),
+						quit,
+					},
+				),
+			),
+		);
+	}
+	if (app.isReady()) buildMenu();
+}
+
+let local: ReturnType<typeof startLocalChats> | null = null;
+
+void app.whenReady().then(() => {
+	// A monitor unplugged or rescaled: every window stays reachable.
+	const recheck = () => {
+		for (const window of BrowserWindow.getAllWindows())
+			keepWindowOnScreen(window);
+	};
+	screen.on("display-removed", recheck);
+	screen.on("display-metrics-changed", recheck);
+	// git and gh as the user's terminal finds them (the hand-off pushes with them).
+	fixShellPath();
+	app.userAgentFallback = `${app.userAgentFallback} ${DESKTOP_USER_AGENT_PRODUCT}/${APP_VERSION}`;
+	session.defaultSession.setPermissionRequestHandler(
+		(contents, permission, callback, details) =>
+			callback(
+				allowPermission(
+					permission,
+					details.requestingUrl ?? contents?.getURL(),
+				),
+			),
+	);
+	session.defaultSession.setPermissionCheckHandler(
+		(_contents, permission, origin) => allowPermission(permission, origin),
+	);
+	registerBridge();
+	// Local chats: this computer runs its paired user's local chats.
+	local = startLocalChats({
+		userData: app.getPath("userData"),
+		appOrigin: APP_ORIGIN,
+		appVersion: APP_VERSION,
+		fromApp,
+		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
+		report: reportAppEvent,
+		// ytimesy's hosts only (a local server in development and the harness).
+		allowEdge: (origin) => allowedAppOrigin(origin, true),
+		onChange: () => scheduleRefresh(),
+	});
+	if (
+		updatesEnabled({
+			packaged: app.isPackaged,
+			env: process.env,
+			platform: process.platform,
+		})
+	)
+		updates = startUpdates({
+			updater: autoUpdater,
+			channel: preferences.updateChannel,
+			onState: () => refreshChrome(),
+			report: reportAppEvent,
+			// Another feed: a local one (the update test) or a ytimesy host.
+			...(updateFeedOverride()
+				? { feedUrl: updateFeedOverride() as string }
+				: {}),
+		});
+	buildMenu();
+	createTray();
+	if (app.isPackaged) guardUpdateHealth();
+	const link =
+		pendingLink ??
+		process.argv.find((value) => value.startsWith(`${PROTOCOL}:`));
+	pendingLink = null;
+	const target = link ? deepLinkTarget(link, APP_ORIGIN) : null;
+	// Started at login: the page loads (notifications, local chats) behind
+	// the tray icon, and shows when the person opens it.
+	createWindow(target ?? APP_ORIGIN, !HIDDEN_START || tray === null);
+});
+
+/** Coalesces bursts of local-state changes into one tray and menu rebuild. */
+let refreshTimer: NodeJS.Timeout | undefined;
+function scheduleRefresh() {
+	clearTimeout(refreshTimer);
+	refreshTimer = setTimeout(refreshChrome, 250);
+}

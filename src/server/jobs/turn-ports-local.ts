@@ -207,4 +207,8 @@ export const localTurnPorts: TurnPorts = {
 	// Claude Code runs its own way here (runner keys, grant secret, bridge).
 	claudeBox: undefined,
 	helperReportsAtSettle: undefined,
+	// The edge pauses a box's machine when its turn settles; here it is the Durable Object's own.
+	machinePauseAtSettle: undefined,
+	// The shared reading (adapters/write-pressure-live.ts) is used.
+	writePressure: undefined,
 };

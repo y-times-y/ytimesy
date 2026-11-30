@@ -19,11 +19,15 @@ import { z } from "zod";
  */
 const GRANT_PREFIX = "ytbg1";
 const IDENTITY_PREFIX = "ytbi1";
+/** A user's own computer running that user's local chats (docs/local-execution.md). */
+const DEVICE_PREFIX = "ytdi1";
 const MAX_LENGTH = 1024;
 export const TURN_BOX_GRANT_TTL_MS = 10 * 60 * 1000;
 /** A grant with less than this left is replaced in the heartbeat response. */
 export const TURN_BOX_GRANT_REFRESH_MS = 5 * 60 * 1000;
 export const TURN_BOX_IDENTITY_TTL_MS = 24 * 60 * 60 * 1000;
+/** A device identity lasts this long; the app renews it while it runs. */
+export const DEVICE_IDENTITY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const TURN_BOX_IDENTITY_REFRESH_MS = 60 * 60 * 1000;
 
 const nonce = z.string().regex(/^[a-f0-9]{16}$/);
@@ -42,6 +46,14 @@ const grantPayload = z
 const identityPayload = z
 	.object({ b: boxId, e: z.number().int().positive(), n: nonce })
 	.strict();
+const deviceIdentityPayload = z
+	.object({
+		u: z.string().min(1).max(128),
+		d: z.uuid(),
+		e: z.number().int().positive(),
+		n: nonce,
+	})
+	.strict();
 
 export type TurnBoxGrant = {
 	readonly userId: string;
@@ -57,6 +69,22 @@ export type TurnBoxIdentity = {
 	readonly expiresAt: number;
 	readonly nonce: string;
 };
+/**
+ * `ytdi1.<b64url {u,d,e,n}>.<b64url sig>`: one user's device. It may claim
+ * only that user's turns routed to that device, and is revocable
+ * (local_device.revoked_at).
+ */
+export type DeviceIdentity = {
+	readonly userId: string;
+	readonly deviceId: string;
+	readonly expiresAt: number;
+	readonly nonce: string;
+};
+
+/** The box id a device's turn grants carry (grants name a runner; this one is a device). */
+export function deviceRunnerId(deviceId: string) {
+	return `device.${deviceId}`;
+}
 
 const encoder = new TextEncoder();
 
@@ -235,6 +263,44 @@ export async function verifyTurnBoxIdentity(
 	if (!parsed.success || parsed.data.e <= now) return null;
 	return {
 		boxId: parsed.data.b,
+		expiresAt: parsed.data.e,
+		nonce: parsed.data.n,
+	};
+}
+
+export async function issueDeviceIdentity(
+	privateKeyBase64: string,
+	input: {
+		readonly userId: string;
+		readonly deviceId: string;
+		readonly expiresAt?: number;
+	},
+	now = Date.now(),
+) {
+	return sign(
+		privateKeyBase64,
+		DEVICE_PREFIX,
+		deviceIdentityPayload.parse({
+			u: input.userId,
+			d: input.deviceId,
+			e: input.expiresAt ?? now + DEVICE_IDENTITY_TTL_MS,
+			n: randomNonce(),
+		}),
+	);
+}
+
+export async function verifyDeviceIdentity(
+	publicKeyBase64: string,
+	value: string | null | undefined,
+	now = Date.now(),
+): Promise<DeviceIdentity | null> {
+	const parsed = deviceIdentityPayload.safeParse(
+		await open(publicKeyBase64, DEVICE_PREFIX, value),
+	);
+	if (!parsed.success || parsed.data.e <= now) return null;
+	return {
+		userId: parsed.data.u,
+		deviceId: parsed.data.d,
 		expiresAt: parsed.data.e,
 		nonce: parsed.data.n,
 	};

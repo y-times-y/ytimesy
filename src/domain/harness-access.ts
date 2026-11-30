@@ -5,6 +5,7 @@ import {
 	agentProviderById,
 } from "./agent-provider";
 import { parseClaudeCodeRouteId } from "./claude-code-route";
+import { parseLocalRouteId } from "./local-route";
 import { parseModelRouteId } from "./model-connection";
 import {
 	isTurnRunning,
@@ -227,7 +228,8 @@ export function composerSendIsEnabled(input: {
 	if (input.harnessId === "api")
 		return (
 			parseModelRouteId(input.modelId) !== null ||
-			parseClaudeCodeRouteId(input.modelId) !== null
+			parseClaudeCodeRouteId(input.modelId) !== null ||
+			parseLocalRouteId(input.modelId) !== null
 		);
 	const harnessReady = selectedHarnessIsConnected(
 		input.connection,

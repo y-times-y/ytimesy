@@ -1,0 +1,317 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+/**
+ * The local-chat SQL on a real Postgres engine (PGlite): the migration as
+ * written (supabase/migrations/20261121200000_local_devices.sql) over the
+ * columns it changes, then pairing, placement, the device claim, revocation
+ * and the requeue of a lost device turn.
+ */
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock("./database", () => ({ database: () => holder.db }));
+vi.mock("./conversation-progress-wake", () => ({
+	wakeConversationProgress: async () => {},
+}));
+vi.mock("./analytics", () => ({ captureServerAnalytics: vi.fn() }));
+
+const { claimDeviceTurn, requeueInterruptedBoxTurns } = await import(
+	"./api-turns"
+);
+const devices = await import("./local-devices");
+const { trainingEligibleAtTurnStart } = await import("./training-consent");
+
+let db: PGlite;
+const chat = randomUUID();
+
+beforeEach(async () => {
+	db = new PGlite();
+	holder.db = db;
+	await db.exec(`create table public.auth_user(id text primary key);
+	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
+	create table public.api_turn(id uuid primary key,session_id uuid,user_id text,state text,
+	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
+	 executor text not null default 'node' check (executor in ('node','durable-object')),
+	 run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz);
+	create table public.agent_task_command_receipt(parent_session_id uuid,request_id text);
+	insert into auth_user values ('alice'),('bob');
+	create role anon; create role authenticated;`);
+	await db.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261121200000_local_devices.sql",
+			"utf8",
+		),
+	);
+	await db.query(
+		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
+		[chat],
+	);
+});
+afterEach(() => db.close());
+
+it("never makes a chat that runs on a computer, or ever did, eligible for training", async () => {
+	await db.exec(`create table public.training_consent(user_id text primary key,enabled boolean);
+	create table public.project(id text primary key,training_excluded boolean default false);
+	insert into training_consent values ('alice',true); insert into project(id) values ('p1');`);
+	const eligible = async () =>
+		(
+			await db.query<{ eligible: boolean }>(
+				`select ${trainingEligibleAtTurnStart("$1", "$2")} as eligible`,
+				["alice", chat],
+			)
+		).rows[0]?.eligible;
+	// A cloud chat of a user who opted in.
+	expect(await eligible()).toBe(true);
+	// Placed on a computer: never, though the user opted in.
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+		platform: "darwin",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	expect(await eligible()).toBe(false);
+	// It ran there, then moved to the cloud: its history came from the computer.
+	await queueTurn(laptop);
+	await db.query("update api_turn set state='completed' where session_id=$1", [
+		chat,
+	]);
+	expect(await devices.placeChatInCloud("alice", chat)).toBe(true);
+	expect(await eligible()).toBe(false);
+});
+
+it("places a chat opened ahead of its first message, never one that already ran", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	const place = (userId = "alice") =>
+		devices.placeNewChatOnDevice({
+			userId,
+			sessionId: chat,
+			deviceId: laptop,
+			folder: "/Users/alice/code/app",
+		});
+	// Someone else's chat, or a computer that is not theirs: nothing moves.
+	expect(await place("bob")).toBe(false);
+	// A cloud chat that already ran a turn keeps its place.
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state) values($1,$2,'alice','completed')",
+		[randomUUID(), chat],
+	);
+	expect(await place()).toBe(false);
+	expect((await devices.chatPlacement("alice", chat))?.place).toBe("cloud");
+	// An empty chat moves to the computer and folder chosen.
+	await db.query("delete from api_turn where session_id=$1", [chat]);
+	expect(await place()).toBe(true);
+	expect(await devices.chatPlacement("alice", chat)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+});
+
+it("moves a local chat to the cloud on the branch its computer pushed", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	const branch = `ytimesy/local-${chat.slice(0, 8)}`;
+	expect(await devices.placeChatInCloud("alice", chat, branch)).toBe(true);
+	const row = (
+		await db.query<{
+			execution_place: string;
+			working_branch: string;
+			selected_branch: string;
+		}>(
+			"select execution_place,working_branch,selected_branch from agent_session where id=$1",
+			[chat],
+		)
+	).rows[0];
+	expect(row).toEqual({
+		execution_place: "cloud",
+		working_branch: branch,
+		selected_branch: branch,
+	});
+});
+
+it("puts a local chat's helper on the same computer and folder, and leaves a cloud chat's in the cloud", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	const helper = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,parent_session_id) values($1,'alice','p1',$2)",
+		[helper, chat],
+	);
+	// Someone else cannot attach a helper to this chat's computer.
+	expect(await devices.inheritDevicePlacement("bob", helper, chat)).toBe(false);
+	expect(await devices.inheritDevicePlacement("alice", helper, chat)).toBe(
+		true,
+	);
+	expect(await devices.chatPlacement("alice", helper)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	// A cloud chat's helper stays in the cloud.
+	const cloudChat = randomUUID();
+	const cloudHelper = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
+		[cloudChat],
+	);
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,parent_session_id) values($1,'alice','p1',$2)",
+		[cloudHelper, cloudChat],
+	);
+	expect(
+		await devices.inheritDevicePlacement("alice", cloudHelper, cloudChat),
+	).toBe(false);
+	expect((await devices.chatPlacement("alice", cloudHelper))?.place).toBe(
+		"cloud",
+	);
+});
+
+async function queueTurn(deviceId: string, user = "alice") {
+	const id = randomUUID();
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state,executor,device_id) values($1,$2,$3,'queued','device',$4)",
+		[id, chat, user, deviceId],
+	);
+	return id;
+}
+
+it("the migration keeps old executors and adds device", async () => {
+	await expect(
+		db.query(
+			"insert into api_turn(id,session_id,user_id,state,executor) values($1,$2,'alice','queued','elsewhere')",
+			[randomUUID(), chat],
+		),
+	).rejects.toThrow(/api_turn_executor_check/);
+	await queueTurn(randomUUID());
+	// A device chat must name its folder.
+	await expect(
+		db.query("update agent_session set execution_place='device' where id=$1", [
+			chat,
+		]),
+	).rejects.toThrow(/agent_session_device_placement/);
+});
+
+it("pairs, places a chat, claims only that device's turns, and stops after revocation", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Alice's MacBook",
+		platform: "darwin",
+	});
+	const other = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Desktop",
+	});
+	expect(await devices.localDeviceActive("alice", laptop)).toBe(true);
+	expect(await devices.localDeviceActive("bob", laptop)).toBe(false);
+
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	expect(await devices.chatPlacement("alice", chat)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	// Bob cannot place Alice's chat, nor on Alice's computer.
+	await expect(
+		devices.placeChatOnDevice({
+			userId: "bob",
+			sessionId: chat,
+			deviceId: laptop,
+			folder: "/x",
+		}),
+	).rejects.toThrow(/not paired/);
+
+	const turn = await queueTurn(laptop);
+	expect(await claimDeviceTurn("alice", other)).toBeNull();
+	expect(await claimDeviceTurn("bob", laptop)).toBeNull();
+	const claimed = await claimDeviceTurn("alice", laptop);
+	expect(claimed?.id).toBe(turn);
+	expect(claimed?.state).toBe("running");
+	expect(claimed?.lease_id).toBeTruthy();
+	expect(await claimDeviceTurn("alice", laptop)).toBeNull();
+
+	expect(await devices.touchLocalDevice("alice", laptop, { running: 1 })).toBe(
+		true,
+	);
+	expect((await devices.listLocalDevices("alice")).map((d) => d.name)).toEqual([
+		"Alice's MacBook",
+		"Desktop",
+	]);
+	expect(await devices.revokeLocalDevice("alice", laptop)).toBe(true);
+	expect(await devices.localDeviceActive("alice", laptop)).toBe(false);
+	expect(await devices.touchLocalDevice("alice", laptop, { running: 0 })).toBe(
+		false,
+	);
+	expect((await devices.listLocalDevices("alice")).map((d) => d.name)).toEqual([
+		"Desktop",
+	]);
+});
+
+it("a device's lost turn waits for that device again, and the chat can move to the cloud", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/home/alice/app",
+	});
+	const turn = await queueTurn(laptop);
+	await claimDeviceTurn("alice", laptop);
+	await db.query(
+		"update api_turn set heartbeat_at=now()-interval '2 minutes' where id=$1",
+		[turn],
+	);
+	expect(await requeueInterruptedBoxTurns()).toBe(1);
+	const row = await db.query<{ state: string; run_attempts: number }>(
+		"select state,run_attempts from api_turn where id=$1",
+		[turn],
+	);
+	expect(row.rows[0]).toEqual({ state: "queued", run_attempts: 1 });
+	expect((await claimDeviceTurn("alice", laptop))?.id).toBe(turn);
+
+	// Not while a turn runs; then yes.
+	await db.query("update agent_session set turn_status='running' where id=$1", [
+		chat,
+	]);
+	expect(await devices.placeChatInCloud("alice", chat)).toBe(false);
+	await db.query(
+		"update agent_session set turn_status='completed' where id=$1",
+		[chat],
+	);
+	expect(await devices.placeChatInCloud("alice", chat)).toBe(true);
+	expect(await devices.chatPlacement("alice", chat)).toEqual({
+		place: "cloud",
+	});
+});

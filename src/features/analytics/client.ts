@@ -3,8 +3,10 @@ import {
 	ANALYTICS_PROXY_PATH,
 	type AnalyticsEvent,
 	type AnalyticsProperties,
+	analyticsClientContext,
 	filteredAnalyticsProperties,
 } from "#/domain/analytics";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { redactDeep, replaySafeUrl } from "#/domain/redact-secrets";
 import type { ConsentTier } from "./consent-tier";
 import {
@@ -107,6 +109,8 @@ function analyticsClient(): Promise<PostHog | null> {
 						$lib_version: event.properties.$lib_version,
 						$lib_custom_api_host: event.properties.$lib_custom_api_host,
 						environment: import.meta.env.PROD ? "production" : "development",
+						// Web or the desktop app (its version and OS only).
+						...analyticsClientContext(desktopBridge()),
 					};
 					delete event.$set;
 					delete event.$set_once;

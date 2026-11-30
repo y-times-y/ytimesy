@@ -69,6 +69,7 @@ A chat is owned by a Durable Object that runs each turn one model step at a time
 |---|---|
 | `src/` | The web app (TanStack Start, React) and the server: harness loop, tools, adapters |
 | `packages/ytimesy-cli` | The `ytimesy` CLI, which moves your local agent sessions into ytimesy |
+| `packages/desktop` | The desktop app (macOS, Windows, Linux): the web app in its own window, plus your local sessions continued in the cloud in one click |
 | `src/local-sessions` | Readers for local sessions: Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Pi, Grok |
 | `supabase/migrations` | Database schema |
 | `wrangler.*.jsonc`, `infra/` | Cloudflare Workers and deployment configuration |
@@ -86,7 +87,7 @@ A chat is owned by a Durable Object that runs each turn one model step at a time
 npx -y ytimesy@latest --help
 ```
 
-See the [CLI README](packages/ytimesy-cli/README.md). It needs Node.js 22.13 or newer and works on macOS, Linux and Windows.
+See the [CLI README](packages/ytimesy-cli/README.md). It needs Node.js 22.13 or newer and works on macOS, Linux and Windows. The [desktop app](packages/desktop/README.md) does the same from a list of the sessions on your computer, without a terminal.
 
 **Work on the code:**
 

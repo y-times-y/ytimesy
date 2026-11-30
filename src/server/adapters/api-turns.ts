@@ -17,6 +17,7 @@ import {
 import { CLAUDE_TURN_LEASE_SECONDS } from "#/domain/claude-parked-turn";
 import { CONVERSATION_FORK_REQUEST_ID } from "#/domain/conversation-fork";
 import { jsonbText } from "#/domain/jsonb";
+import { isLocalRevision } from "#/domain/local-route";
 import {
 	type TurnFailover,
 	type TurnFailoverColumn,
@@ -111,6 +112,10 @@ export type ApiTurn = {
 	queued_at_ms?: number | null;
 	/** How many times a box lost this turn and another took it over. */
 	run_attempts?: number;
+	/** Where it runs (read with `select *`); `device` is a local chat's turn. */
+	executor?: string;
+	/** A local chat's device (docs/local-execution.md). */
+	device_id?: string | null;
 	/**
 	 * A box claim's size of the history it did not read (messages plus items as
 	 * JSON text, counted in the database): the row's content stays in Postgres.
@@ -293,6 +298,9 @@ export async function enqueueApiTurn(input: {
 		process.env.YTIMESY_MODEL_EXECUTION_TARGET,
 	);
 	const boxUsers = boxTurnUsers(process.env.YTIMESY_BOX_TURN_USERS);
+	// A local chat's turn runs on the user's own computer, with the model
+	// login there (docs/local-execution.md): never in a box or an object.
+	const local = isLocalRevision(input.revision);
 	// Codex and Grok subscription turns run on a box too (the edge holds
 	// their tokens, docs/turn-runner-boxes.md "Subscription routes"); Claude
 	// Code has its own runner path.
@@ -302,7 +310,10 @@ export async function enqueueApiTurn(input: {
 	const claudeCode = isClaudeCodeRevision(input.revision);
 	const claudeBoxUsers = boxTurnUsers(process.env.YTIMESY_BOX_CLAUDE_USERS);
 	let eligibleForBox =
-		!claudeCode || claudeBoxUsers.has("*") || claudeBoxUsers.has(input.userId);
+		(!claudeCode ||
+			claudeBoxUsers.has("*") ||
+			claudeBoxUsers.has(input.userId)) &&
+		!local;
 	// Only read when the user may use boxes at all (flag off: no extra query,
 	// the Durable Object path is exactly as before). A routing read that fails
 	// keeps the turn in its object.
@@ -361,6 +372,8 @@ export async function enqueueApiTurn(input: {
 	let turnId: string | undefined;
 	let started: TurnAnalyticsSession | undefined;
 	let executor: TurnExecutor = chosenExecutor;
+	/** The device a local chat's turn is queued for. */
+	let deviceId: string | null = null;
 	// Development only: a Y² turn runs in this process (local-turn.ts).
 	let runsLocally = false;
 	// A connection that could not be had, or dropped, is tried again (250 ms,
@@ -377,8 +390,10 @@ export async function enqueueApiTurn(input: {
 			began = true;
 			const subscription = subscriptionTurnSettings(input.revision);
 			const claudeCode = isClaudeCodeRevision(input.revision);
-			if ((subscription || claudeCode) && input.connectionId !== null)
+			if ((subscription || claudeCode || local) && input.connectionId !== null)
 				throw new Error("Subscription turns cannot use an API connection.");
+			// Read with the gate below, so a send makes no extra round trip.
+			const ownLogin = subscription || claudeCode || local;
 			// One statement: the connection (or Codex sign-in) is share-locked,
 			// the chat row locked for update, and a turn this send already queued
 			// looked up, instead of three round trips.
@@ -392,21 +407,27 @@ export async function enqueueApiTurn(input: {
 				project_id: string | null;
 				existing: boolean;
 				y_squared: boolean;
+				execution_place: "cloud" | "device" | null;
+				device_id: string | null;
 			}>(
 				`with connection as (${
 					subscription
 						? "select 1 from agent_account where user_id=$2 and provider='codex' and status='connected' and encrypted_codex_auth is not null for share"
 						: claudeCode
 							? "select 1 from claude_subscription where user_id=$2 and status in ('connected','limited') for share"
-							: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
+							: local
+								? // The login is on the user's computer; the device is checked below.
+									"select 1"
+								: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
 				}),
-			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at from agent_session where id=$1 and user_id=$2 for update)
+			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
+			 chat.execution_place,chat.device_id,
 			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
 			 from (select 1) one left join chat on true`,
-				subscription || claudeCode
+				ownLogin
 					? [input.sessionId, input.userId, input.idempotencyKey ?? null]
 					: [
 							input.sessionId,
@@ -426,6 +447,24 @@ export async function enqueueApiTurn(input: {
 				await client.query("commit");
 				client.release();
 				return;
+			}
+			// A local chat runs only on its computer, and only local models run there.
+			if (checked.found) {
+				const onDevice = checked.execution_place === "device";
+				if (onDevice !== local)
+					throw new Error(
+						onDevice
+							? "This chat runs on your computer: pick a model from This computer."
+							: "Models on your computer run only in chats on that computer.",
+					);
+				if (onDevice) {
+					if (!checked.device_id)
+						throw new Error(
+							"The computer this chat ran on was removed. Move the chat to the cloud to continue.",
+						);
+					executor = "device";
+					deviceId = checked.device_id;
+				}
 			}
 			// Y² has no machine: its Claude Code turns need a Claude runner box.
 			// Refuse before any turn row exists (the send paths check first; this
@@ -489,6 +528,7 @@ export async function enqueueApiTurn(input: {
 				harness: subscription ? "codex" : "api",
 				parentSessionId: checked.parent_session_id ?? null,
 				taskAccess: checked.task_access ?? null,
+				executor,
 			};
 			// The turn and the chat's running state in one statement.
 			const append = input.appendItems !== undefined;
@@ -504,8 +544,8 @@ export async function enqueueApiTurn(input: {
 				? "(select b.messages from api_turn b where b.id=$16::uuid)||$7::jsonb"
 				: "$7";
 			await client.query(
-				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count)
-			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int))
+				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
+			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
 			 update agent_session set harness=$14,listed_model_id=$13,${foldTailSetSql()}items=${append ? `coalesce(${sessionItemsSql()},'[]'::jsonb)||$8::jsonb` : "$8"},turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
@@ -526,6 +566,7 @@ export async function enqueueApiTurn(input: {
 					input.base?.turnId ?? null,
 					input.base?.version ?? null,
 					input.base?.count ?? null,
+					deviceId,
 				],
 			);
 			await deleteDeliveredQueuedMessages(client, input);
@@ -550,6 +591,7 @@ export async function enqueueApiTurn(input: {
 			turnId = undefined;
 			started = undefined;
 			executor = chosenExecutor;
+			deviceId = null;
 			runsLocally = false;
 			await new Promise((resolve) =>
 				setTimeout(resolve, CONNECT_RETRY_DELAYS_MS[attempt - 1]),
@@ -1164,7 +1206,7 @@ export async function finalizeApiTurn(
 	>(
 		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},messages=coalesce($5::jsonb,messages),
 		 base_turn_id=case when $5::jsonb is null then base_turn_id end,updated_at=now()
-		 where id=$1 and lease_id=$2 and state='running' and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)
+		 where id=$1 and lease_id=$2 and state='running' and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at,executor)
 		 update agent_session s set items=${write.session},${transcriptTailEnabled() ? "items_tail=null,items_tail_from=null," : ""}turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
 		 task_state=case when parent_session_id is null then task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
 		 updated_at=now() from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS},
@@ -1242,7 +1284,7 @@ export async function cancelApiTurn(userId: string, sessionId: string) {
 		{ id: string; lease_id: string | null } & Partial<SettledTurnRow>
 	>(
 		`with cancelled as (update api_turn set cancel_requested=true,state=case when state='queued' then 'cancelled' else state end
-		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at),
+		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at,executor),
 		 updated as (update agent_session s set turn_status='idle',updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
 		  returning ${SETTLED_TURN_COLUMNS.replaceAll("saved.", "c.")})
 		 select c.id,c.lease_id,u.* from cancelled c left join updated u on u.turn_id=c.id`,
@@ -1430,7 +1472,7 @@ export async function cancelWaitingApiTurn(turnId: string, leaseId: string) {
 	const result = await database().query<SettledTurnRow>(
 		`with saved as (update api_turn set state='cancelled',updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and cancel_requested and executor='durable-object'
-		 returning id,session_id,state,created_at),
+		 returning id,session_id,state,created_at,executor),
 		 busy as (select exists (select 1 from api_turn o join saved on o.session_id=saved.session_id
 		  where o.id<>saved.id and o.state in ('queued','running')) as running)
 		 update agent_session s set
@@ -1454,9 +1496,10 @@ type SettledTurnRow = {
 	harness: string;
 	parent_session_id: string | null;
 	task_access: string | null;
+	executor?: string | null;
 };
 const SETTLED_TURN_COLUMNS =
-	"saved.id as turn_id,saved.session_id,saved.state,saved.created_at as started_at,s.user_id,s.harness,s.parent_session_id,s.task_access";
+	"saved.id as turn_id,saved.session_id,saved.state,saved.created_at as started_at,saved.executor,s.user_id,s.harness,s.parent_session_id,s.task_access";
 
 function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 	const endedAt = new Date();
@@ -1467,6 +1510,7 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 				harness: row.harness,
 				parentSessionId: row.parent_session_id,
 				taskAccess: row.task_access,
+				executor: row.executor ?? null,
 			},
 			row.turn_id,
 			row.state,
@@ -1497,7 +1541,7 @@ export async function abandonApiTurn(turnId: string, leaseId: string) {
 		`with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running'
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
 	 ${foldTailSetSql()}items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
@@ -1561,6 +1605,30 @@ export async function readRunningApiTurn(
 	const result = await database().query<ApiTurn>(
 		"select * from api_turn where id=$1 and lease_id=$2 and state='running'",
 		[turnId, leaseId],
+	);
+	return result.rows[0] ?? null;
+}
+
+/**
+ * Claims the oldest queued turn of a user's local chats on one device
+ * (docs/local-execution.md), under a new lease; null when none waits. The
+ * edge calls it for a verified, unrevoked device identity only. Unlike a
+ * box claim there is no fleet limit: the turn runs on the user's computer.
+ */
+export async function claimDeviceTurn(
+	userId: string,
+	deviceId: string,
+): Promise<ApiTurn | null> {
+	if (!UUID.test(deviceId)) throw new Error("Invalid device id.");
+	const result = await database().query<ApiTurn>(
+		`update api_turn set state='running',lease_id=$3,heartbeat_at=now(),updated_at=now()
+		 where id=(select q.id from api_turn q where q.state='queued' and q.executor='device'
+		 and q.device_id=$2::uuid and q.user_id=$1 and not q.cancel_requested
+		 and not exists(select 1 from agent_task_command_receipt f where f.parent_session_id=q.session_id and f.request_id=$4)
+		 order by q.created_at for update skip locked limit 1)
+		 and state='queued'
+		 returning *`,
+		[userId, deviceId, randomUUID(), CONVERSATION_FORK_REQUEST_ID],
 	);
 	return result.rows[0] ?? null;
 }
@@ -1634,8 +1702,10 @@ export async function reassignStrandedBoxTurns() {
 }
 
 /** A box turn whose box stopped renewing goes back to the queue (with its saved progress) while it has takeovers left. */
+// A device's turn (a local chat) waits for its own computer to come back
+// (asleep, offline); it is never handed to anyone else.
 const REQUEUE_STALE_BOX_TURNS_SQL = `update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
-		 where state='running' and executor='node' and not cancel_requested
+		 where state='running' and executor in ('node','device') and not cancel_requested
 		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`;
 
 /** A stopped turn whose executor died settles as stopped (see settleStoppedAbandonedTurns). */
@@ -1652,7 +1722,7 @@ const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
 	 ${foldTailSetSql()}items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
