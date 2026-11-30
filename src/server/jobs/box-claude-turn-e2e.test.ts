@@ -187,6 +187,9 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 	edge.row.items = [
 		{ kind: "userMessage", id: "m1", text: "read a.ts" } as never,
 	];
+	// The turn's first item is its request (what its row names, and what every
+	// write the box makes starts with).
+	edge.row.items_from = "m1";
 	edge.row.connection_id = null;
 	edge.row.connection_revision = claudeCodeTurnRevision();
 	edge.row.model_id = "claude-sonnet-5-5";

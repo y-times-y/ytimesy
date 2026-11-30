@@ -179,6 +179,14 @@ export async function answerTurnBoxSocketMessage(
 			? { reply: [{ t: "cancel" }], close: false }
 			: { reply: [{ t: "ack", seq, ok: true }], close: false };
 	}
+	// The turn's own items from the item its row names (turn-box-routes.ts
+	// `ownItems`): anything else would replace the chat with a slice.
+	if (
+		!turn.items_from ||
+		parsed.data.from !== turn.items_from ||
+		parsed.data.items[0]?.id !== parsed.data.from
+	)
+		return { reply: [], close: true };
 	try {
 		await ops.progress(turn, parsed.data.items);
 		return { reply: [{ t: "ack", seq, ok: true }], close: false };

@@ -5,7 +5,8 @@ import {
 	TURN_BOX_IDENTITY_TTL_MS,
 } from "#/domain/turn-box-grant";
 import { TURN_BOX_REQUEST_BUDGET } from "#/domain/turn-box-protocol";
-import { fakeEdge } from "../edge/turn-box-fake-edge";
+import { FAKE_ITEMS_FROM, fakeEdge } from "../edge/turn-box-fake-edge";
+
 import { answerTurnBoxSocketMessage } from "../edge/turn-box-socket";
 import {
 	type BoxSocket,
@@ -15,6 +16,9 @@ import {
 	TurnBoxIdentityRejected,
 	TurnBoxLeaseLost,
 } from "./turn-box-client";
+
+/** The turn's first item: every write a box makes starts with it. */
+const START_ITEM = { id: FAKE_ITEMS_FROM } as never;
 
 async function setup() {
 	const edge = await fakeEdge();
@@ -116,17 +120,17 @@ describe("turn box client against the edge", () => {
 			else if (ending === "relay changed")
 				session.claudeRelay(async () => ({ text: "new", isError: false }));
 			else if (ending === "turn finalized")
-				await session.finalize("completed", []);
+				await session.finalize("completed", [START_ITEM]);
 			else if (ending === "turn cancelled") {
 				edge.row.cancel_requested = true;
-				await expect(session.checkpoint([], [])).rejects.toBeInstanceOf(
-					ApiTurnCancelled,
-				);
+				await expect(
+					session.checkpoint([], [START_ITEM]),
+				).rejects.toBeInstanceOf(ApiTurnCancelled);
 			} else {
 				edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-				await expect(session.checkpoint([], [])).rejects.toBeInstanceOf(
-					TurnBoxLeaseLost,
-				);
+				await expect(
+					session.checkpoint([], [START_ITEM]),
+				).rejects.toBeInstanceOf(TurnBoxLeaseLost);
 			}
 			const socket: BoxSocket = {
 				send: vi.fn(),
@@ -225,7 +229,7 @@ describe("turn box client against the edge", () => {
 		const adapters = session?.adapters();
 		// ~9 MB of items as JSON, over the 8 MB body limit uncompressed.
 		const items = Array.from({ length: 3000 }, (_, index) => ({
-			id: `i${index}`,
+			id: index === 0 ? FAKE_ITEMS_FROM : `i${index}`,
 			kind: "agentMessage",
 			text: `step ${index} `.repeat(300),
 		}));
@@ -249,7 +253,7 @@ describe("turn box client against the edge", () => {
 			throw new Error("down");
 		};
 		await expect(
-			session?.adapters().checkpointApiTurn(null, [], [] as never),
+			session?.adapters().checkpointApiTurn(null, [], [START_ITEM]),
 		).rejects.toThrow("Turn box checkpoint failed");
 	});
 
@@ -263,9 +267,9 @@ describe("turn box client against the edge", () => {
 		await adapters?.checkpointApiTurn(
 			null,
 			[{ role: "user", content: "hi" }],
-			[{ id: "a" } as never],
+			[START_ITEM],
 		);
-		expect(edge.row.items).toEqual([{ id: "a" }]);
+		expect(edge.row.items).toEqual([START_ITEM]);
 		expect(await adapters?.renewApiTurn()).toBe(true);
 		const history = await session?.history();
 		expect(history?.messages).toHaveLength(1);
@@ -274,9 +278,7 @@ describe("turn box client against the edge", () => {
 		// The loop's own reservation is a no-op: the proxy reserves per model call.
 		await adapters?.reserveApiTokens("u", "s", 1000);
 		expect(
-			await adapters?.finalizeApiTurn(null, "completed", [
-				{ id: "a" } as never,
-			]),
+			await adapters?.finalizeApiTurn(null, "completed", [START_ITEM]),
 		).toBe("completed");
 		expect(requests.filter((path) => path.endsWith("/history"))).toHaveLength(
 			2,
@@ -293,7 +295,7 @@ describe("turn box client against the edge", () => {
 		const { client, edge } = await setup();
 		const session = await client.claim();
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-		await expect(session?.checkpoint([], [])).rejects.toBeInstanceOf(
+		await expect(session?.checkpoint([], [START_ITEM])).rejects.toBeInstanceOf(
 			TurnBoxLeaseLost,
 		);
 		await expect(session?.renew()).rejects.toBeInstanceOf(TurnBoxLeaseLost);
@@ -302,7 +304,7 @@ describe("turn box client against the edge", () => {
 		const second = await setup();
 		const turn = await second.client.claim();
 		second.edge.row.cancel_requested = true;
-		await expect(turn?.checkpoint([], [])).rejects.toBeInstanceOf(
+		await expect(turn?.checkpoint([], [START_ITEM])).rejects.toBeInstanceOf(
 			ApiTurnCancelled,
 		);
 	});
@@ -343,6 +345,7 @@ describe("turn box client against the edge", () => {
 				// A step streams ~25 progress updates over ~5 s, then checkpoints.
 				for (let update = 0; update < 25; update++) {
 					await adapters.publishApiTurnProgress(null, [
+						START_ITEM,
 						{ id: `s${step}u${update}` } as never,
 					]);
 					tick(200);
@@ -351,13 +354,13 @@ describe("turn box client against the edge", () => {
 				await adapters.checkpointApiTurn(
 					null,
 					[],
-					[{ id: `s${step}` } as never],
+					[START_ITEM, { id: `s${step}` } as never],
 				);
 				// The step's second checkpoint (tool results) and its model request.
 				await adapters.checkpointApiTurn(
 					null,
 					[],
-					[{ id: `s${step}t` } as never],
+					[START_ITEM, { id: `s${step}t` } as never],
 				);
 				await fetchModel(session.modelEndpoint().baseUrl, session.grant);
 				if (step % 3 === 0) await adapters.renewApiTurn();
@@ -451,9 +454,9 @@ describe("turn box client against the edge", () => {
 		});
 		const session = await client.claim();
 		expect(await session?.openSocket()).toBe(false);
-		session?.publishProgress([{ id: "p" } as never]);
+		session?.publishProgress([START_ITEM]);
 		await vi.waitFor(() => expect(requests).toContain("/box/v1/progress"));
-		await vi.waitFor(() => expect(edge.row.items).toEqual([{ id: "p" }]));
+		await vi.waitFor(() => expect(edge.row.items).toEqual([START_ITEM]));
 	});
 	it("a lease renewal that never answers is cut off and retried, so one hung request cannot let the 45 s lease lapse (production 2026-11-25: four takeovers after renewals moved to HTTP)", async () => {
 		const edge = await fakeEdge();
