@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { DIAGNOSTIC_BOOT_SCRIPT } from "#/features/app/diagnostic-switches";
 import {
 	refetchOnFocusUnlessPushed,
 	userHubStore,
@@ -118,6 +119,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: FIRST_PAINT_SCRIPT }}
+					suppressHydrationWarning
+				/>
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
 					suppressHydrationWarning
 				/>
 				<HeadContent />
