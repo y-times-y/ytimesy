@@ -1,0 +1,21 @@
+{
+	"extends": "../../tsconfig.json",
+	"include": [
+		"src/**/*.ts",
+		"../../.ytimesy/edge-executor-runtime.d.ts"
+	],
+	"exclude": [
+		"node_modules",
+		"dist",
+		"release"
+	],
+	"compilerOptions": {
+		"types": [
+			"node"
+		],
+		"lib": [
+			"ES2023",
+			"DOM"
+		]
+	}
+}

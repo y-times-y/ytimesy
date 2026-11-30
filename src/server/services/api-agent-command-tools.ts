@@ -98,6 +98,8 @@ export const commandRoot = (sessionId: string) =>
 	`${COMMAND_ROOTS}/${sessionId.replaceAll(/[^a-zA-Z0-9-]/g, "").slice(0, 64)}`;
 
 const COMPLETIONS_SCRIPT = `import json, os, pathlib, stat, subprocess, sys
+# tmux, or on Windows its stand-in run with this Python (local chats).
+TMUX = [sys.executable, os.environ['YTIMESY_TMUX_PY']] if os.environ.get('YTIMESY_TMUX_PY') else ['tmux']
 root = pathlib.Path(sys.argv[1])
 if root.is_symlink():
     raise ValueError('Command root cannot be a symlink')
@@ -105,11 +107,11 @@ results = []
 for identifier in json.loads(sys.argv[2]):
     path = root / (identifier + '.status')
     if not path.exists():
-        active = subprocess.run(['tmux', '-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', 'ytimesy-' + identifier.replace('-', '')], capture_output=True).returncode == 0
+        active = subprocess.run(TMUX + ['-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', 'ytimesy-' + identifier.replace('-', '')], capture_output=True).returncode == 0
         if not active:
             results.append({'id': identifier, 'status': 'interrupted', 'stopped': None})
         continue
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(descriptor, encoding='utf-8') as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise ValueError('Status must be a regular file')
@@ -154,6 +156,8 @@ const WRITE_JOB_SCRIPT =
 const COMMAND_NOT_FOUND_EXIT = 3;
 
 const READ_COMMAND_SCRIPT = `import json, os, pathlib, stat, subprocess, sys, time
+# tmux, or on Windows its stand-in run with this Python (local chats).
+TMUX = [sys.executable, os.environ['YTIMESY_TMUX_PY']] if os.environ.get('YTIMESY_TMUX_PY') else ['tmux']
 output, status, session, start, seconds = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 if not 0 <= start <= 100000000 or not 0 <= seconds <= 55:
     raise ValueError('Command page or wait is outside the supported range')
@@ -161,13 +165,13 @@ if not pathlib.Path(output).exists():
     sys.exit(3)
 deadline = time.monotonic() + seconds
 while not pathlib.Path(status).exists() and time.monotonic() < deadline:
-    if subprocess.run(['tmux', '-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', session], capture_output=True).returncode:
+    if subprocess.run(TMUX + ['-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', session], capture_output=True).returncode:
         break
     time.sleep(0.25)
 state = 'interrupted'
 stopped = None
 if pathlib.Path(status).exists():
-    descriptor = os.open(status, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    descriptor = os.open(status, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(descriptor, encoding='utf-8') as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise ValueError('Status must be a regular file')
@@ -177,7 +181,7 @@ if pathlib.Path(status).exists():
             state, stopped = result['exitCode'], result['stopped']
         else:
             state = int(raw)
-elif subprocess.run(['tmux', '-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', session], capture_output=True).returncode == 0:
+elif subprocess.run(TMUX + ['-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', session], capture_output=True).returncode == 0:
     state = 'running'
 if state != 'running':
     # A background command the agent saw finish needs no completion notice (background-command-notices.ts).
@@ -193,7 +197,7 @@ if len(sys.argv) > 6 and pathlib.Path(sys.argv[6]).exists():
 if seconds > 0 and state == 'running' and not (len(sys.argv)>7 and sys.argv[7]=='live'):
     print(json.dumps({'status': state, 'stopped': stopped, 'stdout': '', 'start': start, 'nextStart': start, 'outputDeferred': True, 'outputBytes': os.path.getsize(output) if os.path.exists(output) else 0}))
     sys.exit(0)
-descriptor = os.open(output, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+descriptor = os.open(output, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
 with os.fdopen(descriptor, encoding='utf-8', errors='replace') as handle:
     if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
         raise ValueError('Output must be a regular file')

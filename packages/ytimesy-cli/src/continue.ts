@@ -44,6 +44,7 @@ import {
 	type Group,
 	groupSessions,
 	localAgent,
+	type PickedSession,
 	planGroupRequest,
 	SCOPES,
 	type Scope,
@@ -64,6 +65,13 @@ export type Io = {
 	readonly ancestors?: () => AgentTool[];
 	/** Whether node:sqlite works (tests pin this; default: detected). */
 	readonly sqlite?: boolean;
+	/**
+	 * The session to continue, picked by the user (the desktop app's list);
+	 * without it, the caller's session or the newest one in `cwd`.
+	 */
+	readonly session?: PickedSession;
+	/** Sent as the client name to the server (default: ytimesy-cli). */
+	readonly client?: string;
 	readonly version: string;
 };
 
@@ -116,6 +124,7 @@ const PICKED_BECAUSE = {
 	"caller-session": "the session running this command",
 	"caller-latest": "the calling agent's newest session here",
 	latest: "the newest session in this folder",
+	picked: "the session you picked",
 } as const;
 
 function displayPath(folder: string, home: string) {
@@ -602,7 +611,7 @@ async function connect(
 	io: Io,
 ): Promise<{ api: ImportApi; state: ImportState }> {
 	const saved = store.load();
-	const userAgent = `ytimesy-cli/${io.version}`;
+	const userAgent = `${io.client ?? "ytimesy-cli"}/${io.version}`;
 	if (saved) {
 		if (Date.parse(saved.expiresAt) <= Date.now() && !saved.finished)
 			throw new CliError(
@@ -697,7 +706,7 @@ async function cancelImport(
 	const api = new ImportApi(
 		saved.api,
 		saved.token,
-		`ytimesy-cli/${io.version}`,
+		`${io.client ?? "ytimesy-cli"}/${io.version}`,
 	);
 	try {
 		await api.cancel();
@@ -735,16 +744,22 @@ export async function runContinue(
 		env: io.env,
 		...(io.ancestors ? { ancestors: io.ancestors } : {}),
 		...(io.sqlite === undefined ? {} : { sqlite: io.sqlite }),
+		...(io.session ? { session: io.session } : {}),
 	});
 	// Not a silent skip: say which agents' sessions this Node cannot read.
 	const nodeWarning = sqliteWarning(discovery.needsNewerNode);
 	if (nodeWarning) io.stderr(nodeWarning);
 	const continued = discovery.continued;
 	if (!continued)
-		throw new CliError(
-			`No coding-agent session was found for ${displayPath(discovery.folder, io.home)}.`,
-			"Run this command from the folder the session works in (its repository).",
-		);
+		throw io.session
+			? new CliError(
+					"That session is no longer on this computer, or has no messages.",
+					"Refresh the list and pick another session.",
+				)
+			: new CliError(
+					`No coding-agent session was found for ${displayPath(discovery.folder, io.home)}.`,
+					"Run this command from the folder the session works in (its repository).",
+				);
 	const { api, state } = await connect(options, store, discovery, io);
 	const scope = options.scope ?? "session";
 	const candidates = scopeSessions(discovery, scope);

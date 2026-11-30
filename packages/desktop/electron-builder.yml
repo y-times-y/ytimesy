@@ -1,0 +1,67 @@
+# Installers for macOS, Windows and Linux: pnpm dist (unsigned unless the
+# signing variables are set; docs/desktop-release.md lists them).
+appId: com.ytimesy.desktop
+productName: ytimesy
+copyright: Copyright © ytimesy
+directories:
+  output: release
+  buildResources: .build
+files:
+  - dist/**
+  - "!dist/**/*.map"
+  - package.json
+icon: .build/icon.png
+# Names the update feeds and the release page point at (no spaces).
+artifactName: ytimesy-${version}-${os}-${arch}.${ext}
+protocols:
+  - name: ytimesy
+    schemes: [ytimesy]
+asar: true
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+mac:
+  category: public.app-category.developer-tools
+  # One app for Apple silicon and Intel Macs. The zip is what auto-update
+  # downloads; the dmg is what people install.
+  target:
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  hardenedRuntime: true
+  # Signed and notarized only when the signing secrets exist (CSC_LINK, and
+  # APPLE_API_KEY/APPLE_API_KEY_ID/APPLE_API_ISSUER for notarization).
+dmg:
+  artifactName: ytimesy-${version}-mac-universal.${ext}
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+nsis:
+  oneClick: true
+  perMachine: false
+  # Per-user install: no administrator prompt, updates without one too.
+  artifactName: ytimesy-${version}-windows-setup-${arch}.${ext}
+linux:
+  category: Development
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64]
+  maintainer: ytimesy <support@ytimesy.com>
+  synopsis: ytimesy on your desktop
+  syncDesktopName: true
+
+# Auto-update (src/updates.ts): each build writes latest*.yml beside its
+# installers. The release workflow points their URLs at the version's GitHub
+# release and promotes them to the channel's feed release (desktop-stable or
+# desktop-beta). The app sets its channel's feed itself; this is the default.
+# macOS installs only signed updates.
+publish:
+  provider: generic
+  url: https://github.com/y-times-y/ytimesy/releases/download/desktop-stable

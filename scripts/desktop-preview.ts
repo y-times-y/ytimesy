@@ -1,0 +1,902 @@
+// The desktop app on the real web app, signed in, with no hosted services:
+// serves a production build of the web Worker locally (as the first-paint
+// guard does: wrangler dev --local, a throwaway Postgres with every migration,
+// fixture chats), opens the desktop app on it, and walks through local chats
+// (Settings › This computer, then a new chat's composer), taking screenshots.
+//
+//   YTIMESY_TARGET=cloudflare pnpm build
+//   node --import tsx scripts/desktop-preview.ts --shots /tmp/desktop-preview
+//   ... --hold        # leave the app open afterwards
+//
+// Needs Docker (the database) and the desktop's Electron
+// (packages/desktop: pnpm install, node build.mjs). Pairing works (the Worker
+// signs the identity with a throwaway key); the edge is not run, so the
+// computer stays "ready" without claiming turns.
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+	createServer as createHttpServer,
+	type IncomingMessage,
+} from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { gunzipSync } from "node:zlib";
+import { _electron, type Page } from "playwright-core";
+import { generateTurnBoxKeyPair } from "../src/domain/turn-box-grant";
+import { FIRST_PAINT_CHATS } from "./first-paint/fixtures";
+import { freshDatabase } from "./rehearsal/db";
+import { applyRehearsalEnvironment } from "./rehearsal/env";
+
+const { values } = parseArgs({
+	options: {
+		dist: { type: "string", default: "dist" },
+		port: { type: "string", default: "8799" },
+		shots: { type: "string", default: join(tmpdir(), "desktop-preview") },
+		hold: { type: "boolean", default: false },
+		/** Only sign in and open the app: for a person to try it (implies --hold). */
+		try: { type: "boolean", default: false },
+	},
+});
+const root = resolve(import.meta.dirname, "..");
+const dist = resolve(values.dist);
+const origin = `http://127.0.0.1:${values.port}`;
+const shots = values.shots;
+await mkdir(shots, { recursive: true });
+
+async function seed() {
+	const { seedOwner, createRehearsalUser } = await import("./rehearsal/seed");
+	const { harnessVariantFromFlags } = await import(
+		"../src/domain/harness-variant"
+	);
+	const { insertAgentSession } = await import(
+		"../src/server/adapters/agent-sessions"
+	);
+	const { database } = await import("../src/server/adapters/database");
+	const { recordLegalAcceptance } = await import(
+		"../src/server/adapters/legal-acceptance"
+	);
+	const owner = await seedOwner();
+	const user = await createRehearsalUser(
+		owner,
+		"desktop preview",
+		harnessVariantFromFlags(),
+	);
+	await recordLegalAcceptance(user.userId, "signup");
+	const chats: Record<string, string> = {};
+	for (const [index, chat] of FIRST_PAINT_CHATS.entries()) {
+		const session = await insertAgentSession({
+			userId: user.userId,
+			projectId: user.projectId,
+			workspaceId: user.workspaceId,
+			harness: "api",
+			title: chat.title,
+			listedModelId: "gpt-6.1-sol",
+		});
+		await database().query(
+			`update agent_session set status='ready', items=$2::jsonb,
+				updated_at=now() - make_interval(hours => $3), created_at=now() - make_interval(hours => $3)
+			 where id=$1`,
+			[session.id, JSON.stringify(chat.items), index + 1],
+		);
+		chats[chat.key] = session.id;
+	}
+	const token = randomBytes(24).toString("base64url");
+	await database().query(
+		`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
+		[randomUUID(), token, user.userId],
+	);
+	const signature = createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? "")
+		.update(token)
+		.digest("base64");
+	return { chats, cookie: encodeURIComponent(`${token}.${signature}`) };
+}
+
+async function startWorker(work: string, databaseUrl: string, env: string) {
+	const built = JSON.parse(
+		await readFile(join(dist, "server", "wrangler.json"), "utf8"),
+	);
+	for (const key of ["services", "vpc_networks", "artifacts", "send_email"])
+		delete built[key];
+	const config = join(dist, "server", "wrangler.desktop-preview.json");
+	await writeFile(config, JSON.stringify(built));
+	const envFile = join(work, "worker.env");
+	await writeFile(envFile, env);
+	const server = spawn(
+		join(root, "node_modules/.bin/wrangler"),
+		[
+			"dev",
+			"--local",
+			"-c",
+			config,
+			"--env-file",
+			envFile,
+			"--port",
+			values.port,
+			"--ip",
+			"127.0.0.1",
+			"--inspector-port",
+			"0",
+			"--show-interactive-dev-session=false",
+		],
+		{
+			cwd: root,
+			env: {
+				...process.env,
+				CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: databaseUrl,
+				WRANGLER_SEND_METRICS: "false",
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
+	let log = "";
+	server.stdout?.on("data", (chunk) => {
+		log += chunk;
+	});
+	server.stderr?.on("data", (chunk) => {
+		log += chunk;
+	});
+	setInterval(
+		() => void writeFile(join(shots, "worker.log"), log).catch(() => undefined),
+		2000,
+	).unref();
+	for (let attempt = 0; attempt < 90; attempt++) {
+		if (server.exitCode !== null) break;
+		const status = await fetch(`${origin}/privacy`)
+			.then((response) => response.status)
+			.catch(() => 0);
+		if (status === 200) return server;
+		await delay(1000);
+	}
+	server.kill();
+	throw new Error(`The local Worker did not start.\n${log.slice(-3000)}`);
+}
+
+const work = await mkdtemp(join(tmpdir(), "ytimesy-desktop-preview-"));
+// One database per port: a second preview never wipes a running one.
+const databaseUrl = await freshDatabase(root, `desktop_preview_${values.port}`);
+const before = { ...process.env };
+applyRehearsalEnvironment(databaseUrl);
+const keys = await generateTurnBoxKeyPair();
+Object.assign(process.env, {
+	APP_URL: origin,
+	BETTER_AUTH_URL: origin,
+	YTIMESY_LOCAL_DEVICES: "*",
+	// Every send opens the machine provider's client (runWithMachines); a
+	// local chat never calls it, so a placeholder key is enough here.
+	FREESTYLE_API_KEY: "desktop-preview-unused",
+	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
+	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,
+	// The device API is served by this script (below), over this database.
+	YTIMESY_DEVICE_EDGE_URL: `http://127.0.0.1:${Number(values.port) + 100}`,
+});
+const workerEnv = Object.entries(process.env).filter(
+	([key, value]) =>
+		before[key] !== value && value !== undefined && key !== "DATABASE_URL",
+);
+
+// A project folder on "this computer" for local chats.
+const home = join(work, "home");
+const repo = join(home, "code", "parser");
+await mkdir(repo, { recursive: true });
+const git = (...args: string[]) =>
+	execFileSync("git", args, {
+		cwd: repo,
+		env: {
+			...process.env,
+			GIT_AUTHOR_NAME: "Preview",
+			GIT_AUTHOR_EMAIL: "preview@example.com",
+			GIT_COMMITTER_NAME: "Preview",
+			GIT_COMMITTER_EMAIL: "preview@example.com",
+		},
+		stdio: "ignore",
+	});
+git("init", "--quiet", "-b", "main");
+await writeFile(join(repo, "README.md"), "# parser\n");
+git("add", ".");
+git("commit", "--quiet", "-m", "first");
+// Its GitHub stand-in: the repository's GitHub URL reaches this bare
+// repository (the user's git config, as a mirror would), so the computer's
+// push guard sees a GitHub remote: "Move to cloud" and an approved push go here.
+const remote = join(work, "remote.git");
+const GITHUB_URL = "https://github.com/acme/parser.git";
+execFileSync("git", ["init", "--bare", "--quiet", remote]);
+await writeFile(
+	join(home, ".gitconfig"),
+	`[url "${remote}"]\n\tinsteadOf = ${GITHUB_URL}\n`,
+);
+git("remote", "add", "origin", GITHUB_URL);
+git("push", "--quiet", remote, "main");
+const remoteMain = () =>
+	execFileSync("git", ["--git-dir", remote, "rev-parse", "main"], {
+		encoding: "utf8",
+	}).trim();
+const mainBefore = remoteMain();
+
+// ---- the edge's device API and a scripted model, in this process ----------
+// The edge's real box routes over the real database adapter (what the
+// deployed edge runs, minus its Durable Object: the runner works without the
+// progress socket), and an Anthropic Messages stream in place of the
+// provider, so a local chat runs end to end with nothing hosted.
+const edgePort = Number(values.port) + 100;
+const { routeTurnBoxEdge } = await import("../src/server/edge/turn-box-routes");
+const { createTurnBoxEdgeOps } = await import(
+	"../src/server/adapters/turn-box-edge"
+);
+const { TurnBoxReplayGuard } = await import("../src/domain/turn-box-grant");
+/**
+ * The real ops, but the conversation coordinator (a Durable Object, only on
+ * the deployed edge) answers "this turn is yours", as it does for a turn
+ * nobody else holds.
+ */
+function previewEdgeOps() {
+	const ops = createTurnBoxEdgeOps((run) => run());
+	return {
+		...ops,
+		port: (async (turn, op, args) =>
+			op === "coordinateTurn"
+				? { served: true, result: true }
+				: ops.port(turn, op, args)) as typeof ops.port,
+	};
+}
+const edgeDeps = {
+	publicKey: keys.publicKey,
+	privateKey: keys.privateKey,
+	boxUsers: new Set<string>(),
+	deviceUsers: new Set(["*"]),
+	ops: previewEdgeOps(),
+	replay: new TurnBoxReplayGuard(),
+	forwardSocket: async () => new Response(null, { status: 503 }),
+};
+async function readBody(request: IncomingMessage) {
+	const chunks: Buffer[] = [];
+	for await (const chunk of request) chunks.push(chunk as Buffer);
+	return Buffer.concat(chunks);
+}
+const edgeServer = createHttpServer(async (request, response) => {
+	try {
+		const raw = await readBody(request);
+		const headers = new Headers();
+		for (const [name, value] of Object.entries(request.headers))
+			if (typeof value === "string") headers.set(name, value);
+		const answer = await routeTurnBoxEdge(
+			new Request(`http://127.0.0.1:${edgePort}${request.url}`, {
+				method: request.method,
+				headers,
+				...(raw.length ? { body: raw } : {}),
+			}),
+			edgeDeps as never,
+		);
+		const body = Buffer.from(await answer.arrayBuffer());
+		if (answer.status >= 400)
+			console.log(
+				`edge ${answer.status} ${request.url}: ${(answer.headers.get("content-encoding") === "gzip" ? gunzipSync(body) : body).toString("utf8").slice(0, 300)}`,
+			);
+		response.writeHead(
+			answer.status,
+			Object.fromEntries(
+				[...answer.headers].filter(
+					([name]) => name !== "content-length" && name !== "content-encoding",
+				),
+			),
+		);
+		response.end(
+			answer.headers.get("content-encoding") === "gzip"
+				? gunzipSync(body)
+				: body,
+		);
+	} catch (error) {
+		console.log(`edge error: ${String(error)}`);
+		response.writeHead(500);
+		response.end(String(error));
+	}
+});
+await new Promise<void>((done) =>
+	edgeServer.listen(edgePort, "127.0.0.1", done),
+);
+
+const MODEL = "claude-sonnet-5-5";
+const HELPER_BRIEF = "Add notes.txt with the word notes, then report.";
+const steps: ({ text: string } | { tool: string; input: object })[] = [
+	{ tool: "bash", input: { command: "echo hello > hello.txt && echo wrote" } },
+	{ text: "Added hello.txt on this computer." },
+	// The next turn: the agent's own push to main is refused on this computer
+	// and it asks; the push card is answered in the app.
+	{
+		tool: "bash",
+		input: {
+			command:
+				"echo pushed > pushed.txt && git add pushed.txt && git -c user.name=A -c user.email=a@b.c commit -qm 'Add pushed.txt' && git push origin HEAD:main",
+		},
+	},
+	{
+		tool: "request_push_approval",
+		input: { repo: "acme/parser", branch: "main", summary: "Add pushed.txt" },
+	},
+	{ text: "Asked you to approve the push to main." },
+	// The next turn starts a writer helper; its report wakes this chat.
+	{
+		tool: "agent",
+		input: { role: "writer", title: "Write notes", brief: HELPER_BRIEF },
+	},
+	{ text: "A helper is writing notes." },
+	{ text: "The helper's notes are ready." },
+];
+/** The helper's own chat (its first message is its brief). */
+const helperSteps: typeof steps = [
+	{ tool: "bash", input: { command: "echo notes > notes.txt && echo ok" } },
+	{ text: "Wrote notes.txt." },
+];
+let modelCalls = 0;
+let helperCalls = 0;
+/** The first user message's text: which chat a model request is for. */
+function firstUserText(body: string) {
+	try {
+		const first = (
+			JSON.parse(body) as {
+				messages?: { role: string; content: string | { text?: string }[] }[];
+			}
+		).messages?.find((message) => message.role === "user");
+		const content = first?.content;
+		return typeof content === "string"
+			? content
+			: (content ?? []).map((block) => block.text ?? "").join("");
+	} catch {
+		return "";
+	}
+}
+const modelKeys: string[] = [];
+function stream(step: (typeof steps)[number], index: number) {
+	const event = (type: string, data: object) =>
+		`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+	const block =
+		"text" in step
+			? event("content_block_start", {
+					index: 0,
+					content_block: { type: "text", text: "" },
+				}) +
+				event("content_block_delta", {
+					index: 0,
+					delta: { type: "text_delta", text: step.text },
+				})
+			: event("content_block_start", {
+					index: 0,
+					content_block: {
+						type: "tool_use",
+						id: `toolu_${index}`,
+						name: step.tool,
+						input: {},
+					},
+				}) +
+				event("content_block_delta", {
+					index: 0,
+					delta: {
+						type: "input_json_delta",
+						partial_json: JSON.stringify(step.input),
+					},
+				});
+	return (
+		event("message_start", {
+			message: {
+				id: `msg_${index}`,
+				type: "message",
+				role: "assistant",
+				model: MODEL,
+				content: [],
+				stop_reason: null,
+				stop_sequence: null,
+				usage: { input_tokens: 5, output_tokens: 1 },
+			},
+		}) +
+		block +
+		event("content_block_stop", { index: 0 }) +
+		event("message_delta", {
+			delta: {
+				stop_reason: "text" in step ? "end_turn" : "tool_use",
+				stop_sequence: null,
+			},
+			usage: { output_tokens: 3 },
+		}) +
+		event("message_stop", {})
+	);
+}
+const modelServer = createHttpServer(async (request, response) => {
+	const body = (await readBody(request)).toString("utf8");
+	const url = request.url ?? "";
+	if (url.startsWith("/v1/models/")) {
+		response.setHeader("content-type", "application/json");
+		return response.end(
+			JSON.stringify({ id: MODEL, type: "model", display_name: MODEL }),
+		);
+	}
+	if (url.startsWith("/v1/messages")) {
+		modelKeys.push(String(request.headers["x-api-key"] ?? ""));
+		response.setHeader("content-type", "text/event-stream");
+		if (firstUserText(body).includes(HELPER_BRIEF)) {
+			helperCalls++;
+			const step = helperSteps[Math.min(helperCalls, helperSteps.length) - 1];
+			return response.end(
+				stream(step as (typeof steps)[number], 1000 + helperCalls),
+			);
+		}
+		modelCalls++;
+		const step = steps[Math.min(modelCalls, steps.length) - 1];
+		return response.end(stream(step as (typeof steps)[number], modelCalls));
+	}
+	response.writeHead(404);
+	response.end();
+});
+await new Promise<void>((done) => modelServer.listen(0, "127.0.0.1", done));
+const modelUrl = `http://127.0.0.1:${(modelServer.address() as { port: number }).port}/v1`;
+
+let server: ChildProcess | undefined;
+const { chats, cookie } = await seed();
+server = await startWorker(
+	work,
+	databaseUrl,
+	[...workerEnv, ["DATABASE_URL", "hyperdrive"]]
+		.map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+		.join("\n"),
+);
+console.log(`Web app: ${origin}`);
+
+const desktop = join(root, "packages", "desktop");
+const app = await _electron.launch({
+	executablePath: join(desktop, "node_modules", "electron", "dist", "electron"),
+	args: [desktop, `--app-url=${origin}`, "--no-sandbox"],
+	env: {
+		// A user's app: the product's harness variant (helpers on), not this
+		// rehearsal's per-user evaluation variants.
+		...(Object.fromEntries(
+			Object.entries(process.env).filter(
+				([key]) => key !== "YTIMESY_DEV_EVAL_USERS",
+			),
+		) as Record<string, string>),
+		HOME: home,
+		XDG_CONFIG_HOME: join(work, "config"),
+		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
+		YTIMESY_LOCAL_POLL_MS: "1000",
+		YTIMESY_DEBUG_TOOL_ERRORS: "1",
+	},
+	timeout: 60_000,
+});
+await app.evaluate(
+	async ({ session, dialog }, input) => {
+		await session.defaultSession.cookies.set({
+			url: input.origin,
+			name: "better-auth.session_token",
+			value: input.cookie,
+		});
+		dialog.showOpenDialog = (async () => ({
+			canceled: false,
+			filePaths: [input.repo],
+		})) as never;
+	},
+	{ origin, cookie, repo },
+);
+// The app's own log (its local runner): warnings and errors, for a failed check.
+for (const output of [app.process().stdout, app.process().stderr])
+	output?.on("data", (chunk: Buffer) => {
+		for (const line of chunk.toString("utf8").split("\n"))
+			if (
+				/warn|error|fail|refus|forbidden|debug|\s+at /i.test(line) &&
+				!/dbus/.test(line)
+			)
+				console.log(`[app] ${line.slice(0, 400)}`);
+	});
+// Closing the app ends the preview (and its local Worker).
+app.on("close", () => {
+	server?.kill();
+	process.exit(0);
+});
+const page: Page = await app.firstWindow();
+const shot = async (name: string) => {
+	await delay(800);
+	await page.screenshot({ path: join(shots, `${name}.png`) });
+	console.log(`shot ${name}`);
+};
+const step = async (name: string, run: () => Promise<void>) => {
+	try {
+		await run();
+	} catch (error) {
+		console.log(`step ${name} failed: ${String(error).split("\n")[0]}`);
+		await page
+			.screenshot({ path: join(shots, `failed-${name}.png`) })
+			.catch(() => undefined);
+	}
+};
+
+if (values.try) {
+	await page.goto(origin);
+	console.log(
+		"Signed in; the app is yours to try. Stop this command to close it.",
+	);
+	await new Promise(() => undefined);
+}
+await step("privacy", async () => {
+	// The desktop app's one privacy step: training and analytics together,
+	// and no cookie banner beside it.
+	await page.goto(origin);
+	await page.getByText("Your privacy choice").waitFor({ timeout: 30_000 });
+	await page.locator("#usage-choice").waitFor();
+	if (await page.locator("[data-consent-banner]").count())
+		throw new Error("The cookie banner shows beside the privacy step.");
+	await shot("00-privacy-step");
+	await page.locator("#usage-choice").click();
+	await page.getByRole("button", { name: "Continue" }).click();
+	await page.getByText("Your privacy choice").waitFor({ state: "hidden" });
+	const choice = await page.evaluate(() =>
+		localStorage.getItem("ytimesy.replay-consent"),
+	);
+	if (choice !== "allowed")
+		throw new Error(`The analytics choice was not saved: ${choice}`);
+	await page.reload();
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	if (await page.getByText("Your privacy choice").count())
+		throw new Error("The privacy step asked again after Continue.");
+	if (await page.locator("[data-consent-banner]").count())
+		throw new Error("The cookie banner showed after Continue.");
+	console.log("ok   one privacy step: both choices saved, nothing asked again");
+});
+await step("home", async () => {
+	await page.goto(origin);
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	await shot("01-home");
+});
+await step("chat", async () => {
+	await page.goto(`${origin}/?chat=${chats.rich}`);
+	await page.getByText("Nothing else changes.").first().waitFor();
+	await shot("02-chat");
+});
+await step("settings", async () => {
+	await page.goto(`${origin}/?settings=computer`);
+	await page.getByText("Name this computer").waitFor({ timeout: 20_000 });
+	await shot("03-this-computer");
+});
+await step("pair", async () => {
+	await page.fill("#local-computer-name", "Studio MacBook");
+	await page.getByRole("button", { name: "Run chats here" }).click();
+	await page.getByText("Add a model key to start a local chat.").waitFor();
+	const row = page.locator("li.settings-row", { hasText: "Anthropic" });
+	await row.getByRole("button", { name: "Add key" }).click();
+	await row.locator("input[type=password]").fill("sk-ant-preview-key");
+	await row.getByRole("button", { name: "Save" }).click();
+	await page.getByText("Saved in this computer's keychain").waitFor();
+	await page.getByRole("button", { name: "Add folder…" }).click();
+	await page.getByText(repo, { exact: true }).waitFor();
+	await shot("04-paired");
+});
+await step("composer", async () => {
+	await page.goto(origin);
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	// A new chat: the only place local models are offered.
+	await page.keyboard.press("Control+Shift+O");
+	await page.getByPlaceholder("What would you like to work on?").waitFor();
+	await page.locator("#session-harness-select").click();
+	await page
+		.getByRole("button", { name: "This computer", exact: true })
+		.waitFor();
+	await shot("05-model-picker");
+	const local = page
+		.locator('[data-model-option][title$="on this computer"]')
+		.first();
+	await local.click();
+	await page.locator("[data-kind=local-folder]").waitFor();
+	console.log("ok   a new chat offers this computer's models and a folder");
+	await page.keyboard.press("Escape");
+	await shot("06-local-new-chat");
+});
+
+await step("local-turn", async () => {
+	// Still in the new chat, on a model of this computer, the folder chosen.
+	await page
+		.getByPlaceholder("What would you like to work on?")
+		.fill("Add hello.txt");
+	page.on("console", (message) => {
+		if (message.type() === "error" || message.type() === "warning")
+			console.log(`[page ${message.type()}] ${message.text().slice(0, 300)}`);
+	});
+	const sendButton = page.getByRole("button", { name: "Send", exact: true });
+	await sendButton.click();
+	await page
+		.getByText("Added hello.txt on this computer.")
+		.first()
+		.waitFor({ timeout: 120_000 });
+	await shot("07-local-reply");
+	const worktrees = join(home, "code", ".ytimesy-worktrees");
+	const made = (await readdir(worktrees).catch(() => [] as string[]))[0];
+	const file = made
+		? await readFile(join(worktrees, made, "hello.txt"), "utf8").catch(() => "")
+		: "";
+	const checks: [string, boolean][] = [
+		["the reply is in the chat", true],
+		["hello.txt is in the chat's worktree", file === "hello\n"],
+		["the user's checkout is untouched", !existsSync(join(repo, "hello.txt"))],
+		[
+			"committed on the chat's branch (no git identity on this computer)",
+			Boolean(made) &&
+				execFileSync("git", ["log", "-1", "--format=%s"], {
+					cwd: join(worktrees, made as string),
+					encoding: "utf8",
+				}).trim() === "Add hello.txt",
+		],
+		[
+			"the model was reached with this computer's key",
+			modelCalls >= 2 && modelKeys.every((key) => key === "sk-ant-preview-key"),
+		],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok))
+		throw new Error("A local-turn check failed.");
+});
+
+await step("push-approval", async () => {
+	await page
+		.getByPlaceholder(/Follow up…|What would you like/)
+		.first()
+		.fill("Push it to main");
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	const card = page.locator('[aria-label="Push approval"]').last();
+	await card
+		.getByText("Waiting for you")
+		.waitFor({ timeout: 90_000 })
+		.catch(async (error: unknown) => {
+			// What the turn's tools answered, to say why no card showed.
+			const { database } = await import("../src/server/adapters/database");
+			const items = (
+				await database().query<{ items: { kind: string }[] }>(
+					"select items from agent_session where device_folder is not null order by updated_at desc limit 1",
+				)
+			).rows[0]?.items;
+			for (const item of items ?? [])
+				if (item.kind !== "userMessage" && item.kind !== "agentMessage")
+					console.log(`item ${JSON.stringify(item).slice(0, 600)}`);
+			throw error;
+		});
+	const refusedFirst = remoteMain() === mainBefore;
+	await shot("08-push-card");
+	await card.getByRole("button", { name: "Push", exact: true }).click();
+	await card.getByText("Waiting for you").waitFor({
+		state: "detached",
+		timeout: 60_000,
+	});
+	await shot("09-pushed");
+	const files = execFileSync(
+		"git",
+		["--git-dir", remote, "ls-tree", "-r", "--name-only", "main"],
+		{ encoding: "utf8" },
+	);
+	const status = await card.locator(".plan-proposal-status").innerText();
+	const checks: [string, boolean][] = [
+		["the agent's own push to main was refused", refusedFirst],
+		["the card says it was pushed", /pushed/i.test(status)],
+		["main on the remote has the commit", files.includes("pushed.txt")],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok)) {
+		console.log(`card status: ${status}`);
+		throw new Error("A push-approval check failed.");
+	}
+});
+
+await step("helper", async () => {
+	// The local chat starts a writer helper: it runs on this computer in its
+	// own worktree, and its report reaches the chat.
+	await page
+		.getByPlaceholder(/Follow up…|What would you like/)
+		.first()
+		.fill("Ask a helper to write notes");
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	await page
+		.getByText("A helper is writing notes.")
+		.first()
+		.waitFor({ timeout: 120_000 });
+	const { database } = await import("../src/server/adapters/database");
+	const lead = (
+		await database().query<{ id: string }>(
+			"select id from agent_session where device_folder is not null and parent_session_id is null order by updated_at desc limit 1",
+		)
+	).rows[0]?.id;
+	let event: { id: string; child: string } | undefined;
+	for (let tries = 0; tries < 120 && !event; tries++) {
+		event = (
+			await database().query<{ id: string; child: string }>(
+				"select id, child_session_id child from agent_task_event where parent_session_id=$1 and event_type='completed' limit 1",
+				[lead],
+			)
+		).rows[0];
+		if (!event) await delay(1000);
+	}
+	if (!event) {
+		const items = (
+			await database().query<{ items: { kind: string; tool?: string }[] }>(
+				"select items from agent_session where id=$1",
+				[lead],
+			)
+		).rows[0]?.items;
+		for (const item of items ?? [])
+			if (item.kind === "dynamicToolCall" && item.tool === "agent")
+				console.log(`item ${JSON.stringify(item).slice(0, 900)}`);
+		const children = await database().query(
+			`select s.id, s.device_id, s.execution_place, s.turn_status, s.task_state, s.listed_model_id,
+			  (select json_agg(json_build_object('state',t.state,'executor',t.executor,'device',t.device_id,'error',left(t.items::text, 0)))
+			   from api_turn t where t.session_id=s.id) turns
+			 from agent_session s where s.parent_session_id=$1`,
+			[lead],
+		);
+		console.log(`item children ${JSON.stringify(children.rows).slice(0, 1500)}`);
+	}
+	const child = event
+		? (
+				await database().query<{
+					agent_fork: {
+						vmId?: string;
+						patch?: { files: string[]; ref: string };
+					};
+					device_id: string | null;
+					task_summary: string | null;
+				}>(
+					"select agent_fork, device_id, task_summary from agent_session where id=$1",
+					[event.child],
+				)
+			).rows[0]
+		: undefined;
+	const fork = child?.agent_fork?.vmId?.replace(/^local-dir:/, "") ?? "";
+	const leadFolder = join(
+		home,
+		"code",
+		".ytimesy-worktrees",
+		`parser-${(lead ?? "").slice(0, 8)}`,
+	);
+	const registry = join(home, ".ytimesy", "helper-forks");
+	await shot("11-helper-started");
+	// The report wakes the chat: delivered with the product's handler, as the
+	// edge's queue does (this preview's edge has no queue consumer). Nothing
+	// of the cloud's machines may be used for a local chat.
+	const { deliverAgentTaskEvents } = await import(
+		"../src/server/services/agent-task-event-delivery"
+	);
+	const noCloud = new Proxy(
+		{},
+		{
+			get: (_target, key) => () => {
+				throw new Error(`a cloud machine was used: ${String(key)}`);
+			},
+		},
+	);
+	if (event) {
+		const delivered = await deliverAgentTaskEvents(noCloud as never, event.id);
+		const row = (
+			await database().query(
+				"select status, last_error, available_at > now() as later from agent_task_event where id=$1",
+				[event.id],
+			)
+		).rows[0];
+		console.log(`item delivered ${delivered} ${JSON.stringify(row)}`);
+		await delay(8000);
+		const turns = (
+			await database().query(
+				"select state, executor, device_id is not null as on_device, left(coalesce(items::text,''),0) x, created_at from api_turn where session_id=$1 order by created_at",
+				[lead],
+			)
+		).rows;
+		console.log(`item lead turns ${JSON.stringify(turns)}`);
+		const lead2 = (
+			await database().query(
+				"select turn_status, execution_place, device_id is not null as on_device, listed_model_id from agent_session where id=$1",
+				[lead],
+			)
+		).rows[0];
+		console.log(`item lead ${JSON.stringify(lead2)}`);
+	}
+	// The wake-up turn is started by the server: this preview has no realtime
+	// service to show it live, so its answer is read back, then the chat reloaded.
+	let woke = false;
+	for (let tries = 0; tries < 120 && !woke; tries++) {
+		woke = (
+			await database().query<{ found: boolean }>(
+				`select coalesce(s.items::text, '') like '%The helper''s notes are ready.%'
+				   or exists (select 1 from agent_session_item i where i.session_id=s.id
+				     and i.item::text like '%The helper''s notes are ready.%') found
+				 from agent_session s where s.id=$1`,
+				[lead],
+			)
+		).rows[0]?.found === true;
+		if (!woke) await delay(1000);
+	}
+	await page.reload();
+	await page
+		.getByText("The helper's notes are ready.")
+		.first()
+		.waitFor({ timeout: 60_000 });
+	await shot("12-helper-reported");
+	const checks: [string, boolean][] = [
+		["the helper's report was filed for the chat", Boolean(event)],
+		["the helper ran on this computer", Boolean(child?.device_id)],
+		[
+			"it wrote in its own worktree",
+			existsSync(join(fork, "notes.txt")) &&
+				fork.includes(".ytimesy-worktrees"),
+		],
+		[
+			"the chat's worktree is untouched until it applies the patch",
+			!existsSync(join(leadFolder, "notes.txt")),
+		],
+		[
+			"its patch reached the chat's repository",
+			JSON.stringify(child?.agent_fork?.patch?.files) === '["notes.txt"]',
+		],
+		[
+			"the report says what it did",
+			/notes\.txt/.test(child?.task_summary ?? ""),
+		],
+		[
+			"this computer will clean up its worktree later",
+			existsSync(registry) && (await readdir(registry)).length === 1,
+		],
+		["the chat woke with the report and answered", true],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok)) throw new Error("A helper check failed.");
+});
+
+await step("move-to-cloud", async () => {
+	await page.getByRole("button", { name: "Move to cloud" }).click();
+	await page
+		.locator("[data-kind=local-chat-place]")
+		.waitFor({ state: "detached", timeout: 30_000 });
+	await shot("13-moved-to-cloud");
+	const { database } = await import("../src/server/adapters/database");
+	const row = (
+		await database().query<{
+			id: string;
+			execution_place: string;
+			working_branch: string | null;
+		}>(
+			"select id,execution_place,working_branch from agent_session where device_folder is not null and parent_session_id is null order by updated_at desc limit 1",
+		)
+	).rows[0];
+	const branch = row ? `ytimesy/local-${row.id.slice(0, 8)}` : "";
+	const pushed = branch
+		? execFileSync(
+				"git",
+				["--git-dir", remote, "ls-tree", "-r", "--name-only", branch],
+				{ encoding: "utf8" },
+			)
+		: "";
+	const trigger = await page.locator("#session-harness-select").innerText();
+	const checks: [string, boolean][] = [
+		["the chat now runs in the cloud", row?.execution_place === "cloud"],
+		[
+			"it continues on the branch its computer pushed",
+			row?.working_branch === branch,
+		],
+		[
+			"the branch with the chat's work is on the remote",
+			pushed.includes("hello.txt"),
+		],
+		[
+			"the composer switched to a cloud model",
+			!/on this computer/.test(trigger),
+		],
+	];
+	for (const [label, ok] of checks)
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+	if (!checks.every(([, ok]) => ok))
+		throw new Error("A move-to-cloud check failed.");
+});
+
+console.log(`Screenshots in ${shots}`);
+if (values.hold) {
+	console.log("The app stays open; stop this command to close it.");
+	await new Promise(() => undefined);
+}
+await app.close();
+server?.kill();
+process.exit(0);

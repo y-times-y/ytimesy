@@ -1154,6 +1154,7 @@ export function apiTurnFailureMessage(
 	if (error instanceof LifecycleHookRefusal) return error.message;
 	if (error instanceof MachineNotResponding) return error.message;
 	if (error instanceof ClaudeCodeRunInterrupted) return error.message;
+	if (error instanceof DeviceWorkspaceFailure) return error.message;
 	const reconnect = reconnectCause(error);
 	if (reconnect) return reconnect.message;
 	const machine = machineFailureMessage(error);
@@ -1199,6 +1200,18 @@ export function apiTurnFailureMessage(
 	}
 }
 
+/**
+ * A local chat's workspace on the user's computer could not be used
+ * (docs/local-execution.md): a folder this computer did not pick, no git
+ * repository, or a feature only a cloud machine has. Its message is written
+ * for the person and shown as is.
+ */
+export class DeviceWorkspaceFailure extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "DeviceWorkspaceFailure";
+	}
+}
 /** A send found its chat's turn already running (a Y² wake, say, started it a moment before). */
 export const TURN_ALREADY_RUNNING =
 	"Finish or stop the current turn before sending another prompt.";

@@ -20,6 +20,8 @@ const FORBIDDEN = [
 	"R2_ACCOUNT_ID",
 	"R2_ACCESS_KEY_ID",
 	"R2_SECRET_ACCESS_KEY",
+	// All four or none: a bucket left alone reads as half-configured storage.
+	"R2_CHECKPOINT_BUCKET",
 	"POSTHOG_PROJECT_TOKEN",
 	"YTIMESY_INFRASTRUCTURE_ADMISSION",
 ];

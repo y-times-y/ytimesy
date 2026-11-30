@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" class="dark">
+	<head>
+		<meta charset="utf-8" />
+		<title>ytimesy desktop harness</title>
+		<script>
+			try {
+				if ((window.ytimesyDesktop?.version ?? 0) >= 1)
+					document.documentElement.setAttribute("data-desktop", "");
+			} catch {}
+		</script>
+		<style>
+			body {
+				margin: 0;
+				min-height: 100vh;
+				background: #0b0b0c;
+				color: #ededed;
+				font-family: Inter, -apple-system, "Segoe UI", system-ui, sans-serif;
+			}
+			main {
+				max-width: 720px;
+				margin: 64px auto;
+				padding: 0 24px;
+			}
+			h1 {
+				font-size: 15px;
+				font-weight: 600;
+				margin: 0 0 4px;
+			}
+			p.lead {
+				margin: 0 0 16px;
+				color: #8a8a8a;
+				font-size: 13px;
+			}
+			.sr-only {
+				position: absolute;
+				width: 1px;
+				height: 1px;
+				overflow: hidden;
+				clip: rect(0, 0, 0, 0);
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>Import</h1>
+			<p class="lead">Continue local agent sessions here.</p>
+			<div id="root"></div>
+		</main>
+		<script type="module" src="./main.tsx"></script>
+	</body>
+</html>

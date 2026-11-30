@@ -1,0 +1,193 @@
+import { randomUUID } from "node:crypto";
+import { database } from "./database";
+
+/**
+ * A user's computers running local chats (docs/local-execution.md). A row is
+ * made when the signed-in desktop app pairs; the app then holds a device
+ * identity (turn-box-grant.ts) the edge checks against this row on every
+ * claim, so revoking a device stops it at once.
+ */
+export type LocalDeviceRow = {
+	readonly id: string;
+	readonly name: string;
+	readonly platform: string | null;
+	readonly version: string | null;
+	readonly created_at: Date;
+	readonly last_seen_at: Date | null;
+	readonly running: number;
+};
+
+/** A device seen within this long is shown as online and can take new turns at once. */
+export const DEVICE_ONLINE_MS = 60_000;
+
+export async function createLocalDevice(input: {
+	readonly userId: string;
+	readonly name: string;
+	readonly platform?: string;
+	readonly version?: string;
+}) {
+	const id = randomUUID();
+	await database().query(
+		`insert into local_device(id,user_id,name,platform,version,last_seen_at)
+		 values($1,$2,$3,$4,$5,now())`,
+		[
+			id,
+			input.userId,
+			input.name.slice(0, 120) || "Computer",
+			input.platform?.slice(0, 32) ?? null,
+			input.version?.slice(0, 64) ?? null,
+		],
+	);
+	return id;
+}
+
+export async function listLocalDevices(
+	userId: string,
+): Promise<LocalDeviceRow[]> {
+	const result = await database().query<LocalDeviceRow>(
+		`select id,name,platform,version,created_at,last_seen_at,running from local_device
+		 where user_id=$1 and revoked_at is null order by created_at`,
+		[userId],
+	);
+	return result.rows;
+}
+
+/** The device is the user's and not revoked. */
+export async function localDeviceActive(userId: string, deviceId: string) {
+	const result = await database().query(
+		"select 1 from local_device where id=$1 and user_id=$2 and revoked_at is null",
+		[deviceId, userId],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/** The app's heartbeat; false when the device was revoked (the app stops). */
+export async function touchLocalDevice(
+	userId: string,
+	deviceId: string,
+	input: {
+		readonly running: number;
+		readonly name?: string;
+		readonly platform?: string;
+		readonly version?: string;
+	},
+) {
+	const result = await database().query(
+		`update local_device set last_seen_at=now(),running=$3,
+		 name=coalesce($4,name),platform=coalesce($5,platform),version=coalesce($6,version)
+		 where id=$1 and user_id=$2 and revoked_at is null`,
+		[
+			deviceId,
+			userId,
+			input.running,
+			input.name?.slice(0, 120) ?? null,
+			input.platform?.slice(0, 32) ?? null,
+			input.version?.slice(0, 64) ?? null,
+		],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+export async function revokeLocalDevice(userId: string, deviceId: string) {
+	const result = await database().query(
+		"update local_device set revoked_at=now() where id=$1 and user_id=$2 and revoked_at is null",
+		[deviceId, userId],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/** Places a chat on one of the user's devices, in a folder there (before its first turn). */
+export async function placeChatOnDevice(input: {
+	readonly userId: string;
+	readonly sessionId: string;
+	readonly deviceId: string;
+	readonly folder: string;
+}) {
+	const result = await database().query(
+		`update agent_session s set execution_place='device',device_id=$3,device_folder=$4,updated_at=now()
+		 where s.id=$1 and s.user_id=$2
+		 and exists(select 1 from local_device d where d.id=$3 and d.user_id=$2 and d.revoked_at is null)`,
+		[input.sessionId, input.userId, input.deviceId, input.folder],
+	);
+	if (!result.rowCount)
+		throw new Error("That computer is not paired with your account.");
+}
+
+/**
+ * Places a chat that never ran a turn on a computer: the app makes a new
+ * chat when it opens, before its first message chooses where it runs. A chat
+ * that already ran (in the cloud) keeps its place. False when it did not move.
+ */
+export async function placeNewChatOnDevice(input: {
+	readonly userId: string;
+	readonly sessionId: string;
+	readonly deviceId: string;
+	readonly folder: string;
+}) {
+	const result = await database().query(
+		`update agent_session s set execution_place='device',device_id=$3,device_folder=$4,updated_at=now()
+		 where s.id=$1 and s.user_id=$2 and s.execution_place='cloud'
+		 and not exists(select 1 from api_turn t where t.session_id=s.id)
+		 and exists(select 1 from local_device d where d.id=$3 and d.user_id=$2 and d.revoked_at is null)`,
+		[input.sessionId, input.userId, input.deviceId, input.folder],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * A helper (subagent) of a local chat runs where its parent does: on the
+ * same computer, in the same folder. A cloud parent's helper stays in the
+ * cloud (nothing changes).
+ */
+export async function inheritDevicePlacement(
+	userId: string,
+	childId: string,
+	parentId: string,
+) {
+	const result = await database().query(
+		`update agent_session c set execution_place=p.execution_place,device_id=p.device_id,device_folder=p.device_folder
+		 from agent_session p
+		 where c.id=$1 and c.user_id=$3 and c.parent_session_id=p.id
+		 and p.id=$2 and p.user_id=$3 and p.execution_place='device'`,
+		[childId, parentId, userId],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
+export async function placeChatInCloud(
+	userId: string,
+	sessionId: string,
+	/** The branch the computer pushed: the cloud chat continues on it. */
+	branch?: string,
+) {
+	const result = await database().query(
+		`update agent_session set execution_place='cloud',device_id=null,updated_at=now(),
+		 selected_branch=coalesce($3,selected_branch),working_branch=coalesce($3,working_branch)
+		 where id=$1 and user_id=$2 and execution_place='device'
+		 and turn_status is distinct from 'running'`,
+		[sessionId, userId, branch ?? null],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/** Where a chat runs: the cloud, or a device (and its folder there). */
+export async function chatPlacement(userId: string, sessionId: string) {
+	const result = await database().query<{
+		execution_place: "cloud" | "device";
+		device_id: string | null;
+		device_folder: string | null;
+	}>(
+		"select execution_place,device_id,device_folder from agent_session where id=$1 and user_id=$2",
+		[sessionId, userId],
+	);
+	const row = result.rows[0];
+	if (!row) return null;
+	return row.execution_place === "device"
+		? {
+				place: "device" as const,
+				deviceId: row.device_id,
+				folder: row.device_folder,
+			}
+		: { place: "cloud" as const };
+}

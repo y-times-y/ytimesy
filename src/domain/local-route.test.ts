@@ -1,0 +1,109 @@
+import { expect, it } from "vitest";
+import {
+	composerModelPlaces,
+	isLocalRevision,
+	localConnection,
+	localConnectionId,
+	localModelOptions,
+	localRevision,
+	localRouteId,
+	parseLocalConnectionId,
+	parseLocalRevision,
+	parseLocalRouteId,
+} from "./local-route";
+
+it("round-trips routes, revisions and connection ids", () => {
+	const id = localRouteId("anthropic", "claude-sonnet-5-5");
+	expect(id).toBe("local/anthropic/claude-sonnet-5-5");
+	expect(parseLocalRouteId(id)).toEqual({
+		provider: "anthropic",
+		modelId: "claude-sonnet-5-5",
+	});
+	expect(parseLocalRouteId("local/evil/x")).toBeNull();
+	expect(parseLocalRouteId("api/abc/x")).toBeNull();
+	expect(parseLocalRevision(localRevision("openai"))).toEqual({
+		provider: "openai",
+	});
+	expect(isLocalRevision("claude-code:x")).toBe(false);
+	expect(parseLocalRevision('local:{"provider":"nope"}')).toBeNull();
+	expect(parseLocalConnectionId("local:google")).toBe("google");
+	expect(parseLocalConnectionId("local:compatible")).toBeNull();
+});
+
+it("offers the curated models of the providers with a key on this computer", () => {
+	const options = localModelOptions(["anthropic"]);
+	expect(options.length).toBeGreaterThan(0);
+	expect(options.every((option) => option.provider === "anthropic")).toBe(true);
+	expect(options.map((option) => option.id)).toContain(
+		"local/anthropic/claude-sonnet-5-5",
+	);
+	expect(options[0]?.label).toContain("on this computer");
+	expect(localModelOptions([])).toEqual([]);
+	// The desktop's connection lists the same models, so the turn's check passes.
+	const connection = localConnection("anthropic");
+	expect(connection.revision).toBe(localRevision("anthropic"));
+	expect(connection.models.map((model) => model.id)).toContain(
+		"claude-sonnet-5-5",
+	);
+});
+
+it("keeps a local chat to local models and a cloud chat to cloud ones", () => {
+	const local = "local/anthropic/claude-sonnet-5-5";
+	expect(
+		composerModelPlaces({
+			localReady: true,
+			listedModelId: null,
+			newChat: true,
+		}),
+	).toEqual({ cloud: true, local: true, chatIsLocal: false });
+	expect(
+		composerModelPlaces({
+			localReady: true,
+			listedModelId: local,
+			newChat: false,
+		}),
+	).toEqual({ cloud: false, local: true, chatIsLocal: true });
+	expect(
+		composerModelPlaces({
+			localReady: true,
+			listedModelId: "api/x/y",
+			newChat: false,
+		}),
+	).toEqual({ cloud: true, local: false, chatIsLocal: false });
+	// Moved to the cloud: its last model was local, its next turn is not.
+	expect(
+		composerModelPlaces({
+			localReady: true,
+			listedModelId: local,
+			newChat: false,
+			chatPlace: "cloud",
+		}),
+	).toEqual({ cloud: true, local: false, chatIsLocal: false });
+	// A browser (or an unpaired app) never offers local models.
+	expect(
+		composerModelPlaces({
+			localReady: false,
+			listedModelId: null,
+			newChat: true,
+		}),
+	).toEqual({ cloud: true, local: false, chatIsLocal: false });
+});
+
+it("reaches Grok with an xAI key on this computer, as a cloud OpenAI-compatible connection to api.x.ai does", () => {
+	const connection = localConnection("xai");
+	expect(connection.provider).toBe("compatible");
+	expect(connection.baseUrl).toBe("https://api.x.ai/v1");
+	expect(connection.label).toBe("xAI (Grok) on this computer");
+	const ids = connection.models.map((model) => model.id);
+	expect(ids.length).toBeGreaterThan(0);
+	expect(ids.every((id) => id.startsWith("grok-"))).toBe(true);
+	// Its routes round-trip, and its turns name the provider.
+	const [option] = localModelOptions(["xai"]);
+	expect(option?.provider).toBe("xai");
+	expect(parseLocalRouteId(option?.id ?? "")).toEqual({
+		provider: "xai",
+		modelId: ids[0],
+	});
+	expect(parseLocalRevision(localRevision("xai"))).toEqual({ provider: "xai" });
+	expect(parseLocalConnectionId(localConnectionId("xai"))).toBe("xai");
+});

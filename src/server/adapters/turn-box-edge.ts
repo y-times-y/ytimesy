@@ -4,7 +4,11 @@ import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import type { TurnBoxGrant } from "#/domain/turn-box-grant";
 import type { TurnBoxModelAuthorization } from "#/domain/turn-box-model-proxy";
-import type { BoxPortArgs } from "#/domain/turn-box-protocol";
+import {
+	type BoxPortArgs,
+	type BoxPortOp,
+	TurnBoxPortForbidden,
+} from "#/domain/turn-box-protocol";
 import { settledHubTurnStatus } from "#/domain/user-hub";
 import { xaiSubscriptionFetch } from "../auth/xai-subscription";
 import type { TurnBoxEdgeOps } from "../edge/turn-box-routes";
@@ -17,6 +21,7 @@ import {
 	apiTurnLeaseFreshSql,
 	checkpointApiTurn,
 	claimApiTurn,
+	claimDeviceTurn,
 	finalizeApiTurn,
 	handClaimedApiTurnToObject,
 	publishApiTurnProgress,
@@ -31,8 +36,12 @@ import { CODEX_BACKEND } from "./codex-subscription-runtime";
 import { subscriptionFetch } from "./codex-subscription-transport";
 import { coordinateConversationTurn } from "./conversation-turn-control";
 import { database } from "./database";
+import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
-import { afterBoxTurnSettled } from "./turn-box-edge-work";
+import {
+	afterBoxTurnSettled,
+	afterDeviceTurnSettled,
+} from "./turn-box-edge-work";
 import { turnBoxPort } from "./turn-box-port-handlers";
 import {
 	registerTurnRunnerBox,
@@ -49,6 +58,26 @@ import {
  * `scope` opens the request's database scope (withDatabaseScope) around each
  * call, as the Claude Code routes do.
  */
+/**
+ * Ports that act on the chat's cloud machine. A local chat's device does
+ * these itself, in its worktree (docs/local-execution.md); the edge refuses
+ * them for a device's turn.
+ */
+export const DEVICE_LOCAL_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"otherRunningTurnOnMachine",
+	"writeSecretsToVm",
+	"commitTurn",
+	"ensureCodePoint",
+]);
+
+/** Ports only a device holding the turn may call (its own chat's secrets). */
+export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"deviceProjectSecrets",
+	"deviceSaveSecret",
+	"deviceRefusedPush",
+	"deviceMarkPushRequested",
+]);
+
 export function createTurnBoxEdgeOps(
 	scope: <T>(run: () => Promise<T>) => Promise<T>,
 	options: {
@@ -96,6 +125,12 @@ export function createTurnBoxEdgeOps(
 			await noteChat(turn, "running", items);
 		},
 		boxActive: (boxId) => scope(() => turnRunnerBoxActive(boxId)),
+		deviceActive: (userId, deviceId) =>
+			scope(() => localDeviceActive(userId, deviceId)),
+		registerDevice: (userId, deviceId, input) =>
+			scope(() => touchLocalDevice(userId, deviceId, input)),
+		claimDevice: (userId, deviceId) =>
+			scope(() => claimDeviceTurn(userId, deviceId)),
 		register: (boxId, input) =>
 			scope(() => registerTurnRunnerBox({ id: boxId, ...input })),
 		restartApproved: (boxId, latest) =>
@@ -196,8 +231,11 @@ export function createTurnBoxEdgeOps(
 				// What the Durable Object's turn does after it is settled and needs
 				// the account key (the push, the queued message): the edge does it.
 				const machines = options.machines;
+				// A local chat's work stays in its worktree on the user's
+				// computer: nothing to push from here (docs/local-execution.md).
 				if (
 					machines &&
+					turn.executor !== "device" &&
 					(saved === "completed" || (saved === "cancelled" && input.publish))
 				)
 					await afterBoxTurnSettled(
@@ -209,6 +247,15 @@ export function createTurnBoxEdgeOps(
 							publish: input.publish === true,
 						},
 						{ machines },
+					);
+				if (saved && turn.executor === "device")
+					await afterDeviceTurnSettled(
+						turn,
+						{
+							state: saved,
+							...(input.report ? { report: input.report } : {}),
+						},
+						machines ? { machines } : {},
 					);
 				return saved;
 			}),
@@ -228,14 +275,18 @@ export function createTurnBoxEdgeOps(
 			}),
 		authorizeModel: (grant) => scope(() => authorizeTurnBoxModel(grant, scope)),
 		port: (turn, op, args) =>
-			scope(() =>
-				turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
-					machines: options.machines,
-					...(options.claudePlacement
-						? { claudePlacement: options.claudePlacement }
-						: {}),
-				}),
-			),
+			// A device has no cloud machine: the ports that act on one are its own.
+			(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
+			(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
+				? Promise.reject(new TurnBoxPortForbidden("machine"))
+				: scope(() =>
+						turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
+							machines: options.machines,
+							...(options.claudePlacement
+								? { claudePlacement: options.claudePlacement }
+								: {}),
+						}),
+					),
 	};
 }
 

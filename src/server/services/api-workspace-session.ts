@@ -14,6 +14,7 @@ import {
 	parseClaudeCodeRouteId,
 } from "#/domain/claude-code-route";
 import { reconstructedContextTransition } from "#/domain/harness-model-profile";
+import { localRevision, parseLocalRouteId } from "#/domain/local-route";
 import type {
 	IncomingAttachment,
 	MessageAttachment,
@@ -34,6 +35,7 @@ import {
 	sessionItemsWithMergedUsers,
 	sessionTitleFromItems,
 } from "#/domain/session-item";
+import { localDevicesEnabledFor } from "#/domain/turn-executor";
 import {
 	chatHoldingSend,
 	releasingChatClaimOnFailure,
@@ -61,6 +63,11 @@ import {
 	claudeSubscriptionStatus,
 	hasClaudeSubscription,
 } from "../adapters/claude-subscription";
+import {
+	chatPlacement,
+	placeChatOnDevice,
+	placeNewChatOnDevice,
+} from "../adapters/local-devices";
 import {
 	listModelConnections,
 	loadModelConnection,
@@ -217,6 +224,8 @@ export async function sendApiWorkspaceTask(
 		baseBranch?: string;
 		/** A project setup request (its first send only). */
 		environmentSetup?: boolean;
+		/** A new local chat's computer and folder (docs/local-execution.md). */
+		localPlace?: { readonly deviceId: string; readonly folder: string };
 	},
 	preparedTask = false,
 	/** The chat as the caller just read or wrote it (by id, for this user). */
@@ -246,6 +255,28 @@ export async function sendApiWorkspaceTask(
 			firstMessage: input.text,
 			machineSize: scope.machineSize,
 		});
+		// A local chat (docs/local-execution.md) is placed on the user's
+		// computer before its first turn; its branch is made there, in the
+		// chat's worktree, not on GitHub.
+		if (parseLocalRouteId(input.modelId)) {
+			if (!input.localPlace)
+				throw new Error("Choose a folder on this computer for this chat.");
+			const localScope = { ...scope, sessionId: opened.id };
+			return releasingChatClaimOnFailure(
+				scope.userId,
+				opened.id,
+				input.text,
+				async () => {
+					await placeChatOnDevice({
+						userId: scope.userId,
+						sessionId: opened.id,
+						deviceId: input.localPlace?.deviceId as string,
+						folder: input.localPlace?.folder as string,
+					});
+					return sendApiWorkspaceTask(localScope, input, preparedTask);
+				},
+			);
+		}
 		// Opening claimed the chat; a rejected send hands it back. Its branch
 		// is committed as for a send into an open chat, so the turn knows the
 		// commit its new branch starts from before its VM is ready.
@@ -274,6 +305,8 @@ export async function sendApiWorkspaceTask(
 	const sessionId = scope.sessionId;
 	if (parseClaudeCodeRouteId(input.modelId))
 		return sendClaudeCodeTask(scope, sessionId, input, preparedTask, read);
+	if (parseLocalRouteId(input.modelId))
+		return sendLocalTask(scope, sessionId, input, preparedTask, read);
 	const selected = parseModelRouteId(input.modelId);
 	const inheritsSettings =
 		input.speed === undefined &&
@@ -431,6 +464,115 @@ export async function sendApiWorkspaceTask(
 	if (!startAfterResponse(title)) await title();
 	// The chat as just committed: its transcript with the sent message and a
 	// running turn on the route it was sent to.
+	return sentView(scope, session, sent, input.modelId, catalog);
+}
+
+/**
+ * A send in a local chat (docs/local-execution.md): the turn runs on the
+ * user's computer with the model login there, so no connection is checked
+ * or stored; enqueueApiTurn routes it to the chat's device and refuses it
+ * for a chat that is not on one.
+ */
+async function sendLocalTask(
+	scope: CodexSessionScope,
+	sessionId: string,
+	input: Parameters<typeof sendApiWorkspaceTask>[1],
+	preparedTask: boolean,
+	read?: AgentSessionRecord,
+): ReturnType<typeof readApiWorkspaceSession> {
+	const route = parseLocalRouteId(input.modelId);
+	if (!route) throw new Error("Choose a model on this computer.");
+	if (!localDevicesEnabledFor(scope.userId))
+		throw new Error("Local chats are not enabled for your account yet.");
+	const catalog = apiModelCatalog(scope.userId);
+	catalog.catch(() => {});
+	const held = heldTranscript(read, sessionId);
+	const session =
+		held && read
+			? read
+			: await agentSessionMetadataForOwner(scope.userId, sessionId);
+	if (!session || session.projectId !== scope.projectId)
+		throw new Error("Session is not available.");
+	if (await alreadySent(scope, session.id, held, input.idempotencyKey))
+		return readApiWorkspaceSession(scope);
+	// The first message of a chat the app opened ahead of it: it runs on this
+	// computer from now on. A chat that already ran in the cloud stays there.
+	if (input.localPlace) {
+		const placement = await chatPlacement(scope.userId, session.id);
+		if (
+			placement?.place === "cloud" &&
+			!(await placeNewChatOnDevice({
+				userId: scope.userId,
+				sessionId: session.id,
+				deviceId: input.localPlace.deviceId,
+				folder: input.localPlace.folder,
+			}))
+		)
+			throw new Error(
+				"This chat runs in the cloud. Start a new chat to run on this computer.",
+			);
+	}
+	const revision = localRevision(route.provider);
+	const modelId = route.modelId;
+	const effort = apiReasoningEffort(input.variant);
+	const planned = input.approvesPlan
+		? await wholeTranscript(scope, session.id, held)
+		: held;
+	if (input.approvesPlan && !pendingPlanId(planned ?? []))
+		throw new Error("That plan was already answered.");
+	const readPrevious = () =>
+		previousTurnHistory(scope.userId, session.id, modelId, revision);
+	const [attachments, previous] = await Promise.all([
+		input.storedAttachments
+			? [...input.storedAttachments]
+			: storeMessageAttachments(scope.userId, session.id, input.attachments),
+		readPrevious(),
+	]);
+	const current =
+		planned ??
+		(previous ? null : await wholeTranscript(scope, session.id, held));
+	const sent = sendItems(current, input, attachments);
+	const items = sent.items;
+	const readHistory = () =>
+		previousTurnMessages(scope.userId, session.id, modelId, revision);
+	await enqueueContinuing(
+		previous,
+		readPrevious,
+		readHistory,
+		(history, base) => {
+			let messages = nextTurnMessages({
+				previous: history,
+				items,
+				text: input.text,
+				runtimeText: input.runtimeText ?? input.merged?.modelText,
+				attachments: input.merged ? undefined : attachments,
+			});
+			if (!history)
+				messages = reconstructedContextTransition(messages, modelId);
+			assertApiContextFits(messages, base?.bytes);
+			return enqueueApiTurn({
+				userId: scope.userId,
+				sessionId: session.id,
+				connectionId: null,
+				revision,
+				modelId,
+				routeId: input.modelId,
+				messages,
+				base,
+				...sent.write,
+				preparedTask,
+				idempotencyKey: input.idempotencyKey,
+				settings: effort ? { reasoning: effort } : {},
+			});
+		},
+	);
+	const title = () =>
+		titleUntitledAgentSession(
+			scope.userId,
+			session.id,
+			sessionTitleFromItems(items),
+		).catch(() => undefined);
+	if (!startAfterResponse(title)) await title();
 	return sentView(scope, session, sent, input.modelId, catalog);
 }
 

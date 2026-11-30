@@ -5,6 +5,11 @@ import { useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
+import {
+	UsageChoice,
+	useUsageChoice,
+	useUsageChoicePending,
+} from "../analytics/usage-choice";
 import { useTrainingChoiceDefault } from "../app/privacy-region";
 import { authClient } from "../auth/client";
 import { useLegalPromptPending } from "../auth/legal-acceptance-prompt";
@@ -117,18 +122,36 @@ export function TrainingConsentPrompt() {
 			queryClient.setQueryData(PROMPT_KEY(userId), { due: false }),
 	});
 	const save = useTrainingChoiceSave(userId);
-	if (!userId || legalPending || prompt.data?.due !== true) return null;
+	// In the desktop app this card is the one privacy step: it also asks
+	// about analytics (no cookie banner there), even once training is chosen.
+	const usagePending = useUsageChoicePending();
+	const usage = useUsageChoice();
+	const trainingDue = prompt.data?.due === true;
+	if (!userId || legalPending || prompt.isPending) return null;
+	if (!trainingDue && !usagePending) return null;
 	return (
 		<TrainingConsentCard
+			training={trainingDue}
+			usage={usagePending ? usage : undefined}
 			pending={save.isPending}
 			error={save.error?.message}
-			onContinue={(enabled) => save.mutate(enabled)}
-			onDismiss={() => close.mutate()}
+			onContinue={(enabled) => {
+				if (usagePending) usage.save();
+				if (trainingDue) save.mutate(enabled);
+			}}
+			onDismiss={() => {
+				if (usagePending) usage.keepDefault();
+				if (trainingDue) close.mutate();
+			}}
 		/>
 	);
 }
 
 export function TrainingConsentCard(props: {
+	/** Ask about training (false: only the desktop's analytics is left). */
+	readonly training?: boolean;
+	/** The desktop app's analytics switch, when it still has to ask. */
+	readonly usage?: ReturnType<typeof useUsageChoice>;
 	readonly pending?: boolean;
 	readonly error?: string;
 	readonly onContinue: (enabled: boolean) => void;
@@ -157,11 +180,21 @@ export function TrainingConsentCard(props: {
 					<X />
 				</Button>
 			</div>
-			<TrainingChoice
-				enabled={enabled}
-				onChange={setEnabled}
-				disabled={props.pending}
-			/>
+			{props.training !== false ? (
+				<TrainingChoice
+					enabled={enabled}
+					onChange={setEnabled}
+					disabled={props.pending}
+				/>
+			) : null}
+			{props.usage ? (
+				<UsageChoice
+					tier={props.usage.tier}
+					enabled={props.usage.enabled}
+					onChange={props.usage.setEnabled}
+					disabled={props.pending}
+				/>
+			) : null}
 			{props.error ? (
 				<p role="alert" className="text-destructive">
 					{props.error}

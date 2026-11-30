@@ -8,6 +8,7 @@ import {
 	Folder,
 	Gauge,
 	Import,
+	Laptop,
 	LifeBuoy,
 	Mail,
 	Plug,
@@ -48,6 +49,7 @@ import {
 	xaiSubscriptionNeedsSignIn,
 } from "#/domain/xai-subscription";
 import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting";
+import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
 import { DiagnosticSwitchesSection } from "#/features/app/diagnostic-switches-section";
 import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
@@ -128,6 +130,7 @@ const sectionIcon = {
 	memory: BookMarked,
 	github: GithubMark,
 	import: Import,
+	computer: Laptop,
 	project: Folder,
 	agents: Bot,
 	plugins: Blocks,
@@ -305,6 +308,7 @@ export function ProjectSettings({
 								) : null}
 								{section === "memory" ? <MemorySettings /> : null}
 								{section === "archived" ? <ArchivedSettings /> : null}
+								{section === "computer" ? <LocalDevicesSettings /> : null}
 								{section === "support" ? <SupportSection /> : null}
 								{section === "referral" ? (
 									<ReferralSection admin={admin.data?.admin === true} />
@@ -333,7 +337,7 @@ export function ProjectSettings({
 										<SettingsHeader
 											title="Import"
 											description="Continue local agent sessions here."
-											details="Copy the prompt into Claude Code, Codex, Cursor or another local agent. It runs one command that pushes your work to a ytimesy branch and opens a chat with the session's history."
+											details="Copy the prompt into Claude Code, Codex, Cursor or another local agent (in the desktop app, pick the session instead). Your work is pushed to a ytimesy branch and a chat opens with the session's history."
 										/>
 										{account.isPending ? (
 											<p className="settings-copy">Loading…</p>
