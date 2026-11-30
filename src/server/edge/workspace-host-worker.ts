@@ -6,6 +6,7 @@ import {
 	WORKSPACE_HOST_AUDIENCE,
 	WORKSPACE_HOST_ROLE,
 	workspaceHostTunnels,
+	workspaceHostTunnelToken,
 } from "../../domain/workspace-host-protocol";
 import {
 	claimWorkspaceHostSlot,
@@ -19,36 +20,12 @@ import { verifiedInstanceId } from "./turn-box-enroll";
 import { routeWorkspaceHostEdge } from "./workspace-host-routes";
 import { workspaceHostScope } from "./workspace-host-scope";
 
-const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
-
-/** A slot's connector token, read with the stack's Tunnel Read token (cloudflare.run.ts). */
-async function cloudflareTunnelToken(
-	apiToken: string,
-	accountId: string,
-	tunnelId: string,
-) {
-	const response = await fetch(
-		`${CLOUDFLARE_API}/accounts/${accountId}/cfd_tunnel/${tunnelId}/token`,
-		{
-			headers: { authorization: `Bearer ${apiToken}` },
-			signal: AbortSignal.timeout(10_000),
-		},
-	);
-	const body = (await response.json().catch(() => null)) as {
-		result?: unknown;
-	} | null;
-	if (!response.ok || typeof body?.result !== "string")
-		throw new Error(
-			`Cloudflare answered the tunnel token read with ${response.status}.`,
-		);
-	return body.result;
-}
-
 /**
  * The Worker's entry for workspace hosts (/host/v1): 404 until the
  * Cloudflare stack wrote WORKSPACE_HOST_TUNNELS (YTIMESY_WORKSPACE_HOST_TUNNELS
- * on), 503 while the AWS account, the tunnel read token or the signing root
- * is missing. Each database call runs in its own scope.
+ * on), 503 while the AWS account or the signing root
+ * is missing. Each slot's tunnel connector token is its own binding
+ * (WORKSPACE_HOST_TUNNEL_TOKEN_<slot>). Each database call runs in its own scope.
  */
 export async function routeWorkspaceHostWorker(
 	request: Request,
@@ -59,8 +36,7 @@ export async function routeWorkspaceHostWorker(
 	const accountId =
 		env.YTIMESY_WORKSPACE_HOST_AWS_ACCOUNT_ID ?? env.TURN_BOX_AWS_ACCOUNT_ID;
 	const signingKey = workspaceHostSigningKey(env);
-	const apiToken = env.WORKSPACE_HOST_TUNNEL_API_TOKEN;
-	if (!accountId || !/^\d{12}$/.test(accountId) || !signingKey || !apiToken)
+	if (!accountId || !/^\d{12}$/.test(accountId) || !signingKey)
 		return new Response(null, { status: 503 });
 	const scoped = workspaceHostScope(env.HYPERDRIVE.connectionString);
 	return routeWorkspaceHostEdge(request, {
@@ -73,8 +49,16 @@ export async function routeWorkspaceHostWorker(
 				roleName: WORKSPACE_HOST_ROLE,
 				audience: WORKSPACE_HOST_AUDIENCE,
 			}),
-		tunnelToken: (tunnelId) =>
-			cloudflareTunnelToken(apiToken, tunnels.accountId, tunnelId),
+		tunnelToken: async (tunnelId) => {
+			const token = workspaceHostTunnelToken(
+				env as unknown as Record<string, unknown>,
+				tunnels.slots,
+				tunnelId,
+			);
+			if (!token)
+				throw new Error("No connector token is bound for this tunnel.");
+			return token;
+		},
 		bundle: () => workspaceHostBundleFromR2(),
 		ops: {
 			consumeEnrollment: scoped(consumeWorkspaceHostEnrollment),
