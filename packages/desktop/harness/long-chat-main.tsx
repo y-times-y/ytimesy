@@ -122,8 +122,10 @@ const api: Api = {
 	},
 	stream(chunk) {
 		streamedText += chunk;
-		// As the server's snapshots arrive: every item a new object, the last reply longer.
-		const next = chat.map((item) => ({ ...item }) as SessionItem);
+		// As a server snapshot arrives: parsed JSON, so every item and every
+		// string is a new object (not the previous snapshot's), the last reply longer.
+		// Parsing is the network layer's cost and is not timed here.
+		const next = JSON.parse(JSON.stringify(chat)) as SessionItem[];
 		next.push({ kind: "agentMessage", id: SessionItemId("live"), text: streamedText, streaming: true } as SessionItem);
 		const start = performance.now();
 		setView(next, true);

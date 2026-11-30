@@ -130,6 +130,8 @@ for (const turns of sizes) {
 	});
 	const scrolled = await sample();
 
+	const cdp = await page.context().newCDPSession(page);
+	if (process.env.HARNESS_PROFILE) await cdp.send("Profiler.enable").then(() => cdp.send("Profiler.start"));
 	// (3) A live turn: 60 snapshots a few hundred characters apart, new objects each.
 	const live = await page.evaluate(async () => {
 		const h = (window as unknown as { harness: { stream(chunk: string): number; scroller(): HTMLElement | null } }).harness;
@@ -144,6 +146,19 @@ for (const turns of sizes) {
 		const sum = times.reduce((a, b) => a + b, 0);
 		return { meanUpdateMs: Math.round(sum / times.length), p95UpdateMs: Math.round(times[Math.floor(times.length * 0.95)] ?? 0), worstUpdateMs: Math.round(times.at(-1) ?? 0) };
 	});
+	let hot: string[] = [];
+	if (process.env.HARNESS_PROFILE) {
+		const { profile } = (await cdp.send("Profiler.stop")) as unknown as { profile: { nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number }; }[]; samples: number[]; timeDeltas: number[] } };
+		const self = new Map<number, number>();
+		profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)));
+		const byName = new Map<string, number>();
+		for (const node of profile.nodes) {
+			const label = `${node.callFrame.functionName || "(anon)"} ${node.callFrame.url.split("/").slice(-2).join("/")}:${node.callFrame.lineNumber}`;
+			byName.set(label, (byName.get(label) ?? 0) + (self.get(node.id) ?? 0));
+		}
+		hot = [...byName.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([name, us]) => `${Math.round(us / 1000)} ms  ${name}`);
+		console.log(`hot spots while streaming (${turns} turns):\n  ` + hot.join("\n  "));
+	}
 	const streamed = await sample();
 
 	const row = { turns, items, baselineHeapMB: base.heapMB, mountMs, opened, scroll, afterScroll: scrolled, live, afterLive: streamed };
