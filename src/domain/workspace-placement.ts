@@ -39,8 +39,28 @@ export type PlacementInput = {
 	readonly ec2: Ec2State;
 };
 
+/**
+ * Why a workspace stays on Freestyle, logged on every machine.placement line
+ * so a Freestyle placement is never a mystery:
+ * - ec2-off: YTIMESY_EC2_WORKSPACES is not on;
+ * - user-not-in-rollout: the user's id is not in YTIMESY_EC2_WORKSPACE_USERS
+ *   (production and development user ids differ);
+ * - ec2-unhealthy: no host answered with a free slot;
+ * - ec2-over-budget: today's EC2 spend reached the budget, or is unknown;
+ * - freestyle-has-room: EC2 could take it, but Freestyle has room and the
+ *   user is not in an owner trial;
+ * - ec2-unavailable: Freestyle is near its cap and EC2 cannot take it.
+ */
+export type FreestyleReason =
+	| "ec2-off"
+	| "user-not-in-rollout"
+	| "ec2-unhealthy"
+	| "ec2-over-budget"
+	| "freestyle-has-room"
+	| "ec2-unavailable";
+
 export type Placement =
-	| { readonly provider: "freestyle"; readonly reason?: "ec2-unavailable" }
+	| { readonly provider: "freestyle"; readonly reason: FreestyleReason }
 	| {
 			readonly provider: "ec2";
 			readonly reason: OverflowReason;
@@ -56,13 +76,20 @@ type OverflowReason =
 	| "user-burst"
 	| "owner-trial";
 
+/** Why EC2 cannot take this workspace, or null when it can. */
+export function ec2Blocker(
+	ec2: Ec2State,
+): Exclude<FreestyleReason, "freestyle-has-room" | "ec2-unavailable"> | null {
+	if (!ec2.enabled) return "ec2-off";
+	if (!ec2.userAllowed) return "user-not-in-rollout";
+	if (!ec2.healthy) return "ec2-unhealthy";
+	if (!(ec2.spentTodayUsd < WORKSPACE_OVERFLOW.ec2DailyBudgetUsd))
+		return "ec2-over-budget";
+	return null;
+}
+
 function ec2CanTake(ec2: Ec2State) {
-	return (
-		ec2.enabled &&
-		ec2.userAllowed &&
-		ec2.healthy &&
-		ec2.spentTodayUsd < WORKSPACE_OVERFLOW.ec2DailyBudgetUsd
-	);
+	return ec2Blocker(ec2) === null;
 }
 
 function overflowReason(input: PlacementInput): OverflowReason | null {
@@ -82,7 +109,13 @@ export function placeWorkspace(input: PlacementInput): Placement {
 	if (input.ec2.preferred && ec2CanTake(input.ec2))
 		return { provider: "ec2", reason: "owner-trial" };
 	const reason = overflowReason(input);
-	if (!reason) return { provider: "freestyle" };
+	if (!reason)
+		return {
+			provider: "freestyle",
+			// An owner trial that EC2 could not take says why; otherwise Freestyle simply has room.
+			reason:
+				(input.ec2.preferred && ec2Blocker(input.ec2)) || "freestyle-has-room",
+		};
 	if (ec2CanTake(input.ec2)) return { provider: "ec2", reason };
 	// Without EC2, behave as before: Freestyle still has 4 slots above the soft
 	// cap (and retries its own 429), the storage and user guards keep their queue.

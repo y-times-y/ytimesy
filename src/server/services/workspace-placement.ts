@@ -105,7 +105,9 @@ export async function decideNewMachinePlacement(input: {
 	readonly now?: Date;
 }): Promise<Placement> {
 	const { userId, ec2, reads } = input;
-	if (!ec2.enabled || !ec2.userAllowed) return { provider: "freestyle" };
+	if (!ec2.enabled) return { provider: "freestyle", reason: "ec2-off" };
+	if (!ec2.userAllowed)
+		return { provider: "freestyle", reason: "user-not-in-rollout" };
 	const now = input.now ?? new Date();
 	const [running, storage, ec2Running, slotHours, health] = await Promise.all([
 		unknownOnFailure("running", reads.running),
@@ -188,7 +190,7 @@ export async function placeNewSessionMachine(
 			event: "machine.placement",
 			session: session.id,
 			provider: placement.provider,
-			reason: placement.reason ?? null,
+			reason: placement.reason,
 		}),
 	);
 	if (placement.provider === "queue")
