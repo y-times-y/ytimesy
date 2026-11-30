@@ -7,8 +7,6 @@ import {
 import { TURN_BOX_REQUEST_BUDGET } from "#/domain/turn-box-protocol";
 import { FAKE_ITEMS_FROM, fakeEdge } from "../edge/turn-box-fake-edge";
 
-/** The turn's first item: every write a box makes starts with it. */
-const START_ITEM = { id: FAKE_ITEMS_FROM } as never;
 import { answerTurnBoxSocketMessage } from "../edge/turn-box-socket";
 import {
 	type BoxSocket,
@@ -18,6 +16,9 @@ import {
 	TurnBoxIdentityRejected,
 	TurnBoxLeaseLost,
 } from "./turn-box-client";
+
+/** The turn's first item: every write a box makes starts with it. */
+const START_ITEM = { id: FAKE_ITEMS_FROM } as never;
 
 async function setup() {
 	const edge = await fakeEdge();
@@ -122,14 +123,14 @@ describe("turn box client against the edge", () => {
 				await session.finalize("completed", [START_ITEM]);
 			else if (ending === "turn cancelled") {
 				edge.row.cancel_requested = true;
-				await expect(session.checkpoint([], [START_ITEM])).rejects.toBeInstanceOf(
-					ApiTurnCancelled,
-				);
+				await expect(
+					session.checkpoint([], [START_ITEM]),
+				).rejects.toBeInstanceOf(ApiTurnCancelled);
 			} else {
 				edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-				await expect(session.checkpoint([], [START_ITEM])).rejects.toBeInstanceOf(
-					TurnBoxLeaseLost,
-				);
+				await expect(
+					session.checkpoint([], [START_ITEM]),
+				).rejects.toBeInstanceOf(TurnBoxLeaseLost);
 			}
 			const socket: BoxSocket = {
 				send: vi.fn(),
