@@ -943,6 +943,45 @@ describe("Claude Code runner", () => {
 		expect(order.indexOf("context")).toBeLessThan(order.indexOf("finish"));
 	});
 
+	it("still records the context reading when the result names no window", async () => {
+		const vm = new FakeVm();
+		vm.emit(
+			init,
+			{
+				type: "assistant",
+				message: {
+					content: [{ type: "text", text: "Hello." }],
+					usage: {
+						input_tokens: 4,
+						cache_creation_input_tokens: 3784,
+						cache_read_input_tokens: 17250,
+						output_tokens: 8,
+					},
+				},
+			},
+			{
+				...success,
+				modelUsage: {},
+			},
+		);
+		vm.status = "0";
+		const step = input(vm);
+		await runClaudeCodeStep(step);
+		const context = step.events.find((event) => event.type === "context");
+		expect(context).toEqual({
+			type: "context",
+			compacting: false,
+			context: {
+				last: { totalTokens: 21046 },
+				modelContextWindow: null,
+			},
+		});
+		// The ring reads this after the usage record and before the run is marked finished.
+		const order = step.events.map((event) => event.type);
+		expect(order.indexOf("context")).toBeGreaterThan(order.indexOf("usage"));
+		expect(order.indexOf("context")).toBeLessThan(order.indexOf("finish"));
+	});
+
 	it("shows no ring reading when the result names no context window", async () => {
 		const vm = new FakeVm();
 		vm.emit(init, success);

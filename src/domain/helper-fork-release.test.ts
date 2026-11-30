@@ -39,8 +39,8 @@ const fork = (fields: Partial<HelperForkFacts["fork"]>) => ({
 });
 
 describe("helperForkReleaseBlocker", () => {
-	it("releases a finished writer's own fork 10 minutes after its report", () => {
-		expect(HELPER_FORK_RELEASE_MINUTES).toBe(10);
+	it("releases a finished writer's own fork right after its complete export", () => {
+		expect(HELPER_FORK_RELEASE_MINUTES).toBe(0);
 		expect(helperForkReleaseBlocker(facts(), NOW)).toBeNull();
 		// Days later (the backlog) too.
 		expect(
@@ -70,12 +70,13 @@ describe("helperForkReleaseBlocker", () => {
 				NOW,
 			),
 		).toBe("it has not reported");
+		// A complete export releases the fork at once (no grace).
 		expect(
 			helperForkReleaseBlocker(
-				facts({ fork: fork({ reportedAt: minutesAgo(9) }) }),
+				facts({ fork: fork({ reportedAt: minutesAgo(0) }) }),
 				NOW,
 			),
-		).toBe("it finished too recently");
+		).toBeNull();
 		expect(
 			helperForkReleaseBlocker(facts({ reportUndelivered: true }), NOW),
 		).toBe("its report is not delivered");

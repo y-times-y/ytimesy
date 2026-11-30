@@ -124,3 +124,79 @@ it("a stopped turn whose box died settles as stopped even when its lease lapses 
 	await expireApiTurnLeases();
 	expect((await turn())?.state).toBe("cancelled");
 });
+
+it("retries a stop settlement instead of failing the turn if settlement errors", async () => {
+	await boxTurnRenewed44sAgo(true);
+	await db.query(
+		"update api_turn set heartbeat_at=heartbeat_at-interval '10 minutes'",
+	);
+	holder.connect.mockImplementationOnce(async () => ({
+		query: async (sql: string, values?: unknown[]) => {
+			if (sql.includes("set state='cancelled'"))
+				throw new Error("stop settlement failed");
+			return run(sql, values);
+		},
+		release: () => {},
+	}));
+	expect(await expireApiTurnLeases()).toBe(0);
+	expect((await turn())?.state).toBe("running");
+	// Never silent: a settlement that keeps failing must show in the logs.
+	expect(console.warn).toHaveBeenCalledWith(
+		"Lease sweep step failed; rolled back, tried again next tick.",
+		{ step: "stopped_settlement", message: "stop settlement failed" },
+	);
+	await expireApiTurnLeases();
+	expect((await turn())?.state).toBe("cancelled");
+});
+
+it("continues lease recovery if stranded-turn reassignment fails", async () => {
+	await boxTurnRenewed44sAgo(false);
+	await db.query(
+		"update api_turn set heartbeat_at=heartbeat_at-interval '10 minutes'",
+	);
+	holder.connect.mockImplementationOnce(async () => ({
+		query: async (sql: string, values?: unknown[]) => {
+			if (sql.includes("set executor='durable-object'"))
+				throw new Error("reassignment failed");
+			return run(sql, values);
+		},
+		release: () => {},
+	}));
+	expect(await expireApiTurnLeases()).toBe(0);
+	expect((await turn())?.state).toBe("queued");
+	expect(console.warn).toHaveBeenCalledWith(
+		"Lease sweep step failed; rolled back, tried again next tick.",
+		{ step: "stranded_reassignment", message: "reassignment failed" },
+	);
+});
+
+it("allows a later sweep after a failed one", async () => {
+	const error = new Error("connection unavailable");
+	holder.connect.mockRejectedValueOnce(error);
+	await expect(expireApiTurnLeases()).rejects.toBe(error);
+	await expect(expireApiTurnLeases()).resolves.toBe(0);
+});
+
+it("a sweep that finds another one running does nothing and rolls back, then the next sweep runs", async () => {
+	await boxTurnRenewed44sAgo(false);
+	await db.query(
+		"update api_turn set heartbeat_at=heartbeat_at-interval '10 minutes'",
+	);
+	const statements: string[] = [];
+	holder.connect.mockImplementationOnce(async () => ({
+		query: async (sql: string) => {
+			statements.push(sql);
+			if (sql.includes("pg_try_advisory_xact_lock"))
+				return { rows: [{ acquired: false }], rowCount: 1 };
+			return { rows: [], rowCount: 0 };
+		},
+		release: () => {},
+	}));
+	expect(await expireApiTurnLeases()).toBe(0);
+	expect(statements.at(-1)).toBe("rollback");
+	expect(statements.some((sql) => /update api_turn/.test(sql))).toBe(false);
+	expect((await turn())?.state).toBe("running");
+	// The next tick takes the lock (nobody holds it) and sweeps.
+	await expireApiTurnLeases();
+	expect((await turn())?.state).not.toBe("running");
+});

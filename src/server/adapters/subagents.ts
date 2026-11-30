@@ -15,6 +15,11 @@ import {
 	descendantAgentSessionMetadata,
 } from "./agent-sessions";
 import { database } from "./database";
+import {
+	foldTailSetSql,
+	sessionItemsColumn,
+	sessionItemsSql,
+} from "./session-items-sql";
 
 /** Records the role and budget of a child the agent tool just created. */
 export async function saveSubagentSpec(
@@ -181,7 +186,7 @@ export async function addSessionRequestUsage(
 ) {
 	for (let attempt = 0; attempt < 5; attempt++) {
 		const read = await database().query<{ items: unknown[] | null }>(
-			"select items from agent_session where id=$1",
+			`select ${sessionItemsColumn()} from agent_session where id=$1`,
 			[sessionId],
 		);
 		const items = read.rows[0]?.items;
@@ -194,9 +199,9 @@ export async function addSessionRequestUsage(
 		// order the turn's own writes lock them.
 		const saved = await database().query(
 			`with turns as (update api_turn set updated_at=now() where session_id=$1 and state='running'
-			 and exists(select 1 from agent_session where id=$1 and items = $3::jsonb) returning id)
-			 update agent_session set items=$2::jsonb, updated_at=now()
-			 where id=$1 and items = $3::jsonb and (select count(*) from turns)>=0`,
+			 and exists(select 1 from agent_session where id=$1 and ${sessionItemsSql()} = $3::jsonb) returning id)
+			 update agent_session set ${foldTailSetSql()}items=$2::jsonb, updated_at=now()
+			 where id=$1 and ${sessionItemsSql()} = $3::jsonb and (select count(*) from turns)>=0`,
 			[sessionId, JSON.stringify(next), JSON.stringify(items)],
 		);
 		if (saved.rowCount) return true;

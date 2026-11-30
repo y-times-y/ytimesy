@@ -85,7 +85,7 @@ export function MachineSizeSettings({ projectId }: { projectId: string }) {
 							<span className="machine-size-details">
 								<span className="machine-size-title">
 									{size.name}
-									{size.id === "large" ? (
+									{size.id === "medium" ? (
 										<span className="machine-size-default">Default</span>
 									) : null}
 								</span>

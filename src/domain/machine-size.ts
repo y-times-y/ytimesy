@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLATFORM_LIMITS } from "./platform-limits";
 
 export const machineSizeId = z.enum([
 	"small",
@@ -7,7 +8,8 @@ export const machineSizeId = z.enum([
 	"extra-large",
 ]);
 export type MachineSizeId = z.infer<typeof machineSizeId>;
-export const DEFAULT_MACHINE_SIZE: MachineSizeId = "large";
+/** Measured sufficient for ordinary work on a 541k-line repo (docs/workspace-retention.md): heavy steps raise it, small is for research. */
+export const DEFAULT_MACHINE_SIZE: MachineSizeId = "medium";
 
 export const MACHINE_SIZES = [
 	{
@@ -23,7 +25,7 @@ export const MACHINE_SIZES = [
 		name: "Medium",
 		cpu: 4,
 		memory: 8192,
-		storage: 32768,
+		storage: PLATFORM_LIMITS.defaultDiskMib,
 		description: "Everyday development and testing",
 	},
 	{
@@ -31,7 +33,7 @@ export const MACHINE_SIZES = [
 		name: "Large",
 		cpu: 4,
 		memory: 16384,
-		storage: 32768,
+		storage: PLATFORM_LIMITS.defaultDiskMib,
 		description: "Apps, browsers and parallel tests",
 	},
 	{

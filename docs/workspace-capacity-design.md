@@ -274,6 +274,127 @@ Notes:
    turn the dial to EC2 first before 2027-09-15.
 5. **Firecracker on bare metal** only if density justifies it.
 
+## Spike results (2026-11-29, one EC2 spot host)
+
+Measured, not modelled. One spot `m6i.4xlarge` (16 vCPU, 62 GiB, us-east-1a,
+spot price that day $0.21-0.25 an hour against $0.77 on demand) ran the
+workspace host agent under gVisor (`runsc`) and `infra/workspace-host/bench.mjs`
+with 16 workspaces. Each workspace was a real repository (Express), with its
+dependencies installed and a Node dev server left running. The host was
+deleted afterwards.
+
+| Measurement | Result |
+|---|---|
+| Workspaces created / failed | 16 / 0 |
+| Create from git (median / 95th percentile) | 1.9 s / 2.2 s |
+| Dependency install (median) | 14 s |
+| Memory at rest per workspace, dev server running | **93 MiB** (1.5 GiB for 16) |
+| Host CPU idle with all 16 at rest | 99.5% |
+| A command on an idle workspace | 80 ms |
+| Resume a paused workspace | **32 ms** (dev server still answering) |
+| A command on a paused workspace (auto-resume) | 96 ms |
+| 8 full test runs at once against 1 | 1.6x slower wall time |
+| Fork with dependencies | 5.3 s |
+| Checkpoint to a hidden git ref | 1.1 s |
+| Base image build, once per host | 50 s |
+
+What it means:
+
+- The packing assumption of section 3 (about 16 "2 vCPU / 8 GiB" workspaces
+  per host) is conservative for small projects: at rest they hold about
+  0.1 GiB each, so memory is not the limit until builds and tests run. Real
+  projects with large dev servers (Next.js, Vite with big graphs) hold several
+  hundred MiB to 1-2 GiB; measure those before raising the packing number.
+- Resume on the same host (32 ms) is faster than Freestyle's ~1 s. Resume
+  after a host change still goes through the git checkpoint (section 2).
+- Not measured: a spot interruption, cross-host resume, large repositories,
+  egress for previews and desktop.
+
+## Freestyle against EC2, same workload (measured 2026-11-29)
+
+One script ran the same steps on a real Freestyle VM (`ubuntu-sm`, 2 vCPU /
+4 GiB) and on a workspace on one EC2 spot host (`m6i.4xlarge`, gVisor,
+workspace limited to 2 vCPU / 4 GiB), driven from the same client. In-machine
+times come from the machine's own clock. Both machines were deleted.
+
+| Step | Freestyle | EC2 (gVisor) |
+|---|---|---|
+| Create to first command | 0.90 s | **0.54-0.68 s** |
+| `git clone --depth 1` (Express) | 0.64 s | **0.26 s** |
+| `npm install` | 16.2 s | **11.0-11.7 s** |
+| `npm test` (twice) | 3.4 / 3.3 s | **3.1 / 3.1 s** |
+| Pause | 0.37 s | **0.16-0.25 s** |
+| Resume to first command | 0.55 s | **0.20-0.24 s** |
+| Fork with dependencies, to first command | 21.4 s | **2.6 s** (but `/tmp` is not carried: below) |
+| Command round trip from the test client | **34 ms** | 121 ms direct, 159 ms through a quick tunnel |
+
+The round trip is geography, not the host. The test client is itself a
+Freestyle machine: it connects to Freestyle in 7-9 ms and to AWS us-east-1 in
+68-73 ms. Freestyle runs next to AWS us-west-1 (10 ms from the client). The
+host's own cost per command is starting `docker exec` under gVisor: 27-41 ms.
+
+What decides production is the distance from the chat's Durable Object to the
+machine. In the last 7 days production Durable Objects ran in ORD, IAD, ATL,
+EWR and MIA (Cloudflare analytics), so central and eastern US. From the EC2
+host, Cloudflare's edge is 3-18 ms away and Freestyle's API 68 ms. Estimated
+per tool call: Freestyle about 75-95 ms (60-70 ms network plus about 25 ms),
+EC2 in us-east-1 about 40-60 ms (5-20 ms network plus 27-41 ms `docker exec`).
+This is an estimate from measured parts, not an end-to-end edge measurement:
+that needs the host tunnels (being built).
+
+To close the remaining gaps before EC2 takes users:
+
+- a long-lived shell per workspace instead of a `docker exec` per command
+  (removes most of the 27-41 ms);
+- the fork copies `/tmp` explicitly (gVisor mounts `/tmp` as tmpfs, so a
+  committed image lacks it; `/workspace`, where the repository lives, forks
+  correctly);
+- hosts in the region nearest the Durable Objects (us-east-1 today), and the
+  measurement repeated from the edge once tunnels exist.
+
+## What is built (branch `ytimesy/workspace-overflow`, nothing deployed)
+
+All of it is off by default; with the flags unset, behaviour is today's.
+
+| Part | Where | State |
+|---|---|---|
+| Placement rule: Freestyle until 36 of 40 running or the disk guard trips, then EC2; EC2 daily budget $10 | `src/domain/workspace-placement.ts` | built, tested |
+| Placement at machine start (a new chat's machine starts on EC2 with its repository checked out) | `src/server/services/workspace-placement.ts`, `docs/workspace-placement.md` | built, tested with a fake host |
+| Machine-provider seam (`agent_session.machine_provider`, dispatcher, EC2 client) | `src/server/services/provider-workspace-machines.ts`, `src/server/adapters/ec2-workspace/` | built, tested against the real host program in-process |
+| Workspace host agent (gVisor containers, signed requests, checkpoint, fork, spot notice) | `infra/workspace-host/` | built, run on a real EC2 spot host |
+| Host fleet, its own AWS stack (spot, 0-10 hosts, own role) | `infra/alchemy/aws-hosts.run.ts` | deployed 2026-11-29 at 0 hosts (placeholder bundle URL and key) |
+| Freestyle: pause at turn end, evict least recently used near the caps, make room at 40, priority for watched chats | `thinking-pause.ts`, `storage-retention.ts`, `make-room.ts`, `machine-start-priority.ts` | built, tested; not run live |
+
+Built since the first version of this table (all on the branch, tested, not
+deployed): host enrollment with the instance identity (its own role, audience
+and routes, never a turn box's), the host program download, a slot table and
+host discovery from it, Cloudflare Tunnel resources per slot (off by default),
+terminal, previews and desktop on EC2 (host protocol v1.1: signed PTY and HTTP
+proxy WebSockets, tested against real Docker: PTY, both proxy paths and the
+desktop), one checkout per workspace (`/workspace`, cloned once), and `/tmp`
+carried into forks.
+
+Before production (in order):
+
+1. **Fence tunnel slot reuse.** Releasing a slot in the database does not
+   rotate its Cloudflare connector token or disconnect the old connector, so a
+   former host could stay attached to a reassigned hostname. Rotate the slot's
+   tunnel secret (or delete and recreate the tunnel) when a slot is reassigned.
+   Keep `YTIMESY_WORKSPACE_HOST_TUNNELS` off until this exists.
+2. Publish the host bundle (`scripts/publish-workspace-host.ts`), give the
+   edge the tunnel read token, and replace the placeholder user data in the
+   host launch template (the `aws-hosts` deploy).
+3. Measure a tool call end to end through the tunnel, from the edge, against
+   Freestyle (the estimate above is built from measured parts).
+4. Switch EC2 on for one user (`YTIMESY_EC2_WORKSPACES` and
+   `YTIMESY_EC2_WORKSPACE_USERS`), watch the placement log lines and the $10 a
+   day budget, then widen.
+
+Known gaps: projects with several repositories still clone the extra
+repositories into the home directory on EC2; the background setup install
+looks under the home directory; a per-workspace long-lived shell (removing
+most of the 27-41 ms of `docker exec` per command) is not built.
+
 ## 6. Risks and what we lose
 
 | Risk or loss | What it means | Mitigation |

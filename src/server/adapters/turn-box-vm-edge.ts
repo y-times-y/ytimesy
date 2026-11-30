@@ -17,6 +17,7 @@ import {
 	recordTurnBoxToolIdentity,
 	turnBoxToolIdentity,
 } from "./api-turns";
+import { withEc2Workspaces } from "./ec2-workspace/live";
 import { readFreestyleApiKey } from "./freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "./freestyle/workspace-machines";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
@@ -41,7 +42,9 @@ export function createTurnBoxVmOps(
 	const accountMachines = () =>
 		(cached ??=
 			options.machines?.() ??
-			createFreestyleWorkspaceMachines(Effect.runSync(readFreestyleApiKey())));
+			withEc2Workspaces(
+				createFreestyleWorkspaceMachines(Effect.runSync(readFreestyleApiKey())),
+			));
 	const session = (userId: string, sessionId: string) =>
 		scope(() => agentSessionMetadataForOwner(userId, sessionId));
 	return {

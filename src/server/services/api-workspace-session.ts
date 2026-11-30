@@ -253,6 +253,7 @@ export async function sendApiWorkspaceTask(
 			projectId: scope.projectId,
 			harness: "api",
 			firstMessage: input.text,
+			machineSize: scope.machineSize,
 		});
 		// A local chat (docs/local-execution.md) is placed on the user's
 		// computer before its first turn; its branch is made there, in the

@@ -8,6 +8,7 @@ import {
 	agentSessionItemsFingerprint,
 	agentSessionMetadataForOwner,
 } from "../adapters/agent-sessions";
+import { otherRunningTurnOnMachine } from "../adapters/api-turns";
 import { markMachineReleased } from "../adapters/archive";
 import {
 	exportGuestCheckpoint,
@@ -30,6 +31,7 @@ import {
 import { projectForOwner } from "../adapters/projects";
 import { repositoryDirectory } from "../adapters/repository-setup";
 import { machinesForAgentSession } from "./session-workspace-machines";
+import { pauseVmAtWorkEnd } from "./thinking-pause";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /** Freestyle says the machine no longer exists. */
@@ -49,6 +51,35 @@ function host(machines: WorkspaceMachines, id: string) {
 	};
 }
 
+export type CaptureOptions = {
+	/**
+	 * Pauses a VM the capture had to wake once it is done, so a VM paused at
+	 * its turn's end is not left running until the idle timeout. Never throws
+	 * into the capture (pauseVmAtWorkEnd).
+	 */
+	readonly pauseAgain?: (vm: WorkspaceId) => Promise<unknown>;
+};
+
+/** No turn of the capture's own: every running turn on the VM keeps it running. */
+const NO_TURN = "00000000-0000-0000-0000-000000000000";
+
+/** The capture's pauseAgain: the turn-end pause, guards and switch included. */
+export function pausingAgainAfterCapture(
+	machines: WorkspaceMachines,
+	userId: string,
+): CaptureOptions {
+	return {
+		pauseAgain: (vm) =>
+			pauseVmAtWorkEnd({
+				vm,
+				machines,
+				otherTurnOnMachine: (target) =>
+					otherRunningTurnOnMachine(userId, NO_TURN, target),
+				trigger: "checkpoint",
+			}),
+	};
+}
+
 /**
  * Queue-owned capture only after a turn settles. Never wake machines on ordinary UI reads.
  * A failure is recorded with its stage and backs off the per-minute backstop.
@@ -59,9 +90,16 @@ export async function captureSessionCheckpoint(
 	sessionId: string,
 	/** The caller reads the stage a capture reached when it gives up waiting on it. */
 	progress: { stage: CheckpointStage } = { stage: "wake" },
+	options: CaptureOptions = {},
 ) {
 	try {
-		await captureSessionCheckpointStages(machines, userId, sessionId, progress);
+		await captureSessionCheckpointStages(
+			machines,
+			userId,
+			sessionId,
+			progress,
+			options,
+		);
 	} catch (error) {
 		// Only the stage is stored; the redacted cause goes to the logs.
 		console.warn("Session checkpoint failed", {
@@ -90,6 +128,7 @@ async function captureSessionCheckpointStages(
 	userId: string,
 	sessionId: string,
 	progress: { stage: CheckpointStage },
+	options: CaptureOptions,
 ) {
 	const session = await agentSessionMetadataForOwner(userId, sessionId);
 	if (!session?.providerRef || session.turnStatus === "running") return;
@@ -98,72 +137,87 @@ async function captureSessionCheckpointStages(
 	const project = await projectForOwner(userId, session.projectId);
 	if (!project) return;
 	const selected = machinesForAgentSession(machines, session);
-	await selected.ensureRunning(WorkspaceId(session.providerRef));
-	const paths = sharesParentMachine(session)
-		? []
-		: repositoriesForProject(project).map((repo) =>
-				repositoryDirectory(repo.fullName),
-			);
-	const transfer = `/tmp/ytimesy-checkpoint-${randomUUID()}`;
-	progress.stage = "export";
-	let workspace: string | null = await exportGuestCheckpoint(
-		host(selected, session.providerRef),
-		paths,
-		null,
-		transfer,
-	);
-	const workspaceSha256 = createHash("sha256").update(workspace).digest("hex");
-	// Only legacy checkpoints carry runner state worth retaining, so only they
-	// are downloaded; the workspace comparison uses the stored hash.
-	const native = previous?.runner_id
-		? ((
-				JSON.parse(
-					await downloadCheckpoint(userId, sessionId, previous.object_path),
-				) as { native?: unknown }
-			).native ?? null)
-		: null;
-	const latest = await agentSessionMetadataForOwner(userId, sessionId);
-	if (
-		!latest ||
-		latest.turnStatus === "running" ||
-		latest.providerRef !== session.providerRef ||
-		(await agentSessionItemsFingerprint(userId, sessionId)) !== fingerprint
-	) {
-		progress.stage = "advanced";
-		throw new Error(
-			"Conversation advanced while capturing its checkpoint; retrying.",
-		);
-	}
-	// Transcript equality says nothing about terminal edits. Deduplicate only a fresh file capture.
-	if (
-		previous?.executor_id === session.providerRef &&
-		previous.turn_fingerprint === fingerprint &&
-		previous.workspace_sha256 === workspaceSha256
-	) {
-		await confirmUnchangedCheckpoint(userId, sessionId, fingerprint);
-		return;
-	}
-	progress.stage = "upload";
-	const payload = JSON.stringify({ workspace, native });
-	// The guest's payload can be 20 MB; only its wrapped copy is needed from here.
-	workspace = null;
-	const path = await uploadCheckpoint(userId, sessionId, randomUUID(), payload);
-	progress.stage = "save";
+	const vm = WorkspaceId(session.providerRef);
+	const wokePausedVm =
+		options.pauseAgain !== undefined &&
+		!(await selected.isRunning(vm).catch(() => true));
+	await selected.ensureRunning(vm);
 	try {
-		await saveSessionCheckpoint({
+		const paths = sharesParentMachine(session)
+			? []
+			: repositoriesForProject(project).map((repo) =>
+					repositoryDirectory(repo.fullName),
+				);
+		const transfer = `/tmp/ytimesy-checkpoint-${randomUUID()}`;
+		progress.stage = "export";
+		let workspace: string | null = await exportGuestCheckpoint(
+			host(selected, session.providerRef),
+			paths,
+			null,
+			transfer,
+		);
+		const workspaceSha256 = createHash("sha256")
+			.update(workspace)
+			.digest("hex");
+		// Only legacy checkpoints carry runner state worth retaining, so only they
+		// are downloaded; the workspace comparison uses the stored hash.
+		const native = previous?.runner_id
+			? ((
+					JSON.parse(
+						await downloadCheckpoint(userId, sessionId, previous.object_path),
+					) as { native?: unknown }
+				).native ?? null)
+			: null;
+		const latest = await agentSessionMetadataForOwner(userId, sessionId);
+		if (
+			!latest ||
+			latest.turnStatus === "running" ||
+			latest.providerRef !== session.providerRef ||
+			(await agentSessionItemsFingerprint(userId, sessionId)) !== fingerprint
+		) {
+			progress.stage = "advanced";
+			throw new Error(
+				"Conversation advanced while capturing its checkpoint; retrying.",
+			);
+		}
+		// Transcript equality says nothing about terminal edits. Deduplicate only a fresh file capture.
+		if (
+			previous?.executor_id === session.providerRef &&
+			previous.turn_fingerprint === fingerprint &&
+			previous.workspace_sha256 === workspaceSha256
+		) {
+			await confirmUnchangedCheckpoint(userId, sessionId, fingerprint);
+			return;
+		}
+		progress.stage = "upload";
+		const payload = JSON.stringify({ workspace, native });
+		// The guest's payload can be 20 MB; only its wrapped copy is needed from here.
+		workspace = null;
+		const path = await uploadCheckpoint(
 			userId,
 			sessionId,
-			path,
-			fingerprint,
-			executorId: session.providerRef,
-			runnerId: previous?.runner_id ?? null,
-			workspaceSha256,
-		});
-	} catch (error) {
-		await removeCheckpoint(path).catch(() => undefined);
-		throw error;
+			randomUUID(),
+			payload,
+		);
+		progress.stage = "save";
+		try {
+			await saveSessionCheckpoint({
+				userId,
+				sessionId,
+				path,
+				fingerprint,
+				executorId: session.providerRef,
+				runnerId: previous?.runner_id ?? null,
+				workspaceSha256,
+			});
+		} catch (error) {
+			await removeCheckpoint(path).catch(() => undefined);
+			throw error;
+		}
+		if (previous) await removeCheckpoint(previous.object_path);
+	} finally {
+		if (wokePausedVm) await options.pauseAgain?.(vm).catch(() => undefined);
 	}
-	if (previous) await removeCheckpoint(previous.object_path);
 }
 
 export async function restoreSessionWorkspace(

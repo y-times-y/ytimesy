@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { DESKTOP_MARK_SCRIPT } from "#/domain/desktop-bridge";
+import { DIAGNOSTIC_BOOT_SCRIPT } from "#/features/app/diagnostic-switches";
 import {
 	refetchOnFocusUnlessPushed,
 	userHubStore,
 } from "#/features/workspace/user-hub-store";
-import { DESKTOP_MARK_SCRIPT } from "#/domain/desktop-bridge";
 import interLatin from "../assets/fonts/inter-latin-wght-400-700.woff2?url";
 import { Analytics } from "../features/analytics/analytics";
 import { AppError, AppNotFound } from "../features/app/app-status";
@@ -125,6 +126,10 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DESKTOP_MARK_SCRIPT }}
+				/>
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
 					suppressHydrationWarning
 				/>
 				<HeadContent />

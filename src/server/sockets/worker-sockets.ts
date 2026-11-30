@@ -1,6 +1,4 @@
 import { trackInvocationTask } from "../adapters/invocation-tasks";
-import type { ClientSocket } from "./client-socket";
-import { webSocketCloseReason } from "./close-reason";
 import {
 	DESKTOP_PATH,
 	type OpenDesktopRemote,
@@ -13,42 +11,7 @@ import {
 	trustedSocketOrigins,
 } from "./socket-origin";
 import { runTerminalSession, TERMINAL_PATH } from "./terminal-session";
-
-/** Adapts a Workers WebSocket (already accepted) to the shared session code. */
-function workerSocket(socket: WebSocket): ClientSocket {
-	// From compatibility date 2026-10-08 a Workers WebSocket hands binary
-	// frames over as Blob, which `new Uint8Array(...)` turns into zero bytes:
-	// every VNC frame and keystroke arrived empty and both panels sat blank.
-	socket.binaryType = "arraybuffer";
-	return {
-		get open() {
-			return socket.readyState === WebSocket.OPEN;
-		},
-		send: (data) => socket.send(data),
-		close: (code, reason) => {
-			try {
-				socket.close(code, webSocketCloseReason(reason));
-			} catch {
-				// Already closed, or the runtime rejected the frame: still close it.
-				try {
-					socket.close(code);
-				} catch {}
-			}
-		},
-		onMessage: (listener) =>
-			socket.addEventListener("message", (event) =>
-				typeof event.data === "string"
-					? listener(event.data, false)
-					: listener(new Uint8Array(event.data as ArrayBuffer), true),
-			),
-		onClose: (listener) => {
-			socket.addEventListener("close", (event) =>
-				listener({ code: event.code, reason: event.reason }),
-			);
-			socket.addEventListener("error", () => listener({ reason: "error" }));
-		},
-	};
-}
+import { standardClientSocket } from "./web-socket";
 
 /** How long the VM's viewer may take to answer the upgrade. */
 const REMOTE_HANDSHAKE_MS = 8_000;
@@ -73,7 +36,7 @@ const openWorkerRemoteSocket: OpenDesktopRemote = async (url, auth) => {
 			throw new Error("Desktop is not ready.");
 		}
 		response.webSocket.accept();
-		return workerSocket(response.webSocket);
+		return standardClientSocket(response.webSocket);
 	} finally {
 		clearTimeout(timer);
 	}
@@ -98,7 +61,7 @@ export function handleWorkerSocket(request: Request): Response | null {
 	const pair = new WebSocketPair();
 	const [client, server] = Object.values(pair);
 	server.accept();
-	const socket = workerSocket(server);
+	const socket = standardClientSocket(server);
 	trackInvocationTask(
 		url.pathname === TERMINAL_PATH
 			? runTerminalSession(socket, request.headers, url)
