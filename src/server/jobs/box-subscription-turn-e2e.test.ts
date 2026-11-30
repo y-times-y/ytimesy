@@ -358,7 +358,6 @@ async function scenario(input: {
 		otherRunningTurnOnMachine: false,
 		isDevEvalUser: false,
 		peerInboxRead: [],
-		coordinateTurn: true,
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		modelConnection: {
