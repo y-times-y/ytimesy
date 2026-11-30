@@ -101,7 +101,7 @@ const heldSince: Record<ReloadHold, number> = { send: 0, turn: 0 };
 
 /**
  * Whether the tab may reload onto the new build now: the server runs
- * another build, nothing is being sent, and the person is away (tab hidden,
+ * another build, nothing is being sent, and the tab is visible and idle (never hidden,
  * or idle for a minute, so never mid-typing). A turn streaming in the open
  * chat holds the reload only while the person is plausibly watching it (see
  * TURN_IDLE_BEFORE_RELOAD_MS) and the hold is not stale: a long working chat
@@ -118,6 +118,10 @@ export function safeToReload(input: {
 	readonly idleMs: number;
 }) {
 	if (!input.newBuild || input.sending) return false;
+	// A background tab never reloads by itself: a reload there ends on a
+	// renderer the browser may kill (Aw, Snap! code 5 reports ended in hidden
+	// tabs). It reloads when the person is back and idle, or the banner shows.
+	if (input.hidden) return false;
 	if (
 		input.turnStreaming &&
 		!input.hidden &&
@@ -125,7 +129,7 @@ export function safeToReload(input: {
 		(input.turnStreamingMs ?? 0) < STALE_TURN_HOLD_MS
 	)
 		return false;
-	return input.hidden || input.idleMs >= IDLE_BEFORE_RELOAD_MS;
+	return input.idleMs >= IDLE_BEFORE_RELOAD_MS;
 }
 
 /**
