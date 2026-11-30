@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import {
+	atLeast,
 	CHECK_EVERY_MS,
 	FIRST_CHECK_DELAY_MS,
+	MINIMUM_VERSION,
 	startUpdates,
 	UPDATE_FEEDS,
 	type UpdateState,
@@ -105,6 +107,22 @@ it("says so when an update fails, and checks again from the menu", () => {
 	updates.menuAction();
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
 	vi.useRealTimers();
+});
+
+it("never goes below the minimum version, whatever the feed says", () => {
+	const updater = fakeUpdater() as ReturnType<typeof fakeUpdater> & {
+		isUpdateSupported?: (info: { version: string }) => boolean;
+	};
+	startUpdates({
+		updater: updater as never,
+		onState: () => {},
+		report: vi.fn(),
+	});
+	expect(updater.isUpdateSupported?.({ version: MINIMUM_VERSION })).toBe(true);
+	expect(updater.isUpdateSupported?.({ version: "0.0.9" })).toBe(false);
+	expect(atLeast("0.2.0-beta.1", "0.2.0")).toBe(true);
+	expect(atLeast("0.10.0", "0.9.9")).toBe(true);
+	expect(atLeast("1.0.0", "1.0.1")).toBe(false);
 });
 
 it("moves to another channel's feed and checks it at once", () => {

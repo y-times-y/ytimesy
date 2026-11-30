@@ -151,6 +151,10 @@ describe("the loopback hand-back", () => {
 
 	it("reports a failed browser sign-in, a timeout and a cancel", async () => {
 		const failed = await begin();
+		// A request without a code or an error is ignored.
+		expect(await get(`http://127.0.0.1:${failed.port}/ytimesy-sign-in`)).toBe(
+			404,
+		);
 		await get(
 			`http://127.0.0.1:${failed.port}/ytimesy-sign-in?error=sign_in_failed`,
 		);
@@ -158,6 +162,24 @@ describe("the loopback hand-back", () => {
 			kind: "failed",
 			reason: "sign_in_failed",
 		});
+		failed.started.cancel();
+		// An error (from anyone) does not end it: a real code still arrives.
+		const kinds: string[] = [];
+		const late = await startBrowserSignIn({
+			appOrigin: APP,
+			provider: "google",
+			returnTo: "/",
+			openExternal: () => undefined,
+			onResult: (value) => kinds.push(value.kind),
+		});
+		const port = new URL(late.startUrl).searchParams.get("port");
+		await get(`http://127.0.0.1:${port}/ytimesy-sign-in?error=x`);
+		expect(
+			await get(
+				`http://127.0.0.1:${port}/ytimesy-sign-in?code=${"d".repeat(43)}`,
+			),
+		).toBe(200);
+		expect(kinds).toEqual(["failed", "code"]);
 		const slow = await begin(50);
 		expect(await slow.result).toEqual({ kind: "failed", reason: "timeout" });
 		const replaced = await begin();
