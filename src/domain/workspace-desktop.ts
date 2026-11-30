@@ -147,6 +147,27 @@ export function desktopDisconnectMessage(input: {
 		: "The desktop connection was lost.";
 }
 
+/**
+ * The line under "Desktop disconnected" when the viewer itself broke, with the
+ * real reason: "load" is the viewer script not arriving (a deploy replaced its
+ * file, a blocked or offline asset); "start" is the script running and throwing.
+ */
+export function desktopViewerFailureMessage(
+	stage: "load" | "start",
+	error: unknown,
+) {
+	const reason = (error instanceof Error ? error.message : String(error ?? ""))
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 160);
+	const what =
+		stage === "load"
+			? "The desktop viewer failed to load"
+			: "The desktop viewer could not start";
+	const hint = stage === "load" ? " Reload the page, then retry." : "";
+	return `${what}${reason ? `: ${reason}.` : "."}${hint}`;
+}
+
 export function desktopRemoteOrigin(hostname: string) {
 	return `https://${hostname.replace(/\/$/, "")}`;
 }
