@@ -7,7 +7,7 @@ import { localDevicesEnabledFor } from "#/domain/turn-executor";
 import {
 	chatPlacement,
 	createLocalDevice,
-	DEVICE_ONLINE_MS,
+	deviceSeenRecently,
 	listLocalDevices,
 	localDeviceActive,
 	placeChatInCloud,
@@ -118,10 +118,10 @@ export async function localDevicesView(userId: string, now = Date.now()) {
 			id: device.id,
 			name: device.name,
 			platform: device.platform,
-			online:
-				device.last_seen_at !== null &&
-				now - new Date(device.last_seen_at).getTime() < DEVICE_ONLINE_MS,
+			online: deviceSeenRecently(device.last_seen_at, now),
 			running: device.running,
+			/** What it offers (ids and folder paths); null until its app reports. */
+			capabilities: device.capabilities,
 		})),
 	};
 }

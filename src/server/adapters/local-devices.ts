@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	type DeviceCapabilities,
+	localPlaceAllowed,
 	parseDeviceCapabilities,
 } from "#/domain/local-capabilities";
 import { database } from "./database";
@@ -25,6 +26,13 @@ export type LocalDeviceRow = {
 
 /** A device seen within this long is shown as online and can take new turns at once. */
 export const DEVICE_ONLINE_MS = 60_000;
+
+/** Whether a device's last heartbeat is recent enough to take a new turn now. */
+export function deviceSeenRecently(lastSeen: Date | null, now = Date.now()) {
+	return (
+		lastSeen !== null && now - new Date(lastSeen).getTime() < DEVICE_ONLINE_MS
+	);
+}
 
 export async function createLocalDevice(input: {
 	readonly userId: string;
@@ -78,6 +86,28 @@ export async function localDeviceOffer(userId: string, deviceId: string) {
 	return row
 		? { ...row, capabilities: parseDeviceCapabilities(row.capabilities) }
 		: null;
+}
+
+/**
+ * A new chat may go to this computer, in this folder, on this model (from the
+ * desktop app or any browser): the computer is the user's, was seen lately,
+ * and offered the folder and the model. Throws a message the person can act on.
+ */
+export async function assertLocalPlaceAllowed(
+	userId: string,
+	place: { readonly deviceId: string; readonly folder: string },
+	modelId: string,
+	now = Date.now(),
+) {
+	const device = await localDeviceOffer(userId, place.deviceId);
+	if (!device)
+		throw new Error("That computer is not paired with your account.");
+	if (!deviceSeenRecently(device.last_seen_at, now))
+		throw new Error(
+			`${device.name} is offline. Open ytimesy there, or pick another place.`,
+		);
+	const verdict = localPlaceAllowed(device.capabilities, place, modelId);
+	if (!verdict.ok) throw new Error(verdict.reason);
 }
 
 /** The device is the user's and not revoked. */
