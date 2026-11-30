@@ -134,9 +134,10 @@ const sample = async (): Promise<Sample> => {
 	// A frame after any change, so the layer tree is current.
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	await page.waitForTimeout(200);
+	// A full collection (twice: the first frees what holds the rest), so the heap is what is held.
+	await cdp.send("HeapProfiler.collectGarbage");
+	await cdp.send("HeapProfiler.collectGarbage");
 	const counts = await page.evaluate(async () => {
-		(window as unknown as { gc?: () => void }).gc?.();
-		await new Promise((resolve) => setTimeout(resolve, 100));
 		const h = (window as unknown as { harness: { nodes(): number; mountedRows(): number } }).harness;
 		const memory = (performance as unknown as { memory: { usedJSHeapSize: number } }).memory;
 		const images = [...document.images].filter((image) => image.complete && image.naturalWidth > 0).length;
