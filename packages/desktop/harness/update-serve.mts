@@ -83,7 +83,7 @@ async function launch(debugPort: number) {
 	for (let i = 0; i < 60 && !browser; i++) {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		browser = await playwright.chromium
-			.connectOverCDP(`http://127.0.0.1:${debugPort}`)
+			.connectOverCDP(`http://127.0.0.1:${debugPort}`, { timeout: 5_000 })
 			.catch(() => null);
 	}
 	if (!browser) throw new Error("The app did not start.");
@@ -107,7 +107,9 @@ async function quit(app: Awaited<ReturnType<typeof launch>>) {
 	// is really gone (its debugging port closes), so the next start is not a
 	// second instance handing over to it.
 	for (let i = 0; i < 120; i++) {
-		const up = await fetch(`http://127.0.0.1:${app.debugPort}/json/version`)
+		const up = await fetch(`http://127.0.0.1:${app.debugPort}/json/version`, {
+			signal: AbortSignal.timeout(1_000),
+		})
 			.then(() => true)
 			.catch(() => false);
 		if (!up) break;
@@ -130,7 +132,9 @@ try {
 	check("found the newer version on its feed and downloaded it", requests.includes(`/files/${nextImage}`));
 	const stillOld = await first.window.innerText("#version");
 	check("still the old version until it quits", stillOld === before);
+	console.log("quitting (the update installs now)…");
 	await quit(first);
+	console.log("starting again…");
 	const second = await launch(9342);
 	const after = await second.window.innerText("#version");
 	check(`the next start is the new version (${after})`, after.includes(nextImage.match(/ytimesy-([^-]+)-/)?.[1] ?? "?"));
