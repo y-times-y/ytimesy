@@ -33,11 +33,11 @@ export async function recordTurnUsage(
 			   insert into usage_turn_counted(turn_id,user_id)
 			   select t.id,t.user_id from api_turn t where t.id=$1
 			   on conflict do nothing returning user_id
-			 )
-			 insert into usage_daily(user_id,day,provider,model_id,project_id,source,turns,unknown_turns,input_tokens,output_tokens,cache_read_tokens)
+			 ), daily as (
+			 insert into usage_daily(user_id,day,provider,model_id,project_id,source,turns,unknown_turns,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens)
 			 select t.user_id,(t.created_at at time zone 'utc')::date,$2,$3,s.project_id,
 			        case when s.chat_role='y2' then 'y2' when t.executor='durable-object' then 'durable-object' else 'box' end,
-			        1,case when $4 then 0 else 1 end,$5,$6,$7
+			        1,case when $4 then 0 else 1 end,$5,$6,$7,$8
 			 from counted join api_turn t on t.id=$1 join agent_session s on s.id=t.session_id
 			 -- The canary's own turns are not the owner's usage (canary-chat.ts).
 			 where ${NOT_CANARY_CHAT}
@@ -46,7 +46,21 @@ export async function recordTurnUsage(
 			   unknown_turns=usage_daily.unknown_turns+excluded.unknown_turns,
 			   input_tokens=usage_daily.input_tokens+excluded.input_tokens,
 			   output_tokens=usage_daily.output_tokens+excluded.output_tokens,
-			   cache_read_tokens=usage_daily.cache_read_tokens+excluded.cache_read_tokens`,
+			   cache_read_tokens=usage_daily.cache_read_tokens+excluded.cache_read_tokens,
+			   cache_write_tokens=usage_daily.cache_write_tokens+excluded.cache_write_tokens
+			 returning 1
+			 )
+			 -- Per-thread daily totals: which chat spent the tokens.
+			 insert into usage_session_daily(session_id,day,user_id,turns,unknown_turns,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens)
+			 select t.session_id,(t.created_at at time zone 'utc')::date,t.user_id,1,case when $4 then 0 else 1 end,$5,$6,$7,$8
+			 from counted join api_turn t on t.id=$1 join agent_session s on s.id=t.session_id
+			 where ${NOT_CANARY_CHAT}
+			 on conflict (session_id,day) do update set turns=usage_session_daily.turns+1,
+			   unknown_turns=usage_session_daily.unknown_turns+excluded.unknown_turns,
+			   input_tokens=usage_session_daily.input_tokens+excluded.input_tokens,
+			   output_tokens=usage_session_daily.output_tokens+excluded.output_tokens,
+			   cache_read_tokens=usage_session_daily.cache_read_tokens+excluded.cache_read_tokens,
+			   cache_write_tokens=usage_session_daily.cache_write_tokens+excluded.cache_write_tokens`,
 			[
 				turnId,
 				provider,
@@ -55,6 +69,7 @@ export async function recordTurnUsage(
 				fact.known ? fact.inputTokens : 0,
 				fact.known ? fact.outputTokens : 0,
 				fact.known ? fact.cacheReadTokens : 0,
+				fact.known ? fact.cacheWriteTokens : 0,
 			],
 		);
 	} catch (error) {

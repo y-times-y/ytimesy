@@ -256,6 +256,38 @@ export async function recordClaudePlanUsage(
 		 or plan_usage->>'status' is distinct from $2::jsonb->>'status')`,
 		[userId, JSON.stringify(usage), everySeconds],
 	);
+	await recordClaudePlanReading(userId, usage);
+}
+
+/**
+ * One timestamped row per change of the plan's 5-hour and weekly utilization
+ * (or every ten minutes of the same values), so a later look can say when the
+ * limit was hit and what led up to it. Bookkeeping: it never fails the turn.
+ */
+export async function recordClaudePlanReading(
+	userId: string,
+	usage: ClaudePlanUsage,
+	db: Pick<ReturnType<typeof database>, "query"> = database(),
+) {
+	const percent = (id: "5h" | "7d") =>
+		usage.windows.find((window) => window.id === id)?.usedPercent ?? null;
+	try {
+		await db.query(
+			`insert into claude_plan_reading(user_id,status,five_hour_pct,weekly_pct)
+			 select $1,$2,$3,$4 where not exists (
+			   select 1 from claude_plan_reading r
+			   where r.user_id=$1 and r.at > now() - interval '10 minutes'
+			     and r.status is not distinct from $2::text
+			     and r.five_hour_pct is not distinct from $3::smallint
+			     and r.weekly_pct is not distinct from $4::smallint)`,
+			[userId, usage.status, percent("5h"), percent("7d")],
+		);
+	} catch (error) {
+		console.error(
+			"plan reading not recorded",
+			error instanceof Error ? error.message : error,
+		);
+	}
 }
 
 /** How old the reading may get before opening the picker reads it again. */

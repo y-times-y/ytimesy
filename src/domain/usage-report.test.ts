@@ -57,6 +57,7 @@ describe("turnUsageFact", () => {
 			inputTokens: 10,
 			outputTokens: 5,
 			cacheReadTokens: 4,
+			cacheWriteTokens: 0,
 			known: true,
 		});
 	});
