@@ -100,31 +100,63 @@ export function userQuestionAnswerText(
 		.slice(0, USER_QUESTION_LIMITS.answer * USER_QUESTION_LIMITS.questions);
 }
 
-/** The reply that answered a question card, if the user has answered it. */
+/**
+ * Whether a message is this card's answer: exactly the text the card builds
+ * (`userQuestionAnswerText`), one "<header or question>: <answer>" line per
+ * question. A message the person types in the chat is never one, so it cannot
+ * pass for the answer, whatever it says.
+ */
+export function isQuestionAnswer(
+	questions: readonly UserQuestion[],
+	text: string,
+): boolean {
+	if (!questions.length) return false;
+	const lines = text.split("\n");
+	return (
+		lines.length === questions.length &&
+		questions.every((question, index) =>
+			(lines[index] ?? "").startsWith(
+				`${question.header ?? question.question}: `,
+			),
+		)
+	);
+}
+
+/**
+ * The reply that answered a question card, if the user has answered it: the
+ * first later message that is the card's own answer, before any newer card.
+ * Other messages in between are normal messages and leave the card open.
+ */
 export function userQuestionReply(
 	items: readonly SessionItem[],
 	questionId: SessionItem["id"],
 ): string | null {
 	const index = items.findIndex((item) => item.id === questionId);
-	if (index < 0) return null;
-	const reply = items
-		.slice(index + 1)
-		.find(
-			(item) =>
-				item.kind === "userMessage" && !isInternalChildTaskMessage(item.text),
-		);
-	return reply?.kind === "userMessage" ? reply.text : null;
+	const card = items[index];
+	if (!card || card.kind !== "userQuestion") return null;
+	for (const item of items.slice(index + 1)) {
+		if (item.kind === "userQuestion") return null;
+		if (
+			item.kind === "userMessage" &&
+			!isInternalChildTaskMessage(item.text) &&
+			isQuestionAnswer(card.questions, item.text)
+		)
+			return item.text;
+	}
+	return null;
 }
 
 /**
  * Whether the question card can be answered now. A running turn does not
  * stop it: the answer is an ordinary message, which waits behind the turn
  * (the composer does the same), so the card says that instead of going
- * inert. It is disabled only while a send is under way.
+ * inert.
  */
 export function questionActionsState(input: {
 	readonly busy: boolean;
 	readonly turnStatus: string | undefined;
 }): { readonly disabled: boolean; readonly working: boolean } {
-	return { disabled: input.busy, working: input.turnStatus === "running" };
+	// Another message in flight (the person typing in the composer) does not
+	// lock the card: only its own send does (the card tracks that itself).
+	return { disabled: false, working: input.turnStatus === "running" };
 }
