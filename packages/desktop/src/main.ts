@@ -36,10 +36,9 @@ import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts"
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import {
 	type BrowserSignInResult,
-	browserSignInProvider,
 	exchangeRequest,
 	isBrowserSignInStart,
-	returnToOf,
+	isSocialSignInPage,
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
@@ -293,7 +292,7 @@ function signInWaitPage(input: {
 }) {
 	const url = pathToFileURL(path.join(__dirname, "sign-in-wait.html"));
 	url.searchParams.set("provider", input.provider);
-	url.searchParams.set("back", new URL("/auth/sign-in", APP_ORIGIN).toString());
+	url.searchParams.set("back", APP_ORIGIN);
 	if (input.start) url.searchParams.set("start", input.start);
 	if (input.error) url.searchParams.set("error", input.error);
 	return url.toString();
@@ -537,17 +536,16 @@ function createWindow(target = APP_ORIGIN, show = true) {
 
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
-	/** Sign-in pages in the browser instead (browser-sign-in.ts); true when handled. */
+	/** Social sign-in never runs in the window (browser-sign-in.ts); true when handled. */
 	const toBrowser = (url: string) => {
 		if (isBrowserSignInStart(url, APP_ORIGIN)) {
 			void shell.openExternal(url);
 			return true;
 		}
-		const from = contents.getURL();
-		const provider = browserSignInProvider(url, from, APP_ORIGIN);
+		if (!isSocialSignInPage(url, contents.getURL(), APP_ORIGIN)) return false;
+		// Back to the welcome screen, which signs in through the browser.
 		const window = BrowserWindow.fromWebContents(contents);
-		if (!provider || !window) return false;
-		void signInWithBrowser(window, provider, returnToOf(from));
+		if (window) void window.loadURL(APP_ORIGIN);
 		return true;
 	};
 	contents.on("will-navigate", (event, url) => {
