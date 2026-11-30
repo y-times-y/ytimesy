@@ -315,13 +315,15 @@ describe("stall signals", () => {
 		const w = world();
 		w.note1(note(), T0);
 		await runUntil(w, T0 + STALL_DEFAULT_AFTER_MS + MIN);
-		const nudges = w.y2.turns.filter((t) => t.includes("may be stuck"));
+		const nudges = w.y2.turns.filter((t) =>
+			t.includes("check its latest activity"),
+		);
 		expect(nudges).toHaveLength(1);
 		expect(nudges[0]).toContain('"Audit" has worked 60 min');
 		await runUntil(w, T0 + 3 * HOUR);
-		expect(w.y2.turns.filter((t) => t.includes("may be stuck"))).toHaveLength(
-			1,
-		);
+		expect(
+			w.y2.turns.filter((t) => t.includes("check its latest activity")),
+		).toHaveLength(1);
 	});
 
 	it("uses the thread's own usual turn length once it has one", async () => {
@@ -331,7 +333,9 @@ describe("stall signals", () => {
 		await w.fire(); // the finish wake
 		w.note1(note(), T0 + 30 * MIN); // works again
 		await runUntil(w, T0 + 30 * MIN + STALL_MIN_AFTER_MS + MIN);
-		const nudge = w.y2.turns.find((t) => t.includes("may be stuck"));
+		const nudge = w.y2.turns.find((t) =>
+			t.includes("check its latest activity"),
+		);
 		expect(nudge).toContain("usual turn is 4 min");
 		expect(w.store.thread("t1")).not.toBeNull();
 	});
@@ -341,7 +345,9 @@ describe("stall signals", () => {
 		w.store.saveSettings({ stallNudges: false }, T0);
 		w.note1(note(), T0);
 		await runUntil(w, T0 + 2 * HOUR);
-		expect(w.y2.turns.some((t) => t.includes("may be stuck"))).toBe(false);
+		expect(
+			w.y2.turns.some((t) => t.includes("check its latest activity")),
+		).toBe(false);
 	});
 
 	it("reminds once per few hours about a thread waiting on the person, at most three times", async () => {
@@ -392,7 +398,9 @@ describe("stall signals", () => {
 		const w = world((now, ids) => ids.map((id) => running(id, now - 5_000)));
 		w.note1(note(), T0);
 		await runUntil(w, T0 + 3 * HOUR);
-		expect(w.y2.turns.some((t) => t.includes("may be stuck"))).toBe(false);
+		expect(
+			w.y2.turns.some((t) => t.includes("check its latest activity")),
+		).toBe(false);
 		// It is checked again later, not given up on.
 		expect(w.alarm()).not.toBeNull();
 	});
@@ -401,7 +409,9 @@ describe("stall signals", () => {
 		const w = world((_now, ids) => ids.map((id) => running(id, T0 + 5 * MIN)));
 		w.note1(note(), T0);
 		await runUntil(w, T0 + 2 * HOUR);
-		const nudges = w.y2.turns.filter((t) => t.includes("may be stuck"));
+		const nudges = w.y2.turns.filter((t) =>
+			t.includes("check its latest activity"),
+		);
 		expect(nudges).toHaveLength(1);
 		expect(nudges[0]).toContain("has worked 65 min");
 		expect(nudges[0]).toContain("shown no progress");
@@ -421,7 +431,9 @@ describe("stall signals", () => {
 		);
 		w.note1(note(), T0);
 		await runUntil(w, T0 + 2 * HOUR);
-		expect(w.y2.turns.some((t) => t.includes("may be stuck"))).toBe(false);
+		expect(
+			w.y2.turns.some((t) => t.includes("check its latest activity")),
+		).toBe(false);
 		expect(w.y2.turns.some((t) => t.includes('"Audit" failed'))).toBe(true);
 		expect(w.store.thread("t1")?.state).toBe("failed");
 	});

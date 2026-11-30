@@ -17,7 +17,7 @@ it("shows the sent message and Starting in the reply's place before any reply", 
 	expect(html).toContain("Fix the build");
 	// The reply's row comes next, sized as the reply's first line.
 	expect(html).toMatch(
-		/<li [^>]*data-kind="working" data-follows="userMessage"[^>]*><p id="[^"]+" class="session-working session-shimmer" role="status">Starting…<\/p>/,
+		/<li [^>]*data-kind="working" data-follows="userMessage"[^>]*><p class="session-working session-shimmer" role="status">Starting…<\/p>/,
 	);
 });
 

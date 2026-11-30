@@ -148,7 +148,7 @@ export function sessionReadInterval(input: {
 /** A send that has not answered by then is reported, never left pending. */
 export const SEND_TIMEOUT_MS = 30_000;
 export const SEND_TIMEOUT_MESSAGE =
-	"Sending is taking too long. Check your connection and retry.";
+	"Sending did not finish. Check your connection and retry.";
 
 /** Rejects with `message` if `work` has not settled within `ms`. */
 export function withinTimeout<T>(

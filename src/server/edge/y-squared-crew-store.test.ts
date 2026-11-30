@@ -555,7 +555,9 @@ describe("wake policy: long-running heartbeat", () => {
 			T0 + CREW_HEARTBEAT_AFTER_MS + 1_000,
 		);
 		const second = fire(crew, T0 + CREW_HEARTBEAT_AFTER_MS + 20_000);
-		expect(second.body).toContain('"Fix sign-up" still working, 5 min.');
+		expect(second.body).toContain(
+			'"Fix sign-up" is working on its turn (started 5 min ago).',
+		);
 		expect(crew.wakeState().wakesThisHour).toBe(1);
 	});
 
@@ -573,7 +575,9 @@ describe("wake policy: long-running heartbeat", () => {
 		expect(fired.rearmAt).toBe(
 			T0 + 240_000 + CREW_WAKE_DELAY_MS + CREW_HEARTBEAT_AFTER_MS,
 		);
-		expect(fired.body).toContain('"Fix sign-up" still working, 4 min.');
+		expect(fired.body).toContain(
+			'"Fix sign-up" is working on its turn (started 4 min ago).',
+		);
 	});
 
 	it("sets no alarm when nothing is working, and none is left behind", () => {
@@ -626,7 +630,7 @@ describe("wake policy: long-running heartbeat", () => {
 		expect(crew.wakeState().pending).toBe(false);
 		// the next hour window sends the heartbeat
 		const retry = fire(crew, capped.retryAt as number);
-		expect(retry.body).toContain("still working");
+		expect(retry.body).toContain("is working on its turn");
 	});
 });
 
