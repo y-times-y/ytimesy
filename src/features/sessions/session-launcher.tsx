@@ -146,6 +146,7 @@ import {
 } from "#/features/local-devices/where-it-runs";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import type { OpenChatSide } from "#/server/services/open-chat-side";
+import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { SetupChecklist } from "../onboarding/setup-checklist";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
@@ -514,6 +515,8 @@ export function SessionLauncher({
 			parseLocalRouteId(session.listedModelId),
 	);
 	const placement = useChatPlacement(session.agentSessionId, ranLocally);
+	// A chat on a computer is private: replay stops and error text is withheld.
+	useLocalChatPrivate(ranLocally || placement.data?.place === "device");
 	// The app opens a chat before its first message: "new" is no message yet.
 	const newChat =
 		!session.agentSessionId ||
