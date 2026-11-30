@@ -171,9 +171,15 @@ describe("wake-up turns and question replies", () => {
 				{
 					kind: "userQuestion",
 					id: SessionItemId("q"),
-					questions: [],
+					questions: [
+						{
+							question: "Which database?",
+							header: "Database",
+							options: [{ label: "Postgres" }, { label: "SQLite" }],
+						},
+					],
 				},
-				user("reply", "Use Postgres"),
+				user("reply", "Database: Postgres"),
 				answer("a", "Postgres it is."),
 			],
 			"completed",
@@ -184,6 +190,46 @@ describe("wake-up turns and question replies", () => {
 		expect(ids).toContain("q");
 		expect(ids).not.toContain("reply");
 		expect(ids).toContain("a");
+	});
+});
+
+describe("a typed message beside an open question card", () => {
+	const card: SessionItem = {
+		kind: "userQuestion",
+		id: SessionItemId("q"),
+		questions: [
+			{
+				question: "Which database?",
+				header: "Database",
+				options: [{ label: "Postgres" }, { label: "SQLite" }],
+			},
+		],
+	};
+	const rowIds = (items: SessionItem[]) =>
+		groupTimelineRows(items, "completed").map((row) =>
+			row.kind === "item" ? row.item.id : row.kind,
+		);
+	it("stays a normal message in the chat, and the card stays open", () => {
+		const ids = rowIds([
+			user("ask"),
+			card,
+			user("typed", "check the logs first"),
+			answer("a", "Sure."),
+		]);
+		expect(ids).toContain("typed");
+		expect(ids).toContain("q");
+	});
+	it("a later click on an option still shows in the card only", () => {
+		const ids = rowIds([
+			user("ask"),
+			card,
+			user("typed", "check the logs first"),
+			answer("a", "Sure."),
+			user("reply", "Database: SQLite"),
+			answer("b", "SQLite then."),
+		]);
+		expect(ids).toContain("typed");
+		expect(ids).not.toContain("reply");
 	});
 });
 

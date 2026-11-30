@@ -23,7 +23,10 @@ const base: PlacementInput = {
 
 describe("placeWorkspace", () => {
 	it("starts on Freestyle while it has room", () => {
-		expect(placeWorkspace(base)).toEqual({ provider: "freestyle" });
+		expect(placeWorkspace(base)).toEqual({
+			provider: "freestyle",
+			reason: "freestyle-has-room",
+		});
 	});
 
 	it("overflows to EC2 at the soft cap (36 of 40 running), before Freestyle refuses", () => {
@@ -38,7 +41,7 @@ describe("placeWorkspace", () => {
 				...base,
 				platformRunning: WORKSPACE_OVERFLOW.freestyleSoftCap - 1,
 			}),
-		).toEqual({ provider: "freestyle" });
+		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
 	});
 
 	it("overflows to EC2 when the disk guard trips", () => {
@@ -81,7 +84,7 @@ describe("placeWorkspace", () => {
 	it("never blocks on missing bookkeeping: an unknown reading starts on Freestyle", () => {
 		expect(
 			placeWorkspace({ ...base, platformRunning: null, storage: null }),
-		).toEqual({ provider: "freestyle" });
+		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
 	});
 
 	it("holds a single user above the abuse ceiling across both providers", () => {
@@ -106,15 +109,23 @@ describe("placeWorkspace: owner trial (prefer EC2)", () => {
 		});
 	});
 
-	it("falls back to Freestyle when EC2 is unhealthy, off, not allowed or over budget", () => {
-		for (const ec2 of [
-			{ ...preferred, healthy: false },
-			{ ...preferred, enabled: false },
-			{ ...preferred, userAllowed: false },
-			{ ...preferred, spentTodayUsd: WORKSPACE_OVERFLOW.ec2DailyBudgetUsd },
-		]) {
+	it("falls back to Freestyle when EC2 is unhealthy, off, not allowed or over budget, and says which", () => {
+		for (const [ec2, reason] of [
+			[{ ...preferred, healthy: false }, "ec2-unhealthy"],
+			[{ ...preferred, enabled: false }, "ec2-off"],
+			[{ ...preferred, userAllowed: false }, "user-not-in-rollout"],
+			[
+				{ ...preferred, spentTodayUsd: WORKSPACE_OVERFLOW.ec2DailyBudgetUsd },
+				"ec2-over-budget",
+			],
+			[
+				{ ...preferred, spentTodayUsd: Number.POSITIVE_INFINITY },
+				"ec2-over-budget",
+			],
+		] as const) {
 			expect(placeWorkspace({ ...base, platformRunning: 3, ec2 })).toEqual({
 				provider: "freestyle",
+				reason,
 			});
 		}
 	});
@@ -122,6 +133,7 @@ describe("placeWorkspace: owner trial (prefer EC2)", () => {
 	it("never changes a user who is not preferred", () => {
 		expect(placeWorkspace({ ...base, platformRunning: 3 })).toEqual({
 			provider: "freestyle",
+			reason: "freestyle-has-room",
 		});
 	});
 

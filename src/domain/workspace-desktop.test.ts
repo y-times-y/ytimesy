@@ -253,3 +253,24 @@ describe("desktop viewer quality", () => {
 		expect(DESKTOP_JPEG_QUALITY).toBe(4);
 	});
 });
+
+import { desktopViewerFailureMessage } from "./workspace-desktop";
+
+it("names the real reason a desktop viewer broke, and says to reload when its script never arrived", () => {
+	expect(
+		desktopViewerFailureMessage(
+			"load",
+			new Error(
+				"Failed to fetch dynamically imported module: /assets/novnc-x.js",
+			),
+		),
+	).toBe(
+		"The desktop viewer failed to load: Failed to fetch dynamically imported module: /assets/novnc-x.js. Reload the page, then retry.",
+	);
+	expect(
+		desktopViewerFailureMessage("start", new TypeError("x is not a function")),
+	).toBe("The desktop viewer could not start: x is not a function.");
+	expect(desktopViewerFailureMessage("start", undefined)).toBe(
+		"The desktop viewer could not start.",
+	);
+});

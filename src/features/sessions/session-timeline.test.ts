@@ -762,13 +762,37 @@ describe("session timeline after a reload", () => {
 						},
 					],
 				},
-				user("reply", "Database: Postgres"),
+				user("reply", "Which database?: Postgres"),
 				answer("a", "Using Postgres."),
 			],
 			"completed",
 		);
-		expect(html.match(/Database: Postgres/g)).toHaveLength(1);
+		expect(html.match(/Which database\?: Postgres/g)).toHaveLength(1);
 		expect(html).toContain("user-question-reply");
+	});
+
+	it("a typed message beside an open card is a normal message and the card stays unanswered", () => {
+		const html = render(
+			[
+				user("ask"),
+				{
+					kind: "userQuestion",
+					id: SessionItemId("q"),
+					questions: [
+						{
+							question: "Which database?",
+							options: [{ label: "Postgres" }, { label: "SQLite" }],
+						},
+					],
+				},
+				user("typed", "Check the logs first please"),
+				answer("a", "Looking at the logs."),
+			],
+			"completed",
+		);
+		expect(html.match(/Check the logs first please/g)).toHaveLength(1);
+		expect(html).not.toContain("user-question-reply");
+		expect(html).not.toContain("Answered");
 	});
 });
 

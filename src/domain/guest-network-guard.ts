@@ -49,3 +49,33 @@ done`;
 export function guestMetadataBlockCommand() {
 	return `sudo -n bash -c "$(printf %s ${Buffer.from(GUEST_METADATA_BLOCK_SCRIPT, "utf8").toString("base64")} | base64 -d)"`;
 }
+
+/**
+ * An EC2 workspace is a gVisor container whose host already drops the
+ * metadata address for every container (DOCKER-USER, infra/workspace-host/
+ * user-data.sh) with an IMDS hop limit of 1; inside it sudo cannot gain root
+ * (no-new-privileges), so the root block above always failed there and the
+ * turn never started (2026-11-30). Its guard verifies instead, as the
+ * workspace user: every destination must be unreachable, or it fails closed.
+ * A probe that hangs (a DROP) or is refused counts as blocked; all run at once, 2 s at most.
+ */
+export const GUEST_METADATA_PROBE_SCRIPT = `set -u
+probe() {
+  if timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/80"' _ "$1" 2>/dev/null; then
+    echo "ytimesy: cloud metadata at $1 is reachable from this workspace" >&2; return 1
+  fi
+}
+pids=""
+for destination in ${GUEST_METADATA_DESTINATIONS.map(([, destination]) => destination).join(" ")}; do
+  probe "$destination" & pids="$pids $!"
+done
+status=0
+for pid in $pids; do wait "$pid" || status=1; done
+exit "$status"`;
+
+/** The metadata guard for a machine of this provider. */
+export function guestMetadataGuardCommand(provider: "freestyle" | "ec2") {
+	return provider === "ec2"
+		? `bash -c "$(printf %s ${Buffer.from(GUEST_METADATA_PROBE_SCRIPT, "utf8").toString("base64")} | base64 -d)"`
+		: guestMetadataBlockCommand();
+}

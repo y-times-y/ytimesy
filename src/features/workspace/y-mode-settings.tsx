@@ -186,11 +186,11 @@ export function YProactiveView({
 			<div className="settings-row">
 				<div className="settings-row-text">
 					<label htmlFor="y-stall-nudges" className="settings-row-title">
-						Nudge stuck and waiting threads
+						Nudge stalled and waiting threads
 					</label>
 					<span className="settings-row-meta">
-						Y² looks into a thread that works far longer than usual and reminds
-						you once if one waits on you.
+						Y² checks a thread whose turn shows no progress and reminds you once
+						if one waits on you.
 					</span>
 				</div>
 				<div className="settings-row-actions">

@@ -38,6 +38,10 @@ const mocks = vi.hoisted(() => ({
 	markSetup: vi.fn(async (..._args: unknown[]) => true),
 	otherSetup: vi.fn(async (..._args: unknown[]) => null as string | null),
 	claimSetup: vi.fn(async (..._args: unknown[]) => null as unknown),
+	isY2: vi.fn(async () => false),
+}));
+vi.mock("../adapters/y-mode", () => ({
+	isActiveYSquaredChat: mocks.isY2,
 }));
 vi.mock("../jobs/conversation-delivery", () => ({
 	relayConversationDeliveriesOnce: vi.fn(async () => undefined),
@@ -163,6 +167,7 @@ beforeEach(() => {
 	mocks.dispatch.mockResolvedValue(true);
 	mocks.markSetup.mockResolvedValue(true);
 	mocks.otherSetup.mockResolvedValue(null);
+	mocks.isY2.mockResolvedValue(false);
 });
 
 it("queues a send behind the running turn instead of rejecting it", async () => {
@@ -1275,4 +1280,42 @@ it("queues a person's send that lost the race to a Y² wake's turn, instead of r
 		},
 	});
 	expect(result.turnStatus).toBe("running");
+});
+
+it("a person's message to the Super agent while its turn runs is steered in at the next step, not queued behind the turn", async () => {
+	mocks.isY2.mockResolvedValue(true);
+	await Effect.runPromise(
+		sendComposerMessage(machines, scope, {
+			text: "what is going on?",
+			modelId: "connection|model",
+			idempotencyKey: messageId,
+		}),
+	);
+	const [, , queued] = mocks.queue.mock.calls[0];
+	expect(queued).toMatchObject({ released: true });
+	expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it("an ordinary thread's queued message still waits editable until Send or the turn's end", async () => {
+	mocks.isY2.mockResolvedValue(false);
+	await Effect.runPromise(
+		sendComposerMessage(machines, scope, {
+			text: "later",
+			modelId: "connection|model",
+			idempotencyKey: messageId,
+		}),
+	);
+	expect(mocks.queue.mock.calls[0]?.[2]).toMatchObject({ released: false });
+});
+
+it("a wake note sent to the Super agent mid-turn is never released as the person's message", async () => {
+	mocks.isY2.mockResolvedValue(true);
+	await Effect.runPromise(
+		sendComposerMessage(machines, scope, {
+			text: "\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.",
+			modelId: "connection|model",
+			idempotencyKey: messageId,
+		}),
+	);
+	expect(mocks.queue.mock.calls[0]?.[2]).toMatchObject({ released: false });
 });

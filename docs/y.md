@@ -89,6 +89,17 @@ Y² picks the model a thread runs on and can change it. Before, `start_thread` t
 - **Live behaviour (Opus 5.5, real tool definitions, fake threads): `scripts/y-squared-model-choice-check.ts`, 5 runs: risky migration -> the strong model, read-only lookup -> default or fast, a named model exactly, a used-up plan reported and never swapped, a switch with reasoning, list_models; 59/60 checks, the miss was one run that did not call the tool.
 - **Tests.** `src/domain/y-squared-models.test.ts`, `src/server/services/y-squared-model-tools.test.ts` (start with a model, invalid, unavailable plan, change, interrupt, non-owner, setting off), `y-squared-models.test.ts` (routes, spent plans, failover), `src/server/adapters/thread-model.sql.test.ts` (PGlite: the statement), `turn-box-y-squared-port.test.ts`, `y-squared-tool-schema.test.ts`.
 
+## The person's message comes first (2026-11-30, on a branch)
+
+How Y² ordered input before: a wake arriving mid-turn was staged in Y²'s peer inbox and read at the turn's next model step (API, Codex, Grok; `deliverY2Wake`), or held and sent as one wake after the turn (Claude plan route); idle: a new turn. The person's own send while Y² ran was queued unreleased behind the turn (editable until Send; the turn's end took it), so a message sent during a wake turn waited for the whole turn, and rows in a step were read oldest first.
+
+Now:
+- **Release.** `queueBehindRunningTurn` stores a person's message to the project's active Y² chat as already released (the mark Send puts on a queued message, same as Y²'s own `steer`), so the running turn takes it at its next step and a Claude Code run's hooks after its next tool call. Any other chat keeps the editable queue. The wait is at most the current model step plus tool call; nothing is interrupted, so nothing is lost or repeated (the interrupt option was not needed).
+- **Order.** `planPeerInjection` reads the person's messages first (oldest first among them), then other notices (steering, a thread's message), then the events. A message that arrived behind a wake is read before it.
+- **Coalescing.** All wake events waiting at one step become ONE message (the first note once, every body), prefixed by `USER_FIRST_NOTE` when a person's message came in the same step ("answer it, then fold in these events in a line each"). On the Claude plan route wakes stay held and go out as one wake after the turn, as before. The user's reply does not cost an extra turn per event.
+- **Where it applies.** Every route reads the inbox through `planPeerInjection` (the Durable Object path and turn boxes via the edge's read). A message to Y² from another chat the person has open is the same composer send, so it takes the same path.
+- Tests: `peer-inbox-injection.test.ts` (user after wake, two wakes, order of several, a thread's notice, Claude hooks), `queued-user-messages.test.ts` (Y² chat released, other chat queued).
+
 ## Crew status and wakes
 
 Y² does not read thread transcripts. Each Y project has one `YSquaredCrew` Durable Object (`src/server/edge/y-squared-crew.ts`, named by project id, SQLite, binding `Y_SQUARED_CREWS`, migration v5).

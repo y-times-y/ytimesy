@@ -6,8 +6,14 @@ import {
 	DESKTOP_SOCKET_OPEN_TIMEOUT_MS,
 	desktopClientViewerUrl,
 	desktopDisconnectMessage,
+	desktopViewerFailureMessage,
 	silentReconnectDelayMs,
 } from "#/domain/workspace-desktop";
+import {
+	isChunkLoadFailure,
+	reloadForStaleBuild,
+} from "#/features/app/new-build-reload";
+import { BUILD_ID } from "#/lib/build-id";
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { RetryButton } from "./retry-button";
 
@@ -105,8 +111,10 @@ export function DesktopStage({
 		// reason when it fails, and these cover a socket that never answers.
 		const timers: number[] = [];
 
+		let stage: "load" | "start" = "load";
 		void import("@novnc/novnc")
 			.then(({ default: RFB }) => {
+				stage = "start";
 				if (disposed) return;
 				const protocol = window.location.protocol === "https:" ? "wss" : "ws";
 				const path = desktopClientViewerUrl({ projectId, sessionId });
@@ -194,7 +202,33 @@ export function DesktopStage({
 					}, DESKTOP_CONNECT_TIMEOUT_MS),
 				);
 			})
-			.catch(() => fail("The desktop viewer failed to load."));
+			.catch((error: unknown) => {
+				// An old tab asking a newer deploy for the viewer's file: load the new page once.
+				if (
+					stage === "load" &&
+					isChunkLoadFailure(error) &&
+					reloadForStaleBuild()
+				)
+					return;
+				const message = desktopViewerFailureMessage(stage, error);
+				try {
+					navigator.sendBeacon?.(
+						"/api/client-error",
+						new Blob(
+							[
+								JSON.stringify({
+									kind: `desktop-${stage}`,
+									message,
+									path: window.location.pathname,
+									build: BUILD_ID,
+								}),
+							],
+							{ type: "application/json" },
+						),
+					);
+				} catch {}
+				fail(message);
+			});
 
 		return closeOnPageHide(() => {
 			disposed = true;
@@ -221,7 +255,7 @@ export function DesktopStage({
 					</p>
 					<div className="desktop-inspector-action">
 						<RetryButton
-							label="Reconnect"
+							label="Retry"
 							onClick={() => setGeneration((value) => value + 1)}
 						/>
 					</div>

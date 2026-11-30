@@ -27,6 +27,42 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	"YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE",
 ] as const;
 
+/** The EC2 owner-trial lists, whose ids must be production user ids. */
+const EC2_TRIAL_USER_LISTS = [
+	"YTIMESY_EC2_WORKSPACE_USERS",
+	"YTIMESY_EC2_PREFER_USERS",
+] as const;
+
+/** Every user id the EC2 trial settings name ("*" is not an id). */
+export function ec2TrialUserIds(
+	env: Readonly<Record<string, string | undefined>>,
+): string[] {
+	return [
+		...new Set(
+			EC2_TRIAL_USER_LISTS.flatMap((name) =>
+				(env[name] ?? "").split(",").map((id) => id.trim()),
+			).filter((id) => id && id !== "*"),
+		),
+	];
+}
+
+/**
+ * Refuses a deploy whose EC2 trial names a user id production does not have.
+ * On 2026-11-30 the trial named the owner's development user id: placement
+ * read it as "not in the rollout" and put the owner on Freestyle, silently.
+ * The message counts the ids; it never prints them.
+ */
+export function assertEc2TrialUsersExist(
+	env: Readonly<Record<string, string | undefined>>,
+	existing: ReadonlySet<string>,
+) {
+	const missing = ec2TrialUserIds(env).filter((id) => !existing.has(id));
+	if (missing.length)
+		throw new Error(
+			`The EC2 trial (YTIMESY_EC2_WORKSPACE_USERS / YTIMESY_EC2_PREFER_USERS) names ${missing.length} user id(s) that production does not have (likely the development id). Set the project secrets YTIMESY_EC2_WORKSPACE_USERS and YTIMESY_EC2_PREFER_USERS to the owner's production user id (auth_user in the production database), or override both for this deploy.`,
+		);
+}
+
 function projectForwardedSettings(
 	env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {

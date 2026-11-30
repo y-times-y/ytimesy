@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect";
 import { MachineNotResponding } from "#/domain/api-turn-failure";
-import { guestMetadataBlockCommand } from "#/domain/guest-network-guard";
+import { guestMetadataGuardCommand } from "#/domain/guest-network-guard";
 import { WorkspaceId } from "#/domain/ids";
 import { DEFAULT_MACHINE_PROVIDER } from "#/domain/machine-provider";
 import {
@@ -246,9 +246,18 @@ export function deferredApiTurnWorkspace(
 		signal.throwIfAborted();
 		options.onRunning?.(vm);
 		// Cloud metadata is refused for every user on the VM, re-applied each
-		// turn (a cold boot drops the rules); it overlaps the checkout.
+		// turn (a cold boot drops the rules); it overlaps the checkout. An EC2
+		// host blocks it itself: there the guard only verifies.
 		const metadataBlocked = turnSpan("ws:metadataGuard", () =>
-			blockGuestMetadata(machines, vm, signal),
+			blockGuestMetadata(
+				machines,
+				vm,
+				signal,
+				METADATA_GUARD_RETRY_MS,
+				guestMetadataGuardCommand(
+					bound.session.machineProvider ?? DEFAULT_MACHINE_PROVIDER,
+				),
+			),
 		);
 		metadataBlocked.catch(() => {});
 		// The primary checkout's directory, as ensureProjectCheckout left it in
@@ -445,6 +454,7 @@ export async function blockGuestMetadata(
 	vm: WorkspaceId,
 	signal?: AbortSignal,
 	retryDelays: readonly number[] = METADATA_GUARD_RETRY_MS,
+	command: string = guestMetadataGuardCommand("freestyle"),
 ) {
 	let lastFailure: unknown;
 	for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
@@ -466,7 +476,7 @@ export async function blockGuestMetadata(
 		}
 		let result: Awaited<ReturnType<WorkspaceMachines["exec"]>>;
 		try {
-			result = await machines.exec(vm, guestMetadataBlockCommand(), 30_000);
+			result = await machines.exec(vm, command, 30_000);
 		} catch (error) {
 			signal?.throwIfAborted();
 			lastFailure = error;

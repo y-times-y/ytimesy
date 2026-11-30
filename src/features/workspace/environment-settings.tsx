@@ -365,7 +365,7 @@ function LastBuild({ projectId }: { projectId: string }) {
 	const retry = useMutation({
 		mutationFn: () => {
 			const current = workspace.data;
-			if (!current) throw new Error("The project is still loading.");
+			if (!current) throw new Error("The project is loading.");
 			return retryWorkspace({
 				workspaceId: current.id,
 				mode: current.status === "ready" ? "rebuild" : "retry",

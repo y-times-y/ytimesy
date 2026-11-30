@@ -28,7 +28,9 @@ import {
 	secretListFailure,
 } from "./production-preflight";
 import {
+	assertEc2TrialUsersExist,
 	assertProductionRoutes,
+	ec2TrialUserIds,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
 } from "./production-settings";
@@ -41,7 +43,11 @@ import {
 	ALLOW_UNVERIFIED_SOURCE_VARIABLE,
 	deploySourceProblem,
 } from "./production-source";
-import { readRunningTurns, runningTurnsDecision } from "./running-turns-check";
+import {
+	readExistingUserIds,
+	readRunningTurns,
+	runningTurnsDecision,
+} from "./running-turns-check";
 import { supabaseCertificate } from "./supabase-certificate";
 import {
 	DEFAULT_USER_SHORT_WINDOW_MICRO_USD,
@@ -244,6 +250,14 @@ if (!preflightOnly) {
 	);
 	console.log(decision.message);
 	if (!decision.proceed) throw new Error(decision.message);
+	// The EC2 owner trial must name production user ids, not development ones.
+	assertEc2TrialUsersExist(
+		process.env,
+		await readExistingUserIds(
+			secrets.DATABASE_URL,
+			ec2TrialUserIds(process.env),
+		),
+	);
 }
 
 secrets.GITHUB_PRIVATE_KEY = createPrivateKey(
