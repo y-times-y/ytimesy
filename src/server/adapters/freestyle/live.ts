@@ -1,6 +1,7 @@
 import { Effect, Layer } from "effect";
 import { WorkspaceMachineService } from "#/server/services/capabilities";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
+import { withEc2Workspaces } from "../ec2-workspace/live";
 import { readFreestyleApiKey } from "./api-key";
 import { createFreestyleWorkspaceMachines } from "./workspace-machines";
 
@@ -37,6 +38,6 @@ export const FreestyleWorkspaceMachinesLive = Layer.effect(
 	WorkspaceMachineService,
 	Effect.gen(function* () {
 		const apiKey = yield* readFreestyleApiKey();
-		return sharedFreestyleWorkspaceMachines(apiKey);
+		return withEc2Workspaces(sharedFreestyleWorkspaceMachines(apiKey));
 	}),
 );

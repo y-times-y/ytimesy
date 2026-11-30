@@ -14,6 +14,7 @@ import { modelConversationName } from "../../domain/model-conversation-routing";
 import { withBackgroundJobDispatcher } from "../adapters/background-job-dispatch";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
 import { withDatabaseScope } from "../adapters/database-scope";
+import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
 import { registerAuthEmailBinding } from "../adapters/email";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
@@ -90,8 +91,10 @@ export function runBackgroundJob(
 							() =>
 								withEdgeModelEndpoints(() =>
 									deliverBackgroundJob(
-										createFreestyleWorkspaceMachines(
-											Effect.runSync(readFreestyleApiKey()),
+										withEc2Workspaces(
+											createFreestyleWorkspaceMachines(
+												Effect.runSync(readFreestyleApiKey()),
+											),
 										),
 										job,
 									),
@@ -99,8 +102,10 @@ export function runBackgroundJob(
 						);
 					return withEdgeModelEndpoints(() =>
 						deliverBackgroundJob(
-							createFreestyleWorkspaceMachines(
-								Effect.runSync(readFreestyleApiKey()),
+							withEc2Workspaces(
+								createFreestyleWorkspaceMachines(
+									Effect.runSync(readFreestyleApiKey()),
+								),
 							),
 							job,
 						),

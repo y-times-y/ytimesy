@@ -9,6 +9,7 @@ import { claimApiTurn, expireApiTurnLeases } from "../adapters/api-turns";
 import { sessionsAwaitingCheckpoint } from "../adapters/checkpoints/records";
 import { checkpointStorageConfigured } from "../adapters/checkpoints/storage";
 import { closeDatabase } from "../adapters/database";
+import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { boundedFreestyleFetch } from "../adapters/freestyle/bounded-fetch";
 import { observeFleetCosts } from "../adapters/freestyle/fleet-costs";
@@ -25,7 +26,10 @@ import {
 import { deliverAgentTaskEvents } from "../services/agent-task-event-delivery";
 import { wakeChatsForBackgroundCommands } from "../services/background-command-notices";
 import { deliverPrRepairEvents } from "../services/pr-repair";
-import { captureSessionCheckpoint } from "../services/session-checkpoint";
+import {
+	captureSessionCheckpoint,
+	pausingAgainAfterCapture,
+} from "../services/session-checkpoint";
 import { teardownSubagentForks } from "../services/subagent-runtime";
 import { recoverChildTurnEvents } from "../services/subagent-turn-recovery";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -70,8 +74,10 @@ export async function startWorkspaceWorker(machines?: WorkspaceMachines) {
 	const queue = await jobQueue("worker");
 	const taskMachines =
 		machines ??
-		createFreestyleWorkspaceMachines(
-			await Effect.runPromise(readFreestyleApiKey()),
+		withEc2Workspaces(
+			createFreestyleWorkspaceMachines(
+				await Effect.runPromise(readFreestyleApiKey()),
+			),
 		);
 	await queue.work<PeerMessage>(
 		AGENT_PEER_MESSAGE_QUEUE,
@@ -105,6 +111,8 @@ export async function startWorkspaceWorker(machines?: WorkspaceMachines) {
 				taskMachines,
 				job.data.userId,
 				job.data.sessionId,
+				undefined,
+				pausingAgainAfterCapture(taskMachines, job.data.userId),
 			);
 		},
 	);

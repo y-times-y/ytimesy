@@ -17,8 +17,13 @@ import { CoordinationFailure } from "./conversation-turn-control";
  */
 export const TRANSIENT_RETRY_WINDOW_MS = 15 * 60_000;
 export const GENUINE_STEP_RETRIES = 3;
-/** A turn that has failed this many times in a row is not infrastructure trouble, whatever the clock says. */
-export const MAX_TRANSIENT_ATTEMPTS = 40;
+/**
+ * A turn that has failed this many times in a row is not infrastructure
+ * trouble, whatever the clock says. Enough that a watched chat retrying a
+ * refused start every 20 s (machine-start-priority.ts) still gets the whole
+ * window.
+ */
+export const MAX_TRANSIENT_ATTEMPTS = 50;
 const BACKOFF_STEP_MS = 5_000;
 const BACKOFF_CAP_MS = 60_000;
 
@@ -49,7 +54,7 @@ export function isEdgeOutage(error: unknown) {
  * "Starting machine" status) instead of failing the turn.
  */
 const MACHINE_REFUSAL_THAT_PASSES =
-	/limiting requests|LIMIT_EXCEEDED|too many new machines|resource limit exceeded/i;
+	/limiting requests|LIMIT_EXCEEDED|too many new machines|resource limit exceeded|workspace storage is nearly full|your workspaces are busy/i;
 
 /**
  * A start that did not finish: the VM never reached running, or reached it

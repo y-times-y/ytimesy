@@ -1,5 +1,62 @@
 # Workspace retention
 
+New chat machines may start on EC2 workspace hosts when Freestyle is near its caps: see [Workspace placement](workspace-placement.md) (built, off by default).
+
+## Measurements 2026-11-29: what size a job needs (this repo, 541k lines of TypeScript, 4 vCPU / 16 GiB machine)
+
+| Step | Peak memory | Peak / median cores | Time |
+|---|---|---|---|
+| Ordinary turn (read, grep, git status, small edit) | under 0.1 GiB | about 0 | under 1 s |
+| Install (`pnpm install --frozen-lockfile`, warm store) | 0.6 GiB | 2.6 / 0.1 | 20 s |
+| Targeted test run (3 files) | 0.4 GiB | 1.4 / 1.4 | 1.5 s |
+| Type-check (`tsc --noEmit`) | 3.0 GiB | 3.5 / 1.3 | 69 s |
+| Build (`vite build`, to the unresolved production import) | 2.3 GiB | 2.9 / 2.2 | 10 s of a longer build |
+| Full test suite (`vitest run`) | 3.7 GiB | 3.9 / 2.4, 1,301 CPU-s | not finished in 590 s |
+| Deploy (build + Alchemy upload) | not measurable off the production overlay | | about 2 min observed |
+
+Disk actually used: 10 to 12 GiB (a sample of two machines and this one; 51 of
+53 refused the read, their runtime budget is spent). Reading and small edits fit
+a small machine (2 vCPU, 4 GiB); every step above 3 GiB needs 8 GiB, so medium
+(4 vCPU, 8 GiB, 16 GiB disk) is the default and large (16 GiB) is for memory
+pressure. The full suite is CPU-bound. Freestyle rates: running hour small
+$0.132, medium $0.265, large $0.368; paused month (16 GiB disk plus saved
+memory) small $1.24, medium $1.49, large $1.98. A copy of a template cannot be
+smaller than the template, and Freestyle resizes up in place but never down:
+small and medium need the templates rebuilt on a medium base.
+
+## Proposal 2026-11-29: per-user limits (`src/domain/platform-limits.ts`, one file)
+
+Default disk 16 GiB (new machines only: a copy cannot shrink, so existing
+32 GiB machines are replaced, not resized; templates must be rebuilt from the
+16 GiB base to deliver it). Running machines per user, forks included: base 4,
+burst to 12 while the platform runs under 32, hard cap 20 (only under 24);
+4 platform slots reserved. Saved machines per user: `floor(190 / active users)`
+up to 40. Forks: 4 at once, 8 per turn. Idle pause 60 s (chats), 30 s (forks;
+not wired yet). A settled thread's machine goes after 24 h once safe; a fork
+right after a complete export; a failed, never-exported fork after 24 h; never a
+fork whose export failed. At a limit the chat shows the calm "Starting your
+workspace…" status (retried, never an error). Worst-case storage on Hobby at
+every user at the cap: 1 user 640 GiB, 10 users 3,040, 30 users 2,880, 100 users
+1,600 (1 saved machine each: Pro is needed at that size).
+
+At the provider's running cap a start makes room instead of only waiting
+(`src/server/adapters/freestyle/make-room.ts`). It does so on a 429 that
+`rateLimitClass` names `running-vm-cap`, and on an account resource limit
+(LIMIT_EXCEEDED) that names no limit while the fleet observation (fresh within
+30 min) reads at least 36 running: the only such text captured, "Account
+resource limit exceeded", was the disk cap, where pausing frees nothing. At
+most once per 20 s per
+isolate it lists the running workspace VMs, keeps those whose chats have no
+running or queued turn (never a canary, template, build or retiring machine),
+pauses up to 2 of them, longest idle first, through the thinking pause's guards
+(a background command, terminal or desktop viewer keeps a machine running), and
+retries the start at once. There is no queue: the step that still finds no room
+retries sooner the more it matters (`src/domain/machine-start-priority.ts`): a
+watched chat every 3 s doubling to 20 s, an unwatched chat or background work
+as before (5 s to 60 s), a writer's fork 10 s to 90 s, each x1.5 for a user
+running more than 4; the 15-minute window is unchanged. Any failure to make
+room or to learn who waits falls back to the old backoff.
+
 ## Decision 2026-11-26: scheduled storage retention and a creation guard
 
 Freestyle storage (Hobby plan, 3,125 GiB) hit 99.8% on 2026-11-25 and 2026-11-26

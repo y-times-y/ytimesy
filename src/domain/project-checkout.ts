@@ -1,3 +1,5 @@
+import type { MachineProviderKind } from "./machine-provider";
+
 export type ProjectCheckout = {
 	readonly userId?: string;
 	readonly projectId?: string;
@@ -16,6 +18,20 @@ export type ProjectCheckout = {
 	 */
 	readonly pinnedRevision?: string;
 };
+
+/** Where a workspace host clones the chat's repository when it makes an EC2 workspace. */
+export const HOST_CLONED_CHECKOUT_PATH = "/workspace";
+
+/**
+ * The directory the machine's provider already cloned the primary repository
+ * into when it made the machine; null where the turn clones it itself into
+ * `$HOME/<repo>` (Freestyle, whose template copy holds it there).
+ */
+export function providerClonedCheckoutPath(
+	provider: MachineProviderKind,
+): string | null {
+	return provider === "ec2" ? HOST_CLONED_CHECKOUT_PATH : null;
+}
 
 export function projectCheckoutPath(home: string, repoName: string): string {
 	const root = home.replace(/\/+$/, "") || "/home/ubuntu";

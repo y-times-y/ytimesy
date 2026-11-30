@@ -2,11 +2,16 @@ import { Effect } from "effect";
 import { failureMessage } from "#/domain/failure-message";
 import { DIRTY_BRANCH_SWITCH_MESSAGE } from "#/domain/git-branch-switch";
 import type { WorkspaceId } from "#/domain/ids";
+import {
+	DEFAULT_MACHINE_PROVIDER,
+	type MachineProviderKind,
+} from "#/domain/machine-provider";
 import { posixShellQuoted } from "#/domain/posix-command";
 import {
 	type ProjectCheckout,
 	projectCheckoutFromFullName,
 	projectCheckoutPath,
+	providerClonedCheckoutPath,
 } from "#/domain/project-checkout";
 import {
 	type Project,
@@ -22,6 +27,7 @@ import {
 import {
 	PROJECT_CWD_PATH,
 	preparedCheckoutFromReuse,
+	reuseHostClonedCheckoutCommand,
 	reusePreparedCheckoutCommand,
 } from "#/server/adapters/freestyle/clone-project";
 import {
@@ -54,17 +60,32 @@ function isDirtyBranchSwitch(error: unknown): boolean {
  * Guest exec cannot rewrite `/tmp/ytimesy-project-cwd` (permission denied);
  * the filesystem API can. Authenticated fetches run on the server; the
  * guest receives Git bundles, never an installation token.
+ * On an EC2 workspace the host already cloned the primary repository into
+ * /workspace when it made the workspace: that checkout is reused (and its
+ * chat branch started there), never cloned again; without it the turn fails.
+ * Additional repositories are cloned into $HOME/<repo> on either provider.
  */
 export function ensureProjectCheckout(
 	machines: WorkspaceMachines,
 	workspaceId: WorkspaceId,
 	checkout: ProjectCheckout | null,
+	provider: MachineProviderKind = DEFAULT_MACHINE_PROVIDER,
 ): Effect.Effect<string | null, Error> {
 	return Effect.gen(function* () {
 		for (const additional of checkout?.additionalRepositories ?? []) {
-			yield* ensureSingleProjectCheckout(machines, workspaceId, additional);
+			yield* ensureSingleProjectCheckout(
+				machines,
+				workspaceId,
+				additional,
+				null,
+			);
 		}
-		return yield* ensureSingleProjectCheckout(machines, workspaceId, checkout);
+		return yield* ensureSingleProjectCheckout(
+			machines,
+			workspaceId,
+			checkout,
+			providerClonedCheckoutPath(provider),
+		);
 	});
 }
 
@@ -72,6 +93,8 @@ function ensureSingleProjectCheckout(
 	machines: WorkspaceMachines,
 	workspaceId: WorkspaceId,
 	checkout: ProjectCheckout | null,
+	/** Where the machine's provider cloned this repository; null: under $HOME, cloned here when missing. */
+	providerCloned: string | null,
 ): Effect.Effect<string | null, Error> {
 	return Effect.gen(function* () {
 		if (!checkout) {
@@ -83,7 +106,9 @@ function ensureSingleProjectCheckout(
 		const reused = yield* Effect.tryPromise(() =>
 			machines.exec(
 				workspaceId,
-				reusePreparedCheckoutCommand(checkout.name, author),
+				providerCloned
+					? reuseHostClonedCheckoutCommand(providerCloned, author)
+					: reusePreparedCheckoutCommand(checkout.name, author),
 				15_000,
 			),
 		);
@@ -163,6 +188,12 @@ function ensureSingleProjectCheckout(
 			);
 			return reusedPath;
 		}
+		if (providerCloned)
+			return yield* Effect.fail(
+				new Error(
+					`This workspace has no repository in ${providerCloned}: its host did not clone it when it made the workspace.`,
+				),
+			);
 		const home = yield* guestHome(machines, workspaceId);
 		const destination = projectCheckoutPath(home, checkout.name);
 		yield* Effect.tryPromise(() =>

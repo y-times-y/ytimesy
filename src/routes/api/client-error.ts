@@ -5,6 +5,39 @@ import { createFileRoute } from "@tanstack/react-router";
  * (features/app/app-status.tsx): the message and stack, the path and build,
  * never page data. Logged for Workers observability; no session, no database.
  */
+const NUMBER_FIELDS = [
+	"heapMB",
+	"lastHeapMB",
+	"limitMB",
+	"uptimeS",
+	"domNodes",
+	"rows",
+	"frames",
+	"images",
+	"canvases",
+	"sockets",
+	"animations",
+	"deviceMemoryGB",
+	"dpr",
+	"windowW",
+	"windowH",
+	"screenW",
+	"screenH",
+	"cores",
+	"lastActionMsAgo",
+	"lastSeenMsAgo",
+] as const;
+
+const counts = (body: Record<string, unknown>) =>
+	Object.fromEntries(
+		NUMBER_FIELDS.flatMap((name) => {
+			const value = body[name];
+			return typeof value === "number" && Number.isFinite(value) && value >= 0
+				? [[name, Math.round(value * 100) / 100]]
+				: [];
+		}),
+	);
+
 const cut = (value: unknown, max: number) =>
 	typeof value === "string" ? value.slice(0, max) : "";
 
@@ -27,6 +60,16 @@ export const Route = createFileRoute("/api/client-error")({
 					build: cut(body.build, 64),
 					kind: cut(body.kind, 24),
 					boundary: cut(body.boundary, 24),
+					route: cut(body.route, 200),
+					lostBuild: cut(body.lostBuild, 64),
+					hiddenAtEnd: body.hiddenAtEnd === true,
+					gpu: cut(body.gpu, 120),
+					chrome: cut(body.chrome, 16),
+					platform: cut(body.platform, 40),
+					recent: cut(body.recent, 200),
+					foreground: body.foreground === true,
+					lite: body.lite === true,
+					...counts(body),
 				});
 				return new Response(null, { status: 204 });
 			},

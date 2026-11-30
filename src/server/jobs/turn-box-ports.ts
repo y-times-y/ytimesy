@@ -502,6 +502,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				call<never[]>("helperStep", { op: "descendantUsage" }),
 		},
 		helperReportsAtSettle: true,
+		machinePauseAtSettle: true,
 		remoteTool: (name, input, cwd) =>
 			call("remoteTool", { tool: name, input, ...(cwd ? { cwd } : {}) }),
 		// The edge lists the turn's MCP tools once and makes each call.

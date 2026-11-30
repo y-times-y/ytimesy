@@ -14,6 +14,7 @@ import {
 	validUsageAmount,
 } from "#/domain/infrastructure-usage";
 import { requireInfrastructureAdmin } from "../auth/infrastructure-admin";
+import { ADVISORY_LOCKS } from "./advisory-locks";
 import { database } from "./database";
 import { sessionSlugFamily } from "./freestyle/slug-sql";
 
@@ -355,7 +356,9 @@ async function usageTransaction<T>(
 	const client = existingClient ?? (await database().connect());
 	try {
 		await client.query("begin");
-		await client.query("select pg_advisory_xact_lock(81738420)");
+		await client.query("select pg_advisory_xact_lock($1)", [
+			ADVISORY_LOCKS.usageLedger,
+		]);
 		const result = await operation(client);
 		await client.query("commit");
 		return result;
