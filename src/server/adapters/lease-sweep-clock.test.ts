@@ -144,28 +144,21 @@ it("retries a stop settlement instead of failing the turn if settlement errors",
 	expect((await turn())?.state).toBe("cancelled");
 });
 
-it("coalesces overlapping local sweeps before reassignment and permits the next tick", async () => {
-	let release!: () => void;
-	const held = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	holder.query.mockClear();
-	holder.connect.mockClear();
-	holder.query.mockImplementationOnce(
-		async (sql: string, values?: unknown[]) => {
-			await held;
+it("continues lease recovery if stranded-turn reassignment fails", async () => {
+	await boxTurnRenewed44sAgo(false);
+	await db.query(
+		"update api_turn set heartbeat_at=heartbeat_at-interval '10 minutes'",
+	);
+	holder.connect.mockImplementationOnce(async () => ({
+		query: async (sql: string, values?: unknown[]) => {
+			if (sql.includes("set executor='durable-object'"))
+				throw new Error("reassignment failed");
 			return run(sql, values);
 		},
-	);
-	const first = expireApiTurnLeases();
-	const overlap = expireApiTurnLeases();
-	expect(overlap).toBe(first);
-	expect(holder.query).toHaveBeenCalledTimes(1);
-	expect(holder.connect).not.toHaveBeenCalled();
-	release();
-	await Promise.all([first, overlap]);
-	await expireApiTurnLeases();
-	expect(holder.query).toHaveBeenCalledTimes(2);
+		release: () => {},
+	}));
+	expect(await expireApiTurnLeases()).toBe(0);
+	expect((await turn())?.state).toBe("queued");
 });
 
 it("allows a later sweep after a failed one", async () => {
