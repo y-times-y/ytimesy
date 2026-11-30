@@ -10,6 +10,6 @@ export const WORKSPACE_HOSTS = {
 	instanceType: "m6i.4xlarge",
 	rootGiB: 200,
 	minSize: 0,
-	// Also the number of tunnel slots (workspace-host-tunnels.ts): one per host.
-	maxSize: 10,
+	// One host for the owner trial (docs/workspace-capacity-design.md); also the number of tunnel slots.
+	maxSize: 1,
 } as const;
