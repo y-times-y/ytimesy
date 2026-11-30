@@ -43,19 +43,25 @@ export function TrainingChoice(props: {
 					htmlFor="training-choice"
 					className="font-medium text-foreground"
 				>
-					Help improve ytimesy
+					{desktop
+						? "Improve ytimesy with my cloud chats"
+						: "Help improve ytimesy"}
 				</label>
-				<span className="text-muted-foreground">
-					<TrainingLearnMore />
-				</span>
 				{desktop ? (
-					<span className="text-xs text-muted-foreground">
-						Cloud chats only. Chats on your computer stay private.
+					<span className="text-muted-foreground">
+						Cloud chats only. Chats on your computer are never used.{" "}
+						<TrainingLearnMore />
 					</span>
-				) : null}
-				<span className="text-xs text-muted-foreground">
-					You can change this anytime in Settings → Privacy.
-				</span>
+				) : (
+					<>
+						<span className="text-muted-foreground">
+							<TrainingLearnMore />
+						</span>
+						<span className="text-xs text-muted-foreground">
+							You can change this anytime in Settings → Privacy.
+						</span>
+					</>
+				)}
 			</div>
 			<Switch
 				id="training-choice"
@@ -165,6 +171,7 @@ export function TrainingConsentCard(props: {
 	readonly onDismiss: () => void;
 }) {
 	const [enabled, setEnabled] = useState(useTrainingChoiceDefault());
+	const desktop = useInDesktopApp();
 	return (
 		<section
 			role="dialog"
@@ -173,7 +180,7 @@ export function TrainingConsentCard(props: {
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">
-					Your privacy choice
+					{desktop ? "Your privacy" : "Your privacy choice"}
 				</h2>
 				<Button
 					type="button"
@@ -187,6 +194,12 @@ export function TrainingConsentCard(props: {
 					<X />
 				</Button>
 			</div>
+			{desktop ? (
+				<p className="text-muted-foreground">
+					Chats that run on your computer always stay private. Change these
+					anytime in Settings → Privacy.
+				</p>
+			) : null}
 			{props.training !== false ? (
 				<TrainingChoice
 					enabled={enabled}

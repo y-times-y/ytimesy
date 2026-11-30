@@ -73,7 +73,7 @@ export function UsageChoice(props: {
 		<div className="usage-choice items-start gap-4 rounded-lg border bg-background/40 p-4 text-sm">
 			<div className="flex flex-1 flex-col gap-1">
 				<label htmlFor="usage-choice" className="font-medium text-foreground">
-					Help improve ytimesy
+					Share anonymous usage stats
 				</label>
 				<span className="text-muted-foreground">
 					Anonymous usage counts and crash info. Never your code, files or local
