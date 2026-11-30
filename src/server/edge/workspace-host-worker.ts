@@ -7,7 +7,6 @@ import {
 	WORKSPACE_HOST_ROLE,
 	workspaceHostTunnels,
 } from "../../domain/workspace-host-protocol";
-import { withDatabaseScope } from "../adapters/database-scope";
 import {
 	claimWorkspaceHostSlot,
 	consumeWorkspaceHostEnrollment,
@@ -18,6 +17,7 @@ import type { EdgeExecutorEnvironment } from "./environment";
 import { workspaceHostBundleFromR2 } from "./turn-box-bundle";
 import { verifiedInstanceId } from "./turn-box-enroll";
 import { routeWorkspaceHostEdge } from "./workspace-host-routes";
+import { workspaceHostScope } from "./workspace-host-scope";
 
 const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
 
@@ -62,10 +62,7 @@ export async function routeWorkspaceHostWorker(
 	const apiToken = env.WORKSPACE_HOST_TUNNEL_API_TOKEN;
 	if (!accountId || !/^\d{12}$/.test(accountId) || !signingKey || !apiToken)
 		return new Response(null, { status: 503 });
-	const scoped =
-		<A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
-		(...args: A) =>
-			withDatabaseScope(env.HYPERDRIVE.connectionString, () => run(...args));
+	const scoped = workspaceHostScope(env.HYPERDRIVE.connectionString);
 	return routeWorkspaceHostEdge(request, {
 		signingKey,
 		publicKey: await workspaceHostPublicKey(signingKey),
