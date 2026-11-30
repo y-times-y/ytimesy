@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { DESKTOP_USER_AGENT_PRODUCT } from "#/domain/desktop-bridge";
 import { getRequest } from "@tanstack/react-start/server";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -355,8 +356,14 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 			user = await requireUser(getRequest().headers);
 		} catch (error) {
 			if (!(error instanceof Response) || error.status !== 401) throw error;
+			// The desktop app is the product itself: signed out, it shows the
+			// sign-in card, not the website's front page.
+			const desktop = (getRequest().headers.get("user-agent") ?? "").includes(
+				`${DESKTOP_USER_AGENT_PRODUCT}/`,
+			);
 			return {
 				signedIn: false,
+				desktop,
 				userId: undefined,
 				session: emptyHarnessSession(),
 				projects: undefined,
@@ -519,6 +526,7 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 		const openChatView = settled ? settled.view : streamed;
 		return {
 			signedIn: true,
+			desktop: false,
 			// The browser's chat cache belongs to this user (chat-cache.ts).
 			userId: user.id,
 			projects,
