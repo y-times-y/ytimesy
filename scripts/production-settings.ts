@@ -59,7 +59,7 @@ export function assertEc2TrialUsersExist(
 	const missing = ec2TrialUserIds(env).filter((id) => !existing.has(id));
 	if (missing.length)
 		throw new Error(
-			`The EC2 trial (YTIMESY_EC2_WORKSPACE_USERS / YTIMESY_EC2_PREFER_USERS) names ${missing.length} user id(s) that production does not have; a development id? Use the production user id.`,
+			`The EC2 trial (YTIMESY_EC2_WORKSPACE_USERS / YTIMESY_EC2_PREFER_USERS) names ${missing.length} user id(s) that production does not have (likely the development id). Set the project secrets YTIMESY_EC2_WORKSPACE_USERS and YTIMESY_EC2_PREFER_USERS to the owner's production user id (auth_user in the production database), or override both for this deploy.`,
 		);
 }
 

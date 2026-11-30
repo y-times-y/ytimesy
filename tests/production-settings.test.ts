@@ -255,6 +255,8 @@ it("refuses an EC2 trial naming a user id production does not have (a developmen
 		message = (error as Error).message;
 	}
 	expect(message).toMatch(/names 1 user id\(s\) that production does not have/);
+	// It names the setting to fix, so a thread holding the development id knows what to change.
+	expect(message).toMatch(/project secrets YTIMESY_EC2_WORKSPACE_USERS and YTIMESY_EC2_PREFER_USERS/);
 	expect(message).not.toContain("dev-owner");
 	expect(() =>
 		assertEc2TrialUsersExist(
