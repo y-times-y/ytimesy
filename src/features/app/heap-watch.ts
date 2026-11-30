@@ -1,4 +1,5 @@
 import { BUILD_ID } from "#/lib/build-id";
+import { diagnosticSwitchOn } from "./diagnostic-switches";
 
 /**
  * Chrome's "Aw, Snap! Error code: 5" means the tab's renderer was killed; the
@@ -34,6 +35,19 @@ export type HeapRecord = {
 	readonly deviceMemoryGB?: number;
 	readonly lastActionMsAgo?: number;
 	readonly hidden?: boolean;
+	readonly dpr?: number;
+	readonly windowW?: number;
+	readonly windowH?: number;
+	readonly screenW?: number;
+	readonly screenH?: number;
+	readonly cores?: number;
+	readonly foreground?: boolean;
+	readonly lite?: boolean;
+	readonly gpu?: string;
+	readonly chrome?: string;
+	readonly platform?: string;
+	/** The last five route changes and user actions: "kind:tag:secondsBeforeSample". */
+	readonly recent?: string;
 };
 
 const megabytes = (bytes: unknown) =>
@@ -78,8 +92,17 @@ const REPORTED_NUMBERS = [
 	"sockets",
 	"animations",
 	"deviceMemoryGB",
+	"dpr",
+	"windowW",
+	"windowH",
+	"screenW",
+	"screenH",
+	"cores",
 	"lastActionMsAgo",
 ] as const;
+
+const REPORTED_TEXT = ["gpu", "chrome", "platform", "recent"] as const;
+const REPORTED_FLAGS = ["foreground", "lite"] as const;
 
 export function lostRunReport(stored: unknown, now: number) {
 	if (!stored || typeof stored !== "object") return null;
@@ -91,9 +114,20 @@ export function lostRunReport(stored: unknown, now: number) {
 		if (typeof value === "number" && Number.isFinite(value) && value >= 0)
 			numbers[name] = value;
 	}
+	const text: Record<string, string> = {};
+	for (const name of REPORTED_TEXT) {
+		const value = record[name];
+		if (typeof value === "string") text[name] = value.slice(0, 200);
+	}
+	const flags: Record<string, boolean> = {};
+	for (const name of REPORTED_FLAGS)
+		if (typeof record[name] === "boolean")
+			flags[name] = record[name] as boolean;
 	return {
 		kind: "renderer-lost" as const,
 		...numbers,
+		...text,
+		...flags,
 		heapMB: record.peakMB ?? record.heapMB,
 		lastHeapMB: record.heapMB,
 		lastSeenMsAgo: Math.max(0, now - (record.at ?? now)),
@@ -129,6 +163,63 @@ function openSocketCounter() {
 		};
 	} catch {}
 	return () => live.size;
+}
+
+function gpuRenderer() {
+	try {
+		const gl = document.createElement("canvas").getContext("webgl");
+		const info = gl?.getExtension("WEBGL_debug_renderer_info");
+		const renderer = info
+			? String(gl?.getParameter(info.UNMASKED_RENDERER_WEBGL))
+			: undefined;
+		gl?.getExtension("WEBGL_lose_context")?.loseContext();
+		return renderer?.slice(0, 120);
+	} catch {
+		return undefined;
+	}
+}
+
+function chromeVersion() {
+	const brands = (
+		navigator as {
+			userAgentData?: { brands?: { brand: string; version: string }[] };
+		}
+	).userAgentData?.brands;
+	const chrome = brands?.find((entry) => /chrom/i.test(entry.brand));
+	return chrome
+		? chrome.version
+		: /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1];
+}
+
+/** The last five route changes and user actions, newest last; tags only, never content. */
+function recentEvents() {
+	const events: { kind: string; at: number }[] = [];
+	const add = (kind: string) => {
+		events.push({ kind, at: Date.now() });
+		if (events.length > 5) events.shift();
+	};
+	const target = (event: Event) => {
+		const element = event.target instanceof Element ? event.target : null;
+		const control = element?.closest("button,a,input,textarea,[role]");
+		return (control?.tagName ?? element?.tagName ?? "?").toLowerCase();
+	};
+	for (const name of ["pointerdown", "keydown"])
+		window.addEventListener(name, (event) => add(`${name}:${target(event)}`), {
+			passive: true,
+			capture: true,
+		});
+	let route = window.location.pathname;
+	const routeChanged = () => {
+		if (window.location.pathname === route) return;
+		route = window.location.pathname;
+		add(`route:${route.replace(/[0-9a-f-]{16,}/gi, ":id")}`);
+	};
+	window.addEventListener("popstate", routeChanged);
+	setInterval(routeChanged, 1000);
+	return (now: number) =>
+		events
+			.map((e) => `${e.kind}:${Math.round((now - e.at) / 1000)}s`)
+			.join(" ");
 }
 
 function ownTabId() {
@@ -194,6 +285,8 @@ export function startHeapWatch() {
 	};
 	for (const name of ["pointerdown", "keydown", "wheel"])
 		window.addEventListener(name, touch, { passive: true, capture: true });
+	const recent = recentEvents();
+	const gpu = gpuRenderer();
 	let record: HeapRecord | null = null;
 	const sample = (hidden: boolean) => {
 		const heapMB = heapMegabytes(performance as never);
@@ -218,6 +311,18 @@ export function startHeapWatch() {
 			deviceMemoryGB: (navigator as { deviceMemory?: number }).deviceMemory,
 			lastActionMsAgo: now - lastAction,
 			hidden,
+			dpr: window.devicePixelRatio,
+			windowW: window.innerWidth,
+			windowH: window.innerHeight,
+			screenW: screen.width,
+			screenH: screen.height,
+			cores: navigator.hardwareConcurrency,
+			foreground: document.visibilityState === "visible" && document.hasFocus(),
+			lite: diagnosticSwitchOn("lite"),
+			gpu,
+			chrome: chromeVersion(),
+			platform: navigator.platform?.slice(0, 40),
+			recent: recent(now),
 		});
 		try {
 			localStorage.setItem(ownKey, JSON.stringify(record));
