@@ -22,9 +22,10 @@ a runner box and the chat object sleeps between short steps.
   `boxTurnPorts`: stage 2a below), and registers through the edge every 10 s.
 - A turn is routed to the boxes when it is queued (`chooseTurnExecutor`): the
   deployment runs turns in Durable Objects, the user is in
-  `YTIMESY_BOX_TURN_USERS` (ids, or `*`), the turn is not a Claude Code turn
-  (API keys and, since stage 3, the Codex and Grok plans qualify), and a box with
-  room registered in the last 45 s. Otherwise the turn runs in its chat's object exactly as before, so a
+  `YTIMESY_BOX_TURN_USERS` (ids, or `*`), the turn is not one of the few that
+  stay (`boxTurnBlock`: side chats, evaluation runs, lead fusion; API keys, the
+  Codex and Grok plans and, since 2026-11-30, every Claude Code turn qualify),
+  and a box with room registered in the last 45 s. Otherwise the turn runs in its chat's object exactly as before, so a
   down fleet never strands a turn.
 - The box keeps the turn's history in process, saves progress to Postgres after
   every model call and tool result (checkpoints; writes cost no egress), and a
@@ -119,7 +120,7 @@ heartbeat fresh`, so a box whose lease moved between the two is still fenced.
 | `POST /box/v1/checkpoint` | grant | `checkpointApiTurn` |
 | `POST /box/v1/progress` | grant | `publishApiTurnProgress` |
 | `POST /box/v1/finalize` | grant | `finalizeApiTurn` (returns the effective state) |
-| `POST /box/v1/history` | grant | the running row's messages/items, gzip, 8 MiB cap, `version` (= `updated_at`) so an unchanged history is answered `notModified` |
+| `POST /box/v1/history` | grant | the turn's own items (from the item its row names) and its messages (a Claude Code turn: the last 100, `messagesFrom` says how many came before), gzip, 16 MiB cap, `version` (= `updated_at`) so an unchanged history is answered `notModified`; see "What crosses the wire" |
 | `POST /box/v1/reserve` | grant | `reserveApiTokens` (429 on budget) |
 | `POST /box/v1/cancel` | grant | `apiTurnCancelRequested` (`id, lease_id, user_id, cancel_requested`) |
 | `POST /box/v1/model/<path>` | grant | model proxy, below |
@@ -679,11 +680,12 @@ offered tool list, so a new tool fails it until it is checked here.
   through the box), describing one (checked against values only the edge
   holds), asking for a push approval, saving the environment setup. Push
   cards answered meanwhile are claimed through `pushNotices`.
-- **Routing**: lead mode fusion, side chats (children without a role),
-  evaluation runs and Claude Code stay in Durable Objects. Y² chats and
-  helpers with a role run on boxes (next section). `YTIMESY_TURN_BOX_SECRETS=1` lets chats whose project or
-  account holds runtime secrets run on a box (the VM redacts its own output),
-  without changing the Claude runner's `YTIMESY_CLAUDE_BOX_TOOLS_SECRETS`.
+- **Routing**: lead mode fusion, side chats (children without a role) and
+  evaluation runs stay in Durable Objects. Y² chats, helpers with a role and
+  Claude Code turns run on boxes (next section). Projects whose project or
+  account holds runtime secrets run on a box too: the edge writes the secrets
+  file onto the VM and the VM redacts its own output (see "Secrets and fresh
+  machines" below); there is no switch for it any more.
 
 Still not on a box: the @mention note
 (`withMentionNote` reads sessions; it degrades to no note).
@@ -756,9 +758,8 @@ Measured before the move: Claude Code turns were ~85% of the chat objects'
 billed duration (three Claude chats: ~160k of 189k awake-seconds in 48 h, at
 almost no CPU). The object stayed awake holding the run's MCP requests while
 tools ran and awaiting the runner while Claude worked. Now a root chat's
-Claude Code turn can run its step on a turn box, per user:
-`YTIMESY_BOX_CLAUDE_USERS` (ids or `*`; helpers and side chats stay in the
-object).
+Claude Code turn runs its step on a turn box (helpers and side chats too, since
+2026-11-30; `YTIMESY_BOX_CLAUDE_USERS` is gone, `YTIMESY_BOX_TURN_USERS` decides).
 
 - **The box holds no secret.** The edge's `claude` port
   (`turn-box-claude-port.ts`) chooses the chat's runner (and pins it in the
@@ -791,11 +792,14 @@ object).
   `box-claude-turn-e2e.test.ts` (whole turn through the real routes and relay,
   including a socket dropped before the call), `claude-relay.test.ts` (PGlite
   with the real migration).
-- **Hand-off to the object** (`handToObject`, 2026-11-22): a claimed turn
-  whose history is over 8 MB (`TURN_BOX_HANDOFF_HISTORY_BYTES`; the box limit
-  is 16 MB), or whose VM cannot redact the account's runtime secrets itself
-  (a fresh VM: its first turn), is queued again for its chat's Durable Object
-  instead of failing: the edge releases the box's coordination lease, queues
+- **Hand-off to the object** (`handToObject`, 2026-11-22; narrowed 2026-11-30):
+  a claimed turn that is not Claude Code and whose model messages are over 8 MB
+  (`TURN_BOX_HANDOFF_HISTORY_BYTES`; the box limit is 16 MB), a row that still
+  holds the whole transcript as an array (queued before the chat-items shape),
+  or whose VM cannot redact the account's runtime secrets itself (no python3,
+  an unreadable env file), is queued again for its chat's Durable Object
+  instead of failing. A Claude Code turn is never held back by its chat's
+  size, and a fresh VM no longer hands the turn back: the edge releases the box's coordination lease, queues
   the turn, then sets its executor (an admitted turn's executor is
   immutable), and the admission sweep starts it. The box hears lease-lost.
 - **The chat's lock across a change of owner** (2026-11-23): the hand-off lets
@@ -814,7 +818,7 @@ object).
   `api-turn.test.ts` ("a turn that cannot take its chat's lease at once").
 - Live (2026-11-22): a Claude Sonnet turn ran on a box with one relayed
   `bash` call; a fresh-VM chat was handed off and completed in its object.
-  Switch: `YTIMESY_BOX_CLAUDE_USERS=*`.
+  Since 2026-11-30 every Claude Code turn goes to a box that has room (no per-user switch).
 
 ## Thread status from box turns (2026-11-23)
 
@@ -890,3 +894,50 @@ progress write, last renewal) before calling a thread stuck (docs/y.md,
 ## A turn that cannot start waits, then takes the lock
 
 A turn never ends red with "did not start". If the chat's lock is held, the first step waits 4 s, then takes the lock over (`takeover` in the room: the active-turn row is the owner, so the old holder is retired). A live code restore is never taken; the turn waits up to 10 min for it. After that the turn throws `TurnNotStarted`, the executor retries the step, and a calm saved/will-run-by-itself message is the only thing shown. Logs: `lock.takeover` (room), `turn.lock_taken_over`, `turn.start_delayed` (runner).
+
+## What crosses the wire (2026-11-30)
+
+A box never downloads or uploads a whole chat. The chat's items stay in
+Postgres (`agent_session_item` rows, the tail); a box turn's row names its first
+item (`api_turn.items = {"from": <id>}`, the same shape a Durable Object turn
+has), set when the turn is queued.
+
+- **Claim** returns the turn's identity, `items_from` and the size of its model
+  messages (`history_bytes`: 0 for a Claude Code turn, never the chat's items).
+  A turn that is not Claude Code with more than 8 MB of messages, or a row still
+  holding a whole array, goes to the chat's object. Nothing else is refused for
+  size: the 13 MB Super agent chat is claimed like any other.
+- **History** (`boxTurnHistory`) returns the turn's own items (from `items_from`
+  to the chat's end) and the model messages: all of them, or for a Claude Code
+  turn the last `TURN_BOX_CLAUDE_MESSAGE_TAIL` (100) with `messagesFrom` = how
+  many came before. `claude` keeps its own session on the VM and its prompt is
+  the user messages since the last answer plus at most 40,000 characters of
+  earlier text, so it needs no more. The edge's own cost is one query, not a
+  transfer.
+- **Progress, checkpoint, finalize** carry `from` (the turn's first item) and the
+  turn's own items starting with it; checkpoint and finalize carry `messagesFrom`
+  when the box holds only the tail. The edge refuses (400, nothing written) a
+  `from` the row does not name or a list that does not start with it; the writers
+  (`boxWriteTurn`, `planItemsWrite`) splice the items into the chat at that item
+  (the tail, folded at finalize) and the messages after the first `messagesFrom`
+  ones, which stay in the row untouched.
+- Bytes per turn are O(the turn), independent of the chat: measured in
+  `box-turn-wire.test.ts` (chats of 10, 200 and 4,000 messages of 3 KB: the same
+  download and upload) and `box-claude-turn.sql.test.ts` (a 13 MB chat on PGlite).
+
+## Secrets and fresh machines (2026-11-30)
+
+The box holds no secret, and no project secret keeps a turn off a box:
+
+- `vm/ensure` writes the project's secrets file onto the chat's VM with the
+  account-key machines (`writeSecrets`, the same write the object's step does)
+  after the VM runs and before the scoped identity is minted. A chat's first turn
+  on a fresh VM is no longer handed back: the file exists when the redaction probe
+  runs.
+- The identity is minted only when the VM can redact its own output (`redactOnVm`:
+  the probe finds the file readable, the runtime names and a working filter); the
+  box's commands then pass `vmRedactedCommand`. Raw values never reach the box.
+- The one case that stays in an object: a VM that cannot redact (no python3, an
+  unreadable env file). `vm/ensure` hands the turn to the chat's object, as before.
+- `YTIMESY_TURN_BOX_SECRETS` and `YTIMESY_BOX_CLAUDE_USERS` are gone; whether
+  turns run on boxes at all is `YTIMESY_BOX_TURN_USERS`.

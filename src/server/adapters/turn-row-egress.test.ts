@@ -181,8 +181,18 @@ type Allowed = { file: string; contains: string; why: string };
 const ALLOWED: readonly Allowed[] = [
 	{
 		file: "src/server/adapters/api-turns.ts",
-		contains: "select * from api_turn where id=$1 and lease_id=$2",
-		why: "readRunningApiTurn, the box edge's loadOwned, now used by the history endpoint alone (its answer is the whole row, versioned by updated_at so an unchanged one is not sent again). Every other box endpoint, the port calls and the vm routes read readRunningApiTurnIdentity: this was 2.6 MB a call and 4.2 GB on 2026-11-23 (turn-box-routes.test.ts pins it).",
+		contains: "as resolved_items from api_turn t",
+		why: "readRunningApiTurn, the box edge's loadOwned: no endpoint reads it now (the history endpoint reads boxTurnHistory, the turn's own items; every box endpoint, the port calls and the vm routes read readRunningApiTurnIdentity: a whole row was 2.6 MB a call and 4.2 GB on 2026-11-23, turn-box-routes.test.ts pins it). Kept for a reader that wants the whole transcript with the chat-items shape resolved (box-turn-tail.test.ts).",
+	},
+	{
+		file: "src/server/adapters/active-turn-history.ts",
+		contains: "t.updated_at::text=$5::text as unchanged",
+		why: "boxTurnHistory, the box's history download: the turn's own items (from its first item to the chat's end) and its messages, or the last N of them for a Claude Code turn, never the chat's earlier items; answered without any payload when the box's version is current.",
+	},
+	{
+		file: "src/server/adapters/api-turns.ts",
+		contains: "jsonb_array_elements(t.items) e",
+		why: "readTurnNoteItems: two items (the chat's first message and the turn's request) for the crew's start note, selected inside the database; nothing else of the turn or chat is returned.",
 	},
 	{
 		file: "src/server/adapters/api-turns.ts",

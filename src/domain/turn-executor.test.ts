@@ -24,12 +24,17 @@ describe("chooseTurnExecutor", () => {
 		);
 	});
 
+	it("never picks a Durable Object for an eligible turn (a Claude Code turn is one) while a box has room", () => {
+		for (const userId of ["alice", "bob"])
+			expect(chooseTurnExecutor({ ...base, userId })).toBe("node");
+	});
+
 	it("keeps the turn in its chat's Durable Object otherwise", () => {
 		// No box seen lately: a down fleet never strands a turn.
 		expect(chooseTurnExecutor({ ...base, boxAlive: false })).toBe(
 			"durable-object",
 		);
-		// Not enabled, or a subscription or Claude turn.
+		// Not enabled, or a turn a box cannot run.
 		expect(chooseTurnExecutor({ ...base, userId: "mallory" })).toBe(
 			"durable-object",
 		);
@@ -70,74 +75,30 @@ it("runs turns locally only on a development server that asked for it", () => {
 });
 
 describe("boxTurnBlock (what keeps a turn off the boxes)", () => {
-	const none = { subagent: false, evaluation: false, hasRuntimeSecrets: false };
+	const none = { subagent: false, evaluation: false };
 	it("lets a plain root chat's turn run on a box", () => {
-		expect(boxTurnBlock(none, {})).toBeNull();
+		expect(boxTurnBlock(none)).toBeNull();
 	});
 	it("keeps helper chats and evaluation runs in their Durable Objects", () => {
-		expect(boxTurnBlock({ ...none, subagent: true }, {})).toBe("subagent");
-		expect(boxTurnBlock({ ...none, evaluation: true }, {})).toBe("evaluation");
+		expect(boxTurnBlock({ ...none, subagent: true })).toBe("subagent");
+		expect(boxTurnBlock({ ...none, evaluation: true })).toBe("evaluation");
 	});
-	it("keeps a project with runtime secrets off the box unless the secrets flag is 1", () => {
-		const secrets = { ...none, hasRuntimeSecrets: true };
-		expect(boxTurnBlock(secrets, {})).toBe("runtime-secrets");
-		expect(
-			boxTurnBlock(secrets, { YTIMESY_CLAUDE_BOX_TOOLS_SECRETS: "0" }),
-		).toBe("runtime-secrets");
-		expect(
-			boxTurnBlock(secrets, { YTIMESY_CLAUDE_BOX_TOOLS_SECRETS: "1" }),
-		).toBeNull();
-		// The flag never lifts the other blocks.
-		expect(
-			boxTurnBlock(
-				{ ...secrets, subagent: true },
-				{ YTIMESY_CLAUDE_BOX_TOOLS_SECRETS: "1" },
-			),
-		).toBe("subagent");
-	});
-});
-
-describe("boxTurnBlock: a chat's first turn on a machine it does not have yet", () => {
-	const none = { subagent: false, evaluation: false, hasRuntimeSecrets: false };
-	const allowed = { YTIMESY_CLAUDE_BOX_TOOLS_SECRETS: "1" };
-	// A box boots that machine (about a minute), finds it cannot redact the
-	// runtime secrets, and hands the turn to the chat's object, which waits
-	// for admission and the chat's lock all over again (2026-11-23: 137 s and
-	// 129 s before the first reply of a new project's first chats).
-	it("goes straight to the chat's object when the chat holds runtime secrets", () => {
-		expect(
-			boxTurnBlock(
-				{ ...none, hasRuntimeSecrets: true, freshMachine: true },
-				allowed,
-			),
-		).toBe("fresh-machine-secrets");
-	});
-	it("still runs on a box once the chat has its machine, or without runtime secrets", () => {
-		expect(
-			boxTurnBlock(
-				{ ...none, hasRuntimeSecrets: true, freshMachine: false },
-				allowed,
-			),
-		).toBeNull();
-		expect(boxTurnBlock({ ...none, freshMachine: true }, allowed)).toBeNull();
-	});
-});
-
-describe("turn box routing: Y² and the turn-box secrets switch", () => {
-	const none = { subagent: false, evaluation: false, hasRuntimeSecrets: false };
 	it("keeps lead mode fusion off the boxes", () => {
-		expect(boxTurnBlock({ ...none, leadFusion: true }, {})).toBe("lead-fusion");
+		expect(boxTurnBlock({ ...none, leadFusion: true })).toBe("lead-fusion");
 	});
-	it("keeps a Y² chat off the boxes", () => {
+	it("lets a Y² chat run on a box", () => {
 		// Y² runs on a box: its tools go through the edge.
-		expect(boxTurnBlock({ ...none, ySquared: true }, {})).toBeNull();
+		expect(boxTurnBlock({ ...none, ySquared: true })).toBeNull();
 	});
-	it("lets runtime-secret chats on with YTIMESY_TURN_BOX_SECRETS=1 alone", () => {
-		const secrets = { ...none, hasRuntimeSecrets: true };
-		expect(boxTurnBlock(secrets, { YTIMESY_TURN_BOX_SECRETS: "1" })).toBeNull();
-		expect(boxTurnBlock(secrets, { YTIMESY_TURN_BOX_SECRETS: "0" })).toBe(
-			"runtime-secrets",
-		);
+	it("no longer reads runtime secrets or a fresh machine: the edge writes the secrets file and the VM redacts", () => {
+		// Facts that used to block are not part of the decision any more.
+		expect(
+			boxTurnBlock({
+				...none,
+				hasRuntimeSecrets: true,
+				freshMachine: true,
+			} as never),
+		).toBeNull();
 	});
 });
 
@@ -146,6 +107,12 @@ describe("historyFitsBox", () => {
 		expect(historyFitsBox(TURN_BOX_HANDOFF_HISTORY_BYTES + 1)).toBe(false);
 		expect(historyFitsBox(8_350_000 * 1.0)).toBe(true);
 		expect(historyFitsBox(9 * 1024 * 1024)).toBe(false);
+	});
+
+	it("never keeps a Claude Code turn off a box for its history's size", () => {
+		// The owner's Super agent chat: 13 MB, over the 8 MB limit.
+		expect(historyFitsBox(13 * 1024 * 1024)).toBe(false);
+		expect(historyFitsBox(13 * 1024 * 1024, true)).toBe(true);
 	});
 
 	it("keeps the box for a chat of the allowed size, or one whose size is not known", () => {

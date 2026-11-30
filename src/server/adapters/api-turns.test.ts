@@ -125,9 +125,15 @@ it("a box's claim returns the turn's identity and its counted history size, neve
 	const returning = batch.slice(batch.indexOf(" returning "));
 	expect(returning).toContain("'[]'::jsonb as messages");
 	expect(returning).toContain("'[]'::jsonb as items");
+	// The model messages are counted (a Claude Code turn counts none: its box
+	// is sent the last messages only), the chat's items are not: a box is sent
+	// the turn's own, so a long chat never keeps a turn off a box.
 	expect(returning).toContain(
-		"octet_length(messages::text)+octet_length(items::text)) as history_bytes",
+		"octet_length(messages::text) end as history_bytes",
 	);
+	expect(returning).toContain("then 0 else");
+	expect(returning).not.toContain("octet_length(items::text)");
+	expect(returning).toContain("items->>'from' as items_from");
 	expect(returning).not.toMatch(/returning \*/);
 });
 
