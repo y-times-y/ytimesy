@@ -268,11 +268,26 @@ export class BackgroundJobRunner extends DurableObject<EdgeExecutorEnvironment> 
 			state: "running",
 		});
 		let outcome: "delivered" | "pending";
+		// Wall time of the run per job kind: a Durable Object is billed for the
+		// seconds a handler waits, so this says which kinds cost duration (about
+		// 10,000 GB-s a day on 2026-11-30, 30 to 50 s a job). Numbers and the
+		// kind only.
+		const startedAt = Date.now();
 		try {
 			outcome = await runWithJobTimeLimit(record.job, () =>
 				runBackgroundJob(this.env, record.job),
 			);
+			console.info("bgjob.run", {
+				kind: record.job.kind,
+				ms: Date.now() - startedAt,
+				outcome,
+			});
 		} catch (error) {
+			console.info("bgjob.run", {
+				kind: record.job.kind,
+				ms: Date.now() - startedAt,
+				outcome: "error",
+			});
 			if (error instanceof JobTimeLimitReached) {
 				await this.givenUp(record);
 				return;
