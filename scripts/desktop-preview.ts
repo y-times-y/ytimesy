@@ -41,6 +41,8 @@ const { values } = parseArgs({
 		try: { type: "boolean", default: false },
 		/** Open the app signed in, to use it (no Playwright). */
 		dev: { type: "boolean", default: false },
+		/** With --dev: open the app signed out, to see the sign-in screen. */
+		"signed-out": { type: "boolean", default: false },
 	},
 });
 const root = resolve(import.meta.dirname, "..");
@@ -463,7 +465,10 @@ if (values.dev) {
 			: join(desktop, "node_modules", "electron", "dist", "electron");
 	const child = spawn(electron, [desktop, `--app-url=${origin}`], {
 		stdio: "inherit",
-		env: { ...process.env, YTIMESY_DEV_SESSION_COOKIE: cookie },
+		env: {
+			...process.env,
+			...(values["signed-out"] ? {} : { YTIMESY_DEV_SESSION_COOKIE: cookie }),
+		},
 	});
 	child.on("close", () => {
 		server?.kill();

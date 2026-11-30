@@ -42,6 +42,7 @@ if (appOrigin && window.location.origin === appOrigin) {
 				ipcRenderer.removeListener(CHANNELS.handoffProgress, forward);
 			};
 		},
+		signIn: (provider) => ipcRenderer.invoke(CHANNELS.signIn, provider),
 		focusWindow: () => ipcRenderer.send(CHANNELS.focusWindow),
 		onAppEvent: (listener) => {
 			const forward = (_event: unknown, name: unknown) => {

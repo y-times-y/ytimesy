@@ -1,5 +1,7 @@
 /** IPC channel names shared by the preload script and the main process. */
 export const CHANNELS = {
+	/** The welcome screen asks the app to sign in with GitHub or Google in the browser. */
+	signIn: "ytimesy:sign-in",
 	listSessions: "ytimesy:local-sessions",
 	planHandoff: "ytimesy:handoff-plan",
 	runHandoff: "ytimesy:handoff-run",

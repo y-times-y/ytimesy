@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, Suspense, use } from "react";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
+import { DesktopWelcome } from "../features/auth/desktop-welcome";
 import { IdentityGate } from "../features/auth/identity-gate";
 import {
 	SITE_JSON_LD,
@@ -54,7 +55,7 @@ export const Route = createFileRoute("/")({
 	head: ({ loaderData }) => ({
 		// Search results show the landing page's own title; the signed-in
 		// app keeps the short tab title.
-		meta: loaderData?.signedIn
+		meta: loaderData?.signedIn || loaderData?.desktop
 			? SITE_PREVIEW_META
 			: [{ title: SITE_TITLE }, ...SITE_PREVIEW_META],
 		links: loaderData?.signedIn
@@ -111,7 +112,10 @@ function HomePage() {
 	// privacy choice are asked for where they are needed: the composer's project
 	// picker, a send that has no model, and the privacy card below.
 	return (
-		<IdentityGate initialSignedIn={signedIn} signedOut={desktop ? undefined : <LandingPage />}>
+		<IdentityGate
+			initialSignedIn={signedIn}
+			signedOut={desktop ? <DesktopWelcome /> : <LandingPage />}
+		>
 			{/* Accounts that never set training consent see its card once. */}
 			<TrainingConsentPrompt />
 			{openChatView instanceof Promise ? (

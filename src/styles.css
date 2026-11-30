@@ -6808,3 +6808,28 @@ html[data-lite] [style*="gradient"],
 html[data-lite] .landing-hero {
 	background-image: none !important;
 }
+
+.desktop-welcome {
+	display: grid;
+	justify-items: center;
+	gap: 20px;
+	width: min(320px, 100%);
+	text-align: center;
+}
+.desktop-welcome h1 {
+	margin: 4px 0 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+.desktop-welcome-actions {
+	display: grid;
+	gap: 10px;
+	width: 100%;
+}
+.desktop-welcome-email {
+	font-size: 12px;
+	color: rgb(255 255 255 / 0.55);
+}
+.desktop-welcome-email:hover {
+	color: rgb(255 255 255 / 0.85);
+}

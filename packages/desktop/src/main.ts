@@ -32,6 +32,7 @@ import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
+import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import {
 	type BrowserSignInResult,
@@ -681,6 +682,13 @@ function registerBridge() {
 		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
 		const window = BrowserWindow.fromWebContents(event.sender);
 		if (window) focus(window);
+	});
+	ipcMain.handle(CHANNELS.signIn, (event, provider: unknown) => {
+		fromApp(event);
+		if (!isDesktopSignInProvider(provider))
+			throw new Error("Invalid provider.");
+		const window = BrowserWindow.fromWebContents(event.sender);
+		if (window) void signInWithBrowser(window, provider, "/");
 	});
 	ipcMain.handle(CHANNELS.listSessions, (event) => {
 		fromApp(event);
