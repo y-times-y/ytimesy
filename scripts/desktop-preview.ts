@@ -41,6 +41,8 @@ const { values } = parseArgs({
 		try: { type: "boolean", default: false },
 		/** Open the app signed in, to use it (no Playwright). */
 		dev: { type: "boolean", default: false },
+		/** Screenshots of the desktop app's screens in a plain Chrome, for a look at their quality. */
+		ui: { type: "boolean", default: false },
 		/** Another device: a plain Chrome starts a chat on a paired computer (no desktop app). */
 		browser: { type: "boolean", default: false },
 		/** Run the browser sign-in end to end (the provider's own pages stood in for), then exit. */
@@ -532,6 +534,91 @@ if (values["sign-in-check"]) {
 	process.exit(0);
 }
 const desktop = join(root, "packages", "desktop");
+if (values.ui) {
+	const { chromium } = await import("playwright-core");
+	const browser = await chromium.launch({ channel: "chrome", headless: true });
+	const probe = await browser.newPage();
+	const userAgent = `${await probe.evaluate(() => navigator.userAgent)} ytimesy-desktop/0.1.0`;
+	await probe.close();
+	const state = (paired: boolean) => ({
+		paired,
+		deviceId: paired ? "d1" : null,
+		expiresAt: paired ? Date.now() + 86_400_000 : null,
+		runner: paired ? "running" : "off",
+		running: 0,
+		providers: paired ? ["claude-code"] : [],
+		claudeCode: "2.1.321 (Claude Code)",
+		git: "2.45.2",
+		keychain: "system",
+		folders: paired ? ["/Users/me/code/site"] : [],
+	});
+	const bridge = (paired: boolean) => `window.ytimesyDesktop = {
+		version: 1, platform: "darwin", appVersion: "0.1.0",
+		listLocalSessions: async () => ({ sessions: [] }),
+		planHandoff: async () => ({}), runHandoff: async () => ({}), cancelHandoff: async () => ({}),
+		onHandoffProgress: () => () => {}, onAppEvent: () => () => {}, focusWindow() {},
+		signIn: async () => {},
+		local: { status: async () => (${JSON.stringify(state(paired))}), onStatus: () => () => {},
+			pair: async () => {}, unpair: async () => {}, setKey: async () => {},
+			addFolder: async () => {}, removeFolder: async () => {}, checkClaudeCode: async () => {} },
+	};`;
+	const sizes = [
+		["wide", { width: 1280, height: 860 }],
+		["narrow", { width: 760, height: 720 }],
+	] as const;
+	const shoot = async (
+		name: string,
+		opts: {
+			signedIn: boolean;
+			paired?: boolean;
+			path?: string;
+			dismissPrivacy?: boolean;
+		},
+	) => {
+		for (const [label, viewport] of sizes) {
+			const context = await browser.newContext({ viewport, userAgent });
+			if (opts.signedIn)
+				await context.addCookies([
+					{ name: "better-auth.session_token", value: cookie, url: origin },
+				]);
+			await context.addInitScript(bridge(opts.paired ?? false));
+			const page = await context.newPage();
+			await page.goto(`${origin}${opts.path ?? "/"}`);
+			await delay(opts.signedIn ? 6000 : 3000);
+			if (opts.dismissPrivacy)
+				await page
+					.getByRole("button", { name: "Continue" })
+					.click({ timeout: 3000 })
+					.catch(() => undefined);
+			if (opts.keys) await page.keyboard.press(opts.keys);
+			await delay(1500);
+			await page.screenshot({ path: join(shots, `ui-${name}-${label}.png`) });
+			console.log(`shot ui-${name}-${label}`);
+			await context.close();
+		}
+	};
+	await shoot("welcome", { signedIn: false });
+	await shoot("home-privacy", { signedIn: true });
+	await shoot("settings-off", {
+		signedIn: true,
+		path: "/?settings=computer",
+		dismissPrivacy: true,
+	});
+	await shoot("settings-on", {
+		signedIn: true,
+		paired: true,
+		path: "/?settings=computer",
+		dismissPrivacy: true,
+	});
+	await shoot("new-chat", {
+		signedIn: true,
+		paired: true,
+		dismissPrivacy: true,
+	});
+	await browser.close();
+	server?.kill();
+	process.exit(0);
+}
 if (values.browser) {
 	// Another device: a plain browser (no desktop app) starts a chat on one of
 	// the user's paired computers, as that computer last reported it.

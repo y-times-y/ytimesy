@@ -37,7 +37,7 @@ const PROVIDER_LABEL: Record<LocalProvider, string> = {
 	openai: "OpenAI",
 	google: "Google",
 	openrouter: "OpenRouter",
-	xai: "xAI (Grok)",
+	xai: "Grok (xAI key)",
 	codex: "ChatGPT plan (Codex)",
 	"claude-code": "Claude Code (your Claude plan)",
 };
@@ -206,11 +206,9 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 									className="settings-row-title"
 									htmlFor="local-computer-name"
 								>
-									Turn on this computer
+									Run chats here
 								</label>
-								<span className="settings-row-meta">
-									Name it, then run chats here.
-								</span>
+								<span className="settings-row-meta">Name this computer</span>
 							</div>
 						</div>
 						<div className="settings-row-actions">
@@ -245,15 +243,18 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 						signedIn={state.providers.includes("codex")}
 						signIn={state.codexSignIn}
 					/>
+					{/* Grok first among the keys: the plans and Grok are what most people look for. */}
 					{LOCAL_PROVIDERS.filter(
 						(provider) => !isLocalSignInProvider(provider),
-					).map((provider) => (
-						<ProviderKeyRow
-							key={provider}
-							provider={provider}
-							saved={state.providers.includes(provider)}
-						/>
-					))}
+					)
+						.sort((a, b) => Number(b === "xai") - Number(a === "xai"))
+						.map((provider) => (
+							<ProviderKeyRow
+								key={provider}
+								provider={provider}
+								saved={state.providers.includes(provider)}
+							/>
+						))}
 				</ul>
 				{state.keychain === "none" ? (
 					<p className="settings-copy" role="note">
