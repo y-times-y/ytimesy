@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDatabaseBusy } from "../domain/database-connection-failure";
 import { captureServerException } from "./adapters/analytics";
 import { authTrustedOrigins } from "./auth/providers";
 import { serverConfig } from "./config";
@@ -28,6 +29,14 @@ export async function endpoint(
 			return Response.json(
 				{ error: "GitHub access expired or was denied. Reconnect GitHub." },
 				{ status: 409 },
+			);
+		// The database being busy is not a GitHub problem: say so, and do not
+		// send the user to reconnect GitHub (2026-11-29: pool timeouts showed
+		// "reconnect GitHub" on every GitHub call).
+		if (isDatabaseBusy(error))
+			return Response.json(
+				{ error: "The database is busy. Try again in a moment." },
+				{ status: 503, headers: { "Retry-After": "5" } },
 			);
 		// Provider exceptions can contain credentials in request headers; never
 		// log them. Error tracking gets a redacted copy.
