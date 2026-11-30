@@ -17,6 +17,7 @@ import {
 	liveProductionIdentifiers,
 	withProductionIdentifiers,
 } from "./production-identifiers";
+import { PROJECT_FORWARDED_SETTINGS } from "./production-settings";
 
 /**
  * Deploys production from any chat, using the account secrets every project
@@ -140,6 +141,13 @@ try {
 				...(process.env.YTIMESY_INFRA_ADOPT
 					? { YTIMESY_INFRA_ADOPT: process.env.YTIMESY_INFRA_ADOPT }
 					: {}),
+				// The EC2 workspace host settings (the tunnel token and the owner-trial
+				// switches): only these names, only when the project has them.
+				...Object.fromEntries(
+					PROJECT_FORWARDED_SETTINGS.flatMap((name) =>
+						process.env[name] ? [[name, process.env[name]]] : [],
+					),
+				),
 				// The workspace hosts' Cloudflare Tunnels (infra/alchemy/src/workspace-host-tunnels.ts): off unless "true".
 				...(process.env.YTIMESY_WORKSPACE_HOST_TUNNELS
 					? {
