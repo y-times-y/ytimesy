@@ -720,6 +720,76 @@ async function refreshPullRequestDescription(
 	});
 }
 
+/**
+ * The details of closed and merged pull requests, per updated_at. The sidebar
+ * list read every ytimesy pull request in full on each call (up to 30 pulls.get,
+ * plus checks for the open ones): about 600 ms of CPU a call on 2026-11-30, a
+ * third of the web Worker's sampled CPU. A settled one is read once and kept for
+ * the isolate's life; a new update changes its key and is read again. Open
+ * pull requests are never kept (their checks and mergeability move on their own).
+ */
+const SETTLED_DETAILS_MAX = 500;
+type SessionPullRequestDetail = Awaited<
+	ReturnType<typeof sessionPullRequestDetail>
+>;
+const settledDetails = new Map<string, Promise<SessionPullRequestDetail>>();
+function rememberSettled(
+	key: string,
+	detail: Promise<SessionPullRequestDetail>,
+) {
+	while (settledDetails.size >= SETTLED_DETAILS_MAX) {
+		const oldest = settledDetails.keys().next().value;
+		if (oldest === undefined) break;
+		settledDetails.delete(oldest);
+	}
+	settledDetails.set(key, detail);
+	detail.catch(() => {
+		if (settledDetails.get(key) === detail) settledDetails.delete(key);
+	});
+}
+
+/** One pull request as the sidebar shows it: details, and the checks of an open one. */
+async function sessionPullRequestDetail(
+	github: ReturnType<typeof githubClient>,
+	owner: string,
+	repo: string,
+	number: number,
+) {
+	const full = await github.pulls.get({
+		owner,
+		repo,
+		pull_number: number,
+	});
+	// Only an open PR's checks show in the sidebar; finished ones skip the calls.
+	const checks =
+		full.data.state === "open"
+			? pullRequestChecksSummary(
+					(await headChecks(github, owner, repo, full.data.head.sha)).map(
+						(check) => check.state,
+					),
+				)
+			: null;
+	const author = pullRequestPerson(full.data.user);
+	return {
+		number: full.data.number,
+		url: full.data.html_url,
+		head: full.data.head.ref,
+		draft: Boolean(full.data.draft),
+		state: full.data.state,
+		merged: Boolean(full.data.merged),
+		mergeable: full.data.mergeable ?? null,
+		mergeableState: full.data.mergeable_state ?? null,
+		checks,
+		title: full.data.title,
+		base: full.data.base.ref,
+		author: author.login,
+		authorAvatarUrl: author.avatarUrl,
+		additions: full.data.additions,
+		deletions: full.data.deletions,
+		changedFiles: full.data.changed_files,
+	};
+}
+
 export async function listSessionPullRequests(token: string, fullName: string) {
 	const { owner, repo } = repositoryOwnerName(fullName);
 	const github = githubClient(token);
@@ -737,40 +807,16 @@ export async function listSessionPullRequests(token: string, fullName: string) {
 		)
 		.slice(0, 30);
 	return Promise.all(
-		ours.map(async (pull) => {
-			const full = await github.pulls.get({
-				owner,
-				repo,
-				pull_number: pull.number,
-			});
-			// Only an open PR's checks show in the sidebar; finished ones skip the calls.
-			const checks =
-				full.data.state === "open"
-					? pullRequestChecksSummary(
-							(await headChecks(github, owner, repo, full.data.head.sha)).map(
-								(check) => check.state,
-							),
-						)
-					: null;
-			const author = pullRequestPerson(full.data.user);
-			return {
-				number: full.data.number,
-				url: full.data.html_url,
-				head: full.data.head.ref,
-				draft: Boolean(full.data.draft),
-				state: full.data.state,
-				merged: Boolean(full.data.merged),
-				mergeable: full.data.mergeable ?? null,
-				mergeableState: full.data.mergeable_state ?? null,
-				checks,
-				title: full.data.title,
-				base: full.data.base.ref,
-				author: author.login,
-				authorAvatarUrl: author.avatarUrl,
-				additions: full.data.additions,
-				deletions: full.data.deletions,
-				changedFiles: full.data.changed_files,
-			};
+		ours.map((pull) => {
+			// A closed or merged pull request's details change only when it is
+			// updated, so they are read once per updated_at (see settledDetails).
+			const settled = pull.state === "closed" && Boolean(pull.updated_at);
+			const key = `${owner}/${repo}#${pull.number}@${pull.updated_at}`;
+			const cached = settled ? settledDetails.get(key) : undefined;
+			if (cached) return cached;
+			const detail = sessionPullRequestDetail(github, owner, repo, pull.number);
+			if (settled) rememberSettled(key, detail);
+			return detail;
 		}),
 	);
 }

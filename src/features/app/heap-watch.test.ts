@@ -115,3 +115,25 @@ it("reports the machine class and the last actions, as numbers, short text and f
 		lite: false,
 	});
 });
+
+import { openSocketCounter } from "./heap-watch";
+
+it("counts sockets without changing what a socket is (noVNC reads its prototype)", () => {
+	class FakeSocket {
+		listeners: (() => void)[] = [];
+		send() {}
+		addEventListener(_: string, listener: () => void) {
+			this.listeners.push(listener);
+		}
+	}
+	const target = { WebSocket: FakeSocket as unknown as typeof WebSocket };
+	const count = openSocketCounter(target);
+	const socket = new target.WebSocket("wss://x");
+	expect(Object.getPrototypeOf(socket)).toBe(FakeSocket.prototype);
+	expect(Object.getOwnPropertyNames(Object.getPrototypeOf(socket))).toContain(
+		"send",
+	);
+	expect(count()).toBe(1);
+	(socket as unknown as FakeSocket).listeners[0]?.();
+	expect(count()).toBe(0);
+});

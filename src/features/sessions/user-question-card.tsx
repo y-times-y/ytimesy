@@ -1,14 +1,34 @@
 import { Check, MessageCircleQuestion } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { UserQuestionItem } from "#/domain/session-item";
 import {
 	USER_QUESTION_LIMITS,
 	userQuestionAnswerText,
 } from "#/domain/user-question";
 
+/** How long the card waits for its own answer to show before it can be sent again. */
+const ANSWER_SENDING_MS = 4_000;
+
+/**
+ * The choices typed or picked in a card, kept by its item id, so a card the
+ * list re-mounts (a re-sorted or virtualized row, a transcript replaced by
+ * the server's) comes back as the person left it. Bounded.
+ */
+const drafts = new Map<string, { chosen: string[][]; other: string[] }>();
+const DRAFT_LIMIT = 40;
+function rememberDraft(
+	id: string,
+	draft: { chosen: string[][]; other: string[] },
+) {
+	drafts.delete(id);
+	drafts.set(id, draft);
+	if (drafts.size > DRAFT_LIMIT)
+		drafts.delete(drafts.keys().next().value as string);
+}
+
 export type UserQuestionActions = {
-	/** An answer or message is being sent: the card waits for it. */
-	readonly disabled: boolean;
+	/** Kept for callers; the card no longer locks on another message in flight. */
+	readonly disabled?: boolean;
 	/** The agent is working: the answer is sent, and waits behind its turn. */
 	readonly working?: boolean;
 	/** Sends the answer as the user's next message. */
@@ -29,17 +49,32 @@ export function UserQuestionCard({
 	reply: string | null;
 	actions?: UserQuestionActions;
 }) {
-	const [chosen, setChosen] = useState<string[][]>(() =>
-		item.questions.map(() => []),
+	const [chosen, setChosen] = useState<string[][]>(
+		() =>
+			drafts.get(item.id)?.chosen.slice(0, item.questions.length) ??
+			item.questions.map(() => []),
 	);
-	const [other, setOther] = useState<string[]>(() =>
-		item.questions.map(() => ""),
+	const [other, setOther] = useState<string[]>(
+		() =>
+			drafts.get(item.id)?.other.slice(0, item.questions.length) ??
+			item.questions.map(() => ""),
 	);
+	// Only this card's own send locks it, briefly: another message the person
+	// has in flight never does.
+	const [sending, setSending] = useState(false);
+	useEffect(() => {
+		rememberDraft(item.id, { chosen, other });
+	}, [item.id, chosen, other]);
+	useEffect(() => {
+		if (!sending) return;
+		const timer = setTimeout(() => setSending(false), ANSWER_SENDING_MS);
+		return () => clearTimeout(timer);
+	}, [sending]);
 	const answered = reply !== null;
 	// An unanswered card always shows its choices; without actions here they are
 	// read-only and the card says where to answer.
 	const open = !answered;
-	const inert = !actions || actions.disabled;
+	const inert = !actions || sending;
 	const answers = item.questions.map((_, index) => [
 		...chosen[index],
 		...(other[index].trim() ? [other[index].trim()] : []),
@@ -140,7 +175,7 @@ export function UserQuestionCard({
 				<p className="user-question-note" role="status">
 					{!actions
 						? "Answer in the chat that asked this."
-						: actions.disabled
+						: sending
 							? "Sending…"
 							: "Working: your answer is sent and waits behind the current turn."}
 				</p>
@@ -151,9 +186,12 @@ export function UserQuestionCard({
 						type="button"
 						className="user-question-send"
 						disabled={!complete || inert}
-						onClick={() =>
-							actions?.onAnswer(userQuestionAnswerText(item.questions, answers))
-						}
+						onClick={() => {
+							setSending(true);
+							actions?.onAnswer(
+								userQuestionAnswerText(item.questions, answers),
+							);
+						}}
 					>
 						Send answer
 					</button>

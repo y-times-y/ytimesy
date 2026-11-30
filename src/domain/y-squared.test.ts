@@ -420,7 +420,7 @@ describe("Y² stays in the loop (instructions)", () => {
 	it("tells a short delta at every wake, and nothing on a quiet heartbeat", () => {
 		expect(text).toContain("At each wake give a short delta");
 		expect(text).toContain(
-			"A finished, PR #12 opened. B still working, 8 min.",
+			"A finished, PR #12 opened. B is running (8 min in).",
 		);
 		expect(text).toContain("never a full re-listing");
 		expect(text).toContain("needs no message at all");
@@ -461,7 +461,7 @@ describe("Y² acts on its own (instructions)", () => {
 	it("handles routine things itself and escalates only blockers and costly decisions", () => {
 		expect(text).toContain("Handle routine things yourself");
 		expect(text).toContain("re-send a thread that failed");
-		expect(text).toContain("steer a thread that looks stuck");
+		expect(text).toContain("steer a thread that shows no progress");
 		expect(text).toContain(
 			"start a follow-up thread the person already approved",
 		);

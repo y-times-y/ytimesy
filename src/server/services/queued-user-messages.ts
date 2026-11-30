@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { parseSteering } from "#/domain/agent-steering";
+import { isInternalChildTaskMessage } from "#/domain/child-task-activity";
 import {
 	ENVIRONMENT_SETUP_PROMPT,
 	initialSetupMessageId,
@@ -60,6 +61,7 @@ import {
 	updateQueuedUserMessage,
 } from "../adapters/queued-user-messages";
 import { workspaceForProject } from "../adapters/workspaces";
+import { isActiveYSquaredChat } from "../adapters/y-mode";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
 import { mentionNoteFor } from "./agent-mentions";
 import type { PublicCodexSession } from "./codex-workspace-session";
@@ -325,7 +327,14 @@ async function queueBehindRunningTurn(
 		...(input.alternateContext !== undefined
 			? { alternateContext: input.alternateContext }
 			: {}),
-		released: input.released === true,
+		// The Super agent answers the person first: a message sent while its
+		// turn runs (a wake turn included) is taken at the turn's next step,
+		// never queued behind the turn. Any other chat keeps the editable queue.
+		released:
+			input.released === true ||
+			(scope.projectId && !isInternalChildTaskMessage(input.text)
+				? await isActiveYSquaredChat(scope.userId, scope.projectId, session)
+				: false),
 	});
 	if (outcome === "full")
 		throw new Error(

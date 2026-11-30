@@ -1,5 +1,9 @@
 import type { ModelMessage } from "ai";
 import { parseSteering } from "./agent-steering";
+import {
+	isInternalChildTaskMessage,
+	WAKE_OPENING_STEERED,
+} from "./child-task-activity";
 import { SessionItemId } from "./ids";
 import type { UserMessageItem } from "./session-item";
 
@@ -34,6 +38,25 @@ export const PEER_INBOX_STEP_READ_LIMIT = 16;
  */
 export const MID_TURN_USER_NOTE =
 	"The user sent this message while you were working. Take it into account before you continue; where it conflicts with your current plan, the user's message wins. Acknowledge it in one line, adjust, and carry on; do not restart.";
+
+/** Added to the events that follow a person's message in the same step. */
+export const USER_FIRST_NOTE =
+	"The person's message above comes first: answer it, then fold in these events in a line each.";
+
+/**
+ * A row that is ytimesy's own event (a wake note, a thread's report), never
+ * the person's words: a staged steered wake, or a wake the crew sent while the
+ * chat's turn ran and so was stored as a queued send. Such a row is read as an
+ * event and never becomes a user message in the transcript.
+ */
+const isWakeRow = (row: PeerInboxRow) =>
+	row.queued_send?.item
+		? isInternalChildTaskMessage(row.queued_send.item.text)
+		: row.message.startsWith(WAKE_OPENING_STEERED);
+
+/** A queued send the person wrote (not a wake the server queued for them). */
+const isPersonRow = (row: PeerInboxRow) =>
+	Boolean(row.queued_send?.item) && !isWakeRow(row);
 
 const SETUP_CATCH_UP_PREFIX = "setup-catch-up:";
 /** A setup catch-up row: a step's inbox read reports it, never injects it (setup-catch-up.ts). */
@@ -75,17 +98,27 @@ export function planPeerInjection(
 	// whether or not Send was pressed; this step does not.
 	const delivering = rows.filter((row) =>
 		options.sentUserMessagesOnly
-			? Boolean(row.queued_send?.item) && row.queued_send?.released === true
+			? isPersonRow(row) && row.queued_send?.released === true
 			: !isSetupCatchUpInboxRow(row.id) &&
 				!(row.queued_send?.item && row.queued_send.released === false),
 	);
 	const injected = [...history];
 	const users: UserMessageItem[] = [];
-	for (const row of delivering) {
+	// The person first, then every other notice, then the events: one step
+	// reads them oldest first within each group, so a message that arrived
+	// behind a wake is still answered before it.
+	const ordered = [
+		...delivering.filter(isPersonRow),
+		...delivering.filter((row) => !row.queued_send?.item && !isWakeRow(row)),
+	];
+	const wakes = delivering.filter((row) => !isPersonRow(row) && isWakeRow(row));
+	let personFirst = false;
+	for (const row of ordered) {
 		const item = row.queued_send?.item;
 		if (item) {
 			if (options.delivered(item.id)) continue;
 			users.push(item);
+			personFirst = true;
 			injected.push({
 				role: "user",
 				content: `${MID_TURN_USER_NOTE}\n\n${row.message}`,
@@ -100,6 +133,27 @@ export function planPeerInjection(
 			const steering = steeringTimelineItem(row.id, row.message);
 			if (steering && !options.delivered(steering.id)) users.push(steering);
 		}
+	}
+	// All events waiting at this step are one message: the first one's note
+	// and every body; a repeat of a message already read is left out.
+	const bodies = wakes
+		.map((row) => row.message)
+		.filter(
+			(message) =>
+				!injected.some(
+					(read) => read.role === "user" && read.content === message,
+				),
+		);
+	if (bodies.length) {
+		const [first, ...rest] = bodies as [string, ...string[]];
+		const body = [
+			first,
+			...rest.map((message) => message.split("\n\n").slice(1).join("\n\n")),
+		].join("\n\n");
+		injected.push({
+			role: "user",
+			content: personFirst ? `${USER_FIRST_NOTE}\n\n${body}` : body,
+		});
 	}
 	return {
 		catchUp,

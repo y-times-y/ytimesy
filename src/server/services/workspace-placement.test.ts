@@ -69,7 +69,10 @@ function decide(
 
 describe("decideNewMachinePlacement", () => {
 	it("starts on Freestyle while it has room", async () => {
-		expect(await decide()).toEqual({ provider: "freestyle" });
+		expect(await decide()).toEqual({
+			provider: "freestyle",
+			reason: "freestyle-has-room",
+		});
 	});
 
 	it("starts an owner-trial user's new workspace on EC2 with Freestyle idle, and falls back when EC2 is down", async () => {
@@ -79,7 +82,7 @@ describe("decideNewMachinePlacement", () => {
 		});
 		expect(
 			await decide({ ec2HostHealth: async () => [] }, { preferred: true }),
-		).toEqual({ provider: "freestyle" });
+		).toEqual({ provider: "freestyle", reason: "ec2-unhealthy" });
 		expect(
 			await decide(
 				{
@@ -89,9 +92,25 @@ describe("decideNewMachinePlacement", () => {
 				},
 				{ preferred: true },
 			),
-		).toEqual({ provider: "freestyle" });
+		).toEqual({ provider: "freestyle", reason: "ec2-unhealthy" });
+		// An unreadable spend keeps the trial off EC2, and says so.
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		expect(
+			await decide(
+				{
+					ec2SlotHoursToday: async () => {
+						throw new Error("database down");
+					},
+				},
+				{ preferred: true },
+			),
+		).toEqual({ provider: "freestyle", reason: "ec2-over-budget" });
+		warn.mockRestore();
 		// Not preferred: unchanged, Freestyle while it has room.
-		expect(await decide()).toEqual({ provider: "freestyle" });
+		expect(await decide()).toEqual({
+			provider: "freestyle",
+			reason: "freestyle-has-room",
+		});
 	});
 
 	it("overflows to EC2 at the Freestyle soft cap", async () => {
@@ -149,7 +168,7 @@ describe("decideNewMachinePlacement", () => {
 				}),
 				storage: async () => ({ at: STALE, fraction: 0.99 }),
 			}),
-		).toEqual({ provider: "freestyle" });
+		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
 	});
 
 	it("counts every failed read as unknown and never throws", async () => {
@@ -165,7 +184,7 @@ describe("decideNewMachinePlacement", () => {
 				ec2SlotHoursToday: fail,
 				ec2HostHealth: fail,
 			}),
-		).toEqual({ provider: "freestyle" });
+		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
 		warn.mockRestore();
 	});
 
@@ -226,6 +245,7 @@ describe("decideNewMachinePlacement", () => {
 		const roomy = { ...atCap, platformRunning: 10 };
 		expect(await decide({ running: async () => roomy })).toEqual({
 			provider: "freestyle",
+			reason: "freestyle-has-room",
 		});
 		await expect(
 			assertUserMayStart("user", async () => roomy, NOW),
@@ -265,10 +285,13 @@ describe("decideNewMachinePlacement", () => {
 		};
 		expect(await decide(everyRead, { enabled: false })).toEqual({
 			provider: "freestyle",
+			reason: "ec2-off",
 		});
-		expect(await decide(everyRead, { userAllowed: false })).toEqual({
-			provider: "freestyle",
-		});
+		// 2026-11-30: the owner trial named the owner's development user id, so
+		// production placed the owner on Freestyle with no visible reason.
+		expect(
+			await decide(everyRead, { userAllowed: false, preferred: true }),
+		).toEqual({ provider: "freestyle", reason: "user-not-in-rollout" });
 		expect(touched).not.toHaveBeenCalled();
 	});
 });
@@ -338,14 +361,14 @@ describe("placeNewSessionMachine", () => {
 	}
 
 	it("leaves a Freestyle placement to today's path", async () => {
-		const run = deps({ provider: "freestyle" });
+		const run = deps({ provider: "freestyle", reason: "user-not-in-rollout" });
 		expect(await placeNewSessionMachine(session, run.value)).toBeNull();
 		expect(run.created).toEqual([]);
 		expect(JSON.parse(run.lines[0] ?? "")).toEqual({
 			event: "machine.placement",
 			session: session.id,
 			provider: "freestyle",
-			reason: null,
+			reason: "user-not-in-rollout",
 		});
 	});
 

@@ -19,7 +19,10 @@ import {
 } from "#/domain/api-turn-failure";
 import {
 	GUEST_METADATA_BLOCK_SCRIPT,
+	GUEST_METADATA_DESTINATIONS,
+	GUEST_METADATA_PROBE_SCRIPT,
 	guestMetadataBlockCommand,
+	guestMetadataGuardCommand,
 } from "#/domain/guest-network-guard";
 import { blockGuestMetadata } from "./api-turn-workspace";
 
@@ -198,4 +201,73 @@ it("stops retrying the guard once the turn is aborted", async () => {
 		blockGuestMetadata({ exec }, "vm" as never, abort.signal, [0, 0]),
 	).rejects.toThrow();
 	expect(exec).toHaveBeenCalledTimes(1);
+});
+
+/** A timeout(1) whose probe of $reachable connects (exit 0); any other hangs (124). */
+function probe(reachable: string | null) {
+	writeFileSync(
+		join(dir, "timeout"),
+		`#!/bin/sh
+echo "$6" >> "${dir}/probed"
+test "$6" = "${reachable ?? "none"}" && exit 0
+exit 124
+`,
+	);
+	chmodSync(join(dir, "timeout"), 0o755);
+	return spawnSync("/bin/bash", ["-c", GUEST_METADATA_PROBE_SCRIPT], {
+		env: { PATH: `${dir}:/usr/bin:/bin` },
+		encoding: "utf8",
+	});
+}
+
+it("on EC2 verifies without sudo: every metadata address must be unreachable", () => {
+	const blocked = probe(null);
+	expect(blocked.status).toBe(0);
+	// The probes run at once, so they are compared as a set.
+	expect(
+		readFileSync(join(dir, "probed"), "utf8").trim().split("\n").sort(),
+	).toEqual(
+		GUEST_METADATA_DESTINATIONS.map(([, destination]) => destination).sort(),
+	);
+	const open = probe("169.254.169.254");
+	expect(open.status).not.toBe(0);
+	expect(open.stderr).toContain(
+		"cloud metadata at 169.254.169.254 is reachable",
+	);
+});
+
+it("picks the guard by provider: root block on Freestyle, sudo-less probe on EC2", async () => {
+	expect(guestMetadataGuardCommand("freestyle")).toBe(
+		guestMetadataBlockCommand(),
+	);
+	expect(guestMetadataGuardCommand("ec2")).not.toContain("sudo");
+	const exec = vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
+	await blockGuestMetadata(
+		{ exec },
+		"vm" as never,
+		undefined,
+		[],
+		guestMetadataGuardCommand("ec2"),
+	);
+	expect(exec).toHaveBeenCalledWith(
+		"vm",
+		guestMetadataGuardCommand("ec2"),
+		30_000,
+	);
+	// A reachable endpoint on EC2 still runs no turn.
+	const refused = vi.fn(async () => ({
+		exitCode: 1,
+		stdout: "",
+		stderr:
+			"ytimesy: cloud metadata at 169.254.169.254 is reachable from this workspace",
+	}));
+	await expect(
+		blockGuestMetadata(
+			{ exec: refused },
+			"vm" as never,
+			undefined,
+			[],
+			guestMetadataGuardCommand("ec2"),
+		),
+	).rejects.toThrow("Cloud metadata could not be blocked");
 });
