@@ -150,17 +150,27 @@ export function isLostRun(
 	return now - (record.at ?? now) > OTHER_TAB_STALE_MS;
 }
 
-function openSocketCounter() {
+/**
+ * Counts open sockets without changing them: the constructor is wrapped in a
+ * Proxy that returns the browser's own WebSocket objects. (A subclass changes
+ * their immediate prototype, and noVNC refuses such a channel: "Raw channel
+ * missing property: send", which broke the Desktop viewer.)
+ */
+export function openSocketCounter(target: { WebSocket: typeof WebSocket }) {
 	const live = new Set<WebSocket>();
-	const Native = window.WebSocket;
 	try {
-		window.WebSocket = class extends Native {
-			constructor(...args: ConstructorParameters<typeof Native>) {
-				super(...args);
-				live.add(this);
-				this.addEventListener("close", () => live.delete(this));
-			}
-		};
+		target.WebSocket = new Proxy(target.WebSocket, {
+			construct(Native, args, newTarget) {
+				const socket = Reflect.construct(
+					Native,
+					args,
+					newTarget === target.WebSocket ? Native : newTarget,
+				) as WebSocket;
+				live.add(socket);
+				socket.addEventListener("close", () => live.delete(socket));
+				return socket;
+			},
+		});
 	} catch {}
 	return () => live.size;
 }
@@ -278,7 +288,7 @@ export function startHeapWatch() {
 	const ownKey = KEY_PREFIX + ownTabId();
 	reportLostRuns(ownKey);
 	const startedAt = Date.now();
-	const sockets = openSocketCounter();
+	const sockets = openSocketCounter(window);
 	let lastAction = startedAt;
 	const touch = () => {
 		lastAction = Date.now();
