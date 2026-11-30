@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { parseSteering } from "#/domain/agent-steering";
+import { isInternalChildTaskMessage } from "#/domain/child-task-activity";
 import {
 	ENVIRONMENT_SETUP_PROMPT,
 	initialSetupMessageId,
@@ -330,7 +331,7 @@ async function queueBehindRunningTurn(
 		// never queued behind the turn. Any other chat keeps the editable queue.
 		released:
 			input.released === true ||
-			(scope.projectId
+			(scope.projectId && !isInternalChildTaskMessage(input.text)
 				? await isActiveYSquaredChat(scope.userId, scope.projectId, session)
 				: false),
 	});
