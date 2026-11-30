@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { copiedAgentMachineRef } from "../../domain/agent-session";
+import { MachineOperationUnavailable } from "../../domain/machine-provider";
 import { projectCheckoutFromFullName } from "../../domain/project-checkout";
 import { publicFailureMessage } from "../../domain/project-workspace";
 import { repositoriesForProject } from "../../domain/projects";
@@ -93,6 +94,11 @@ export function publishProject(
 				}),
 			]),
 		);
+		// Publication runs over Freestyle's machine API: not on EC2 yet.
+		if (peeked.session?.machineProvider === "ec2")
+			return yield* reject(
+				new MachineOperationUnavailable("ec2", "Publishing").message,
+			);
 		const workspaceBlocked = publicationWorkspaceBlockedReason(
 			workspace,
 			peeked.providerRef,

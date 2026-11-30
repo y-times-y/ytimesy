@@ -6786,3 +6786,25 @@ body:has([data-new-version]) .usage-warning-banner {
 	background: currentColor;
 	opacity: 0.12;
 }
+
+/* Lite rendering (Settings → Display diagnostics, ?lite=1): nothing that asks the GPU or compositor for more than flat painting. */
+html[data-lite] *,
+html[data-lite] *::before,
+html[data-lite] *::after {
+	animation: none !important;
+	transition: none !important;
+	backdrop-filter: none !important;
+	-webkit-backdrop-filter: none !important;
+	filter: none !important;
+	box-shadow: none !important;
+	text-shadow: none !important;
+	will-change: auto !important;
+	scroll-behavior: auto !important;
+	mask: none !important;
+	-webkit-mask: none !important;
+	content-visibility: visible !important;
+}
+html[data-lite] [style*="gradient"],
+html[data-lite] .landing-hero {
+	background-image: none !important;
+}

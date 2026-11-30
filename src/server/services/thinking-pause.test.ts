@@ -4,7 +4,9 @@ import {
 	adoptThinkingPause,
 	attemptThinkingPause,
 	machineCallsInFlight,
+	pauseAtWorkEndEnabled,
 	pausedForThinkingAt,
+	pauseVmAtWorkEnd,
 	pauseVmWhileThinkingEnabled,
 	resumingAfterThinkingPause,
 	THINKING_PAUSE_GRACE_MS,
@@ -129,6 +131,7 @@ function fakeMachines(events: string[]) {
 			events.push(`resume ${vm}`);
 			return vm;
 		}),
+		isRunning: vi.fn(async () => true),
 		exec: vi.fn(async (vm: WorkspaceId, command: string) => {
 			events.push(`exec ${vm} ${command}`);
 			return { exitCode: 0, stdout: "", stderr: "" };
@@ -140,6 +143,8 @@ function fakeMachines(events: string[]) {
 	} as unknown as WorkspaceMachines & {
 		pause: ReturnType<typeof vi.fn>;
 		ensureRunning: ReturnType<typeof vi.fn>;
+		isRunning: ReturnType<typeof vi.fn>;
+		exec: ReturnType<typeof vi.fn>;
 	};
 }
 
@@ -514,5 +519,187 @@ describe("attemptThinkingPause from a parked Claude Code turn", () => {
 			"ls",
 		);
 		expect(events).toEqual([`resume ${vm}`, `exec ${vm} ls`]);
+	});
+});
+
+describe("pauseVmAtWorkEnd (a turn ended, or a capture woke a paused VM)", () => {
+	const on = { YTIMESY_PAUSE_VM_WHILE_THINKING: "true" };
+	const probes = {
+		otherTurnOnMachine: async () => false,
+		backgroundCommands: async () => 0,
+		attachments: async () => ({ viewers: 0, terminals: 0 }),
+	};
+
+	it("is on with the thinking-pause switch and the platform limit", () => {
+		expect(pauseAtWorkEndEnabled(on)).toBe(true);
+		expect(pauseAtWorkEndEnabled({})).toBe(false);
+	});
+
+	it("pauses a quiet VM at once, naming the trigger", async () => {
+		const lines: Record<string, unknown>[] = [];
+		const vm = fakeVm();
+		const machines = fakeMachines([]);
+		const outcome = await pauseVmAtWorkEnd({
+			vm,
+			machines,
+			...probes,
+			trigger: "turn_end",
+			env: on,
+			now: () => 5_000,
+			log: (line) => lines.push(JSON.parse(line)),
+		});
+		expect(outcome).toBe("paused");
+		expect(machines.pause).toHaveBeenCalledExactlyOnceWith(vm);
+		expect(lines).toContainEqual({
+			event: "vm.paused_thinking",
+			vm,
+			idleMs: 0,
+			reason: "turn_end",
+		});
+	});
+
+	it("does nothing with the switch off", async () => {
+		const machines = fakeMachines([]);
+		expect(
+			await pauseVmAtWorkEnd({
+				vm: fakeVm(),
+				machines,
+				...probes,
+				trigger: "turn_end",
+				env: {},
+			}),
+		).toBe("off");
+		expect(machines.isRunning).not.toHaveBeenCalled();
+		expect(machines.pause).not.toHaveBeenCalled();
+	});
+
+	it("never probes a VM that is already paused (a probe would fail or wake it)", async () => {
+		const machines = fakeMachines([]);
+		machines.isRunning.mockResolvedValue(false);
+		const otherTurnOnMachine = vi.fn(async () => false);
+		expect(
+			await pauseVmAtWorkEnd({
+				vm: fakeVm(),
+				machines,
+				...probes,
+				otherTurnOnMachine,
+				trigger: "turn_end",
+				env: on,
+			}),
+		).toBe("skipped");
+		expect(otherTurnOnMachine).not.toHaveBeenCalled();
+		expect(machines.exec).not.toHaveBeenCalled();
+		expect(machines.pause).not.toHaveBeenCalled();
+	});
+
+	it("leaves a VM this isolate already paused for thinking", async () => {
+		const vm = fakeVm();
+		const machines = fakeMachines([]);
+		adoptThinkingPause(vm, 1_000);
+		expect(
+			await pauseVmAtWorkEnd({
+				vm,
+				machines,
+				...probes,
+				trigger: "turn_end",
+				env: on,
+			}),
+		).toBe("skipped");
+		expect(machines.isRunning).not.toHaveBeenCalled();
+		expect(machines.pause).not.toHaveBeenCalled();
+	});
+
+	it("keeps it running while a helper turn shares the machine", async () => {
+		const lines: Record<string, unknown>[] = [];
+		const vm = fakeVm();
+		const machines = fakeMachines([]);
+		expect(
+			await pauseVmAtWorkEnd({
+				vm,
+				machines,
+				...probes,
+				otherTurnOnMachine: async () => true,
+				trigger: "turn_end",
+				env: on,
+				log: (line) => lines.push(JSON.parse(line)),
+			}),
+		).toBe("skipped");
+		expect(machines.pause).not.toHaveBeenCalled();
+		expect(lines).toEqual([
+			{
+				event: "vm.pause_thinking_skipped",
+				vm,
+				reason: "other-turn",
+				trigger: "turn_end",
+			},
+		]);
+	});
+
+	it("keeps it running when the chat's next queued message just started a turn", async () => {
+		const machines = fakeMachines([]);
+		const otherTurnOnMachine = vi.fn(async () => false);
+		expect(
+			await pauseVmAtWorkEnd({
+				vm: fakeVm(),
+				machines,
+				...probes,
+				otherTurnOnMachine,
+				nextTurnStarted: true,
+				trigger: "turn_end",
+				env: on,
+				log: () => {},
+			}),
+		).toBe("skipped");
+		expect(otherTurnOnMachine).not.toHaveBeenCalled();
+		expect(machines.pause).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["a background command", { backgroundCommands: async () => 1 }],
+		[
+			"an open terminal",
+			{ attachments: async () => ({ viewers: 0, terminals: 1 }) },
+		],
+		[
+			"a desktop viewer",
+			{ attachments: async () => ({ viewers: 1, terminals: 0 }) },
+		],
+		[
+			"a failed check",
+			{
+				backgroundCommands: async () => {
+					throw new Error("no answer");
+				},
+			},
+		],
+	])("keeps it running with %s", async (_label, change) => {
+		const machines = fakeMachines([]);
+		expect(
+			await pauseVmAtWorkEnd({
+				vm: fakeVm(),
+				machines,
+				...probes,
+				...change,
+				trigger: "turn_end",
+				env: on,
+				log: () => {},
+			}),
+		).toBe("skipped");
+		expect(machines.pause).not.toHaveBeenCalled();
+	});
+
+	it("never throws when the machine cannot say whether it runs", async () => {
+		const machines = fakeMachines([]);
+		machines.isRunning.mockRejectedValue(new Error("provider down"));
+		expect(
+			await pauseVmAtWorkEnd({
+				vm: fakeVm(),
+				machines,
+				...probes,
+				trigger: "checkpoint",
+				env: on,
+			}),
+		).toBe("skipped");
+		expect(machines.pause).not.toHaveBeenCalled();
 	});
 });

@@ -29,3 +29,21 @@ export function isConnectFailure(error: unknown): boolean {
 
 export const DATABASE_CONNECTION_SEND_FAILURE =
 	"Couldn't send that: the database connection timed out. Your message was kept; try again.";
+
+/**
+ * The database was unreachable or overloaded when a request needed it: a
+ * connect failure, Hyperdrive out of origin slots ("Timed out while waiting
+ * for an open slot in the pool"), the pooler's client limit (EMAXCONNSESSION),
+ * or a connection dropped under load. Unlike isConnectFailure the statement
+ * may have run, so this is for telling the user to try again, never for
+ * repeating a write.
+ */
+const DATABASE_BUSY_MESSAGE =
+	/open slot in the pool|EMAXCONNSESSION|max clients reached|connection terminated unexpectedly|network connection lost|database pool did not close/i;
+
+export function isDatabaseBusy(error: unknown): boolean {
+	if (isConnectFailure(error)) return true;
+	if (typeof error !== "object" || error === null) return false;
+	const { message } = error as { message?: unknown };
+	return typeof message === "string" && DATABASE_BUSY_MESSAGE.test(message);
+}

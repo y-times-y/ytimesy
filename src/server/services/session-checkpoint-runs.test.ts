@@ -124,3 +124,25 @@ it("releases the lease when a capture fails, and reports sessions it could not l
 	expect(result.started).toBe(0);
 	expect(result.unavailable.map((session) => session.id)).toEqual(["a", "b"]);
 });
+
+it("starts captures in the order given, so storage eviction's oldest machines are captured first", async () => {
+	const table = leases();
+	const started: string[] = [];
+	await runSessionCheckpoints(
+		[
+			{ user_id: "u1", id: "oldest" },
+			{ user_id: "u1", id: "older" },
+			{ user_id: "u1", id: "newest" },
+		],
+		{
+			...table,
+			capture: async (_user, sessionId) => {
+				started.push(sessionId);
+			},
+			recordFailure: async () => {},
+		},
+	);
+	expect(started).toEqual(
+		["oldest", "older"].slice(0, CHECKPOINT_STARTS_PER_TICK),
+	);
+});

@@ -120,6 +120,7 @@ import type {
 	SessionItem,
 	UserMessageItem,
 } from "#/domain/session-item";
+
 import { isSideChat, sideChatReadOnly } from "#/domain/side-chat";
 import { chatWaitingOn } from "#/domain/sidebar-chats";
 import {
@@ -155,7 +156,6 @@ import {
 import { hubTopic } from "#/domain/user-hub";
 import { ASK_USER_TOOL } from "#/domain/user-question";
 import { ySquaredInstructions } from "#/domain/y-squared";
-import { ySquaredModelMessages } from "#/domain/y-squared-images";
 import { apiReasoningEffort } from "#/server/adapters/api-reasoning-effort";
 import {
 	isCutConnection,
@@ -171,6 +171,7 @@ import type { ImportedSessionRow } from "../adapters/local-imports";
 import { nativeWebSearchTools } from "../adapters/native-web-search";
 import { queuedMessageSentNow } from "../adapters/peer-inbox-observation";
 import { nodePublicHost } from "../adapters/public-host";
+import { writePressure } from "../adapters/write-pressure-live";
 import {
 	agentCapturesNote,
 	collectAgentCaptures,
@@ -314,6 +315,7 @@ import {
 import { preparingWorkspaceStatus } from "../services/template-rebuild";
 import { thinLeadTools } from "../services/thin-lead-tools";
 import {
+	pauseVmAtWorkEnd,
 	pauseVmWhileThinkingEnabled,
 	resumingAfterThinkingPause,
 	type ThinkingPauseScheduler,
@@ -341,6 +343,7 @@ import {
 	withWorkspaceNote,
 	workspaceReplacedNote,
 } from "../services/workspace-replaced-note";
+import { ySquaredPromptMessages } from "../services/y-squared-text-attachments";
 import { ySquaredTools } from "../services/y-squared-tools";
 import { yTools } from "../services/y-tools";
 import type { TurnPorts } from "./turn-ports";
@@ -878,7 +881,13 @@ async function runApiTurnAttempt(
 					Math.max(0, step.softDeadlineAt - Date.now()),
 				);
 	const progress = turnProgressWriter(
-		(snapshot) => publishApiTurnProgress(turn, snapshot),
+		async (snapshot) => {
+			const bytes = await publishApiTurnProgress(turn, snapshot);
+			// The database's write pressure is read here, at most every 30 s per
+			// isolate, inside a write that is happening anyway (never throws).
+			await writePressure.sampleIfDue();
+			return bytes;
+		},
 		(error) => {
 			if (error instanceof ApiTurnCancelled) {
 				abort.abort(error);
@@ -903,6 +912,7 @@ async function runApiTurnAttempt(
 					: new Error("Turn progress could not be saved."),
 			);
 		},
+		{ pressure: writePressure.factor },
 	);
 	// History is replaced, never mutated, so an unchanged pair is already saved.
 	let checkpointed:
@@ -2830,7 +2840,11 @@ async function runApiTurnAttempt(
 				}
 				history = withCompactInstruction(history);
 				// Y² reads attachments by name (view_image), never by a path.
-				if (ySquared) history = ySquaredModelMessages(history);
+				if (ySquared)
+					history = await ySquaredPromptMessages(history, {
+						userId: owner.userId,
+						sessionId: owner.id,
+					});
 				// Y² has no checkout to read evidence from and runs no
 				// command, so none of the workspace reads below apply to it.
 				if (!ySquared) history = await repositoryContext.prepare(history);
@@ -3218,6 +3232,12 @@ async function runApiTurnAttempt(
 								},
 							}
 						: undefined;
+				const claudeMessages = ySquared
+					? await ySquaredPromptMessages(messages, {
+							userId: owner.userId,
+							sessionId: owner.id,
+						})
+					: messages;
 				const claudeResult = await timed("turn:claudeCode", () =>
 					runClaudeCodeTurnStep({
 						...(ports.claudeBox ? { host: ports.claudeBox.host } : {}),
@@ -3246,7 +3266,7 @@ async function runApiTurnAttempt(
 						// Claude starts once the checkout is ready; ~/memory keeps
 						// cloning beside it (22-72 s per turn in production), and the
 						// tools that read it wait for it through `workspace`.
-						messages: ySquared ? ySquaredModelMessages(messages) : messages,
+						messages: claudeMessages,
 						// One workspace tool lifecycle on either host: commands must be
 						// registered for completion notices, Stop and restart recovery.
 						tools: claudeCodeBridgeToolSet(
@@ -3764,12 +3784,29 @@ async function runApiTurnAttempt(
 			});
 			if (eventId) await enqueueAgentTaskEvent(eventId).catch(() => {});
 		}
-		await startQueuedUserTurn(
+		const nextTurnStarted = await startQueuedUserTurn(
 			queueMachines,
 			turn.user_id,
 			turn.session_id,
-		).catch(() => {});
+		).catch(() => false);
 		await deliverHeldReports(owner.id, owner.parentSessionId, ports);
+		// Nothing of the turn needs its machine any more: it pauses now rather
+		// than after the idle timeout. A helper's machine keeps its own idle
+		// pause (a shared one is its parent's, whose turn runs).
+		if (
+			execution?.vm &&
+			!ySquared &&
+			!owner.parentSessionId &&
+			!ports.machinePauseAtSettle
+		)
+			await pauseVmAtWorkEnd({
+				vm: execution.vm,
+				machines: plainMachines,
+				otherTurnOnMachine: (vm) =>
+					otherRunningTurnOnMachine(owner.userId, turn.id, vm),
+				nextTurnStarted,
+				trigger: "turn_end",
+			});
 		return "completed";
 	} catch (error) {
 		workspaceReuse?.forget();

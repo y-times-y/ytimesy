@@ -249,3 +249,65 @@ it("replaces a retained VM that the provider deleted instead of failing the turn
 	expect(bound.providerRef).toBe("vm-new");
 	expect(provisioned).toHaveLength(1);
 });
+
+it("puts a new chat's machine where placement says, skipping the Freestyle copy", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	const provisionSession = vi.fn(async () => "vm-freestyle");
+	const placeNewMachine = vi.fn(async () => ({
+		providerRef: "ytimesy-ag-ec2",
+	}));
+	const bound = await bindAgentSessionMachine({ provisionSession } as never, {
+		userId: "owner",
+		projectId: "project",
+		harness: "api",
+		sessionId: "chat",
+		placeNewMachine,
+	});
+	expect(bound.providerRef).toBe("ytimesy-ag-ec2");
+	expect(bound.session.machineProvider).toBe("ec2");
+	expect(provisionSession).not.toHaveBeenCalled();
+	expect(placeNewMachine).toHaveBeenCalledWith(
+		expect.objectContaining({
+			id: "chat",
+			userId: "owner",
+			projectId: "project",
+		}),
+	);
+});
+
+it("copies onto Freestyle as before when placement leaves it there", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	const machines = {
+		provisionSession: vi.fn(async () => "vm-new"),
+		exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+		writeTextFile: async () => {},
+	};
+	const bound = await bindAgentSessionMachine(machines as never, {
+		userId: "owner",
+		projectId: "project",
+		harness: "api",
+		sessionId: "chat",
+		placeNewMachine: async () => null,
+	});
+	expect(bound.providerRef).toBe("vm-new");
+	expect(machines.provisionSession).toHaveBeenCalledOnce();
+});
+
+it("never places a chat that already has a machine (no cross-provider moves)", async () => {
+	const placeNewMachine = vi.fn(async () => ({ providerRef: "elsewhere" }));
+	const bound = await bindAgentSessionMachine(
+		{
+			restoreRetainedSession: async () => "vm-1",
+			ensureRunning: async () => {},
+		} as never,
+		{
+			userId: "owner",
+			projectId: "project",
+			harness: "api",
+			sessionId: "chat",
+			placeNewMachine,
+		},
+	);
+	expect(bound.providerRef).toBe("vm-1");
+	expect(placeNewMachine).not.toHaveBeenCalled();
+});

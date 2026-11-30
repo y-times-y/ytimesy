@@ -1,0 +1,214 @@
+import { agentSessionMachineSlug } from "#/domain/agent-session";
+import type { WorkspaceId } from "#/domain/ids";
+import type { MachineSizeId } from "#/domain/machine-size";
+import { storageLevel } from "#/domain/storage-retention";
+import {
+	ec2DailySpendUsd,
+	type Placement,
+	type PlacementInput,
+	placeWorkspace,
+} from "#/domain/workspace-placement";
+import {
+	type Ec2WorkspaceCheckout,
+	type Ec2WorkspaceCreate,
+	type Ec2WorkspaceHealth,
+	ec2WorkspaceResources,
+	roomiestHost,
+} from "../adapters/ec2-workspace/client";
+import {
+	FLEET_OBSERVATION_FRESH_MS,
+	type FleetRunningObservation,
+	type FleetStorageObservation,
+	STORAGE_FULL_MESSAGE,
+	userRunningDecision,
+	WORKSPACES_BUSY_MESSAGE,
+} from "../adapters/freestyle/storage-guard";
+
+/** What placement reads; each may fail, and a failure counts as unknown. */
+export type PlacementReads = {
+	readonly running: () => Promise<FleetRunningObservation | null>;
+	readonly storage: () => Promise<FleetStorageObservation | null>;
+	/** The user's EC2 chats with a running turn. */
+	readonly ec2RunningOfUser: (userId: string) => Promise<number>;
+	/** Slot-hours of EC2 workspaces alive today (an approximation, see placement-live.ts). */
+	readonly ec2SlotHoursToday: () => Promise<number>;
+	readonly ec2HostHealth: () => Promise<
+		readonly { host: string; health: Ec2WorkspaceHealth | null }[]
+	>;
+};
+
+export type Ec2PlacementSettings = {
+	readonly enabled: boolean;
+	readonly userAllowed: boolean;
+	readonly preferred?: boolean;
+	readonly hostHourlyUsd: number;
+	readonly slotsPerHost: number;
+};
+
+type QueueReason = Extract<Placement, { provider: "queue" }>["reason"];
+
+/** The guards' own calm, retried messages, so a queued chat reads the same as before placement. */
+export function placementQueueMessage(reason: QueueReason) {
+	return reason === "freestyle-storage"
+		? STORAGE_FULL_MESSAGE
+		: WORKSPACES_BUSY_MESSAGE;
+}
+
+export function ec2CheckoutOf(
+	checkout: { readonly fullName: string; readonly branch: string },
+	token: string,
+): Ec2WorkspaceCheckout {
+	return {
+		url: `https://github.com/${checkout.fullName}.git`,
+		ref: checkout.branch,
+		token,
+	};
+}
+
+function freshOrNull<T extends { at: Date }>(observation: T | null, now: Date) {
+	if (!observation) return null;
+	return now.getTime() - observation.at.getTime() > FLEET_OBSERVATION_FRESH_MS
+		? null
+		: observation;
+}
+
+function placementStorage(
+	observation: FleetStorageObservation | null,
+): PlacementInput["storage"] {
+	if (!observation) return null;
+	const level = storageLevel(observation.fraction);
+	return level === "ok" || level === "full" ? level : "high";
+}
+
+async function unknownOnFailure<T>(name: string, read: () => Promise<T>) {
+	try {
+		return await read();
+	} catch (error) {
+		console.warn("Workspace placement could not read; counting it unknown.", {
+			read: name,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return null;
+	}
+}
+
+/**
+ * Where a new chat machine of this user starts. With EC2 off (or the user not
+ * in the rollout) nothing is read and the answer is plain Freestyle, so the
+ * admission guards decide exactly as before. An unknown EC2 spend or host
+ * health keeps EC2 out of reach (today's behaviour), never the user.
+ */
+export async function decideNewMachinePlacement(input: {
+	readonly userId: string;
+	readonly ec2: Ec2PlacementSettings;
+	readonly reads: PlacementReads;
+	readonly now?: Date;
+}): Promise<Placement> {
+	const { userId, ec2, reads } = input;
+	if (!ec2.enabled || !ec2.userAllowed) return { provider: "freestyle" };
+	const now = input.now ?? new Date();
+	const [running, storage, ec2Running, slotHours, health] = await Promise.all([
+		unknownOnFailure("running", reads.running),
+		unknownOnFailure("storage", reads.storage),
+		unknownOnFailure("ec2RunningOfUser", () => reads.ec2RunningOfUser(userId)),
+		unknownOnFailure("ec2SlotHoursToday", reads.ec2SlotHoursToday),
+		unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
+	]);
+	const fleet = freshOrNull(running, now);
+	return placeWorkspace({
+		platformRunning: fleet?.platformRunning ?? null,
+		storage: placementStorage(freshOrNull(storage, now)),
+		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
+		userRunningTotal:
+			(fleet?.runningByUser[userId]?.machines ?? 0) + (ec2Running ?? 0),
+		ec2: {
+			enabled: ec2.enabled,
+			userAllowed: ec2.userAllowed,
+			preferred: ec2.preferred ?? false,
+			healthy: health !== null && roomiestHost(health) !== null,
+			spentTodayUsd:
+				slotHours === null
+					? Number.POSITIVE_INFINITY
+					: ec2DailySpendUsd({
+							slotHours,
+							hostHourlyUsd: ec2.hostHourlyUsd,
+							slotsPerHost: ec2.slotsPerHost,
+						}),
+		},
+	});
+}
+
+export type NewSessionMachine = {
+	readonly id: string;
+	readonly userId: string;
+	readonly projectId: string;
+	readonly machineSize?: MachineSizeId;
+};
+
+/** Places a chat that has no machine yet; null leaves it to today's Freestyle copy. */
+export type NewSessionMachinePlacement = (
+	session: NewSessionMachine,
+) => Promise<{ readonly providerRef: string } | null>;
+
+export type SessionMachinePlacementDeps = {
+	readonly decide: (userId: string) => Promise<Placement>;
+	readonly ec2: {
+		readonly createWorkspace: (
+			request: Ec2WorkspaceCreate,
+		) => Promise<WorkspaceId>;
+	};
+	/** The repository and branch to clone, with a short-lived read token; null for a chat without one. */
+	readonly checkout: (
+		session: NewSessionMachine,
+	) => Promise<Ec2WorkspaceCheckout | null>;
+	/** Names the machine on the chat together with machine_provider='ec2'. */
+	readonly saveEc2Machine: (
+		sessionId: string,
+		providerRef: string,
+	) => Promise<void>;
+	readonly log?: (line: string) => void;
+};
+
+/**
+ * Logs one machine.placement line, then: Freestyle → null (the caller copies
+ * the project's template as before, with its guards); queue → throws the
+ * guards' calm message; EC2 → creates the workspace with the checkout and
+ * saves it on the chat. A checkout or create that fails before anything is
+ * saved falls back to Freestyle (logged), where the guards still apply. A
+ * created workspace whose save then fails throws: the retry finds the same
+ * workspace by slug (create is idempotent on the host).
+ */
+export async function placeNewSessionMachine(
+	session: NewSessionMachine,
+	deps: SessionMachinePlacementDeps,
+) {
+	const placement = await deps.decide(session.userId);
+	(deps.log ?? console.log)(
+		JSON.stringify({
+			event: "machine.placement",
+			session: session.id,
+			provider: placement.provider,
+			reason: placement.reason ?? null,
+		}),
+	);
+	if (placement.provider === "queue")
+		throw new Error(placementQueueMessage(placement.reason));
+	if (placement.provider === "freestyle") return null;
+	let providerRef: WorkspaceId;
+	try {
+		const checkout = await deps.checkout(session);
+		providerRef = await deps.ec2.createWorkspace({
+			id: agentSessionMachineSlug(session.id),
+			...ec2WorkspaceResources(session.machineSize),
+			...(checkout ? { checkout } : {}),
+		});
+	} catch (error) {
+		console.warn("The EC2 workspace could not be made; using Freestyle.", {
+			session: session.id,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return null;
+	}
+	await deps.saveEc2Machine(session.id, providerRef);
+	return { providerRef };
+}

@@ -46,6 +46,7 @@ import {
 	captureTurnStarted,
 	type TurnAnalyticsSession,
 } from "../services/turn-analytics";
+import { ADVISORY_LOCKS } from "./advisory-locks";
 import { startAfterResponse } from "./after-response";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
@@ -81,6 +82,7 @@ import {
 	rebaseAfterWrite,
 	transcriptTailEnabled,
 } from "./turn-items-storage";
+
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
 import { noteTurnsSettledElsewhere } from "./turn-settle-notes";
 import { startQueuedTurnsDirectly } from "./turn-start";
@@ -841,7 +843,7 @@ export async function claimApiTurn(
 	const batch = `begin;
 set local idle_in_transaction_session_timeout = '30s';
 set local statement_timeout = '20s';
-with admission as (select pg_try_advisory_xact_lock(81738419) as acquired)
+with admission as (select pg_try_advisory_xact_lock(${ADVISORY_LOCKS.admissionClaim}) as acquired)
  update api_turn set state='running',lease_id='${lease}',heartbeat_at=now(),updated_at=now(),executor='${executor}'
  where id=(select q.id from api_turn q where (select acquired from admission)
  and q.state='queued' and q.executor='${executor}' and not q.cancel_requested
@@ -1573,15 +1575,13 @@ export const MAX_BOX_TURN_TAKEOVERS = 10;
  */
 export const STRANDED_BOX_TURN_SECONDS = 20;
 
-export async function reassignStrandedBoxTurns() {
-	const result = await database().query<{ id: string; session_id: string }>(
-		`update api_turn set executor='durable-object',updated_at=now()
+const REASSIGN_STRANDED_BOX_TURNS_SQL = `update api_turn set executor='durable-object',updated_at=now()
 		 where state='queued' and executor='node' and not cancel_requested
-		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`,
-		[STRANDED_BOX_TURN_SECONDS],
-	);
+		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`;
+
+async function reportReassignedBoxTurns(rows: readonly RequeuedTurnRow[]) {
 	await Promise.all(
-		result.rows.map((row) =>
+		rows.map((row) =>
 			reportInterruption({
 				kind: "delayed-start",
 				turnId: row.id,
@@ -1592,6 +1592,14 @@ export async function reassignStrandedBoxTurns() {
 			}),
 		),
 	);
+}
+
+export async function reassignStrandedBoxTurns() {
+	const result = await database().query<RequeuedTurnRow>(
+		REASSIGN_STRANDED_BOX_TURNS_SQL,
+		[STRANDED_BOX_TURN_SECONDS],
+	);
+	await reportReassignedBoxTurns(result.rows);
 	return result.rowCount ?? 0;
 }
 
@@ -1612,7 +1620,7 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 /** Every other running turn whose lease lapsed fails visibly. */
 const FAIL_STALE_TURNS_SQL = `with saved as (
 	 update api_turn set state='failed',updated_at=now()
-	 where state='running' and heartbeat_at < now()-case when executor='durable-object'
+	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at
 	) update agent_session s set turn_status='failed',
@@ -1709,11 +1717,60 @@ export async function settleStoppedAbandonedTurns() {
  * stopped turn was failed instead of settled. A failed stop settlement is
  * rolled back to its savepoint alone, as before.
  */
+/** The lease sweep has its own advisory lock key (advisory-locks.ts): it must never share the usage ledger's. */
+const LEASE_SWEEP_LOCK = ADVISORY_LOCKS.leaseSweep;
+
+/**
+ * A sweep step that failed is rolled back alone and the sweep goes on, but it
+ * must not fail silently: a stopped turn whose settlement throws every tick
+ * would stay "running" with nothing in the logs. Only the message is logged.
+ */
+function warnSweepStepFailed(step: string, error: unknown) {
+	console.warn("Lease sweep step failed; rolled back, tried again next tick.", {
+		step,
+		message: (error instanceof Error ? error.message : String(error)).slice(
+			0,
+			200,
+		),
+	});
+}
+
 async function sweepStaleLeasesInOneTransaction() {
 	const client = await database().connect();
 	let discard = false;
 	try {
 		await client.query("begin");
+		// One sweep at a time. Every box and the cron run this, and failing a
+		// stale turn appends an error item to its chat (agent_session.items,
+		// 13 MB for the Super agent chat): on 2026-11-30 one such sweep ran
+		// for almost two minutes while a second waited on its row lock, each
+		// holding one of the few database connections. A sweep that finds
+		// another running does nothing; the next tick repeats it. The
+		// timeouts keep a stuck sweep from holding a connection indefinitely.
+		await client.query("set local lock_timeout = '10s'");
+		await client.query("set local statement_timeout = '120s'");
+		const lock = await client.query<{ acquired: boolean }>(
+			"select pg_try_advisory_xact_lock($1) as acquired",
+			[LEASE_SWEEP_LOCK],
+		);
+		if (!lock.rows?.[0]?.acquired) {
+			await client.query("rollback");
+			return { reassigned: [], requeued: [], stopped: [], failed: [] };
+		}
+		await client.query("savepoint stranded_reassignment");
+		let reassigned: RequeuedTurnRow[] = [];
+		try {
+			reassigned =
+				(
+					await client.query<RequeuedTurnRow>(REASSIGN_STRANDED_BOX_TURNS_SQL, [
+						STRANDED_BOX_TURN_SECONDS,
+					])
+				).rows ?? [];
+			await client.query("release savepoint stranded_reassignment");
+		} catch (error) {
+			await client.query("rollback to savepoint stranded_reassignment");
+			warnSweepStepFailed("stranded_reassignment", error);
+		}
 		const requeued = await client.query<RequeuedTurnRow>(
 			REQUEUE_STALE_BOX_TURNS_SQL,
 			[MAX_BOX_TURN_TAKEOVERS],
@@ -1725,12 +1782,14 @@ async function sweepStaleLeasesInOneTransaction() {
 				(await client.query<SettledTurnRow>(SETTLE_STOPPED_STALE_TURNS_SQL))
 					.rows ?? [];
 			await client.query("release savepoint stopped_settlement");
-		} catch {
+		} catch (error) {
 			await client.query("rollback to savepoint stopped_settlement");
+			warnSweepStepFailed("stopped_settlement", error);
 		}
 		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL);
 		await client.query("commit");
 		return {
+			reassigned,
 			requeued: requeued.rows ?? [],
 			stopped,
 			failed: failed.rows ?? [],
@@ -1746,8 +1805,8 @@ async function sweepStaleLeasesInOneTransaction() {
 }
 
 export async function expireApiTurnLeases() {
-	await reassignStrandedBoxTurns().catch(() => 0);
 	const swept = await sweepStaleLeasesInOneTransaction();
+	await reportReassignedBoxTurns(swept.reassigned).catch(() => {});
 	await reportRequeuedBoxTurns(swept.requeued);
 	await reportStoppedAbandonedTurns(swept.stopped).catch(() => {});
 	await reportFailedStaleTurns(swept.failed);

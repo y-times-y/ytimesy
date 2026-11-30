@@ -8,6 +8,10 @@ import { handleWorkerSocket } from "./server/sockets/worker-sockets";
 import { proxyAnalytics } from "./server/web/analytics-proxy";
 import { canonicalOriginRedirect } from "./server/web/canonical-origin";
 import { EARLY_HINT_LINKS } from "./server/web/early-hints";
+import {
+	isEc2PreviewRequest,
+	serveLiveEc2Preview,
+} from "./server/web/ec2-preview";
 import type { WebWorkerEnvironment } from "./server/web/environment";
 import { withWebRequestScope } from "./server/web/request-scope";
 import { limitRequestBody } from "./server/web/request-size";
@@ -58,6 +62,14 @@ export default createServerEntry({
 			WebWorkerEnvironment | undefined,
 			WorkerContext | undefined,
 		];
+		// An EC2 workspace's preview is the user's app on its own host name: none
+		// of the app's own origin rules, limits or headers below apply to it.
+		if (isEc2PreviewRequest(incoming)) {
+			const serve = () => serveLiveEc2Preview(incoming);
+			return env?.HYPERDRIVE && context
+				? withWebRequestScope(env, (work) => context.waitUntil(work), serve)
+				: serve();
+		}
 		const redirect = canonicalOriginRedirect(incoming, process.env.APP_URL);
 		if (redirect) return redirect;
 		const crossOrigin = serverFnOriginRejection(incoming, process.env.APP_URL);

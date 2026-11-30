@@ -2,6 +2,7 @@ import { Effect, Result } from "effect";
 import { MachineNotResponding } from "#/domain/api-turn-failure";
 import { guestMetadataBlockCommand } from "#/domain/guest-network-guard";
 import { WorkspaceId } from "#/domain/ids";
+import { DEFAULT_MACHINE_PROVIDER } from "#/domain/machine-provider";
 import {
 	type ProjectCheckout,
 	projectCheckoutPath,
@@ -12,6 +13,7 @@ import {
 	type AgentSessionRecord,
 	agentSessionMetadataForOwner,
 } from "../adapters/agent-sessions";
+import { ec2SessionMachinePlacement } from "../adapters/ec2-workspace/placement-live";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { templateCheckoutCommit } from "../adapters/prepared-checkout";
 import {
@@ -232,6 +234,7 @@ export function deferredApiTurnWorkspace(
 					projectId: owner.projectId,
 					sessionId: owner.id,
 					harness: owner.harness,
+					placeNewMachine: ec2SessionMachinePlacement(),
 				});
 		const bound = await turnSpan("ws:bind", () => binding);
 		options.onPhase?.("workspaceBound");
@@ -270,6 +273,8 @@ export function deferredApiTurnWorkspace(
 					checkout && pinnedRevision
 						? { ...checkout, pinnedRevision }
 						: checkout,
+					// An EC2 host cloned the repository into /workspace already.
+					bound.session.machineProvider ?? DEFAULT_MACHINE_PROVIDER,
 				);
 			}),
 		);

@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { copiedAgentMachineRef } from "#/domain/agent-session";
 import { failureMessage } from "#/domain/failure-message";
 import { WorkspaceId } from "#/domain/ids";
+import type { MachineProviderKind } from "#/domain/machine-provider";
 import { workspaceEnvironmentIsReady } from "#/domain/project-workspace";
 import {
 	desktopClientViewerUrl,
@@ -25,6 +26,8 @@ import {
 	START_WORKSPACE_DESKTOP,
 } from "#/server/adapters/freestyle/start-desktop";
 import { readyWorkspaceForOwner } from "#/server/adapters/workspaces";
+import type { RemoteSocket } from "#/server/sockets/client-socket";
+import { ec2WorkspaceMachinesFromEnv } from "../adapters/ec2-workspace/live";
 import {
 	bindAgentSessionMachine,
 	peekAgentSessionMachine,
@@ -101,7 +104,7 @@ export function ensureSessionMachine(
 			return null;
 		const existing = peeked.session;
 		if (!existing) return null;
-		let providerRef = copiedAgentMachineRef({
+		let providerRef = chatMachineRef(existing.machineProvider, {
 			sessionProviderRef: peeked.providerRef,
 			templateProviderRef: workspace.providerRef,
 		});
@@ -114,7 +117,7 @@ export function ensureSessionMachine(
 					sessionId: existing.id,
 				}),
 			);
-			providerRef = copiedAgentMachineRef({
+			providerRef = chatMachineRef(existing.machineProvider, {
 				sessionProviderRef: bound.providerRef,
 				templateProviderRef: workspace.providerRef,
 			});
@@ -276,12 +279,36 @@ export type DesktopRemote = {
 	readonly origin: string;
 	/** websockify's BasicHTTPAuth header; only the server relay holds it. */
 	readonly authorization: string;
+	/**
+	 * Opens the viewer at `path` itself, for a machine whose viewer is not on
+	 * an edge route (an EC2 workspace's is reached through its host). Absent,
+	 * the relay connects to `origin`.
+	 */
+	readonly open?: (path: string) => Promise<RemoteSocket>;
 };
 
-function desktopRemoteFor(providerRef: string): DesktopRemote {
+const DESKTOP_VIEWER_PORT = 6080;
+
+function desktopRemoteFor(
+	providerRef: string,
+	provider: MachineProviderKind,
+): DesktopRemote {
+	const authorization = desktopViewerAuthorization(providerRef);
+	const ec2 = provider === "ec2" ? ec2WorkspaceMachinesFromEnv() : null;
 	return {
 		origin: desktopRemoteOrigin(desktopEdgeHostname(providerRef)),
-		authorization: desktopViewerAuthorization(providerRef),
+		authorization,
+		...(ec2
+			? {
+					open: (path: string) =>
+						ec2.openPortSocket(
+							WorkspaceId(providerRef),
+							DESKTOP_VIEWER_PORT,
+							path || "/",
+							{ headers: { authorization }, protocols: ["binary"] },
+						),
+				}
+			: {}),
 	};
 }
 
@@ -325,17 +352,36 @@ export async function resolveDesktopRemote(
 	 */
 	machines?: Pick<WorkspaceMachines, "ensureRunning">,
 ): Promise<DesktopRemote | null> {
-	const providerRef =
-		remotes.get(scopeKey(scope)) ?? (await peekSessionMachineRef(scope));
+	const { providerRef, provider } = await peekSessionMachine(scope);
 	if (!providerRef) return null;
 	remotes.set(scopeKey(scope), providerRef);
 	await machines?.ensureRunning(WorkspaceId(providerRef));
-	return desktopRemoteFor(providerRef);
+	return desktopRemoteFor(providerRef, provider);
 }
 
-/** The owner's chat machine for this scope, without creating or starting it. */
-export async function peekSessionMachineRef(scope: DesktopScope) {
-	if (!scope.projectId) return null;
+/**
+ * The machine a chat's desktop, terminal and previews use: its own, or (on
+ * Freestyle) the project's template until it has one. An EC2 chat never
+ * falls back to the template, which is a Freestyle machine.
+ */
+function chatMachineRef(
+	provider: MachineProviderKind | undefined,
+	refs: {
+		sessionProviderRef: string | null;
+		templateProviderRef: string | null;
+	},
+) {
+	return provider === "ec2"
+		? refs.sessionProviderRef
+		: copiedAgentMachineRef(refs);
+}
+
+/** The owner's chat machine for this scope and its provider, without creating or starting it. */
+async function peekSessionMachine(scope: DesktopScope): Promise<{
+	providerRef: string | null;
+	provider: MachineProviderKind;
+}> {
+	if (!scope.projectId) return { providerRef: null, provider: "freestyle" };
 	const [workspace, peeked] = await Promise.all([
 		readyWorkspaceForOwner(scope.userId, scope.projectId),
 		peekAgentSessionMachine({
@@ -344,10 +390,21 @@ export async function peekSessionMachineRef(scope: DesktopScope) {
 			sessionId: scope.sessionId,
 		}),
 	]);
-	return copiedAgentMachineRef({
-		sessionProviderRef: peeked.providerRef,
-		templateProviderRef: workspace?.providerRef ?? null,
-	});
+	if (scope.sessionId && peeked.session?.projectId !== scope.projectId)
+		return { providerRef: null, provider: "freestyle" };
+	const provider = peeked.session?.machineProvider ?? "freestyle";
+	return {
+		provider,
+		providerRef: chatMachineRef(provider, {
+			sessionProviderRef: peeked.providerRef,
+			templateProviderRef: workspace?.providerRef ?? null,
+		}),
+	};
+}
+
+/** The owner's chat machine for this scope, without creating or starting it. */
+export async function peekSessionMachineRef(scope: DesktopScope) {
+	return (await peekSessionMachine(scope)).providerRef;
 }
 
 function recoverRunningDesktop(
@@ -367,7 +424,7 @@ function recoverRunningDesktop(
 				}),
 			]),
 		);
-		const providerRef = copiedAgentMachineRef({
+		const providerRef = chatMachineRef(peeked.session?.machineProvider, {
 			sessionProviderRef: peeked.providerRef,
 			templateProviderRef: workspace?.providerRef ?? null,
 		});

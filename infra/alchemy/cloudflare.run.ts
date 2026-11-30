@@ -17,6 +17,13 @@
  * the code as one version per Worker, as the wrangler deploy did. Secrets set
  * outside Alchemy are never deleted.
  *
+ * With YTIMESY_WORKSPACE_HOST_TUNNELS=true (off by default, so the plan is
+ * otherwise unchanged) it also holds the workspace hosts' 10 Cloudflare
+ * Tunnels (one per host slot, host-<n>.ws.ytimesy.com or
+ * host-<n>.ws-dev.ytimesy.com), their DNS routes, and a Tunnel Read token
+ * the edge uses to hand a slot's connector token to the host that enrolls
+ * for it (src/server/edge/workspace-host-worker.ts).
+ *
  * Run only through scripts/infra.ts.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -24,12 +31,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { cloudflareStage, type InfraStage } from "./src/stages.ts";
 import { EDGE_COMPATIBILITY } from "./src/edge-compatibility.ts";
 import { stackState } from "./src/state.ts";
+import {
+	workspaceHostIngress,
+	workspaceHostTunnelSlots,
+	workspaceHostTunnelsEnabled,
+} from "./src/workspace-host-tunnels.ts";
 import { WEB_PLACEMENT } from "./src/web-placement.ts";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -86,6 +99,51 @@ function edgeEntry(): string {
 	return entry;
 }
 
+/**
+ * The workspace host slots' tunnels and DNS routes, and the edge's bindings
+ * for them: WORKSPACE_HOST_TUNNELS (slot, tunnel id, hostname; plain JSON)
+ * and WORKSPACE_HOST_TUNNEL_API_TOKEN (Cloudflare Tunnel Read only).
+ */
+const workspaceHostTunnels = Effect.gen(function* () {
+	const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+	const zone = Cloudflare.Zone.Zone.lookup({ name: "ytimesy.com" });
+	const slots = [];
+	const tokens: Record<string, Output.Output<Redacted.Redacted<string>>> = {};
+	for (const slot of workspaceHostTunnelSlots(stage)) {
+		const tunnel = yield* Cloudflare.Tunnel.Tunnel(`WorkspaceHostTunnel${slot.slot}`, {
+			name: slot.name,
+			ingress: workspaceHostIngress(slot.hostname),
+		}).pipe(RemovalPolicy.protect());
+		yield* Cloudflare.DNS.Record(`WorkspaceHostRoute${slot.slot}`, {
+			zoneId: zone.zoneId,
+			name: slot.hostname,
+			type: "CNAME",
+			content: Output.interpolate`${tunnel.tunnelId}.cfargotunnel.com`,
+			proxied: true,
+			comment: `ytimesy workspace host slot ${slot.slot}`,
+		}).pipe(RemovalPolicy.protect());
+		slots.push(Output.map(tunnel.tunnelId, (tunnelId) => ({ slot: slot.slot, tunnelId, hostname: slot.hostname })));
+		// The tunnel's connector token, bound for the edge to hand to the host that holds this slot.
+		// (A Tunnel Read token cannot fetch it: Cloudflare answers 401.)
+		tokens[`WORKSPACE_HOST_TUNNEL_TOKEN_${slot.slot}`] = tunnel.token;
+	}
+	const reader = yield* Cloudflare.ApiToken.AccountApiToken("WorkspaceHostTunnelRead", {
+		name: `ytimesy-workspace-host-tunnel-read-${stage}`,
+		policies: [
+			{
+				effect: "allow",
+				permissionGroups: ["Cloudflare Tunnel Read"],
+				resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+			},
+		],
+	}).pipe(RemovalPolicy.protect());
+	return {
+		WORKSPACE_HOST_TUNNELS: Output.map(Output.all(...slots), (all) => JSON.stringify({ accountId, slots: all })),
+		WORKSPACE_HOST_TUNNEL_API_TOKEN: reader.value,
+		...tokens,
+	};
+});
+
 const compatibility = { date: "2026-10-08", flags: ["nodejs_compat"] };
 const codexEgress = { type: "vpc_network", networkId: "cf1:network" } as const;
 
@@ -100,6 +158,7 @@ export default Alchemy.Stack(
 		const email = yield* Cloudflare.Email.SendEmail("Email", {
 			allowedSenderAddresses: ["noreply@ytimesy.com"],
 		});
+		const hostTunnels = workspaceHostTunnelsEnabled(process.env) ? yield* workspaceHostTunnels : {};
 
 		const edge = yield* Cloudflare.Worker("Edge", {
 			name: settings.edge,
@@ -124,6 +183,7 @@ export default Alchemy.Stack(
 				EMAIL: email,
 				ARTIFACTS: memory,
 				AI: Cloudflare.Workers.AI(),
+				...hostTunnels,
 				...secretsFor("edge"),
 			},
 		}).pipe(RemovalPolicy.protect());

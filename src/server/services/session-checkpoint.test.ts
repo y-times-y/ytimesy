@@ -242,3 +242,53 @@ it("waits a day after a workspace too large to checkpoint", async () => {
 	).rejects.toThrow("too large");
 	expect(mocks.recordFailure).toHaveBeenCalledWith("chat", "export", true);
 });
+
+it("pauses a VM it woke for the capture again, once the capture is done", async () => {
+	const order: string[] = [];
+	const pauseAgain = vi.fn(async () => {
+		order.push("pause");
+	});
+	mocks.save.mockImplementation(async () => {
+		order.push("save");
+	});
+	await captureSessionCheckpoint(
+		{ ...machines, isRunning: vi.fn(async () => false) },
+		"owner",
+		"chat",
+		undefined,
+		{ pauseAgain },
+	);
+	expect(pauseAgain).toHaveBeenCalledExactlyOnceWith(WorkspaceId("vm"));
+	expect(order).toEqual(["save", "pause"]);
+});
+
+it("leaves a VM that was already running as it is", async () => {
+	const pauseAgain = vi.fn(async () => undefined);
+	await captureSessionCheckpoint(
+		{ ...machines, isRunning: vi.fn(async () => true) },
+		"owner",
+		"chat",
+		undefined,
+		{ pauseAgain },
+	);
+	expect(pauseAgain).not.toHaveBeenCalled();
+});
+
+it("pauses a woken VM again when the capture fails, and a failed pause changes nothing", async () => {
+	vi.spyOn(console, "warn").mockImplementation(() => undefined);
+	mocks.capture.mockRejectedValueOnce(new Error("export failed"));
+	const pauseAgain = vi.fn(async () => {
+		throw new Error("pause refused");
+	});
+	await expect(
+		captureSessionCheckpoint(
+			{ ...machines, isRunning: vi.fn(async () => false) },
+			"owner",
+			"chat",
+			undefined,
+			{ pauseAgain },
+		),
+	).rejects.toThrow("export failed");
+	expect(pauseAgain).toHaveBeenCalledOnce();
+	expect(mocks.recordFailure).toHaveBeenCalledWith("chat", "export", false);
+});

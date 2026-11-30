@@ -45,6 +45,7 @@ import { forkRunningVm } from "./fork-vm";
 import {
 	logMachineFailure,
 	MACHINE_START_RETRY_DELAYS_MS,
+	type MakeRoom,
 	machineFailureDetail,
 	machineFailureKind,
 	requestIdRecordingFetch,
@@ -52,6 +53,7 @@ import {
 	spentBudgetEvidence,
 } from "./machine-failure";
 import { reportMachineRateLimit } from "./machine-rate-limit-report";
+import { makeRoomByPausingIdleChats } from "./make-room";
 import {
 	BACKGROUND_IDLE_TIMEOUT_SECONDS,
 	PRODUCT_IDLE_TIMEOUT_SECONDS,
@@ -127,7 +129,11 @@ function providerMessage(cause: unknown): string {
 
 export function createFreestyleWorkspaceMachines(
 	apiKey: string,
-	options: { signal?: AbortSignal } = {},
+	options: {
+		signal?: AbortSignal;
+		/** Frees running slots when a start meets the provider's running cap. */
+		makeRoom?: MakeRoom;
+	} = {},
 ): WorkspaceMachines {
 	// A turn's machine call (cancellableMachines) aborts its requests on Stop.
 	// Every provider call (a poll loop's included) is a span of the running
@@ -362,6 +368,7 @@ export function createFreestyleWorkspaceMachines(
 						MACHINE_START_RETRY_DELAYS_MS,
 						undefined,
 						reportMachineRateLimit,
+						makeRoom,
 					),
 				);
 				// Never throws; the turn need not wait for the bookkeeping.
@@ -684,6 +691,7 @@ export function createFreestyleWorkspaceMachines(
 					MACHINE_START_RETRY_DELAYS_MS,
 					undefined,
 					reportMachineRateLimit,
+					makeRoom,
 				);
 			} catch (cause) {
 				throw new WorkspaceProvisionError({
@@ -694,6 +702,8 @@ export function createFreestyleWorkspaceMachines(
 			}
 		},
 	};
+	const makeRoom =
+		options.makeRoom ?? makeRoomByPausingIdleChats(freestyle, machines);
 	const invokeCapability = persistentGuestCapabilityRunner(
 		machines,
 		(vm, port) => machines.exposeHttp(vm, port, guestServiceHostname(vm, port)),

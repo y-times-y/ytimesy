@@ -70,6 +70,10 @@ import { readWakeFailureStreak } from "../adapters/machine-wake-failures";
 import { purgeConversationState } from "../adapters/realtime-delivery";
 import { markFreshChatMachine } from "../adapters/setup-catch-up";
 import { replaceHelperFork } from "../adapters/subagents";
+import {
+	setThreadMachineSize,
+	threadMachineSize,
+} from "../adapters/thread-machine-size";
 import { workspaceBootSnapshotId } from "../records/tools-snapshot-store";
 import { cancelServerTurn } from "./cancel-server-turn";
 import { startEnvironmentServices } from "./environment-services";
@@ -80,6 +84,7 @@ import { forkWriterWorkspace } from "./subagent-writer";
 import { requestTemplateRebuild } from "./template-rebuild";
 import { turnSpan } from "./turn-timing";
 import type { WorkspaceMachines } from "./workspace-machines";
+import type { NewSessionMachinePlacement } from "./workspace-placement";
 
 type ResolveAgentSessionInput = {
 	readonly userId: string;
@@ -90,6 +95,8 @@ type ResolveAgentSessionInput = {
 	readonly parentSessionId?: string;
 	readonly title?: string;
 	readonly listedModelId?: string;
+	/** A new chat's machine size; stored on the chat before its machine is made. */
+	readonly machineSize?: MachineSizeId;
 	readonly task?: {
 		readonly prompt: string;
 		readonly placement: AgentTaskPlacement;
@@ -181,6 +188,13 @@ async function resolveAgentSessionRecord(
 				input.listedModelId?.trim() || inherited?.listedModelId || null,
 			task: input.task,
 		}));
+	// Before the chat's machine is made, so its first start uses the size.
+	if (!selected && input.machineSize)
+		await setThreadMachineSize(
+			input.userId,
+			session.id,
+			input.machineSize,
+		).catch(() => undefined);
 	return {
 		session,
 		workspace: {
@@ -238,6 +252,7 @@ export async function openAgentSession(input: {
 	readonly title?: string;
 	/** Opened to send this message: the chat is claimed for it in the same step. */
 	readonly firstMessage?: string;
+	readonly machineSize?: MachineSizeId;
 }) {
 	const claimTitle =
 		input.firstMessage === undefined
@@ -250,7 +265,15 @@ export async function openAgentSession(input: {
 			input.harness,
 			claimTitle,
 		);
-		if (empty) return empty;
+		if (empty) {
+			if (input.machineSize)
+				await setThreadMachineSize(
+					input.userId,
+					empty.id,
+					input.machineSize,
+				).catch(() => undefined);
+			return empty;
+		}
 	}
 	const { session } = await resolveAgentSessionRecord({
 		...input,
@@ -343,6 +366,12 @@ export async function bindAgentSessionMachine(
 		readonly parentSessionId?: string;
 		readonly title?: string;
 		readonly sourceSnapshotId?: string;
+		/**
+		 * Where a root chat with no machine yet gets one (workspace-placement.ts).
+		 * Left out, or answering null, it is copied on Freestyle as before. A
+		 * chat that has a machine keeps its provider.
+		 */
+		readonly placeNewMachine?: NewSessionMachinePlacement;
 	},
 ) {
 	// The project's network policy is read beside the machine's binding.
@@ -391,6 +420,38 @@ export async function bindAgentSessionMachine(
 				replacedProviderRef: null,
 			};
 		}
+	}
+	const machineSize = selectedSession.providerRef
+		? undefined
+		: ((await threadMachineSize(input.userId, selectedSession.id)) ??
+			(await projectMachineSize(input.userId, input.projectId)));
+	const placeNewMachine = input.placeNewMachine;
+	if (
+		placeNewMachine &&
+		!selectedSession.providerRef &&
+		!selectedSession.parentSessionId &&
+		!input.sourceSnapshotId &&
+		(await hasFullInternet(policy))
+	) {
+		const placed = await turnSpan("bind:placement", () =>
+			placeNewMachine({
+				id: selectedSession.id,
+				userId: input.userId,
+				projectId: input.projectId,
+				machineSize,
+			}),
+		);
+		if (placed)
+			return {
+				session: {
+					...selectedSession,
+					providerRef: placed.providerRef,
+					machineProvider: "ec2" as const,
+				},
+				providerRef: placed.providerRef,
+				replaced: false,
+				replacedProviderRef: null,
+			};
 	}
 	const templateSnapshotId =
 		input.sourceSnapshotId ?? workspace.templateSnapshotId;
@@ -455,9 +516,7 @@ export async function bindAgentSessionMachine(
 						workspaceId: workspace.id,
 						sessionId: session.id,
 					}).then(() => undefined),
-		machineSize: selectedSession.providerRef
-			? undefined
-			: await projectMachineSize(input.userId, input.projectId),
+		machineSize,
 		templateProviderRef: input.sourceSnapshotId ? null : workspace.providerRef,
 		saveTemplateSnapshot: (snapshotId) =>
 			saveTemplateSnapshot(workspace.id, snapshotId).then(() => undefined),
@@ -513,6 +572,14 @@ export async function bindAgentSessionMachine(
  * Every chat machine (writer forks included) gets the project's internet
  * access before its turn runs, so a settings change lands at the next turn.
  */
+/** An EC2 workspace has only open internet: a restricted project stays on Freestyle. */
+async function hasFullInternet(
+	policy: ReturnType<typeof projectNetworkPolicy> | undefined,
+) {
+	if (!policy) return true;
+	return (await policy.catch(() => null))?.mode === "full";
+}
+
 async function applyProjectNetworkPolicy(
 	machines: WorkspaceMachines,
 	policy: ReturnType<typeof projectNetworkPolicy> | undefined,
