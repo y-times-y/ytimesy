@@ -140,6 +140,13 @@ try {
 				...(process.env.YTIMESY_INFRA_ADOPT
 					? { YTIMESY_INFRA_ADOPT: process.env.YTIMESY_INFRA_ADOPT }
 					: {}),
+				// The workspace hosts' Cloudflare Tunnels (infra/alchemy/src/workspace-host-tunnels.ts): off unless "true".
+				...(process.env.YTIMESY_WORKSPACE_HOST_TUNNELS
+					? {
+							YTIMESY_WORKSPACE_HOST_TUNNELS:
+								process.env.YTIMESY_WORKSPACE_HOST_TUNNELS,
+						}
+					: {}),
 				...(overlay ? { YTIMESY_PRODUCTION_OVERLAY: overlay } : {}),
 			},
 		},
