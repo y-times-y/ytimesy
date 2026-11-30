@@ -4,6 +4,7 @@ import {
 	CHECK_EVERY_MS,
 	FIRST_CHECK_DELAY_MS,
 	startUpdates,
+	UPDATE_FEEDS,
 	type UpdateState,
 	updateMenuLabel,
 	updatesEnabled,
@@ -15,6 +16,7 @@ function fakeUpdater() {
 		autoDownload: false,
 		autoInstallOnAppQuit: false,
 		allowPrerelease: true,
+		allowDowngrade: false,
 		setFeedURL: vi.fn(),
 		checkForUpdates: vi.fn(async () => {
 			emitter.emit("checking-for-update");
@@ -65,6 +67,12 @@ it("checks after launch and every few hours, downloads, and installs only when a
 	});
 	expect(updater.autoDownload).toBe(true);
 	expect(updater.autoInstallOnAppQuit).toBe(true);
+	// The stable feed, authoritative (a rollback downgrades).
+	expect(updater.allowDowngrade).toBe(true);
+	expect(updater.setFeedURL).toHaveBeenCalledWith({
+		provider: "generic",
+		url: UPDATE_FEEDS.stable,
+	});
 	expect(updater.checkForUpdates).not.toHaveBeenCalled();
 	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
@@ -95,6 +103,28 @@ it("says so when an update fails, and checks again from the menu", () => {
 	expect(report).toHaveBeenCalledWith("update_failed");
 	expect(updateMenuLabel(updates.state())).toBe("Check for Updates…");
 	updates.menuAction();
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.useRealTimers();
+});
+
+it("moves to another channel's feed and checks it at once", () => {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const updates = startUpdates({
+		updater: updater as never,
+		channel: "beta",
+		onState: () => {},
+		report: vi.fn(),
+	});
+	expect(updater.setFeedURL).toHaveBeenLastCalledWith({
+		provider: "generic",
+		url: UPDATE_FEEDS.beta,
+	});
+	updates.setChannel("stable");
+	expect(updater.setFeedURL).toHaveBeenLastCalledWith({
+		provider: "generic",
+		url: UPDATE_FEEDS.stable,
+	});
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
 	vi.useRealTimers();
 });

@@ -59,7 +59,19 @@ import {
 } from "./preferences.ts";
 import { fixShellPath } from "./shell-path.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
-import { startUpdates, updateMenuLabel, updatesEnabled } from "./updates.ts";
+import {
+	failingVersion,
+	HEALTHY_AFTER_MS,
+	recordHealthy,
+	recordStart,
+	releasePage,
+} from "./update-health.ts";
+import {
+	startUpdates,
+	type UpdateChannel,
+	updateMenuLabel,
+	updatesEnabled,
+} from "./updates.ts";
 import {
 	fitToWorkArea,
 	keepOnScreen,
@@ -396,9 +408,9 @@ async function maybeFirstRun(window: BrowserWindow) {
 		return;
 	}
 	if (url.origin !== APP_ORIGIN) return;
-	// Not on the sign-in, sign-up and onboarding pages: signed in and set up.
-	if (/^\/(auth|onboarding)(\/|$)/.test(url.pathname)) return;
-	if (url.pathname !== "/" && !url.pathname.startsWith("/projects")) return;
+	// Only on the plain home page: never instead of a page the person was
+	// going to (a sign-in's return path, a link), nor during onboarding.
+	if (url.pathname !== "/" || url.search) return;
 	setPreferences({ firstRunDone: true });
 	void window.loadURL(new URL("/?settings=computer", APP_ORIGIN).toString());
 }
@@ -790,6 +802,21 @@ function buildMenu() {
 		{
 			role: "help",
 			submenu: [
+				...(updates
+					? [
+							{
+								label: "Updates",
+								submenu: (["stable", "beta"] as const).map((channel) => ({
+									label:
+										channel === "stable" ? "Stable" : "Beta (early versions)",
+									type: "radio" as const,
+									checked: preferences.updateChannel === channel,
+									click: () => changeUpdateChannel(channel),
+								})),
+							},
+							{ type: "separator" as const },
+						]
+					: []),
 				{
 					label: "ytimesy Website",
 					click: () => void shell.openExternal(APP_ORIGIN),
@@ -857,6 +884,46 @@ app.on("before-quit", (event) => {
 	quitting = true;
 	local?.stop();
 });
+
+function changeUpdateChannel(channel: UpdateChannel) {
+	if (preferences.updateChannel === channel) return;
+	setPreferences({ updateChannel: channel });
+	updates?.setChannel(channel);
+}
+
+/**
+ * Rollback (update-health.ts): this start is counted, a start that stays up
+ * a minute marks the version good, and a version that keeps failing to start
+ * checks the feed at once (a rolled-back channel goes back by itself) and
+ * offers the last good version's installer.
+ */
+function guardUpdateHealth() {
+	const health = recordStart(USER_DATA, APP_VERSION);
+	setTimeout(() => {
+		const working = BrowserWindow.getAllWindows().some(
+			(window) => !window.webContents.isCrashed(),
+		);
+		if (working) recordHealthy(USER_DATA, APP_VERSION);
+	}, HEALTHY_AFTER_MS).unref();
+	const failing = failingVersion(health);
+	if (!failing) return;
+	reportAppEvent("update_failed");
+	updates?.checkNow();
+	void dialog
+		.showMessageBox({
+			type: "warning",
+			message: `ytimesy ${failing.failing} isn't starting properly`,
+			detail: `The version before it (${failing.lastGood}) worked on this computer. ytimesy is looking for a fixed version now; you can also download ${failing.lastGood} again.`,
+			buttons: [`Download ${failing.lastGood}`, "Keep This Version"],
+			defaultId: 0,
+			cancelId: 1,
+			noLink: true,
+		})
+		.then(({ response }) => {
+			if (response === 0)
+				void shell.openExternal(releasePage(failing.lastGood));
+		});
+}
 
 function changeLaunchAtLogin(enabled: boolean) {
 	try {
@@ -973,6 +1040,7 @@ void app.whenReady().then(() => {
 	)
 		updates = startUpdates({
 			updater: autoUpdater,
+			channel: preferences.updateChannel,
 			onState: () => refreshChrome(),
 			report: reportAppEvent,
 			// Another feed (a staging channel; the update test).
@@ -982,6 +1050,7 @@ void app.whenReady().then(() => {
 		});
 	buildMenu();
 	createTray();
+	if (app.isPackaged) guardUpdateHealth();
 	const link =
 		pendingLink ??
 		process.argv.find((value) => value.startsWith(`${PROTOCOL}:`));
