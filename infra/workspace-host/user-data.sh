@@ -105,6 +105,8 @@ ExecStartPre=+/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j DROP 2>/
 # Enroll (a slot, its tunnel, the agent) as root, on every start.
 ExecStartPre=+/usr/bin/node $ENROLL_DIR/infra/workspace-host/enroll.mjs
 ExecStart=/usr/bin/node $APP_DIR/infra/workspace-host/server.mjs
+# Enrolling downloads the agent and installs the tunnel; the 90 s default kills it mid-way, forever.
+TimeoutStartSec=900
 # SIGTERM to the agent only: it checkpoints through docker CLI children that
 # must outlive the signal. EC2 gives about two minutes after a spot notice.
 KillMode=mixed
