@@ -51,13 +51,11 @@ export function chatWindowMs(chatBytes: number) {
 }
 
 /**
- * What a write cost the database a moment ago bounds the next one: one
- * write per DUTY_FACTOR times its own duration, so a turn spends at most
- * about 1/DUTY_FACTOR of a database connection on progress however big its
- * chat is or however slow the database is right now. A slow database (the
- * 2026-11-29 overload: 280-540 ms writes, CPU at 95%) therefore gets fewer
- * writes, not more; with many turns at once the total stays bounded by the
- * number of turns over DUTY_FACTOR. Fast writes keep the cadences above.
+ * The stream window grows with smoothed write duration, up to 30 seconds.
+ * This can reduce progress writes when the database slows; it does not bound
+ * total load across turns, and immediate lifecycle writes bypass the window.
+ * On turn boxes the measured write can be an enqueue rather than the actual
+ * database write, so its duration does not reflect database latency.
  */
 const DUTY_FACTOR = 20;
 const DUTY_MAX_WINDOW_MS = 30_000;
