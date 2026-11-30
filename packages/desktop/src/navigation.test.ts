@@ -74,6 +74,18 @@ describe("classifyNavigation", () => {
 	});
 });
 
+describe("deep links", () => {
+	it("open home and project pages only", () => {
+		expect(
+			deepLinkTarget("ytimesy://open/api/auth/desktop/exchange", APP),
+		).toBeNull();
+		expect(deepLinkTarget("ytimesy://open/auth/sign-in", APP)).toBeNull();
+		expect(deepLinkTarget("ytimesy://open/projects/p1", APP)).toBe(
+			"https://ytimesy.com/projects/p1",
+		);
+	});
+});
+
 describe("appOriginFrom", () => {
 	it("takes https anywhere and http only on this machine", () => {
 		expect(appOriginFrom("https://preview.ytimesy.com/path")).toBe(
