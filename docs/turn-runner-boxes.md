@@ -767,15 +767,21 @@ object).
   pinned one), mints the run's grant (marked `relay: "box"`), and reads/writes
   the chat's Claude session record, transcripts and plan status. A reader
   chat never gets a runner whatever the box says.
-- **MCP relay** (`claude-relay.ts`): the run's CLI calls
-  `/claude-code/mcp` as before. For a box grant the edge Worker holds the
-  request (stateless, no duration) and opens a hibernatable socket to the
-  chat's object; the object stores the call and pushes it over the box's own
-  turn socket (`claude-call`), resending until the box acks. The box queues it
-  in its local bridge and takes it at once; its `claude-reply` goes back to
-  the call's socket. The box publishes the run's tool list (`claude-tools`)
-  for `tools/list`. The box client reopens its socket while a Claude step
-  listens, and replays answers written while it was down.
+- **MCP relay** (`claude-relay.ts`, no Durable Object, 2026-11-30): the run's
+  CLI calls `/claude-code/mcp` as before. For a box grant the edge Worker
+  inserts a `claude_call` row (idempotent by call id) and polls it for the
+  reply (250 ms at first, slower for a long tool; a Worker's wall time is not
+  billed). The Worker end of the box's one turn socket (`turn-box-socket.ts`)
+  starts reading the turn's unacked rows once the box says anything about
+  Claude (a `claude-ack` of no call is its hello) and sends each as
+  `claude-call`, again every 5 s until the box acks. The box runs each id
+  once; its `claude-ack`, `claude-reply` and `claude-tools` (the run's tool
+  list, for `tools/list`) are written to Postgres (`claude_call`,
+  `claude_call_tools`). A reply that lands after its request is gone stays in
+  the row. The box client reopens its one socket while a Claude step listens,
+  says hello again and replays answers written while it was down. A call is
+  given up 60 s past its timeout and grace; rows older than 3 h and tool
+  lists older than 24 h are deleted on insert.
 - **No feed, no park on a box:** polls wait on the runner for new output (up
   to 20 s, at most one a second while Claude streams), so a quiet run costs
   one edge request per ~20 s and the object nothing.
@@ -783,7 +789,8 @@ object).
   box bundle, then the switch.
 - Tests: `claude-relay.test.ts`, `turn-box-claude-port.test.ts`,
   `box-claude-turn-e2e.test.ts` (whole turn through the real routes and relay,
-  including a socket dropped before the call).
+  including a socket dropped before the call), `claude-relay.test.ts` (PGlite
+  with the real migration).
 - **Hand-off to the object** (`handToObject`, 2026-11-22): a claimed turn
   whose history is over 8 MB (`TURN_BOX_HANDOFF_HISTORY_BYTES`; the box limit
   is 16 MB), or whose VM cannot redact the account's runtime secrets itself
@@ -862,7 +869,7 @@ progress write, last renewal) before calling a thread stuck (docs/y.md,
   renewal is retried for up to 120 s of the 180 s lease
   (`TURN_COORDINATION_GRACE_MS`; the lease is in the object's storage),
   the box's socket falls back to HTTP and reconnects, and a relayed Claude
-  call reconnects for the same call (the object keeps an answer meanwhile).
+  call is read again from its row (an answer meanwhile is kept there).
 - **A Claude turn's MCP calls through its chat object** (2026-11-23): an
   object reset (a deploy, or its isolate out of memory) failed every MCP
   POST it held, and the edge answered an empty 503, which Claude Code shows
@@ -871,8 +878,7 @@ progress write, last renewal) before calling a thread stuck (docs/y.md,
   (`claude-code-mcp-retry.ts`: protocol messages, read-only tools, and
   `start_thread`/`message_thread` deduped by their send key, but not
   interrupt). Anything else gets an MCP answer naming the hop and the cause.
-  A relayed call's socket that cannot open is reopened for the same call id.
-- **Box program updates** need no instance refresh: `scripts/publish-turn-box.ts`
+  - **Box program updates** need no instance refresh: `scripts/publish-turn-box.ts`
   is the deploy. Every registration answers with the published version
   (`latestVersion`, read from the manifest at most once a minute per edge
   isolate); a box on another version takes no new turns, finishes the ones

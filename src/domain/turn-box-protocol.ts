@@ -54,8 +54,6 @@ export const TURN_BOX_PROGRESS_EVERY_MS = 500;
  * answer carries Stop, so Stop reaches the box within this long.
  */
 export const TURN_BOX_RENEW_EVERY_MS = 5_000;
-/** The socket's query value for a Claude Code turn's relay socket, which still ends in the chat's Durable Object (claude-relay.ts). */
-export const TURN_BOX_RELAY_QUERY = "relay=claude";
 
 // Messages and items are validated by the server's own writers; here only
 // their shape (arrays of objects) and size are fixed.

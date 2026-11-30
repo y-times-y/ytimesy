@@ -2,19 +2,18 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { McpCallResult } from "../../domain/claude-code-mcp";
 import { claudeCodeTurnRevision } from "../../domain/claude-code-route";
-import {
-	edgeSocketMessage,
-	TURN_BOX_RELAY_QUERY,
-} from "../../domain/turn-box-protocol";
+import { edgeSocketMessage } from "../../domain/turn-box-protocol";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import {
-	ClaudeRelay,
-	claudeRelayCallTag,
+	type ClaudeCallBoxSide,
+	type ClaudeCallHold,
 	isClaudeRelayBoxMessage,
+	pumpClaudeCalls,
+	recordClaudeBoxMessage,
 	relayClaudeCall,
 	relayedClaudeTools,
 } from "../edge/claude-relay";
@@ -24,10 +23,10 @@ import { fakeEdge } from "../edge/turn-box-fake-edge";
  * A Claude Code turn whose step runs on a turn runner box
  * (docs/turn-runner-boxes.md, "Claude Code on a box"): the real `runApiTurn`
  * through `runTurnRunnerBox`, the fake edge (the real routes over an
- * in-memory turn table), the chat object's real relay (claude-relay.ts) on
- * an in-memory SQLite, and a fake Claude runner box behind the edge's
+ * in-memory turn table), the relay's real Worker logic (claude-relay.ts) over
+ * an in-memory call table, and a fake Claude runner box behind the edge's
  * `claude` port. The run's MCP call goes the production way: an edge request
- * held while the object relays it over the box's socket, the box running the
+ * held while the box's socket sends it (no Durable Object), the box running the
  * tool against the chat's VM and answering back. The box has no database.
  */
 const dbCalls = vi.hoisted(() => ({ stacks: [] as string[] }));
@@ -55,21 +54,6 @@ const CLEAN_ENV = {
 const RUNNER = "https://runner-a.test";
 const HOME = "/home/runner";
 const CLAUDE_SESSION = "33333333-3333-4333-8333-333333333333";
-
-function sql() {
-	const db = new DatabaseSync(":memory:");
-	return {
-		exec(query: string, ...bindings: (string | number | null)[]) {
-			const statement = db.prepare(query);
-			if (/^\s*select/i.test(query)) {
-				const rows = statement.all(...bindings);
-				return { toArray: () => rows.map((row) => ({ ...row })) };
-			}
-			statement.run(...bindings);
-			return { toArray: () => [] };
-		},
-	};
-}
 
 /**
  * The Claude runner box, as the edge's signed /exec, /write and /read reach
@@ -209,77 +193,102 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 	edge.queue.push({ ...edge.row });
 	const turnId = edge.row.id;
 
-	// The chat's Durable Object: its relay, the box's socket, the calls' sockets.
-	const boxSockets: { send(data: string): void; close(): void }[] = [];
-	const callSockets = new Map<
-		string,
-		{ send(data: string): void; close(): void }
-	>();
-	const relay = new ClaudeRelay(sql(), {
-		box: () => boxSockets,
-		call: (id) => {
-			const socket = callSockets.get(claudeRelayCallTag(id));
-			return socket ? [socket] : [];
+	// The relay's rows (claude_call) and the box's one socket, which ends in
+	// the edge Worker (turn-box-socket.ts): the real pump and recorder.
+	const ids = { turnId, sessionId: edge.row.session_id };
+	type Call = {
+		frame: Record<string, unknown>;
+		sentAt: number;
+		acked: boolean;
+		reply: McpCallResult | null;
+	};
+	const calls = new Map<string, Call>();
+	let listedTools: unknown[] | null = null;
+	const table: ClaudeCallHold & ClaudeCallBoxSide = {
+		insert: async (_ids, id, frame) => {
+			if (!calls.has(id))
+				calls.set(id, { frame, sentAt: 0, acked: false, reply: null });
 		},
-	});
+		reply: async (_ids, id) => calls.get(id)?.reply ?? null,
+		abandon: async (_ids, id) => {
+			if (!calls.get(id)?.acked) calls.delete(id);
+		},
+		finish: async (_ids, id) => {
+			calls.delete(id);
+		},
+		take: async (_ids, { force, resendMs }) => {
+			const at = Date.now();
+			const due: Record<string, unknown>[] = [];
+			for (const call of calls.values())
+				if (
+					!call.acked &&
+					!call.reply &&
+					(force || call.sentAt <= at - resendMs)
+				) {
+					call.sentAt = at;
+					due.push(call.frame);
+				}
+			return due;
+		},
+		ack: async (_ids, callIds) => {
+			for (const id of callIds) {
+				const call = calls.get(id);
+				if (call) call.acked = true;
+			}
+		},
+		storeReply: async (_ids, id, reply) => {
+			const call = calls.get(id);
+			if (call && !call.reply) call.reply = reply;
+		},
+		storeTools: async (_ids, definitions) => {
+			listedTools = [...definitions];
+		},
+	};
+	const quick = (ms: number) =>
+		new Promise<void>((resolve) => setTimeout(resolve, Math.min(ms, 5)));
 	const objectMessages: string[] = [];
 	let dropped = false;
 	let sockets = 0;
-	// The box's progress socket ends in the edge Worker (acked there); only
-	// its `?relay=claude` socket ends in the chat's object, as modelled here.
-	const boxSocket = async (url: string): Promise<BoxSocket> => {
-		const viaObject = new URL(url).search === `?${TURN_BOX_RELAY_QUERY}`;
-		if (!viaObject) {
-			const handlers: ((data: string) => void)[] = [];
-			return {
-				send: (data) =>
-					queueMicrotask(() => {
-						const { seq } = JSON.parse(data) as { seq?: number };
-						for (const handler of handlers)
-							handler(JSON.stringify({ t: "ack", seq: seq ?? 0, ok: true }));
-					}),
-				close: () => {},
-				onMessage: (handler) => handlers.push(handler),
-				onClose: () => {},
-			};
-		}
+	const boxSocket = async (): Promise<BoxSocket> => {
 		sockets += 1;
 		const messages: ((data: string) => void)[] = [];
 		const closes: (() => void)[] = [];
+		let closed = false;
+		let pumping = false;
 		const toBox = {
 			send: (data: string) =>
 				queueMicrotask(() => {
-					for (const handler of messages) handler(data);
+					if (!closed) for (const handler of messages) handler(data);
 				}),
-			close: () => {
-				for (const handler of closes) handler();
-			},
 		};
-		boxSockets.push(toBox);
-		queueMicrotask(() => relay.deliver(turnId, true));
 		return {
 			send: (data) => {
 				objectMessages.push(data);
-				const parsed = JSON.parse(data) as {
-					t: string;
-					seq?: number;
-					definitions?: unknown[];
-					ids?: string[];
-					id?: string;
-					reply?: { text: string; isError: boolean };
-				};
-				relay.deliver(turnId);
-				if (isClaudeRelayBoxMessage(parsed)) {
-					if (parsed.t === "claude-tools") {
-						relay.tools(turnId, parsed.definitions ?? []);
-						// The socket drops (a deploy, a network blip) before the call.
-						if (options.dropSocketAfterTools && !dropped) {
-							dropped = true;
-							boxSockets.splice(boxSockets.indexOf(toBox), 1);
-							queueMicrotask(() => toBox.close());
-						}
-					} else if (parsed.t === "claude-ack") relay.ack(parsed.ids ?? []);
-					else if (parsed.reply) relay.reply(parsed.id ?? "", parsed.reply);
+				const parsed = JSON.parse(data) as { t: string; seq?: number };
+				if (isClaudeRelayBoxMessage(parsed as never)) {
+					void recordClaudeBoxMessage(table, ids, parsed as never).then(() => {
+						if (pumping) return;
+						pumping = true;
+						void pumpClaudeCalls(
+							table,
+							ids,
+							toBox,
+							{ closed: () => closed, lastActivityAt: () => Date.now() },
+							{ pause: quick },
+						);
+					});
+					// The socket drops (a deploy, a network blip) before the call.
+					if (
+						parsed.t === "claude-tools" &&
+						options.dropSocketAfterTools &&
+						!dropped
+					) {
+						dropped = true;
+						closed = true;
+						queueMicrotask(() => {
+							for (const handler of closes) handler();
+						});
+					}
 					return;
 				}
 				toBox.send(
@@ -293,39 +302,11 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 				);
 			},
 			close: () => {
-				boxSockets.splice(boxSockets.indexOf(toBox), 1);
+				closed = true;
 			},
 			onMessage: (handler) => messages.push(handler),
 			onClose: (handler) => closes.push(handler),
 		};
-	};
-	/** What the edge Worker does with the run's MCP request: hold it, relay through the object. */
-	const chat = {
-		fetch: async (request: Request) => {
-			const id = new URL(request.url).searchParams.get("id") ?? "";
-			type Listener = (event: { data?: unknown }) => void;
-			const listeners = { message: [] as Listener[], close: [] as Listener[] };
-			callSockets.set(claudeRelayCallTag(id), {
-				send: (data) =>
-					queueMicrotask(() => {
-						for (const listener of listeners.message) listener({ data });
-					}),
-				close: () => {},
-			});
-			const worker = {
-				accept() {},
-				addEventListener(type: "message" | "close", listener: Listener) {
-					listeners[type].push(listener);
-				},
-				send: (data: string) =>
-					queueMicrotask(() => relay.call(turnId, id, JSON.parse(data))),
-				close: () => {
-					relay.callClosed(id);
-					callSockets.delete(claudeRelayCallTag(id));
-				},
-			};
-			return { status: 101, webSocket: worker } as unknown as Response;
-		},
 	};
 
 	// The Claude runner box and the `claude` process on it.
@@ -339,8 +320,9 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 			session_id: CLAUDE_SESSION,
 			mcp_servers: [{ name: "ytimesy", status: "connected" }],
 		});
-		const listed = await relayedClaudeTools(async () =>
-			relay.listedTools(turnId),
+		const listed = await relayedClaudeTools(
+			async () => listedTools as never,
+			quick,
 		);
 		mcp.tools = listed.map((tool) => tool.name);
 		const tool = "bash";
@@ -360,13 +342,18 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 				],
 			},
 		});
-		mcp.reply = await relayClaudeCall(chat, "Bearer grant", {
-			name: tool,
-			args,
-			invocationId: "toolu_1",
-			timeoutMs: 60_000,
-			graceMs: 0,
-		});
+		mcp.reply = await relayClaudeCall(
+			table,
+			ids,
+			{
+				name: tool,
+				args,
+				invocationId: "toolu_1",
+				timeoutMs: 60_000,
+				graceMs: 0,
+			},
+			{ pause: quick },
+		);
 		runner.emit(
 			{
 				type: "user",

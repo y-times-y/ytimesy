@@ -489,3 +489,100 @@ describe("turn box client against the edge", () => {
 		}
 	});
 });
+
+describe("a Claude Code turn's tool relay on the box's one socket", () => {
+	const CALL = JSON.stringify({
+		t: "claude-call",
+		id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		name: "read",
+		args: {},
+		timeoutMs: 1000,
+		graceMs: 0,
+	});
+
+	async function box() {
+		const edge = await fakeEdge();
+		edge.queue.push({ ...edge.row });
+		const opened: {
+			url: string;
+			sent: string[];
+			receive: (data: string) => void;
+			drop: () => void;
+		}[] = [];
+		const client = new TurnBoxEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.identity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+			socket: async (url) => {
+				const handlers: ((data: string) => void)[] = [];
+				const closes: (() => void)[] = [];
+				const sent: string[] = [];
+				opened.push({
+					url,
+					sent,
+					receive: (data) => {
+						for (const handler of handlers) handler(data);
+					},
+					drop: () => {
+						for (const handler of closes) handler();
+					},
+				});
+				return {
+					send: (data) => sent.push(data),
+					close: () => undefined,
+					onMessage: (handler) => handlers.push(handler),
+					onClose: (handler) => closes.push(handler),
+				};
+			},
+		});
+		const session = await client.claim();
+		if (!session) throw new Error("no turn claimed");
+		return { session, opened };
+	}
+	const frames = (sent: string[]) =>
+		sent.map((text) => JSON.parse(text) as { t: string; id?: string });
+
+	it("uses the turn's one socket (no second one), says hello, acks a call and answers it there", async () => {
+		const { session, opened } = await box();
+		await session.openSocket();
+		session.claudeRelay(async () => ({ text: "done", isError: false }));
+		session.publishClaudeTools([{ name: "read" }]);
+		expect(opened).toHaveLength(1);
+		expect(opened[0]?.url).toBe("https://edge.test/box/v1/socket");
+		opened[0]?.receive(CALL);
+		await vi.waitFor(() =>
+			expect(frames(opened[0]?.sent ?? []).map((frame) => frame.t)).toContain(
+				"claude-reply",
+			),
+		);
+		const sent = frames(opened[0]?.sent ?? []);
+		expect(sent.map((frame) => frame.t)).toEqual([
+			"claude-ack",
+			"claude-tools",
+			"claude-ack",
+			"claude-reply",
+		]);
+		// The first ack is the hello (no call): it tells the edge to send calls.
+		expect((sent[0] as unknown as { ids: string[] }).ids).toEqual([]);
+	});
+
+	it("opens that socket again when it drops and says hello with its tools", async () => {
+		const { session, opened } = await box();
+		await session.openSocket();
+		session.claudeRelay(async () => ({ text: "done", isError: false }));
+		session.publishClaudeTools([{ name: "read" }]);
+		vi.useFakeTimers();
+		try {
+			opened[0]?.drop();
+			await vi.advanceTimersByTimeAsync(1_100);
+			expect(opened).toHaveLength(2);
+			expect(frames(opened[1]?.sent ?? []).map((frame) => frame.t)).toEqual([
+				"claude-ack",
+				"claude-tools",
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
