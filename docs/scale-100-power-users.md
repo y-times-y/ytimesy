@@ -93,3 +93,27 @@ Each has an exit criterion. Work in order; W0 and W1 can overlap.
 - Each workstream reports numbers before the next starts.
 - Revisit this plan when the W0 baseline exists; the numbers above are an upper
   bound from an incident week.
+
+## Update 2026-11-30 (evening): where the turn time actually is
+
+Settled turns in the previous two days, by where they ran (read-only `api_turn`):
+
+| Where the turn ran | Turns | Turn-hours |
+|---|---|---|
+| Claude Code on a runner box (executor node) | 428 | 30.4 |
+| Claude Code controlled from the chat Durable Object | 522 | 22.8 |
+| API, Codex or Grok on a turn runner box | 40 | 2.2 |
+
+About 96% of turn time is Claude Code. A chat object costs about 470 to 600 GB-s per
+turn-hour (one object awake all hour), which matches the 12,500 to 15,800 GB-s a day
+measured for chat objects. So:
+
+- Deployed so far: box turns off the object (API, Codex, Grok: 2.2 of about 55 turn-hours),
+  viewers read Postgres, background jobs run in Workers from a table. Expected effect:
+  about 28,000 GB-s a day to about 18,000 (jobs account for about 10,000); the chat
+  objects barely move because Claude Code turns still hold them.
+- The next target is Claude Code turns: the tool relay (`?relay=claude` socket,
+  CLAUDE_CODE_MCP_PATH), the runner feed (beat 20 s, live 1 s), parked-turn renewals,
+  and the object's own loop for executor "durable-object" Claude turns. Goal: no chat
+  object awake during a Claude Code turn.
+- Lesson: size the target by turn-hours per kind before building, not by one chat.
