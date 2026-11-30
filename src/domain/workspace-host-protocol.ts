@@ -70,6 +70,28 @@ export function workspaceHostTunnels(
 	}
 }
 
+/** The edge binding that holds one slot's tunnel connector token (a secret written by cloudflare.run.ts). */
+export function tunnelTokenBindingName(slot: number) {
+	return `WORKSPACE_HOST_TUNNEL_TOKEN_${slot}`;
+}
+
+/**
+ * The connector token of a slot's tunnel, from that slot's own binding. The
+ * edge holds no Cloudflare API token: a Tunnel Read token cannot fetch a
+ * connector token (401), and one that could would also be able to change
+ * tunnels. Null for an unknown tunnel or a missing or blank binding.
+ */
+export function workspaceHostTunnelToken(
+	env: Readonly<Record<string, unknown>>,
+	slots: readonly { readonly slot: number; readonly tunnelId: string }[],
+	tunnelId: string,
+): string | null {
+	const slot = slots.find((candidate) => candidate.tunnelId === tunnelId)?.slot;
+	if (slot === undefined) return null;
+	const token = env[tunnelTokenBindingName(slot)];
+	return typeof token === "string" && token.trim() ? token : null;
+}
+
 export function isWorkspaceHostEdgePath(path: string) {
 	return (
 		path === WORKSPACE_HOST_API_PREFIX ||
