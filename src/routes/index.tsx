@@ -77,6 +77,7 @@ function HomePage() {
 	const {
 		session,
 		signedIn,
+		desktop,
 		userId,
 		projects,
 		chats,
@@ -110,7 +111,7 @@ function HomePage() {
 	// privacy choice are asked for where they are needed: the composer's project
 	// picker, a send that has no model, and the privacy card below.
 	return (
-		<IdentityGate initialSignedIn={signedIn} signedOut={<LandingPage />}>
+		<IdentityGate initialSignedIn={signedIn} signedOut={desktop ? undefined : <LandingPage />}>
 			{/* Accounts that never set training consent see its card once. */}
 			<TrainingConsentPrompt />
 			{openChatView instanceof Promise ? (

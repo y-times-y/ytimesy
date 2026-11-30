@@ -1032,7 +1032,7 @@ function refreshChrome() {
 
 let local: ReturnType<typeof startLocalChats> | null = null;
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
 	// A monitor unplugged or rescaled: every window stays reachable.
 	const recheck = () => {
 		for (const window of BrowserWindow.getAllWindows())
@@ -1095,6 +1095,15 @@ void app.whenReady().then(() => {
 	const target = link ? deepLinkTarget(link, APP_ORIGIN) : null;
 	// Started at login: the page loads (notifications, local chats) behind
 	// the tray icon, and shows when the person opens it.
+	// Development only (scripts/desktop-dev.ts): start signed in on a local
+	// web app. Never in an installed build.
+	const devSession = process.env.YTIMESY_DEV_SESSION_COOKIE;
+	if (!app.isPackaged && devSession)
+		await session.defaultSession.cookies.set({
+			url: APP_ORIGIN,
+			name: "better-auth.session_token",
+			value: devSession,
+		});
 	createWindow(target ?? APP_ORIGIN, !HIDDEN_START || tray === null);
 });
 

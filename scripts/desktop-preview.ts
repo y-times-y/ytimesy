@@ -39,6 +39,8 @@ const { values } = parseArgs({
 		hold: { type: "boolean", default: false },
 		/** Only sign in and open the app: for a person to try it (implies --hold). */
 		try: { type: "boolean", default: false },
+		/** Open the app signed in, to use it (no Playwright). */
+		dev: { type: "boolean", default: false },
 	},
 });
 const root = resolve(import.meta.dirname, "..");
@@ -444,8 +446,46 @@ server = await startWorker(
 console.log(`Web app: ${origin}`);
 
 const desktop = join(root, "packages", "desktop");
+if (values.dev) {
+	// Just use the app: signed in on this local web app, no test harness.
+	const electron =
+		process.platform === "darwin"
+			? join(
+					desktop,
+					"node_modules",
+					"electron",
+					"dist",
+					"Electron.app",
+					"Contents",
+					"MacOS",
+					"Electron",
+				)
+			: join(desktop, "node_modules", "electron", "dist", "electron");
+	const child = spawn(electron, [desktop, `--app-url=${origin}`], {
+		stdio: "inherit",
+		env: { ...process.env, YTIMESY_DEV_SESSION_COOKIE: cookie },
+	});
+	child.on("close", () => {
+		server?.kill();
+		process.exit(0);
+	});
+	console.log("The app is open and signed in. Close it to stop everything.");
+	await new Promise(() => undefined);
+}
 const app = await _electron.launch({
-	executablePath: join(desktop, "node_modules", "electron", "dist", "electron"),
+	executablePath:
+		process.platform === "darwin"
+			? join(
+					desktop,
+					"node_modules",
+					"electron",
+					"dist",
+					"Electron.app",
+					"Contents",
+					"MacOS",
+					"Electron",
+				)
+			: join(desktop, "node_modules", "electron", "dist", "electron"),
 	args: [desktop, `--app-url=${origin}`, "--no-sandbox"],
 	env: {
 		// A user's app: the product's harness variant (helpers on), not this
@@ -729,7 +769,9 @@ await step("helper", async () => {
 			 from agent_session s where s.parent_session_id=$1`,
 			[lead],
 		);
-		console.log(`item children ${JSON.stringify(children.rows).slice(0, 1500)}`);
+		console.log(
+			`item children ${JSON.stringify(children.rows).slice(0, 1500)}`,
+		);
 	}
 	const child = event
 		? (
@@ -798,15 +840,16 @@ await step("helper", async () => {
 	// service to show it live, so its answer is read back, then the chat reloaded.
 	let woke = false;
 	for (let tries = 0; tries < 120 && !woke; tries++) {
-		woke = (
-			await database().query<{ found: boolean }>(
-				`select coalesce(s.items::text, '') like '%The helper''s notes are ready.%'
+		woke =
+			(
+				await database().query<{ found: boolean }>(
+					`select coalesce(s.items::text, '') like '%The helper''s notes are ready.%'
 				   or exists (select 1 from agent_session_item i where i.session_id=s.id
 				     and i.item::text like '%The helper''s notes are ready.%') found
 				 from agent_session s where s.id=$1`,
-				[lead],
-			)
-		).rows[0]?.found === true;
+					[lead],
+				)
+			).rows[0]?.found === true;
 		if (!woke) await delay(1000);
 	}
 	await page.reload();
