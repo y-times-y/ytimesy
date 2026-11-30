@@ -41,8 +41,16 @@ const serverFunctionStubs: Plugin = {
 	},
 };
 
+// Production React (DEV=1 for the development build): the development build's
+// checks and render logging cost several times what users' pages pay.
+const production = !process.env.DEV;
+if (production) process.env.NODE_ENV = "production";
 const vite = await createServer({
 	configFile: false,
+	mode: production ? "production" : "development",
+	define: production ? { "process.env.NODE_ENV": '"production"' } : {},
+	esbuild: { jsx: "automatic", jsxDev: !production },
+	optimizeDeps: { esbuildOptions: { define: { "process.env.NODE_ENV": production ? '"production"' : '"development"' } } },
 	root: here,
 	server: { port: PORT, strictPort: true, host: "127.0.0.1", fs: { allow: [path.resolve(here, "../../..")] } },
 	resolve: {
@@ -207,6 +215,32 @@ for (const size of sizes) {
 		{ seconds: LIVE_SECONDS, interval: LIVE_INTERVAL_MS },
 	);
 	const streamed = await sample();
+
+	// PROFILE=1: where a stream update's time goes (self time by function).
+	if (process.env.PROFILE) {
+		await cdp.send("Profiler.enable");
+		await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
+		await cdp.send("Profiler.start");
+		await page.evaluate(async () => {
+			const h = (window as unknown as { harness: { stream(chunk: string): number } }).harness;
+			for (let i = 0; i < 20; i++) {
+				h.stream("More words. ");
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+		});
+		const { profile } = (await cdp.send("Profiler.stop")) as { profile: { nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number }; hitCount?: number }[] } };
+		const self = new Map<string, number>();
+		let total = 0;
+		for (const node of profile.nodes) {
+			const f = node.callFrame;
+			const key = `${f.functionName || "(anon)"} ${f.url.split("/").slice(-1)[0]?.split("?")[0]}:${f.lineNumber + 1}`;
+			self.set(key, (self.get(key) ?? 0) + (node.hitCount ?? 0));
+			total += node.hitCount ?? 0;
+		}
+		console.log(`PROFILE ${size} items (self %):`);
+		for (const [key, hits] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 30))
+			console.log(`  ${((hits / total) * 100).toFixed(1)}%  ${key}`);
+	}
 
 	const row = { items, turns, mountMs, opened, scroll, afterScroll: scrolled, live, afterLive: streamed };
 	results.push(row);
