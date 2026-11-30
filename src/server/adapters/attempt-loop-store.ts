@@ -2,6 +2,7 @@ import type { AttemptLoopState } from "#/domain/attempt-loop";
 import { jsonbText } from "#/domain/jsonb";
 import type { ReviewLoopState } from "#/domain/review-loop";
 import { database } from "./database";
+import { sessionItemsColumn } from "./session-items-sql";
 
 /**
  * The attempt loop's durable state, one row per root turn in the session's
@@ -194,7 +195,7 @@ export async function takeLoopSubagentReport(
 /** The child's own state, for a report that never arrives (a crashed child). */
 export async function loopSubagentStatus(childSessionId: string) {
 	const { rows } = await database().query(
-		"select turn_status, items from agent_session where id=$1",
+		`select turn_status, ${sessionItemsColumn()} from agent_session where id=$1`,
 		[childSessionId],
 	);
 	const row = rows[0] as { turn_status: string; items: unknown } | undefined;

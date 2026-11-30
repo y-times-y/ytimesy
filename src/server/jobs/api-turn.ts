@@ -1897,7 +1897,7 @@ async function runApiTurnAttempt(
 			},
 			onEvent: async (event) => {
 				items = applyApiProgress(items, turn.id, event);
-				progress.offer(items);
+				progress.paced(items);
 			},
 		});
 		// The builder's tool surface (docs/builder-tool-surface.md): "current"
