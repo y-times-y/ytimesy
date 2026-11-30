@@ -24,7 +24,14 @@ const away = {
 };
 
 it("reloads onto a new build only when the person is away and nothing is running", () => {
-	expect(safeToReload(away)).toBe(true);
+	expect(safeToReload({ ...away, hidden: false, idleMs: 0 })).toBe(false);
+	expect(
+		safeToReload({ ...away, hidden: false, idleMs: IDLE_BEFORE_RELOAD_MS }),
+	).toBe(true);
+	// A hidden tab never reloads by itself, however long it has been away.
+	expect(safeToReload({ ...away, idleMs: 10 * IDLE_BEFORE_RELOAD_MS })).toBe(
+		false,
+	);
 	expect(
 		safeToReload({ ...away, hidden: false, idleMs: IDLE_BEFORE_RELOAD_MS }),
 	).toBe(true);
@@ -49,8 +56,8 @@ it("lets a long working chat onto the new build once nobody is watching the turn
 	expect(
 		safeToReload({ ...watching, idleMs: TURN_IDLE_BEFORE_RELOAD_MS }),
 	).toBe(true);
-	// A hidden tab is never watched.
-	expect(safeToReload({ ...watching, hidden: true, idleMs: 0 })).toBe(true);
+	// A hidden tab waits for its person, whatever the turn does.
+	expect(safeToReload({ ...watching, hidden: true, idleMs: 0 })).toBe(false);
 	// A turn held as streaming for ages is a stale view, not a stream.
 	expect(
 		safeToReload({ ...watching, turnStreamingMs: STALE_TURN_HOLD_MS }),
