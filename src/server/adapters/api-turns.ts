@@ -1601,7 +1601,7 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 /** Every other running turn whose lease lapsed fails visibly. */
 const FAIL_STALE_TURNS_SQL = `with saved as (
 	 update api_turn set state='failed',updated_at=now()
-	 where state='running' and heartbeat_at < now()-case when executor='durable-object'
+	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at
 	) update agent_session s set turn_status='failed',
@@ -1754,7 +1754,17 @@ async function sweepStaleLeasesInOneTransaction() {
 	}
 }
 
-export async function expireApiTurnLeases() {
+let activeLeaseSweep: Promise<number> | undefined;
+
+/** Coalesce overlapping ticks in this process, including the reassignment before the database lock. */
+export function expireApiTurnLeases() {
+	activeLeaseSweep ??= runLeaseSweep().finally(() => {
+		activeLeaseSweep = undefined;
+	});
+	return activeLeaseSweep;
+}
+
+async function runLeaseSweep() {
 	await reassignStrandedBoxTurns().catch(() => 0);
 	const swept = await sweepStaleLeasesInOneTransaction();
 	await reportRequeuedBoxTurns(swept.requeued);
