@@ -199,6 +199,7 @@ export function SessionTimeline({
 	onRemoveQueued,
 	onEditQueued,
 	onSendQueued,
+	onRetrySend,
 	stopping = false,
 	helperLines,
 	senderName,
@@ -244,6 +245,8 @@ export function SessionTimeline({
 	onEditQueued?: (messageId: string, text: string) => void;
 	/** Delivers a waiting message after the current step, or now if the turn ended. */
 	onSendQueued?: (messageId: string, text?: string) => void;
+	/** Sends a message again that did not go through (it shows Retry). */
+	onRetrySend?: (messageId: string) => void;
 	/** Opens, undoes and checks the memory lines a turn recalled or saved. */
 	memoryActions?: MemoryMarkerActions;
 	/** Save or skip a secret the agent asked for; omitted where nobody can answer. */
@@ -591,6 +594,7 @@ export function SessionTimeline({
 			setupProjectId={setupProjectId}
 			openCanvas={openCanvas}
 		>
+			<RetrySendContext.Provider value={onRetrySend ?? null}>
 			<SenderContext.Provider value={senderName ?? null}>
 				<AgentMentionContext.Provider value={mentions}>
 					<VirtualTranscript
@@ -618,6 +622,7 @@ export function SessionTimeline({
 					/>
 				</AgentMentionContext.Provider>
 			</SenderContext.Provider>
+			</RetrySendContext.Provider>
 		</TimelineProviders>
 	);
 }
@@ -852,6 +857,32 @@ export type HelperLines = {
 
 /** A helper's view names who sent each message in its transcript. */
 const SenderContext = createContext<string | null>(null);
+/** Sends a message again; the one action on a message that did not go through. */
+const RetrySendContext = createContext<((messageId: string) => void) | null>(
+	null,
+);
+
+/** A calm line under a message the server never acknowledged. Only ever shown on evidence of failure. */
+function SendFailedNote({
+	reason,
+	onRetry,
+}: {
+	reason: "error" | "no-answer";
+	onRetry?: () => void;
+}) {
+	return (
+		<span className="session-message-send-failed" role="status">
+			{reason === "error"
+				? "Couldn't send this message."
+				: "Not delivered yet."}
+			{onRetry ? (
+				<button type="button" onClick={onRetry}>
+					Retry
+				</button>
+			) : null}
+		</span>
+	);
+}
 
 /**
  * The agents a view's messages can name as chips: the chat's agents but the
@@ -1241,6 +1272,7 @@ function SessionItemView({
 	onOpenFile?: (path: string) => void;
 }) {
 	const sender = useContext(SenderContext);
+	const onRetrySend = useContext(RetrySendContext);
 	const live = activityTitleIsLive(item, turnRunning, thoughtInProgress);
 	const titleClass = live
 		? "session-activity-title session-shimmer"
@@ -1309,16 +1341,16 @@ function SessionItemView({
 				<div
 					className="session-message"
 					data-role="user"
-					data-sending={item.sending ? "true" : undefined}
 				>
 					<MessageAttachments attachments={item.attachments} />
 					<p>
 						<MentionText text={item.text} />
 					</p>
-					{item.sending ? (
-						<span className="session-message-sending" role="status">
-							Sending…
-						</span>
+					{item.sendFailed ? (
+						<SendFailedNote
+							reason={item.sendFailed}
+							onRetry={onRetrySend ? () => onRetrySend(item.id) : undefined}
+						/>
 					) : null}
 					{item.memory ? <MemoryRecallNote recall={item.memory} /> : null}
 				</div>

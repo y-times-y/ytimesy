@@ -45,10 +45,12 @@ export type UserMessageItem = {
 	/** Cross-chat memory read for this request; the model saw it as a separate part. */
 	readonly memory?: MemoryRecall;
 	/**
-	 * Client only (never stored): sent from this page and no server view holds
-	 * it yet after a while; shown with a subtle "Sending…" until one does.
+	 * Client only (never stored): the send did not go through. A message
+	 * is shown as sent the moment it is; this is set only on evidence of
+	 * failure ("error": the request failed; "no-answer": no view held it
+	 * within SEND_NOT_ANSWERED_AFTER_MS) and shows one Retry action.
 	 */
-	readonly sending?: true;
+	readonly sendFailed?: "error" | "no-answer";
 	/** Sent while a turn ran; it waits in this chat until Send or the turn's end. */
 	readonly queued?: true;
 	/** Send was pressed; the next model step takes it. Only set on a waiting message. */
@@ -635,6 +637,33 @@ function turnSettledAfterUser(
  * Takes back a send the server never accepted: its message leaves the
  * transcript and the turn returns to where it was before the send.
  */
+export function sessionWithFailedSendMarked<
+	T extends { readonly items: readonly SessionItem[] },
+>(session: T, messageId: string): T {
+	return {
+		...session,
+		items: session.items.map((item) =>
+			item.kind === "userMessage" && item.id === messageId
+				? { ...item, sendFailed: "error" as const }
+				: item,
+		),
+	};
+}
+
+/** Clears the failed mark when Retry sends the message again. */
+export function sessionWithSendRetried<
+	T extends { readonly items: readonly SessionItem[] },
+>(session: T, messageId: string): T {
+	return {
+		...session,
+		items: session.items.map((item) => {
+			if (item.kind !== "userMessage" || item.id !== messageId) return item;
+			const { sendFailed: _failed, ...retried } = item;
+			return retried;
+		}),
+	};
+}
+
 export function sessionWithoutFailedSend<
 	T extends {
 		readonly items: readonly SessionItem[];
@@ -762,8 +791,12 @@ export type SendRecord = {
 	readonly confirmedAt?: number;
 };
 
-/** An unconfirmed send shows a subtle "Sending…" after this long (the send confirmer reads again: send-confirmer.ts). */
-export const SENDING_AFTER_MS = 2_000;
+/**
+ * An unconfirmed send is called not delivered only after this long: far past
+ * the slowest measured confirmation (sends p95 1.2 s, reads up to 8 s), and the
+ * send confirmer keeps reading all the while (send-confirmer.ts).
+ */
+export const SEND_NOT_ANSWERED_AFTER_MS = 30_000;
 /** A send no view ever held is shown this long (the person's own words are never dropped quietly). */
 export const UNCONFIRMED_SEND_GRACE_MS = 5 * 60_000;
 /** A confirmed send is still protected from a stale view this long. */
@@ -828,7 +861,7 @@ export function sendsAfterView(
  * hold yet, in the order they were sent (before any later send the view
  * already holds). A message the person's send removed (failed, or taken out
  * by hand) is not in `current` and is never brought back. One unconfirmed
- * for SENDING_AFTER_MS shows as `sending`. The view itself when nothing is
+ * for SEND_NOT_ANSWERED_AFTER_MS shows as `sendFailed`. The view itself when nothing is
  * missing.
  */
 export function itemsKeepingSends(
@@ -853,8 +886,9 @@ export function itemsKeepingSends(
 		);
 		if (!shown || shown.kind !== "userMessage") continue;
 		const item: SessionItem =
-			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
-				? { ...shown, sending: true }
+			send.confirmedAt === undefined &&
+			now - send.sentAt >= SEND_NOT_ANSWERED_AFTER_MS
+				? { ...shown, sendFailed: "no-answer" as const }
 				: shown;
 		// Before any send made after this one that the view already holds.
 		const later = new Set(live.slice(index + 1).map((other) => other.id));

@@ -6761,12 +6761,19 @@ body:has([data-new-version]) .usage-warning-banner {
 	font-size: 0.875rem;
 }
 
-/* A message sent from this page that no server view holds yet (a few seconds). */
-.session-message-sending {
-	display: block;
+/* A message the server did not take (request failed, or no answer for 30 s): one calm line and Retry. */
+.session-message-send-failed {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
 	margin-top: 0.25rem;
 	color: var(--muted-foreground, rgb(128 128 128));
 	font-size: 0.75rem;
+}
+.session-message-send-failed button {
+	color: var(--foreground, inherit);
+	font-weight: 500;
+	text-decoration: underline;
 }
 
 /* The model button before the saved model is known: neutral, not a provider's mark. */
