@@ -144,7 +144,7 @@ days chats account for about 80%.
 | Codex egress proxy | **1** `t4g.nano` with one fixed IP address, one region | soft, but a **single point** (the VPC fallback exists) | measured | serves all Codex traffic |
 | Claude runner boxes | 2 `t3.small` | soft | measured | |
 | EC2 vCPU quota for the account | not readable with our key | unknown | not measured | |
-| **Leftover benchmark machines** | had 5 stopped machines (4 × m7i.16xlarge and a controller) with about 4,200 GiB of disk. **The 4 hosts and their 4,000 GiB were deleted on 2026-11-29 (-$320 a month).** The controller (200 GiB) is kept because it may hold the only copy of the run's results | n/a | measured | about $16 a month for the controller's disk. Separately, 408 GiB of snapshots back up the runner boxes and the proxy (up to about $20) |
+| **Leftover benchmark machines** | had 5 stopped machines (4 × m7i.16xlarge and a controller) with about 4,200 GiB of disk. **The 4 hosts and their 4,000 GiB were deleted on 2026-11-29 (-$320 a month).** The controller's results (opt/tb4 and home, 2.9 GB compressed) were copied to R2 under `archive/tb4-astra-2026-10-29/` and verified by SHA-256 on 2026-11-29; the controller and its 200 GiB disk were then deleted | n/a | measured | $0 now. Separately, the latest snapshots of the runner boxes and the proxy are kept (the two older 11-10 duplicates were deleted) |
 
 ### Freestyle (workspace machines)
 
@@ -354,7 +354,7 @@ in about a month. With the cost-down design it lasts about 13 months.
 | # | Do | Effort | Cost impact |
 |---|---|---|---|
 | 1 | Check the Durable Object spend cap against expected use, and add billing alerts at 50/70/90% (Cloudflare, Freestyle disk) | 1 hour | Prevents an outage at about 4 heavy users; allows about $4 per heavy user a month |
-| 2 | Delete the stopped benchmark machines' disks in AWS. **Done 2026-11-29: the 4 hosts and 4,000 GiB are gone; the controller is kept until its results are copied** | done | -$320 a month of credits |
+| 2 | Delete the stopped benchmark machines' disks in AWS. **Done 2026-11-29: the 4 hosts and 4,000 GiB are gone; the controller followed after its results were copied to R2 and verified** | done | -$320 a month of credits |
 | 3 | Make Small the default machine size, and build project snapshots small | 1-3 days | -~$57 per power user a month (-$5,660 at 100) |
 | 4 | Build the cost-down machine lifecycle: a machine only during tool calls, one per project, 12 GiB disks, per-user caps (3 running, 2 kept) | 1-2 weeks | -~$40 per power user a month; stays on Hobby up to 100 users |
 | 5 | Run every turn on autoscaling spot boxes (Claude Code too), raise the 6-box limit, raise the Hyperdrive connection limit, plan Supabase Medium at about 30 users, and add a second Codex egress path | 3-5 days | -~$3 per user a month on Cloudflare; removes two single points |

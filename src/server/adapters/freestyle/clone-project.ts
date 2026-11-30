@@ -13,8 +13,33 @@ export function reusePreparedCheckoutCommand(
 	repoName: string,
 	author?: PublicationAuthor | null,
 ) {
-	return `HOME="\${HOME:-/home/ubuntu}"
-DEST="$HOME/"${posixShellQuoted(repoName)}
+	return reuseCheckoutAtDestCommand(
+		`HOME="\${HOME:-/home/ubuntu}"
+DEST="$HOME/"${posixShellQuoted(repoName)}`,
+		author,
+	);
+}
+
+/**
+ * The same probe for a checkout its machine's provider made in a fixed
+ * directory (an EC2 workspace host's /workspace): never looks under $HOME.
+ */
+export function reuseHostClonedCheckoutCommand(
+	directory: string,
+	author?: PublicationAuthor | null,
+) {
+	return reuseCheckoutAtDestCommand(
+		`DEST=${posixShellQuoted(directory)}`,
+		author,
+	);
+}
+
+/** `destAssignment` sets DEST; the rest sets managed git up there and reports it. */
+function reuseCheckoutAtDestCommand(
+	destAssignment: string,
+	author?: PublicationAuthor | null,
+) {
+	return `${destAssignment}
 if [ -e "$DEST/.git" ]; then
   ${setupManagedGitForQuotedDirectory('"$DEST"', author)} || exit 1
   echo present

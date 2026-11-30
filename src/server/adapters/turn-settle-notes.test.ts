@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { expireApiTurnLeases } from "./api-turns";
+import { expireApiTurnLeases, MAX_BOX_TURN_TAKEOVERS } from "./api-turns";
 import {
 	deliverTurnSettleNotesDirectly,
 	type SettledElsewhere,
@@ -46,8 +46,8 @@ it("tells the chat's object when the lease sweep fails its turn (nothing else wo
 	// A box turn whose takeovers are used up: its box stopped renewing it.
 	await db.query(
 		`insert into api_turn(id,session_id,user_id,state,heartbeat_at,executor,run_attempts)
-		 values($1,$2,'alice','running',now()-interval '1 hour','node',3)`,
-		[lost, chat],
+		 values($1,$2,'alice','running',now()-interval '1 hour','node',$3)`,
+		[lost, chat, MAX_BOX_TURN_TAKEOVERS],
 	);
 	expect(await expireApiTurnLeases()).toBe(1);
 	expect(notes).toEqual([

@@ -204,6 +204,12 @@ type Deps = {
 		readonly lineWritten: boolean;
 		readonly running?: boolean;
 	}>;
+	/** Sets a root thread's machine size from its next start (false when it is not this user's root thread). */
+	readonly setMachineSize?: (
+		userId: string,
+		sessionId: string,
+		size: "small" | "medium" | "large",
+	) => Promise<boolean>;
 	/** The Stop button's path. */
 	readonly stop: (
 		machines: WorkspaceMachines,
@@ -245,6 +251,12 @@ const defaultDeps: Deps = {
 		(await import("./y-squared-models")).ySquaredThreadModels(
 			userId,
 			projectId,
+		),
+	setMachineSize: async (userId, sessionId, size) =>
+		(await import("../adapters/thread-machine-size")).setThreadMachineSize(
+			userId,
+			sessionId,
+			size,
 		),
 	setModel: async (change) =>
 		(await import("../adapters/thread-model")).setThreadModel(change),
@@ -926,6 +938,7 @@ export function ySquaredTools(input: {
 				model: requested,
 				reasoning,
 				speed,
+				machine,
 			}) => {
 				if (!input.machines || !input.modelId || !input.harnessId)
 					return noMachines;
@@ -951,6 +964,8 @@ export function ySquaredTools(input: {
 						projectId: input.projectId,
 						harnessId: chosen ? chosen.model.harness : input.harnessId,
 						createNew: true,
+						// Its machine from the first start; omitted: the project's size.
+						...(machine ? { machineSize: machine } : {}),
 					},
 					{
 						// The first line names the chat (sessionTitleFromText).
@@ -982,9 +997,10 @@ export function ySquaredTools(input: {
 				const on = chosen
 					? ` on ${chosen.model.label} (${chosen.model.route})`
 					: "";
+				const sized = machine ? ` with a ${machine} machine` : "";
 				return sent.turnStatus === "running"
-					? `Started ${named}${on}. You wake when it finishes or needs the person.`
-					: `Queued ${named}${on} behind the budget/concurrency limit; it starts by itself when there is room. You wake when it finishes or needs the person.`;
+					? `Started ${named}${on}${sized}. You wake when it finishes or needs the person.`
+					: `Queued ${named}${on}${sized} behind the budget/concurrency limit; it starts by itself when there is room. You wake when it finishes or needs the person.`;
 			},
 		}),
 		[Y_SQUARED_MESSAGE_THREAD_TOOL]: tool({
@@ -997,6 +1013,7 @@ export function ySquaredTools(input: {
 				attachments,
 				addsNewInformation,
 				reason,
+				machine,
 			}) => {
 				if (!input.machines || !input.modelId) return noMachines;
 				const chat = await ownThread(id);
@@ -1018,6 +1035,16 @@ export function ySquaredTools(input: {
 				const forward = await forwarded(attachments);
 				if (forward.error) return `Not sent: ${forward.error}`;
 				await markSent(chat.id);
+				// The thread's machine, before this message can start a turn on it.
+				let sizeNote = "";
+				if (machine) {
+					const set = await deps
+						.setMachineSize?.(input.userId, chat.id, machine)
+						.catch(() => false);
+					sizeNote = set
+						? ` Its machine is ${machine} from its next start (a larger machine grows in place; a smaller one is a replacement from the snapshot).`
+						: " Its machine size was not changed (only a root thread of this project can).";
+				}
 				const route = routeOf(chat);
 				// No mode given: a working thread is steered (a correction must not
 				// wait for its turn to end); queue stays an explicit choice.
@@ -1066,14 +1093,14 @@ export function ySquaredTools(input: {
 						sent.turnStatus === "running"
 							? "its new turn started."
 							: "it is queued and starts by itself."
-					}`;
+					}${sizeNote}`;
 				if (steered)
-					return `STEERED "${chat.title}"${requestedMode ? "" : " (no mode given, so steer)"}: the message goes in at its next step (a Claude Code thread takes it after its next tool call, a runner box up to 10 s late); if its turn ends first it starts its next turn with it.`;
+					return `STEERED "${chat.title}"${requestedMode ? "" : " (no mode given, so steer)"}: the message goes in at its next step (a Claude Code thread takes it after its next tool call, a runner box up to 10 s late); if its turn ends first it starts its next turn with it.${sizeNote}`;
 				return chat.turnStatus === "running"
-					? `QUEUED (not steered) in "${chat.title}": it is read only when its current turn ends, as the next turn.`
+					? `QUEUED (not steered) in "${chat.title}": it is read only when its current turn ends, as the next turn.${sizeNote}`
 					: sent.turnStatus === "running"
-						? `Sent to "${chat.title}": its turn started.`
-						: `Queued the message for "${chat.title}" behind the budget/concurrency limit; it starts by itself when there is room.`;
+						? `Sent to "${chat.title}": its turn started.${sizeNote}`
+						: `Queued the message for "${chat.title}" behind the budget/concurrency limit; it starts by itself when there is room.${sizeNote}`;
 			},
 		}),
 		[Y_SQUARED_LIST_MODELS_TOOL]: tool({

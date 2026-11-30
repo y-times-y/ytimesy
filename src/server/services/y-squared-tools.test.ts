@@ -338,6 +338,89 @@ describe("ySquaredTools write tools", () => {
 		).toContain("behind the budget/concurrency limit");
 	});
 
+	it("start_thread carries the chosen machine on the new thread's scope, and says so", async () => {
+		const f = writeFixture({}, "running");
+		const text = await run(f.tools, "start_thread", {
+			title: "Run the suite",
+			brief: "Run all tests.",
+			machine: "large",
+		});
+		const [, scope] = f.send.mock.calls[0] as unknown as [
+			unknown,
+			Record<string, unknown>,
+		];
+		expect(scope).toMatchObject({ createNew: true, machineSize: "large" });
+		expect(text).toContain("with a large machine");
+		const plain = writeFixture({}, "running");
+		await run(plain.tools, "start_thread", { title: "A", brief: "B" });
+		const [, plainScope] = plain.send.mock.calls[0] as unknown as [
+			unknown,
+			Record<string, unknown>,
+		];
+		expect(plainScope.machineSize).toBeUndefined();
+	});
+
+	it("message_thread changes a thread's machine from its next start, through the existing tool", async () => {
+		const setMachineSize = vi.fn(async () => true);
+		const f = writeFixture({ t1: chat() });
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			machines: {} as never,
+			modelId: "m-y2",
+			harnessId: "api",
+			turnId: "turn-1",
+			deps: {
+				metadata: f.metadata as never,
+				send: f.send as never,
+				stop: f.stop as never,
+				list: f.list as never,
+				crew: f.crew,
+				setMachineSize,
+			},
+		});
+		const text = await run(tools, "message_thread", {
+			id: "t1",
+			text: "Now run the full suite.",
+			machine: "large",
+		});
+		expect(setMachineSize).toHaveBeenCalledWith("u", "t1", "large");
+		expect(text).toContain("Its machine is large from its next start");
+		expect(text).toContain("a smaller one is a replacement from the snapshot");
+		// Without the parameter nothing changes.
+		await run(tools, "message_thread", { id: "t1", text: "More." });
+		expect(setMachineSize).toHaveBeenCalledTimes(1);
+	});
+
+	it("says when the machine size could not be changed, and still sends the message", async () => {
+		const f = writeFixture({ t1: chat() });
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			machines: {} as never,
+			modelId: "m-y2",
+			harnessId: "api",
+			turnId: "turn-1",
+			deps: {
+				metadata: f.metadata as never,
+				send: f.send as never,
+				stop: f.stop as never,
+				list: f.list as never,
+				crew: f.crew,
+				setMachineSize: async () => false,
+			},
+		});
+		const text = await run(tools, "message_thread", {
+			id: "t1",
+			text: "Go.",
+			machine: "small",
+		});
+		expect(f.send).toHaveBeenCalled();
+		expect(text).toContain("machine size was not changed");
+	});
+
 	it("keys sends by turn and content so a replay does not duplicate", async () => {
 		const f = writeFixture({});
 		await run(f.tools, "start_thread", { title: "A", brief: "B" });

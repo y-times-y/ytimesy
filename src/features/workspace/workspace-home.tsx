@@ -216,6 +216,7 @@ import {
 	interactionTag,
 	startInteraction,
 } from "#/features/analytics/web-vitals";
+import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -617,7 +618,9 @@ export function WorkspaceHome({
 		initialData: initialProjects,
 		// Catch-all: a project added elsewhere has no hub signal, so a visible
 		// tab re-reads the list now and then (and on focus).
-		refetchInterval: SIDEBAR_REVALIDATE_MS,
+		refetchInterval: diagnosticSwitchOn("nolive")
+			? false
+			: SIDEBAR_REVALIDATE_MS,
 		refetchOnWindowFocus: true,
 		retry: retryTransientRead,
 		retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
@@ -691,7 +694,9 @@ export function WorkspaceHome({
 		// The sidebar reads every project's list (below); switching to a
 		// project does not read its list again within that window.
 		staleTime: 30_000,
-		refetchInterval: SIDEBAR_REVALIDATE_MS,
+		refetchInterval: diagnosticSwitchOn("nolive")
+			? false
+			: SIDEBAR_REVALIDATE_MS,
 		refetchOnWindowFocus: true,
 		...chatListRetry,
 	});
@@ -703,7 +708,9 @@ export function WorkspaceHome({
 			queryFn: () =>
 				listProjectAgentSessions({ data: { projectId: project.id } }),
 			staleTime: 30_000,
-			refetchInterval: SIDEBAR_REVALIDATE_MS,
+			refetchInterval: diagnosticSwitchOn("nolive")
+				? false
+				: SIDEBAR_REVALIDATE_MS,
 			refetchOnWindowFocus: true,
 			...chatListRetry,
 		})),
@@ -2448,7 +2455,7 @@ export function WorkspaceHome({
 	const [hubEpoch, setHubEpoch] = useState(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reopened when a page restored from the back/forward cache shows again.
 	useEffect(() => {
-		if (!userHub) return;
+		if (!userHub || diagnosticSwitchOn("nolive")) return;
 		let hiddenForNavigation = false;
 		const reopen = () => {
 			if (!hiddenForNavigation) return;
@@ -2528,7 +2535,9 @@ export function WorkspaceHome({
 		...workspaceStatusQuery(selectedProject?.id ?? ""),
 		enabled: Boolean(selectedProject?.id),
 		// Catch-all: a setup change nobody signalled shows within a minute.
-		refetchInterval: SIDEBAR_REVALIDATE_MS,
+		refetchInterval: diagnosticSwitchOn("nolive")
+			? false
+			: SIDEBAR_REVALIDATE_MS,
 		refetchOnWindowFocus: true,
 	});
 	const projectSetupStatus = projectSetup.data?.status;

@@ -56,15 +56,15 @@ beforeEach(() => {
 	provider.exec.mockResolvedValue({ statusCode: 0 });
 });
 afterEach(() => vi.unstubAllEnvs());
-it("grows a prepared new copy to Large by default", async () => {
+it("grows a prepared new copy to Medium by default (4 vCPU, 8 GiB, the platform's 16 GiB disk)", async () => {
 	await createFreestyleWorkspaceMachines("test").provisionSession(
 		"test-copy",
 		"sh-template",
 	);
 	expect(provider.resize).toHaveBeenCalledWith({
 		cpu: 4,
-		memory: 16384,
-		storage: 32768,
+		memory: 8192,
+		storage: 16384,
 	});
 	expect(provider.create).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -115,7 +115,7 @@ it("honors Small and keeps larger snapshot resources", async () => {
 	);
 	expect(provider.resize).not.toHaveBeenCalled();
 });
-it("keeps a 64 GiB template disk when the default requests 32 GiB", async () => {
+it("keeps a 64 GiB template disk when the default requests 16 GiB", async () => {
 	provider.resources = { cpu: 2, memory: 4096, storage: 65536 };
 	await createFreestyleWorkspaceMachines("test").provisionSession(
 		"test-copy",
@@ -123,7 +123,7 @@ it("keeps a 64 GiB template disk when the default requests 32 GiB", async () => 
 	);
 	expect(provider.resize).toHaveBeenCalledWith({
 		cpu: 4,
-		memory: 16384,
+		memory: 8192,
 		storage: 65536,
 	});
 });
@@ -170,7 +170,7 @@ it("never uses a leftover undersized copy: it grows it to its tagged size first"
 	expect(provider.resize).toHaveBeenCalledWith({
 		cpu: 4,
 		memory: 16384,
-		storage: 32768,
+		storage: 16384,
 	});
 	expect(provider.create).not.toHaveBeenCalled();
 	expect(provider.remove).not.toHaveBeenCalled();

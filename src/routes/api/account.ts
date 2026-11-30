@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Effect, Result } from "effect";
 import { z } from "zod";
 import { accountDeletionConfirmed } from "../../domain/account-deletion";
+import { withEc2Workspaces } from "../../server/adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../../server/adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../../server/adapters/freestyle/workspace-machines";
 import { loadAgentAccount } from "../../server/auth/agent-account";
@@ -19,7 +20,7 @@ const deletion = z.object({ confirmation: z.string().max(320) });
 function providerMachines() {
 	const key = Effect.runSync(Effect.result(readFreestyleApiKey()));
 	if (Result.isSuccess(key))
-		return createFreestyleWorkspaceMachines(key.success);
+		return withEc2Workspaces(createFreestyleWorkspaceMachines(key.success));
 	const unavailable = () =>
 		Promise.reject(new Error("Machine provider is not configured."));
 	return { destroy: unavailable, destroySnapshot: unavailable };

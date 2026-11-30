@@ -5,9 +5,9 @@ import {
 	canaryVerdict,
 } from "#/domain/canary-timeline";
 import {
+	canaryWatchdogProblem,
 	dailyInterruptionReport,
 	type InterruptionEvent,
-	canaryWatchdogProblem,
 	interruptionDigestText,
 	MACHINE_FAILURE_TARGET_PER_1000,
 	MACHINE_START_FAILED_KIND,
@@ -15,7 +15,9 @@ import {
 	utcDay,
 } from "#/domain/interruption-report";
 import { alertHour } from "#/domain/owner-alerts";
+import { userUsageLine } from "#/domain/platform-limits";
 import type { SessionItem } from "#/domain/session-item";
+import { database } from "../adapters/database";
 import {
 	canaryCountsSince,
 	canaryLastRunAt,
@@ -73,6 +75,7 @@ export async function sendInterruptionDigest(
 		alert?: typeof alertOwner;
 		prune?: typeof pruneInterruptionHistory;
 		turns?: (day: string) => Promise<number>;
+		usage?: () => Promise<string[]>;
 	} = {},
 ) {
 	const day = utcDay(new Date(now.getTime() - 24 * 3_600_000));
@@ -101,7 +104,10 @@ export async function sendInterruptionDigest(
 		kind: "interruption-digest",
 		key: day,
 		subject: `ytimesy: ${found?.total ?? 0} interruptions on ${day} (${found?.userVisible ?? 0} user-visible)`,
-		text: interruptionDigestText(days, day, canary, rows, machine),
+		text: [
+			interruptionDigestText(days, day, canary, rows, machine),
+			...(await (deps.usage ?? userUsageDigestLines)().catch(() => [])),
+		].join("\n"),
 	});
 	await (deps.prune ?? pruneInterruptionHistory)().catch(() => undefined);
 }
@@ -250,4 +256,24 @@ export async function runInterruptionMonitoring(
 				message: error instanceof Error ? error.message.slice(0, 200) : "",
 			}),
 		);
+}
+
+/** Per-user machine usage lines for the daily digest, from the last fleet observation. */
+export async function userUsageDigestLines(): Promise<string[]> {
+	const result = await database().query<{
+		usage: Record<
+			string,
+			{ running: number; saved: number; gib: number }
+		> | null;
+	}>(
+		"select projection->'usageByUser' usage from infrastructure_fleet_observation where singleton",
+	);
+	const usage = result.rows[0]?.usage;
+	if (!usage) return [];
+	const users = Object.entries(usage);
+	return [
+		"",
+		"Machine usage per user (hashed):",
+		...users.map(([user, line]) => userUsageLine(user, line, users.length)),
+	];
 }

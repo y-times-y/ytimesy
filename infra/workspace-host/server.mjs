@@ -1,0 +1,430 @@
+// The workspace host agent ("workspace host v1.1"): runs on an EC2 host and
+// serves the edge one Docker container per workspace. It holds no production
+// secrets, only the edge's Ed25519 public key (WORKSPACE_HOST_PUBLIC_KEY);
+// every request, /health and WebSocket upgrades included, is signed exactly
+// like the Claude runner box's (runnerSignedMaterial). Git tokens arrive per
+// request and live only in memory. README.md has the protocol.
+import { readFileSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { totalmem } from "node:os";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { verify } from "node:crypto";
+import { runnerPublicKey, runnerSignedMaterial } from "../claude-runner-box/server.mjs";
+import { WebSocket } from "ws";
+import { acceptWebSocket, rejectUpgrade } from "./websocket.mjs";
+import {
+	WorkspaceError,
+	isProxyPort,
+	parsePtyRequest,
+	createWorkspaces,
+	defaultCapacity,
+	detectRuntime,
+	dockerCli,
+	ensureBaseImage,
+	isWorkspaceId,
+	parseCheckpointRequest,
+	parseCreateRequest,
+	parseExecRequest,
+	parseReadRequest,
+	parseWriteRequest,
+} from "./workspaces.mjs";
+
+export const VERSION = "workspace-host-v1/1.1.0";
+export const EXPIRY_HEADER = "x-ytimesy-delivery-expires";
+export const NONCE_HEADER = "x-ytimesy-runner-nonce";
+export const ED25519_HEADER = "x-ytimesy-runner-signature-ed25519";
+export const MAX_REQUEST_AGE_MS = 5 * 60_000;
+/** Allowance for the edge's clock running ahead of this host's. */
+export const CLOCK_SKEW_MS = 30_000;
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
+
+/** Single-use nonces, each kept until its request expires. */
+export function createNonceCache() {
+	const seen = new Map();
+	return {
+		claim(nonce, expires, at) {
+			for (const [key, until] of seen) if (until <= at) seen.delete(key);
+			if (seen.has(nonce)) return false;
+			seen.set(nonce, expires);
+			return true;
+		},
+		get size() {
+			return seen.size;
+		},
+	};
+}
+
+/** Null when the request carries a valid, fresh, first-use edge signature; otherwise why not. */
+export function edgeSignatureProblem({ key, nonces, method, target, headers, body, at }) {
+	const expires = headers[EXPIRY_HEADER] ?? "";
+	const nonce = headers[NONCE_HEADER] ?? "";
+	const signature = headers[ED25519_HEADER] ?? "";
+	if (!/^\d{13}$/.test(expires)) return "missing expiry";
+	if (Number(expires) <= at) return "expired";
+	if (Number(expires) > at + MAX_REQUEST_AGE_MS + CLOCK_SKEW_MS) return "expiry too far ahead";
+	if (!/^[0-9a-f]{32}$/.test(nonce)) return "missing nonce";
+	// The edge sends base64url (runnerRequestEd25519Signature); padded base64 is accepted too.
+	if (!/^[A-Za-z0-9+/_-]{86}(==)?$/.test(signature)) return "missing signature";
+	const material = runnerSignedMaterial(method, target, expires, nonce, body);
+	if (!verify(null, Buffer.from(material), key, Buffer.from(signature, "base64"))) return "bad signature";
+	if (!nonces.claim(nonce, Number(expires), at)) return "replayed nonce";
+	return null;
+}
+
+const readBody = async (request) => {
+	const chunks = [];
+	let size = 0;
+	for await (const chunk of request) {
+		size += chunk.length;
+		if (size > MAX_BODY_BYTES) throw new WorkspaceError(413, "request too large");
+		chunks.push(chunk);
+	}
+	return Buffer.concat(chunks);
+};
+
+const parseJson = (body) => {
+	if (body.length === 0) return {};
+	try {
+		return JSON.parse(body.toString("utf8"));
+	} catch {
+		throw new WorkspaceError(400, "body is not JSON");
+	}
+};
+
+const workspaceId = (id) => {
+	if (!isWorkspaceId(id)) throw new WorkspaceError(400, "id must match ^[a-z0-9-]{8,64}$");
+	return id;
+};
+
+/** The protocol's routes: [method, path pattern, handler(workspaces, input, id)]. */
+const ROUTES = [
+	["GET", /^\/health$/, async (w) => ({ ok: true, version: VERSION, ...(await w.health()) })],
+	["POST", /^\/v1\/workspaces$/, (w, input) => w.create(parseCreateRequest(input)), 201],
+	["GET", /^\/v1\/workspaces\/([^/]+)$/, (w, _input, id) => w.describe(id)],
+	["DELETE", /^\/v1\/workspaces\/([^/]+)$/, (w, _input, id) => w.remove(id)],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/exec$/, (w, input, id) => w.exec(id, parseExecRequest(input))],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/read$/, (w, input, id) => w.read(id, parseReadRequest(input))],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/write$/, (w, input, id) => w.write(id, parseWriteRequest(input))],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/checkpoint$/, (w, input, id) => w.checkpoint(id, parseCheckpointRequest(input))],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/pause$/, (w, _input, id) => w.pause(id)],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/resume$/, (w, _input, id) => w.resume(id)],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/fork$/, (w, input, id) => w.fork(id, workspaceId(input?.newId)), 201],
+];
+
+const INTERACTIVE = /^\/v1\/workspaces\/([^/?]+)\/(pty|http)(?:\/([^/?]*))?([^?]*)(\?.*)?$/;
+
+/**
+ * v1.1's streaming routes: `{kind:"pty", id}` or `{kind:"http", id, port,
+ * path}` (path keeps the query); null for any other target. Throws a 400 for
+ * a bad id or port.
+ */
+export function parseInteractiveRoute(target) {
+	const match = INTERACTIVE.exec(target);
+	if (!match) return null;
+	const [, id, kind, port, rest, query = ""] = match;
+	if (kind === "pty" && (port !== undefined || rest)) return null;
+	workspaceId(id);
+	if (kind === "pty") return { kind, id };
+	if (!/^\d{1,5}$/.test(port ?? "") || !isProxyPort(Number(port))) throw new WorkspaceError(400, "port must be 80, 443 or in [1024, 65535]");
+	return { kind, id, port: Number(port), path: `${rest || "/"}${query}` };
+}
+
+const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authorization", "proxy-authenticate", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "host"]);
+const FORWARDED_HOST_HEADER = "x-ytimesy-forwarded-host";
+const isHostHeader = (value) => typeof value === "string" && /^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(value);
+
+/**
+ * The headers a workspace server sees: no hop-by-hop or signing headers, and
+ * the browser's host (the edge's preview hostname, sent as
+ * x-ytimesy-forwarded-host) as Host when it is a plain host name.
+ */
+export function proxyRequestHeaders(headers, defaultHost) {
+	const named = new Set(String(headers.connection ?? "").split(",").map((name) => name.trim().toLowerCase()));
+	const forwarded = headers[FORWARDED_HOST_HEADER];
+	const result = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (HOP_BY_HOP.has(name) || named.has(name) || name.startsWith("x-ytimesy-") || value === undefined) continue;
+		result[name] = value;
+	}
+	if (!isHostHeader(forwarded)) return { ...result, host: defaultHost };
+	return { ...result, host: forwarded, "x-forwarded-host": forwarded, "x-forwarded-proto": "https" };
+}
+
+const rawRequestHead = (method, path, headers) => {
+	const lines = [`${method} ${path} HTTP/1.1`];
+	for (const [name, value] of Object.entries(headers)) for (const one of [value].flat()) lines.push(`${name}: ${one}`);
+	return `${lines.join("\r\n")}\r\n\r\n`;
+};
+
+/** Text frames that are a resize ({type:"resize", cols, rows}); anything else is input. */
+const ptyControl = (data) => {
+	try {
+		const value = JSON.parse(data.toString("utf8"));
+		if (value?.type === "resize" && Number.isInteger(value.cols) && Number.isInteger(value.rows) && value.cols > 0 && value.rows > 0)
+			return { cols: Math.min(value.cols, 1000), rows: Math.min(value.rows, 1000) };
+	} catch {}
+	return null;
+};
+
+/** The HTTP(S) server; `workspaces` is createWorkspaces(...) or a test double. */
+export function createWorkspaceHostServer({ publicKey, workspaces, now = Date.now, tls, log = console }) {
+	const key = runnerPublicKey(publicKey);
+	const nonces = createNonceCache();
+	const logFailure = (message, error) =>
+		log.error(JSON.stringify({ level: "error", message, error: String(error?.stack ?? error) }));
+	/** Streamed bodies are not hashed: the signature covers method, target, expiry and nonce, over an empty body. */
+	const streamProblem = (request) =>
+		edgeSignatureProblem({ key, nonces, method: request.method, target: request.url ?? "", headers: request.headers, body: Buffer.alloc(0), at: now() });
+
+	const proxyHttp = async (request, response, route) => {
+		const upstreamSocket = await workspaces.connectPort(route.id, route.port);
+		const upstream = httpRequest({
+			createConnection: () => upstreamSocket,
+			method: request.method,
+			path: route.path,
+			headers: proxyRequestHeaders(request.headers, `localhost:${route.port}`),
+		});
+		upstream.on("response", (answer) => {
+			const headers = { ...answer.headers };
+			for (const name of ["connection", "keep-alive", "transfer-encoding"]) delete headers[name];
+			response.writeHead(answer.statusCode ?? 502, headers);
+			answer.pipe(response);
+		});
+		upstream.on("error", (error) => {
+			if (!response.headersSent) {
+				response.writeHead(502, { "content-type": "application/json" });
+				response.end(JSON.stringify({ error: `the workspace port did not answer (${error.code ?? error.message})` }));
+			} else response.destroy();
+		});
+		response.on("close", () => upstreamSocket.destroy());
+		request.pipe(upstream);
+	};
+
+	const openPtySocket = async (request, socket, head, route) => {
+		const ptyRequest = parsePtyRequest(new URL(request.url ?? "", "http://host").searchParams);
+		const pty = await workspaces.openPty(route.id, ptyRequest);
+		const connection = acceptWebSocket(request, socket, head);
+		if (!connection) return void pty.close();
+		// ws handles protocol errors and their close frames; the close listener owns PTY cleanup.
+		connection.on("error", () => {});
+		pty.output.on("data", (bytes) => {
+			if (connection.readyState === WebSocket.OPEN) connection.send(bytes, { binary: true });
+		});
+		connection.on("message", (data, binary) => {
+			const resize = binary ? null : ptyControl(data);
+			if (resize) pty.resize(resize.cols, resize.rows).catch(() => {});
+			else pty.write(data);
+		});
+		connection.on("close", () => pty.close().catch(() => {}));
+		pty.exited.then((code) => {
+			if (connection.readyState !== WebSocket.OPEN) return;
+			connection.send(JSON.stringify({ type: "exit", code }));
+			connection.close(1000);
+		});
+	};
+
+	const proxyUpgrade = async (request, socket, head, route) => {
+		const upstream = await workspaces.connectPort(route.id, route.port);
+		const headers = proxyRequestHeaders(request.headers, `localhost:${route.port}`);
+		upstream.write(rawRequestHead("GET", route.path, { ...headers, connection: "Upgrade", upgrade: request.headers.upgrade ?? "websocket" }));
+		if (head.length) upstream.write(head);
+		upstream.on("error", () => socket.destroy());
+		socket.on("error", () => upstream.destroy());
+		upstream.on("close", () => socket.destroy());
+		socket.on("close", () => upstream.destroy());
+		socket.pipe(upstream);
+		upstream.pipe(socket);
+	};
+
+	const handleUpgrade = async (request, socket, head) => {
+		socket.on("error", () => socket.destroy());
+		try {
+			const problem = request.method === "GET" ? streamProblem(request) : "upgrades must be GET";
+			if (problem) return rejectUpgrade(socket, 403, `forbidden: ${problem}`);
+			const route = parseInteractiveRoute(request.url ?? "");
+			if (!route) return rejectUpgrade(socket, 404, "not found");
+			if (route.kind === "pty") return await openPtySocket(request, socket, head, route);
+			return await proxyUpgrade(request, socket, head, route);
+		} catch (error) {
+			if (error instanceof WorkspaceError) return rejectUpgrade(socket, error.status, error.message);
+			logFailure("Workspace host upgrade failed", error);
+			return rejectUpgrade(socket, 502, "the workspace could not be reached");
+		}
+	};
+
+	const handle = async (request, response) => {
+		const reply = (status, value) => {
+			if (response.headersSent) return void response.destroy();
+			response.writeHead(status, { "content-type": "application/json" });
+			response.end(JSON.stringify(value));
+		};
+		try {
+			const target = request.url ?? "";
+			if (INTERACTIVE.test(target)) {
+				const problem = streamProblem(request);
+				if (problem) return reply(403, { error: `forbidden: ${problem}` });
+				const route = parseInteractiveRoute(target);
+				if (route?.kind === "http") return await proxyHttp(request, response, route);
+				if (route?.kind === "pty") return reply(426, { error: "the PTY is a WebSocket: send an upgrade" });
+			}
+			const body = await readBody(request);
+			const problem = edgeSignatureProblem({ key, nonces, method: request.method, target, headers: request.headers, body, at: now() });
+			if (problem) return reply(403, { error: `forbidden: ${problem}` });
+			const path = new URL(target, "http://host").pathname;
+			const route = ROUTES.find(([method, pattern]) => method === request.method && pattern.test(path));
+			if (!route) {
+				const known = ROUTES.some(([, pattern]) => pattern.test(path));
+				return reply(known ? 405 : 404, { error: known ? "method not allowed" : "not found" });
+			}
+			const [, pattern, handler, status = 200] = route;
+			const id = pattern.exec(path)[1];
+			const input = parseJson(body);
+			return reply(status, await handler(workspaces, input, id === undefined ? undefined : workspaceId(id)));
+		} catch (error) {
+			if (error instanceof WorkspaceError) return reply(error.status, { error: error.message });
+			if (INTERACTIVE.test(request.url ?? "")) return reply(502, { error: "the workspace port could not be reached" });
+			logFailure("Workspace host request failed", error);
+			return reply(500, { error: "internal error" });
+		}
+	};
+	const server = tls ? createHttpsServer(tls, handle) : createHttpServer(handle);
+	server.on("upgrade", handleUpgrade);
+	return server;
+}
+
+export const HEARTBEAT_EVERY_MS = 15_000;
+
+/**
+ * Tells the edge every 15 s that this host is alive and how full it is
+ * (POST /host/v1/heartbeat with the slot grant enrollment gave), and keeps a
+ * renewed grant. A 401 or 403 means the host lost its slot: onRejected.
+ */
+export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, intervalMs = HEARTBEAT_EVERY_MS, onRejected, log = console, start = true }) {
+	let current = grant;
+	const beat = async () => {
+		try {
+			const { capacity, freeSlots } = await workspaces.health();
+			const response = await fetcher(url, {
+				method: "POST",
+				headers: { authorization: `Bearer ${current}`, "content-type": "application/json" },
+				body: JSON.stringify({ capacity, freeSlots, version: VERSION }),
+				signal: AbortSignal.timeout(10_000),
+			});
+			if (response.status === 401 || response.status === 403) return onRejected(response.status);
+			if (!response.ok) throw new Error(`edge answered ${response.status}`);
+			const answer = await response.json();
+			if (typeof answer?.grant === "string") current = answer.grant;
+		} catch (error) {
+			log.warn(JSON.stringify({ level: "warn", message: "Heartbeat failed", error: String(error) }));
+		}
+	};
+	const timer = start ? setInterval(beat, intervalMs) : undefined;
+	timer?.unref?.();
+	if (start) beat();
+	return { beat, stop: () => clearInterval(timer) };
+}
+
+const IMDS = "http://169.254.169.254/latest";
+
+/**
+ * Calls `onNotice` once when EC2 posts a spot interruption notice. Does
+ * nothing (resolves false) when IMDS does not answer, so it is safe off EC2.
+ */
+export async function watchSpotInterruption({ onNotice, fetcher = fetch, intervalMs = 5_000, log = console }) {
+	const token = async () => {
+		const response = await fetcher(`${IMDS}/api/token`, {
+			method: "PUT",
+			headers: { "x-aws-ec2-metadata-token-ttl-seconds": "21600" },
+			signal: AbortSignal.timeout(1_000),
+		});
+		if (!response.ok) throw new Error(`IMDS token ${response.status}`);
+		return response.text();
+	};
+	let current;
+	try {
+		current = await token();
+	} catch {
+		return false;
+	}
+	const timer = setInterval(async () => {
+		try {
+			let response = await fetcher(`${IMDS}/meta-data/spot/instance-action`, {
+				headers: { "x-aws-ec2-metadata-token": current },
+				signal: AbortSignal.timeout(2_000),
+			});
+			if (response.status === 401) {
+				current = await token();
+				response = await fetcher(`${IMDS}/meta-data/spot/instance-action`, {
+					headers: { "x-aws-ec2-metadata-token": current },
+					signal: AbortSignal.timeout(2_000),
+				});
+			}
+			if (response.status === 200) {
+				clearInterval(timer);
+				onNotice(await response.text());
+			}
+		} catch (error) {
+			log.warn(JSON.stringify({ level: "warn", message: "Spot notice poll failed", error: String(error) }));
+		}
+	}, intervalMs);
+	timer.unref?.();
+	return true;
+}
+
+/** Stops taking requests, checkpoints the workspaces that have a remote, then exits. */
+export function shutdownOnce({ server, workspaces, exit = process.exit, log = console }) {
+	let started = false;
+	return async (reason) => {
+		if (started) return;
+		started = true;
+		log.log(JSON.stringify({ level: "info", message: "Workspace host shutting down", reason }));
+		server.close();
+		const results = await workspaces.checkpointAll();
+		log.log(JSON.stringify({ level: "info", message: "Shutdown checkpoints", results }));
+		exit(0);
+	};
+}
+
+async function main() {
+	const publicKey = process.env.WORKSPACE_HOST_PUBLIC_KEY ?? "";
+	if (!publicKey) throw new Error("WORKSPACE_HOST_PUBLIC_KEY is required.");
+	const directory = dirname(fileURLToPath(import.meta.url));
+	const runtime = await detectRuntime(dockerCli);
+	await ensureBaseImage(dockerCli, { directory, baseImage: process.env.WORKSPACE_HOST_IMAGE || "ubuntu:24.04" });
+	const capacity = process.env.WORKSPACE_HOST_CAPACITY ? Number(process.env.WORKSPACE_HOST_CAPACITY) : defaultCapacity(totalmem());
+	const workspaces = createWorkspaces({ runtime, capacity, diskQuota: process.env.WORKSPACE_HOST_DISK_QUOTA === "1" });
+	const certificate = process.env.WORKSPACE_HOST_TLS_CERT;
+	const tls = certificate ? { cert: readFileSync(certificate), key: readFileSync(process.env.WORKSPACE_HOST_TLS_KEY ?? "") } : undefined;
+	const server = createWorkspaceHostServer({ publicKey, workspaces, tls });
+	const port = Number(process.env.PORT ?? 8443);
+	// Without TLS, tokens in request bodies would cross the network in clear: stay on loopback.
+	const host = process.env.WORKSPACE_HOST_LISTEN ?? (tls ? "0.0.0.0" : "127.0.0.1");
+	server.listen(port, host, () =>
+		console.log(JSON.stringify({ level: "info", message: "Workspace host listening", host, port, tls: Boolean(tls), runtime, capacity })),
+	);
+	const shutdown = shutdownOnce({ server, workspaces });
+	process.once("SIGTERM", () => shutdown("SIGTERM"));
+	process.once("SIGINT", () => shutdown("SIGINT"));
+	// Enrolled hosts (enroll.mjs wrote these): a host that lost its slot exits,
+	// and systemd's restart enrolls it again (workspaces keep running in Docker).
+	if (process.env.WORKSPACE_HOST_HEARTBEAT_URL && process.env.WORKSPACE_HOST_GRANT)
+		startHeartbeats({
+			url: process.env.WORKSPACE_HOST_HEARTBEAT_URL,
+			grant: process.env.WORKSPACE_HOST_GRANT,
+			workspaces,
+			onRejected: (status) => {
+				console.error(JSON.stringify({ level: "error", message: "The edge refused this host's heartbeat; enrolling again", status }));
+				process.exit(1);
+			},
+		});
+	await watchSpotInterruption({ onNotice: (notice) => shutdown(`spot interruption ${notice}`) });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+	main().catch((error) => {
+		console.error(JSON.stringify({ level: "error", message: "Workspace host failed to start", error: String(error?.stack ?? error) }));
+		process.exit(1);
+	});
+}

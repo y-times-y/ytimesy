@@ -20,7 +20,8 @@ vi.mock("#/server/adapters/workspaces", () => ({
 vi.mock("./agent-session-machine", () => ({
 	peekAgentSessionMachine: async () => ({
 		providerRef: "vm-session",
-		session: { id: "s" },
+		// A chat belongs to its project: the desktop guard refuses one that does not.
+		session: { id: "s", projectId: "p" },
 	}),
 	bindAgentSessionMachine: async () => ({}),
 }));

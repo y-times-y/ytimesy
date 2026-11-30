@@ -9,12 +9,12 @@ import {
 } from "./machine-size";
 
 describe("machine sizes", () => {
-	it("defaults task machines to 4 vCPU, 16 GiB RAM and 32 GiB disk", () => {
-		expect(DEFAULT_MACHINE_SIZE).toBe("large");
+	it("defaults task machines to 4 vCPU, 8 GiB RAM and 16 GiB disk (medium: measured sufficient)", () => {
+		expect(DEFAULT_MACHINE_SIZE).toBe("medium");
 		expect(machineSize()).toMatchObject({
 			cpu: 4,
-			memory: 16384,
-			storage: 32768,
+			memory: 8192,
+			storage: 16384,
 		});
 	});
 	it("has unique, ordered presets and rejects arbitrary resources", () => {
@@ -42,7 +42,7 @@ describe("machine sizes", () => {
 	it("grows prepared copies without shrinking inherited resources", () => {
 		expect(
 			effectiveMachineResources(machineSize("small"), machineSize("large")),
-		).toEqual({ cpu: 4, memory: 16384, storage: 32768 });
+		).toEqual({ cpu: 4, memory: 16384, storage: 16384 });
 		expect(
 			effectiveMachineResources(
 				{ cpu: 4, memory: 16384, storage: 65536 },
@@ -65,6 +65,6 @@ it("says a machine size in words, the default when none is set", () => {
 	expect(machineSpecText("extra-large")).toBe(
 		"Ultra · 8 vCPU · 16 GiB RAM · 64 GiB disk",
 	);
-	expect(machineSpecText()).toBe("Large · 4 vCPU · 16 GiB RAM · 32 GiB disk");
-	expect(machineSpecText(null)).toBe(machineSpecText("large"));
+	expect(machineSpecText()).toBe("Medium · 4 vCPU · 8 GiB RAM · 16 GiB disk");
+	expect(machineSpecText(null)).toBe(machineSpecText("medium"));
 });

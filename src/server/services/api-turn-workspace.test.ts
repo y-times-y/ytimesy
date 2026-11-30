@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	root: vi.fn(),
 	child: vi.fn(),
 	checkout: vi.fn(),
+	provider: vi.fn(),
 	baseline: vi.fn(async () => {}),
 	load: vi.fn(() => Effect.succeed({}) as Effect.Effect<object, Error>),
 	revision: vi.fn(async (..._args: unknown[]): Promise<string | null> => null),
@@ -40,8 +41,10 @@ vi.mock("./project-workspace", () => ({
 		_machines: unknown,
 		_vm: unknown,
 		checkout: unknown,
+		provider?: unknown,
 	) => {
 		mocks.checkout(checkout);
+		mocks.provider(provider);
 		return Effect.void;
 	},
 	checkoutGitHubReads: (checkout: unknown) => ({
@@ -97,6 +100,26 @@ it("does not bind until a repository tool asks, and shares concurrent preparatio
 		guestMetadataBlockCommand(),
 		30_000,
 	);
+});
+
+it("prepares the checkout for the provider the chat's machine is on", async () => {
+	mocks.root.mockImplementationOnce(async () => ({
+		session: { ...root, machineProvider: "ec2" },
+		providerRef: "ytimesy-ag-ec2",
+	}));
+	await deferredApiTurnWorkspace(
+		machines,
+		root,
+		new AbortController().signal,
+	)();
+	expect(mocks.provider).toHaveBeenLastCalledWith("ec2");
+	// A session read before machine_provider existed is a Freestyle one.
+	await deferredApiTurnWorkspace(
+		machines,
+		root,
+		new AbortController().signal,
+	)();
+	expect(mocks.provider).toHaveBeenLastCalledWith("freestyle");
 });
 
 it("marks the workspace when the chat's machine was replaced, and not otherwise", async () => {

@@ -12,16 +12,19 @@
  *
  * Production only: there is no development fleet (development turns run in
  * their Durable Objects).
+ *
+ * The workspace host fleet is its own stack (aws-hosts.run.ts), so it is
+ * planned and created without adopting anything here.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as AWS from "@alchemy.run/aws";
-import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import { stackState } from "./src/state.ts";
+import { defaultSubnetIds } from "./src/default-subnets.ts";
 import { turnBoxUserData } from "./src/turn-box-user-data.ts";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -44,28 +47,6 @@ export const FLEET = {
 } as const;
 
 const tags = { ytimesy: "turn-box" };
-
-/**
- * The default VPC's default-for-AZ subnets, as fleet.py used: read at plan
- * time, so no account identifier is kept in the repository.
- */
-const defaultSubnetIds = Effect.gen(function* () {
-	const { Vpcs } = yield* ec2.describeVpcs({ Filters: [{ Name: "isDefault", Values: ["true"] }] });
-	const vpcId = Vpcs?.[0]?.VpcId;
-	if (!vpcId) return yield* Effect.die(new Error("The region has no default VPC."));
-	const { Subnets } = yield* ec2.describeSubnets({
-		Filters: [
-			{ Name: "vpc-id", Values: [vpcId] },
-			{ Name: "default-for-az", Values: ["true"] },
-		],
-	});
-	const ids = (Subnets ?? [])
-		.map((subnet) => subnet.SubnetId)
-		.filter((id): id is `subnet-${string}` => id?.startsWith("subnet-") ?? false)
-		.sort();
-	if (ids.length === 0) return yield* Effect.die(new Error("The default VPC has no default subnets."));
-	return ids;
-}).pipe(Effect.orDie);
 
 export default Alchemy.Stack(
 	"ytimesy-aws",

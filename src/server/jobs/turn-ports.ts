@@ -1,5 +1,5 @@
-import type { HarnessVariant } from "#/domain/harness-variant";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
+import type { HarnessVariant } from "#/domain/harness-variant";
 import type {
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
@@ -294,6 +294,20 @@ export interface TurnPorts {
 	 * where the box's port calls are no longer lease-checked.
 	 */
 	readonly helperReportsAtSettle?: boolean;
+	/**
+	 * Set on a computer: it has no database to read the write pressure from
+	 * (services/write-pressure.ts), so its progress writes never wait on it.
+	 * Unset elsewhere: the shared reading in adapters/write-pressure-live.ts.
+	 */
+	readonly writePressure?: {
+		readonly factor: () => number;
+		readonly sampleIfDue: () => Promise<void>;
+	};
+	/**
+	 * Set on a box: the edge pauses the chat's machine once the turn settled
+	 * (turn-box-edge-work.ts), after the lease the box's pause route needs.
+	 */
+	readonly machinePauseAtSettle?: boolean;
 	readonly machineGit?: (owner: {
 		userId: string;
 		id: string;

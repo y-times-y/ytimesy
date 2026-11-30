@@ -5,6 +5,7 @@ import {
 	assertProductionBuildAnalytics,
 	assertProductionRoutes,
 	PRODUCTION_RETENTION_ENROLL_AFTER,
+	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
 } from "../scripts/production-settings";
@@ -212,4 +213,30 @@ it("lets the web Worker route only the app host, and only at go-live", () => {
 			true,
 		),
 	).toThrow(/only route the app host/);
+});
+
+it("passes the EC2 workspace host settings from the project's environment, and nothing else", () => {
+	// Off by default: no EC2 setting reaches the Worker unless the deploy has it.
+	const none = productionRuntimeSettings({});
+	for (const name of PROJECT_FORWARDED_SETTINGS)
+		expect(none[name]).toBeUndefined();
+	const given = productionRuntimeSettings({
+		WORKSPACE_HOST_TUNNEL_API_TOKEN: "tunnel-read-token",
+		YTIMESY_EC2_WORKSPACES: "1",
+		YTIMESY_EC2_WORKSPACE_USERS: "owner-id",
+		YTIMESY_EC2_PREFER_USERS: "owner-id",
+		YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE: "1",
+		// Not on the list: never forwarded.
+		SOME_OTHER_SECRET: "x",
+		YTIMESY_EC2_WORKSPACE_HOSTS: "https://fixed-host.invalid",
+	});
+	expect(given.WORKSPACE_HOST_TUNNEL_API_TOKEN).toBe("tunnel-read-token");
+	expect(given.YTIMESY_EC2_WORKSPACES).toBe("1");
+	expect(given.YTIMESY_EC2_PREFER_USERS).toBe("owner-id");
+	expect(given.SOME_OTHER_SECRET).toBeUndefined();
+	// A blank value is not a setting.
+	expect(
+		productionRuntimeSettings({ YTIMESY_EC2_WORKSPACES: "  " })
+			.YTIMESY_EC2_WORKSPACES,
+	).toBeUndefined();
 });

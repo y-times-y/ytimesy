@@ -147,7 +147,8 @@ function keyMatches(presented: string | null) {
 	return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
-const privatePreview = () =>
+/** The page a browser without access to a preview gets. */
+export const privatePreview = () =>
 	new Response(
 		"<!doctype html><title>Private preview</title><p>This preview is private. Open it from ytimesy.</p>",
 		{
@@ -169,10 +170,34 @@ export async function authorizePreviewRequest(
 		return new Response(null, { status: 403 });
 	const rule = request.headers.get("x-freestyle-tls-rule-id");
 	if (!rule) return new Response(null, { status: 403 });
-	const target = new URL(
-		request.headers.get("x-forwarded-uri") ?? "/",
-		"https://preview.invalid",
-	);
+	const access = await previewAccess({
+		rule,
+		uri: request.headers.get("x-forwarded-uri") ?? "/",
+		cookie: request.headers.get("cookie"),
+		now,
+		store,
+	});
+	return "response" in access
+		? access.response
+		: new Response(null, { status: 204 });
+}
+
+/**
+ * Whether a browser's request to one preview route may through: `{user}`
+ * when its cookie is valid, otherwise the answer to send instead (the
+ * sign-in redirect that sets the cookie, or the private-preview page).
+ * Freestyle's forward auth and the edge's own EC2 previews both use it.
+ */
+export async function previewAccess(input: {
+	readonly rule: string;
+	/** The request's path and query. */
+	readonly uri: string;
+	readonly cookie: string | null;
+	readonly now: number;
+	readonly store: PreviewGrantStore;
+}): Promise<{ user: string } | { response: Response }> {
+	const { rule, now, store } = input;
+	const target = new URL(input.uri, "https://preview.invalid");
 	if (target.pathname === PREVIEW_LOGIN_PATH) {
 		const login = verifiedGrant(
 			target.searchParams.get("t"),
@@ -180,13 +205,14 @@ export async function authorizePreviewRequest(
 			"login",
 			now,
 		);
-		if (!login || typeof login.nonce !== "string") return privatePreview();
+		if (!login || typeof login.nonce !== "string")
+			return { response: privatePreview() };
 		const version = await store.consumeNonce({
 			nonce: login.nonce,
 			ruleId: rule,
 			userId: login.user,
 		});
-		if (version === null) return privatePreview();
+		if (version === null) return { response: privatePreview() };
 		const session = grantToken({
 			rule,
 			user: login.user,
@@ -194,23 +220,26 @@ export async function authorizePreviewRequest(
 			version,
 			expires: now + SESSION_GRANT_SECONDS * 1000,
 		});
-		return new Response(null, {
-			status: 303,
-			headers: {
-				location: "/",
-				"cache-control": "no-store",
-				"set-cookie": `${PREVIEW_COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${SESSION_GRANT_SECONDS}`,
-			},
-		});
+		return {
+			response: new Response(null, {
+				status: 303,
+				headers: {
+					location: "/",
+					"cache-control": "no-store",
+					"set-cookie": `${PREVIEW_COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${SESSION_GRANT_SECONDS}`,
+				},
+			}),
+		};
 	}
 	const session = verifiedGrant(
-		cookieValue(request.headers.get("cookie"), PREVIEW_COOKIE),
+		cookieValue(input.cookie, PREVIEW_COOKIE),
 		rule,
 		"session",
 		now,
 	);
-	if (!session || typeof session.version !== "number") return privatePreview();
+	if (!session || typeof session.version !== "number")
+		return { response: privatePreview() };
 	return (await store.version(rule, session.user)) === session.version
-		? new Response(null, { status: 204 })
-		: privatePreview();
+		? { user: session.user }
+		: { response: privatePreview() };
 }

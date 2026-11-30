@@ -50,6 +50,32 @@ export function chatWindowMs(chatBytes: number) {
 	);
 }
 
+/**
+ * The stream window grows with smoothed write duration, up to 30 seconds.
+ * This can reduce progress writes when the database slows; it does not bound
+ * total load across turns, and immediate lifecycle writes bypass the window.
+ * On turn boxes the measured write can be an enqueue rather than the actual
+ * database write, so its duration does not reflect database latency.
+ */
+const DUTY_FACTOR = 20;
+const DUTY_MAX_WINDOW_MS = 30_000;
+
+export function dutyWindowMs(writeMs: number) {
+	return Math.min(DUTY_MAX_WINDOW_MS, Math.round(writeMs * DUTY_FACTOR));
+}
+
+/**
+ * The database's global write pressure (domain/write-pressure.ts) multiplies
+ * the window; the product is capped so a stream never goes silent for more
+ * than a minute, and anything that is not a factor of at least 1 is ignored.
+ */
+const PRESSURE_MAX_WINDOW_MS = 60_000;
+
+function usablePressure(pressure: (() => number) | undefined) {
+	const factor = pressure?.() ?? 1;
+	return Number.isFinite(factor) && factor >= 1 ? factor : 1;
+}
+
 /** Items are replaced, never mutated, so each is serialized once. */
 const itemBytes = new WeakMap<object, number>();
 
@@ -71,6 +97,10 @@ export function turnProgressWriter(
 	/** Resolves to the snapshot's size in bytes when it knows it. */
 	write: (items: readonly SessionItem[]) => Promise<unknown>,
 	onFailure: (error: unknown) => void,
+	options: {
+		/** How many times longer than usual a stream write waits (the database's write pressure; 1: not at all). */
+		readonly pressure?: () => number;
+	} = {},
 ) {
 	let latest: readonly SessionItem[] | undefined;
 	let running: Promise<void> | undefined;
@@ -78,6 +108,8 @@ export function turnProgressWriter(
 	let failure: unknown;
 	/** Size of the last snapshot written. */
 	let lastBytes = 0;
+	/** How long the last writes took (smoothed), in ms. */
+	let writeMs = 0;
 	/** Items history is replaced, never mutated, so the same array is already stored. */
 	let stored: readonly SessionItem[] | undefined;
 	/** A throttled snapshot waiting for its window to end (offerLater). */
@@ -88,6 +120,40 @@ export function turnProgressWriter(
 		later = undefined;
 		laterItems = undefined;
 	};
+	let streamedAt = 0;
+	let streamTimer: ReturnType<typeof setTimeout> | undefined;
+	let pendingStream:
+		| { items: readonly SessionItem[]; windowMs: number }
+		| undefined;
+	const cancelStream = () => {
+		if (streamTimer) clearTimeout(streamTimer);
+		streamTimer = undefined;
+		pendingStream = undefined;
+	};
+	const window = (chat?: readonly SessionItem[]) =>
+		Math.min(
+			PRESSURE_MAX_WINDOW_MS,
+			Math.max(
+				progressWindowMs(lastBytes),
+				chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
+				dutyWindowMs(writeMs),
+			) * usablePressure(options.pressure),
+		);
+	const scheduleStream = () => {
+		if (streamTimer) clearTimeout(streamTimer);
+		streamTimer = undefined;
+		if (!pendingStream || running || failed) return;
+		const wait =
+			streamedAt + Math.max(pendingStream.windowMs, window()) - Date.now();
+		if (wait > 0) {
+			streamTimer = setTimeout(scheduleStream, wait);
+			return;
+		}
+		const { items } = pendingStream;
+		pendingStream = undefined;
+		streamedAt = Date.now();
+		offer(items);
+	};
 	const start = () => {
 		if (running || failed || !latest) return;
 		running = (async () => {
@@ -95,7 +161,10 @@ export function turnProgressWriter(
 				const snapshot = latest;
 				latest = undefined;
 				if (snapshot === stored) continue;
+				const startedAt = Date.now();
 				const bytes: unknown = await write(snapshot);
+				const took = Date.now() - startedAt;
+				writeMs = writeMs === 0 ? took : Math.round((writeMs + took) / 2);
 				if (typeof bytes === "number") lastBytes = bytes;
 				stored = snapshot;
 			}
@@ -104,29 +173,37 @@ export function turnProgressWriter(
 				failed = true;
 				failure = error;
 				latest = undefined;
+				cancelStream();
 				onFailure(error);
 			})
 			.finally(() => {
 				running = undefined;
 				start();
+				scheduleStream();
 			});
 	};
-	/** When a stream snapshot last went out (now, or when its window ended). */
-	let streamedAt = 0;
 	const offer = (items: readonly SessionItem[]) => {
 		if (failed) throw failure;
 		cancelLater();
+		cancelStream();
 		latest = items;
 		start();
 	};
 	return {
 		offer,
+		/**
+		 * A progress offer that is not urgent (an event of a running step): at
+		 * once for an ordinary chat, throttled like a stream delta for a chat
+		 * whose every write costs megabytes (the Super agent chat's Claude run
+		 * offered one per event, about every 10 s, 12.8 MB each).
+		 */
+		paced(items: readonly SessionItem[]) {
+			const window = this.window(items);
+			if (window <= PROGRESS_WINDOW_MS) offer(items);
+			else this.stream(items, window);
+		},
 		/** The window a stream delta waits for, sized to what a write costs now. */
-		window: (chat?: readonly SessionItem[]) =>
-			Math.max(
-				progressWindowMs(lastBytes),
-				chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
-			),
+		window,
 		/** A checkpoint stored `items` with the model history, so writing them again is wasted. */
 		markStored(items: readonly SessionItem[]) {
 			stored = items;
@@ -155,15 +232,13 @@ export function turnProgressWriter(
 		},
 		/**
 		 * Stream deltas: writes at once when `windowMs` has passed since the
-		 * last stream write, else when the window ends, so at most one write
-		 * per window and the newest delta is never older than the window.
+		 * last stream write, else when the window ends. If a write is still in
+		 * flight, recheck its measured cost before sending the newest delta.
 		 */
 		stream(items: readonly SessionItem[], windowMs: number) {
-			const wait = streamedAt + windowMs - Date.now();
-			if (wait <= 0) {
-				streamedAt = Date.now();
-				offer(items);
-			} else this.offerLater(items, wait);
+			if (failed) throw failure;
+			pendingStream = { items, windowMs };
+			scheduleStream();
 		},
 		/**
 		 * Drops a snapshot not yet being written: the caller is about to write
@@ -171,11 +246,13 @@ export function turnProgressWriter(
 		 */
 		supersede() {
 			cancelLater();
+			cancelStream();
 			latest = undefined;
 		},
 		/** Every caller writes the newest items itself next, or already saved them. */
 		async drain() {
 			cancelLater();
+			cancelStream();
 			while (running) await running;
 			if (failed) throw failure;
 		},

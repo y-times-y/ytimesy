@@ -1,6 +1,7 @@
 import type { AgentConnection } from "#/domain/agent-connection";
 import type { CodexUsage } from "#/domain/codex-usage";
 import type { ListedModel } from "#/domain/listed-model";
+import type { MachineSizeId } from "#/domain/machine-size";
 import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 
@@ -29,6 +30,8 @@ export type CodexSessionScope = {
 	readonly projectId?: string;
 	readonly sessionId?: string;
 	readonly createNew?: boolean;
+	/** A new thread's machine size (the Super agent's choice); applied when the chat is created. */
+	readonly machineSize?: MachineSizeId;
 };
 
 const disconnected: AgentConnection = { status: "disconnected" };

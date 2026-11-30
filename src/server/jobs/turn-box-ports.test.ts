@@ -672,11 +672,9 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			{ key: "k", timestamp: new Date(5_000) },
 		);
 		const before = requests.length;
-		await ports.finalizeApiTurn(
-			{} as never,
-			"completed",
-			[] as never,
-		).catch(() => undefined);
+		await ports
+			.finalizeApiTurn({} as never, "completed", [] as never)
+			.catch(() => undefined);
 		expect(seen).toHaveBeenCalledOnce();
 		expect(requests.slice(before)[0]).toBe("/box/v1/port");
 		expect(requests.slice(before)).toContain("/box/v1/finalize");
