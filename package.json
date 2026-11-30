@@ -119,6 +119,7 @@
 		"@vscode/debugadapter-testsupport": "1.68.0",
 		"esbuild": "0.28.2",
 		"eventsource-parser": "3.1.1",
+		"fast-check": "^4.11.0",
 		"playwright-core": "1.63.0",
 		"pyright": "1.1.414",
 		"tailwindcss": "4.3.3",
