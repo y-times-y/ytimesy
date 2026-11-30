@@ -10,13 +10,29 @@
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import fs from "node:fs";
+import { createServer, type Plugin } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const desktop = path.resolve(here, "..");
 const PORT = Number(process.env.HARNESS_PORT ?? 5297);
 const sizes = process.argv.slice(2).map(Number).filter(Boolean);
 if (!sizes.length) sizes.push(250, 1250, 5000);
+
+/** Server functions (`*.fn.ts`) reach server code: the page gets stubs with the same export names. */
+const serverFunctionStubs: Plugin = {
+	name: "server-function-stubs",
+	enforce: "pre",
+	load(id) {
+		const file = id.split("?")[0] ?? "";
+		if (!/\.fn\.tsx?$/.test(file)) return null;
+		const names = [
+			...fs.readFileSync(file, "utf8").matchAll(/export\s+(?:async\s+)?(?:const|function|let)\s+(\w+)/g),
+		].map((match) => match[1]);
+		const none = "() => Promise.reject(new Error('Not in the harness.'))";
+		return [...new Set(names)].map((name) => `export const ${name} = ${none};`).join("\n") || "export {};";
+	},
+};
 
 const vite = await createServer({
 	configFile: false,
@@ -28,6 +44,7 @@ const vite = await createServer({
 			{ find: "@tanstack/react-start", replacement: path.join(here, "react-start.ts") },
 		],
 	},
+	plugins: [serverFunctionStubs],
 	logLevel: "warn",
 });
 await vite.listen();
