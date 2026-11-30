@@ -30,6 +30,8 @@ export type HeapRecord = {
 	readonly images?: number;
 	readonly canvases?: number;
 	readonly sockets?: number;
+	readonly animations?: number;
+	readonly deviceMemoryGB?: number;
 	readonly lastActionMsAgo?: number;
 	readonly hidden?: boolean;
 };
@@ -74,6 +76,8 @@ const REPORTED_NUMBERS = [
 	"images",
 	"canvases",
 	"sockets",
+	"animations",
+	"deviceMemoryGB",
 	"lastActionMsAgo",
 ] as const;
 
@@ -106,6 +110,7 @@ export function isLostRun(
 	now: number,
 ) {
 	if (!record || record.clean !== false) return false;
+	if (record.hidden && (record.uptimeS ?? 0) < 10) return false;
 	if (own) return true;
 	if (record.hidden) return false;
 	return now - (record.at ?? now) > OTHER_TAB_STALE_MS;
@@ -209,6 +214,8 @@ export function startHeapWatch() {
 			images: count("img"),
 			canvases: count("canvas"),
 			sockets: sockets(),
+			animations: document.getAnimations?.().length,
+			deviceMemoryGB: (navigator as { deviceMemory?: number }).deviceMemory,
 			lastActionMsAgo: now - lastAction,
 			hidden,
 		});
