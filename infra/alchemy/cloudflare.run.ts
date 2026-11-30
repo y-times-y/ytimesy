@@ -108,6 +108,7 @@ const workspaceHostTunnels = Effect.gen(function* () {
 	const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
 	const zone = Cloudflare.Zone.Zone.lookup({ name: "ytimesy.com" });
 	const slots = [];
+	const tokens: Record<string, Output.Output<Redacted.Redacted<string>>> = {};
 	for (const slot of workspaceHostTunnelSlots(stage)) {
 		const tunnel = yield* Cloudflare.Tunnel.Tunnel(`WorkspaceHostTunnel${slot.slot}`, {
 			name: slot.name,
@@ -122,6 +123,9 @@ const workspaceHostTunnels = Effect.gen(function* () {
 			comment: `ytimesy workspace host slot ${slot.slot}`,
 		}).pipe(RemovalPolicy.protect());
 		slots.push(Output.map(tunnel.tunnelId, (tunnelId) => ({ slot: slot.slot, tunnelId, hostname: slot.hostname })));
+		// The tunnel's connector token, bound for the edge to hand to the host that holds this slot.
+		// (A Tunnel Read token cannot fetch it: Cloudflare answers 401.)
+		tokens[`WORKSPACE_HOST_TUNNEL_TOKEN_${slot.slot}`] = tunnel.token;
 	}
 	const reader = yield* Cloudflare.ApiToken.AccountApiToken("WorkspaceHostTunnelRead", {
 		name: `ytimesy-workspace-host-tunnel-read-${stage}`,
@@ -136,6 +140,7 @@ const workspaceHostTunnels = Effect.gen(function* () {
 	return {
 		WORKSPACE_HOST_TUNNELS: Output.map(Output.all(...slots), (all) => JSON.stringify({ accountId, slots: all })),
 		WORKSPACE_HOST_TUNNEL_API_TOKEN: reader.value,
+		...tokens,
 	};
 });
 
