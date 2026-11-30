@@ -1048,22 +1048,40 @@ describe("the person's message is always in the Super agent's transcript", () =>
 	});
 });
 
-describe("a message still being sent", () => {
-	it("shows a subtle Sending… note until a view holds it, and not once it does", () => {
-		const sending: SessionItem = {
-			kind: "userMessage",
-			id: SessionItemId("m1"),
-			text: "my message",
-			sending: true,
-		};
-		const shown = render([sending], "running");
+describe("a message just sent", () => {
+	const sent: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId("m1"),
+		text: "my message",
+	};
+
+	it("shows as an ordinary sent message: no pending text, spinner or dimming", () => {
+		const shown = render([sent], "running");
 		expect(shown).toContain("my message");
-		expect(shown).toContain("Sending…");
-		const { sending: _flag, ...confirmed } = sending as typeof sending & {
-			sending?: true;
-		};
-		expect(render([confirmed as SessionItem], "running")).not.toContain(
-			"Sending…",
+		expect(shown).not.toContain("Sending");
+		expect(shown).not.toContain("data-sending");
+		expect(shown).not.toContain("Retry");
+	});
+
+	it("shows one calm line and Retry only on a message that failed", () => {
+		const failed = renderToString(
+			createElement(SessionTimeline, {
+				items: [{ ...sent, sendFailed: "error" } as SessionItem],
+				turnStatus: "completed",
+				onRetrySend: () => undefined,
+			}),
 		);
+		expect(failed).toContain("my message");
+		expect(failed).toContain("Couldn&#x27;t send this message.");
+		expect(failed.match(/Retry/g)).toHaveLength(1);
+		const unanswered = render(
+			[{ ...sent, sendFailed: "no-answer" } as SessionItem],
+			"completed",
+		);
+		expect(unanswered).toContain("Not delivered yet.");
+	});
+
+	it("a confirmed copy of the message carries no failure line", () => {
+		expect(render([sent], "completed")).not.toContain("Not delivered");
 	});
 });

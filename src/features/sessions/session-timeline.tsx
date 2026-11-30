@@ -595,33 +595,35 @@ export function SessionTimeline({
 			openCanvas={openCanvas}
 		>
 			<RetrySendContext.Provider value={onRetrySend ?? null}>
-			<SenderContext.Provider value={senderName ?? null}>
-				<AgentMentionContext.Provider value={mentions}>
-					<VirtualTranscript
-						entries={entries}
-						first={
-							olderItems
-								? {
-										kind: "older",
-										height: OLDER_ROW_HEIGHT,
-										content: olderItems.loading ? (
-											<LoaderCircle size={14} aria-label="Loading" />
-										) : null,
-									}
-								: undefined
-						}
-						followEnd={autoScroll}
-						followKey={
-							trailing
-								? "environment-setup"
-								: (queued.at(-1)?.id ?? sentMessageId(presented))
-						}
-						onNearStart={
-							olderItems && !olderItems.loading ? olderItems.onLoad : undefined
-						}
-					/>
-				</AgentMentionContext.Provider>
-			</SenderContext.Provider>
+				<SenderContext.Provider value={senderName ?? null}>
+					<AgentMentionContext.Provider value={mentions}>
+						<VirtualTranscript
+							entries={entries}
+							first={
+								olderItems
+									? {
+											kind: "older",
+											height: OLDER_ROW_HEIGHT,
+											content: olderItems.loading ? (
+												<LoaderCircle size={14} aria-label="Loading" />
+											) : null,
+										}
+									: undefined
+							}
+							followEnd={autoScroll}
+							followKey={
+								trailing
+									? "environment-setup"
+									: (queued.at(-1)?.id ?? sentMessageId(presented))
+							}
+							onNearStart={
+								olderItems && !olderItems.loading
+									? olderItems.onLoad
+									: undefined
+							}
+						/>
+					</AgentMentionContext.Provider>
+				</SenderContext.Provider>
 			</RetrySendContext.Provider>
 		</TimelineProviders>
 	);
@@ -1338,10 +1340,7 @@ function SessionItemView({
 					</div>
 				);
 			return (
-				<div
-					className="session-message"
-					data-role="user"
-				>
+				<div className="session-message" data-role="user">
 					<MessageAttachments attachments={item.attachments} />
 					<p>
 						<MentionText text={item.text} />

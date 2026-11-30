@@ -310,7 +310,10 @@ describe("every interleaving around a send keeps the person's message", () => {
 		page.apply({ kind: "tick", ms: SEND_NOT_ANSWERED_AFTER_MS + 1_000 });
 		page.apply({ kind: "view", has: [], status: "running", wake: false });
 		const shown = page.view.items.find((item) => item.id === id(1));
-		expect(shown).toMatchObject({ kind: "userMessage", sendFailed: "no-answer" });
+		expect(shown).toMatchObject({
+			kind: "userMessage",
+			sendFailed: "no-answer",
+		});
 	});
 
 	it("replaces the kept message in place once a view holds it (no sending state left)", () => {
