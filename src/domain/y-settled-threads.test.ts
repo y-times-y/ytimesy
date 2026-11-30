@@ -6,9 +6,9 @@ import {
 	REUSE_CANDIDATE_LIMIT,
 	type ReuseThread,
 	reuseCandidates,
+	type SettledExtraFacts,
 	type SettledFacts,
 	settledFactsFor,
-	type SettledExtraFacts,
 	settledPolicy,
 } from "./y-settled-threads";
 

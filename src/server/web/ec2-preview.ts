@@ -30,7 +30,8 @@ export async function serveLiveEc2Preview(request: Request) {
 							await peekAgentSessionMachine(scope);
 						return {
 							provider: parseMachineProviderKind(session?.machineProvider),
-							providerRef: session?.projectId === scope.projectId ? providerRef : null,
+							providerRef:
+								session?.projectId === scope.projectId ? providerRef : null,
 						};
 					},
 					previewHostname,

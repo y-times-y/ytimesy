@@ -185,10 +185,12 @@ describe("EC2 workspace client against infra/workspace-host/server.mjs", () => {
 		// The edge's per-session files in /tmp are allowed; anything outside
 		// /workspace, /tmp and the agent's home is refused.
 		await client.writeTextFile(vm, "/tmp/ytimesy-sessions/x", "y");
-		await expect(client.writeTextFile(vm, "/etc/x", "y")).rejects.toMatchObject({
-			status: 400,
-			message: expect.stringContaining("inside /workspace"),
-		});
+		await expect(client.writeTextFile(vm, "/etc/x", "y")).rejects.toMatchObject(
+			{
+				status: 400,
+				message: expect.stringContaining("inside /workspace"),
+			},
+		);
 		const stranger = generateKeyPairSync("ed25519")
 			.privateKey.export({ format: "der", type: "pkcs8" })
 			.toString("base64");

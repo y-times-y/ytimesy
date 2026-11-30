@@ -120,6 +120,19 @@ describe("signing in to the desktop app in the browser", () => {
 		});
 	});
 
+	it("a provider the server has not set up is a page, not a crash", async () => {
+		const { start } = await appStarts();
+		const response = await startDesktopSignIn(
+			new Request(start),
+			appUrl,
+			async () => {
+				throw new Error("Provider not found");
+			},
+		);
+		expect(response.status).toBe(503);
+		expect(await response.text()).toContain("not available");
+	});
+
 	it("hands the app a code it spends with its verifier for a session of its own", async () => {
 		const auth = testAuth();
 		const browser = await browserSession(auth);

@@ -188,9 +188,12 @@ describe("referral code storage", () => {
 			getItem: (key: string) => store.get(key) ?? null,
 			setItem: (key: string, value: string) => void store.set(key, value),
 		};
-		return Object.assign({ ...win }, {
-			localStorage: storage,
-		}) as unknown as Parameters<typeof captureReferralCode>[0] & {
+		return Object.assign(
+			{ ...win },
+			{
+				localStorage: storage,
+			},
+		) as unknown as Parameters<typeof captureReferralCode>[0] & {
 			localStorage: typeof storage;
 		};
 	}

@@ -113,6 +113,7 @@ export async function startDesktopSignIn(
 			"Go back to the ytimesy app and choose how to sign in again.",
 		);
 	const finish = new URL(DESKTOP_SIGN_IN_FINISH, appUrl).toString();
+	// A provider the server has not set up throws: a page, not a crash.
 	const started = await signInSocial({
 		body: {
 			provider: asked.provider,
@@ -122,8 +123,8 @@ export async function startDesktopSignIn(
 		},
 		headers: request.headers,
 		returnHeaders: true,
-	});
-	if (!started.response.url)
+	}).catch(() => null);
+	if (!started?.response.url)
 		return messagePage(
 			503,
 			"Sign-in is not available right now",
