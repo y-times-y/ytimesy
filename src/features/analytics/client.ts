@@ -76,6 +76,13 @@ function analyticsClient(): Promise<PostHog | null> {
 				respect_dnt: true,
 				before_send: (event) => {
 					if (!event) return null;
+					// A local chat is private: no replay and no error text (it can
+					// name files on the computer) while one is open.
+					if (
+						localChatOpen &&
+						(event.event === "$snapshot" || event.event === "$exception")
+					)
+						return null;
 					// Replay DOM is already masked by the recorder before this boundary.
 					if (
 						event.event === "$snapshot" &&
@@ -131,6 +138,21 @@ function analyticsClient(): Promise<PostHog | null> {
 let replayAllowed = false;
 
 /**
+ * Whether a chat that runs on the user's computer is open. Everything local
+ * is private (docs/local-execution.md, "Privacy and telemetry"): replay stops
+ * while it is open and its snapshots and error text are dropped.
+ */
+let localChatOpen = false;
+
+export function setLocalChatOpen(open: boolean) {
+	if (open === localChatOpen) return;
+	localChatOpen = open;
+	void client
+		?.then((posthog) => (posthog ? applyReplay(posthog) : undefined))
+		.catch(() => undefined);
+}
+
+/**
  * Masked session replay (replayPrivacy) runs when the page allows it, no
  * browser signal (Do Not Track, Global Privacy Control) blocks it and the
  * visitor has not turned it off in Cookie settings; otherwise it stops.
@@ -146,6 +168,7 @@ async function applyReplay(posthog: PostHog) {
 		block: replayBrowserBlock(),
 		choice: readReplayChoice(),
 		consentRequired: tier !== "notice",
+		localChat: localChatOpen,
 	});
 	if (record) {
 		// Our own copy of the recorder, fetched only now: the SDK's would load

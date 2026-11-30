@@ -200,3 +200,43 @@ step.
 - Whether a local chat's history is also mirrored onto the computer (offline
   reading).
 - Whether a device may run turns while its window is closed (a tray agent).
+
+## Privacy and telemetry
+
+Cloud chats (`execution_place = 'cloud'`) are collected as on the web: stored
+chats, the region's analytics consent and replay rule, and training only with
+the account's training consent. Local chats (`execution_place = 'device'`,
+model route `local:*`) are private. What the code does:
+
+Cloud chats:
+- Product events (src/domain/analytics.ts) with allow-listed fields, and
+  server turn events `turn_started` / `turn_finished` (runtime, role, place,
+  outcome, duration).
+- Masked session replay (src/features/analytics/replay-privacy.ts) where the
+  region's consent rule allows it; error reports with tokens removed.
+- Training eligibility only when the account opted in and the project is not
+  excluded (`trainingEligibleAtTurnStart`); only user and environment parts
+  are ever exported, never model output.
+
+Local chats:
+- Product telemetry only, no content: `turn_started` and `turn_finished`
+  carry `place: "device"`, runtime, role, outcome and duration. The desktop
+  app relays only an event name (`local_runner_started`, `local_runner_refused`,
+  `local_turn_failed`, ...); every event is parsed by a schema that drops any
+  other property (tests: src/domain/local-chat-analytics.test.ts).
+- Session replay does not record while a local chat is open
+  (`setLocalChatOpen`, `useLocalChatPrivate`), and `$snapshot` and `$exception`
+  events are dropped while one is open.
+- Server error reports redact paths under a home folder
+  (`redactErrorText`). Server logs on the turn routes name ids and status only,
+  never prompts, output, paths or folders.
+- Desktop diagnostics (packages/desktop/src/diagnostics.ts) hold versions,
+  states and counts only, and are copied by the person, not sent.
+- Never training data: a chat placed on a computer, one that ever ran a turn
+  there (even if it moved to the cloud later), and the cloud helpers of such a
+  chat are never eligible; placing a chat on a computer withdraws the
+  eligibility of turns it stored earlier.
+
+Not covered: the app's web pages still send `$pageview` (path only, project
+pages collapsed to `/projects`), web vitals and the client/OS/version fields to
+analytics for any chat.
