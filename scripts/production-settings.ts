@@ -12,10 +12,37 @@ import { productionToolsSnapshotId } from "./production-tools-image";
  */
 export const PRODUCTION_RETENTION_ENROLL_AFTER = "2026-10-01T00:00:00.000Z";
 
+/**
+ * Settings the deploy takes from the project's environment (project secrets,
+ * not the shared production env bundle) and gives the edge Worker as they are,
+ * when set: the EC2 workspace hosts' tunnel token and the owner-trial switches
+ * (docs/workspace-placement.md). A name not on this list is never forwarded,
+ * and with none set no EC2 setting reaches the Worker (EC2 stays off).
+ */
+export const PROJECT_FORWARDED_SETTINGS = [
+	"WORKSPACE_HOST_TUNNEL_API_TOKEN",
+	"YTIMESY_EC2_WORKSPACES",
+	"YTIMESY_EC2_WORKSPACE_USERS",
+	"YTIMESY_EC2_PREFER_USERS",
+	"YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE",
+] as const;
+
+function projectForwardedSettings(
+	env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+	return Object.fromEntries(
+		PROJECT_FORWARDED_SETTINGS.flatMap((name) => {
+			const value = env[name]?.trim();
+			return value ? [[name, value] as const] : [];
+		}),
+	);
+}
+
 export function productionRuntimeSettings(
 	env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
 	return {
+		...projectForwardedSettings(env),
 		// Set here, not in a wrangler vars block (that breaks the generated types).
 		YTIMESY_ENVIRONMENT: "production",
 		// Image and SDK ship as one approved pair, not a stale environment override.
