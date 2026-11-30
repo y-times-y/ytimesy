@@ -42,6 +42,7 @@ import {
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { crashPlan } from "./crash-recovery.ts";
 import { diagnosticsText } from "./diagnostics.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
@@ -246,7 +247,7 @@ function notify(title: string, body: string) {
 	new Notification({ title, body, silent: true }).show();
 }
 
-/** A page that keeps crashing: a calm question instead of a reload loop. */
+/** A page that keeps crashing: a calm question instead of a reload loop (crash-recovery.ts). */
 async function pageCrashed(
 	window: BrowserWindow,
 	reason: string,
@@ -255,24 +256,31 @@ async function pageCrashed(
 	const now = Date.now();
 	crashes.push({ at: now, reason, exitCode });
 	if (crashes.length > 20) crashes.shift();
-	const recent = crashes.filter((crash) => now - crash.at < 60_000).length;
-	if (recent < 2) {
+	const plan = crashPlan(crashes, now);
+	if (plan.action === "reload") {
 		window.webContents.reload();
 		return;
 	}
 	const { response } = await dialog.showMessageBox(window, {
 		type: "warning",
-		message: "ytimesy needs to reload",
-		detail:
-			"The window stopped unexpectedly more than once. Your chats are safe: cloud chats keep running, and local chats keep their place on this computer.",
-		buttons: ["Reload", "Copy Diagnostics", "Quit"],
+		message: plan.message,
+		detail: plan.detail,
+		// After a memory crash reloading the same page would only repeat it.
+		buttons: plan.memory
+			? ["Open Home", "Reload This Page", "Copy Diagnostics", "Quit"]
+			: ["Reload", "Open Home", "Copy Diagnostics", "Quit"],
 		defaultId: 0,
 		cancelId: 0,
 		noLink: true,
 	});
-	if (response === 1) copyDiagnostics();
-	if (response === 2) return app.quit();
-	if (!window.isDestroyed()) window.webContents.reload();
+	const choice = plan.memory
+		? (["home", "reload", "copy", "quit"] as const)[response]
+		: (["reload", "home", "copy", "quit"] as const)[response];
+	if (choice === "quit") return app.quit();
+	if (choice === "copy") copyDiagnostics();
+	if (window.isDestroyed()) return;
+	if (choice === "home") void window.loadURL(APP_ORIGIN);
+	else window.webContents.reload();
 }
 
 // ---- GitHub and Google sign-in in the browser (browser-sign-in.ts) ----------
