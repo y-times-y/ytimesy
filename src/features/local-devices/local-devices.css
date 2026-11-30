@@ -85,3 +85,19 @@
 	align-items: center;
 	gap: 0.375rem;
 }
+
+/* Settings › This computer: one page, the steps greyed until it is turned on. */
+.local-setup {
+	display: grid;
+	gap: 0.25rem;
+}
+.local-steps[data-off] {
+	opacity: 0.45;
+	pointer-events: none;
+}
+.local-start {
+	margin-top: 1.25rem;
+}
+.local-pair .settings-row-actions {
+	margin-top: 0;
+}

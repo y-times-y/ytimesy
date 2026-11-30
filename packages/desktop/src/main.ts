@@ -416,7 +416,7 @@ async function signedIn() {
 	return cookies.some((cookie) => cookie.name.endsWith("session_token"));
 }
 
-/** After signing in the first time: Settings › This computer, once. */
+/** After signing in the first time: remembered, so it never prompts again. */
 async function maybeFirstRun(window: BrowserWindow) {
 	if (preferences.firstRunDone || local?.state().paired) return;
 	if (!(await signedIn()) || window.isDestroyed()) return;
@@ -430,8 +430,9 @@ async function maybeFirstRun(window: BrowserWindow) {
 	// Only on the plain home page: never instead of a page the person was
 	// going to (a sign-in's return path, a link), nor during onboarding.
 	if (url.pathname !== "/" || url.search) return;
+	// Once is enough: the composer's "Where it runs" says what is missing, and
+	// File › This Computer… opens the setup. Nothing opens over the privacy step.
 	setPreferences({ firstRunDone: true });
-	void window.loadURL(new URL("/?settings=computer", APP_ORIGIN).toString());
 }
 
 function createWindow(target = APP_ORIGIN, show = true) {

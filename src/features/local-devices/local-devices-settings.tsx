@@ -2,6 +2,7 @@ import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
+	Bot,
 	CircleAlert,
 	CircleCheck,
 	Folder,
@@ -145,105 +146,239 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 			});
 	}, [bridge, renew, state]);
 
-	if (!state.paired)
-		return (
-			<form
-				className="settings-group local-pair"
-				onSubmit={(event) => {
-					event.preventDefault();
-					pairing.mutate();
-				}}
-			>
-				<label className="settings-copy" htmlFor="local-computer-name">
-					Name this computer
-				</label>
-				<div className="settings-row-actions">
-					<input
-						id="local-computer-name"
-						className="settings-input"
-						value={name}
-						maxLength={120}
-						onChange={(event) => setName(event.target.value)}
-					/>
-					<button
-						type="submit"
-						className="settings-primary"
-						disabled={pairing.isPending}
-					>
-						{pairing.isPending ? "Turning on…" : "Run chats here"}
-					</button>
-				</div>
-				{pairing.error ? <p role="alert">{pairing.error.message}</p> : null}
-				<ComputerRequirements state={state} />
-			</form>
-		);
-
+	const ready =
+		state.paired && state.providers.length > 0 && state.folders.length > 0;
 	return (
-		<>
-			<div className="settings-row">
+		<div className="local-setup">
+			{state.git === null ? <GitMissing state={state} /> : null}
+			{state.paired ? (
+				<div className="settings-group">
+					<div className="settings-row">
+						<div className="settings-row-main">
+							<span className="settings-row-icon">
+								<Laptop size={16} />
+							</span>
+							<div className="settings-row-text">
+								<span className="settings-row-title">
+									{state.runner === "running"
+										? state.running > 0
+											? `Running ${state.running} chat${state.running === 1 ? "" : "s"}`
+											: "Ready for local chats"
+										: state.runner === "refused"
+											? "Paused"
+											: "Off"}
+								</span>
+								<span className="settings-row-meta">
+									{state.message ??
+										(ready
+											? "Pick this computer in a new chat."
+											: "Add a model and a folder below.")}
+								</span>
+							</div>
+						</div>
+						<div className="settings-row-actions">
+							<button
+								type="button"
+								className="settings-secondary"
+								disabled={unpairing.isPending}
+								onClick={() => unpairing.mutate()}
+							>
+								Turn off
+							</button>
+						</div>
+					</div>
+				</div>
+			) : (
+				<form
+					className="settings-group local-pair"
+					onSubmit={(event) => {
+						event.preventDefault();
+						pairing.mutate();
+					}}
+				>
+					<div className="settings-row">
+						<div className="settings-row-main">
+							<span className="settings-row-icon">
+								<Laptop size={16} />
+							</span>
+							<div className="settings-row-text">
+								<label
+									className="settings-row-title"
+									htmlFor="local-computer-name"
+								>
+									Turn on this computer
+								</label>
+								<span className="settings-row-meta">
+									Name it, then run chats here.
+								</span>
+							</div>
+						</div>
+						<div className="settings-row-actions">
+							<input
+								id="local-computer-name"
+								className="settings-input"
+								value={name}
+								maxLength={120}
+								onChange={(event) => setName(event.target.value)}
+							/>
+							<button
+								type="submit"
+								className="settings-primary"
+								disabled={pairing.isPending}
+							>
+								{pairing.isPending ? "Turning on…" : "Turn on"}
+							</button>
+						</div>
+					</div>
+					{pairing.error ? (
+						<p role="alert" className="settings-row-note">
+							{pairing.error.message}
+						</p>
+					) : null}
+				</form>
+			)}
+			<div className="local-steps" data-off={state.paired ? undefined : ""}>
+				<h4 className="settings-subhead">Models</h4>
+				<ul className="settings-group">
+					<ClaudeCodeRow state={state} />
+					<CodexSignInRow
+						signedIn={state.providers.includes("codex")}
+						signIn={state.codexSignIn}
+					/>
+					{LOCAL_PROVIDERS.filter(
+						(provider) => !isLocalSignInProvider(provider),
+					).map((provider) => (
+						<ProviderKeyRow
+							key={provider}
+							provider={provider}
+							saved={state.providers.includes(provider)}
+						/>
+					))}
+				</ul>
+				{state.keychain === "none" ? (
+					<p className="settings-copy" role="note">
+						This computer has no system keyring, so keys are saved obfuscated,
+						not encrypted. Install GNOME Keyring or KWallet, then restart
+						ytimesy, to protect them.
+					</p>
+				) : null}
+				<h4 className="settings-subhead">Folders</h4>
+				<FolderRows folders={state.folders} />
+				{ready ? (
+					<div className="local-start">
+						<button
+							type="button"
+							className="settings-primary"
+							onClick={() => window.location.assign("/")}
+						>
+							Start a chat on this computer
+						</button>
+					</div>
+				) : null}
+			</div>
+		</div>
+	);
+}
+
+/** Claude Code on this computer: a model that uses the person's Claude plan. */
+function ClaudeCodeRow({ state }: { state: LocalChatsState }) {
+	const bridge = desktopBridge();
+	const [checking, setChecking] = useState(false);
+	const found = Boolean(state.claudeCode);
+	const recheck = bridge?.local?.checkClaudeCode;
+	return (
+		<li className="settings-row" data-kind="claude-code">
+			<div className="settings-row-main">
+				<span className="settings-row-icon">
+					<Bot size={16} />
+				</span>
+				<div className="settings-row-text">
+					<span className="settings-row-title">Claude Code</span>
+					<span className="settings-row-meta">
+						{found
+							? `Found ${state.claudeCode?.replace(/\s*\(Claude Code\)\s*$/, "")}. Uses your Claude plan.`
+							: "Not found. Install it to use your Claude plan."}
+					</span>
+				</div>
+			</div>
+			<div className="settings-row-actions">
+				{found ? null : (
+					<button
+						type="button"
+						className="settings-secondary"
+						onClick={() =>
+							window.open(
+								CLAUDE_CODE_INSTALL_URL,
+								"_blank",
+								"noopener,noreferrer",
+							)
+						}
+					>
+						How to install
+					</button>
+				)}
+				{recheck ? (
+					<button
+						type="button"
+						className="settings-secondary"
+						disabled={checking}
+						onClick={() => {
+							setChecking(true);
+							void recheck().finally(() => setChecking(false));
+						}}
+					>
+						{checking ? "Checking…" : found ? "Check again" : "Check"}
+					</button>
+				) : null}
+			</div>
+		</li>
+	);
+}
+
+/** Local chats need Git (each chat works in its own copy of the folder). */
+function GitMissing({ state }: { state: LocalChatsState }) {
+	const bridge = desktopBridge();
+	const git = gitInstallHelp(bridge?.platform ?? "linux");
+	return (
+		<ul className="settings-group local-requirements">
+			<li className="settings-row" data-ok="false">
 				<div className="settings-row-main">
 					<span className="settings-row-icon">
-						<Laptop size={16} />
+						<CircleAlert size={16} />
 					</span>
 					<div className="settings-row-text">
-						<span className="settings-row-title">
-							{state.runner === "running"
-								? state.running > 0
-									? `Running ${state.running} chat${state.running === 1 ? "" : "s"}`
-									: "Ready for local chats"
-								: state.runner === "refused"
-									? "Paused"
-									: "Off"}
-						</span>
-						<span className="settings-row-meta">
-							{state.message ??
-								(state.providers.length === 0
-									? "Add a model key to start a local chat."
-									: "Pick a model marked “on this computer” in a new chat.")}
-						</span>
+						<span className="settings-row-title">Git not found</span>
+						<span className="settings-row-meta">{git.hint}</span>
 					</div>
 				</div>
 				<div className="settings-row-actions">
 					<button
 						type="button"
 						className="settings-secondary"
-						disabled={unpairing.isPending}
-						onClick={() => unpairing.mutate()}
+						onClick={() =>
+							window.open(git.url, "_blank", "noopener,noreferrer")
+						}
 					>
-						Turn off
+						Get Git
 					</button>
 				</div>
-			</div>
-			<ComputerRequirements state={state} />
-			<h4 className="settings-subhead">Plans</h4>
-			<ul className="settings-group">
-				<CodexSignInRow
-					signedIn={state.providers.includes("codex")}
-					signIn={state.codexSignIn}
-				/>
-			</ul>
-			<h4 className="settings-subhead">Model keys</h4>
-			{state.keychain === "none" ? (
-				<p className="settings-copy" role="note">
-					This computer has no system keyring, so keys are saved obfuscated, not
-					encrypted. Install GNOME Keyring or KWallet, then restart ytimesy, to
-					protect them.
-				</p>
+			</li>
+			{bridge?.platform === "win32" && state.gitBash === false ? (
+				<li className="settings-row" data-ok="false">
+					<div className="settings-row-main">
+						<span className="settings-row-icon">
+							<CircleAlert size={16} />
+						</span>
+						<div className="settings-row-text">
+							<span className="settings-row-title">Git Bash not found</span>
+							<span className="settings-row-meta">
+								Install Git for Windows with its default options.
+							</span>
+						</div>
+					</div>
+				</li>
 			) : null}
-			<ul className="settings-group">
-				{LOCAL_PROVIDERS.filter(
-					(provider) => !isLocalSignInProvider(provider),
-				).map((provider) => (
-					<ProviderKeyRow
-						key={provider}
-						provider={provider}
-						saved={state.providers.includes(provider)}
-					/>
-				))}
-			</ul>
-			<h4 className="settings-subhead">Folders</h4>
-			<FolderRows folders={state.folders} />
-		</>
+		</ul>
 	);
 }
 
