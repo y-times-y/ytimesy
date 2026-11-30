@@ -15,6 +15,10 @@ import {
 	useRef,
 	useState,
 } from "react";
+import {
+	diagnosticSwitchOn,
+	staticTranscriptRows,
+} from "#/features/app/diagnostic-switches";
 import { TIMELINE_END_SCRIPT, useHydrated } from "../app/first-paint";
 import { type RowHeight, RowHeights } from "./transcript-row-heights";
 
@@ -63,19 +67,7 @@ const NEAR_START_PX = 1_200;
  */
 const rowHeights = new RowHeights();
 
-/**
- * A transcript as a list that mounts only the rows near the view (and its
- * newest rows). It sits at its end when it opens and follows new rows only
- * while the reader is at the end; rows added above (older turns) or rows
- * that change height above the view leave the row being read in place.
- */
-export function VirtualTranscript({
-	entries,
-	first,
-	followEnd = true,
-	onNearStart,
-	followKey,
-}: {
+type VirtualTranscriptProps = {
 	entries: readonly TranscriptEntry[];
 	/**
 	 * A fixed-height row above the entries (the older turns' loading row).
@@ -96,7 +88,33 @@ export function VirtualTranscript({
 	 * end and follows again, wherever the reader was.
 	 */
 	followKey?: string;
-}) {
+};
+
+/**
+ * A transcript as a list that mounts only the rows near the view (and its
+ * newest rows). It sits at its end when it opens and follows new rows only
+ * while the reader is at the end; rows added above (older turns) or rows
+ * that change height above the view leave the row being read in place.
+ */
+export function VirtualTranscript(props: VirtualTranscriptProps) {
+	return (
+		<VirtualTranscriptRows
+			{...props}
+			entries={staticTranscriptRows(
+				props.entries,
+				diagnosticSwitchOn("static"),
+			)}
+		/>
+	);
+}
+
+function VirtualTranscriptRows({
+	entries,
+	first,
+	followEnd = true,
+	onNearStart,
+	followKey,
+}: VirtualTranscriptProps) {
 	const id = useId();
 	const listRef = useRef<HTMLOListElement>(null);
 	const hydrated = useHydrated();
