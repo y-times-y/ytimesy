@@ -5,6 +5,7 @@ const fact = {
 	inputTokens: 100,
 	outputTokens: 20,
 	cacheReadTokens: 40,
+	cacheWriteTokens: 7,
 	known: true,
 };
 
@@ -25,6 +26,7 @@ it("counts a turn once in its day's row, with the turn's own counts", async () =
 		100,
 		20,
 		40,
+		7,
 	]);
 });
 
@@ -33,11 +35,17 @@ it("records a turn without counts as unknown, with zero tokens", async () => {
 	await recordTurnUsage(
 		"turn-2",
 		"gpt-5.5",
-		{ inputTokens: 9, outputTokens: 9, cacheReadTokens: 9, known: false },
+		{
+			inputTokens: 9,
+			outputTokens: 9,
+			cacheReadTokens: 9,
+			cacheWriteTokens: 9,
+			known: false,
+		},
 		{ query } as never,
 	);
 	const params = (query.mock.calls[0] as unknown as [string, unknown[]])[1];
-	expect(params).toEqual(["turn-2", "openai", "gpt-5.5", false, 0, 0, 0]);
+	expect(params).toEqual(["turn-2", "openai", "gpt-5.5", false, 0, 0, 0, 0]);
 });
 
 it("asks the connection for a model id that names no provider", async () => {
