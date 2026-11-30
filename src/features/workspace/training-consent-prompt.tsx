@@ -176,7 +176,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="fixed inset-x-4 top-14 z-[250] mx-auto flex max-w-md flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="fixed right-4 bottom-4 z-[250] flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">
