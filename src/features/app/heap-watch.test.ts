@@ -68,3 +68,25 @@ it("another tab's record counts only when stale and visible", () => {
 	expect(isLostRun(live, true, 1_001)).toBe(true);
 	expect(isLostRun({ ...live, clean: true }, true, 1_001)).toBe(false);
 });
+
+it("a tab that was hidden within its first seconds is not a lost run", () => {
+	const brief = {
+		...nextHeapRecord(null, { heapMB: 10, at: 1 }),
+		hidden: true,
+		uptimeS: 0,
+	};
+	expect(isLostRun(brief, true, 2)).toBe(false);
+	expect(isLostRun({ ...brief, uptimeS: 600 }, true, 2)).toBe(true);
+});
+
+it("reports running animations and device memory", () => {
+	const record = {
+		...nextHeapRecord(null, { heapMB: 10, at: 1 }),
+		animations: 227,
+		deviceMemoryGB: 8,
+	};
+	expect(lostRunReport(record, 2)).toMatchObject({
+		animations: 227,
+		deviceMemoryGB: 8,
+	});
+});
