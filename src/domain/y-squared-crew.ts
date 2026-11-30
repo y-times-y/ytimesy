@@ -70,7 +70,7 @@ export const CREW_WAKE_RETRIES = 8;
 export const wakeRetryDelayMs = (failures: number) =>
 	Math.min(30_000 * 2 ** Math.max(0, failures - 1), 5 * 60_000);
 export const CREW_HOUR_MS = 60 * 60 * 1000;
-/** A thread working this long with no wake since gets a "still working" heartbeat wake. */
+/** A thread working this long with no wake since gets a quiet heartbeat wake. */
 export const CREW_HEARTBEAT_AFTER_MS = 5 * 60 * 1000;
 /** Heartbeat wakes are at least this far apart, per project. */
 export const CREW_HEARTBEAT_EVERY_MS = 10 * 60 * 1000;
@@ -223,7 +223,7 @@ export function crewWakeDueAt(
 }
 
 /**
- * When the next "still working" heartbeat is due, null when no thread is
+ * When the next heartbeat is due, null when no thread is
  * working. A thread counts from its start or the last wake, whichever is
  * later, and a heartbeat follows the previous one by at least ten minutes.
  * Working rows older than six hours are ignored (a lost settle note).
@@ -267,7 +267,7 @@ export const SETTLED_TIDY_LINE =
 const minutesText = (ms: number) =>
 	`${Math.max(1, Math.round(ms / 60_000))} min`;
 
-/** What Y² reads when a wake starts its turn: the change, and who is still working. Hidden from the chat. */
+/** What Y² reads when a wake starts its turn: the change, and who is running. Hidden from the chat. */
 export function crewWakeBody(input: {
 	readonly events: readonly CrewWakeEvent[];
 	readonly working: readonly {
@@ -299,7 +299,7 @@ export function crewWakeBody(input: {
 	});
 	const working = input.working.map(
 		(thread) =>
-			`- "${thread.title}" still working, ${minutesText(input.now - thread.since)}.`,
+			`- "${thread.title}" is working on its turn (started ${minutesText(input.now - thread.since)} ago).`,
 	);
 	const proactive = input.proactive ?? [];
 	return [
@@ -307,7 +307,7 @@ export function crewWakeBody(input: {
 			? WAKE_OPENING_CHANGED
 			: WAKE_OPENING_PROACTIVE,
 		...(lines.length ? ["Since your last report:", ...lines] : []),
-		...(working.length ? ["Still working:", ...working] : []),
+		...(working.length ? ["Working now:", ...working] : []),
 		...proactive,
 		...(input.events.some(
 			(event) =>
@@ -329,7 +329,7 @@ export function crewWakeBody(input: {
 					"A waiting thread's question and options are in its line above: put that question to the person yourself (one decision per message, with your recommendation); you need not read the thread to do it. Never ask for a secret's value in this chat: say which secret the thread needs and that the person enters it from the Needs you list beside this chat (or in the thread).",
 				]
 			: []),
-		"Each line above carries what the thread said (its result, question and options, pull request, canvases, failure reason). Answer from those lines; call `thread` only for a thread whose line is cut off or not enough to act on, and `threads` only when you need the whole list. Give the person a short delta in at most 60 words: lead with what needs them (one decision, with your recommendation), then one line per thread that changed with its substance. Skip anything you already reported, do not re-list open decisions or still-working threads that did not change, and use no markdown tables (more than about 4 changed threads: one artifact card instead).",
+		"Each line above carries what the thread said (its result, question and options, pull request, canvases, failure reason). Answer from those lines; call `thread` only for a thread whose line is cut off or not enough to act on, and `threads` only when you need the whole list. Give the person a short delta in at most 60 words: lead with what needs them (one decision, with your recommendation), then one line per thread that changed with its substance. Skip anything you already reported, do not re-list open decisions or running threads that did not change, and use no markdown tables (more than about 4 changed threads: one artifact card instead).",
 		`If nothing here needs the person and nothing needs an action from you, reply with exactly ${Y_SQUARED_QUIET_REPLY} and nothing else: it shows no message.`,
 	].join("\n");
 }

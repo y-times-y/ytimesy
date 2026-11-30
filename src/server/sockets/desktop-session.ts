@@ -116,7 +116,7 @@ export function desktopFailureMessage(cause: unknown) {
 		(cause.name === "AbortError" ||
 			cause.name === "TimeoutError" ||
 			/operation was aborted/i.test(cause.message));
-	if (aborted) return "The desktop is still starting. Reconnect in a moment.";
+	if (aborted) return "The desktop is starting. Reconnect in a moment.";
 	return publicFailureMessage(cause);
 }
 
