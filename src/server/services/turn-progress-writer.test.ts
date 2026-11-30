@@ -4,6 +4,7 @@ import type { SessionItem } from "#/domain/session-item";
 import { REVEAL_CATCH_UP_MS } from "#/domain/smooth-reveal";
 import {
 	chatWindowMs,
+	dutyWindowMs,
 	estimatedChatBytes,
 	PROGRESS_WINDOW_MS,
 	progressWindowMs,
@@ -253,4 +254,25 @@ it("measures each item once: an unchanged chat costs lookups, not serialization"
 	estimatedChatBytes(items);
 	expect(spy.mock.calls.length).toBe(first);
 	spy.mockRestore();
+});
+
+it("backs off when writes are slow: one write per 20 write durations, capped", async () => {
+	expect(dutyWindowMs(0)).toBe(0);
+	expect(dutyWindowMs(10)).toBe(200);
+	expect(dutyWindowMs(300)).toBe(6_000);
+	expect(dutyWindowMs(5_000)).toBe(30_000);
+	vi.useFakeTimers();
+	try {
+		const write = vi.fn(async () => {
+			vi.advanceTimersByTime(400);
+		});
+		const writer = turnProgressWriter(write, vi.fn());
+		const quiet = writer.window();
+		writer.offer(snapshot("a"));
+		await writer.drain();
+		expect(writer.window()).toBeGreaterThan(quiet);
+		expect(writer.window()).toBe(8_000);
+	} finally {
+		vi.useRealTimers();
+	}
 });
