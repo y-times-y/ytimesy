@@ -3,10 +3,9 @@ import { describe, expect, it } from "vitest";
 import { desktopSignInChallenge } from "../../../src/domain/desktop-sign-in.ts";
 import {
 	type BrowserSignInResult,
-	browserSignInProvider,
 	exchangeRequest,
 	isBrowserSignInStart,
-	returnToOf,
+	isSocialSignInPage,
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
 
@@ -21,38 +20,34 @@ const GITHUB_LOGIN = `https://github.com/login?client_id=x&return_to=${encodeURI
 const GOOGLE = `https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=${callback("google")}&response_type=code&scope=email+profile+openid&state=s`;
 
 describe("which navigations sign in in the browser", () => {
-	it("GitHub and Google sign-in from the sign-in and sign-up pages", () => {
-		expect(browserSignInProvider(GITHUB_AUTHORIZE, SIGN_IN, APP)).toBe(
-			"github",
-		);
-		expect(browserSignInProvider(GITHUB_LOGIN, SIGN_IN, APP)).toBe("github");
-		expect(browserSignInProvider(GOOGLE, `${APP}/auth/sign-up`, APP)).toBe(
-			"google",
-		);
+	it("GitHub and Google from the sign-in and sign-up pages", () => {
+		expect(isSocialSignInPage(GITHUB_AUTHORIZE, SIGN_IN, APP)).toBe(true);
+		expect(isSocialSignInPage(GITHUB_LOGIN, SIGN_IN, APP)).toBe(true);
+		expect(isSocialSignInPage(GOOGLE, `${APP}/auth/sign-up`, APP)).toBe(true);
 	});
 
-	it("not linking an account from settings, an app install, or another server's sign-in", () => {
+	it("not linking an account from settings, an app install, or another server's pages", () => {
 		expect(
-			browserSignInProvider(GITHUB_AUTHORIZE, `${APP}/?settings=account`, APP),
-		).toBeNull();
+			isSocialSignInPage(GITHUB_AUTHORIZE, `${APP}/?settings=account`, APP),
+		).toBe(false);
 		expect(
-			browserSignInProvider(
+			isSocialSignInPage(
 				"https://github.com/apps/ytimesy/installations/new",
-				SIGN_IN,
+				`${APP}/?settings=account`,
 				APP,
 			),
-		).toBeNull();
+		).toBe(false);
 		expect(
-			browserSignInProvider(
+			isSocialSignInPage(
 				GITHUB_AUTHORIZE,
 				"http://localhost:3000/auth/sign-in",
-				"http://localhost:3000",
+				APP,
 			),
-		).toBeNull();
-		expect(browserSignInProvider("not a url", SIGN_IN, APP)).toBeNull();
+		).toBe(false);
+		expect(isSocialSignInPage("not a url", SIGN_IN, APP)).toBe(false);
 	});
 
-	it("knows its own start link and the return path", () => {
+	it("knows its own start link", () => {
 		expect(isBrowserSignInStart(`${APP}/api/desktop/sign-in?x=1`, APP)).toBe(
 			true,
 		);
@@ -62,11 +57,6 @@ describe("which navigations sign in in the browser", () => {
 		expect(
 			isBrowserSignInStart("https://evil.example/api/desktop/sign-in", APP),
 		).toBe(false);
-		expect(returnToOf(`${SIGN_IN}?redirectTo=%2Fprojects%2Fp1`)).toBe(
-			"/projects/p1",
-		);
-		expect(returnToOf(`${SIGN_IN}?redirectTo=//evil.example`)).toBe("/");
-		expect(returnToOf(SIGN_IN)).toBe("/");
 	});
 });
 

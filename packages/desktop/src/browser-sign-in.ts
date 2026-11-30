@@ -21,42 +21,29 @@ import {
 } from "../../../src/domain/desktop-sign-in.ts";
 
 /**
- * The provider whose sign-in a navigation starts, when it is a sign-in to
- * this app's server from its sign-in pages; null for anything else (a GitHub
- * app install, linking an account from settings, any other page).
+ * A web sign-in page (/auth/…) heading for GitHub's or Google's own pages.
+ * Those never run in this window (Google refuses embedded windows, and the
+ * browser has the person's passkeys): the welcome screen starts them in the
+ * browser instead. Linking GitHub from settings, an app install and every
+ * other page are not this.
  */
-export function browserSignInProvider(
+export function isSocialSignInPage(
 	target: string,
 	fromPage: string,
 	appOrigin: string,
-): DesktopSignInProvider | null {
-	let from: URL;
-	let url: URL;
+) {
 	try {
-		from = new URL(fromPage);
-		url = new URL(target);
+		const from = new URL(fromPage);
+		const url = new URL(target);
+		return (
+			from.origin === appOrigin &&
+			from.pathname.startsWith("/auth/") &&
+			url.protocol === "https:" &&
+			(url.hostname === "github.com" || url.hostname === "accounts.google.com")
+		);
 	} catch {
-		return null;
+		return false;
 	}
-	// Only from the sign-in and sign-up pages: elsewhere the person is signed
-	// in, and an OAuth page links an account to the window's session.
-	if (from.origin !== appOrigin || !from.pathname.startsWith("/auth/"))
-		return null;
-	if (url.protocol !== "https:") return null;
-	const callback = (provider: DesktopSignInProvider) =>
-		`${appOrigin}/api/auth/callback/${provider}`;
-	const redirectOf = (value: URL) => value.searchParams.get("redirect_uri");
-	if (url.hostname === "github.com") {
-		// /login/oauth/authorize, or /login?return_to=<that> when signed out of GitHub.
-		const inner = url.searchParams.get("return_to");
-		const redirect =
-			redirectOf(url) ??
-			(inner ? redirectOf(new URL(inner, "https://github.com")) : null);
-		return redirect === callback("github") ? "github" : null;
-	}
-	if (url.hostname === "accounts.google.com")
-		return redirectOf(url) === callback("google") ? "google" : null;
-	return null;
 }
 
 /** The browser link that starts a sign-in for this app (opened outside the window). */
@@ -185,14 +172,4 @@ export function exchangeRequest(
 		url: new URL(DESKTOP_SIGN_IN_EXCHANGE, appOrigin).toString(),
 		extraHeaders: `${DESKTOP_EXCHANGE_HEADER.code}: ${result.code}\n${DESKTOP_EXCHANGE_HEADER.verifier}: ${result.verifier}\n`,
 	};
-}
-
-/** The return path a sign-in page carries (`redirectTo`), or home. */
-export function returnToOf(fromPage: string) {
-	try {
-		const value = new URL(fromPage).searchParams.get("redirectTo");
-		return value?.startsWith("/") && !value.startsWith("//") ? value : "/";
-	} catch {
-		return "/";
-	}
 }
