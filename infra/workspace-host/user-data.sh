@@ -107,6 +107,9 @@ ExecStartPre=+/usr/bin/node $ENROLL_DIR/infra/workspace-host/enroll.mjs
 ExecStart=/usr/bin/node $APP_DIR/infra/workspace-host/server.mjs
 # Enrolling downloads the agent and installs the tunnel; the 90 s default kills it mid-way, forever.
 TimeoutStartSec=900
+# Errors also reach the instance console, the only log an operator can read without logging in.
+StandardOutput=journal+console
+StandardError=journal+console
 # SIGTERM to the agent only: it checkpoints through docker CLI children that
 # must outlive the signal. EC2 gives about two minutes after a spot notice.
 KillMode=mixed
