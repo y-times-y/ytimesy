@@ -1562,15 +1562,13 @@ export const MAX_BOX_TURN_TAKEOVERS = 10;
  */
 export const STRANDED_BOX_TURN_SECONDS = 20;
 
-export async function reassignStrandedBoxTurns() {
-	const result = await database().query<{ id: string; session_id: string }>(
-		`update api_turn set executor='durable-object',updated_at=now()
+const REASSIGN_STRANDED_BOX_TURNS_SQL = `update api_turn set executor='durable-object',updated_at=now()
 		 where state='queued' and executor='node' and not cancel_requested
-		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`,
-		[STRANDED_BOX_TURN_SECONDS],
-	);
+		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`;
+
+async function reportReassignedBoxTurns(rows: readonly RequeuedTurnRow[]) {
 	await Promise.all(
-		result.rows.map((row) =>
+		rows.map((row) =>
 			reportInterruption({
 				kind: "delayed-start",
 				turnId: row.id,
@@ -1581,6 +1579,14 @@ export async function reassignStrandedBoxTurns() {
 			}),
 		),
 	);
+}
+
+export async function reassignStrandedBoxTurns() {
+	const result = await database().query<RequeuedTurnRow>(
+		REASSIGN_STRANDED_BOX_TURNS_SQL,
+		[STRANDED_BOX_TURN_SECONDS],
+	);
+	await reportReassignedBoxTurns(result.rows);
 	return result.rowCount ?? 0;
 }
 
@@ -1721,7 +1727,20 @@ async function sweepStaleLeasesInOneTransaction() {
 		);
 		if (!lock.rows?.[0]?.acquired) {
 			await client.query("rollback");
-			return { requeued: [], stopped: [], failed: [] };
+			return { reassigned: [], requeued: [], stopped: [], failed: [] };
+		}
+		await client.query("savepoint stranded_reassignment");
+		let reassigned: RequeuedTurnRow[] = [];
+		try {
+			reassigned =
+				(
+					await client.query<RequeuedTurnRow>(REASSIGN_STRANDED_BOX_TURNS_SQL, [
+						STRANDED_BOX_TURN_SECONDS,
+					])
+				).rows ?? [];
+			await client.query("release savepoint stranded_reassignment");
+		} catch {
+			await client.query("rollback to savepoint stranded_reassignment");
 		}
 		const requeued = await client.query<RequeuedTurnRow>(
 			REQUEUE_STALE_BOX_TURNS_SQL,
@@ -1740,6 +1759,7 @@ async function sweepStaleLeasesInOneTransaction() {
 		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL);
 		await client.query("commit");
 		return {
+			reassigned,
 			requeued: requeued.rows ?? [],
 			stopped,
 			failed: failed.rows ?? [],
@@ -1754,19 +1774,9 @@ async function sweepStaleLeasesInOneTransaction() {
 	}
 }
 
-let activeLeaseSweep: Promise<number> | undefined;
-
-/** Coalesce overlapping ticks in this process, including the reassignment before the database lock. */
-export function expireApiTurnLeases() {
-	activeLeaseSweep ??= runLeaseSweep().finally(() => {
-		activeLeaseSweep = undefined;
-	});
-	return activeLeaseSweep;
-}
-
-async function runLeaseSweep() {
-	await reassignStrandedBoxTurns().catch(() => 0);
+export async function expireApiTurnLeases() {
 	const swept = await sweepStaleLeasesInOneTransaction();
+	await reportReassignedBoxTurns(swept.reassigned).catch(() => {});
 	await reportRequeuedBoxTurns(swept.requeued);
 	await reportStoppedAbandonedTurns(swept.stopped).catch(() => {});
 	await reportFailedStaleTurns(swept.failed);
