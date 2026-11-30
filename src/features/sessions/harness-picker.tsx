@@ -145,6 +145,7 @@ export function HarnessPicker({
 	onAlternateContextChange,
 	withoutClaudeCode = false,
 	localModels = NO_LOCAL_MODELS,
+	localName = "This computer",
 	agentSessionId,
 }: {
 	/** The saved chat, for choosing which of several plan accounts it uses. */
@@ -157,6 +158,8 @@ export function HarnessPicker({
 	 * elsewhere.
 	 */
 	localModels?: readonly LocalPickerModel[];
+	/** The computer those models run on. */
+	localName?: string;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
 	onHarnessIdChange: (id: AgentProviderId) => void;
@@ -464,8 +467,8 @@ export function HarnessPicker({
 								<button
 									type="button"
 									className="model-provider-subscription"
-									title="This computer · runs here with your own keys"
-									aria-label="This computer"
+									title={`${localName} · runs there with its own keys`}
+									aria-label={localName}
 									aria-pressed={localView && !favoritesOnly}
 									onClick={() => {
 										setFavoritesOnly(false);

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { EnvironmentModelRequest } from "#/domain/environment-model";
 import type { Project } from "../../domain/projects";
 import { WorkspaceStatus } from "../projects/workspace-status";
@@ -17,6 +18,7 @@ export function ProjectContext({
 	onBaseBranchChange,
 	currentBranch,
 	branchless = false,
+	children,
 }: {
 	projects: Project[];
 	selectedProject?: Project;
@@ -35,6 +37,8 @@ export function ProjectContext({
 	currentBranch?: string | null;
 	/** The chat has no branch of its own (Y²): neither picker nor branch. */
 	branchless?: boolean;
+	/** More chips for the end of the row (Where it runs). */
+	children?: ReactNode;
 }) {
 	return (
 		<div
@@ -68,6 +72,7 @@ export function ProjectContext({
 					repairModelLabel={repairModelLabel}
 				/>
 			)}
+			{children}
 		</div>
 	);
 }

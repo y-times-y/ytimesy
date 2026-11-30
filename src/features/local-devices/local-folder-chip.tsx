@@ -1,7 +1,7 @@
 import "./local-devices.css";
 import { Folder } from "lucide-react";
 import { MenuSelect } from "#/components/ui/menu-select";
-import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
+import { desktopBridge } from "#/domain/desktop-bridge";
 
 const ADD_FOLDER = "\u0000add";
 
@@ -12,17 +12,21 @@ export function folderName(folder: string) {
 }
 
 /**
- * Where a new local chat works: one of the folders the user picked on this
- * computer (the desktop app refuses any other), or "Add folder…".
+ * Where a new local chat works: one of the folders the computer's owner
+ * allowed (the desktop app refuses any other). On this computer the list ends
+ * with "Add folder…"; another computer's folders are added in its own app.
  */
 export function LocalFolderChip({
-	state,
+	folders,
 	folder,
 	onFolderChange,
+	canAdd,
 }: {
-	state: LocalChatsState;
+	readonly folders: readonly { readonly name: string; readonly path: string }[];
 	folder: string | null;
 	onFolderChange: (folder: string) => void;
+	/** This computer: the folder dialog is here. */
+	canAdd: boolean;
 }) {
 	async function addFolder() {
 		const local = desktopBridge()?.local;
@@ -40,17 +44,25 @@ export function LocalFolderChip({
 					else onFolderChange(value);
 				}}
 				options={[
-					...state.folders.map((path) => ({
+					...folders.map(({ name, path }) => ({
 						value: path,
-						label: folderName(path),
+						label: name,
 						title: path,
-						textValue: folderName(path),
+						textValue: name,
 					})),
-					{ value: ADD_FOLDER, label: "Add folder…", textValue: "Add folder" },
+					...(canAdd
+						? [
+								{
+									value: ADD_FOLDER,
+									label: "Add folder…",
+									textValue: "Add folder",
+								},
+							]
+						: []),
 				]}
-				placeholder="Choose a folder on this computer"
+				placeholder={canAdd ? "Choose a folder" : "No folder offered"}
 				valueLabel={folder ? folderName(folder) : undefined}
-				aria-label="Folder on this computer"
+				aria-label="Folder"
 			/>
 		</div>
 	);

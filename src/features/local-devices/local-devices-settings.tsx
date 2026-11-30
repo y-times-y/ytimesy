@@ -25,9 +25,9 @@ import {
 	removeLocalDeviceFn,
 	renewLocalDeviceFn,
 } from "./local-devices.fn";
+import { DEVICES_KEY } from "./use-computers";
 import { useLocalChats } from "./use-local-chats";
 
-const DEVICES_KEY = ["local-devices"] as const;
 /** Renew the computer's identity when less than this is left of it. */
 const RENEW_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
 
