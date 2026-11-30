@@ -90,3 +90,28 @@ it("reports running animations and device memory", () => {
 		deviceMemoryGB: 8,
 	});
 });
+
+it("reports the machine class and the last actions, as numbers, short text and flags", () => {
+	const record = {
+		...nextHeapRecord(null, { heapMB: 10, at: 1 }),
+		dpr: 2,
+		windowW: 1440,
+		cores: 8,
+		gpu: "ANGLE (Apple, Apple M2)",
+		chrome: "131",
+		platform: "MacIntel",
+		recent: "pointerdown:button:3s route:/thread/:id:2s",
+		foreground: true,
+		lite: false,
+	};
+	expect(lostRunReport(record, 2)).toMatchObject({
+		dpr: 2,
+		windowW: 1440,
+		cores: 8,
+		gpu: "ANGLE (Apple, Apple M2)",
+		chrome: "131",
+		recent: "pointerdown:button:3s route:/thread/:id:2s",
+		foreground: true,
+		lite: false,
+	});
+});

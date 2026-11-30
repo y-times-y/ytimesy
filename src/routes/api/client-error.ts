@@ -18,6 +18,12 @@ const NUMBER_FIELDS = [
 	"sockets",
 	"animations",
 	"deviceMemoryGB",
+	"dpr",
+	"windowW",
+	"windowH",
+	"screenW",
+	"screenH",
+	"cores",
 	"lastActionMsAgo",
 	"lastSeenMsAgo",
 ] as const;
@@ -27,7 +33,7 @@ const counts = (body: Record<string, unknown>) =>
 		NUMBER_FIELDS.flatMap((name) => {
 			const value = body[name];
 			return typeof value === "number" && Number.isFinite(value) && value >= 0
-				? [[name, Math.round(value)]]
+				? [[name, Math.round(value * 100) / 100]]
 				: [];
 		}),
 	);
@@ -57,6 +63,12 @@ export const Route = createFileRoute("/api/client-error")({
 					route: cut(body.route, 200),
 					lostBuild: cut(body.lostBuild, 64),
 					hiddenAtEnd: body.hiddenAtEnd === true,
+					gpu: cut(body.gpu, 120),
+					chrome: cut(body.chrome, 16),
+					platform: cut(body.platform, 40),
+					recent: cut(body.recent, 200),
+					foreground: body.foreground === true,
+					lite: body.lite === true,
 					...counts(body),
 				});
 				return new Response(null, { status: 204 });
