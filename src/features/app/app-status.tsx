@@ -75,6 +75,8 @@ export function AppError({ error, reset }: ErrorComponentProps) {
 						: "A new version is ready. Reload to continue."
 				}
 			>
+				{/* Tells the bottom-right update card (styles.css) to stand down: this screen is the one Reload. */}
+				<span hidden data-stale-build-card />
 				{reloading ? null : (
 					<button
 						type="button"
