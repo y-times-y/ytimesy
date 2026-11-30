@@ -44,10 +44,14 @@ export function isWorkspaceId(id) {
 /**
  * Directories inside the container the edge may read and write: the checkout,
  * and the per-session files it keeps in /tmp and the agent's home (prompts,
- * tool state, model sign-in files). Paths are the container's own: reads and
- * writes run inside it, never on the host.
+ * tool state, model sign-in files), and the project's secrets file
+ * (AGENT_SECRETS_DIRECTORY in src/domain/project-secret.ts: /var/tmp, which
+ * survives a reboot; refused here, every EC2 turn of a project with secrets
+ * failed on 2026-11-30). Paths are the container's own: reads and writes run
+ * inside it, never on the host.
  */
-const FILE_ROOTS = [WORKSPACE_ROOT, "/tmp", `/home/${WORKSPACE_USER}`];
+export const AGENT_SECRETS_DIRECTORY = "/var/tmp/ytimesy-secrets";
+const FILE_ROOTS = [WORKSPACE_ROOT, "/tmp", `/home/${WORKSPACE_USER}`, AGENT_SECRETS_DIRECTORY];
 
 /** The absolute container path `path` names (relative ones under /workspace), or null outside FILE_ROOTS. */
 export function workspacePath(path) {
