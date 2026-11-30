@@ -7,6 +7,7 @@ import { Switch } from "#/components/ui/switch";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
 import {
 	UsageChoice,
+	useInDesktopApp,
 	useUsageChoice,
 	useUsageChoicePending,
 } from "../analytics/usage-choice";
@@ -34,6 +35,7 @@ export function TrainingChoice(props: {
 	readonly onChange: (enabled: boolean) => void;
 	readonly disabled?: boolean;
 }) {
+	const desktop = useInDesktopApp();
 	return (
 		<div className="flex items-start gap-4 rounded-lg border bg-background/40 p-4 text-sm">
 			<div className="flex flex-1 flex-col gap-1">
@@ -46,6 +48,11 @@ export function TrainingChoice(props: {
 				<span className="text-muted-foreground">
 					<TrainingLearnMore />
 				</span>
+				{desktop ? (
+					<span className="text-xs text-muted-foreground">
+						Cloud chats only. Chats on your computer stay private.
+					</span>
+				) : null}
 				<span className="text-xs text-muted-foreground">
 					You can change this anytime in Settings → Privacy.
 				</span>
