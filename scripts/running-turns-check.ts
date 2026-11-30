@@ -51,6 +51,37 @@ export function runningTurnsDecision(
 	};
 }
 
+/** Which of these user ids exist in production (read-only, one select); the ids are never logged. */
+export async function readExistingUserIds(
+	databaseUrl: string,
+	ids: readonly string[],
+	caPath = process.env.SUPABASE_CA_PATH ?? ".secrets/supabase-ca.crt",
+): Promise<ReadonlySet<string>> {
+	if (ids.length === 0) return new Set();
+	const client = new pg.Client({
+		connectionString: databaseUrl
+			.replace(/[?&]sslrootcert=[^&]*/, "")
+			.replace(/[?&]sslmode=[^&]*/, ""),
+		ssl: {
+			ca: supabaseCertificate(process.env, caPath),
+			rejectUnauthorized: true,
+		},
+		connectionTimeoutMillis: 5_000,
+		statement_timeout: 5_000,
+		options: "-c default_transaction_read_only=on",
+	});
+	try {
+		await client.connect();
+		const result = await client.query<{ id: string }>(
+			"select id from auth_user where id = any($1)",
+			[ids],
+		);
+		return new Set(result.rows.map((row) => row.id));
+	} finally {
+		await client.end().catch(() => {});
+	}
+}
+
 /** Read-only and fast: one select, 5 s to connect and 5 s to answer. */
 export async function readRunningTurns(
 	databaseUrl: string,

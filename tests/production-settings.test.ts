@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { retentionTouchParams } from "#/server/adapters/freestyle/workspace-retention";
 import {
+	assertEc2TrialUsersExist,
 	assertProductionBuildAnalytics,
 	assertProductionRoutes,
+	ec2TrialUserIds,
 	PRODUCTION_RETENTION_ENROLL_AFTER,
 	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
@@ -239,4 +241,33 @@ it("passes the EC2 workspace host settings from the project's environment, and n
 		productionRuntimeSettings({ YTIMESY_EC2_WORKSPACES: "  " })
 			.YTIMESY_EC2_WORKSPACES,
 	).toBeUndefined();
+});
+it("refuses an EC2 trial naming a user id production does not have (a development id), without printing it", () => {
+	const env = {
+		YTIMESY_EC2_WORKSPACE_USERS: " prod-owner , dev-owner",
+		YTIMESY_EC2_PREFER_USERS: "dev-owner,*",
+	};
+	expect(ec2TrialUserIds(env)).toEqual(["prod-owner", "dev-owner"]);
+	let message = "";
+	try {
+		assertEc2TrialUsersExist(env, new Set(["prod-owner"]));
+	} catch (error) {
+		message = (error as Error).message;
+	}
+	expect(message).toMatch(/names 1 user id\(s\) that production does not have/);
+	expect(message).not.toContain("dev-owner");
+	expect(() =>
+		assertEc2TrialUsersExist(
+			{
+				YTIMESY_EC2_WORKSPACE_USERS: "prod-owner",
+				YTIMESY_EC2_PREFER_USERS: "prod-owner",
+			},
+			new Set(["prod-owner"]),
+		),
+	).not.toThrow();
+	// No trial, or everyone: nothing to check.
+	expect(() => assertEc2TrialUsersExist({}, new Set())).not.toThrow();
+	expect(() =>
+		assertEc2TrialUsersExist({ YTIMESY_EC2_WORKSPACE_USERS: "*" }, new Set()),
+	).not.toThrow();
 });
