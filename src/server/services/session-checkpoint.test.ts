@@ -111,6 +111,26 @@ it("captures terminal edits even when the transcript fingerprint is unchanged", 
 	expect(mocks.download).not.toHaveBeenCalled();
 });
 
+it("captures an EC2 chat's repository where its host cloned it (/workspace)", async () => {
+	mocks.session.mockResolvedValue({ ...session, machineProvider: "ec2" });
+	await captureSessionCheckpoint(machines, "owner", "chat");
+	expect(mocks.capture).toHaveBeenCalledWith(
+		expect.anything(),
+		["/workspace"],
+		null,
+		expect.any(String),
+	);
+	mocks.session.mockResolvedValue(session);
+	mocks.capture.mockClear();
+	await captureSessionCheckpoint(machines, "owner", "chat");
+	expect(mocks.capture).toHaveBeenCalledWith(
+		expect.anything(),
+		["/home/ubuntu/repo"],
+		null,
+		expect.any(String),
+	);
+});
+
 it("deduplicates storage only after comparing a fresh capture", async () => {
 	mocks.capture.mockResolvedValue("before");
 	await captureSessionCheckpoint(machines, "owner", "chat");

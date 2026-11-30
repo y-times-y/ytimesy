@@ -230,11 +230,12 @@ const CHECKOUT_SCRIPT = checkoutScript(WORKSPACE_ROOT);
 
 // A scratch index seeded from the user's index: the user's branch, HEAD and
 // index stay as they were, and only the pushed ref learns the new commit.
-const CHECKPOINT_SCRIPT = `set -euo pipefail
+export function checkpointScript(root) {
+	return `set -euo pipefail
 remote=$1; ref=$2; message=$3
 ${READ_STDIN_ENV}
 export GIT_TERMINAL_PROMPT=0
-cd ${WORKSPACE_ROOT}
+cd '${root}'
 git_dir=$(git rev-parse --absolute-git-dir)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -243,7 +244,14 @@ if [ -f "$git_dir/index" ]; then cp "$git_dir/index" "$GIT_INDEX_FILE"; fi
 head=$(git rev-parse -q --verify 'HEAD^{commit}' || true)
 git add -A
 tree=$(git write-tree)
-if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then exit 0; fi
+if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then
+	# A clean tree may still hold commits no remote has: those are saved as they are.
+	if [ -n "$(git branch -r --contains "$head" 2>/dev/null)" ]; then exit 0; fi
+	echo "commit $head"
+	git push -q "$remote" "+$head:$ref"
+	echo pushed
+	exit 0
+fi
 export GIT_AUTHOR_NAME="$(git config user.name || echo '${BOT_NAME}')"
 export GIT_AUTHOR_EMAIL="$(git config user.email || echo '${BOT_EMAIL}')"
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
@@ -255,6 +263,9 @@ fi
 echo "commit $commit"
 git push -q "$remote" "+$commit:$ref"
 echo pushed`;
+}
+
+const CHECKPOINT_SCRIPT = checkpointScript(WORKSPACE_ROOT);
 
 const READ_SCRIPT = `[ -f "$1" ] || exit 3
 exec cat -- "$1"`;

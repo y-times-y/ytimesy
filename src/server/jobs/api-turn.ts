@@ -120,7 +120,6 @@ import type {
 	SessionItem,
 	UserMessageItem,
 } from "#/domain/session-item";
-
 import { isSideChat, sideChatReadOnly } from "#/domain/side-chat";
 import { chatWaitingOn } from "#/domain/sidebar-chats";
 import {
@@ -166,6 +165,7 @@ import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { ApiTurn } from "../adapters/api-turns";
 import { savedCanvasRevision } from "../adapters/canvas-revisions";
 import { devEvalUsersEnabled } from "../adapters/dev-eval-users";
+import { saveEc2WorkInProgressAtTurnEnd } from "../adapters/ec2-workspace/work-in-progress";
 import type { EvaluationRun } from "../adapters/harness-evaluation";
 import type { ImportedSessionRow } from "../adapters/local-imports";
 import { nativeWebSearchTools } from "../adapters/native-web-search";
@@ -3790,6 +3790,25 @@ async function runApiTurnAttempt(
 			turn.session_id,
 		).catch(() => false);
 		await deliverHeldReports(owner.id, owner.parentSessionId, ports);
+		// An EC2 chat's work tree is pushed to its work-in-progress ref, so a
+		// reclaimed spot host loses nothing the turn did. Bounded: a slow push
+		// never holds the turn's end longer than a minute.
+		if (execution?.provider === "ec2" && !owner.parentSessionId) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([
+				saveEc2WorkInProgressAtTurnEnd({
+					id: owner.id,
+					userId: owner.userId,
+					projectId: owner.projectId,
+					providerRef: execution.vm,
+				}),
+				new Promise((resolve) => {
+					timer = setTimeout(resolve, 60_000);
+				}),
+			])
+				.catch(() => undefined)
+				.finally(() => clearTimeout(timer));
+		}
 		// Nothing of the turn needs its machine any more: it pauses now rather
 		// than after the idle timeout. A helper's machine keeps its own idle
 		// pause (a shared one is its parent's, whose turn runs).
