@@ -11,6 +11,7 @@ import {
 } from "./session-item";
 import { toolActivity, toolCommand } from "./tool-detail";
 import { workedLabel } from "./turn-timing";
+import { isQuestionAnswer } from "./user-question";
 
 export type ExplorationCounts = {
 	readonly files: number;
@@ -294,7 +295,7 @@ export function groupTimelineRows(
 		);
 	}
 	// The user's reply to a question card shows in the card, not again below it.
-	let questionOpen = false;
+	let openCard: Extract<SessionItem, { kind: "userQuestion" }> | null = null;
 	/** Wake-up turns that start right under the previous turn's answer. */
 	const wakeBreaks: { at: number; item: SessionItem }[] = [];
 	for (const item of items) {
@@ -325,11 +326,13 @@ export function groupTimelineRows(
 			flush(true);
 			turn = [];
 			timing = item.timing;
-			if (!questionOpen) rows.push({ kind: "item", item });
-			questionOpen = false;
+			// Only the card's own answer folds into it; a typed message is a normal one.
+			if (openCard && isQuestionAnswer(openCard.questions, item.text))
+				openCard = null;
+			else rows.push({ kind: "item", item });
 		} else if (!internal) {
 			turn.push(item);
-			if (item.kind === "userQuestion") questionOpen = true;
+			if (item.kind === "userQuestion") openCard = item;
 		}
 	}
 	flush(turnStatus !== "running");
