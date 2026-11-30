@@ -40,10 +40,10 @@ describe("questionActionsState: a running turn does not make the card inert", ()
 			working: false,
 		});
 	});
-	it("is disabled only while an answer or message is being sent", () => {
+	it("is never locked by another message in flight (only the card's own send, which the card tracks)", () => {
 		expect(questionActionsState({ busy: true, turnStatus: "running" })).toEqual(
 			{
-				disabled: true,
+				disabled: false,
 				working: true,
 			},
 		);
@@ -71,14 +71,25 @@ describe("the question card says why it cannot be answered", () => {
 		expect(out).toContain("user-question-note");
 		expect(out).toMatch(/waits|behind|queued/i);
 	});
-	it("while an answer is being sent it is disabled and says Sending", () => {
+	it("stays clickable while another message is in flight (a typed message does not lock it)", () => {
 		const out = html({
 			item,
 			reply: null,
 			actions: { disabled: true, onAnswer },
 		});
-		expect(out).toMatch(/<fieldset[^>]*disabled/);
-		expect(out).toContain("Sending");
+		expect(out).not.toMatch(/<fieldset[^>]*disabled/);
+		expect(out).not.toContain("Sending");
+		expect(out).toContain("Deploy all");
+	});
+	it("shows no reply and stays open when the person typed something else", () => {
+		const out = html({ item, reply: null, actions: { onAnswer } });
+		expect(out).not.toContain("Answered");
+		expect(out).toContain("user-question-send");
+	});
+	it("shows the answer only once the card's own answer exists", () => {
+		const out = html({ item, reply: "Deploy: Hold" });
+		expect(out).toContain("Answered");
+		expect(out).toContain("Deploy: Hold");
 	});
 	it("a card with no way to answer here shows its choices disabled and says where to answer", () => {
 		const out = html({ item, reply: null });
