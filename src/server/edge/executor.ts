@@ -136,7 +136,6 @@ import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspac
 import { registerMemoryEmbeddings } from "../adapters/memory-embeddings";
 import { registerMemoryRepos } from "../adapters/memory-repos";
 import { withConversationPublisher } from "../adapters/realtime-delivery";
-import { createTurnBoxEdgeOps } from "../adapters/turn-box-edge";
 import { withTurnHistoryMirror } from "../adapters/turn-history-mirror";
 import { turnStartRequest } from "../adapters/turn-start";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
@@ -208,9 +207,7 @@ import {
 import { withEdgeModelEndpoints } from "./model-endpoint";
 import { stepFailureCause } from "./step-failure-cause";
 import { isTurnBoxEdgePath } from "./turn-box-routes";
-import { turnBoxRequestScope } from "./turn-box-scope";
 import {
-	answerTurnBoxSocketMessage,
 	pushCancelToTurnBox,
 	TURN_BOX_SOCKET_TAG,
 	type TurnBoxSocketAttachment,
@@ -2068,19 +2065,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		const relayed = this.claudeRelayBoxMessage(attachment.turnId, message);
 		this.claudeRelay.deliver(attachment.turnId);
 		if (relayed) return;
-		const { reply, close } = await this.relayToViewers(attachment, () =>
-			answerTurnBoxSocketMessage(
-				attachment,
-				message,
-				createTurnBoxEdgeOps(
-					turnBoxRequestScope(this.env.HYPERDRIVE.connectionString, (job) =>
-						startBackgroundJob(this.env, job).then(() => undefined),
-					),
-				),
-			),
-		);
-		for (const item of reply) socket.send(JSON.stringify(item));
-		if (close) socket.close(1008, "refused");
+		// Progress and renewals end in the edge Worker, not here
+		// (turn-box-socket.ts): this socket only relays a Claude Code turn.
 	}
 	/** A box's Claude relay message (true when it was one). */
 	private claudeRelayBoxMessage(turnId: string, message: string | ArrayBuffer) {

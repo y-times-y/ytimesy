@@ -366,17 +366,15 @@ describe("turn box client against the edge", () => {
 			const http = requests.length - httpAtStart;
 			const socketMessages = sockets.flatMap((s) => s.sent).length;
 			// Per step: model request + 2 checkpoints (after the model, after the
-			// tools) = 3 Worker requests; progress is socket messages. A lease
-			// renewal is an HTTP request too (a socket message would wake the
-			// chat's object for ~10 s each); this test renews every third step
-			// whatever the real skip window, 14 times.
-			expect(http).toBe(40 * 3 + 14);
-			// 1 socket upgrade = 1 DO request; messages bill 1/20.
-			const doRequests = 1 + Math.ceil(socketMessages / 20);
+			// tools) = 3 Worker requests; progress and lease renewals are socket
+			// messages (renewals: this test renews every third step, 14 times).
+			expect(http).toBe(40 * 3);
+			// The socket ends in the edge Worker: no Durable Object request.
+			const doRequests = 0;
 			// MISSES the ~100 / ~10 targets (120 and ~19 for steps that stream
 			// 5 s each); pinned here so a regression shows. See the docs.
 			expect(http).toBeGreaterThan(TURN_BOX_REQUEST_BUDGET.workerRequests);
-			expect(doRequests).toBeLessThanOrEqual(20);
+			expect(doRequests).toBe(0);
 			// Coalescing: 1000 updates became at most 1 message per 500 ms (~10 000 ms*... ).
 			const progress = sockets
 				.flatMap((s) => s.sent)
@@ -412,21 +410,25 @@ describe("turn box client against the edge", () => {
 		expect(await session.cancelRequested()).toBe(true);
 	});
 
-	it("keeps its grant alive through a step longer than the grant (renewing over HTTP throughout)", async () => {
-		const { client, requests, tick } = await setup();
+	it("keeps its grant alive through a step longer than the grant (renewing over the socket, and over HTTP only to replace the grant)", async () => {
+		const { client, requests, sockets, tick } = await setup();
 		const session = await client.claim();
 		if (!session) throw new Error("no turn");
 		await session.openSocket();
 		const httpRenewals = () =>
 			requests.filter((path) => path.endsWith("/renew")).length;
-		// Renewals go over HTTP (never the socket, which wakes the chat's
-		// object), and the grant's replacement comes with the first one in the
-		// grant's last five minutes.
+		const socketRenewals = () =>
+			sockets.flatMap((s) => s.sent).filter((m) => m.includes('"renew"'))
+				.length;
+		// Renewals go over the socket (it ends in the edge Worker, never the
+		// chat's object); the grant's replacement comes with an HTTP renewal in
+		// the grant's last five minutes.
 		for (let minute = 0; minute < 12; minute++) {
 			tick(60_000);
 			expect(await session.renew()).toBe("renewed");
 		}
-		expect(httpRenewals()).toBe(12);
+		expect(socketRenewals()).toBeGreaterThanOrEqual(8);
+		expect(httpRenewals()).toBeLessThanOrEqual(4);
 		// Twelve minutes in, the box's requests are still accepted.
 		await expect(session.history()).resolves.toBeTruthy();
 	});

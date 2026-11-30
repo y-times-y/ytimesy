@@ -7,18 +7,83 @@ import {
 import type { TurnBoxEdgeOps } from "./turn-box-routes";
 
 /**
- * The chat Durable Object's end of a turn's ONE box socket
- * (docs/turn-runner-boxes.md). The socket is hibernatable
- * (ctx.acceptWebSocket): while the box is idle waiting on a model or a tool,
- * the object sleeps and bills no duration; each incoming message bills 1/20
- * of a request. The box sends coalesced progress (<= 1 message per ~500 ms)
- * and the lease renewal here instead of an HTTP request per event; the
- * object pushes Stop to the box over the same socket. Every database write
- * goes through the lease-checked writers (TurnBoxEdgeOps), so a zombie box
- * on a lost lease is fenced exactly as over HTTP.
+ * A turn's box socket (docs/turn-runner-boxes.md) ends in the edge executor
+ * WORKER, never in the chat's Durable Object: the object is billed for every
+ * second it stays awake after a message, and a box sends progress every
+ * 500 ms for hours. A Worker's WebSocket messages are not billed as requests
+ * and its wall time is not billed. Each message is answered from Postgres
+ * through the lease-checked writers (TurnBoxEdgeOps), so a zombie box on a
+ * lost lease is fenced exactly as over HTTP. Stop reaches the box in the
+ * renewal's answer ("cancel", read from Postgres). Only a Claude Code turn's
+ * relay socket (`?relay=claude`) still ends in the object (claude-relay.ts).
  */
 export const TURN_BOX_SOCKET_TAG = "turn-box";
 const MAX_MESSAGE_CHARS = 8 * 1024 * 1024;
+
+/** The Worker's server end of the pair, narrowly typed (the web and executor builds differ). */
+export interface TurnBoxWorkerSocket {
+	accept(): void;
+	send(message: string): void;
+	close(code?: number, reason?: string): void;
+	addEventListener(
+		type: "message",
+		listener: (event: { data: string | ArrayBuffer }) => void,
+	): void;
+	addEventListener(type: "close" | "error", listener: () => void): void;
+}
+
+/**
+ * Serves one accepted box socket until it closes: each message is answered
+ * in order, with `opsFor()` giving the message its own database scope.
+ */
+export function serveTurnBoxSocket(
+	socket: TurnBoxWorkerSocket,
+	attachment: TurnBoxSocketAttachment,
+	opsFor: () => TurnBoxSocketOps,
+	log: (message: string, detail: Record<string, unknown>) => void = () =>
+		undefined,
+) {
+	socket.accept();
+	let chain: Promise<void> = Promise.resolve();
+	let closed = false;
+	socket.addEventListener("close", () => {
+		closed = true;
+	});
+	socket.addEventListener("message", (event) => {
+		chain = chain.then(async () => {
+			if (closed) return;
+			try {
+				const { reply, close } = await answerTurnBoxSocketMessage(
+					attachment,
+					event.data,
+					opsFor(),
+				);
+				for (const item of reply) socket.send(JSON.stringify(item));
+				if (close) socket.close(1008, "refused");
+			} catch (error) {
+				// A database failure: the box's next renewal or an HTTP call decides.
+				log("A box socket message failed.", {
+					turnId: attachment.turnId,
+					name: error instanceof Error ? error.name : typeof error,
+				});
+			}
+		});
+	});
+}
+
+/** A pair of the Workers runtime's sockets (`[client, server]`). */
+export function turnBoxWorkerSocketPair(): {
+	client: unknown;
+	server: TurnBoxWorkerSocket;
+} {
+	const Pair = (
+		globalThis as unknown as {
+			WebSocketPair: new () => { 0: unknown; 1: TurnBoxWorkerSocket };
+		}
+	).WebSocketPair;
+	const pair = new Pair();
+	return { client: pair[0], server: pair[1] };
+}
 
 /** What a socket remembers across hibernation (serializeAttachment). */
 export type TurnBoxSocketAttachment = Pick<
@@ -66,9 +131,12 @@ export async function answerTurnBoxSocketMessage(
 	if (parsed.data.t === "renew") {
 		if (!(await ops.boxActive(attachment.boxId)))
 			return { reply: [{ t: "lease-lost" }], close: true };
-		return (await ops.renew(turn))
-			? { reply: [{ t: "ack", seq, ok: true }], close: false }
-			: { reply: [await lost(turn)], close: false };
+		if (!(await ops.renew(turn)))
+			return { reply: [await lost(turn)], close: false };
+		// Stop reaches the box here: a stop asked for after the renewal ran.
+		return (await ops.cancelRequested(turn))
+			? { reply: [{ t: "cancel" }], close: false }
+			: { reply: [{ t: "ack", seq, ok: true }], close: false };
 	}
 	try {
 		await ops.progress(turn, parsed.data.items);
