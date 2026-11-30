@@ -64,6 +64,8 @@ export async function fakeEdge(
 		revoked: options.revoked ?? false,
 		deviceRevoked: false,
 		deviceSeen: 0,
+		/** What the computer last reported offering (its heartbeat's capabilities). */
+		deviceOffered: null as unknown,
 		reserveOk: true,
 		/** Answer of the one-box-at-a-time restart approval; undefined leaves the field out. */
 		restartApproved: undefined as boolean | undefined,
@@ -93,10 +95,11 @@ export async function fakeEdge(
 			!state.deviceRevoked &&
 			userId === FAKE_TURN.user_id &&
 			deviceId === FAKE_DEVICE,
-		registerDevice: async (userId, deviceId) => {
+		registerDevice: async (userId, deviceId, input) => {
 			calls.push("device-register");
 			if (await ops.deviceActive(userId, deviceId)) {
 				state.deviceSeen++;
+				if (input.capabilities) state.deviceOffered = input.capabilities;
 				return true;
 			}
 			return false;

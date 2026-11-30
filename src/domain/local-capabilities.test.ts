@@ -98,9 +98,9 @@ describe("a place a computer may be sent to", () => {
 		});
 	});
 	it("trusts an older app that reported nothing", () => {
-		expect(
-			localPlaceAllowed(null, place, localRouteId("openai", "x")),
-		).toEqual({ ok: true });
+		expect(localPlaceAllowed(null, place, localRouteId("openai", "x"))).toEqual(
+			{ ok: true },
+		);
 	});
 });
 

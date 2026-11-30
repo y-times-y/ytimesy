@@ -1,4 +1,5 @@
 import { SessionItemId } from "#/domain/ids";
+import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import {
 	type LocalProvider,
 	localConnectionId,
@@ -56,6 +57,12 @@ export type DeviceRunnerOptions = {
 	readonly name?: string;
 	readonly platform?: string;
 	readonly version?: string;
+	/**
+	 * What this computer offers (providers, plan models, allowed folders),
+	 * read at each heartbeat so the web composer can start a chat here from
+	 * another device. Provider ids, model ids and folder paths only.
+	 */
+	readonly capabilities?: () => DeviceCapabilities;
 	/** Local chats running at once (default 2). */
 	readonly capacity?: number;
 	readonly pollMs?: number;
@@ -230,6 +237,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				...(options.name ? { name: options.name } : {}),
 				...(options.platform ? { platform: options.platform } : {}),
 				...(options.version ? { version: options.version } : {}),
+				...(options.capabilities
+					? { capabilities: options.capabilities() }
+					: {}),
 			});
 			if (!ok) {
 				refused =
@@ -264,6 +274,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	return {
 		/** Claims at once (a send from this app), instead of at the next poll. */
 		wake: () => dispatcher.wake(),
+		/** Heartbeats now (a key or folder changed), so the web list is current. */
+		refresh: () => void register(),
 		async stop() {
 			stopped = true;
 			for (const timer of timers) clearInterval(timer);

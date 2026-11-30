@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
+import { deviceCapabilitiesSchema } from "./local-capabilities";
 import type { TurnFailoverColumn } from "./model-failover";
 import type { SessionItem } from "./session-item";
 
@@ -44,6 +45,8 @@ export const deviceRegisterRequest = z.object({
 	platform: z.string().max(32).optional(),
 	version: z.string().max(64).optional(),
 	running: z.number().int().min(0).max(64).default(0),
+	/** What this computer offers (local-capabilities.ts): ids and folder paths, never a key. */
+	capabilities: deviceCapabilitiesSchema.optional(),
 });
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */

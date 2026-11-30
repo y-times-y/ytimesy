@@ -1,5 +1,5 @@
-import { PGlite } from "@electric-sql/pglite";
 import fs from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 /**
@@ -31,9 +31,7 @@ beforeEach(async () => {
 		"20261121200000_local_devices.sql",
 		"20261130030000_local_device_capabilities.sql",
 	])
-		await db.exec(
-			fs.readFileSync(`supabase/migrations/${file}`, "utf8"),
-		);
+		await db.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
 });
 afterEach(() => db.close());
 
@@ -46,7 +44,10 @@ it("adds a nullable capabilities column and keeps rows that never reported", asy
 
 it("a heartbeat stores what the computer offers, and one without it keeps the last", async () => {
 	const id = await devices.createLocalDevice({ userId: "alice", name: "Mac" });
-	await devices.touchLocalDevice("alice", id, { running: 0, capabilities: caps });
+	await devices.touchLocalDevice("alice", id, {
+		running: 0,
+		capabilities: caps,
+	});
 	expect((await devices.listLocalDevices("alice"))[0]?.capabilities).toEqual(
 		caps,
 	);
@@ -84,7 +85,10 @@ it("only the owner's heartbeat writes it, and a revoked device cannot", async ()
 
 it("reads one device's offer for its owner only, with when it was last seen", async () => {
 	const id = await devices.createLocalDevice({ userId: "alice", name: "Mac" });
-	await devices.touchLocalDevice("alice", id, { running: 0, capabilities: caps });
+	await devices.touchLocalDevice("alice", id, {
+		running: 0,
+		capabilities: caps,
+	});
 	const mine = await devices.localDeviceOffer("alice", id);
 	expect(mine?.capabilities).toEqual(caps);
 	expect(mine?.last_seen_at).toBeInstanceOf(Date);

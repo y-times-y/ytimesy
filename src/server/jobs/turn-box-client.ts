@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
 import { LatestCoalescer } from "#/domain/latest-coalescer";
+import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import type { TurnFailoverColumn } from "#/domain/model-failover";
 import type { SessionItem } from "#/domain/session-item";
 import {
@@ -313,6 +314,8 @@ export class DeviceEdgeClient {
 		name?: string;
 		platform?: string;
 		version?: string;
+		/** What this computer offers (providers, plan models, folders): no secrets. */
+		capabilities?: DeviceCapabilities;
 	}) {
 		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
 		await response.body?.cancel().catch(() => undefined);
