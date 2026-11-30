@@ -1,12 +1,29 @@
 /**
- * Auto-update (electron-updater): installed builds look for a newer version
- * at the feed electron-builder.yml names (`publish`), shortly after launch
- * and every few hours, and download it in the background. It is installed
- * when the person quits, or at once from the menu's "Restart to Update";
- * never by itself, so a local chat running on this computer is not cut off.
+ * Auto-update (electron-updater): installed builds look at their channel's
+ * feed (stable or beta, docs/desktop-release.md) shortly after launch and
+ * every few hours, and download what it names in the background. It is
+ * installed when the person quits, or from the menu's "Restart to Update";
+ * never by itself, and every quit asks first while a local chat runs here
+ * (main.ts), so an update never cuts a local turn off.
+ *
+ * The feed is the source of truth, downgrades included: pointing a channel
+ * back at the previous release rolls every app on it back (allowDowngrade),
+ * and its `stagingPercentage` rolls a release out to part of them first.
  * Development runs and unpackaged builds never check.
  */
 import type { AppUpdater } from "electron-updater";
+
+export type UpdateChannel = "stable" | "beta";
+
+/**
+ * Each channel's feed: a GitHub release that only holds the latest*.yml of
+ * the version promoted to it (their URLs point at that version's release).
+ */
+export const UPDATE_FEEDS: Record<UpdateChannel, string> = {
+	stable:
+		"https://github.com/y-times-y/ytimesy/releases/download/desktop-stable",
+	beta: "https://github.com/y-times-y/ytimesy/releases/download/desktop-beta",
+};
 
 export const FIRST_CHECK_DELAY_MS = 30_000;
 export const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
@@ -47,6 +64,7 @@ export function updatesEnabled(input: {
 
 export function startUpdates(input: {
 	readonly updater: AppUpdater;
+	readonly channel?: UpdateChannel;
 	readonly onState: (state: UpdateState) => void;
 	readonly report: (name: "update_ready" | "update_failed") => void;
 	readonly feedUrl?: string;
@@ -64,10 +82,14 @@ export function startUpdates(input: {
 	};
 	updater.autoDownload = true;
 	updater.autoInstallOnAppQuit = true;
-	// The person's own choice to restart; never forced.
+	// The channel's feed decides the version, an older one too (a rollback,
+	// or leaving beta for stable).
+	updater.allowDowngrade = true;
 	updater.allowPrerelease = false;
-	if (input.feedUrl)
-		updater.setFeedURL({ provider: "generic", url: input.feedUrl });
+	updater.setFeedURL({
+		provider: "generic",
+		url: input.feedUrl ?? UPDATE_FEEDS[input.channel ?? "stable"],
+	});
 	updater.on("checking-for-update", () => set({ kind: "checking" }));
 	updater.on("update-available", (info) =>
 		set({ kind: "downloading", version: info.version }),
@@ -96,5 +118,13 @@ export function startUpdates(input: {
 			if (state.kind === "ready") updater.quitAndInstall();
 			else check();
 		},
+		/** Another channel: its feed from now on, checked at once. */
+		setChannel(channel: UpdateChannel) {
+			updater.setFeedURL({ provider: "generic", url: UPDATE_FEEDS[channel] });
+			set({ kind: "idle" });
+			check();
+		},
+		/** Now, not at the next timer (a version that does not start well). */
+		checkNow: check,
 	};
 }
