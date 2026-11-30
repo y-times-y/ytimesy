@@ -1907,6 +1907,17 @@ export function SessionLauncher({
 					) : null}
 					{/* Above the composer, not in it: the composer is a grid of named areas and an unplaced card lands in one cell. */}
 					{!side && session.items.length === 0 ? <SetupChecklist /> : null}
+					{/* Above the composer, not in it: inside, the card lands in one cell of its grid and bends the composer. */}
+					{shownSendBlock && !(noProject && !selectedProject) ? (
+						<SendBlockStep
+							block={shownSendBlock}
+							onFix={
+								shownSendBlock.action === "model_picker" || onOpenSettings
+									? openSendBlockFix
+									: undefined
+							}
+						/>
+					) : null}
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; the paperclip does the same by keyboard. */}
 					<div
 						className="session-composer"
@@ -2063,16 +2074,6 @@ export function SessionLauncher({
 								{attachmentError}
 							</p>
 						)}
-						{shownSendBlock && !(noProject && !selectedProject) ? (
-							<SendBlockStep
-								block={shownSendBlock}
-								onFix={
-									shownSendBlock.action === "model_picker" || onOpenSettings
-										? openSendBlockFix
-										: undefined
-								}
-							/>
-						) : null}
 						<div className="session-toolbar">
 							<SessionControls
 								agentSessionId={session.agentSessionId}

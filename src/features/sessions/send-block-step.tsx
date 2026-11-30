@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check } from "lucide-react";
+import { Button } from "#/components/ui/button";
 import type { ComposerSendBlock } from "#/domain/send-blocked";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
 import { GithubOptions, ModelOptions } from "../onboarding/setup-options";
 import { getSetupState } from "../onboarding/setup-state.fn";
@@ -26,6 +28,7 @@ export function SendBlockStep({
 }
 
 function MissingStep({ kind }: { kind: "no_model" | "github" }) {
+	const desktop = useInDesktopApp();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
 	const readState = useServerFn(getSetupState);
@@ -64,13 +67,33 @@ function MissingStep({ kind }: { kind: "no_model" | "github" }) {
 					installationUrl={repositories.data?.installationUrl}
 				/>
 			) : (
-				<ModelOptions
-					ready={Boolean(state.data?.modelReady)}
-					xaiSubscription={state.data?.xaiSubscription}
-					claudeSubscription={state.data?.claudeSubscription}
-					// A full load, so the page starts with the model ready.
-					onDone={() => window.location.reload()}
-				/>
+				<>
+					{desktop ? (
+						<div className="flex items-center justify-between gap-3 rounded-lg bg-background/40 p-3 ring-1 ring-foreground/10">
+							<div className="min-w-0">
+								<p className="font-medium">This computer</p>
+								<p className="text-muted-foreground">
+									Claude Code, your ChatGPT plan or a key, running here.
+								</p>
+							</div>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								onClick={() => window.location.assign("/?settings=computer")}
+							>
+								Set up
+							</Button>
+						</div>
+					) : null}
+					<ModelOptions
+						ready={Boolean(state.data?.modelReady)}
+						xaiSubscription={state.data?.xaiSubscription}
+						claudeSubscription={state.data?.claudeSubscription}
+						// A full load, so the page starts with the model ready.
+						onDone={() => window.location.reload()}
+					/>
+				</>
 			)}
 		</section>
 	);
