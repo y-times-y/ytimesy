@@ -217,6 +217,14 @@ export function apiAgentCommandTools(
 	},
 ): ToolSet {
 	const { signal, once } = input;
+	// A tool set serves one step: its first command lifts a stop an earlier
+	// step of the turn left (scopedShellCommand's reopen).
+	let reopen = true;
+	const reopening = () => {
+		const value = reopen;
+		reopen = false;
+		return value;
+	};
 	const root = commandRoot(input.sessionId);
 	const paths = (id: string) => ({
 		output: `${root}/${id}.output`,
@@ -269,6 +277,7 @@ export function apiAgentCommandTools(
 			command,
 			seconds: maxSeconds,
 			commandId: id,
+			reopen: !background && reopening(),
 		});
 		// Its VM keeps the longer idle timeout, so the command runs on between
 		// tool calls instead of freezing when the VM pauses (product-vm.ts).
@@ -383,6 +392,7 @@ export function apiAgentCommandTools(
 							cwd,
 							command,
 							seconds: 30,
+							reopen: reopening(),
 						}),
 						30,
 					);
@@ -477,6 +487,7 @@ export function apiAgentCommandTools(
 													cwd,
 													command,
 													seconds: maxSeconds,
+													reopen: reopening(),
 												}),
 												maxSeconds + 5,
 											);

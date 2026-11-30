@@ -7,6 +7,7 @@ const RUN = `import base64, json, os, pathlib, signal, subprocess, sys
 root=pathlib.Path(sys.argv[1]); root.mkdir(parents=True,exist_ok=True)
 try: os.chmod(root,0o1777)
 except OSError: pass
+if len(sys.argv)>6 and sys.argv[6]=='reopen': (root/'stopped').unlink(missing_ok=True)
 if (root/'stopped').exists() or (root/(sys.argv[2]+'.stopped')).exists(): sys.exit(130)
 record=root/(sys.argv[2]+'.json')
 environment=os.environ.copy()
@@ -96,6 +97,16 @@ export function scopedShellCommand(input: {
 	command: string;
 	seconds: number;
 	commandId?: string;
+	/**
+	 * Lift the turn-wide stop an earlier step of this turn left (argv 6).
+	 * COMMAND_STOP_SCRIPT leaves `stopped` in the turn's scope so a command
+	 * racing the stop cannot start; when the turn continues in a new step (a
+	 * deploy, a lapsed heartbeat or a step deadline aborted the old one), the
+	 * new step owns the turn, but every command of it exited 130 at once with
+	 * no output (production 2026-11-28..30: 12 turns, 112 commands). The new
+	 * step's first command lifts it; one command's `<id>.stopped` stays.
+	 */
+	reopen?: boolean;
 }) {
 	if (input.commandId) commandScopeRoot(input.commandId);
 	return posixShellCommand([
@@ -115,6 +126,7 @@ export function scopedShellCommand(input: {
 			"base64",
 		),
 		String(input.seconds),
+		...(input.reopen ? ["reopen"] : []),
 	]);
 }
 
