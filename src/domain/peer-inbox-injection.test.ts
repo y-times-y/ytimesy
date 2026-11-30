@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { WAKE_OPENING_STEERED } from "./child-task-activity";
 import { SessionItemId } from "./ids";
-import { planPeerInjection } from "./peer-inbox-injection";
+import { planPeerInjection, USER_FIRST_NOTE } from "./peer-inbox-injection";
 
 const queued = (id: string, released: boolean | undefined) => ({
 	id: `row-${id}`,
@@ -67,5 +68,78 @@ describe("planPeerInjection", () => {
 		expect(plan.users).toEqual([]);
 		expect(plan.delivering).toEqual(["row-q1"]);
 		expect(plan.injected).toEqual(history);
+	});
+});
+
+describe("the person's message comes first", () => {
+	const history = [{ role: "user" as const, content: "wake 0" }];
+	const options = { delivered: () => false, sentUserMessagesOnly: false };
+	const wake = (id: string, body: string) => ({
+		id,
+		message: `${WAKE_OPENING_STEERED} Fold it into that reply.\n\n${body}`,
+		queued_send: null,
+	});
+
+	it("a user message that arrived after a wake row is read before it", () => {
+		const plan = planPeerInjection(
+			[wake("w1", "A finished"), queued("u1", true)],
+			history,
+			options,
+		);
+		const texts = plan.injected.slice(1).map((m) => String(m.content));
+		expect(texts[0]).toContain("queued u1");
+		expect(texts[1]).toContain("A finished");
+		expect(texts[1]).toContain(USER_FIRST_NOTE);
+		expect(plan.delivering.sort()).toEqual(["row-u1", "w1"]);
+	});
+
+	it("two queued wakes become one follow-up message, nothing lost or repeated", () => {
+		const plan = planPeerInjection(
+			[wake("w1", "A finished"), wake("w2", "B needs you")],
+			history,
+			options,
+		);
+		const added = plan.injected.slice(1);
+		expect(added).toHaveLength(1);
+		const text = String(added[0]?.content);
+		expect(text).toContain("A finished");
+		expect(text).toContain("B needs you");
+		expect(text.split(WAKE_OPENING_STEERED)).toHaveLength(2);
+		expect(plan.delivering).toEqual(["w1", "w2"]);
+		expect(text).not.toContain(USER_FIRST_NOTE);
+	});
+
+	it("keeps the order among several user messages, and leaves a single wake as it was", () => {
+		const plan = planPeerInjection(
+			[wake("w1", "A"), queued("u1", true), queued("u2", true)],
+			history,
+			options,
+		);
+		expect(plan.users.map((u) => u.id)).toEqual(["u1", "u2"]);
+		expect(String(plan.injected[1]?.content)).toContain("queued u1");
+		expect(String(plan.injected[2]?.content)).toContain("queued u2");
+		expect(String(plan.injected[3]?.content)).toContain("A");
+	});
+
+	it("a message from a second chat (a steering or peer notice) keeps its place after the person's", () => {
+		const plan = planPeerInjection(
+			[
+				{ id: "p1", message: "From thread X: hello", queued_send: null },
+				queued("u1", true),
+			],
+			history,
+			options,
+		);
+		expect(String(plan.injected[1]?.content)).toContain("queued u1");
+		expect(String(plan.injected[2]?.content)).toContain("From thread X");
+	});
+
+	it("a Claude Code run's hooks take the person's released message alone, and never a wake", () => {
+		const plan = planPeerInjection(
+			[wake("w1", "A"), queued("u1", true)],
+			history,
+			{ ...options, sentUserMessagesOnly: true },
+		);
+		expect(plan.delivering).toEqual(["row-u1"]);
 	});
 });
