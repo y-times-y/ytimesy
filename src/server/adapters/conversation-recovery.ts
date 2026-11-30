@@ -12,6 +12,7 @@ import {
 	uploadCheckpoint,
 } from "./checkpoints/storage";
 import { database } from "./database";
+import { foldTailSetSql, sessionItemsSql } from "./session-items-sql";
 
 /**
  * A point as stored: older points hold their transcript and messages inline;
@@ -76,7 +77,7 @@ export async function recordConversationPoint(
 	if (message?.kind !== "userMessage" || input.messages.at(-1)?.role !== "user")
 		return;
 	const active = await client.query(
-		`select r.response->'result' as head,s.items from agent_task_command_receipt r join agent_session s on s.id=r.parent_session_id where s.user_id=$1 and s.id=$2 and r.request_id='conversation-head'`,
+		`select r.response->'result' as head,${sessionItemsSql("s")} as items from agent_task_command_receipt r join agent_session s on s.id=r.parent_session_id where s.user_id=$1 and s.id=$2 and r.request_id='conversation-head'`,
 		[input.userId, input.sessionId],
 	);
 	const head = active.rows[0]?.head;
@@ -165,7 +166,7 @@ async function recordAppendedPoint(
 	await client.query(
 		`insert into agent_task_command_receipt(parent_session_id,request_id,status,response,completed_at)
     select id,$3,'done',jsonb_build_object('id',$3::text,'ok',true,'result',
-      $4::jsonb || case when $5::boolean then '{}'::jsonb else jsonb_build_object('items',coalesce(items,'[]'::jsonb)) end),now()
+      $4::jsonb || case when $5::boolean then '{}'::jsonb else jsonb_build_object('items',coalesce(${sessionItemsSql()},'[]'::jsonb)) end),now()
     from agent_session where id=$1 and user_id=$2
     on conflict(parent_session_id,request_id) do nothing`,
 		[
@@ -391,7 +392,7 @@ export async function recoveredConversation(userId: string, sessionId: string) {
 	// long chat) and it matches only until the transcript changes, so read its
 	// small fields first and the messages only when it still matches.
 	const { rows } = await database().query(
-		`select r.response->'result'->>'fingerprint' as fingerprint,s.items from agent_task_command_receipt r
+		`select r.response->'result'->>'fingerprint' as fingerprint,${sessionItemsSql("s")} as items from agent_task_command_receipt r
     join agent_session s on s.id=r.parent_session_id where s.user_id=$1 and s.id=$2 and r.request_id='conversation-head' and r.status='done'`,
 		[userId, sessionId],
 	);
@@ -430,7 +431,7 @@ export async function saveRecoveredConversation(
 	point: ConversationPoint,
 ) {
 	await client.query(
-		`update agent_session set items=$3::jsonb,turn_status='idle',task_summary=null,task_review_state=case when parent_session_id is null then null else 'pending' end,updated_at=now() where user_id=$1 and id=$2`,
+		`update agent_session set ${foldTailSetSql()}items=$3::jsonb,turn_status='idle',task_summary=null,task_review_state=case when parent_session_id is null then null else 'pending' end,updated_at=now() where user_id=$1 and id=$2`,
 		[userId, sessionId, jsonbText(point.items)],
 	);
 	const result = {

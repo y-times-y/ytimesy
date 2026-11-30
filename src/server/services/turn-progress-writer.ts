@@ -191,6 +191,17 @@ export function turnProgressWriter(
 	};
 	return {
 		offer,
+		/**
+		 * A progress offer that is not urgent (an event of a running step): at
+		 * once for an ordinary chat, throttled like a stream delta for a chat
+		 * whose every write costs megabytes (the Super agent chat's Claude run
+		 * offered one per event, about every 10 s, 12.8 MB each).
+		 */
+		paced(items: readonly SessionItem[]) {
+			const window = this.window(items);
+			if (window <= PROGRESS_WINDOW_MS) offer(items);
+			else this.stream(items, window);
+		},
 		/** The window a stream delta waits for, sized to what a write costs now. */
 		window,
 		/** A checkpoint stored `items` with the model history, so writing them again is wasted. */

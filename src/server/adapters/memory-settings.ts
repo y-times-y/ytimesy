@@ -10,6 +10,11 @@ import {
 	sessionItemsFromUnknown,
 } from "#/domain/session-item";
 import { database } from "./database";
+import {
+	foldTailSetSql,
+	sessionItemsColumn,
+	sessionItemsSql,
+} from "./session-items-sql";
 
 export type MemorySettings = {
 	mode: MemoryMode;
@@ -110,7 +115,7 @@ export type MemoryChat = {
  * and last-reply selection remain unchanged. Failed-output tails retain at
  * least 600 UTF-16 units for dreamChat's existing slice(-600).
  */
-const DREAM_ITEMS_SQL = `(select coalesce(jsonb_agg(
+const dreamItemsSql = () => `(select coalesce(jsonb_agg(
  case when e.item->>'kind'='userMessage' then jsonb_strip_nulls(jsonb_build_object(
   'kind','userMessage','id',e.item->'id','text',e.item->'text','timing',e.item->'timing'))
  when e.item->>'kind'='agentMessage' then jsonb_strip_nulls(jsonb_build_object(
@@ -118,7 +123,7 @@ const DREAM_ITEMS_SQL = `(select coalesce(jsonb_agg(
  else jsonb_build_object('kind','commandExecution','id',e.item->'id',
   'command',e.item->'command','cwd',e.item->'cwd','status',e.item->'status','exitCode',e.item->'exitCode',
   'output',right(coalesce(e.item->>'output',''),600)) end order by e.position),'[]'::jsonb)
- from jsonb_array_elements(case when jsonb_typeof(s.items)='array' then s.items else '[]'::jsonb end) with ordinality e(item,position)
+ from jsonb_array_elements(case when jsonb_typeof(${sessionItemsSql("s")})='array' then ${sessionItemsSql("s")} else '[]'::jsonb end) with ordinality e(item,position)
  where e.item->>'kind'='userMessage'
  or (e.item->>'kind'='agentMessage' and coalesce(e.item->>'phase','')<>'commentary')
  or (e.item->>'kind'='commandExecution' and e.item->'exitCode' is not null
@@ -132,7 +137,7 @@ export async function memoryChatsSince(
 ): Promise<MemoryChat[]> {
 	const rows = (
 		await database().query<ChatRow>(
-			`select s.id,s.title,p.full_name as project,p.name as project_name,(select coalesce(array_agg(r.repository_id::float8 order by r.position),array[p.repository_id::float8]) from project_repository r where r.project_id=p.id) as project_repository_ids,${DREAM_ITEMS_SQL} as items,max(t.updated_at) as updated_at
+			`select s.id,s.title,p.full_name as project,p.name as project_name,(select coalesce(array_agg(r.repository_id::float8 order by r.position),array[p.repository_id::float8]) from project_repository r where r.project_id=p.id) as project_repository_ids,${dreamItemsSql()} as items,max(t.updated_at) as updated_at
 			 from agent_session s join api_turn t on t.session_id=s.id and t.user_id=s.user_id
 			 left join project p on p.id=s.project_id
 			 where s.user_id=$1 and s.parent_session_id is null
@@ -180,7 +185,7 @@ export async function memoryChat(
 ): Promise<MemoryChat | null> {
 	const row = (
 		await database().query<ChatRow>(
-			`select s.id,s.title,p.full_name as project,p.name as project_name,(select coalesce(array_agg(r.repository_id::float8 order by r.position),array[p.repository_id::float8]) from project_repository r where r.project_id=p.id) as project_repository_ids,s.items,s.updated_at from agent_session s left join project p on p.id=s.project_id where s.id=$1 and s.user_id=$2`,
+			`select s.id,s.title,p.full_name as project,p.name as project_name,(select coalesce(array_agg(r.repository_id::float8 order by r.position),array[p.repository_id::float8]) from project_repository r where r.project_id=p.id) as project_repository_ids,${sessionItemsSql("s")} as items,s.updated_at from agent_session s left join project p on p.id=s.project_id where s.id=$1 and s.user_id=$2`,
 			[sessionId, userId],
 		)
 	).rows[0];
@@ -389,7 +394,7 @@ export async function recordMemorySaved(
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const row = (
 			await database().query<{ items: unknown; turn_status: string | null }>(
-				"select items,turn_status from agent_session where id=$1 and user_id=$2",
+				`select ${sessionItemsColumn()},turn_status from agent_session where id=$1 and user_id=$2`,
 				[sessionId, userId],
 			)
 		).rows[0];
@@ -409,8 +414,8 @@ export async function recordMemorySaved(
 		)
 			return true;
 		const result = await database().query(
-			`update agent_session set items=$3::jsonb,updated_at=now()
-			 where id=$1 and user_id=$2 and turn_status is distinct from 'running' and items=$4::jsonb`,
+			`update agent_session set ${foldTailSetSql()}items=$3::jsonb,updated_at=now()
+			 where id=$1 and user_id=$2 and turn_status is distinct from 'running' and ${sessionItemsSql()}=$4::jsonb`,
 			[sessionId, userId, jsonbText(next), jsonbText(row.items)],
 		);
 		if (result.rowCount) return true;

@@ -3,7 +3,9 @@ import type { SessionItem } from "#/domain/session-item";
 import {
 	newTurnItemsColumn,
 	planItemsWrite,
+	planTailWrite,
 	rebaseAfterWrite,
+	transcriptTailEnabled,
 } from "./turn-items-storage";
 
 const user = (id: string): SessionItem =>
@@ -93,4 +95,41 @@ describe("turn items storage", () => {
 		rebaseAfterWrite(turn, next, second);
 		expect(turn.items).toBe(before);
 	});
+});
+
+it("plans a tail write only for a turn in the new shape whose earlier items are unchanged, and only when switched on", () => {
+	const user = { kind: "userMessage", id: "u2", text: "q" } as never;
+	const reply = { kind: "agentMessage", id: "a2", text: "a" } as never;
+	const old = { kind: "agentMessage", id: "a1", text: "old" } as never;
+	const sent = planItemsWrite(
+		{ items: [old, user], items_from: "u2" },
+		[old, user, reply],
+		3,
+		"agent_session.items",
+	);
+	expect(planTailWrite(sent)).toEqual({
+		items: JSON.stringify([user, reply]),
+		from: "u2",
+	});
+	// An earlier item changed in memory: the whole chat goes, the column keeps its writer.
+	const changed = planItemsWrite(
+		{ items: [{ ...old } as never, user], items_from: "u2" },
+		[old, user, reply],
+		3,
+		"agent_session.items",
+	);
+	expect(planTailWrite(changed)).toBeNull();
+	// A legacy turn row holds the whole array.
+	expect(
+		planTailWrite(
+			planItemsWrite(
+				{ items: [user] },
+				[user, reply],
+				3,
+				"agent_session.items",
+			),
+		),
+	).toBeNull();
+	expect(transcriptTailEnabled({})).toBe(false);
+	expect(transcriptTailEnabled({ YTIMESY_TRANSCRIPT_TAIL: "1" })).toBe(true);
 });
