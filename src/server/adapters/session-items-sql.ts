@@ -28,3 +28,18 @@ export function sessionItemsColumn(
 		? `${sessionItemsSql(row, env)} as items`
 		: "items";
 }
+
+/**
+ * The `set` clauses that fold the tail for a statement that writes the
+ * chat's whole `items`: the new array is built from the effective chat
+ * (sessionItemsSql) and the tail is cleared in the same statement, so a tail
+ * is never left over a newer array. Empty with the tail off. Ends with a
+ * comma, for use before another clause.
+ */
+export function foldTailSetSql(
+	env: Record<string, string | undefined> = process.env,
+) {
+	return transcriptTailEnabled(env)
+		? "items_tail=null,items_tail_from=null,"
+		: "";
+}

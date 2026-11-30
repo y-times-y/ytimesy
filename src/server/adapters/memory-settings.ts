@@ -10,7 +10,11 @@ import {
 	sessionItemsFromUnknown,
 } from "#/domain/session-item";
 import { database } from "./database";
-import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
+import {
+	foldTailSetSql,
+	sessionItemsColumn,
+	sessionItemsSql,
+} from "./session-items-sql";
 
 export type MemorySettings = {
 	mode: MemoryMode;
@@ -181,7 +185,7 @@ export async function memoryChat(
 ): Promise<MemoryChat | null> {
 	const row = (
 		await database().query<ChatRow>(
-			`select s.id,s.title,p.full_name as project,p.name as project_name,(select coalesce(array_agg(r.repository_id::float8 order by r.position),array[p.repository_id::float8]) from project_repository r where r.project_id=p.id) as project_repository_ids,s.items,s.updated_at from agent_session s left join project p on p.id=s.project_id where s.id=$1 and s.user_id=$2`,
+			`select s.id,s.title,p.full_name as project,p.name as project_name,(select coalesce(array_agg(r.repository_id::float8 order by r.position),array[p.repository_id::float8]) from project_repository r where r.project_id=p.id) as project_repository_ids,${sessionItemsSql("s")} as items,s.updated_at from agent_session s left join project p on p.id=s.project_id where s.id=$1 and s.user_id=$2`,
 			[sessionId, userId],
 		)
 	).rows[0];
@@ -410,8 +414,8 @@ export async function recordMemorySaved(
 		)
 			return true;
 		const result = await database().query(
-			`update agent_session set items=$3::jsonb,updated_at=now()
-			 where id=$1 and user_id=$2 and turn_status is distinct from 'running' and items=$4::jsonb`,
+			`update agent_session set ${foldTailSetSql()}items=$3::jsonb,updated_at=now()
+			 where id=$1 and user_id=$2 and turn_status is distinct from 'running' and ${sessionItemsSql()}=$4::jsonb`,
 			[sessionId, userId, jsonbText(next), jsonbText(row.items)],
 		);
 		if (result.rowCount) return true;

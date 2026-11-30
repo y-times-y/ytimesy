@@ -35,29 +35,31 @@ const count = (pattern: RegExp) => {
 	return found;
 };
 
-/** Sites that still rewrite the whole column, with why each is still allowed. */
+/**
+ * Sites that still rewrite the whole column. Each builds the new array from
+ * the effective chat (sessionItemsSql) and clears the tail in the same
+ * statement (foldTailSetSql, or the finalize / legacy-rewrite branches), so
+ * none can leave a tail over a newer array; the progress and checkpoint
+ * writes of a chat with its tail switch on do not appear here at run time.
+ */
 const REWRITES_ALLOWED: Record<string, number> = {
-	// progress, checkpoint, finalize, send, replaced-card and notice writes: stage 2 moves them to rows / the tail
-	"src/server/adapters/api-turns.ts": 7,
+	// enqueue, finalize, legacy progress and checkpoint, replaced card, the notice and stale-turn sweeps
+	"src/server/adapters/api-turns.ts": 5,
 	"src/server/adapters/agent-sessions.ts": 2,
-	// idle-chat writers (no running turn): stage 3
+	// idle-chat writers (compare-and-set against the effective chat)
 	"src/server/adapters/background-command-sessions.ts": 1,
 	"src/server/adapters/conversation-recovery.ts": 1,
 	"src/server/adapters/memory-settings.ts": 1,
 	"src/server/adapters/subagents.ts": 1,
-	"src/server/adapters/thread-model.ts": 1,
 };
 
-/** Whole-column reads that still exist; all but the explicit ones go through session-items-sql.ts. */
+/**
+ * Whole-column reads: the two left read through sessionItemsSql (the pattern
+ * also matches the word "items" in a select-list alias).
+ */
 const READS_ALLOWED: Record<string, number> = {
-	"src/server/adapters/agent-sessions.ts": 2,
-	"src/server/adapters/api-turns.ts": 1,
-	"src/server/adapters/attempt-loop-store.ts": 1,
 	"src/server/adapters/conversation-recovery.ts": 1,
-	"src/server/adapters/interruption-events.ts": 1,
-	"src/server/adapters/memory-settings.ts": 3,
-	"src/server/adapters/subagents.ts": 1,
-	"src/server/services/subagent-turn-recovery.ts": 1,
+	"src/server/adapters/memory-settings.ts": 1,
 };
 
 const within = (
@@ -77,4 +79,20 @@ it("no new statement reads a chat's whole transcript array", () => {
 it("the lists are exact: a site that moved to rows is removed from them", () => {
 	expect(within(REWRITES_ALLOWED, count(WHOLE_REWRITE))).toEqual([]);
 	expect(within(READS_ALLOWED, count(WHOLE_READ))).toEqual([]);
+});
+
+it("every statement that rewrites the whole column also clears or folds the tail", () => {
+	const missing: string[] = [];
+	for (const file of files("src/server")) {
+		const source = readFileSync(file, "utf8");
+		for (const match of source.matchAll(WHOLE_REWRITE)) {
+			const around = source.slice(
+				match.index ?? 0,
+				(match.index ?? 0) + match[0].length + 260,
+			);
+			if (!/foldTailSetSql|items_tail|CLEAR_TAIL/.test(around))
+				missing.push(`${file}: ${match[0].slice(0, 80).replace(/\s+/g, " ")}`);
+		}
+	}
+	expect(missing).toEqual([]);
 });
