@@ -51,3 +51,37 @@
 .local-requirements .settings-row[data-ok="true"] .settings-row-icon {
 	color: var(--text-muted);
 }
+
+/* "Where it runs" in the new-chat composer (where-it-runs.tsx). */
+.where-it-runs {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+.where-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+}
+.where-note {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.where-dot {
+	width: 0.4375rem;
+	height: 0.4375rem;
+	border-radius: 999px;
+	background: var(--muted-foreground);
+	opacity: 0.5;
+}
+.where-dot[data-online="true"] {
+	background: var(--success, #3fb950);
+	opacity: 1;
+}
+.where-hint {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+}

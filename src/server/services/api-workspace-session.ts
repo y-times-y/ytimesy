@@ -64,6 +64,7 @@ import {
 	hasClaudeSubscription,
 } from "../adapters/claude-subscription";
 import {
+	assertLocalPlaceAllowed,
 	chatPlacement,
 	placeChatOnDevice,
 	placeNewChatOnDevice,
@@ -81,6 +82,7 @@ import {
 	emptyCodexSession,
 	type PublicCodexSession,
 } from "./codex-workspace-session";
+
 import { storeMessageAttachments } from "./message-attachments";
 import { availableApiModelRoutes } from "./model-connections";
 import { pinnedTurnFailover, stickyTurnFailover } from "./model-failover";
@@ -247,6 +249,14 @@ export async function sendApiWorkspaceTask(
 				{ ...scope, sessionId: landed },
 				input,
 				preparedTask,
+			);
+		// A new local chat goes only to an online computer, in a folder and on
+		// a model that computer offered (before the chat is opened).
+		if (input.localPlace && parseLocalRouteId(input.modelId))
+			await assertLocalPlaceAllowed(
+				scope.userId,
+				input.localPlace,
+				input.modelId,
 			);
 		const opened = await openAgentSession({
 			userId: scope.userId,
@@ -499,6 +509,12 @@ async function sendLocalTask(
 	// computer from now on. A chat that already ran in the cloud stays there.
 	if (input.localPlace) {
 		const placement = await chatPlacement(scope.userId, session.id);
+		if (placement?.place === "cloud")
+			await assertLocalPlaceAllowed(
+				scope.userId,
+				input.localPlace,
+				input.modelId,
+			);
 		if (
 			placement?.place === "cloud" &&
 			!(await placeNewChatOnDevice({

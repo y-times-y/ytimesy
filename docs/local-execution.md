@@ -150,10 +150,25 @@ branch, with the same chat history.
   keychain store), then model keys per provider and the folders chats may
   work in. The identity lasts 30 days and is renewed while the app is open.
   *Your computers* lists and removes paired computers.
-- **Composer**: with the app paired and a key saved, a new chat lists the
-  provider's models "on this computer" beside the cloud's, and a folder chip
-  picks where it works; the send carries `localPlace` and wakes the runner.
-  A local chat lists only local models; a cloud chat only cloud ones.
+- **Composer, Where it runs**: a new chat has a chip beside the project and
+  branch: *Cloud* (default) or a paired computer (name, online dot, *This
+  computer* for the app you are in; an offline or not yet set up one is listed
+  but disabled). Picking a computer lists that computer's models and folders;
+  the folder chip picks where it works; the send carries `localPlace` and
+  wakes the runner. A local chat lists only its computer's models; a cloud
+  chat only cloud ones. In the desktop app, a computer that is not ready shows
+  one line (*This computer: set up*, or *add a key or sign in*) that opens
+  Settings › This computer. Nothing shows when the server has local chats off
+  (Settings says so) or, in a browser, when no computer is paired.
+- **Another computer, from any browser**: the desktop runner reports what it
+  offers with its heartbeat (`local_device.capabilities`: provider ids, a
+  plan's model ids, allowed folders as name and path; never a key or login)
+  and again at once when a key, folder or plan catalog changes. `localDevicesFn`
+  returns it with `online` (seen within 60 s). A new chat's `localPlace` is
+  accepted only for the user's own device that is online and offered that
+  folder and that model (`assertLocalPlaceAllowed`); a computer that never
+  reported (an older app) is trusted as before. A just-added folder or key can
+  be refused for a few seconds until the heartbeat lands.
 - **Move to cloud** above a local chat's composer: the app pushes the chat's
   branch with the user's git, then the chat's next turn runs on a VM.
 - Key and folder changes reach the running runner in place; pairing and
@@ -161,7 +176,9 @@ branch, with the same chat history.
 
 ## Going live
 
-1. Apply `supabase/migrations/20261121200000_local_devices.sql`.
+1. Apply `supabase/migrations/20261121200000_local_devices.sql` and
+   `20261130030000_local_device_capabilities.sql` (a nullable column; apply it
+   before the web Worker and edge that read it).
 2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
    the web Worker (the Worker signs device identities when pairing).
 3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.

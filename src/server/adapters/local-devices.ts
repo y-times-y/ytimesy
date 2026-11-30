@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import {
+	type DeviceCapabilities,
+	localPlaceAllowed,
+	parseDeviceCapabilities,
+} from "#/domain/local-capabilities";
 import { database } from "./database";
 import { withdrawTrainingForChat } from "./training-consent";
 
@@ -16,10 +21,19 @@ export type LocalDeviceRow = {
 	readonly created_at: Date;
 	readonly last_seen_at: Date | null;
 	readonly running: number;
+	/** What it last reported offering (local-capabilities.ts); null until it does. */
+	readonly capabilities: DeviceCapabilities | null;
 };
 
 /** A device seen within this long is shown as online and can take new turns at once. */
 export const DEVICE_ONLINE_MS = 60_000;
+
+/** Whether a device's last heartbeat is recent enough to take a new turn now. */
+export function deviceSeenRecently(lastSeen: Date | null, now = Date.now()) {
+	return (
+		lastSeen !== null && now - new Date(lastSeen).getTime() < DEVICE_ONLINE_MS
+	);
+}
 
 export async function createLocalDevice(input: {
 	readonly userId: string;
@@ -46,11 +60,55 @@ export async function listLocalDevices(
 	userId: string,
 ): Promise<LocalDeviceRow[]> {
 	const result = await database().query<LocalDeviceRow>(
-		`select id,name,platform,version,created_at,last_seen_at,running from local_device
+		`select id,name,platform,version,created_at,last_seen_at,running,capabilities from local_device
 		 where user_id=$1 and revoked_at is null order by created_at`,
 		[userId],
 	);
-	return result.rows;
+	// A stored value that no longer fits the shape is treated as not reported.
+	return result.rows.map((row) => ({
+		...row,
+		capabilities: parseDeviceCapabilities(row.capabilities),
+	}));
+}
+
+/** One of the user's computers with what it offers and when it was last seen; null when not theirs or revoked. */
+export async function localDeviceOffer(userId: string, deviceId: string) {
+	const result = await database().query<{
+		id: string;
+		name: string;
+		last_seen_at: Date | null;
+		capabilities: unknown;
+	}>(
+		`select id,name,last_seen_at,capabilities from local_device
+		 where id=$1 and user_id=$2 and revoked_at is null`,
+		[deviceId, userId],
+	);
+	const row = result.rows[0];
+	return row
+		? { ...row, capabilities: parseDeviceCapabilities(row.capabilities) }
+		: null;
+}
+
+/**
+ * A new chat may go to this computer, in this folder, on this model (from the
+ * desktop app or any browser): the computer is the user's, was seen lately,
+ * and offered the folder and the model. Throws a message the person can act on.
+ */
+export async function assertLocalPlaceAllowed(
+	userId: string,
+	place: { readonly deviceId: string; readonly folder: string },
+	modelId: string,
+	now = Date.now(),
+) {
+	const device = await localDeviceOffer(userId, place.deviceId);
+	if (!device)
+		throw new Error("That computer is not paired with your account.");
+	if (!deviceSeenRecently(device.last_seen_at, now))
+		throw new Error(
+			`${device.name} is offline. Open ytimesy there, or pick another place.`,
+		);
+	const verdict = localPlaceAllowed(device.capabilities, place, modelId);
+	if (!verdict.ok) throw new Error(verdict.reason);
 }
 
 /** The device is the user's and not revoked. */
@@ -71,11 +129,14 @@ export async function touchLocalDevice(
 		readonly name?: string;
 		readonly platform?: string;
 		readonly version?: string;
+		/** What this computer offers now; absent from an older app (the last report stays). */
+		readonly capabilities?: DeviceCapabilities;
 	},
 ) {
 	const result = await database().query(
 		`update local_device set last_seen_at=now(),running=$3,
-		 name=coalesce($4,name),platform=coalesce($5,platform),version=coalesce($6,version)
+		 name=coalesce($4,name),platform=coalesce($5,platform),version=coalesce($6,version),
+		 capabilities=coalesce($7::jsonb,capabilities)
 		 where id=$1 and user_id=$2 and revoked_at is null`,
 		[
 			deviceId,
@@ -84,6 +145,7 @@ export async function touchLocalDevice(
 			input.name?.slice(0, 120) ?? null,
 			input.platform?.slice(0, 32) ?? null,
 			input.version?.slice(0, 64) ?? null,
+			input.capabilities ? JSON.stringify(input.capabilities) : null,
 		],
 	);
 	return (result.rowCount ?? 0) > 0;

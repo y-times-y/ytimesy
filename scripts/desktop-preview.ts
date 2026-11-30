@@ -41,6 +41,8 @@ const { values } = parseArgs({
 		try: { type: "boolean", default: false },
 		/** Open the app signed in, to use it (no Playwright). */
 		dev: { type: "boolean", default: false },
+		/** Another device: a plain Chrome starts a chat on a paired computer (no desktop app). */
+		browser: { type: "boolean", default: false },
 		/** Run the browser sign-in end to end (the provider's own pages stood in for), then exit. */
 		"sign-in-check": { type: "boolean", default: false },
 		/** With --dev: open the app signed out, to see the sign-in screen. */
@@ -530,6 +532,99 @@ if (values["sign-in-check"]) {
 	process.exit(0);
 }
 const desktop = join(root, "packages", "desktop");
+if (values.browser) {
+	// Another device: a plain browser (no desktop app) starts a chat on one of
+	// the user's paired computers, as that computer last reported it.
+	const { chromium } = await import("playwright-core");
+	const { database } = await import("../src/server/adapters/database");
+	const owner = (
+		await database().query<{ userId: string }>(
+			`select "userId" from auth_session limit 1`,
+		)
+	).rows[0]?.userId;
+	if (!owner) throw new Error("No user to pair computers for.");
+	const offer = (folders: object[]) =>
+		JSON.stringify({ providers: ["openai"], folders });
+	const miniFolder = { name: "site", path: "/Users/remote/site" };
+	await database().query<{ id: string; name: string }>(
+		`insert into local_device(id,user_id,name,platform,last_seen_at,capabilities) values
+		 (gen_random_uuid(),$1,'Mac mini','darwin',now(),$2::jsonb),
+		 (gen_random_uuid(),$1,'Old desktop','win32',now()-interval '1 hour',$2::jsonb),
+		 (gen_random_uuid(),$1,'Bare laptop','linux',now(),$3::jsonb)
+		 returning id`,
+		[owner, offer([miniFolder]), offer([])],
+	);
+	const browser = await chromium.launch({ channel: "chrome", headless: true });
+	const context = await browser.newContext({
+		viewport: { width: 1280, height: 860 },
+	});
+	await context.addCookies([
+		{ name: "better-auth.session_token", value: cookie, url: origin },
+	]);
+	const page = await context.newPage();
+	const check = (label: string, ok: boolean) => {
+		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
+		if (!ok) process.exitCode = 1;
+	};
+	try {
+		await page.goto(origin);
+		await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+		// A browser's first visit: the privacy choice and the cookie banner.
+		await page.getByRole("button", { name: "Reject all" }).click();
+		await page.getByRole("button", { name: "Continue" }).click();
+		await page.getByText("Short chat").first().waitFor();
+		await page.keyboard.press("Meta+Shift+O");
+		await page
+			.getByPlaceholder("What would you like to work on?")
+			.waitFor({ timeout: 10_000 })
+			.catch(() =>
+				page.locator(".sidebar-section-add").first().click({ force: true }),
+			);
+		await page.getByPlaceholder("What would you like to work on?").waitFor();
+		const where = page.locator("[data-kind=where-it-runs]");
+		await where.waitFor({ timeout: 30_000 });
+		check(
+			"a browser has no set-up line for a computer it is not on",
+			(await page.getByText("This computer: set up").count()) === 0,
+		);
+		await where.getByRole("button").first().click();
+		const options = page.getByRole("option");
+		check(
+			"Cloud and the online computer can be picked",
+			!(await options.filter({ hasText: "Cloud" }).isDisabled()) &&
+				!(await options.filter({ hasText: "Mac mini" }).isDisabled()),
+		);
+		check(
+			"an offline computer is disabled and says offline",
+			(await options.filter({ hasText: "Old desktop" }).isDisabled()) &&
+				(await options
+					.filter({ hasText: "Old desktop" })
+					.getByText("offline")
+					.count()) === 1,
+		);
+		check(
+			"a computer with no folder is disabled",
+			await options.filter({ hasText: "Bare laptop" }).isDisabled(),
+		);
+		await page.screenshot({
+			path: join(shots, "20-browser-where-it-runs.png"),
+		});
+		await options.filter({ hasText: "Mac mini" }).click();
+		await page.locator("[data-kind=local-folder]").getByText("site").waitFor();
+		await page.screenshot({
+			path: join(shots, "21-browser-remote-computer.png"),
+		});
+	} catch (error) {
+		await page
+			.screenshot({ path: join(shots, "failed-browser.png") })
+			.catch(() => undefined);
+		throw error;
+	} finally {
+		await browser.close();
+		server?.kill();
+	}
+	process.exit(process.exitCode ?? 0);
+}
 if (values.dev) {
 	// Just use the app: signed in on this local web app, no test harness.
 	const electron =
@@ -573,7 +668,15 @@ const app = await _electron.launch({
 					"Electron",
 				)
 			: join(desktop, "node_modules", "electron", "dist", "electron"),
-	args: [desktop, `--app-url=${origin}`, "--no-sandbox"],
+	args: [
+		desktop,
+		`--app-url=${origin}`,
+		"--no-sandbox",
+		// Its own profile: a running ytimesy app holds the single-instance lock
+		// of the default one (on macOS HOME does not move it), and this run
+		// would quit at once.
+		`--user-data-dir=${join(work, "user-data")}`,
+	],
 	env: {
 		// A user's app: the product's harness variant (helpers on), not this
 		// rehearsal's per-user evaluation variants.
@@ -586,7 +689,6 @@ const app = await _electron.launch({
 		XDG_CONFIG_HOME: join(work, "config"),
 		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
 		YTIMESY_LOCAL_POLL_MS: "1000",
-		YTIMESY_DEBUG_TOOL_ERRORS: "1",
 	},
 	timeout: 60_000,
 });
@@ -712,6 +814,7 @@ await step("composer", async () => {
 		.first();
 	await local.click();
 	await page.locator("[data-kind=local-folder]").waitFor();
+	await page.locator("[data-kind=where-it-runs]").waitFor();
 	console.log("ok   a new chat offers this computer's models and a folder");
 	await page.keyboard.press("Escape");
 	await shot("06-local-new-chat");
@@ -1020,6 +1123,53 @@ await step("move-to-cloud", async () => {
 		console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
 	if (!checks.every(([, ok]) => ok))
 		throw new Error("A move-to-cloud check failed.");
+});
+
+await step("where-it-runs", async () => {
+	// Another paired computer, as its app last reported it (one online with a
+	// folder and a model, one offline): the new-chat composer lists both
+	// beside Cloud and this computer, and the offline one cannot be picked.
+	const { database } = await import("../src/server/adapters/database");
+	const owner = (
+		await database().query<{ user_id: string }>(
+			"select user_id from local_device limit 1",
+		)
+	).rows[0]?.user_id;
+	if (!owner) throw new Error("No paired computer to take the owner from.");
+	const offer = JSON.stringify({
+		providers: ["openai"],
+		folders: [{ name: "site", path: "/Users/remote/site" }],
+	});
+	await database().query(
+		`insert into local_device(id,user_id,name,platform,last_seen_at,capabilities)
+		 values(gen_random_uuid(),$1,'Mac mini',$3,now(),$2::jsonb),
+		 (gen_random_uuid(),$1,'Old desktop',$3,now()-interval '1 hour',$2::jsonb)`,
+		[owner, offer, "darwin"],
+	);
+	await page.goto(origin);
+	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
+	await page.keyboard.press("Control+Shift+O");
+	await page.getByPlaceholder("What would you like to work on?").waitFor();
+	const where = page.locator("[data-kind=where-it-runs]");
+	await where.waitFor({ timeout: 30_000 });
+	await where.getByRole("button").first().click();
+	const options = page.getByRole("option");
+	await options.filter({ hasText: "Cloud" }).waitFor();
+	await options.filter({ hasText: "This computer" }).waitFor();
+	const mini = options.filter({ hasText: "Mac mini" });
+	const old = options.filter({ hasText: "Old desktop" });
+	if (await mini.isDisabled())
+		throw new Error("The online computer is disabled.");
+	if (!(await old.isDisabled()))
+		throw new Error("The offline computer can be picked.");
+	await old.getByText("offline").waitFor();
+	await shot("12-where-it-runs");
+	await mini.click();
+	await page.locator("[data-kind=local-folder]").getByText("site").waitFor();
+	await shot("13-remote-computer");
+	console.log(
+		"ok   Where it runs lists computers; a remote one brings its folder",
+	);
 });
 
 console.log(`Screenshots in ${shots}`);
