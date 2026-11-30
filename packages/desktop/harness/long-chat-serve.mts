@@ -1,12 +1,16 @@
 /**
  * What a very long chat costs in the desktop app's window, measured:
  *
- *   xvfb-run -a node --import tsx packages/desktop/harness/long-chat-serve.mts [turns…]
+ *   xvfb-run -a node --import tsx packages/desktop/harness/long-chat-serve.mts [items…]
+ *
+ * Sizes are transcript items (about 7 per turn; default 2000 10000 40000).
+ * LIVE_SECONDS (default 120) is how long the live turn streams.
  *
  * For each size it opens the chat (real SessionTimeline, synthetic items),
  * then (1) opens it, (2) scrolls from the end back to the start, and (3) runs
- * a live turn that streams into it, and prints heap, DOM nodes, mounted rows
- * and the time the page spent, as JSON lines and a table. No account needed.
+ * a live turn that streams into it, and at each moment records JS heap, DOM
+ * nodes, mounted rows, decoded images, compositor layers, frame times and
+ * long tasks, as JSON lines and a table. No account, no real data.
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,8 +20,11 @@ import { createServer, type Plugin } from "vite";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const desktop = path.resolve(here, "..");
 const PORT = Number(process.env.HARNESS_PORT ?? 5297);
+const LIVE_SECONDS = Number(process.env.LIVE_SECONDS ?? 120);
+const LIVE_INTERVAL_MS = 100;
+const ITEMS_PER_TURN = 7;
 const sizes = process.argv.slice(2).map(Number).filter(Boolean);
-if (!sizes.length) sizes.push(250, 1250, 5000);
+if (!sizes.length) sizes.push(2000, 10000, 40000);
 
 /** Server functions (`*.fn.ts`) reach server code: the page gets stubs with the same export names. */
 const serverFunctionStubs: Plugin = {
@@ -57,32 +64,89 @@ const app = await playwright._electron.launch({
 	timeout: 60_000,
 });
 const page = await app.firstWindow();
-page.on("console", (m) => { if (["error", "warning"].includes(m.type())) console.log(`[page ${m.type()}]`, m.text().slice(0, 300)); });
+page.on("console", (m) => { if (m.type() === "error") console.log(`[page ${m.type()}]`, m.text().slice(0, 300)); });
 page.on("pageerror", (e) => console.log("[pageerror]", e.message.slice(0, 500)));
-page.on("response", (r) => { if (r.status() >= 400) console.log(`[http ${r.status()}]`, r.url().slice(0, 160)); });
 await page.setViewportSize({ width: 1280, height: 800 }).catch(() => undefined);
 // tsx adds a __name helper to functions sent to the page: it defines it.
 await page.addInitScript("window.__name = (f) => f;");
+// Long tasks and frame times, collected from the start; each phase reads and resets them.
+await page.addInitScript(`
+	window.__perf = { longTasks: [], frames: [] };
+	try { new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__perf.longTasks.push(e.duration); }).observe({ type: "longtask", buffered: true }); } catch {}
+	let last = performance.now();
+	const tick = (now) => { window.__perf.frames.push(now - last); last = now; requestAnimationFrame(tick); };
+	requestAnimationFrame(tick);
+`);
 // The app opens the server's origin; this page is a path on it.
 await page.goto(`http://127.0.0.1:${PORT}/long-chat.html`, { waitUntil: "commit", timeout: 240_000 });
 await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness), null, { timeout: 240_000 });
 
-type Sample = { heapMB: number; nodes: number; rows: number };
-const sample = (): Promise<Sample> =>
-	page.evaluate(async () => {
+// Compositor layers, from the DevTools protocol.
+const cdp = await page.context().newCDPSession(page);
+let layerCount = 0;
+cdp.on("LayerTree.layerTreeDidChange", (event: { layers?: unknown[] }) => {
+	if (event.layers) layerCount = event.layers.length;
+});
+await cdp.send("LayerTree.enable").catch((error) => console.log("[layers unavailable]", String(error)));
+
+type Sample = {
+	heapMB: number;
+	nodes: number;
+	rows: number;
+	images: number;
+	layers: number;
+	p95FrameMs: number;
+	worstFrameMs: number;
+	longTasks: number;
+	longTaskMs: number;
+};
+/** Resets the frame and long-task counters (the start of a phase). */
+const resetPerf = () =>
+	page.evaluate(() => {
+		const perf = (window as unknown as { __perf: { longTasks: number[]; frames: number[] } }).__perf;
+		perf.longTasks.length = 0;
+		perf.frames.length = 0;
+	});
+const sample = async (): Promise<Sample> => {
+	const perf = await page.evaluate(() => {
+		const perf = (window as unknown as { __perf: { longTasks: number[]; frames: number[] } }).__perf;
+		const frames = [...perf.frames].sort((a, b) => a - b);
+		const out = {
+			p95FrameMs: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0),
+			worstFrameMs: Math.round(frames.at(-1) ?? 0),
+			longTasks: perf.longTasks.length,
+			longTaskMs: Math.round(perf.longTasks.reduce((a, b) => a + b, 0)),
+		};
+		return out;
+	});
+	// A frame after any change, so the layer tree is current.
+	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+	await page.waitForTimeout(200);
+	const counts = await page.evaluate(async () => {
 		(window as unknown as { gc?: () => void }).gc?.();
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		const h = (window as unknown as { harness: { nodes(): number; mountedRows(): number } }).harness;
 		const memory = (performance as unknown as { memory: { usedJSHeapSize: number } }).memory;
-		return { heapMB: Math.round(memory.usedJSHeapSize / 1048576), nodes: h.nodes(), rows: h.mountedRows() };
+		const images = [...document.images].filter((image) => image.complete && image.naturalWidth > 0).length;
+		return { heapMB: Math.round(memory.usedJSHeapSize / 1048576), nodes: h.nodes(), rows: h.mountedRows(), images };
 	});
+	return { ...counts, layers: layerCount, ...perf };
+};
+
+// Warm-up: the first render makes Vite discover and bundle the rest of the
+// app's dependencies, and it reloads the page once it has: let it settle.
+await page.evaluate(() => (window as unknown as { harness: { mount(n: number): number } }).harness.mount(3));
+await page.waitForTimeout(15_000);
 
 const results: Record<string, unknown>[] = [];
-for (const turns of sizes) {
+for (const size of sizes) {
+	const turns = Math.ceil(size / ITEMS_PER_TURN);
 	// Fresh page state for each size.
 	await page.reload();
 	await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness), null, { timeout: 120_000 });
-	const base = await sample();
+	await cdp.send("LayerTree.disable").catch(() => undefined);
+	await cdp.send("LayerTree.enable").catch(() => undefined);
+	await resetPerf();
 	const mountMs = await page.evaluate(
 		async (n) => {
 			const h = (window as unknown as { harness: { mount(n: number): number } }).harness;
@@ -93,66 +157,66 @@ for (const turns of sizes) {
 		turns,
 	);
 	await page.waitForTimeout(1500);
-	const items = await page.evaluate(() => (window as unknown as { harness: { itemCount(): number } }).harness.itemCount());
+	const items: number = await page.evaluate(() => (window as unknown as { harness: { itemCount(): number } }).harness.itemCount());
 	const opened = await sample();
 
 	// (2) Scroll from the end to the start in steps, as a person scrolling back.
+	await resetPerf();
 	const scroll = await page.evaluate(async () => {
-		const h = (window as unknown as { harness: { scroller(): HTMLElement | null; nodes(): number } }).harness;
+		const h = (window as unknown as { harness: { scroller(): HTMLElement | null; nodes(): number; mountedRows(): number } }).harness;
 		const el = h.scroller();
 		if (!el) return { error: "no scroller" };
-		const frames: number[] = [];
-		let last = performance.now();
-		let running = true;
-		const tick = () => {
-			const now = performance.now();
-			frames.push(now - last);
-			last = now;
-			if (running) requestAnimationFrame(tick);
-		};
-		requestAnimationFrame(tick);
 		let maxNodes = 0;
+		let maxRows = 0;
 		const total = el.scrollHeight - el.clientHeight;
 		const steps = 120;
 		for (let i = 0; i <= steps; i++) {
 			el.scrollTop = total - (total * i) / steps;
 			await new Promise((resolve) => setTimeout(resolve, 40));
 			maxNodes = Math.max(maxNodes, h.nodes());
+			maxRows = Math.max(maxRows, h.mountedRows());
 		}
-		running = false;
-		frames.sort((a, b) => a - b);
-		return {
-			scrollHeightPx: el.scrollHeight,
-			p95FrameMs: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0),
-			worstFrameMs: Math.round(frames.at(-1) ?? 0),
-			maxNodes,
-		};
+		return { scrollHeightPx: el.scrollHeight, maxNodes, maxRows };
 	});
 	const scrolled = await sample();
 
-	// (3) A live turn: 60 snapshots a few hundred characters apart, new objects each.
-	const live = await page.evaluate(async () => {
-		const h = (window as unknown as { harness: { stream(chunk: string): number; scroller(): HTMLElement | null } }).harness;
-		const el = h.scroller();
+	// (3) A live turn: snapshots every 100 ms, new objects each, the last reply growing.
+	await page.evaluate(() => {
+		const el = (window as unknown as { harness: { scroller(): HTMLElement | null } }).harness.scroller();
 		if (el) el.scrollTop = el.scrollHeight;
-		const times: number[] = [];
-		for (let i = 0; i < 60; i++) {
-			times.push(h.stream("Another few words of the streaming reply, with `code` and more. "));
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
-		times.sort((a, b) => a - b);
-		const sum = times.reduce((a, b) => a + b, 0);
-		return { meanUpdateMs: Math.round(sum / times.length), p95UpdateMs: Math.round(times[Math.floor(times.length * 0.95)] ?? 0), worstUpdateMs: Math.round(times.at(-1) ?? 0) };
 	});
+	await resetPerf();
+	const live = await page.evaluate(
+		async ({ seconds, interval }) => {
+			const h = (window as unknown as { harness: { stream(chunk: string): number } }).harness;
+			const times: number[] = [];
+			const end = performance.now() + seconds * 1000;
+			while (performance.now() < end) {
+				times.push(h.stream("Another few words of the streaming reply, with `code` and more. "));
+				await new Promise((resolve) => setTimeout(resolve, interval));
+			}
+			times.sort((a, b) => a - b);
+			const sum = times.reduce((a, b) => a + b, 0);
+			return {
+				updates: times.length,
+				meanUpdateMs: Math.round((sum / times.length) * 10) / 10,
+				p95UpdateMs: Math.round(times[Math.floor(times.length * 0.95)] ?? 0),
+				worstUpdateMs: Math.round(times.at(-1) ?? 0),
+			};
+		},
+		{ seconds: LIVE_SECONDS, interval: LIVE_INTERVAL_MS },
+	);
 	const streamed = await sample();
 
-	const row = { turns, items, baselineHeapMB: base.heapMB, mountMs, opened, scroll, afterScroll: scrolled, live, afterLive: streamed };
+	const row = { items, turns, mountMs, opened, scroll, afterScroll: scrolled, live, afterLive: streamed };
 	results.push(row);
 	console.log(JSON.stringify(row));
 }
-console.log("\nitems | open: heap MB, nodes, rows | scroll back: p95/worst frame ms, max nodes | live: mean/p95 update ms | heap after");
+const fmt = (s: Sample) =>
+	`${s.heapMB}MB ${s.nodes}n ${s.rows}r ${s.images}img ${s.layers}L p95 ${s.p95FrameMs}/max ${s.worstFrameMs}ms LT ${s.longTasks}(${s.longTaskMs}ms)`;
+console.log("\nitems | open | scroll back | live");
 for (const r of results as any[])
-	console.log(`${String(r.items).padStart(6)} | ${r.opened.heapMB} MB ${r.opened.nodes} n ${r.opened.rows} r (mount ${r.mountMs} ms) | ${r.scroll.p95FrameMs}/${r.scroll.worstFrameMs} ms, ${r.scroll.maxNodes} n | ${r.live.meanUpdateMs}/${r.live.p95UpdateMs} ms | ${r.afterLive.heapMB} MB`);
+	console.log(`${r.items} | mount ${r.mountMs}ms ${fmt(r.opened)} | ${fmt(r.afterScroll)} maxRows ${r.scroll.maxRows} | ${fmt(r.afterLive)} upd mean ${r.live.meanUpdateMs} p95 ${r.live.p95UpdateMs} max ${r.live.worstUpdateMs} ms`);
 await app.close();
 await vite.close();
 process.exit(0);
