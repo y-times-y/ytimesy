@@ -70,7 +70,7 @@ export const CREW_WAKE_RETRIES = 8;
 export const wakeRetryDelayMs = (failures: number) =>
 	Math.min(30_000 * 2 ** Math.max(0, failures - 1), 5 * 60_000);
 export const CREW_HOUR_MS = 60 * 60 * 1000;
-/** A thread working this long with no wake since gets a "still working" heartbeat wake. */
+/** A thread working this long with no wake since gets a heartbeat wake. */
 export const CREW_HEARTBEAT_AFTER_MS = 5 * 60 * 1000;
 /** Heartbeat wakes are at least this far apart, per project. */
 export const CREW_HEARTBEAT_EVERY_MS = 10 * 60 * 1000;
@@ -223,7 +223,7 @@ export function crewWakeDueAt(
 }
 
 /**
- * When the next "still working" heartbeat is due, null when no thread is
+ * When the next heartbeat is due, null when no thread is
  * working. A thread counts from its start or the last wake, whichever is
  * later, and a heartbeat follows the previous one by at least ten minutes.
  * Working rows older than six hours are ignored (a lost settle note).
@@ -267,7 +267,7 @@ export const SETTLED_TIDY_LINE =
 const minutesText = (ms: number) =>
 	`${Math.max(1, Math.round(ms / 60_000))} min`;
 
-/** What Y² reads when a wake starts its turn: the change, and who is still working. Hidden from the chat. */
+/** What Y² reads when a wake starts its turn: the change, and who is running. Hidden from the chat. */
 export function crewWakeBody(input: {
 	readonly events: readonly CrewWakeEvent[];
 	readonly working: readonly {
@@ -299,7 +299,7 @@ export function crewWakeBody(input: {
 	});
 	const working = input.working.map(
 		(thread) =>
-			`- "${thread.title}" still working, ${minutesText(input.now - thread.since)}.`,
+			`- "${thread.title}" is running (${minutesText(input.now - thread.since)}).`,
 	);
 	const proactive = input.proactive ?? [];
 	return [
@@ -307,7 +307,7 @@ export function crewWakeBody(input: {
 			? WAKE_OPENING_CHANGED
 			: WAKE_OPENING_PROACTIVE,
 		...(lines.length ? ["Since your last report:", ...lines] : []),
-		...(working.length ? ["Still working:", ...working] : []),
+		...(working.length ? ["Running now (progress only, nothing to report):", ...working] : []),
 		...proactive,
 		...(input.events.some(
 			(event) =>

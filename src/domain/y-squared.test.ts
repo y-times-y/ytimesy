@@ -420,7 +420,7 @@ describe("Y² stays in the loop (instructions)", () => {
 	it("tells a short delta at every wake, and nothing on a quiet heartbeat", () => {
 		expect(text).toContain("At each wake give a short delta");
 		expect(text).toContain(
-			"A finished, PR #12 opened. B still working, 8 min.",
+			"A finished, PR #12 opened.",
 		);
 		expect(text).toContain("never a full re-listing");
 		expect(text).toContain("needs no message at all");
