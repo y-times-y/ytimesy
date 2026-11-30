@@ -1490,6 +1490,26 @@ export async function saveAgentSessionEc2Machine(
 }
 
 /**
+ * Moves an EC2 chat whose workspace is gone (its spot host was reclaimed) to
+ * Freestyle, before its replacement is made: placement looks the provider up
+ * by chat, so the copy then lands on Freestyle, from the project's template,
+ * and its checkpoint is restored there. Only while the chat still names the
+ * lost workspace; true when this call moved it.
+ */
+export async function moveAgentSessionToFreestyle(
+	sessionId: string,
+	lostProviderRef: string,
+) {
+	const result = await database().query(
+		`/* moveAgentSessionToFreestyle */ update agent_session
+		 set machine_provider='freestyle', updated_at=now()
+		 where id=$1 and provider_ref=$2 and machine_provider='ec2' returning id`,
+		[sessionId, lostProviderRef],
+	);
+	return result.rows.length > 0;
+}
+
+/**
  * Compare-and-swap of a chat's machine: only the caller that still sees `from`
  * wins, so two turns replacing the same unstartable VM can never leave a chat
  * owned by two machines. Returns whether this call made the swap.

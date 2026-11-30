@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { failureCause } from "#/domain/api-turn-failure";
+import {
+	checkpointForProvider,
+	checkpointRepositoryPaths,
+} from "#/domain/checkpoint-paths";
 import { WorkspaceId } from "#/domain/ids";
+import {
+	DEFAULT_MACHINE_PROVIDER,
+	type MachineProviderKind,
+} from "#/domain/machine-provider";
 import { posixShellQuoted } from "#/domain/posix-command";
 import { repositoriesForProject } from "#/domain/projects";
 import { sharesParentMachine } from "#/domain/subagent";
@@ -29,7 +37,6 @@ import {
 	uploadCheckpoint,
 } from "../adapters/checkpoints/storage";
 import { projectForOwner } from "../adapters/projects";
-import { repositoryDirectory } from "../adapters/repository-setup";
 import { machinesForAgentSession } from "./session-workspace-machines";
 import { pauseVmAtWorkEnd } from "./thinking-pause";
 import type { WorkspaceMachines } from "./workspace-machines";
@@ -143,10 +150,13 @@ async function captureSessionCheckpointStages(
 		!(await selected.isRunning(vm).catch(() => true));
 	await selected.ensureRunning(vm);
 	try {
+		// Where the repositories live on this chat's machine (/workspace on EC2).
 		const paths = sharesParentMachine(session)
 			? []
-			: repositoriesForProject(project).map((repo) =>
-					repositoryDirectory(repo.fullName),
+			: checkpointRepositoryPaths(
+					repositoriesForProject(project),
+					project.fullName,
+					session.machineProvider ?? DEFAULT_MACHINE_PROVIDER,
 				);
 		const transfer = `/tmp/ytimesy-checkpoint-${randomUUID()}`;
 		progress.stage = "export";
@@ -220,11 +230,17 @@ async function captureSessionCheckpointStages(
 	}
 }
 
+/**
+ * Restores a chat's saved work onto a new machine of `target` (a lost EC2
+ * workspace is restored onto a Freestyle copy): each repository goes where it
+ * lives on that machine, whichever provider captured it.
+ */
 export async function restoreSessionWorkspace(
 	machines: WorkspaceMachines,
 	userId: string,
 	sessionId: string,
 	newId: string,
+	target: MachineProviderKind = DEFAULT_MACHINE_PROVIDER,
 ) {
 	const checkpoint = await checkpointForSession(userId, sessionId);
 	const session = await agentSessionMetadataForOwner(userId, sessionId);
@@ -237,19 +253,28 @@ export async function restoreSessionWorkspace(
 	const payload = JSON.parse(
 		await downloadCheckpoint(userId, sessionId, checkpoint.object_path),
 	);
+	const repositories = repositoriesForProject(project);
+	const paths = checkpointRepositoryPaths(
+		repositories,
+		project.fullName,
+		target,
+	);
 	await restoreGuestCheckpoint(
 		host(machines, newId),
-		payload.workspace,
-		repositoriesForProject(project).map((repo) =>
-			repositoryDirectory(repo.fullName),
+		checkpointForProvider(
+			payload.workspace,
+			repositories,
+			project.fullName,
+			target,
 		),
+		paths,
 		null,
 		`/tmp/ytimesy-restore-${randomUUID()}`,
 	);
-	for (const repo of repositoriesForProject(project)) {
+	for (const [index, repo] of repositories.entries()) {
 		const result = await machines.exec(
 			WorkspaceId(newId),
-			`git -C ${posixShellQuoted(repositoryDirectory(repo.fullName))} remote add origin ${posixShellQuoted(`https://github.com/${repo.fullName}.git`)}`,
+			`git -C ${posixShellQuoted(paths[index] ?? "")} remote add origin ${posixShellQuoted(`https://github.com/${repo.fullName}.git`)}`,
 			15_000,
 		);
 		if (result.exitCode !== 0)
