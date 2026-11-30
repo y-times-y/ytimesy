@@ -1,7 +1,11 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { requireSameOrigin } from "./http";
+import { describe, expect, it, vi } from "vitest";
+import { endpoint, requireSameOrigin } from "./http";
+
+vi.mock("./adapters/analytics", () => ({
+	captureServerException: vi.fn(),
+}));
 
 const APP = "http://127.0.0.1:3000";
 
@@ -36,5 +40,28 @@ describe("requireSameOrigin", () => {
 				.map((match) => `${file}: ${match[1]}`);
 		});
 		expect(offenders).toEqual([]);
+	});
+});
+
+describe("endpoint", () => {
+	it("answers a busy database with 503 and a retry message, not the GitHub one", async () => {
+		const response = await endpoint(async () => {
+			throw new Error("Timed out while waiting for an open slot in the pool.");
+		});
+		expect(response.status).toBe(503);
+		expect(await response.json()).toEqual({
+			error: "The database is busy. Try again in a moment.",
+		});
+	});
+
+	it("keeps the reconnect message for other failures and for expired GitHub access", async () => {
+		const other = await endpoint(async () => {
+			throw new Error("boom");
+		});
+		expect(other.status).toBe(502);
+		const expired = await endpoint(async () => {
+			throw Object.assign(new Error("Bad credentials"), { status: 401 });
+		});
+		expect(expired.status).toBe(409);
 	});
 });
