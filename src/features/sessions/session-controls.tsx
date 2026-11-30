@@ -8,6 +8,7 @@ import type { ComposerSpeed, SessionModel } from "./model-capabilities";
 interface SessionControlsProps {
 	/** Models this computer runs (the desktop app): the picker's "This computer". */
 	localModels?: readonly LocalPickerModel[];
+	localName?: string;
 	contextIndicator?: ReactNode;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
@@ -53,6 +54,7 @@ export function SessionControls({
 	providerConnected,
 	withoutClaudeCode,
 	localModels,
+	localName,
 	agentSessionId,
 }: SessionControlsProps) {
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -94,6 +96,7 @@ export function SessionControls({
 					providerConnected={providerConnected}
 					withoutClaudeCode={withoutClaudeCode}
 					localModels={localModels}
+					localName={localName}
 					agentSessionId={agentSessionId}
 					reasoningId={reasoningId}
 					onReasoningIdChange={onReasoningIdChange}

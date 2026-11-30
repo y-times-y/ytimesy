@@ -33,6 +33,7 @@ export function LocalChatPlace({
 	placement,
 	local,
 	onMoved,
+	computerName,
 }: {
 	sessionId: string;
 	placement: {
@@ -41,6 +42,8 @@ export function LocalChatPlace({
 		readonly folder: string | null;
 	};
 	local: LocalChatsState | null;
+	/** The computer the chat runs on, when it is not this one. */
+	computerName?: string;
 	/** The chat now runs in the cloud: the composer picks a cloud model. */
 	onMoved?: () => void;
 }) {
@@ -74,7 +77,11 @@ export function LocalChatPlace({
 		<div className="local-chat-place" data-kind="local-chat-place">
 			<Laptop className="size-3.5" aria-hidden />
 			<span title={placement.folder ?? undefined}>
-				{here ? "On this computer" : "On another computer"}
+				{here
+					? "On this computer"
+					: computerName
+						? `On ${computerName}`
+						: "On another computer"}
 				{placement.folder ? ` · ${folderName(placement.folder)}` : ""}
 			</span>
 			{here ? (
