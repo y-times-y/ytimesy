@@ -46,6 +46,7 @@ import {
 	captureTurnStarted,
 	type TurnAnalyticsSession,
 } from "../services/turn-analytics";
+import { ADVISORY_LOCKS } from "./advisory-locks";
 import { startAfterResponse } from "./after-response";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
@@ -79,6 +80,7 @@ import {
 	planItemsWrite,
 	rebaseAfterWrite,
 } from "./turn-items-storage";
+
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
 import { noteTurnsSettledElsewhere } from "./turn-settle-notes";
 import { startQueuedTurnsDirectly } from "./turn-start";
@@ -839,7 +841,7 @@ export async function claimApiTurn(
 	const batch = `begin;
 set local idle_in_transaction_session_timeout = '30s';
 set local statement_timeout = '20s';
-with admission as (select pg_try_advisory_xact_lock(81738419) as acquired)
+with admission as (select pg_try_advisory_xact_lock(${ADVISORY_LOCKS.admissionClaim}) as acquired)
  update api_turn set state='running',lease_id='${lease}',heartbeat_at=now(),updated_at=now(),executor='${executor}'
  where id=(select q.id from api_turn q where (select acquired from admission)
  and q.state='queued' and q.executor='${executor}' and not q.cancel_requested
@@ -1704,8 +1706,23 @@ export async function settleStoppedAbandonedTurns() {
  * stopped turn was failed instead of settled. A failed stop settlement is
  * rolled back to its savepoint alone, as before.
  */
-/** Advisory lock key of the lease sweep (the admission claim uses 81738419). */
-const LEASE_SWEEP_LOCK = 81738420;
+/** The lease sweep has its own advisory lock key (advisory-locks.ts): it must never share the usage ledger's. */
+const LEASE_SWEEP_LOCK = ADVISORY_LOCKS.leaseSweep;
+
+/**
+ * A sweep step that failed is rolled back alone and the sweep goes on, but it
+ * must not fail silently: a stopped turn whose settlement throws every tick
+ * would stay "running" with nothing in the logs. Only the message is logged.
+ */
+function warnSweepStepFailed(step: string, error: unknown) {
+	console.warn("Lease sweep step failed; rolled back, tried again next tick.", {
+		step,
+		message: (error instanceof Error ? error.message : String(error)).slice(
+			0,
+			200,
+		),
+	});
+}
 
 async function sweepStaleLeasesInOneTransaction() {
 	const client = await database().connect();
@@ -1739,8 +1756,9 @@ async function sweepStaleLeasesInOneTransaction() {
 					])
 				).rows ?? [];
 			await client.query("release savepoint stranded_reassignment");
-		} catch {
+		} catch (error) {
 			await client.query("rollback to savepoint stranded_reassignment");
+			warnSweepStepFailed("stranded_reassignment", error);
 		}
 		const requeued = await client.query<RequeuedTurnRow>(
 			REQUEUE_STALE_BOX_TURNS_SQL,
@@ -1753,8 +1771,9 @@ async function sweepStaleLeasesInOneTransaction() {
 				(await client.query<SettledTurnRow>(SETTLE_STOPPED_STALE_TURNS_SQL))
 					.rows ?? [];
 			await client.query("release savepoint stopped_settlement");
-		} catch {
+		} catch (error) {
 			await client.query("rollback to savepoint stopped_settlement");
+			warnSweepStepFailed("stopped_settlement", error);
 		}
 		const failed = await client.query<SettledTurnRow>(FAIL_STALE_TURNS_SQL);
 		await client.query("commit");
