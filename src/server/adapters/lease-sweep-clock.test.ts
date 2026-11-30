@@ -125,6 +125,56 @@ it("a stopped turn whose box died settles as stopped even when its lease lapses 
 	expect((await turn())?.state).toBe("cancelled");
 });
 
+it("retries a stop settlement instead of failing the turn if settlement errors", async () => {
+	await boxTurnRenewed44sAgo(true);
+	await db.query(
+		"update api_turn set heartbeat_at=heartbeat_at-interval '10 minutes'",
+	);
+	holder.connect.mockImplementationOnce(async () => ({
+		query: async (sql: string, values?: unknown[]) => {
+			if (sql.includes("set state='cancelled'"))
+				throw new Error("stop settlement failed");
+			return run(sql, values);
+		},
+		release: () => {},
+	}));
+	expect(await expireApiTurnLeases()).toBe(0);
+	expect((await turn())?.state).toBe("running");
+	await expireApiTurnLeases();
+	expect((await turn())?.state).toBe("cancelled");
+});
+
+it("coalesces overlapping local sweeps before reassignment and permits the next tick", async () => {
+	let release!: () => void;
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.query.mockClear();
+	holder.connect.mockClear();
+	holder.query.mockImplementationOnce(
+		async (sql: string, values?: unknown[]) => {
+			await held;
+			return run(sql, values);
+		},
+	);
+	const first = expireApiTurnLeases();
+	const overlap = expireApiTurnLeases();
+	expect(overlap).toBe(first);
+	expect(holder.query).toHaveBeenCalledTimes(1);
+	expect(holder.connect).not.toHaveBeenCalled();
+	release();
+	await Promise.all([first, overlap]);
+	await expireApiTurnLeases();
+	expect(holder.query).toHaveBeenCalledTimes(2);
+});
+
+it("allows a later sweep after a failed one", async () => {
+	const error = new Error("connection unavailable");
+	holder.connect.mockRejectedValueOnce(error);
+	await expect(expireApiTurnLeases()).rejects.toBe(error);
+	await expect(expireApiTurnLeases()).resolves.toBe(0);
+});
+
 it("a sweep that finds another one running does nothing and rolls back, then the next sweep runs", async () => {
 	await boxTurnRenewed44sAgo(false);
 	await db.query(
