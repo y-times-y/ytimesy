@@ -20,6 +20,7 @@ import type {
 	DevicePairing,
 	LocalChatsState,
 } from "../../../../src/domain/desktop-bridge.ts";
+import { capabilitiesFromState } from "../../../../src/domain/local-capabilities.ts";
 import {
 	isLocalCliProvider,
 	isLocalProvider,
@@ -147,7 +148,9 @@ export function startLocalChats(input: {
 			gitVersion(env),
 		]);
 		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
-		broadcast();
+		// Claude Code found (or gone) changes what the web list may offer.
+		if (worker) updateRunner();
+		else broadcast();
 		return state();
 	};
 	const broadcast = () => {
@@ -175,6 +178,7 @@ export function startLocalChats(input: {
 			type: "update",
 			keys: store.keys(),
 			folders: store.folders(),
+			capabilities: capabilitiesFromState(state()),
 		} satisfies RunnerWorkerCommand);
 		broadcast();
 	};
@@ -192,6 +196,7 @@ export function startLocalChats(input: {
 			identity: device.identity,
 			keys: store.keys(),
 			folders: store.folders(),
+			capabilities: capabilitiesFromState(state()),
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
@@ -368,7 +373,9 @@ export function startLocalChats(input: {
 					return Promise.resolve();
 				}),
 			);
-			broadcast();
+			// The web list offers the plan's catalog as it now reads.
+			if (worker) updateRunner();
+			else broadcast();
 		} catch {
 			// The picker keeps the models it last read.
 		}

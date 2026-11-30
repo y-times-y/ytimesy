@@ -37,7 +37,9 @@ Open **Settings › This computer** (File › This Computer…):
 3. Add a model key, sign in with your ChatGPT plan, or use Claude Code.
 4. **Add folder…** picks the project folders chats may work in.
 
-Then pick a model marked "on this computer" in a new chat. Each chat works in
+Then, in a new chat, set **Where it runs** to this computer and pick a model.
+From ytimesy.com in any browser you can do the same on another of your online
+computers. Each chat works in
 its own copy of your folder (a Git worktree) and commits there, on a
 `ytimesy/local-…` branch; your own checkout is not touched. Keys stay in your
 system's keychain and never reach ytimesy.

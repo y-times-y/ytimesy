@@ -44,6 +44,13 @@ beforeEach(async () => {
 			"utf8",
 		),
 	);
+	// The listing reads what a computer reports (a later migration).
+	await db.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261130030000_local_device_capabilities.sql",
+			"utf8",
+		),
+	);
 	await db.query(
 		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
 		[chat],
