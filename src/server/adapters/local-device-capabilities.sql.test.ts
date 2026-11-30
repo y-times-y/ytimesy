@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * What a computer reports (supabase/migrations/20261130030000_local_device_capabilities.sql)
@@ -11,6 +11,7 @@ const holder = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("./database", () => ({ database: () => holder.db }));
 
 const devices = await import("./local-devices");
+const { localRouteId } = await import("#/domain/local-route");
 
 let db: PGlite;
 const caps = {
@@ -104,4 +105,61 @@ it("refuses a capabilities value that is not an object", async () => {
 			id,
 		]),
 	).rejects.toThrow();
+});
+
+describe("starting a chat on a computer (server check)", () => {
+	const place = { deviceId: "", folder: "/Users/a/app" };
+	const model = localRouteId("openai", "gpt-6.2-sol");
+	async function device(seenAgoMs: number, offer: object | null = caps) {
+		const id = await devices.createLocalDevice({
+			userId: "alice",
+			name: "Mac",
+		});
+		await db.query(
+			"update local_device set last_seen_at=now()-($2::int*interval '1 millisecond'),capabilities=$3::jsonb where id=$1",
+			[id, seenAgoMs, offer ? JSON.stringify(offer) : null],
+		);
+		return { ...place, deviceId: id };
+	}
+	it("accepts an online computer's reported folder and model", async () => {
+		await expect(
+			devices.assertLocalPlaceAllowed("alice", await device(5_000), model),
+		).resolves.toBeUndefined();
+	});
+	it("refuses another user's computer", async () => {
+		await expect(
+			devices.assertLocalPlaceAllowed("bob", await device(5_000), model),
+		).rejects.toThrow(/not paired/);
+	});
+	it("refuses an offline computer", async () => {
+		await expect(
+			devices.assertLocalPlaceAllowed("alice", await device(300_000), model),
+		).rejects.toThrow(/offline/);
+	});
+	it("refuses a folder or a model the computer did not report", async () => {
+		const there = await device(5_000);
+		await expect(
+			devices.assertLocalPlaceAllowed(
+				"alice",
+				{ ...there, folder: "/etc" },
+				model,
+			),
+		).rejects.toThrow(/folder/);
+		await expect(
+			devices.assertLocalPlaceAllowed(
+				"alice",
+				there,
+				localRouteId("anthropic", "claude-x"),
+			),
+		).rejects.toThrow(/model/);
+	});
+	it("trusts an online computer on an older app that reported nothing", async () => {
+		await expect(
+			devices.assertLocalPlaceAllowed(
+				"alice",
+				await device(5_000, null),
+				model,
+			),
+		).resolves.toBeUndefined();
+	});
 });
