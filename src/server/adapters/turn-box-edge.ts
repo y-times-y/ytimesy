@@ -29,15 +29,14 @@ import {
 import { reserveApiTokens } from "./api-usage-budget";
 import { CODEX_BACKEND } from "./codex-subscription-runtime";
 import { subscriptionFetch } from "./codex-subscription-transport";
-import { coordinateConversationTurn } from "./conversation-turn-control";
 import { database } from "./database";
 import { loadModelConnection } from "./model-connections";
 import { afterBoxTurnSettled } from "./turn-box-edge-work";
 import { turnBoxPort } from "./turn-box-port-handlers";
 import {
 	registerTurnRunnerBox,
-	turnRunnerBoxMayRestart,
 	turnRunnerBoxActive,
+	turnRunnerBoxMayRestart,
 } from "./turn-runner-boxes";
 
 /**
@@ -127,18 +126,6 @@ export function createTurnBoxEdgeOps(
 			scope(async () => {
 				const leaseId = turn.lease_id;
 				if (!leaseId) return;
-				// The box may hold the chat's coordination lease for this turn:
-				// let it go, or the object refuses the turn as already running.
-				// A hand-off, not a release: a released turn is retired for 70 s
-				// and the object's acquire of it would be refused until then.
-				await coordinateConversationTurn("handoff", {
-					userId: turn.user_id,
-					sessionId: turn.session_id,
-					turnId: turn.id,
-					leaseId,
-				}).catch(() => {
-					console.warn("Coordination release before a hand-off failed.");
-				});
 				if (!(await handClaimedApiTurnToObject(turn.id, leaseId))) return;
 				await options.admit?.().catch(() => {
 					console.warn(

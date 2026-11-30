@@ -162,7 +162,6 @@ async function scenario(input: {
 		otherRunningTurnOnMachine: false,
 		isDevEvalUser: false,
 		peerInboxRead: [],
-		coordinateTurn: true,
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		modelConnection: {
@@ -972,7 +971,7 @@ describe("request counts (Worker requests a box makes to the edge)", () => {
 			"port:savePreparedCheckoutDirectory",
 		])
 			expect(count(once), once).toBeLessThanOrEqual(1);
-		expect(count("port:coordinateTurn")).toBeLessThanOrEqual(2); // acquire, release
+		expect(count("port:coordinateTurn")).toBe(0); // no room lease: the chat's object is not called
 		expect(count("renew")).toBeLessThanOrEqual(2);
 		expect(count("port:peerInboxRead")).toBeLessThanOrEqual(2);
 		expect(count("port:analytics")).toBeLessThanOrEqual(3);
