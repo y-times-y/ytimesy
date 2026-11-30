@@ -125,20 +125,28 @@ export type ComputerChoice = {
 	readonly models: LocalModelOption[];
 };
 
-/**
- * The composer's "Where it runs" computers: the one you are on first, then
- * online ones, then offline ones (disabled). A computer that reported no
- * folder or no model cannot take a chat yet.
- */
-export function computerChoices(
-	devices: readonly {
-		readonly id: string;
-		readonly name: string;
-		readonly online: boolean;
-		readonly capabilities: DeviceCapabilities | null;
-	}[],
-	hereDeviceId: string | null,
-): ComputerChoice[] {
+/** A computer as the owner's list has it (localDevicesFn). */
+export type ListedComputer = {
+	readonly id: string;
+	readonly name: string;
+	readonly online: boolean;
+	readonly capabilities: DeviceCapabilities | null;
+};
+
+/** The desktop app's own state, as far as the composer needs it. */
+export type HereState = {
+	readonly paired: boolean;
+	readonly deviceId: string | null;
+	readonly runner: "off" | "running" | "refused";
+	readonly providers: readonly LocalProvider[];
+	readonly folders: readonly string[];
+	readonly planModels?: Partial<
+		Record<LocalProvider, readonly LocalPlanModel[]>
+	>;
+};
+
+/** This computer first, then ready ones, then those still to set up, then offline ones. */
+function byUsefulness(choices: ComputerChoice[]) {
 	const rank = (choice: ComputerChoice) =>
 		choice.here
 			? 0
@@ -147,8 +155,19 @@ export function computerChoices(
 				: choice.note === "not set up"
 					? 2
 					: 3;
-	return devices
-		.map((device): ComputerChoice => {
+	return choices.sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * The composer's "Where it runs" computers, from the owner's list: offline
+ * ones are disabled, and so is one that reported no folder or no model.
+ */
+export function computerChoices(
+	devices: readonly ListedComputer[],
+	hereDeviceId: string | null,
+): ComputerChoice[] {
+	return byUsefulness(
+		devices.map((device): ComputerChoice => {
 			const models = device.capabilities
 				? capabilityModels(device.capabilities)
 				: [];
@@ -168,6 +187,72 @@ export function computerChoices(
 				folders,
 				models,
 			};
-		})
-		.sort((a, b) => rank(a) - rank(b));
+		}),
+	);
+}
+
+/**
+ * The same, with this computer read from the app itself (its keys and folders
+ * now, not as its last heartbeat said). It is usable with a key before it has a
+ * folder: the folder chip adds one.
+ */
+export function composerComputers(
+	devices: readonly ListedComputer[],
+	here: HereState | null,
+): ComputerChoice[] {
+	const listed = computerChoices(devices, here?.deviceId ?? null);
+	if (!here?.paired || !here.deviceId) return listed;
+	const live = capabilitiesFromState(here);
+	const models = capabilityModels(live);
+	const ready = models.length > 0 && here.runner !== "refused";
+	const choice: ComputerChoice = {
+		id: here.deviceId,
+		name: devices.find((d) => d.id === here.deviceId)?.name ?? "This computer",
+		online: here.runner === "running",
+		here: true,
+		disabled: !ready,
+		...(!ready
+			? {
+					note:
+						models.length === 0
+							? ("not set up" as const)
+							: ("offline" as const),
+				}
+			: {}),
+		folders: live.folders,
+		models,
+	};
+	return byUsefulness([
+		...listed.filter((existing) => existing.id !== here.deviceId),
+		choice,
+	]);
+}
+
+/**
+ * Whether the new-chat composer shows "Where it runs", and, in the desktop
+ * app, the one short line that says what this computer still needs. Nothing
+ * when the server has local chats off (Settings says so) or in a browser
+ * with no paired computer.
+ */
+export function whereItRunsView(input: {
+	/** The server's answer; undefined until it arrives. */
+	readonly serverEnabled: boolean | undefined;
+	readonly choices: readonly ComputerChoice[];
+	/** The desktop app's state; null in a browser. */
+	readonly here: HereState | null;
+}): { show: false } | { show: true; hint?: string } {
+	if (input.serverEnabled !== true) return { show: false };
+	if (input.here && !input.here.paired)
+		return { show: true, hint: "This computer: set up" };
+	const here = input.choices.find((choice) => choice.here);
+	if (input.here && here?.disabled) {
+		return {
+			show: true,
+			hint:
+				input.here.providers.length === 0
+					? "This computer: add a key or sign in"
+					: "This computer: not connected",
+		};
+	}
+	return input.choices.length > 0 ? { show: true } : { show: false };
 }

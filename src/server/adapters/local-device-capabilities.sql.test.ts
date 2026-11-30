@@ -15,7 +15,7 @@ const { localRouteId } = await import("#/domain/local-route");
 
 let db: PGlite;
 const caps = {
-	providers: ["openai"],
+	providers: ["openai" as const],
 	folders: [{ name: "app", path: "/Users/a/app" }],
 };
 
