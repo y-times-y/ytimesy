@@ -57,8 +57,15 @@ const app = await playwright._electron.launch({
 	timeout: 60_000,
 });
 const page = await app.firstWindow();
+page.on("console", (m) => { if (["error", "warning"].includes(m.type())) console.log(`[page ${m.type()}]`, m.text().slice(0, 300)); });
+page.on("pageerror", (e) => console.log("[pageerror]", e.message.slice(0, 500)));
+page.on("response", (r) => { if (r.status() >= 400) console.log(`[http ${r.status()}]`, r.url().slice(0, 160)); });
 await page.setViewportSize({ width: 1280, height: 800 }).catch(() => undefined);
-await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness), null, { timeout: 120_000 });
+// tsx adds a __name helper to functions sent to the page: it defines it.
+await page.addInitScript("window.__name = (f) => f;");
+// The app opens the server's origin; this page is a path on it.
+await page.goto(`http://127.0.0.1:${PORT}/long-chat.html`, { waitUntil: "commit", timeout: 240_000 });
+await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness), null, { timeout: 240_000 });
 
 type Sample = { heapMB: number; nodes: number; rows: number };
 const sample = (): Promise<Sample> =>
@@ -74,7 +81,7 @@ const results: Record<string, unknown>[] = [];
 for (const turns of sizes) {
 	// Fresh page state for each size.
 	await page.reload();
-	await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness));
+	await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness), null, { timeout: 120_000 });
 	const base = await sample();
 	const mountMs = await page.evaluate(
 		async (n) => {
