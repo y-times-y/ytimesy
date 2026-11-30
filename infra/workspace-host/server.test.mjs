@@ -158,7 +158,10 @@ describe("validation", () => {
 		// The edge also keeps per-session files in the container's /tmp and the agent's home.
 		assert.equal(workspacePath("/tmp/ytimesy-sessions/s1/prompt.md"), "/tmp/ytimesy-sessions/s1/prompt.md");
 		assert.equal(workspacePath("/home/agent/.codex/auth.json"), "/home/agent/.codex/auth.json");
-		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "/tmp", "/tmpx/a", "/home/agentx/a", "/home/other/a", "/tmp/../etc/shadow", "a\0b", "", 3, undefined])
+		// The project's secrets file, where every turn writes it (src/domain/project-secret.ts).
+		assert.equal(workspacePath("/var/tmp/ytimesy-secrets/agent.env"), "/var/tmp/ytimesy-secrets/agent.env");
+		assert.doesNotThrow(() => parseWriteRequest({ path: "/var/tmp/ytimesy-secrets/agent.env", base64: "", mode: 0o600 }));
+		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "/tmp", "/tmpx/a", "/home/agentx/a", "/home/other/a", "/tmp/../etc/shadow", "/var/tmp/other", "/var/tmp/ytimesy-secrets", "/var/tmp/ytimesy-secretsx/a", "a\0b", "", 3, undefined])
 			assert.equal(workspacePath(path), null, String(path));
 	});
 
