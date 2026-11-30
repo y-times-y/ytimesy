@@ -321,3 +321,40 @@ it("lists open pull requests with the author name and avatar GitHub returns", as
 		},
 	]);
 });
+
+it("reads a closed pull request's details once per update, not on every list", async () => {
+	const closed = (number: number, updatedAt: string) => ({
+		...pull,
+		number,
+		state: "closed",
+		updated_at: updatedAt,
+		head: { ref: `ytimesy/closed-${number}` },
+	});
+	api.get.mockImplementation(async ({ pull_number }) => ({
+		data: { ...pull, number: pull_number, state: "closed", merged: true },
+	}));
+	api.paginate.mockResolvedValue([closed(901, "2026-11-30T10:00:00Z")]);
+	expect(await listSessionPullRequests("token", "owner/cache")).toHaveLength(1);
+	expect(await listSessionPullRequests("token", "owner/cache")).toHaveLength(1);
+	expect(api.get).toHaveBeenCalledTimes(1);
+	// A new update changes its key: read again.
+	api.paginate.mockResolvedValue([closed(901, "2026-11-30T11:00:00Z")]);
+	await listSessionPullRequests("token", "owner/cache");
+	expect(api.get).toHaveBeenCalledTimes(2);
+	// Another repository is a different key.
+	api.paginate.mockResolvedValue([closed(901, "2026-11-30T11:00:00Z")]);
+	await listSessionPullRequests("token", "owner/other");
+	expect(api.get).toHaveBeenCalledTimes(3);
+});
+
+it("never keeps a pull request whose state or update time is unknown", async () => {
+	api.paginate.mockResolvedValue([
+		{ ...pull, number: 902, head: { ref: "ytimesy/unknown-902" } },
+	]);
+	api.get.mockImplementation(async ({ pull_number }) => ({
+		data: { ...pull, number: pull_number },
+	}));
+	await listSessionPullRequests("token", "owner/unknown");
+	await listSessionPullRequests("token", "owner/unknown");
+	expect(api.get).toHaveBeenCalledTimes(2);
+});
