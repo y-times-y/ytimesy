@@ -7,6 +7,7 @@
  */
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
+import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import {
 	type DeviceRunnerState,
@@ -18,6 +19,8 @@ export type RunnerWorkerData = {
 	readonly identity: string;
 	readonly keys: Partial<Record<LocalProvider, string>>;
 	readonly folders: readonly string[];
+	/** What this computer offers the web composer (ids and folder paths, no keys). */
+	readonly capabilities?: DeviceCapabilities;
 	readonly name: string;
 	readonly platform: string;
 	readonly version: string;
@@ -43,10 +46,12 @@ export type RunnerWorkerCommand =
 			readonly type: "update";
 			readonly keys: Partial<Record<LocalProvider, string>>;
 			readonly folders: readonly string[];
+			readonly capabilities?: DeviceCapabilities;
 	  };
 
 const data = workerData as RunnerWorkerData;
 let keys = data.keys;
+let offer = data.capabilities;
 let folders = new Set(data.folders.map((folder) => path.resolve(folder)));
 let failures = 0;
 
@@ -65,6 +70,7 @@ const runner = startDeviceRunner({
 		},
 	},
 	allowed: (folder) => folders.has(path.resolve(folder)),
+	capabilities: () => offer ?? { providers: [], folders: [] },
 	name: data.name,
 	platform: data.platform,
 	version: data.version,
@@ -81,8 +87,11 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();
 	if (message?.type === "update") {
 		keys = message.keys;
+		offer = message.capabilities ?? offer;
 		folders = new Set(message.folders.map((folder) => path.resolve(folder)));
 		runner.wake();
+		// The web list shows the change now, not at the next heartbeat.
+		runner.refresh();
 	}
 	// Running turns finish first; nothing new is claimed meanwhile.
 	if (message?.type === "stop") void runner.stop().then(() => process.exit(0));

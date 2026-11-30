@@ -51,7 +51,12 @@ export function parseDeviceCapabilities(value: unknown) {
 
 /** The last part of a folder path (either separator). */
 function folderLabel(folder: string) {
-	return folder.split(/[\\/]+/).filter(Boolean).at(-1) ?? folder;
+	return (
+		folder
+			.split(/[\\/]+/)
+			.filter(Boolean)
+			.at(-1) ?? folder
+	);
 }
 
 /** What this computer reports, from its own state (only the fields below leave it). */

@@ -1039,4 +1039,31 @@ describe("the device's identity", () => {
 		expect(states).toContain("refused");
 		expect(s.edge.calls).toContain("device-register");
 	});
+
+	it("the runner reports what this computer offers, and again at once when it changes", async () => {
+		const s = await scenario({ model: [{ text: "ok" }] });
+		let offer = {
+			providers: ["openai" as const],
+			folders: [{ name: "app", path: "/Users/a/app" }],
+		};
+		const runner = startDeviceRunner({
+			edgeUrl: "https://edge.test",
+			identity: s.edge.deviceIdentity,
+			logins: { apiKey: async () => KEY },
+			allowed: () => true,
+			fetch: s.fetchAll,
+			pollMs: 1_000,
+			capabilities: () => offer,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(s.edge.state.deviceOffered).toEqual(offer);
+		offer = {
+			providers: ["openai" as const],
+			folders: [...offer.folders, { name: "site", path: "/Users/a/site" }],
+		};
+		runner.refresh();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		await runner.stop();
+		expect(s.edge.state.deviceOffered).toEqual(offer);
+	});
 });
