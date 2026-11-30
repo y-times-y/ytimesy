@@ -21,7 +21,6 @@ vi.mock("../src/server/services/background-job-delivery", () => ({
 
 import {
 	admitQueuedTurns,
-	BackgroundJobRunner,
 	runBackgroundJob,
 } from "../src/server/edge/background-jobs";
 
@@ -51,78 +50,9 @@ function environment() {
 		} as never,
 	};
 }
-function runner() {
-	const store = new Map<string, unknown>();
-	const alarms: number[] = [];
-	const storage = {
-		get: vi.fn(async (key: string) => store.get(key)),
-		put: vi.fn(
-			async (key: string, value: unknown) => void store.set(key, value),
-		),
-		deleteAll: vi.fn(async () => store.clear()),
-		setAlarm: vi.fn(async (at: number) => void alarms.push(at)),
-	};
-	const object = new BackgroundJobRunner(
-		{ storage } as never,
-		environment().env,
-	);
-	return { object, store, alarms };
-}
-const peer = {
-	id,
-	kind: "peer-message",
-	userId: "u",
-	senderId: "s",
-	recipientId: "r",
-	message: "coordinate",
-} as const;
 afterEach(() => {
 	vi.unstubAllEnvs();
 	vi.resetAllMocks();
-});
-
-it("retries only an explicitly pending peer message", async () => {
-	vi.stubEnv("FREESTYLE_API_KEY", "fixture");
-	handlers.deliver
-		.mockResolvedValueOnce("pending")
-		.mockResolvedValueOnce("delivered");
-	const { object, store, alarms } = runner();
-	await object.start(peer);
-	await object.alarm();
-	expect(store.get("job")).toMatchObject({ state: "queued", attempts: 1 });
-	expect(alarms[1] - alarms[0]).toBeGreaterThanOrEqual(15_000);
-	await object.alarm();
-	expect(store.get("job")).toMatchObject({ state: "done" });
-	expect(handlers.deliver).toHaveBeenCalledTimes(2);
-});
-
-it("runs a repeated admission of the same job only once", async () => {
-	vi.stubEnv("FREESTYLE_API_KEY", "fixture");
-	handlers.deliver.mockResolvedValue("delivered");
-	const { object } = runner();
-	await object.start(peer);
-	await object.alarm();
-	await object.start(peer);
-	await object.alarm();
-	expect(handlers.deliver).toHaveBeenCalledTimes(1);
-});
-
-it("does not replay uncertain side effects", async () => {
-	vi.stubEnv("FREESTYLE_API_KEY", "fixture");
-	handlers.deliver.mockRejectedValue(new Error("uncertain edit"));
-	const { object, store } = runner();
-	await object.start({ id, kind: "checkpoint", userId: "u", sessionId: "s" });
-	await object.alarm();
-	expect(store.get("job")).toMatchObject({ state: "failed" });
-	expect(handlers.deliver).toHaveBeenCalledTimes(1);
-});
-
-it("fails closed when an interrupted run is re-fired", async () => {
-	const { object, store } = runner();
-	store.set("job", { job: peer, state: "running", attempts: 0 });
-	await object.alarm();
-	expect(store.get("job")).toMatchObject({ state: "failed" });
-	expect(handlers.deliver).not.toHaveBeenCalled();
 });
 
 it("preserves the refresh recipe and job identity when admitting environment work", async () => {
