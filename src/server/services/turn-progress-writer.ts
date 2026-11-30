@@ -64,6 +64,18 @@ export function dutyWindowMs(writeMs: number) {
 	return Math.min(DUTY_MAX_WINDOW_MS, Math.round(writeMs * DUTY_FACTOR));
 }
 
+/**
+ * The database's global write pressure (domain/write-pressure.ts) multiplies
+ * the window; the product is capped so a stream never goes silent for more
+ * than a minute, and anything that is not a factor of at least 1 is ignored.
+ */
+const PRESSURE_MAX_WINDOW_MS = 60_000;
+
+function usablePressure(pressure: (() => number) | undefined) {
+	const factor = pressure?.() ?? 1;
+	return Number.isFinite(factor) && factor >= 1 ? factor : 1;
+}
+
 /** Items are replaced, never mutated, so each is serialized once. */
 const itemBytes = new WeakMap<object, number>();
 
@@ -85,6 +97,10 @@ export function turnProgressWriter(
 	/** Resolves to the snapshot's size in bytes when it knows it. */
 	write: (items: readonly SessionItem[]) => Promise<unknown>,
 	onFailure: (error: unknown) => void,
+	options: {
+		/** How many times longer than usual a stream write waits (the database's write pressure; 1: not at all). */
+		readonly pressure?: () => number;
+	} = {},
 ) {
 	let latest: readonly SessionItem[] | undefined;
 	let running: Promise<void> | undefined;
@@ -115,10 +131,13 @@ export function turnProgressWriter(
 		pendingStream = undefined;
 	};
 	const window = (chat?: readonly SessionItem[]) =>
-		Math.max(
-			progressWindowMs(lastBytes),
-			chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
-			dutyWindowMs(writeMs),
+		Math.min(
+			PRESSURE_MAX_WINDOW_MS,
+			Math.max(
+				progressWindowMs(lastBytes),
+				chat ? chatWindowMs(estimatedChatBytes(chat)) : 0,
+				dutyWindowMs(writeMs),
+			) * usablePressure(options.pressure),
 		);
 	const scheduleStream = () => {
 		if (streamTimer) clearTimeout(streamTimer);

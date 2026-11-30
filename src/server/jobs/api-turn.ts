@@ -120,6 +120,7 @@ import type {
 	SessionItem,
 	UserMessageItem,
 } from "#/domain/session-item";
+
 import { isSideChat, sideChatReadOnly } from "#/domain/side-chat";
 import { chatWaitingOn } from "#/domain/sidebar-chats";
 import {
@@ -170,6 +171,7 @@ import type { ImportedSessionRow } from "../adapters/local-imports";
 import { nativeWebSearchTools } from "../adapters/native-web-search";
 import { queuedMessageSentNow } from "../adapters/peer-inbox-observation";
 import { nodePublicHost } from "../adapters/public-host";
+import { writePressure } from "../adapters/write-pressure-live";
 import {
 	agentCapturesNote,
 	collectAgentCaptures,
@@ -879,7 +881,13 @@ async function runApiTurnAttempt(
 					Math.max(0, step.softDeadlineAt - Date.now()),
 				);
 	const progress = turnProgressWriter(
-		(snapshot) => publishApiTurnProgress(turn, snapshot),
+		async (snapshot) => {
+			const bytes = await publishApiTurnProgress(turn, snapshot);
+			// The database's write pressure is read here, at most every 30 s per
+			// isolate, inside a write that is happening anyway (never throws).
+			await writePressure.sampleIfDue();
+			return bytes;
+		},
 		(error) => {
 			if (error instanceof ApiTurnCancelled) {
 				abort.abort(error);
@@ -904,6 +912,7 @@ async function runApiTurnAttempt(
 					: new Error("Turn progress could not be saved."),
 			);
 		},
+		{ pressure: writePressure.factor },
 	);
 	// History is replaced, never mutated, so an unchanged pair is already saved.
 	let checkpointed:
