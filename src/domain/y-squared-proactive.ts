@@ -567,7 +567,7 @@ export function proactiveWakeLines(input: {
 		for (const signal of input.signals)
 			lines.push(
 				signal.kind === "stalled"
-					? `- "${signal.title}" has worked ${minutes(signal.workingMs)}${signal.typicalMs ? `, its usual turn is ${minutes(signal.typicalMs)}` : ""}${signal.quietMs !== undefined ? `, and its turn has shown no progress (no model output, tool result or runner heartbeat) for ${minutes(signal.quietMs)}` : ""}: it may be stuck.`
+					? `- "${signal.title}" has worked ${minutes(signal.workingMs)}${signal.typicalMs ? `, its usual turn is ${minutes(signal.typicalMs)}` : ""}${signal.quietMs !== undefined ? `, and its turn has shown no progress (no model output, tool result or runner heartbeat) for ${minutes(signal.quietMs)}` : ""}: check its latest activity, then steer or stop it.`
 					: `- "${signal.title}" has been ${signal.failed ? "failed" : "waiting on the person"} for ${minutes(signal.waitingMs)}.`,
 			);
 	}

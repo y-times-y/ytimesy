@@ -830,7 +830,7 @@ export function checkerWorkerTools(context: SubagentToolContext): ToolSet {
 						id: target.label,
 						name: target.name,
 						status:
-							"message queued: it is still working; its report arrives as a message",
+							"message queued: it is working; its report arrives as a message",
 					};
 				const report = await waitForReport(
 					context,
