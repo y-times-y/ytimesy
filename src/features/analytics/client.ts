@@ -169,6 +169,7 @@ async function applyReplay(posthog: PostHog) {
 		choice: readReplayChoice(),
 		consentRequired: tier !== "notice",
 		localChat: localChatOpen,
+		desktop: desktopBridge() !== null,
 	});
 	if (record) {
 		// Our own copy of the recorder, fetched only now: the SDK's would load

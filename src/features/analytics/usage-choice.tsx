@@ -5,7 +5,6 @@ import { desktopBridge } from "#/domain/desktop-bridge";
 import { useConsentTier } from "../app/privacy-region";
 import { setReplayChoice } from "./client";
 import type { ConsentTier } from "./consent-tier";
-import { replaySettingCopy } from "./replay-choice-setting";
 import { useReplayChoice } from "./use-replay-choice";
 
 /**
@@ -70,22 +69,15 @@ export function UsageChoice(props: {
 	readonly onChange: (enabled: boolean) => void;
 	readonly disabled?: boolean;
 }) {
-	const copy = replaySettingCopy(props.tier);
 	return (
 		<div className="usage-choice items-start gap-4 rounded-lg border bg-background/40 p-4 text-sm">
 			<div className="flex flex-1 flex-col gap-1">
 				<label htmlFor="usage-choice" className="font-medium text-foreground">
-					{copy.title}
+					Help improve ytimesy
 				</label>
 				<span className="text-muted-foreground">
-					Masked recordings and usage counts help us fix problems. Text, inputs
-					and code are never recorded.{" "}
-					<a
-						href="/privacy#choices"
-						className="underline underline-offset-4 hover:text-foreground"
-					>
-						Cookie settings
-					</a>
+					Anonymous usage counts and crash info. Never your code, files or local
+					chats.
 				</span>
 			</div>
 			<Switch
