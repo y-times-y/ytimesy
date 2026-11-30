@@ -65,7 +65,7 @@ export type LiveProgressOptions = {
 
 /**
  * Set for the rest of the page once the server said it does not offer the
- * socket (YTIMESY_LIVE_WS off): later chats open the stream directly.
+ * socket: later chats open the stream directly.
  */
 let socketNotOffered = false;
 export function resetLiveProgressSocketOffer() {
