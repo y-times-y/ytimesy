@@ -415,3 +415,34 @@ it("backs off when writes are slow: one write per 20 write durations, capped", a
 		vi.useRealTimers();
 	}
 });
+
+it("waits as many times longer as the database's write pressure says, and never longer than a minute", () => {
+	const items: SessionItem[] = [];
+	let factor = 1;
+	const writer = turnProgressWriter(
+		async () => 0,
+		() => {},
+		{ pressure: () => factor },
+	);
+	const calm = writer.window(items);
+	expect(calm).toBe(250);
+	factor = 5;
+	expect(writer.window(items)).toBe(calm * 5);
+	factor = 15;
+	expect(writer.window(items)).toBe(calm * 15);
+	factor = 1_000;
+	expect(writer.window(items)).toBe(60_000);
+	// Not a usable factor: no slowdown.
+	factor = Number.NaN;
+	expect(writer.window(items)).toBe(calm);
+	factor = 0.2;
+	expect(writer.window(items)).toBe(calm);
+});
+
+it("keeps today's pace when no pressure source is given", () => {
+	const writer = turnProgressWriter(
+		async () => 0,
+		() => {},
+	);
+	expect(writer.window([])).toBe(250);
+});
