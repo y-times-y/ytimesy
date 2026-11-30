@@ -68,3 +68,70 @@ export async function activeTurnHistory(
 		items_rev: row.items_rev,
 	};
 }
+
+/**
+ * What a turn runner box is sent to run a turn (turn-box-routes.ts `history`):
+ * the turn's own items (from its first item, `from`, to the end of the chat:
+ * the chat's older items never leave the database) and its model messages.
+ * With `messageTail` only the last that many messages are returned, and
+ * `messagesFrom` says how many came before them: the box writes its messages
+ * back relative to that offset (checkpointApiTurn `messagesFrom`), so the
+ * earlier ones stay in the row untouched. A Claude Code turn needs no more
+ * than the tail: its `claude` process keeps its own session on the VM and its
+ * prompt is the user messages since the last answer plus bounded context.
+ * Null when the row no longer names `from` or the lease moved; `version` is
+ * the row's `updated_at`, for the box's not-modified check.
+ */
+export async function boxTurnHistory(
+	turnId: string,
+	leaseId: string,
+	from: string,
+	options: { messageTail?: number; knownVersion?: string } = {},
+): Promise<
+	| { notModified: true; version: string }
+	| {
+			notModified: false;
+			version: string;
+			messages: ModelMessage[];
+			messagesFrom: number;
+			items: SessionItem[];
+	  }
+	| null
+> {
+	const tail = options.messageTail ?? null;
+	if (tail !== null && (!Number.isSafeInteger(tail) || tail < 1))
+		throw new Error("Invalid message tail.");
+	const row = (
+		await database().query<{
+			version: string;
+			unchanged: boolean;
+			messages: ModelMessage[];
+			messages_from: number;
+			items: SessionItem[];
+		}>(
+			`select t.updated_at::text as version,t.updated_at::text=$5::text as unchanged,
+			 case when t.updated_at::text=$5::text then '[]'::jsonb when $4::int is null then t.messages
+			  else (select coalesce(jsonb_agg(e order by n),'[]'::jsonb)
+			   from jsonb_array_elements(t.messages) with ordinality x(e,n)
+			   where n > jsonb_array_length(t.messages)-$4::int) end as messages,
+			 case when $4::int is null then 0
+			  else greatest(jsonb_array_length(t.messages)-$4::int,0) end as messages_from,
+			 case when t.updated_at::text=$5::text then '[]'::jsonb else (select coalesce(jsonb_agg(i.item order by i.position),'[]'::jsonb)
+			  from agent_session_item i where i.session_id=t.session_id and i.position>=anchor.position) end as items
+			 from api_turn t
+			 cross join lateral (select i.position from agent_session_item i
+			  where i.session_id=t.session_id and i.item_id=$3 order by i.position desc limit 1) anchor
+			 where t.id=$1 and t.lease_id=$2 and t.items->>'from'=$3`,
+			[turnId, leaseId, from, tail, options.knownVersion ?? null],
+		)
+	).rows[0];
+	if (!row) return null;
+	if (row.unchanged) return { notModified: true, version: row.version };
+	return {
+		notModified: false,
+		version: row.version,
+		messages: row.messages,
+		messagesFrom: Number(row.messages_from),
+		items: row.items,
+	};
+}

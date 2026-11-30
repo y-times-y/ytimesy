@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { issueTurnBoxGrant } from "../../domain/turn-box-grant";
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
-import { fakeEdge } from "./turn-box-fake-edge";
+import { FAKE_ITEMS_FROM, fakeEdge } from "./turn-box-fake-edge";
+
+const START = { from: FAKE_ITEMS_FROM, items: [{ id: FAKE_ITEMS_FROM }] };
+
 import {
 	serveTurnBoxSocket,
 	type TurnBoxWorkerSocket,
@@ -91,8 +94,8 @@ describe("a box's socket served by the edge Worker", () => {
 
 	it("writes progress to the turn's tail and acknowledges it", async () => {
 		const { edge, box } = await served();
-		const items = [{ id: "a1" }];
-		await box.say({ t: "progress", seq: 1, items });
+		const items = START.items;
+		await box.say({ t: "progress", seq: 1, ...START });
 		expect(edge.row.items).toEqual(items);
 		expect(box.sent).toEqual([{ t: "ack", seq: 1, ok: true }]);
 	});
@@ -114,7 +117,7 @@ describe("a box's socket served by the edge Worker", () => {
 	it("answers progress with cancel when the turn was stopped", async () => {
 		const { edge, box } = await served();
 		edge.row.cancel_requested = true;
-		await box.say({ t: "progress", seq: 3, items: [{ id: "x" }] });
+		await box.say({ t: "progress", seq: 3, ...START });
 		expect(box.sent).toEqual([{ t: "cancel" }]);
 		expect(edge.row.items).toEqual([]);
 	});
@@ -122,7 +125,7 @@ describe("a box's socket served by the edge Worker", () => {
 	it("answers lease-lost, writing nothing, when another lease holds the turn", async () => {
 		const { edge, box } = await served();
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-		await box.say({ t: "progress", seq: 1, items: [{ id: "x" }] });
+		await box.say({ t: "progress", seq: 1, ...START });
 		await box.say({ t: "renew", seq: 2 });
 		expect(box.sent).toEqual([{ t: "lease-lost" }, { t: "lease-lost" }]);
 		expect(edge.row.items).toEqual([]);
@@ -146,7 +149,7 @@ describe("a box's socket served by the edge Worker", () => {
 	it("answers messages in the order they were sent", async () => {
 		const { box } = await served();
 		await box.say({ t: "renew", seq: 1 });
-		await box.say({ t: "progress", seq: 2, items: [] });
+		await box.say({ t: "progress", seq: 2, ...START });
 		await box.say({ t: "renew", seq: 3 });
 		expect(box.sent).toEqual([
 			{ t: "ack", seq: 1, ok: true },
@@ -240,9 +243,9 @@ describe("the Worker's route for the box socket", () => {
 		const response = await upgrade();
 		expect(response.status).toBe(101);
 		const box = pair[1];
-		await box.say({ t: "progress", seq: 1, items: [{ id: "p1" }] });
+		await box.say({ t: "progress", seq: 1, ...START });
 		await box.say({ t: "renew", seq: 2 });
-		expect(edge.row.items).toEqual([{ id: "p1" }]);
+		expect(edge.row.items).toEqual(START.items);
 		expect(box.sent).toEqual([
 			{ t: "ack", seq: 1, ok: true },
 			{ t: "ack", seq: 2, ok: true },
