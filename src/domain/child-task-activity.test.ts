@@ -207,8 +207,8 @@ describe("internal inputs never read as the person's message", () => {
 		"Something changed in this project's threads.",
 		"Since your last report:",
 		'- "Fix the parser" finished.',
-		"Still working:",
-		'- "Add tests" still working, 4 min.',
+		"Running now (progress only, nothing to report):",
+		'- "Add tests" is running (4 min).',
 		"Tidy: nothing else needs you.",
 	].join("\n");
 	const user = (text: string) => ({
