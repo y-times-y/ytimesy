@@ -1307,3 +1307,15 @@ it("an ordinary thread's queued message still waits editable until Send or the t
 	);
 	expect(mocks.queue.mock.calls[0]?.[2]).toMatchObject({ released: false });
 });
+
+it("a wake note sent to the Super agent mid-turn is never released as the person's message", async () => {
+	mocks.isY2.mockResolvedValue(true);
+	await Effect.runPromise(
+		sendComposerMessage(machines, scope, {
+			text: "\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.",
+			modelId: "connection|model",
+			idempotencyKey: messageId,
+		}),
+	);
+	expect(mocks.queue.mock.calls[0]?.[2]).toMatchObject({ released: false });
+});

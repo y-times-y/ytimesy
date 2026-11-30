@@ -142,4 +142,40 @@ describe("the person's message comes first", () => {
 		);
 		expect(plan.delivering).toEqual(["row-u1"]);
 	});
+
+	it("a wake the crew queued as a send is an event: no user bubble, no user note, read after the person", () => {
+		const queuedWake = {
+			id: "row-w",
+			message:
+				"\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.\n\nA finished",
+			queued_send: {
+				item: {
+					kind: "userMessage" as const,
+					id: SessionItemId("w"),
+					text: "\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.\n\nA finished",
+				},
+				released: true,
+			},
+		};
+		const plan = planPeerInjection(
+			[queuedWake, queued("u1", true)],
+			history,
+			options,
+		);
+		expect(plan.users.map((u) => u.id)).toEqual(["u1"]);
+		expect(plan.delivering).toEqual(["row-w", "row-u1"]);
+		const added = plan.injected.slice(1).map((m) => String(m.content));
+		expect(added[0]).toContain("queued u1");
+		expect(added[1]).toContain(USER_FIRST_NOTE);
+		expect(
+			added.filter((m) => m.includes("The user sent this message")),
+		).toHaveLength(1);
+		const alone = planPeerInjection([queuedWake], history, options);
+		expect(alone.users).toEqual([]);
+		const hooks = planPeerInjection([queuedWake], history, {
+			...options,
+			sentUserMessagesOnly: true,
+		});
+		expect(hooks.delivering).toEqual([]);
+	});
 });
