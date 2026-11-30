@@ -197,6 +197,145 @@ it("delivers the first delta immediately and the newest tail on time without ano
 	await writer.drain();
 });
 
+it("rechecks the measured window before writing a stream queued during a slow write", async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-11-07T12:00:00Z"));
+	let release: () => void = () => {};
+	const write = vi
+		.fn()
+		.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		)
+		.mockResolvedValue(undefined);
+	const writer = turnProgressWriter(write, vi.fn());
+	writer.stream(snapshot("first"), writer.window());
+	await vi.advanceTimersByTimeAsync(300);
+	writer.stream(snapshot("intermediate"), writer.window());
+	await vi.advanceTimersByTimeAsync(100);
+	writer.stream(snapshot("newest"), writer.window());
+	release();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(writer.window()).toBe(8_000);
+	expect(write).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(7_599);
+	expect(write).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(write.mock.calls.map((call) => call[0][0].text)).toEqual([
+		"first",
+		"newest",
+	]);
+});
+
+it("keeps a timer-queued stream until a slow write finishes and its new window ends", async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-10-03T10:00:00Z"));
+	let release: () => void = () => {};
+	const write = vi
+		.fn()
+		.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		)
+		.mockResolvedValue(1_200_000);
+	const writer = turnProgressWriter(write, vi.fn());
+	writer.stream(snapshot("alpha"), writer.window());
+	await vi.advanceTimersByTimeAsync(100);
+	writer.stream(snapshot("beta"), writer.window());
+	await vi.advanceTimersByTimeAsync(500);
+	expect(write).toHaveBeenCalledTimes(1);
+	release();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(writer.window()).toBe(12_000);
+	await vi.advanceTimersByTimeAsync(11_399);
+	expect(write).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(write.mock.calls.map((call) => call[0][0].text)).toEqual([
+		"alpha",
+		"beta",
+	]);
+});
+
+it("does not delay an immediate final snapshot behind a queued stream", async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-11-07T12:00:00Z"));
+	let release: () => void = () => {};
+	const write = vi
+		.fn()
+		.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		)
+		.mockResolvedValue(undefined);
+	const writer = turnProgressWriter(write, vi.fn());
+	writer.stream(snapshot("first"), writer.window());
+	await vi.advanceTimersByTimeAsync(300);
+	writer.stream(snapshot("stale"), writer.window());
+	writer.offer(snapshot("final"));
+	const done = writer.drain();
+	release();
+	await done;
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(write.mock.calls.map((call) => call[0][0].text)).toEqual([
+		"first",
+		"final",
+	]);
+});
+
+it("drops queued stream progress when a checkpoint supersedes it during a slow write", async () => {
+	vi.useFakeTimers();
+	let release: () => void = () => {};
+	const write = vi
+		.fn()
+		.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				}),
+		)
+		.mockResolvedValue(undefined);
+	const writer = turnProgressWriter(write, vi.fn());
+	writer.stream(snapshot("in flight"), writer.window());
+	await vi.advanceTimersByTimeAsync(300);
+	writer.stream(snapshot("superseded"), writer.window());
+	writer.supersede();
+	const done = writer.drain();
+	release();
+	await done;
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(write.mock.calls.map((call) => call[0][0].text)).toEqual([
+		"in flight",
+	]);
+});
+
+it("does not send queued stream progress after an in-flight storage failure", async () => {
+	vi.useFakeTimers();
+	const error = new Error("storage failure");
+	let reject: (error: Error) => void = () => {};
+	const write = vi.fn().mockImplementationOnce(
+		() =>
+			new Promise<void>((_, rejectWrite) => {
+				reject = rejectWrite;
+			}),
+	);
+	const failure = vi.fn();
+	const writer = turnProgressWriter(write, failure);
+	writer.stream(snapshot("in flight"), writer.window());
+	await vi.advanceTimersByTimeAsync(300);
+	writer.stream(snapshot("pending"), writer.window());
+	reject(error);
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(write).toHaveBeenCalledTimes(1);
+	expect(failure).toHaveBeenCalledExactlyOnceWith(error);
+	await expect(writer.drain()).rejects.toBe(error);
+});
+
 it("sizes the window to the snapshot: short for a small chat, longer for a big one, capped", () => {
 	expect(progressWindowMs(20_000)).toBe(PROGRESS_WINDOW_MS);
 	expect(progressWindowMs(0)).toBe(PROGRESS_WINDOW_MS);
