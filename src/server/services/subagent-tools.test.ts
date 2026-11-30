@@ -1643,7 +1643,7 @@ describe("checkerMode=pair: the checker's judge and worker", () => {
 			id: "1.1",
 			name: 'research-1 ("Checker worker")',
 			status:
-				"message queued: it is still working; its report arrives as a message",
+				"message queued: it is working; its report arrives as a message",
 		});
 		Object.assign(sessions.at(-1) as Row, { turnStatus: "completed" });
 		expect(await call({ id: "1.1", brief: "Rerun it." })).toEqual({
