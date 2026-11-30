@@ -10,6 +10,7 @@
  * field added later is optional.
  */
 import type { DesktopEventName } from "./analytics";
+import type { DesktopSignInProvider } from "./desktop-sign-in";
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
 
@@ -144,6 +145,8 @@ export interface DesktopBridge {
 	 * consent: the app has no tracker of its own. Absent in older apps.
 	 */
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
+	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
+	signIn?(provider: DesktopSignInProvider): Promise<void>;
 	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
 	focusWindow?(): void;
 	/** Local chats on this computer (docs/local-execution.md); absent in older apps. */
