@@ -113,7 +113,7 @@ export function decideSettledThread(
 	facts: SettledFacts,
 	policy: SettledPolicy = settledPolicy(),
 ): SettledDecision {
-	if (facts.state === "working") return keep("working", "still working", true);
+	if (facts.state === "working") return keep("working", "working now", true);
 	if (facts.state === "waiting" || facts.pendingQuestion)
 		return keep("needs-person", "waiting on the person", true);
 	if (facts.work === "unpushed")

@@ -31,7 +31,7 @@ it("shows the nudge switch, the daily wake count and each schedule with its next
 			onCancel={noop}
 		/>,
 	);
-	expect(text(html)).toContain("Nudge stuck and waiting threads");
+	expect(text(html)).toContain("Nudge stalled and waiting threads");
 	expect(html).toContain('id="y-stall-nudges"');
 	expect(text(html)).toContain("3 of 48");
 	expect(text(html)).toContain("Weekday digest");
