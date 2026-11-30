@@ -253,7 +253,7 @@ export async function advanceCodexDeviceLogin(
 					(text) => /"code"\s*:\s*"([a-z_]{1,64})"/.exec(text)?.[1] ?? "none",
 				)
 				.catch(() => "unreadable");
-			console.info("ChatGPT device sign-in still waiting.", {
+			console.info("ChatGPT device sign-in pending.", {
 				status: poll.status,
 				reason,
 				codeAgeSeconds: Math.round(
