@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
 	capabilitiesFromState,
+	composerComputers,
 	computerChoices,
 	localPlaceAllowed,
 	parseDeviceCapabilities,
+	whereItRunsView,
 } from "./local-capabilities";
 import { localRouteId } from "./local-route";
 
@@ -126,5 +128,114 @@ describe("computer choices for the composer", () => {
 		expect(first?.models.map((m) => m.id)).toContain(
 			localRouteId("codex", "gpt-6.2-sol"),
 		);
+	});
+});
+
+describe("the composer's computers with this app's live state", () => {
+	const server = [
+		{ id: "1", name: "Studio", online: true, capabilities: writable },
+		{ id: "2", name: "Laptop", online: true, capabilities: writable },
+	];
+	const here = (over: object = {}) => ({
+		paired: true,
+		deviceId: "2",
+		runner: "running" as const,
+		providers: ["openai" as const],
+		folders: ["/Users/b/new"],
+		...over,
+	});
+	it("reads this computer from the app, not from the last heartbeat", () => {
+		const choices = composerComputers(server, here());
+		expect(choices[0]).toMatchObject({ id: "2", here: true, disabled: false });
+		expect(choices[0]?.folders).toEqual([
+			{ name: "new", path: "/Users/b/new" },
+		]);
+	});
+	it("offers this computer before it has a folder (the chip adds one)", () => {
+		const choices = composerComputers(server, here({ folders: [] }));
+		expect(choices[0]).toMatchObject({ id: "2", here: true, disabled: false });
+	});
+	it("adds this computer from the app when the server list has not caught up", () => {
+		const choices = composerComputers([], here({ deviceId: "9" }));
+		expect(choices.map((c) => [c.id, c.here, c.name])).toEqual([
+			["9", true, "This computer"],
+		]);
+	});
+	it("disables this computer with no key, and when its runner is refused", () => {
+		expect(composerComputers(server, here({ providers: [] }))[0]).toMatchObject(
+			{
+				here: true,
+				disabled: true,
+				note: "not set up",
+			},
+		);
+		expect(
+			composerComputers(server, here({ runner: "refused" }))[0],
+		).toMatchObject({ here: true, disabled: true, note: "offline" });
+	});
+	it("keeps a computer of the list that is not this one as reported", () => {
+		const choices = composerComputers(server, here());
+		expect(choices.find((c) => c.id === "1")).toMatchObject({
+			here: false,
+			disabled: false,
+		});
+	});
+});
+
+describe("whether the composer shows Where it runs", () => {
+	const usable = computerChoices(
+		[{ id: "1", name: "A", online: true, capabilities: writable }],
+		null,
+	);
+	const app = (over: object = {}) => ({
+		paired: true,
+		deviceId: "1",
+		runner: "running" as const,
+		providers: [] as never[],
+		folders: [],
+		...over,
+	});
+	it("shows nothing while the server answer is unknown or says local chats are off", () => {
+		expect(
+			whereItRunsView({ serverEnabled: undefined, choices: usable, here: null })
+				.show,
+		).toBe(false);
+		expect(
+			whereItRunsView({ serverEnabled: false, choices: usable, here: app() })
+				.show,
+		).toBe(false);
+	});
+	it("shows nothing in a browser with no paired computer", () => {
+		expect(
+			whereItRunsView({ serverEnabled: true, choices: [], here: null }).show,
+		).toBe(false);
+	});
+	it("shows cloud and the computers in a browser that has some", () => {
+		expect(
+			whereItRunsView({ serverEnabled: true, choices: usable, here: null }),
+		).toEqual({ show: true });
+	});
+	it("tells the app to set this computer up, then to add a key", () => {
+		expect(
+			whereItRunsView({
+				serverEnabled: true,
+				choices: [],
+				here: app({ paired: false, deviceId: null }),
+			}),
+		).toEqual({ show: true, hint: "This computer: set up" });
+		const noKey = composerComputers([], app());
+		expect(
+			whereItRunsView({ serverEnabled: true, choices: noKey, here: app() }),
+		).toEqual({ show: true, hint: "This computer: add a key or sign in" });
+	});
+	it("says nothing extra when this computer is ready", () => {
+		const ready = app({ providers: ["openai"] });
+		expect(
+			whereItRunsView({
+				serverEnabled: true,
+				choices: composerComputers([], ready),
+				here: ready,
+			}),
+		).toEqual({ show: true });
 	});
 });
