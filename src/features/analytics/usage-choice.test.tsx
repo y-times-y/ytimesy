@@ -18,8 +18,9 @@ it("is drawn on the server, hidden outside the desktop app by its class", () => 
 	);
 	// usage-choice.css: shown only under <html data-desktop>, so no jump.
 	expect(html).toContain('class="usage-choice');
-	expect(html).toContain("Analytics and session replay");
-	expect(html).toContain("never recorded");
+	expect(html).toContain("Help improve ytimesy");
+	expect(html).toContain("Never your code, files or");
+	expect(html).not.toContain("replay");
 });
 
 it("names usage counts only where the switch also turns analytics off", () => {
