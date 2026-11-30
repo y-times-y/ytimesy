@@ -88,6 +88,11 @@ type VirtualTranscriptProps = {
 	 * end and follows again, wherever the reader was.
 	 */
 	followKey?: string;
+	/**
+	 * Whether the reader is at the end (following) or has scrolled away;
+	 * told as the list opens and whenever it changes.
+	 */
+	onAtEnd?: (atEnd: boolean) => void;
 };
 
 /**
@@ -114,6 +119,7 @@ function VirtualTranscriptRows({
 	followEnd = true,
 	onNearStart,
 	followKey,
+	onAtEnd,
 }: VirtualTranscriptProps) {
 	const id = useId();
 	const listRef = useRef<HTMLOListElement>(null);
@@ -237,6 +243,11 @@ function VirtualTranscriptRows({
 		// stops following, even when no scroll event came before it.
 		lastScrollTop.current = list.scrollTop;
 	});
+	const atEndRef = useRef(onAtEnd);
+	atEndRef.current = onAtEnd;
+	useEffect(() => {
+		if (followEnd && hydrated) atEndRef.current?.(!awayFromEnd);
+	}, [awayFromEnd, followEnd, hydrated]);
 	const sentKey = useRef(followKey);
 	useLayoutEffect(() => {
 		if (sentKey.current === followKey) return;

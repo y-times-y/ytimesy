@@ -23,6 +23,10 @@ const PORT = Number(process.env.HARNESS_PORT ?? 5297);
 const LIVE_SECONDS = Number(process.env.LIVE_SECONDS ?? 120);
 const LIVE_INTERVAL_MS = 100;
 const ITEMS_PER_TURN = 7;
+/** RELEASE=0: hold every page read (the app before withoutDistantPages). */
+const query = process.env.RELEASE === "0" ? "?release=0" : "";
+/** The most time the reader spends paging back to the chat's start. */
+const SCROLL_BACK_SECONDS = Number(process.env.SCROLL_BACK_SECONDS ?? 420);
 const sizes = process.argv.slice(2).map(Number).filter(Boolean);
 if (!sizes.length) sizes.push(2000, 10000, 40000);
 
@@ -67,7 +71,7 @@ await vite.listen();
 const playwright = await import("playwright-core");
 const app = await playwright._electron.launch({
 	executablePath: path.join(desktop, "node_modules", "electron", "dist", "electron"),
-	args: [desktop, `--app-url=http://127.0.0.1:${PORT}/long-chat.html`, "--no-sandbox", "--enable-precise-memory-info", "--js-flags=--expose-gc"],
+	args: [desktop, `--app-url=http://127.0.0.1:${PORT}/long-chat.html${query}`, "--no-sandbox", "--enable-precise-memory-info", "--js-flags=--expose-gc"],
 	env: { ...process.env, XDG_CONFIG_HOME: `/tmp/long-chat-${Date.now()}` },
 	timeout: 60_000,
 });
@@ -86,7 +90,7 @@ await page.addInitScript(`
 	requestAnimationFrame(tick);
 `);
 // The app opens the server's origin; this page is a path on it.
-await page.goto(`http://127.0.0.1:${PORT}/long-chat.html`, { waitUntil: "commit", timeout: 240_000 });
+await page.goto(`http://127.0.0.1:${PORT}/long-chat.html${query}`, { waitUntil: "commit", timeout: 240_000 });
 await page.waitForFunction(() => Boolean((window as unknown as { harness?: unknown }).harness), null, { timeout: 240_000 });
 
 // Compositor layers, from the DevTools protocol.
@@ -168,24 +172,48 @@ for (const size of sizes) {
 	const items: number = await page.evaluate(() => (window as unknown as { harness: { itemCount(): number } }).harness.itemCount());
 	const opened = await sample();
 
-	// (2) Scroll from the end to the start in steps, as a person scrolling back.
+	// (2) Scroll back to the chat's start, page by page, as a person reading back,
+	// then return to the end.
 	await resetPerf();
-	const scroll = await page.evaluate(async () => {
-		const h = (window as unknown as { harness: { scroller(): HTMLElement | null; nodes(): number; mountedRows(): number } }).harness;
-		const el = h.scroller();
-		if (!el) return { error: "no scroller" };
+	const scroll = await page.evaluate(async (seconds) => {
+		type H = { scroller(): HTMLElement | null; nodes(): number; mountedRows(): number; held(): { items: number; hasOlder: boolean; loading: boolean } };
+		const h = (window as unknown as { harness: H }).harness;
+		const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 		let maxNodes = 0;
 		let maxRows = 0;
-		const total = el.scrollHeight - el.clientHeight;
-		const steps = 120;
-		for (let i = 0; i <= steps; i++) {
-			el.scrollTop = total - (total * i) / steps;
-			await new Promise((resolve) => setTimeout(resolve, 40));
+		let maxHeld = 0;
+		let pages = 0;
+		const end = performance.now() + seconds * 1000;
+		while (performance.now() < end) {
+			const el = h.scroller();
+			if (!el) return { error: "no scroller" };
+			const before = h.held().items;
+			// Up through what is held, in screens, then at the top.
+			el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight * 3);
+			await wait(30);
+			if (el.scrollTop > 0) continue;
+			await wait(60);
+			const held = h.held();
 			maxNodes = Math.max(maxNodes, h.nodes());
 			maxRows = Math.max(maxRows, h.mountedRows());
+			maxHeld = Math.max(maxHeld, held.items);
+			if (held.items > before) pages++;
+			if (!held.hasOlder && !held.loading) break;
 		}
-		return { scrollHeightPx: el.scrollHeight, maxNodes, maxRows };
+		const reachedStart = !h.held().hasOlder;
+		return { pages, maxHeld, maxNodes, maxRows, reachedStart };
+	}, SCROLL_BACK_SECONDS);
+	const scrolledBack = await sample();
+	await page.evaluate(async () => {
+		const h = (window as unknown as { harness: { scroller(): HTMLElement | null } }).harness;
+		for (let i = 0; i < 5; i++) {
+			const el = h.scroller();
+			if (el) el.scrollTop = el.scrollHeight;
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		}
 	});
+	await page.waitForTimeout(1000);
+	const heldAtEnd = await page.evaluate(() => (window as unknown as { harness: { held(): { items: number } } }).harness.held().items);
 	const scrolled = await sample();
 
 	// (3) A live turn: snapshots every 100 ms, new objects each, the last reply growing.
@@ -242,15 +270,16 @@ for (const size of sizes) {
 			console.log(`  ${((hits / total) * 100).toFixed(1)}%  ${key}`);
 	}
 
-	const row = { items, turns, mountMs, opened, scroll, afterScroll: scrolled, live, afterLive: streamed };
+	const heldAfterLive = await page.evaluate(() => (window as unknown as { harness: { held(): { items: number } } }).harness.held().items);
+	const row = { items, turns, release: !query, mountMs, opened, scroll, scrolledBack, heldAtEnd, backAtEnd: scrolled, live, heldAfterLive, afterLive: streamed };
 	results.push(row);
 	console.log(JSON.stringify(row));
 }
 const fmt = (s: Sample) =>
 	`${s.heapMB}MB ${s.nodes}n ${s.rows}r ${s.images}img ${s.layers}L p95 ${s.p95FrameMs}/max ${s.worstFrameMs}ms LT ${s.longTasks}(${s.longTaskMs}ms)`;
-console.log("\nitems | open | scroll back | live");
+console.log(`\nrelease ${!query} | items | open | scrolled back (pages, held) | back at end (held) | live 2 min (held)`);
 for (const r of results as any[])
-	console.log(`${r.items} | mount ${r.mountMs}ms ${fmt(r.opened)} | ${fmt(r.afterScroll)} maxRows ${r.scroll.maxRows} | ${fmt(r.afterLive)} upd mean ${r.live.meanUpdateMs} p95 ${r.live.p95UpdateMs} max ${r.live.worstUpdateMs} ms`);
+	console.log(`${r.items} | ${fmt(r.opened)} | ${r.scroll.pages}p ${r.scroll.maxHeld}h start=${r.scroll.reachedStart} ${fmt(r.scrolledBack)} | ${r.heldAtEnd}h ${fmt(r.backAtEnd)} | ${r.heldAfterLive}h ${fmt(r.afterLive)} upd mean ${r.live.meanUpdateMs} p95 ${r.live.p95UpdateMs} max ${r.live.worstUpdateMs} ms`);
 await app.close();
 await vite.close();
 process.exit(0);

@@ -182,6 +182,33 @@ export function withOlderPage<View extends PagedView>(
 }
 
 /**
+ * How many items a chat's view holds before the pages the reader scrolled
+ * back through are let go (see withoutDistantPages): about three pages.
+ */
+export const HELD_ITEMS_LIMIT = 3 * TRANSCRIPT_PAGE_ITEMS;
+
+/**
+ * The view without the older pages it holds beyond HELD_ITEMS_LIMIT items:
+ * only its latest page (as the server would page it), and older items to
+ * read again. Every page the reader loaded, and every item a long live run
+ * added, otherwise stays in memory for as long as the chat is open, and each
+ * progress update works over all of them: a chat read back through tens of
+ * thousands of items held hundreds of megabytes and took most of the main
+ * thread while a turn streamed, until the renderer ran out of memory. Call
+ * it only while the reader is at the end (nothing they are reading goes); a
+ * reader who scrolls up again reads the pages again from the server.
+ */
+export function withoutDistantPages<View extends PagedView>(
+	view: View,
+	limit = HELD_ITEMS_LIMIT,
+): View {
+	if (view.items.length <= limit) return view;
+	const page = latestTranscriptPage(view.items);
+	if (page.items.length >= view.items.length) return view;
+	return { ...view, items: page.items, hasOlderItems: true };
+}
+
+/**
  * A live snapshot as the reader's last page. A relay deployed before pages
  * sends the whole transcript without the flag: it is cut to the last page
  * here, so it neither floods the view nor hides the pages above.

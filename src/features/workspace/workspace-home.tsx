@@ -194,6 +194,7 @@ import {
 	snapshotLeavesGap,
 	withEarlierPages,
 	withOlderPage,
+	withoutDistantPages,
 } from "#/domain/transcript-page";
 import { sessionStoppedByUser } from "#/domain/turn-end";
 import type { HubStateMessage } from "#/domain/user-hub";
@@ -1003,6 +1004,18 @@ export function WorkspaceHome({
 		(pending: PendingSend, view: PublicCodexSession) => Promise<void>
 	>(async () => undefined);
 	const sessionViews = useRef(new Map<string, PublicCodexSession>());
+	// Whether the reader is at the open chat's end (the list says so): only
+	// then are the older pages they scrolled back through let go.
+	const readerAtEnd = useRef(true);
+	const onReaderAtEnd = useCallback((atEnd: boolean) => {
+		readerAtEnd.current = atEnd;
+		if (!atEnd) return;
+		setSession((current) => withoutDistantPages(current));
+		const chatId = currentSessionRef.current.agentSessionId;
+		const held = chatId ? sessionViews.current.get(chatId) : undefined;
+		if (chatId && held)
+			sessionViews.current.set(chatId, withoutDistantPages(held));
+	}, []);
 	/** Chats running in the background: their views stay (rememberView). */
 	const keepViewIds = useRef<readonly string[]>([]);
 	/** What this page sent that no server view is known to hold yet (session-item.ts). */
@@ -1095,12 +1108,21 @@ export function WorkspaceHome({
 	const rememberSessionView = useCallback(
 		(next: PublicCodexSession) => {
 			if (!next.agentSessionId) return;
-			// Older pages the reader loaded stay with the chat's newer view.
+			// Older pages the reader loaded stay with the chat's newer view,
+			// while they read them: a chat in the background, or one read at its
+			// end, holds only its latest pages.
 			viewHeldAt.current.set(next.agentSessionId, Date.now());
+			const merged = withEarlierPages(
+				sessionViews.current.get(next.agentSessionId),
+				next,
+			);
+			const reading =
+				next.agentSessionId === currentSessionRef.current.agentSessionId &&
+				!readerAtEnd.current;
 			rememberView(
 				sessionViews.current,
 				next.agentSessionId,
-				withEarlierPages(sessionViews.current.get(next.agentSessionId), next),
+				reading ? merged : withoutDistantPages(merged),
 				// The open chat and the chats running in the background stay.
 				new Set(
 					[
@@ -2329,15 +2351,16 @@ export function WorkspaceHome({
 			const stillPreviewed = previews;
 			setSession((current) => {
 				const next = shown(current);
-				return progressMatchesTurn(current.items, next.items)
-					? {
-							...current,
-							items: withLivePreviews(next.items, stillPreviewed),
-							hasOlderItems: next.hasOlderItems,
-							turnStatus: progress.turnStatus,
-							usage: progress.usage ?? current.usage,
-						}
-					: current;
+				if (!progressMatchesTurn(current.items, next.items)) return current;
+				const updated = {
+					...current,
+					items: withLivePreviews(next.items, stillPreviewed),
+					hasOlderItems: next.hasOlderItems,
+					turnStatus: progress.turnStatus,
+					usage: progress.usage ?? current.usage,
+				};
+				// A long run read at its end holds its latest pages, not every item since it opened.
+				return readerAtEnd.current ? withoutDistantPages(updated) : updated;
 			});
 			if (
 				progress.turnStatus === "completed" ||
@@ -4728,6 +4751,7 @@ export function WorkspaceHome({
 															}
 														: undefined
 												}
+												onReaderAtEnd={onReaderAtEnd}
 												stopping={
 													!!activeSessionId &&
 													stoppingChatId === activeSessionId

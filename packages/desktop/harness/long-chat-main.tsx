@@ -10,6 +10,15 @@ import "../../../src/styles.css";
 import { SessionItemId } from "../../../src/domain/ids";
 import type { SessionItem } from "../../../src/domain/session-item";
 import { SessionTimeline } from "../../../src/features/sessions/session-timeline";
+import {
+	OPEN_PAGE_TURNS,
+	SNAPSHOT_TURNS,
+	latestTranscriptPage,
+	olderTranscriptPage,
+	withEarlierPages,
+	withOlderPage,
+	withoutDistantPages,
+} from "../../../src/domain/transcript-page";
 
 const REPLY = `Looking at the failing test, the parser drops the trailing token when the input ends without a newline.
 
@@ -70,31 +79,68 @@ export function makeChat(turns: number): SessionItem[] {
 	return items;
 }
 
+type View = { agentSessionId: string; items: readonly SessionItem[]; hasOlderItems: boolean };
+
 type Api = {
+	/** Opens a chat of `turns` turns on its latest page, as the app does. */
 	mount(turns: number): number;
-	/** One progress snapshot of a running turn: new objects, the last reply grown. */
+	/** One progress snapshot of a running turn (its last turns as new objects), merged as the app merges it. */
 	stream(chunk: string): number;
-	setStatic(on: boolean): void;
+	/** Items the page holds, and whether older ones are left to read. */
+	held(): { items: number; hasOlder: boolean; loading: boolean };
 	itemCount(): number;
 	nodes(): number;
 	mountedRows(): number;
 	scroller(): HTMLElement | null;
 };
 
+/** ?release=0 holds every page read, as the app did before withoutDistantPages. */
+const release = new URLSearchParams(location.search).get("release") !== "0";
 let chat: SessionItem[] = [];
 let streamedText = "";
-let setView: (items: SessionItem[], running: boolean) => void = () => undefined;
+let view: View = { agentSessionId: "chat", items: [], hasOlderItems: false };
+let running = false;
+let loading = false;
+let atEnd = true;
+let render: () => void = () => undefined;
 const root = createRoot(document.getElementById("root") as HTMLElement);
 
-import { useEffect, useState } from "react";
+function setView(next: View) {
+	view = next;
+	flushSync(() => render());
+}
+
+/** The older page, as the server answers it a moment later. */
+function loadOlder() {
+	if (loading || !view.hasOlderItems) return;
+	const beforeId = view.items[0]?.id;
+	if (!beforeId) return;
+	loading = true;
+	setTimeout(() => {
+		const page = olderTranscriptPage(chat, beforeId);
+		loading = false;
+		if (page) setView(withOlderPage(view, { ...page, chatId: "chat", beforeId }));
+	}, 20);
+}
+
+function onReaderAtEnd(end: boolean) {
+	atEnd = end;
+	if (end && release) setTimeout(() => setView(withoutDistantPages(view)), 0);
+}
+
+import { useReducer } from "react";
 function Host() {
-	const [state, set] = useState<{ items: SessionItem[]; running: boolean }>({ items: [], running: false });
-	useEffect(() => {
-		setView = (items, running) => flushSync(() => set({ items, running }));
-	}, []);
+	const [, bump] = useReducer((n: number) => n + 1, 0);
+	render = bump;
 	return (
 		<div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
-			<SessionTimeline items={state.items} turnStatus={state.running ? "running" : "completed"} fill />
+			<SessionTimeline
+				items={view.items}
+				turnStatus={running ? "running" : "completed"}
+				olderItems={view.hasOlderItems ? { loading, onLoad: loadOlder } : undefined}
+				onReaderAtEnd={onReaderAtEnd}
+				fill
+			/>
 		</div>
 	);
 }
@@ -112,30 +158,34 @@ function scroller() {
 	return best ?? (document.scrollingElement as HTMLElement | null);
 }
 
+let chunks = 0;
 const api: Api = {
 	mount(turns) {
 		chat = makeChat(turns);
 		streamedText = "";
+		chunks = 0;
 		const start = performance.now();
-		setView(chat, false);
+		setView({ agentSessionId: "chat", ...latestTranscriptPage(chat, OPEN_PAGE_TURNS) });
 		return performance.now() - start;
 	},
 	stream(chunk) {
-		streamedText += chunk;
-		// As the server's snapshots arrive: every item a new object, the last reply longer.
-		const next = chat.map((item) => ({ ...item }) as SessionItem);
-		next.push({ kind: "agentMessage", id: SessionItemId("live"), text: streamedText, streaming: true } as SessionItem);
+		// A reply in paragraphs, as replies are written.
+		chunks++;
+		streamedText += chunks % 6 === 0 ? `${chunk.trim()}\n\n` : chunk;
+		running = true;
+		const live = { kind: "agentMessage", id: SessionItemId("live"), text: streamedText, streaming: true } as SessionItem;
+		// The server's snapshot: the chat's last turns, parsed afresh (new objects).
+		const page = latestTranscriptPage([...chat, live], SNAPSHOT_TURNS);
+		const snapshot = { agentSessionId: "chat", items: page.items.map((item) => ({ ...item }) as SessionItem), hasOlderItems: page.hasOlderItems };
+		const merged = withEarlierPages(view, snapshot);
 		const start = performance.now();
-		setView(next, true);
+		setView(release && atEnd ? withoutDistantPages(merged) : merged);
 		return performance.now() - start;
 	},
-	setStatic(on) {
-		document.documentElement.toggleAttribute("data-static", on);
-	},
+	held: () => ({ items: view.items.length, hasOlder: view.hasOlderItems, loading }),
 	itemCount: () => chat.length,
 	nodes: () => document.getElementsByTagName("*").length,
 	mountedRows: () => document.querySelectorAll(".session-timeline > li").length,
 	scroller: () => scroller() as HTMLElement | null,
 };
 (window as unknown as { harness: Api; makeChat: typeof makeChat }).harness = api;
-(window as unknown as { makeChat: typeof makeChat }).makeChat = makeChat;
