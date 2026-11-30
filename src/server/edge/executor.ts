@@ -166,9 +166,12 @@ import {
 	THINKING_PAUSE_GRACE_MS,
 } from "../services/thinking-pause";
 import { awakeReasonsEnabled, PendingTracker } from "./awake-reasons";
+import { withJobExecutionContext } from "./background-job-context";
 import {
 	admitQueuedTurns,
+	deleteExpiredJobRecords,
 	runBackgroundJob,
+	runQueuedJobs,
 	startBackgroundJob,
 	startClaimedTurn,
 } from "./background-jobs";
@@ -2402,7 +2405,26 @@ const CRON_EVERY_MINUTES: Readonly<Record<string, number>> = {
 };
 
 const edgeExecutorWorker = {
-	async scheduled(
+	/** Jobs admitted during a tick or request start in its execution context. */
+	scheduled(
+		controller: ScheduledController,
+		env: EdgeExecutorEnvironment,
+		ctx?: ExecutionContext,
+	) {
+		return withJobExecutionContext(ctx, () =>
+			edgeExecutorWorker.scheduledTick(controller, env),
+		);
+	},
+	fetch(
+		request: Request,
+		env: EdgeExecutorEnvironment,
+		ctx?: ExecutionContext,
+	): Promise<Response> {
+		return withJobExecutionContext(ctx, () =>
+			edgeExecutorWorker.handleFetch(request, env, ctx),
+		);
+	},
+	async scheduledTick(
 		controller: ScheduledController,
 		env: EdgeExecutorEnvironment,
 	) {
@@ -2502,6 +2524,18 @@ const edgeExecutorWorker = {
 			);
 		// Periodic jobs are short and the next tick retries them, so they run here
 		// directly instead of each starting a durable instance every minute.
+		// On-demand jobs due now: new ones the request path could not start,
+		// retries, and runs whose lease lapsed (cut off). Run alongside the
+		// periodic ones; each is claimed with a lease so none runs twice.
+		const queued = runQueuedJobs(env).catch(() =>
+			console.warn("Queued background jobs could not be claimed."),
+		);
+		const expired =
+			minute % 60 === 7
+				? deleteExpiredJobRecords(env).catch(() =>
+						console.warn("Expired job records were not removed."),
+					)
+				: undefined;
 		const results = await Promise.allSettled(
 			jobs
 				.filter(
@@ -2529,9 +2563,9 @@ const edgeExecutorWorker = {
 					).catch(() => undefined),
 				);
 			}
-		await Promise.all([...failures, probe]);
+		await Promise.all([...failures, probe, queued, expired]);
 	},
-	async fetch(
+	async handleFetch(
 		request: Request,
 		env: EdgeExecutorEnvironment,
 		ctx?: ExecutionContext,
