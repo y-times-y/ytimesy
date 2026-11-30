@@ -16,6 +16,8 @@ const NUMBER_FIELDS = [
 	"images",
 	"canvases",
 	"sockets",
+	"animations",
+	"deviceMemoryGB",
 	"lastActionMsAgo",
 	"lastSeenMsAgo",
 ] as const;
