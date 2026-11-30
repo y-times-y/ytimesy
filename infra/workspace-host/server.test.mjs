@@ -14,6 +14,7 @@ import {
 	WORKSPACE_ROOT,
 	checkoutArgs,
 	checkoutScript,
+	checkpointScript,
 	createArgs,
 	createWorkspaces,
 	defaultCapacity,
@@ -340,6 +341,48 @@ describe("docker command lines", () => {
 				env: { PATH: process.env.PATH, HOME: home },
 			});
 			assert.deepEqual(git("config", "--global", "--get-all", "safe.directory").split("\n"), [workspace]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("saves work in progress: edits, and commits no remote has; a clean pushed tree saves nothing; a new checkout restores it", () => {
+		const root = mkdtempSync(join(tmpdir(), "workspace-wip-"));
+		try {
+			const origin = join(root, "origin");
+			const home = join(root, "home");
+			const workspace = join(root, "workspace");
+			const again = join(root, "again");
+			const env = { PATH: process.env.PATH, HOME: home };
+			const git = (...args) => execFileSync("git", args, { encoding: "utf8", env }).trim();
+			for (const dir of [home, workspace, again]) execFileSync("mkdir", ["-p", dir]);
+			git("init", "-q", "-b", "main", origin);
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+			git("-C", origin, "config", "receive.denyCurrentBranch", "ignore");
+			const checkout = (dir, wip = "") =>
+				execFileSync("bash", ["-c", checkoutScript(dir), "s", `file://${origin}`, "main", wip], { input: "", env });
+			const save = () =>
+				execFileSync("bash", ["-c", checkpointScript(workspace), "s", `file://${origin}`, "refs/ytimesy/wip/chat", "wip"], {
+					input: "",
+					encoding: "utf8",
+					env,
+				});
+			checkout(workspace);
+			// Clean and on the remote: nothing to save.
+			assert.equal(save(), "");
+			// A commit the remote does not have is saved as it is.
+			execFileSync("bash", ["-c", "echo committed > c.txt && git add c.txt && git commit -qm local"], { cwd: workspace, env });
+			const local = git("-C", workspace, "rev-parse", "HEAD");
+			assert.equal(save(), `commit ${local}\npushed\n`);
+			assert.equal(git("-C", origin, "rev-parse", "refs/ytimesy/wip/chat"), local);
+			// Uncommitted and untracked edits are saved on top, the branch and index untouched.
+			execFileSync("bash", ["-c", "echo edited > c.txt && echo new > n.txt"], { cwd: workspace, env });
+			assert.match(save(), /^commit [0-9a-f]{40}\npushed\n$/);
+			assert.equal(git("-C", workspace, "rev-parse", "HEAD"), local);
+			assert.equal(git("-C", workspace, "status", "--porcelain"), "M c.txt\n?? n.txt");
+			// A workspace made again from the ref has every file back.
+			checkout(again, "refs/ytimesy/wip/chat");
+			assert.equal(execFileSync("cat", [join(again, "c.txt"), join(again, "n.txt")], { encoding: "utf8" }), "edited\nnew\n");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

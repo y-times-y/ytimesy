@@ -1,16 +1,10 @@
 #!/bin/bash
-# cloud-init user data for an Ubuntu 24.04 EC2 workspace host. It installs
-# Docker, gVisor (runsc, registered as a Docker runtime) and Node 22, then
-# runs the workspace host agent as a systemd service on 127.0.0.1:8443 with a
-# self-signed TLS certificate. The host has no inbound port: the edge reaches
-# it through the host's Cloudflare Tunnel (cloudflared, started by enroll.mjs).
-#
-# Each time the agent starts, enroll.mjs (embedded below with the turn box's
-# sigv4.mjs, as root) proves this instance's role to the edge, receives a
-# tunnel slot, the edge's public key and a grant, and downloads the agent.
-# infra/alchemy/src/workspace-host-user-data.ts fills the placeholders; the
-# edge URL is the only value: no key, token or bundle link is baked in.
-# Optional (prepend `export NAME=...`): WORKSPACE_HOST_CAPACITY,
+# cloud-init user data for an Ubuntu 24.04 EC2 workspace host: Docker, gVisor
+# (runsc), Node 22 and the agent as a systemd service on 127.0.0.1:8443 (TLS),
+# reached only through the host's Cloudflare Tunnel. enroll.mjs (below, with
+# sigv4.mjs) enrolls on every agent start and downloads the agent; the edge
+# URL is the only value (docs/infrastructure-as-code.md, "Workspace host
+# fleet"). Optional (prepend `export NAME=...`): WORKSPACE_HOST_CAPACITY,
 # WORKSPACE_HOST_IMAGE.
 set -euo pipefail
 
@@ -122,6 +116,25 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 UNIT
 
+# Logs to CloudWatch (WORKSPACE_HOSTS.logGroup) with the instance role: the
+# agent and tunnel journal is copied to a file the CloudWatch agent ships.
+cat > /etc/systemd/system/workspace-host-logs.service <<'UNIT'
+[Service]
+ExecStart=/bin/sh -c 'exec journalctl -f -o short-iso --unit=workspace-host --unit=workspace-host-tunnel >> /var/log/workspace-host.log'
+Restart=always
+[Install]
+WantedBy=multi-user.target
+UNIT
+printf '/var/log/workspace-host.log {\n daily\n rotate 2\n maxsize 200M\n copytruncate\n}\n' > /etc/logrotate.d/workspace-host
+install_log_shipping() {
+	curl -fsSL -o /tmp/cw.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb && dpkg -i /tmp/cw.deb || return 1
+	local f='"file_path":"/var/log/' g='"log_group_name":"/ytimesy/workspace-host","log_stream_name":"{instance_id}'
+	echo "{\"logs\":{\"logs_collected\":{\"files\":{\"collect_list\":[{$f""workspace-host.log\",$g\"},{$f""cloud-init-output.log\",$g-boot\"}]}}}}" > /opt/cw.json
+	/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/cw.json
+}
+
 systemctl daemon-reload
+systemctl enable --now workspace-host-logs
+install_log_shipping || echo "ytimesy-workspace-host: CloudWatch log shipping could not be installed" | tee /dev/console
 systemctl enable --now workspace-host
 echo "ytimesy-workspace-host started (enrolled with $WORKSPACE_HOST_EDGE_URL)" | tee /dev/console

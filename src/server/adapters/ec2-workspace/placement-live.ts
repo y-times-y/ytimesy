@@ -71,7 +71,7 @@ async function ec2SlotHoursToday() {
 
 let placementClient: { key: string; client: Ec2WorkspaceMachines } | undefined;
 /** One client per isolate and configuration, so its 10 s health cache is shared. */
-function placementEc2Client(config: {
+export function placementEc2Client(config: {
 	hosts: readonly string[];
 	listHosts?: () => Promise<readonly string[]>;
 	signingKey: string;

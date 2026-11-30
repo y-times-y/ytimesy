@@ -267,6 +267,103 @@ describe("executeSessionMachinePlan", () => {
 		]);
 	});
 
+	it("moves a chat whose EC2 workspace is gone to Freestyle before its copy is made, then restores its work", async () => {
+		const runtime = machines({ copied: "replacement-vm" });
+		const events: string[] = [];
+		const result = await executeSessionMachinePlan({
+			machines: {
+				...runtime.api,
+				ensureRunning: async () => {
+					throw new Error("EC2 workspace not found (resume): ytimesy-ag-1111");
+				},
+				provisionSession: async (slug: string, snapshotId: string) => {
+					events.push(`provision:${slug}:${snapshotId}`);
+					return runtime.api.provisionSession(slug, snapshotId);
+				},
+			},
+			sessionId: "11111111-2222-3333-4444-555555555555",
+			sessionProviderRef: "ytimesy-ag-1111",
+			workspaceId: "ws-1",
+			templateSnapshotId: "snap-1",
+			templateProviderRef: "repo-vm",
+			saveTemplateSnapshot: async () => undefined,
+			leaveEc2: async () => {
+				events.push("leave-ec2");
+			},
+			restoreMissingWorkspace: async (ref) => {
+				events.push(`restore:${ref}`);
+			},
+			saveSessionProviderRef: async (ref) => {
+				events.push(`bind:${ref}`);
+			},
+		});
+		expect(result).toEqual({
+			providerRef: "replacement-vm",
+			planKind: "recover-checkpoint",
+			movedToFreestyle: true,
+		});
+		// Placement reads the chat's provider: it must be Freestyle before the copy.
+		expect(events[0]).toBe("leave-ec2");
+		expect(events[1]).toMatch(/^provision:.*:snap-1$/);
+		expect(events.slice(-2)).toEqual([
+			"restore:replacement-vm",
+			"bind:replacement-vm",
+		]);
+	});
+
+	it("makes a lost EC2 workspace again on EC2 first, and moves to Freestyle only when that fails", async () => {
+		const base = {
+			sessionId: "11111111-2222-3333-4444-555555555555",
+			sessionProviderRef: "ytimesy-ag-1111",
+			workspaceId: "ws-1",
+			templateSnapshotId: "snap-1",
+			templateProviderRef: "repo-vm",
+			saveTemplateSnapshot: async () => undefined,
+			restoreMissingWorkspace: async () => undefined,
+		};
+		const gone = async () => {
+			throw new Error("EC2 workspace not found (resume): ytimesy-ag-1111");
+		};
+		const runtime = machines({ copied: "freestyle-vm" });
+		const events: string[] = [];
+		const again = await executeSessionMachinePlan({
+			...base,
+			machines: { ...runtime.api, ensureRunning: gone },
+			recreateEc2: async () => ({
+				providerRef: "ytimesy-ag-1111",
+				restoredWork: true,
+			}),
+			leaveEc2: async () => {
+				events.push("leave-ec2");
+			},
+			saveSessionProviderRef: async (ref) => {
+				events.push(`bind:${ref}`);
+			},
+		});
+		expect(again).toEqual({
+			providerRef: "ytimesy-ag-1111",
+			planKind: "recover-checkpoint",
+		});
+		expect(events).toEqual(["bind:ytimesy-ag-1111"]);
+		expect(runtime.provisioned).toHaveLength(0);
+		const fallback = await executeSessionMachinePlan({
+			...base,
+			machines: { ...runtime.api, ensureRunning: gone },
+			recreateEc2: async () => {
+				throw new Error("no host has room");
+			},
+			leaveEc2: async () => {
+				events.push("leave-ec2");
+			},
+			saveSessionProviderRef: async () => undefined,
+		});
+		expect(fallback).toMatchObject({
+			providerRef: "freestyle-vm",
+			movedToFreestyle: true,
+		});
+		expect(events.at(-1)).toBe("leave-ec2");
+	});
+
 	it("does not bind a replacement when restoring saved work fails", async () => {
 		const runtime = machines({ copied: "replacement-vm" });
 		let bound = false;
