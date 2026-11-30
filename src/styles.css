@@ -6808,3 +6808,8 @@ html[data-lite] [style*="gradient"],
 html[data-lite] .landing-hero {
 	background-image: none !important;
 }
+
+/* One reload prompt at a time: the error screen's "Update available" replaces the bottom-right card. */
+body:has([data-stale-build-card]) [data-new-version] {
+	display: none;
+}
