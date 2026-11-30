@@ -4,11 +4,37 @@
  * back in this window's cookies. Everything else opens in the user's browser.
  */
 
-/** Sign-in and GitHub app installation pages (exact hosts, https only). */
-export const SIGN_IN_HOSTS: readonly string[] = [
-	"github.com",
-	"accounts.google.com",
+/**
+ * On github.com only its sign-in, two-factor and app installation pages stay
+ * in the window (installing the ytimesy app, linking an account); a
+ * repository, pull request or any other GitHub page opens in the browser.
+ * accounts.google.com is all sign-in.
+ */
+const GITHUB_SIGN_IN_PATHS = [
+	/^\/login(\/|$)/,
+	/^\/session(s)?(\/|$)/,
+	/^\/apps\/[^/]+\/installations(\/|$)/,
+	/^\/installations\//,
+	/^\/settings\/installations(\/|$)/,
+	/^\/organizations\/[^/]+\/settings\/installations(\/|$)/,
+	/^\/settings\/connections\/applications\//,
+	/^\/password_reset(\/|$)/,
 ];
+
+/**
+ * The origins a packaged app may show instead of ytimesy.com (`--app-url`):
+ * ytimesy's own hosts, or a server on this computer. Anything else would get
+ * the app's bridge.
+ */
+export function allowedAppOrigin(origin: string, packaged: boolean) {
+	if (!packaged) return true;
+	const url = new URL(origin);
+	if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return true;
+	return (
+		url.protocol === "https:" &&
+		(url.hostname === "ytimesy.com" || url.hostname.endsWith(".ytimesy.com"))
+	);
+}
 
 export type Navigation =
 	/** A ytimesy page: stays in the app. */
@@ -33,7 +59,13 @@ export function classifyNavigation(
 	if (url.origin === appOrigin) return "app";
 	if (url.protocol === "mailto:") return "external";
 	if (url.protocol !== "https:" && url.protocol !== "http:") return "block";
-	if (url.protocol === "https:" && SIGN_IN_HOSTS.includes(url.hostname))
+	if (url.protocol === "https:" && url.hostname === "accounts.google.com")
+		return "sign-in";
+	if (
+		url.protocol === "https:" &&
+		url.hostname === "github.com" &&
+		GITHUB_SIGN_IN_PATHS.some((path) => path.test(url.pathname))
+	)
 		return "sign-in";
 	return "external";
 }

@@ -223,6 +223,13 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 				/>
 			</ul>
 			<h4 className="settings-subhead">Model keys</h4>
+			{state.keychain === "none" ? (
+				<p className="settings-copy" role="note">
+					This computer has no system keyring, so keys are saved obfuscated, not
+					encrypted. Install GNOME Keyring or KWallet, then restart ytimesy, to
+					protect them.
+				</p>
+			) : null}
 			<ul className="settings-group">
 				{LOCAL_PROVIDERS.filter(
 					(provider) => !isLocalSignInProvider(provider),

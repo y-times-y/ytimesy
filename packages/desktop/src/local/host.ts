@@ -55,6 +55,18 @@ const REPLACED_RUNNER_GRACE_MS = 30 * 60_000;
 
 import { type Cipher, LocalChatsStore } from "./store.ts";
 
+/**
+ * Whether keys are really encrypted at rest: macOS Keychain, Windows DPAPI,
+ * or a Linux keyring (libsecret, KWallet). Linux without one falls back to
+ * Chromium's "basic_text" (a fixed key), no better than plain text.
+ */
+export function systemKeychain() {
+	if (!safeStorage.isEncryptionAvailable()) return false;
+	if (process.platform !== "linux") return true;
+	const backend = safeStorage.getSelectedStorageBackend();
+	return backend !== "basic_text" && backend !== "unknown";
+}
+
 /** The OS keychain (Keychain, DPAPI, libsecret); plain base64 only where none exists. */
 function keychainCipher(): Cipher {
 	return {
@@ -116,6 +128,7 @@ export function startLocalChats(input: {
 				? [...saved.providers, "claude-code"]
 				: saved.providers,
 			claudeCode,
+			keychain: systemKeychain() ? "system" : "none",
 			...(git !== undefined ? { git } : {}),
 			gitBash,
 			...(codexSignIn ? { codexSignIn } : {}),
