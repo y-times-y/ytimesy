@@ -21,6 +21,7 @@ import {
 	TURN_BOX_GZIP_ABOVE_BYTES,
 	TURN_BOX_PATHS,
 	TURN_BOX_PROGRESS_EVERY_MS,
+	TURN_BOX_RELAY_QUERY,
 	type TurnBoxEdgeSocketMessage,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
@@ -183,7 +184,7 @@ type ClientOptions = {
 	readonly now?: () => number;
 	readonly randomNonce?: () => string;
 	readonly socket?: BoxSocketFactory;
-	/** Renew the lease over the open socket, which wakes the chat's object each time. Off: HTTP. */
+	/** Renew the lease over the open socket (it ends in the edge Worker). On unless `false`; off: HTTP. */
 	readonly renewOverSocket?: boolean;
 };
 
@@ -295,6 +296,8 @@ export class TurnBoxTurnSession {
 	private saved: { messages: ModelMessage[]; items: SessionItem[] } | null =
 		null;
 	private socket: BoxSocket | null = null;
+	/** A Claude Code turn's relay socket: the one that still ends in the chat's Durable Object. */
+	private relaySocket: BoxSocket | null = null;
 	private seq = 0;
 	private cancelled = false;
 	private lost = false;
@@ -445,14 +448,17 @@ export class TurnBoxTurnSession {
 	}
 
 	/** Opens the turn's ONE socket (progress, renewals, Stop); falls back to HTTP when it cannot. */
-	async openSocket(stillNeeded: () => boolean = () => true) {
+	async openSocket(stillNeeded: () => boolean = () => true, relay = false) {
 		const factory = this.options.socket ?? runtimeBoxSocket;
 		let timedOut = false;
 		const openingAbort = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const opening = factory(
-				new URL(TURN_BOX_PATHS.socket, this.options.edgeUrl).href,
+				new URL(
+					`${TURN_BOX_PATHS.socket}${relay ? `?${TURN_BOX_RELAY_QUERY}` : ""}`,
+					this.options.edgeUrl,
+				).href,
 				this.grantToken,
 				openingAbort.signal,
 			).then((socket) => {
@@ -468,14 +474,20 @@ export class TurnBoxTurnSession {
 				}
 				socket.onMessage((data) => this.socketMessage(data));
 				socket.onClose(() => {
+					if (relay) {
+						if (this.relaySocket === socket) this.relaySocket = null;
+						// A Claude Code turn hears its tool calls only over this socket.
+						if (this.claudeHandler) this.reconnectSoon();
+						return;
+					}
 					if (this.socket === socket) this.socket = null;
 					for (const done of this.waiting.values()) done(false);
 					this.waiting.clear();
-					// A Claude Code turn hears its tool calls only over the socket.
-					if (this.claudeHandler) this.reconnectSoon();
 				});
-				this.socket = socket;
-				this.flushClaudeBacklog();
+				if (relay) {
+					this.relaySocket = socket;
+					this.flushClaudeBacklog();
+				} else this.socket = socket;
 				return true;
 			});
 			return await Promise.race([
@@ -541,19 +553,18 @@ export class TurnBoxTurnSession {
 	}
 
 	/**
-	 * Lease renewal: over HTTP, a request to the Worker that never wakes the
-	 * chat's Durable Object. A socket message does wake it, and Cloudflare bills
-	 * the object for every second it then stays awake (about 10 s each), which
-	 * kept it awake for a whole turn when a renewal went every 5 s. The socket
-	 * carries renewals only when `renewOverSocket` asks for it. An HTTP renewal
-	 * also replaces the grant (10 min) when it is near its end.
+	 * Lease renewal over the socket, which ends in the edge Worker (never the
+	 * chat's Durable Object: a message there bills the object for every second
+	 * it stays awake). The answer carries Stop ("cancel"). An HTTP renewal also
+	 * replaces the grant (10 min) when it is near its end, and is the fallback
+	 * when the socket does not answer.
 	 */
 	async renew(): Promise<"renewed" | "cancel" | "lost"> {
 		if (this.cancelled) return "cancel";
 		const grantAging =
 			this.clock() - this.grantIssuedAt >=
 			TURN_BOX_GRANT_TTL_MS - TURN_BOX_GRANT_REFRESH_MS;
-		if (this.socket && this.options.renewOverSocket && !grantAging) {
+		if (this.socket && this.options.renewOverSocket !== false && !grantAging) {
 			const seq = ++this.seq;
 			const acked = await new Promise<boolean>((resolve) => {
 				const timer = setTimeout(() => resolve(false), 10_000);
@@ -655,7 +666,7 @@ export class TurnBoxTurnSession {
 		handler: (call: ClaudeRelayFrame) => Promise<McpCallResult>,
 	): () => void {
 		this.claudeHandler = handler;
-		if (!this.socket) this.reconnectSoon(0);
+		if (!this.relaySocket) this.reconnectSoon(0);
 		return () => {
 			if (this.claudeHandler === handler) this.claudeHandler = null;
 		};
@@ -708,9 +719,9 @@ export class TurnBoxTurnSession {
 
 	/** Sends a relay frame now, or (`keep`) after the socket is back. */
 	private sendClaudeFrame(text: string, keep: boolean) {
-		if (this.socket) {
+		if (this.relaySocket) {
 			try {
-				this.socket.send(text);
+				this.relaySocket.send(text);
 				return;
 			} catch {}
 		}
@@ -740,10 +751,10 @@ export class TurnBoxTurnSession {
 					return;
 				}
 				const handler = this.claudeHandler;
-				if (
-					this.socket ||
-					(await this.openSocket(() => this.claudeHandler === handler))
-				) {
+				if (!this.relaySocket)
+					await this.openSocket(() => this.claudeHandler === handler, true);
+				// A socket that closed while it was opening is opened again.
+				if (this.relaySocket) {
 					this.reconnecting = false;
 					return;
 				}

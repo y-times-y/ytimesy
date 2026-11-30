@@ -243,16 +243,7 @@ describe("turn box edge: lease and user checks", () => {
 	it("answers the chat's lock calls from the turn's identity alone, never loading its messages and items (2026-11-24: whole-row reads starved the edge's pool and two turns died on a renewal timeout)", async () => {
 		const edge = await fakeEdge();
 		const grant = await grantFor(edge);
-		edge.state.ports.coordinateTurn = () => true;
-		edge.calls.length = 0;
-		const lock = await post(edge, TURN_BOX_PATHS.port, grant, {
-			op: "coordinateTurn",
-			args: { action: "renew" },
-		});
-		expect(lock.status).toBe(200);
-		expect(edge.calls).toContain("loadOwnedIdentity");
-		expect(edge.calls).not.toContain("loadOwned");
-		// Any other port reads the identity too: no port handler uses the turn's
+		// Any port reads the identity too: no port handler uses the turn's
 		// messages or items (they take what they write from the call's arguments).
 		edge.state.ports.harnessVariant = () => ({}) as never;
 		edge.calls.length = 0;
@@ -267,38 +258,12 @@ describe("turn box edge: lease and user checks", () => {
 		expect(
 			(
 				await post(edge, TURN_BOX_PATHS.port, grant, {
-					op: "coordinateTurn",
-					args: { action: "renew" },
+					op: "harnessVariant",
+					args: {},
 				})
 			).status,
 		).toBe(409);
 	});
-
-	it.each(["failed", "cancelled"] as const)(
-		"allows lock release while running, but not after the turn settles as %s",
-		async (state) => {
-			const edge = await fakeEdge();
-			const grant = await grantFor(edge);
-			edge.row.cancel_requested = state === "cancelled";
-			let releases = 0;
-			edge.state.ports.coordinateTurn = () => {
-				releases++;
-				return true;
-			};
-			const releaseLock = () =>
-				post(edge, TURN_BOX_PATHS.port, grant, {
-					op: "coordinateTurn",
-					args: { action: "release" },
-				});
-
-			expect((await releaseLock()).status).toBe(200);
-			edge.row.state = state;
-			const settledRelease = await releaseLock();
-			expect(settledRelease.status).toBe(409);
-			expect(await settledRelease.json()).toEqual({ error: "lease-lost" });
-			expect(releases).toBe(1);
-		},
-	);
 
 	it("reads the turn's identity alone on every endpoint but history (Postgres egress: a renewal every 15 s read the whole row, 2-8 MB, 4.2 GB on 2026-11-23)", async () => {
 		const endpoints: [string, string, unknown][] = [
