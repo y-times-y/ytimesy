@@ -140,6 +140,11 @@ it("retries a stop settlement instead of failing the turn if settlement errors",
 	}));
 	expect(await expireApiTurnLeases()).toBe(0);
 	expect((await turn())?.state).toBe("running");
+	// Never silent: a settlement that keeps failing must show in the logs.
+	expect(console.warn).toHaveBeenCalledWith(
+		"Lease sweep step failed; rolled back, tried again next tick.",
+		{ step: "stopped_settlement", message: "stop settlement failed" },
+	);
 	await expireApiTurnLeases();
 	expect((await turn())?.state).toBe("cancelled");
 });
@@ -159,6 +164,10 @@ it("continues lease recovery if stranded-turn reassignment fails", async () => {
 	}));
 	expect(await expireApiTurnLeases()).toBe(0);
 	expect((await turn())?.state).toBe("queued");
+	expect(console.warn).toHaveBeenCalledWith(
+		"Lease sweep step failed; rolled back, tried again next tick.",
+		{ step: "stranded_reassignment", message: "reassignment failed" },
+	);
 });
 
 it("allows a later sweep after a failed one", async () => {
