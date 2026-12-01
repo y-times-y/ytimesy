@@ -1,9 +1,13 @@
+import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
 import {
 	readBoundedRequestBody,
 	readBoundedRequestBytes,
 } from "../../domain/bounded-request-body";
+import { isClaudeCodeRevision } from "../../domain/claude-code-route";
+import { turnFailover } from "../../domain/model-failover";
+import type { SessionItem } from "../../domain/session-item";
 import {
 	issueTurnBoxGrant,
 	issueTurnBoxIdentity,
@@ -32,6 +36,7 @@ import {
 	reserveRequest,
 	TURN_BOX_API_PREFIX,
 	TURN_BOX_CLAIM_RECHECK_MS,
+	TURN_BOX_CLAUDE_MESSAGE_TAIL,
 	TURN_BOX_HANDOFF_HISTORY_BYTES,
 	TURN_BOX_MAX_BODY_BYTES,
 	TURN_BOX_MAX_HISTORY_BYTES,
@@ -87,8 +92,32 @@ export interface TurnBoxEdgeOps {
 	 * chat; null otherwise.
 	 */
 	loadOwned(grant: TurnBoxGrant): Promise<ApiTurn | null>;
-	/** loadOwned without the messages and items (a socket's renewal and progress). */
+	/**
+	 * loadOwned without the messages and items (a socket's renewal and
+	 * progress, every write): with `items_from`, the item its row names as the
+	 * turn's first, when the row is in the chat-items shape.
+	 */
 	loadOwnedIdentity?(grant: TurnBoxGrant): Promise<ApiTurn | null>;
+	/**
+	 * What the box is sent to run the turn: its own items (from `items_from`)
+	 * and its model messages, or the last `messageTail` of them (a Claude Code
+	 * turn). `notModified` when the row is still at `version`. Null when the
+	 * lease moved.
+	 */
+	history(
+		turn: ApiTurn,
+		input: { version?: string; messageTail?: number },
+	): Promise<
+		| { notModified: true; version: string }
+		| {
+				notModified: false;
+				version: string;
+				messages: ModelMessage[];
+				messagesFrom: number;
+				items: SessionItem[];
+		  }
+		| null
+	>;
 	renew(turn: ApiTurn): Promise<boolean>;
 	checkpoint(
 		turn: ApiTurn,
@@ -361,19 +390,29 @@ export async function routeTurnBoxEdge(
 					await deps.ops.releaseClaim(turn.id, leaseId).catch(() => undefined);
 				return new Response(null, { status: 204 });
 			}
-			// A chat whose history is near what a box may be sent runs in its
-			// object instead (which holds it already), never stranded on a box.
-			// A box claim counts the history in the database (history_bytes) and
-			// carries none of it; a claim that does carry it is measured here.
-			const historyBytes =
-				turn.history_bytes ??
-				JSON.stringify({ m: turn.messages ?? [], i: turn.items ?? [] }).length;
-			if (
-				deps.ops.handToObject &&
-				historyBytes > TURN_BOX_HANDOFF_HISTORY_BYTES
-			) {
-				console.info("Turn too long for a box; handed to its chat's object.", {
+			// A box is sent the turn's own items and, for a Claude Code turn, the
+			// last messages only (the history route), so the chat's size never
+			// keeps a turn off a box. Two cases still go to the chat's object,
+			// never stranded on a box:
+			// - a turn that is not Claude Code whose model messages (counted in
+			//   the database, history_bytes, with none of them carried by the
+			//   claim; a claim that does carry them is measured here) are near
+			//   what a box may be sent: the loop needs them whole;
+			// - a row still holding the whole transcript as an array (queued
+			//   before the chat-items shape): a box cannot write against it.
+			const historyBytes = isClaudeCodeRevision(turn.connection_revision)
+				? 0
+				: (turn.history_bytes ?? JSON.stringify(turn.messages ?? []).length);
+			const reason =
+				turn.items_whole === true
+					? "whole-items"
+					: historyBytes > TURN_BOX_HANDOFF_HISTORY_BYTES
+						? "long-messages"
+						: null;
+			if (reason && deps.ops.handToObject) {
+				console.info("Turn handed to its chat's object instead of a box.", {
 					turnId: turn.id,
+					reason,
 				});
 				await deps.ops.handToObject(turn).catch(() => undefined);
 				return new Response(null, { status: 204 });
@@ -479,15 +518,17 @@ export async function routeTurnBoxEdge(
 		// handler uses, all in the identity row:
 		//   renew, cancel          id, lease_id, user_id, session_id
 		//   reserve                (grant only)
-		//   checkpoint, progress   id, lease_id, user_id, session_id (the writers
-		//                          send what they write; planItemsWrite reads
-		//                          turn.items only for a row with items_from,
-		//                          which only the chat object's rows have)
+		//   checkpoint, progress   id, lease_id, user_id, session_id, items_from
+		//                          (the writers send what they write: the turn's
+		//                          own items from the row's items_from, which
+		//                          planItemsWrite splices into the chat)
 		//   finalize               the same plus model_id; a helper checker's
 		//                          report reads the final messages the box sends
 		//   port, vm routes        id, lease_id, user_id, session_id, settings
-		//   history                the whole row: its answer is the history
-		const light = path !== TURN_BOX_PATHS.history && deps.ops.loadOwnedIdentity;
+		//   history                the identity too: its answer is read by
+		//                          ops.history, which returns the turn's own
+		//                          items and (Claude Code) the last messages
+		const light = deps.ops.loadOwnedIdentity;
 		// A renewal and a port also check the box is not revoked: that read
 		// needs only the grant, so it goes beside the lease check (one database
 		// round trip less on every port call; answered after it, as before).
@@ -585,14 +626,29 @@ export async function routeTurnBoxEdge(
 		if (path === TURN_BOX_PATHS.history) {
 			const input = historyRequest.safeParse(body);
 			if (!input.success) return refuse("bad-request", 400);
-			const version = versionOf(turn);
-			if (input.data.version === version)
-				return json({ notModified: true, version });
+			// The turn's own items and the messages it needs (the last ones for a
+			// Claude Code turn); the chat's megabytes stay in the database.
+			// A row that holds the whole transcript (no items_from) cannot be
+			// served: the box would have nothing to write against.
+			if (!turn.items_from) return refuse("not-served", 501);
+			const effective = turnFailover(turn.failover)?.route;
+			const claude = isClaudeCodeRevision(
+				effective ? effective.connectionRevision : turn.connection_revision,
+			);
+			const found = await deps.ops.history(turn, {
+				version: input.data.version,
+				...(claude ? { messageTail: TURN_BOX_CLAUDE_MESSAGE_TAIL } : {}),
+			});
+			if (!found) return refuse("lease-lost", 409);
+			if (found.notModified)
+				return json({ notModified: true, version: found.version });
 			const text = JSON.stringify({
 				notModified: false,
-				version,
-				messages: turn.messages ?? [],
-				items: turn.items ?? [],
+				version: found.version,
+				messages: found.messages,
+				messagesFrom: found.messagesFrom,
+				itemsFrom: turn.items_from,
+				items: found.items,
 			});
 			if (text.length > TURN_BOX_MAX_HISTORY_BYTES)
 				return refuse("too-large", 413);
@@ -627,10 +683,22 @@ export async function routeTurnBoxEdge(
 			(await deps.ops.cancelRequested(turn))
 				? json({ ok: false, reason: "cancelled" }, 409)
 				: json({ ok: false, reason: "lease-lost" }, 409);
+		// A write carries only the turn's own items, starting at the item its row
+		// names (`from`): the edge splices them into the chat at that item
+		// (planItemsWrite). Anything else would replace the chat with a slice, so
+		// it is refused before any write.
+		const ownItems = (data: {
+			from: string;
+			items: readonly { id?: unknown }[];
+		}) =>
+			!!turn.items_from &&
+			data.from === turn.items_from &&
+			data.items[0]?.id === data.from;
 		try {
 			if (path === TURN_BOX_PATHS.checkpoint) {
 				const input = checkpointRequest.safeParse(body);
-				if (!input.success) return refuse("bad-request", 400);
+				if (!input.success || !ownItems(input.data))
+					return refuse("bad-request", 400);
 				await deps.ops.checkpoint(turn, input.data);
 				// A checkpoint is proof of life: it renews the lease too (one more
 				// statement at the edge, no Worker request), so the box skips its
@@ -640,12 +708,14 @@ export async function routeTurnBoxEdge(
 			}
 			if (path === TURN_BOX_PATHS.progress) {
 				const input = progressRequest.safeParse(body);
-				if (!input.success) return refuse("bad-request", 400);
+				if (!input.success || !ownItems(input.data))
+					return refuse("bad-request", 400);
 				await deps.ops.progress(turn, input.data.items);
 				return json({ ok: true });
 			}
 			const input = finalizeRequest.safeParse(body);
-			if (!input.success) return refuse("bad-request", 400);
+			if (!input.success || !ownItems(input.data))
+				return refuse("bad-request", 400);
 			const state = await deps.ops.finalize(turn, input.data);
 			if (state !== null) await releaseTurnBoxVmIdentity(deps.vm, turn);
 			return state === null

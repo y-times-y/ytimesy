@@ -77,8 +77,13 @@ export interface TurnBoxVmOps {
 		vm: string,
 		facts: { toolsRunning: number; quietSince: number },
 	): Promise<"paused" | "skipped" | "overtaken">;
-	/** YTIMESY_CLAUDE_BOX_TOOLS_SECRETS === "1" (read per call). */
-	allowRuntimeSecrets(): boolean;
+	/**
+	 * Writes the chat's project secrets file (env file, runtime names) onto the
+	 * VM with the account-key machines, as the Durable Object's step does. The
+	 * values never leave the edge; the box asks for the write and learns
+	 * nothing.
+	 */
+	writeSecrets(turn: ApiTurn, vm: string): Promise<void>;
 }
 
 /** What the vm routes need of the stage-1 deps (a subset of TurnBoxEdgeDeps). */
@@ -233,15 +238,20 @@ async function ensure(
 	const { vm } = deps;
 	timing.mark("checked");
 	// Runtime secrets: the box's VM token could read them (the identity runs
-	// as the Linux user that owns the env file), so tools stay off the box
-	// unless the owner allows it, as for the Claude runner. Admission is read
-	// beside it (neither changes anything) and applied after it, as before.
+	// as the Linux user that owns the env file), so the box never holds a
+	// value: the edge writes the project's secrets file onto the VM below,
+	// the identity is minted only when the VM can redact its own output
+	// (`redactOnVm`, probed in grantClaudeBoxTools), and the box's commands
+	// pass vmRedactedCommand. Admission is read beside it (neither changes
+	// anything) and applied after it, as before.
 	const [secrets, admitted] = await Promise.all([
 		vm.hasRuntimeSecrets(turn),
 		vm.admit(turn),
 	]);
-	// A turn a box cannot run safely here goes to its chat's object, which
-	// redacts at the edge: the box hears its lease is gone and lets go.
+	// A VM that cannot redact (no python3, an unreadable env file) cannot serve
+	// a box: the turn goes to its chat's object, which redacts at the edge, and
+	// the box hears its lease is gone and lets go. This is the one case that
+	// still hands a turn to an object.
 	const handOff = async (reason: string) => {
 		if (!deps.ops.handToObject || !turn.lease_id) return null;
 		console.info("Turn handed from a box to its chat's object.", {
@@ -251,8 +261,6 @@ async function ensure(
 		await deps.ops.handToObject(turn);
 		return refuse("lease-lost", 409);
 	};
-	if (secrets && !vm.allowRuntimeSecrets())
-		return (await handOff("secrets")) ?? refuse("secrets", 403);
 	timing.mark("admitted");
 	if (!admitted.ok)
 		return refuse("admission", 429, {
@@ -296,7 +304,9 @@ async function ensure(
 			onPhase: timing.mark,
 			onRunning: (running) => {
 				timing.mark("running");
-				early ??= grantFor(running);
+				// With runtime secrets the identity waits for the secrets file: a
+				// fresh VM has none yet, so its redaction probe would fail.
+				if (!secrets) early ??= grantFor(running);
 			},
 		});
 	} catch (error) {
@@ -306,6 +316,10 @@ async function ensure(
 		throw error;
 	}
 	timing.mark("prepared");
+	// The project's secrets file goes onto the VM before the redaction probe
+	// (so a fresh VM's first turn is redactable too). A failed write is a failed
+	// ensure (503), never a turn run without its secrets file or unredacted.
+	if (secrets) await vm.writeSecrets(turn, vmId);
 	let decided = await (early ?? grantFor(vmId));
 	// The VM was replaced after it first ran: the grant is for the new one.
 	if (decided.vm !== vmId) decided = await grantFor(vmId);

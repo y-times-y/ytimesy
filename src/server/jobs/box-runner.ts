@@ -160,6 +160,9 @@ export function turnFromSession(
 		state: "running",
 		messages: history.messages,
 		items: history.items,
+		// The turn runs on its own items (the chat's earlier ones stay at the
+		// edge), as in a chat's Durable Object.
+		...(session.itemsFrom ? { items_from: session.itemsFrom } : {}),
 		lease_id: turn.lease_id,
 		settings: turn.settings,
 		failover: turn.failover,
