@@ -31,6 +31,7 @@ import {
 	assertEc2TrialUsersExist,
 	assertProductionRoutes,
 	ec2TrialUserIds,
+	localChatSettings,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
 } from "./production-settings";
@@ -297,6 +298,8 @@ secrets.YTIMESY_GIT_PROXY_SECRET = secrets.GIT_PROXY_SECRET;
 secrets.YTIMESY_REALTIME_URL = secrets.YTIMESY_GIT_PROXY_URL;
 Object.assign(secrets, productionRuntimeSettings(process.env));
 Object.assign(secrets, productionAnalyticsSettings(process.env));
+// Local chats (desktop): off unless YTIMESY_LOCAL_DEVICES is set; both Workers.
+Object.assign(secrets, localChatSettings(process.env));
 for (const name of [
 	"GOOGLE_CLIENT_ID",
 	"GOOGLE_CLIENT_SECRET",

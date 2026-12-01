@@ -10,7 +10,7 @@
  * project-environment.ts (edge), turnstile.ts, background-job-dispatch.ts,
  * git-proxy-transfer.ts and realtime-delivery.ts (web).
  */
-import { createHmac } from "node:crypto";
+import { createHmac, createPrivateKey, createPublicKey } from "node:crypto";
 
 export type ProductionWorker = "web" | "edge";
 type Settings = Readonly<Record<string, string | undefined>>;
@@ -49,6 +49,40 @@ const productionOrigin: Check = (value) => {
 		return "must be a bare origin (no path, query or credentials)";
 	return null;
 };
+
+/** Local chats are on for anyone when YTIMESY_LOCAL_DEVICES is non-empty. */
+const localChatsOn = (settings: Settings) =>
+	Boolean(settings.YTIMESY_LOCAL_DEVICES?.trim());
+
+/**
+ * Why the edge's box keys are not a valid pair, or null: the private key is
+ * Ed25519 PKCS#8 base64 and the public key its raw 32 bytes base64
+ * (generateTurnBoxKeyPair). Never includes a key value.
+ */
+export function turnBoxKeyPairProblem(
+	privateKey: string,
+	publicKey: string,
+): string | null {
+	let derived: string | undefined;
+	try {
+		const key = createPrivateKey({
+			key: Buffer.from(privateKey, "base64"),
+			format: "der",
+			type: "pkcs8",
+		});
+		if (key.asymmetricKeyType !== "ed25519")
+			return "TURN_BOX_EDGE_PRIVATE_KEY is not an Ed25519 key";
+		derived = createPublicKey(key).export({ format: "jwk" }).x;
+	} catch {
+		return "TURN_BOX_EDGE_PRIVATE_KEY is not a PKCS#8 base64 key (scripts/turn-box-keys.ts makes a pair)";
+	}
+	const raw = Buffer.from(publicKey, "base64");
+	if (raw.length !== 32)
+		return "TURN_BOX_EDGE_PUBLIC_KEY is not 32 raw bytes in base64";
+	if (!derived || Buffer.from(derived, "base64url").compare(raw) !== 0)
+		return "TURN_BOX_EDGE_PUBLIC_KEY does not belong to TURN_BOX_EDGE_PRIVATE_KEY";
+	return null;
+}
 
 /** src/server/config.ts refuses anything else, and the edge has no Hyperdrive bypass. */
 const databaseUrl: Check = (value) => {
@@ -202,6 +236,16 @@ export const PRODUCTION_RULES: readonly Rule[] = [
 		workers: WEB,
 		when: (settings) => settings.YTIMESY_PR_REPAIR_ENABLED === "1",
 	},
+	// Local chats: on when YTIMESY_LOCAL_DEVICES is set; both Workers then need
+	// the box key pair (checked as a pair below). Unset: nothing is required.
+	{ name: "TURN_BOX_EDGE_PRIVATE_KEY", workers: BOTH, when: localChatsOn },
+	{ name: "TURN_BOX_EDGE_PUBLIC_KEY", workers: BOTH, when: localChatsOn },
+	{
+		name: "YTIMESY_DEVICE_EDGE_URL",
+		workers: WEB,
+		when: (settings) => Boolean(settings.YTIMESY_DEVICE_EDGE_URL?.trim()),
+		check: productionOrigin,
+	},
 	{
 		name: "GOOGLE_CLIENT_SECRET",
 		workers: BOTH,
@@ -287,6 +331,13 @@ export function productionPreflightProblems(input: PreflightInput): string[] {
 			const problem = rule.check?.(value, settings);
 			if (problem) problems.push(`${worker}: ${rule.name} ${problem}`);
 		}
+		const boxPrivate = settings.TURN_BOX_EDGE_PRIVATE_KEY?.trim();
+		const boxPublic = settings.TURN_BOX_EDGE_PUBLIC_KEY?.trim();
+		if (localChatsOn(settings) && boxPrivate && boxPublic) {
+			const pairProblem = turnBoxKeyPairProblem(boxPrivate, boxPublic);
+			if (pairProblem)
+				problems.push(`${worker}: local chats are on but ${pairProblem}`);
+		}
 		for (const name of HAND_SET_SECRETS)
 			if (!input.deployed[worker].includes(name) && !settings[name])
 				problems.push(
@@ -335,6 +386,9 @@ export function productionPreflightProblems(input: PreflightInput): string[] {
 			"YTIMESY_GIT_PROXY_SECRET",
 			"YTIMESY_REALTIME_URL",
 			"YTIMESY_REALTIME_SECRET",
+			"YTIMESY_LOCAL_DEVICES",
+			"TURN_BOX_EDGE_PRIVATE_KEY",
+			"TURN_BOX_EDGE_PUBLIC_KEY",
 			"BETTER_AUTH_SECRET",
 			"YTIMESY_SECRETS_KEY",
 			"APP_URL",

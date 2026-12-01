@@ -199,8 +199,13 @@ The ordered plan, rollout stages and checks are in
 4. Optional `YTIMESY_DEVICE_EDGE_URL`; defaults to `https://edge.ytimesy.com`
    when `APP_URL` is ytimesy.com.
 
-`scripts/deploy-production.ts` does not forward items 2 and 3 today, so they
-must be set another way (see the checklist, B1).
+`scripts/deploy-production.ts` forwards items 2 to 4 from `.secrets/production.env`
+to both Workers as secret bindings (only names that are set; unset
+`YTIMESY_LOCAL_DEVICES` leaves the feature off). With it set, the preflight
+requires both keys to be a valid Ed25519 pair (`scripts/turn-box-keys.ts` makes
+one). Set them in the env file, not with `wrangler secret put`: whether a
+hand-set secret survives the Alchemy upload is not verified, and a value in the
+env file overwrites it anyway. See the checklist, B1.
 
 ## Testing
 
