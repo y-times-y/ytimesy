@@ -542,7 +542,7 @@ if (values.ui) {
 	await probe.close();
 	const state = (paired: boolean) => ({
 		paired,
-		deviceId: paired ? "d1" : null,
+		deviceId: paired ? "5b1f6c1e-2c53-4a8e-9b6d-0d5d7f3a1c11" : null,
 		expiresAt: paired ? Date.now() + 86_400_000 : null,
 		runner: paired ? "running" : "off",
 		running: 0,
@@ -615,6 +615,100 @@ if (values.ui) {
 		paired: true,
 		dismissPrivacy: true,
 	});
+	// Static pages the app shows itself (no web app behind them).
+	const staticPage = async (name: string, file: string, query: string) => {
+		for (const [label, viewport] of sizes) {
+			const context = await browser.newContext({ viewport });
+			const page = await context.newPage();
+			await page.goto(`file://${join(desktop, "src", file)}?${query}`);
+			await delay(600);
+			await page.screenshot({ path: join(shots, `ui-${name}-${label}.png`) });
+			console.log(`shot ui-${name}-${label}`);
+			await context.close();
+		}
+	};
+	const target = encodeURIComponent(origin);
+	await staticPage(
+		"signin-wait",
+		"sign-in-wait.html",
+		`provider=github&start=${target}&back=${target}`,
+	);
+	await staticPage(
+		"signin-failed",
+		"sign-in-wait.html",
+		`provider=google&error=timeout&back=${target}`,
+	);
+	await staticPage("offline", "offline.html", `target=${target}&retryMs=8000`);
+	// A long computer name and folder path, and the new chat's pickers.
+	const { database } = await import("../src/server/adapters/database");
+	const owner = (
+		await database().query<{ userId: string }>(
+			`select "userId" from auth_session limit 1`,
+		)
+	).rows[0]?.userId;
+	const longName = "Het's MacBook Pro with a very long computer name (work)";
+	const longPath =
+		"/Users/het/Documents/Projects/client-work/2026/very-long-folder-name-for-the-marketing-site-redesign";
+	if (owner)
+		await database().query(
+			`insert into local_device(id,user_id,name,platform,last_seen_at,capabilities) values
+			 (gen_random_uuid(),$1,$2,'darwin',now(),$3::jsonb),
+			 (gen_random_uuid(),$1,'Old desktop','win32',now()-interval '1 hour',$3::jsonb)`,
+			[
+				owner,
+				longName,
+				JSON.stringify({
+					providers: ["openai"],
+					folders: [{ name: "site", path: longPath }],
+				}),
+			],
+		);
+	for (const [label, viewport] of sizes) {
+		const context = await browser.newContext({ viewport, userAgent });
+		await context.addCookies([
+			{ name: "better-auth.session_token", value: cookie, url: origin },
+		]);
+		await context.addInitScript(
+			bridge(true).replace('"/Users/me/code/site"', JSON.stringify(longPath)),
+		);
+		const page = await context.newPage();
+		await page.goto(origin);
+		await delay(6000);
+		await page
+			.getByRole("button", { name: "Continue" })
+			.click({ timeout: 3000 })
+			.catch(() => undefined);
+		await delay(500);
+		await page.keyboard.press("Meta+Shift+O");
+		await delay(2500);
+		const snap = async (name: string) => {
+			await page.screenshot({ path: join(shots, `ui-${name}-${label}.png`) });
+			console.log(`shot ui-${name}-${label}`);
+		};
+		await snap("newchat-composer");
+		const where = page.locator("[data-kind=where-it-runs]");
+		if (await where.count()) {
+			await where.getByRole("button").first().click().catch(() => undefined);
+			await delay(600);
+			await snap("where-it-runs-open");
+			await page.keyboard.press("Escape");
+		}
+		// Send a message, to reach the model card if a send can be blocked.
+		const box = page.getByPlaceholder("What would you like to work on?");
+		if (await box.count()) {
+			await box.fill("fix the login bug");
+			await box.press("Enter");
+			await delay(2500);
+			await snap("send-blocked");
+		}
+		await page.goto(`${origin}/?settings=computer`);
+		await delay(5000);
+		await snap("settings-long-path");
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("Tab");
+		await snap("settings-focus");
+		await context.close();
+	}
 	await browser.close();
 	server?.kill();
 	process.exit(0);
