@@ -10,6 +10,7 @@ import {
 import {
 	desktopSignIn,
 	parseStartQuery,
+	pendingCookieValue,
 	readPendingCookie,
 	startDesktopSignIn,
 } from "./desktop-sign-in";
@@ -17,6 +18,7 @@ import {
 vi.mock("../adapters/database", () => ({ database: () => ({}) }));
 
 const appUrl = "http://localhost:3000";
+const SECRET = "test-secret-with-at-least-32-characters-long";
 const PORT = 53_682;
 
 function testAuth() {
@@ -28,7 +30,7 @@ function testAuth() {
 			verification: [],
 		}),
 		baseURL: appUrl,
-		secret: "test-secret-with-at-least-32-characters-long",
+		secret: SECRET,
 		emailAndPassword: { enabled: true },
 		socialProviders: {
 			github: { clientId: "client", clientSecret: "secret" },
@@ -101,6 +103,7 @@ describe("signing in to the desktop app in the browser", () => {
 			new Request(start),
 			appUrl,
 			(input) => auth.api.signInSocial(input),
+			SECRET,
 		);
 		expect(response.status).toBe(302);
 		const location = new URL(response.headers.get("location") ?? "");
@@ -112,7 +115,7 @@ describe("signing in to the desktop app in the browser", () => {
 		const cookies = cookiesOf(response);
 		// Better Auth's own state cookie, and the app's challenge.
 		expect(cookies.some((c) => c.includes("state"))).toBe(true);
-		const pending = readPendingCookie(cookies.join("; "));
+		const pending = await readPendingCookie(cookies.join("; "), SECRET);
 		expect(pending).toEqual({
 			challenge,
 			port: PORT,
@@ -128,6 +131,7 @@ describe("signing in to the desktop app in the browser", () => {
 			async () => {
 				throw new Error("Provider not found");
 			},
+			SECRET,
 		);
 		expect(response.status).toBe(503);
 		expect(await response.text()).toContain("not available");
@@ -141,6 +145,7 @@ describe("signing in to the desktop app in the browser", () => {
 			new Request(start),
 			appUrl,
 			(input) => auth.api.signInSocial(input),
+			SECRET,
 		);
 		const pending = cookiesOf(started).find((c) =>
 			c.startsWith("ytimesy_desktop_sign_in="),
@@ -195,8 +200,9 @@ describe("signing in to the desktop app in the browser", () => {
 		const auth = testAuth();
 		const browser = await browserSession(auth);
 		const { challenge } = await appStarts();
-		const pending = `ytimesy_desktop_sign_in=${encodeURIComponent(
-			JSON.stringify({ challenge, port: PORT, returnTo: "/" }),
+		const pending = `ytimesy_desktop_sign_in=${await pendingCookieValue(
+			{ challenge, port: PORT, returnTo: "/" },
+			SECRET,
 		)}`;
 		const finished = await finishInBrowser(auth, `${browser}; ${pending}`);
 		const code =
@@ -224,8 +230,9 @@ describe("signing in to the desktop app in the browser", () => {
 	it("tells the app when the browser's sign-in failed, and a stale page when nothing is pending", async () => {
 		const auth = testAuth();
 		const { challenge } = await appStarts();
-		const pending = `ytimesy_desktop_sign_in=${encodeURIComponent(
-			JSON.stringify({ challenge, port: PORT, returnTo: "/" }),
+		const pending = `ytimesy_desktop_sign_in=${await pendingCookieValue(
+			{ challenge, port: PORT, returnTo: "/" },
+			SECRET,
 		)}`;
 		const failed = await finishInBrowser(auth, pending, "?failed=1");
 		const loopback = new URL(failed.headers.get("location") ?? "");
@@ -241,6 +248,38 @@ describe("signing in to the desktop app in the browser", () => {
 		const stale = await finishInBrowser(auth, "");
 		expect(stale.status).toBe(400);
 		expect(await stale.text()).toContain("This sign-in has expired");
+	});
+
+	it("refuses a pending cookie that is unsigned, altered, signed with another key or too old", async () => {
+		const { challenge } = await appStarts();
+		const pending = { challenge, port: PORT, returnTo: "/" };
+		const now = 1_000_000;
+		const read = (value: string, at = now, secret = SECRET) =>
+			readPendingCookie(`ytimesy_desktop_sign_in=${value}`, secret, at);
+		const signed = await pendingCookieValue(pending, SECRET, now);
+		expect(await read(signed)).toEqual(pending);
+		// The old plain JSON form, as another tab or a sibling subdomain could set it.
+		expect(await read(encodeURIComponent(JSON.stringify(pending)))).toBeNull();
+		// Another port under the same signature.
+		const [payload, signature] = signed.split(".");
+		const other = Buffer.from(
+			JSON.stringify({ ...pending, port: PORT + 1, exp: now + 60_000 }),
+		).toString("base64url");
+		expect(await read(`${other}.${signature}`)).toBeNull();
+		expect(await read(`${payload}.${"A".repeat(43)}`)).toBeNull();
+		expect(await read(`${payload}`)).toBeNull();
+		// Another server's key.
+		expect(
+			await read(
+				await pendingCookieValue(
+					pending,
+					"another-secret-of-32-characters-xx",
+					now,
+				),
+			),
+		).toBeNull();
+		// Past its ten minutes.
+		expect(await read(signed, now + 11 * 60_000)).toBeNull();
 	});
 
 	it("refuses unusable start links", () => {
