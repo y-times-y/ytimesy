@@ -6,6 +6,7 @@ import {
 	assertProductionBuildAnalytics,
 	assertProductionRoutes,
 	ec2TrialUserIds,
+	localChatSettings,
 	PRODUCTION_RETENTION_ENROLL_AFTER,
 	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
@@ -256,7 +257,9 @@ it("refuses an EC2 trial naming a user id production does not have (a developmen
 	}
 	expect(message).toMatch(/names 1 user id\(s\) that production does not have/);
 	// It names the setting to fix, so a thread holding the development id knows what to change.
-	expect(message).toMatch(/project secrets YTIMESY_EC2_WORKSPACE_USERS and YTIMESY_EC2_PREFER_USERS/);
+	expect(message).toMatch(
+		/project secrets YTIMESY_EC2_WORKSPACE_USERS and YTIMESY_EC2_PREFER_USERS/,
+	);
 	expect(message).not.toContain("dev-owner");
 	expect(() =>
 		assertEc2TrialUsersExist(
@@ -272,4 +275,58 @@ it("refuses an EC2 trial naming a user id production does not have (a developmen
 	expect(() =>
 		assertEc2TrialUsersExist({ YTIMESY_EC2_WORKSPACE_USERS: "*" }, new Set()),
 	).not.toThrow();
+});
+
+it("forwards no local chat setting when none is set (the feature stays off)", () => {
+	expect(localChatSettings({})).toEqual({});
+	expect(
+		localChatSettings({
+			YTIMESY_LOCAL_DEVICES: "  ",
+			TURN_BOX_EDGE_PUBLIC_KEY: "",
+		}),
+	).toEqual({});
+});
+
+it("forwards YTIMESY_LOCAL_DEVICES as '*' or a user list, trimmed", () => {
+	expect(localChatSettings({ YTIMESY_LOCAL_DEVICES: "*" })).toEqual({
+		YTIMESY_LOCAL_DEVICES: "*",
+	});
+	expect(
+		localChatSettings({ YTIMESY_LOCAL_DEVICES: " user-a,user-b \n" }),
+	).toEqual({ YTIMESY_LOCAL_DEVICES: "user-a,user-b" });
+});
+
+it("forwards the box keys and the device edge URL only when given", () => {
+	expect(
+		localChatSettings({
+			YTIMESY_LOCAL_DEVICES: "*",
+			TURN_BOX_EDGE_PRIVATE_KEY: "priv",
+			TURN_BOX_EDGE_PUBLIC_KEY: "pub",
+			UNRELATED: "x",
+		}),
+	).toEqual({
+		YTIMESY_LOCAL_DEVICES: "*",
+		TURN_BOX_EDGE_PRIVATE_KEY: "priv",
+		TURN_BOX_EDGE_PUBLIC_KEY: "pub",
+	});
+	expect(
+		localChatSettings({ YTIMESY_DEVICE_EDGE_URL: "https://edge.ytimesy.com" }),
+	).toEqual({ YTIMESY_DEVICE_EDGE_URL: "https://edge.ytimesy.com" });
+});
+
+it("carries the local chat secrets only in the deploy's secrets upload, never vars", () => {
+	const env = {
+		YTIMESY_LOCAL_DEVICES: "*",
+		TURN_BOX_EDGE_PRIVATE_KEY: "priv",
+		TURN_BOX_EDGE_PUBLIC_KEY: "pub",
+	};
+	const runtime = productionRuntimeSettings(env);
+	for (const name of Object.keys(env)) {
+		expect(runtime).not.toHaveProperty(name);
+		expect(PROJECT_FORWARDED_SETTINGS as readonly string[]).not.toContain(name);
+	}
+	const deploy = readFileSync("scripts/deploy-production.ts", "utf8");
+	expect(deploy).toContain(
+		"Object.assign(secrets, localChatSettings(process.env))",
+	);
 });
