@@ -72,7 +72,12 @@ import {
 	composerComputers,
 	whereItRunsView,
 } from "#/domain/local-capabilities";
-import { composerModelPlaces, parseLocalRouteId } from "#/domain/local-route";
+import {
+	composerChatRanLocally,
+	composerModelPlaces,
+	modelAfterMoveToCloud,
+	parseLocalRouteId,
+} from "#/domain/local-route";
 import {
 	type IncomingAttachment,
 	safeAttachmentName,
@@ -509,18 +514,21 @@ export function SessionLauncher({
 	// Local chats (docs/local-execution.md): this computer's models, offered
 	// beside the cloud's to a new chat and alone to a chat that runs here.
 	const localChats = useLocalChats();
-	const ranLocally = Boolean(
-		session.agentSessionId &&
-			session.listedModelId &&
-			parseLocalRouteId(session.listedModelId),
-	);
-	const placement = useChatPlacement(session.agentSessionId, ranLocally);
-	// A chat on a computer is private: replay stops and error text is withheld.
-	useLocalChatPrivate(ranLocally || placement.data?.place === "device");
+	const [modelId, setModelId] = useState(session.listedModelId);
 	// The app opens a chat before its first message: "new" is no message yet.
 	const newChat =
 		!session.agentSessionId ||
 		!session.items.some((item) => item.kind === "userMessage");
+	const ranLocally =
+		Boolean(session.agentSessionId) &&
+		composerChatRanLocally({
+			listedModelId: session.listedModelId || null,
+			selectedModelId: modelId,
+			newChat,
+		});
+	const placement = useChatPlacement(session.agentSessionId, ranLocally);
+	// A chat on a computer is private: replay stops and error text is withheld.
+	useLocalChatPrivate(ranLocally || placement.data?.place === "device");
 	// Where a new chat may run: Cloud or a paired computer (this one read from
 	// the app, the others as they last reported; any browser sees them).
 	const computersQuery = useComputers(variant !== "side");
@@ -896,7 +904,6 @@ export function SessionLauncher({
 					})
 				: [],
 	});
-	const [modelId, setModelId] = useState(session.listedModelId);
 	// Typing copies the new chat's cloud machine ahead (billed while it runs):
 	// not for a chat that runs on a computer, which never uses it.
 	const runsOnComputer = Boolean(target && parseLocalRouteId(modelId));
@@ -1873,12 +1880,18 @@ export function SessionLauncher({
 							computers.find((c) => c.id === chatDeviceId && !c.here)?.name
 						}
 						// Its next turn runs in the cloud: on a cloud model.
+						// With no cloud model connected it is empty, and the composer
+						// asks to choose one instead of sending on a local model.
 						onMoved={() => {
-							const cloud = preferredSessionModelId(cloudModels, {
-								lastUsedId: lastModelByHarness.api,
-							});
+							const cloud = modelAfterMoveToCloud(
+								cloudModels,
+								lastModelByHarness.api,
+								(listed) => preferredSessionModelId(listed),
+							);
+							if (harnessId !== "api") onHarnessIdChange("api");
 							setModelId(cloud);
-							if (cloud) writeComposerChoice({ harnessId, modelId: cloud });
+							if (cloud) writeComposerChoice({ harnessId: "api", modelId: cloud });
+							return cloud !== "";
 						}}
 					/>
 				) : null}

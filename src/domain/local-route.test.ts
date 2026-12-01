@@ -1,18 +1,97 @@
 import { describe, expect, it } from "vitest";
 import { composerSendIsEnabled } from "./harness-access";
 import {
+	composerChatRanLocally,
 	composerModelPlaces,
 	isLocalRevision,
 	localConnection,
 	localConnectionId,
 	localModelOptions,
+	localModelSendRefusal,
 	localRevision,
 	localRouteId,
+	modelAfterMoveToCloud,
 	parseLocalConnectionId,
 	parseLocalRevision,
 	parseLocalRouteId,
 } from "./local-route";
 import { harnessForModelId } from "./model-harness";
+
+describe("a local chat's composer after its first send and after Move to cloud", () => {
+	const local = "local/claude-code/claude-opus-5-5";
+	const cloud = (id: string) => ({ id });
+	const first = (models: readonly { id: string }[]) => models[0]?.id ?? "";
+	it("stays a local chat once it has messages, before its place is read back", () => {
+		expect(
+			composerChatRanLocally({
+				listedModelId: null,
+				selectedModelId: local,
+				newChat: false,
+			}),
+		).toBe(true);
+		expect(
+			composerChatRanLocally({
+				listedModelId: null,
+				selectedModelId: local,
+				newChat: true,
+			}),
+		).toBe(false);
+		expect(
+			composerChatRanLocally({
+				listedModelId: null,
+				selectedModelId: "api/x",
+				newChat: false,
+			}),
+		).toBe(false);
+	});
+	it("a cloud chat lists no local models, a local chat no cloud ones", () => {
+		expect(
+			composerModelPlaces({
+				localReady: true,
+				listedModelId: "api/x",
+				newChat: false,
+				chatPlace: "cloud",
+			}),
+		).toMatchObject({ cloud: true, local: false });
+		expect(
+			composerModelPlaces({
+				localReady: true,
+				listedModelId: local,
+				newChat: false,
+				chatPlace: "cloud",
+			}),
+		).toMatchObject({ cloud: true, local: false });
+		expect(
+			composerModelPlaces({
+				localReady: true,
+				listedModelId: local,
+				newChat: false,
+				chatPlace: "device",
+			}),
+		).toMatchObject({ cloud: false, local: true });
+	});
+	it("moving picks the last cloud model, else the preferred, else none", () => {
+		expect(modelAfterMoveToCloud([cloud("a"), cloud("b")], "b", first)).toBe(
+			"b",
+		);
+		expect(modelAfterMoveToCloud([cloud("a"), cloud("b")], local, first)).toBe(
+			"a",
+		);
+		expect(modelAfterMoveToCloud([], local, first)).toBe("");
+		expect(modelAfterMoveToCloud([cloud(local)], local, first)).toBe("");
+	});
+	it("the server refuses a local model on a cloud chat, with a clear message", () => {
+		expect(
+			localModelSendRefusal({ place: "cloud", namesPlace: false }),
+		).toMatch(/runs in the cloud.*cloud model/);
+		expect(localModelSendRefusal({ place: "device", namesPlace: false })).toBe(
+			null,
+		);
+		expect(localModelSendRefusal({ place: "cloud", namesPlace: true })).toBe(
+			null,
+		);
+	});
+});
 
 it("round-trips routes, revisions and connection ids", () => {
 	const id = localRouteId("anthropic", "claude-sonnet-5-5");
