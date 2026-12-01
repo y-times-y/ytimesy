@@ -1,0 +1,305 @@
+import { Effect } from "effect";
+import { childTaskEventQueueText } from "../../domain/child-task-activity";
+import { wakeMessageId } from "../../domain/pull-request-wake";
+import {
+	type CrewRow,
+	parseCrewNote,
+	parseCrewWaitingHint,
+} from "../../domain/y-squared-crew";
+import {
+	parseScheduleCreate,
+	parseSettingsPatch,
+	scheduleInput,
+} from "../../domain/y-squared-proactive";
+import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
+import { hasActiveApiTurn } from "../adapters/api-turns";
+import { withBackgroundJobDispatcher } from "../adapters/background-job-dispatch";
+import { readThreadProgress } from "../adapters/crew-facts";
+import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
+import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
+import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
+import { poolQuery } from "../adapters/pg-transaction";
+import {
+	removePendingServerPeerMessage,
+	serverPeerMessageAccepted,
+	stageServerPeerMessage,
+} from "../adapters/server-peer-inbox";
+import type {
+	YSquaredCrewClient,
+	YSquaredScheduleResult,
+} from "../adapters/y-squared-crew-client";
+import { sendComposerMessage } from "../services/queued-user-messages";
+import { deliverY2Wake } from "../services/y-wake-delivery";
+import { yWakeGate } from "../services/y-wake-gate";
+import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
+import { runCrewAlarm } from "./crew-alarm";
+import { inEdgeScope } from "./edge-database-scope";
+import type { EdgeExecutorEnvironment } from "./environment";
+import { crewRead, crewTransaction } from "./y-squared-crew-pg";
+
+/**
+ * The Super agent's crew without a Durable Object (it was one object per
+ * project, billed for wall time): every operation is a short Postgres
+ * transaction under the project's lock (y-squared-crew-pg.ts), and the old
+ * alarm is the wake row's `alarm_at`, run by the request that set it when it
+ * is due at once and by the edge's minute cron otherwise.
+ */
+
+/** A wake due within this long of now runs in the request that set it. */
+const RUN_NOW_WITHIN_MS = 1_000;
+/** The cron's run keeps looking again (a held wake rechecks every 5 s) for this long. */
+const CRON_LOOP_MS = 25_000;
+
+/** A thread's turn started or settled (from its chat object). */
+export async function noteCrewThread(
+	env: EdgeExecutorEnvironment,
+	raw: unknown,
+) {
+	const note = parseCrewNote(raw);
+	if (!note) return;
+	await inEdgeScope(env, async () => {
+		const { alarmAt } = await crewTransaction(note.projectId, (crew) =>
+			crew.noteThread(note, Date.now()),
+		);
+		if (alarmAt !== null && alarmAt <= Date.now() + RUN_NOW_WITHIN_MS)
+			await runCrewDue(env, note.projectId, 0);
+	});
+}
+
+/** One project's crew as Y²'s tools and the settings call it. */
+export function crewClientFor(
+	env: EdgeExecutorEnvironment,
+	projectId: string,
+): YSquaredCrewClient {
+	return {
+		list: () =>
+			inEdgeScope(env, () => crewRead(projectId, (crew) => crew.list())),
+		thread: (sessionId) =>
+			inEdgeScope(env, () =>
+				crewRead(projectId, (crew) => crew.thread(sessionId)),
+			),
+		reconcile: (rows: readonly CrewRow[]) =>
+			inEdgeScope(env, async () => {
+				await crewTransaction(projectId, (crew) => crew.reconcile(rows));
+			}),
+		noteWaiting: (hint) =>
+			inEdgeScope(env, async () => {
+				const parsed = parseCrewWaitingHint(hint);
+				if (!parsed) return;
+				await crewTransaction(projectId, (crew) =>
+					crew.noteWaiting(parsed, Date.now()),
+				);
+			}),
+		noteY2Sent: (sessionId) =>
+			inEdgeScope(env, async () => {
+				await crewTransaction(projectId, (crew) =>
+					crew.noteY2Sent(
+						typeof sessionId === "string" ? sessionId.slice(0, 64) : null,
+						Date.now(),
+					),
+				);
+			}),
+		schedule: (raw, target) =>
+			inEdgeScope(env, () => scheduleFor(projectId, raw, target)),
+		proactive: () =>
+			inEdgeScope(env, () =>
+				crewRead(projectId, (crew) => crew.proactiveStatus(Date.now())),
+			),
+		saveSettings: (patch) =>
+			inEdgeScope(env, () =>
+				crewTransaction(projectId, async (crew) => {
+					const { settings } = await crew.saveSettings(
+						parseSettingsPatch(patch),
+						Date.now(),
+					);
+					return settings;
+				}),
+			),
+		cancelSchedule: (id) =>
+			inEdgeScope(env, () =>
+				crewTransaction(projectId, (crew) =>
+					crew.cancelSchedule(String(id).slice(0, 64)),
+				),
+			),
+	};
+}
+
+/** Y²'s `schedule` tool: create, list or cancel. */
+async function scheduleFor(
+	projectId: string,
+	raw: unknown,
+	target: { userId: string; ySquaredId: string },
+): Promise<YSquaredScheduleResult> {
+	const parsed = scheduleInput.safeParse(raw);
+	if (!parsed.success)
+		return { ok: false, error: "That schedule request is not valid." };
+	const input = parsed.data;
+	const now = Date.now();
+	if (input.action === "list")
+		return {
+			ok: true,
+			action: "list",
+			schedules: await crewRead(projectId, (crew) => crew.schedules()),
+		};
+	if (input.action === "cancel") {
+		if (!input.id)
+			return { ok: false, error: "Cancel needs the schedule's id." };
+		const id = input.id;
+		return {
+			ok: true,
+			action: "cancel",
+			cancelled: await crewTransaction(projectId, (crew) =>
+				crew.cancelSchedule(id),
+			),
+		};
+	}
+	return crewTransaction(projectId, async (crew) => {
+		const saved = (await crew.settings()).timezone;
+		const draft = parseScheduleCreate(input, { now, timezone: saved });
+		if (!draft.ok) return draft;
+		const created = await crew.createSchedule(draft.draft, target, now);
+		if (!created.ok) return created;
+		return {
+			ok: true as const,
+			action: "create" as const,
+			schedule: created.schedule,
+			usedUtcFallback: !saved && !input.timezone,
+		};
+	});
+}
+
+/**
+ * Runs the project's crew when its alarm is due: sends Y² its wake. Safe to
+ * call from anywhere and any number of times: only the run that finds the
+ * alarm set and due takes the wake (under the project's lock). With a
+ * `loopMs`, a wake that must be looked at again soon (Y² mid-turn) is looked
+ * at again in this same invocation, until that long has passed.
+ */
+export async function runCrewDue(
+	env: EdgeExecutorEnvironment,
+	projectId: string,
+	loopMs: number,
+) {
+	const deadline = Date.now() + loopMs;
+	for (;;) {
+		let next: number | null = null;
+		const now = Date.now();
+		await runCrewAlarm({
+			tx: (run) => crewTransaction(projectId, run),
+			requireDue: true,
+			now,
+			enqueue: (target, at, body, options) =>
+				enqueueWake(env, target, at, body, options),
+			setAlarm: async (at) => {
+				next = at;
+			},
+			log: (line) => console.log(line),
+			// Before "it may be stuck": what the threads' turns really did.
+			progress: (userId, sessionIds) => readThreadProgress(userId, sessionIds),
+		});
+		const again: number | null = next;
+		if (again === null || again > deadline) return;
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.max(0, again - Date.now())),
+		);
+	}
+}
+
+/** The edge's minute cron: runs every crew whose alarm is due (a retry, a heartbeat, a schedule). */
+export async function runDueCrews(env: EdgeExecutorEnvironment) {
+	await inEdgeScope(env, async () => {
+		const due = await poolQuery(
+			"select project_id from ysq_wake_state where alarm_at is not null and alarm_at <= $1 order by alarm_at limit 25",
+			[Date.now()],
+		);
+		const results = await Promise.allSettled(
+			due.rows.map((row) =>
+				runCrewDue(env, String(row.project_id), CRON_LOOP_MS),
+			),
+		);
+		for (const result of results)
+			if (result.status === "rejected")
+				console.warn("A crew could not run its due wake.", {
+					message:
+						result.reason instanceof Error
+							? result.reason.message.slice(0, 200)
+							: "?",
+				});
+	});
+}
+
+/** One wake into Y²: a turn when idle, a steer into the running turn, or held (see deliverY2Wake). */
+function enqueueWake(
+	env: EdgeExecutorEnvironment,
+	target: { userId: string; sessionId: string },
+	at: number,
+	body: string,
+	options?: { readonly queueBehind?: boolean },
+) {
+	// The send's wake (and any job it starts) needs the edge's binding: this run
+	// has none of its own, so its turn waited for the minute's admission sweep.
+	// The admission runs here, in this run's own database scope; no chat is
+	// asked to start a turn from inside itself.
+	return withBackgroundJobDispatcher(
+		async (job) => {
+			if (job.kind === "model-admission") await admitQueuedTurns(env);
+			else await startBackgroundJob(env, job);
+		},
+		() => sendWake(target, at, body, options),
+	);
+}
+
+async function sendWake(
+	target: { userId: string; sessionId: string },
+	at: number,
+	body: string,
+	options?: { readonly queueBehind?: boolean },
+) {
+	const chat = await agentSessionMetadataForOwner(
+		target.userId,
+		target.sessionId,
+	);
+	if (!chat) return false;
+	return deliverY2Wake(
+		{
+			// Dormant until the person has a connected model that can run
+			// Y² (their own plan or key): no turn, no error, no cost.
+			gate: (c) =>
+				yWakeGate({
+					userId: target.userId,
+					harnessId: c.harness === "codex" ? "codex" : "api",
+					listedModelId: c.listedModelId ?? null,
+				}),
+			busy: async (c) =>
+				c.turnStatus === "running" ||
+				hasActiveApiTurn(target.userId, target.sessionId),
+			stage: (id, message) =>
+				stageServerPeerMessage(target.sessionId, id, message),
+			accepted: (id) => serverPeerMessageAccepted(target.sessionId, id),
+			unstage: (id) => removePendingServerPeerMessage(target.sessionId, id),
+			send: (gate) =>
+				Effect.runPromise(
+					sendComposerMessage(
+						withEc2Workspaces(
+							createFreestyleWorkspaceMachines(
+								Effect.runSync(readFreestyleApiKey()),
+							),
+						),
+						{
+							userId: target.userId,
+							projectId: chat.projectId,
+							sessionId: chat.id,
+							harnessId: gate.harnessId,
+							createNew: false,
+						},
+						{
+							text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
+							modelId: gate.modelId,
+							idempotencyKey: wakeMessageId(`y2:${target.sessionId}:${at}`),
+						},
+					),
+				).then(() => undefined),
+		},
+		{ target, at, body, chat, queueBehind: options?.queueBehind },
+	);
+}

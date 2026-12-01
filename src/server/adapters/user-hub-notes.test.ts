@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const posted = vi.hoisted(() => ({ calls: [] as { userId: string; topics: string[] }[] }));
-vi.mock("./realtime-delivery", () => ({
-	postUserHubNote: async (note: { userId: string; topics: string[] }) => {
-		posted.calls.push(note);
+const posted = vi.hoisted(() => ({
+	calls: [] as { userId: string; topics: string[] }[],
+}));
+vi.mock("./user-hub-store", () => ({
+	noteHubSignals: async (userId: string, topics: string[]) => {
+		posted.calls.push({ userId, topics: [...topics] });
 	},
 }));
 
@@ -33,7 +35,10 @@ describe("noteUserHub coalescing", () => {
 		noteUserHub("u1", ["projects"]);
 		noteUserHub("u2", ["projects"]);
 		await vi.advanceTimersByTimeAsync(HUB_NOTE_COALESCE_MS);
-		expect(posted.calls.map((call) => call.userId).sort()).toEqual(["u1", "u2"]);
+		expect(posted.calls.map((call) => call.userId).sort()).toEqual([
+			"u1",
+			"u2",
+		]);
 		noteUserHub("u1", ["sessions"]);
 		await vi.advanceTimersByTimeAsync(HUB_NOTE_COALESCE_MS);
 		expect(posted.calls).toHaveLength(3);
