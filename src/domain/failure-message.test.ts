@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	failureMessage,
+	plainServerMessage,
 	isWorkspaceAtCapacity,
 	isWorkspaceComputeAllowanceExhausted,
 	workspaceLooksGone,
@@ -62,5 +63,32 @@ describe("isWorkspaceComputeAllowanceExhausted", () => {
 			),
 		).toBe(true);
 		expect(isWorkspaceComputeAllowanceExhausted("LIMIT_EXCEEDED")).toBe(false);
+	});
+});
+
+describe("plainServerMessage", () => {
+	it("says what to do when a computer is offline or not paired", () => {
+		expect(
+			plainServerMessage(
+				"Mac mini is offline. Open ytimesy there, or pick another place.",
+			),
+		).toBe(
+			"Mac mini is offline. Open ytimesy on it, or run this chat in the cloud.",
+		);
+		expect(
+			plainServerMessage("That computer is not paired with your account."),
+		).toBe(
+			"This computer is not connected. Turn on Run chats here in Settings, This computer.",
+		);
+	});
+	it("explains a stopped run without 'worker'", () => {
+		const text = plainServerMessage(
+			"The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.",
+		);
+		expect(text).not.toMatch(/worker|replayed/i);
+		expect(text).toContain("stopped");
+	});
+	it("leaves other messages alone", () => {
+		expect(plainServerMessage("Pick a model.")).toBe("Pick a model.");
 	});
 });
