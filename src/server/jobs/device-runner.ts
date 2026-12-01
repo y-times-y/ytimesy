@@ -251,7 +251,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			});
 			if (!ok) {
 				refused =
-					"This computer can no longer run local chats (removed, or local chats are off).";
+					"This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again.";
 				rejected = true;
 				report();
 			} else if (refused) {
