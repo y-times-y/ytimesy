@@ -73,16 +73,14 @@ import { evaluationRunForTask } from "./harness-evaluation";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
-import { foldTailSetSql, sessionItemsSql } from "./session-items-sql";
+import { sessionItemsSql } from "./session-items-sql";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
 import {
+	type ItemsWrite,
 	newTurnItemsColumn,
 	planItemsWrite,
-	planTailWrite,
 	rebaseAfterWrite,
-	transcriptTailEnabled,
-	transcriptTailMode,
 } from "./turn-items-storage";
 
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
@@ -449,7 +447,7 @@ export async function enqueueApiTurn(input: {
 				// The history it continues, unchanged since it was planned (share-locked
 				// until commit); otherwise the caller plans the send again.
 				const base = await client.query<{ count: number }>(
-					`select jsonb_array_length(messages) as count from api_turn
+					`select api_turn_message_count(api_turn) as count from api_turn
 				 where id=$1 and session_id=$2 and user_id=$3 and updated_at::text=$4 for share`,
 					[
 						input.base.turnId,
@@ -496,12 +494,12 @@ export async function enqueueApiTurn(input: {
 			// Continuing a turn: its history (copied inside the database) and then
 			// this send's messages.
 			const messages = input.base
-				? "(select b.messages from api_turn b where b.id=$16::uuid)||$7::jsonb"
+				? "(select api_turn_effective_messages(b) from api_turn b where b.id=$16::uuid)||$7::jsonb"
 				: "$7";
 			await client.query(
 				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count)
 			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int))
-			 update agent_session set harness=$14,listed_model_id=$13,${foldTailSetSql()}items=${append ? `coalesce(${sessionItemsSql()},'[]'::jsonb)||$8::jsonb` : "$8"},turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
+			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
 					input.sessionId,
@@ -532,6 +530,13 @@ export async function enqueueApiTurn(input: {
 					input.base?.count ?? null,
 				],
 			);
+			// The send's message is a row after the chat's last item: nothing of the
+			// chat is read or rewritten, whatever its length (the row lock is held).
+			if (append && written.length)
+				await client.query("select agent_session_append_rows($1,$2::jsonb)", [
+					input.sessionId,
+					jsonbText(written),
+				]);
 			await deleteDeliveredQueuedMessages(client, input);
 			await client.query("commit");
 			client.release();
@@ -676,11 +681,12 @@ export async function previousTurnHistory(
 			bytes: number;
 			unanswered: boolean;
 		}>(
-			`select id,state,model_id,connection_revision,failover,updated_at::text as version,
-			 case when jsonb_typeof(messages)='array' then jsonb_array_length(messages) else 0 end as count,
-			 length(messages::text) as bytes,
-			 case when jsonb_typeof(messages)='array' then ${UNANSWERED_TOOL_CALL_SQL("messages")} else true end as unanswered
-			 from api_turn where user_id=$1 and session_id=$2 order by created_at desc limit 1`,
+			`select t.id,t.state,t.model_id,t.connection_revision,t.failover,t.updated_at::text as version,
+			 case when jsonb_typeof(m.messages)='array' then jsonb_array_length(m.messages) else 0 end as count,
+			 length(m.messages::text) as bytes,
+			 case when jsonb_typeof(m.messages)='array' then ${UNANSWERED_TOOL_CALL_SQL("m.messages")} else true end as unanswered
+			 from (select * from api_turn where user_id=$1 and session_id=$2 order by created_at desc limit 1) t
+			 cross join lateral (select api_turn_effective_messages(t) as messages) m`,
 			[userId, sessionId],
 		),
 	]);
@@ -752,7 +758,7 @@ export async function previousTurnMessages(
 				"messages" | "model_id" | "connection_revision" | "state" | "failover"
 			>
 		>(
-			"select messages,model_id,connection_revision,state,failover from api_turn where user_id=$1 and session_id=$2 order by created_at desc limit 1",
+			"select api_turn_effective_messages(t) as messages,t.model_id,t.connection_revision,t.state,t.failover from (select * from api_turn where user_id=$1 and session_id=$2 order by created_at desc limit 1) t",
 			[userId, sessionId],
 		),
 	]);
@@ -810,7 +816,7 @@ const CLAIM_IDENTITY_COLUMNS =
  * transcript as an array (the claim hands that one to the chat's object).
  */
 const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
- case when starts_with(connection_revision,'${CLAUDE_CODE_REVISION_PREFIX}') then 0 else octet_length(messages::text) end as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms`;
+ case when starts_with(connection_revision,'${CLAUDE_CODE_REVISION_PREFIX}') then 0 else octet_length(api_turn_effective_messages(api_turn)::text) end as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms`;
 
 export async function claimApiTurn(
 	perUserLimit = 2,
@@ -864,7 +870,7 @@ with admission as (select pg_try_advisory_xact_lock(${ADVISORY_LOCKS.admissionCl
  and (select count(*) from api_turn r where r.user_id=q.user_id and r.state='running')<${perUserLimit}
  and (select count(*) from api_turn r where r.state='running')<${fleetLimit}
  order by q.created_at for update skip locked limit 1)
- returning ${executor === "durable-object" ? CLAIM_IDENTITY_COLUMNS : shape === "box" ? BOX_CLAIM_COLUMNS : "*"};
+ returning ${executor === "durable-object" ? CLAIM_IDENTITY_COLUMNS : shape === "box" ? BOX_CLAIM_COLUMNS : "*"}${executor === "durable-object" || shape === "box" ? "" : ",api_turn_effective_messages(api_turn) as messages_effective"};
 commit;`;
 	const client = await database().connect();
 	let discardConnection = false;
@@ -875,7 +881,12 @@ commit;`;
 		const claimed = (Array.isArray(results) ? results : [results]).find(
 			(result) => result.fields?.length,
 		);
-		return claimed?.rows[0] ?? null;
+		const row = claimed?.rows[0] as
+			| (ApiTurn & { messages_effective?: ModelMessage[] })
+			| undefined;
+		if (!row) return null;
+		const { messages_effective: effective, ...turn } = row;
+		return effective ? { ...turn, messages: effective } : turn;
 	} catch (error) {
 		// A failed statement leaves the batch's transaction aborted on this
 		// connection; it is rolled back, or the connection is discarded.
@@ -1010,30 +1021,34 @@ export async function renewApiTurn(turn: ApiTurn): Promise<boolean> {
 }
 
 /**
- * Whether this turn's progress and checkpoint writes go to the chat's tail:
- * never with the tail off, always in "all" mode, and in "chats" mode only for
- * a chat whose items_tail_enabled is true, read once per turn (the answer
- * stays for the turn, so one turn is never half tail and half whole-array).
+ * A turn in the row shape (its row names its first item, and no earlier item
+ * changed in memory) writes only its own items, as rows after the chat's
+ * earlier ones: the statements below lock the chat row, stamp the next
+ * revision on the rows they write and set it on the chat, so the cost does not
+ * depend on the chat's length. A legacy turn (whole array in its row) or one
+ * that changed an earlier item sends the whole chat and rewrites the array.
  */
-const tailForTurn = new WeakMap<object, boolean>();
-async function turnWritesTail(turn: ApiTurn) {
-	const mode = transcriptTailMode();
-	if (mode === "off") return false;
-	if (mode === "all") return true;
-	const known = tailForTurn.get(turn);
-	if (known !== undefined) return known;
-	const result = await database().query<{ enabled: boolean }>(
-		"select coalesce(items_tail_enabled,false) as enabled from agent_session where id=$1",
-		[turn.session_id],
-	);
-	const enabled = result.rows?.[0]?.enabled === true;
-	tailForTurn.set(turn, enabled);
-	return enabled;
-}
+const rowsFrom = (write: ItemsWrite) =>
+	!write.rewroteHistory && write.extra.length === 1 ? write.extra[0] : null;
 
-/** Clears a leftover tail in a statement that rewrites the chat's whole items array. */
-const CLEAR_TAIL = () =>
-	transcriptTailEnabled() ? ",items_tail=null,items_tail_from=null" : "";
+/**
+ * The chat row's `set` after a write of a turn's rows (the `locked` and
+ * `written` CTEs): the next revision, the array's length (so no write reads
+ * the array), and items_base lowered to the turn's first position when an
+ * earlier whole-array write left the array holding the turn's items.
+ */
+const ROWS_BUMP =
+	"items_rev=locked.rev,items_len=locked.len,items_base=case when written.base<coalesce(s.items_base,locked.len) then written.base else s.items_base end";
+
+/**
+ * The CTEs that write a turn's items as rows. `saved` (the fenced turn update)
+ * must come first and return `session_id`; `locked` takes the chat's row lock
+ * and the next revision and `written` writes the rows; the statement then
+ * stamps them with ROWS_BUMP. `from` and `items` are parameter placeholders.
+ */
+const turnRowsCtes = (from: string, items: string, afterMessages = false) =>
+	`locked as (select s.id,s.items_rev+1 as rev,coalesce(s.items_len,jsonb_array_length(s.items)) as len from agent_session s where s.id in(select session_id from saved)${afterMessages ? " and exists(select 1 from msgs)" : ""} for update of s),
+	 written as (select agent_session_write_turn_rows(locked.id,${from},${items}::jsonb,locked.rev) as base from locked)`;
 
 /** `failover`, when given, moves the rest of the turn to its route (or records its same-route retries) in the same write. */
 export async function checkpointApiTurn(
@@ -1048,25 +1063,42 @@ export async function checkpointApiTurn(
 	messages = withoutViewedImages(messages);
 	// $5 is the failover, so the first item's id is $6.
 	const write = planItemsWrite(turn, items, 4, "agent_session.items", 6);
-	const tail = (await turnWritesTail(turn)) ? planTailWrite(write) : null;
+	const from = rowsFrom(write);
+	const plan = planMessagesWrite(turn, messages, messagesFrom);
+	// $5 is the failover and the items' first id is $6 (rows path only), so the count is next.
+	const hintParam = `$${6 + write.extra.length}`;
+	const sql = messagesSql(plan, "$3", hintParam);
+	const savedTurn = `update api_turn set ${sql.set},base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
+		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
+		 ${sql.guard}
+		 and ${apiTurnLeaseFreshSql()} returning id,session_id,updated_at`;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
-			`with saved as (update api_turn set messages=${messagesAfterSql("$3", messagesFrom)},base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
-		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
-		 ${messagesFromGuardSql(messagesFrom)}
-		 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
-		 update agent_session set ${tail ? "items_tail=$4::jsonb,items_tail_from=$6" : `items=${write.session}${CLEAR_TAIL()}`},updated_at=now() where id in(select session_id from saved)
+			from !== null
+				? `with ${sql.diff},saved as (${savedTurn}),
+		 ${sql.rows},
+		 ${turnRowsCtes("$6", "$4", true)},
+		 bumped as (update agent_session s set ${ROWS_BUMP},updated_at=now() from locked,written where s.id=locked.id returning s.items_rev)
+		 select (select updated_at::text from saved) as version,${PREVIOUS_VERSION},bumped.items_rev::text as items_rev from bumped`
+				: `with ${sql.diff},saved as (${savedTurn}),
+		 ${sql.rows}
+		 update agent_session set items=${write.session},updated_at=now() where id in(select session_id from saved) and exists(select 1 from msgs)
 		 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
 			[
 				turn.id,
 				turn.lease_id,
-				jsonbText(messages),
+				plan.text,
 				write.itemsText,
 				failover ? JSON.stringify(failover) : null,
-				...(tail ? [tail.from] : write.extra),
+				...write.extra,
+				...(plan.hint !== null ? [plan.hint] : []),
 			],
 		),
 	);
+	if (result.rows[0]) {
+		if (plan.known) savedMessages.set(turn, plan.known);
+		else savedMessages.delete(turn);
+	}
 	if (!result.rows[0]) throw new Error("API turn lease was lost.");
 	rebaseAfterWrite(turn, items, write);
 	mirrorTurnHistory(
@@ -1080,24 +1112,82 @@ export async function checkpointApiTurn(
 }
 
 /**
- * The turn's saved messages after a write of `tail` (a jsonb array parameter)
- * that replaces everything from message number `from` on. A box that was sent
- * only the last messages of a long chat (a Claude Code turn's prompt needs no
- * more) writes back only those: the earlier ones stay in the row, in
- * place, so the next turn that continues from them (another model, say) still
- * has the whole history. `from` is 0 for every other writer: the parameter
- * itself. The row is the old row's: `messages` names its column.
+ * What a turn already saved of its model history, as one JSON text per
+ * message, kept by the process that writes it. A checkpoint then tells the
+ * database how many leading messages are already saved (the step's new ones
+ * are the rows it writes); a process that does not know (a new or resumed
+ * turn) lets the database find the first difference itself, once.
  */
-export function messagesAfterSql(tail: string, from: number) {
+const savedMessages = new WeakMap<object, string[]>();
+
+type MessagesWrite = {
+	/** Parameter text: the whole list, or (offset above 0) the messages from `offset` on, as a JSON array. */
+	text: string;
+	/** Message number of the text's first message (a box that was sent only the last messages writes back only those). */
+	offset: number;
+	/** How many leading messages are saved already, when known; null: the database compares. */
+	hint: number | null;
+	/** What the process will know to be saved once this write lands (whole lists only). */
+	known: string[] | null;
+};
+
+/**
+ * The model-history write of a checkpoint or finalize. `messages` replaces
+ * everything from message number `from` on (a box that was sent only the last
+ * messages of a long chat, a Claude Code turn's prompt needs no more, writes
+ * back only those: the earlier ones stay, so the next turn that continues from
+ * them still has the whole history); `from` is 0 when `messages` is the whole
+ * list. The saved messages are not rewritten: the row's messages_cut says where
+ * the rows (api_turn_message) take over from its array (20261130100000_*).
+ */
+export function planMessagesWrite(
+	turn: object,
+	messages: readonly ModelMessage[],
+	from: number,
+): MessagesWrite {
 	if (!Number.isSafeInteger(from) || from < 0)
 		throw new Error("Invalid message offset.");
-	if (from === 0) return tail;
-	return `(select coalesce(jsonb_agg(e order by n),'[]'::jsonb) from jsonb_array_elements(messages) with ordinality x(e,n) where n<=${from})||${tail}::jsonb`;
+	const texts = messages.map((message) => jsonbText(message));
+	const listFrom = (offset: number) => `[${texts.slice(offset).join(",")}]`;
+	if (from > 0)
+		return { text: listFrom(0), offset: from, hint: from, known: null };
+	const saved = savedMessages.get(turn);
+	if (!saved) return { text: listFrom(0), offset: 0, hint: null, known: texts };
+	let skip = 0;
+	while (
+		skip < saved.length &&
+		skip < texts.length &&
+		saved[skip] === texts[skip]
+	)
+		skip++;
+	// Only the messages after the saved ones go to the database.
+	return { text: listFrom(skip), offset: skip, hint: skip, known: texts };
 }
 
-/** The statement's `where` part that refuses a splice past the saved messages. */
-function messagesFromGuardSql(from: number) {
-	return from > 0 ? `and jsonb_array_length(messages)>=${from}` : "";
+/**
+ * The statement parts of a planned messages write after the fenced turn
+ * update: `diff` (the first position that changes), the turn's `set`, its
+ * `where` guard (a write past the saved messages is refused) and the CTE that
+ * writes the rows (it needs `saved` to return `id`). `param` is the text's
+ * placeholder and `hintParam` the placeholder of the known count.
+ */
+function messagesSql(plan: MessagesWrite, param: string, hintParam: string) {
+	const d = "(select d from diff)";
+	const position =
+		plan.hint !== null
+			? `${hintParam}::int`
+			: `api_turn_first_difference(t,${param}::jsonb)`;
+	const cut = `least(coalesce(messages_cut,jsonb_array_length(messages)),${d})`;
+	return {
+		diff: `diff as (select ${position} as d from api_turn t where t.id=$1)`,
+		set:
+			plan.offset > 0
+				? `messages_cut=${cut}`
+				: `messages=case when ${d}=0 then ${param}::jsonb else messages end,messages_cut=case when ${d}=0 then null else ${cut} end`,
+		guard:
+			plan.hint !== null ? `and api_turn_message_count(api_turn)>=${d}` : "",
+		rows: `msgs as (select api_turn_write_messages(saved.id,${d},${param}::jsonb,${plan.offset}) from saved)`,
+	};
 }
 
 /**
@@ -1115,22 +1205,23 @@ export async function publishApiTurnProgress(
 	items: readonly SessionItem[],
 ) {
 	const write = planItemsWrite(turn, items, 3, "agent_session.items");
-	// The turn's own items replace the chat's small tail; the chat's big items
-	// array is not rewritten (it was 98% of the database's WAL).
-	const tail = (await turnWritesTail(turn)) ? planTailWrite(write) : null;
+	// The turn's own items replace the chat's rows from its first item on; the
+	// chat's big items array is not rewritten (it was 98% of the database's WAL).
+	const from = rowsFrom(write);
+	const savedTurn = `update api_turn set items=${write.apiTurn},updated_at=now()
+	 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
+	 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at`;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
-			`with saved as (update api_turn set items=${write.apiTurn},updated_at=now()
-	 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
-	 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
-	 update agent_session set ${tail ? "items_tail=$3::jsonb,items_tail_from=$4" : `items=${write.session}${CLEAR_TAIL()}`},updated_at=now() where id in(select session_id from saved)
+			from !== null
+				? `with saved as (${savedTurn}),
+	 ${turnRowsCtes("$4", "$3")},
+	 bumped as (update agent_session s set ${ROWS_BUMP},updated_at=now() from locked,written where s.id=locked.id returning s.items_rev)
+	 select (select updated_at::text from saved) as version,${PREVIOUS_VERSION},bumped.items_rev::text as items_rev from bumped`
+				: `with saved as (${savedTurn})
+	 update agent_session set items=${write.session},updated_at=now() where id in(select session_id from saved)
 	 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
-			[
-				turn.id,
-				turn.lease_id,
-				write.itemsText,
-				...(tail ? [tail.from] : write.extra),
-			],
+			[turn.id, turn.lease_id, write.itemsText, ...write.extra],
 		),
 	);
 	if (result.rows[0]) {
@@ -1190,6 +1281,17 @@ export async function finalizeApiTurn(
 	const items = settledTurnItems(settled, Date.now());
 	// $5 is the messages, so the first item's id is $6.
 	const write = planItemsWrite(turn, items, 4, "s.items", 6);
+	const from = rowsFrom(write);
+	const plan = messages
+		? planMessagesWrite(turn, messages, messagesFrom)
+		: null;
+	// $5 is the messages and the items' first id is $6 (rows path only), so the count is next.
+	const sql = plan
+		? messagesSql(plan, "$5", `$${6 + write.extra.length}`)
+		: null;
+	const settleChat = `turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
+		 task_state=case when parent_session_id is null then task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
+		 updated_at=now()`;
 	const result = await database().query<
 		{ state: "completed" | "failed" | "cancelled" } & SettledTurnRow & {
 				version: string;
@@ -1197,22 +1299,32 @@ export async function finalizeApiTurn(
 				items_rev: string;
 			}
 	>(
-		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},messages=coalesce(${messagesAfterSql("$5::jsonb", messagesFrom)},messages),
+		`with ${sql ? `${sql.diff},` : ""}saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},${sql ? `${sql.set},` : ""}
 		 base_turn_id=case when $5::jsonb is null then base_turn_id end,updated_at=now()
-		 where id=$1 and lease_id=$2 and state='running' ${messages ? messagesFromGuardSql(messagesFrom) : ""} and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)
-		 update agent_session s set items=${write.session},${transcriptTailEnabled() ? "items_tail=null,items_tail_from=null," : ""}turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
-		 task_state=case when parent_session_id is null then task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
-		 updated_at=now() from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS},
+		 where id=$1 and lease_id=$2 and state='running' ${sql?.guard ?? ""} and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)${
+				sql ? `,\n\t\t ${sql.rows}` : ""
+}${from !== null ? `,\n\t\t ${turnRowsCtes("$6", "$4", Boolean(sql))}` : ""}
+		 update agent_session s set ${
+				from !== null ? `${ROWS_BUMP},` : `items=${write.session},`
+}${settleChat}
+		 from saved${from !== null ? ",locked,written" : ""} where s.id=saved.session_id${
+				from !== null ? " and s.id=locked.id" : ""
+}${from === null && sql ? " and exists(select 1 from msgs)" : ""} returning ${SETTLED_TURN_COLUMNS},
 		 saved.updated_at::text as version,${PREVIOUS_VERSION},s.items_rev::text as items_rev`,
 		[
 			turn.id,
 			turn.lease_id,
 			state,
 			write.itemsText,
-			messages ? jsonbText(messages) : null,
+			plan ? plan.text : null,
 			...write.extra,
+			...(plan && plan.hint !== null ? [plan.hint] : []),
 		],
 	);
+	if (result.rows[0] && plan) {
+		if (plan.known) savedMessages.set(turn, plan.known);
+		else savedMessages.delete(turn);
+	}
 	captureSettledTurns(result.rows);
 	const settledRow = result.rows[0];
 	if (settledRow) {
@@ -1257,7 +1369,7 @@ export async function replaceSettledTurnItem(
 	const result = await database().query<{ id: string }>(
 		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${replacedItem("items")} else items end,updated_at=now()
 		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
-		 update agent_session set ${foldTailSetSql()}items=${replacedItem(sessionItemsSql())},updated_at=now()
+		 update agent_session set items=${replacedItem(sessionItemsSql())},updated_at=now()
 		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
 		[
 			turn.id,
@@ -1425,7 +1537,7 @@ export async function keepTurnItemsInChat(turnId: string, leaseId: string) {
 		 update api_turn t set items=jsonb_build_object('from',m.item_id),updated_at=now()
 		 from marker m, agent_session s
 		 where t.id=$1 and t.lease_id=$2 and t.state='running' and t.executor='durable-object'
-		 and jsonb_typeof(t.items)='array' and s.id=t.session_id and s.items=t.items
+		 and jsonb_typeof(t.items)='array' and s.id=t.session_id and ${sessionItemsSql("s")}=t.items
 		 and not exists(select 1 from agent_session_item k
 		  where k.session_id=m.session_id and k.item_id=m.item_id and k.position>m.position)
 		 returning m.item_id as "from",t.updated_at::text as version`,
@@ -1454,9 +1566,9 @@ export async function noteBudgetHeldTurn(
 	budgetNoticed.add(turn.id);
 	const itemId = `budget-hold:${turn.id}`;
 	const result = await database().query(
-		`update agent_session set items=items||jsonb_build_array(jsonb_build_object('kind','notice','id',$3::text,'message',$4::text)),updated_at=now()
-		 where id=$1 and user_id=$2 and jsonb_typeof(items)='array'
-		 and not items @> jsonb_build_array(jsonb_build_object('id',$3::text))
+		`select agent_session_append_rows(s.id,jsonb_build_array(jsonb_build_object('kind','notice','id',$3::text,'message',$4::text)))
+		 from agent_session s where s.id=$1 and s.user_id=$2
+		 and not exists(select 1 from agent_session_item i where i.session_id=s.id and i.item_id=$3::text)
 		 and exists(select 1 from api_turn where id=$5 and state='queued')`,
 		[turn.session_id, turn.user_id, itemId, message, turn.id],
 	);
@@ -1538,7 +1650,7 @@ export async function abandonApiTurn(turnId: string, leaseId: string) {
 	 where id=$1 and lease_id=$2 and state='running'
 	 returning session_id,id,state,created_at
 	) update agent_session s set turn_status='failed',
-	 ${foldTailSetSql()}items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
+	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
 		[turnId, leaseId, ABANDONED_TURN_MESSAGE],
@@ -1579,14 +1691,16 @@ async function reportSettledInterruptions(
  */
 export async function compactSettledTurns(limit = 50) {
 	const result = await database().query(
-		`update api_turn t set messages='[]'::jsonb,
-		  items=case when jsonb_typeof(t.items)='array' then '[]'::jsonb else t.items end
-		 where t.id in (select o.id from api_turn o
+		`with picked as (select o.id from api_turn o
 		  where o.state in ('completed','failed','cancelled') and not o.training_eligible
 		  and o.updated_at < now() - interval '1 hour'
-		  and (pg_column_size(o.messages) > 64 or pg_column_size(o.items) > 200)
+		  and (pg_column_size(o.messages) > 64 or o.messages_cut is not null or pg_column_size(o.items) > 200)
 		  and exists(select 1 from api_turn n where n.session_id=o.session_id and n.created_at > o.created_at)
-		  order by o.created_at limit $1)`,
+		  order by o.created_at limit $1),
+		 cleared as (delete from api_turn_message where turn_id in (select id from picked) returning 1)
+		 update api_turn t set messages='[]'::jsonb,messages_cut=null,
+		  items=case when jsonb_typeof(t.items)='array' then '[]'::jsonb else t.items end
+		 where t.id in (select id from picked)`,
 		[limit],
 	);
 	return result.rowCount ?? 0;
@@ -1603,16 +1717,26 @@ export async function readRunningApiTurn(
 	turnId: string,
 	leaseId: string,
 ): Promise<ApiTurn | null> {
-	const result = await database().query<ApiTurn & { resolved_items: unknown }>(
-		`select t.*,case when jsonb_typeof(t.items)='array' then t.items else ${sessionItemsSql("s")} end as resolved_items
+	const result = await database().query<
+		ApiTurn & { resolved_items: unknown; resolved_messages: ModelMessage[] }
+	>(
+		`select t.*,api_turn_effective_messages(t) as resolved_messages,case when jsonb_typeof(t.items)='array' then t.items else ${sessionItemsSql("s")} end as resolved_items
 		 from api_turn t join agent_session s on s.id=t.session_id
 		 where t.id=$1 and t.lease_id=$2 and t.state='running'`,
 		[turnId, leaseId],
 	);
 	const row = result.rows[0];
 	if (!row) return null;
-	const { resolved_items: items, ...turn } = row;
-	return { ...turn, items: items as SessionItem[] };
+	const { resolved_items: items, resolved_messages: messages, ...turn } = row;
+	const resolved = { ...turn, messages, items: items as SessionItem[] };
+	// The history this turn object holds is what the database has: its next
+	// checkpoint sends only what the turn adds.
+	if (Array.isArray(messages))
+		savedMessages.set(
+			resolved,
+			messages.map((message) => jsonbText(message)),
+		);
+	return resolved;
 }
 
 /**
@@ -1713,7 +1837,7 @@ const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at
 	) update agent_session s set turn_status='failed',
-	 ${foldTailSetSql()}items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
+	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 

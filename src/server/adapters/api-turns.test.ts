@@ -129,7 +129,7 @@ it("a box's claim returns the turn's identity and its counted history size, neve
 	// is sent the last messages only), the chat's items are not: a box is sent
 	// the turn's own, so a long chat never keeps a turn off a box.
 	expect(returning).toContain(
-		"octet_length(messages::text) end as history_bytes",
+		"octet_length(api_turn_effective_messages(api_turn)::text) end as history_bytes",
 	);
 	expect(returning).toContain("then 0 else");
 	expect(returning).not.toContain("octet_length(items::text)");
@@ -142,7 +142,9 @@ it("every other claim keeps the whole row, and an unknown shape is refused", asy
 		{ fields: [{ name: "id" }], rows: [{ id: "turn" }] },
 	]);
 	await claimApiTurn(2, 8);
-	expect(mocks.query.mock.calls[0][0]).toMatch(/returning \*;/);
+	expect(mocks.query.mock.calls[0][0]).toMatch(
+		/returning \*,api_turn_effective_messages\(api_turn\) as messages_effective;/,
+	);
 	await expect(
 		claimApiTurn(2, 8, "node", undefined, [], "x" as never),
 	).rejects.toThrow("Unknown claim shape.");
@@ -369,7 +371,7 @@ it("continues saved tool history however the last turn ended", async () => {
 	).toEqual(previous.messages);
 	// Continuing needs model history, never the previous turn's items, settings or checkpoint.
 	expect(mocks.query).toHaveBeenCalledWith(
-		"select messages,model_id,connection_revision,state,failover from api_turn where user_id=$1 and session_id=$2 order by created_at desc limit 1",
+		"select api_turn_effective_messages(t) as messages,t.model_id,t.connection_revision,t.state,t.failover from (select * from api_turn where user_id=$1 and session_id=$2 order by created_at desc limit 1) t",
 		["owner", "chat"],
 	);
 	// A stopped turn keeps its native history; its unanswered call gets a stand-in.
@@ -476,7 +478,8 @@ it("writes the budget notice for a held turn once, and asks the database nothing
 		true,
 	);
 	const [sqlText, params] = mocks.query.mock.calls[0];
-	expect(sqlText).toContain("not items @>");
+	expect(sqlText).toContain("agent_session_append_rows");
+	expect(sqlText).toContain("not exists(select 1 from agent_session_item i");
 	expect(sqlText).toContain("state='queued'");
 	expect(params).toEqual([
 		"chat",

@@ -37,8 +37,8 @@ export async function activeTurnHistory(
 			 and (t.base_version=$5 or $6::boolean))
 			 select case when exists(select 1 from base)
 			 then (select coalesce(jsonb_agg(e order by n),'[]'::jsonb)
-			  from jsonb_array_elements(t.messages) with ordinality x(e,n)
-			  where n > (select after from base)) else t.messages end as messages,
+			  from jsonb_array_elements(api_turn_effective_messages(t)) with ordinality x(e,n)
+			  where n > (select after from base)) else api_turn_effective_messages(t) end as messages,
 			 (select after from base) as messages_after,
 			 (select coalesce(jsonb_agg(i.item order by i.position),'[]'::jsonb)
 			  from agent_session_item i where i.session_id=s.id and i.position>=anchor.position) as items,
@@ -110,12 +110,12 @@ export async function boxTurnHistory(
 			items: SessionItem[];
 		}>(
 			`select t.updated_at::text as version,t.updated_at::text=$5::text as unchanged,
-			 case when t.updated_at::text=$5::text then '[]'::jsonb when $4::int is null then t.messages
+			 case when t.updated_at::text=$5::text then '[]'::jsonb when $4::int is null then api_turn_effective_messages(t)
 			  else (select coalesce(jsonb_agg(e order by n),'[]'::jsonb)
-			   from jsonb_array_elements(t.messages) with ordinality x(e,n)
-			   where n > jsonb_array_length(t.messages)-$4::int) end as messages,
+			   from jsonb_array_elements(api_turn_effective_messages(t)) with ordinality x(e,n)
+			   where n > api_turn_message_count(t)-$4::int) end as messages,
 			 case when $4::int is null then 0
-			  else greatest(jsonb_array_length(t.messages)-$4::int,0) end as messages_from,
+			  else greatest(api_turn_message_count(t)-$4::int,0) end as messages_from,
 			 case when t.updated_at::text=$5::text then '[]'::jsonb else (select coalesce(jsonb_agg(i.item order by i.position),'[]'::jsonb)
 			  from agent_session_item i where i.session_id=t.session_id and i.position>=anchor.position) end as items
 			 from api_turn t
