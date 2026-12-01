@@ -25,6 +25,10 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	"YTIMESY_EC2_WORKSPACE_USERS",
 	"YTIMESY_EC2_PREFER_USERS",
 	"YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE",
+	// The AWS origin's shared signing secrets (docs/aws-origin-runbook.md): the same
+	// values the origin holds, so the Worker's shim routes accept its signed calls.
+	"ORIGIN_SHIM_SECRET",
+	"YTIMESY_ORIGIN_SIGNING_SECRET",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */
