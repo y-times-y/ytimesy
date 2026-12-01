@@ -777,7 +777,8 @@ const app = await _electron.launch({
 		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
 		YTIMESY_LOCAL_POLL_MS: "1000",
 	},
-	timeout: 60_000,
+	// A busy machine (several previews at once) starts Electron slowly.
+	timeout: 240_000,
 });
 await app.evaluate(
 	async ({ session, dialog }, input) => {
@@ -874,8 +875,7 @@ await step("settings", async () => {
 });
 await step("pair", async () => {
 	await page.fill("#local-computer-name", "Studio MacBook");
-	await page.getByRole("button", { name: "Run chats here" }).click();
-	await page.getByText("Add a model key to start a local chat.").waitFor();
+	await page.getByRole("button", { name: "Turn on", exact: true }).click();
 	const row = page.locator("li.settings-row", { hasText: "Anthropic" });
 	await row.getByRole("button", { name: "Add key" }).click();
 	await row.locator("input[type=password]").fill("sk-ant-preview-key");
@@ -923,6 +923,14 @@ await step("local-turn", async () => {
 		.first()
 		.waitFor({ timeout: 120_000 });
 	await shot("07-local-reply");
+	// The label must stay on the chat's own model after the first send (it
+	// used to fall back to the cloud default).
+	const labelAfterSend = await page
+		.locator("#session-harness-select")
+		.innerText();
+	if (!/Claude|Opus|Sonnet|on this computer/i.test(labelAfterSend))
+		throw new Error(`The model label reverted after the send: ${labelAfterSend}`);
+	console.log(`ok   the model label after the first send is ${labelAfterSend}`);
 	const worktrees = join(home, "code", ".ytimesy-worktrees");
 	const made = (await readdir(worktrees).catch(() => [] as string[]))[0];
 	const file = made
@@ -1191,7 +1199,15 @@ await step("move-to-cloud", async () => {
 			)
 		: "";
 	const trigger = await page.locator("#session-harness-select").innerText();
+	// The selector now lists the cloud's models and none of this computer's.
+	await page.locator("#session-harness-select").click();
+	const localOptions = await page
+		.locator('[data-model-option][title$="on this computer"]')
+		.count();
+	await shot("13b-cloud-selector");
+	await page.keyboard.press("Escape");
 	const checks: [string, boolean][] = [
+		["the selector lists no model of this computer", localOptions === 0],
 		["the chat now runs in the cloud", row?.execution_place === "cloud"],
 		[
 			"it continues on the branch its computer pushed",

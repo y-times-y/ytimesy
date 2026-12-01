@@ -14,7 +14,11 @@ import {
 	parseClaudeCodeRouteId,
 } from "#/domain/claude-code-route";
 import { reconstructedContextTransition } from "#/domain/harness-model-profile";
-import { localRevision, parseLocalRouteId } from "#/domain/local-route";
+import {
+	localModelSendRefusal,
+	localRevision,
+	parseLocalRouteId,
+} from "#/domain/local-route";
 import type {
 	IncomingAttachment,
 	MessageAttachment,
@@ -507,8 +511,13 @@ async function sendLocalTask(
 		return readApiWorkspaceSession(scope);
 	// The first message of a chat the app opened ahead of it: it runs on this
 	// computer from now on. A chat that already ran in the cloud stays there.
+	const placement = await chatPlacement(scope.userId, session.id);
+	const refusal = localModelSendRefusal({
+		place: placement?.place ?? null,
+		namesPlace: Boolean(input.localPlace),
+	});
+	if (refusal) throw new Error(refusal);
 	if (input.localPlace) {
-		const placement = await chatPlacement(scope.userId, session.id);
 		if (placement?.place === "cloud")
 			await assertLocalPlaceAllowed(
 				scope.userId,
