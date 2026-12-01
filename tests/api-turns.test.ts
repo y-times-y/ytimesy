@@ -10,6 +10,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { LOCAL_DEVICE_COLUMNS_SQL } from "#/server/adapters/test-local-device-columns";
 import { claudeCodeTurnRevision } from "../src/domain/claude-code-route";
 import { SessionItemId } from "../src/domain/ids";
 import { subscriptionTurnRevision } from "../src/domain/subscription-turn";
@@ -183,6 +184,7 @@ beforeAll(async () => {
 			"utf8",
 		),
 	);
+	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
 	// Box routing reads these (boxRoutingFacts, evaluationRunForTask); the rows are not needed, the tables are.
 	await db.exec(
 		"create table if not exists project_secret(project_id uuid, kind text); create table if not exists account_secret(user_id text, kind text); create table if not exists harness_evaluation_run(root_session_id uuid, user_id text)",
