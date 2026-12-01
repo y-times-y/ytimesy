@@ -41,6 +41,13 @@ import {
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import { CHANNELS } from "../channels.ts";
+import {
+	adoptCodexCliLogin,
+	adoptXaiEnvKey,
+	type DetectedLogins,
+	detectedProviders,
+	detectLogins,
+} from "./logins.ts";
 import { gitVersion } from "./requirements.ts";
 import type {
 	RunnerWorkerCommand,
@@ -124,6 +131,8 @@ export function startLocalChats(input: {
 	let codexSignIn: LocalChatsState["codexSignIn"];
 	/** The Claude Code CLI on this computer (its version), once looked for. */
 	let claudeCode: string | null = null;
+	/** The Codex and Grok CLIs and an xAI key found here (presence only). */
+	let logins: DetectedLogins | undefined;
 	/** Git (its version) and, on Windows, Git Bash, once looked for. */
 	let git: string | null | undefined;
 	let gitBash = true;
@@ -136,6 +145,12 @@ export function startLocalChats(input: {
 				? [...saved.providers, "claude-code"]
 				: saved.providers,
 			claudeCode,
+			...(logins
+				? {
+						logins,
+						detected: detectedProviders(logins, saved.providers),
+					}
+				: {}),
 			keychain: systemKeychain() ? "system" : "none",
 			...(git !== undefined ? { git } : {}),
 			gitBash,
@@ -144,9 +159,10 @@ export function startLocalChats(input: {
 	};
 	/** What local chats need here: looked for at start and on "Check again". */
 	const lookForRequirements = async () => {
-		[claudeCode, git] = await Promise.all([
+		[claudeCode, git, logins] = await Promise.all([
 			claudeCodeInstalled({ env }),
 			gitVersion(env),
+			detectLogins({ env }),
 		]);
 		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
 		// Claude Code found (or gone) changes what the web list may offer.
@@ -441,6 +457,24 @@ export function startLocalChats(input: {
 	});
 	void refreshCodexModels();
 	handle(CHANNELS.localCheckClaudeCode, () => lookForRequirements());
+	// "Use it" on a login found here: read now, kept in the keychain, never sent.
+	handle(CHANNELS.localUseLogin, async (_event, value) => {
+		const { source } = (value ?? {}) as { source?: unknown };
+		if (source === "codex-cli") {
+			store.setKey(
+				"codex",
+				JSON.stringify(
+					adoptCodexCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
+				),
+			);
+			updateRunner();
+			await refreshCodexModels();
+		} else if (source === "xai-env") {
+			store.setKey("xai", adoptXaiEnvKey(env));
+			updateRunner();
+		} else throw new Error("Unknown login.");
+		return state();
+	});
 	void lookForRequirements();
 
 	ipcMain.on(CHANNELS.localWake, (event) => {
