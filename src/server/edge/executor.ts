@@ -183,6 +183,11 @@ import { isGitEdgePath, routeGitEdge } from "./git-routes";
 import { executorIngressRoute } from "./ingress-route";
 import { withEdgeModelEndpoints } from "./model-endpoint";
 import {
+	isOriginDoShimPath,
+	type OriginDoShimBindings,
+	routeOriginDoShim,
+} from "./origin-do-shim-route";
+import {
 	isOriginShimPath,
 	type OriginShimHandlers,
 	routeOriginShim,
@@ -2704,6 +2709,15 @@ const edgeExecutorWorker = {
 					replay: originShimReplay,
 					handlers: originShimHandlers(env),
 				});
+			// The Node web origin's signed Durable Object, cron and Artifacts calls.
+			if (isOriginDoShimPath(new URL(request.url).pathname))
+				return await routeOriginDoShim(request, {
+					secret:
+						process.env.YTIMESY_ORIGIN_SIGNING_SECRET ??
+						process.env.ORIGIN_SHIM_SECRET,
+					replay: originShimReplay,
+					bindings: originDoShimBindings(env, ctx),
+				});
 			if (isWorkspaceHostEdgePath(new URL(request.url).pathname))
 				return await routeWorkspaceHostWorker(request, env);
 			if (isTurnBoxEdgePath(new URL(request.url).pathname))
@@ -2771,6 +2785,26 @@ const edgeExecutorWorker = {
 	},
 };
 const originShimReplay = new TurnBoxReplayGuard();
+
+/** What the Node web origin's `/do/v1/*` calls reach (origin-do-shim-route.ts). */
+function originDoShimBindings(
+	env: EdgeExecutorEnvironment,
+	ctx: ExecutionContext | undefined,
+): OriginDoShimBindings {
+	return {
+		chat: (name) =>
+			env.MODEL_CONVERSATIONS.getByName(name, durableObjectLocation()),
+		environment: (name) =>
+			env.PROJECT_ENVIRONMENTS.getByName(name, durableObjectLocation()),
+		artifacts: env.ARTIFACTS,
+		tick: ({ scheduledTime }) =>
+			edgeExecutorWorker.scheduled(
+				{ scheduledTime, cron: "* * * * *", noRetry() {} },
+				env,
+				ctx,
+			) as Promise<void>,
+	};
+}
 
 /** What the origin's signed calls do here: the same object methods the box routes call in process. */
 function originShimHandlers(env: EdgeExecutorEnvironment) {
