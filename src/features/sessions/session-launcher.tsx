@@ -1169,6 +1169,11 @@ export function SessionLauncher({
 				? session.models.map((model) => model.id)
 				: null;
 	const localModelChosen = localModels.some((model) => model.id === modelId);
+	// On a computer the picker lists only that computer's models; in the cloud, only the cloud's.
+	const localOnlyPicker =
+		Boolean(target) &&
+		localModels.length > 0 &&
+		(localModelChosen || (!newChat && modelPlaces.chatIsLocal));
 	/** "Where it runs": Cloud, or a computer and one of its models. */
 	function chooseWhere(where: string) {
 		setAttachmentError(null);
@@ -2130,9 +2135,10 @@ export function SessionLauncher({
 								}
 								harnessId={harnessId}
 								onHarnessIdChange={onHarnessIdChange}
-								models={models}
+								models={localOnlyPicker ? localModels : models}
 								withoutClaudeCode={withoutClaudeCode}
-								localModels={localPickerModels}
+								localModels={localOnlyPicker ? localPickerModels : []}
+								localOnly={localOnlyPicker}
 								localName={target && !target.here ? target.name : undefined}
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}

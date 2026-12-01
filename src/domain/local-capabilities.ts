@@ -21,6 +21,8 @@ const provider = z.enum(LOCAL_PROVIDERS);
 export const deviceCapabilitiesSchema = z
 	.object({
 		providers: z.array(provider).max(16),
+		/** Logins found on the computer but not yet in use (provider ids only). */
+		detected: z.array(provider).max(16).optional(),
 		planModels: z
 			.partialRecord(
 				provider,
@@ -63,10 +65,14 @@ function folderLabel(folder: string) {
 export function capabilitiesFromState(state: {
 	readonly providers: readonly LocalProvider[];
 	readonly folders: readonly string[];
+	readonly detected?: readonly LocalProvider[];
 	readonly planModels?: Partial<
 		Record<LocalProvider, readonly LocalPlanModel[]>
 	>;
 }): DeviceCapabilities {
+	const detected = (state.detected ?? []).filter(
+		(id) => !state.providers.includes(id),
+	);
 	const planModels = Object.fromEntries(
 		Object.entries(state.planModels ?? {}).flatMap(([key, models]) =>
 			models?.length && (state.providers as readonly string[]).includes(key)
@@ -76,6 +82,7 @@ export function capabilitiesFromState(state: {
 	);
 	return {
 		providers: [...state.providers],
+		...(detected.length ? { detected } : {}),
 		...(Object.keys(planModels).length ? { planModels } : {}),
 		folders: state.folders.map((path) => ({ name: folderLabel(path), path })),
 	};
@@ -140,6 +147,7 @@ export type HereState = {
 	readonly runner: "off" | "running" | "refused";
 	readonly providers: readonly LocalProvider[];
 	readonly folders: readonly string[];
+	readonly detected?: readonly LocalProvider[];
 	readonly planModels?: Partial<
 		Record<LocalProvider, readonly LocalPlanModel[]>
 	>;
