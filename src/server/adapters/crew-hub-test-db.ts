@@ -7,7 +7,7 @@ export async function crewHubDb() {
 	await db.exec("create role anon; create role authenticated;");
 	await db.exec(
 		readFileSync(
-			"supabase/migrations/20261130040000_crew_and_user_hub_tables.sql",
+			"supabase/migrations/20261130050000_crew_and_user_hub_tables.sql",
 			"utf8",
 		),
 	);
