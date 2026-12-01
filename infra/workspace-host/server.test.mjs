@@ -420,11 +420,17 @@ describe("docker command lines", () => {
 			assert.match(save(), /^commit [0-9a-f]{40}\npushed\n$/);
 			assert.equal(git("-C", workspace, "rev-parse", "HEAD"), local);
 			assert.equal(git("-C", workspace, "status", "--porcelain"), "M c.txt\n?? n.txt");
+			// The branch moved on upstream since the save: the restore must not
+			// read as reverting it.
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "newer upstream");
 			// A workspace made again from the ref has every file back (a new
 			// container: no proxy config of the agent's yet).
 			git("config", "--global", "--remove-section", "url.file:///nonexistent-proxy/");
 			checkout(again, "refs/ytimesy/wip/chat");
 			assert.equal(execFileSync("cat", [join(again, "c.txt"), join(again, "n.txt")], { encoding: "utf8" }), "edited\nnew\n");
+			// On the commit it was saved on (the unpushed local one), with only the user's own edits pending.
+			assert.equal(git("-C", again, "rev-parse", "HEAD"), local);
+			assert.equal(git("-C", again, "status", "--porcelain"), "M c.txt\n?? n.txt");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
