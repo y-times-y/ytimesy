@@ -44,7 +44,7 @@ export async function ensureTranscriptSchema(db: PGlite) {
 			"select exists(select 1 from information_schema.columns where table_name='agent_session' and column_name='items_base') as ok",
 		))
 	)
-		await db.exec(strip("20261130050000_transcript_rows_source.sql"));
+		await db.exec(strip("20261130090000_transcript_rows_source.sql"));
 	// A test that built its own tables may have the revision column without its trigger.
 	await db.exec(
 		`drop trigger if exists agent_session_items_rev_bump on agent_session;
@@ -63,7 +63,7 @@ export async function ensureTranscriptSchema(db: PGlite) {
 			"select exists(select 1 from information_schema.columns where table_name='api_turn' and column_name='id' and data_type='uuid') and exists(select 1 from information_schema.columns where table_name='api_turn' and column_name='messages') as ok",
 		)
 	) {
-		await db.exec(strip("20261130060000_api_turn_message_rows.sql"));
+		await db.exec(strip("20261130100000_api_turn_message_rows.sql"));
 		return;
 	}
 	// A test whose api_turn is too small for the rows (no uuid id, or no

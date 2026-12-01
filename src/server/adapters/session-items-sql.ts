@@ -7,7 +7,7 @@
  * progress, its checkpoints and its finalize write item rows
  * (agent_session_item) after it, so the chat is
  * `agent_session_effective_items(row)`
- * (supabase/migrations/20261130050000_*): the base, then the rows past it. Every
+ * (supabase/migrations/20261130090000_*): the base, then the rows past it. Every
  * reader of the whole array goes through here, so none can miss the rows, and
  * every writer of the whole array builds it from here (the mirror trigger then
  * makes the rows equal to it).

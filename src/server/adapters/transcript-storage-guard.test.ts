@@ -83,7 +83,7 @@ it("the lists are exact: a site that moved to rows is removed from them", () => 
 });
 
 /**
- * The array is only the chat's base (rows follow it, 20261130050000_*): a
+ * The array is only the chat's base (rows follow it, 20261130090000_*): a
  * statement that appends to or splices the bare column would put the new
  * item where a row already is. Whole-array writers build from the effective
  * chat (sessionItemsSql) or replace it with a full value.
