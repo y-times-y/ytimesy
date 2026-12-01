@@ -19,6 +19,8 @@ import {
 	machineStartAbandoned,
 } from "#/domain/machine-replacement";
 import type { MachineSizeId } from "#/domain/machine-size";
+import { projectCheckoutPath } from "#/domain/project-checkout";
+import { projectFolderName } from "#/domain/projects";
 import { sessionTitleFromText } from "#/domain/session-item";
 import { sharesParentMachine } from "#/domain/subagent";
 import {
@@ -59,6 +61,7 @@ import { conversationForkPending } from "../adapters/conversation-fork";
 import {
 	liveEc2WorkInProgress,
 	recreateLostEc2Workspace,
+	restoreEc2WorkInProgressOnFreestyle,
 } from "../adapters/ec2-workspace/work-in-progress";
 import {
 	machineBudgetSpent,
@@ -500,6 +503,29 @@ export async function bindAgentSessionMachine(
 							deps,
 						);
 					},
+					restoreEc2WorkInProgress: async (newId: string) => {
+						const deps = liveEc2WorkInProgress();
+						if (!deps) return false;
+						return restoreEc2WorkInProgressOnFreestyle(
+							{
+								id: session.id,
+								userId: input.userId,
+								projectId: input.projectId,
+							},
+							{
+								writeTextFile: (path, text) =>
+									machines.writeTextFile(WorkspaceId(newId), path, text),
+								exec: (command, timeoutMs) =>
+									machines.exec(WorkspaceId(newId), command, timeoutMs),
+							},
+							(fullName) =>
+								projectCheckoutPath(
+									"/home/ubuntu",
+									projectFolderName(fullName),
+								),
+							deps,
+						);
+					},
 					leaveEc2: async () => {
 						await moveAgentSessionToFreestyle(
 							session.id,
@@ -865,6 +891,8 @@ export async function executeSessionMachinePlan(input: {
 	 * host with room, its saved work-in-progress tree restored (null: no
 	 * repository). A throw (no host can take it) falls back to leaveEc2.
 	 */
+	/** Writes a chat's saved EC2 work-in-progress files onto its Freestyle copy; true when there were any. */
+	readonly restoreEc2WorkInProgress?: (newId: string) => Promise<boolean>;
 	readonly recreateEc2?: () => Promise<{
 		providerRef: string;
 		restoredWork: boolean;
@@ -982,13 +1010,20 @@ export async function executeSessionMachinePlan(input: {
 						!/No checkpoint exists/.test(failureMessage(restoreFailure))
 					)
 						throw restoreFailure;
+					// A chat that left EC2 has its last turn's work saved on its
+					// work-in-progress ref, also when no checkpoint could hold it.
+					const restoredWork =
+						input.leaveEc2 &&
+						(await input.restoreEc2WorkInProgress?.(replacement));
 					await input.saveSessionProviderRef(replacement);
 					return {
 						providerRef: replacement,
-						planKind: "recover-read-only",
+						planKind: restoredWork ? "recover-checkpoint" : "recover-read-only",
 						...moved,
 					};
 				}
+				// The work-in-progress ref is newer than any checkpoint: it is saved at every turn's end.
+				if (input.leaveEc2) await input.restoreEc2WorkInProgress?.(replacement);
 				await input.saveSessionProviderRef(replacement);
 				return {
 					providerRef: replacement,

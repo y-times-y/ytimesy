@@ -396,6 +396,10 @@ describe("docker command lines", () => {
 					env,
 				});
 			checkout(workspace);
+			// The agent's ~/.gitconfig and the checkout's own config send the remote
+			// through the edge's git proxy; the save must reach the remote itself.
+			git("config", "--global", `url.file:///nonexistent-proxy/.insteadOf`, `file://${origin}`);
+			git("-C", workspace, "config", `url.file:///nonexistent-local/.insteadOf`, `file://${origin}`);
 			// Clean and on the remote: nothing to save.
 			assert.equal(save(), "");
 			// A commit the remote does not have is saved as it is.
@@ -408,7 +412,9 @@ describe("docker command lines", () => {
 			assert.match(save(), /^commit [0-9a-f]{40}\npushed\n$/);
 			assert.equal(git("-C", workspace, "rev-parse", "HEAD"), local);
 			assert.equal(git("-C", workspace, "status", "--porcelain"), "M c.txt\n?? n.txt");
-			// A workspace made again from the ref has every file back.
+			// A workspace made again from the ref has every file back (a new
+			// container: no proxy config of the agent's yet).
+			git("config", "--global", "--remove-section", "url.file:///nonexistent-proxy/");
 			checkout(again, "refs/ytimesy/wip/chat");
 			assert.equal(execFileSync("cat", [join(again, "c.txt"), join(again, "n.txt")], { encoding: "utf8" }), "edited\nnew\n");
 		} finally {
