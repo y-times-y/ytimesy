@@ -2,7 +2,9 @@ import type { SessionItem } from "./session-item";
 import type { TimelineRow } from "./timeline-activity";
 
 /** Which list key each grouped item was last shown under (items of work and exploration rows). */
-export type RowKeyMemory = ReadonlyMap<SessionItem["id"], string>;
+export type RowKeyMemory = {
+	get(id: SessionItem["id"]): string | undefined;
+};
 
 const defaultKey = (row: TimelineRow) =>
 	row.kind === "item" ? row.item.id : `${row.kind}:${row.id}`;
@@ -21,35 +23,42 @@ const defaultKey = (row: TimelineRow) =>
  *
  * A group that holds an item already shown in a group keeps that group's key,
  * so it is the same row after the page joins it. Two rows never share a key.
+ *
+ * `reserved` are the keys of rows above `rows` (keyed already): none of
+ * `rows` takes one.
  */
 export function timelineRowKeys(
 	rows: readonly TimelineRow[],
 	remembered?: RowKeyMemory,
+	reserved?: ReadonlySet<string>,
 ): {
 	readonly keys: ReadonlyMap<TimelineRow, string>;
-	readonly memory: RowKeyMemory;
+	readonly memory: ReadonlyMap<SessionItem["id"], string>;
+	/** The keys `rows` took. */
+	readonly taken: ReadonlySet<string>;
 } {
 	const keys = new Map<TimelineRow, string>();
 	const memory = new Map<SessionItem["id"], string>();
 	const taken = new Set<string>();
+	const isTaken = (key: string) => taken.has(key) || !!reserved?.has(key);
 	for (const row of rows) {
 		let key = defaultKey(row);
 		if (row.kind !== "item") {
 			for (const item of row.items) {
 				const earlier = remembered?.get(item.id);
-				if (earlier !== undefined && !taken.has(earlier)) {
+				if (earlier !== undefined && !isTaken(earlier)) {
 					key = earlier;
 					break;
 				}
 			}
 		}
 		// A key another row holds already (a group that split): a new one.
-		for (let attempt = 1; taken.has(key); attempt++)
+		for (let attempt = 1; isTaken(key); attempt++)
 			key = `${defaultKey(row)}#${attempt}`;
 		taken.add(key);
 		keys.set(row, key);
 		if (row.kind !== "item")
 			for (const item of row.items) memory.set(item.id, key);
 	}
-	return { keys, memory };
+	return { keys, memory, taken };
 }

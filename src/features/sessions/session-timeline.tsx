@@ -42,10 +42,8 @@ import { checkSummary } from "#/domain/check-summary";
 import {
 	type AgentTaskActivity,
 	childTaskAnchorId,
-	childTaskPublicItems,
 	startsTurn,
 	turnStartTiming,
-	withoutWakeTurnStarts,
 } from "#/domain/child-task-activity";
 import {
 	codeModeCallItems,
@@ -77,10 +75,7 @@ import { requirementsSegments } from "#/domain/rigor";
 import { secretRequestOutcome } from "#/domain/secret-request";
 import { activityGlyphForToolName } from "#/domain/session-activity";
 import {
-	compactTimelineItems,
 	type FileChangeEntry,
-	fileChangesFromSessionItems,
-	isQueuedUserMessage,
 	liveActivityStatus,
 	type SessionItem,
 	type SessionTurnStatus,
@@ -94,16 +89,9 @@ import {
 	explorationGroupIsLive,
 	explorationLabel,
 	groupExplorationRows,
-	groupTimelineRows,
 	type TimelineRow,
 } from "#/domain/timeline-activity";
-import { type RowKeyMemory, timelineRowKeys } from "#/domain/timeline-row-keys";
 import { toolActivity, toolDetailTitle } from "#/domain/tool-detail";
-import {
-	reuseUnchangedItems,
-	reuseUnchangedRows,
-	sameJsonValue,
-} from "#/domain/unchanged-items";
 import { userQuestionReply } from "#/domain/user-question";
 import {
 	SetupProjectContext,
@@ -163,6 +151,7 @@ import { ShellCommandCode } from "./shell-command-code";
 import { useSmoothText } from "./smooth-text";
 import { useStableActions, useStableCallback } from "./stable-callbacks";
 import { StartingTurn } from "./starting-turn";
+import { stableTimelineRows, type TimelineRows } from "./timeline-rows";
 import { TodoList } from "./todo-list";
 import {
 	AgentCallView,
@@ -282,6 +271,7 @@ export function SessionTimeline({
 		[allItems, turnStatus],
 	);
 	previous.current = derived;
+	const rowContent = useRef<RowContentCache>(new RowContentCache());
 	const { queued, items, presented, visible, rows, rowKeys, fileChanges } =
 		derived;
 	const openFile = useStableCallback(onOpenFile);
@@ -353,10 +343,12 @@ export function SessionTimeline({
 		(row.kind === "item"
 			? row.item.id === id
 			: row.items.some((item) => item.id === id));
+	// The last turn's items (back from the end: a long chat holds many turns).
 	const currentTurnIds = new Set<SessionItem["id"]>();
-	for (const item of presented) {
-		if (startsTurn(item)) currentTurnIds.clear();
-		else currentTurnIds.add(item.id);
+	for (let index = presented.length - 1; index >= 0; index--) {
+		const item = presented[index] as SessionItem;
+		if (startsTurn(item)) break;
+		currentTurnIds.add(item.id);
 	}
 
 	if (
@@ -419,9 +411,14 @@ export function SessionTimeline({
 			failed: task.status === "failed",
 		});
 	};
+	const lastVisibleId = visible.at(-1)?.id;
 	for (const row of rows) {
 		const rowId = row.kind === "item" ? row.item.id : row.id;
 		const addRow = isLaunchNotice(row) ? queueLaunch : add;
+		const turnRunning = turnStatus === "running" && currentTurnIds.has(rowId);
+		const isLastItem =
+			(row.kind === "item" ? row.item.id : row.items.at(-1)?.id) ===
+			lastVisibleId;
 		if (!startsHelper(row))
 			addRow({
 				key:
@@ -430,71 +427,88 @@ export function SessionTimeline({
 				kind: row.kind === "item" ? row.item.kind : row.kind,
 				row: rowId,
 				estimate: rowEstimate(row),
-				content: (
-					<>
-						{row.kind === "item" && row.item.kind === "planProposal" ? (
-							<PlanMessage text={row.item.text} onOpenFile={openFile} />
-						) : row.kind === "item" && row.item.kind === "userQuestion" ? (
-							<MemoUserQuestionCard
-								item={row.item}
-								reply={userQuestionReply(items, row.item.id)}
-								actions={stableQuestionActions}
-							/>
-						) : row.kind === "item" && row.item.kind === "secretRequest" ? (
-							<MemoSecretRequestCard
-								item={row.item}
-								outcome={secretRequestOutcome(items, row.item.id)}
-								actions={stableSecretActions}
-							/>
-						) : row.kind === "item" && row.item.kind === "canvas" ? (
-							<MemoCanvasCard
-								item={row.item}
-								latest={
-									latestCanvasRevision(items, row.item.title) ===
-									row.item.revision
-								}
-							/>
-						) : row.kind === "item" && row.item.kind === "pushApproval" ? (
-							<MemoPushApprovalCard
-								item={row.item}
-								outcome={pushApprovalOutcome(items, row.item.id)}
-								actions={stablePushActions}
-								revision={`${items.length}:${turnStatus}`}
-							/>
-						) : row.kind === "item" &&
-							row.item.kind === "modelSwitch" &&
-							row.item.state === "awaitingApproval" ? (
-							<MemoModelSwitchCard
-								item={row.item}
-								answered={answeredAfter(items, row.item.id)}
-								actions={stableFailoverActions}
-							/>
-						) : (
-							<TimelineRowView
-								row={row}
-								collapseInstructions={collapseInstructions}
-								turnRunning={
-									turnStatus === "running" && currentTurnIds.has(rowId)
-								}
-								isLastItem={
-									(row.kind === "item" ? row.item.id : row.items.at(-1)?.id) ===
-									visible.at(-1)?.id
-								}
-								fileChanges={fileChanges}
-								onOpenFile={openFile}
-							/>
-						)}
-						{row.kind === "item" &&
-						row.item.kind === "userMessage" &&
-						recoveryControls ? (
-							<RecoveryControls
-								messageId={row.item.id}
-								render={recoveryControls}
-							/>
-						) : null}
-					</>
+				// The same element while the row's inputs are: an update to the
+				// last turn builds no elements for the thousands of rows above it.
+				content: rowContent.current.get(
+					row,
+					rowReadsTranscript(row)
+						? [
+								items,
+								turnStatus,
+								recoveryControls,
+								openFile,
+								collapseInstructions,
+							]
+						: [
+								turnRunning,
+								isLastItem,
+								fileChanges,
+								recoveryControls,
+								openFile,
+								collapseInstructions,
+							],
+					() => (
+						<>
+							{row.kind === "item" && row.item.kind === "planProposal" ? (
+								<PlanMessage text={row.item.text} onOpenFile={openFile} />
+							) : row.kind === "item" && row.item.kind === "userQuestion" ? (
+								<MemoUserQuestionCard
+									item={row.item}
+									reply={userQuestionReply(items, row.item.id)}
+									actions={stableQuestionActions}
+								/>
+							) : row.kind === "item" && row.item.kind === "secretRequest" ? (
+								<MemoSecretRequestCard
+									item={row.item}
+									outcome={secretRequestOutcome(items, row.item.id)}
+									actions={stableSecretActions}
+								/>
+							) : row.kind === "item" && row.item.kind === "canvas" ? (
+								<MemoCanvasCard
+									item={row.item}
+									latest={
+										latestCanvasRevision(items, row.item.title) ===
+										row.item.revision
+									}
+								/>
+							) : row.kind === "item" && row.item.kind === "pushApproval" ? (
+								<MemoPushApprovalCard
+									item={row.item}
+									outcome={pushApprovalOutcome(items, row.item.id)}
+									actions={stablePushActions}
+									revision={`${items.length}:${turnStatus}`}
+								/>
+							) : row.kind === "item" &&
+								row.item.kind === "modelSwitch" &&
+								row.item.state === "awaitingApproval" ? (
+								<MemoModelSwitchCard
+									item={row.item}
+									answered={answeredAfter(items, row.item.id)}
+									actions={stableFailoverActions}
+								/>
+							) : (
+								<TimelineRowView
+									row={row}
+									collapseInstructions={collapseInstructions}
+									turnRunning={turnRunning}
+									isLastItem={isLastItem}
+									fileChanges={fileChanges}
+									onOpenFile={openFile}
+								/>
+							)}
+							{row.kind === "item" &&
+							row.item.kind === "userMessage" &&
+							recoveryControls ? (
+								<RecoveryControls
+									messageId={row.item.id}
+									render={recoveryControls}
+								/>
+							) : null}
+						</>
+					),
 				),
 			});
+		if (helperMarks.length === 0) continue;
 		for (const { task } of helperMarks.filter((mark) =>
 			rowHas(row, mark.start),
 		))
@@ -629,74 +643,6 @@ export function SessionTimeline({
 	);
 }
 
-type TimelineRows = ReturnType<typeof timelineRows> & {
-	readonly input: readonly SessionItem[];
-	readonly turnStatus: SessionTurnStatus;
-	/** Each row's key in the list: a group keeps its key as older items join it. */
-	readonly rowKeys: ReadonlyMap<TimelineRow, string>;
-	readonly keyMemory: RowKeyMemory;
-};
-
-/** timelineRows, keeping the previous objects for everything that holds the same data. */
-function stableTimelineRows(
-	previous: TimelineRows | null,
-	allItems: readonly SessionItem[],
-	turnStatus: SessionTurnStatus,
-): TimelineRows {
-	const input = previous
-		? reuseUnchangedItems(previous.input, allItems)
-		: allItems;
-	if (
-		previous &&
-		input === previous.input &&
-		turnStatus === previous.turnStatus
-	)
-		return previous;
-	const next = timelineRows(input, turnStatus, (presented) =>
-		previous ? reuseUnchangedItems(previous.presented, presented) : presented,
-	);
-	const rows = previous
-		? reuseUnchangedRows(previous.rows, next.rows)
-		: next.rows;
-	const { keys, memory } = timelineRowKeys(rows, previous?.keyMemory);
-	return {
-		...next,
-		rows,
-		fileChanges:
-			previous && sameJsonValue(previous.fileChanges, next.fileChanges)
-				? previous.fileChanges
-				: next.fileChanges,
-		input,
-		turnStatus,
-		rowKeys: keys,
-		keyMemory: memory,
-	};
-}
-
-function timelineRows(
-	allItems: readonly SessionItem[],
-	turnStatus: SessionTurnStatus,
-	settle: (presented: readonly SessionItem[]) => readonly SessionItem[] = (
-		presented,
-	) => presented,
-) {
-	// Waiting messages are not part of the turn yet; they sit below its activity.
-	const queued = allItems.filter(isQueuedUserMessage);
-	const items = queued.length
-		? allItems.filter((item) => !isQueuedUserMessage(item))
-		: allItems;
-	// Wake-up turn starts stay in for grouping: they end the turn before them.
-	const presented = settle(childTaskPublicItems(compactTimelineItems(items)));
-	return {
-		queued,
-		items,
-		presented,
-		visible: withoutWakeTurnStarts(presented),
-		rows: groupTimelineRows(presented, turnStatus),
-		fileChanges: fileChangesFromSessionItems(items),
-	};
-}
-
 // Rows are drawn again only when their own data changes, not on every
 // keystroke in the composer or every streamed chunk of another message.
 const MemoUserQuestionCard = memo(UserQuestionCard);
@@ -795,7 +741,56 @@ function helperFinishEntry(
  * length, tool rows as one line. It sizes only the space for rows not
  * mounted; mounted rows take their real height.
  */
+/**
+ * Each row's drawn content, kept with the inputs it was drawn from: the
+ * same element while they are the same (by identity). Rows are the objects
+ * stableTimelineRows keeps while their data holds, so a row whose data
+ * changed is a new key here.
+ */
+class RowContentCache {
+	private readonly drawn = new WeakMap<
+		TimelineRow,
+		{ readonly inputs: readonly unknown[]; readonly content: ReactNode }
+	>();
+	get(row: TimelineRow, inputs: readonly unknown[], draw: () => ReactNode) {
+		const held = this.drawn.get(row);
+		if (
+			held &&
+			held.inputs.length === inputs.length &&
+			held.inputs.every((input, index) => input === inputs[index])
+		)
+			return held.content;
+		const content = draw();
+		this.drawn.set(row, { inputs, content });
+		return content;
+	}
+}
+
+/** Cards that read the transcript around them (a question's reply, an approval's outcome). */
+function rowReadsTranscript(row: TimelineRow) {
+	if (row.kind !== "item") return false;
+	const kind = row.item.kind;
+	return (
+		kind === "userQuestion" ||
+		kind === "secretRequest" ||
+		kind === "canvas" ||
+		kind === "pushApproval" ||
+		kind === "modelSwitch"
+	);
+}
+
+const rowEstimates = new WeakMap<TimelineRow, number>();
+/** A row's first height estimate, once per row object (it reads the row's text). */
 function rowEstimate(row: TimelineRow): number {
+	let estimate = rowEstimates.get(row);
+	if (estimate === undefined) {
+		estimate = estimateRow(row);
+		rowEstimates.set(row, estimate);
+	}
+	return estimate;
+}
+
+function estimateRow(row: TimelineRow): number {
 	if (row.kind !== "item") return 40;
 	const item = row.item;
 	if (item.kind === "userMessage") return 44 + 18 * textLines(item.text, 90);
