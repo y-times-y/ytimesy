@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * Y²'s proactive side: stall signals, scheduled check-ins and the quiet
- * reply. Pure functions; the crew store (src/server/edge/y-squared-crew-store.ts)
+ * reply. Pure functions; the crew store (src/server/edge/y-squared-crew-pg.ts)
  * keeps the state in the crew's SQLite and arms its ONE alarm for the
  * earliest of: a pending wake, the heartbeat, a schedule, a stall signal.
  */
