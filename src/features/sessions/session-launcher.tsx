@@ -106,7 +106,11 @@ import {
 	sessionUsesFollowUpLayout,
 	visibleSessionItems,
 } from "#/domain/session-item";
-import { slashCommandOpensSideChat } from "#/domain/side-chat";
+import {
+	type SideChatParentPlace,
+	sideChatPicker,
+	slashCommandOpensSideChat,
+} from "#/domain/side-chat";
 import {
 	COMPACT_COMMAND_TEXT,
 	composerSlashCommands,
@@ -286,6 +290,7 @@ export function SessionLauncher({
 	olderHelperItems,
 	loadedCatalog,
 	variant = "main",
+	parentPlace,
 	setupHold,
 	onOpenSettings,
 	setupPlaceholder,
@@ -324,6 +329,11 @@ export function SessionLauncher({
 	 * composer and controls, without the project picker, helpers or /side.
 	 */
 	variant?: "main" | "side";
+	/**
+	 * Side chat only: where Main runs. A side chat of a chat on a computer
+	 * runs there and lists that computer's models only (sideChatPicker).
+	 */
+	parentPlace?: SideChatParentPlace;
 	/** The chat holds turns before those shown; they load as the reader scrolls up. */
 	olderItems?: { readonly loading: boolean; readonly onLoad: () => void };
 	/** The reader is at the chat's end, or has left it (SessionTimeline onReaderAtEnd). */
@@ -533,10 +543,15 @@ export function SessionLauncher({
 		});
 	const placement = useChatPlacement(session.agentSessionId, ranLocally);
 	// A chat on a computer is private: replay stops and error text is withheld.
-	useLocalChatPrivate(ranLocally || placement.data?.place === "device");
+	// A side chat of a chat on a computer is a local chat too.
+	const sideOnComputer = variant === "side" && parentPlace?.place === "device";
+	useLocalChatPrivate(
+		ranLocally || placement.data?.place === "device" || sideOnComputer,
+	);
 	// Where a new chat may run: Cloud or a paired computer (this one read from
 	// the app, the others as they last reported; any browser sees them).
-	const computersQuery = useComputers(variant !== "side");
+	// A side chat reads them only to list its parent's computer.
+	const computersQuery = useComputers(variant !== "side" || sideOnComputer);
 	const localChatsOff = computersQuery.data?.enabled === false;
 	// A pairing the server does not know (database reset, computer removed)
 	// counts as not paired, and the app unpairs itself.
@@ -558,20 +573,45 @@ export function SessionLauncher({
 		placement.data?.place === "device" ? placement.data.deviceId : null;
 	// The computer whose models and folders the composer offers: the one
 	// picked, else this one (new chat); a local chat's own computer.
-	const targetId = newChat
-		? (placePick ?? here?.deviceId ?? null)
-		: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
+	// A side chat takes Main's computer and its models, nothing else.
+	const sidePicker =
+		sideOnComputer && parentPlace
+			? sideChatPicker({
+					parent: parentPlace,
+					computers,
+					mainModelId: session.listedModelId || null,
+				})
+			: null;
+	const targetId =
+		sideOnComputer && parentPlace?.place === "device"
+			? parentPlace.deviceId
+			: newChat
+				? (placePick ?? here?.deviceId ?? null)
+				: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
 	const target = localChatsOff
 		? undefined
 		: computers.find(
 				(computer) => computer.id === targetId && !computer.disabled,
 			);
-	const modelPlaces = composerModelPlaces({
+	const chatModelPlaces = composerModelPlaces({
 		localReady: Boolean(target),
 		listedModelId: session.listedModelId || null,
 		newChat,
 		chatPlace: placement.data?.place ?? null,
 	});
+	const modelPlaces = sideOnComputer
+		? { cloud: false, local: Boolean(target), chatIsLocal: true }
+		: variant === "side"
+			? { cloud: true, local: false, chatIsLocal: false }
+			: chatModelPlaces;
+	// The line when the parent's computer cannot take a send (offline, no models).
+	const sideUnavailable = !sideOnComputer
+		? null
+		: localChatsOff
+			? "Local chats are off for your account."
+			: sidePicker?.place === "device"
+				? sidePicker.unavailable
+				: null;
 	// Offered whatever harness the composer is on: picking one runs it on the
 	// API harness (a new chat starts on Codex).
 	const localModels = useMemo(
@@ -1192,7 +1232,9 @@ export function SessionLauncher({
 	const localOnlyPicker =
 		Boolean(target) &&
 		localModels.length > 0 &&
-		(localModelChosen || (!newChat && modelPlaces.chatIsLocal));
+		(sideOnComputer ||
+			localModelChosen ||
+			(!newChat && modelPlaces.chatIsLocal));
 	/** "Where it runs": Cloud, or a computer and one of its models. */
 	function chooseWhere(where: string) {
 		setAttachmentError(null);
@@ -1462,7 +1504,8 @@ export function SessionLauncher({
 			setTriedBlock(blocked.kind);
 			return;
 		}
-		if (!composerCanSend(text, false) || attachmentError) return;
+		if (!composerCanSend(text, false) || attachmentError || sideUnavailable)
+			return;
 		const files = attachments;
 		captureAnalytics("prompt_submitted", {
 			runtime: harnessId,
@@ -2115,11 +2158,11 @@ export function SessionLauncher({
 								</button>
 							</p>
 						) : null}
-						{attachmentError && (
+						{attachmentError || sideUnavailable ? (
 							<p className="session-attachment-error" role="alert">
-								{attachmentError}
+								{attachmentError || sideUnavailable}
 							</p>
-						)}
+						) : null}
 						<div className="session-toolbar">
 							<SessionControls
 								agentSessionId={session.agentSessionId}
@@ -2233,6 +2276,7 @@ export function SessionLauncher({
 									}
 									disabled={
 										Boolean(attachmentError) ||
+										Boolean(sideUnavailable) ||
 										(draftCommand
 											? draftCommand.availability !== "ready"
 											: !composerCanSend(sendableDraft(draft.trim()), false))
@@ -2329,6 +2373,18 @@ export function SideChat({
 	loadedCatalog?: OpenChatSide["catalog"];
 }) {
 	const chat = useSideChat({ projectId, parent, harnessId });
+	// The side chat runs where Main runs; until that is read, a chat whose last
+	// model is a local one counts as on its computer (never the cloud).
+	const parentLocal = Boolean(
+		parent.listedModelId && parseLocalRouteId(parent.listedModelId),
+	);
+	const parentPlacement = useChatPlacement(parent.agentSessionId, true);
+	const parentPlace: SideChatParentPlace =
+		parentPlacement.data?.place === "device"
+			? { place: "device", deviceId: parentPlacement.data.deviceId }
+			: parentPlacement.data?.place === "cloud" || !parentLocal
+				? { place: "cloud" }
+				: { place: "device", deviceId: null };
 	useEffect(() => {
 		document.getElementById(SIDE_COMPOSER_INPUT_ID)?.focus();
 	}, []);
@@ -2336,6 +2392,7 @@ export function SideChat({
 		<SideChatFrame parentTurnStatus={parentTurnStatus}>
 			<SessionLauncher
 				variant="side"
+				parentPlace={parentPlace}
 				session={chat.session}
 				busy={chat.pending}
 				harnessId={harnessId}
