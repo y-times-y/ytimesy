@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import "./training-consent-prompt.css";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "#/components/ui/button";
@@ -49,7 +50,7 @@ export function TrainingChoice(props: {
 				</label>
 				{desktop ? (
 					<span className="text-muted-foreground">
-						Cloud chats only. Chats on your computer are never used.{" "}
+						Cloud chats only, never local ones.{" "}
 						<TrainingLearnMore />
 					</span>
 				) : (
@@ -176,7 +177,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="fixed right-4 bottom-4 z-[250] flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="training-card fixed right-4 bottom-4 z-[250] flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">
@@ -196,8 +197,7 @@ export function TrainingConsentCard(props: {
 			</div>
 			{desktop ? (
 				<p className="text-muted-foreground">
-					Chats that run on your computer always stay private. Change these
-					anytime in Settings → Privacy.
+					Chats on your computer always stay private.
 				</p>
 			) : null}
 			{props.training !== false ? (

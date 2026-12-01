@@ -1,0 +1,15 @@
+/* In the desktop app the privacy step is a centered card on a dim backdrop,
+   so it never sits on top of the composer. <html data-desktop> is set before
+   the first paint (no snap). */
+html[data-desktop] .training-card {
+	top: 50%;
+	right: auto;
+	bottom: auto;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	box-shadow:
+		0 0 0 100vmax rgb(0 0 0 / 0.55),
+		0 16px 48px rgb(0 0 0 / 0.5);
+	max-height: calc(100vh - 2rem);
+	overflow-y: auto;
+}

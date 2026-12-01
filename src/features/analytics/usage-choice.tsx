@@ -76,8 +76,7 @@ export function UsageChoice(props: {
 					Share anonymous usage stats
 				</label>
 				<span className="text-muted-foreground">
-					Anonymous usage counts and crash info. Never your code, files or local
-					chats.
+					Counts and crashes only. Never your code or files.
 				</span>
 			</div>
 			<Switch
