@@ -242,6 +242,27 @@ async function deleteDeliveredQueuedMessages(
 		);
 }
 
+/**
+ * Whether a queued turn's row names only its own first item (`items->>'from'`)
+ * and the chat holds the items: an object's turns, a box's and a computer's
+ * (it reads its history through the same edge route, which refuses a row that
+ * holds the whole transcript). Only the development in-process run keeps the
+ * whole array.
+ */
+export function turnKeepsOwnItems(
+	executor: string,
+	runsLocally: boolean,
+	configuredExecutor: string | undefined,
+) {
+	return (
+		executor === "durable-object" ||
+		executor === "device" ||
+		(executor === "node" &&
+			!runsLocally &&
+			configuredExecutor === "durable-object")
+	);
+}
+
 export async function enqueueApiTurn(input: {
 	sessionId: string;
 	userId: string;
@@ -559,10 +580,7 @@ export async function enqueueApiTurn(input: {
 					// the turn's first item and the chat holds the items, so a box is
 					// sent and sends back only the turn's own (readBoxTurnHistory).
 					// Only the development in-process run claims the whole array.
-					executor === "durable-object" ||
-					(executor === "node" &&
-						!runsLocally &&
-						configuredExecutor === "durable-object")
+					turnKeepsOwnItems(executor, runsLocally, configuredExecutor)
 						? newTurnItemsColumn(written)
 						: null,
 					input.base?.turnId ?? null,

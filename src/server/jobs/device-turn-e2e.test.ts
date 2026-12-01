@@ -1001,7 +1001,7 @@ describe("the device's identity", () => {
 		};
 		expect(await s.client.claim()).toBeNull();
 		s.edge.state.deviceRevoked = true;
-		await expect(s.client.claim()).rejects.toThrow(/no longer run local chats/);
+		await expect(s.client.claim()).rejects.toThrow(/removed from your account, or local chats are off/);
 	});
 
 	it("is refused when local chats are off for the user", async () => {
@@ -1012,7 +1012,7 @@ describe("the device's identity", () => {
 			fetch: edge.fetchEdge,
 			now: () => edge.state.now,
 		});
-		await expect(client.claim()).rejects.toThrow(/no longer run local chats/);
+		await expect(client.claim()).rejects.toThrow(/removed from your account, or local chats are off/);
 		// A box identity is not a device identity.
 		const boxAsDevice = new DeviceEdgeClient({
 			edgeUrl: "https://edge.test",
