@@ -172,6 +172,27 @@ describe("the Super agent chat appears when the project is added", () => {
 		expect(row).toEqual({ harness: "api", listed_model_id: "m1" });
 	});
 
+	it("never takes a model that runs on a computer: Y² is a cloud chat", async () => {
+		const projectId = await addProject("u", 1);
+		const workspace = randomUUID();
+		await db.query("insert into workspace values($1,'u',$2)", [
+			workspace,
+			projectId,
+		]);
+		await db.query(
+			`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status)
+			 values($1,'u',$2,$3,'api','Local thread','local/anthropic/claude-sonnet','idle')`,
+			[randomUUID(), projectId, workspace],
+		);
+		await ensureYSquaredChat("u", projectId);
+		const row = (
+			await db.query<{ listed_model_id: string | null }>(
+				"select listed_model_id from agent_session where chat_role='y2'",
+			)
+		).rows[0];
+		expect(row?.listed_model_id).toBeNull();
+	});
+
 	it("is not created for a project that has no workspace row yet", async () => {
 		const projectId = await addProject("u", 1);
 		expect(await ensureYSquaredChat("u", projectId)).toBeNull();
