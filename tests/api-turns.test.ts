@@ -13,6 +13,7 @@ import {
 import { LOCAL_DEVICE_COLUMNS_SQL } from "#/server/adapters/test-local-device-columns";
 import { claudeCodeTurnRevision } from "../src/domain/claude-code-route";
 import { SessionItemId } from "../src/domain/ids";
+import { localRevision } from "../src/domain/local-route";
 import { subscriptionTurnRevision } from "../src/domain/subscription-turn";
 import {
 	cancelApiTurn,
@@ -2214,5 +2215,70 @@ describe("a box's turn handed to its chat's object on a large chat", () => {
 		expect(
 			await keepTurnItemsInChat(again.id, again.lease_id ?? ""),
 		).toBeNull();
+	});
+});
+
+// A side chat of a chat on a computer is placed on that computer too
+// (followParentPlacement): its local turns go to that computer, and a cloud
+// model is refused at the last gate, never run in the cloud.
+describe("a side chat on a computer", () => {
+	const deviceId = randomUUID();
+	const side = randomUUID();
+	const input = (turnRevision: string, modelId: string) => ({
+		sessionId: side,
+		userId: "alice",
+		connectionId: null,
+		revision: turnRevision,
+		modelId,
+		routeId: `local/anthropic/${modelId}`,
+		messages: [{ role: "user" as const, content: "what is Main doing?" }],
+		items: [],
+	});
+
+	beforeEach(async () => {
+		// What the local-devices migration adds to the turn's executor values.
+		await db.exec(
+			"alter table api_turn drop constraint if exists api_turn_executor_check; alter table api_turn add constraint api_turn_executor_check check (executor in ('node','durable-object','device'))",
+		);
+		await db.query(
+			"update agent_session set execution_place='device',device_id=$2,device_folder='/Users/a/app' where id=$1",
+			[sessionId, deviceId],
+		);
+		await db.query(
+			"insert into agent_session(id,user_id,harness,turn_status,parent_session_id,execution_place,device_id,device_folder) values($1,'alice','codex','idle',$2,'device',$3,'/Users/a/app')",
+			[side, sessionId, deviceId],
+		);
+	});
+
+	it("queues a local model's turn for that computer, never as training data", async () => {
+		await enqueueApiTurn(
+			input(localRevision("anthropic"), "claude-opus-5-5") as never,
+		);
+		const turn = (
+			await db.query(
+				"select executor,device_id,training_eligible from api_turn where session_id=$1",
+				[side],
+			)
+		).rows[0] as Record<string, unknown>;
+		expect(turn).toEqual({
+			executor: "device",
+			device_id: deviceId,
+			training_eligible: false,
+		});
+	});
+
+	it("refuses a cloud model and queues nothing", async () => {
+		await expect(
+			enqueueApiTurn({
+				...input(revision, "test-model"),
+				connectionId,
+			} as never),
+		).rejects.toThrow(
+			"This chat runs on your computer: pick a model from This computer.",
+		);
+		expect(
+			(await db.query("select 1 from api_turn where session_id=$1", [side]))
+				.rows,
+		).toHaveLength(0);
 	});
 });

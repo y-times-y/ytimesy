@@ -289,6 +289,59 @@ it("puts a local chat's helper on the same computer and folder, and leaves a clo
 	);
 });
 
+it("puts a side chat on its parent's computer and folder, keeps it out of training, and follows the parent back to the cloud", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	const side = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,parent_session_id) values($1,'alice','p1',$2)",
+		[side, chat],
+	);
+	// A cloud parent leaves its side chat in the cloud.
+	expect(await devices.followParentPlacement("alice", side, chat)).toBe(false);
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	// Someone else cannot move it.
+	expect(await devices.followParentPlacement("bob", side, chat)).toBe(false);
+	expect(await devices.followParentPlacement("alice", side, chat)).toBe(true);
+	expect(await devices.chatPlacement("alice", side)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	// Already there: nothing to do.
+	expect(await devices.followParentPlacement("alice", side, chat)).toBe(false);
+	// Never eligible for training, though the user opted in.
+	await db.exec(`create table public.training_consent(user_id text primary key,enabled boolean);
+	create table public.project(id text primary key,training_excluded boolean default false);
+	insert into training_consent values ('alice',true); insert into project(id) values ('p1');`);
+	const eligible = await db.query<{ eligible: boolean }>(
+		`select ${trainingEligibleAtTurnStart("$1", "$2")} as eligible`,
+		["alice", side],
+	);
+	expect(eligible.rows[0]?.eligible).toBe(false);
+	// A running side turn stays where it is; the parent moving back is followed after.
+	await db.query("update agent_session set turn_status='running' where id=$1", [
+		side,
+	]);
+	await db.query(
+		"update agent_session set execution_place='cloud',device_id=null where id=$1",
+		[chat],
+	);
+	expect(await devices.followParentPlacement("alice", side, chat)).toBe(false);
+	await db.query("update agent_session set turn_status='idle' where id=$1", [
+		side,
+	]);
+	expect(await devices.followParentPlacement("alice", side, chat)).toBe(true);
+	expect((await devices.chatPlacement("alice", side))?.place).toBe("cloud");
+});
+
 async function queueTurn(deviceId: string, user = "alice") {
 	const id = randomUUID();
 	await db.query(

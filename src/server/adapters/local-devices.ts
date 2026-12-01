@@ -249,6 +249,38 @@ export async function inheritDevicePlacement(
 	return moved;
 }
 
+/**
+ * A side chat runs where its parent does: same computer and folder for a chat
+ * on a computer, the cloud for one that moved back. Not while its own turn
+ * runs. A side chat that is on a computer is withdrawn from training like any
+ * other local chat. True when its place changed.
+ */
+export async function followParentPlacement(
+	userId: string,
+	childId: string,
+	parentId: string,
+) {
+	const result = await database().query<{ execution_place: string }>(
+		`update agent_session c set execution_place=p.execution_place,
+		   device_id=case when p.execution_place='device' then p.device_id else null end,
+		   device_folder=case when p.execution_place='device' then p.device_folder else null end,
+		   updated_at=now()
+		 from agent_session p
+		 where c.id=$1 and c.user_id=$3 and c.parent_session_id=p.id
+		 and p.id=$2 and p.user_id=$3
+		 and c.turn_status is distinct from 'running'
+		 and (c.execution_place is distinct from p.execution_place
+		   or c.device_id is distinct from p.device_id
+		   or c.device_folder is distinct from p.device_folder)
+		 returning c.execution_place`,
+		[childId, parentId, userId],
+	);
+	if (!result.rowCount) return false;
+	if (result.rows[0]?.execution_place === "device")
+		await withdrawTrainingForChat(childId);
+	return true;
+}
+
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
 export async function placeChatInCloud(
 	userId: string,

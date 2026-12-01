@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +15,15 @@ const mocks = vi.hoisted(() => ({
 	view: vi.fn(),
 	store: vi.fn(),
 	withQueued: vi.fn(async (session: unknown) => session),
+	placement: vi.fn(),
+	allowed: vi.fn(),
+	follow: vi.fn(),
+}));
+
+vi.mock("../adapters/local-devices", () => ({
+	chatPlacement: mocks.placement,
+	assertLocalPlaceAllowed: mocks.allowed,
+	followParentPlacement: mocks.follow,
 }));
 
 vi.mock("../adapters/agent-sessions", () => ({
@@ -89,19 +98,26 @@ beforeEach(() => {
 	mocks.queue.mockResolvedValue("queued");
 	mocks.saveSpec.mockResolvedValue(undefined);
 	mocks.saveState.mockResolvedValue(null);
+	mocks.placement.mockResolvedValue({ place: "cloud" });
+	mocks.allowed.mockResolvedValue(undefined);
+	mocks.follow.mockResolvedValue(false);
 });
 
 const pasted = [
 	{ name: "pasted-image-1.png", mediaType: "image/png", base64: "AQID" },
 ];
 
-function send(text = "what is Main doing?", attachments?: typeof pasted) {
+function send(
+	text = "what is Main doing?",
+	attachments?: typeof pasted,
+	modelId = "model",
+) {
 	return sendSideChatMessage(machines, {
 		userId: "owner",
 		projectId: "project",
 		parentSessionId: "parent",
 		harnessId: "api",
-		modelId: "model",
+		modelId,
 		text,
 		idempotencyKey: messageId,
 		...(attachments ? { attachments } : {}),
@@ -181,4 +197,97 @@ it("stores a pasted image once and queues it with the waiting side message", asy
 	const queued = mocks.queue.mock.calls[0]?.[2];
 	expect(queued.item.attachments).toEqual(stored);
 	expect(queued.message).toContain("pasted-image-1.png");
+});
+
+describe("a side chat of a chat on a computer", () => {
+	const onMac = {
+		place: "device",
+		deviceId: "mac",
+		folder: "/Users/a/app",
+	} as const;
+	const localModel = "local/anthropic/claude-opus-5-5";
+	const row = {
+		id: "side",
+		userId: "owner",
+		turnStatus: "idle",
+		parentSessionId: "parent",
+	};
+
+	it("takes the parent's computer and folder before its first turn is sent, on a model that computer offers", async () => {
+		const order: string[] = [];
+		mocks.placement.mockResolvedValue(onMac);
+		mocks.find.mockResolvedValue(null);
+		mocks.insert.mockResolvedValue(row);
+		mocks.follow.mockImplementation(async () => {
+			order.push("place");
+			return true;
+		});
+		mocks.send.mockImplementation(() => {
+			order.push("send");
+			return Effect.succeed({
+				agentSessionId: "side",
+				items: [],
+				turnStatus: "running",
+			});
+		});
+		await send("what is Main doing?", undefined, localModel);
+		expect(mocks.allowed).toHaveBeenCalledWith(
+			"owner",
+			{ deviceId: "mac", folder: "/Users/a/app" },
+			localModel,
+		);
+		expect(mocks.follow).toHaveBeenCalledWith("owner", "side", "parent");
+		expect(order).toEqual(["place", "send"]);
+		expect(mocks.send.mock.calls[0]?.[2].modelId).toBe(localModel);
+	});
+
+	it("follows the parent again for a side chat that already exists", async () => {
+		mocks.placement.mockResolvedValue(onMac);
+		mocks.find.mockResolvedValue({
+			...row,
+			agentBudget: { sideChat: true },
+		});
+		await send("again", undefined, localModel);
+		expect(mocks.follow).toHaveBeenCalledWith("owner", "side", "parent");
+	});
+
+	it("refuses a cloud model, creating nothing and sending nothing", async () => {
+		mocks.placement.mockResolvedValue(onMac);
+		await expect(send()).rejects.toThrow(
+			"This chat runs on your computer: pick a model from This computer.",
+		);
+		expect(mocks.insert).not.toHaveBeenCalled();
+		expect(mocks.send).not.toHaveBeenCalled();
+		expect(mocks.queue).not.toHaveBeenCalled();
+	});
+
+	it("refuses when the computer is offline, without creating a side chat", async () => {
+		mocks.placement.mockResolvedValue(onMac);
+		mocks.allowed.mockRejectedValue(
+			new Error(
+				"Work Mac is offline. Open ytimesy there, or pick another place.",
+			),
+		);
+		await expect(send("hi", undefined, localModel)).rejects.toThrow(
+			"Work Mac is offline",
+		);
+		expect(mocks.insert).not.toHaveBeenCalled();
+		expect(mocks.send).not.toHaveBeenCalled();
+	});
+
+	it("refuses a computer's model for a cloud chat", async () => {
+		await expect(send("hi", undefined, localModel)).rejects.toThrow(
+			"This chat runs in the cloud.",
+		);
+		expect(mocks.insert).not.toHaveBeenCalled();
+		expect(mocks.follow).not.toHaveBeenCalled();
+	});
+
+	it("does not touch placement for a cloud chat's side chat", async () => {
+		mocks.find.mockResolvedValue(null);
+		mocks.insert.mockResolvedValue(row);
+		await send();
+		expect(mocks.allowed).not.toHaveBeenCalled();
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+	});
 });
