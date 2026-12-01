@@ -25,7 +25,7 @@ import { TURN_BOX_PATHS } from "./turn-box-protocol";
  */
 export const TURN_BOX_TUNNEL_CHUNK_BYTES = 48 * 1024;
 /** Chunks the edge may have sent beyond what the box acknowledged. */
-export const TURN_BOX_TUNNEL_WINDOW = 8;
+export const TURN_BOX_TUNNEL_WINDOW = 32;
 /** A request body larger than this is sent over HTTP instead (one frame holds it whole). */
 export const TURN_BOX_TUNNEL_MAX_BODY_CHARS = 4 * 1024 * 1024;
 /** Calls the edge runs at once for one socket. */

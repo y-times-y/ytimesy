@@ -966,7 +966,7 @@ edge Worker, so the box's HTTP calls now ride sockets as frames
 - **Streaming.** A model answer travels as `res-head`, numbered `res-chunk`s (base64,
   up to 48 KB, small upstream chunks joined for 25 ms) and `res-end`. Order: the
   socket's, plus the chunk number the box checks. Backpressure: the edge keeps at
-  most 8 chunks unacknowledged and stops reading the upstream while the box is
+  most 32 chunks unacknowledged and stops reading the upstream while the box is
   behind (`res-ack` goes back as the reader consumes). Cancel: `req-cancel` (Stop,
   a timeout, an aborted fetch) aborts the edge's request signal and the upstream
   model request, as a closed HTTP connection did.

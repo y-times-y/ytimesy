@@ -22,7 +22,7 @@ import type { EdgeExecutorEnvironment } from "./environment";
 import { turnBoxBundleFromR2 } from "./turn-box-bundle";
 import { awsEnrollmentConfig, verifiedInstanceId } from "./turn-box-enroll";
 import { routeTurnBoxEdge, turnBoxEdgeConfig } from "./turn-box-routes";
-import { turnBoxRequestScope } from "./turn-box-scope";
+import { turnBoxRequestScope, turnBoxSocketScope } from "./turn-box-scope";
 import {
 	serveTurnBoxLinkSocket,
 	serveTurnBoxSocket,
@@ -43,13 +43,17 @@ const asRecord = (env: EdgeExecutorEnvironment) =>
 export function routeTurnBoxWorker(
 	request: Request,
 	env: EdgeExecutorEnvironment,
+	/** A box socket's own scope: its tunnelled calls share the socket's pool. */
+	socketScope?: Scope,
 ): Promise<Response> | Response {
 	const config = turnBoxEdgeConfig(asRecord(env));
 	if (config.status !== 200)
 		return new Response(null, { status: config.status });
-	const scope = turnBoxRequestScope(env.HYPERDRIVE.connectionString, (job) =>
-		startBackgroundJob(env, job).then(() => undefined),
-	);
+	const scope =
+		socketScope ??
+		turnBoxRequestScope(env.HYPERDRIVE.connectionString, (job) =>
+			startBackgroundJob(env, job).then(() => undefined),
+		);
 	const vm = createTurnBoxVmOps(scope, env);
 	// A subscription turn's model request leaves from here (the edge holds
 	// the OAuth tokens): over the same Codex egress the Durable Object uses.
@@ -63,11 +67,77 @@ function routeTurnBox(
 	request: Request,
 	env: EdgeExecutorEnvironment,
 	config: Extract<ReturnType<typeof turnBoxEdgeConfig>, { status: 200 }>,
-	scope: <T>(run: () => Promise<T>) => Promise<T>,
+	scope: Scope,
 	vm: ReturnType<typeof createTurnBoxVmOps>,
 ) {
 	const enrollment = awsEnrollmentConfig(asRecord(env));
-	const ops = createTurnBoxEdgeOps(scope, {
+	const ops = turnBoxOps(env, scope, vm);
+	return routeTurnBoxEdge(request, {
+		publicKey: config.publicKey,
+		privateKey: config.privateKey,
+		boxUsers: config.boxUsers,
+		ops,
+		vm,
+		bundle: turnBoxBundleFromR2,
+		...(enrollment
+			? { enroll: (headers) => verifiedInstanceId(headers, enrollment) }
+			: {}),
+		replay,
+		// Every box socket ends HERE, so a turn's progress, renewals and
+		// Claude tool relay never wake the chat's Durable Object. The socket
+		// holds one database scope for its life (turnBoxSocketScope).
+		forwardSocket: async (grant) => {
+			const own = ownScope(env);
+			return acceptTurnBoxSocketHere(
+				grant,
+				turnBoxOps(env, own.scope, createTurnBoxVmOps(own.scope, env)),
+				claudeCallBoxSide(own.scope),
+				tunnelOptions(
+					env,
+					{
+						allowed: isTunnelTurnPath,
+						authorize: (headers) =>
+							grantMatches(config.publicKey, grant, headers),
+					},
+					own.scope,
+				),
+				own.close,
+			);
+		},
+		// The box's own socket: register and claim as frames, not a request each.
+		forwardLinkSocket: async (identity) => {
+			const own = ownScope(env);
+			return acceptTurnBoxLinkSocketHere(
+				tunnelOptions(
+					env,
+					{
+						allowed: (pathname) => TURN_BOX_TUNNEL_LINK_PATHS.has(pathname),
+						authorize: (headers) =>
+							identityMatches(config.publicKey, identity, headers),
+					},
+					own.scope,
+				),
+				own.close,
+			);
+		},
+	});
+}
+
+type Scope = <T>(run: () => Promise<T>) => Promise<T>;
+
+/** One box socket's database scope (closed when the socket does). */
+function ownScope(env: EdgeExecutorEnvironment) {
+	return turnBoxSocketScope(env.HYPERDRIVE.connectionString, (job) =>
+		startBackgroundJob(env, job).then(() => undefined),
+	);
+}
+
+function turnBoxOps(
+	env: EdgeExecutorEnvironment,
+	scope: Scope,
+	vm: ReturnType<typeof createTurnBoxVmOps>,
+) {
+	return createTurnBoxEdgeOps(scope, {
 		machines: () => vm.machines,
 		// A Claude Code turn's runner stays the one its chat is pinned to.
 		claudePlacement: (turn, candidate) =>
@@ -95,40 +165,6 @@ function routeTurnBox(
 				items: items as never,
 			}),
 	});
-	return routeTurnBoxEdge(request, {
-		publicKey: config.publicKey,
-		privateKey: config.privateKey,
-		boxUsers: config.boxUsers,
-		ops,
-		vm,
-		bundle: turnBoxBundleFromR2,
-		...(enrollment
-			? { enroll: (headers) => verifiedInstanceId(headers, enrollment) }
-			: {}),
-		replay,
-		// Every box socket ends HERE, so a turn's progress, renewals and
-		// Claude tool relay never wake the chat's Durable Object.
-		forwardSocket: async (grant) =>
-			acceptTurnBoxSocketHere(
-				grant,
-				ops,
-				claudeCallBoxSide(scope),
-				tunnelOptions(env, {
-					allowed: isTunnelTurnPath,
-					authorize: (headers) =>
-						grantMatches(config.publicKey, grant, headers),
-				}),
-			),
-		// The box's own socket: register and claim as frames, not a request each.
-		forwardLinkSocket: async (identity) =>
-			acceptTurnBoxLinkSocketHere(
-				tunnelOptions(env, {
-					allowed: (pathname) => TURN_BOX_TUNNEL_LINK_PATHS.has(pathname),
-					authorize: (headers) =>
-						identityMatches(config.publicKey, identity, headers),
-				}),
-			),
-	});
 }
 
 /**
@@ -140,10 +176,11 @@ function routeTurnBox(
 function tunnelOptions(
 	env: EdgeExecutorEnvironment,
 	own: Pick<TunnelServerOptions, "allowed" | "authorize">,
+	socketScope: Scope,
 ): TunnelServerOptions {
 	return {
 		...own,
-		handle: async (request) => routeTurnBoxWorker(request, env),
+		handle: async (request) => routeTurnBoxWorker(request, env, socketScope),
 		log: (message, detail) => console.warn(message, detail),
 	};
 }
@@ -182,9 +219,12 @@ async function identityMatches(
 }
 
 /** A box's own socket, served by this Worker: it carries only register and claim. */
-function acceptTurnBoxLinkSocketHere(tunnel: TunnelServerOptions) {
+function acceptTurnBoxLinkSocketHere(
+	tunnel: TunnelServerOptions,
+	onClose: () => Promise<void>,
+) {
 	const { client, server } = turnBoxWorkerSocketPair();
-	serveTurnBoxLinkSocket(server, tunnel);
+	serveTurnBoxLinkSocket(server, tunnel, onClose);
 	return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }
 
@@ -194,6 +234,7 @@ function acceptTurnBoxSocketHere(
 	ops: ReturnType<typeof createTurnBoxEdgeOps>,
 	relay: ClaudeCallBoxSide,
 	tunnel: TunnelServerOptions,
+	onClose: () => Promise<void>,
 ) {
 	const { client, server } = turnBoxWorkerSocketPair();
 	serveTurnBoxSocket(
@@ -209,6 +250,7 @@ function acceptTurnBoxSocketHere(
 		(message, detail) => console.warn(message, detail),
 		relay,
 		tunnel,
+		onClose,
 	);
 	return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }

@@ -57,6 +57,8 @@ export function serveTurnBoxSocket(
 		undefined,
 	relay?: ClaudeCallBoxSide,
 	tunnel?: TunnelServerOptions,
+	/** Called once when the socket ends (it closes the socket's database scope). */
+	onClose?: () => Promise<void>,
 ) {
 	socket.accept();
 	// The box's HTTP calls ride this socket too (turn-box-tunnel.ts): each runs
@@ -68,10 +70,17 @@ export function serveTurnBoxSocket(
 	let lastActivityAt = Date.now();
 	let chain: Promise<void> = Promise.resolve();
 	let closed = false;
-	socket.addEventListener("close", () => {
+	let ended = false;
+	const end = () => {
 		closed = true;
 		tunnelled?.close();
-	});
+		if (ended) return;
+		ended = true;
+		// After the messages and calls still running have settled.
+		void chain.then(() => onClose?.()).catch(() => undefined);
+	};
+	socket.addEventListener("close", end);
+	socket.addEventListener("error", end);
 	socket.addEventListener("message", (event) => {
 		if (typeof event.data === "string" && isTunnelFrameText(event.data)) {
 			if (tunnelled && !closed) void tunnelled.frame(event.data);
@@ -120,15 +129,21 @@ export function serveTurnBoxSocket(
 export function serveTurnBoxLinkSocket(
 	socket: TurnBoxWorkerSocket,
 	tunnel: TunnelServerOptions,
+	onClose?: () => Promise<void>,
 ) {
 	socket.accept();
 	const tunnelled = createTunnelServer((text) => socket.send(text), tunnel);
 	let closed = false;
-	socket.addEventListener("close", () => {
+	let ended = false;
+	const end = () => {
 		closed = true;
 		tunnelled.close();
-	});
-	socket.addEventListener("error", () => tunnelled.close());
+		if (ended) return;
+		ended = true;
+		void onClose?.().catch(() => undefined);
+	};
+	socket.addEventListener("close", end);
+	socket.addEventListener("error", end);
 	socket.addEventListener("message", (event) => {
 		if (
 			!closed &&
