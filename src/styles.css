@@ -6943,3 +6943,10 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
 	.workspace-body {
 	-webkit-app-region: no-drag;
 }
+/* With the chat pane collapsed (a narrow window) the right panel's tabs are
+   the leftmost thing: start them after the traffic lights and the toggle. */
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.workspace-body[data-compact="true"][data-inspector-collapsed="false"]
+	.inspector-toolbar {
+	padding-left: 128px;
+}
