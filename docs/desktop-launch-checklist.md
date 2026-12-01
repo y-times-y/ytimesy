@@ -9,6 +9,29 @@ Related: [desktop-release.md](desktop-release.md) (build, sign, feeds),
 [local-execution.md](local-execution.md) (design), [desktop-known-limitations.md](desktop-known-limitations.md),
 [desktop-legal-proposal.md](desktop-legal-proposal.md).
 
+## Status (2026-11-30 evening, Pacific)
+
+Branch `desktop-try` now contains `origin/main` through #118, the desktop app,
+local chats, remote start from another device, the security hardening
+([desktop-security-review-2026-11-30.md](research/desktop-security-review-2026-11-30.md)) and the XSS/CSP
+review ([desktop-xss-csp-review-2026-11-30.md](research/desktop-xss-csp-review-2026-11-30.md)).
+
+**Verified by running it**
+- A real account on the development database, the desktop app (Electron, dev), Claude Code on the computer: new chat on this computer → file written in a separate worktree, committed on `ytimesy/local-…`, reply shown, sidebar laptop icon, Move to cloud strip. Done after the final merge and hardening.
+- A packaged unsigned macOS app starts, pairs, claims and runs a turn against the fake-edge harness; dev-only environment hooks are ignored when packaged.
+- Browser sign-in through GitHub against the development server (earlier in the work).
+- Remote start: a plain browser starts a chat on another online computer (preview harness, 9 of 9 checks).
+
+**Not verified (do these in the smoke test, section 7)**
+- Signing and notarization (this Mac has a Developer ID certificate; electron-builder used it for a local build; nothing was notarized or uploaded).
+- Windows and Linux installers and runner behaviour; the GitHub Actions workflow on real runners; auto-update from one version to the next.
+- Production sign-in (GitHub and Google callbacks on ytimesy.com), the production edge with local chats enabled, Move to cloud with a real GitHub remote, a Codex CLI login adopted with "Use it".
+- The full test suite is in [section 1](#1-pre-merge-gate): failures that also fail on a clean `origin/main` are environment failures of the development Mac (listed there when the gate was run).
+
+**Development notes**
+- Development runs use Chromium's mock keychain (`YTIMESY_DEV_MOCK_KEYCHAIN`) so macOS does not ask for the Keychain for every rebuilt dev Electron; a computer paired under the real keychain must be paired again after switching. Installed builds always use the real keychain. A signed and notarized app keeps its keychain permission across updates; an unsigned one asks again after every update.
+- `scripts/desktop-dev.ts` runs the app on a real account against the development database with the edge's device API in-process (port 3100); it needs `.env` (development database, OAuth app) and is never for production.
+
 ## Blockers found while writing this (fix before step 1)
 
 | # | Finding | Evidence | What to do |
