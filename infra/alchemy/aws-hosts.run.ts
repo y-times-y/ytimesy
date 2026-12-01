@@ -118,10 +118,14 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 					Ebs: { VolumeSize: WORKSPACE_HOSTS.rootGiB, VolumeType: "gp3", DeleteOnTermination: true },
 				},
 			],
-			instanceMarketOptions: {
-				MarketType: "spot",
-				SpotOptions: { SpotInstanceType: "one-time", InstanceInterruptionBehavior: "terminate" },
-			},
+			...(WORKSPACE_HOSTS.market === "spot"
+				? {
+						instanceMarketOptions: {
+							MarketType: "spot",
+							SpotOptions: { SpotInstanceType: "one-time", InstanceInterruptionBehavior: "terminate" },
+						},
+					}
+				: {}),
 			tags: { ...hostTags, Name: WORKSPACE_HOSTS.group },
 		}).pipe(RemovalPolicy.retain());
 
