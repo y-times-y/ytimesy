@@ -11,6 +11,7 @@ import {
 	pushApprovedLocally,
 	pushChatBranch,
 } from "./device-workspace";
+import { forkLocalWorktree } from "./local-workspace-machines";
 
 let base: string;
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -239,6 +240,90 @@ it("runs a side chat of a local chat in Main's own worktree, not a copy of its o
 		taskPlacement: "shared",
 	});
 	expect(early.cwd).not.toBe(mainTree.directory);
+});
+
+it("gives two simultaneous writer helpers of one local chat their own worktrees, apart from each other and from the lead's", async () => {
+	const { cwd, env, git } = computer("");
+	const lead = "abcdef12-0000-4000-8000-0000000000aa";
+	const leadTree = await ensureChatWorktree(cwd, lead, env);
+	// The lead has uncommitted work of its own.
+	fs.writeFileSync(path.join(leadTree.directory, "lead.txt"), "lead\n");
+	const forkA = forkLocalWorktree(
+		leadTree.directory,
+		"ytimesy-ag-aaaa1111",
+		env,
+	);
+	const forkB = forkLocalWorktree(
+		leadTree.directory,
+		"ytimesy-ag-bbbb2222",
+		env,
+	);
+	const turnWorkspace = (owner: object) =>
+		deviceApiTurnWorkspace({
+			session: { port: async () => ({ folder: cwd }) } as never,
+			allowed: () => true,
+			env,
+		})({} as never, owner as never, new AbortController().signal)();
+	const owner = (id: string, fork: { vm: string }, placement = "fresh") => ({
+		id,
+		parentSessionId: lead,
+		taskPlacement: placement,
+		providerRef: fork.vm,
+	});
+	// Run at the same time, as two helpers of one lead do.
+	const [a, b, reader] = await Promise.all([
+		turnWorkspace(owner("aaaa1111-0000-4000-8000-000000000001", forkA)),
+		turnWorkspace(owner("bbbb2222-0000-4000-8000-000000000002", forkB)),
+		turnWorkspace({
+			id: "cccc3333-0000-4000-8000-000000000003",
+			parentSessionId: lead,
+			taskPlacement: "shared",
+		}),
+	]);
+	expect(new Set([a.cwd, b.cwd, leadTree.directory]).size).toBe(3);
+	// A reader shares the lead's checkout; a writer never does.
+	expect(reader.cwd).toBe(leadTree.directory);
+	// Each writer starts from the lead's work as it is now.
+	for (const tree of [a.cwd, b.cwd])
+		expect(fs.readFileSync(path.join(tree, "lead.txt"), "utf8")).toBe("lead\n");
+	// Writing and committing in one touches neither the other nor the lead.
+	fs.writeFileSync(path.join(a.cwd, "from-a.txt"), "a\n");
+	fs.writeFileSync(path.join(b.cwd, "from-b.txt"), "b\n");
+	execFileSync("git", ["add", "."], { cwd: a.cwd, env });
+	execFileSync("git", ["commit", "--quiet", "-m", "a"], { cwd: a.cwd, env });
+	expect(fs.existsSync(path.join(b.cwd, "from-a.txt"))).toBe(false);
+	expect(fs.existsSync(path.join(a.cwd, "from-b.txt"))).toBe(false);
+	for (const name of ["from-a.txt", "from-b.txt"])
+		expect(fs.existsSync(path.join(leadTree.directory, name))).toBe(false);
+	// Three branches: the lead's and one per writer; the user's checkout is untouched.
+	const branches = git("branch", "--format=%(refname:short)");
+	expect(branches).toContain("ytimesy/local-ytimesy-ag-aaaa1111");
+	expect(branches).toContain("ytimesy/local-ytimesy-ag-bbbb2222");
+	expect(git("branch", "--show-current")).toBe("main");
+	expect(fs.existsSync(path.join(cwd, "lead.txt"))).toBe(false);
+	expect(fs.existsSync(path.join(cwd, "from-a.txt"))).toBe(false);
+});
+
+it("refuses a writer helper whose copy is not on this computer, rather than run in the lead's checkout", async () => {
+	const { cwd, env } = computer("");
+	const lead = "abcdef12-0000-4000-8000-0000000000aa";
+	await ensureChatWorktree(cwd, lead, env);
+	await expect(
+		deviceApiTurnWorkspace({
+			session: { port: async () => ({ folder: cwd }) } as never,
+			allowed: () => true,
+			env,
+		})(
+			{} as never,
+			{
+				id: "dddd4444-0000-4000-8000-000000000004",
+				parentSessionId: lead,
+				taskPlacement: "fresh",
+				providerRef: "local-dir:/somewhere/else/entirely",
+			} as never,
+			new AbortController().signal,
+		)(),
+	).rejects.toThrow(/not on this computer/);
 });
 
 it("decides the default-branch push guard from this computer's own choice, never the edge's", async () => {

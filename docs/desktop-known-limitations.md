@@ -53,3 +53,14 @@ has run it on the real system; it is not a claim that it fails.
 
 - Local chats make no ytimesy model requests, but they do make edge requests (checkpoint, progress socket). Whether they count against the per-user 5-hour and weekly allowances is not verified.
 - A web or edge rollback does not undo migrations (additive; no rollback files exist).
+
+## Y² (the Super agent) and local chats
+
+Y² is a cloud chat with a cloud model; it does not run on a computer. What is done and what is not (2026-12-01, tests only, no real Mac run):
+
+- **Done:** a chat that is on a computer, or ever ran a turn there, reaches Y² as title, state and what it waits on only. Its replies, requests, questions, pull request, canvases and failure text are dropped when the crew is told (`noteCrewThread`) and again when Y² reads (`threads`, `thread`, `read_canvas`, `show_canvas`, `reuse_candidates`). A failed lookup hides the words. A cloud thread cannot read a local thread's reply through `read_thread`, and a local thread cannot message a cloud thread.
+- **Done:** a helper or side chat whose lead is on a computer is refused in the cloud for any model (last gate in `enqueueApiTurn`); its model is the lead's, never a role model. Y²'s own chat never takes a `local/` model from the newest thread.
+- **Not done:** Y² cannot run on a computer with a local model, so a person with only local models and no connected cloud model has no working Y² (its wakes stay dormant: "no model").
+- **Not done:** `start_thread` from Y² makes a cloud thread with a cloud model; it cannot start a thread on a computer, so no worktree is made for it. `message_thread` into a local thread works (cloud text going to the computer), but Y² cannot choose a local model for it.
+- **Not done:** a fork of a local chat ("edit from here") becomes a cloud chat holding the local chat's content; its local model is refused at the last gate, but the user can pick a cloud model and the copied history then goes to that model. The fork keeps the placement of neither lead nor source.
+- **Not done:** a stored crew row noted before this change may still hold a local chat's words in the database (never shown to Y²; no cleanup run).
