@@ -45,7 +45,6 @@ import { claimConversationStep } from "../../domain/conversation-step-receipts";
 import { turnControlSchema } from "../../domain/conversation-turn-control";
 import { verifyDeliveryRequest } from "../../domain/delivery-auth";
 import { environmentWorkflowRequest } from "../../domain/environment-workflow";
-import { proxyGithubGit } from "../../domain/github-git-proxy";
 import { WorkspaceId } from "../../domain/ids";
 import { LIVE_SOCKET_PONG } from "../../domain/live-progress-socket";
 import {
@@ -64,6 +63,7 @@ import {
 	workflowTurnSchema,
 } from "../../domain/model-workflow";
 import type { SessionItem, SessionTurnStatus } from "../../domain/session-item";
+import { TurnBoxReplayGuard } from "../../domain/turn-box-grant";
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
 import {
 	isEdgeOutage,
@@ -179,18 +179,14 @@ import { SqliteClaudeVmQuiet } from "./claude-vm-quiet-storage";
 import { SqliteConversationSteps } from "./conversation-step-storage";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
-import {
-	authorizeGitProxy,
-	claimGitProxyGrant,
-} from "./github-git-authorization";
+import { isGitEdgePath, routeGitEdge } from "./git-routes";
 import { executorIngressRoute } from "./ingress-route";
-import {
-	answerMachineGitGrant,
-	MACHINE_GIT_GRANT_PATH,
-	machineGitHooks,
-	machineGitSources,
-} from "./machine-git-grant";
 import { withEdgeModelEndpoints } from "./model-endpoint";
+import {
+	isOriginShimPath,
+	type OriginShimHandlers,
+	routeOriginShim,
+} from "./origin-shim-route";
 import { stepFailureCause } from "./step-failure-cause";
 import { isTurnBoxEdgePath } from "./turn-box-routes";
 import {
@@ -239,12 +235,6 @@ const executorSecrets = z.object({
 // signals but never sign a model step or turn start.
 const prRepairIngressSecrets = z.object({
 	PR_REPAIR_INGRESS_SECRET: z.string().min(32),
-});
-const gitProxySecrets = z.object({
-	DATABASE_URL: z.string().min(1),
-	DATABASE_SSL_CA: z.string().optional(),
-	GIT_PROXY_SECRET: z.string().min(32),
-	GIT_PROXY_ENABLED: z.literal("1"),
 });
 // The guest's exit callback is signed with the git proxy's key, which the
 // command launch holds (gitProxyConfiguration) and the edge already has.
@@ -2707,6 +2697,13 @@ const edgeExecutorWorker = {
 					{ status: 202 },
 				);
 			}
+			// The Node origin's signed calls into the chat's object (docs/aws-origin-plan.md).
+			if (isOriginShimPath(new URL(request.url).pathname))
+				return await routeOriginShim(request, {
+					secret: process.env.ORIGIN_SHIM_SECRET,
+					replay: originShimReplay,
+					handlers: originShimHandlers(env),
+				});
 			if (isWorkspaceHostEdgePath(new URL(request.url).pathname))
 				return await routeWorkspaceHostWorker(request, env);
 			if (isTurnBoxEdgePath(new URL(request.url).pathname))
@@ -2730,69 +2727,10 @@ const edgeExecutorWorker = {
 					env,
 					ctx ? (promise) => ctx.waitUntil(promise) : undefined,
 				);
-			if (new URL(request.url).pathname === MACHINE_GIT_GRANT_PATH) {
-				const config = gitProxySecrets.safeParse(env);
-				if (!config.success) return new Response(null, { status: 503 });
-				return withStepTrace({ git: "grant" }, () =>
-					withDatabaseScope(
-						env.HYPERDRIVE.connectionString,
-						() =>
-							answerMachineGitGrant(
-								request,
-								config.data.GIT_PROXY_SECRET,
-								machineGitSources,
-							),
-						null,
-					),
+			if (isGitEdgePath(new URL(request.url).pathname))
+				return await routeGitEdge(request, env as never, (run) =>
+					withDatabaseScope(env.HYPERDRIVE.connectionString, run, null),
 				);
-			}
-			if (new URL(request.url).pathname.startsWith("/git/")) {
-				const config = gitProxySecrets.safeParse(env);
-				if (!config.success) return new Response(null, { status: 503 });
-				const gitPath = new URL(request.url).pathname;
-				const scoped =
-					<A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
-					(...args: A) =>
-						withDatabaseScope(
-							env.HYPERDRIVE.connectionString,
-							() => run(...args),
-							null,
-						);
-				const machine = machineGitHooks(machineGitSources);
-				return withStepTrace(
-					{
-						git: gitPath.endsWith("/info/refs")
-							? "refs"
-							: gitPath.split("/").at(-1),
-					},
-					() =>
-						proxyGithubGit(
-							request,
-							config.data.GIT_PROXY_SECRET,
-							(grant) =>
-								timed("git:authorize", () =>
-									withDatabaseScope(
-										env.HYPERDRIVE.connectionString,
-										() => authorizeGitProxy(grant),
-										null,
-									),
-								),
-							fetch,
-							(nonce, expiresAt) =>
-								withDatabaseScope(
-									env.HYPERDRIVE.connectionString,
-									() => claimGitProxyGrant(nonce, expiresAt),
-									null,
-								),
-							{
-								authorize: scoped((grant) =>
-									timed("git:authorizeMachine", () => machine.authorize(grant)),
-								),
-								defaultBranchPush: scoped(machine.defaultBranchPush),
-							},
-						),
-				);
-			}
 			const secrets = executorSecrets.parse(env);
 			stage = "model-routing";
 			return await routeModelConversationStep(
@@ -2832,4 +2770,33 @@ const edgeExecutorWorker = {
 		}
 	},
 };
+const originShimReplay = new TurnBoxReplayGuard();
+
+/** What the origin's signed calls do here: the same object methods the box routes call in process. */
+function originShimHandlers(env: EdgeExecutorEnvironment) {
+	const chat = (scope: { userId: string; sessionId: string }) =>
+		env.MODEL_CONVERSATIONS.getByName(
+			modelConversationName(scope),
+			durableObjectLocation(),
+		);
+	return {
+		"claude-runner-placement": async (input) => ({
+			runner: await chat(input).claudeRunnerPlacement(input.candidate),
+		}),
+		"note-box-turn": (input) =>
+			chat(input).noteBoxTurn({
+				...input,
+				turnStatus: input.turnStatus as never,
+				items: input.items as never,
+			}),
+		admit: () =>
+			withDatabaseScope(
+				env.HYPERDRIVE.connectionString,
+				() => admitQueuedTurns(env),
+				null,
+			),
+		"run-jobs": (input) => runQueuedJobs(env, input.id ? { id: input.id } : {}),
+	} satisfies OriginShimHandlers;
+}
+
 export default edgeExecutorWorker;

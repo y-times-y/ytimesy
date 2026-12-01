@@ -183,6 +183,11 @@ export type TurnBoxEdgeDeps = {
 	 * absent: enrollment is off (docs/turn-runner-boxes.md, "Enrollment").
 	 */
 	readonly enroll?: (headers: unknown) => Promise<string | null>;
+	/**
+	 * The origin base URLs handed to boxes at register (private address
+	 * first): YTIMESY_ORIGIN_URLS. Absent or empty: boxes use the Worker.
+	 */
+	readonly origins?: () => readonly string[];
 	/** The box program to download (a short-lived link and its checksum); absent: none is served. */
 	readonly bundle?: () => Promise<TurnBoxBundle | null>;
 	readonly upstream?: typeof fetch;
@@ -357,8 +362,14 @@ export async function routeTurnBoxEdge(
 				if (!(await deps.ops.register(identity.boxId, heartbeat)))
 					return refuse("forbidden", 403);
 				const latest = await latestBoxVersion(deps, now());
-				const extra: { latestVersion?: string; restartApproved?: boolean } =
-					latest ? { latestVersion: latest } : {};
+				const extra: {
+					latestVersion?: string;
+					restartApproved?: boolean;
+					origins?: readonly string[];
+				} = latest ? { latestVersion: latest } : {};
+				// Always present while configured, so a box holding an address that
+				// is gone is told the current one (or none) at its next heartbeat.
+				if (deps.origins) extra.origins = deps.origins();
 				if (latest && heartbeat.version && heartbeat.version !== latest) {
 					// Bookkeeping never blocks: without an answer the box restarts as before.
 					const approved = await deps.ops

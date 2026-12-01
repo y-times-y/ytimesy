@@ -12,17 +12,24 @@ const processDatabase = globalThis as typeof globalThis & {
 export function database() {
 	const scoped = scopedDatabase();
 	if (scoped) return scoped;
+	return processDatabasePool();
+}
+
+/** The process-wide pool (DATABASE_URL, DATABASE_POOL_MAX): the Node origin's only pool. */
+export function processDatabasePool() {
 	if (!processDatabase.ytimesyDatabasePool) {
 		const config = databaseConfig();
-		// A private CA (the Supabase pooler's) is given explicitly, as the request
-		// scopes do (database-scope.ts); pg's URL parser would override it.
 		const sslCa = process.env.DATABASE_SSL_CA;
-		const url = sslCa ? new URL(config.DATABASE_URL) : null;
-		if (url)
+		let connectionString = config.DATABASE_URL;
+		if (sslCa) {
+			// pg's URL parser overrides explicit TLS options if URL certificate fields remain.
+			const url = new URL(connectionString);
 			for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey"])
 				url.searchParams.delete(key);
+			connectionString = url.href;
+		}
 		const pool = new Pool({
-			connectionString: url ? url.href : config.DATABASE_URL,
+			connectionString,
 			...(sslCa ? { ssl: { ca: sslCa, rejectUnauthorized: true } } : {}),
 			max: config.DATABASE_POOL_MAX,
 			application_name: "ytimesy",

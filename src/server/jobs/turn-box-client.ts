@@ -35,6 +35,7 @@ import {
 	TURN_BOX_TUNNEL_LINK_PATHS,
 	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
 } from "#/domain/turn-box-tunnel";
+import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
 import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
 
@@ -132,6 +133,45 @@ export type BoxSocketFactory = (
 ) => Promise<BoxSocket>;
 
 export const TURN_BOX_SOCKET_OPEN_TIMEOUT_MS = 5_000;
+
+/**
+ * Opens one socket with its own time limit: null when it did not open in time
+ * or at all (a socket that opens after the limit is closed).
+ */
+async function openBoxSocketWithin(
+	factory: BoxSocketFactory,
+	url: string,
+	grant: string,
+	timeoutMs: number,
+): Promise<BoxSocket | null> {
+	const abort = new AbortController();
+	let timedOut = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const opening = factory(url, grant, abort.signal).then(
+		(socket) => {
+			if (timedOut) {
+				socket.close();
+				return null;
+			}
+			return socket;
+		},
+		() => null,
+	);
+	try {
+		return await Promise.race([
+			opening,
+			new Promise<null>((resolve) => {
+				timer = setTimeout(() => {
+					timedOut = true;
+					resolve(null);
+					abort.abort();
+				}, timeoutMs);
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
 
 /** The runtime's WebSocket (Node 22+, Bun, Deno), with the grant as the bearer. Not run against a real edge yet. */
 export const runtimeBoxSocket: BoxSocketFactory = (url, grant, signal) =>
@@ -234,8 +274,18 @@ function repeatable(pathname: string, body: unknown) {
 export const TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS = 8_000;
 
 type ClientOptions = {
-	/** The edge Worker's origin, e.g. https://ytimesy.example. */
+	/** The edge Worker's public origin, e.g. https://ytimesy.example (always the last address tried). */
 	readonly edgeUrl: string;
+	/**
+	 * Origin addresses to try before `edgeUrl` (the private IP of the Node
+	 * origin first), in order. The edge hands out the current list at every
+	 * register (`origins`), which replaces this one; an empty answer returns
+	 * the box to the Worker alone. Each call and each socket fails over to the
+	 * next address with a growing backoff (turn-box-endpoints.ts).
+	 */
+	readonly originUrls?: readonly string[];
+	/** Shared by the client and the turns it claims (built from the two above when absent). */
+	readonly endpoints?: EdgeEndpoints;
 	/** The box's identity token (`ytbi1...`): its only credential. */
 	readonly identity: string;
 	readonly fetch?: typeof fetch;
@@ -278,9 +328,23 @@ export class TurnBoxEdgeClient {
 	/** The edge's answer to "may this box restart on the published program now"; null when it did not say. */
 	restartApproved: boolean | null = null;
 
-	constructor(private readonly options: ClientOptions) {
+	/** The addresses this box may use, shared with every turn it claims. */
+	readonly endpoints: EdgeEndpoints;
+	private readonly options: ClientOptions & {
+		readonly endpoints: EdgeEndpoints;
+	};
+
+	constructor(options: ClientOptions) {
 		this.identity = options.identity;
+		this.endpoints =
+			options.endpoints ??
+			new EdgeEndpoints(options.originUrls ?? [], options.edgeUrl);
+		this.options = { ...options, endpoints: this.endpoints };
 	}
+
+	/** The base URL the box's own socket is open on. */
+	private linkBase: string | null = null;
+	private linkSocket: BoxSocket | null = null;
 
 	private link: TunnelClient | null = null;
 	private linkOpening: Promise<void> | null = null;
@@ -291,40 +355,51 @@ export class TurnBoxEdgeClient {
 		if (!this.options.link || this.link) return Promise.resolve();
 		if (this.linkOpening) return this.linkOpening;
 		if (performance.now() < this.linkRetryAt) return Promise.resolve();
-		const abort = new AbortController();
-		const timer = setTimeout(
-			abort.abort.bind(abort),
-			TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
-		);
-		this.linkOpening = (this.options.socket ?? runtimeBoxSocket)(
-			new URL(TURN_BOX_PATHS.link, this.options.edgeUrl).href,
-			this.identity,
-			abort.signal,
-		)
-			.then((socket) => {
+		const factory = this.options.socket ?? runtimeBoxSocket;
+		this.linkOpening = (async () => {
+			for (const base of this.endpoints.candidates()) {
+				const socket = await openBoxSocketWithin(
+					factory,
+					new URL(TURN_BOX_PATHS.link, base).href,
+					this.identity,
+					TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
+				);
+				if (!socket) {
+					this.endpoints.failed(base);
+					continue;
+				}
+				this.endpoints.succeeded(base);
 				const tunnel = new TunnelClient((text) => socket.send(text));
 				socket.onMessage((data) => {
 					if (isTunnelFrameText(data)) tunnel.handle(data);
 				});
 				socket.onClose(() => {
 					tunnel.closed();
-					if (this.link === tunnel) this.link = null;
+					if (this.link === tunnel) {
+						this.link = null;
+						this.linkSocket = null;
+						this.linkBase = null;
+					}
 					this.linkRetryAt = performance.now() + 2_000;
 				});
 				this.link = tunnel;
-			})
+				this.linkSocket = socket;
+				this.linkBase = base;
+				return;
+			}
+			this.linkRetryAt = performance.now() + LINK_RETRY_MS;
+		})()
 			.catch(() => {
 				this.linkRetryAt = performance.now() + LINK_RETRY_MS;
 			})
 			.finally(() => {
-				clearTimeout(timer);
 				this.linkOpening = null;
 			});
 		return this.linkOpening;
 	}
 
 	private async call(path: string, token: string, body: unknown, headers = {}) {
-		const href = new URL(path, this.options.edgeUrl).href;
+		const href = new URL(path, this.endpoints.preferred()).href;
 		const init: RequestInit = {
 			method: "POST",
 			headers: {
@@ -347,7 +422,7 @@ export class TurnBoxEdgeClient {
 				}
 			}
 		}
-		return (this.options.fetch ?? fetch)(href, init);
+		return this.endpoints.wrap(this.options.fetch ?? fetch)(href, init);
 	}
 
 	/** Heartbeat of the box itself (capacity for routing); false once the box is revoked. */
@@ -376,6 +451,16 @@ export class TurnBoxEdgeClient {
 		if (result.data.latestVersion)
 			this.latestVersion = result.data.latestVersion;
 		this.restartApproved = result.data.restartApproved ?? null;
+		// The edge's current origin addresses (absent: this box's own list stays).
+		if (result.data.origins) {
+			this.endpoints.adopt(result.data.origins);
+			// The box's own socket moves to the preferred address when it changed.
+			if (this.linkBase && this.linkBase !== this.endpoints.preferred()) {
+				const socket = this.linkSocket;
+				this.linkRetryAt = 0;
+				socket?.close();
+			}
+		}
 		return true;
 	}
 
@@ -451,8 +536,14 @@ export class TurnBoxTurnSession {
 	private finished = false;
 	private reconnecting = false;
 
+	private get endpoints() {
+		return this.options.endpoints;
+	}
+
 	constructor(
-		private readonly options: ClientOptions,
+		private readonly options: ClientOptions & {
+			readonly endpoints: EdgeEndpoints;
+		},
 		/** The claimed turn; its failover follows this box's own checkpoints. */
 		public turn: TurnBoxTurnIdentity,
 		grant: string,
@@ -478,7 +569,8 @@ export class TurnBoxTurnSession {
 	 * that injects the current grant. API-key connections only.
 	 */
 	modelSdkSettings() {
-		const baseUrl = new URL(TURN_BOX_PATHS.model, this.options.edgeUrl).href;
+		const baseUrl = new URL(TURN_BOX_PATHS.model, this.endpoints.preferred())
+			.href;
 		return {
 			baseUrl,
 			apiKey: "turn-box-grant",
@@ -495,7 +587,7 @@ export class TurnBoxTurnSession {
 	/** The proxy base URL and API key to give the model SDK (API-key connections only). */
 	modelEndpoint() {
 		return {
-			baseUrl: new URL(TURN_BOX_PATHS.model, this.options.edgeUrl).href,
+			baseUrl: new URL(TURN_BOX_PATHS.model, this.endpoints.preferred()).href,
 			apiKey: () => this.grantToken,
 		};
 	}
@@ -516,7 +608,7 @@ export class TurnBoxTurnSession {
 				)
 			: undefined;
 		const response = await this.transport(
-			new URL(path, this.options.edgeUrl).href,
+			new URL(path, this.endpoints.preferred()).href,
 			{
 				method: "POST",
 				headers: {
@@ -589,7 +681,8 @@ export class TurnBoxTurnSession {
 			typeof input === "string" || input instanceof URL
 				? new URL(input)
 				: undefined;
-		const http = () => (this.options.fetch ?? fetch)(input, init);
+		const http = () =>
+			this.endpoints.wrap(this.options.fetch ?? fetch)(input, init);
 		if (!target || !isTunnelTurnPath(target.pathname)) return http();
 		for (let attempt = 0; ; attempt++) {
 			const tunnel = this.tunnel;
@@ -633,22 +726,22 @@ export class TurnBoxTurnSession {
 	 */
 	async openSocket(stillNeeded: () => boolean = () => true) {
 		const factory = this.options.socket ?? runtimeBoxSocket;
-		let timedOut = false;
-		const openingAbort = new AbortController();
-		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			const opening = factory(
-				new URL(TURN_BOX_PATHS.socket, this.options.edgeUrl).href,
-				this.grantToken,
-				openingAbort.signal,
-			).then((socket) => {
-				if (
-					timedOut ||
-					this.finished ||
-					this.lost ||
-					this.cancelled ||
-					!stillNeeded()
-				) {
+			// The preferred address first; one that does not open in time cools off
+			// and the next is tried (the public Worker is the last).
+			for (const base of this.endpoints.candidates()) {
+				const socket = await openBoxSocketWithin(
+					factory,
+					new URL(TURN_BOX_PATHS.socket, base).href,
+					this.grantToken,
+					TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
+				);
+				if (!socket) {
+					this.endpoints.failed(base);
+					continue;
+				}
+				this.endpoints.succeeded(base);
+				if (this.finished || this.lost || this.cancelled || !stillNeeded()) {
 					socket.close();
 					return false;
 				}
@@ -675,21 +768,10 @@ export class TurnBoxTurnSession {
 				for (const resume of this.socketWaiters.splice(0)) resume();
 				this.flushClaudeBacklog();
 				return true;
-			});
-			return await Promise.race([
-				opening,
-				new Promise<false>((resolve) => {
-					timer = setTimeout(() => {
-						timedOut = true;
-						resolve(false);
-						openingAbort.abort();
-					}, TURN_BOX_SOCKET_OPEN_TIMEOUT_MS);
-				}),
-			]);
+			}
+			return false;
 		} catch {
 			return false;
-		} finally {
-			if (timer) clearTimeout(timer);
 		}
 	}
 

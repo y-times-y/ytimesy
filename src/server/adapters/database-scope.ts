@@ -137,6 +137,21 @@ export function openDatabaseScope(
 	retryPoolConnects(pool);
 	if (options.timeQueries || stepTimingEnabled()) timePool(pool);
 	if (byteAccountingEnabled()) accountQueryBytes(pool);
+	return scopeOnPool(pool, true);
+}
+
+/**
+ * A scope over a pool the caller owns (the Node origin's one process pool):
+ * the same per-scope resources, task tracking and teardown as
+ * openDatabaseScope, but `close` never ends the pool, so a box socket on the
+ * origin keeps its own scope (its resources close with it) while every
+ * socket's queries share the process pool's connection cap.
+ */
+export function openDatabaseScopeOnPool(pool: Pool) {
+	return scopeOnPool(pool, false);
+}
+
+function scopeOnPool(pool: Pool, ownsPool: boolean) {
 	const current: DatabaseScope = { pool, resources: new Map(), cleanup: [] };
 	return {
 		run: <T>(run: () => Promise<T>) =>
@@ -153,9 +168,10 @@ export function openDatabaseScope(
 					SCOPE_TEARDOWN_MS,
 					() => console.warn("Request resource cleanup timed out."),
 				);
-			await boundedWait(pool.end(), SCOPE_TEARDOWN_MS, () =>
-				console.warn("Database pool did not close in time."),
-			);
+			if (ownsPool)
+				await boundedWait(pool.end(), SCOPE_TEARDOWN_MS, () =>
+					console.warn("Database pool did not close in time."),
+				);
 			// An isolate (or chat object) can be evicted right after this: write
 			// the egress window now if it is a minute old, not only at 10 minutes.
 			if (byteAccountingEnabled()) flushEgressSummaryIfDue();
