@@ -66,6 +66,10 @@ export function chooseTurnExecutor(input: {
 		: input.configured;
 }
 
+/** A helper's turn when its lead is on a computer but the helper itself is not. */
+export const HELPER_OF_LOCAL_CHAT_REFUSAL =
+	"This chat belongs to a chat on your computer, so it runs there with a model from This computer, never in the cloud.";
+
 /**
  * Where a send's turn runs when local models or a computer are involved
  * (docs/local-execution.md): a local model's turn runs only on the computer

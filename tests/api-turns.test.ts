@@ -2281,4 +2281,29 @@ describe("a side chat on a computer", () => {
 				.rows,
 		).toHaveLength(0);
 	});
+
+	it("a helper that is still a cloud chat under a chat on a computer is refused, even with a cloud model", async () => {
+		const stray = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,harness,turn_status,parent_session_id) values($1,'alice','codex','idle',$2)",
+			[stray, sessionId],
+		);
+		await expect(
+			enqueueApiTurn({
+				...input(revision, "test-model"),
+				sessionId: stray,
+				connectionId,
+			} as never),
+		).rejects.toThrow("never in the cloud");
+		await expect(
+			enqueueApiTurn({
+				...input(localRevision("anthropic"), "claude-opus-5-5"),
+				sessionId: stray,
+			} as never),
+		).rejects.toThrow("never in the cloud");
+		expect(
+			(await db.query("select 1 from api_turn where session_id=$1", [stray]))
+				.rows,
+		).toHaveLength(0);
+	});
 });

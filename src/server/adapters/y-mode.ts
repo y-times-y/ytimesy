@@ -204,6 +204,7 @@ export async function ensureYSquaredChat(
 		   select workspace_id, harness, listed_model_id from agent_session
 		   where user_id=$2 and project_id=$3 and parent_session_id is null
 		     and chat_role is null and archived_at is null
+		     and coalesce(listed_model_id,'') not like 'local/%'
 		   order by updated_at desc limit 1
 		 ), standing_beside as (
 		   select * from reference

@@ -32,6 +32,7 @@ import {
 	boxTurnUsers,
 	chooseTurnExecutor,
 	configuredTurnExecutor,
+	HELPER_OF_LOCAL_CHAT_REFUSAL,
 	historyFitsBox,
 	localTurnExecutor,
 	localTurnsEnabled,
@@ -421,6 +422,7 @@ export async function enqueueApiTurn(input: {
 				y_squared: boolean;
 				execution_place: "cloud" | "device" | null;
 				device_id: string | null;
+				parent_on_device: boolean;
 			}>(
 				`with connection as (${
 					subscription
@@ -435,6 +437,7 @@ export async function enqueueApiTurn(input: {
 			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
 			 chat.execution_place,chat.device_id,
+			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,
 			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
@@ -462,6 +465,10 @@ export async function enqueueApiTurn(input: {
 			}
 			// A local chat runs only on its computer, and only local models run there.
 			if (checked.found) {
+				// A helper or side chat of a chat on a computer never runs in the
+				// cloud: its brief and its reads are that chat's own content.
+				if (checked.parent_on_device && checked.execution_place !== "device")
+					throw new Error(HELPER_OF_LOCAL_CHAT_REFUSAL);
 				const onComputer = localTurnExecutor({
 					local,
 					place: {
