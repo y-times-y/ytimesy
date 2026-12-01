@@ -555,7 +555,7 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 	});
 
 	it("sends the step's analytics before finalize, while the edge still takes them", async () => {
-		const { ports, served, requests } = await setup();
+		const { ports, served, requests, edge } = await setup();
 		const seen = served("analytics");
 		await ports.captureServerAnalytics(
 			USER,
@@ -565,7 +565,9 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 		);
 		const before = requests.length;
 		await ports
-			.finalizeApiTurn({} as never, "completed", [] as never)
+			.finalizeApiTurn({} as never, "completed", [
+				{ kind: "userMessage", id: edge.row.items_from, text: "request" },
+			] as never)
 			.catch(() => undefined);
 		expect(seen).toHaveBeenCalledOnce();
 		expect(requests.slice(before)[0]).toBe("/box/v1/port");
