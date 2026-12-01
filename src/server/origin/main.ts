@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { closeDatabase, processDatabasePool } from "../adapters/database";
+import { runsAsEntrypoint } from "./entrypoint";
 import { createOrigin } from "./server";
 
 /**
@@ -49,8 +50,4 @@ export async function main(env: NodeJS.ProcessEnv = process.env) {
 	return origin;
 }
 
-if (
-	process.argv[1] &&
-	import.meta.url === new URL(`file://${process.argv[1]}`).href
-)
-	void main();
+if (runsAsEntrypoint(import.meta.url, process.argv[1])) void main();
