@@ -42,8 +42,13 @@ import {
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
-import { devMockKeychain, devSessionCookie } from "./dev-hooks.ts";
+import {
+	devAutoConfirm,
+	devMockKeychain,
+	devSessionCookie,
+} from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
@@ -708,16 +713,31 @@ function registerBridge() {
 		[CHANNELS.planHandoff, "plan"],
 		[CHANNELS.runHandoff, "run"],
 	] as const)
-		ipcMain.handle(channel, (event, value: unknown) => {
+		ipcMain.handle(channel, async (event, value: unknown) => {
 			fromApp(event);
 			const sender = event.sender;
-			return runWorker(
-				{ ...job, kind, request: validRequest(value) },
-				(line) => {
-					if (!sender.isDestroyed())
-						sender.send(CHANNELS.handoffProgress, line);
-				},
-			);
+			const request = validRequest(value);
+			// Planning only reads; running uploads sessions (and may push files).
+			if (
+				kind === "run" &&
+				!(await confirmHandoff({
+					request,
+					autoAccept: devAutoConfirm({
+						packaged: app.isPackaged,
+						env: process.env,
+					}),
+					show: (options) => {
+						const window = BrowserWindow.fromWebContents(sender);
+						return window
+							? dialog.showMessageBox(window, options)
+							: dialog.showMessageBox(options);
+					},
+				}))
+			)
+				throw new Error("The hand-off was cancelled.");
+			return runWorker({ ...job, kind, request }, (line) => {
+				if (!sender.isDestroyed()) sender.send(CHANNELS.handoffProgress, line);
+			});
 		});
 	ipcMain.handle(CHANNELS.cancelHandoff, (event, code: unknown) => {
 		fromApp(event);
