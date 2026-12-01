@@ -9,6 +9,7 @@ import {
 	useState,
 } from "react";
 import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { parseModelRouteId } from "#/domain/model-connection";
 import {
 	type ReasoningLevel,
@@ -221,7 +222,11 @@ export function selectedModelSpec(
 		label: model.label,
 		logo: claude
 			? "anthropic"
-			: modelLogoProvider(parseModelRouteId(modelId)?.modelId ?? ""),
+			: modelLogoProvider(
+					parseLocalRouteId(modelId)
+						? modelId
+						: (parseModelRouteId(modelId)?.modelId ?? ""),
+				),
 		priceId: modelId,
 		plan: claude,
 	};
