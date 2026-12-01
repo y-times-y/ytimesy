@@ -1,41 +1,104 @@
-import { LIVE_SOCKET_CLOSE } from "#/domain/live-progress-socket";
 import { USER_HUB_PATH, userHubEnabledFor } from "#/domain/user-hub";
-import { closedSocketResponse } from "#/realtime/socket-upgrade";
-import { openUserHubSocket } from "../adapters/realtime-delivery";
+import { BUILD_ID } from "#/lib/build-id";
+import { socketPair, upgradeResponse } from "#/realtime/socket-upgrade";
+import { startAfterResponse } from "../adapters/after-response";
+import { readHub, readHubSeq } from "../adapters/user-hub-store";
 import { requireUser } from "../auth/auth";
+import type { ClientSocket } from "./client-socket";
 import {
 	SOCKET_ORIGIN_REFUSED,
 	socketOriginAllowed,
 	trustedSocketOrigins,
 } from "./socket-origin";
+import {
+	type HubViewerReads,
+	MAX_HUB_VIEWERS,
+	runHubViewer,
+} from "./user-hub-viewer";
+import { standardClientSocket } from "./web-socket";
 
 /** YTIMESY_USER_HUB_USERS: user ids (comma separated) or `*`; empty, nobody. */
 export function userHubEnabled(userId: string | undefined) {
 	return userHubEnabledFor(process.env.YTIMESY_USER_HUB_USERS, userId);
 }
 
+/** What the handler needs from the platform and the database; tests replace it. */
+export type UserHubSocketDeps = {
+	trustedOrigins(): readonly string[];
+	requireUser(headers: Headers): Promise<{ id: string }>;
+	enabled(userId: string): boolean;
+	readsFor(userId: string): HubViewerReads;
+	accept(): { client: unknown; server: ClientSocket };
+	upgrade(client: unknown): Response;
+	/** Keeps the request (and its database scope) open until `work` settles. */
+	hold(work: Promise<unknown>): void;
+	build: string;
+};
+
+const defaults: UserHubSocketDeps = {
+	trustedOrigins: trustedSocketOrigins,
+	requireUser: (headers) => requireUser(headers),
+	enabled: userHubEnabled,
+	readsFor: (userId) => ({
+		seq: () => readHubSeq(userId),
+		read: (after) => readHub(userId, after),
+	}),
+	accept() {
+		const { client, server } = socketPair();
+		server.accept();
+		return { client, server: standardClientSocket(server as never) };
+	},
+	upgrade: upgradeResponse,
+	hold: (work) => {
+		startAfterResponse(() => work);
+	},
+	build: BUILD_ID,
+};
+
+/** Hub sockets per user in this isolate (a Worker has no room shared across isolates). */
+const open = new Map<string, number>();
+
 /**
- * A signed-in tab's hub socket (`/api/user/live`). The web Worker checks the
- * user once and hands the upgrade to their hub on the edge, which holds the
- * socket while it sleeps. A user without the flag gets 404.
+ * A signed-in tab's hub socket (`/api/user/live`), served by the web Worker
+ * from Postgres (user-hub-viewer.ts): it checks the user once, accepts the
+ * browser's WebSocket itself and polls the user's hub version while it is
+ * open. No Durable Object holds it. A user without the flag gets 404.
  */
 export async function handleUserHubSocket(
 	request: Request,
+	deps: UserHubSocketDeps = defaults,
 ): Promise<Response | null> {
 	if (new URL(request.url).pathname !== USER_HUB_PATH) return null;
 	if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
 		return new Response(null, { status: 426 });
 	if (
-		!socketOriginAllowed(request.headers.get("origin"), trustedSocketOrigins())
+		!socketOriginAllowed(request.headers.get("origin"), deps.trustedOrigins())
 	)
 		return new Response(SOCKET_ORIGIN_REFUSED, { status: 403 });
 	try {
-		const user = await requireUser(request.headers);
-		if (!userHubEnabled(user.id)) return new Response(null, { status: 404 });
-		return (
-			(await openUserHubSocket(user.id)) ??
-			closedSocketResponse(LIVE_SOCKET_CLOSE.notOffered, "poll instead")
+		const user = await deps.requireUser(request.headers);
+		if (!deps.enabled(user.id)) return new Response(null, { status: 404 });
+		const count = open.get(user.id) ?? 0;
+		if (count >= MAX_HUB_VIEWERS) return new Response(null, { status: 429 });
+		const { client, server } = deps.accept();
+		open.set(user.id, count + 1);
+		deps.hold(
+			runHubViewer(
+				server,
+				deps.readsFor(user.id),
+				deps.build,
+				undefined,
+				undefined,
+				(end) => console.info("user hub socket ended", { ...end }),
+			)
+				.catch(() => {})
+				.finally(() => {
+					const left = (open.get(user.id) ?? 1) - 1;
+					if (left > 0) open.set(user.id, left);
+					else open.delete(user.id);
+				}),
 		);
+		return deps.upgrade(client);
 	} catch (error) {
 		if (error instanceof Response) return error;
 		return new Response(null, { status: 503 });

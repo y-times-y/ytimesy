@@ -237,20 +237,9 @@ const { createTurnBoxEdgeOps } = await import(
 	"../src/server/adapters/turn-box-edge"
 );
 const { TurnBoxReplayGuard } = await import("../src/domain/turn-box-grant");
-/**
- * The real ops, but the conversation coordinator (a Durable Object, only on
- * the deployed edge) answers "this turn is yours", as it does for a turn
- * nobody else holds.
- */
+/** The real ops. */
 function previewEdgeOps() {
-	const ops = createTurnBoxEdgeOps((run) => run());
-	return {
-		...ops,
-		port: (async (turn, op, args) =>
-			op === "coordinateTurn"
-				? { served: true, result: true }
-				: ops.port(turn, op, args)) as typeof ops.port,
-	};
+	return createTurnBoxEdgeOps((run) => run());
 }
 const edgeDeps = {
 	publicKey: keys.publicKey,
@@ -1201,7 +1190,9 @@ await step("local-turn", async () => {
 		.locator("#session-harness-select")
 		.innerText();
 	if (!/Claude|Opus|Sonnet|on this computer/i.test(labelAfterSend))
-		throw new Error(`The model label reverted after the send: ${labelAfterSend}`);
+		throw new Error(
+			`The model label reverted after the send: ${labelAfterSend}`,
+		);
 	console.log(`ok   the model label after the first send is ${labelAfterSend}`);
 	const worktrees = join(home, "code", ".ytimesy-worktrees");
 	const made = (await readdir(worktrees).catch(() => [] as string[]))[0];

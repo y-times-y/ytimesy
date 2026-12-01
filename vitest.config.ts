@@ -4,6 +4,7 @@ export default defineConfig({
 	test: {
 		include: [
 			"tests/**/*.test.{ts,tsx}",
+			"scripts/loadtest/**/*.test.ts",
 			"src/**/*.test.{ts,tsx}",
 			"packages/*/src/**/*.test.ts",
 		],

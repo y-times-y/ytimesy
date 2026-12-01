@@ -12,7 +12,7 @@ import {
 	uploadCheckpoint,
 } from "./checkpoints/storage";
 import { database } from "./database";
-import { foldTailSetSql, sessionItemsSql } from "./session-items-sql";
+import { sessionItemsSql } from "./session-items-sql";
 
 /**
  * A point as stored: older points hold their transcript and messages inline;
@@ -93,17 +93,14 @@ export async function recordConversationPoint(
 		type: "conversation-point",
 		userMessageId: message.id,
 		prompt: message.text,
-		// With the messages in private storage, the point keeps no copy of the
-		// transcript either: the stored transcript before the message is it
-		// (read at restore). Without storage, both stay inline as before.
+		// A point never copies the transcript: the chat's transcript before the
+		// message is it (the item rows, read at restore). Its messages are in
+		// private storage when it is set up; otherwise they stay inline.
 		...(input.messagesObject
 			? { messagesObject: input.messagesObject }
-			: {
-					items: input.items.slice(0, index),
-					...(input.messagesUnknown
-						? {}
-						: { messages: input.messages.slice(0, -1) }),
-				}),
+			: input.messagesUnknown
+				? {}
+				: { messages: input.messages.slice(0, -1) }),
 		modelId: input.modelId,
 		routeId: input.routeId,
 		revision: input.revision,
@@ -123,10 +120,10 @@ export async function recordConversationPoint(
 }
 
 /**
- * The point of a send that appends its message: the transcript before it is
- * the stored one, so the database copies it into the point itself (the send
- * never read it). No restore can land in between: the append and this insert
- * share the chat row's lock and apply to whatever the transcript is then.
+ * The point of a send that appends its message. The transcript before the
+ * message is the chat's item rows before it, so the point holds none of it
+ * (nothing of the chat is read or copied, whatever its length); a restore
+ * reads those rows (transcriptBefore).
  */
 async function recordAppendedPoint(
 	client: Pick<PoolClient, "query">,
@@ -161,20 +158,16 @@ async function recordAppendedPoint(
 		routeId: input.routeId,
 		revision: input.revision,
 	};
-	// Without private storage the point keeps the transcript inline, copied
-	// in the database from the stored one (the send never read it).
 	await client.query(
 		`insert into agent_task_command_receipt(parent_session_id,request_id,status,response,completed_at)
-    select id,$3,'done',jsonb_build_object('id',$3::text,'ok',true,'result',
-      $4::jsonb || case when $5::boolean then '{}'::jsonb else jsonb_build_object('items',coalesce(${sessionItemsSql()},'[]'::jsonb)) end),now()
+    select id,$3,'done',$4::jsonb,now()
     from agent_session where id=$1 and user_id=$2
     on conflict(parent_session_id,request_id) do nothing`,
 		[
 			input.sessionId,
 			input.userId,
 			key,
-			jsonbText(point),
-			Boolean(input.messagesObject),
+			jsonbText({ id: key, ok: true, result: point }),
 		],
 	);
 }
@@ -431,7 +424,7 @@ export async function saveRecoveredConversation(
 	point: ConversationPoint,
 ) {
 	await client.query(
-		`update agent_session set ${foldTailSetSql()}items=$3::jsonb,turn_status='idle',task_summary=null,task_review_state=case when parent_session_id is null then null else 'pending' end,updated_at=now() where user_id=$1 and id=$2`,
+		`update agent_session set items=$3::jsonb,turn_status='idle',task_summary=null,task_review_state=case when parent_session_id is null then null else 'pending' end,updated_at=now() where user_id=$1 and id=$2`,
 		[userId, sessionId, jsonbText(point.items)],
 	);
 	const result = {

@@ -37,13 +37,13 @@ const count = (pattern: RegExp) => {
 
 /**
  * Sites that still rewrite the whole column. Each builds the new array from
- * the effective chat (sessionItemsSql) and clears the tail in the same
- * statement (foldTailSetSql, or the finalize / legacy-rewrite branches), so
- * none can leave a tail over a newer array; the progress and checkpoint
- * writes of a chat with its tail switch on do not appear here at run time.
+ * the effective chat (sessionItemsSql) or replaces it with a full value; the
+ * mirror trigger then makes the rows equal to it. A send, a turn's progress,
+ * checkpoints and finalize write rows instead and do not appear here at run
+ * time.
  */
 const REWRITES_ALLOWED: Record<string, number> = {
-	// enqueue, finalize, legacy progress and checkpoint, replaced card, the notice and stale-turn sweeps
+	// enqueue (a whole replacement), finalize and legacy progress and checkpoint (a turn whose row holds the whole array), replaced card, the stale-turn sweeps
 	"src/server/adapters/api-turns.ts": 5,
 	"src/server/adapters/agent-sessions.ts": 2,
 	// idle-chat writers (compare-and-set against the effective chat)
@@ -58,7 +58,8 @@ const REWRITES_ALLOWED: Record<string, number> = {
  * also matches the word "items" in a select-list alias).
  */
 const READS_ALLOWED: Record<string, number> = {
-	"src/server/adapters/conversation-recovery.ts": 1,
+	// The array's length (jsonb_array_length) while items_len is still null: once per chat, then stored.
+	"src/server/adapters/api-turns.ts": 1,
 	"src/server/adapters/memory-settings.ts": 1,
 };
 
@@ -81,18 +82,18 @@ it("the lists are exact: a site that moved to rows is removed from them", () => 
 	expect(within(READS_ALLOWED, count(WHOLE_READ))).toEqual([]);
 });
 
-it("every statement that rewrites the whole column also clears or folds the tail", () => {
-	const missing: string[] = [];
-	for (const file of files("src/server")) {
-		const source = readFileSync(file, "utf8");
-		for (const match of source.matchAll(WHOLE_REWRITE)) {
-			const around = source.slice(
-				match.index ?? 0,
-				(match.index ?? 0) + match[0].length + 260,
-			);
-			if (!/foldTailSetSql|items_tail|CLEAR_TAIL/.test(around))
-				missing.push(`${file}: ${match[0].slice(0, 80).replace(/\s+/g, " ")}`);
-		}
-	}
-	expect(missing).toEqual([]);
+/**
+ * The array is only the chat's base (rows follow it, 20261130090000_*): a
+ * statement that appends to or splices the bare column would put the new
+ * item where a row already is. Whole-array writers build from the effective
+ * chat (sessionItemsSql) or replace it with a full value.
+ */
+it("no statement appends to or splices the bare items column", () => {
+	const bare =
+		/\bitems\s*=\s*(?:coalesce\()?(?:\w+\.)?items\b\s*(?:,[^)]*\))?\s*\|\|/g;
+	const found: string[] = [];
+	for (const file of files("src/server"))
+		for (const match of readFileSync(file, "utf8").matchAll(bare))
+			found.push(`${file}: ${match[0].slice(0, 60)}`);
+	expect(found).toEqual([]);
 });

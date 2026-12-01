@@ -251,6 +251,8 @@ async function scenario(input: {
 		connection_revision: localRevision(input.provider ?? "anthropic"),
 		model_id: input.modelId ?? MODEL,
 		messages: [{ role: "user", content: "add a file" }],
+		// The turn's own items start with the item its row names.
+		items_from: "m1",
 		items: [{ kind: "userMessage", id: "m1", text: "add a file" } as never],
 	};
 	edge.row.state = "completed";

@@ -1,5 +1,5 @@
 import type { ThreadProgress } from "../adapters/crew-facts";
-import type { SqliteYSquaredCrew } from "./y-squared-crew-store";
+import type { YSquaredCrewStore } from "./y-squared-crew-pg";
 
 /**
  * The crew's alarm: sends Y² its one debounced wake, and keeps the wake alive
@@ -8,10 +8,20 @@ import type { SqliteYSquaredCrew } from "./y-squared-crew-store";
  * never dropped until the next note happens to come. The one alarm slot also
  * serves scheduled check-ins and stall signals (the store picks the earliest);
  * a wake that carries them is sent through the same path. Separate from the
- * Durable Object so it runs under test with a real store.
+ * Worker code that calls it so it runs under test with a real store.
+ *
+ * The alarm slot is the `alarm_at` of the project's wake row (Postgres); the
+ * edge's minute cron, and the request that set it, run the crew when it is due.
  */
 export async function runCrewAlarm(input: {
-	store: SqliteYSquaredCrew;
+	/**
+	 * Runs `run` as one write of the project's crew (its lock held; see
+	 * crewTransaction). Each step below is its own write, so a note arriving
+	 * while a wake is being sent is not blocked for the send.
+	 */
+	tx: <T>(run: (store: YSquaredCrewStore) => Promise<T>) => Promise<T>;
+	/** True: only a run that finds the alarm set and due takes the wake (concurrent runs). */
+	requireDue?: boolean;
 	now: number;
 	/**
 	 * Resolves true when the wake was enqueued into Y²'s chat (idle: it starts;
@@ -27,6 +37,7 @@ export async function runCrewAlarm(input: {
 	) => Promise<
 		boolean | { readonly skipped: string } | { readonly held: "busy" }
 	>;
+	/** The next time the crew needs to run (already stored in its wake row). */
 	setAlarm: (at: number) => Promise<void>;
 	log: (line: string) => void;
 	/**
@@ -39,12 +50,15 @@ export async function runCrewAlarm(input: {
 		sessionIds: readonly string[],
 	) => Promise<readonly ThreadProgress[]>;
 }) {
-	const { store, now } = input;
-	const checks = input.progress ? store.progressChecks(now) : [];
-	const owner = store.target()?.userId;
+	const { tx, now } = input;
+	const checks = input.progress
+		? await tx((store) => store.progressChecks(now))
+		: [];
+	const owner = (await tx((store) => store.target()))?.userId;
 	if (checks.length && owner && input.progress)
 		try {
-			store.applyProgress(checks, await input.progress(owner, checks), now);
+			const facts = await input.progress(owner, checks);
+			await tx((store) => store.applyProgress(checks, facts, now));
 		} catch (error) {
 			input.log(
 				`crew.progress ${JSON.stringify({
@@ -53,7 +67,13 @@ export async function runCrewAlarm(input: {
 				})}`,
 			);
 		}
-	const decided = store.takeWake(now);
+	const decided = await tx(async (store) =>
+		input.requireDue && !(await store.alarmDue(now))
+			? null
+			: store.takeWake(now),
+	);
+	// Another run took the wake, or the alarm moved later: nothing to do here.
+	if (!decided) return;
 	const log = (extra: Record<string, unknown>) =>
 		input.log(
 			`crew.wake ${JSON.stringify({
@@ -80,7 +100,7 @@ export async function runCrewAlarm(input: {
 	}
 	// The next heartbeat, if a thread is still working.
 	if (decided.rearmAt !== null) await input.setAlarm(decided.rearmAt);
-	const target = store.target();
+	const target = await tx((store) => store.target());
 	if (!target) {
 		log({ enqueued: false, skipped: "no-y2-target" });
 		return;
@@ -95,7 +115,7 @@ export async function runCrewAlarm(input: {
 		if (typeof sent === "object" && "held" in sent) {
 			// Y² is mid-turn and cannot take a steer: keep the changes and look
 			// again shortly (one batched wake once it is idle).
-			const held = store.holdWake(now);
+			const held = await tx((store) => store.holdWake(now));
 			if (held.retryAt !== null) {
 				log({ enqueued: false, held: "busy", retryAt: held.retryAt });
 				await input.setAlarm(held.retryAt);
@@ -110,14 +130,18 @@ export async function runCrewAlarm(input: {
 			);
 		}
 		if (typeof sent === "object" && "skipped" in sent) {
-			store.wakeSent(decided.eventsUpTo, decided.delivered, now);
+			await tx((store) =>
+				store.wakeSent(decided.eventsUpTo, decided.delivered, now),
+			);
 			log({ enqueued: false, skipped: sent.skipped });
-			const next = store.rearmAfterSend(now);
+			const next = await tx((store) => store.rearmAfterSend(now));
 			if (next !== null) await input.setAlarm(next);
 			return;
 		}
 		if (sent === true) {
-			store.wakeSent(decided.eventsUpTo, decided.delivered, now);
+			await tx((store) =>
+				store.wakeSent(decided.eventsUpTo, decided.delivered, now),
+			);
 			log({
 				enqueued: true,
 				proactive:
@@ -125,7 +149,7 @@ export async function runCrewAlarm(input: {
 					decided.delivered.signals.length,
 			});
 			// What the wake carried moved on: the alarm may need the next one.
-			const next = store.rearmAfterSend(now);
+			const next = await tx((store) => store.rearmAfterSend(now));
 			if (next !== null) await input.setAlarm(next);
 			return;
 		}
@@ -133,7 +157,7 @@ export async function runCrewAlarm(input: {
 	} catch (error) {
 		failure = error instanceof Error ? error.message.slice(0, 200) : "error";
 	}
-	const retry = store.returnWake(now, decided.counted);
+	const retry = await tx((store) => store.returnWake(now, decided.counted));
 	log({ enqueued: false, error: failure, retryAt: retry.retryAt });
 	if (retry.retryAt !== null) await input.setAlarm(retry.retryAt);
 }

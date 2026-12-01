@@ -29,6 +29,17 @@ vi.mock("../adapters/turn-box-vm-edge", () => ({
 vi.mock("../adapters/codex-subscription-transport", () => ({
 	withCodexSubscriptionEgress: (_fetch: unknown, run: () => unknown) => run(),
 }));
+vi.mock("./background-jobs", () => ({
+	admitQueuedTurns: async () => undefined,
+	startBackgroundJob: async () => undefined,
+}));
+vi.mock("./durable-object-location", () => ({
+	durableObjectLocation: () => undefined,
+}));
+vi.mock("./claude-relay-postgres", () => ({
+	claudeCallBoxSide: () => ({}),
+}));
+vi.mock("./turn-box-bundle", () => ({ turnBoxBundleFromR2: undefined }));
 vi.mock("../adapters/database-scope", () => ({
 	withDatabaseScope: (_url: string, run: () => unknown) => run(),
 }));
