@@ -283,6 +283,12 @@ export interface LocalChatsBridge {
 		readonly oldId: string;
 		readonly newId: string;
 	}): Promise<{ answer: "pushed" | "outdated" | "failed"; detail: string }>;
+	/**
+	 * Shows a local chat's worktree in the file manager. The app works the
+	 * path out itself from a picked folder and the chat id; absent in older
+	 * apps.
+	 */
+	revealChat?(folder: string, sessionId: string): Promise<void>;
 	pushChatBranch(input: {
 		readonly folder: string;
 		readonly sessionId: string;

@@ -541,3 +541,15 @@ export async function pushApprovedLocally(
 	}
 	return { answer: "pushed", detail: "" };
 }
+
+/** Where a chat's worktree is on this computer, from the repository folder the user picked. */
+export async function chatWorktreeDirectory(
+	folder: string,
+	sessionId: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const repository = path.resolve(
+		await git(folder, ["rev-parse", "--show-toplevel"], env),
+	);
+	return chatWorktreePlace(repository, sessionId).directory;
+}

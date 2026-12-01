@@ -305,6 +305,7 @@ export function WorkspaceInspector({
 				/>
 			) : activeView === "diff" && fileChanges.length > 0 ? (
 				<DiffInspector
+					renderedPreview={!onComputer}
 					changes={fileChanges}
 					selectedPath={selectedFilePath}
 					projectId={projectId}
