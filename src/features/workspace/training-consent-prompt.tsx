@@ -50,7 +50,7 @@ export function TrainingChoice(props: {
 				</label>
 				{desktop ? (
 					<span className="text-muted-foreground">
-						Chats on your computer are never used for training.{" "}
+						Cloud chats only.{" "}
 						<TrainingLearnMore />
 					</span>
 				) : (
@@ -197,7 +197,7 @@ export function TrainingConsentCard(props: {
 			</div>
 			{desktop ? (
 				<p className="text-muted-foreground">
-					Chats on your computer always stay private.
+					Chats on your computer are never used for training or analytics.
 				</p>
 			) : null}
 			{props.training !== false ? (
