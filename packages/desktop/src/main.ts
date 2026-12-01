@@ -466,7 +466,18 @@ function createWindow(target = APP_ORIGIN, show = true) {
 		minWidth: 480,
 		minHeight: 400,
 		title: "ytimesy",
-		backgroundColor: "#0b0b0c",
+		// macOS: the traffic lights float over a translucent sidebar (the web
+		// app's html[data-desktop-platform="darwin"] styles), no title-bar strip.
+		...(process.platform === "darwin"
+			? {
+					titleBarStyle: "hiddenInset" as const,
+					trafficLightPosition: { x: 16, y: 16 },
+					vibrancy: "sidebar" as const,
+					visualEffectState: "active" as const,
+					transparent: true,
+					backgroundColor: "#00000000",
+				}
+			: { backgroundColor: "#0a0a0a" }),
 		show: false,
 		autoHideMenuBar: process.platform !== "darwin",
 		webPreferences: {
@@ -541,7 +552,13 @@ function createWindow(target = APP_ORIGIN, show = true) {
 		if (!window.isDestroyed())
 			void pageCrashed(window, details.reason, details.exitCode);
 	});
-	void window.loadURL(target);
+	// The window opens at once on a branded loading screen, never blank, and
+	// the app replaces it when it has loaded.
+	void window
+		.loadURL(pathToFileURL(path.join(__dirname, "loading.html")).toString())
+		.finally(() => {
+			if (!window.isDestroyed()) void window.loadURL(target);
+		});
 	return window;
 }
 

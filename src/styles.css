@@ -6909,3 +6909,37 @@ html[data-lite] .landing-hero {
 	font-size: 13px;
 	color: rgb(252 165 165);
 }
+
+/* The desktop app on macOS: the window has no title-bar strip, the traffic
+   lights float over the sidebar, and the sidebar is the window's translucent
+   material (the window is vibrant; see packages/desktop/src/main.ts). */
+html[data-desktop-platform="darwin"] body,
+html[data-desktop-platform="darwin"] .workspace-shell {
+	background: transparent;
+}
+html[data-desktop-platform="darwin"] .project-sidebar {
+	position: relative;
+	padding-top: 44px;
+	background: rgba(10, 10, 10, 0.55);
+}
+html[data-desktop-platform="darwin"] .project-sidebar::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 38px;
+	-webkit-app-region: drag;
+}
+/* Closed sidebar: the traffic lights take the top left, so the toggle and the
+   chat title start after them (about 72px wide). */
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+.left-sidebar-toggle {
+	left: 76px;
+}
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.session-title-row {
+	padding-left: 124px;
+}
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.workspace-body {
+	-webkit-app-region: no-drag;
+}

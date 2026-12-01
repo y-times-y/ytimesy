@@ -317,8 +317,15 @@ export function desktopBridge(): DesktopBridge | null {
 export function markDesktopDocument() {
 	try {
 		// 1 is DESKTOP_BRIDGE_VERSION (this runs inlined, without imports).
-		if ((window.ytimesyDesktop?.version ?? 0) >= 1)
+		if ((window.ytimesyDesktop?.version ?? 0) >= 1) {
 			document.documentElement.setAttribute("data-desktop", "");
+			const platform = window.ytimesyDesktop?.platform;
+			if (platform)
+				document.documentElement.setAttribute(
+					"data-desktop-platform",
+					platform,
+				);
+		}
 	} catch {
 		// A page without the bridge keeps the browser's controls.
 	}
