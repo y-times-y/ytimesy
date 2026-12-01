@@ -82,6 +82,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),
 		pushChatBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
+		revealChat: (folder, sessionId) =>
+			ipcRenderer.invoke(CHANNELS.localRevealChat, { folder, sessionId }),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
 		onStatus: (listener) => {

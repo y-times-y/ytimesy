@@ -1274,6 +1274,11 @@ export function WorkspaceHome({
 	// Git in the workspace is the source of truth for what changed; the
 	// transcript only fills in while the machine is asleep. Only the right
 	// panel shows git's changes: while it is closed, a switch reads none.
+	// A chat on a computer has no cloud checkout to read: its turns report
+	// their own changes as items.
+	const chatOnComputer = Boolean(
+		session.listedModelId && parseLocalRouteId(session.listedModelId),
+	);
 	const gitChanges = useQuery({
 		queryKey: ["workspace-changes", selectedProject?.id, selectedSessionId],
 		queryFn: () =>
@@ -1281,7 +1286,8 @@ export function WorkspaceHome({
 				data: { projectId: selectedProject?.id, sessionId: selectedSessionId },
 			}),
 		enabled: Boolean(
-			selectedProject?.id &&
+			!chatOnComputer &&
+				selectedProject?.id &&
 				selectedSessionId &&
 				firstChatRead &&
 				inspectorOpen,
@@ -1297,8 +1303,8 @@ export function WorkspaceHome({
 		staleTime: 5_000,
 	});
 	const refetchChanges = gitChanges.refetch;
-	const gitChangesShown = useRef(inspectorOpen);
-	gitChangesShown.current = inspectorOpen;
+	const gitChangesShown = useRef(inspectorOpen && !chatOnComputer);
+	gitChangesShown.current = inspectorOpen && !chatOnComputer;
 	// While the turn streams, a finished tool step (an edit, a command) is
 	// when git may have changed: read then, at most once a minute, not on a timer.
 	const changesMark = changesReadMark(session.items);
@@ -1346,8 +1352,9 @@ export function WorkspaceHome({
 		)
 			void refetchChanges();
 	}, [session.turnStatus, refetchChanges]);
-	const fileChanges =
-		gitChanges.data ?? fileChangesFromSessionItems(session.items);
+	const fileChanges = chatOnComputer
+		? fileChangesFromSessionItems(session.items)
+		: (gitChanges.data ?? fileChangesFromSessionItems(session.items));
 	const canvases = useMemo(() => chatCanvases(session.items), [session.items]);
 	// A card's Open: one function for the whole chat, so memoized cards keep it.
 	const openCanvas = useStableCallback((focus: CanvasFocus) => {

@@ -15,6 +15,7 @@ import {
 	type IpcMainInvokeEvent,
 	ipcMain,
 	safeStorage,
+	shell,
 } from "electron";
 import type { DesktopEventName } from "../../../../src/domain/analytics.ts";
 import type {
@@ -53,6 +54,7 @@ import {
 	detectLogins,
 } from "./logins.ts";
 import { gitVersion } from "./requirements.ts";
+import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
 	RunnerWorkerCommand,
 	RunnerWorkerData,
@@ -427,6 +429,16 @@ export function startLocalChats(input: {
 		if (!store.allows(folder))
 			throw new Error("This computer did not pick that folder.");
 		return { branch: await pushChatBranch(folder, sessionId) };
+	});
+	handle(CHANNELS.localRevealChat, async (_event, value) => {
+		const { folder, sessionId } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+		};
+		const directory = await chatWorktreeToReveal(folder, sessionId, (picked) =>
+			store.allows(picked),
+		);
+		shell.showItemInFolder(directory);
 	});
 	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the
 	// page, approved at auth.openai.com, and finished here; the login goes to
