@@ -11,7 +11,12 @@ let home: string;
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
 it("gives the agent's commands ytimesy's own tmux server, never another of the same name", async () => {
-	home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-home-")));
+	// A short home: macOS' own temporary folder is long enough to need the fallback.
+	home = fs.realpathSync(
+		fs.mkdtempSync(
+			path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "yt-h-"),
+		),
+	);
 	const shell = localShell();
 	if (!shell) return;
 	const env = await localCommandEnvironment({
@@ -31,6 +36,22 @@ it("gives the agent's commands ytimesy's own tmux server, never another of the s
 	// Windows has no POSIX permission bits.
 	if (process.platform !== "win32")
 		expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
+});
+
+it("keeps tmux's socket path under the unix socket limit, falling back to a short folder", async () => {
+	const { tmuxServerFolder, TMUX_SOCKET_PATH_LIMIT } = await import(
+		"./local-workspace-machines"
+	);
+	const socket = (folder: string) =>
+		path.join(folder, "tmux-501", "ytimesy-api");
+	// A short home keeps the server inside it.
+	const short = tmuxServerFolder("/Users/ada", 501);
+	expect(short).toBe("/Users/ada/.ytimesy/tmux-server");
+	// A long home (macOS' per-user temporary folders, a deep profile) cannot.
+	const folder = tmuxServerFolder(`/Users/${"a".repeat(80)}`, 501);
+	expect(folder).toBe("/tmp/ytimesy-501");
+	expect(socket(folder).length).toBeLessThanOrEqual(TMUX_SOCKET_PATH_LIMIT);
+	expect(socket(short).length).toBeLessThanOrEqual(TMUX_SOCKET_PATH_LIMIT);
 });
 
 it("puts ytimesy's folder first on PATH, keeping Windows' own name for it", async () => {

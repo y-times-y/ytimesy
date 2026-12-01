@@ -32,6 +32,8 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 
 export type ClaudeCodeOnComputer = {
 	readonly allowed: (folder: string) => boolean;
+	/** Folders where the user turned the default-branch push guard off (the app's own choice). */
+	readonly allowDefaultPush?: (folder: string) => boolean;
 	readonly env?: NodeJS.ProcessEnv;
 	/** The CLI (default: `claude` on PATH, or YTIMESY_CLAUDE_BIN). */
 	readonly bin?: string;
@@ -172,6 +174,7 @@ export async function runClaudeCodeOnComputer(
 	const env = {
 		...baseEnv,
 		...(await localGitGuard(path.join(home, ".ytimesy", "git-hooks"), baseEnv)),
+		YTIMESY_ALLOW_DEFAULT_PUSH: options.allowDefaultPush?.(folder) ? "1" : "0",
 	};
 	const resume = readSessionId(baseEnv, turn.session_id);
 	const prompt = claudeCodePrompt(

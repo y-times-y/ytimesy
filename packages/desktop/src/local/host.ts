@@ -192,6 +192,7 @@ export function startLocalChats(input: {
 			type: "update",
 			keys: store.keys(),
 			folders: store.folders(),
+			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilitiesFromState(state()),
 		} satisfies RunnerWorkerCommand);
 		broadcast();
@@ -210,6 +211,7 @@ export function startLocalChats(input: {
 			identity: device.identity,
 			keys: store.keys(),
 			folders: store.folders(),
+			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilitiesFromState(state()),
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
@@ -368,6 +370,20 @@ export function startLocalChats(input: {
 	handle(CHANNELS.localRemoveFolder, (_event, value) => {
 		if (typeof value !== "string") throw new Error("Invalid folder.");
 		store.removeFolder(value);
+		updateRunner();
+		return state();
+	});
+	// The default-branch push guard is on unless the user turns it off here.
+	handle(CHANNELS.localSetDefaultPushGuard, (_event, value) => {
+		const { folder, guard } = (value ?? {}) as {
+			folder?: unknown;
+			guard?: unknown;
+		};
+		if (typeof folder !== "string" || typeof guard !== "boolean")
+			throw new Error("Invalid folder.");
+		if (!store.allows(folder))
+			throw new Error("This computer did not pick that folder.");
+		store.setDefaultPushGuard(folder, guard);
 		updateRunner();
 		return state();
 	});

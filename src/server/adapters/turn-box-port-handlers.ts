@@ -29,7 +29,6 @@ import {
 } from "./codex-subscription";
 import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
-import { projectAllowsDefaultBranchPush } from "./default-branch-push";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
 import { gitPushRequests } from "./git-push-requests";
 import { chatPlacement } from "./local-devices";
@@ -141,14 +140,10 @@ async function handle(
 				placement.deviceId !== turn.device_id
 			)
 				throw new TurnBoxPortForbidden(call.op);
-			const owner = await agentSessionMetadataForOwner(user, session);
-			return {
-				folder: placement.folder,
-				// "Allow pushes to main without asking" (local-git-guard.ts).
-				allowDefaultBranchPush: owner?.projectId
-					? await projectAllowsDefaultBranchPush(user, owner.projectId)
-					: false,
-			};
+			// Only the folder. Whether the default-branch push guard is off is the
+			// user's own per-folder choice kept in the app on that computer; the
+			// project's cloud setting decides nothing there.
+			return { folder: placement.folder };
 		}
 		case "deviceRefusedPush": {
 			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);

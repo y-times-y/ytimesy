@@ -59,6 +59,11 @@ export type DeviceRunnerOptions = {
 	readonly logins: DeviceModelLogins;
 	/** Only folders the user picked in this app may be worked in. */
 	readonly allowed: (folder: string) => boolean;
+	/**
+	 * Folders where the user turned the default-branch push guard off in the
+	 * app. Everything else keeps the guard; the edge's word counts for nothing.
+	 */
+	readonly allowDefaultPush?: (folder: string) => boolean;
 	readonly name?: string;
 	readonly platform?: string;
 	readonly version?: string;
@@ -124,7 +129,14 @@ export async function runDeviceTurn(
 	session: TurnBoxTurnSession,
 	options: Pick<
 		DeviceRunnerOptions,
-		"logins" | "allowed" | "fetch" | "env" | "machines" | "run" | "modelBaseUrl"
+		| "logins"
+		| "allowed"
+		| "allowDefaultPush"
+		| "fetch"
+		| "env"
+		| "machines"
+		| "run"
+		| "modelBaseUrl"
 	>,
 ) {
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
@@ -134,6 +146,9 @@ export async function runDeviceTurn(
 	)
 		return runClaudeCodeOnComputer(session, {
 			allowed: options.allowed,
+			...(options.allowDefaultPush
+				? { allowDefaultPush: options.allowDefaultPush }
+				: {}),
 			...(options.env ? { env: options.env } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
@@ -149,6 +164,9 @@ export async function runDeviceTurn(
 				allowed: options.allowed,
 				env: options.env,
 				variables: secrets,
+				...(options.allowDefaultPush
+					? { allowDefaultPush: options.allowDefaultPush }
+					: {}),
 			}),
 			commit: localTurnCommit(options.env),
 			...(options.env ? { env: options.env } : {}),
