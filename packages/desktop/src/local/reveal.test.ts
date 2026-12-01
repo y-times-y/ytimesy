@@ -28,9 +28,9 @@ it("works out the chat's worktree itself from an allowed folder and a chat id", 
 });
 
 it("refuses a folder this computer did not pick", async () => {
-	await expect(chatWorktreeToReveal(repo, SESSION, () => false)).rejects.toThrow(
-		"did not pick",
-	);
+	await expect(
+		chatWorktreeToReveal(repo, SESSION, () => false),
+	).rejects.toThrow("did not pick");
 	await expect(
 		chatWorktreeToReveal("/", SESSION, (folder) => folder === repo),
 	).rejects.toThrow("did not pick");

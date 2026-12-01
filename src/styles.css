@@ -1141,6 +1141,66 @@ button:enabled:active {
 	margin: 6px 0 0;
 	font-size: 12px;
 }
+.where-it-runs-card {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	width: 100%;
+	max-width: 540px;
+	margin: 0 auto;
+	padding: 14px 16px;
+	color: #dedede;
+	background: #ffffff04;
+	border: 1px solid #ffffff12;
+	border-radius: 12px;
+}
+.where-it-runs-card > svg {
+	flex-shrink: 0;
+	color: #999;
+}
+.where-it-runs-lines {
+	flex: 1;
+	min-width: 0;
+}
+.where-it-runs-lines strong {
+	display: block;
+	font-weight: 500;
+	font-size: 14px;
+}
+.where-it-runs-lines small {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 4px;
+	overflow: hidden;
+	font-size: 12px;
+	color: #858585;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.where-it-runs-actions {
+	display: flex;
+	gap: 4px;
+}
+.where-it-runs-button {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	color: #999;
+	background: transparent;
+	border: 0;
+	border-radius: 8px;
+	cursor: pointer;
+}
+.where-it-runs-button:hover {
+	color: #dedede;
+	background: #ffffff0d;
+}
+.where-it-runs-button:focus-visible {
+	outline: 2px solid #aaa;
+	outline-offset: 2px;
+}
 .overview-cards {
 	display: grid;
 	gap: 10px;

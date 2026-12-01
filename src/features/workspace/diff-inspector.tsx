@@ -93,7 +93,8 @@ export function DiffFilePreview({
 	const hunks = diffPreviewHunks(change);
 	const [open, setOpen] = useState(defaultOpen || selected);
 	const [mode, setMode] = useState<"preview" | "code">("code");
-	const previewable = renderedPreview && filePreviewKind(change.path) !== "code";
+	const previewable =
+		renderedPreview && filePreviewKind(change.path) !== "code";
 	useEffect(() => {
 		if (selected) setOpen(true);
 	}, [selected]);
