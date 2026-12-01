@@ -7,6 +7,7 @@ import { CoordinationFailure } from "./conversation-turn-control";
 import {
 	isWorkspaceAtCapacity,
 	isWorkspaceComputeAllowanceExhausted,
+	plainServerMessage,
 	usageCapFailureMessage,
 } from "./failure-message";
 import {
