@@ -23,6 +23,13 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 	});
 }
 
+/** The toast after "Move to cloud". */
+export function movedToCloudToast(branch: string, hasCloudModel: boolean) {
+	return hasCloudModel
+		? `Now running in the cloud, on ${branch}. Next message uses a cloud model.`
+		: `Now running in the cloud, on ${branch}. Choose a cloud model to continue.`;
+}
+
 /**
  * A local chat's place, above its composer: the folder it works in, and
  * "Move to cloud" (the app pushes its branch with the user's git, then the
@@ -44,8 +51,12 @@ export function LocalChatPlace({
 	local: LocalChatsState | null;
 	/** The computer the chat runs on, when it is not this one. */
 	computerName?: string;
-	/** The chat now runs in the cloud: the composer picks a cloud model. */
-	onMoved?: () => void;
+	/**
+	 * The chat now runs in the cloud: the composer switches to a cloud model.
+	 * Returns false when no cloud model is connected (the composer then asks
+	 * to choose one).
+	 */
+	onMoved?: () => boolean | undefined;
 }) {
 	const queryClient = useQueryClient();
 	const move = useServerFn(moveChatToCloudFn);
@@ -67,10 +78,8 @@ export function LocalChatPlace({
 			await queryClient.invalidateQueries({
 				queryKey: chatPlacementKey(sessionId),
 			});
-			onMoved?.();
-			toast(
-				`This chat now runs in the cloud, on ${localChatBranch(sessionId)}. Your next message starts there.`,
-			);
+			const hasCloudModel = onMoved?.() !== false;
+			toast(movedToCloudToast(localChatBranch(sessionId), hasCloudModel));
 		},
 	});
 	return (
