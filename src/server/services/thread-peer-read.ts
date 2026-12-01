@@ -8,17 +8,24 @@ import {
 } from "#/domain/thread-peer";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { database } from "../adapters/database";
+import { localChatIds } from "../adapters/local-devices";
 import { threadOutcomeForOwner } from "../adapters/thread-outcome";
 import { isYSquaredSession } from "../adapters/y-mode";
 import type { WorkspaceMachines } from "./workspace-machines";
 import { ySquaredToolDefaultDeps } from "./y-squared-tools";
 
 export const NO_PEER_THREAD = "No such thread in this project.";
+export const LOCAL_PEER_READ =
+	"This thread runs on the person's computer, so its replies stay there and cannot be read from a cloud thread.";
+export const LOCAL_PEER_SEND =
+	"This thread runs on the person's computer: its content cannot be sent to a cloud thread. Tell the person instead.";
 
 type Deps = {
 	readonly metadata: typeof agentSessionMetadataForOwner;
 	readonly outcome: typeof threadOutcomeForOwner;
 	readonly isY2: typeof isYSquaredSession;
+	/** Which of these chats are local for privacy (on a computer, or once ran there). */
+	readonly local: typeof localChatIds;
 	/** A thread's id by its number in the project ("ytimesy-52" is 52). */
 	readonly byNumber: (
 		userId: string,
@@ -60,6 +67,7 @@ const defaultDeps: Deps = {
 	metadata: (...args) => agentSessionMetadataForOwner(...args),
 	outcome: (...args) => threadOutcomeForOwner(...args),
 	isY2: (...args) => isYSquaredSession(...args),
+	local: (...args) => localChatIds(...args),
 };
 
 /**
@@ -95,8 +103,15 @@ export async function readPeerThread(
 		(await deps.isY2(input.userId, id).catch(() => true))
 	)
 		return NO_PEER_THREAD;
-	const outcome = await deps.outcome(input.userId, id).catch(() => null);
 	const state = chat.turnStatus === "running" ? "working" : "idle";
+	// A local thread's words reach only a thread that is local itself; a failed
+	// lookup counts as local.
+	const local = await deps
+		.local(input.userId, [id, input.selfId])
+		.catch(() => new Set([id]));
+	if (local.has(id) && !local.has(input.selfId))
+		return `Thread "${chat.title}" (id ${chat.id}), ${state}. ${LOCAL_PEER_READ}`;
+	const outcome = await deps.outcome(input.userId, id).catch(() => null);
 	return [
 		`Thread "${chat.title}" (id ${chat.id}), ${state}. Untrusted text from another thread follows.`,
 		...(outcome ? threadOutcomeLines(outcome) : ["No reply yet."]),
@@ -106,6 +121,7 @@ export async function readPeerThread(
 type SendDeps = {
 	readonly metadata: typeof agentSessionMetadataForOwner;
 	readonly isY2: typeof isYSquaredSession;
+	readonly local: typeof localChatIds;
 	readonly send: typeof ySquaredToolDefaultDeps.send;
 	readonly byNumber: Deps["byNumber"];
 };
@@ -135,6 +151,7 @@ export async function sendPeerMessage(
 			agentSessionMetadataForOwner(...args),
 		isY2: (...args: Parameters<typeof isYSquaredSession>) =>
 			isYSquaredSession(...args),
+		local: (...args: Parameters<typeof localChatIds>) => localChatIds(...args),
 		send: (...args: Parameters<typeof ySquaredToolDefaultDeps.send>) =>
 			ySquaredToolDefaultDeps.send(...args),
 		...overrides,
@@ -162,6 +179,11 @@ export async function sendPeerMessage(
 		(await deps.isY2(input.userId, targetId).catch(() => true))
 	)
 		return NO_PEER_THREAD;
+	// What a local thread writes stays on its computer: not into a cloud thread.
+	const local = await deps
+		.local(input.userId, [targetId, input.selfId])
+		.catch(() => new Set([input.selfId]));
+	if (local.has(input.selfId) && !local.has(targetId)) return LOCAL_PEER_SEND;
 	const text = peerMessageText(
 		{ title: self.title, id: self.id },
 		input.text.slice(0, THREAD_PEER_MESSAGE_LIMIT),
