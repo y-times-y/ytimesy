@@ -141,3 +141,80 @@
 .session-context .local-folder-chip {
 	margin: 0;
 }
+
+/* Settings › This computer as the cloud's setup cards (local-computer-setup.tsx). */
+.local-setup {
+	gap: 0.75rem;
+}
+.local-steps {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+}
+.local-quiet {
+	margin: 0;
+	font-size: 0.6875rem;
+	line-height: 1.4;
+	color: var(--muted-foreground);
+}
+.local-error {
+	margin: 0.375rem 0 0;
+	font-size: 0.6875rem;
+	color: var(--destructive, #e5484d);
+}
+.local-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 0.75rem;
+}
+.local-warning {
+	display: flex;
+	align-items: center;
+	gap: 0.625rem;
+	padding: 0.625rem 0.75rem;
+	border-radius: 0.5rem;
+	background: color-mix(in srgb, #d69e2e 10%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, #d69e2e 35%, transparent);
+	color: #d69e2e;
+}
+.local-warning p:first-child {
+	color: var(--foreground);
+}
+.local-folders {
+	display: flex;
+	flex-direction: column;
+	gap: 0.125rem;
+	margin: 0 0 0.5rem;
+	padding: 0;
+	list-style: none;
+}
+.local-folder {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-width: 0;
+}
+.local-folder-text {
+	display: flex;
+	align-items: baseline;
+	gap: 0.5rem;
+	min-width: 0;
+	flex: 1 1 auto;
+}
+.local-folder-name {
+	flex: none;
+	font-size: 0.75rem;
+	font-weight: 500;
+}
+.local-folder-path {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: 0.6875rem;
+	color: var(--muted-foreground);
+}
+.local-keys {
+	min-width: 0;
+}
