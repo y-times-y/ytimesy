@@ -6826,9 +6826,20 @@ html[data-lite] .landing-hero {
 	gap: 10px;
 	width: 100%;
 }
+.desktop-welcome-actions > button {
+	height: 40px;
+	border-radius: 10px;
+	font-size: 14px;
+}
 .desktop-welcome-email {
-	font-size: 12px;
-	color: rgb(255 255 255 / 0.55);
+	padding: 4px 8px;
+	border-radius: 6px;
+	font-size: 13px;
+	color: rgb(255 255 255 / 0.6);
+}
+.desktop-welcome-email:focus-visible {
+	outline: 2px solid rgb(255 255 255 / 0.5);
+	outline-offset: 2px;
 }
 .desktop-welcome-email:hover {
 	color: rgb(255 255 255 / 0.85);
