@@ -116,3 +116,28 @@
 .local-setup .settings-row-text {
 	flex: 1 1 0;
 }
+
+/* "Where it runs" and the folder sit in the context row like the project and
+   branch pickers: plain text with a chevron, not a bordered button. */
+.session-context .where-it-runs .menu-select-trigger,
+.session-context .local-folder-chip .menu-select-trigger {
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	padding: 2px 0;
+	height: 24px;
+	min-height: 24px;
+	font-size: 12px;
+	gap: 6px;
+	color: rgba(255, 255, 255, 0.5);
+}
+.session-context .where-it-runs .menu-select-trigger:hover,
+.session-context .local-folder-chip .menu-select-trigger:hover {
+	color: #fff;
+}
+.session-context .where-it-runs {
+	font-size: 12px;
+}
+.session-context .local-folder-chip {
+	margin: 0;
+}
