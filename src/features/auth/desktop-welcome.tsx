@@ -24,15 +24,20 @@ export function DesktopWelcome() {
 	const enabled = (useIdentityOptions().data ?? fallbackIdentityOptions)
 		.socialProviders;
 	const [starting, setStarting] = useState<DesktopSignInProvider | null>(null);
+	const [failed, setFailed] = useState(false);
 	const bridge: DesktopBridge | undefined =
 		typeof window === "undefined"
 			? undefined
 			: (window as { ytimesyDesktop?: DesktopBridge }).ytimesyDesktop;
 	const start = (provider: DesktopSignInProvider) => {
 		setStarting(provider);
+		setFailed(false);
 		// An older app has no bridge call: the web sign-in page still works.
 		if (bridge?.signIn)
-			void bridge.signIn(provider).catch(() => setStarting(null));
+			void bridge.signIn(provider).catch(() => {
+				setStarting(null);
+				setFailed(true);
+			});
 		else window.location.assign("/auth/sign-in");
 	};
 	return (
@@ -55,6 +60,11 @@ export function DesktopWelcome() {
 						),
 					)}
 				</div>
+				{failed ? (
+					<p role="alert" className="desktop-welcome-error">
+						Couldn't open your browser. Try again, or use email.
+					</p>
+				) : null}
 				<a className="desktop-welcome-email" href="/auth/sign-in">
 					Use email instead
 				</a>

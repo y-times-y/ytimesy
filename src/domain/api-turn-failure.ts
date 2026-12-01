@@ -7,6 +7,7 @@ import { CoordinationFailure } from "./conversation-turn-control";
 import {
 	isWorkspaceAtCapacity,
 	isWorkspaceComputeAllowanceExhausted,
+	plainServerMessage,
 	usageCapFailureMessage,
 } from "./failure-message";
 import {
@@ -956,7 +957,8 @@ export function visibleErrorMessage(item: {
 	readonly message: string;
 	readonly cause?: string;
 }) {
-	if (item.message !== UNKNOWN_MODEL_FAILURE) return item.message;
+	if (item.message !== UNKNOWN_MODEL_FAILURE)
+		return plainServerMessage(item.message);
 	const cause = item.cause ?? "";
 	if (
 		cause.includes(PROJECT_SECRETS_PREPARATION_FAILED) ||
