@@ -1915,7 +1915,7 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 	 update api_turn set state='cancelled',updated_at=now()
 	 where state='running' and cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='idle',updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 

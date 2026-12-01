@@ -34,7 +34,10 @@ beforeEach(async () => {
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
 	 run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz,
-	 training_eligible boolean not null default false,connection_revision text);
+	 training_eligible boolean not null default false,connection_revision text,
+	 connection_id uuid,model_id text,settings jsonb not null default '{}',failover jsonb,
+	 items jsonb not null default '[]',messages jsonb not null default '[]');
+	create function public.api_turn_effective_messages(t public.api_turn) returns jsonb language sql as $$ select t.messages $$;
 	create table public.agent_task_command_receipt(parent_session_id uuid,request_id text);
 	insert into auth_user values ('alice'),('bob');
 	create role anon; create role authenticated;`);
