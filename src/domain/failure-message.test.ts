@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	failureMessage,
-	plainServerMessage,
 	isWorkspaceAtCapacity,
 	isWorkspaceComputeAllowanceExhausted,
+	plainServerMessage,
 	workspaceLooksGone,
 } from "./failure-message";
 

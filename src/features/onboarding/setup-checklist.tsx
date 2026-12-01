@@ -1,14 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import {
-	Check,
-	ChevronUp,
-	Laptop,
-	Layers,
-	SquareTerminal,
-} from "lucide-react";
+import { Check, ChevronUp, Laptop, Layers, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type { FirstRunState } from "#/domain/first-run";
 import type { RepositoryChoice } from "#/domain/projects";
 import {
@@ -18,7 +13,6 @@ import {
 	setupProgress,
 } from "#/domain/setup-steps";
 import { cn } from "#/lib/utils";
-import { desktopBridge } from "#/domain/desktop-bridge";
 import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
 import { requestJson } from "../projects/api";

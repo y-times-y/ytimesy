@@ -33,3 +33,6 @@ dist/
 
 # Generated announcement images
 /gemini-*.png
+
+# Local driver scripts for development runs
+scripts/.tmp-*
