@@ -3673,7 +3673,11 @@ async function runApiTurnAttempt(
 			: undefined;
 		if (commits) items = withoutSavingChanges(items);
 		if (committed?.notice) {
-			const changesItem = committedChangesItem(turn.id, committed.changes);
+			const changesItem = committedChangesItem(
+				turn.id,
+				committed.changes,
+				redact,
+			);
 			items = [
 				...items.filter(
 					(item) =>

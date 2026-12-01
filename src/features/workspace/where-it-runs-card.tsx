@@ -30,14 +30,14 @@ export function WhereItRunsCard({ place }: { place: ChatPlace }) {
 	return (
 		<section
 			className="where-it-runs-card"
-			data-kind="where-it-runs"
+			data-kind="chat-place"
 			aria-label="Where it runs"
 		>
 			<Laptop size={16} aria-hidden />
 			<div className="where-it-runs-lines">
 				<strong>{place.computerName ?? "Your computer"}</strong>
 				{place.folder ? (
-					<small title={place.folder}>{middleTruncate(place.folder, 44)}</small>
+					<small title={place.folder}>{middleTruncate(place.folder, 32)}</small>
 				) : null}
 				<small className="where-it-runs-branch" title={branch}>
 					<GitBranch size={12} aria-hidden />
