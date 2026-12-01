@@ -545,6 +545,15 @@ export function localWorkspaceMachines(
 				return null;
 			}
 		},
+		// The language, debugger and browser tools install npm packages into a
+		// private folder of a cloud machine (flock, timeout, /tmp): never on the
+		// user's computer. The model reads the reason and uses read_file or bash.
+		runCapability: async () => ({
+			exitCode: 1,
+			stdout: "",
+			stderr:
+				"This tool installs packages from npm, so it runs only on a cloud machine, not on your computer. Use read_file or bash here.",
+		}),
 		// This computer is always "running" while the app runs.
 		ensureRunning: async (workspace) => workspace,
 		isRunning: async () => true,

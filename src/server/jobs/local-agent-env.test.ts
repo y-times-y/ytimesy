@@ -59,6 +59,19 @@ it("keeps Windows' own variables, whatever their case", () => {
 	]);
 });
 
+it("refuses cloud-only capabilities (npm-installed language, debugger and browser tools) cleanly on this computer", async () => {
+	const { localWorkspaceMachines } = await import("./local-workspace-machines");
+	const machines = localWorkspaceMachines({ shell: null });
+	const output = await machines.runCapability?.(
+		"x" as never,
+		{ capability: "language", source: "", arguments: {} },
+		new AbortController().signal,
+	);
+	expect(output?.exitCode).toBe(1);
+	expect(output?.stderr).toContain("cloud machine");
+	expect(output?.stderr).toContain("read_file");
+});
+
 it("runs npm, git, node and python in the reduced environment", () => {
 	const env = localAgentEnv({ ...process.env, XAI_API_KEY: "xai-secret" });
 	const run = (command: string, ...args: string[]) =>
