@@ -37,6 +37,9 @@ import { PROJECT_FORWARDED_SETTINGS } from "./production-settings";
  *   database) cannot win over the production one: `node --env-file` never
  *   overrides a variable that is already set;
  * - YTIMESY_GO_LIVE=1, because production already serves the app host.
+ *
+ * With YTIMESY_ORIGIN_PUBLISH=1 it then also publishes the AWS origin release
+ * and its settings (scripts/publish-origin.ts, docs/aws-origin-runbook.md).
  */
 const missing = [
 	"PRODUCTION_ENV_FILE",
@@ -160,6 +163,35 @@ try {
 		},
 	);
 	process.exitCode = deploy.status ?? 1;
+	// The AWS origin (docs/aws-origin-runbook.md): off unless asked for, and only
+	// after the Workers deployed. It reads the same secret and writes the origin's
+	// settings to SSM; a failure is reported and does not undo the deploy.
+	if (process.env.YTIMESY_ORIGIN_PUBLISH === "1" && deploy.status === 0) {
+		const origin = spawnSync(
+			process.execPath,
+			["--import", "tsx", join(import.meta.dirname, "publish-origin.ts")],
+			{
+				stdio: "inherit",
+				env: {
+					PATH: process.env.PATH,
+					HOME: process.env.HOME,
+					PRODUCTION_ENV_FILE: process.env.PRODUCTION_ENV_FILE,
+					SUPABASE_CA_CERT: process.env.SUPABASE_CA_CERT,
+					...Object.fromEntries(
+						Object.entries(process.env).filter(([name]) =>
+							/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
+						),
+					),
+				},
+			},
+		);
+		if (origin.status !== 0) {
+			console.error(
+				"The Workers deployed, but the AWS origin was not published. Run node --import tsx scripts/publish-origin.ts.",
+			);
+			process.exitCode = 1;
+		}
+	}
 } finally {
 	rmSync(folder, { recursive: true, force: true });
 }

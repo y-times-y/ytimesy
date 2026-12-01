@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { EDGE_ORIGIN_PATH, ORIGIN, ORIGIN_PARAMETERS, originIngress } from "./origin-fleet.ts";
+
+test("one small ARM instance, a group of 1 to 2, in us-east-1 with a single size constant", () => {
+	assert.equal(ORIGIN.instanceType, "c7g.large");
+	assert.match(ORIGIN.instanceType, /^c7g\./, "Graviton (arm64), as the user data's Node and AWS CLI builds assume");
+	assert.equal(ORIGIN.minSize, 1);
+	assert.equal(ORIGIN.maxSize, 2);
+	// c7g.large on demand: $0.0725 an hour for 730 hours.
+	assert.equal(ORIGIN.instanceMonthlyUsd, Math.round(0.0725 * 730 * 100) / 100);
+});
+
+test("the tunnel sends the edge routes to the edge origin and everything else to the web server, then 404", () => {
+	assert.deepEqual(originIngress("origin.example.test"), [
+		{ hostname: "origin.example.test", path: EDGE_ORIGIN_PATH, service: `http://127.0.0.1:${ORIGIN.edgePort}` },
+		{ hostname: "origin.example.test", service: `http://127.0.0.1:${ORIGIN.webPort}` },
+		{ service: "http_status:404" },
+	]);
+	const edge = new RegExp(EDGE_ORIGIN_PATH);
+	for (const path of ["/box/v1/socket", "/box/v1", "/claude-code/mcp", "/git/o/r.git/info/refs", "/machine-git/grant", "/delta", "/health"])
+		assert.ok(edge.test(path), path);
+	for (const path of ["/", "/box", "/boxes/v1", "/gitlab", "/claude-codex", "/assets/x.js", "/api/github/x", "/healthz", "/healthy"])
+		assert.ok(!edge.test(path), path);
+});
+
+test("every parameter is under one prefix, and the release pointer is separate from the settings", () => {
+	for (const name of Object.values(ORIGIN_PARAMETERS)) assert.ok(name.startsWith(`${ORIGIN.ssmPrefix}/`), name);
+	assert.equal(ORIGIN_PARAMETERS.envPrefix, `${ORIGIN.ssmPrefix}/env/`);
+	assert.ok(!ORIGIN_PARAMETERS.tunnelToken.startsWith(ORIGIN_PARAMETERS.envPrefix));
+	assert.equal(ORIGIN.hostname, "origin.ytimesy.com");
+});
