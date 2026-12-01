@@ -29,6 +29,13 @@ import {
 	SUBSCRIPTION_ERROR_HEADER,
 	subscriptionErrorOf,
 } from "#/domain/turn-box-subscription";
+import {
+	isTunnelFrameText,
+	isTunnelTurnPath,
+	TURN_BOX_TUNNEL_LINK_PATHS,
+	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
+} from "#/domain/turn-box-tunnel";
+import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
 import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
 
 /** A relayed Claude Code MCP call as the edge pushes it. */
@@ -171,6 +178,58 @@ export const runtimeBoxSocket: BoxSocketFactory = (url, grant, signal) =>
 		});
 	});
 
+/** A call cut by a closing socket that is safe to repeat waits this long for the socket to reopen (then goes over HTTP). */
+const TUNNEL_REOPEN_WAIT_MS = 3_000;
+
+/**
+ * Port ops that may be sent again after the socket dropped under them: reads,
+ * and `claude` (the runner's commands and the Claude session record: a Claude
+ * step is built to be run again after a box restart, so a command sent twice
+ * is no worse than the step retrying it).
+ */
+const REPEATABLE_PORT_OPS: ReadonlySet<string> = new Set([
+	"sessionMetadata",
+	"sessionAncestors",
+	"importedSessions",
+	"projectYMode",
+	"modelConnection",
+	"codexAuth",
+	"lifecycleContinuations",
+	"projectSecretNames",
+	"peerInboxRead",
+	"canvasRevision",
+	"mcpListing",
+	"pluginSkillIndex",
+	"isDevEvalUser",
+	"harnessVariant",
+	"claude",
+]);
+
+/**
+ * Whether a call may be sent a second time after the socket dropped under it:
+ * history, renew, cancel-check and a checkpoint (the same items, the same
+ * lease-checked write) and the read-only port ops. Model calls, finalize and
+ * every other port op are not repeated.
+ */
+function repeatable(pathname: string, body: unknown) {
+	if (
+		pathname === TURN_BOX_PATHS.history ||
+		pathname === TURN_BOX_PATHS.renew ||
+		pathname === TURN_BOX_PATHS.cancel ||
+		pathname === TURN_BOX_PATHS.checkpoint ||
+		pathname === TURN_BOX_PATHS.progress
+	)
+		return true;
+	if (pathname !== TURN_BOX_PATHS.port || typeof body !== "string")
+		return false;
+	try {
+		const op = (JSON.parse(body) as { op?: unknown }).op;
+		return typeof op === "string" && REPEATABLE_PORT_OPS.has(op);
+	} catch {
+		return false;
+	}
+}
+
 /** One lease-renewal request waits this long; two attempts stay well inside the 45 s lease. */
 export const TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS = 8_000;
 
@@ -185,7 +244,16 @@ type ClientOptions = {
 	readonly socket?: BoxSocketFactory;
 	/** Renew the lease over the open socket (it ends in the edge Worker). On unless `false`; off: HTTP. */
 	readonly renewOverSocket?: boolean;
+	/**
+	 * Keep the box's own socket (`TURN_BOX_PATHS.link`) open and send register
+	 * and claim over it: one upgrade request instead of one request per claim
+	 * wait and per heartbeat. Off: both are HTTP requests.
+	 */
+	readonly link?: boolean;
 };
+
+/** After a failed or dropped box socket, the next attempt waits this long (register and claim use HTTP meanwhile). */
+const LINK_RETRY_MS = 15_000;
 
 function nonce() {
 	return Array.from(crypto.getRandomValues(new Uint8Array(8)), (value) =>
@@ -214,19 +282,72 @@ export class TurnBoxEdgeClient {
 		this.identity = options.identity;
 	}
 
-	private call(path: string, token: string, body: unknown, headers = {}) {
-		return (this.options.fetch ?? fetch)(
-			new URL(path, this.options.edgeUrl).href,
-			{
-				method: "POST",
-				headers: {
-					authorization: `Bearer ${token}`,
-					"content-type": "application/json",
-					...headers,
-				},
-				body: JSON.stringify(body),
-			},
+	private link: TunnelClient | null = null;
+	private linkOpening: Promise<void> | null = null;
+	private linkRetryAt = 0;
+
+	/** Opens the box's own socket unless it is open, opening, or recently failed; never throws. */
+	private connectLink(): Promise<void> {
+		if (!this.options.link || this.link) return Promise.resolve();
+		if (this.linkOpening) return this.linkOpening;
+		if (performance.now() < this.linkRetryAt) return Promise.resolve();
+		const abort = new AbortController();
+		const timer = setTimeout(
+			abort.abort.bind(abort),
+			TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
 		);
+		this.linkOpening = (this.options.socket ?? runtimeBoxSocket)(
+			new URL(TURN_BOX_PATHS.link, this.options.edgeUrl).href,
+			this.identity,
+			abort.signal,
+		)
+			.then((socket) => {
+				const tunnel = new TunnelClient((text) => socket.send(text));
+				socket.onMessage((data) => {
+					if (isTunnelFrameText(data)) tunnel.handle(data);
+				});
+				socket.onClose(() => {
+					tunnel.closed();
+					if (this.link === tunnel) this.link = null;
+					this.linkRetryAt = performance.now() + 2_000;
+				});
+				this.link = tunnel;
+			})
+			.catch(() => {
+				this.linkRetryAt = performance.now() + LINK_RETRY_MS;
+			})
+			.finally(() => {
+				clearTimeout(timer);
+				this.linkOpening = null;
+			});
+		return this.linkOpening;
+	}
+
+	private async call(path: string, token: string, body: unknown, headers = {}) {
+		const href = new URL(path, this.options.edgeUrl).href;
+		const init: RequestInit = {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+				...headers,
+			},
+			body: JSON.stringify(body),
+		};
+		if (TURN_BOX_TUNNEL_LINK_PATHS.has(path)) {
+			await this.connectLink();
+			if (this.link?.canCarry(init)) {
+				try {
+					return await this.link.fetch(href, init);
+				} catch (error) {
+					// A claim cut mid-call is never sent again (it may have taken a
+					// turn); a heartbeat is harmless to repeat over HTTP.
+					if (!(error instanceof TunnelClosed) || path === TURN_BOX_PATHS.claim)
+						throw error;
+				}
+			}
+		}
+		return (this.options.fetch ?? fetch)(href, init);
 	}
 
 	/** Heartbeat of the box itself (capacity for routing); false once the box is revoked. */
@@ -295,6 +416,9 @@ export class TurnBoxTurnSession {
 	private saved: { messages: ModelMessage[]; items: SessionItem[] } | null =
 		null;
 	private socket: BoxSocket | null = null;
+	/** The socket's tunnel (turn-box-tunnel.ts): the turn's HTTP calls as frames. Null while no socket is open. */
+	private tunnel: TunnelClient | null = null;
+	private socketWaiters: (() => void)[] = [];
 	private seq = 0;
 	private cancelled = false;
 	private lost = false;
@@ -362,7 +486,8 @@ export class TurnBoxTurnSession {
 				grantRotatingFetch({
 					grant: () => this.grantToken,
 					baseUrl,
-					fetch: this.options.fetch,
+					// Over the box's socket while it is up: a model call is then no billed request.
+					fetch: (input, init) => this.transport(input, init),
 				}),
 			),
 		};
@@ -378,8 +503,11 @@ export class TurnBoxTurnSession {
 	private async post(path: string, body: unknown, timeoutMs?: number) {
 		const json = JSON.stringify(body);
 		// A long chat's history can pass the edge's body limit as JSON; sent
-		// gzipped (the edge inflates it with its own, larger, limit).
-		const gzipped = json.length > TURN_BOX_GZIP_ABOVE_BYTES;
+		// gzipped (the edge inflates it with its own, larger, limit). Over the
+		// socket a body that fits one frame is sent as it is.
+		const gzipped =
+			json.length > TURN_BOX_GZIP_ABOVE_BYTES &&
+			!(this.tunnel && json.length <= TURN_BOX_TUNNEL_MAX_BODY_CHARS);
 		const cutoff = timeoutMs ? new AbortController() : undefined;
 		const timer = cutoff
 			? setTimeout(
@@ -387,7 +515,7 @@ export class TurnBoxTurnSession {
 					timeoutMs,
 				)
 			: undefined;
-		const response = await (this.options.fetch ?? fetch)(
+		const response = await this.transport(
 			new URL(path, this.options.edgeUrl).href,
 			{
 				method: "POST",
@@ -446,6 +574,53 @@ export class TurnBoxTurnSession {
 		}
 	}
 
+	/**
+	 * One call to the edge: over the socket's tunnel while it is open (no
+	 * billed Worker request), else HTTP. A call the socket loses mid-flight is
+	 * sent again on the reopened socket only when repeating it is harmless
+	 * (`repeatable`); any other fails like a cut HTTP connection and its step
+	 * retries, so a write is never doubled.
+	 */
+	private async transport(
+		input: RequestInfo | URL,
+		init: RequestInit = {},
+	): Promise<Response> {
+		const target =
+			typeof input === "string" || input instanceof URL
+				? new URL(input)
+				: undefined;
+		const http = () => (this.options.fetch ?? fetch)(input, init);
+		if (!target || !isTunnelTurnPath(target.pathname)) return http();
+		for (let attempt = 0; ; attempt++) {
+			const tunnel = this.tunnel;
+			if (!tunnel?.canCarry(init)) return http();
+			try {
+				return await tunnel.fetch(input, init);
+			} catch (error) {
+				if (
+					!(error instanceof TunnelClosed) ||
+					init.signal?.aborted ||
+					attempt > 0 ||
+					!repeatable(target.pathname, init.body)
+				)
+					throw error;
+				await this.socketBack(TUNNEL_REOPEN_WAIT_MS);
+			}
+		}
+	}
+
+	private socketBack(ms: number) {
+		if (this.tunnel) return Promise.resolve();
+		return new Promise<void>((resolve) => {
+			const done = () => {
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(done, ms);
+			this.socketWaiters.push(done);
+		});
+	}
+
 	private markCancelled() {
 		if (this.cancelled) return;
 		this.cancelled = true;
@@ -477,15 +652,27 @@ export class TurnBoxTurnSession {
 					socket.close();
 					return false;
 				}
-				socket.onMessage((data) => this.socketMessage(data));
+				const tunnel = new TunnelClient((text) => socket.send(text));
+				socket.onMessage((data) => {
+					if (isTunnelFrameText(data)) tunnel.handle(data);
+					else this.socketMessage(data);
+				});
 				socket.onClose(() => {
-					if (this.socket === socket) this.socket = null;
+					tunnel.closed();
+					if (this.socket === socket) {
+						this.socket = null;
+						this.tunnel = null;
+					}
 					for (const done of this.waiting.values()) done(false);
 					this.waiting.clear();
-					// A Claude Code turn hears its tool calls only over this socket.
-					if (this.claudeHandler) this.reconnectSoon();
+					// The calls that rode it were cut; the next ones use the new
+					// socket (or HTTP until it is open), and a Claude Code turn
+					// hears its tool calls only over a socket.
+					this.reconnectSoon();
 				});
 				this.socket = socket;
+				this.tunnel = tunnel;
+				for (const resume of this.socketWaiters.splice(0)) resume();
 				this.flushClaudeBacklog();
 				return true;
 			});
@@ -771,18 +958,17 @@ export class TurnBoxTurnSession {
 		this.reconnecting = true;
 		const attempt = (wait: number) =>
 			setTimeout(async () => {
-				if (
-					this.finished ||
-					this.lost ||
-					this.cancelled ||
-					!this.claudeHandler
-				) {
+				if (this.finished || this.lost || this.cancelled) {
 					this.reconnecting = false;
 					return;
 				}
+				// A socket opened for a Claude relay is dropped if that relay ends
+				// or changes before it opens; any other reconnect is always wanted.
 				const handler = this.claudeHandler;
 				if (!this.socket)
-					await this.openSocket(() => this.claudeHandler === handler);
+					await this.openSocket(
+						() => !handler || this.claudeHandler === handler,
+					);
 				// A socket that closed while it was opening is opened again.
 				if (this.socket) {
 					this.reconnecting = false;
@@ -822,6 +1008,10 @@ export class TurnBoxTurnSession {
 		if (!response.ok)
 			throw new Error(`Turn box finalize failed (${response.status}).`);
 		const body = (await response.json()) as { state?: typeof state };
+		// The socket is going away: calls after this (the box's last port
+		// writes) must not be sent on it, and go over HTTP.
+		this.tunnel?.closed();
+		this.tunnel = null;
 		this.socket?.close();
 		return body.state ?? null;
 	}

@@ -8,17 +8,20 @@ import {
 	type TurnAdmission,
 	turnAdmission,
 } from "../../domain/cloudflare-budget";
-import { durableObjectLocation } from "./durable-object-location";
+import { userUsage } from "../adapters/user-hub-store";
+import { inEdgeScope } from "./edge-database-scope";
 import type { EdgeExecutorEnvironment } from "./environment";
 
 /**
- * For users in YTIMESY_CF_BUDGET_USERS only, reads the user's monthly compute state from their hub and decides whether a
+ * For users in YTIMESY_CF_BUDGET_USERS only, reads the user's monthly compute state (Postgres) and decides whether a
  * claimed turn starts (degraded or not) or is held in the queue. Fails open:
  * an unreadable hub never stops a turn, except Cloudflare's own spending-cap
  * refusal, which holds it with the budget message.
  */
 export async function budgetAdmission(
-	env: Pick<EdgeExecutorEnvironment, "USER_HUBS">,
+	// USER_HUBS is no longer read (the usage is in Postgres); callers that hold
+	// only that binding still pass, and then rely on an open database scope.
+	env: Partial<Pick<EdgeExecutorEnvironment, "HYPERDRIVE" | "USER_HUBS">>,
 	userId: string,
 ): Promise<TurnAdmission> {
 	const mode = globalBudgetMode(process.env.YTIMESY_CF_BUDGET_GLOBAL);
@@ -35,7 +38,9 @@ export async function budgetAdmission(
 	let state: BudgetState | null = null;
 	try {
 		state = (
-			await env.USER_HUBS.getByName(userId, durableObjectLocation()).usage()
+			await (env.HYPERDRIVE
+				? inEdgeScope({ HYPERDRIVE: env.HYPERDRIVE }, () => userUsage(userId))
+				: userUsage(userId))
 		).state;
 	} catch (error) {
 		if (isSpendingCapError(error))

@@ -5,9 +5,11 @@ import {
 	TURN_BOX_IDENTITY_TTL_MS,
 } from "#/domain/turn-box-grant";
 import { TURN_BOX_REQUEST_BUDGET } from "#/domain/turn-box-protocol";
+import { isTunnelFrameText, isTunnelTurnPath } from "#/domain/turn-box-tunnel";
 import { FAKE_ITEMS_FROM, fakeEdge } from "../edge/turn-box-fake-edge";
-
+import { routeTurnBoxEdge } from "../edge/turn-box-routes";
 import { answerTurnBoxSocketMessage } from "../edge/turn-box-socket";
+import { createTunnelServer } from "../edge/turn-box-tunnel";
 import {
 	type BoxSocket,
 	TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS,
@@ -31,6 +33,8 @@ async function setup() {
 		return edge.fetchEdge(input, init);
 	}) as typeof fetch;
 	let clock = edge.state.now;
+	/** The calls the socket carried (they are no Worker requests). */
+	const tunnelled: string[] = [];
 	const sockets: {
 		socket: BoxSocket;
 		pushed: string[];
@@ -53,9 +57,27 @@ async function setup() {
 				leaseId: edge.row.lease_id as string,
 				boxId: "box-a",
 			};
+			const tunnel = createTunnelServer(
+				(text) => {
+					for (const handler of received) handler(text);
+				},
+				{
+					allowed: isTunnelTurnPath,
+					authorize: async () => true,
+					handle: (request) => {
+						tunnelled.push(new URL(request.url).pathname);
+						return routeTurnBoxEdge(request, edge.deps);
+					},
+					coalesceMs: 1,
+				},
+			);
 			const socket: BoxSocket = {
 				send: (data) => {
 					sent.push(data);
+					if (isTunnelFrameText(data)) {
+						void tunnel.frame(data);
+						return;
+					}
 					void answerTurnBoxSocketMessage(attachment, data, edge.ops).then(
 						({ reply }) => {
 							for (const message of reply)
@@ -76,6 +98,7 @@ async function setup() {
 		edge,
 		client,
 		requests,
+		tunnelled,
 		sockets,
 		counted,
 		tick: (ms: number) => {
@@ -327,7 +350,8 @@ describe("turn box client against the edge", () => {
 	it("40 streaming steps: Worker requests and Durable Object requests per turn (measured, see docs)", async () => {
 		vi.useFakeTimers();
 		try {
-			const { client, edge, requests, sockets, tick, counted } = await setup();
+			const { client, edge, requests, tunnelled, sockets, tick } =
+				await setup();
 			const session = await client.claim();
 			if (!session) throw new Error("no turn");
 			expect(await session.openSocket()).toBe(true);
@@ -335,10 +359,10 @@ describe("turn box client against the edge", () => {
 			session.onCancel = stops;
 			const adapters = session.adapters();
 			const httpAtStart = requests.length;
-			const fetchModel = (base: string, grant: string) =>
-				counted(`${base}/chat/completions`, {
+			const model = session.modelSdkSettings();
+			const fetchModel = () =>
+				model.fetch(`${model.baseUrl}/chat/completions`, {
 					method: "POST",
-					headers: { authorization: `Bearer ${grant}`, "content-length": "20" },
 					body: "{}",
 				});
 			for (let step = 0; step < 40; step++) {
@@ -362,21 +386,30 @@ describe("turn box client against the edge", () => {
 					[],
 					[START_ITEM, { id: `s${step}t` } as never],
 				);
-				await fetchModel(session.modelEndpoint().baseUrl, session.grant);
+				await (await fetchModel()).text();
 				if (step % 3 === 0) await adapters.renewApiTurn();
 			}
 			await vi.advanceTimersByTimeAsync(1_000);
 			const http = requests.length - httpAtStart;
 			const socketMessages = sockets.flatMap((s) => s.sent).length;
-			// Per step: model request + 2 checkpoints (after the model, after the
-			// tools) = 3 Worker requests; progress and lease renewals are socket
-			// messages (renewals: this test renews every third step, 14 times).
-			expect(http).toBe(40 * 3);
+			// Per step a model request and 2 checkpoints (after the model, after
+			// the tools) were 3 Worker requests (120 a turn); now they are calls
+			// on the turn's socket (turn-box-tunnel.ts), as are progress and lease
+			// renewals: no Worker request at all but the socket's one upgrade.
+			expect(http).toBe(0);
+			expect(tunnelled.filter((path) => path.includes("/model/"))).toHaveLength(
+				40,
+			);
+			expect(
+				tunnelled.filter((path) => path.endsWith("/checkpoint")),
+			).toHaveLength(80);
+			const workerRequests = http + sockets.length;
+			expect(workerRequests).toBe(1);
+			expect(workerRequests).toBeLessThan(
+				TURN_BOX_REQUEST_BUDGET.workerRequests,
+			);
 			// The socket ends in the edge Worker: no Durable Object request.
 			const doRequests = 0;
-			// MISSES the ~100 / ~10 targets (120 and ~19 for steps that stream
-			// 5 s each); pinned here so a regression shows. See the docs.
-			expect(http).toBeGreaterThan(TURN_BOX_REQUEST_BUDGET.workerRequests);
 			expect(doRequests).toBe(0);
 			// Coalescing: 1000 updates became at most 1 message per 500 ms (~10 000 ms*... ).
 			const progress = sockets
@@ -414,12 +447,14 @@ describe("turn box client against the edge", () => {
 	});
 
 	it("keeps its grant alive through a step longer than the grant (renewing over the socket, and over HTTP only to replace the grant)", async () => {
-		const { client, requests, sockets, tick } = await setup();
+		const { client, requests, tunnelled, sockets, tick } = await setup();
 		const session = await client.claim();
 		if (!session) throw new Error("no turn");
 		await session.openSocket();
+		// The grant's replacement is a renewal call on the socket's tunnel.
 		const httpRenewals = () =>
-			requests.filter((path) => path.endsWith("/renew")).length;
+			[...requests, ...tunnelled].filter((path) => path.endsWith("/renew"))
+				.length;
 		const socketRenewals = () =>
 			sockets.flatMap((s) => s.sent).filter((m) => m.includes('"renew"'))
 				.length;

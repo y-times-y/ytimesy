@@ -28,6 +28,8 @@ export const TURN_BOX_PATHS = {
 	/** One lease-checked call of a turn "port" (see `boxPortArgs`). */
 	port: `${TURN_BOX_API_PREFIX}/port`,
 	socket: `${TURN_BOX_API_PREFIX}/socket`,
+	/** GET upgrade, by identity: the box's own socket (register and claim travel on it, turn-box-tunnel.ts). */
+	link: `${TURN_BOX_API_PREFIX}/link`,
 	/** `${model}/<provider path>`: the model proxy (API-key connections only). */
 	model: `${TURN_BOX_API_PREFIX}/model`,
 } as const;

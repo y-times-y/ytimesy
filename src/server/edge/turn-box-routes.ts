@@ -15,6 +15,7 @@ import {
 	TURN_BOX_GRANT_REFRESH_MS,
 	TURN_BOX_IDENTITY_REFRESH_MS,
 	type TurnBoxGrant,
+	type TurnBoxIdentity,
 	type TurnBoxReplayGuard,
 	verifyTurnBoxGrant,
 	verifyTurnBoxIdentity,
@@ -168,6 +169,11 @@ export type TurnBoxEdgeDeps = {
 		grant: TurnBoxGrant,
 		request: Request,
 	) => Promise<Response>;
+	/** Serves a verified box's own socket (register and claim as frames); absent: 404. */
+	readonly forwardLinkSocket?: (
+		identity: TurnBoxIdentity,
+		request: Request,
+	) => Promise<Response>;
 	/** Counts one Worker request for the user's budget meter (optional). */
 	readonly countRequest?: (userId: string | null) => void;
 	/** The `vm/*` endpoints (turn-box-vm-routes.ts); absent: they answer 404. */
@@ -301,6 +307,31 @@ export async function routeTurnBoxEdge(
 			log("Turn box bundle request failed.", { path });
 			return refuse("unavailable", 503);
 		}
+	}
+
+	// The box's own socket: one upgrade request, then register and claim travel
+	// as frames (turn-box-tunnel.ts) instead of a request each.
+	if (path === TURN_BOX_PATHS.link) {
+		if (!deps.forwardLinkSocket) {
+			await drop();
+			return new Response(null, { status: 404 });
+		}
+		if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+			return new Response(null, { status: 426 });
+		const identity = await verifyTurnBoxIdentity(
+			deps.publicKey,
+			presentedTurnBoxToken(request.headers),
+			now(),
+		);
+		deps.countRequest?.(null);
+		if (!identity) return refuse("unauthorized", 401);
+		try {
+			if (!(await deps.ops.boxActive(identity.boxId)))
+				return refuse("forbidden", 403);
+		} catch {
+			return refuse("unavailable", 503);
+		}
+		return deps.forwardLinkSocket(identity, request);
 	}
 
 	// Box identity endpoints.

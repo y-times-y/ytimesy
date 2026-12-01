@@ -4,6 +4,7 @@ import {
 	boxSocketMessage,
 	type TurnBoxEdgeSocketMessage,
 } from "../../domain/turn-box-protocol";
+import { isTunnelFrameText } from "../../domain/turn-box-tunnel";
 import {
 	type ClaudeCallBoxSide,
 	isClaudeRelayBoxMessage,
@@ -11,6 +12,10 @@ import {
 	recordClaudeBoxMessage,
 } from "./claude-relay";
 import type { TurnBoxEdgeOps } from "./turn-box-routes";
+import {
+	createTunnelServer,
+	type TunnelServerOptions,
+} from "./turn-box-tunnel";
 
 /**
  * A turn's box socket (docs/turn-runner-boxes.md) ends in the edge executor
@@ -51,16 +56,27 @@ export function serveTurnBoxSocket(
 	log: (message: string, detail: Record<string, unknown>) => void = () =>
 		undefined,
 	relay?: ClaudeCallBoxSide,
+	tunnel?: TunnelServerOptions,
 ) {
 	socket.accept();
+	// The box's HTTP calls ride this socket too (turn-box-tunnel.ts): each runs
+	// at once, beside the in-order messages below.
+	const tunnelled = tunnel
+		? createTunnelServer((text) => socket.send(text), tunnel)
+		: undefined;
 	let pumping = false;
 	let lastActivityAt = Date.now();
 	let chain: Promise<void> = Promise.resolve();
 	let closed = false;
 	socket.addEventListener("close", () => {
 		closed = true;
+		tunnelled?.close();
 	});
 	socket.addEventListener("message", (event) => {
+		if (typeof event.data === "string" && isTunnelFrameText(event.data)) {
+			if (tunnelled && !closed) void tunnelled.frame(event.data);
+			return;
+		}
 		chain = chain.then(async () => {
 			if (closed) return;
 			try {
@@ -94,6 +110,32 @@ export function serveTurnBoxSocket(
 				});
 			}
 		});
+	});
+}
+
+/**
+ * Serves a box's own socket (identity, no turn): it carries only the tunnel
+ * (register and claim), until it closes.
+ */
+export function serveTurnBoxLinkSocket(
+	socket: TurnBoxWorkerSocket,
+	tunnel: TunnelServerOptions,
+) {
+	socket.accept();
+	const tunnelled = createTunnelServer((text) => socket.send(text), tunnel);
+	let closed = false;
+	socket.addEventListener("close", () => {
+		closed = true;
+		tunnelled.close();
+	});
+	socket.addEventListener("error", () => tunnelled.close());
+	socket.addEventListener("message", (event) => {
+		if (
+			!closed &&
+			typeof event.data === "string" &&
+			isTunnelFrameText(event.data)
+		)
+			void tunnelled.frame(event.data);
 	});
 }
 

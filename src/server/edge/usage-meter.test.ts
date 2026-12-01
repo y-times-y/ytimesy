@@ -26,8 +26,15 @@ async function runStep(users: string | undefined, userId: string) {
 	return { statements, addUsage, today: meter.today() };
 }
 
-const hub = (usage: () => Promise<{ state: string }>) =>
-	({ USER_HUBS: { getByName: () => ({ usage }) } }) as never;
+const read = vi.hoisted(() => ({ usage: vi.fn() }));
+vi.mock("../adapters/user-hub-store", () => ({
+	userUsage: () => read.usage(),
+}));
+// The user's usage is read from Postgres (no hub object): `usage` stands in for that read.
+const hub = (usage: () => Promise<{ state: string }>) => {
+	read.usage.mockImplementation(usage);
+	return {} as never;
+};
 
 afterEach(() => vi.unstubAllEnvs());
 
