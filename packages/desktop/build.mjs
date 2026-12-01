@@ -54,6 +54,7 @@ await Promise.all([
 ]);
 copyFileSync(here("./src/offline.html"), here("./dist/offline.html"));
 copyFileSync(here("./src/sign-in-wait.html"), here("./dist/sign-in-wait.html"));
+copyFileSync(here("./src/loading.html"), here("./dist/loading.html"));
 // The app icon, from the brand's opaque 512 px mark (public/brand/README.md).
 mkdirSync(here("./.build"), { recursive: true });
 copyFileSync(
