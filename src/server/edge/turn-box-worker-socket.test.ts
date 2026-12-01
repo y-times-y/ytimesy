@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { issueTurnBoxGrant } from "../../domain/turn-box-grant";
 import { TURN_BOX_PATHS } from "../../domain/turn-box-protocol";
-import { fakeEdge } from "./turn-box-fake-edge";
+import type { ClaudeCallBoxSide } from "./claude-relay";
+import { FAKE_ITEMS_FROM, fakeEdge } from "./turn-box-fake-edge";
+
+const START = { from: FAKE_ITEMS_FROM, items: [{ id: FAKE_ITEMS_FROM }] };
+
 import {
 	serveTurnBoxSocket,
 	type TurnBoxWorkerSocket,
@@ -15,7 +19,10 @@ import {
  * the Worker's route for the socket never calls the chat's object.
  */
 
-const held = vi.hoisted(() => ({ ops: null as unknown }));
+const held = vi.hoisted(() => ({
+	ops: null as unknown,
+	relay: null as unknown,
+}));
 vi.mock("./background-jobs", () => ({
 	admitQueuedTurns: async () => undefined,
 	startBackgroundJob: async () => undefined,
@@ -28,6 +35,9 @@ vi.mock("../adapters/turn-box-vm-edge", () => ({
 }));
 vi.mock("./durable-object-location", () => ({
 	durableObjectLocation: () => undefined,
+}));
+vi.mock("./claude-relay-postgres", () => ({
+	claudeCallBoxSide: () => held.relay,
 }));
 vi.mock("./turn-box-bundle", () => ({ turnBoxBundleFromR2: undefined }));
 
@@ -52,6 +62,10 @@ function fakeSocket() {
 		socket,
 		sent,
 		closedWith: () => closedWith,
+		/** The box's end closing. */
+		closeFromBox() {
+			for (const listener of listeners.close ?? []) listener({ data: null });
+		},
 		/** One message from the box, resolved once the Worker has answered it. */
 		async say(message: unknown) {
 			for (const listener of listeners.message ?? [])
@@ -64,7 +78,29 @@ function fakeSocket() {
 	};
 }
 
-async function served() {
+/** A relay side that remembers what the box said and has calls to send. */
+function fakeRelay(calls: Record<string, unknown>[] = []) {
+	const said: string[] = [];
+	let reads = 0;
+	const side: ClaudeCallBoxSide = {
+		take: async (_ids, options) => {
+			reads += 1;
+			return options.force ? calls : [];
+		},
+		ack: async (_ids, callIds) => {
+			said.push(`ack:${callIds.join(",")}`);
+		},
+		storeReply: async (_ids, id, reply) => {
+			said.push(`reply:${id}:${reply.text}`);
+		},
+		storeTools: async (_ids, definitions) => {
+			said.push(`tools:${definitions.length}`);
+		},
+	};
+	return { side, said, reads: () => reads };
+}
+
+async function served(relay?: ClaudeCallBoxSide) {
 	const edge = await fakeEdge();
 	const box = fakeSocket();
 	serveTurnBoxSocket(
@@ -77,6 +113,8 @@ async function served() {
 			boxId: "box-a",
 		},
 		() => edge.ops,
+		undefined,
+		relay,
 	);
 	return { edge, box };
 }
@@ -91,8 +129,8 @@ describe("a box's socket served by the edge Worker", () => {
 
 	it("writes progress to the turn's tail and acknowledges it", async () => {
 		const { edge, box } = await served();
-		const items = [{ id: "a1" }];
-		await box.say({ t: "progress", seq: 1, items });
+		const items = START.items;
+		await box.say({ t: "progress", seq: 1, ...START });
 		expect(edge.row.items).toEqual(items);
 		expect(box.sent).toEqual([{ t: "ack", seq: 1, ok: true }]);
 	});
@@ -114,7 +152,7 @@ describe("a box's socket served by the edge Worker", () => {
 	it("answers progress with cancel when the turn was stopped", async () => {
 		const { edge, box } = await served();
 		edge.row.cancel_requested = true;
-		await box.say({ t: "progress", seq: 3, items: [{ id: "x" }] });
+		await box.say({ t: "progress", seq: 3, ...START });
 		expect(box.sent).toEqual([{ t: "cancel" }]);
 		expect(edge.row.items).toEqual([]);
 	});
@@ -122,7 +160,7 @@ describe("a box's socket served by the edge Worker", () => {
 	it("answers lease-lost, writing nothing, when another lease holds the turn", async () => {
 		const { edge, box } = await served();
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-		await box.say({ t: "progress", seq: 1, items: [{ id: "x" }] });
+		await box.say({ t: "progress", seq: 1, ...START });
 		await box.say({ t: "renew", seq: 2 });
 		expect(box.sent).toEqual([{ t: "lease-lost" }, { t: "lease-lost" }]);
 		expect(edge.row.items).toEqual([]);
@@ -146,13 +184,72 @@ describe("a box's socket served by the edge Worker", () => {
 	it("answers messages in the order they were sent", async () => {
 		const { box } = await served();
 		await box.say({ t: "renew", seq: 1 });
-		await box.say({ t: "progress", seq: 2, items: [] });
+		await box.say({ t: "progress", seq: 2, ...START });
 		await box.say({ t: "renew", seq: 3 });
 		expect(box.sent).toEqual([
 			{ t: "ack", seq: 1, ok: true },
 			{ t: "ack", seq: 2, ok: true },
 			{ t: "ack", seq: 3, ok: true },
 		]);
+	});
+});
+
+describe("a Claude Code turn's relay on the box's one socket", () => {
+	const CALL = {
+		t: "claude-call",
+		id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		name: "read",
+		args: {},
+		timeoutMs: 1000,
+		graceMs: 0,
+	};
+
+	it("records the box's tools, ack and reply in Postgres, never answering them on the socket", async () => {
+		const relay = fakeRelay();
+		const { box } = await served(relay.side);
+		await box.say({ t: "claude-tools", seq: 1, definitions: [{ name: "a" }] });
+		await box.say({ t: "claude-ack", seq: 2, ids: [CALL.id] });
+		await box.say({
+			t: "claude-reply",
+			seq: 3,
+			id: CALL.id,
+			reply: { text: "ok", isError: false },
+		});
+		expect(relay.said).toEqual([
+			"tools:1",
+			`ack:${CALL.id}`,
+			`reply:${CALL.id}:ok`,
+		]);
+		expect(box.sent).toEqual([]);
+		box.closeFromBox();
+	});
+
+	it("sends the turn's unacked calls over the socket once the box speaks Claude, and stops when it closes", async () => {
+		const relay = fakeRelay([CALL]);
+		const { box } = await served(relay.side);
+		// Before the box says anything about Claude nothing reads the calls.
+		await box.say({ t: "renew", seq: 1 });
+		expect(relay.reads()).toBe(0);
+		await box.say({ t: "claude-ack", seq: 2, ids: [] });
+		await vi.waitFor(() => expect(box.sent).toContainEqual(CALL));
+		box.closeFromBox();
+		const reads = relay.reads();
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		expect(relay.reads()).toBeLessThanOrEqual(reads + 1);
+	});
+
+	it("checks the lease first: a box that lost it records nothing", async () => {
+		const relay = fakeRelay();
+		const { edge, box } = await served(relay.side);
+		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
+		await box.say({
+			t: "claude-reply",
+			seq: 1,
+			id: CALL.id,
+			reply: { text: "x", isError: false },
+		});
+		expect(relay.said).toEqual([]);
+		expect(box.sent).toEqual([{ t: "lease-lost" }]);
 	});
 });
 
@@ -164,6 +261,7 @@ describe("the Worker's route for the box socket", () => {
 	async function worker() {
 		const edge = await fakeEdge();
 		held.ops = edge.ops;
+		held.relay = fakeRelay().side;
 		const pair = [{ client: true }, fakeSocket()] as const;
 		vi.stubGlobal(
 			"WebSocketPair",
@@ -240,9 +338,9 @@ describe("the Worker's route for the box socket", () => {
 		const response = await upgrade();
 		expect(response.status).toBe(101);
 		const box = pair[1];
-		await box.say({ t: "progress", seq: 1, items: [{ id: "p1" }] });
+		await box.say({ t: "progress", seq: 1, ...START });
 		await box.say({ t: "renew", seq: 2 });
-		expect(edge.row.items).toEqual([{ id: "p1" }]);
+		expect(edge.row.items).toEqual(START.items);
 		expect(box.sent).toEqual([
 			{ t: "ack", seq: 1, ok: true },
 			{ t: "ack", seq: 2, ok: true },
@@ -250,9 +348,12 @@ describe("the Worker's route for the box socket", () => {
 		expect(objectCalls).toEqual([]);
 	});
 
-	it("still hands a Claude Code turn's relay socket to the chat's object", async () => {
-		const { upgrade, objectCalls } = await worker();
-		await upgrade("?relay=claude");
-		expect(objectCalls).toHaveLength(1);
+	it("accepts a Claude Code turn's tool relay on the same socket in the Worker, never calling the chat's object", async () => {
+		const { pair, upgrade, objectCalls } = await worker();
+		const response = await upgrade();
+		expect(response.status).toBe(101);
+		await pair[1].say({ t: "claude-tools", seq: 1, definitions: [] });
+		pair[1].closeFromBox();
+		expect(objectCalls).toEqual([]);
 	});
 });

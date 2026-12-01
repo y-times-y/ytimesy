@@ -5,14 +5,12 @@ import {
 	TurnBoxReplayGuard,
 	verifyTurnBoxGrant,
 } from "../../domain/turn-box-grant";
-import {
-	TURN_BOX_PATHS,
-	TURN_BOX_RELAY_QUERY,
-} from "../../domain/turn-box-protocol";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
 import { createTurnBoxEdgeOps } from "../adapters/turn-box-edge";
 import { createTurnBoxVmOps } from "../adapters/turn-box-vm-edge";
 import { admitQueuedTurns, startBackgroundJob } from "./background-jobs";
+import type { ClaudeCallBoxSide } from "./claude-relay";
+import { claudeCallBoxSide } from "./claude-relay-postgres";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { turnBoxBundleFromR2 } from "./turn-box-bundle";
@@ -97,20 +95,10 @@ function routeTurnBox(
 			? { enroll: (headers) => verifiedInstanceId(headers, enrollment) }
 			: {}),
 		replay,
-		forwardSocket: (grant, upgrade) =>
-			// Only a Claude Code turn's relay socket ends in the chat's Durable
-			// Object (claude-relay.ts); every other box socket ends HERE, so a
-			// turn's progress and renewals never wake the object.
-			new URL(upgrade.url).search === `?${TURN_BOX_RELAY_QUERY}`
-				? env.MODEL_CONVERSATIONS.getByName(
-						modelConversationName(grant),
-						durableObjectLocation(),
-					).fetch(
-						new Request(`https://chat.internal${TURN_BOX_PATHS.socket}`, {
-							headers: upgrade.headers,
-						}),
-					)
-				: acceptTurnBoxSocketHere(grant, ops),
+		// Every box socket ends HERE, so a turn's progress, renewals and
+		// Claude tool relay never wake the chat's Durable Object.
+		forwardSocket: async (grant) =>
+			acceptTurnBoxSocketHere(grant, ops, claudeCallBoxSide(scope)),
 	});
 }
 
@@ -118,6 +106,7 @@ function routeTurnBox(
 function acceptTurnBoxSocketHere(
 	grant: TurnBoxGrant,
 	ops: ReturnType<typeof createTurnBoxEdgeOps>,
+	relay: ClaudeCallBoxSide,
 ) {
 	const { client, server } = turnBoxWorkerSocketPair();
 	serveTurnBoxSocket(
@@ -131,6 +120,7 @@ function acceptTurnBoxSocketHere(
 		},
 		() => ops,
 		(message, detail) => console.warn(message, detail),
+		relay,
 	);
 	return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }
