@@ -350,8 +350,8 @@ export class DeviceNotAuthorized extends Error {
 	constructor(readonly status: number) {
 		super(
 			status === 403
-				? "This computer can no longer run local chats (removed, or local chats are off)."
-				: "This computer's sign-in expired. Pair it again.",
+				? "This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again."
+				: "This computer's connection expired. Turn on Run chats here to connect it again.",
 		);
 		this.name = "DeviceNotAuthorized";
 	}
