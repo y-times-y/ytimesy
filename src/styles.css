@@ -6950,3 +6950,16 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
 	.inspector-toolbar {
 	padding-left: 128px;
 }
+/* The desktop app: the toggle shares the traffic lights' row (their centers
+   line up at 22px), and keyboard focus is a soft rounded fill, not a sharp box. */
+html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-toggle {
+	position: absolute;
+	top: 0;
+	right: 10px;
+}
+html[data-desktop] .workspace-sidebar-toggle:focus-visible {
+	outline: none;
+	border-radius: 10px;
+	background: rgba(255, 255, 255, 0.08);
+	color: #f2f2f2;
+}
