@@ -4822,6 +4822,10 @@ export function WorkspaceHome({
 									</section>
 									<div className="inspector-frame">
 										<WorkspaceInspector
+											onComputer={Boolean(
+												session.listedModelId &&
+													parseLocalRouteId(session.listedModelId),
+											)}
 											overviewIcon={
 												ySquaredOpen ? <YSquaredMark size={16} /> : undefined
 											}
@@ -4896,6 +4900,10 @@ export function WorkspaceHome({
 													/>
 												) : (
 													<WorkspaceOverview
+														onComputer={Boolean(
+															session.listedModelId &&
+																parseLocalRouteId(session.listedModelId),
+														)}
 														tasks={agentTasks.data ?? []}
 														items={session.items}
 														changes={fileChanges}
