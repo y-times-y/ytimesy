@@ -34,7 +34,7 @@ beforeEach(async () => {
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
 	 run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz,
-	 training_eligible boolean not null default false);
+	 training_eligible boolean not null default false,connection_revision text);
 	create table public.agent_task_command_receipt(parent_session_id uuid,request_id text);
 	insert into auth_user values ('alice'),('bob');
 	create role anon; create role authenticated;`);
@@ -122,6 +122,71 @@ it("places a chat opened ahead of its first message, never one that already ran"
 		deviceId: laptop,
 		folder: "/Users/alice/code/app",
 	});
+});
+
+it("recovers a chat a failed first local send left in the cloud, and nothing that really ran", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	const place = () =>
+		devices.placeNewChatOnDevice({
+			userId: "alice",
+			sessionId: chat,
+			deviceId: laptop,
+			folder: "/Users/alice/code/app",
+		});
+	const local = 'local:{"provider":"openai"}';
+	const turn = (
+		state: string,
+		revision: string,
+		executor = "durable-object",
+	) => {
+		const id = randomUUID();
+		return db
+			.query(
+				"insert into api_turn(id,session_id,user_id,state,executor,connection_revision) values($1,$2,'alice',$3,$4,$5)",
+				[id, chat, state, executor, revision],
+			)
+			.then(() => id);
+	};
+	const states = async () =>
+		(
+			await db.query<{ state: string }>(
+				"select state from api_turn where session_id=$1 order by state",
+				[chat],
+			)
+		).rows.map((row) => row.state);
+	// A cloud model's queued turn is real work: the chat stays in the cloud.
+	const cloudTurn = await turn("queued", "rev-1");
+	expect(await place()).toBe(false);
+	expect(await states()).toEqual(["queued"]);
+	await db.query("delete from api_turn where id=$1", [cloudTurn]);
+	// A local model's turn that was queued for an object (it can never run
+	// there): the chat moves to the computer and the stale turn is cancelled.
+	await db.query("update agent_session set turn_status='running' where id=$1", [
+		chat,
+	]);
+	await turn("queued", local);
+	await turn("failed", local);
+	expect(await place()).toBe(true);
+	expect(await states()).toEqual(["cancelled", "failed"]);
+	expect(await devices.chatPlacement("alice", chat)).toMatchObject({
+		place: "device",
+		deviceId: laptop,
+	});
+	const status = await db.query<{ turn_status: string }>(
+		"select turn_status from agent_session where id=$1",
+		[chat],
+	);
+	expect(status.rows[0]?.turn_status).toBe("idle");
+	// A retry after a failed first device turn: already on the computer.
+	await db.query(
+		"update agent_session set execution_place='cloud',device_id=null where id=$1",
+		[chat],
+	);
+	await db.query("update api_turn set state='completed' where state='failed'");
+	expect(await place()).toBe(false);
 });
 
 it("moves a local chat to the cloud on the branch its computer pushed", async () => {

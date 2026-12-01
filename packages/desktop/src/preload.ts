@@ -59,7 +59,7 @@ if (appOrigin && window.location.origin === appOrigin) {
 	const local: NonNullable<DesktopBridge["local"]> = {
 		status: () => ipcRenderer.invoke(CHANNELS.localStatus),
 		pair: (pairing) => ipcRenderer.invoke(CHANNELS.localPair, pairing),
-		unpair: () => ipcRenderer.invoke(CHANNELS.localUnpair),
+		unpair: (reason) => ipcRenderer.invoke(CHANNELS.localUnpair, reason),
 		setModelKey: (provider, key) =>
 			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
+import { unlessStalePairing } from "#/domain/local-capabilities";
 import {
 	CLAUDE_CODE_INSTALL_URL,
 	gitInstallHelp,
@@ -26,7 +27,7 @@ import {
 	removeLocalDeviceFn,
 	renewLocalDeviceFn,
 } from "./local-devices.fn";
-import { DEVICES_KEY } from "./use-computers";
+import { DEVICES_KEY, useUnpairWhenUnknown } from "./use-computers";
 import { useLocalChats } from "./use-local-chats";
 
 /** Renew the computer's identity when less than this is left of it. */
@@ -72,6 +73,9 @@ export function LocalDevicesSettings() {
 		queryKey: DEVICES_KEY,
 		queryFn: () => listDevices(),
 	});
+	// "Ready" must not outlive the server's record of this computer.
+	useUnpairWhenUnknown(local, devices.data);
+	const shown = unlessStalePairing(local, devices.data);
 	return (
 		<section className="settings-section">
 			<header className="settings-section-head">
@@ -90,8 +94,8 @@ export function LocalDevicesSettings() {
 				<p className="settings-copy">
 					Local chats are not available for your account yet.
 				</p>
-			) : local ? (
-				<ThisComputer state={local} />
+			) : shown ? (
+				<ThisComputer state={shown} />
 			) : (
 				<p className="settings-copy">Loading…</p>
 			)}
@@ -231,6 +235,10 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 					{pairing.error ? (
 						<p role="alert" className="settings-row-note">
 							{pairing.error.message}
+						</p>
+					) : state.message ? (
+						<p role="status" className="settings-row-note">
+							{state.message}
 						</p>
 					) : null}
 				</form>

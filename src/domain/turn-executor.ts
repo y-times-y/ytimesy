@@ -67,6 +67,36 @@ export function chooseTurnExecutor(input: {
 }
 
 /**
+ * Where a send's turn runs when local models or a computer are involved
+ * (docs/local-execution.md): a local model's turn runs only on the computer
+ * its chat is placed on, a chat on a computer takes only local models, and a
+ * local model is never queued for a chat's object or a box (no login there).
+ * Null for a cloud model in a cloud chat: the usual choice applies. Throws
+ * the sentence the person sees.
+ */
+export function localTurnExecutor(input: {
+	readonly local: boolean;
+	readonly place: {
+		readonly executionPlace: "cloud" | "device" | null;
+		readonly deviceId: string | null;
+	};
+}): { executor: "device"; deviceId: string } | null {
+	const onDevice = input.place.executionPlace === "device";
+	if (onDevice !== input.local)
+		throw new Error(
+			onDevice
+				? "This chat runs on your computer: pick a model from This computer."
+				: "Models on your computer run only in chats on that computer.",
+		);
+	if (!onDevice) return null;
+	if (!input.place.deviceId)
+		throw new Error(
+			"The computer this chat ran on was removed. Move the chat to the cloud to continue.",
+		);
+	return { executor: "device", deviceId: input.place.deviceId };
+}
+
+/**
  * Whether a chat's history (its base turn's messages as JSON text, counted in
  * the database) is small enough to send to a box. A longer one is queued for
  * its chat's object: a box would claim it, find it too long and hand it back,

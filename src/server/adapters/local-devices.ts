@@ -188,11 +188,24 @@ export async function placeNewChatOnDevice(input: {
 	readonly deviceId: string;
 	readonly folder: string;
 }) {
+	// A first local send that failed after the chat opened can leave turns of a
+	// local model that never ran (one queued for an object, which has no login
+	// for it, or failed): they do not count as the chat having run, and the
+	// queued ones are cancelled so the chat can start again on the computer.
 	const result = await database().query(
-		`update agent_session s set execution_place='device',device_id=$3,device_folder=$4,updated_at=now()
-		 where s.id=$1 and s.user_id=$2 and s.execution_place='cloud'
-		 and not exists(select 1 from api_turn t where t.session_id=s.id)
-		 and exists(select 1 from local_device d where d.id=$3 and d.user_id=$2 and d.revoked_at is null)`,
+		`with eligible as (
+		   select s.id from agent_session s
+		   where s.id=$1 and s.user_id=$2 and s.execution_place='cloud'
+		   and not exists(select 1 from api_turn t where t.session_id=s.id
+		     and not (t.connection_revision like 'local:%' and t.state in ('queued','failed','cancelled')))
+		   and exists(select 1 from local_device d where d.id=$3 and d.user_id=$2 and d.revoked_at is null)
+		 ), stale as (
+		   update api_turn set state='cancelled',updated_at=now()
+		   where session_id in (select id from eligible) and state='queued'
+		 )
+		 update agent_session s set execution_place='device',device_id=$3,device_folder=$4,updated_at=now(),
+		   turn_status=case when s.turn_status='running' then 'idle' else s.turn_status end
+		 where s.id in (select id from eligible)`,
 		[input.sessionId, input.userId, input.deviceId, input.folder],
 	);
 	return (result.rowCount ?? 0) > 0;

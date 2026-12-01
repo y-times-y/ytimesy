@@ -45,6 +45,11 @@ export type DeviceRunnerState = {
 	readonly status: "running" | "stopped" | "refused";
 	readonly running: number;
 	readonly message?: string;
+	/**
+	 * The edge refused this computer's identity (expired, revoked, removed):
+	 * pairing again is the only way on. The desktop app unpairs itself.
+	 */
+	readonly rejected?: true;
 };
 
 export type DeviceRunnerOptions = {
@@ -193,16 +198,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	});
 	let running = 0;
 	let refused: string | null = null;
+	let rejected = false;
 	let stopped = false;
 	const report = () =>
 		options.onState?.({
 			status: stopped ? "stopped" : refused ? "refused" : "running",
 			running,
 			...(refused ? { message: refused } : {}),
+			...(rejected ? { rejected: true as const } : {}),
 		});
 	const refuse = (error: unknown) => {
 		if (!(error instanceof DeviceNotAuthorized)) return false;
 		refused = error.message;
+		rejected = true;
 		report();
 		return true;
 	};
@@ -244,9 +252,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			if (!ok) {
 				refused =
 					"This computer can no longer run local chats (removed, or local chats are off).";
+				rejected = true;
 				report();
 			} else if (refused) {
 				refused = null;
+				rejected = false;
 				report();
 			}
 		} catch {

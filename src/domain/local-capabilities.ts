@@ -228,6 +228,48 @@ export function composerComputers(
 	]);
 }
 
+type OwnersList =
+	| {
+			readonly enabled: boolean;
+			readonly devices: readonly { readonly id: string }[];
+	  }
+	| null
+	| undefined;
+
+/**
+ * A pairing the server does not know: the app still holds an identity and a
+ * device id, but the owner's list (read with local chats on) has no such
+ * computer: the database was reset, the computer was removed on the web, or
+ * the app points at another environment. A list that is not available says
+ * nothing.
+ */
+export function isStalePairing(
+	here: { readonly paired: boolean; readonly deviceId: string | null } | null,
+	view: OwnersList,
+) {
+	return Boolean(
+		here?.paired &&
+			here.deviceId &&
+			view?.enabled &&
+			!view.devices.some((device) => device.id === here.deviceId),
+	);
+}
+
+/**
+ * The app's state with a stale pairing taken away, so the composer and
+ * Settings treat the computer as not paired until the app has unpaired itself.
+ */
+export function unlessStalePairing<
+	T extends { readonly paired: boolean; readonly deviceId: string | null },
+>(here: T | null, view: OwnersList): T | null {
+	if (!here || !isStalePairing(here, view)) return here;
+	return { ...here, paired: false, deviceId: null };
+}
+
+/** Why the app turned itself off, as Settings says it. */
+export const STALE_PAIRING_REASON =
+	"This computer is no longer in your account. Turn it on again.";
+
 /**
  * Whether the new-chat composer shows "Where it runs", and, in the desktop
  * app, the one short line that says what this computer still needs. Nothing
