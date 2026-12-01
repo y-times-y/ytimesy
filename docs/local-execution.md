@@ -78,6 +78,12 @@ committed the writer's work) stays, so a writer resumed later gets its
 worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
 (`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
 
+**Y² and local chats.** Y² is a cloud chat on a cloud model. It sees a local
+chat (on a computer now, or once ran a turn there) as title and state only, and
+a cloud thread cannot read a local thread's reply (`localChatIds`,
+`metadataOnlyCrewNote`). What Y² still cannot do is in
+[desktop-known-limitations.md](desktop-known-limitations.md).
+
 **Routing.** When a local chat's turn is queued, `executor = 'device'`
 (a new value, migration). Its model route is a revision `local:{provider}`,
 with no `connection_id`: the credentials never reach ytimesy. The Durable
