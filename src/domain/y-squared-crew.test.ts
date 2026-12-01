@@ -4,6 +4,9 @@ import {
 	crewAskLine,
 	crewRequestFromStartItems,
 	crewWakeBody,
+	metadataOnlyCrewNote,
+	metadataOnlyCrewRow,
+	parseCrewNote,
 } from "./y-squared-crew";
 
 describe("crewAskLine", () => {
@@ -128,5 +131,59 @@ describe("settled tidy trigger", () => {
 				events: [{ kind: "waiting", title: "A", detail: null } as never],
 			}),
 		).not.toContain(SETTLED_TIDY_LINE);
+	});
+});
+
+describe("local chats are metadata only for Y²", () => {
+	it("drops every word of the chat from a note and keeps its state", () => {
+		const note = parseCrewNote({
+			sessionId: "s1",
+			userId: "u1",
+			projectId: "p1",
+			state: "waiting",
+			waitingOn: "question",
+			title: "Fix login",
+			prUrl: "https://github.com/a/b/pull/1",
+			lastReply: "secret reply",
+			lastRequest: "secret request",
+			canvas: "showed canvas",
+			ask: "Which key?",
+			result: "secret result",
+			failure: "secret failure",
+		});
+		if (!note) throw new Error("note");
+		const stripped = metadataOnlyCrewNote(note);
+		expect(stripped).toMatchObject({
+			sessionId: "s1",
+			state: "waiting",
+			waitingOn: "question",
+			title: "Fix login",
+			prUrl: null,
+			lastReply: null,
+			lastRequest: null,
+			canvas: null,
+			ask: null,
+			result: null,
+			failure: null,
+		});
+	});
+
+	it("drops the words from a stored row", () => {
+		const row = metadataOnlyCrewRow({
+			sessionId: "s1",
+			title: "Fix login",
+			state: "finished",
+			waitingOn: null,
+			prUrl: "https://github.com/a/b/pull/1",
+			lastReply: "r",
+			lastRequest: "q",
+			updatedAt: 1,
+			createdAt: 1,
+			lastActiveAt: 1,
+			workingSince: null,
+			personMessage: "m",
+		});
+		expect(JSON.stringify(row)).not.toMatch(/"(r|q|m)"|pull/);
+		expect(row.title).toBe("Fix login");
 	});
 });

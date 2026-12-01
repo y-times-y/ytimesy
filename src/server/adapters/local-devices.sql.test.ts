@@ -342,6 +342,39 @@ it("puts a side chat on its parent's computer and folder, keeps it out of traini
 	expect((await devices.chatPlacement("alice", side))?.place).toBe("cloud");
 });
 
+it("names the chats that are local for privacy: on a computer now, or once ran there", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Mac",
+	});
+	const moved = randomUUID();
+	const cloudOnly = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1'),($2,'alice','p1')",
+		[moved, cloudOnly],
+	);
+	expect(await devices.localChatIds("alice", [chat, moved, cloudOnly])).toEqual(
+		new Set(),
+	);
+	await devices.placeChatOnDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: laptop,
+		folder: "/Users/alice/code/app",
+	});
+	// A chat that ran a turn on a computer stays local after it moved to the cloud.
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state,executor,device_id) values($1,$2,'alice','completed','device',$3)",
+		[randomUUID(), moved, laptop],
+	);
+	expect(await devices.localChatIds("alice", [chat, moved, cloudOnly])).toEqual(
+		new Set([chat, moved]),
+	);
+	// Another account's ids are never reported.
+	expect(await devices.localChatIds("bob", [chat, moved])).toEqual(new Set());
+	expect(await devices.localChatIds("alice", [])).toEqual(new Set());
+});
+
 async function queueTurn(deviceId: string, user = "alice") {
 	const id = randomUUID();
 	await db.query(
