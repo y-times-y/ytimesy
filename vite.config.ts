@@ -99,8 +99,29 @@ function buildIdentity(): Plugin {
 	};
 }
 
-// The local dev server runs on Node; YTIMESY_TARGET=cloudflare builds the web Worker.
+// The local dev server runs on Node; YTIMESY_TARGET=cloudflare builds the web Worker;
+// YTIMESY_TARGET=node builds the plain Node origin (src/server/node/).
 const cloudflareTarget = process.env.YTIMESY_TARGET === "cloudflare";
+const nodeBuildTarget = process.env.YTIMESY_TARGET === "node";
+
+/**
+ * Node origin build: Workers-only module specifiers the web code reaches are
+ * mapped to Node replacements here, once, so no source file branches on the
+ * platform. `cloudflare:workers` is deliberately not mapped: it must not be
+ * reachable (tests/node-origin-imports.test.ts).
+ */
+function nodeTarget(): Plugin {
+	const replacements: Record<string, string> = {
+		"cloudflare:sockets": resolve("src/server/node/cloudflare-sockets.ts"),
+	};
+	return {
+		name: "ytimesy-node-target",
+		enforce: "pre",
+		resolveId(source) {
+			return replacements[source] ?? null;
+		},
+	};
+}
 
 const config = defineConfig({
 	resolve: { tsconfigPaths: true },
@@ -117,7 +138,10 @@ const config = defineConfig({
 					workerWebSockets(),
 				]
 			: []),
-		tanstackStart(),
+		...(nodeBuildTarget ? [nodeTarget()] : []),
+		tanstackStart(
+			nodeBuildTarget ? { server: { entry: "./server-node.ts" } } : undefined,
+		),
 		viteReact(),
 		tailwindcss(),
 		terminalWebsocketPlugin(),

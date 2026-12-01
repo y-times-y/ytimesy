@@ -232,6 +232,10 @@ git config --local user.email >/dev/null || git config --local user.email '${BOT
 git rev-parse -q --verify refs/ytimesy/base >/dev/null || git update-ref refs/ytimesy/base HEAD
 if [ -n "$wip" ]; then
 	git fetch -q origin "$wip"
+	# The saved tree goes back on the commit it was saved on (its parent: the
+	# chat's HEAD then, unpushed commits included), not on a newer branch tip,
+	# where it read as reverting every newer file (2026-12-01).
+	if parent=$(git rev-parse -q --verify 'FETCH_HEAD^1'); then git reset -q --hard "$parent"; fi
 	git restore -q --source=FETCH_HEAD --worktree -- .
 fi`;
 }
