@@ -60,6 +60,10 @@
 				color: #0b0b0c;
 				border-color: #ededed;
 			}
+			a:focus-visible {
+				outline: 2px solid rgba(237, 237, 237, 0.6);
+				outline-offset: 2px;
+			}
 			a:hover {
 				background: rgba(127, 127, 127, 0.12);
 			}
@@ -95,8 +99,7 @@
 			<div class="spinner" aria-hidden="true"></div>
 			<h1 id="title">Continue in your browser</h1>
 			<p id="detail">
-				We opened your browser to sign in. Finish there and you'll come
-				right back here.
+				Finish signing in there. You'll come right back.
 			</p>
 			<div class="actions">
 				<a id="again" class="primary" href="about:blank">Open the browser again</a>
@@ -121,7 +124,7 @@
 				const back = web(query.get("back"));
 				const error = query.get("error");
 				document.getElementById("detail").textContent =
-					`We opened your browser to sign in with ${provider}. Finish there and you'll come right back here.`;
+					`Sign in with ${provider} there. You'll come right back.`;
 				if (error) {
 					document.getElementById("main").classList.add("failed");
 					document.getElementById("title").textContent = "Sign-in didn't finish";
