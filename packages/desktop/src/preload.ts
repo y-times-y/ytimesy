@@ -84,6 +84,14 @@ if (
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
 		revealChat: (folder, sessionId) =>
 			ipcRenderer.invoke(CHANNELS.localRevealChat, { folder, sessionId }),
+		listChatFiles: (folder, sessionId) =>
+			ipcRenderer.invoke(CHANNELS.localListChatFiles, { folder, sessionId }),
+		readChatFile: (folder, sessionId, relativePath) =>
+			ipcRenderer.invoke(CHANNELS.localReadChatFile, {
+				folder,
+				sessionId,
+				relativePath,
+			}),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
 		onStatus: (listener) => {

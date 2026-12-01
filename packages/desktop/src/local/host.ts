@@ -54,6 +54,7 @@ import {
 	detectLogins,
 } from "./logins.ts";
 import { gitVersion } from "./requirements.ts";
+import { listChatFiles, readChatFile } from "./chat-files.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
 	RunnerWorkerCommand,
@@ -439,6 +440,23 @@ export function startLocalChats(input: {
 			store.allows(picked),
 		);
 		shell.showItemInFolder(directory);
+	});
+	handle(CHANNELS.localListChatFiles, (_event, value) => {
+		const { folder, sessionId } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+		};
+		return listChatFiles(folder, sessionId, (picked) => store.allows(picked));
+	});
+	handle(CHANNELS.localReadChatFile, (_event, value) => {
+		const { folder, sessionId, relativePath } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+			relativePath?: unknown;
+		};
+		return readChatFile(folder, sessionId, relativePath, (picked) =>
+			store.allows(picked),
+		);
 	});
 	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the
 	// page, approved at auth.openai.com, and finished here; the login goes to

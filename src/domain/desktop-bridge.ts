@@ -289,6 +289,23 @@ export interface LocalChatsBridge {
 	 * apps.
 	 */
 	revealChat?(folder: string, sessionId: string): Promise<void>;
+	/**
+	 * The files of a local chat's worktree on this computer, as relative paths
+	 * (the Files tab). The app works the directory out itself from a picked
+	 * folder and the chat id; absent in older apps.
+	 */
+	listChatFiles?(
+		folder: string,
+		sessionId: string,
+	): Promise<{ paths: string[]; truncated: boolean }>;
+	/** One file of that worktree: its text, or why it has none. */
+	readChatFile?(
+		folder: string,
+		sessionId: string,
+		relativePath: string,
+	): Promise<
+		{ text: string; truncated: boolean } | { binary: true } | { tooLarge: true }
+	>;
 	pushChatBranch(input: {
 		readonly folder: string;
 		readonly sessionId: string;
