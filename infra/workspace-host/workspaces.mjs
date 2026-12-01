@@ -247,13 +247,22 @@ trap 'rm -rf "$scratch"' EXIT
 export GIT_INDEX_FILE="$scratch/index"
 if [ -f "$git_dir/index" ]; then cp "$git_dir/index" "$GIT_INDEX_FILE"; fi
 head=$(git rev-parse -q --verify 'HEAD^{commit}' || true)
+# The push ignores every git config (the agent's ~/.gitconfig and the
+# checkout's own send GitHub URLs through the edge's git proxy, which takes
+# no hidden refs: every save failed, 2026-11-30): it runs from a bare
+# repository borrowing the checkout's objects, with only the token header.
+push() {
+	git init -q --bare "$scratch/push.git"
+	echo "$git_dir/objects" > "$scratch/push.git/objects/info/alternates"
+	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git --git-dir="$scratch/push.git" push -q "$remote" "+$1:$ref"
+}
 git add -A
 tree=$(git write-tree)
 if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then
 	# A clean tree may still hold commits no remote has: those are saved as they are.
 	if [ -n "$(git branch -r --contains "$head" 2>/dev/null)" ]; then exit 0; fi
 	echo "commit $head"
-	git push -q "$remote" "+$head:$ref"
+	push "$head"
 	echo pushed
 	exit 0
 fi
@@ -266,7 +275,7 @@ else
 	commit=$(git commit-tree "$tree" -m "$message")
 fi
 echo "commit $commit"
-git push -q "$remote" "+$commit:$ref"
+push "$commit"
 echo pushed`;
 }
 
