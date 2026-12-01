@@ -8,6 +8,7 @@ import {
 	chatPlacement,
 	createLocalDevice,
 	deviceSeenRecently,
+	LocalDeviceLimit,
 	listLocalDevices,
 	localDeviceActive,
 	placeChatInCloud,
@@ -73,7 +74,13 @@ export async function pairLocalDevice(
 	assertEnabled(userId);
 	const keys = signingKeys();
 	const edgeUrl = deviceEdgeUrl();
-	const deviceId = await createLocalDevice({ userId, ...input });
+	const deviceId = await createLocalDevice({ userId, ...input }).catch(
+		(error: unknown) => {
+			if (error instanceof LocalDeviceLimit)
+				throw new LocalDevicesUnavailable(error.message);
+			throw error;
+		},
+	);
 	const identity = await issueDeviceIdentity(keys.privateKey, {
 		userId,
 		deviceId,

@@ -7,6 +7,7 @@ vi.mock("../adapters/local-devices", () => ({
 	deviceSeenRecently: (seen: Date | null, now: number) =>
 		seen !== null && now - new Date(seen).getTime() < 60_000,
 	createLocalDevice: vi.fn(),
+	LocalDeviceLimit: class LocalDeviceLimit extends Error {},
 	localDeviceActive: vi.fn(),
 	placeChatInCloud: vi.fn(),
 	revokeLocalDevice: vi.fn(),
