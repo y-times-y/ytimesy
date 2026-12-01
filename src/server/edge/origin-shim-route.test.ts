@@ -10,8 +10,7 @@ const SECRET = "s".repeat(40);
 const NOW = 1_800_000_000_000;
 
 function setup(configured: string | null | "default" = "default") {
-	const secret =
-		configured === "default" ? SECRET : (configured ?? undefined);
+	const secret = configured === "default" ? SECRET : (configured ?? undefined);
 	const handlers = {
 		"claude-runner-placement": vi.fn(async () => ({ runner: "r1" })),
 		"note-box-turn": vi.fn(async () => true),
@@ -79,9 +78,9 @@ describe("origin shim route", () => {
 
 	it("refuses a wrong secret, a tampered body and a signature for another method", async () => {
 		const { call, handlers } = setup();
-		expect(
-			(await call("admit", {}, { signWith: "t".repeat(40) })).status,
-		).toBe(401);
+		expect((await call("admit", {}, { signWith: "t".repeat(40) })).status).toBe(
+			401,
+		);
 		expect(
 			(
 				await call("claude-runner-placement", placement, {
@@ -89,9 +88,7 @@ describe("origin shim route", () => {
 				})
 			).status,
 		).toBe(401);
-		expect(
-			(await call("run-jobs", {}, { signAs: "admit" })).status,
-		).toBe(401);
+		expect((await call("run-jobs", {}, { signAs: "admit" })).status).toBe(401);
 		expect(handlers.admit).not.toHaveBeenCalled();
 		expect(handlers["run-jobs"]).not.toHaveBeenCalled();
 	});
@@ -115,9 +112,7 @@ describe("origin shim route", () => {
 		expect(
 			(await call("claude-runner-placement", { userId: "u1" })).status,
 		).toBe(400);
-		expect(
-			(await call("admit", { extra: 1 })).status,
-		).toBe(400);
+		expect((await call("admit", { extra: 1 })).status).toBe(400);
 		expect((await call("admit", {}, { verb: "GET" })).status).toBe(405);
 		expect(handlers["claude-runner-placement"]).not.toHaveBeenCalled();
 	});

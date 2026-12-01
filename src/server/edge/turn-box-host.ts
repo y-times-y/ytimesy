@@ -13,6 +13,7 @@ import {
 import type { ApiTurn } from "../adapters/api-turns";
 import { createTurnBoxEdgeOps } from "../adapters/turn-box-edge";
 import { createTurnBoxVmOps } from "../adapters/turn-box-vm-edge";
+import { parseEdgeUrls } from "../jobs/turn-box-endpoints";
 import type { ClaudeCallBoxSide } from "./claude-relay";
 import { claudeCallBoxSide } from "./claude-relay-postgres";
 import type { EdgeExecutorEnvironment } from "./environment";
@@ -97,6 +98,7 @@ function routeTurnBox(
 			? { enroll: (headers) => verifiedInstanceId(headers, enrollment) }
 			: {}),
 		replay: host.replay,
+		origins: () => parseEdgeUrls(host.config.YTIMESY_ORIGIN_URLS),
 		// Every box socket ends HERE, so a turn's progress, renewals and
 		// Claude tool relay never wake the chat's Durable Object. The socket
 		// holds one database scope for its life (host.socketScope).
