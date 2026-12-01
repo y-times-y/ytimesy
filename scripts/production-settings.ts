@@ -63,6 +63,34 @@ export function assertEc2TrialUsersExist(
 		);
 }
 
+/**
+ * Local chats (the desktop app, docs/local-execution.md): given to BOTH Workers
+ * as secret bindings in the same upload as the rest (never wrangler vars). The
+ * web Worker signs device identities when pairing (it reads both keys,
+ * src/server/services/local-devices.ts); the edge verifies them. Only names
+ * that are set are forwarded: unset YTIMESY_LOCAL_DEVICES leaves the feature
+ * off, and a key the owner set by hand on a Worker is not overwritten with
+ * nothing. YTIMESY_DEVICE_EDGE_URL is forwarded only when given (the code
+ * defaults it to https://edge.ytimesy.com for ytimesy.com).
+ */
+export const LOCAL_CHAT_SETTINGS = [
+	"YTIMESY_LOCAL_DEVICES",
+	"YTIMESY_DEVICE_EDGE_URL",
+	"TURN_BOX_EDGE_PRIVATE_KEY",
+	"TURN_BOX_EDGE_PUBLIC_KEY",
+] as const;
+
+export function localChatSettings(
+	env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+	return Object.fromEntries(
+		LOCAL_CHAT_SETTINGS.flatMap((name) => {
+			const value = env[name]?.trim();
+			return value ? [[name, value] as const] : [];
+		}),
+	);
+}
+
 function projectForwardedSettings(
 	env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {
