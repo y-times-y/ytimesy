@@ -17,6 +17,7 @@ export const CHANNELS = {
 	localAddFolder: "ytimesy:local-add-folder",
 	localRemoveFolder: "ytimesy:local-remove-folder",
 	localWake: "ytimesy:local-wake",
+	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localPushApproved: "ytimesy:local-push-approved",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
