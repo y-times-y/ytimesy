@@ -88,6 +88,35 @@ const records = z.array(z.record(z.string(), z.unknown())).max(100_000);
 const messages = records as unknown as z.ZodType<ModelMessage[]>;
 const items = records as unknown as z.ZodType<SessionItem[]>;
 
+/**
+ * What a turn's commit answers: the notice, whether a push is pending and,
+ * from a computer, the files the commit changed (bounded like the computer's
+ * own report: 500 files, 60 KB of diff each).
+ */
+export const commitTurnResult = z
+	.object({
+		notice: z.string().max(4096).optional(),
+		publish: z.boolean(),
+		changes: z
+			.array(
+				z.strictObject({
+					path: z.string().min(1).max(4096),
+					change: z.enum(["add", "delete", "update"]),
+					additions: z.number().int().min(0),
+					deletions: z.number().int().min(0),
+					preview: z
+						.string()
+						.max(60 * 1024)
+						.nullable(),
+				}),
+			)
+			.max(500)
+			.optional(),
+	})
+	.nullable();
+
+export type CommitTurnResult = z.infer<typeof commitTurnResult>;
+
 export const turnIdentity = z.object({
 	id: z.uuid(),
 	session_id: z.uuid(),

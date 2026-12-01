@@ -9,6 +9,7 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
+import type { FileChangeEntry } from "#/domain/session-item";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { forkWriterWorkspace } from "../services/subagent-writer";
@@ -139,7 +140,9 @@ export class LocalLoginMissing extends Error {
 export type LocalCommit = (
 	workspace: AgentToolWorkspace,
 	message: string,
-) => Promise<{ notice?: string } | undefined>;
+) => Promise<
+	{ notice?: string; changes?: readonly FileChangeEntry[] } | undefined
+>;
 
 export async function deviceTurnPorts(
 	session: TurnBoxTurnSession,
@@ -375,7 +378,12 @@ export async function deviceTurnPorts(
 				prepared,
 				owner.title?.trim() || "ytimesy local chat",
 			);
-			return committed?.notice ? { notice: committed.notice } : undefined;
+			return committed?.notice
+				? {
+						notice: committed.notice,
+						...(committed.changes ? { changes: committed.changes } : {}),
+					}
+				: undefined;
 		},
 	};
 	return Object.assign(ports, { flush: box.flush });

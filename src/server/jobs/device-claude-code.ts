@@ -11,7 +11,7 @@ import {
 } from "#/domain/claude-code-stream";
 import { SessionItemId } from "#/domain/ids";
 import { isSafeLocalModelId } from "#/domain/local-route";
-import type { SessionItem } from "#/domain/session-item";
+import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { ensureChatWorktree, localTurnCommit } from "./device-workspace";
 import { localGitGuard } from "./local-git-guard";
 import {
@@ -365,7 +365,8 @@ export async function runClaudeCodeOnComputer(
 			72,
 		),
 	).catch(() => undefined);
-	if (committed?.notice)
+	if (committed?.notice) {
+		const changesItem = committedChangesItem(turn.id, committed.changes);
 		items = [
 			...items,
 			{
@@ -373,7 +374,9 @@ export async function runClaudeCodeOnComputer(
 				id: SessionItemId(`${turn.id}:publication`),
 				message: committed.notice,
 			},
+			...(changesItem ? [changesItem] : []),
 		];
+	}
 	const saved = await session.finalize("completed", items, messages);
 	return saved ?? "failed";
 }

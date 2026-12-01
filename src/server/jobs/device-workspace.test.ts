@@ -64,6 +64,70 @@ it("commits on a computer whose git has no name or email", async () => {
 	expect(git("show", "--name-only", "--format=")).toBe("hello.txt");
 });
 
+it("reports what the turn changed: adds, edits, deletes, renames, binary", async () => {
+	const { cwd, env, git } = computer("");
+	fs.writeFileSync(path.join(cwd, "old.txt"), "one\ntwo\nthree\nfour\n");
+	fs.writeFileSync(path.join(cwd, "gone.txt"), "bye\n");
+	git("add", ".");
+	git(
+		"-c",
+		"user.name=S",
+		"-c",
+		"user.email=s@e.com",
+		"commit",
+		"-q",
+		"-m",
+		"more",
+	);
+	fs.mkdirSync(path.join(cwd, "src"));
+	fs.writeFileSync(path.join(cwd, "src/new.ts"), "export {};\n");
+	fs.appendFileSync(path.join(cwd, "README.md"), "more\n");
+	fs.renameSync(path.join(cwd, "old.txt"), path.join(cwd, "renamed.txt"));
+	fs.rmSync(path.join(cwd, "gone.txt"));
+	fs.writeFileSync(path.join(cwd, "pic.bin"), Buffer.from([0, 1, 2, 0, 255]));
+	const result = await localTurnCommit(env)({ cwd } as never, "Work");
+	const by = new Map(result?.changes?.map((c) => [c.path, c]));
+	expect(by.get("src/new.ts")).toMatchObject({
+		change: "add",
+		additions: 1,
+		deletions: 0,
+	});
+	expect(by.get("src/new.ts")?.preview).toContain("+export {};");
+	expect(by.get("README.md")).toMatchObject({ change: "update", additions: 1 });
+	expect(by.get("gone.txt")).toMatchObject({ change: "delete", deletions: 1 });
+	expect(by.get("renamed.txt")).toMatchObject({ change: "update" });
+	expect(by.has("old.txt")).toBe(false);
+	expect(by.get("pic.bin")).toMatchObject({
+		change: "add",
+		additions: 0,
+		deletions: 0,
+		preview: null,
+	});
+});
+
+it("caps a file's preview and the turn's total", async () => {
+	const { cwd, env } = computer("");
+	fs.writeFileSync(
+		path.join(cwd, "big.txt"),
+		`${"x".repeat(99)}\n`.repeat(1500),
+	);
+	for (let i = 0; i < 8; i++)
+		fs.writeFileSync(
+			path.join(cwd, `f${i}.txt`),
+			`${"y".repeat(79)}\n`.repeat(700),
+		);
+	const result = await localTurnCommit(env)({ cwd } as never, "Big");
+	const big = result?.changes?.find((c) => c.path === "big.txt");
+	expect(big?.additions).toBe(1500);
+	expect(big?.preview).toBeNull();
+	const total = (result?.changes ?? []).reduce(
+		(n, c) => n + (c.preview?.length ?? 0),
+		0,
+	);
+	expect(total).toBeLessThanOrEqual(400 * 1024);
+	expect(result?.changes?.some((c) => c.preview === null)).toBe(true);
+});
+
 it("keeps the person's own git identity when there is one", async () => {
 	const { cwd, env, git } = computer(
 		"[user]\n\tname = Ada\n\temail = ada@example.com\n",
