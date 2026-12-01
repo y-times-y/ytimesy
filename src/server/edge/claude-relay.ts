@@ -1,335 +1,224 @@
-import { z } from "zod";
 import type { ClaudeCodeGrant } from "../../domain/claude-code-grant";
 import type {
 	McpCallResult,
 	McpToolDefinition,
 } from "../../domain/claude-code-mcp";
-import { CLAUDE_CODE_PROXY_PREFIX } from "../../domain/claude-code-proxy";
-import type { TurnBoxEdgeSocketMessage } from "../../domain/turn-box-protocol";
+import type {
+	TurnBoxEdgeSocketMessage,
+	TurnBoxSocketMessage,
+} from "../../domain/turn-box-protocol";
 
 /**
  * The MCP bridge of a Claude Code turn whose step runs on a turn runner box
- * (docs/turn-runner-boxes.md, "Claude Code on a box"). The run's CLI calls
- * the edge (/claude-code/mcp) with a grant marked for a box; a stateless
- * edge request holds that call while the box runs the tool. The chat's
- * Durable Object only passes messages between two hibernatable sockets:
- * the edge request's (one per call, tagged with the call's id) and the
- * box's own turn socket. It never waits on anything, so it bills no
- * duration while the tool runs.
+ * (docs/turn-runner-boxes.md, "Claude Code on a box"). No Durable Object is
+ * involved (it is billed for wall time, and a busy turn made a call every
+ * few seconds):
  *
- * A call stays stored until the box acks it and is sent again whenever the
- * box's socket talks (or reconnects); the box runs each id once. Its answer
- * goes back to the call's socket, if that is still open.
+ * - The Worker holding the call inserts a `claude_call` row and polls it
+ *   for the box's reply (a Worker's wall time is not billed).
+ * - The Worker end of the box's turn socket (turn-box-socket.ts) sends the
+ *   turn's unacked rows over that socket, again every few seconds until the
+ *   box acks, and records the box's ack, reply and tool list in Postgres.
+ *
+ * The box runs each call id once (it keeps the answers, and answers an id it
+ * is asked again), so every step here is safe to repeat.
  */
-export const CLAUDE_RELAY_CALL_PATH = `${CLAUDE_CODE_PROXY_PREFIX}/relay-call`;
-/** The tag of a relayed call's socket in the chat's object (with `ccr:<id>`). */
-export const CLAUDE_RELAY_CALL_TAG = "claude-relay-call";
-export const claudeRelayCallTag = (id: string) => `ccr:${id}`;
-/** A stored call older than this is dropped (its edge request gave up long ago). */
-const CALL_RETENTION_MS = 3 * 60 * 60_000;
+
 /** An unacked call is sent again at most this often. */
-const RESEND_EVERY_MS = 5_000;
-
-export const relayCallMessage = z.object({
-	t: z.literal("call"),
-	name: z.string().min(1).max(256),
-	args: z.record(z.string(), z.unknown()),
-	invocationId: z.string().max(256).optional(),
-	timeoutMs: z.number().int().positive(),
-	graceMs: z.number().int().nonnegative(),
-});
-export type RelayCallMessage = z.infer<typeof relayCallMessage>;
-
-const relayReplyMessage = z.object({
-	t: z.literal("reply"),
-	reply: z.object({
-		text: z.string(),
-		isError: z.boolean(),
-		content: z.array(z.unknown()).optional(),
-	}),
-});
-
-type Sql = {
-	exec(
-		query: string,
-		...bindings: (string | number | null)[]
-	): { toArray(): Record<string, unknown>[] };
-};
-type Socket = {
-	send(data: string): void;
-	close(code?: number, reason?: string): void;
-};
-
-/** The chat object's side: the stored calls and tools, and where each message goes. */
-export class ClaudeRelay {
-	constructor(
-		private readonly sql: Sql,
-		private readonly sockets: {
-			/** The box's turn socket(s) for this turn. */
-			readonly box: (turnId: string) => readonly Socket[];
-			/** The open edge request socket of one call. */
-			readonly call: (id: string) => readonly Socket[];
-		},
-		private readonly now: () => number = Date.now,
-	) {
-		sql.exec(
-			"create table if not exists claude_relay_call(id text primary key,turn_id text not null,message text not null,acked integer not null default 0,sent_at integer not null default 0,created_at integer not null)",
-		);
-		sql.exec(
-			"create table if not exists claude_relay_tools(turn_id text primary key,definitions text not null,at integer not null)",
-		);
-		// An answer that came while its call's socket was gone (2026-11-22).
-		try {
-			sql.exec("alter table claude_relay_call add column reply text");
-		} catch {}
-	}
-
-	/** A call arrived on its edge socket: kept and sent to the box. */
-	call(turnId: string, id: string, message: RelayCallMessage) {
-		const at = this.now();
-		this.sql.exec(
-			"delete from claude_relay_call where created_at<?",
-			at - CALL_RETENTION_MS,
-		);
-		const { t: _t, ...call } = message;
-		this.sql.exec(
-			"insert or ignore into claude_relay_call(id,turn_id,message,created_at) values(?,?,?,?)",
-			id,
-			turnId,
-			JSON.stringify({ t: "claude-call", id, ...call }),
-			at,
-		);
-		// The same call again (its edge request reconnected): an answer kept
-		// meanwhile goes to it now; one still running is waited for.
-		const kept = this.sql
-			.exec(
-				"select reply from claude_relay_call where id=? and reply is not null",
-				id,
-			)
-			.toArray()[0] as { reply: string } | undefined;
-		if (kept) {
-			this.reply(id, JSON.parse(kept.reply) as McpCallResult);
-			return;
-		}
-		this.deliver(turnId, true);
-	}
-
-	/** The call's edge request went away: a call the box has not taken is dropped. */
-	callClosed(id: string) {
-		this.sql.exec("delete from claude_relay_call where id=? and acked=0", id);
-	}
-
-	/**
-	 * Sends the turn's unacked calls to its box: at once after a new call or
-	 * a (re)connect, else only those not sent in the last few seconds.
-	 */
-	deliver(turnId: string, force = false) {
-		const at = this.now();
-		const rows = this.sql
-			.exec(
-				"select id,message from claude_relay_call where turn_id=? and acked=0 and sent_at<=? order by created_at",
-				turnId,
-				force ? at : at - RESEND_EVERY_MS,
-			)
-			.toArray() as { id: string; message: string }[];
-		if (!rows.length) return;
-		const boxes = this.sockets.box(turnId);
-		if (!boxes.length) return;
-		for (const row of rows) {
-			for (const socket of boxes) {
-				try {
-					socket.send(row.message);
-				} catch {}
-			}
-			this.sql.exec(
-				"update claude_relay_call set sent_at=? where id=?",
-				at,
-				row.id,
-			);
-		}
-	}
-
-	ack(ids: readonly string[]) {
-		for (const id of ids)
-			this.sql.exec("update claude_relay_call set acked=1 where id=?", id);
-	}
-
-	/**
-	 * The box's answer, to the call's socket; kept for the call's edge
-	 * request to reconnect for when that socket is gone.
-	 */
-	reply(id: string, reply: McpCallResult, turnId = "") {
-		const text = JSON.stringify({ t: "reply", reply });
-		let sent = false;
-		for (const socket of this.sockets.call(id)) {
-			try {
-				socket.send(text);
-				sent = true;
-			} catch {}
-		}
-		if (sent) this.sql.exec("delete from claude_relay_call where id=?", id);
-		else
-			this.sql.exec(
-				"insert into claude_relay_call(id,turn_id,message,acked,created_at,reply) values(?,?,'{}',1,?,?) on conflict(id) do update set reply=excluded.reply,acked=1",
-				id,
-				turnId,
-				this.now(),
-				JSON.stringify(reply),
-			);
-	}
-
-	tools(turnId: string, definitions: readonly unknown[]) {
-		this.sql.exec(
-			"insert into claude_relay_tools(turn_id,definitions,at) values(?,?,?) on conflict(turn_id) do update set definitions=excluded.definitions,at=excluded.at",
-			turnId,
-			JSON.stringify(definitions),
-			this.now(),
-		);
-		this.sql.exec(
-			"delete from claude_relay_tools where at<?",
-			this.now() - 24 * 60 * 60_000,
-		);
-	}
-
-	listedTools(turnId: string): readonly McpToolDefinition[] | null {
-		const row = this.sql
-			.exec(
-				"select definitions from claude_relay_tools where turn_id=?",
-				turnId,
-			)
-			.toArray()[0] as { definitions: string } | undefined;
-		return row ? (JSON.parse(row.definitions) as McpToolDefinition[]) : null;
-	}
+export const CLAUDE_RELAY_RESEND_MS = 5_000;
+/** How often the held request reads the row: quick at first, slower for a long tool. */
+export function claudeReplyPollMs(waitedMs: number) {
+	if (waitedMs < 5_000) return 250;
+	if (waitedMs < 60_000) return 500;
+	if (waitedMs < 5 * 60_000) return 1_000;
+	return 2_000;
 }
-
-/** The box's Claude messages on its turn socket, handled by the relay (not the lease writers). */
-export function isClaudeRelayBoxMessage<T>(parsed: T): parsed is T & {
-	t: "claude-tools" | "claude-ack" | "claude-reply";
-} {
-	const t = (parsed as { t?: unknown } | null)?.t;
-	return t === "claude-tools" || t === "claude-ack" || t === "claude-reply";
+/** How often a box's socket reads the turn's calls: often while the turn is busy. */
+export function claudePumpPollMs(idleMs: number) {
+	return idleMs < 60_000 ? 500 : 2_000;
 }
+/** How many failed reads in a row a held call survives before it is given up. */
+const RELAY_RETRIES = 4;
 
 export type ClaudeRelayCall = Pick<
 	Extract<TurnBoxEdgeSocketMessage, { t: "claude-call" }>,
 	"name" | "args" | "invocationId" | "timeoutMs" | "graceMs"
 >;
+export type ClaudeCallFrameMessage = Extract<
+	TurnBoxEdgeSocketMessage,
+	{ t: "claude-call" }
+>;
 
-type ChatStub = { fetch(request: Request): Promise<Response> };
+export type RelayIds = { turnId: string; sessionId: string };
 
-/**
- * In the edge Worker: one relayed call, held here (a stateless request,
- * no duration billed) until the box answers through the chat's object.
- */
-export async function relayClaudeCall(
-	chat: ChatStub,
-	grantHeader: string,
-	call: ClaudeRelayCall,
-	pause: (ms: number) => Promise<void> = (ms) =>
-		new Promise((resolve) => setTimeout(resolve, ms)),
-): Promise<McpCallResult> {
-	const id = crypto.randomUUID();
-	// A socket that closes before the answer, or that the object could not
-	// open (it restarted for a deploy or for memory, a network blip), is
-	// opened again for the same call: the object stores it once by its id,
-	// the box runs each id once, and an answer that came meanwhile is kept.
-	for (let attempt = 0; ; attempt++) {
-		const answer = await relayClaudeCallOnce(chat, grantHeader, call, id);
-		if (typeof answer !== "string") return answer;
-		if (attempt >= RELAY_RECONNECTS)
-			return {
-				text: `The turn's runner went away before this tool answered (${answer}). Its outcome is unknown; inspect workspace state before retrying.`,
-				isError: true,
-			};
-		await pause(500 * (attempt + 1));
-	}
+/** What the Worker holding a call needs from Postgres. */
+export interface ClaudeCallHold {
+	insert(
+		ids: RelayIds,
+		id: string,
+		frame: ClaudeCallFrameMessage,
+	): Promise<void>;
+	reply(ids: RelayIds, id: string): Promise<McpCallResult | null>;
+	/** The request gave up: a call the box has not taken is dropped. */
+	abandon(ids: RelayIds, id: string): Promise<void>;
+	/** The request has its answer. */
+	finish(ids: RelayIds, id: string): Promise<void>;
 }
 
-/** How often a relayed call's socket is opened again before the call is given up. */
-const RELAY_RECONNECTS = 4;
+/** What the Worker end of a box's socket needs from Postgres. */
+export interface ClaudeCallBoxSide {
+	take(
+		ids: RelayIds,
+		options: { force: boolean; resendMs: number },
+	): Promise<readonly Record<string, unknown>[]>;
+	ack(ids: RelayIds, callIds: readonly string[]): Promise<void>;
+	storeReply(ids: RelayIds, id: string, reply: McpCallResult): Promise<void>;
+	storeTools(ids: RelayIds, definitions: readonly unknown[]): Promise<void>;
+}
 
-async function relayClaudeCallOnce(
-	chat: ChatStub,
-	grantHeader: string,
+const sleep = (ms: number) =>
+	new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * In the edge Worker: one relayed call, held here (a stateless request, no
+ * duration billed) until the box's answer is in its row. A database error
+ * is tried again for the same call (the row is stored once by its id).
+ */
+export async function relayClaudeCall(
+	hold: ClaudeCallHold,
+	grant: Pick<ClaudeCodeGrant, "turnId" | "sessionId">,
 	call: ClaudeRelayCall,
-	id: string,
-): Promise<McpCallResult | string> {
-	let response: Response;
-	try {
-		response = await chat.fetch(
-			new Request(
-				`https://chat.internal${CLAUDE_RELAY_CALL_PATH}?id=${encodeURIComponent(id)}`,
-				{ headers: { upgrade: "websocket", authorization: grantHeader } },
-			),
-		);
-	} catch (error) {
-		// Before 2026-11-23 this escaped to the Worker's catch-all: an empty
-		// 503, "Error POSTing to endpoint:" in the run.
-		console.warn("Relayed Claude call could not reach the chat object.", {
-			error: error instanceof Error ? error.name : "unknown",
-		});
-		return "the chat's server could not be reached";
-	}
-	const socket = (response as Response & { webSocket?: WebSocket | null })
-		.webSocket;
-	if (response.status >= 500)
-		return `the chat's server answered HTTP ${response.status}`;
-	if (response.status !== 101 || !socket)
-		return {
-			text: `ytimesy could not reach this turn's runner: the chat's server refused the call (HTTP ${response.status}).`,
-			isError: true,
-		};
-	socket.accept();
+	options: {
+		pause?: (ms: number) => Promise<void>;
+		now?: () => number;
+		id?: string;
+	} = {},
+): Promise<McpCallResult> {
+	const pause = options.pause ?? sleep;
+	const now = options.now ?? Date.now;
+	const ids = { turnId: grant.turnId, sessionId: grant.sessionId };
+	const id = options.id ?? crypto.randomUUID();
 	// Past the box's own timeout and grace (it answers those itself).
 	const limitMs = call.timeoutMs + call.graceMs + 60_000;
-	return new Promise<McpCallResult | string>((resolve) => {
-		let done = false;
-		const finish = (result: McpCallResult | string) => {
-			if (done) return;
-			done = true;
-			clearTimeout(timer);
-			try {
-				socket.close(1000, "done");
-			} catch {}
-			resolve(result);
-		};
-		const timer = setTimeout(
-			() =>
-				finish({
-					text: "The tool's reply timed out. Its outcome is unknown; inspect workspace state and tracked jobs before retrying.",
+	const startedAt = now();
+	let failures = 0;
+	let inserted = false;
+	for (;;) {
+		try {
+			if (!inserted) {
+				await hold.insert(ids, id, { t: "claude-call", id, ...call });
+				inserted = true;
+			}
+			const reply = await hold.reply(ids, id);
+			if (reply) {
+				await hold.finish(ids, id).catch(() => undefined);
+				return reply;
+			}
+			failures = 0;
+		} catch (error) {
+			console.warn("A relayed Claude call could not read its row.", {
+				error: error instanceof Error ? error.name : "unknown",
+			});
+			if (++failures > RELAY_RETRIES)
+				return {
+					text: "ytimesy could not reach its database for this tool's answer. Its outcome is unknown; inspect workspace state before retrying.",
 					isError: true,
-				}),
-			limitMs,
-		);
-		socket.addEventListener("message", (event) => {
-			try {
-				const parsed = relayReplyMessage.safeParse(
-					JSON.parse(String(event.data)),
-				);
-				if (parsed.success) finish(parsed.data.reply as McpCallResult);
-			} catch {}
-		});
-		socket.addEventListener("close", () =>
-			finish("its socket to the chat's server closed"),
-		);
-		socket.send(
-			JSON.stringify({ t: "call", ...call } satisfies RelayCallMessage),
-		);
-	});
+				};
+			await pause(500 * failures);
+			continue;
+		}
+		const waited = now() - startedAt;
+		if (waited >= limitMs) {
+			await hold.abandon(ids, id).catch(() => undefined);
+			return {
+				text: "The tool's reply timed out. Its outcome is unknown; inspect workspace state and tracked jobs before retrying.",
+				isError: true,
+			};
+		}
+		await pause(claudeReplyPollMs(waited));
+	}
 }
 
 /** In the edge Worker: the run's tools as the box published them (waits briefly for the first list). */
 export async function relayedClaudeTools(
 	listed: () => Promise<readonly McpToolDefinition[] | null>,
-	sleep: (ms: number) => Promise<void> = (ms) =>
-		new Promise((resolve) => setTimeout(resolve, ms)),
+	pause: (ms: number) => Promise<void> = sleep,
 ): Promise<readonly McpToolDefinition[]> {
 	for (let attempt = 0; attempt < 15; attempt++) {
 		const tools = await listed().catch(() => null);
 		if (tools) return tools;
-		await sleep(1_000);
+		await pause(1_000);
 	}
 	return [];
+}
+
+type BoxClaudeMessage = Extract<
+	TurnBoxSocketMessage,
+	{ t: "claude-tools" | "claude-ack" | "claude-reply" }
+>;
+
+/** The box's Claude messages on its turn socket, handled by the relay. */
+export function isClaudeRelayBoxMessage(
+	parsed: TurnBoxSocketMessage,
+): parsed is BoxClaudeMessage {
+	return (
+		parsed.t === "claude-tools" ||
+		parsed.t === "claude-ack" ||
+		parsed.t === "claude-reply"
+	);
+}
+
+/** One Claude message from the box, recorded in Postgres. */
+export async function recordClaudeBoxMessage(
+	side: ClaudeCallBoxSide,
+	ids: RelayIds,
+	message: BoxClaudeMessage,
+) {
+	if (message.t === "claude-tools")
+		await side.storeTools(ids, message.definitions);
+	else if (message.t === "claude-ack") await side.ack(ids, message.ids);
+	else await side.storeReply(ids, message.id, message.reply as McpCallResult);
+}
+
+/**
+ * Sends a box socket's turn calls over it until the socket closes: all the
+ * unacked ones when the box (re)connects, then those not sent in the last
+ * few seconds (the box acks; a call it has not acked is sent again).
+ */
+export async function pumpClaudeCalls(
+	side: ClaudeCallBoxSide,
+	ids: RelayIds,
+	socket: { send(data: string): void },
+	state: { closed: () => boolean; lastActivityAt: () => number },
+	options: {
+		pause?: (ms: number) => Promise<void>;
+		now?: () => number;
+		log?: (message: string, detail: Record<string, unknown>) => void;
+	} = {},
+): Promise<void> {
+	const pause = options.pause ?? sleep;
+	const now = options.now ?? Date.now;
+	let force = true;
+	let failures = 0;
+	while (!state.closed()) {
+		try {
+			const frames = await side.take(ids, {
+				force,
+				resendMs: CLAUDE_RELAY_RESEND_MS,
+			});
+			force = false;
+			failures = 0;
+			if (state.closed()) return;
+			for (const frame of frames) socket.send(JSON.stringify(frame));
+		} catch (error) {
+			options.log?.("A box socket could not read its Claude calls.", {
+				turnId: ids.turnId,
+				name: error instanceof Error ? error.name : typeof error,
+			});
+			if (++failures > 20) return;
+		}
+		await pause(claudePumpPollMs(now() - state.lastActivityAt()));
+	}
 }
 
 /** Whether a grant's MCP traffic is relayed to a box. */

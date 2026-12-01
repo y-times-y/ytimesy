@@ -110,6 +110,7 @@ async function scenario(input: {
 }) {
 	const edge = await fakeEdge();
 	edge.row.messages = [{ role: "user", content: "add a file" }];
+	edge.row.items_from = "m1";
 	edge.row.items = [
 		{ kind: "userMessage", id: "m1", text: "add a file" } as never,
 	];

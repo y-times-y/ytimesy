@@ -116,6 +116,8 @@ export type ApiTurn = {
 	 * JSON text, counted in the database): the row's content stays in Postgres.
 	 */
 	history_bytes?: number;
+	/** A box claim only: the row still holds the whole transcript as an array (queued before the chat-items shape), which a box cannot write against. */
+	items_whole?: boolean;
 };
 
 /** Internal child starts and wakeups retain the nearest same-model subscription selection. */
@@ -294,15 +296,12 @@ export async function enqueueApiTurn(input: {
 	);
 	const boxUsers = boxTurnUsers(process.env.YTIMESY_BOX_TURN_USERS);
 	// Codex and Grok subscription turns run on a box too (the edge holds
-	// their tokens, docs/turn-runner-boxes.md "Subscription routes"); Claude
-	// Code has its own runner path.
-	// Claude Code's own path moves to the boxes per user
-	// (YTIMESY_BOX_CLAUDE_USERS, docs/turn-runner-boxes.md "Claude Code on a
-	// box"), root chats only.
+	// their tokens, docs/turn-runner-boxes.md "Subscription routes"), and so
+	// does every Claude Code turn, helpers and side chats included
+	// (docs/turn-runner-boxes.md "Claude Code on a box"): a turn of any kind
+	// is eligible unless boxTurnBlock says otherwise below.
 	const claudeCode = isClaudeCodeRevision(input.revision);
-	const claudeBoxUsers = boxTurnUsers(process.env.YTIMESY_BOX_CLAUDE_USERS);
-	let eligibleForBox =
-		!claudeCode || claudeBoxUsers.has("*") || claudeBoxUsers.has(input.userId);
+	let eligibleForBox = true;
 	// Only read when the user may use boxes at all (flag off: no extra query,
 	// the Durable Object path is exactly as before). A routing read that fails
 	// keeps the turn in its object.
@@ -330,23 +329,19 @@ export async function enqueueApiTurn(input: {
 			: true;
 		eligibleForBox =
 			!!facts &&
-			!(claudeCode && facts.child) &&
-			boxTurnBlock(
-				{
-					...facts,
-					// Only Claude Code's box path hands a fresh machine's turn back.
-					freshMachine: claudeCode && facts.freshMachine,
-					evaluation,
-					leadFusion,
-				},
-				process.env,
-			) === null;
+			boxTurnBlock({
+				...facts,
+				evaluation,
+				leadFusion,
+			}) === null;
 	}
-	// A chat whose history already passes what a box may be sent stays in its
-	// object (which holds it): the box would claim it, find it too long and hand
-	// it back, two full reads of the row for nothing. `base.bytes` was counted
-	// in the database when the base turn was read, so this costs no query.
-	if (eligibleForBox && !historyFitsBox(input.base?.bytes))
+	// A chat whose model history already passes what a box may be sent stays in
+	// its object (which holds it): the box would claim it, find it too long and
+	// hand it back, two full reads of the row for nothing. `base.bytes` was
+	// counted in the database when the base turn was read, so this costs no
+	// query. A Claude Code turn is never held back by it: its box is sent a
+	// bounded tail of the messages (readBoxTurnHistory).
+	if (eligibleForBox && !historyFitsBox(input.base?.bytes, claudeCode))
 		eligibleForBox = false;
 	const chosenExecutor = chooseTurnExecutor({
 		configured: configuredExecutor,
@@ -522,7 +517,16 @@ export async function enqueueApiTurn(input: {
 					input.failover ? JSON.stringify(input.failover) : null,
 					input.routeId,
 					subscription ? "codex" : "api",
-					executor === "durable-object" ? newTurnItemsColumn(written) : null,
+					// A turn on a box keeps the same shape as an object's: the row names
+					// the turn's first item and the chat holds the items, so a box is
+					// sent and sends back only the turn's own (readBoxTurnHistory).
+					// Only the development in-process run claims the whole array.
+					executor === "durable-object" ||
+					(executor === "node" &&
+						!runsLocally &&
+						configuredExecutor === "durable-object")
+						? newTurnItemsColumn(written)
+						: null,
 					input.base?.turnId ?? null,
 					input.base?.version ?? null,
 					input.base?.count ?? null,
@@ -798,10 +802,15 @@ const CLAIM_IDENTITY_COLUMNS =
  * (a Y² chat's turn is up to 8 MB), read in full on every claim and again by
  * the chat's object when the box handed the turn over (Supabase egress, about
  * 25 GB a day on 2026-11-23/24). The box loads its history with its own
- * request (loadOwned) and only when the turn is small enough to run there.
+ * request (boxTurnHistory: the turn's own items and its messages, a Claude
+ * Code turn's last ones) and only when the turn is small enough to run there:
+ * `history_bytes` counts the model messages of a turn that is not Claude Code
+ * (never the chat's items, never a Claude Code turn's), `items_from` names the
+ * turn's first item and `items_whole` marks a row that still holds the whole
+ * transcript as an array (the claim hands that one to the chat's object).
  */
-const BOX_CLAIM_COLUMNS =
-	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,(octet_length(messages::text)+octet_length(items::text)) as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms";
+const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
+ case when starts_with(connection_revision,'${CLAUDE_CODE_REVISION_PREFIX}') then 0 else octet_length(messages::text) end as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms`;
 
 export async function claimApiTurn(
 	perUserLimit = 2,
@@ -1032,6 +1041,8 @@ export async function checkpointApiTurn(
 	messages: ModelMessage[],
 	items: readonly SessionItem[],
 	failover?: TurnFailoverColumn,
+	/** The first `messagesFrom` saved messages stay as they are and `messages` replaces the rest (a box that was sent only the tail). */
+	messagesFrom = 0,
 ) {
 	// A viewed attachment's pixels are never persisted: a later step or turn reads a note.
 	messages = withoutViewedImages(messages);
@@ -1040,8 +1051,9 @@ export async function checkpointApiTurn(
 	const tail = (await turnWritesTail(turn)) ? planTailWrite(write) : null;
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
-			`with saved as (update api_turn set messages=$3,base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
+			`with saved as (update api_turn set messages=${messagesAfterSql("$3", messagesFrom)},base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
+		 ${messagesFromGuardSql(messagesFrom)}
 		 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at)
 		 update agent_session set ${tail ? "items_tail=$4::jsonb,items_tail_from=$6" : `items=${write.session}${CLEAR_TAIL()}`},updated_at=now() where id in(select session_id from saved)
 		 returning (select updated_at::text from saved) as version,${PREVIOUS_VERSION},items_rev::text as items_rev`,
@@ -1065,6 +1077,27 @@ export async function checkpointApiTurn(
 		result.rows[0].items_rev,
 	);
 	await wakeConversationProgress();
+}
+
+/**
+ * The turn's saved messages after a write of `tail` (a jsonb array parameter)
+ * that replaces everything from message number `from` on. A box that was sent
+ * only the last messages of a long chat (a Claude Code turn's prompt needs no
+ * more) writes back only those: the earlier ones stay in the row, in
+ * place, so the next turn that continues from them (another model, say) still
+ * has the whole history. `from` is 0 for every other writer: the parameter
+ * itself. The row is the old row's: `messages` names its column.
+ */
+export function messagesAfterSql(tail: string, from: number) {
+	if (!Number.isSafeInteger(from) || from < 0)
+		throw new Error("Invalid message offset.");
+	if (from === 0) return tail;
+	return `(select coalesce(jsonb_agg(e order by n),'[]'::jsonb) from jsonb_array_elements(messages) with ordinality x(e,n) where n<=${from})||${tail}::jsonb`;
+}
+
+/** The statement's `where` part that refuses a splice past the saved messages. */
+function messagesFromGuardSql(from: number) {
+	return from > 0 ? `and jsonb_array_length(messages)>=${from}` : "";
 }
 
 /**
@@ -1149,6 +1182,8 @@ export async function finalizeApiTurn(
 	state: "completed" | "failed" | "cancelled",
 	settled: readonly SessionItem[],
 	messages?: readonly ModelMessage[],
+	/** As for checkpointApiTurn: `messages` replaces the saved ones from this message number on. */
+	messagesFrom = 0,
 ) {
 	if (messages) messages = withoutViewedImages(messages);
 	// Its messages record when it ended (turn-end.ts).
@@ -1162,9 +1197,9 @@ export async function finalizeApiTurn(
 				items_rev: string;
 			}
 	>(
-		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},messages=coalesce($5::jsonb,messages),
+		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},messages=coalesce(${messagesAfterSql("$5::jsonb", messagesFrom)},messages),
 		 base_turn_id=case when $5::jsonb is null then base_turn_id end,updated_at=now()
-		 where id=$1 and lease_id=$2 and state='running' and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)
+		 where id=$1 and lease_id=$2 and state='running' ${messages ? messagesFromGuardSql(messagesFrom) : ""} and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)
 		 update agent_session s set items=${write.session},${transcriptTailEnabled() ? "items_tail=null,items_tail_from=null," : ""}turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
 		 task_state=case when parent_session_id is null then task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
 		 updated_at=now() from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS},
@@ -1302,8 +1337,7 @@ export async function releaseClaimedApiTurn(
  * The two items the chat's crew note needs when a box turn starts (the first
  * user message, for the title, then the last item, the request the turn began
  * with), read in the database so the turn's whole history never leaves it.
- * Empty when the turn's items are not a stored array (a chat-items turn
- * keeps its items elsewhere) or the lease no longer matches.
+ * A turn whose row names its first item (the chat-items shape) reads both from the chat's item rows. Empty when the lease no longer matches.
  */
 export async function readTurnNoteItems(
 	turnId: string,
@@ -1313,10 +1347,15 @@ export async function readTurnNoteItems(
 		first_user: SessionItem | null;
 		last_item: SessionItem | null;
 	}>(
-		`select (select e from jsonb_array_elements(t.items) e
-		   where e->>'kind'='userMessage' and coalesce(e->>'wake','false')<>'true' limit 1) as first_user,
-		   t.items->-1 as last_item
-		 from api_turn t where t.id=$1 and t.lease_id=$2 and jsonb_typeof(t.items)='array'`,
+		`select case when jsonb_typeof(t.items)='array'
+		   then (select e from jsonb_array_elements(t.items) e
+		    where e->>'kind'='userMessage' and coalesce(e->>'wake','false')<>'true' limit 1)
+		   else (select i.item from agent_session_item i where i.session_id=t.session_id
+		    and i.kind='userMessage' and coalesce(i.item->>'wake','false')<>'true' order by i.position limit 1) end as first_user,
+		   case when jsonb_typeof(t.items)='array' then t.items->-1
+		   else (select i.item from agent_session_item i where i.session_id=t.session_id
+		    and i.item_id=t.items->>'from' order by i.position desc limit 1) end as last_item
+		 from api_turn t where t.id=$1 and t.lease_id=$2`,
 		[turnId, leaseId],
 	);
 	const row = result.rows[0];
@@ -1553,33 +1592,53 @@ export async function compactSettledTurns(limit = 50) {
 	return result.rowCount ?? 0;
 }
 
-/** A turn this lease still owns, read again between a box's steps; null once it is not running. */
+/**
+ * A turn this lease still owns, whole; null once it is not running. A row in
+ * the chat-items shape (`{"from": id}`) has its items resolved to the chat's
+ * (the tail included), so a reader that wants the whole transcript gets an
+ * array in either shape. The box protocol does not read this: a box is sent
+ * the turn's own items only (boxTurnHistory).
+ */
 export async function readRunningApiTurn(
 	turnId: string,
 	leaseId: string,
 ): Promise<ApiTurn | null> {
-	const result = await database().query<ApiTurn>(
-		"select * from api_turn where id=$1 and lease_id=$2 and state='running'",
+	const result = await database().query<ApiTurn & { resolved_items: unknown }>(
+		`select t.*,case when jsonb_typeof(t.items)='array' then t.items else ${sessionItemsSql("s")} end as resolved_items
+		 from api_turn t join agent_session s on s.id=t.session_id
+		 where t.id=$1 and t.lease_id=$2 and t.state='running'`,
 		[turnId, leaseId],
 	);
-	return result.rows[0] ?? null;
+	const row = result.rows[0];
+	if (!row) return null;
+	const { resolved_items: items, ...turn } = row;
+	return { ...turn, items: items as SessionItem[] };
 }
 
 /**
  * The running turn's identity only (no messages or items): what a box
  * socket's renewal and progress need. A long chat's full row is megabytes,
- * and progress arrives twice a second.
+ * and progress arrives twice a second. `items_from` is the turn's first item
+ * as the row names it (the chat-items shape), which every box write is
+ * checked against and planned from; absent for a row holding a whole array.
  */
 export async function readRunningApiTurnIdentity(
 	turnId: string,
 	leaseId: string,
 ): Promise<ApiTurn | null> {
-	const result = await database().query<ApiTurn>(
-		`select ${CLAIM_IDENTITY_COLUMNS} from api_turn where id=$1 and lease_id=$2 and state='running'`,
+	const result = await database().query<
+		ApiTurn & { items_from: string | null }
+	>(
+		`select ${BOX_IDENTITY_COLUMNS} from api_turn where id=$1 and lease_id=$2 and state='running'`,
 		[turnId, leaseId],
 	);
-	return result.rows[0] ?? null;
+	const row = result.rows[0];
+	if (!row) return null;
+	const { items_from: itemsFrom, ...turn } = row;
+	return itemsFrom ? { ...turn, items_from: itemsFrom } : turn;
 }
+
+const BOX_IDENTITY_COLUMNS = `${CLAIM_IDENTITY_COLUMNS},items->>'from' as items_from`;
 
 /**
  * How many times a box-run turn is handed to another box after its box stopped

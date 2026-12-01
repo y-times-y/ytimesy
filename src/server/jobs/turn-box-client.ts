@@ -21,7 +21,6 @@ import {
 	TURN_BOX_GZIP_ABOVE_BYTES,
 	TURN_BOX_PATHS,
 	TURN_BOX_PROGRESS_EVERY_MS,
-	TURN_BOX_RELAY_QUERY,
 	type TurnBoxEdgeSocketMessage,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
@@ -296,8 +295,6 @@ export class TurnBoxTurnSession {
 	private saved: { messages: ModelMessage[]; items: SessionItem[] } | null =
 		null;
 	private socket: BoxSocket | null = null;
-	/** A Claude Code turn's relay socket: the one that still ends in the chat's Durable Object. */
-	private relaySocket: BoxSocket | null = null;
 	private seq = 0;
 	private cancelled = false;
 	private lost = false;
@@ -307,6 +304,14 @@ export class TurnBoxTurnSession {
 		messages: ModelMessage[];
 		items: SessionItem[];
 	} | null = null;
+	/**
+	 * The id of the turn's first item (what the edge's history named): every
+	 * write sends the turn's own items from it and never the chat's earlier
+	 * ones (turn-box-protocol.ts). Unknown before the first history.
+	 */
+	private itemsFromId: string | null = null;
+	/** How many saved messages precede the ones this box holds (a Claude Code turn is sent only the last). */
+	private messagesOffset = 0;
 	private readonly progressSender: LatestCoalescer<readonly SessionItem[]>;
 	/** Called once when Stop reaches the box (socket push, or a heartbeat/write refusal). */
 	onCancel?: () => void;
@@ -447,18 +452,18 @@ export class TurnBoxTurnSession {
 		this.onCancel?.();
 	}
 
-	/** Opens the turn's ONE socket (progress, renewals, Stop); falls back to HTTP when it cannot. */
-	async openSocket(stillNeeded: () => boolean = () => true, relay = false) {
+	/**
+	 * Opens the turn's ONE socket (progress, renewals, Stop, and a Claude Code
+	 * turn's tool relay); falls back to HTTP when it cannot.
+	 */
+	async openSocket(stillNeeded: () => boolean = () => true) {
 		const factory = this.options.socket ?? runtimeBoxSocket;
 		let timedOut = false;
 		const openingAbort = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const opening = factory(
-				new URL(
-					`${TURN_BOX_PATHS.socket}${relay ? `?${TURN_BOX_RELAY_QUERY}` : ""}`,
-					this.options.edgeUrl,
-				).href,
+				new URL(TURN_BOX_PATHS.socket, this.options.edgeUrl).href,
 				this.grantToken,
 				openingAbort.signal,
 			).then((socket) => {
@@ -474,20 +479,14 @@ export class TurnBoxTurnSession {
 				}
 				socket.onMessage((data) => this.socketMessage(data));
 				socket.onClose(() => {
-					if (relay) {
-						if (this.relaySocket === socket) this.relaySocket = null;
-						// A Claude Code turn hears its tool calls only over this socket.
-						if (this.claudeHandler) this.reconnectSoon();
-						return;
-					}
 					if (this.socket === socket) this.socket = null;
 					for (const done of this.waiting.values()) done(false);
 					this.waiting.clear();
+					// A Claude Code turn hears its tool calls only over this socket.
+					if (this.claudeHandler) this.reconnectSoon();
 				});
-				if (relay) {
-					this.relaySocket = socket;
-					this.flushClaudeBacklog();
-				} else this.socket = socket;
+				this.socket = socket;
+				this.flushClaudeBacklog();
 				return true;
 			});
 			return await Promise.race([
@@ -599,14 +598,30 @@ export class TurnBoxTurnSession {
 		return response.cancelRequested ? "cancel" : "lost";
 	}
 
+	/**
+	 * The turn's own items for a write: from the turn's first item to the end.
+	 * Before any history was read (tests, a bare client) the first item is the
+	 * turn's. An item list that lost the first item is a bug, never sent: the
+	 * edge would replace the chat with a slice.
+	 */
+	private turnItems(items: readonly SessionItem[]) {
+		const from = this.itemsFromId ?? items[0]?.id;
+		const start =
+			from === undefined ? -1 : items.findIndex((item) => item.id === from);
+		if (from === undefined || start < 0)
+			throw new Error("The turn's first item is missing from its items.");
+		return { from, items: start === 0 ? items : items.slice(start) };
+	}
+
 	private async sendProgress(items: readonly SessionItem[]) {
+		const own = this.turnItems(items);
 		if (this.socket) {
 			this.socket.send(
-				JSON.stringify({ t: "progress", seq: ++this.seq, items }),
+				JSON.stringify({ t: "progress", seq: ++this.seq, ...own }),
 			);
 			return;
 		}
-		await this.post(TURN_BOX_PATHS.progress, { items });
+		await this.post(TURN_BOX_PATHS.progress, own);
 	}
 
 	/** Coalesced: at most one message per TURN_BOX_PROGRESS_EVERY_MS, the newest items. */
@@ -623,7 +638,8 @@ export class TurnBoxTurnSession {
 		this.progressSender.discard();
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
-			items,
+			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
+			...this.turnItems(items),
 			failover,
 		});
 		// A checkpoint the edge did not store is a failed step, never ignored
@@ -666,7 +682,8 @@ export class TurnBoxTurnSession {
 		handler: (call: ClaudeRelayFrame) => Promise<McpCallResult>,
 	): () => void {
 		this.claudeHandler = handler;
-		if (!this.relaySocket) this.reconnectSoon(0);
+		if (this.socket) this.sendClaudeHello();
+		else this.reconnectSoon(0);
 		return () => {
 			if (this.claudeHandler === handler) this.claudeHandler = null;
 		};
@@ -719,16 +736,29 @@ export class TurnBoxTurnSession {
 
 	/** Sends a relay frame now, or (`keep`) after the socket is back. */
 	private sendClaudeFrame(text: string, keep: boolean) {
-		if (this.relaySocket) {
+		if (this.socket) {
 			try {
-				this.relaySocket.send(text);
+				this.socket.send(text);
 				return;
 			} catch {}
 		}
 		if (keep && this.claudeBacklog.length < 500) this.claudeBacklog.push(text);
 	}
 
+	/**
+	 * Tells the edge this socket carries a Claude Code turn's calls: it sends
+	 * the turn's unacked ones from then on (an ack of no call).
+	 */
+	private sendClaudeHello() {
+		this.sendClaudeFrame(
+			JSON.stringify({ t: "claude-ack", seq: ++this.seq, ids: [] }),
+			false,
+		);
+	}
+
 	private flushClaudeBacklog() {
+		if (!this.claudeHandler) return;
+		this.sendClaudeHello();
 		if (this.claudeTools) this.sendClaudeFrame(this.claudeTools, false);
 		const backlog = this.claudeBacklog;
 		this.claudeBacklog = [];
@@ -751,16 +781,21 @@ export class TurnBoxTurnSession {
 					return;
 				}
 				const handler = this.claudeHandler;
-				if (!this.relaySocket)
-					await this.openSocket(() => this.claudeHandler === handler, true);
+				if (!this.socket)
+					await this.openSocket(() => this.claudeHandler === handler);
 				// A socket that closed while it was opening is opened again.
-				if (this.relaySocket) {
+				if (this.socket) {
 					this.reconnecting = false;
 					return;
 				}
 				attempt(Math.min(10_000, Math.max(1_000, wait * 2)));
 			}, wait);
 		attempt(delayMs);
+	}
+
+	/** The id of the turn's first item, once the history named it (the `items_from` of the turn this box runs). */
+	get itemsFrom() {
+		return this.itemsFromId ?? undefined;
 	}
 
 	/** What this box last checkpointed (null before the first): the turn's history without a request. */
@@ -777,8 +812,11 @@ export class TurnBoxTurnSession {
 		this.finished = true;
 		const response = await this.post(TURN_BOX_PATHS.finalize, {
 			state,
-			items,
+			...this.turnItems(items),
 			messages,
+			...(messages && this.messagesOffset
+				? { messagesFrom: this.messagesOffset }
+				: {}),
 			...(this.publishAfterFinalize ? { publish: true } : {}),
 		});
 		if (!response.ok)
@@ -800,6 +838,8 @@ export class TurnBoxTurnSession {
 		const body = historyResponse.parse(await response.json());
 		if (body.notModified && this.historyCache) return this.historyCache;
 		if (body.notModified) throw new Error("History cache lost.");
+		this.itemsFromId = body.itemsFrom;
+		this.messagesOffset = body.messagesFrom;
 		this.historyCache = {
 			version: body.version,
 			messages: body.messages,
