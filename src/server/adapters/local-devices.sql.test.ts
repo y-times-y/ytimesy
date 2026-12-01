@@ -58,6 +58,28 @@ beforeEach(async () => {
 });
 afterEach(() => db.close());
 
+it("caps the computers one account holds, so pairing cannot be repeated without end", async () => {
+	for (let index = 0; index < devices.MAX_ACTIVE_DEVICES; index++)
+		expect(
+			await devices.createLocalDevice({
+				userId: "alice",
+				name: `Mac ${index}`,
+			}),
+		).toEqual(expect.any(String));
+	await expect(
+		devices.createLocalDevice({ userId: "alice", name: "One too many" }),
+	).rejects.toBeInstanceOf(devices.LocalDeviceLimit);
+	// Another account is not held back, and removing one makes room.
+	expect(
+		await devices.createLocalDevice({ userId: "bob", name: "Mac" }),
+	).toEqual(expect.any(String));
+	const [first] = await devices.listLocalDevices("alice");
+	await devices.revokeLocalDevice("alice", first?.id ?? "");
+	expect(
+		await devices.createLocalDevice({ userId: "alice", name: "Again" }),
+	).toEqual(expect.any(String));
+});
+
 it("never makes a chat that runs on a computer, or ever did, eligible for training", async () => {
 	await db.exec(`create table public.training_consent(user_id text primary key,enabled boolean);
 	create table public.project(id text primary key,training_excluded boolean default false);

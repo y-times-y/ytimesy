@@ -1,0 +1,89 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, it } from "vitest";
+import {
+	devAddFolder,
+	devSessionCookie,
+	localModelBaseUrl,
+} from "./dev-hooks.ts";
+import { edgeAllowed } from "./navigation.ts";
+
+const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const read = (file: string) => fs.readFileSync(path.join(SOURCE, file), "utf8");
+
+it("honours the development session cookie and folder only in an unpackaged app", () => {
+	const env = {
+		YTIMESY_DEV_SESSION_COOKIE: "cookie",
+		YTIMESY_DEV_ADD_FOLDER: "/tmp/project",
+	};
+	expect(devSessionCookie({ packaged: true, env })).toBeUndefined();
+	expect(devAddFolder({ packaged: true, env })).toBeUndefined();
+	expect(devSessionCookie({ packaged: false, env })).toBe("cookie");
+	expect(devAddFolder({ packaged: false, env })).toBe("/tmp/project");
+	expect(devSessionCookie({ packaged: false, env: {} })).toBeUndefined();
+});
+
+it("reads the development variables nowhere but dev-hooks.ts", () => {
+	const files = [
+		"main.ts",
+		"preload.ts",
+		"local/host.ts",
+		"local/runner-worker.ts",
+		"local/worker.ts",
+	];
+	for (const file of files)
+		expect(read(file), `${file} reads a YTIMESY_DEV_ variable`).not.toMatch(
+			/YTIMESY_DEV_/,
+		);
+});
+
+it("never turns on remote debugging or inspection in the app's own code", () => {
+	for (const file of ["main.ts", "local/host.ts", "dev-hooks.ts"])
+		expect(read(file)).not.toMatch(
+			/remote-debugging|--inspect|enableNodeCliInspect|inspector\.open/,
+		);
+});
+
+it("sends model traffic (with the user's keys) only to this computer's own proxy", () => {
+	expect(localModelBaseUrl({})).toBeUndefined();
+	const local = localModelBaseUrl({
+		YTIMESY_LOCAL_MODEL_BASE_URL: "http://127.0.0.1:4010/v1",
+	});
+	expect(local?.anthropic).toBe("http://127.0.0.1:4010/v1");
+	expect(
+		localModelBaseUrl({
+			YTIMESY_LOCAL_MODEL_BASE_URL: "http://localhost:4010",
+		}),
+	).toBeDefined();
+	for (const hostile of [
+		"https://evil.example/v1",
+		"http://10.0.0.5:4010",
+		"http://127.0.0.1.evil.example/v1",
+		"http://localhost.evil.example",
+		"file:///etc/passwd",
+		"not a url",
+	])
+		expect(
+			localModelBaseUrl({ YTIMESY_LOCAL_MODEL_BASE_URL: hostile }),
+			hostile,
+		).toBeUndefined();
+});
+
+it("pairs only with ytimesy's own edge, and with this computer only when the app itself is local", () => {
+	const site = "https://ytimesy.com";
+	expect(edgeAllowed("https://edge.ytimesy.com", site, true)).toBe(true);
+	expect(edgeAllowed("https://ytimesy.com", site, true)).toBe(true);
+	expect(edgeAllowed("https://ytimesy.com.evil.example", site, true)).toBe(
+		false,
+	);
+	expect(edgeAllowed("https://evil.example", site, true)).toBe(false);
+	expect(edgeAllowed("http://edge.ytimesy.com", site, true)).toBe(false);
+	// A server on this computer could otherwise be paired by a page of the real
+	// site and then hand the runner commands.
+	expect(edgeAllowed("http://localhost:8787", site, true)).toBe(false);
+	expect(edgeAllowed("http://127.0.0.1:8787", site, true)).toBe(false);
+	expect(
+		edgeAllowed("http://127.0.0.1:8787", "http://localhost:3000", true),
+	).toBe(true);
+	expect(edgeAllowed("http://127.0.0.1:8787", site, false)).toBe(true);
+});

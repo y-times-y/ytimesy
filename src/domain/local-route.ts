@@ -92,6 +92,8 @@ const localOnly = (provider: LocalProvider) =>
 
 const localProvider = z.enum(LOCAL_PROVIDERS);
 const REVISION_PREFIX = "local:";
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+const UNSAFE_MODEL_ID = /[\s\u0000-\u001f\u007f"'`&|;<>^%!$(){}\\*?[\]#]/;
 const ROUTE_PATTERN = /^local\/([a-z][a-z-]*)\/(.+)$/;
 
 export function isLocalProvider(value: unknown): value is LocalProvider {
@@ -124,7 +126,12 @@ export function parseLocalRouteId(
 	if (!match || !isLocalProvider(match[1])) return null;
 	try {
 		const modelId = decodeURIComponent(match[2] as string);
-		return modelId.length > 0 && modelId.length <= 512
+		// A model id reaches a command line on the user's computer (Claude Code
+		// is started through cmd.exe on Windows): no whitespace, quotes or shell
+		// operators. Real model ids are letters, digits and . _ - / : ~ @ +.
+		return modelId.length > 0 &&
+			modelId.length <= 512 &&
+			!UNSAFE_MODEL_ID.test(modelId)
 			? { provider: match[1], modelId }
 			: null;
 	} catch {

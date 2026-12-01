@@ -212,6 +212,33 @@ describe("a Claude Code route (its provider id has a hyphen)", () => {
 	});
 });
 
+it("refuses a model id a shell would act on (Claude Code is started through cmd on Windows)", () => {
+	for (const hostile of [
+		"x & calc",
+		"x | y",
+		"x; rm -rf ~",
+		"$(touch pwned)",
+		"`id`",
+		'x" --dangerously-skip-permissions',
+		"x\nnext",
+		"x > out",
+	])
+		expect(
+			parseLocalRouteId(localRouteId("claude-code", hostile)),
+			hostile,
+		).toBeNull();
+	for (const fine of [
+		"claude-opus-5-5",
+		"gpt-5.1-codex-max",
+		"anthropic/claude-sonnet-5.5:thinking",
+		"gemini-2.5-pro",
+		"~anthropic/claude-latest",
+	])
+		expect(parseLocalRouteId(localRouteId("openrouter", fine))?.modelId).toBe(
+			fine,
+		);
+});
+
 it("a model on the user's computer runs the API harness, never Codex's", () => {
 	expect(harnessForModelId("local/claude-code/claude-opus-5-5")).toBe("api");
 	expect(harnessForModelId("local/openai/gpt-6")).toBe("api");

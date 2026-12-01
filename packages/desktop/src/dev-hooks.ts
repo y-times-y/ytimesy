@@ -1,0 +1,51 @@
+/**
+ * The few settings that exist only for development and the end-to-end
+ * harness. Each one is decided here, from `packaged`, so an installed app can
+ * never be steered by an environment variable: main.ts and local/host.ts read
+ * none of the YTIMESY_DEV_* names themselves (dev-hooks.test.ts checks).
+ */
+import {
+	LOCAL_PROVIDERS,
+	type LocalProvider,
+} from "../../../src/domain/local-route.ts";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Start signed in on a local web app (scripts/desktop-dev.ts). Never in an installed build. */
+export function devSessionCookie(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_SESSION_COOKIE || undefined;
+}
+
+/** A project folder added without the native dialog (a driven run). Never in an installed build. */
+export function devAddFolder(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_ADD_FOLDER || undefined;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * A provider's model at another base URL: a proxy on this computer (the
+ * end-to-end harness runs a packaged app against one). The user's API keys go
+ * to this URL, so anything that is not this computer is ignored: a variable
+ * in the app's environment must never be able to send keys elsewhere.
+ */
+export function localModelBaseUrl(env: Env) {
+	const value = env.YTIMESY_LOCAL_MODEL_BASE_URL?.trim();
+	if (!value) return undefined;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return undefined;
+	}
+	if (
+		(url.protocol !== "http:" && url.protocol !== "https:") ||
+		!LOOPBACK_HOSTS.has(url.hostname)
+	)
+		return undefined;
+	return Object.fromEntries(
+		LOCAL_PROVIDERS.map((provider) => [provider, url.toString()]),
+	) as Partial<Record<LocalProvider, string>>;
+}
