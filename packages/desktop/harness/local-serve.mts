@@ -427,10 +427,10 @@ if (process.env.HARNESS_DRIVE === "1") {
 			);
 		}
 		const { spawn } = await import("node:child_process");
-		const debugPort = 9333;
-		const child = spawn(packaged, [`--app-url=${pageUrl}`, `--remote-debugging-port=${debugPort}`, "--no-sandbox"], {
+		const debugPort = Number(process.env.HARNESS_DEBUG_PORT ?? 9333);
+		const child = spawn(packaged, [`--app-url=${pageUrl}`, `--user-data-dir=${userData}`, ...(process.env.HARNESS_MOCK_KEYCHAIN ? ["--use-mock-keychain"] : []), `--remote-debugging-port=${debugPort}`, "--no-sandbox"], {
 			env: appEnv,
-			stdio: "ignore",
+			stdio: process.env.HARNESS_APP_LOG ? "inherit" : "ignore",
 		});
 		let browser: import("playwright-core").Browser | null = null;
 		for (let attempt = 0; attempt < 60 && !browser; attempt++) {
@@ -452,7 +452,7 @@ if (process.env.HARNESS_DRIVE === "1") {
 		close = async () => {
 			child.kill();
 		};
-		dump = () => page.content();
+		dump = () => page.evaluate(() => document.body.innerText);
 	} else {
 		const app = await playwright._electron.launch({
 			executablePath: path.join(desktop, "node_modules", "electron", "dist", "electron"),
@@ -469,7 +469,7 @@ if (process.env.HARNESS_DRIVE === "1") {
 		}, repo);
 		page = await app.firstWindow();
 		close = () => app.close();
-		dump = () => page.content();
+		dump = () => page.evaluate(() => document.body.innerText);
 	}
 	const fail = async (message: string) => {
 		console.error(`FAIL: ${message}`);
@@ -480,16 +480,14 @@ if (process.env.HARNESS_DRIVE === "1") {
 		page.on("console", (message) => console.log(`[page] ${message.text()}`));
 		await page.waitForSelector("text=Name this computer", { timeout: 30_000 });
 		await page.fill("#local-computer-name", "Harness laptop");
-		await page.click("text=Run chats here");
-		await page.waitForSelector("text=Add a model key to start a local chat.", {
-			timeout: 15_000,
-		});
+		await page.getByRole("button", { name: "Turn on" }).click();
+		await page.waitForSelector("li.settings-row", { timeout: 15_000 });
 		const anthropicRow = page.locator("li.settings-row", { hasText: "Anthropic" });
 		await anthropicRow.locator("text=Add key").click();
 		await anthropicRow.locator("input[type=password]").fill(KEY);
 		await anthropicRow.locator("text=Save").click();
 		await page.waitForSelector("text=Saved in this computer's keychain");
-		if (!packaged) await page.click("text=Add folder…");
+		if (!packaged) await page.click("text=Add project folder…");
 		await page.getByText(repo, { exact: true }).waitFor();
 		await page.waitForSelector("text=Ready for local chats", { timeout: 15_000 });
 		// The edge saw the computer (its heartbeat) and lists it.
@@ -518,6 +516,7 @@ if (process.env.HARNESS_DRIVE === "1") {
 			["the agent's reply in the chat", assistantText().includes("Added hello.txt")],
 			["the key never in the app's store as plain text", !fs.readFileSync(path.join(userData, "local-chats.json"), "utf8").includes(KEY)],
 		];
+		if (checks.some(([, ok]) => !ok)) console.log(`items: ${JSON.stringify(edge.row.items).slice(0, 4000)}`);
 		for (const [label, ok] of checks) console.log(`${ok ? "ok  " : "FAIL"} ${label}`);
 		console.log(`turn completed in ${elapsed} ms; edge calls: ${[...new Set(edge.calls)].join(" ")}`);
 		console.log(`screenshots: ${base}/settings.png ${base}/turn.png`);
