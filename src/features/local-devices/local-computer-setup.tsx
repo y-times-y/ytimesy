@@ -173,7 +173,7 @@ function ComputerCard({ state }: { state: LocalChatsState }) {
 						type="button"
 						size="sm"
 						variant="ghost"
-						className={ACTION}
+						className={`${ACTION} -ml-2.5`}
 						disabled={unpairing.isPending}
 						onClick={() => unpairing.mutate()}
 					>
