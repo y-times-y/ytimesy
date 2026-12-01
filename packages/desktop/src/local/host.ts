@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import {
+	app,
 	BrowserWindow,
 	dialog,
 	type IpcMainInvokeEvent,
@@ -300,6 +301,16 @@ export function startLocalChats(input: {
 	});
 	handle(CHANNELS.localAddFolder, async (event) => {
 		const window = BrowserWindow.fromWebContents(event.sender);
+		// Development only (scripts/desktop-dev.ts): a driven run has no one to
+		// click the native folder dialog. Never in an installed build.
+		const devFolder = app.isPackaged
+			? undefined
+			: process.env.YTIMESY_DEV_ADD_FOLDER;
+		if (devFolder) {
+			const folder = store.addFolder(devFolder);
+			updateRunner();
+			return { folder, state: state() };
+		}
 		const picked = await (window
 			? dialog.showOpenDialog(window, {
 					title: "Choose a project folder for local chats",

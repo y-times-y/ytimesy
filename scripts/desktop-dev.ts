@@ -139,10 +139,18 @@ const electron =
 				"Electron",
 			)
 		: join(desktop, "node_modules", "electron", "dist", "electron");
-const app: ChildProcess = spawn(electron, [desktop, `--app-url=${origin}`], {
-	stdio: "inherit",
-	env: process.env,
-});
+// YTIMESY_DEV_CDP=<port>: lets a local test driver (Playwright over CDP) look
+// at and click through the app. Development only.
+const cdp = process.env.YTIMESY_DEV_CDP;
+const app: ChildProcess = spawn(
+	electron,
+	[
+		desktop,
+		`--app-url=${origin}`,
+		...(cdp ? [`--remote-debugging-port=${cdp}`] : []),
+	],
+	{ stdio: "inherit", env: process.env },
+);
 app.on("close", async () => {
 	edge.close();
 	await web.close();
