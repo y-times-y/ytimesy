@@ -941,3 +941,57 @@ The box holds no secret, and no project secret keeps a turn off a box:
   unreadable env file). `vm/ensure` hands the turn to the chat's object, as before.
 - `YTIMESY_TURN_BOX_SECRETS` and `YTIMESY_BOX_CLAUDE_USERS` are gone; whether
   turns run on boxes at all is `YTIMESY_BOX_TURN_USERS`.
+
+## Socket tunnel: the box's calls without a Worker request each (2026-11-30)
+
+Measured over 90 minutes (one user): `/box/v1/port` 4,184, `/box/v1/renew` 696,
+`/box/v1/register` 541 and `/box/v1/claim` 397 were 72% of the Worker requests
+counted (8,047); `/claude-code/mcp` 1,122, git smart-HTTP about 500, `/delta` 355
+and `/machine-git/grant` 139 are the rest. A WebSocket's messages are not Worker
+requests (its upgrade is one), and the box already holds a socket that ends in the
+edge Worker, so the box's HTTP calls now ride sockets as frames
+(`src/domain/turn-box-tunnel.ts`; edge end `turn-box-tunnel.ts`; box end
+`turn-box-tunnel-client.ts`).
+
+- **Two sockets.** The turn's socket (`/box/v1/socket`, grant) tunnels `renew`,
+  `checkpoint`, `progress`, `finalize`, `history`, `reserve`, `cancel`, `port` and
+  `model/*`. The box's own socket (`/box/v1/link`, identity, opened once and kept)
+  tunnels `register` and `claim`. Their upgrades are the only requests.
+- **Same routes.** A `req` frame becomes a Request answered by the same Worker
+  entry an HTTP request reaches, so the grant or identity in the frame's
+  authorization header, the lease check, the revoked-box check, the claim nonce,
+  the error codes (401, 403, 409, 501) and idempotency are unchanged and checked
+  on every frame. The socket additionally refuses a frame whose grant names another
+  turn, lease or box (401) and any path it does not tunnel (404).
+- **Streaming.** A model answer travels as `res-head`, numbered `res-chunk`s (base64,
+  up to 48 KB, small upstream chunks joined for 25 ms) and `res-end`. Order: the
+  socket's, plus the chunk number the box checks. Backpressure: the edge keeps at
+  most 8 chunks unacknowledged and stops reading the upstream while the box is
+  behind (`res-ack` goes back as the reader consumes). Cancel: `req-cancel` (Stop,
+  a timeout, an aborted fetch) aborts the edge's request signal and the upstream
+  model request, as a closed HTTP connection did.
+- **Calls run at once** beside the socket's in-order messages (progress, renew,
+  Claude relay), so a model stream never delays a renewal or Stop.
+- **Closing socket.** A call cut by the socket fails like a cut HTTP connection
+  (message "network connection lost": the step retries), except calls that are safe
+  to repeat (history, renew, cancel check, checkpoint, progress, read-only ports and
+  the `claude` port, whose steps are built to be run again): those wait up to 3 s
+  for the reopened socket and are sent once more. While no socket is open, calls go
+  over HTTP, and the box reopens the turn's socket after 1 s (box socket: 2 s, or
+  15 s after a failed open). After `finalize` calls go over HTTP.
+- **Stays HTTP:** the two upgrades; request bodies over 4 MB (a very long chat's
+  checkpoint); `vm/*` (one `ensure` per turn); `enroll`, `bundle`; the Claude Code
+  run's own MCP calls to `/claude-code/mcp` (the `claude` CLI on the runner VM calls
+  the edge itself, not the box); and everything the VMs call: `/git/...` smart-HTTP
+  and `/machine-git/grant` come from git and its credential helper on the chat's VM,
+  not from the box. Cheapest cuts there: cache the grant in the credential helper for
+  its lifetime, ask git protocol v2 (one `info/refs` and fewer round trips), and
+  let the edge answer a repeated `info/refs` from a short cache.
+- **Deploy order.** Edge first (it keeps every HTTP route), then boxes restart on
+  approval and open their sockets. An old box keeps working over HTTP.
+
+Request count of a 40-step tool turn that makes a model call and a checkpoint per
+step (`turn-box-tunnel-session.test.ts`, real routes over the fake database):
+90 Worker requests before (register, claim, history, 40 model, 40 checkpoint, 5 ports,
+renew, finalize), 2 after (the box's socket upgrade, shared by all of the box's turns,
+and the turn's upgrade). The docs' earlier "about 120" counted 3 per step.
