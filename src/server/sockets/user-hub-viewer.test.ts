@@ -153,3 +153,56 @@ it("polls slowly while no chat runs, and fast again once one starts", async () =
 	socket.drop();
 	await done;
 });
+
+it("closes with 1011 and resolves when the first send throws, instead of hanging unhandled", async () => {
+	const socket = fakeSocket();
+	socket.send = () => {
+		throw new TypeError("send() after close");
+	};
+	const done = runHubViewer(
+		socket as unknown as ClientSocket,
+		hub().reads,
+		"b",
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	await done;
+	expect(socket.closed?.code).toBe(1011);
+});
+
+it("spreads sign-in windows so tabs opened together do not all close in one instant", async () => {
+	const closedAt: number[] = [];
+	const runs = [0, 0.99].map(async (random) => {
+		const socket = fakeSocket();
+		const start = Date.now();
+		await runHubViewer(
+			socket as unknown as ClientSocket,
+			hub().reads,
+			"b",
+			60_000,
+			() => random,
+		);
+		closedAt.push(Date.now() - start);
+	});
+	await vi.advanceTimersByTimeAsync(120_000);
+	await Promise.all(runs);
+	expect(Math.abs(closedAt[0] - closedAt[1])).toBeGreaterThanOrEqual(5_000);
+});
+
+it("reports why it ended, with how long it lived", async () => {
+	const socket = fakeSocket();
+	const ended = vi.fn();
+	const done = runHubViewer(
+		socket as unknown as ClientSocket,
+		hub().reads,
+		"b",
+		60_000,
+		() => 0,
+		ended,
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	socket.drop();
+	await done;
+	expect(ended).toHaveBeenCalledWith(
+		expect.objectContaining({ reason: "client-closed", livedMs: 0 }),
+	);
+});
