@@ -185,9 +185,11 @@ export function openUserHub(
 			const visible =
 				typeof document === "undefined" ||
 				document.visibilityState !== "hidden";
+			// Tabs that signed in together are told to sign in again together:
+			// spread them over two seconds.
 			const delay =
 				code === LIVE_SOCKET_CLOSE.reauthorize
-					? 0
+					? Math.round(Math.random() * 2_000)
 					: reconnectDelayMs(attempt++, visible);
 			retry = setTimeout(() => {
 				retry = undefined;
