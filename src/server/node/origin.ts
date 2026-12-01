@@ -1,0 +1,117 @@
+import { resolve } from "node:path";
+import { z } from "zod";
+import { BUILD_ID } from "#/lib/build-id";
+import { withAfterResponse } from "../adapters/after-response";
+import { deleteExpiredJobs } from "../adapters/background-job-store";
+import { closeDatabase } from "../adapters/database";
+import { registerMemoryRepos } from "../adapters/memory-repos";
+import { artifactsOverShim } from "./artifacts-shim";
+import { startMinuteCron } from "./cron";
+import { createOriginShimClient, type OriginShimClient } from "./do-client";
+import { createOriginHttpServer } from "./http-server";
+import { createTaskRunner } from "./tasks";
+import { createUpgradeRouter } from "./upgrade";
+
+const flag = z
+	.enum(["0", "1", ""])
+	.optional()
+	.transform((value) => value === "1");
+
+/**
+ * Environment of the Node origin, on top of what the web app already reads
+ * (DATABASE_URL, APP_URL, BETTER_AUTH_SECRET, R2_*, CLOUDFLARE_EMAIL_*, ...).
+ */
+export const originSettings = z.object({
+	PORT: z.coerce.number().int().min(0).max(65535).default(3000),
+	HOST: z.string().default("0.0.0.0"),
+	/** Built client files, served with long cache headers. */
+	YTIMESY_PUBLIC_DIR: z.string().optional(),
+	/** The edge Worker that holds the Durable Objects (its public base URL). */
+	YTIMESY_ORIGIN_SHIM_URL: z.url().optional(),
+	/** HMAC secret shared with that Worker's shim route (32+ characters). */
+	YTIMESY_ORIGIN_SIGNING_SECRET: z.string().min(32).optional(),
+	/** 1: this node takes part in the minute cron election. */
+	YTIMESY_ORIGIN_CRON: flag,
+	/** How long a shutdown waits for requests and background work. */
+	YTIMESY_SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).default(10_000),
+});
+export type OriginSettings = z.infer<typeof originSettings>;
+
+export type StartedOrigin = {
+	port: number;
+	close(): Promise<void>;
+};
+
+/**
+ * Starts the origin around the built web handler: HTTP + sockets, static
+ * files, background-task runner, Durable Object shim client, minute cron.
+ * `webFetch` is the app's own entry; it must come from the same bundle as
+ * this module so request-scoped state (after-response work) is shared.
+ */
+export async function startOrigin(options: {
+	env: Record<string, string | undefined>;
+	webFetch(request: Request): Promise<Response>;
+	shim?: OriginShimClient;
+}): Promise<StartedOrigin> {
+	const settings = originSettings.parse(options.env);
+	const runner = createTaskRunner();
+	const shim =
+		options.shim ??
+		(settings.YTIMESY_ORIGIN_SHIM_URL && settings.YTIMESY_ORIGIN_SIGNING_SECRET
+			? createOriginShimClient({
+					baseUrl: settings.YTIMESY_ORIGIN_SHIM_URL,
+					secret: settings.YTIMESY_ORIGIN_SIGNING_SECRET,
+				})
+			: undefined);
+	if (shim) registerMemoryRepos(artifactsOverShim(shim));
+
+	const app = {
+		fetch: (request: Request) =>
+			withAfterResponse(
+				(work) => runner.track(work),
+				() => options.webFetch(request),
+			),
+		upgrade: createUpgradeRouter(runner),
+	};
+	const http = createOriginHttpServer({
+		app,
+		build: BUILD_ID,
+		...(settings.YTIMESY_PUBLIC_DIR
+			? { publicDir: resolve(settings.YTIMESY_PUBLIC_DIR) }
+			: {}),
+	});
+	const address = await http.listen(settings.PORT, settings.HOST);
+
+	const cron =
+		settings.YTIMESY_ORIGIN_CRON && shim
+			? startMinuteCron({
+					run: async (minute) => {
+						await shim.call({
+							class: "cron",
+							id: "minute",
+							method: "tick",
+							body: { minute, scheduledTime: minute * 60_000 },
+						});
+					},
+					hourly: async () => {
+						await deleteExpiredJobs();
+					},
+				})
+			: null;
+
+	let closing: Promise<void> | null = null;
+	return {
+		port: address.port,
+		close() {
+			closing ??= (async () => {
+				const grace = settings.YTIMESY_SHUTDOWN_GRACE_MS;
+				await http.close(grace);
+				await cron?.stop();
+				const left = await runner.drain(grace);
+				if (left) console.warn("Shutdown left background tasks.", { left });
+				await closeDatabase();
+			})();
+			return closing;
+		},
+	};
+}
