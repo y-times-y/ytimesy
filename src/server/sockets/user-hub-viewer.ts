@@ -18,6 +18,14 @@ export const USER_HUB_IDLE_POLL_MS = 15_000;
 /** Most hub sockets one user holds in one Worker isolate; the oldest is replaced. */
 export const MAX_HUB_VIEWERS = 64;
 
+export type HubViewerEnd = {
+	/** "reauthorize", "unavailable" (a read or send failed) or "client-closed". */
+	reason: string;
+	code?: number;
+	detail?: string;
+	livedMs: number;
+};
+
 export type HubViewerReads = {
 	/** The user's current event version. */
 	seq(): Promise<number>;
@@ -39,9 +47,16 @@ export function runHubViewer(
 	reads: HubViewerReads,
 	build: string,
 	authorizationMs = USER_HUB_AUTHORIZATION_MS,
+	random: () => number = Math.random,
+	/** Told once why the socket ended and how long it lived (the log line). */
+	onEnded: (info: HubViewerEnd) => void = () => {},
 ): Promise<void> {
 	return new Promise<void>((finished) => {
-		const authorizedUntil = Date.now() + authorizationMs;
+		const startedAt = Date.now();
+		// 80-100% of the window: tabs opened together (a reload, a restored
+		// browser) do not all sign in again, and fail, in the same instant.
+		const authorizedUntil =
+			startedAt + Math.round(authorizationMs * (0.8 + random() * 0.2));
 		let seen = 0;
 		let ended = false;
 		const running = new Set<string>();
@@ -51,13 +66,27 @@ export function runHubViewer(
 				else running.delete(id);
 		};
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const end = (code?: number, reason?: string) => {
+		const end = (code?: number, reason?: string, detail?: string) => {
 			if (ended) return;
 			ended = true;
 			clearTimeout(timer);
 			if (code !== undefined) socket.close(code, reason);
+			try {
+				onEnded({
+					reason: reason ?? "client-closed",
+					code,
+					detail,
+					livedMs: Date.now() - startedAt,
+				});
+			} catch {}
 			finished();
 		};
+		const failed = (error: unknown) =>
+			end(
+				1011,
+				"unavailable",
+				error instanceof Error ? error.message : String(error),
+			);
 		const send = (text: string) => {
 			if (socket.open) socket.send(text);
 		};
@@ -80,10 +109,7 @@ export function runHubViewer(
 			if (ended) return;
 			if (Date.now() >= authorizedUntil)
 				return end(LIVE_SOCKET_CLOSE.reauthorize, "reauthorize");
-			poll().then(
-				() => schedule(),
-				() => end(1011, "unavailable"),
-			);
+			poll().then(() => schedule(), failed);
 		};
 		const schedule = () => {
 			if (!ended)
@@ -96,8 +122,9 @@ export function runHubViewer(
 			if (data === LIVE_SOCKET_PING) send(LIVE_SOCKET_PONG);
 		});
 		socket.onClose(() => end());
-		reads.read().then(
-			(whole) => {
+		reads
+			.read()
+			.then((whole) => {
 				if (ended) return;
 				seen = whole.seq;
 				track(whole.chats);
@@ -109,8 +136,7 @@ export function runHubViewer(
 					}),
 				);
 				schedule();
-			},
-			() => end(1011, "unavailable"),
-		);
+			})
+			.catch(failed);
 	});
 }
