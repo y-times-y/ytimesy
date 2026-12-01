@@ -1108,9 +1108,15 @@ export function apiModelFailureMessage(error: unknown): string {
 			/fetch failed|network error/i.test(error.message)
 		)
 			return "Couldn't reach your model provider. Check your connection, then retry.";
+		// The machine, not the model: an EC2 host refusing a file write during a
+		// step read as "the provider didn't say why" (2026-11-30).
+		if (error.name === "Ec2WorkspaceHostError") return EC2_HOST_FAILURE;
 	}
 	return UNKNOWN_MODEL_FAILURE;
 }
+
+const EC2_HOST_FAILURE =
+	"This chat's machine refused a request, so the step could not run. Retry in a minute; your work is saved.";
 
 /** A repository UserPromptSubmit hook refused the turn; shown to the user verbatim. */
 export class LifecycleHookRefusal extends Error {

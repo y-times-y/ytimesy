@@ -751,3 +751,15 @@ it("names the class of a machine failure for the digest", async () => {
 	expect(machineFailureClass(gone)).toBe("http-404");
 	expect(machineFailureClass(new Error("plain"))).toBeNull();
 });
+
+it("names the machine, not the model provider, when an EC2 host refused a step's request", () => {
+	const refused = Object.assign(
+		new Error(
+			"The EC2 workspace host refused write: path must name a file inside /workspace",
+		),
+		{ name: "Ec2WorkspaceHostError" },
+	);
+	expect(apiModelFailureMessage(refused)).toBe(
+		"This chat's machine refused a request, so the step could not run. Retry in a minute; your work is saved.",
+	);
+});

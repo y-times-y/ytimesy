@@ -1,7 +1,7 @@
 import { jsonbText } from "#/domain/jsonb";
 import type { SessionItem } from "#/domain/session-item";
 import { database } from "./database";
-import { foldTailSetSql, sessionItemsSql } from "./session-items-sql";
+import { sessionItemsSql } from "./session-items-sql";
 
 /**
  * Chats between turns whose timeline records a background command that has
@@ -31,7 +31,7 @@ export async function replaceIdleSessionItems(
 	next: readonly SessionItem[],
 ) {
 	const result = await database().query(
-		`update agent_session set ${foldTailSetSql()}items=$3::jsonb,updated_at=now()
+		`update agent_session set items=$3::jsonb,updated_at=now()
 		 where id=$1 and user_id=$2 and turn_status is distinct from 'running' and ${sessionItemsSql()}=$4::jsonb`,
 		[sessionId, userId, jsonbText(next), jsonbText(expected)],
 	);

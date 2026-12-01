@@ -29,7 +29,6 @@ import {
 } from "./codex-subscription";
 import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
-import { coordinateConversationTurn } from "./conversation-turn-control";
 import { projectAllowsDefaultBranchPush } from "./default-branch-push";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
 import { gitPushRequests } from "./git-push-requests";
@@ -334,13 +333,6 @@ async function handle(
 			return readPeerInbox(session);
 		case "peerInboxAccept":
 			return acceptPeerInbox(session, call.args.ids);
-		case "coordinateTurn":
-			return coordinateConversationTurn(call.args.action, {
-				userId: user,
-				sessionId: session,
-				turnId: turn.id,
-				leaseId: turn.lease_id as string,
-			});
 		case "writeSecretsToVm": {
 			const { owner, machines, vm } = await ownVm(turn, deps);
 			const secrets = await loadAgentProjectSecrets(user, owner.projectId);

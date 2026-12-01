@@ -1,4 +1,5 @@
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
+import type { SessionItem } from "../../domain/session-item";
 import {
 	generateTurnBoxKeyPair,
 	issueDeviceIdentity,
@@ -27,10 +28,14 @@ export const FAKE_TURN = {
 /** The user's own computer in device tests (docs/local-execution.md). */
 export const FAKE_DEVICE = "44444444-4444-4444-8444-444444444444";
 
+/** The id of the turn's first item in the fake chat (what its row names). */
+export const FAKE_ITEMS_FROM = "item-start";
+
 export type FakeRow = ApiTurn & {
 	cancel_requested: boolean;
 	updated_at: string;
 	connection_kind?: string;
+	items_from: string;
 };
 
 export async function fakeEdge(
@@ -52,6 +57,7 @@ export async function fakeEdge(
 		state: "running",
 		messages: [],
 		items: [],
+		items_from: FAKE_ITEMS_FROM,
 		cancel_requested: false,
 		updated_at: "2026-11-17T00:00:00.000Z",
 		run_attempts: 0,
@@ -72,6 +78,9 @@ export async function fakeEdge(
 		now: 1_000_000,
 		/** What the last finalize carried (a computer's helper report). */
 		finalized: null as null | { state: string; report?: unknown },
+		/** What the box was sent as history and wrote back (counts, to assert nothing grows with the chat). */
+		historySent: [] as { messages: number; items: number }[],
+		written: [] as { path: string; items: number }[],
 		/** In-memory handlers of the turn ports (an op with none answers 501). */
 		ports: {} as Partial<
 			Record<
@@ -143,6 +152,31 @@ export async function fakeEdge(
 				? { ...row, messages: [], items: [] }
 				: null;
 		},
+		history: async (_turn, input) => {
+			calls.push("history");
+			const version = row.updated_at;
+			if (input.version === version) return { notModified: true, version };
+			const skipped = input.messageTail
+				? Math.max(0, row.messages.length - input.messageTail)
+				: 0;
+			// A turn's items start with its request, the item its row names.
+			const items = row.items.length
+				? row.items
+				: ([
+						{ kind: "userMessage", id: row.items_from, text: "request" },
+					] as unknown as SessionItem[]);
+			state.historySent.push({
+				messages: row.messages.length - skipped,
+				items: items.length,
+			});
+			return {
+				notModified: false,
+				version,
+				messages: row.messages.slice(skipped),
+				messagesFrom: skipped,
+				items,
+			};
+		},
 		loadOwned: async (grant) => {
 			calls.push("loadOwned");
 			return row.state === "running" &&
@@ -160,8 +194,12 @@ export async function fakeEdge(
 		checkpoint: async (turn, input) => {
 			calls.push("checkpoint");
 			fence(turn);
-			row.messages = input.messages;
+			row.messages = [
+				...row.messages.slice(0, input.messagesFrom ?? 0),
+				...input.messages,
+			];
 			row.items = input.items;
+			state.written.push({ path: "checkpoint", items: input.items.length });
 			row.updated_at = new Date(
 				Date.parse(row.updated_at) + 1000,
 			).toISOString();
@@ -170,6 +208,7 @@ export async function fakeEdge(
 			calls.push("progress");
 			fence(turn);
 			row.items = items;
+			state.written.push({ path: "progress", items: items.length });
 		},
 		finalize: async (turn, input) => {
 			calls.push("finalize");
@@ -187,6 +226,12 @@ export async function fakeEdge(
 				return null;
 			row.state = row.cancel_requested ? "cancelled" : input.state;
 			row.items = input.items;
+			if (input.messages)
+				row.messages = [
+					...row.messages.slice(0, input.messagesFrom ?? 0),
+					...input.messages,
+				];
+			state.written.push({ path: "finalize", items: input.items.length });
 			return row.state as "completed" | "failed" | "cancelled";
 		},
 		cancelRequested: async () => row.cancel_requested,
@@ -196,11 +241,7 @@ export async function fakeEdge(
 				: { ok: false, message: "API usage safety budget reached." },
 		port: async (turn, op, args) => {
 			calls.push(`port:${op}`);
-			// Release follows the running-identity check and can clear a stopped room lease.
-			const releasing =
-				op === "coordinateTurn" &&
-				(args as { action?: string }).action === "release";
-			fence(turn, releasing);
+			fence(turn);
 			const handler = state.ports[op];
 			if (!handler) return { served: false };
 			return { served: true, result: await handler(args as never, turn) };

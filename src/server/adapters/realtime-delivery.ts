@@ -6,12 +6,7 @@ import {
 	MAX_DELIVERY_BYTES,
 } from "#/domain/conversation-delivery";
 import { signDeliveryRequest } from "#/domain/delivery-auth";
-import {
-	type HubNote,
-	USER_HUB_EDGE_PATH,
-	USER_HUB_NOTE_PATH,
-} from "#/domain/user-hub";
-import { executorFetch, hasExecutorBinding } from "./executor-fetch";
+import { executorFetch } from "./executor-fetch";
 import { realtimeDevelopmentConfiguration } from "./realtime-development-config";
 
 /**
@@ -117,84 +112,6 @@ export async function purgeConversationState(
 	await response.body?.cancel().catch(() => {});
 	if (!response.ok)
 		throw new Error(`Chat state could not be deleted (${response.status}).`);
-}
-/**
- * Opens a live viewer's WebSocket on the chat's object (the response to hand
- * the browser), seeding an empty or stale room from `snapshot` (read from
- * Postgres) first. Null when there is no edge to hold it: the socket needs the
- * web Worker's service binding.
- */
-export async function openConversationLiveSocket(
-	snapshot: ConversationSnapshot,
-) {
-	const config = realtimeDeliveryConfiguration();
-	if (!config || !hasExecutorBinding()) return null;
-	const query = new URLSearchParams({
-		userId: snapshot.userId,
-		sessionId: snapshot.sessionId,
-		revision: snapshot.revision,
-	});
-	const url = `${config.url}/live?${query}`;
-	const connect = async () =>
-		executorFetch(url, {
-			headers: {
-				...(await signDeliveryRequest(config.secret, "GET", url)),
-				Upgrade: "websocket",
-			},
-		});
-	let response = await connect();
-	if (response.status === 404 || response.status === 409) {
-		await response.body?.cancel();
-		// Recover an absent/stale room from PG; never rerun inference to rebuild it.
-		await publishConversationSnapshot(snapshot);
-		response = await connect();
-	}
-	if (response.status !== 101) {
-		await response.body?.cancel();
-		throw new Error(`Live progress socket unavailable (${response.status}).`);
-	}
-	return response;
-}
-/**
- * Opens a signed-in tab's socket on the user's hub (the response to hand the
- * browser). Null when there is no edge to hold it: the socket needs the web
- * Worker's service binding.
- */
-export async function openUserHubSocket(userId: string) {
-	const config = realtimeDeliveryConfiguration();
-	if (!config || !hasExecutorBinding()) return null;
-	const url = `${config.url}${USER_HUB_EDGE_PATH}?${new URLSearchParams({ userId })}`;
-	const response = await executorFetch(url, {
-		headers: {
-			...(await signDeliveryRequest(config.secret, "GET", url)),
-			Upgrade: "websocket",
-		},
-	});
-	if (response.status !== 101) {
-		await response.body?.cancel();
-		throw new Error(`User hub socket unavailable (${response.status}).`);
-	}
-	return response;
-}
-/** Tells the user's hub (over the edge) which of their topics changed. A no-op without the edge. */
-export async function postUserHubNote(note: HubNote) {
-	const config = realtimeDeliveryConfiguration();
-	if (!config) return;
-	const url = `${config.url}${USER_HUB_NOTE_PATH}`;
-	const body = JSON.stringify(note);
-	const response = await executorFetch(url, {
-		method: "POST",
-		headers: {
-			...(await signDeliveryRequest(config.secret, "POST", url, body)),
-			"Content-Type": "application/json",
-		},
-		body,
-		signal: AbortSignal.timeout(5000),
-	});
-	await response.body?.cancel().catch(() => {});
-	// An executor that predates notes answers 404: nothing to tell.
-	if (!response.ok && response.status !== 404)
-		throw new Error(`User hub note rejected (${response.status}).`);
 }
 export async function subscribeConversationSnapshot(
 	snapshot: ConversationSnapshot,

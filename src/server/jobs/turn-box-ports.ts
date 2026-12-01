@@ -1,10 +1,5 @@
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { isUserRequestMessage } from "#/domain/api-conversation";
-import {
-	CoordinationFailure,
-	TURN_COORDINATION_RENEW_EVERY_MS,
-	type TurnControlAction,
-} from "#/domain/conversation-turn-control";
 import { attachedMemory, withMemoryParts } from "#/domain/memory-repo";
 import {
 	type PeerInboxRow,
@@ -33,11 +28,7 @@ import type { SubagentToolDeps } from "../services/subagent-tools";
 import type { SubagentMemory, TurnMemory } from "../services/turn-memory";
 import type { YSquaredToolDeps } from "../services/y-squared-tools";
 import type { TurnBoxTurnSession } from "./turn-box-client";
-import {
-	TurnPortFailed,
-	type TurnPorts,
-	TurnPortUnavailable,
-} from "./turn-ports";
+import { type TurnPorts, TurnPortUnavailable } from "./turn-ports";
 
 /**
  * The turn runner box's `TurnPorts` (docs/turn-runner-boxes.md): every
@@ -73,10 +64,6 @@ export type BoxTurnPorts = TurnPorts & {
 };
 
 const ANALYTICS_BATCH = 20;
-/** One attempt at a call on the chat's lock; the attempts together stay inside its lease. */
-export const COORDINATION_PORT_TIMEOUT_MS = 6_000;
-export const COORDINATION_PORT_ATTEMPTS = 3;
-const COORDINATION_PORT_BACKOFF_MS = [300, 1_000];
 /**
  * The edge confirmed the lease this recently (a renewal, or a checkpoint's
  * own): no renewal request. Postgres' lease lasts 45 s, so this keeps two
@@ -124,73 +111,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		}
 		return loading;
 	};
-	let coordinated = false;
-	/** When this box last acquired or renewed the chat's coordination lease. */
-	let coordinationRefreshedAt = 0;
 	let inboxEmptyAt = Number.NEGATIVE_INFINITY;
 	let savedDirectory: string | undefined;
-	/**
-	 * The chat's lock through the edge. An edge answer of 5xx or 429 (the
-	 * edge or the chat's object restarting for a deploy) is the same
-	 * retryable CoordinationFailure the chat's object reports, so a turn that
-	 * has not started waits it out instead of failing (2026-11-21: a box turn
-	 * failed on "Turn port coordinateTurn failed (503)").
-	 */
-	const coordinateTurn = async (action: TurnControlAction) => {
-		// One slow answer never ends the turn: each call is tried a few times
-		// (all of them repeat safely under one lease), the whole inside the
-		// room's lease. A call that hung held the next renewals back until
-		// the lease lapsed and the turn was stopped; one that timed out once
-		// and was never repeated killed two healthy turns (2026-11-24).
-		let failure: CoordinationFailure | undefined;
-		for (let attempt = 1; attempt <= COORDINATION_PORT_ATTEMPTS; attempt++) {
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			try {
-				return await Promise.race([
-					call<boolean>("coordinateTurn", { action }),
-					new Promise<never>((_, reject) => {
-						timer = setTimeout(
-							() =>
-								reject(
-									new CoordinationFailure(
-										action,
-										{ kind: "transport", category: "timeout" },
-										attempt,
-									),
-								),
-							COORDINATION_PORT_TIMEOUT_MS,
-						);
-					}),
-				]);
-			} catch (error) {
-				failure =
-					error instanceof CoordinationFailure
-						? error
-						: error instanceof TurnPortFailed &&
-								(error.status === 429 || error.status >= 500)
-							? new CoordinationFailure(
-									action,
-									{ kind: "http", status: error.status },
-									attempt,
-								)
-							: error instanceof TypeError
-								? new CoordinationFailure(
-										action,
-										{ kind: "transport", category: "network" },
-										attempt,
-									)
-								: undefined;
-				if (!failure) throw error;
-				if (attempt < COORDINATION_PORT_ATTEMPTS)
-					await new Promise((resolve) =>
-						setTimeout(resolve, COORDINATION_PORT_BACKOFF_MS[attempt - 1]),
-					);
-			} finally {
-				clearTimeout(timer);
-			}
-		}
-		throw failure;
-	};
 	const sdk = session.modelSdkSettings();
 	const adapters = session.adapters();
 
@@ -220,39 +142,11 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			ownUser(userId);
 			return call("otherRunningTurnOnMachine", { vm });
 		},
-		// Acquired once per turn; the box's socket and its lease renewals keep
-		// the turn tied to the room. A renewal is still sent (the room's lease
-		// is TURN_COORDINATION_LEASE_MS), a release once at the end.
-		coordinateConversationTurn: async (action) => {
-			if (action === "acquire") {
-				// A later step of the same turn holds the lease already; it is
-				// refreshed here (a step's own renewal only starts after
-				// TURN_COORDINATION_RENEW_EVERY_MS, so steps shorter than that
-				// once let a 30 s lease lapse mid-turn: a helper was stopped,
-				// 2026-11-22). Refreshed at half that period, so the gap
-				// between two refreshes stays well inside the lease.
-				if (coordinated) {
-					if (
-						Date.now() - coordinationRefreshedAt <
-						TURN_COORDINATION_RENEW_EVERY_MS / 2
-					)
-						return true;
-					const held = await coordinateTurn("renew");
-					coordinated = held !== false;
-					if (coordinated) coordinationRefreshedAt = Date.now();
-					return held;
-				}
-				const held = await coordinateTurn(action);
-				coordinated = held !== false;
-				if (coordinated) coordinationRefreshedAt = Date.now();
-				return held;
-			}
-			if (action === "release") coordinated = false;
-			const answer = await coordinateTurn(action);
-			if (action === "renew" && answer !== false)
-				coordinationRefreshedAt = Date.now();
-			return answer;
-		},
+		// A box turn holds no room lease: the chat's Durable Object is not
+		// called during a turn. Postgres is the one writer rule: the unique
+		// index api_turn_one_active allows one active turn per chat and every
+		// write checks the turn's lease, so a zombie box writes nothing.
+		coordinateConversationTurn: async () => true,
 
 		agentSessionMetadataForOwner: async (userId, sessionId) => {
 			ownUser(userId);
