@@ -243,6 +243,56 @@ export function composerModelPlaces(input: {
 	};
 }
 
+/**
+ * Whether an open chat is a local one for the composer. The chat's own last
+ * model says so; so does a local pick in a chat that already has messages,
+ * which only a local chat's composer can hold. Without that last rule the
+ * label reverted to the cloud default right after the first send, before the
+ * chat's model or place had been read back.
+ */
+export function composerChatRanLocally(input: {
+	readonly listedModelId: string | null;
+	readonly selectedModelId: string;
+	readonly newChat: boolean;
+}) {
+	return (
+		(input.listedModelId !== null &&
+			parseLocalRouteId(input.listedModelId) !== null) ||
+		(!input.newChat && parseLocalRouteId(input.selectedModelId) !== null)
+	);
+}
+
+/**
+ * Why a send on a local model is refused, or null. A local model only runs
+ * on a chat that is on a computer (or a new chat naming its place); a chat
+ * moved to the cloud needs a cloud model.
+ */
+export function localModelSendRefusal(input: {
+	readonly place: "cloud" | "device" | null;
+	readonly namesPlace: boolean;
+}) {
+	if (input.place === "device" || input.namesPlace) return null;
+	return "This chat runs in the cloud. Choose a cloud model, or start a new chat on your computer.";
+}
+
+/**
+ * The composer's model once a local chat moved to the cloud: the chat's last
+ * cloud model when it is still listed, else the preferred one. "" when no
+ * cloud model is connected (the composer then asks to choose one); a local
+ * model is never kept.
+ */
+export function modelAfterMoveToCloud<Model extends { readonly id: string }>(
+	cloudModels: readonly Model[],
+	lastCloudModelId: string | undefined,
+	preferred: (models: readonly Model[]) => string,
+) {
+	const cloud = cloudModels.filter((model) => !parseLocalRouteId(model.id));
+	if (cloud.length === 0) return "";
+	if (lastCloudModelId && cloud.some((model) => model.id === lastCloudModelId))
+		return lastCloudModelId;
+	return preferred(cloud);
+}
+
 /** What the composer's picker lists for one provider on this computer. */
 export type LocalModelOption = Omit<
 	ReturnType<typeof availableConnectionModels>[number],
