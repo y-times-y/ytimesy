@@ -1,0 +1,93 @@
+/**
+ * The AWS origin (origin.run.ts): the Node processes that serve the edge's
+ * CPU-heavy routes and the web app, so the Workers' CPU and request bill
+ * stays at Workers Paid (docs/aws-origin-runbook.md). New names, nothing
+ * shared with the turn boxes or the workspace hosts.
+ */
+/** The region the origin runs in (scripts/infra.ts sets AWS_REGION to it): where the live turn boxes are. */
+export const ORIGIN_REGION = "us-east-1";
+
+export const ORIGIN = {
+	role: "ytimesy-origin",
+	group: "ytimesy-origin",
+	template: "ytimesy-origin",
+	logGroup: "/ytimesy/origin",
+	/** Release tarballs (content addressed); private, read by the instance role. */
+	bucket: "ytimesy-origin-releases",
+	/**
+	 * Where the instance reads its settings (SSM Parameter Store, standard
+	 * tier, $0): `<prefix>/tunnel-token` (written by the stack),
+	 * `<prefix>/release`, `<prefix>/release-previous` and `<prefix>/env-rev` (the release pointer), and
+	 * `<prefix>/env/<NAME>` (one SecureString per environment variable,
+	 * written by scripts/publish-origin.ts). Names only; values never live in
+	 * code.
+	 */
+	ssmPrefix: "/ytimesy/origin",
+	hostname: "origin.ytimesy.com",
+	tunnelName: "ytimesy-origin-production",
+	/**
+	 * ONE size constant. c7g.large is 2 ARM vCPU / 4 GiB, about $52.93 a month
+	 * on demand. Sized from the owner's measurement: about 3 Worker-CPU cores
+	 * on average at 100 users, and Node uses less (one long-lived database pool
+	 * instead of a TLS handshake per socket), so start small and watch the
+	 * CPU alarm.
+	 *
+	 * To grow: change this one value to c7g.xlarge (4 vCPU / 8 GiB,
+	 * about $105.85 a month) or c7g.2xlarge, then roll the instance
+	 * (docs/aws-origin-runbook.md, "Resize"). To add a second node instead,
+	 * raise `desiredCapacity` on the group by hand: both connect the same
+	 * tunnel, which spreads requests across them. Update `instanceMonthlyUsd` below so
+	 * the runbook's cost line stays true.
+	 */
+	instanceType: "c7g.large",
+	/** Instance on demand $0.0725/h x 730 h, c7g.large us-east-1 (list price, to re-check). */
+	instanceMonthlyUsd: 52.93,
+	rootGiB: 20,
+	minSize: 1,
+	// Two so a rolling replacement (raise the desired capacity to 2, drain
+	// the first) fits; nothing scales on its own, because scaling out doubles
+	// the bill. The CPU alarm says when to grow.
+	maxSize: 2,
+	/** The web server (`node .output/server/index.mjs`) and the edge origin (src/server/origin/main.ts). */
+	webPort: 3000,
+	edgePort: 8787,
+	/** Releases kept on the instance, for rollback without a download. */
+	keepReleases: 3,
+} as const;
+
+/** SSM parameter names, one place so the stack, the policy, the script and the tests agree. */
+export const ORIGIN_PARAMETERS = {
+	tunnelToken: `${ORIGIN.ssmPrefix}/tunnel-token`,
+	release: `${ORIGIN.ssmPrefix}/release`,
+	/** The release before the current one, for `publish-origin.ts --rollback`. */
+	releasePrevious: `${ORIGIN.ssmPrefix}/release-previous`,
+	envRevision: `${ORIGIN.ssmPrefix}/env-rev`,
+	envPrefix: `${ORIGIN.ssmPrefix}/env/`,
+} as const;
+
+/**
+ * The edge routes the origin process serves (src/server/origin/server.ts:
+ * the box socket and API, the Claude relay, git and its grant, the DO
+ * pass-through, and /health, its health check; the web server's is /healthz).
+ * Everything else at the hostname is the web app. A
+ * cloudflared `path` is a regular expression.
+ */
+export const EDGE_ORIGIN_PATH =
+	"^/(box/v1|claude-code|git|machine-git/grant|delta|health)(/|$)";
+
+/**
+ * origin.ytimesy.com: the edge routes to the edge origin process, the rest to
+ * the web server. Plain HTTP on localhost; Cloudflare terminates TLS and
+ * WebSockets pass through.
+ */
+export function originIngress(hostname: string = ORIGIN.hostname) {
+	return [
+		{
+			hostname,
+			path: EDGE_ORIGIN_PATH,
+			service: `http://127.0.0.1:${ORIGIN.edgePort}`,
+		},
+		{ hostname, service: `http://127.0.0.1:${ORIGIN.webPort}` },
+		{ service: "http_status:404" },
+	];
+}
