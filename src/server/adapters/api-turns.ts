@@ -870,7 +870,7 @@ with admission as (select pg_try_advisory_xact_lock(${ADVISORY_LOCKS.admissionCl
  and (select count(*) from api_turn r where r.user_id=q.user_id and r.state='running')<${perUserLimit}
  and (select count(*) from api_turn r where r.state='running')<${fleetLimit}
  order by q.created_at for update skip locked limit 1)
- returning ${executor === "durable-object" ? CLAIM_IDENTITY_COLUMNS : shape === "box" ? BOX_CLAIM_COLUMNS : "*,api_turn_effective_messages(api_turn) as messages_effective"};
+ returning ${executor === "durable-object" ? CLAIM_IDENTITY_COLUMNS : shape === "box" ? BOX_CLAIM_COLUMNS : "*"}${executor === "durable-object" || shape === "box" ? "" : ",api_turn_effective_messages(api_turn) as messages_effective"};
 commit;`;
 	const client = await database().connect();
 	let discardConnection = false;
