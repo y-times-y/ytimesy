@@ -70,6 +70,7 @@ import {
 } from "#/domain/listed-model";
 import {
 	composerComputers,
+	unlessStalePairing,
 	whereItRunsView,
 } from "#/domain/local-capabilities";
 import {
@@ -143,7 +144,10 @@ import {
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
 import { LocalFolderChip } from "#/features/local-devices/local-folder-chip";
-import { useComputers } from "#/features/local-devices/use-computers";
+import {
+	useComputers,
+	useUnpairWhenUnknown,
+} from "#/features/local-devices/use-computers";
 import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import {
 	WHERE_CLOUD,
@@ -533,13 +537,20 @@ export function SessionLauncher({
 	// the app, the others as they last reported; any browser sees them).
 	const computersQuery = useComputers(variant !== "side");
 	const localChatsOff = computersQuery.data?.enabled === false;
+	// A pairing the server does not know (database reset, computer removed)
+	// counts as not paired, and the app unpairs itself.
+	useUnpairWhenUnknown(localChats, computersQuery.data);
+	const here = useMemo(
+		() => unlessStalePairing(localChats, computersQuery.data),
+		[localChats, computersQuery.data],
+	);
 	const computers = useMemo(
 		() =>
 			composerComputers(
 				computersQuery.data?.enabled ? computersQuery.data.devices : [],
-				localChats,
+				here,
 			),
-		[computersQuery.data, localChats],
+		[computersQuery.data, here],
 	);
 	const [placePick, setPlacePick] = useState<string | null>(null);
 	const chatDeviceId =
@@ -547,8 +558,8 @@ export function SessionLauncher({
 	// The computer whose models and folders the composer offers: the one
 	// picked, else this one (new chat); a local chat's own computer.
 	const targetId = newChat
-		? (placePick ?? localChats?.deviceId ?? null)
-		: (chatDeviceId ?? (ranLocally ? (localChats?.deviceId ?? null) : null));
+		? (placePick ?? here?.deviceId ?? null)
+		: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
 	const target = localChatsOff
 		? undefined
 		: computers.find(
@@ -580,7 +591,7 @@ export function SessionLauncher({
 	const whereView = whereItRunsView({
 		serverEnabled: computersQuery.data?.enabled,
 		choices: computers,
-		here: localChats,
+		here,
 	});
 	const cloudModels = useMemo(() => {
 		const listed = sessionModelsFromListed(

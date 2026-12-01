@@ -1025,6 +1025,7 @@ describe("the device's identity", () => {
 		const s = await scenario({ model: [{ text: "ok" }] });
 		s.edge.state.deviceRevoked = true;
 		const states: string[] = [];
+		const rejected: unknown[] = [];
 		const runner = startDeviceRunner({
 			edgeUrl: "https://edge.test",
 			identity: s.edge.deviceIdentity,
@@ -1032,11 +1033,16 @@ describe("the device's identity", () => {
 			allowed: () => true,
 			fetch: s.fetchAll,
 			pollMs: 1_000,
-			onState: (state) => states.push(state.status),
+			onState: (state) => {
+				states.push(state.status);
+				if (state.rejected) rejected.push(state.rejected);
+			},
 		});
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		await runner.stop();
 		expect(states).toContain("refused");
+		// The app unpairs itself on this (host.ts), once.
+		expect(rejected.length).toBeGreaterThan(0);
 		expect(s.edge.calls).toContain("device-register");
 	});
 
