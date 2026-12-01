@@ -3,8 +3,10 @@ import {
 	capabilitiesFromState,
 	composerComputers,
 	computerChoices,
+	isStalePairing,
 	localPlaceAllowed,
 	parseDeviceCapabilities,
+	unlessStalePairing,
 	whereItRunsView,
 } from "./local-capabilities";
 import { localRouteId } from "./local-route";
@@ -237,5 +239,44 @@ describe("whether the composer shows Where it runs", () => {
 				here: ready,
 			}),
 		).toEqual({ show: true });
+	});
+});
+
+describe("a pairing the server does not know", () => {
+	const app = {
+		paired: true,
+		deviceId: "gone",
+		runner: "running" as const,
+		providers: ["openai" as const],
+		folders: ["/work"],
+	};
+	const list = (ids: string[]) => ({
+		enabled: true,
+		devices: ids.map((id) => ({ id })),
+	});
+	it("is stale only when the list is available and lacks the device", () => {
+		expect(isStalePairing(app, list(["other"]))).toBe(true);
+		expect(isStalePairing(app, list([]))).toBe(true);
+		expect(isStalePairing(app, list(["gone"]))).toBe(false);
+		expect(isStalePairing(app, undefined)).toBe(false);
+		expect(isStalePairing(app, { enabled: false, devices: [] })).toBe(false);
+		expect(
+			isStalePairing({ ...app, paired: false, deviceId: null }, list([])),
+		).toBe(false);
+		expect(isStalePairing(null, list([]))).toBe(false);
+	});
+	it("shows the set-up hint instead of hiding the chip", () => {
+		const here = unlessStalePairing(app, list(["other"]));
+		expect(here?.paired).toBe(false);
+		expect(
+			whereItRunsView({
+				serverEnabled: true,
+				choices: composerComputers([], here),
+				here,
+			}),
+		).toEqual({ show: true, hint: "This computer: set up" });
+	});
+	it("keeps a known pairing as it is", () => {
+		expect(unlessStalePairing(app, list(["gone"]))).toBe(app);
 	});
 });

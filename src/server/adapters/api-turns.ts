@@ -33,6 +33,7 @@ import {
 	chooseTurnExecutor,
 	configuredTurnExecutor,
 	historyFitsBox,
+	localTurnExecutor,
 	localTurnsEnabled,
 	type TurnExecutor,
 } from "#/domain/turn-executor";
@@ -450,20 +451,16 @@ export async function enqueueApiTurn(input: {
 			}
 			// A local chat runs only on its computer, and only local models run there.
 			if (checked.found) {
-				const onDevice = checked.execution_place === "device";
-				if (onDevice !== local)
-					throw new Error(
-						onDevice
-							? "This chat runs on your computer: pick a model from This computer."
-							: "Models on your computer run only in chats on that computer.",
-					);
-				if (onDevice) {
-					if (!checked.device_id)
-						throw new Error(
-							"The computer this chat ran on was removed. Move the chat to the cloud to continue.",
-						);
-					executor = "device";
-					deviceId = checked.device_id;
+				const onComputer = localTurnExecutor({
+					local,
+					place: {
+						executionPlace: checked.execution_place,
+						deviceId: checked.device_id,
+					},
+				});
+				if (onComputer) {
+					executor = onComputer.executor;
+					deviceId = onComputer.deviceId;
 				}
 			}
 			// Y² has no machine: its Claude Code turns need a Claude runner box.
@@ -522,6 +519,12 @@ export async function enqueueApiTurn(input: {
 				executor = "node";
 				runsLocally = true;
 			}
+			// The last gate: a local model's turn is never queued for an object,
+			// a box or this process, whatever chose them above.
+			if (local && executor !== "device")
+				throw new Error(
+					"Models on your computer run only in chats on that computer.",
+				);
 			turnId = randomUUID();
 			started = {
 				userId: input.userId,
