@@ -6,6 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpCallResult } from "../../domain/claude-code-mcp";
 import { claudeCodeTurnRevision } from "../../domain/claude-code-route";
 import { edgeSocketMessage } from "../../domain/turn-box-protocol";
+import {
+	isTunnelFrameText,
+	isTunnelTurnPath,
+} from "../../domain/turn-box-tunnel";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import {
@@ -18,6 +22,8 @@ import {
 	relayedClaudeTools,
 } from "../edge/claude-relay";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
+import { routeTurnBoxEdge } from "../edge/turn-box-routes";
+import { createTunnelServer } from "../edge/turn-box-tunnel";
 
 /**
  * A Claude Code turn whose step runs on a turn runner box
@@ -264,8 +270,21 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 					if (!closed) for (const handler of messages) handler(data);
 				}),
 		};
+		// The box's HTTP calls ride this socket too (turn-box-tunnel.ts), answered by the real routes.
+		const tunnel = createTunnelServer(toBox.send, {
+			allowed: isTunnelTurnPath,
+			authorize: async () => true,
+			handle: (request) => {
+				return routeTurnBoxEdge(request, edge.deps);
+			},
+			coalesceMs: 1,
+		});
 		return {
 			send: (data) => {
+				if (isTunnelFrameText(data)) {
+					void tunnel.frame(data);
+					return;
+				}
 				objectMessages.push(data);
 				const parsed = JSON.parse(data) as { t: string; seq?: number };
 				if (isClaudeRelayBoxMessage(parsed as never)) {

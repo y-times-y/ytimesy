@@ -2,9 +2,15 @@ import { modelConversationName } from "../../domain/model-conversation-routing";
 import {
 	presentedTurnBoxToken,
 	type TurnBoxGrant,
+	type TurnBoxIdentity,
 	TurnBoxReplayGuard,
 	verifyTurnBoxGrant,
+	verifyTurnBoxIdentity,
 } from "../../domain/turn-box-grant";
+import {
+	isTunnelTurnPath,
+	TURN_BOX_TUNNEL_LINK_PATHS,
+} from "../../domain/turn-box-tunnel";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
 import { createTurnBoxEdgeOps } from "../adapters/turn-box-edge";
 import { createTurnBoxVmOps } from "../adapters/turn-box-vm-edge";
@@ -17,7 +23,12 @@ import { turnBoxBundleFromR2 } from "./turn-box-bundle";
 import { awsEnrollmentConfig, verifiedInstanceId } from "./turn-box-enroll";
 import { routeTurnBoxEdge, turnBoxEdgeConfig } from "./turn-box-routes";
 import { turnBoxRequestScope } from "./turn-box-scope";
-import { serveTurnBoxSocket, turnBoxWorkerSocketPair } from "./turn-box-socket";
+import {
+	serveTurnBoxLinkSocket,
+	serveTurnBoxSocket,
+	turnBoxWorkerSocketPair,
+} from "./turn-box-socket";
+import type { TunnelServerOptions } from "./turn-box-tunnel";
 
 const replay = new TurnBoxReplayGuard();
 const asRecord = (env: EdgeExecutorEnvironment) =>
@@ -98,8 +109,83 @@ function routeTurnBox(
 		// Every box socket ends HERE, so a turn's progress, renewals and
 		// Claude tool relay never wake the chat's Durable Object.
 		forwardSocket: async (grant) =>
-			acceptTurnBoxSocketHere(grant, ops, claudeCallBoxSide(scope)),
+			acceptTurnBoxSocketHere(
+				grant,
+				ops,
+				claudeCallBoxSide(scope),
+				tunnelOptions(env, {
+					allowed: isTunnelTurnPath,
+					authorize: (headers) =>
+						grantMatches(config.publicKey, grant, headers),
+				}),
+			),
+		// The box's own socket: register and claim as frames, not a request each.
+		forwardLinkSocket: async (identity) =>
+			acceptTurnBoxLinkSocketHere(
+				tunnelOptions(env, {
+					allowed: (pathname) => TURN_BOX_TUNNEL_LINK_PATHS.has(pathname),
+					authorize: (headers) =>
+						identityMatches(config.publicKey, identity, headers),
+				}),
+			),
 	});
+}
+
+/**
+ * A tunnelled call is answered by the same Worker entry an HTTP request
+ * reaches (so its lease, revocation and replay checks are the route's own);
+ * `authorize` only keeps one socket from carrying another turn's or box's
+ * credentials.
+ */
+function tunnelOptions(
+	env: EdgeExecutorEnvironment,
+	own: Pick<TunnelServerOptions, "allowed" | "authorize">,
+): TunnelServerOptions {
+	return {
+		...own,
+		handle: async (request) => routeTurnBoxWorker(request, env),
+		log: (message, detail) => console.warn(message, detail),
+	};
+}
+
+async function grantMatches(
+	publicKey: string,
+	expected: TurnBoxGrant,
+	headers: Headers,
+) {
+	const presented = await verifyTurnBoxGrant(
+		publicKey,
+		presentedTurnBoxToken(headers) ??
+			headers.get("x-api-key") ??
+			headers.get("x-goog-api-key"),
+	);
+	return (
+		!!presented &&
+		presented.turnId === expected.turnId &&
+		presented.leaseId === expected.leaseId &&
+		presented.sessionId === expected.sessionId &&
+		presented.userId === expected.userId &&
+		presented.boxId === expected.boxId
+	);
+}
+
+async function identityMatches(
+	publicKey: string,
+	expected: TurnBoxIdentity,
+	headers: Headers,
+) {
+	const presented = await verifyTurnBoxIdentity(
+		publicKey,
+		presentedTurnBoxToken(headers),
+	);
+	return !!presented && presented.boxId === expected.boxId;
+}
+
+/** A box's own socket, served by this Worker: it carries only register and claim. */
+function acceptTurnBoxLinkSocketHere(tunnel: TunnelServerOptions) {
+	const { client, server } = turnBoxWorkerSocketPair();
+	serveTurnBoxLinkSocket(server, tunnel);
+	return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }
 
 /** The box's progress and renewal socket, served by this Worker from Postgres (never the chat's object). */
@@ -107,6 +193,7 @@ function acceptTurnBoxSocketHere(
 	grant: TurnBoxGrant,
 	ops: ReturnType<typeof createTurnBoxEdgeOps>,
 	relay: ClaudeCallBoxSide,
+	tunnel: TunnelServerOptions,
 ) {
 	const { client, server } = turnBoxWorkerSocketPair();
 	serveTurnBoxSocket(
@@ -121,6 +208,7 @@ function acceptTurnBoxSocketHere(
 		() => ops,
 		(message, detail) => console.warn(message, detail),
 		relay,
+		tunnel,
 	);
 	return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }
