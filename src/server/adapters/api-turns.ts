@@ -1820,7 +1820,7 @@ export async function claimDeviceTurn(
 		 and not exists(select 1 from agent_task_command_receipt f where f.parent_session_id=q.session_id and f.request_id=$4)
 		 order by q.created_at for update skip locked limit 1)
 		 and state='queued'
-		 returning *`,
+		 returning ${BOX_CLAIM_COLUMNS}`,
 		[userId, deviceId, randomUUID(), CONVERSATION_FORK_REQUEST_ID],
 	);
 	return result.rows[0] ?? null;
