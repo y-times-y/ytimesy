@@ -26,8 +26,6 @@ import {
 	isLocalCliProvider,
 	isLocalProvider,
 	isLocalSignInProvider,
-	LOCAL_PROVIDERS,
-	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
 import { claudeCodeInstalled } from "../../../../src/server/jobs/device-claude-code.ts";
 import {
@@ -41,6 +39,7 @@ import {
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import { CHANNELS } from "../channels.ts";
+import { devAddFolder, localModelBaseUrl } from "../dev-hooks.ts";
 import {
 	adoptCodexCliLogin,
 	adoptXaiEnvKey,
@@ -88,16 +87,6 @@ function keychainCipher(): Cipher {
 				? safeStorage.decryptString(Buffer.from(sealed.slice(2), "base64"))
 				: Buffer.from(sealed.slice(2), "base64").toString("utf8"),
 	};
-}
-
-/** A provider's model at another base URL (a local proxy; the end-to-end harness). */
-function modelBaseUrl(env: NodeJS.ProcessEnv) {
-	const value = env.YTIMESY_LOCAL_MODEL_BASE_URL?.trim();
-	if (!value) return undefined;
-	const url = new URL(value);
-	return Object.fromEntries(
-		LOCAL_PROVIDERS.map((provider) => [provider, url.toString()]),
-	) as Partial<Record<LocalProvider, string>>;
 }
 
 export function startLocalChats(input: {
@@ -220,7 +209,9 @@ export function startLocalChats(input: {
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
-			...(modelBaseUrl(env) ? { modelBaseUrl: modelBaseUrl(env) } : {}),
+			...(localModelBaseUrl(env)
+				? { modelBaseUrl: localModelBaseUrl(env) }
+				: {}),
 			...(env.YTIMESY_LOCAL_POLL_MS
 				? { pollMs: Number(env.YTIMESY_LOCAL_POLL_MS) }
 				: {}),
@@ -335,9 +326,10 @@ export function startLocalChats(input: {
 		const window = BrowserWindow.fromWebContents(event.sender);
 		// Development only (scripts/desktop-dev.ts): a driven run has no one to
 		// click the native folder dialog. Never in an installed build.
-		const devFolder = app.isPackaged
-			? undefined
-			: process.env.YTIMESY_DEV_ADD_FOLDER;
+		const devFolder = devAddFolder({
+			packaged: app.isPackaged,
+			env: process.env,
+		});
 		if (devFolder) {
 			const folder = store.addFolder(devFolder);
 			updateRunner();

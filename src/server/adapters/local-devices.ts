@@ -35,6 +35,19 @@ export function deviceSeenRecently(lastSeen: Date | null, now = Date.now()) {
 	);
 }
 
+/** Computers one account may hold at once (pairing is a signed-in page's call). */
+export const MAX_ACTIVE_DEVICES = 20;
+
+export class LocalDeviceLimit extends Error {
+	constructor() {
+		super(
+			`You already have ${MAX_ACTIVE_DEVICES} computers. Remove one in Settings › This computer first.`,
+		);
+		this.name = "LocalDeviceLimit";
+	}
+}
+
+/** Pairs a computer; throws LocalDeviceLimit when the account already holds MAX_ACTIVE_DEVICES. */
 export async function createLocalDevice(input: {
 	readonly userId: string;
 	readonly name: string;
@@ -42,17 +55,20 @@ export async function createLocalDevice(input: {
 	readonly version?: string;
 }) {
 	const id = randomUUID();
-	await database().query(
+	const result = await database().query(
 		`insert into local_device(id,user_id,name,platform,version,last_seen_at)
-		 values($1,$2,$3,$4,$5,now())`,
+		 select $1,$2,$3,$4,$5,now()
+		 where (select count(*) from local_device where user_id=$2 and revoked_at is null) < $6`,
 		[
 			id,
 			input.userId,
 			input.name.slice(0, 120) || "Computer",
 			input.platform?.slice(0, 32) ?? null,
 			input.version?.slice(0, 64) ?? null,
+			MAX_ACTIVE_DEVICES,
 		],
 	);
+	if (!result.rowCount) throw new LocalDeviceLimit();
 	return id;
 }
 

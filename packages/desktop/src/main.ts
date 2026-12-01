@@ -43,6 +43,7 @@ import {
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
 import { crashPlan } from "./crash-recovery.ts";
+import { devSessionCookie } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
@@ -52,6 +53,7 @@ import {
 	appOriginFrom,
 	classifyNavigation,
 	deepLinkTarget,
+	edgeAllowed,
 } from "./navigation.ts";
 import {
 	type Preferences,
@@ -1072,7 +1074,7 @@ void app.whenReady().then(async () => {
 		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
 		report: reportAppEvent,
 		// ytimesy's hosts only (a local server in development and the harness).
-		allowEdge: (origin) => allowedAppOrigin(origin, true),
+		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
 	});
 	if (
@@ -1104,8 +1106,11 @@ void app.whenReady().then(async () => {
 	// the tray icon, and shows when the person opens it.
 	// Development only (scripts/desktop-dev.ts): start signed in on a local
 	// web app. Never in an installed build.
-	const devSession = process.env.YTIMESY_DEV_SESSION_COOKIE;
-	if (!app.isPackaged && devSession)
+	const devSession = devSessionCookie({
+		packaged: app.isPackaged,
+		env: process.env,
+	});
+	if (devSession)
 		await session.defaultSession.cookies.set({
 			url: APP_ORIGIN,
 			name: "better-auth.session_token",

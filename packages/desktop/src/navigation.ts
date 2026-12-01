@@ -36,6 +36,38 @@ export function allowedAppOrigin(origin: string, packaged: boolean) {
 	);
 }
 
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+
+/**
+ * Whether a pairing's edge may run this computer's chats. The edge sends this
+ * computer commands, so it is ytimesy's own host over https; a server on this
+ * computer only when the app itself shows one (development and the harness),
+ * never from a page of the real site (anything listening on a local port
+ * would otherwise do).
+ */
+export function edgeAllowed(
+	edgeOrigin: string,
+	appOrigin: string,
+	packaged: boolean,
+) {
+	let edge: URL;
+	let app: URL;
+	try {
+		edge = new URL(edgeOrigin);
+		app = new URL(appOrigin);
+	} catch {
+		return false;
+	}
+	if (
+		edge.protocol === "https:" &&
+		(edge.hostname === "ytimesy.com" || edge.hostname.endsWith(".ytimesy.com"))
+	)
+		return true;
+	if (edge.protocol !== "http:" && edge.protocol !== "https:") return false;
+	if (!LOOPBACK.includes(edge.hostname)) return false;
+	return !packaged || LOOPBACK.includes(app.hostname);
+}
+
 export type Navigation =
 	/** A ytimesy page: stays in the app. */
 	| "app"
