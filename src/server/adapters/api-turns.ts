@@ -832,7 +832,8 @@ export async function previousTurnMessages(
  * it returns identities only rather than the whole conversation.
  */
 const CLAIM_IDENTITY_COLUMNS =
-	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,'[]'::jsonb as messages,'[]'::jsonb as items";
+	// executor and device_id: a computer's port calls (devicePlacement) check them.
+	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,executor,device_id,'[]'::jsonb as messages,'[]'::jsonb as items";
 
 /**
  * What a turn runner box's claim returns: the turn's identity and its history
