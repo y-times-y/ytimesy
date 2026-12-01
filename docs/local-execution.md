@@ -189,10 +189,10 @@ The ordered plan, rollout stages and checks are in
 [desktop-launch-checklist.md](desktop-launch-checklist.md); in short:
 
 1. Apply `supabase/migrations/20261121200000_local_devices.sql` and
-   `20261130030000_local_device_capabilities.sql` (a nullable column; apply it
-   before the web Worker and edge that read it). The second file shares its
-   14-digit version with main's `20261130030000_background_job.sql`, which
-   `scripts/db-migrate.ts` treats as the same migration: rename it first.
+   `20261130110000_local_device_capabilities.sql` (a nullable column; apply it
+   before the web Worker and edge that read it). It was renamed from
+   `20261130030000_…`, a version main's `background_job` migration already
+   uses (`scripts/db-migrate.ts` keys on the first 14 digits).
 2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
    the web Worker (the Worker signs device identities when pairing).
 3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.

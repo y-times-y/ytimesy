@@ -3,7 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * What a computer reports (supabase/migrations/20261130030000_local_device_capabilities.sql)
+ * What a computer reports (supabase/migrations/20261130110000_local_device_capabilities.sql)
  * on a real Postgres engine (PGlite): the column over the pairing migration,
  * the heartbeat that stores it, and what the owner's list reads back.
  */
@@ -30,7 +30,7 @@ beforeEach(async () => {
 	create role anon; create role authenticated;`);
 	for (const file of [
 		"20261121200000_local_devices.sql",
-		"20261130030000_local_device_capabilities.sql",
+		"20261130110000_local_device_capabilities.sql",
 	])
 		await db.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
 });
