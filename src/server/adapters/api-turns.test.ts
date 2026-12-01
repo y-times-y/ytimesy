@@ -12,6 +12,7 @@ import {
 	previousTurnMessages,
 	readRunningApiTurnIdentity,
 	renewApiTurn,
+	turnKeepsOwnItems,
 } from "./api-turns";
 
 const mocks = vi.hoisted(() => ({
@@ -512,5 +513,15 @@ describe("the running turn's identity (a computer's port calls)", () => {
 		const sql = String(mocks.query.mock.calls.at(-1)?.[0]);
 		expect(sql).toContain("executor");
 		expect(sql).toContain("device_id");
+	});
+});
+
+describe("which turns keep only their own items", () => {
+	it("an object's, a box's and a computer's turn do; the in-process run keeps the whole array", () => {
+		expect(turnKeepsOwnItems("durable-object", false, undefined)).toBe(true);
+		expect(turnKeepsOwnItems("device", false, undefined)).toBe(true);
+		expect(turnKeepsOwnItems("node", false, "durable-object")).toBe(true);
+		expect(turnKeepsOwnItems("node", true, "durable-object")).toBe(false);
+		expect(turnKeepsOwnItems("node", false, undefined)).toBe(false);
 	});
 });
