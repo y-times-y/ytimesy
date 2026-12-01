@@ -152,7 +152,10 @@ const app: ChildProcess = spawn(
 		`--app-url=${origin}`,
 		...(cdp ? [`--remote-debugging-port=${cdp}`] : []),
 	],
-	{ stdio: "inherit", env: process.env },
+	{
+		stdio: "inherit",
+		env: { ...process.env, YTIMESY_DEV_MOCK_KEYCHAIN: "1" },
+	},
 );
 app.on("close", async () => {
 	edge.close();

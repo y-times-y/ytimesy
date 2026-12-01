@@ -23,6 +23,17 @@ export function devAddFolder(input: { packaged: boolean; env: Env }) {
 	return input.env.YTIMESY_DEV_ADD_FOLDER || undefined;
 }
 
+/**
+ * Chromium's mock keychain: a development run never asks macOS for the
+ * Keychain (each rebuilt or reinstalled dev Electron is a new binary, and
+ * "Always Allow" belongs to one binary). Keys are then not protected by the
+ * OS, so never in an installed build.
+ */
+export function devMockKeychain(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_MOCK_KEYCHAIN === "1";
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**

@@ -43,7 +43,7 @@ import {
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
 import { crashPlan } from "./crash-recovery.ts";
-import { devSessionCookie } from "./dev-hooks.ts";
+import { devMockKeychain, devSessionCookie } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
@@ -120,6 +120,9 @@ let quitting = false;
 
 // ---- one app, many windows -------------------------------------------------
 
+// Development only: no macOS Keychain prompts (dev-hooks.ts).
+if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
+	app.commandLine.appendSwitch("use-mock-keychain");
 if (!app.requestSingleInstanceLock()) app.quit();
 
 if (process.defaultApp && process.argv[1])

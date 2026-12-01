@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import {
 	devAddFolder,
+	devMockKeychain,
 	devSessionCookie,
 	localModelBaseUrl,
 } from "./dev-hooks.ts";
@@ -86,4 +87,11 @@ it("pairs only with ytimesy's own edge, and with this computer only when the app
 		edgeAllowed("http://127.0.0.1:8787", "http://localhost:3000", true),
 	).toBe(true);
 	expect(edgeAllowed("http://127.0.0.1:8787", site, false)).toBe(true);
+});
+
+it("uses the mock keychain only in an unpackaged app that asks for it", () => {
+	const env = { YTIMESY_DEV_MOCK_KEYCHAIN: "1" };
+	expect(devMockKeychain({ packaged: true, env })).toBe(false);
+	expect(devMockKeychain({ packaged: false, env })).toBe(true);
+	expect(devMockKeychain({ packaged: false, env: {} })).toBe(false);
 });
