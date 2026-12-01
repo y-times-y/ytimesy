@@ -91,6 +91,8 @@ it("a chat on a computer shows where it runs, and no cloud views", () => {
 	expect(html).toContain('aria-label="Show in Finder"');
 	expect(html).toContain("…");
 	expect(html).not.toContain("Terminal");
+	expect(html).not.toContain("Desktop");
+	expect(html).toContain("<strong>Files</strong>");
 	expect(html).toContain("0 files changed");
 });
 

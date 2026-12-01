@@ -30,7 +30,7 @@ export function WorkspaceOverview({
 }: {
 	/** Where a chat on a computer runs (the card at the top). */
 	place?: ChatPlace;
-	/** The chat runs on a computer: no cloud desktop, terminal or file tree. */
+	/** The chat runs on a computer: no cloud desktop or terminal. */
 	onComputer?: boolean;
 	/** The pointer or focus reached a view's card: it may open next. */
 	onIntent?: (view: ToolsView) => void;
@@ -84,10 +84,7 @@ export function WorkspaceOverview({
 	] as const;
 	const shownCards = onComputer
 		? cards.filter(
-				(card) =>
-					card.view !== "desktop" &&
-					card.view !== "terminal" &&
-					card.view !== "files",
+				(card) => card.view !== "desktop" && card.view !== "terminal",
 			)
 		: cards;
 	return (

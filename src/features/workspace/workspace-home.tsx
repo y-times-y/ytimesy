@@ -339,6 +339,7 @@ import {
 	sidebarRevalidateInterval,
 } from "./live-freshness";
 import { openLiveProgress } from "./live-progress-connection";
+import type { LocalChatFiles } from "./local-chat-files";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
 import {
 	DEFAULT_MEMORY_VIEW,
@@ -1325,6 +1326,28 @@ export function WorkspaceHome({
 		selectedSessionId,
 		chatPlacement.data,
 		chatComputers.data,
+		thisComputer?.deviceId,
+	]);
+	// Files reads the chat's worktree here only in the app on the computer it runs on.
+	const localFiles = useMemo((): LocalChatFiles | undefined => {
+		const local = desktopBridge()?.local;
+		const placed =
+			chatPlacement.data?.place === "device" ? chatPlacement.data : null;
+		if (
+			!chatOnComputer ||
+			!selectedSessionId ||
+			!placed?.folder ||
+			!placed.deviceId ||
+			thisComputer?.deviceId !== placed.deviceId ||
+			!local?.listChatFiles ||
+			!local.readChatFile
+		)
+			return undefined;
+		return { folder: placed.folder, sessionId: selectedSessionId };
+	}, [
+		chatOnComputer,
+		selectedSessionId,
+		chatPlacement.data,
 		thisComputer?.deviceId,
 	]);
 	const gitChanges = useQuery({
@@ -4877,6 +4900,7 @@ export function WorkspaceHome({
 									</section>
 									<div className="inspector-frame">
 										<WorkspaceInspector
+											local={localFiles}
 											onComputer={Boolean(
 												session.listedModelId &&
 													parseLocalRouteId(session.listedModelId),

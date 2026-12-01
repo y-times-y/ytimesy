@@ -10,6 +10,7 @@ import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { DesktopInspector } from "./desktop-inspector";
 import { DiffInspector } from "./diff-inspector";
 import { FilesInspector } from "./files-inspector";
+import type { LocalChatFiles } from "./local-chat-files";
 import type { PullRequestSummary } from "./pull-request-detail-query";
 import type { PullRequestRepository } from "./pull-request-inspector";
 import type { PullRequestChat } from "./pull-request-marks";
@@ -127,9 +128,12 @@ export function WorkspaceInspector({
 	onCanvasFocusChange,
 	onCanvasCompose,
 	onComputer = false,
+	local,
 }: {
-	/** The chat runs on a computer: its cloud machine views (desktop, terminal, file tree) are not offered. */
+	/** The chat runs on a computer: its cloud machine views (desktop, terminal) are not offered. */
 	onComputer?: boolean;
+	/** Set when this window is the computer the chat runs on: Files reads its worktree here. */
+	local?: LocalChatFiles;
 	/** The chat's canvases (canvas.ts), shown in the Canvas tab. */
 	canvases?: readonly CanvasThread[];
 	/** The canvas and revision the Canvas tab shows; the latest when absent. */
@@ -185,9 +189,7 @@ export function WorkspaceInspector({
 	}, [activeView]);
 	const currentView = activeView === "overview" ? null : views[activeView];
 	const offered = (Object.keys(views) as ToolsView[]).filter(
-		(view) =>
-			!onComputer ||
-			(view !== "desktop" && view !== "terminal" && view !== "files"),
+		(view) => !onComputer || (view !== "desktop" && view !== "terminal"),
 	);
 	return (
 		<aside
@@ -294,8 +296,16 @@ export function WorkspaceInspector({
 			</div>
 			{activeView === "overview" ? (
 				overview
+			) : activeView === "files" && onComputer && !local ? (
+				<section className="files-inspector" aria-label="Files">
+					<p className="diff-preview-empty">
+						Open this chat in ytimesy on the computer it runs on to browse its
+						files.
+					</p>
+				</section>
 			) : activeView === "files" ? (
 				<FilesInspector
+					local={local}
 					changes={fileChanges}
 					selectedPath={selectedFilePath}
 					onSelectPath={onSelectFilePath ?? (() => undefined)}
