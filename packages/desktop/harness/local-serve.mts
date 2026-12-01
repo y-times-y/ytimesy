@@ -391,6 +391,9 @@ const appEnv: Record<string, string> = {
 	...(gitEnv as Record<string, string>),
 	YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
 	YTIMESY_LOCAL_POLL_MS: "1000",
+	// The native push / send / pair question has no one to click it here
+	// (unpackaged runs only: an installed app ignores this, dev-hooks.ts).
+	YTIMESY_DEV_AUTO_CONFIRM: "1",
 	ELECTRON_ENABLE_LOGGING: "1",
 	XDG_CONFIG_HOME: path.join(base, "config"),
 	// The run goes through the key it adds, whether or not this machine has

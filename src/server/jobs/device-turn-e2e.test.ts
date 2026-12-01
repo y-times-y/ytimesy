@@ -619,6 +619,35 @@ describe("a local chat's turn on this computer", () => {
 		expect(JSON.stringify(s.edge.row.messages)).not.toContain(value);
 	}, 60_000);
 
+	it("runs the agent's commands in an allow-listed environment: npm, git, node and python work, the app's other variables do not arrive", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "bash",
+					input: {
+						command:
+							'{ git --version; node -p 1+1; npm --version; python3 -c "print(6*7)"; echo "key=[$XAI_API_KEY][$OPENAI_API_KEY]"; echo "git=$GIT_CONFIG_NOSYSTEM"; } > tools.txt 2>&1',
+					},
+				},
+				{ text: "Done." },
+			],
+			env: {
+				XAI_API_KEY: "xai-app-secret",
+				OPENAI_API_KEY: "sk-app-secret",
+				HOME: base,
+			},
+		});
+		expect(await s.run()).toBe("completed");
+		const out = fs.readFileSync(path.join(worktree(), "tools.txt"), "utf8");
+		expect(out).toMatch(/^git version/m);
+		expect(out).toMatch(/^2$/m);
+		expect(out).toMatch(/^\d+\.\d+\.\d+/m);
+		expect(out).toMatch(/^42$/m);
+		expect(out).toContain("key=[][]");
+		// Git's own settings (identity, config) still reach the command.
+		expect(out).toContain("git=1");
+	}, 60_000);
+
 	it("asks before the agent pushes to main from a local chat, and pushes nothing itself", async () => {
 		const remote = path.join(base, "remote.git");
 		execFileSync("git", ["init", "--bare", "--quiet", remote]);

@@ -223,6 +223,12 @@ export type LocalChatsState = {
 		| { readonly status: "failed"; readonly message: string };
 	/** Folders the user picked on this computer; only these may be worked in. */
 	readonly folders: readonly string[];
+	/**
+	 * Picked folders where the user turned the default-branch push guard OFF.
+	 * Absent or not listed: the guard is on (the default). The cloud's
+	 * project setting never decides this. Absent in older apps.
+	 */
+	readonly defaultPushGuardOff?: readonly string[];
 };
 
 export interface LocalChatsBridge {
@@ -250,6 +256,15 @@ export interface LocalChatsBridge {
 	 * keychain. Never sent anywhere. Absent in older apps.
 	 */
 	useLogin?(source: LocalLoginSource): Promise<LocalChatsState>;
+	/**
+	 * Turns the default-branch push guard on (true, the default) or off
+	 * (false) for a picked folder; kept in the app's own store. Absent in
+	 * older apps.
+	 */
+	setDefaultPushGuard?(
+		folder: string,
+		guard: boolean,
+	): Promise<LocalChatsState>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
 	removeFolder(folder: string): Promise<LocalChatsState>;

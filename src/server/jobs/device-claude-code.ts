@@ -10,6 +10,7 @@ import {
 	isClaudeCodeSessionId,
 } from "#/domain/claude-code-stream";
 import { SessionItemId } from "#/domain/ids";
+import { isSafeLocalModelId } from "#/domain/local-route";
 import type { SessionItem } from "#/domain/session-item";
 import { ensureChatWorktree, localTurnCommit } from "./device-workspace";
 import { localGitGuard } from "./local-git-guard";
@@ -32,6 +33,8 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 
 export type ClaudeCodeOnComputer = {
 	readonly allowed: (folder: string) => boolean;
+	/** Folders where the user turned the default-branch push guard off (the app's own choice). */
+	readonly allowDefaultPush?: (folder: string) => boolean;
 	readonly env?: NodeJS.ProcessEnv;
 	/** The CLI (default: `claude` on PATH, or YTIMESY_CLAUDE_BIN). */
 	readonly bin?: string;
@@ -62,6 +65,57 @@ export function claudeCodeBinary(env: NodeJS.ProcessEnv = process.env) {
 	return candidates.find((file) => fs.existsSync(file)) ?? "claude";
 }
 
+export type ClaudeLaunch =
+	| { readonly command: string; readonly args: string[] }
+	| { readonly error: string };
+
+/**
+ * What to start for the Claude Code CLI, never through a shell. On Windows an
+ * .exe starts as it is; an npm .cmd shim is read for the node script it runs
+ * (a .cmd cannot be started without cmd.exe, which would parse the
+ * arguments), and started with its own node.exe or the user's node.
+ */
+export function claudeLaunch(
+	bin: string,
+	args: string[],
+	options: {
+		readonly platform?: NodeJS.Platform;
+		readonly readFile?: (file: string) => string;
+		readonly exists?: (file: string) => boolean;
+	} = {},
+): ClaudeLaunch {
+	if ((options.platform ?? process.platform) !== "win32")
+		return { command: bin, args };
+	if (!/\.(cmd|bat)$/i.test(bin)) return { command: bin, args };
+	const unresolved: ClaudeLaunch = {
+		error: `Claude Code is installed as ${bin}, which ytimesy cannot start safely. Reinstall it with the native installer (claude.com/claude-code), then send again.`,
+	};
+	let shim: string;
+	try {
+		shim = (options.readFile ?? ((file) => fs.readFileSync(file, "utf8")))(bin);
+	} catch {
+		return unresolved;
+	}
+	// The last quoted %dp0% path to a script or program is what the shim runs.
+	const targets = [
+		...shim.matchAll(/"%dp0%\\([^"%]+\.(?:js|mjs|cjs|exe))"/gi),
+	].map((match) => match[1] as string);
+	const target = targets.at(-1);
+	if (!target || /(^|\\)node\.exe$/i.test(target)) return unresolved;
+	const folder = bin.slice(
+		0,
+		Math.max(bin.lastIndexOf("\\"), bin.lastIndexOf("/")),
+	);
+	const full = `${folder}\\${target}`;
+	if (/\.exe$/i.test(target)) return { command: full, args };
+	const ownNode = `${folder}\\node.exe`;
+	const exists = options.exists ?? ((file) => fs.existsSync(file));
+	return {
+		command: exists(ownNode) ? ownNode : "node",
+		args: [full, ...args],
+	};
+}
+
 /** Whether this computer has the Claude Code CLI (`claude --version` runs). */
 export async function claudeCodeInstalled(
 	options: Pick<ClaudeCodeOnComputer, "env" | "bin"> = {},
@@ -69,9 +123,10 @@ export async function claudeCodeInstalled(
 	const env = options.env ?? process.env;
 	const bin = options.bin ?? claudeCodeBinary(env);
 	return new Promise((resolve) => {
-		const child = spawn(bin, ["--version"], {
+		const launch = claudeLaunch(bin, ["--version"]);
+		if ("error" in launch) return resolve(null);
+		const child = spawn(launch.command, launch.args, {
 			env,
-			shell: process.platform === "win32",
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "ignore"],
 		});
@@ -159,6 +214,9 @@ export async function runClaudeCodeOnComputer(
 		return saved === "cancelled" ? "cancelled" : ("failed" as const);
 	};
 
+	// The id reaches a command line on this computer: a plain model name only.
+	if (!isSafeLocalModelId(turn.model_id))
+		return fail("That model name is not one Claude Code can be started with.");
 	const { folder } = (await session.port("devicePlacement", {})) as {
 		folder: string | null;
 	};
@@ -172,6 +230,7 @@ export async function runClaudeCodeOnComputer(
 	const env = {
 		...baseEnv,
 		...(await localGitGuard(path.join(home, ".ytimesy", "git-hooks"), baseEnv)),
+		YTIMESY_ALLOW_DEFAULT_PUSH: options.allowDefaultPush?.(folder) ? "1" : "0",
 	};
 	const resume = readSessionId(baseEnv, turn.session_id);
 	const prompt = claudeCodePrompt(
@@ -193,10 +252,11 @@ export async function runClaudeCodeOnComputer(
 		"bypassPermissions",
 		...(resume ? ["--resume", resume] : []),
 	];
-	const child = spawn(bin, args, {
+	const launch = claudeLaunch(bin, args);
+	if ("error" in launch) return fail(launch.error);
+	const child = spawn(launch.command, launch.args, {
 		cwd: worktree.directory,
 		env,
-		shell: process.platform === "win32",
 		detached: process.platform !== "win32",
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],

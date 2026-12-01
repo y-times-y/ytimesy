@@ -1,0 +1,98 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, it, vi } from "vitest";
+import {
+	confirmHandoff,
+	confirmPair,
+	confirmPush,
+	type MessageBox,
+} from "./confirm.ts";
+import { devAutoConfirm } from "./dev-hooks.ts";
+
+const answer = (response: number) =>
+	vi.fn<MessageBox>(async () => ({ response }));
+const sha = "a".repeat(40);
+
+it("asks before pushing, names the commit, repository and branch, and defaults to Cancel", async () => {
+	const show = answer(1);
+	const ok = await confirmPush({
+		show,
+		autoAccept: false,
+		request: { owner: "acme", name: "app", branch: "fix-1", newId: sha },
+	});
+	expect(ok).toBe(true);
+	const options = show.mock.calls[0]?.[0];
+	expect(options?.buttons).toEqual(["Cancel", "Push"]);
+	expect(options?.defaultId).toBe(0);
+	expect(options?.cancelId).toBe(0);
+	const text = `${options?.message} ${options?.detail}`;
+	expect(text).toContain("acme/app");
+	expect(text).toContain("fix-1");
+	expect(text).toContain("aaaaaaa");
+});
+
+it("does nothing when the person cancels or closes the dialog", async () => {
+	for (const response of [0, -1])
+		expect(
+			await confirmPush({
+				show: answer(response),
+				autoAccept: false,
+				request: { owner: "a", name: "b", branch: "c", newId: sha },
+			}),
+		).toBe(false);
+});
+
+it("names what a hand-off uploads, including files and a new public repository", async () => {
+	const show = answer(1);
+	await confirmHandoff({
+		show,
+		autoAccept: false,
+		request: {
+			session: { tool: "claude", id: "0123456789abcdef" },
+			choices: {
+				pushUntracked: true,
+				allowPublic: true,
+				createRepository: "me/new-repo",
+			},
+		},
+	});
+	const text = JSON.stringify(show.mock.calls[0]?.[0]);
+	expect(text).toContain("claude");
+	expect(text).toContain("untracked");
+	expect(text).toContain("me/new-repo");
+	expect(text).toContain("public");
+	expect(show.mock.calls[0]?.[0].buttons[0]).toBe("Cancel");
+});
+
+it("names the site a computer pairs with", async () => {
+	const show = answer(1);
+	await confirmPair({
+		show,
+		autoAccept: false,
+		edge: "https://edge.ytimesy.com",
+	});
+	expect(JSON.stringify(show.mock.calls[0]?.[0])).toContain("edge.ytimesy.com");
+});
+
+it("auto-accepts without a dialog only when told to", async () => {
+	const show = answer(0);
+	expect(
+		await confirmPair({ show, autoAccept: true, edge: "https://ytimesy.com" }),
+	).toBe(true);
+	expect(show).not.toHaveBeenCalled();
+});
+
+it("auto-accepts only in an unpackaged app that asks for it", () => {
+	const env = { YTIMESY_DEV_AUTO_CONFIRM: "1" };
+	expect(devAutoConfirm({ packaged: true, env })).toBe(false);
+	expect(devAutoConfirm({ packaged: false, env })).toBe(true);
+	expect(devAutoConfirm({ packaged: false, env: {} })).toBe(false);
+});
+
+it("puts every bridge call that moves data or code behind the confirmation", () => {
+	const dir = path.dirname(new URL(import.meta.url).pathname);
+	const read = (file: string) => fs.readFileSync(path.join(dir, file), "utf8");
+	expect(read("local/host.ts")).toMatch(/confirmPush\(/);
+	expect(read("local/host.ts")).toMatch(/confirmPair\(/);
+	expect(read("main.ts")).toMatch(/confirmHandoff\(/);
+});

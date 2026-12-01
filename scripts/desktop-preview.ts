@@ -1134,6 +1134,8 @@ const app = await _electron.launch({
 		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
 		YTIMESY_LOCAL_POLL_MS: "1000",
 		YTIMESY_DEV_MOCK_KEYCHAIN: "1",
+		// The native push / send / pair question has no one to click it here.
+		YTIMESY_DEV_AUTO_CONFIRM: "1",
 	},
 	// A busy machine (several previews at once) starts Electron slowly.
 	timeout: 240_000,

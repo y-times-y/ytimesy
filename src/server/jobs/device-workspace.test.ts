@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+	deviceApiTurnWorkspace,
 	ensureChatWorktree,
 	LOCAL_COMMIT_FALLBACK,
 	localTurnCommit,
@@ -137,4 +138,43 @@ it("pushes an approved commit with the user's git, and only while main is where 
 	expect(
 		(await pushApprovedLocally(cwd, { ...request, name: "other" }, env)).detail,
 	).toContain("no remote on this computer points at acme/other");
+});
+
+it("refuses a picked folder inside a larger repository and names its top folder", async () => {
+	const { cwd, env } = computer("");
+	const inner = path.join(cwd, "packages", "web");
+	fs.mkdirSync(inner, { recursive: true });
+	const session = "abcdef12-0000-4000-8000-000000000001";
+	await expect(ensureChatWorktree(inner, session, env)).rejects.toThrow(
+		`Pick the top folder of the repository: ${cwd}`,
+	);
+	// The top folder itself still works.
+	await expect(ensureChatWorktree(cwd, session, env)).resolves.toBeTruthy();
+});
+
+it("decides the default-branch push guard from this computer's own choice, never the edge's", async () => {
+	const { cwd, env } = computer("");
+	const variables = new Map<string, string>();
+	const workspace = (allowDefaultPush?: (folder: string) => boolean) =>
+		deviceApiTurnWorkspace({
+			session: {
+				port: async () => ({ folder: cwd, allowDefaultBranchPush: true }),
+			} as never,
+			allowed: () => true,
+			env,
+			variables: { set: (name, value) => variables.set(name, value) },
+			...(allowDefaultPush ? { allowDefaultPush } : {}),
+		})(
+			{} as never,
+			{ id: "abcdef12-0000-4000-8000-000000000002" } as never,
+			new AbortController().signal,
+		);
+	// The edge says "allow"; this computer never said so: guard on.
+	await workspace()();
+	expect(variables.get("YTIMESY_ALLOW_DEFAULT_PUSH")).toBe("0");
+	await workspace(() => false)();
+	expect(variables.get("YTIMESY_ALLOW_DEFAULT_PUSH")).toBe("0");
+	// The user turned the guard off for this folder in the app.
+	await workspace((folder) => folder === cwd)();
+	expect(variables.get("YTIMESY_ALLOW_DEFAULT_PUSH")).toBe("1");
 });

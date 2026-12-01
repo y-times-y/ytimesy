@@ -11,6 +11,7 @@ import type {
 	CommandOutput,
 	WorkspaceMachines,
 } from "../services/workspace-machines";
+import { localAgentEnv } from "./local-agent-env";
 import { localGitGuard } from "./local-git-guard";
 import { LOCAL_TMUX_SHIM } from "./local-tmux-shim";
 
@@ -295,7 +296,8 @@ export async function localCommandEnvironment(input: {
 	readonly shimDirectory?: string;
 	readonly platform?: NodeJS.Platform;
 }): Promise<NodeJS.ProcessEnv> {
-	const env = { ...(input.env ?? process.env) };
+	// An allow-list, not the app's whole environment (local-agent-env.ts).
+	const env = localAgentEnv(input.env ?? process.env, input.platform);
 	const windows = (input.platform ?? process.platform) === "win32";
 	// Windows keeps the user's folder in USERPROFILE (Git Bash sets HOME itself).
 	const home =
@@ -337,8 +339,9 @@ export async function localCommandEnvironment(input: {
 	// name started elsewhere (another tool, an earlier login with other
 	// settings) would give the agent's long commands its environment, not
 	// this computer's chat's.
-	const tmuxFolder = path.join(home, ".ytimesy", "tmux-server");
+	const tmuxFolder = tmuxServerFolder(home);
 	await fs.promises.mkdir(tmuxFolder, { recursive: true, mode: 0o700 });
+	await assertPrivateFolder(tmuxFolder);
 	env.TMUX_TMPDIR = tmuxFolder;
 	delete env.TMUX;
 	if (!windows && env.YTIMESY_FORCE_TMUX_SHIM !== "1" && (await has("tmux")))
@@ -350,6 +353,47 @@ export async function localCommandEnvironment(input: {
 	if (windows) env.YTIMESY_TMUX_PY = shim;
 	prependPath(env, directory, windows);
 	return env;
+}
+
+/**
+ * tmux keeps its socket at <TMUX_TMPDIR>/tmux-<uid>/<name>, and a unix
+ * socket path must stay under the OS limit (104 bytes on macOS, 108 on
+ * Linux). Past it the connection fails and the agent's bash tool answers
+ * "interrupted" while the turn reports completed. Kept a little under.
+ */
+export const TMUX_SOCKET_PATH_LIMIT = 100;
+
+/**
+ * ytimesy's private tmux folder: under the user's home, or, when that would
+ * make the socket path too long (macOS' per-user temporary folders, a deep
+ * profile), a short one in /tmp.
+ */
+export function tmuxServerFolder(
+	home: string,
+	uid: number = process.getuid?.() ?? 0,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const preferred = path.join(home, ".ytimesy", "tmux-server");
+	if (platform === "win32") return preferred;
+	const socket = path.join(preferred, `tmux-${uid}`, COMMAND_TMUX_SOCKET);
+	return socket.length <= TMUX_SOCKET_PATH_LIMIT
+		? preferred
+		: path.posix.join("/tmp", `ytimesy-${uid}`);
+}
+
+/** A shared folder like /tmp/ytimesy-<uid> must be ours alone: not a link, ours, mode 700. */
+async function assertPrivateFolder(folder: string) {
+	if (process.platform === "win32") return;
+	const info = await fs.promises.lstat(folder);
+	const uid = process.getuid?.();
+	if (
+		!info.isDirectory() ||
+		(uid !== undefined && info.uid !== uid) ||
+		(info.mode & 0o077) !== 0
+	)
+		throw new DeviceWorkspaceFailure(
+			`${folder} is not a private folder of this user. Remove it, then send again.`,
+		);
 }
 
 async function writeIfChanged(file: string, content: string) {
@@ -501,6 +545,15 @@ export function localWorkspaceMachines(
 				return null;
 			}
 		},
+		// The language, debugger and browser tools install npm packages into a
+		// private folder of a cloud machine (flock, timeout, /tmp): never on the
+		// user's computer. The model reads the reason and uses read_file or bash.
+		runCapability: async () => ({
+			exitCode: 1,
+			stdout: "",
+			stderr:
+				"This tool installs packages from npm, so it runs only on a cloud machine, not on your computer. Use read_file or bash here.",
+		}),
 		// This computer is always "running" while the app runs.
 		ensureRunning: async (workspace) => workspace,
 		isRunning: async () => true,
