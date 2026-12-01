@@ -34,6 +34,12 @@ type Saved = {
 	};
 	keys: Partial<Record<LocalProvider, string>>;
 	folders: string[];
+	/**
+	 * Picked folders where the user turned the default-branch push guard OFF.
+	 * Absent from this list means the guard is on (the default); the cloud
+	 * has no say.
+	 */
+	unguardedFolders?: string[];
 	/** A plan's own models (the ChatGPT plan's catalog); not secret. */
 	planModels?: Partial<Record<LocalProvider, LocalPlanModel[]>>;
 };
@@ -68,6 +74,13 @@ export class LocalChatsStore {
 				folders: (value.folders ?? []).filter(
 					(folder): folder is string => typeof folder === "string",
 				),
+				...(Array.isArray(value.unguardedFolders)
+					? {
+							unguardedFolders: value.unguardedFolders.filter(
+								(folder): folder is string => typeof folder === "string",
+							),
+						}
+					: {}),
 				...(value.planModels ? { planModels: value.planModels } : {}),
 			};
 		} catch {
@@ -184,11 +197,33 @@ export class LocalChatsStore {
 
 	removeFolder(folder: string) {
 		this.saved.folders = this.saved.folders.filter((item) => item !== folder);
+		this.saved.unguardedFolders = this.saved.unguardedFolders?.filter(
+			(item) => item !== folder,
+		);
 		this.write();
 	}
 
 	folders() {
 		return [...this.saved.folders];
+	}
+
+	/** Turns the default-branch push guard on (the default) or off for a picked folder. */
+	setDefaultPushGuard(folder: string, guard: boolean) {
+		const resolved = path.resolve(folder);
+		if (!this.saved.folders.includes(resolved))
+			throw new Error("That folder was not picked on this computer.");
+		const others = (this.saved.unguardedFolders ?? []).filter(
+			(item) => item !== resolved,
+		);
+		this.saved.unguardedFolders = guard ? others : [...others, resolved];
+		this.write();
+	}
+
+	/** Picked folders where the guard is off; every other folder has it on. */
+	unguardedFolders() {
+		return this.saved.folders.filter((folder) =>
+			(this.saved.unguardedFolders ?? []).includes(folder),
+		);
 	}
 
 	/** Whether a chat's folder (from the cloud) is one picked on this computer. */
@@ -214,6 +249,9 @@ export class LocalChatsStore {
 				Boolean(this.saved.keys[provider]),
 			),
 			folders: this.folders(),
+			...(this.unguardedFolders().length
+				? { defaultPushGuardOff: this.unguardedFolders() }
+				: {}),
 			...(this.saved.planModels ? { planModels: this.saved.planModels } : {}),
 		};
 	}

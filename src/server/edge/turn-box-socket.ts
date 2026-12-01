@@ -11,7 +11,8 @@ import {
 	pumpClaudeCalls,
 	recordClaudeBoxMessage,
 } from "./claude-relay";
-import type { TurnBoxEdgeOps } from "./turn-box-routes";
+import { grantDeviceId, type TurnBoxEdgeOps } from "./turn-box-routes";
+import { createDeviceCheck, type DeviceCheck } from "./turn-box-runner-check";
 import {
 	createTunnelServer,
 	type TunnelServerOptions,
@@ -66,6 +67,8 @@ export function serveTurnBoxSocket(
 	const tunnelled = tunnel
 		? createTunnelServer((text) => socket.send(text), tunnel)
 		: undefined;
+	// A revoked device's turn stops here too, asked once per few seconds.
+	const deviceCheck = createDeviceCheck();
 	let pumping = false;
 	let lastActivityAt = Date.now();
 	let chain: Promise<void> = Promise.resolve();
@@ -95,6 +98,7 @@ export function serveTurnBoxSocket(
 					opsFor(),
 					Date.now(),
 					relay,
+					deviceCheck,
 				);
 				if (claude) lastActivityAt = Date.now();
 				// The box's first Claude message: from now on the turn's calls
@@ -178,7 +182,7 @@ export type TurnBoxSocketOps = Pick<
 	TurnBoxEdgeOps,
 	"loadOwned" | "renew" | "progress" | "cancelRequested" | "boxActive"
 > &
-	Pick<TurnBoxEdgeOps, "loadOwnedIdentity">;
+	Pick<TurnBoxEdgeOps, "loadOwnedIdentity" | "deviceActive">;
 
 /** The reply for one message from the box; `close` when it is malformed. */
 export async function answerTurnBoxSocketMessage(
@@ -187,6 +191,8 @@ export async function answerTurnBoxSocketMessage(
 	ops: TurnBoxSocketOps,
 	now = Date.now(),
 	relay?: ClaudeCallBoxSide,
+	/** Remembers a device's answer for a few seconds (one per socket). */
+	deviceCheck?: DeviceCheck,
 ): Promise<{
 	reply: TurnBoxEdgeSocketMessage[];
 	close: boolean;
@@ -214,6 +220,15 @@ export async function answerTurnBoxSocketMessage(
 	const turn = await (ops.loadOwnedIdentity ?? ops.loadOwned)(grant);
 	if (!turn) return { reply: [{ t: "lease-lost" }], close: false };
 	const seq = parsed.data.seq;
+	// A revoked or removed computer's running turn ends within seconds.
+	const deviceId = grantDeviceId(attachment.boxId);
+	const deviceOk = async () => {
+		if (!deviceId) return true;
+		const load = () => ops.deviceActive(attachment.userId, deviceId);
+		return deviceCheck
+			? deviceCheck(`${attachment.userId}:${deviceId}`, now, load)
+			: load();
+	};
 	// Claude relay messages go to Postgres (claude-relay.ts).
 	if (isClaudeRelayBoxMessage(parsed.data)) {
 		if (relay)
@@ -226,8 +241,9 @@ export async function answerTurnBoxSocketMessage(
 	}
 	if (parsed.data.t !== "renew" && parsed.data.t !== "progress")
 		return { reply: [], close: false };
+	if (!(await deviceOk())) return { reply: [{ t: "lease-lost" }], close: true };
 	if (parsed.data.t === "renew") {
-		if (!(await ops.boxActive(attachment.boxId)))
+		if (!deviceId && !(await ops.boxActive(attachment.boxId)))
 			return { reply: [{ t: "lease-lost" }], close: true };
 		if (!(await ops.renew(turn)))
 			return { reply: [await lost(turn)], close: false };

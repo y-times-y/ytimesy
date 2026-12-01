@@ -39,7 +39,12 @@ import {
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import { CHANNELS } from "../channels.ts";
-import { devAddFolder, localModelBaseUrl } from "../dev-hooks.ts";
+import { confirmPair, confirmPush } from "../confirm.ts";
+import {
+	devAddFolder,
+	devAutoConfirm,
+	localModelBaseUrl,
+} from "../dev-hooks.ts";
 import {
 	adoptCodexCliLogin,
 	adoptXaiEnvKey,
@@ -187,6 +192,7 @@ export function startLocalChats(input: {
 			type: "update",
 			keys: store.keys(),
 			folders: store.folders(),
+			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilitiesFromState(state()),
 		} satisfies RunnerWorkerCommand);
 		broadcast();
@@ -205,6 +211,7 @@ export function startLocalChats(input: {
 			identity: device.identity,
 			keys: store.keys(),
 			folders: store.folders(),
+			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilitiesFromState(state()),
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
@@ -275,6 +282,17 @@ export function startLocalChats(input: {
 		});
 	};
 
+	/** The native question (main process): a page cannot click it. */
+	const confirmWith = (event: IpcMainInvokeEvent) => ({
+		autoAccept: devAutoConfirm({ packaged: app.isPackaged, env: process.env }),
+		show: ((options) => {
+			const window = BrowserWindow.fromWebContents(event.sender);
+			return window
+				? dialog.showMessageBox(window, options)
+				: dialog.showMessageBox(options);
+		}) as Parameters<typeof confirmPush>[0]["show"],
+	});
+
 	const handle = <T>(
 		channel: string,
 		run: (event: IpcMainInvokeEvent, value: unknown) => Promise<T> | T,
@@ -285,7 +303,7 @@ export function startLocalChats(input: {
 		});
 
 	handle(CHANNELS.localStatus, () => state());
-	handle(CHANNELS.localPair, (_event, value) => {
+	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;
 		let edge: string;
 		try {
@@ -295,6 +313,8 @@ export function startLocalChats(input: {
 		}
 		if (!input.allowEdge(edge))
 			throw new Error("This computer pairs only with ytimesy.");
+		if (!(await confirmPair({ ...confirmWith(event), edge })))
+			throw new Error("Pairing was cancelled.");
 		store.pair(pairing);
 		unpairedNote = undefined;
 		startRunner();
@@ -353,7 +373,21 @@ export function startLocalChats(input: {
 		updateRunner();
 		return state();
 	});
-	handle(CHANNELS.localPushApproved, async (_event, value) => {
+	// The default-branch push guard is on unless the user turns it off here.
+	handle(CHANNELS.localSetDefaultPushGuard, (_event, value) => {
+		const { folder, guard } = (value ?? {}) as {
+			folder?: unknown;
+			guard?: unknown;
+		};
+		if (typeof folder !== "string" || typeof guard !== "boolean")
+			throw new Error("Invalid folder.");
+		if (!store.allows(folder))
+			throw new Error("This computer did not pick that folder.");
+		store.setDefaultPushGuard(folder, guard);
+		updateRunner();
+		return state();
+	});
+	handle(CHANNELS.localPushApproved, async (event, value) => {
 		const input = (value ?? {}) as Record<string, unknown>;
 		const text = (key: string) =>
 			typeof input[key] === "string" ? (input[key] as string) : "";
@@ -375,6 +409,8 @@ export function startLocalChats(input: {
 			throw new Error("Invalid push.");
 		if (!store.allows(text("folder")))
 			throw new Error("This computer did not pick that folder.");
+		if (!(await confirmPush({ ...confirmWith(event), request })))
+			throw new Error("The push was cancelled.");
 		return pushApprovedLocally(text("folder"), request);
 	});
 	handle(CHANNELS.localPushBranch, async (_event, value) => {

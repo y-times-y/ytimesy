@@ -119,6 +119,19 @@ export function localRouteId(provider: LocalProvider, modelId: string) {
 	return `local/${provider}/${encodeURIComponent(modelId)}`;
 }
 
+/**
+ * Whether a model id may reach a command line on the user's computer: no
+ * whitespace, quotes or shell operators. Real model ids are letters, digits
+ * and . _ - / : ~ @ +.
+ */
+export function isSafeLocalModelId(modelId: string) {
+	return (
+		modelId.length > 0 &&
+		modelId.length <= 512 &&
+		!UNSAFE_MODEL_ID.test(modelId)
+	);
+}
+
 export function parseLocalRouteId(
 	value: string,
 ): { provider: LocalProvider; modelId: string } | null {
@@ -129,11 +142,7 @@ export function parseLocalRouteId(
 		// A model id reaches a command line on the user's computer (Claude Code
 		// is started through cmd.exe on Windows): no whitespace, quotes or shell
 		// operators. Real model ids are letters, digits and . _ - / : ~ @ +.
-		return modelId.length > 0 &&
-			modelId.length <= 512 &&
-			!UNSAFE_MODEL_ID.test(modelId)
-			? { provider: match[1], modelId }
-			: null;
+		return isSafeLocalModelId(modelId) ? { provider: match[1], modelId } : null;
 	} catch {
 		return null;
 	}

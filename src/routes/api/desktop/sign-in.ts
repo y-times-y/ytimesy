@@ -11,8 +11,11 @@ export const Route = createFileRoute("/api/desktop/sign-in")({
 	server: {
 		handlers: {
 			GET: ({ request }) =>
-				startDesktopSignIn(request, serverConfig().APP_URL, (input) =>
-					auth().api.signInSocial(input),
+				startDesktopSignIn(
+					request,
+					serverConfig().APP_URL,
+					(input) => auth().api.signInSocial(input),
+					serverConfig().BETTER_AUTH_SECRET,
 				),
 		},
 	},

@@ -65,6 +65,17 @@ export function chatWorktreePlace(repository: string, sessionId: string) {
 	};
 }
 
+function sameDirectory(a: string, b: string) {
+	const real = (value: string) => {
+		try {
+			return fs.realpathSync(value);
+		} catch {
+			return path.resolve(value);
+		}
+	};
+	return real(a) === real(b);
+}
+
 /** The chat's worktree, made on its first turn (from the repository's HEAD). */
 export async function ensureChatWorktree(
 	folder: string,
@@ -85,6 +96,12 @@ export async function ensureChatWorktree(
 			`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
 		);
 	}
+	// A folder inside a larger repository would hand the agent the whole
+	// repository and put the worktree beside its top folder.
+	if (!sameDirectory(folder, repository))
+		throw new LocalFolderRefused(
+			`Pick the top folder of the repository: ${repository}`,
+		);
 	const place = chatWorktreePlace(repository, sessionId);
 	if (fs.existsSync(path.join(place.directory, ".git")))
 		return { repository, ...place };
@@ -262,6 +279,12 @@ export function deviceApiTurnWorkspace(input: {
 	readonly env?: NodeJS.ProcessEnv;
 	/** Settings for the agent's commands (deviceSecretMemory). */
 	readonly variables?: { set(name: string, value: string): void };
+	/**
+	 * Whether the user turned the default-branch push guard OFF for this
+	 * folder in the app. The edge's project setting decides nothing here: a
+	 * compromised edge must not be able to switch the guard off.
+	 */
+	readonly allowDefaultPush?: (folder: string) => boolean;
 }): typeof deferredApiTurnWorkspace {
 	return (machines: WorkspaceMachines, owner, signal) => {
 		let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -269,17 +292,16 @@ export function deviceApiTurnWorkspace(input: {
 			signal.throwIfAborted();
 			const placement = (await input.session.port("devicePlacement", {})) as {
 				folder: string | null;
-				allowDefaultBranchPush?: boolean;
 			};
-			input.variables?.set(
-				"YTIMESY_ALLOW_DEFAULT_PUSH",
-				placement.allowDefaultBranchPush ? "1" : "0",
-			);
 			const folder = placement.folder;
 			if (!folder || !input.allowed(folder))
 				throw new LocalFolderRefused(
 					"This computer did not pick this chat's folder. Start local chats from the desktop app on this computer.",
 				);
+			input.variables?.set(
+				"YTIMESY_ALLOW_DEFAULT_PUSH",
+				input.allowDefaultPush?.(folder) ? "1" : "0",
+			);
 			const directory = await helperCheckout(folder, owner, input.env);
 			const worktree = directory
 				? { directory }

@@ -32,17 +32,69 @@ type Pending = {
 	readonly returnTo: string;
 };
 
-export function pendingCookieValue(pending: Pending) {
-	return encodeURIComponent(JSON.stringify(pending));
+const encoder = new TextEncoder();
+
+const base64url = (bytes: ArrayBuffer | Uint8Array) =>
+	Buffer.from(
+		bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+	).toString("base64url");
+
+const hmacKey = (secret: string, usage: "sign" | "verify") =>
+	crypto.subtle.importKey(
+		"raw",
+		encoder.encode(`ytimesy-desktop-sign-in-pending.v1:${secret}`),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		[usage],
+	);
+
+/**
+ * The cookie's value: the pending sign-in and its expiry, signed with the
+ * auth secret (HMAC-SHA-256), so a cookie set by another tab, a sibling
+ * subdomain or a script cannot swap in a different challenge or port.
+ */
+export async function pendingCookieValue(
+	pending: Pending,
+	secret: string,
+	now = Date.now(),
+) {
+	const payload = base64url(
+		encoder.encode(
+			JSON.stringify({ ...pending, exp: now + DESKTOP_SIGN_IN_WINDOW_MS }),
+		),
+	);
+	const signature = await crypto.subtle.sign(
+		"HMAC",
+		await hmacKey(secret, "sign"),
+		encoder.encode(payload),
+	);
+	return `${payload}.${base64url(signature)}`;
 }
 
-/** The pending sign-in from a request's cookies, or null when absent or altered. */
-export function readPendingCookie(cookieHeader: string | null): Pending | null {
+/** The pending sign-in from a request's cookies, or null when absent, unsigned, altered or expired. */
+export async function readPendingCookie(
+	cookieHeader: string | null,
+	secret: string,
+	now = Date.now(),
+): Promise<Pending | null> {
 	for (const part of (cookieHeader ?? "").split(";")) {
 		const [name, ...rest] = part.trim().split("=");
 		if (name !== PENDING_COOKIE) continue;
 		try {
-			const value = JSON.parse(decodeURIComponent(rest.join("="))) as Pending;
+			const [payload, signature, extra] = rest.join("=").split(".");
+			if (!payload || !signature || extra !== undefined) return null;
+			// verify() compares in constant time.
+			const valid = await crypto.subtle.verify(
+				"HMAC",
+				await hmacKey(secret, "verify"),
+				Buffer.from(signature, "base64url"),
+				encoder.encode(payload),
+			);
+			if (!valid) return null;
+			const value = JSON.parse(
+				Buffer.from(payload, "base64url").toString("utf8"),
+			) as Pending & { exp?: number };
+			if (typeof value.exp !== "number" || value.exp < now) return null;
 			const port = loopbackPort(value?.port);
 			if (!isDesktopSignInToken(value?.challenge) || !port) return null;
 			return {
@@ -104,6 +156,7 @@ export async function startDesktopSignIn(
 	request: Request,
 	appUrl: string,
 	signInSocial: SocialStarter,
+	secret: string,
 ): Promise<Response> {
 	const asked = parseStartQuery(new URL(request.url));
 	if (!asked)
@@ -140,7 +193,7 @@ export async function startDesktopSignIn(
 		"Set-Cookie",
 		pendingCookie(
 			appUrl,
-			pendingCookieValue(asked.pending),
+			await pendingCookieValue(asked.pending, secret),
 			DESKTOP_SIGN_IN_WINDOW_MS / 1000,
 		),
 	);
@@ -197,7 +250,10 @@ export function desktopSignIn(): BetterAuthPlugin {
 					metadata: { isAction: false },
 				},
 				async (c) => {
-					const pending = readPendingCookie(c.headers?.get("cookie") ?? null);
+					const pending = await readPendingCookie(
+						c.headers?.get("cookie") ?? null,
+						c.context.secret,
+					);
 					if (!pending)
 						return messagePage(
 							400,
