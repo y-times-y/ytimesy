@@ -89,3 +89,22 @@ the object.
   y-squared-crew.ts beyond their headers. Read before Stage A.
 - Deploys: boxes restart on approval; a box program change must stay compatible with
   the previous edge for one deploy (accept both transports).
+
+## Update 2026-11-30: crew and user hub are Postgres tables
+
+The Super agent's crew (`YSquaredCrew`, one per project, 2,100 to 2,800 GB-s a day) and the
+user hub (`UserHub`, one per user, 230 to 750 GB-s a day) no longer hold state or sockets.
+Both classes stay as empty shells (the infra guard refuses deleting a class).
+
+- Crew: tables `ysq_*` (migration `20261130040000`). Every operation is one Postgres
+  transaction under `pg_advisory_xact_lock('ysq:<project>')` (y-squared-crew-pg.ts), so the
+  single writer is the lock. The old alarm is `ysq_wake_state.alarm_at`: a note that is due
+  at once runs the wake in its own request, everything else (held-busy rechecks, retries,
+  heartbeats, schedules) runs from the edge's minute cron (`runDueCrews`, which keeps
+  looking every 5 s for 25 s).
+- Hub: tables `user_hub_state`, `user_hub_chat`, `user_hub_signal`, `user_usage_month`.
+  `seq` grows by one per change; a tab's socket (`/api/user/live`, served by the web Worker,
+  user-hub-viewer.ts) sends the whole map on connect and polls the user's seq (3 s while a
+  chat runs, 15 s when none does), sending only rows newer than the last seq.
+- Lost with the objects: the crew's old per-thread rows (the sidebar fill, `reconcile`,
+  rebuilds them) and the month's usage so far (the budget is measure-only).
