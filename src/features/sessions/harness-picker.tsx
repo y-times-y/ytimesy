@@ -783,7 +783,7 @@ export function HarnessPicker({
 							)}
 						</section>
 					</div>
-					<ModelPickerUsage windows={usageWindows} />
+					{localView ? null : <ModelPickerUsage windows={usageWindows} />}
 					{shownDetail ? (
 						<ModelDetailCard
 							spec={shownDetail}
@@ -994,19 +994,24 @@ export function LocalModels({
 	return (
 		<>
 			<div className="model-section-head">
-				<h3>{name}</h3>
+				<h3 className="inline-flex items-center gap-1.5">
+					<Laptop size={13} strokeWidth={1.5} aria-hidden="true" />
+					{name}
+				</h3>
 			</div>
 			{models.length === 0 ? (
 				<p className="model-picker-status">No models match.</p>
 			) : null}
-			{groupLocalModels(models).map((group) => (
+			{groupLocalModels(models).map((group, _index, groups) => (
 				<div key={group.provider} data-local-source={group.provider}>
-					<p
-						className="model-browser-caption"
-						title="Runs on this computer, in a folder you pick. Never used for training."
-					>
-						{group.source}
-					</p>
+					{groups.length > 1 ? (
+						<p
+							className="model-browser-caption"
+							title="Runs on this computer, in a folder you pick. Never used for training."
+						>
+							{group.source}
+						</p>
+					) : null}
 					<div className="model-picker-list">
 						{group.models.map((model) => {
 							const spec = {

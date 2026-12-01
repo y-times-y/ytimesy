@@ -48,6 +48,9 @@ export function ModelProviderLogo({
 	provider: string;
 	size?: number;
 }) {
+	// A login on the computer shows its vendor's mark, not a generic one.
+	if (provider === "claude-code") provider = "anthropic";
+	if (provider === "codex") provider = "openai";
 	if (provider === "anthropic") return <ClaudeMark size={size} />;
 	if (provider === "custom") return <Server size={size} aria-hidden="true" />;
 	if (provider === "x-ai") return <XaiMark size={size} />;
