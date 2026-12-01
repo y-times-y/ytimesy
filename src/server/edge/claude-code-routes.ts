@@ -86,25 +86,70 @@ export function isClaudeCodeEdgePath(path: string) {
 }
 
 /**
+ * What the Claude Code routes need from the process that serves them: the
+ * edge Worker (Hyperdrive scopes, the chat's Durable Object) or the Node
+ * origin (its process pool, the Worker over HTTP).
+ */
+export interface ClaudeCodeEdgeHost {
+	/** Configuration (GIT_PROXY_SECRET) as a record. */
+	readonly config: Record<string, unknown>;
+	/** Runs one database call in its own scope. */
+	scope<T>(run: () => Promise<T>): Promise<T>;
+	/** The chat's object, for a turn whose step runs there. */
+	chat(grant: ClaudeCodeGrant): { fetch(request: Request): Promise<Response> };
+	/** The run's output feed socket (ends in the chat's object); absent: not served here. */
+	feed?(grant: ClaudeCodeGrant, request: Request): Promise<Response>;
+}
+
+/**
  * The VM's Claude Code traffic: model requests through the proxy, and
  * ytimesy's MCP tools, which the chat's Durable Object (the one running the
  * turn) answers. Off unless YTIMESY_CLAUDE_SUBSCRIPTION_ENABLED=1.
  */
-export async function routeClaudeCodeEdge(
+export function routeClaudeCodeEdge(
 	request: Request,
 	env: EdgeExecutorEnvironment,
 	/** Keeps the plan usage write alive after the response is returned. */
 	waitUntil?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
+	const chat = (grant: ClaudeCodeGrant) =>
+		env.MODEL_CONVERSATIONS.getByName(
+			modelConversationName(grant),
+			durableObjectLocation(),
+		);
+	return routeClaudeCodeHost(
+		request,
+		{
+			config: env as unknown as Record<string, unknown>,
+			scope: (run) =>
+				withDatabaseScope(env.HYPERDRIVE.connectionString, run, null),
+			chat,
+			feed: (grant, feedRequest) =>
+				chat(grant).fetch(
+					new Request(`https://chat.internal${CLAUDE_CODE_FEED_PATH}`, {
+						headers: feedRequest.headers,
+					}),
+				),
+		},
+		waitUntil,
+	);
+}
+
+export async function routeClaudeCodeHost(
+	request: Request,
+	host: ClaudeCodeEdgeHost,
+	waitUntil?: (promise: Promise<unknown>) => void,
+): Promise<Response> {
 	if (!claudeSubscriptionEnabled()) return new Response(null, { status: 404 });
-	const secrets = claudeCodeSecrets.safeParse(env);
+	const secrets = claudeCodeSecrets.safeParse(host.config);
 	if (!secrets.success) return new Response(null, { status: 503 });
 	const secret = secrets.data.GIT_PROXY_SECRET;
 	const path = new URL(request.url).pathname;
 	// The run's output feed: a WebSocket to the same chat object, with the
 	// same grant as its MCP requests (claude-feed.ts).
 	if (path === CLAUDE_CODE_FEED_PATH) {
-		if (!claudeFeedEnabled()) return new Response(null, { status: 404 });
+		if (!claudeFeedEnabled() || !host.feed)
+			return new Response(null, { status: 404 });
 		if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
 			return new Response(null, { status: 426 });
 		const grant = await verifyClaudeCodeGrant(
@@ -112,14 +157,7 @@ export async function routeClaudeCodeEdge(
 			presentedFeedGrant(request.headers),
 		);
 		if (!grant) return new Response(null, { status: 401 });
-		return env.MODEL_CONVERSATIONS.getByName(
-			modelConversationName(grant),
-			durableObjectLocation(),
-		).fetch(
-			new Request(`https://chat.internal${CLAUDE_CODE_FEED_PATH}`, {
-				headers: request.headers,
-			}),
-		);
+		return host.feed(grant, request);
 	}
 	if (path === CLAUDE_CODE_MCP_PATH) {
 		const grant = await verifyClaudeCodeGrant(
@@ -130,8 +168,7 @@ export async function routeClaudeCodeEdge(
 		// A turn on a box: this request holds the call, the box runs it. The
 		// chat's Durable Object is not involved (claude-relay.ts).
 		if (relaysToBox(grant)) {
-			const scope = <T>(run: () => Promise<T>) =>
-				withDatabaseScope(env.HYPERDRIVE.connectionString, run, null);
+			const scope = host.scope.bind(host);
 			return answerRelayedClaudeCodeMcp(
 				request,
 				claudeCallHold(scope),
@@ -143,41 +180,23 @@ export async function routeClaudeCodeEdge(
 					}),
 			);
 		}
-		return forwardClaudeCodeMcp(
-			request,
-			env.MODEL_CONVERSATIONS.getByName(
-				modelConversationName(grant),
-				durableObjectLocation(),
-			),
-		);
+		return forwardClaudeCodeMcp(request, host.chat(grant));
 	}
-	const connection = env.HYPERDRIVE.connectionString;
 	return proxyClaudeCode(request, {
 		secret,
-		authorize: (grant) =>
-			withDatabaseScope(
-				connection,
-				() => authorizeClaudeCodeProxy(grant),
-				null,
-			),
+		authorize: (grant) => host.scope(() => authorizeClaudeCodeProxy(grant)),
 		onUpstream: (grant, outcome) =>
-			withDatabaseScope(
-				connection,
-				() => recordClaudeCodeUpstream(grant.userId, outcome),
-				null,
-			),
+			host.scope(() => recordClaudeCodeUpstream(grant.userId, outcome)),
 		onUsage: waitUntil
 			? (grant, usage) => {
 					if (!shouldWritePlanUsage(grant.userId, usage.status, usage.readAt))
 						return;
 					waitUntil(
-						withDatabaseScope(
-							connection,
-							() => recordClaudePlanUsage(grant.userId, usage),
-							null,
-						).catch(() => {
-							console.warn("Claude plan usage was not recorded.");
-						}),
+						host
+							.scope(() => recordClaudePlanUsage(grant.userId, usage))
+							.catch(() => {
+								console.warn("Claude plan usage was not recorded.");
+							}),
 					);
 				}
 			: undefined,
