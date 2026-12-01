@@ -9,6 +9,8 @@ interface SessionControlsProps {
 	/** Models this computer runs (the desktop app): the picker's "This computer". */
 	localModels?: readonly LocalPickerModel[];
 	localName?: string;
+	/** The chat runs on a computer: the picker lists only its models. */
+	localOnly?: boolean;
 	contextIndicator?: ReactNode;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
@@ -55,6 +57,7 @@ export function SessionControls({
 	withoutClaudeCode,
 	localModels,
 	localName,
+	localOnly,
 	agentSessionId,
 }: SessionControlsProps) {
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -97,6 +100,7 @@ export function SessionControls({
 					withoutClaudeCode={withoutClaudeCode}
 					localModels={localModels}
 					localName={localName}
+					localOnly={localOnly}
 					agentSessionId={agentSessionId}
 					reasoningId={reasoningId}
 					onReasoningIdChange={onReasoningIdChange}

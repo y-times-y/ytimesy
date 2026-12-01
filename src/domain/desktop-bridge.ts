@@ -163,6 +163,9 @@ export type DevicePairing = {
 };
 
 /** This computer's side of local chats, as the page shows it (never a key or an identity). */
+/** A login found on this computer that "Use it" can take into the keychain. */
+export type LocalLoginSource = "codex-cli" | "xai-env";
+
 export type LocalChatsState = {
 	readonly paired: boolean;
 	readonly deviceId: string | null;
@@ -176,6 +179,20 @@ export type LocalChatsState = {
 	readonly providers: readonly LocalProvider[];
 	/** The Claude Code CLI found on this computer (its version), if any. */
 	readonly claudeCode?: string | null;
+	/** CLIs and keys found here: presence and versions only, no token. */
+	readonly logins?: {
+		readonly codexCli: {
+			readonly version: string | null;
+			readonly login: boolean;
+		};
+		readonly grokCli: {
+			readonly version: string | null;
+			readonly login: boolean;
+		};
+		readonly xaiEnvKey: boolean;
+	};
+	/** Providers whose login was found here and is not in use yet. */
+	readonly detected?: readonly LocalProvider[];
 	/**
 	 * Git on this computer (its version), or null when the app found none:
 	 * local chats need it (each chat works in a git worktree). Absent in
@@ -227,6 +244,11 @@ export interface LocalChatsBridge {
 	codexSignOut?(): Promise<LocalChatsState>;
 	/** Looks again for the Claude Code CLI (and, in newer apps, Git) on this computer. */
 	checkClaudeCode?(): Promise<LocalChatsState>;
+	/**
+	 * Uses a login found on this computer: reads it now, keeps it in the
+	 * keychain. Never sent anywhere. Absent in older apps.
+	 */
+	useLogin?(source: LocalLoginSource): Promise<LocalChatsState>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
 	removeFolder(folder: string): Promise<LocalChatsState>;
