@@ -497,7 +497,14 @@ export class TurnBoxEdgeClient {
  * every endpoint after the claim is the same.
  */
 export class DeviceEdgeClient {
-	constructor(private readonly options: ClientOptions) {}
+	/** The edge's address, shared with every turn this computer claims (its session needs one). */
+	private readonly endpoints: EdgeEndpoints;
+
+	constructor(private readonly options: ClientOptions) {
+		this.endpoints =
+			options.endpoints ??
+			new EdgeEndpoints(options.originUrls ?? [], options.edgeUrl);
+	}
 
 	private call(path: string, body: unknown, headers = {}) {
 		return (this.options.fetch ?? fetch)(
@@ -547,7 +554,11 @@ export class DeviceEdgeClient {
 		if (!response.ok)
 			throw new Error(`Device turn claim failed (${response.status}).`);
 		const claimed = claimResponse.parse(await response.json());
-		return new TurnBoxTurnSession(this.options, claimed.turn, claimed.grant);
+		return new TurnBoxTurnSession(
+			{ ...this.options, endpoints: this.endpoints },
+			claimed.turn,
+			claimed.grant,
+		);
 	}
 }
 
