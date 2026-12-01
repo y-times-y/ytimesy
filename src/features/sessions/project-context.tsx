@@ -19,6 +19,7 @@ export function ProjectContext({
 	currentBranch,
 	branchless = false,
 	children,
+	onComputer = false,
 }: {
 	projects: Project[];
 	selectedProject?: Project;
@@ -39,6 +40,12 @@ export function ProjectContext({
 	branchless?: boolean;
 	/** More chips for the end of the row (Where it runs). */
 	children?: ReactNode;
+	/**
+	 * The new chat runs on a computer: its project is a folder there, so the
+	 * cloud repository and branch pickers (and the cloud setup status) are not
+	 * offered; the row is "Where it runs" and the folder.
+	 */
+	onComputer?: boolean;
 }) {
 	return (
 		<div
@@ -46,7 +53,7 @@ export function ProjectContext({
 			// No project yet: the picker's pill sits alone, centered over the composer.
 			data-empty={(!selectedProject && projects.length === 0) || undefined}
 		>
-			{projectLocked ? null : (
+			{projectLocked || onComputer ? null : (
 				<ProjectPicker
 					projects={projects}
 					selectedProject={selectedProject}
@@ -55,7 +62,7 @@ export function ProjectContext({
 					onOpenChange={onProjectPickerOpenChange}
 				/>
 			)}
-			{branchless ? null : (
+			{branchless || onComputer ? null : (
 				<BaseBranchPicker
 					project={selectedProject}
 					value={baseBranch}
@@ -65,7 +72,7 @@ export function ProjectContext({
 				/>
 			)}
 			{/* Rerun setup lives in Settings > Environment, not in every chat. */}
-			{selectedProject && (
+			{selectedProject && !onComputer && (
 				<WorkspaceStatus
 					projectId={selectedProject.id}
 					repairModel={repairModel}
