@@ -20,6 +20,8 @@ export const CHANNELS = {
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localRevealChat: "ytimesy:local-reveal-chat",
+	localListChatFiles: "ytimesy:local-list-chat-files",
+	localReadChatFile: "ytimesy:local-read-chat-file",
 	localPushApproved: "ytimesy:local-push-approved",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
