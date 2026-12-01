@@ -101,3 +101,18 @@
 .local-pair .settings-row-actions {
 	margin-top: 0;
 }
+
+/* A long folder path or computer name shortens with an ellipsis instead of
+   pushing the page wider than the Settings dialog. */
+.local-setup,
+.local-steps,
+.local-setup .settings-group,
+.local-setup .settings-row {
+	min-width: 0;
+}
+.local-setup .settings-row-main {
+	flex: 1 1 auto;
+}
+.local-setup .settings-row-text {
+	flex: 1 1 0;
+}
