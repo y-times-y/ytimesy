@@ -546,7 +546,8 @@ if (values.ui) {
 		expiresAt: paired ? Date.now() + 86_400_000 : null,
 		runner: paired ? "running" : "off",
 		running: 0,
-		providers: paired ? ["claude-code"] : [],
+		providers: paired ? ["claude-code", "codex", "anthropic"] : [],
+		planModels: { codex: [{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol" }] },
 		claudeCode: "2.1.321 (Claude Code)",
 		logins: {
 			codexCli: { version: "0.161.0", login: true },
@@ -631,6 +632,8 @@ if (values.ui) {
 		paired: true,
 		dismissPrivacy: true,
 		act: async (page) => {
+			await page.keyboard.press("Control+Shift+O");
+			await page.getByPlaceholder("What would you like to work on?").waitFor();
 			const where = page.locator("[data-kind=where-it-runs]");
 			await where.waitFor({ timeout: 15_000 });
 			await where.getByRole("button").first().click();

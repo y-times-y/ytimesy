@@ -42,7 +42,7 @@ export function foundLoginRows(
 		if (logins.xaiEnvKey)
 			rows.push({
 				key: "xai-env",
-				title: "Grok (xAI key)",
+				title: "xAI key (environment)",
 				status: "An xAI key is set on this computer.",
 				use: "xai-env",
 			});
