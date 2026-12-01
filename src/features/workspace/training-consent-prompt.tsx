@@ -50,8 +50,7 @@ export function TrainingChoice(props: {
 				</label>
 				{desktop ? (
 					<span className="text-muted-foreground">
-						Cloud chats only.{" "}
-						<TrainingLearnMore />
+						Cloud chats only. <TrainingLearnMore />
 					</span>
 				) : (
 					<>
