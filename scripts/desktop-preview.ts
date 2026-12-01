@@ -441,6 +441,7 @@ server = await startWorker(
 		.join("\n"),
 );
 console.log(`Web app: ${origin}`);
+if (process.env.PREVIEW_DEBUG) console.log(`COOKIE ${cookie}`);
 
 if (values["sign-in-check"]) {
 	// The app's real loopback and exchange against this Worker's real start,
@@ -529,7 +530,7 @@ if (values.ui) {
 	const probe = await browser.newPage();
 	const userAgent = `${await probe.evaluate(() => navigator.userAgent)} ytimesy-desktop/0.1.0`;
 	await probe.close();
-	const state = (paired: boolean) => ({
+	const state = (paired: boolean, patch: Record<string, unknown> = {}) => ({
 		paired,
 		deviceId: paired ? "5b1f6c1e-2c53-4a8e-9b6d-0d5d7f3a1c11" : null,
 		expiresAt: paired ? Date.now() + 86_400_000 : null,
@@ -547,14 +548,18 @@ if (values.ui) {
 		git: "2.45.2",
 		keychain: "system",
 		folders: paired ? ["/Users/me/code/site"] : [],
+		...patch,
 	});
-	const bridge = (paired: boolean) => `window.ytimesyDesktop = {
+	const bridge = (
+		paired: boolean,
+		patch: Record<string, unknown> = {},
+	) => `window.ytimesyDesktop = {
 		version: 1, platform: "darwin", appVersion: "0.1.0",
 		listLocalSessions: async () => ({ sessions: [] }),
 		planHandoff: async () => ({}), runHandoff: async () => ({}), cancelHandoff: async () => ({}),
 		onHandoffProgress: () => () => {}, onAppEvent: () => () => {}, focusWindow() {},
 		signIn: async () => {},
-		local: { status: async () => (${JSON.stringify(state(paired))}), onStatus: () => () => {},
+		local: { status: async () => (${JSON.stringify(state(paired, patch))}), onStatus: () => () => {},
 			pair: async () => {}, unpair: async () => {}, setKey: async () => {},
 			addFolder: async () => {}, removeFolder: async () => {}, checkClaudeCode: async () => {}, useLogin: async () => {} },
 	};`;
@@ -567,6 +572,10 @@ if (values.ui) {
 		opts: {
 			signedIn: boolean;
 			paired?: boolean;
+			/** A taller window, to see a whole page. */
+			tall?: boolean;
+			/** Overrides for the desktop's reported local state. */
+			patch?: Record<string, unknown>;
 			path?: string;
 			dismissPrivacy?: boolean;
 			/** A key to press before the picture. */
@@ -575,13 +584,18 @@ if (values.ui) {
 			act?: (page: Page) => Promise<void>;
 		},
 	) => {
-		for (const [label, viewport] of sizes) {
+		if (process.env.PREVIEW_ONLY && !name.includes(process.env.PREVIEW_ONLY))
+			return;
+		for (const [label, base] of sizes) {
+			const viewport = opts.tall
+				? { width: base.width, height: base.height + 420 }
+				: base;
 			const context = await browser.newContext({ viewport, userAgent });
 			if (opts.signedIn)
 				await context.addCookies([
 					{ name: "better-auth.session_token", value: cookie, url: origin },
 				]);
-			await context.addInitScript(bridge(opts.paired ?? false));
+			await context.addInitScript(bridge(opts.paired ?? false, opts.patch));
 			const page = await context.newPage();
 			await page.goto(`${origin}${opts.path ?? "/"}`);
 			await delay(opts.signedIn ? 6000 : 3000);
@@ -600,6 +614,17 @@ if (values.ui) {
 			await context.close();
 		}
 	};
+	// A cold Worker answers the first signed-in page too late: warm it up.
+	{
+		const warm = await browser.newContext({ userAgent });
+		await warm.addCookies([
+			{ name: "better-auth.session_token", value: cookie, url: origin },
+		]);
+		const page = await warm.newPage();
+		await page.goto(`${origin}/?settings=computer`);
+		await delay(8000);
+		await warm.close();
+	}
 	await shoot("welcome", { signedIn: false });
 	await shoot("home-privacy", { signedIn: true });
 	await shoot("home-first-run", { signedIn: true, dismissPrivacy: true });
@@ -613,6 +638,78 @@ if (values.ui) {
 		paired: true,
 		path: "/?settings=computer",
 		dismissPrivacy: true,
+	});
+	// Settings › This computer, one state at a time.
+	const nothing = {
+		providers: [],
+		claudeCode: null,
+		logins: {
+			codexCli: { version: null, login: false },
+			grokCli: { version: null, login: false },
+			xaiEnvKey: false,
+		},
+		folders: [],
+	};
+	// The mock bridge reports a paired computer; the server must know it too, or
+	// Settings treats the pairing as stale and shows it off.
+	const { database: previewDatabase } = await import(
+		"../src/server/adapters/database"
+	);
+	const previewOwner = (
+		await previewDatabase().query<{ userId: string }>(
+			`select "userId" from auth_session limit 1`,
+		)
+	).rows[0]?.userId;
+	if (previewOwner)
+		await previewDatabase().query(
+			`insert into local_device(id,user_id,name,platform,last_seen_at,capabilities)
+			 values ('5b1f6c1e-2c53-4a8e-9b6d-0d5d7f3a1c11',$1,'My Mac','darwin',now(),'{}'::jsonb)
+			 on conflict (id) do nothing`,
+			[previewOwner],
+		);
+	const computer = (name: string, paired: boolean, patch: object) =>
+		shoot(`computer-${name}`, {
+			tall: true,
+			act: async (page) => {
+				await page.locator(".local-footer").scrollIntoViewIfNeeded();
+			},
+			signedIn: true,
+			paired,
+			patch: patch as Record<string, unknown>,
+			path: "/?settings=computer",
+			dismissPrivacy: true,
+		});
+	await computer("off", false, {});
+	await computer("on-nothing", true, nothing);
+	await computer("on-claude-folder", true, {
+		...nothing,
+		providers: ["claude-code"],
+		claudeCode: "2.1.321 (Claude Code)",
+		folders: ["/Users/me/code/site"],
+	});
+	await computer("long-path", true, {
+		...nothing,
+		providers: ["claude-code"],
+		claudeCode: "2.1.321 (Claude Code)",
+		folders: [
+			"/Users/het/Documents/Projects/client-work/2026/very-long-folder-name-for-the-marketing-site-redesign",
+			"/Users/me/code/api",
+		],
+	});
+	await computer("codex-found", true, {
+		...nothing,
+		logins: {
+			...nothing.logins,
+			codexCli: { version: "0.161.0", login: true },
+		},
+	});
+	await computer("grok-env-and-cli", true, {
+		...nothing,
+		logins: {
+			codexCli: { version: null, login: false },
+			grokCli: { version: "1.0.46", login: true },
+			xaiEnvKey: false,
+		},
 	});
 	await shoot("new-chat", {
 		signedIn: true,
