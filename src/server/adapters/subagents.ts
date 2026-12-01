@@ -15,11 +15,7 @@ import {
 	descendantAgentSessionMetadata,
 } from "./agent-sessions";
 import { database } from "./database";
-import {
-	foldTailSetSql,
-	sessionItemsColumn,
-	sessionItemsSql,
-} from "./session-items-sql";
+import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
 
 /** Records the role and budget of a child the agent tool just created. */
 export async function saveSubagentSpec(
@@ -200,7 +196,7 @@ export async function addSessionRequestUsage(
 		const saved = await database().query(
 			`with turns as (update api_turn set updated_at=now() where session_id=$1 and state='running'
 			 and exists(select 1 from agent_session where id=$1 and ${sessionItemsSql()} = $3::jsonb) returning id)
-			 update agent_session set ${foldTailSetSql()}items=$2::jsonb, updated_at=now()
+			 update agent_session set items=$2::jsonb, updated_at=now()
 			 where id=$1 and ${sessionItemsSql()} = $3::jsonb and (select count(*) from turns)>=0`,
 			[sessionId, JSON.stringify(next), JSON.stringify(items)],
 		);

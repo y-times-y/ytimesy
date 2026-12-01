@@ -51,10 +51,9 @@ async function run(sql: string, values?: unknown[]) {
 beforeEach(async () => {
 	vi.spyOn(console, "info").mockImplementation(() => {});
 	vi.spyOn(console, "warn").mockImplementation(() => {});
-	vi.stubEnv("YTIMESY_TRANSCRIPT_TAIL", "all");
 	db = new PGlite();
 	await db.exec(`
-	 create table public.agent_session(id uuid primary key, user_id text, harness text, parent_session_id uuid, task_access text, task_state text, turn_status text, items jsonb not null default '[]', updated_at timestamptz default now());
+	 create table public.agent_session(id uuid primary key, waiting_on text, user_id text, harness text, parent_session_id uuid, task_access text, task_state text, turn_status text, items jsonb not null default '[]', updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid not null,user_id text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,executor text not null default 'node',run_attempts int not null default 0,connection_id uuid,connection_revision text,base_turn_id uuid,base_version text,base_count int,failover jsonb,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now());
 	 create table agent_task_command_receipt(parent_session_id uuid, request_id text);`);
 	await db.exec(
@@ -65,6 +64,8 @@ beforeEach(async () => {
 		"20261105100000_agent_session_items_rev.sql",
 		"20261129240000_agent_session_items_tail.sql",
 		"20261130010000_agent_session_items_tail_enabled.sql",
+		"20261130050000_transcript_rows_source.sql",
+		"20261130060000_api_turn_message_rows.sql",
 	])
 		await db.exec(migration(name));
 	holder.query.mockImplementation(run);
@@ -223,20 +224,17 @@ it("progress, checkpoint and finalize write the turn's own items from the explic
 
 	const state = async () =>
 		(
-			await db.query<{
-				n: number;
-				tail: { id: string }[] | null;
-				tail_from: string | null;
-			}>(
-				"select octet_length(items::text) as n, items_tail as tail, items_tail_from as tail_from from agent_session where id=$1",
+			await db.query<{ n: number; rows: string[] }>(
+				`select octet_length(items::text) as n,
+				 (select array_agg(item_id order by position) from agent_session_item where session_id=$1 and position >= jsonb_array_length(items)) as rows
+				 from agent_session where id=$1`,
 				[chat],
 			)
 		).rows[0];
 	let now = await state();
-	// The chat's own column is not rewritten: only the tail grows.
+	// The chat's own column is not rewritten: only the rows after it grow.
 	expect(now.n).toBe(columnBefore);
-	expect(now.tail_from).toBe("request");
-	expect(now.tail?.map((entry) => entry.id)).toEqual(["request", "r1", "r2"]);
+	expect(now.rows).toEqual(["r1", "r2"]);
 
 	// A checkpoint: messages relative to the tail the box was sent.
 	const offset = MESSAGES - TURN_BOX_CLAUDE_MESSAGE_TAIL;
@@ -256,7 +254,7 @@ it("progress, checkpoint and finalize write the turn's own items from the explic
 	expect(now.n).toBe(columnBefore);
 	const saved = (
 		await db.query<{ messages: { content: string }[] }>(
-			"select messages from api_turn where id=$1",
+			"select api_turn_effective_messages(t) as messages from api_turn t where id=$1",
 			[turnId],
 		)
 	).rows[0].messages;
@@ -265,7 +263,7 @@ it("progress, checkpoint and finalize write the turn's own items from the explic
 	expect(saved[offset - 1].content).toBe(`m${offset - 1}`);
 	expect(saved.at(-1)?.content).toBe("done");
 
-	// Finalize folds the tail into the chat once and clears it.
+	// Finalize writes the last rows; the chat's array stays as it was.
 	const settled = await finalizeApiTurn(
 		boxWriteTurn(identity, third),
 		"completed",
@@ -274,21 +272,17 @@ it("progress, checkpoint and finalize write the turn's own items from the explic
 		offset,
 	);
 	expect(settled).toBe("completed");
-	const final = await db.query<{
-		ids: string[];
-		tail: unknown;
-		count: number;
-	}>(
-		`select (select jsonb_agg(e->>'id') from (select e from jsonb_array_elements(items) e order by 1 offset ${CHAT_ITEMS - 1}) x) as ids,
-		 items_tail as tail, jsonb_array_length(items) as count from agent_session where id=$1`,
+	const final = await db.query<{ count: number; effective: number }>(
+		`select octet_length(items::text) as count,
+		 jsonb_array_length(agent_session_effective_items(s)) as effective from agent_session s where id=$1`,
 		[chat],
 	);
-	expect(final.rows[0].tail).toBeNull();
+	expect(final.rows[0].count).toBe(columnBefore);
 	// The chat's 2,000 earlier items, then the turn's four.
-	expect(final.rows[0].count).toBe(CHAT_ITEMS + 4);
+	expect(final.rows[0].effective).toBe(CHAT_ITEMS + 4);
 	const savedAfter = (
 		await db.query<{ n: number }>(
-			"select jsonb_array_length(messages) as n from api_turn where id=$1",
+			"select api_turn_message_count(t) as n from api_turn t where id=$1",
 			[turnId],
 		)
 	).rows[0].n;
