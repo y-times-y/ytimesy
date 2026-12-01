@@ -10,6 +10,7 @@ import {
 	inheritedSubscriptionSettings,
 	noteBudgetHeldTurn,
 	previousTurnMessages,
+	readRunningApiTurnIdentity,
 	renewApiTurn,
 } from "./api-turns";
 
@@ -493,4 +494,14 @@ it("a budget notice that matched no row (turn started, notice present) reports n
 			"m",
 		),
 	).toBe(false);
+});
+
+describe("the running turn's identity (a computer's port calls)", () => {
+	it("carries executor and device_id: devicePlacement checks both", async () => {
+		mocks.query.mockResolvedValueOnce({ rows: [] });
+		await readRunningApiTurnIdentity("turn", "lease");
+		const sql = String(mocks.query.mock.calls.at(-1)?.[0]);
+		expect(sql).toContain("executor");
+		expect(sql).toContain("device_id");
+	});
 });

@@ -41,6 +41,9 @@ else {
 	await mkdir(join(root, ".ytimesy"), { recursive: true });
 	await writeFile(keyFile, JSON.stringify(keys), { mode: 0o600 });
 }
+// The usage windows the web app checks on every send; .env may predate them.
+process.env.YTIMESY_USER_5H_MICRO_USD ??= "100000000";
+process.env.YTIMESY_USER_WEEKLY_MICRO_USD ??= "500000000";
 Object.assign(process.env, {
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
