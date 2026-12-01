@@ -6,6 +6,7 @@
  *   node --import tsx scripts/infra.ts deploy cloudflare --stage development
  *   node --import tsx scripts/infra.ts plan   aws        --stage production
  *   node --import tsx scripts/infra.ts deploy aws        --stage production --confirm-production
+ *   node --import tsx scripts/infra.ts plan   aws-origin --stage production
  *
  * Every deploy plans first and applies only a plan that removes, replaces,
  * orphans or unbinds nothing (scripts/infra-plan-guard.ts), on top of the
@@ -35,6 +36,9 @@ const STACKS = {
 	aws: { file: "aws.run.ts", stages: ["production"] },
 	// The workspace host fleet, its own stack: nothing in it is adopted.
 	"aws-hosts": { file: "aws-hosts.run.ts", stages: ["production"] },
+	// The AWS origin (Node processes behind a Cloudflare Tunnel): its own
+	// stack, nothing in it is adopted, docs/aws-origin-runbook.md.
+	"aws-origin": { file: "origin.run.ts", stages: ["production"] },
 	cloudflare: {
 		file: "cloudflare.run.ts",
 		stages: ["development", "production"],
@@ -52,10 +56,12 @@ const value = (name: string) => {
 
 if (command !== "plan" && command !== "deploy" && command !== "bootstrap-state")
 	throw new Error(
-		"Usage: scripts/infra.ts plan|deploy aws|aws-hosts|cloudflare --stage development|production",
+		"Usage: scripts/infra.ts plan|deploy aws|aws-hosts|aws-origin|cloudflare --stage development|production",
 	);
 if (!(stackName in STACKS))
-	throw new Error(`Unknown stack ${stackName}; use aws, aws-hosts or cloudflare.`);
+	throw new Error(
+		`Unknown stack ${stackName}; use aws, aws-hosts, aws-origin or cloudflare.`,
+	);
 const stack = STACKS[stackName as StackName];
 const stage = value("--stage") as Stage | undefined;
 if (!stage || !(stack.stages as readonly string[]).includes(stage))
@@ -114,7 +120,11 @@ async function stackEnvironment(): Promise<Record<string, string>> {
 		);
 	env.CLOUDFLARE_API_TOKEN = token;
 	env.CLOUDFLARE_ACCOUNT_ID = accounts[0].id;
-	if (stackName === "aws" || stackName === "aws-hosts") {
+	if (
+		stackName === "aws" ||
+		stackName === "aws-hosts" ||
+		stackName === "aws-origin"
+	) {
 		if (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY)
 			throw new Error(
 				"AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are not set.",

@@ -1,0 +1,99 @@
+/**
+ * The environment the AWS origin runs with (scripts/publish-origin.ts writes
+ * it to SSM Parameter Store, one SecureString per variable, under
+ * /ytimesy/origin/env/): the production env file the deploy already reads
+ * from the PRODUCTION_ENV_FILE account secret, with
+ *
+ * - deploy-only credentials left out (the origin never needs them);
+ * - DATABASE_URL taken only from YTIMESY_ORIGIN_SET_DATABASE_URL (the origin
+ *   uses the Supabase session pooler, not the Hyperdrive one the Workers
+ *   use), and DATABASE_SSL_CA from the SUPABASE_CA_CERT secret;
+ * - any other value overridden by a YTIMESY_ORIGIN_SET_<NAME> variable.
+ *
+ * Names and sizes are reported; a value is never printed.
+ */
+import { parseProductionEnvSecret } from "./production-env-secret";
+
+/** SSM standard tier stores a value of up to 4 KB. */
+export const SSM_STANDARD_VALUE_BYTES = 4096;
+
+/** Variables the origin must have; publishing refuses without them. */
+export const ORIGIN_REQUIRED_VARIABLES = [
+	"DATABASE_URL",
+	"DATABASE_SSL_CA",
+	"YTIMESY_EDGE_URL",
+	"ORIGIN_SHIM_SECRET",
+	"YTIMESY_ORIGIN_SHIM_URL",
+	"YTIMESY_ORIGIN_SIGNING_SECRET",
+] as const;
+
+/** Deploy-time credentials and names the origin takes from elsewhere. */
+const NOT_FOR_THE_ORIGIN =
+	/^(CLOUDFLARE_(DEPLOY|API)_TOKEN|AWS_[A-Z_]+|SUPABASE_ACCESS_TOKEN|DATABASE_URL|YTIMESY_GO_LIVE)$/;
+
+export const ORIGIN_OVERRIDE_PREFIX = "YTIMESY_ORIGIN_SET_";
+
+/** A production env file value (quoted values keep their escapes) as the plain string. */
+export function plainValue(raw: string): string {
+	if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"'))
+		return raw
+			.slice(1, -1)
+			.replace(/\\(["\\n])/g, (_, character: string) =>
+				character === "n" ? "\n" : character,
+			);
+	return raw;
+}
+
+export type OriginEnvironment = {
+	/** NAME to value, in name order. */
+	readonly variables: ReadonlyMap<string, string>;
+	/** Why it cannot be published; empty when it can. */
+	readonly problems: readonly string[];
+};
+
+export function originEnvironment(input: {
+	readonly productionEnvFile: string;
+	readonly supabaseCaCertificate: string | undefined;
+	readonly processEnv: Readonly<Record<string, string | undefined>>;
+}): OriginEnvironment {
+	const variables = new Map<string, string>();
+	for (const [name, raw] of parseProductionEnvSecret(input.productionEnvFile))
+		if (!NOT_FOR_THE_ORIGIN.test(name)) variables.set(name, plainValue(raw));
+	if (input.supabaseCaCertificate)
+		variables.set("DATABASE_SSL_CA", input.supabaseCaCertificate);
+	for (const [name, value] of Object.entries(input.processEnv)) {
+		if (!name.startsWith(ORIGIN_OVERRIDE_PREFIX) || !value) continue;
+		variables.set(name.slice(ORIGIN_OVERRIDE_PREFIX.length), value);
+	}
+	const problems: string[] = [];
+	for (const [name, value] of variables) {
+		if (!/^[A-Z][A-Z0-9_]*$/.test(name))
+			problems.push(`${name} is not a usable variable name.`);
+		else if (Buffer.byteLength(value) > SSM_STANDARD_VALUE_BYTES)
+			problems.push(
+				`${name} is ${Buffer.byteLength(value)} bytes; a standard-tier SSM parameter holds ${SSM_STANDARD_VALUE_BYTES}.`,
+			);
+	}
+	for (const name of ORIGIN_REQUIRED_VARIABLES)
+		if (!variables.get(name)) problems.push(`${name} is not set.`);
+	const url = variables.get("DATABASE_URL");
+	if (url && !/sslmode=verify-full/.test(url))
+		problems.push("DATABASE_URL must carry sslmode=verify-full.");
+	if (url && /sslrootcert=/.test(url))
+		problems.push(
+			"DATABASE_URL must not name a certificate file (DATABASE_SSL_CA holds the certificate).",
+		);
+	return {
+		variables: new Map([...variables].sort(([a], [b]) => a.localeCompare(b))),
+		problems,
+	};
+}
+
+/** The parameter names (under the env prefix) that exist but are no longer wanted. */
+export function staleParameters(
+	existing: readonly string[],
+	wanted: ReadonlyMap<string, string>,
+	prefix: string,
+): string[] {
+	return existing.filter((name) => !wanted.has(name.slice(prefix.length)));
+}
