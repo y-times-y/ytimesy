@@ -6919,7 +6919,7 @@ html[data-desktop-platform="darwin"] .workspace-shell {
 }
 html[data-desktop-platform="darwin"] .project-sidebar {
 	position: relative;
-	padding-top: 44px;
+	padding-top: 56px;
 	background: rgba(10, 10, 10, 0.55);
 }
 html[data-desktop-platform="darwin"] .project-sidebar::before {
@@ -6962,4 +6962,8 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 	border-radius: 10px;
 	background: rgba(255, 255, 255, 0.08);
 	color: #f2f2f2;
+}
+/* The logo's left edge lines up with the first traffic light. */
+html[data-desktop-platform="darwin"] .project-sidebar .brand {
+	margin-left: -6px;
 }
