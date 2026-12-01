@@ -339,3 +339,139 @@ describe("reading why a secret list failed", () => {
 		expect(secretListFailure("fetch failed")).toBe("other");
 	});
 });
+
+describe("production preflight: local chats", () => {
+	const both = (input: PreflightInput, name: string, value: string) =>
+		withSetting(withSetting(input, "web", name, value), "edge", name, value);
+	const pair = () => {
+		const keys = generateKeyPairSync("ed25519");
+		return {
+			privateKey: keys.privateKey
+				.export({ type: "pkcs8", format: "der" })
+				.toString("base64"),
+			publicKey: Buffer.from(
+				keys.publicKey.export({ format: "jwk" }).x as string,
+				"base64url",
+			).toString("base64"),
+		};
+	};
+	const withKeys = (input: PreflightInput, keys: ReturnType<typeof pair>) =>
+		both(
+			both(input, "TURN_BOX_EDGE_PRIVATE_KEY", keys.privateKey),
+			"TURN_BOX_EDGE_PUBLIC_KEY",
+			keys.publicKey,
+		);
+
+	it("passes silently when YTIMESY_LOCAL_DEVICES is unset or blank", () => {
+		expect(productionPreflightProblems(valid())).toEqual([]);
+		expect(
+			productionPreflightProblems(both(valid(), "YTIMESY_LOCAL_DEVICES", " ")),
+		).toEqual([]);
+	});
+
+	it("passes with a user list or * and a matching key pair", () => {
+		const keys = pair();
+		for (const value of ["*", "user-a, user-b"])
+			expect(
+				productionPreflightProblems(
+					withKeys(both(valid(), "YTIMESY_LOCAL_DEVICES", value), keys),
+				),
+			).toEqual([]);
+	});
+
+	it("refuses local chats without the keys, naming them but never a value", () => {
+		const problems = productionPreflightProblems(
+			both(valid(), "YTIMESY_LOCAL_DEVICES", "*"),
+		);
+		for (const worker of ["web", "edge"])
+			for (const name of [
+				"TURN_BOX_EDGE_PRIVATE_KEY",
+				"TURN_BOX_EDGE_PUBLIC_KEY",
+			])
+				expect(problems).toContain(`${worker}: ${name} is missing`);
+	});
+
+	it("refuses keys that are not a pair, without printing them", () => {
+		const keys = pair();
+		const other = pair();
+		const on = both(valid(), "YTIMESY_LOCAL_DEVICES", "*");
+		const mismatched = productionPreflightProblems(
+			withKeys(on, { privateKey: keys.privateKey, publicKey: other.publicKey }),
+		).join("\n");
+		expect(mismatched).toContain("does not belong to");
+		expect(mismatched).not.toContain(keys.privateKey);
+		expect(mismatched).not.toContain(other.publicKey);
+		expect(
+			productionPreflightProblems(
+				withKeys(on, {
+					privateKey: "not-a-key".repeat(8),
+					publicKey: keys.publicKey,
+				}),
+			).join("\n"),
+		).toContain("not a PKCS#8 base64 key");
+		expect(
+			productionPreflightProblems(
+				withKeys(on, {
+					privateKey: keys.privateKey,
+					publicKey: "AAAA".repeat(12),
+				}),
+			).join("\n"),
+		).toContain("not 32 raw bytes");
+	});
+
+	it("ignores bad keys while local chats are off", () => {
+		expect(
+			productionPreflightProblems(
+				withKeys(valid(), { privateKey: "junk", publicKey: "junk" }),
+			),
+		).toEqual([]);
+	});
+
+	it("requires the keys on both Workers after the deploy when on", () => {
+		const on = { ...valid().web, YTIMESY_LOCAL_DEVICES: "*" };
+		expect(requiredSettingNames("web", on)).toContain(
+			"TURN_BOX_EDGE_PRIVATE_KEY",
+		);
+		expect(requiredSettingNames("edge", on)).toContain(
+			"TURN_BOX_EDGE_PUBLIC_KEY",
+		);
+		expect(requiredSettingNames("web", valid().web)).not.toContain(
+			"TURN_BOX_EDGE_PRIVATE_KEY",
+		);
+	});
+
+	it("checks a given device edge URL is a production origin", () => {
+		const on = withKeys(both(valid(), "YTIMESY_LOCAL_DEVICES", "*"), pair());
+		expect(
+			productionPreflightProblems(
+				withSetting(
+					on,
+					"web",
+					"YTIMESY_DEVICE_EDGE_URL",
+					"https://edge.ytimesy.com",
+				),
+			),
+		).toEqual([]);
+		expect(
+			productionPreflightProblems(
+				withSetting(
+					on,
+					"web",
+					"YTIMESY_DEVICE_EDGE_URL",
+					"http://localhost:8787",
+				),
+			).join("\n"),
+		).toContain("YTIMESY_DEVICE_EDGE_URL");
+	});
+
+	it("requires web and edge to agree on the local chat settings", () => {
+		const on = withKeys(both(valid(), "YTIMESY_LOCAL_DEVICES", "*"), pair());
+		expect(
+			productionPreflightProblems(
+				withSetting(on, "edge", "YTIMESY_LOCAL_DEVICES", "someone"),
+			),
+		).toContain(
+			"web YTIMESY_LOCAL_DEVICES differs from edge YTIMESY_LOCAL_DEVICES",
+		);
+	});
+});
