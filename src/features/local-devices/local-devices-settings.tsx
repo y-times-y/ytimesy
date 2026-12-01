@@ -273,7 +273,7 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 						ytimesy, to protect them.
 					</p>
 				) : null}
-				<h4 className="settings-subhead">Folders</h4>
+				<h4 className="settings-subhead">Projects</h4>
 				<FolderRows folders={state.folders} />
 				{ready ? (
 					<div className="local-start">
@@ -609,7 +609,7 @@ function FolderRows({ folders }: { folders: readonly string[] }) {
 						disabled={adding.isPending}
 						onClick={() => adding.mutate()}
 					>
-						Add folder…
+						Add project folder…
 					</button>
 				</div>
 			</li>

@@ -1867,6 +1867,7 @@ export function SessionLauncher({
 						}}
 						currentBranch={session.selectedBranch}
 						branchless={branchless}
+						onComputer={!followUpLayout && localModelChosen && Boolean(target)}
 					>
 						{!followUpLayout && whereView.show ? (
 							<WhereItRuns

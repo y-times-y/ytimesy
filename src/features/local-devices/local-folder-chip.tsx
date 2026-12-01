@@ -54,15 +54,15 @@ export function LocalFolderChip({
 						? [
 								{
 									value: ADD_FOLDER,
-									label: "Add folder…",
+									label: "Add project folder…",
 									textValue: "Add folder",
 								},
 							]
 						: []),
 				]}
-				placeholder={canAdd ? "Choose a folder" : "No folder offered"}
+				placeholder={canAdd ? "Choose a project" : "No project offered"}
 				valueLabel={folder ? folderName(folder) : undefined}
-				aria-label="Folder"
+				aria-label="Project folder"
 			/>
 		</div>
 	);
