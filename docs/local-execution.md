@@ -140,23 +140,32 @@ branch, with the same chat history.
    real `runApiTurn`, the real box routes over the fake edge
    (`turn-box-fake-edge.ts`), a real git worktree and a fake model server.
 2. **Logins on the computer:** Grok (an xAI key) and the ChatGPT plan (signed
-   in from the app) are done. Claude Code through the user's installed
-   `claude` CLI and its own login is next. Windows runs on Git Bash.
+   in from the app) are done, as is Claude Code through the user's installed
+   `claude` CLI and its own login (offered when the CLI is found,
+   `device-claude-code.ts`). A Codex CLI login can be taken with "Use it"; a
+   Grok CLI login cannot be reused yet (an xAI key is needed). Windows runs on
+   Git Bash.
 
 ## In the app
 
-- **Settings › This computer** (`src/features/local-devices/`): *Run chats
-  here* pairs the app (`pairLocalDeviceFn`, identity straight into the app's
-  keychain store), then model keys per provider and the folders chats may
-  work in. The identity lasts 30 days and is renewed while the app is open.
-  *Your computers* lists and removes paired computers.
+- **Settings › This computer** (`src/features/local-devices/`) is one page:
+  *Run chats here* (name the computer, *Turn on*; it pairs the app,
+  `pairLocalDeviceFn`, identity straight into the app's keychain store; *Turn
+  off* unpairs), *Models* (a key per provider, the ChatGPT plan, found logins
+  with *Use it*), *Projects* (*Add project folder…*: the folders chats may work
+  in), *Your computers* (lists and removes paired computers) and *What this
+  computer needs* (Git, Git Bash, Claude Code). The identity lasts 30 days and
+  is renewed while the app is open.
 - **Composer, Where it runs**: a new chat has a chip beside the project and
   branch: *Cloud* (default) or a paired computer (name, online dot, *This
   computer* for the app you are in; an offline or not yet set up one is listed
-  but disabled). Picking a computer lists that computer's models and folders;
-  the folder chip picks where it works; the send carries `localPlace` and
+  but disabled). Picking a computer lists that computer's models and the
+  project folder chip; the cloud repository and branch pickers are not
+  offered for a chat on a computer (`onComputer` in `project-context.tsx`), so
+  the row is *Where it runs* and the folder. The send carries `localPlace` and
   wakes the runner. A local chat lists only its computer's models; a cloud
-  chat only cloud ones. In the desktop app, a computer that is not ready shows
+  chat only cloud ones. A chat on a computer shows a laptop icon in the sidebar
+  ("Runs on a computer"). In the desktop app, a computer that is not ready shows
   one line (*This computer: set up*, or *add a key or sign in*) that opens
   Settings › This computer. Nothing shows when the server has local chats off
   (Settings says so) or, in a browser, when no computer is paired.
@@ -176,14 +185,22 @@ branch, with the same chat history.
 
 ## Going live
 
+The ordered plan, rollout stages and checks are in
+[desktop-launch-checklist.md](desktop-launch-checklist.md); in short:
+
 1. Apply `supabase/migrations/20261121200000_local_devices.sql` and
    `20261130030000_local_device_capabilities.sql` (a nullable column; apply it
-   before the web Worker and edge that read it).
+   before the web Worker and edge that read it). The second file shares its
+   14-digit version with main's `20261130030000_background_job.sql`, which
+   `scripts/db-migrate.ts` treats as the same migration: rename it first.
 2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
    the web Worker (the Worker signs device identities when pairing).
 3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.
 4. Optional `YTIMESY_DEVICE_EDGE_URL`; defaults to `https://edge.ytimesy.com`
    when `APP_URL` is ytimesy.com.
+
+`scripts/deploy-production.ts` does not forward items 2 and 3 today, so they
+must be set another way (see the checklist, B1).
 
 ## Testing
 
@@ -216,14 +233,25 @@ step.
 
 - Whether a local chat's history is also mirrored onto the computer (offline
   reading).
-- Whether a device may run turns while its window is closed (a tray agent).
+- Nothing runs when the app is not running. While it runs with its window
+  closed, Windows and Linux keep it in the tray when a computer is paired
+  (`hidesOnClose` in `main.ts`); on macOS the app stays running after the
+  window closes.
 
 ## Privacy and telemetry
 
 Cloud chats (`execution_place = 'cloud'`) are collected as on the web: stored
 chats, the region's analytics consent and replay rule, and training only with
 the account's training consent. Local chats (`execution_place = 'device'`,
-model route `local:*`) are private. What the code does:
+model route `local:*`) are private in the sense below: no model traffic through
+ytimesy, no replay, no content in analytics, never training data. They are
+**not** kept off ytimesy's servers: a local chat lives in the same account
+history as a cloud chat (the turn's checkpoints, progress and result go to the
+edge so any browser can show it), and the chat's folder path
+(`agent_session.device_folder`) and the computer's allowed folders
+(`local_device.capabilities`, name and path) are stored in the database. Project
+files are not uploaded as such; what a tool read or printed is in the
+transcript. What the code does:
 
 Cloud chats:
 - Product events (src/domain/analytics.ts) with allow-listed fields, and
@@ -253,6 +281,22 @@ Local chats:
   there (even if it moved to the cloud later), and the cloud helpers of such a
   chat are never eligible; placing a chat on a computer withdraws the
   eligibility of turns it stored earlier.
+
+The desktop app itself:
+- It never records sessions: `replayRecords` returns false when `desktop` is
+  set (`src/features/analytics/replay-choice.ts`).
+- It shows no cookie banner; one "Your privacy choice" step asks for "Help
+  improve ytimesy" and "Share anonymous usage stats" (counts and crashes),
+  stored as the device's analytics choice (`usage-choice.tsx`). The app's own
+  events are handed to the page and sent only under that choice.
+- Model keys, ChatGPT logins and the device identity stay in the OS keychain
+  (`local-chats.json`, encrypted) and are never sent to ytimesy; a login
+  taken from the Codex CLI goes straight there too.
+- Sign-in with GitHub or Google happens in the user's browser; the app gets a
+  one-time code on `127.0.0.1` bound to a secret only it holds
+  (`src/domain/desktop-sign-in.ts`).
+- Cloud chats started in the app are collected like the web app's, with the
+  account's training choice.
 
 Not covered: the app's web pages still send `$pageview` (path only, project
 pages collapsed to `/projects`), web vitals and the client/OS/version fields to
