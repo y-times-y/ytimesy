@@ -10,6 +10,7 @@ import type { SessionItem } from "#/domain/session-item";
 import type {
 	BoxPortArgs,
 	BoxPortOp,
+	CommitTurnResult,
 	SubagentPortDep,
 	YSquaredPortDep,
 } from "#/domain/turn-box-protocol";
@@ -488,14 +489,14 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// The edge commits (before finalize) with its own machines and pushes
 		// (at finalize); the box learns the notice and that a push is pending.
 		commitSessionTurn: async (_owner, items) => {
-			const done = await call<{ notice?: string; publish: boolean } | null>(
-				"commitTurn",
-				{ items: [...items] },
-			);
+			const done = await call<CommitTurnResult>("commitTurn", {
+				items: [...items],
+			});
 			if (!done) return undefined;
 			if (done.publish) session.publishAfterFinalize = true;
 			return {
 				...(done.notice ? { notice: done.notice } : {}),
+				...(done.changes ? { changes: done.changes } : {}),
 				// The push itself is the edge's, after finalize.
 				...(done.publish ? { publish: async () => ({}) } : {}),
 			};

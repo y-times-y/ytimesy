@@ -10,6 +10,7 @@ import {
 import { handoffFactsFromItems } from "#/domain/pull-request-handoff";
 import { branchFromGitHead } from "#/domain/session-branch";
 import {
+	type FileChangeEntry,
 	lastAgentMessageText,
 	lastUserMessageText,
 	type SessionItem,
@@ -52,6 +53,8 @@ export type TurnCommitOutcome = {
 export type CommittedTurn = {
 	/** Shown in the chat now: the changes were not committed, or why the author is ytimesy's. */
 	readonly notice?: string;
+	/** A computer's turn: what its commit changed (shown as the turn's diff). */
+	readonly changes?: readonly FileChangeEntry[];
 	readonly publish?: (
 		/** Told the pull request as soon as GitHub returns it, before the handoff's last steps. */
 		onPullRequest?: (

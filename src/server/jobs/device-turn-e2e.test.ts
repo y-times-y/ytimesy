@@ -531,6 +531,18 @@ describe("a local chat's turn on this computer", () => {
 		expect(s.offeredTools[0]).toContain("bash");
 		// The chat shows the commit notice; nothing reached a database.
 		expect(JSON.stringify(s.edge.row.items)).toContain("on this computer");
+		// ...and the files the commit changed, as the turn's diff.
+		const saved = s.edge.row.items as unknown as {
+			kind: string;
+			id: string;
+			changes?: { path: string; change: string; preview: string | null }[];
+		}[];
+		const diff = saved.find((item) => item.id.endsWith(":changes"));
+		expect(diff?.kind).toBe("fileChange");
+		expect(diff?.changes?.map((c) => [c.path, c.change])).toEqual([
+			["hello.txt", "add"],
+		]);
+		expect(diff?.changes?.[0]?.preview).toContain("+hello");
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
 	}, 60_000);

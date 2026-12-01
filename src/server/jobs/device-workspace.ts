@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { localChatBranch } from "../../domain/local-route";
+import type { FileChangeEntry } from "../../domain/session-item";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -185,10 +186,118 @@ export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 				notice: `The changes were not committed on this computer${detail ? `: ${detail.split("\n").at(-1)}` : ""}. They are in ${cwd}.`,
 			};
 		}
+		const changes = await committedChanges(cwd, env).catch(() => []);
 		return {
 			notice: `Committed on ${branch || "the chat's branch"} on this computer (${cwd}); not pushed.`,
+			...(changes.length > 0 ? { changes } : {}),
 		};
 	};
+}
+
+const PREVIEW_FILE_BYTES = 60 * 1024;
+const PREVIEW_TOTAL_BYTES = 400 * 1024;
+const MAX_REPORTED_FILES = 500;
+
+/**
+ * What the HEAD commit changed, rename-aware: counts from numstat, kind from
+ * name-status, and each file's unified diff as its preview (null when the
+ * file's diff is over the per-file cap, the turn's total is spent, or the
+ * file is binary). Paths are relative to the repository.
+ */
+export async function committedChanges(
+	cwd: string,
+	env?: NodeJS.ProcessEnv,
+): Promise<FileChangeEntry[]> {
+	const base = ["show", "--format=", "-M", "--no-color"];
+	const [numstat, status] = await Promise.all([
+		git(cwd, [...base, "--numstat", "-z", "HEAD"], env),
+		git(cwd, [...base, "--name-status", "-z", "HEAD"], env),
+	]);
+	const counts: { additions: number; deletions: number; binary: boolean }[] =
+		[];
+	const numbers = numstat.split("\0");
+	for (let i = 0; i < numbers.length; i++) {
+		const head = numbers[i];
+		if (!head) continue;
+		const [added, deleted, name] = head.split("\t");
+		// A rename carries an empty name here, then the old and new paths.
+		if (name === "") i += 2;
+		const binary = added === "-" || deleted === "-";
+		counts.push({
+			additions: binary ? 0 : Number(added) || 0,
+			deletions: binary ? 0 : Number(deleted) || 0,
+			binary,
+		});
+	}
+	const files: {
+		path: string;
+		from: string;
+		change: FileChangeEntry["change"];
+	}[] = [];
+	const fields = status.split("\0");
+	for (let i = 0; i < fields.length; i++) {
+		const code = fields[i];
+		if (!code) continue;
+		if (code.startsWith("R") || code.startsWith("C")) {
+			files.push({
+				from: fields[i + 1] ?? "",
+				path: fields[i + 2] ?? "",
+				change: "update",
+			});
+			i += 2;
+		} else {
+			const file = fields[i + 1] ?? "";
+			files.push({
+				from: file,
+				path: file,
+				change: code === "A" ? "add" : code === "D" ? "delete" : "update",
+			});
+			i += 1;
+		}
+	}
+	let budget = PREVIEW_TOTAL_BYTES;
+	const entries: FileChangeEntry[] = [];
+	for (const [index, file] of files.slice(0, MAX_REPORTED_FILES).entries()) {
+		const count = counts[index] ?? {
+			additions: 0,
+			deletions: 0,
+			binary: false,
+		};
+		let preview: string | null = null;
+		if (!count.binary && budget > 0) {
+			const lines = count.additions + count.deletions;
+			// Roughly 40 bytes a line at least: skip the read of an obviously huge diff.
+			if (lines * 20 <= PREVIEW_FILE_BYTES * 2) {
+				const patch = await git(
+					cwd,
+					[
+						...base,
+						"--patch",
+						"HEAD",
+						"--",
+						...new Set([file.from, file.path]),
+					],
+					env,
+				).catch(() => "");
+				if (
+					patch &&
+					patch.length <= PREVIEW_FILE_BYTES &&
+					patch.length <= budget
+				) {
+					preview = patch;
+					budget -= patch.length;
+				}
+			}
+		}
+		entries.push({
+			path: file.path,
+			change: file.change,
+			additions: count.additions,
+			deletions: count.deletions,
+			preview,
+		});
+	}
+	return entries;
 }
 
 /**

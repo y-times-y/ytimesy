@@ -405,6 +405,20 @@ export function liveActivityStatus(
 	return null;
 }
 
+/** The item that shows what a computer's turn committed (its diff); null when nothing changed. */
+export function committedChangesItem(
+	turnId: string,
+	changes: readonly FileChangeEntry[] | undefined,
+): FileChangeItem | null {
+	if (!changes || changes.length === 0) return null;
+	return {
+		kind: "fileChange",
+		id: SessionItemId(`${turnId}:changes`),
+		status: "completed",
+		changes,
+	};
+}
+
 export function fileChangesFromSessionItems(
 	items: readonly SessionItem[],
 ): readonly FileChangeEntry[] {

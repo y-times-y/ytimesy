@@ -115,10 +115,11 @@ import { REQUEST_PUSH_APPROVAL_TOOL } from "#/domain/push-approval";
 import type { RoleModels } from "#/domain/role-models";
 import { modelSwitchHistory } from "#/domain/runtime-handoff";
 import { REQUEST_PROJECT_SECRET_TOOL } from "#/domain/secret-request";
-import type {
-	ModelSwitchItem,
-	SessionItem,
-	UserMessageItem,
+import {
+	committedChangesItem,
+	type ModelSwitchItem,
+	type SessionItem,
+	type UserMessageItem,
 } from "#/domain/session-item";
 import { isSideChat, sideChatReadOnly } from "#/domain/side-chat";
 import { chatWaitingOn } from "#/domain/sidebar-chats";
@@ -3671,15 +3672,22 @@ async function runApiTurnAttempt(
 				)
 			: undefined;
 		if (commits) items = withoutSavingChanges(items);
-		if (committed?.notice)
+		if (committed?.notice) {
+			const changesItem = committedChangesItem(turn.id, committed.changes);
 			items = [
-				...items.filter((item) => item.id !== `${turn.id}:publication`),
+				...items.filter(
+					(item) =>
+						item.id !== `${turn.id}:publication` &&
+						item.id !== `${turn.id}:changes`,
+				),
 				{
 					kind: "notice",
 					id: SessionItemId(`${turn.id}:publication`),
 					message: committed.notice,
 				},
+				...(changesItem ? [changesItem] : []),
 			];
+		}
 		// "Opening pull request…" shows with the answer, until GitHub answers.
 		if (committed?.publish)
 			items = [
