@@ -83,7 +83,14 @@ export async function handleUserHubSocket(
 		const { client, server } = deps.accept();
 		open.set(user.id, count + 1);
 		deps.hold(
-			runHubViewer(server, deps.readsFor(user.id), deps.build)
+			runHubViewer(
+				server,
+				deps.readsFor(user.id),
+				deps.build,
+				undefined,
+				undefined,
+				(end) => console.info("user hub socket ended", { ...end }),
+			)
 				.catch(() => {})
 				.finally(() => {
 					const left = (open.get(user.id) ?? 1) - 1;
