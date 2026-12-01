@@ -47,10 +47,9 @@ async function run(sql: string, values?: unknown[]) {
 beforeEach(async () => {
 	vi.spyOn(console, "info").mockImplementation(() => {});
 	vi.spyOn(console, "warn").mockImplementation(() => {});
-	vi.stubEnv("YTIMESY_TRANSCRIPT_TAIL", "all");
 	db = new PGlite();
 	await db.exec(`
-	 create table public.agent_session(id uuid primary key, user_id text, harness text, parent_session_id uuid, task_access text, task_state text, turn_status text, items jsonb not null default '[]', updated_at timestamptz default now());
+	 create table public.agent_session(id uuid primary key, waiting_on text, user_id text, harness text, parent_session_id uuid, task_access text, task_state text, turn_status text, items jsonb not null default '[]', updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid not null,user_id text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,executor text not null default 'node',run_attempts int not null default 0,connection_id uuid,connection_revision text,base_turn_id uuid,base_version text,base_count int,failover jsonb,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now());`);
 	await db.exec(
 		"alter table api_turn add column if not exists model_id text, add column if not exists connection_id uuid, add column if not exists connection_revision text, add column if not exists settings jsonb default '{}', add column if not exists failover jsonb",
@@ -60,6 +59,8 @@ beforeEach(async () => {
 		"20261105100000_agent_session_items_rev.sql",
 		"20261129240000_agent_session_items_tail.sql",
 		"20261130010000_agent_session_items_tail_enabled.sql",
+		"20261130050000_transcript_rows_source.sql",
+		"20261130060000_api_turn_message_rows.sql",
 	])
 		await db.exec(migration(name));
 	holder.query.mockImplementation(run);
@@ -80,10 +81,8 @@ const state = async () =>
 		await db.query<{
 			items: { id: string }[];
 			eff: { id: string }[];
-			tail: unknown;
-			tail_from: string | null;
 		}>(
-			"select items, agent_session_effective_items(s) as eff, items_tail as tail, items_tail_from as tail_from from agent_session s where id=$1",
+			"select items, agent_session_effective_items(s) as eff from agent_session s where id=$1",
 			[chat],
 		)
 	).rows[0];
@@ -108,7 +107,7 @@ it("the box's identity row carries the turn's first item (items_from)", async ()
 	expect(turn?.items_from).toBe("u2");
 });
 
-it("a box turn's progress writes the tail, never the chat's whole array", async () => {
+it("a box turn's progress writes rows, never the chat's whole array", async () => {
 	await boxTurn();
 	const { readRunningApiTurnIdentity, publishApiTurnProgress } = await import(
 		"./api-turns"
@@ -128,7 +127,6 @@ it("a box turn's progress writes the tail, never the chat's whole array", async 
 	await publishApiTurnProgress(boxWriteTurn(identity, second), second);
 	const after = await state();
 	expect(JSON.stringify(after.items)).toBe(before);
-	expect(after.tail_from).toBe("u2");
 	expect(ids(after.eff)).toEqual(["u1", "a1", "u2", "a2", "a3"]);
 	const rowItems = (
 		await db.query<{ items: unknown }>(
@@ -139,7 +137,7 @@ it("a box turn's progress writes the tail, never the chat's whole array", async 
 	expect(rowItems).toEqual({ from: "u2" });
 });
 
-it("a box turn's checkpoint writes the tail with the model history", async () => {
+it("a box turn's checkpoint writes rows with the model history", async () => {
 	await boxTurn();
 	const { readRunningApiTurnIdentity, checkpointApiTurn } = await import(
 		"./api-turns"
@@ -165,10 +163,10 @@ it("a box turn's checkpoint writes the tail with the model history", async () =>
 	expect(messages).toHaveLength(1);
 });
 
-it("the box's history resolves the new row shape to the chat's items, tail included", async () => {
+it("the box's history resolves the new row shape to the chat's items, rows included", async () => {
 	await boxTurn();
 	await db.query(
-		"update agent_session set items_tail=$2::jsonb, items_tail_from='u2' where id=$1",
+		"select agent_session_write_turn_rows($1, 'u2', $2::jsonb, 9)",
 		[chat, JSON.stringify([user("u2"), item("a2", "partial")])],
 	);
 	const { readRunningApiTurn } = await import("./api-turns");
@@ -182,7 +180,7 @@ it("the box's history resolves the new row shape to the chat's items, tail inclu
 	]);
 });
 
-it("a box turn's finalize folds the tail into the chat once and clears it", async () => {
+it("a box turn's finalize writes the last rows and leaves the chat's array alone", async () => {
 	await boxTurn();
 	const {
 		readRunningApiTurnIdentity,
@@ -202,8 +200,8 @@ it("a box turn's finalize folds the tail into the chat once and clears it", asyn
 	);
 	expect(saved).toBe("completed");
 	const after = await state();
-	expect(after.tail).toBeNull();
-	expect(ids(after.items)).toEqual(["u1", "a1", "u2", "a2", "a3"]);
+	expect(ids(after.items)).toEqual(["u1", "a1", "u2"]);
+	expect(ids(after.eff)).toEqual(["u1", "a1", "u2", "a2", "a3"]);
 });
 
 it("a box turn still in the old row shape writes as before (no items_from, whole array)", async () => {
@@ -217,6 +215,5 @@ it("a box turn still in the old row shape writes as before (no items_from, whole
 	const items = [user("u1"), item("a1", "one"), user("u2"), item("a2", "x")];
 	await publishApiTurnProgress(boxWriteTurn(identity, items), items);
 	const after = await state();
-	expect(after.tail).toBeNull();
 	expect(ids(after.items)).toEqual(["u1", "a1", "u2", "a2"]);
 });

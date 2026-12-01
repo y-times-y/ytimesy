@@ -1654,7 +1654,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 							Pick<ApiTurn, "messages" | "items"> & { items_rev: string }
 						>(
 							// A turn row in the new shape keeps no items; the chat's are the history.
-							`select t.messages,case when jsonb_typeof(t.items)='array' then t.items else s.items end as items,
+							`select api_turn_effective_messages(t) as messages,case when jsonb_typeof(t.items)='array' then t.items else agent_session_effective_items(s) end as items,
 						 s.items_rev::text as items_rev
 						 from api_turn t join agent_session s on s.id=t.session_id where t.id=$1 and t.lease_id=$2`,
 							[row.id, leaseId],
