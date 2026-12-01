@@ -207,9 +207,17 @@ describe("validation", () => {
 		assert.equal(parseCheckpointRequest({ remote: "file:///tmp/r.git", ref: "refs/ytimesy/wip/abcd1234" }).message, "ytimesy checkpoint");
 	});
 
-	it("counts capacity in default 8 GiB workspaces at 2:1", () => {
-		assert.equal(defaultCapacity(64 * 1024 ** 3), 16);
-		assert.equal(defaultCapacity(16 * 1024 ** 3 - 1), 3);
+	it("counts capacity in whole 8 GiB workspaces after the host's reserve: memory is never overcommitted", () => {
+		// m6i.2xlarge: 32 GiB, about 31 GiB seen by Linux.
+		assert.equal(defaultCapacity(31 * 1024 ** 3), 3);
+		assert.equal(defaultCapacity(64 * 1024 ** 3), 7);
+		assert.equal(defaultCapacity(8 * 1024 ** 3), 1);
+		// Slots x 8 GiB + the reserve fit in the host's memory.
+		for (const gib of [16, 31, 32, 62, 64, 128])
+			assert.ok(defaultCapacity(gib * 1024 ** 3) * 8 + 3 <= gib || gib < 11, String(gib));
+		// A workspace larger than a slot is refused.
+		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 16384, diskMiB: 1024 }), { status: 400 });
+		assert.doesNotThrow(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 8192, diskMiB: 1024 }));
 	});
 });
 
