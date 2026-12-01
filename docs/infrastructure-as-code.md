@@ -11,6 +11,7 @@ and the trade-offs are in [alchemy-assessment.md](alchemy-assessment.md).
 |---|---|---|---|
 | `ytimesy-cloudflare` | `infra/alchemy/cloudflare.run.ts` | `development`, `production` | the edge executor and web Workers: code, secrets, Durable Objects, Hyperdrive (lookup), VPC egress, service, email, AI and memory bindings, crons, the edge's custom domain. Development also has the realtime Worker |
 | `ytimesy-aws` | `infra/alchemy/aws.run.ts` | `production` | the turn box fleet: IAM role and instance profile `ytimesy-box`, security group, the `/ytimesy/box` log group, launch template, Auto Scaling group, CPU target tracking, alarms |
+| `ytimesy-origin` | `infra/alchemy/origin.run.ts` | `production` | the AWS origin (docs/aws-origin-runbook.md): one ARM instance in an Auto Scaling group of 1 to 2 with no inbound rules, the `ytimesy-origin-production` Cloudflare Tunnel and the proxied `origin.ytimesy.com` record only, the connector token as an SSM SecureString, the release bucket, role, log group and two alarms. Run with `scripts/infra.ts plan aws-origin`; new resources only |
 
 - **Package.** `infra/alchemy` is its own package with its own lockfile, so
   its two patches and the beta dependency stay apart from the app. The app
