@@ -548,6 +548,12 @@ if (values.ui) {
 		running: 0,
 		providers: paired ? ["claude-code"] : [],
 		claudeCode: "2.1.321 (Claude Code)",
+		logins: {
+			codexCli: { version: "0.161.0", login: true },
+			grokCli: { version: "1.0.46", login: true },
+			xaiEnvKey: true,
+		},
+		detected: ["codex", "xai"],
 		git: "2.45.2",
 		keychain: "system",
 		folders: paired ? ["/Users/me/code/site"] : [],
@@ -560,7 +566,7 @@ if (values.ui) {
 		signIn: async () => {},
 		local: { status: async () => (${JSON.stringify(state(paired))}), onStatus: () => () => {},
 			pair: async () => {}, unpair: async () => {}, setKey: async () => {},
-			addFolder: async () => {}, removeFolder: async () => {}, checkClaudeCode: async () => {} },
+			addFolder: async () => {}, removeFolder: async () => {}, checkClaudeCode: async () => {}, useLogin: async () => {} },
 	};`;
 	const sizes = [
 		["wide", { width: 1280, height: 860 }],
@@ -573,6 +579,8 @@ if (values.ui) {
 			paired?: boolean;
 			path?: string;
 			dismissPrivacy?: boolean;
+			/** Something to do before the picture (open a picker). */
+			act?: (page: Page) => Promise<void>;
 		},
 	) => {
 		for (const [label, viewport] of sizes) {
@@ -591,6 +599,9 @@ if (values.ui) {
 					.click({ timeout: 3000 })
 					.catch(() => undefined);
 			if (opts.keys) await page.keyboard.press(opts.keys);
+			await opts
+				.act?.(page)
+				.catch((error: unknown) => console.log(`act: ${error}`));
 			await delay(1500);
 			await page.screenshot({ path: join(shots, `ui-${name}-${label}.png`) });
 			console.log(`shot ui-${name}-${label}`);
@@ -614,6 +625,22 @@ if (values.ui) {
 		signedIn: true,
 		paired: true,
 		dismissPrivacy: true,
+	});
+	await shoot("local-model-picker", {
+		signedIn: true,
+		paired: true,
+		dismissPrivacy: true,
+		act: async (page) => {
+			const where = page.locator("[data-kind=where-it-runs]");
+			await where.waitFor({ timeout: 15_000 });
+			await where.getByRole("button").first().click();
+			await page
+				.getByRole("option")
+				.filter({ hasText: "This computer" })
+				.click();
+			await page.locator("#session-harness-select").click();
+			await page.locator("[data-local-source]").first().waitFor();
+		},
 	});
 	await browser.close();
 	server?.kill();
@@ -888,20 +915,24 @@ await step("pair", async () => {
 await step("composer", async () => {
 	await page.goto(origin);
 	await page.getByText("Short chat").first().waitFor({ timeout: 30_000 });
-	// A new chat: the only place local models are offered.
+	// A new chat: "Where it runs" picks this computer, and the picker then
+	// lists only this computer's models, grouped by the login behind them.
 	await page.keyboard.press("Control+Shift+O");
 	await page.getByPlaceholder("What would you like to work on?").waitFor();
+	const where = page.locator("[data-kind=where-it-runs]");
+	await where.waitFor({ timeout: 30_000 });
+	await where.getByRole("button").first().click();
+	await page.getByRole("option").filter({ hasText: "This computer" }).click();
 	await page.locator("#session-harness-select").click();
-	await page
-		.getByRole("button", { name: "This computer", exact: true })
-		.waitFor();
+	await page.locator("[data-local-source]").first().waitFor();
+	if (
+		await page.getByRole("navigation", { name: "Model providers" }).isVisible()
+	)
+		throw new Error("A chat on a computer lists cloud providers.");
 	await shot("05-model-picker");
-	const local = page
-		.locator('[data-model-option][title$="on this computer"]')
-		.first();
+	const local = page.locator("[data-local-source] [data-model-option]").first();
 	await local.click();
 	await page.locator("[data-kind=local-folder]").waitFor();
-	await page.locator("[data-kind=where-it-runs]").waitFor();
 	console.log("ok   a new chat offers this computer's models and a folder");
 	await page.keyboard.press("Escape");
 	await shot("06-local-new-chat");

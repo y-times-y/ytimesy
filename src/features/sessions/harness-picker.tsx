@@ -28,6 +28,7 @@ import {
 	isClaudeCodeRoute,
 } from "#/domain/claude-code-route";
 import { type LocalProvider, parseLocalRouteId } from "#/domain/local-route";
+import { groupLocalModels } from "#/domain/local-sources";
 import { parseModelRouteId } from "#/domain/model-connection";
 import { apiPickerSections } from "#/domain/provider-access";
 import {
@@ -146,6 +147,7 @@ export function HarnessPicker({
 	withoutClaudeCode = false,
 	localModels = NO_LOCAL_MODELS,
 	localName = "This computer",
+	localOnly = false,
 	agentSessionId,
 }: {
 	/** The saved chat, for choosing which of several plan accounts it uses. */
@@ -160,6 +162,11 @@ export function HarnessPicker({
 	localModels?: readonly LocalPickerModel[];
 	/** The computer those models run on. */
 	localName?: string;
+	/**
+	 * The chat runs on a computer: the picker lists only that computer's
+	 * models, grouped by the login that provides them (no cloud models).
+	 */
+	localOnly?: boolean;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
 	onHarnessIdChange: (id: AgentProviderId) => void;
@@ -195,7 +202,7 @@ export function HarnessPicker({
 	const [localPick, setLocalView] = useState(
 		parseLocalRouteId(modelId) !== null || !modelId,
 	);
-	const localView = localPick && localModels.length > 0;
+	const localView = localOnly || (localPick && localModels.length > 0);
 	const loadClaude = useServerFn(getClaudeSubscription);
 	const claude = useQuery({
 		queryKey: ["claude-subscription"],
@@ -448,7 +455,12 @@ export function HarnessPicker({
 							if (event.pointerType === "mouse") setDetail(null);
 						}}
 					>
-						<nav className="model-provider-rail" aria-label="Model providers">
+						<nav
+							className="model-provider-rail"
+							aria-label="Model providers"
+							hidden={localOnly}
+							style={localOnly ? { display: "none" } : undefined}
+						>
 							<button
 								type="button"
 								aria-label="Favorites"
@@ -579,7 +591,25 @@ export function HarnessPicker({
 												: "Codex"
 							}
 						>
-							{searching || favoritesOnly ? (
+							{localOnly ? (
+								<LocalModels
+									models={localModels.filter(
+										(model) =>
+											(!favoritesOnly || favorites.includes(model.id)) &&
+											model.label
+												.toLowerCase()
+												.includes(search.trim().toLowerCase()),
+									)}
+									name={localName}
+									renderFavorite={renderFavorite("api")}
+									selectedRoute={harnessId === "api" ? modelId : ""}
+									onSelect={(id) => {
+										if (harnessId !== "api") onHarnessIdChange("api");
+										onModelIdChange(id);
+										setOpen(false);
+									}}
+								/>
+							) : searching || favoritesOnly ? (
 								<>
 									{favoritesOnly && favorites.length === 0 ? (
 										<p className="model-picker-status">
@@ -944,12 +974,15 @@ const NO_LOCAL_MODELS: readonly LocalPickerModel[] = [];
  */
 export function LocalModels({
 	models,
+	name = "This computer",
 	renderFavorite,
 	selectedRoute,
 	onSelect,
 	compact = false,
 }: {
 	models: readonly LocalPickerModel[];
+	/** The computer these models run on. */
+	name?: string;
 	renderFavorite?: RenderModelFavorite;
 	selectedRoute: string;
 	onSelect: (id: string) => void;
@@ -961,47 +994,54 @@ export function LocalModels({
 	return (
 		<>
 			<div className="model-section-head">
-				<h3>This computer</h3>
+				<h3>{name}</h3>
 			</div>
-			<p
-				className="model-browser-caption"
-				title="Runs on this computer with the key saved in the desktop app, in a folder you pick. Never used for training."
-			>
-				Your keys, your folders
-			</p>
-			<div className="model-picker-list">
-				{models.map((model) => {
-					const spec = {
-						id: model.id,
-						provider: "api",
-						label: model.label,
-						logo: model.provider,
-						priceId: model.id,
-						plan: true,
-					} as const;
-					return (
-						<div
-							className="model-picker-row"
-							key={model.id}
-							data-selected={model.id === selectedRoute}
-						>
-							<button
-								type="button"
-								className="model-picker-option"
-								data-model-option
-								aria-pressed={model.id === selectedRoute}
-								title={`${model.label} on this computer`}
-								{...detail?.rowProps(spec)}
-								onClick={() => onSelect(model.id)}
-							>
-								<ModelProviderLogo provider={model.provider} size={16} />
-								<span>{model.label}</span>
-							</button>
-							{renderFavorite?.(model.id, model.label)}
-						</div>
-					);
-				})}
-			</div>
+			{models.length === 0 ? (
+				<p className="model-picker-status">No models match.</p>
+			) : null}
+			{groupLocalModels(models).map((group) => (
+				<div key={group.provider} data-local-source={group.provider}>
+					<p
+						className="model-browser-caption"
+						title="Runs on this computer, in a folder you pick. Never used for training."
+					>
+						{group.source}
+					</p>
+					<div className="model-picker-list">
+						{group.models.map((model) => {
+							const spec = {
+								id: model.id,
+								provider: "api",
+								label: model.label,
+								logo: model.provider,
+								priceId: model.id,
+								plan: true,
+							} as const;
+							return (
+								<div
+									className="model-picker-row"
+									key={model.id}
+									data-selected={model.id === selectedRoute}
+								>
+									<button
+										type="button"
+										className="model-picker-option"
+										data-model-option
+										aria-pressed={model.id === selectedRoute}
+										title={`${model.label} · ${group.source}`}
+										{...detail?.rowProps(spec)}
+										onClick={() => onSelect(model.id)}
+									>
+										<ModelProviderLogo provider={model.provider} size={16} />
+										<span>{model.label}</span>
+									</button>
+									{renderFavorite?.(model.id, model.label)}
+								</div>
+							);
+						})}
+					</div>
+				</div>
+			))}
 		</>
 	);
 }
