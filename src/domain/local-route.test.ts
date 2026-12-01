@@ -118,7 +118,7 @@ it("offers the curated models of the providers with a key on this computer", () 
 	expect(options.map((option) => option.id)).toContain(
 		"local/anthropic/claude-sonnet-5-5",
 	);
-	expect(options[0]?.label).toContain("on this computer");
+	expect(options[0]?.label).not.toContain("on this computer");
 	expect(localModelOptions([])).toEqual([]);
 	// The desktop's connection lists the same models, so the turn's check passes.
 	const connection = localConnection("anthropic");

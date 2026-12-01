@@ -12,6 +12,7 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
 	MessageCircleQuestion,
 	PanelLeft,
 	Pin,
@@ -32,6 +33,7 @@ import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
@@ -823,7 +825,18 @@ export function ProjectSidebar({
 											<span className="sr-only">{chat.listedModelId}</span>
 										</span>
 									) : null}
-									{chat.workspaceId ? (
+									{chat.listedModelId &&
+									parseLocalRouteId(chat.listedModelId) ? (
+										// A chat on a computer: its work is there, not in a cloud workspace.
+										<span
+											className="sidebar-chat-meta-icon"
+											data-meta="computer"
+											title="Runs on a computer"
+										>
+											<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
+											<span className="sr-only">Runs on a computer</span>
+										</span>
+									) : chat.workspaceId ? (
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="machine"
