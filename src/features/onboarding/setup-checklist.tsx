@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, ChevronUp, Layers, SquareTerminal } from "lucide-react";
+import {
+	Check,
+	ChevronUp,
+	Laptop,
+	Layers,
+	SquareTerminal,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
 import type { FirstRunState } from "#/domain/first-run";
@@ -12,6 +18,8 @@ import {
 	setupProgress,
 } from "#/domain/setup-steps";
 import { cn } from "#/lib/utils";
+import { desktopBridge } from "#/domain/desktop-bridge";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
@@ -123,6 +131,18 @@ export function SetupChecklist() {
 		sessionsSkipped: boolean;
 	} | null>(null);
 	const [open, setOpen] = useState<SetupStepId | null>(null);
+	const desktop = useInDesktopApp();
+	// A computer that already runs chats needs none of the cloud steps.
+	const [computerReady, setComputerReady] = useState(false);
+	useEffect(() => {
+		if (!desktop) return;
+		void desktopBridge()
+			?.local?.status()
+			.then((local) =>
+				setComputerReady(local.paired && local.providers.length > 0),
+			)
+			.catch(() => undefined);
+	}, [desktop]);
 	// Read after hydration: the server cannot know this browser's choices.
 	useEffect(() => {
 		if (userId) setPrefs(readSetupPrefs(window.localStorage, userId));
@@ -140,7 +160,7 @@ export function SetupChecklist() {
 			: null,
 		sessionsSkipped: prefs.sessionsSkipped,
 	});
-	if (progress.complete) return null;
+	if (progress.complete || computerReady) return null;
 
 	function update(next: { hidden: boolean; sessionsSkipped: boolean }) {
 		setPrefs(next);
@@ -160,6 +180,11 @@ export function SetupChecklist() {
 			state={data}
 			installationUrl={repositories.data?.installationUrl}
 			repositoriesLoading={repositories.isPending}
+			onComputer={
+				desktop
+					? () => window.location.assign("/?settings=computer")
+					: undefined
+			}
 			open={open}
 			onToggle={(id) => setOpen((current) => (current === id ? null : id))}
 			onHide={() => update({ ...prefs, hidden: true })}
@@ -181,6 +206,7 @@ export function SetupChecklistView({
 	state: data,
 	installationUrl,
 	repositoriesLoading,
+	onComputer,
 	open,
 	onToggle,
 	onHide,
@@ -191,6 +217,8 @@ export function SetupChecklistView({
 	state: FirstRunState;
 	installationUrl: string | undefined;
 	repositoriesLoading: boolean;
+	/** The desktop app only: opens Settings > This computer. */
+	onComputer?: () => void;
 	open: SetupStepId | null;
 	onToggle: (id: SetupStepId) => void;
 	onHide: () => void;
@@ -244,6 +272,26 @@ export function SetupChecklistView({
 					style={{ width: `${percent}%` }}
 				/>
 			</div>
+			{onComputer ? (
+				<div className="mx-6 mt-3 flex items-center gap-4 rounded-xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-foreground/10">
+					<Laptop
+						aria-hidden="true"
+						size={17}
+						strokeWidth={1.7}
+						className="shrink-0 text-foreground/80"
+					/>
+					<div className="min-w-0 flex-1">
+						<p className="text-sm font-medium">Run chats on this computer</p>
+						<p className="mt-0.5 text-muted-foreground">
+							No GitHub needed. Use your folders and Claude Code, ChatGPT or a
+							key.
+						</p>
+					</div>
+					<Button type="button" size="lg" onClick={onComputer}>
+						Set up
+					</Button>
+				</div>
+			) : null}
 			<ol className="mt-3 pb-2">
 				{progress.steps.map((step) => {
 					const copy = COPY[step.id];

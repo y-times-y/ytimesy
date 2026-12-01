@@ -61,6 +61,7 @@ function render(options: {
 	repositoryCount?: number | null;
 	sessionsSkipped?: boolean;
 	open?: "github" | "model" | "sessions" | null;
+	onComputer?: () => void;
 }) {
 	const state = {
 		githubConnected: options.githubConnected ?? false,
@@ -80,6 +81,7 @@ function render(options: {
 				state={state}
 				installationUrl="https://github.com/apps/ytimesy/installations/new"
 				repositoriesLoading={false}
+				onComputer={options.onComputer}
 				open={options.open ?? null}
 				onToggle={() => {}}
 				onHide={() => {}}
@@ -196,4 +198,11 @@ it("folds into one line that says what is left and can be opened again", () => {
 	expect(html).toContain("1 of 2 done");
 	expect(html).toContain('aria-label="Show the setup steps"');
 	expect(html).toContain('aria-valuenow="1"');
+});
+
+it("offers this computer as an equal option in the desktop app only", () => {
+	expect(render({})).not.toContain("Run chats on this computer");
+	const html = render({ onComputer: () => {} });
+	expect(html).toContain("Run chats on this computer");
+	expect(html).toContain(">Set up<");
 });
