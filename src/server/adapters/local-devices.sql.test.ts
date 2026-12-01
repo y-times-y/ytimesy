@@ -47,7 +47,7 @@ beforeEach(async () => {
 	// The listing reads what a computer reports (a later migration).
 	await db.exec(
 		fs.readFileSync(
-			"supabase/migrations/20261130030000_local_device_capabilities.sql",
+			"supabase/migrations/20261130110000_local_device_capabilities.sql",
 			"utf8",
 		),
 	);
