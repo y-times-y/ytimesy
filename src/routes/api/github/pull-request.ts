@@ -18,6 +18,7 @@ import {
 	repositorySelection,
 } from "../../../server/services/github-repository-request";
 import { pullRequestWriteAction } from "../../../server/services/github-write-requests";
+import { recentPullRequestLists } from "../../../server/services/recent-pull-requests";
 import { timed } from "../../../server/services/step-timing";
 
 const selection = repositorySelection.extend({
@@ -61,29 +62,32 @@ export const Route = createFileRoute("/api/github/pull-request")({
 						return timed("github:job-log", () =>
 							actionsJobLog(token, fullName, positive.parse(search.jobId)),
 						).catch(refused);
-					if (!search.number)
-						return {
-							pullRequests: await timed("github:list", () =>
-								search.state
-									? listRepositoryPullRequests(
-											token,
-											fullName,
-											z
-												.enum(["open", "merged", "closed", "all"])
-												.parse(search.state),
-										)
-									: listOpenPullRequests(token, fullName),
-							).catch(refused),
-						};
+					if (!search.number) {
+						const state = search.state
+							? z.enum(["open", "merged", "closed", "all"]).parse(search.state)
+							: undefined;
+						return recentPullRequestLists.read(
+							`list:${fullName}:${state ?? "open"}:${token}`,
+							async () => ({
+								pullRequests: await timed("github:list", () =>
+									state
+										? listRepositoryPullRequests(token, fullName, state)
+										: listOpenPullRequests(token, fullName),
+								).catch(refused),
+							}),
+						);
+					}
 					const { number } = selection.parse(search);
 					return timed("github:detail", () =>
 						pullRequestDetail(token, fullName, number),
 					).catch(refused);
-				}),
+				}, request),
 			POST: ({ request }) =>
 				endpoint(async () => {
 					requireSameOrigin(request);
 					const raw = await request.json();
+					// A change: the next list read asks GitHub again.
+					recentPullRequestLists.forgetAll();
 					const target = selection.parse(raw);
 					const { token, fullName } = await githubRepositoryFor(
 						request,

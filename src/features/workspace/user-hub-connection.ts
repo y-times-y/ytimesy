@@ -8,9 +8,11 @@ import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
 	type HubStateMessage,
 	parseHubStateMessage,
+	USER_HUB_HIDDEN,
 	USER_HUB_PATH,
 	USER_HUB_PING_MS,
 	USER_HUB_SILENCE_MS,
+	USER_HUB_VISIBLE,
 } from "#/domain/user-hub";
 
 /**
@@ -163,7 +165,21 @@ export function openUserHub(
 		let heardCount = 0;
 		let ping: ReturnType<typeof setInterval> | undefined;
 		let probeTimer: ReturnType<typeof setTimeout> | undefined;
+		// A hidden tab needs no pushes: the server stops reading the hub for it
+		// until the page is visible again (a read per 3 to 15 s saved).
+		const announceVisibility = () => {
+			try {
+				socket.send(
+					document.visibilityState === "hidden"
+						? USER_HUB_HIDDEN
+						: USER_HUB_VISIBLE,
+				);
+			} catch {}
+		};
+		const watchesVisibility = typeof document !== "undefined";
 		const detach = () => {
+			if (watchesVisibility)
+				document.removeEventListener("visibilitychange", announceVisibility);
 			clearInterval(ping);
 			clearTimeout(probeTimer);
 			socket.onopen = null;
@@ -219,6 +235,10 @@ export function openUserHub(
 		};
 		socket.onopen = () => {
 			heardAt = Date.now();
+			if (watchesVisibility) {
+				document.addEventListener("visibilitychange", announceVisibility);
+				if (document.visibilityState === "hidden") announceVisibility();
+			}
 			ping = setInterval(() => {
 				if (Date.now() - heardAt > USER_HUB_SILENCE_MS) {
 					end(null);
