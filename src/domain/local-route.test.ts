@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { composerSendIsEnabled } from "./harness-access";
 import {
 	composerModelPlaces,
 	isLocalRevision,
@@ -11,6 +12,7 @@ import {
 	parseLocalRevision,
 	parseLocalRouteId,
 } from "./local-route";
+import { harnessForModelId } from "./model-harness";
 
 it("round-trips routes, revisions and connection ids", () => {
 	const id = localRouteId("anthropic", "claude-sonnet-5-5");
@@ -106,4 +108,33 @@ it("reaches Grok with an xAI key on this computer, as a cloud OpenAI-compatible 
 	});
 	expect(parseLocalRevision(localRevision("xai"))).toEqual({ provider: "xai" });
 	expect(parseLocalConnectionId(localConnectionId("xai"))).toBe("xai");
+});
+
+describe("a Claude Code route (its provider id has a hyphen)", () => {
+	it("parses and sends like any other local route", () => {
+		const id = localRouteId("claude-code", "claude-opus-5-5");
+		expect(id).toBe("local/claude-code/claude-opus-5-5");
+		expect(parseLocalRouteId(id)).toEqual({
+			provider: "claude-code",
+			modelId: "claude-opus-5-5",
+		});
+		expect(
+			composerSendIsEnabled({
+				harnessId: "api",
+				connection: { status: "authenticated" } as never,
+				turnStatus: "idle",
+				canSend: true,
+				busy: false,
+				draft: "fix the tests",
+				modelId: id,
+				slashDraft: false,
+			}),
+		).toBe(true);
+	});
+});
+
+it("a model on the user's computer runs the API harness, never Codex's", () => {
+	expect(harnessForModelId("local/claude-code/claude-opus-5-5")).toBe("api");
+	expect(harnessForModelId("local/openai/gpt-6")).toBe("api");
+	expect(harnessForModelId("gpt-6.1-sol")).toBe("codex");
 });

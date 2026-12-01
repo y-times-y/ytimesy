@@ -849,9 +849,6 @@ export function SessionLauncher({
 	const drafting = draft.trim().length > 0;
 	const draftStarted = useRef(onDraftStarted);
 	draftStarted.current = onDraftStarted;
-	useEffect(() => {
-		if (drafting) draftStarted.current?.();
-	}, [drafting]);
 	const loadProjectCommands = useServerFn(listProjectCommandsFn);
 	const saveProjectSecret = useServerFn(saveProjectSecretFn);
 	const pushApprovalStatus = useServerFn(pushApprovalStatusFn);
@@ -900,6 +897,14 @@ export function SessionLauncher({
 				: [],
 	});
 	const [modelId, setModelId] = useState(session.listedModelId);
+	// Typing copies the new chat's cloud machine ahead (billed while it runs):
+	// not for a chat that runs on a computer, which never uses it.
+	const runsOnComputer = Boolean(target && parseLocalRouteId(modelId));
+	const runsOnComputerRef = useRef(runsOnComputer);
+	runsOnComputerRef.current = runsOnComputer;
+	useEffect(() => {
+		if (drafting && !runsOnComputerRef.current) draftStarted.current?.();
+	}, [drafting]);
 	const [reasoningId, setReasoningId] = useState("");
 	const [speed, setSpeed] = useState<ComposerSpeed>("");
 	const [alternateContext, setAlternateContext] = useState(false);

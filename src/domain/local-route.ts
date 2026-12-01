@@ -92,7 +92,7 @@ const localOnly = (provider: LocalProvider) =>
 
 const localProvider = z.enum(LOCAL_PROVIDERS);
 const REVISION_PREFIX = "local:";
-const ROUTE_PATTERN = /^local\/([a-z]+)\/(.+)$/;
+const ROUTE_PATTERN = /^local\/([a-z][a-z-]*)\/(.+)$/;
 
 export function isLocalProvider(value: unknown): value is LocalProvider {
 	return localProvider.safeParse(value).success;
