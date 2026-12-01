@@ -34,15 +34,7 @@ macOS builds only on a Mac, Windows only on Windows (or CI), Linux on Linux.
 
 ## Release workflow
 
-The workflow is `packages/desktop/ci/desktop.yml`. **It is parked:** our
-server cannot push files under `.github/workflows/` (its GitHub token lacks the
-`workflows` permission). Copy it into place once, from GitHub's web editor or a
-local clone:
-
-```sh
-cp packages/desktop/ci/desktop.yml .github/workflows/desktop.yml
-git commit -am "Desktop release workflow" && git push
-```
+The workflow is `.github/workflows/desktop.yml` (live).
 
 What it does:
 
@@ -110,6 +102,24 @@ different setup (electron-builder's `win.azureSignOptions` and
 `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`), which is not
 wired yet. Say which one you have and it will be.
 
+## Where a packaged app keeps its data
+
+The app name is `productName` (`ytimesy`), so the user-data folder is
+`~/Library/Application Support/ytimesy` (macOS), `%APPDATA%\ytimesy`
+(Windows) and `~/.config/ytimesy` (Linux). It holds the window state,
+preferences, `local-chats.json` (keys sealed with the system keychain),
+`update-health.json` and Chromium's data. Unpackaged runs (`pnpm start`) use
+`ytimesy-desktop` (the package name). The macOS keychain item is
+"ytimesy Safe Storage". A second copy with the same user-data folder quits at
+once (single-instance lock); test copies pass `--user-data-dir=<folder>`.
+
+Notarization: electron-builder 26 notarizes with `notarytool` when
+`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` are all set (the
+workflow's secrets above). It also accepts `APPLE_API_KEY`, `APPLE_API_KEY_ID`
+and `APPLE_API_ISSUER`, or `APPLE_KEYCHAIN_PROFILE`; the workflow does not
+pass those. Without a certificate the build is unsigned and the run's summary
+says so.
+
 ## Ten-minute manual check (macOS and Windows)
 
 Do this on a real Mac and a real Windows PC with the draft release's
@@ -161,4 +171,8 @@ HARNESS_APP=<AppImage A> HARNESS_NEXT=<folder with AppImage B> \
   xvfb-run -a node --import tsx packages/desktop/harness/update-serve.mts                  # auto-update A → B
 ```
 
-`HARNESS_APP=<packaged app>` runs the first two against a packaged build.
+`HARNESS_APP=<packaged app>` runs the first two against a packaged build. On a
+Mac: `HARNESS_DRIVE=1 HARNESS_MOCK_KEYCHAIN=1 HARNESS_PORT=<free> HARNESS_DEBUG_PORT=<free>
+TMPDIR=/private/tmp/c HARNESS_APP=<…/ytimesy.app/Contents/MacOS/ytimesy> node --import tsx packages/desktop/harness/local-serve.mts`
+(a short `TMPDIR`: tmux's socket path is limited to about 104 characters;
+`HARNESS_MOCK_KEYCHAIN` avoids the Keychain prompt of an unattended run).
