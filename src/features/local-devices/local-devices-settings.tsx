@@ -20,6 +20,7 @@ import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "#/domain/local-route";
+import { FoundLoginRows } from "./found-login-rows";
 import {
 	localDevicesFn,
 	pairLocalDeviceFn,
@@ -239,6 +240,7 @@ function ThisComputer({ state }: { state: LocalChatsState }) {
 				<h4 className="settings-subhead">Models</h4>
 				<ul className="settings-group">
 					<ClaudeCodeRow state={state} />
+					<FoundLoginRows state={state} />
 					<CodexSignInRow
 						signedIn={state.providers.includes("codex")}
 						signIn={state.codexSignIn}
