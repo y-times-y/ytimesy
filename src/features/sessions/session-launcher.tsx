@@ -140,6 +140,7 @@ import {
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
 import {
+	chatPlacementKey,
 	LocalChatPlace,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
@@ -1523,6 +1524,15 @@ export function SessionLauncher({
 			setAttachmentError("Choose a folder for this chat.");
 			return;
 		}
+		// The server places the chat on the computer with this send: the
+		// placement read while it was a new cloud draft must not outlive it (it
+		// dropped the local models and reset the model for 30 s).
+		if (localPlace && session.agentSessionId)
+			queryClient.setQueryData(chatPlacementKey(session.agentSessionId), {
+				place: "device" as const,
+				deviceId: localPlace.deviceId,
+				folder: localPlace.folder,
+			});
 		const send = (encoded: readonly IncomingAttachment[]) =>
 			onSend(text, modelId, {
 				...(localPlace ? { localPlace } : {}),
@@ -1901,7 +1911,8 @@ export function SessionLauncher({
 							);
 							if (harnessId !== "api") onHarnessIdChange("api");
 							setModelId(cloud);
-							if (cloud) writeComposerChoice({ harnessId: "api", modelId: cloud });
+							if (cloud)
+								writeComposerChoice({ harnessId: "api", modelId: cloud });
 							return cloud !== "";
 						}}
 					/>
