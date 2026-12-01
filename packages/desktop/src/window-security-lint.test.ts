@@ -72,8 +72,11 @@ it("ships with Node's run-as-node, options and inspector switches fused off", ()
 		"enableNodeOptionsEnvironmentVariable: false",
 		"enableNodeCliInspectArguments: false",
 		"onlyLoadAppFromAsar: true",
+		"enableEmbeddedAsarIntegrityValidation: true",
 	])
 		expect(builder).toContain(fuse);
+	// Left unset on purpose: turning it off blanked the app's own pages once.
+	expect(builder).not.toMatch(/^\s*grantFileProtocolExtraPrivileges:/m);
 });
 
 it("answers every bridge call only for the app's own page", () => {
