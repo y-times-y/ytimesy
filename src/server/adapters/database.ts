@@ -14,8 +14,16 @@ export function database() {
 	if (scoped) return scoped;
 	if (!processDatabase.ytimesyDatabasePool) {
 		const config = databaseConfig();
+		// A private CA (the Supabase pooler's) is given explicitly, as the request
+		// scopes do (database-scope.ts); pg's URL parser would override it.
+		const sslCa = process.env.DATABASE_SSL_CA;
+		const url = sslCa ? new URL(config.DATABASE_URL) : null;
+		if (url)
+			for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey"])
+				url.searchParams.delete(key);
 		const pool = new Pool({
-			connectionString: config.DATABASE_URL,
+			connectionString: url ? url.href : config.DATABASE_URL,
+			...(sslCa ? { ssl: { ca: sslCa, rejectUnauthorized: true } } : {}),
 			max: config.DATABASE_POOL_MAX,
 			application_name: "ytimesy",
 			connectionTimeoutMillis: 10000,
