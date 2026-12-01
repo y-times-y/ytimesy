@@ -108,7 +108,7 @@ export function publicFailureMessage(error: unknown) {
 	if (!readableMessage(message)) return GENERIC_FAILURE_MESSAGE;
 	if (isConnectFailure(error)) return DATABASE_CONNECTION_SEND_FAILURE;
 	return redactInfrastructure(
-		workspaceCapacityMessage(redactSecrets(message)),
+		workspaceCapacityMessage(plainServerMessage(redactSecrets(message))),
 	).slice(0, 300);
 }
 
