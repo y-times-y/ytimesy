@@ -216,6 +216,31 @@ it("refuses a picked folder inside a larger repository and names its top folder"
 	await expect(ensureChatWorktree(cwd, session, env)).resolves.toBeTruthy();
 });
 
+it("runs a side chat of a local chat in Main's own worktree, not a copy of its own", async () => {
+	const { cwd, env } = computer("");
+	const main = "abcdef12-0000-4000-8000-0000000000aa";
+	const mainTree = await ensureChatWorktree(cwd, main, env);
+	const turnWorkspace = (owner: object) =>
+		deviceApiTurnWorkspace({
+			session: { port: async () => ({ folder: cwd }) } as never,
+			allowed: () => true,
+			env,
+		})({} as never, owner as never, new AbortController().signal)();
+	const side = await turnWorkspace({
+		id: "bbbbbb12-0000-4000-8000-0000000000bb",
+		parentSessionId: main,
+		taskPlacement: "shared",
+	});
+	expect(side.cwd).toBe(mainTree.directory);
+	// Main's worktree is not there yet (Main has not run): the side chat gets its own.
+	const early = await turnWorkspace({
+		id: "cccccc12-0000-4000-8000-0000000000cc",
+		parentSessionId: "dddddd12-0000-4000-8000-0000000000dd",
+		taskPlacement: "shared",
+	});
+	expect(early.cwd).not.toBe(mainTree.directory);
+});
+
 it("decides the default-branch push guard from this computer's own choice, never the edge's", async () => {
 	const { cwd, env } = computer("");
 	const variables = new Map<string, string>();

@@ -66,3 +66,22 @@ it("stops replay when a local chat opens, resumes when it closes, and drops its 
 	);
 	expect(config.before_send(structuredClone(snapshot))).not.toBeNull();
 });
+
+it("keeps the local chat open until every view holding it has released it (Main and its side chat)", async () => {
+	const client = await import("./client");
+	client.setAnalyticsUser("user-id", { replay: true });
+	await vi.waitFor(() => expect(sdk.init).toHaveBeenCalled());
+	const main = client.holdLocalChatOpen();
+	const side = client.holdLocalChatOpen();
+	side();
+	side();
+	const config = sdk.init.mock.calls.at(-1)?.[1];
+	const snapshot = {
+		event: "$snapshot",
+		properties: { $snapshot_data: [{ type: 2, data: { node: "x" } }] },
+	};
+	// The side chat closed; Main is still a local chat.
+	expect(config.before_send(structuredClone(snapshot))).toBeNull();
+	main();
+	expect(config.before_send(structuredClone(snapshot))).not.toBeNull();
+});

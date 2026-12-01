@@ -143,6 +143,26 @@ let replayAllowed = false;
  * while it is open and its snapshots and error text are dropped.
  */
 let localChatOpen = false;
+let localChatHolds = 0;
+
+/**
+ * Several views can show local chats at once (Main and its side chat): the
+ * chat counts as open until the last one releases it.
+ */
+export function holdLocalChatOpen() {
+	localChatHolds += 1;
+	setLocalChatOpen(true);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		localChatHolds -= 1;
+		if (localChatHolds <= 0) {
+			localChatHolds = 0;
+			setLocalChatOpen(false);
+		}
+	};
+}
 
 export function setLocalChatOpen(open: boolean) {
 	if (open === localChatOpen) return;

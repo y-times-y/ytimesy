@@ -2,6 +2,7 @@ import type { ModelMessage } from "ai";
 import { WorkspaceId } from "#/domain/ids";
 import { posixShellCommand } from "#/domain/posix-command";
 import type { SessionItem } from "#/domain/session-item";
+import { isSideChat } from "#/domain/side-chat";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
 import type { TurnGitRuntime } from "../services/turn-publication";
@@ -222,7 +223,8 @@ export async function afterDeviceTurnSettled(
 		const { enqueueAgentTaskEvent } = await import("../jobs/queue");
 		await run("report", async () => {
 			const report = input.report;
-			if (!report || !owner.parentSessionId) return;
+			// A side chat is a conversation of its own, not a helper: no report.
+			if (!report || !owner.parentSessionId || isSideChat(owner)) return;
 			// Filed only in the state the turn settled in (a stop that raced the
 			// end is no report).
 			if (report.eventType !== input.state) return;
