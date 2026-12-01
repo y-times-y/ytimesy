@@ -21,7 +21,14 @@ function argument(name: string) {
 const appOrigin = argument(PRELOAD_ARGUMENT.appOrigin);
 const appVersion = argument(PRELOAD_ARGUMENT.appVersion) ?? "0.0.0";
 
-if (appOrigin && window.location.origin === appOrigin) {
+// The origin of a blob: page is its creator's, so the scheme is checked too.
+if (
+	appOrigin &&
+	window.location.origin === appOrigin &&
+	(window.location.protocol === "https:" ||
+		(window.location.protocol === "http:" &&
+			["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)))
+) {
 	const bridge: DesktopBridge = {
 		version: 1,
 		platform: process.platform,
@@ -71,6 +78,8 @@ if (appOrigin && window.location.origin === appOrigin) {
 		checkClaudeCode: () => ipcRenderer.invoke(CHANNELS.localCheckClaudeCode),
 		useLogin: (source) =>
 			ipcRenderer.invoke(CHANNELS.localUseLogin, { source }),
+		setDefaultPushGuard: (folder, guard) =>
+			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),
 		pushChatBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
 		pushApproved: (input) =>

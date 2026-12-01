@@ -62,11 +62,11 @@ describe("which pages of the window get the desktop bridge", () => {
 	// free, canvas in a sandboxed frame), so nothing exploits it today. These
 	// flip to plain tests once the preload checks location.protocol and
 	// classifyNavigation blocks blob:.
-	it.fails("gives nothing to a blob: page of the app", async () => {
+	it("gives nothing to a blob: page of the app", async () => {
 		expect(await bridgeFor(APP, "blob:")).toBeUndefined();
 	});
 
-	it.fails("does not treat a blob: URL as an app page", () => {
+	it("does not treat a blob: URL as an app page", () => {
 		expect(
 			classifyNavigation(
 				`blob:${APP}/0b0e8f2a-0000-4000-8000-000000000000`,
