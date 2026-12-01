@@ -6,26 +6,17 @@ import { wakeConversationProgress } from "./conversation-progress-wake";
 import { database } from "./database";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
 import { sessionItemsSql } from "./session-items-sql";
-import { transcriptTailEnabled } from "./turn-items-storage";
 
 /**
  * The `set` of the chat's items for the model-change line: appended to the
- * effective chat (with the tail understood) only while the chat is idle and
- * lacks the line, and the tail cleared in the same condition; otherwise the
- * row's columns stay as they are.
+ * effective chat only while the chat is idle and lacks the line; otherwise the
+ * row's column stays as it is.
  */
 function lineItemsSql() {
 	const effective = sessionItemsSql("s");
-	const adds = `t.turn_status <> 'running'
-		       and not coalesce(${effective},'[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',$7::text))`;
-	return `items=case when ${adds}
-		       then coalesce(${effective},'[]'::jsonb)||$5::jsonb else s.items end${
-							transcriptTailEnabled()
-								? `,
-		     items_tail=case when ${adds} then null else s.items_tail end,
-		     items_tail_from=case when ${adds} then null else s.items_tail_from end`
-								: ""
-}`;
+	return `items=case when t.turn_status <> 'running'
+		       and not coalesce(${effective},'[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',$7::text))
+		       then coalesce(${effective},'[]'::jsonb)||$5::jsonb else s.items end`;
 }
 
 export type ThreadModelChange = {

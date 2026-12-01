@@ -169,7 +169,6 @@ export async function runCell(
 		`  seeded in ${seedSeconds.toFixed(0)} s, database ${(databaseBytesSeeded / MB).toFixed(0)} MB`,
 	);
 
-	process.env.YTIMESY_TRANSCRIPT_TAIL = "all";
 	// A recovery point's messages go to private storage in production (R2).
 	// Locally the storage module's own evaluation mode writes them to a temp
 	// directory: no network, no cloud.
