@@ -14,6 +14,7 @@ import {
 	openConversationForkJournal,
 	retryConversationForkJournal,
 } from "./conversation-fork";
+import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 const holder = vi.hoisted(() => ({ query: vi.fn(), connect: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
@@ -40,6 +41,7 @@ beforeEach(async () => {
 			"insert into agent_session(id,user_id,project_id,status) values($1,'alice',$2,'starting')",
 			[id, project],
 		);
+	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values?: unknown[]) => {
 		// The claim is one multi-statement batch without parameters.
 		if (!values) {

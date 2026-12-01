@@ -35,7 +35,7 @@ A sweep stops raising the user count for a size after its first failing cell
 | `--cpus`, `--memory` | 2, 1g | the Postgres container's limits (`--memory-swap` equals memory: no swap, memory pressure is an OOM kill) |
 | `--minutes`, `--warmup` | 10, 30 s | measured window, discarded warm-up |
 | `--concurrent` | 2 | turns each user may run at once (C; `docs/limits.md` per-user default) |
-| `--shape` | `tail` | `tail`: the row shape of the box-turn-tail design (turn row `{"from": id}`, progress and checkpoints write the chat's tail, `YTIMESY_TRANSCRIPT_TAIL=all`). `whole`: the shape box turns have on `main` today (the row holds the whole array, every write sends the whole chat) |
+| `--shape` | `tail` | `tail`: the row shape of the box-turn-tail design (turn row `{"from": id}`, progress, checkpoints and finalize write the turn's own item rows and message rows). `whole`: the shape box turns have on `main` today (the row holds the whole array, every write sends the whole chat) |
 | `--chats`, `--item-scale` | 8, 1 | chats per user; multiplies ordinary chat sizes (the 7,000-item chats keep full size) |
 | `--turn-seconds` | 180 | median turn length (see "Time compression") |
 | `--turn-hours`, `--peak` | 26, 1.5 | turn-hours per user per day; busy-hour multiplier |
@@ -112,3 +112,16 @@ A sweep stops raising the user count for a size after its first failing cell
 `settings.ts` (sizing, pure), `seed.ts`, `postgres.ts` (container,
 migrations, `docker stats`), `metered-pool.ts` (pool and statement timing).
 Tests: `*.test.ts` here (run by `pnpm test`).
+
+## One turn's own writes at 10, 1,000 and 100,000 items
+
+```
+node --import tsx scripts/loadtest/turn-cost.ts [--sizes 10,1000,100000] [--rounds 4] [--assert]
+```
+
+Starts its own container (`ytimesy-turncost-db`, port 55442), applies every
+migration, and prints the median WAL bytes and wall time of `enqueue`,
+`progress`, `checkpoint` and `finalize` (real adapters) per chat length. With
+`--assert` the exit code is 1 when a write grows with the chat's length. The
+PGlite twin that runs in the test suite is
+`src/server/adapters/turn-cost-invariant.sql.test.ts`.
