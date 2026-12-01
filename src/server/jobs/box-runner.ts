@@ -15,6 +15,7 @@ import {
 	TurnBoxIdentityRejected,
 	type TurnBoxTurnSession,
 } from "./turn-box-client";
+import { parseEdgeUrls } from "./turn-box-endpoints";
 import { boxCommandReceipts, boxTurnPorts } from "./turn-box-ports";
 import {
 	type BoxWorkspaceMachines,
@@ -139,6 +140,9 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 		new TurnBoxEdgeClient({
 			edgeUrl: edgeUrl as string,
 			identity: identity as string,
+			// Origin addresses first (the edge hands out the current list at
+			// register); the public Worker is always the fallback.
+			originUrls: parseEdgeUrls(env.YTIMESY_ORIGIN_URLS),
 			// Register and claim travel over the box's own socket.
 			link: true,
 		});

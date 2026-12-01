@@ -122,6 +122,14 @@ export const registerResponse = z.object({
 	 * 12 turns waited 45 s or more at deploys). Absent: restart as before.
 	 */
 	restartApproved: z.boolean().optional(),
+	/**
+	 * The origin addresses this box tries before the public Worker, in order
+	 * (the private IP of a Node origin; docs/aws-origin-plan.md). Present in
+	 * every answer once the edge has any configured; an empty list sends the
+	 * box back to the Worker alone. Absent: the box keeps its own list. No
+	 * address or region is fixed in code: this list is the configuration.
+	 */
+	origins: z.array(z.string().url().max(512)).max(4).optional(),
 	identity: z
 		.string()
 		.max(1024)
