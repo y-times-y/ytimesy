@@ -580,6 +580,8 @@ if (values.ui) {
 			paired?: boolean;
 			path?: string;
 			dismissPrivacy?: boolean;
+			/** A key to press before the picture. */
+			keys?: string;
 			/** Something to do before the picture (open a picker). */
 			act?: (page: Page) => Promise<void>;
 		},
@@ -611,6 +613,7 @@ if (values.ui) {
 	};
 	await shoot("welcome", { signedIn: false });
 	await shoot("home-privacy", { signedIn: true });
+	await shoot("home-first-run", { signedIn: true, dismissPrivacy: true });
 	await shoot("settings-off", {
 		signedIn: true,
 		path: "/?settings=computer",

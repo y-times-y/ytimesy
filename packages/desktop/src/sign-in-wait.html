@@ -103,7 +103,7 @@
 			</p>
 			<div class="actions">
 				<a id="again" class="primary" href="about:blank">Open the browser again</a>
-				<a id="back" href="about:blank">Back to sign in</a>
+				<a id="back" href="about:blank">Cancel</a>
 			</div>
 		</main>
 		<script>
@@ -123,19 +123,36 @@
 				const start = web(query.get("start"));
 				const back = web(query.get("back"));
 				const error = query.get("error");
-				document.getElementById("detail").textContent =
-					`Sign in with ${provider} there. You'll come right back.`;
+				const offline = () => navigator.onLine === false;
+				const detail = document.getElementById("detail");
+				const waiting = `Sign in with ${provider} there. You'll come right back.`;
 				if (error) {
 					document.getElementById("main").classList.add("failed");
 					document.getElementById("title").textContent = "Sign-in didn't finish";
-					document.getElementById("detail").textContent =
+					detail.textContent =
 						error === "timeout"
-							? "The browser took too long. Try again, or sign in with your email."
-							: `Signing in with ${provider} didn't finish in your browser. Try again, or sign in with your email.`;
+							? "It took too long. Try again, or use your email."
+							: error === "no_browser"
+								? "ytimesy couldn't open your browser. Open it yourself, then try again, or use your email."
+								: error === "unavailable"
+									? "ytimesy couldn't start the sign-in. Check your connection and try again."
+									: error === "access_denied"
+										? `${provider} sign-in was cancelled. Try again, or use your email.`
+										: `Signing in with ${provider} didn't finish. Try again, or use your email.`;
 					// This sign-in is over: a new one starts from the sign-in page.
 					document.getElementById("again").remove();
 					document.getElementById("back").classList.add("primary");
 					document.getElementById("back").textContent = "Try again";
+				} else {
+					// The browser cannot load the sign-in page without a connection.
+					const show = () => {
+						detail.textContent = offline()
+							? "You're offline. Connect to the internet, then open the browser again."
+							: waiting;
+					};
+					show();
+					window.addEventListener("online", show);
+					window.addEventListener("offline", show);
 				}
 				// The app opens the start link in the browser, never in this window.
 				const again = document.getElementById("again");
