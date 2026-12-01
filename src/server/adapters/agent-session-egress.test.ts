@@ -24,6 +24,7 @@ import {
 	userMessageAttachmentsForOwner,
 } from "./agent-sessions";
 import { setThreadModel, threadModelSettings } from "./thread-model";
+import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 const holder = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
@@ -44,8 +45,10 @@ beforeEach(async () => {
 	for (const file of [
 		"20261026100000_agent_session_item",
 		"20261026110000_agent_session_waiting_on",
+		"20261104120100_agent_session_waiting_on_push",
 	])
 		await db.exec(readFileSync(`supabase/migrations/${file}.sql`, "utf8"));
+	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		captured.push({ sql, rows: result.rows as Record<string, unknown>[] });
