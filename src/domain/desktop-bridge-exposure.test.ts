@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PRELOAD_ARGUMENT } from "../../packages/desktop/src/channels";
 import { classifyNavigation } from "../../packages/desktop/src/navigation";
@@ -8,18 +9,31 @@ import { classifyNavigation } from "../../packages/desktop/src/navigation";
  * a window can show: only the app's exact origin may get the bridge.
  */
 const APP = "https://ytimesy.com";
+const ELECTRON_IDS = ["electron"];
+try {
+	ELECTRON_IDS.push(
+		createRequire(
+			new URL("../../packages/desktop/package.json", import.meta.url),
+		).resolve("electron"),
+	);
+} catch {
+	// Not installed here: the bare name is the only id.
+}
 
 async function bridgeFor(origin: string, protocol = "https:") {
 	const exposed: Record<string, unknown> = {};
 	vi.resetModules();
-	vi.doMock("electron", () => ({
+	const electron = () => ({
 		contextBridge: {
 			exposeInMainWorld: (name: string, value: unknown) => {
 				exposed[name] = value;
 			},
 		},
 		ipcRenderer: { invoke: vi.fn(), send: vi.fn(), on: vi.fn() },
-	}));
+	});
+	// The preload resolves `electron` from packages/desktop, which has the real
+	// package installed: mock that path too, not only the bare name.
+	for (const id of ELECTRON_IDS) vi.doMock(id, electron);
 	vi.stubGlobal("window", { location: { origin, protocol } });
 	vi.stubGlobal("process", {
 		...process,
@@ -32,7 +46,7 @@ async function bridgeFor(origin: string, protocol = "https:") {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
-	vi.doUnmock("electron");
+	for (const id of ELECTRON_IDS) vi.doUnmock(id);
 });
 
 describe("which pages of the window get the desktop bridge", () => {

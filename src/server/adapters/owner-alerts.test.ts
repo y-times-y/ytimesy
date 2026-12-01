@@ -138,5 +138,7 @@ it("redacts tokens and URL credentials from tracked error text", () => {
 	expect(text).not.toContain("hunter2");
 	expect(text).not.toContain("abcdefghijklmnop");
 	expect(text).not.toContain("sk-proj-ABCDEFGH12345678");
-	expect(text).toContain("/Users/me/src/server/adapters/github.ts:12");
+	// A path under a home folder is replaced (a local chat's error can name the
+	// user's files); the rest of the line stays.
+	expect(text).not.toContain("/Users/me");
 });
