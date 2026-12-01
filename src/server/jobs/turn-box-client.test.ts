@@ -5,11 +5,8 @@ import {
 	TURN_BOX_IDENTITY_TTL_MS,
 } from "#/domain/turn-box-grant";
 import { TURN_BOX_REQUEST_BUDGET } from "#/domain/turn-box-protocol";
-import { isTunnelFrameText, isTunnelTurnPath } from "#/domain/turn-box-tunnel";
-import { FAKE_ITEMS_FROM, fakeEdge } from "../edge/turn-box-fake-edge";
-import { routeTurnBoxEdge } from "../edge/turn-box-routes";
+import { fakeEdge } from "../edge/turn-box-fake-edge";
 import { answerTurnBoxSocketMessage } from "../edge/turn-box-socket";
-import { createTunnelServer } from "../edge/turn-box-tunnel";
 import {
 	type BoxSocket,
 	TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS,
@@ -18,9 +15,6 @@ import {
 	TurnBoxIdentityRejected,
 	TurnBoxLeaseLost,
 } from "./turn-box-client";
-
-/** The turn's first item: every write a box makes starts with it. */
-const START_ITEM = { id: FAKE_ITEMS_FROM } as never;
 
 async function setup() {
 	const edge = await fakeEdge();
@@ -33,8 +27,6 @@ async function setup() {
 		return edge.fetchEdge(input, init);
 	}) as typeof fetch;
 	let clock = edge.state.now;
-	/** The calls the socket carried (they are no Worker requests). */
-	const tunnelled: string[] = [];
 	const sockets: {
 		socket: BoxSocket;
 		pushed: string[];
@@ -57,27 +49,9 @@ async function setup() {
 				leaseId: edge.row.lease_id as string,
 				boxId: "box-a",
 			};
-			const tunnel = createTunnelServer(
-				(text) => {
-					for (const handler of received) handler(text);
-				},
-				{
-					allowed: isTunnelTurnPath,
-					authorize: async () => true,
-					handle: (request) => {
-						tunnelled.push(new URL(request.url).pathname);
-						return routeTurnBoxEdge(request, edge.deps);
-					},
-					coalesceMs: 1,
-				},
-			);
 			const socket: BoxSocket = {
 				send: (data) => {
 					sent.push(data);
-					if (isTunnelFrameText(data)) {
-						void tunnel.frame(data);
-						return;
-					}
 					void answerTurnBoxSocketMessage(attachment, data, edge.ops).then(
 						({ reply }) => {
 							for (const message of reply)
@@ -98,7 +72,6 @@ async function setup() {
 		edge,
 		client,
 		requests,
-		tunnelled,
 		sockets,
 		counted,
 		tick: (ms: number) => {
@@ -143,17 +116,17 @@ describe("turn box client against the edge", () => {
 			else if (ending === "relay changed")
 				session.claudeRelay(async () => ({ text: "new", isError: false }));
 			else if (ending === "turn finalized")
-				await session.finalize("completed", [START_ITEM]);
+				await session.finalize("completed", []);
 			else if (ending === "turn cancelled") {
 				edge.row.cancel_requested = true;
-				await expect(
-					session.checkpoint([], [START_ITEM]),
-				).rejects.toBeInstanceOf(ApiTurnCancelled);
+				await expect(session.checkpoint([], [])).rejects.toBeInstanceOf(
+					ApiTurnCancelled,
+				);
 			} else {
 				edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-				await expect(
-					session.checkpoint([], [START_ITEM]),
-				).rejects.toBeInstanceOf(TurnBoxLeaseLost);
+				await expect(session.checkpoint([], [])).rejects.toBeInstanceOf(
+					TurnBoxLeaseLost,
+				);
 			}
 			const socket: BoxSocket = {
 				send: vi.fn(),
@@ -252,7 +225,7 @@ describe("turn box client against the edge", () => {
 		const adapters = session?.adapters();
 		// ~9 MB of items as JSON, over the 8 MB body limit uncompressed.
 		const items = Array.from({ length: 3000 }, (_, index) => ({
-			id: index === 0 ? FAKE_ITEMS_FROM : `i${index}`,
+			id: `i${index}`,
 			kind: "agentMessage",
 			text: `step ${index} `.repeat(300),
 		}));
@@ -276,7 +249,7 @@ describe("turn box client against the edge", () => {
 			throw new Error("down");
 		};
 		await expect(
-			session?.adapters().checkpointApiTurn(null, [], [START_ITEM]),
+			session?.adapters().checkpointApiTurn(null, [], [] as never),
 		).rejects.toThrow("Turn box checkpoint failed");
 	});
 
@@ -290,9 +263,9 @@ describe("turn box client against the edge", () => {
 		await adapters?.checkpointApiTurn(
 			null,
 			[{ role: "user", content: "hi" }],
-			[START_ITEM],
+			[{ id: "a" } as never],
 		);
-		expect(edge.row.items).toEqual([START_ITEM]);
+		expect(edge.row.items).toEqual([{ id: "a" }]);
 		expect(await adapters?.renewApiTurn()).toBe(true);
 		const history = await session?.history();
 		expect(history?.messages).toHaveLength(1);
@@ -301,7 +274,9 @@ describe("turn box client against the edge", () => {
 		// The loop's own reservation is a no-op: the proxy reserves per model call.
 		await adapters?.reserveApiTokens("u", "s", 1000);
 		expect(
-			await adapters?.finalizeApiTurn(null, "completed", [START_ITEM]),
+			await adapters?.finalizeApiTurn(null, "completed", [
+				{ id: "a" } as never,
+			]),
 		).toBe("completed");
 		expect(requests.filter((path) => path.endsWith("/history"))).toHaveLength(
 			2,
@@ -318,7 +293,7 @@ describe("turn box client against the edge", () => {
 		const { client, edge } = await setup();
 		const session = await client.claim();
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
-		await expect(session?.checkpoint([], [START_ITEM])).rejects.toBeInstanceOf(
+		await expect(session?.checkpoint([], [])).rejects.toBeInstanceOf(
 			TurnBoxLeaseLost,
 		);
 		await expect(session?.renew()).rejects.toBeInstanceOf(TurnBoxLeaseLost);
@@ -327,7 +302,7 @@ describe("turn box client against the edge", () => {
 		const second = await setup();
 		const turn = await second.client.claim();
 		second.edge.row.cancel_requested = true;
-		await expect(turn?.checkpoint([], [START_ITEM])).rejects.toBeInstanceOf(
+		await expect(turn?.checkpoint([], [])).rejects.toBeInstanceOf(
 			ApiTurnCancelled,
 		);
 	});
@@ -350,8 +325,7 @@ describe("turn box client against the edge", () => {
 	it("40 streaming steps: Worker requests and Durable Object requests per turn (measured, see docs)", async () => {
 		vi.useFakeTimers();
 		try {
-			const { client, edge, requests, tunnelled, sockets, tick } =
-				await setup();
+			const { client, edge, requests, sockets, tick, counted } = await setup();
 			const session = await client.claim();
 			if (!session) throw new Error("no turn");
 			expect(await session.openSocket()).toBe(true);
@@ -359,17 +333,16 @@ describe("turn box client against the edge", () => {
 			session.onCancel = stops;
 			const adapters = session.adapters();
 			const httpAtStart = requests.length;
-			const model = session.modelSdkSettings();
-			const fetchModel = () =>
-				model.fetch(`${model.baseUrl}/chat/completions`, {
+			const fetchModel = (base: string, grant: string) =>
+				counted(`${base}/chat/completions`, {
 					method: "POST",
+					headers: { authorization: `Bearer ${grant}`, "content-length": "20" },
 					body: "{}",
 				});
 			for (let step = 0; step < 40; step++) {
 				// A step streams ~25 progress updates over ~5 s, then checkpoints.
 				for (let update = 0; update < 25; update++) {
 					await adapters.publishApiTurnProgress(null, [
-						START_ITEM,
 						{ id: `s${step}u${update}` } as never,
 					]);
 					tick(200);
@@ -378,38 +351,29 @@ describe("turn box client against the edge", () => {
 				await adapters.checkpointApiTurn(
 					null,
 					[],
-					[START_ITEM, { id: `s${step}` } as never],
+					[{ id: `s${step}` } as never],
 				);
 				// The step's second checkpoint (tool results) and its model request.
 				await adapters.checkpointApiTurn(
 					null,
 					[],
-					[START_ITEM, { id: `s${step}t` } as never],
+					[{ id: `s${step}t` } as never],
 				);
-				await (await fetchModel()).text();
+				await fetchModel(session.modelEndpoint().baseUrl, session.grant);
 				if (step % 3 === 0) await adapters.renewApiTurn();
 			}
 			await vi.advanceTimersByTimeAsync(1_000);
 			const http = requests.length - httpAtStart;
 			const socketMessages = sockets.flatMap((s) => s.sent).length;
-			// Per step a model request and 2 checkpoints (after the model, after
-			// the tools) were 3 Worker requests (120 a turn); now they are calls
-			// on the turn's socket (turn-box-tunnel.ts), as are progress and lease
-			// renewals: no Worker request at all but the socket's one upgrade.
-			expect(http).toBe(0);
-			expect(tunnelled.filter((path) => path.includes("/model/"))).toHaveLength(
-				40,
-			);
-			expect(
-				tunnelled.filter((path) => path.endsWith("/checkpoint")),
-			).toHaveLength(80);
-			const workerRequests = http + sockets.length;
-			expect(workerRequests).toBe(1);
-			expect(workerRequests).toBeLessThan(
-				TURN_BOX_REQUEST_BUDGET.workerRequests,
-			);
+			// Per step: model request + 2 checkpoints (after the model, after the
+			// tools) = 3 Worker requests; progress and lease renewals are socket
+			// messages (renewals: this test renews every third step, 14 times).
+			expect(http).toBe(40 * 3);
 			// The socket ends in the edge Worker: no Durable Object request.
 			const doRequests = 0;
+			// MISSES the ~100 / ~10 targets (120 and ~19 for steps that stream
+			// 5 s each); pinned here so a regression shows. See the docs.
+			expect(http).toBeGreaterThan(TURN_BOX_REQUEST_BUDGET.workerRequests);
 			expect(doRequests).toBe(0);
 			// Coalescing: 1000 updates became at most 1 message per 500 ms (~10 000 ms*... ).
 			const progress = sockets
@@ -447,14 +411,12 @@ describe("turn box client against the edge", () => {
 	});
 
 	it("keeps its grant alive through a step longer than the grant (renewing over the socket, and over HTTP only to replace the grant)", async () => {
-		const { client, requests, tunnelled, sockets, tick } = await setup();
+		const { client, requests, sockets, tick } = await setup();
 		const session = await client.claim();
 		if (!session) throw new Error("no turn");
 		await session.openSocket();
-		// The grant's replacement is a renewal call on the socket's tunnel.
 		const httpRenewals = () =>
-			[...requests, ...tunnelled].filter((path) => path.endsWith("/renew"))
-				.length;
+			requests.filter((path) => path.endsWith("/renew")).length;
 		const socketRenewals = () =>
 			sockets.flatMap((s) => s.sent).filter((m) => m.includes('"renew"'))
 				.length;
@@ -489,9 +451,9 @@ describe("turn box client against the edge", () => {
 		});
 		const session = await client.claim();
 		expect(await session?.openSocket()).toBe(false);
-		session?.publishProgress([START_ITEM]);
+		session?.publishProgress([{ id: "p" } as never]);
 		await vi.waitFor(() => expect(requests).toContain("/box/v1/progress"));
-		await vi.waitFor(() => expect(edge.row.items).toEqual([START_ITEM]));
+		await vi.waitFor(() => expect(edge.row.items).toEqual([{ id: "p" }]));
 	});
 	it("a lease renewal that never answers is cut off and retried, so one hung request cannot let the 45 s lease lapse (production 2026-11-25: four takeovers after renewals moved to HTTP)", async () => {
 		const edge = await fakeEdge();
@@ -522,103 +484,6 @@ describe("turn box client against the edge", () => {
 			await vi.advanceTimersByTimeAsync(TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS + 1);
 			await expect(renewal).resolves.toBe("renewed");
 			expect(renewals).toBe(2);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-});
-
-describe("a Claude Code turn's tool relay on the box's one socket", () => {
-	const CALL = JSON.stringify({
-		t: "claude-call",
-		id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-		name: "read",
-		args: {},
-		timeoutMs: 1000,
-		graceMs: 0,
-	});
-
-	async function box() {
-		const edge = await fakeEdge();
-		edge.queue.push({ ...edge.row });
-		const opened: {
-			url: string;
-			sent: string[];
-			receive: (data: string) => void;
-			drop: () => void;
-		}[] = [];
-		const client = new TurnBoxEdgeClient({
-			edgeUrl: "https://edge.test",
-			identity: edge.identity,
-			fetch: edge.fetchEdge,
-			now: () => edge.state.now,
-			socket: async (url) => {
-				const handlers: ((data: string) => void)[] = [];
-				const closes: (() => void)[] = [];
-				const sent: string[] = [];
-				opened.push({
-					url,
-					sent,
-					receive: (data) => {
-						for (const handler of handlers) handler(data);
-					},
-					drop: () => {
-						for (const handler of closes) handler();
-					},
-				});
-				return {
-					send: (data) => sent.push(data),
-					close: () => undefined,
-					onMessage: (handler) => handlers.push(handler),
-					onClose: (handler) => closes.push(handler),
-				};
-			},
-		});
-		const session = await client.claim();
-		if (!session) throw new Error("no turn claimed");
-		return { session, opened };
-	}
-	const frames = (sent: string[]) =>
-		sent.map((text) => JSON.parse(text) as { t: string; id?: string });
-
-	it("uses the turn's one socket (no second one), says hello, acks a call and answers it there", async () => {
-		const { session, opened } = await box();
-		await session.openSocket();
-		session.claudeRelay(async () => ({ text: "done", isError: false }));
-		session.publishClaudeTools([{ name: "read" }]);
-		expect(opened).toHaveLength(1);
-		expect(opened[0]?.url).toBe("https://edge.test/box/v1/socket");
-		opened[0]?.receive(CALL);
-		await vi.waitFor(() =>
-			expect(frames(opened[0]?.sent ?? []).map((frame) => frame.t)).toContain(
-				"claude-reply",
-			),
-		);
-		const sent = frames(opened[0]?.sent ?? []);
-		expect(sent.map((frame) => frame.t)).toEqual([
-			"claude-ack",
-			"claude-tools",
-			"claude-ack",
-			"claude-reply",
-		]);
-		// The first ack is the hello (no call): it tells the edge to send calls.
-		expect((sent[0] as unknown as { ids: string[] }).ids).toEqual([]);
-	});
-
-	it("opens that socket again when it drops and says hello with its tools", async () => {
-		const { session, opened } = await box();
-		await session.openSocket();
-		session.claudeRelay(async () => ({ text: "done", isError: false }));
-		session.publishClaudeTools([{ name: "read" }]);
-		vi.useFakeTimers();
-		try {
-			opened[0]?.drop();
-			await vi.advanceTimersByTimeAsync(1_100);
-			expect(opened).toHaveLength(2);
-			expect(frames(opened[1]?.sent ?? []).map((frame) => frame.t)).toEqual([
-				"claude-ack",
-				"claude-tools",
-			]);
 		} finally {
 			vi.useRealTimers();
 		}

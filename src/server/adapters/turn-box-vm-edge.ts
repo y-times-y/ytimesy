@@ -1,15 +1,13 @@
 import { Effect } from "effect";
 import { WorkspaceId } from "../../domain/ids";
 import { UsageWindowExhausted } from "../../domain/infrastructure-usage";
+import { turnBoxSecretsAllowed } from "../../domain/turn-executor";
 import { budgetAdmission } from "../edge/budget-admission";
 import type { EdgeExecutorEnvironment } from "../edge/environment";
 import type { TurnBoxVmOps } from "../edge/turn-box-vm-routes";
 import { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { BoxToolIdentityStore } from "../services/claude-box-tool-grant";
-import {
-	loadAgentProjectSecrets,
-	writeAgentProjectSecrets,
-} from "../services/project-secrets";
+import { loadAgentProjectSecrets } from "../services/project-secrets";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
 import { attemptThinkingPause } from "../services/thinking-pause";
 import { agentSessionMetadataForOwner } from "./agent-sessions";
@@ -53,19 +51,7 @@ export function createTurnBoxVmOps(
 		get machines() {
 			return accountMachines();
 		},
-		writeSecrets: async (turn, vm) => {
-			const owner = await session(turn.user_id, turn.session_id);
-			if (!owner) throw new Error("Task no longer exists.");
-			if (!owner.projectId) return;
-			const projectId = owner.projectId;
-			await scope(async () =>
-				writeAgentProjectSecrets(
-					accountMachines(),
-					WorkspaceId(vm),
-					await loadAgentProjectSecrets(turn.user_id, projectId),
-				),
-			);
-		},
+		allowRuntimeSecrets: () => turnBoxSecretsAllowed(process.env),
 		currentVm: async (turn) =>
 			(await session(turn.user_id, turn.session_id))?.providerRef ?? null,
 		prepare: async (turn, hooks) => {

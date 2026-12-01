@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
 import {
 	CREW_WAKE_DELAY_MS,
 	CREW_WAKE_RETRIES,
@@ -6,12 +7,22 @@ import {
 	wakeRetryDelayMs,
 } from "../../domain/y-squared-crew";
 import { runCrewAlarm } from "./crew-alarm";
-import { crewTestDb } from "./crew-test-store";
+import { SqliteYSquaredCrew } from "./y-squared-crew-store";
 
-// The first test database loads PGlite and the migration.
-beforeAll(async () => {
-	await crewTestDb();
-}, 60_000);
+function sql() {
+	const db = new DatabaseSync(":memory:");
+	return {
+		exec(query: string, ...bindings: (string | number | null)[]) {
+			const statement = db.prepare(query);
+			if (/^\s*select/i.test(query)) {
+				const rows = statement.all(...bindings);
+				return { toArray: () => rows.map((row) => ({ ...row })) };
+			}
+			statement.run(...bindings);
+			return { toArray: () => [] };
+		},
+	};
+}
 
 const T0 = 1_000_000_000_000;
 const note = (over: Partial<CrewNote> = {}): CrewNote => ({
@@ -33,8 +44,8 @@ const note = (over: Partial<CrewNote> = {}): CrewNote => ({
  * chat that is idle or mid-turn. A wake into an idle Y² starts a turn; into
  * a busy one it queues and starts when that turn ends.
  */
-async function world() {
-	const store = (await crewTestDb()).store;
+function world() {
+	const store = new SqliteYSquaredCrew(sql() as never);
 	let alarm: number | null = null;
 	let now = T0;
 	const y2 = {
@@ -48,9 +59,9 @@ async function world() {
 		dormant: null as string | null,
 	};
 	const logs: string[] = [];
-	const note1 = async (n: CrewNote, at = now) => {
+	const note1 = (n: CrewNote, at = now) => {
 		now = at;
-		const { alarmAt } = await store.noteThread(n, at);
+		const { alarmAt } = store.noteThread(n, at);
 		if (alarmAt !== null) alarm = alarmAt;
 	};
 	const fire = async () => {
@@ -58,7 +69,7 @@ async function world() {
 		now = Math.max(now, alarm);
 		alarm = null;
 		await runCrewAlarm({
-			tx: (run) => run(store),
+			store,
 			now,
 			enqueue: async (_target, _at, body, options) => {
 				if (y2.failNext > 0) {
@@ -111,9 +122,9 @@ const finish = (id: string, title: string) =>
 
 describe("a thread's turn end reaches Y²", () => {
 	it("wakes an idle Y² once, 10 s after the turn ended, naming the thread", async () => {
-		const w = await world();
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 5_000);
+		const w = world();
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 5_000);
 		expect(w.alarm()).toBe(T0 + 5_000 + CREW_WAKE_DELAY_MS);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(1);
@@ -123,10 +134,10 @@ describe("a thread's turn end reaches Y²", () => {
 	});
 
 	it("steers the wake into a busy Y²'s running turn (no second turn)", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.busy = true;
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 5_000);
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 5_000);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(0);
 		expect(w.y2.queued).toHaveLength(0);
@@ -135,16 +146,16 @@ describe("a thread's turn end reaches Y²", () => {
 	});
 
 	it("tells all of several threads that end close together in one wake", async () => {
-		const w = await world();
+		const w = world();
 		for (const [id, title] of [
 			["a", "Form"],
 			["b", "Test"],
 			["c", "Other forms"],
 		] as const)
-			await w.note1(note({ sessionId: id, title }), T0);
-		await w.note1(finish("a", "Form"), T0 + 4_000);
-		await w.note1(finish("b", "Test"), T0 + 9_000);
-		await w.note1(finish("c", "Other forms"), T0 + 20_000);
+			w.note1(note({ sessionId: id, title }), T0);
+		w.note1(finish("a", "Form"), T0 + 4_000);
+		w.note1(finish("b", "Test"), T0 + 9_000);
+		w.note1(finish("c", "Other forms"), T0 + 20_000);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(1);
 		for (const title of ["Form", "Test", "Other forms"])
@@ -152,15 +163,12 @@ describe("a thread's turn end reaches Y²", () => {
 	});
 
 	it("a thread that ends right after a wake gets its own wake, not lost", async () => {
-		const w = await world();
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
+		const w = world();
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
 		await w.fire();
-		await w.note1(
-			note({ sessionId: "t2", title: "Add test" }),
-			w.now() + 1_000,
-		);
-		await w.note1(finish("t2", "Add test"), w.now() + 2_000);
+		w.note1(note({ sessionId: "t2", title: "Add test" }), w.now() + 1_000);
+		w.note1(finish("t2", "Add test"), w.now() + 2_000);
 		expect(w.alarm()).not.toBeNull();
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(2);
@@ -169,10 +177,10 @@ describe("a thread's turn end reaches Y²", () => {
 	});
 
 	it("keeps the wake and its changes when sending fails, and retries until it lands", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.failNext = 2;
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(0);
 		// An alarm is set again by itself: no later note needed.
@@ -189,10 +197,10 @@ describe("a thread's turn end reaches Y²", () => {
 	});
 
 	it("is dormant for a person with no usable model: no turn, no retry loop, no error", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.dormant = "no-model";
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(0);
 		expect(w.y2.queued).toHaveLength(0);
@@ -204,31 +212,28 @@ describe("a thread's turn end reaches Y²", () => {
 	});
 
 	it("does not spend the hourly wake budget on failed sends", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.failNext = 3;
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
 		for (let i = 0; i < 4; i++) await w.fire();
 		expect(w.y2.turns).toHaveLength(1);
-		expect((await w.store.wakeState()).wakesThisHour).toBe(1);
+		expect(w.store.wakeState().wakesThisHour).toBe(1);
 	});
 
 	it("when Y²'s chat cannot be sent into, retries a bounded number of times, then the next note re-arms it", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.unsendable = true;
-		await w.note1(note(), T0);
-		await w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
+		w.note1(note(), T0);
+		w.note1(finish("t1", "Fix sign-up"), T0 + 1_000);
 		for (let i = 0; i < CREW_WAKE_RETRIES; i++) await w.fire();
 		expect(w.alarm()).toBeNull();
 		expect(w.y2.turns).toHaveLength(0);
 		// Y²'s chat is readable again; the next thread note brings the wake back,
 		// still carrying the earlier turn end.
 		w.y2.unsendable = false;
-		await w.note1(
-			note({ sessionId: "t2", title: "Add test" }),
-			w.now() + 60_000,
-		);
-		await w.note1(finish("t2", "Add test"), w.now() + 61_000);
+		w.note1(note({ sessionId: "t2", title: "Add test" }), w.now() + 60_000);
+		w.note1(finish("t2", "Add test"), w.now() + 61_000);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(1);
 		expect(w.y2.turns[0]).toContain('"Fix sign-up" finished');
@@ -237,7 +242,7 @@ describe("a thread's turn end reaches Y²", () => {
 });
 
 describe("retry delays", () => {
-	it("grow from 30 s and stop at 5 minutes", async () => {
+	it("grow from 30 s and stop at 5 minutes", () => {
 		expect([1, 2, 3, 4, 5, 6].map(wakeRetryDelayMs)).toEqual([
 			30_000, 60_000, 120_000, 240_000, 300_000, 300_000,
 		]);
@@ -246,13 +251,13 @@ describe("retry delays", () => {
 
 describe("wakes while Y² is working (2026-11-25)", () => {
 	it("the first event wakes at once; one that arrives mid-turn is steered into it", async () => {
-		const w = await world();
-		await w.note1(finish("t1", "Fix sign-up"), T0);
+		const w = world();
+		w.note1(finish("t1", "Fix sign-up"), T0);
 		expect(w.alarm()).toBe(T0);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(1);
 		w.y2.busy = true;
-		await w.note1(finish("t2", "Add logout"), T0 + 20_000);
+		w.note1(finish("t2", "Add logout"), T0 + 20_000);
 		expect(w.alarm()).toBe(T0 + 20_000);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(1);
@@ -262,14 +267,14 @@ describe("wakes while Y² is working (2026-11-25)", () => {
 	});
 
 	it("on a route that cannot be steered, events during the turn go out as ONE wake right after it", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.busy = true;
 		w.y2.noSteer = true;
-		await w.note1(finish("t1", "One"), T0);
+		w.note1(finish("t1", "One"), T0);
 		await w.fire();
 		expect(w.y2.turns).toHaveLength(0);
-		await w.note1(finish("t2", "Two"), T0 + 2_000);
-		await w.note1(
+		w.note1(finish("t2", "Two"), T0 + 2_000);
+		w.note1(
 			note({
 				sessionId: "t3",
 				title: "Three",
@@ -286,14 +291,14 @@ describe("wakes while Y² is working (2026-11-25)", () => {
 		const body = w.y2.turns[0] as string;
 		for (const title of ["One", "Two", "Three"])
 			expect(body).toContain(`"${title}"`);
-		expect((await w.store.wakeState()).pending).toBe(false);
+		expect(w.store.wakeState().pending).toBe(false);
 	});
 
 	it("a wake held for 5 minutes queues behind the running turn instead of waiting for ever", async () => {
-		const w = await world();
+		const w = world();
 		w.y2.busy = true;
 		w.y2.noSteer = true;
-		await w.note1(finish("t1", "One"), T0);
+		w.note1(finish("t1", "One"), T0);
 		for (let held = 0; held < 80 && !w.y2.queued.length; held++) await w.fire();
 		expect(w.y2.queued).toHaveLength(1);
 		expect(w.now() - T0).toBeGreaterThanOrEqual(5 * 60_000);

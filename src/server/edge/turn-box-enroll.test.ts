@@ -67,22 +67,15 @@ describe("verifiedInstanceId", () => {
 			await verifiedInstanceId(
 				unsigned,
 				config,
-				answer(
-					"arn:aws:sts::703705584492:assumed-role/ytimesy-box/i-0123456789abcdef0",
-				),
+				answer("arn:aws:sts::703705584492:assumed-role/ytimesy-box/i-0123456789abcdef0"),
 			),
 		).toBeNull();
-		const noList = {
-			...headers,
-			authorization: "AWS4-HMAC-SHA256 Credential=x",
-		};
+		const noList = { ...headers, authorization: "AWS4-HMAC-SHA256 Credential=x" };
 		expect(
 			await verifiedInstanceId(
 				noList,
 				config,
-				answer(
-					"arn:aws:sts::703705584492:assumed-role/ytimesy-box/i-0123456789abcdef0",
-				),
+				answer("arn:aws:sts::703705584492:assumed-role/ytimesy-box/i-0123456789abcdef0"),
 			),
 		).toBeNull();
 	});

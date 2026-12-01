@@ -327,7 +327,7 @@ import { UsageWarningBanner } from "./infrastructure-usage";
 import {
 	followListChanges,
 	openChatReadOn,
-	sidebarRevalidateInterval,
+	SIDEBAR_REVALIDATE_MS,
 } from "./live-freshness";
 import { openLiveProgress } from "./live-progress-connection";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
@@ -363,7 +363,6 @@ import {
 	hubDelivery,
 	hubReadDelayMs,
 	pollUnlessPushed,
-	refetchOnFocusUnlessPushed,
 	useHubConnection,
 	useHubRead,
 	userHubStore,
@@ -606,18 +605,16 @@ export function WorkspaceHome({
 			side.recoveryPoints,
 		);
 	});
-	// While the hub pushes list changes, the catch-all re-read is rare.
-	const sidebarRevalidateMs = sidebarRevalidateInterval(
-		hubDelivery(useHubConnection()),
-	);
 	const projects = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => requestJson<Project[]>("/api/projects"),
 		initialData: initialProjects,
 		// Catch-all: a project added elsewhere has no hub signal, so a visible
 		// tab re-reads the list now and then (and on focus).
-		refetchInterval: diagnosticSwitchOn("nolive") ? false : sidebarRevalidateMs,
-		refetchOnWindowFocus: refetchOnFocusUnlessPushed,
+		refetchInterval: diagnosticSwitchOn("nolive")
+			? false
+			: SIDEBAR_REVALIDATE_MS,
+		refetchOnWindowFocus: true,
 		retry: retryTransientRead,
 		retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
 	});
@@ -690,8 +687,10 @@ export function WorkspaceHome({
 		// The sidebar reads every project's list (below); switching to a
 		// project does not read its list again within that window.
 		staleTime: 30_000,
-		refetchInterval: diagnosticSwitchOn("nolive") ? false : sidebarRevalidateMs,
-		refetchOnWindowFocus: refetchOnFocusUnlessPushed,
+		refetchInterval: diagnosticSwitchOn("nolive")
+			? false
+			: SIDEBAR_REVALIDATE_MS,
+		refetchOnWindowFocus: true,
 		...chatListRetry,
 	});
 	// Every project's chats, for the sidebar's Recent list and project order;
@@ -704,8 +703,8 @@ export function WorkspaceHome({
 			staleTime: 30_000,
 			refetchInterval: diagnosticSwitchOn("nolive")
 				? false
-				: sidebarRevalidateMs,
-			refetchOnWindowFocus: refetchOnFocusUnlessPushed,
+				: SIDEBAR_REVALIDATE_MS,
+			refetchOnWindowFocus: true,
 			...chatListRetry,
 		})),
 	});
@@ -2515,8 +2514,10 @@ export function WorkspaceHome({
 		...workspaceStatusQuery(selectedProject?.id ?? ""),
 		enabled: Boolean(selectedProject?.id),
 		// Catch-all: a setup change nobody signalled shows within a minute.
-		refetchInterval: diagnosticSwitchOn("nolive") ? false : sidebarRevalidateMs,
-		refetchOnWindowFocus: refetchOnFocusUnlessPushed,
+		refetchInterval: diagnosticSwitchOn("nolive")
+			? false
+			: SIDEBAR_REVALIDATE_MS,
+		refetchOnWindowFocus: true,
 	});
 	const projectSetupStatus = projectSetup.data?.status;
 	// A new project's setup runs in its own chat, started by the server

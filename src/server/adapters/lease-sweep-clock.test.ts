@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { expireApiTurnLeases } from "./api-turns";
-import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 /**
  * The lease sweep against the database clock (TURN-04/05 in
@@ -65,7 +64,6 @@ beforeEach(async () => {
 	clockMovesAfterLeaseStatement = 0;
 	inTransaction = false;
 	clockOwed = false;
-	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values?: unknown[]) => {
 		const result = await run(sql, values);
 		if (readsLease(sql)) await afterStatement();

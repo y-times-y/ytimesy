@@ -88,31 +88,6 @@ export async function withDatabaseScope<T>(
 	/** Lists each query in the running step trace (a traced request). */
 	options: { readonly timeQueries?: boolean } = {},
 ) {
-	const opened = openDatabaseScope(connectionString, sslCa, options);
-	try {
-		return await opened.run(run);
-	} finally {
-		await opened.close();
-	}
-}
-
-/**
- * A database scope that outlives one call: `run` enters it again and again
- * (each run waits for the tasks it started), `close` tears it down once. A
- * box's Worker socket holds one for its whole life, so its dozens of reads
- * and writes a minute share a connection instead of each opening a pool and
- * a new connection (protocol start, authentication: the CPU the Worker is
- * billed for). The pool closes idle connections itself and reconnects.
- */
-export function openDatabaseScope(
-	connectionString: string,
-	sslCa: string | null | undefined = process.env.DATABASE_SSL_CA,
-	options: {
-		readonly timeQueries?: boolean;
-		readonly max?: number;
-		readonly idleTimeoutMillis?: number;
-	} = {},
-) {
 	const url = new URL(connectionString);
 	if (sslCa) {
 		// pg's URL parser overrides explicit TLS options if URL certificate fields remain.
@@ -122,10 +97,7 @@ export function openDatabaseScope(
 	const pool = new Pool({
 		connectionString: sslCa ? url.href : connectionString,
 		...(sslCa ? { ssl: { ca: sslCa, rejectUnauthorized: true } } : {}),
-		max: options.max ?? 2,
-		...(options.idleTimeoutMillis !== undefined
-			? { idleTimeoutMillis: options.idleTimeoutMillis }
-			: {}),
+		max: 2,
 		connectionTimeoutMillis: 10000,
 		statement_timeout: 20000,
 		idle_in_transaction_session_timeout: 30000,
@@ -138,29 +110,27 @@ export function openDatabaseScope(
 	if (options.timeQueries || stepTimingEnabled()) timePool(pool);
 	if (byteAccountingEnabled()) accountQueryBytes(pool);
 	const current: DatabaseScope = { pool, resources: new Map(), cleanup: [] };
-	return {
-		run: <T>(run: () => Promise<T>) =>
-			scope.run(current, () => withInvocationTasks(run)),
-		async close() {
-			// Each teardown is bounded: the invocation (a chat object's alarm) is
-			// billed until it returns, and a hung disposer or pool end held a
-			// finished turn's alarm open for 6-14 minutes.
-			for (const close of current.cleanup.splice(0).reverse())
-				await boundedWait(
-					scope
-						.run(current, close)
-						.catch(() => console.warn("Request resource cleanup failed.")),
-					SCOPE_TEARDOWN_MS,
-					() => console.warn("Request resource cleanup timed out."),
-				);
-			await boundedWait(pool.end(), SCOPE_TEARDOWN_MS, () =>
-				console.warn("Database pool did not close in time."),
+	try {
+		return await scope.run(current, () => withInvocationTasks(run));
+	} finally {
+		// Each teardown is bounded: the invocation (a chat object's alarm) is
+		// billed until it returns, and a hung disposer or pool end held a
+		// finished turn's alarm open for 6-14 minutes.
+		for (const close of current.cleanup.reverse())
+			await boundedWait(
+				scope
+					.run(current, close)
+					.catch(() => console.warn("Request resource cleanup failed.")),
+				SCOPE_TEARDOWN_MS,
+				() => console.warn("Request resource cleanup timed out."),
 			);
-			// An isolate (or chat object) can be evicted right after this: write
-			// the egress window now if it is a minute old, not only at 10 minutes.
-			if (byteAccountingEnabled()) flushEgressSummaryIfDue();
-		},
-	};
+		await boundedWait(pool.end(), SCOPE_TEARDOWN_MS, () =>
+			console.warn("Database pool did not close in time."),
+		);
+		// An isolate (or chat object) can be evicted right after this: write
+		// the egress window now if it is a minute old, not only at 10 minutes.
+		if (byteAccountingEnabled()) flushEgressSummaryIfDue();
+	}
 }
 
 /**

@@ -160,9 +160,6 @@ export function turnFromSession(
 		state: "running",
 		messages: history.messages,
 		items: history.items,
-		// The turn runs on its own items (the chat's earlier ones stay at the
-		// edge), as in a chat's Durable Object.
-		...(session.itemsFrom ? { items_from: session.itemsFrom } : {}),
 		lease_id: turn.lease_id,
 		settings: turn.settings,
 		failover: turn.failover,
@@ -301,8 +298,6 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 		new TurnBoxEdgeClient({
 			edgeUrl: edgeUrl as string,
 			identity: identity as string,
-			// Register and claim travel over the box's own socket.
-			link: true,
 		});
 	const id = env.YTIMESY_TURN_BOX_ID || hostname();
 	const capacity = Number(env.YTIMESY_TURN_BOX_CAPACITY ?? "6");

@@ -19,8 +19,6 @@ export const DEFAULT_EXEC_MS = 120_000;
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 /** The default workspace (2 vCPU, 8 GiB) that capacity is counted in. */
 export const DEFAULT_WORKSPACE = { cpu: 2, memoryMiB: 8192 };
-/** Kept for the host itself: the OS, Docker, the agent, cloudflared and gVisor's per-sandbox overhead. */
-export const HOST_RESERVED_MEMORY_MIB = 3072;
 const CONTAINER_PREFIX = "ytimesy-ws-";
 const FORK_IMAGE_REPOSITORY = "ytimesy-workspace-fork";
 const LABEL_ID = "ytimesy.workspace";
@@ -72,10 +70,9 @@ export function forkImageName(newId) {
 	return `${FORK_IMAGE_REPOSITORY}:${newId}`;
 }
 
-/** floor((host memory - the host reserve) / a workspace's 8 GiB): memory is never overcommitted (a workspace may use all of its limit). */
+/** floor(host memory × 2 / a default workspace's memory): memory is overcommitted 2:1. */
 export function defaultCapacity(totalMemoryBytes) {
-	const usable = totalMemoryBytes - HOST_RESERVED_MEMORY_MIB * 1024 * 1024;
-	return Math.max(1, Math.floor(usable / (DEFAULT_WORKSPACE.memoryMiB * 1024 * 1024)));
+	return Math.floor((totalMemoryBytes * 2) / (DEFAULT_WORKSPACE.memoryMiB * 1024 * 1024));
 }
 
 const isGitUrl = (url) => typeof url === "string" && url.length <= 2048 && /^(https:\/\/|file:\/\/\/)[^\s\0]+$/.test(url);
@@ -91,9 +88,7 @@ export function parseCreateRequest(body) {
 	const { id, cpu, memoryMiB, diskMiB, image, checkout } = body ?? {};
 	if (!isWorkspaceId(id)) throw invalid("id must match ^[a-z0-9-]{8,64}$");
 	if (typeof cpu !== "number" || !(cpu > 0 && cpu <= 64)) throw invalid("cpu must be a number in (0, 64]");
-	// One slot is one default workspace's memory: a larger one would overcommit the host.
-	if (!positiveInteger(memoryMiB, DEFAULT_WORKSPACE.memoryMiB) || memoryMiB < 256)
-		throw invalid(`memoryMiB must be an integer in [256, ${DEFAULT_WORKSPACE.memoryMiB}]`);
+	if (!positiveInteger(memoryMiB, 262_144) || memoryMiB < 256) throw invalid("memoryMiB must be an integer in [256, 262144]");
 	if (!positiveInteger(diskMiB, 4_194_304)) throw invalid("diskMiB must be a positive integer");
 	if (image !== undefined && !isImage(image)) throw invalid("image is not a valid image reference");
 	if (checkout !== undefined) {
@@ -252,22 +247,13 @@ trap 'rm -rf "$scratch"' EXIT
 export GIT_INDEX_FILE="$scratch/index"
 if [ -f "$git_dir/index" ]; then cp "$git_dir/index" "$GIT_INDEX_FILE"; fi
 head=$(git rev-parse -q --verify 'HEAD^{commit}' || true)
-# The push ignores every git config (the agent's ~/.gitconfig and the
-# checkout's own send GitHub URLs through the edge's git proxy, which takes
-# no hidden refs: every save failed, 2026-11-30): it runs from a bare
-# repository borrowing the checkout's objects, with only the token header.
-push() {
-	git init -q --bare "$scratch/push.git"
-	echo "$git_dir/objects" > "$scratch/push.git/objects/info/alternates"
-	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git --git-dir="$scratch/push.git" push -q "$remote" "+$1:$ref"
-}
 git add -A
 tree=$(git write-tree)
 if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then
 	# A clean tree may still hold commits no remote has: those are saved as they are.
 	if [ -n "$(git branch -r --contains "$head" 2>/dev/null)" ]; then exit 0; fi
 	echo "commit $head"
-	push "$head"
+	git push -q "$remote" "+$head:$ref"
 	echo pushed
 	exit 0
 fi
@@ -280,7 +266,7 @@ else
 	commit=$(git commit-tree "$tree" -m "$message")
 fi
 echo "commit $commit"
-push "$commit"
+git push -q "$remote" "+$commit:$ref"
 echo pushed`;
 }
 

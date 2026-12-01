@@ -10,39 +10,12 @@ export function requireSameOrigin(request: Request) {
 	if (!request.headers.get("content-type")?.startsWith("application/json"))
 		throw new Response("JSON required.", { status: 415 });
 }
-/** A weak ETag of a JSON text: a native digest, not a JS loop over the string. */
-async function etagOf(text: string) {
-	const digest = new Uint8Array(
-		await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text)),
-	);
-	let hex = "";
-	for (let index = 0; index < 10; index++)
-		hex += digest[index].toString(16).padStart(2, "0");
-	return `W/"${hex}"`;
-}
-
-/**
- * Runs an endpoint and answers JSON. With `revalidate` (the GET request) the
- * answer carries an ETag and an unchanged one goes back as a bodiless 304
- * (`private, no-cache`: the browser always asks, and keeps the body).
- */
 export async function endpoint(
 	operation: () => Promise<unknown>,
-	revalidate?: Request,
 ): Promise<Response> {
 	try {
-		const answer = await operation();
-		if (!revalidate)
-			return Response.json(answer, {
-				headers: { "Cache-Control": "no-store" },
-			});
-		const text = JSON.stringify(answer);
-		const etag = await etagOf(text);
-		const headers = { "Cache-Control": "private, no-cache", ETag: etag };
-		if (revalidate.headers.get("if-none-match") === etag)
-			return new Response(null, { status: 304, headers });
-		return new Response(text, {
-			headers: { ...headers, "Content-Type": "application/json" },
+		return Response.json(await operation(), {
+			headers: { "Cache-Control": "no-store" },
 		});
 	} catch (error) {
 		if (error instanceof Response) return error;

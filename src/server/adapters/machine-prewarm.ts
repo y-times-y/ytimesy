@@ -40,7 +40,7 @@ export async function claimMachinePrewarm(userId: string, sessionId: string) {
 					`insert into agent_task_command_receipt(parent_session_id,request_id,status)
 					 select id,$3,'processing' from agent_session
 					 where id=$1 and user_id=$2 and provider_ref is null and parent_session_id is null
-					 and turn_status <> 'running' and not exists(select 1 from agent_session_item e where e.session_id=agent_session.id)
+					 and turn_status <> 'running' and coalesce(jsonb_array_length(items),0)=0
 					 on conflict(parent_session_id,request_id) do nothing returning 1`,
 					[sessionId, userId, MACHINE_PREWARM_KEY],
 				);

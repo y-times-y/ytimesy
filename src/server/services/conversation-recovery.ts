@@ -49,7 +49,6 @@ import {
 import { database } from "../adapters/database";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { projectMachineSize } from "../adapters/project-machine-size";
-import { sessionItemsSql } from "../adapters/session-items-sql";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 import {
 	assertConversationCodePresent,
@@ -585,12 +584,12 @@ async function recoverLocked(
 		await client.query(
 			`insert into agent_task_command_receipt(parent_session_id,request_id,status,response,completed_at)
 			 select s.id,$2,'done',jsonb_build_object('id',$2::text,'ok',true,'result',
-			   jsonb_build_object('items',${sessionItemsSql("s")},'messages',coalesce(t.messages,'[]'::jsonb))
+			   jsonb_build_object('items',s.items,'messages',coalesce(t.messages,'[]'::jsonb))
 			   || case when t.model_id is null then '{}'::jsonb else jsonb_build_object('modelId',t.model_id) end
 			   || case when t.connection_revision is null then '{}'::jsonb else jsonb_build_object('revision',t.connection_revision) end),
 			  now()
 			 from agent_session s
-			 left join lateral (select api_turn_effective_messages(api_turn) as messages,model_id,connection_revision from api_turn
+			 left join lateral (select messages,model_id,connection_revision from api_turn
 			   where session_id=s.id and user_id=$3 order by created_at desc limit 1) t on true
 			 where s.id=$1 and s.user_id=$3`,
 			[input.sessionId, backupId, userId],

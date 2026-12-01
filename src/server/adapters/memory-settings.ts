@@ -10,7 +10,11 @@ import {
 	sessionItemsFromUnknown,
 } from "#/domain/session-item";
 import { database } from "./database";
-import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
+import {
+	foldTailSetSql,
+	sessionItemsColumn,
+	sessionItemsSql,
+} from "./session-items-sql";
 
 export type MemorySettings = {
 	mode: MemoryMode;
@@ -410,7 +414,7 @@ export async function recordMemorySaved(
 		)
 			return true;
 		const result = await database().query(
-			`update agent_session set items=$3::jsonb,updated_at=now()
+			`update agent_session set ${foldTailSetSql()}items=$3::jsonb,updated_at=now()
 			 where id=$1 and user_id=$2 and turn_status is distinct from 'running' and ${sessionItemsSql()}=$4::jsonb`,
 			[sessionId, userId, jsonbText(next), jsonbText(row.items)],
 		);
@@ -484,9 +488,9 @@ export async function recentUnsavedMessages(
 			 select s.id::text as id,s.title,m.e->>'text' as text,r.at
 			 from recent r join agent_session s on s.id=r.session_id and s.user_id=$1 and s.parent_session_id is null
 			   and s.project_id is not distinct from $5::uuid
-			 join lateral (select x.e,x.i from jsonb_array_elements(${sessionItemsSql("s")}) with ordinality as x(e,i)
+			 join lateral (select x.e,x.i from jsonb_array_elements(s.items) with ordinality as x(e,i)
 			   where x.e->>'kind'='userMessage' order by x.i desc limit 1) m on true
-			 where not exists(select 1 from jsonb_array_elements(${sessionItemsSql("s")}) with ordinality as y(e,j)
+			 where not exists(select 1 from jsonb_array_elements(s.items) with ordinality as y(e,j)
 			     where y.j > m.i and y.e->>'kind'='memorySave')
 			   and not exists(select 1 from memory_model_usage u
 			     where u.user_id=s.user_id and u.session_id=s.id and u.kind='save'

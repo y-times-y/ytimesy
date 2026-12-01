@@ -10,7 +10,7 @@ import {
 	TURN_BOX_MAX_HISTORY_BYTES,
 	TURN_BOX_PATHS,
 } from "../../domain/turn-box-protocol";
-import { FAKE_ITEMS_FROM, FAKE_TURN, fakeEdge } from "./turn-box-fake-edge";
+import { FAKE_TURN, fakeEdge } from "./turn-box-fake-edge";
 import {
 	forgetLatestBoxVersionForTests,
 	turnBoxEdgeConfig,
@@ -111,17 +111,11 @@ type Body = {
 };
 const asBody = async (response: Response) => (await response.json()) as Body;
 
-/** The turn's own items, as a box writes them: from the item its row names. */
-const START = {
-	from: FAKE_ITEMS_FROM,
-	items: [{ id: FAKE_ITEMS_FROM }],
-};
-
 const WRITES: [string, string, unknown][] = [
 	["renew", TURN_BOX_PATHS.renew, {}],
-	["checkpoint", TURN_BOX_PATHS.checkpoint, { messages: [], ...START }],
-	["progress", TURN_BOX_PATHS.progress, START],
-	["finalize", TURN_BOX_PATHS.finalize, { state: "completed", ...START }],
+	["checkpoint", TURN_BOX_PATHS.checkpoint, { messages: [], items: [] }],
+	["progress", TURN_BOX_PATHS.progress, { items: [] }],
+	["finalize", TURN_BOX_PATHS.finalize, { state: "completed", items: [] }],
 	["history", TURN_BOX_PATHS.history, {}],
 	["reserve", TURN_BOX_PATHS.reserve, { tokens: 100 }],
 	["cancel", TURN_BOX_PATHS.cancel, {}],
@@ -221,7 +215,7 @@ describe("turn box edge: lease and user checks", () => {
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
 		const response = await post(edge, TURN_BOX_PATHS.checkpoint, grant, {
 			messages: [{ role: "user", content: "x" }],
-			...START,
+			items: [{ id: "i" }],
 		});
 		expect(response.status).toBe(409);
 		expect(await response.json()).toEqual({ ok: false, reason: "lease-lost" });
@@ -234,7 +228,7 @@ describe("turn box edge: lease and user checks", () => {
 		edge.row.cancel_requested = true;
 		const checkpoint = await post(edge, TURN_BOX_PATHS.checkpoint, grant, {
 			messages: [],
-			...START,
+			items: [],
 		});
 		expect(await checkpoint.json()).toEqual({ ok: false, reason: "cancelled" });
 		expect(
@@ -276,8 +270,8 @@ describe("turn box edge: lease and user checks", () => {
 			["renew", TURN_BOX_PATHS.renew, {}],
 			["cancel", TURN_BOX_PATHS.cancel, {}],
 			["reserve", TURN_BOX_PATHS.reserve, { tokens: 10 }],
-			["progress", TURN_BOX_PATHS.progress, START],
-			["checkpoint", TURN_BOX_PATHS.checkpoint, { messages: [], ...START }],
+			["progress", TURN_BOX_PATHS.progress, { items: [] }],
+			["checkpoint", TURN_BOX_PATHS.checkpoint, { messages: [], items: [] }],
 		];
 		for (const [name, path, body] of endpoints) {
 			const edge = await fakeEdge();
@@ -293,19 +287,17 @@ describe("turn box edge: lease and user checks", () => {
 		finalizing.calls.length = 0;
 		await post(finalizing, TURN_BOX_PATHS.finalize, finalGrant, {
 			state: "completed",
-			...START,
+			items: [],
 		});
 		expect(finalizing.calls).toContain("loadOwnedIdentity");
 		expect(finalizing.calls).not.toContain("loadOwned");
-		// History reads the identity too: its answer is the turn's own items and
-		// messages, read by the history op, never the row (and never the chat).
+		// History is the one answer that is the whole row.
 		const history = await fakeEdge();
 		const historyGrant = await grantFor(history);
 		history.calls.length = 0;
 		await post(history, TURN_BOX_PATHS.history, historyGrant);
-		expect(history.calls).toContain("loadOwnedIdentity");
-		expect(history.calls).toContain("history");
-		expect(history.calls).not.toContain("loadOwned");
+		expect(history.calls).toContain("loadOwned");
+		expect(history.calls).not.toContain("loadOwnedIdentity");
 	});
 
 	it("a successful write lands, and finalize reports the effective state", async () => {
@@ -315,21 +307,21 @@ describe("turn box edge: lease and user checks", () => {
 			(
 				await post(edge, TURN_BOX_PATHS.checkpoint, grant, {
 					messages: [{ role: "user", content: "hi" }],
-					...START,
+					items: [{ id: "a" }],
 				})
 			).status,
 		).toBe(200);
-		expect(edge.row.items).toEqual(START.items);
+		expect(edge.row.items).toEqual([{ id: "a" }]);
 		const done = await (
 			await post(edge, TURN_BOX_PATHS.finalize, grant, {
 				state: "completed",
-				...START,
+				items: [{ id: "a" }],
 			})
 		).json();
 		expect(done).toEqual({ ok: true, state: "completed" });
 		// Finished: the same grant now finds no running turn.
 		expect(
-			(await post(edge, TURN_BOX_PATHS.progress, grant, START)).status,
+			(await post(edge, TURN_BOX_PATHS.progress, grant, { items: [] })).status,
 		).toBe(409);
 	});
 
@@ -687,11 +679,11 @@ describe("turn box socket (Durable Object side)", () => {
 		const edge = await fakeEdge();
 		const progress = await answerTurnBoxSocketMessage(
 			attachment,
-			JSON.stringify({ t: "progress", seq: 1, ...START }),
+			JSON.stringify({ t: "progress", seq: 1, items: [{ id: "p" }] }),
 			edge.ops,
 		);
 		expect(progress.reply).toEqual([{ t: "ack", seq: 1, ok: true }]);
-		expect(edge.row.items).toEqual(START.items);
+		expect(edge.row.items).toEqual([{ id: "p" }]);
 		const renew = await answerTurnBoxSocketMessage(
 			attachment,
 			JSON.stringify({ t: "renew", seq: 2 }),
@@ -701,7 +693,7 @@ describe("turn box socket (Durable Object side)", () => {
 		edge.row.cancel_requested = true;
 		const stopped = await answerTurnBoxSocketMessage(
 			attachment,
-			JSON.stringify({ t: "progress", seq: 3, ...START }),
+			JSON.stringify({ t: "progress", seq: 3, items: [] }),
 			edge.ops,
 		);
 		expect(stopped.reply).toEqual([{ t: "cancel" }]);
@@ -709,11 +701,11 @@ describe("turn box socket (Durable Object side)", () => {
 		edge.row.lease_id = "66666666-6666-4666-8666-666666666666";
 		const zombie = await answerTurnBoxSocketMessage(
 			attachment,
-			JSON.stringify({ t: "progress", seq: 4, ...START }),
+			JSON.stringify({ t: "progress", seq: 4, items: [{ id: "z" }] }),
 			edge.ops,
 		);
 		expect(zombie.reply).toEqual([{ t: "lease-lost" }]);
-		expect(edge.row.items).toEqual(START.items);
+		expect(edge.row.items).toEqual([{ id: "p" }]);
 	});
 
 	it("refuses another user's attachment, binary and malformed messages", async () => {

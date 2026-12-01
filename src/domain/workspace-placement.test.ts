@@ -167,25 +167,3 @@ describe("ec2DailySpendUsd", () => {
 		).toBeCloseTo(3.2, 5);
 	});
 });
-
-it("prices and sizes EC2 placement as the host fleet and host agent are built", async () => {
-	const { readFileSync } = await import("node:fs");
-	const fleet = readFileSync(
-		"infra/alchemy/src/workspace-host-fleet.ts",
-		"utf8",
-	);
-	const host = readFileSync("infra/workspace-host/workspaces.mjs", "utf8");
-	expect(fleet).toContain(`hourlyUsd: ${WORKSPACE_OVERFLOW.ec2HostHourlyUsd},`);
-	expect(host).toContain(
-		`DEFAULT_WORKSPACE = { cpu: 2, memoryMiB: ${WORKSPACE_OVERFLOW.ec2SlotMemoryMiB} }`,
-	);
-	// The trial host's whole day stays under the daily budget.
-	expect(WORKSPACE_OVERFLOW.ec2HostHourlyUsd * 24).toBeLessThan(
-		WORKSPACE_OVERFLOW.ec2DailyBudgetUsd,
-	);
-	// m6i.2xlarge: 32 GiB, about 31 seen by Linux, 3 reserved: 3 whole 8 GiB slots.
-	expect(WORKSPACE_OVERFLOW.ec2SlotsPerHost).toBe(
-		Math.floor((31 * 1024 - 3072) / WORKSPACE_OVERFLOW.ec2SlotMemoryMiB),
-	);
-	expect(fleet).toContain('instanceType: "m6i.2xlarge"');
-});

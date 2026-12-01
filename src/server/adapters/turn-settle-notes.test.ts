@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { expireApiTurnLeases, MAX_BOX_TURN_TAKEOVERS } from "./api-turns";
-import { ensureTranscriptSchema } from "./transcript-test-schema";
 import {
 	deliverTurnSettleNotesDirectly,
 	type SettledElsewhere,
@@ -28,7 +27,6 @@ beforeEach(async () => {
 	});
 	await db.exec(`create table agent_session(id uuid primary key,user_id text,harness text,parent_session_id uuid,task_access text,task_state text,turn_status text,items jsonb default '[]',items_rev bigint not null default 0,updated_at timestamptz);
 	create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,messages jsonb default '[]',items jsonb default '[]',cancel_requested boolean default false,lease_id uuid,heartbeat_at timestamptz,executor text,run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz);`);
-	await ensureTranscriptSchema(db);
 	await db.query(
 		"insert into agent_session(id,user_id,harness,turn_status) values($1,'alice','api','running')",
 		[chat],

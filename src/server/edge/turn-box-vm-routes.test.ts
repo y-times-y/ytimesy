@@ -17,7 +17,6 @@ const TURN = {
 	user_id: "user-1",
 	lease_id: "33333333-3333-4333-8333-333333333333",
 	state: "running",
-	items_from: "item-start",
 } as unknown as ApiTurn;
 /** The Freestyle account key: held by the edge's machines only. */
 const ACCOUNT_KEY = "fsk-ACCOUNT-KEY-never-on-a-box";
@@ -27,12 +26,11 @@ async function vmEdge(
 	options: {
 		users?: string;
 		secrets?: boolean;
+		allowSecrets?: boolean;
 		admit?: Awaited<ReturnType<TurnBoxVmOps["admit"]>>;
 		vm?: string;
 		/** The edge can hand a turn back to its chat's object. */
 		handOff?: boolean;
-		/** Writing the project's secrets file fails. */
-		secretsFail?: boolean;
 		/** The VM cannot redact secrets itself (its probe finds no filter). */
 		noRedaction?: boolean;
 		/** Replaces the preparation: told when the VM runs, before its checkout. */
@@ -60,7 +58,6 @@ async function vmEdge(
 		handedOff: [] as string[],
 		loads: [] as string[],
 		events: [] as string[],
-		secretsWritten: [] as string[],
 	};
 	const check = async <T>(name: string, value: () => T): Promise<T> => {
 		if (!options.checkMs) return value();
@@ -122,11 +119,7 @@ async function vmEdge(
 		currentVm: async () => state.vm,
 		admit: async () => options.admit ?? { ok: true },
 		hasRuntimeSecrets: async () => options.secrets === true,
-		writeSecrets: async (_turn, vmId) => {
-			state.events.push(`secrets ${vmId}`);
-			state.secretsWritten.push(vmId);
-			if (options.secretsFail) throw new Error("the VM refused the file");
-		},
+		allowRuntimeSecrets: () => options.allowSecrets === true,
 		identityStore: () => ({
 			current: async () => state.identity,
 			record: async (id) => {
@@ -315,8 +308,7 @@ describe("vm/* endpoints", () => {
 			if (end === "finalize")
 				await edge.fetchEdge(TURN_BOX_PATHS.finalize, token, {
 					state: "completed",
-					from: "item-start",
-					items: [{ id: "item-start" }],
+					items: [],
 				});
 			else if (end === "cancel") {
 				edge.state.cancel = true;
@@ -344,71 +336,40 @@ describe("vm/* endpoints", () => {
 		expect(edge.state.revoked).toEqual([]);
 	});
 
-	it("serves a project with runtime secrets: the edge writes the secrets file, then the VM redacts its own output", async () => {
-		const edge = await vmEdge({ secrets: true });
-		const granted = await edge.fetchEdge(
+	it("keeps projects with runtime secrets off unless the flag is on", async () => {
+		const off = await vmEdge({ secrets: true });
+		const refused = await off.fetchEdge(
 			TURN_BOX_VM_PATHS.ensure,
-			await edge.grant(),
+			await off.grant(),
+		);
+		expect(refused.status).toBe(403);
+		expect(refused.body).toEqual({ error: "secrets" });
+		expect(off.state.minted).toEqual([]);
+		expect(off.state.prepared).toBe(0);
+
+		const on = await vmEdge({ secrets: true, allowSecrets: true });
+		const granted = await on.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await on.grant(),
 		);
 		expect(granted.status).toBe(200);
 		expect(granted.body.grant.redactOnVm).toBe(true);
-		expect(edge.state.secretsWritten).toEqual(["vm-1"]);
-		expect(edge.state.handedOff).toEqual([]);
-		// The file is on the VM before the identity is minted (the redaction
-		// probe reads it), whatever the order the VM's start reported.
-		expect(edge.state.events.indexOf("secrets vm-1")).toBeLessThan(
-			edge.state.events.indexOf("mint vm-1"),
-		);
-		expect(JSON.stringify(edge.state.responses)).not.toContain("API_KEY");
 	});
 
-	it("a chat's first turn on a fresh VM mints its identity after the secrets file, never on the running VM alone", async () => {
-		const edge = await vmEdge({
-			secrets: true,
-			prepare: async (hooks, events) => {
-				hooks?.onRunning?.("vm-fresh");
-				events.push("checkout");
-				return "vm-fresh";
-			},
-		});
-		const granted = await edge.fetchEdge(
+	it("hands a turn its box cannot run safely (secrets the VM cannot redact) to its chat's object", async () => {
+		const off = await vmEdge({ secrets: true, handOff: true });
+		const handed = await off.fetchEdge(
 			TURN_BOX_VM_PATHS.ensure,
-			await edge.grant(),
+			await off.grant(),
 		);
-		expect(granted.status).toBe(200);
-		expect(edge.state.events).toEqual([
-			"checkout",
-			"secrets vm-fresh",
-			"mint vm-fresh",
-		]);
-	});
+		expect(handed.status).toBe(409);
+		expect(handed.body).toEqual({ error: "lease-lost" });
+		expect(off.state.handedOff).toEqual([TURN.id]);
+		expect(off.state.minted).toEqual([]);
 
-	it("without runtime secrets the identity is still minted as soon as the VM runs, and no secrets file is written", async () => {
-		const edge = await vmEdge({
-			prepare: async (hooks, events) => {
-				hooks?.onRunning?.("vm-fresh");
-				events.push("checkout");
-				return "vm-fresh";
-			},
-		});
-		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, await edge.grant());
-		expect(edge.state.secretsWritten).toEqual([]);
-		expect(edge.state.events).toContain("mint vm-fresh");
-	});
-
-	it("a secrets file that cannot be written fails the ensure and mints nothing", async () => {
-		const edge = await vmEdge({ secrets: true, secretsFail: true });
-		const failed = await edge.fetchEdge(
-			TURN_BOX_VM_PATHS.ensure,
-			await edge.grant(),
-		);
-		expect(failed.status).toBe(503);
-		expect(edge.state.minted).toEqual([]);
-	});
-
-	it("hands a turn whose VM cannot redact its output (no filter) to its chat's object: the one case that stays in an object", async () => {
 		const blind = await vmEdge({
 			secrets: true,
+			allowSecrets: true,
 			noRedaction: true,
 			handOff: true,
 		});
@@ -417,9 +378,7 @@ describe("vm/* endpoints", () => {
 			await blind.grant(),
 		);
 		expect(refused.status).toBe(409);
-		expect(refused.body).toEqual({ error: "lease-lost" });
 		expect(blind.state.handedOff).toEqual([TURN.id]);
-		expect(blind.state.minted).toEqual([]);
 	});
 
 	it("is refused by admission before the VM starts or an identity is minted", async () => {
@@ -591,7 +550,7 @@ describe("vm/* endpoints", () => {
 	});
 
 	it("never sends the Freestyle account key to the box", async () => {
-		const edge = await vmEdge({ secrets: true });
+		const edge = await vmEdge({ secrets: true, allowSecrets: true });
 		const token = await edge.grant();
 		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, token);
 		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, token, { knownVm: "vm-1" });

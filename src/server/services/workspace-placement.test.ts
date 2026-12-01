@@ -372,21 +372,6 @@ describe("placeNewSessionMachine", () => {
 		});
 	});
 
-	it("keeps a machine size larger than one EC2 slot on Freestyle, and says why", async () => {
-		const run = deps({ provider: "ec2", reason: "owner-trial" });
-		expect(
-			await placeNewSessionMachine(
-				{ ...session, machineSize: "large" },
-				run.value,
-			),
-		).toBeNull();
-		expect(run.created).toEqual([]);
-		expect(JSON.parse(run.lines[0] ?? "")).toMatchObject({
-			provider: "freestyle",
-			reason: "machine-size-over-ec2-slot",
-		});
-	});
-
 	it("creates an EC2 workspace with the checkout and names it on the chat", async () => {
 		const run = deps({ provider: "ec2", reason: "freestyle-running" });
 		expect(

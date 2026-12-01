@@ -7,23 +7,12 @@ import {
 	openChatReadOn,
 	refreshAfterProjectAdded,
 	SIDEBAR_REVALIDATE_MS,
-	sidebarRevalidateInterval,
 } from "./live-freshness";
 import { createUserHubStore } from "./user-hub-store";
 
 describe("sidebar revalidation respects the cost cap", () => {
 	it("is a long interval (one read a minute or slower) that hidden tabs never run", () => {
 		expect(SIDEBAR_REVALIDATE_MS).toBeGreaterThanOrEqual(60_000);
-	});
-
-	it("is 5x slower while the hub pushes list changes, unchanged when polling", () => {
-		expect(sidebarRevalidateInterval("poll")).toBe(SIDEBAR_REVALIDATE_MS);
-		expect(sidebarRevalidateInterval("push")).toBe(5 * SIDEBAR_REVALIDATE_MS);
-		// Requests per hour of one visible tab with 6 projects: projects list,
-		// 6 chat lists, setup status = 8 reads a refresh.
-		const perHour = (ms: number) => (3_600_000 / ms) * 8;
-		expect(perHour(SIDEBAR_REVALIDATE_MS)).toBe(480);
-		expect(perHour(sidebarRevalidateInterval("push"))).toBe(96);
 	});
 });
 

@@ -9,12 +9,6 @@ export const WORKSPACE_OVERFLOW = {
 	freestyleSoftCap: 36,
 	/** A daily ceiling on EC2 workspace spend; past it starts wait, as before. */
 	ec2DailyBudgetUsd: 10,
-	/** The trial host: on-demand m6i.2xlarge with its disk (infra/alchemy/src/workspace-host-fleet.ts). */
-	ec2HostHourlyUsd: 0.395,
-	/** Its slots: whole 8 GiB workspaces after a 3 GiB host reserve (defaultCapacity in infra/workspace-host/workspaces.mjs). */
-	ec2SlotsPerHost: 3,
-	/** One slot's memory: a larger machine size never goes to EC2 (the host refuses it). */
-	ec2SlotMemoryMiB: 8192,
 	/** One user's machines on both providers together; far above the measured peak of 19. */
 	userRunningCeiling: 40,
 } as const;
@@ -55,12 +49,9 @@ export type PlacementInput = {
  * - ec2-over-budget: today's EC2 spend reached the budget, or is unknown;
  * - freestyle-has-room: EC2 could take it, but Freestyle has room and the
  *   user is not in an owner trial;
- * - ec2-unavailable: Freestyle is near its cap and EC2 cannot take it;
- * - machine-size-over-ec2-slot: the chat's machine size needs more memory
- *   than one EC2 slot holds.
+ * - ec2-unavailable: Freestyle is near its cap and EC2 cannot take it.
  */
 export type FreestyleReason =
-	| "machine-size-over-ec2-slot"
 	| "ec2-off"
 	| "user-not-in-rollout"
 	| "ec2-unhealthy"

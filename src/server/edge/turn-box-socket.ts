@@ -4,18 +4,7 @@ import {
 	boxSocketMessage,
 	type TurnBoxEdgeSocketMessage,
 } from "../../domain/turn-box-protocol";
-import { isTunnelFrameText } from "../../domain/turn-box-tunnel";
-import {
-	type ClaudeCallBoxSide,
-	isClaudeRelayBoxMessage,
-	pumpClaudeCalls,
-	recordClaudeBoxMessage,
-} from "./claude-relay";
 import type { TurnBoxEdgeOps } from "./turn-box-routes";
-import {
-	createTunnelServer,
-	type TunnelServerOptions,
-} from "./turn-box-tunnel";
 
 /**
  * A turn's box socket (docs/turn-runner-boxes.md) ends in the edge executor
@@ -25,10 +14,8 @@ import {
  * and its wall time is not billed. Each message is answered from Postgres
  * through the lease-checked writers (TurnBoxEdgeOps), so a zombie box on a
  * lost lease is fenced exactly as over HTTP. Stop reaches the box in the
- * renewal's answer ("cancel", read from Postgres). A Claude Code turn's tool
- * relay travels on this same socket (claude-relay.ts): the box's ack, reply
- * and tool list are written to Postgres, and the turn's calls are read from
- * Postgres and sent to the box.
+ * renewal's answer ("cancel", read from Postgres). Only a Claude Code turn's
+ * relay socket (`?relay=claude`) still ends in the object (claude-relay.ts).
  */
 export const TURN_BOX_SOCKET_TAG = "turn-box";
 const MAX_MESSAGE_CHARS = 8 * 1024 * 1024;
@@ -55,60 +42,22 @@ export function serveTurnBoxSocket(
 	opsFor: () => TurnBoxSocketOps,
 	log: (message: string, detail: Record<string, unknown>) => void = () =>
 		undefined,
-	relay?: ClaudeCallBoxSide,
-	tunnel?: TunnelServerOptions,
-	/** Called once when the socket ends (it closes the socket's database scope). */
-	onClose?: () => Promise<void>,
 ) {
 	socket.accept();
-	// The box's HTTP calls ride this socket too (turn-box-tunnel.ts): each runs
-	// at once, beside the in-order messages below.
-	const tunnelled = tunnel
-		? createTunnelServer((text) => socket.send(text), tunnel)
-		: undefined;
-	let pumping = false;
-	let lastActivityAt = Date.now();
 	let chain: Promise<void> = Promise.resolve();
 	let closed = false;
-	let ended = false;
-	const end = () => {
+	socket.addEventListener("close", () => {
 		closed = true;
-		tunnelled?.close();
-		if (ended) return;
-		ended = true;
-		// After the messages and calls still running have settled.
-		void chain.then(() => onClose?.()).catch(() => undefined);
-	};
-	socket.addEventListener("close", end);
-	socket.addEventListener("error", end);
+	});
 	socket.addEventListener("message", (event) => {
-		if (typeof event.data === "string" && isTunnelFrameText(event.data)) {
-			if (tunnelled && !closed) void tunnelled.frame(event.data);
-			return;
-		}
 		chain = chain.then(async () => {
 			if (closed) return;
 			try {
-				const { reply, close, claude } = await answerTurnBoxSocketMessage(
+				const { reply, close } = await answerTurnBoxSocketMessage(
 					attachment,
 					event.data,
 					opsFor(),
-					Date.now(),
-					relay,
 				);
-				if (claude) lastActivityAt = Date.now();
-				// The box's first Claude message: from now on the turn's calls
-				// are read from Postgres and sent over this socket.
-				if (claude && relay && !pumping) {
-					pumping = true;
-					void pumpClaudeCalls(
-						relay,
-						{ turnId: attachment.turnId, sessionId: attachment.sessionId },
-						socket,
-						{ closed: () => closed, lastActivityAt: () => lastActivityAt },
-						{ log },
-					);
-				}
 				for (const item of reply) socket.send(JSON.stringify(item));
 				if (close) socket.close(1008, "refused");
 			} catch (error) {
@@ -119,38 +68,6 @@ export function serveTurnBoxSocket(
 				});
 			}
 		});
-	});
-}
-
-/**
- * Serves a box's own socket (identity, no turn): it carries only the tunnel
- * (register and claim), until it closes.
- */
-export function serveTurnBoxLinkSocket(
-	socket: TurnBoxWorkerSocket,
-	tunnel: TunnelServerOptions,
-	onClose?: () => Promise<void>,
-) {
-	socket.accept();
-	const tunnelled = createTunnelServer((text) => socket.send(text), tunnel);
-	let closed = false;
-	let ended = false;
-	const end = () => {
-		closed = true;
-		tunnelled.close();
-		if (ended) return;
-		ended = true;
-		void onClose?.().catch(() => undefined);
-	};
-	socket.addEventListener("close", end);
-	socket.addEventListener("error", end);
-	socket.addEventListener("message", (event) => {
-		if (
-			!closed &&
-			typeof event.data === "string" &&
-			isTunnelFrameText(event.data)
-		)
-			void tunnelled.frame(event.data);
 	});
 }
 
@@ -186,13 +103,7 @@ export async function answerTurnBoxSocketMessage(
 	message: string | ArrayBuffer,
 	ops: TurnBoxSocketOps,
 	now = Date.now(),
-	relay?: ClaudeCallBoxSide,
-): Promise<{
-	reply: TurnBoxEdgeSocketMessage[];
-	close: boolean;
-	/** The message was a Claude relay message (recorded when `relay` is given). */
-	claude?: boolean;
-}> {
+): Promise<{ reply: TurnBoxEdgeSocketMessage[]; close: boolean }> {
 	if (typeof message !== "string" || message.length > MAX_MESSAGE_CHARS)
 		return { reply: [], close: true };
 	let parsed: ReturnType<typeof boxSocketMessage.safeParse>;
@@ -214,16 +125,7 @@ export async function answerTurnBoxSocketMessage(
 	const turn = await (ops.loadOwnedIdentity ?? ops.loadOwned)(grant);
 	if (!turn) return { reply: [{ t: "lease-lost" }], close: false };
 	const seq = parsed.data.seq;
-	// Claude relay messages go to Postgres (claude-relay.ts).
-	if (isClaudeRelayBoxMessage(parsed.data)) {
-		if (relay)
-			await recordClaudeBoxMessage(
-				relay,
-				{ turnId: attachment.turnId, sessionId: attachment.sessionId },
-				parsed.data,
-			);
-		return { reply: [], close: false, claude: true };
-	}
+	// Claude relay messages are the chat object's own (claude-relay.ts).
 	if (parsed.data.t !== "renew" && parsed.data.t !== "progress")
 		return { reply: [], close: false };
 	if (parsed.data.t === "renew") {
@@ -236,14 +138,6 @@ export async function answerTurnBoxSocketMessage(
 			? { reply: [{ t: "cancel" }], close: false }
 			: { reply: [{ t: "ack", seq, ok: true }], close: false };
 	}
-	// The turn's own items from the item its row names (turn-box-routes.ts
-	// `ownItems`): anything else would replace the chat with a slice.
-	if (
-		!turn.items_from ||
-		parsed.data.from !== turn.items_from ||
-		parsed.data.items[0]?.id !== parsed.data.from
-	)
-		return { reply: [], close: true };
 	try {
 		await ops.progress(turn, parsed.data.items);
 		return { reply: [{ t: "ack", seq, ok: true }], close: false };

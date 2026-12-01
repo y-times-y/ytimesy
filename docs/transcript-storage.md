@@ -148,60 +148,9 @@ short periods from the IO budget, which is what ran out).
 At every stage: reads work on both formats through the one helper; the column
 remains readable until stage 8.
 
-## Update 2026-11-30 (night): the turn's own writes are O(the turn)
-
-Built, tested on PGlite with every real migration and on Docker Postgres 17, and
-**not applied, not deployed** (migrations `20261130090000_transcript_rows_source.sql`
-and `20261130100000_api_turn_message_rows.sql`, both additive).
-
-- The tail columns are no longer written; there is no `YTIMESY_TRANSCRIPT_TAIL`
-  and no per-chat switch. `agent_session.items` is the chat's **base** array;
-  everything after it is rows of `agent_session_item`. The chat is
-  `agent_session_effective_items(s)` = base `||` rows at positions past the
-  base's length. A send appends its message as a row (`agent_session_append_rows`);
-  progress, checkpoints and finalize replace the turn's rows
-  (`agent_session_write_turn_rows`) in one statement that locks the chat row and
-  stamps the next revision. Writers of the whole array (restore, stale-turn
-  sweeps, a replaced card, an edit) build it from the effective chat; the mirror
-  trigger makes the rows equal to it and removes any row past its end.
-- A recovery point stores no transcript (a pointer: the message id; the
-  transcript before it is the chat's rows before the message, read at restore).
-- The model history `api_turn.messages` is the turn's base; later messages are
-  rows of `api_turn_message` from `messages_cut` on
-  (`api_turn_effective_messages`, `api_turn_message_count`). A checkpoint or
-  finalize sends only the messages after the part its process already saved
-  (the first write of a resumed turn sends the whole list once).
-- `agent_session.items_len` / `items_base` (nullable) keep the array's length
-  and the position from which the rows, not the array, are the chat (a
-  whole-array write in the middle of a turn leaves the array holding the turn's
-  items as they were; the turn's next write lowers `items_base` to its first
-  position). `waiting_on` is computed from the rows after the last turn start by
-  an after-trigger (the old before-trigger read the whole array, 140 ms at
-  100,000 items, on every change of `turn_status`).
-- Measured, Docker Postgres 17 (2 CPUs, 2 GB), `scripts/loadtest/turn-cost.ts`,
-  median per write on a chat of 100,000 items (17 MB) with a model history of
-  10,000 messages (4.5 MB); the machine was shared, so read the ratios:
-
-  | write | WAL before | WAL after | database time before | database time after |
-  | --- | ---: | ---: | ---: | ---: |
-  | enqueue (a send) | 28.7 MB | 5.1 MB (the history copy, below) | 1,489 ms | 126 ms |
-  | checkpoint | 5.3 MB | 2.1 KB | 97 ms | 1.7 ms |
-  | finalize | 28.9 MB | 2.2 KB | 5,239 ms | 2.0 ms |
-  | progress | 2.5 KB | 1.9 KB | 0.8 ms | 0.3 ms |
-
-  On a chat of 10 items the same writes are 16 KB / 8 KB / 20 KB / 2.5 KB before
-  and 12 KB / 2 KB / 2.1 KB / 1.9 KB after. `turn-cost-invariant.sql.test.ts`
-  pins the invariant in the suite (10 / 1,000 / 100,000 items, and 10 / 1,000 /
-  10,000 messages).
-
 ## Not built yet (be clear)
 
-The **send still copies the base turn's model history** inside the database
-(`api_turn.messages` of the new turn = the turn it continues + the new messages,
-O(history), 4.5 MB at 10,000 messages). Removing it needs the new turn to
-reference its base instead of copying (a chain resolved in
-`api_turn_effective_messages`, with compaction keeping referenced turns, or a
-chat-level message log); not done. Also not built: R2 store adapter and
-rehydration in the session view; cold segments; the budget view and breaker; a
-background job that folds rows into the base array of idle chats (readers pay
-for the rows past the base, writers never do).
+R2 store adapter and rehydration in the session view; the per-chat switch
+column; moving the whole-array writers listed in
+`docs/transcript-append-design.md`; cold segments; the budget view and breaker;
+the `api_turn.messages` rule. Stage 1 above is what is ready to approve.

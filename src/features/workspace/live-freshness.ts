@@ -1,10 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { hubTopic } from "#/domain/user-hub";
-import type {
-	createUserHubStore,
-	HubChange,
-	HubDelivery,
-} from "./user-hub-store";
+import type { createUserHubStore, HubChange } from "./user-hub-store";
 
 /**
  * A visible tab re-reads the project and chat lists this often. No hub signal
@@ -14,20 +10,6 @@ import type {
  * is off), and a tab coming back reads on focus.
  */
 export const SIDEBAR_REVALIDATE_MS = 60_000;
-
-/**
- * While the user hub pushes every project and chat list change (created,
- * renamed, archived, settled...), the catch-all only covers what a push missed
- * (a skipped event version already resyncs), so it is rare: 5x fewer reads of
- * the project list, every project's chat list and the setup status.
- */
-export const SIDEBAR_REVALIDATE_PUSHED_MS = 300_000;
-
-export function sidebarRevalidateInterval(delivery: HubDelivery) {
-	return delivery === "push"
-		? SIDEBAR_REVALIDATE_PUSHED_MS
-		: SIDEBAR_REVALIDATE_MS;
-}
 
 /**
  * The query keys a hub change makes stale: exactly the lists it names. A

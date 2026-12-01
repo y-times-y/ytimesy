@@ -7,7 +7,6 @@ import {
 	ENVIRONMENT_SETUP_PROMPT,
 	initialSetupMessageId,
 } from "#/domain/environment-setup";
-import { ensureTranscriptSchema } from "../adapters/transcript-test-schema";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
@@ -62,7 +61,6 @@ beforeEach(async () => {
 		"insert into workspace(id,user_id,project_id,status) values($1,'alice',$2,'cloning')",
 		[workspace, project],
 	);
-	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };

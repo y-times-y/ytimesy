@@ -21,7 +21,6 @@ import {
 	recoveredConversation,
 	saveRecoveredConversation,
 } from "./conversation-recovery";
-import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 const holder = vi.hoisted(() => ({ query: vi.fn(), connect: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
@@ -115,7 +114,6 @@ beforeEach(async () => {
 		"insert into agent_session(id,user_id,project_id,harness,title,turn_status,items)values($1,'alice',$2,'api','Original','idle','[]')",
 		[session, project],
 	);
-	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };

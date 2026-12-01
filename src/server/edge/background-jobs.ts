@@ -1,39 +1,52 @@
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
-import { type BackgroundJob, backgroundJob } from "../../domain/background-job";
+import {
+	type BackgroundJob,
+	backgroundJob,
+	interruptedJobDecision,
+} from "../../domain/background-job";
 import {
 	BUDGET_PAUSED_MESSAGE,
+	globalBudgetMode,
 	isSpendingCapError,
 } from "../../domain/cloudflare-budget";
 import { modelConversationName } from "../../domain/model-conversation-routing";
 import { withBackgroundJobDispatcher } from "../adapters/background-job-dispatch";
-import {
-	claimJobs,
-	deleteExpiredJobs,
-	insertJob,
-	type JobState,
-} from "../adapters/background-job-store";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
 import { withDatabaseScope } from "../adapters/database-scope";
 import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
+import { registerAuthEmailBinding } from "../adapters/email";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
+import { registerMemoryEmbeddings } from "../adapters/memory-embeddings";
+import { registerMemoryRepos } from "../adapters/memory-repos";
 import {
 	admitQueuedTurnsWith,
 	type TurnStartRequest,
 } from "../adapters/turn-start";
 import { deliverBackgroundJob } from "../services/background-job-delivery";
-import { jobExecutionContext } from "./background-job-context";
-import { runClaimedJob } from "./background-job-queue";
+import {
+	deferralDelayMs,
+	peerDeadlineReached,
+	retryDelayMs,
+	tryAdmitJob,
+} from "./background-job-admission";
+import {
+	JobTimeLimitReached,
+	runWithJobTimeLimit,
+} from "./background-job-time-limit";
 import { budgetAdmission } from "./budget-admission";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { withEdgeModelEndpoints } from "./model-endpoint";
+import { registerUserHubNotes } from "./user-hub-notes-binding";
+
+const RECORD_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Background jobs are short (seconds to a few minutes), so they run inside one
  * Worker invocation: the cron handler runs its periodic jobs directly, and
- * on-demand jobs are rows in Postgres that a Worker invocation claims and runs. Long work is handed to
+ * on-demand jobs run in a per-job BackgroundJobRunner. Long work is handed to
  * the chat or project-environment Durable Objects instead (see docs/edge-architecture-migration.md).
  */
 export function runBackgroundJob(
@@ -148,92 +161,198 @@ export async function startClaimedTurn(
 	}
 }
 
-/**
- * Idempotent by job ID: admitting the same job again only reports its state.
- * The job is recorded in Postgres; when this invocation is a Worker request or
- * cron tick (it has an execution context) the job also starts at once in that
- * Worker, billed for CPU only. A caller without one (a Durable Object) leaves
- * the job to the minute's cron.
- */
-export async function startBackgroundJob(
+/** Idempotent by job ID: admitting the same job again only reports its state. */
+export function startBackgroundJob(
 	env: EdgeExecutorEnvironment,
 	job: BackgroundJob,
-): Promise<JobState> {
-	const parsed = backgroundJob.parse(job);
-	const { state, created } = await insertJob(parsed);
-	const ctx = jobExecutionContext();
-	if (created && ctx)
-		ctx.waitUntil(
-			runQueuedJobs(env, { id: parsed.id }).catch(() => {
-				console.warn("Background job start failed; the cron retries it.", {
-					kind: parsed.kind,
-				});
-			}),
-		);
-	return state;
-}
-
-/** Most due jobs one cron tick takes; the rest wait for the next. */
-export const CRON_JOB_BATCH = 25;
-
-/**
- * Claims due jobs (one by id, or a batch for the cron) and runs them in
- * parallel. Opens its own database scope: it outlives the request that
- * admitted the job, whose connections close with it.
- */
-export function runQueuedJobs(
-	env: EdgeExecutorEnvironment,
-	options: { id?: string; limit?: number } = {},
-): Promise<void> {
-	return withDatabaseScope(
-		env.HYPERDRIVE.connectionString,
-		async () => {
-			const claims = await claimJobs({
-				limit: options.limit ?? CRON_JOB_BATCH,
-				...(options.id ? { id: options.id } : {}),
-			});
-			const results = await Promise.allSettled(
-				claims.map((claim) =>
-					runClaimedJob(claim, (job) => runBackgroundJob(env, job)),
-				),
-			);
-			if (results.some((result) => result.status === "rejected"))
-				console.warn(
-					"Background job bookkeeping failed; its lease will lapse.",
-				);
-		},
-		null,
+): Promise<JobRecord["state"]> {
+	return env.BACKGROUND_JOBS.getByName(job.id, durableObjectLocation()).start(
+		backgroundJob.parse(job),
 	);
 }
 
-/** Drops records past their retention (the cron calls this hourly). */
-export function deleteExpiredJobRecords(env: EdgeExecutorEnvironment) {
-	return withDatabaseScope(
-		env.HYPERDRIVE.connectionString,
-		() => deleteExpiredJobs(),
-		null,
-	);
-}
+/** Background kinds that wait while the compute budget is degraded or paused globally. */
+const NON_ESSENTIAL_JOB_KINDS: ReadonlySet<string> = new Set([
+	"maintenance",
+	"memory",
+	"pr-evidence",
+]);
+
+type JobRecord = {
+	job: BackgroundJob;
+	state: "queued" | "running" | "done" | "failed";
+	attempts: number;
+	/** Runs a Worker restart cut off; a replayable job runs again until MAX_JOB_INTERRUPTIONS. */
+	interruptions?: number;
+};
 
 /**
- * Empty shell. On-demand jobs used to run one per instance of this class,
- * billed for the wall time they waited. They are rows in Postgres now (see
- * startBackgroundJob). The class and its binding stay because deleting a
- * Durable Object class needs a migration the infra guard refuses. A record an
- * older version left in an instance moves to Postgres when its alarm fires.
+ * One instance per on-demand job. Only an explicitly pending peer message is
+ * retried after a failure. A run interrupted mid-way (a deploy) runs again
+ * when its kind is safe to repeat (interruptedJobDecision); any other fails
+ * closed so an uncertain side effect is never replayed.
  */
 export class BackgroundJobRunner extends DurableObject<EdgeExecutorEnvironment> {
+	constructor(ctx: DurableObjectState, env: EdgeExecutorEnvironment) {
+		super(ctx, env);
+		// The delivery job retries queued auth email through this binding.
+		registerAuthEmailBinding(env.EMAIL);
+		registerMemoryRepos(env.ARTIFACTS);
+		registerMemoryEmbeddings(env.AI);
+		registerUserHubNotes(env);
+	}
+
+	async start(job: BackgroundJob): Promise<JobRecord["state"]> {
+		const existing = await this.ctx.storage.get<JobRecord>("job");
+		if (existing) return existing.state;
+		await this.ctx.storage.put<JobRecord>("job", {
+			job,
+			state: "queued",
+			attempts: 0,
+		});
+		await this.ctx.storage.setAlarm(Date.now());
+		return "queued";
+	}
+
 	async alarm() {
-		const record = await this.ctx.storage.get<{
-			job: BackgroundJob;
-			state: string;
-		}>("job");
-		if (record && (record.state === "queued" || record.state === "running"))
-			await withDatabaseScope(
-				this.env.HYPERDRIVE.connectionString,
-				() => insertJob(record.job),
-				null,
+		let record = await this.ctx.storage.get<JobRecord>("job");
+		if (!record) return;
+		if (record.state === "done" || record.state === "failed") {
+			await this.ctx.storage.deleteAll();
+			return;
+		}
+		if (record.state === "running") {
+			// The platform re-fires an alarm whose handler died (a deploy, a
+			// crash). A job safe to repeat runs again; any other fails closed,
+			// since its effects are unknown.
+			const interruptions = (record.interruptions ?? 0) + 1;
+			if (
+				interruptedJobDecision(record.job.kind, interruptions - 1) === "fail"
+			) {
+				await this.finish(record, "failed", "interrupted");
+				return;
+			}
+			console.warn("Background job interrupted; running it again.", {
+				id: record.job.id,
+				kind: record.job.kind,
+				interruptions,
+			});
+			record = { ...record, interruptions };
+		}
+		// The global compute kill-switch (YTIMESY_CF_BUDGET_GLOBAL=degrade|pause):
+		// non-essential jobs wait on an alarm (no active time) and keep their attempts.
+		if (
+			NON_ESSENTIAL_JOB_KINDS.has(record.job.kind) &&
+			globalBudgetMode(process.env.YTIMESY_CF_BUDGET_GLOBAL) !== "off"
+		) {
+			await this.ctx.storage.put<JobRecord>("job", {
+				...record,
+				state: "queued",
+			});
+			await this.ctx.storage.setAlarm(Date.now() + 30 * 60_000);
+			return;
+		}
+		// Memory-heavy kinds share the isolate's budget with other jobs; one
+		// that does not fit waits on an alarm (no active time) and keeps its attempts.
+		const release = tryAdmitJob(record.job.kind);
+		if (!release) {
+			await this.ctx.storage.put<JobRecord>("job", {
+				...record,
+				state: "queued",
+			});
+			await this.ctx.storage.setAlarm(Date.now() + deferralDelayMs());
+			return;
+		}
+		await this.ctx.storage.put<JobRecord>("job", {
+			...record,
+			state: "running",
+		});
+		let outcome: "delivered" | "pending";
+		// Wall time of the run per job kind: a Durable Object is billed for the
+		// seconds a handler waits, so this says which kinds cost duration (about
+		// 10,000 GB-s a day on 2026-11-30, 30 to 50 s a job). Numbers and the
+		// kind only.
+		const startedAt = Date.now();
+		try {
+			outcome = await runWithJobTimeLimit(record.job, () =>
+				runBackgroundJob(this.env, record.job),
 			);
-		await this.ctx.storage.deleteAll();
+			console.info("bgjob.run", {
+				kind: record.job.kind,
+				ms: Date.now() - startedAt,
+				outcome,
+			});
+		} catch (error) {
+			console.info("bgjob.run", {
+				kind: record.job.kind,
+				ms: Date.now() - startedAt,
+				outcome: "error",
+			});
+			if (error instanceof JobTimeLimitReached) {
+				await this.givenUp(record);
+				return;
+			}
+			// Messages can carry provider or SQL diagnostics; log the class only.
+			await this.finish(
+				record,
+				"failed",
+				`error:${error instanceof Error ? error.name : "unknown"}`,
+			);
+			return;
+		} finally {
+			release();
+		}
+		if (outcome === "delivered") {
+			await this.finish(record, "done");
+			return;
+		}
+		const attempts = record.attempts + 1;
+		if (peerDeadlineReached(attempts, record.job.kind)) {
+			await this.finish(record, "failed", "peer delivery deadline exceeded");
+			return;
+		}
+		await this.ctx.storage.put<JobRecord>("job", {
+			...record,
+			state: "queued",
+			attempts,
+		});
+		await this.ctx.storage.setAlarm(
+			Date.now() + retryDelayMs(record.job.kind, record.attempts),
+		);
+	}
+
+	/**
+	 * A run that outlived its time limit is treated like an interrupted one: a
+	 * job safe to repeat runs again (a few times at most); any other fails,
+	 * since what it did before hanging is unknown.
+	 */
+	private async givenUp(record: JobRecord) {
+		const interruptions = (record.interruptions ?? 0) + 1;
+		if (interruptedJobDecision(record.job.kind, interruptions - 1) === "fail") {
+			await this.finish(record, "failed", "time limit");
+			return;
+		}
+		await this.ctx.storage.put<JobRecord>("job", {
+			...record,
+			interruptions,
+			state: "queued",
+		});
+		await this.ctx.storage.setAlarm(Date.now() + deferralDelayMs());
+	}
+
+	/** Keeps the record for a week so a repeated admission stays a no-op. */
+	private async finish(
+		record: JobRecord,
+		state: "done" | "failed",
+		reason?: string,
+	) {
+		if (reason)
+			console.warn("Background job failed.", {
+				id: record.job.id,
+				kind: record.job.kind,
+				reason,
+			});
+		await this.ctx.storage.put<JobRecord>("job", { ...record, state });
+		await this.ctx.storage.setAlarm(Date.now() + RECORD_RETENTION_MS);
 	}
 }

@@ -44,7 +44,7 @@ Only for users in `YTIMESY_CF_BUDGET_USERS` (see above); the global switch appli
 
 - Idle in-memory time: a DO that stays resident without alarms still bills duration; the meter undercounts it. Calibrate against the GraphQL `durableObjectsPeriodicGroups` (duration per object) and adjust budgets or multiply wall time.
 - Worker requests are not metered per user (the budget and state function support it; nothing feeds it yet). That includes the turn runner boxes' thin-client API (`/box/v1/*`, docs/turn-runner-boxes.md): `routeTurnBoxEdge` has a `countRequest(userId)` hook, unwired, because feeding the user's hub per request would add the Durable Object request it exists to avoid. A 40-step box turn is about 120 Worker requests and ~19 Durable Object requests (socket messages bill 1/20), against targets of ~100 and ~10 per turn. Box socket messages reach the chat's `webSocketMessage`, so they are already in `usage.record({ wsMsgs: 1 })`; the box HTTP routes (Worker only) are not.
-- `ProjectEnvironment` alarms are not metered: their objects are keyed by workspace, with no user id. Background jobs are rows in the `background_job` table run by Workers (the `BackgroundJobRunner` class is an empty shell); only the global switch affects them.
+- `BackgroundJobRunner` and `ProjectEnvironment` alarms are not metered: their objects are keyed by job/workspace, with no user id. Only the global switch affects background jobs.
 - The legacy `/start` route does not consult the budget.
 - The user-facing notice: the held turn simply stays queued and the message is in logs and `UserHub.usage()`; nothing in the chat UI renders it yet.
 - Hub deltas are at-least-once: a lost acknowledgement can double count (the safe direction).

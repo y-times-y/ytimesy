@@ -37,12 +37,10 @@ import {
 	requestClaudeCodeCall,
 } from "../services/claude-code-bridge";
 import {
-	type ClaudeCallHold,
 	relayClaudeCall,
 	relayedClaudeTools,
 	relaysToBox,
 } from "./claude-relay";
-import { claudeCallHold, listedClaudeTools } from "./claude-relay-postgres";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 
@@ -127,29 +125,20 @@ export async function routeClaudeCodeEdge(
 			presentedClaudeCodeGrant(request.headers),
 		);
 		if (!grant) return new Response(null, { status: 401 });
-		// A turn on a box: this request holds the call, the box runs it. The
-		// chat's Durable Object is not involved (claude-relay.ts).
-		if (relaysToBox(grant)) {
-			const scope = <T>(run: () => Promise<T>) =>
-				withDatabaseScope(env.HYPERDRIVE.connectionString, run, null);
+		const chat = env.MODEL_CONVERSATIONS.getByName(
+			modelConversationName(grant),
+			durableObjectLocation(),
+		);
+		// A turn on a box: this request holds the call, the box runs it.
+		if (relaysToBox(grant))
 			return answerRelayedClaudeCodeMcp(
 				request,
-				claudeCallHold(scope),
-				grant,
-				() =>
-					listedClaudeTools(scope, {
-						turnId: grant.turnId,
-						sessionId: grant.sessionId,
-					}),
+				chat,
+				() => chat.claudeRelayTools(grant.turnId),
+				request.headers.get("authorization") ??
+					`Bearer ${presentedClaudeCodeGrant(request.headers) ?? ""}`,
 			);
-		}
-		return forwardClaudeCodeMcp(
-			request,
-			env.MODEL_CONVERSATIONS.getByName(
-				modelConversationName(grant),
-				durableObjectLocation(),
-			),
-		);
+		return forwardClaudeCodeMcp(request, chat);
 	}
 	const connection = env.HYPERDRIVE.connectionString;
 	return proxyClaudeCode(request, {
@@ -299,6 +288,33 @@ function mcpForwardFailure(
 }
 
 /**
+ * Inside the chat's Durable Object: the grant of a relayed call's socket
+ * (claude-relay.ts), checked against this chat and marked for a box.
+ */
+export async function verifiedClaudeRelayGrant(
+	request: Request,
+	env: EdgeExecutorEnvironment,
+	expectedName: (name: string) => boolean,
+): Promise<ClaudeCodeGrant | Response> {
+	if (!claudeSubscriptionEnabled()) return new Response(null, { status: 404 });
+	const secrets = claudeCodeSecrets.safeParse(env);
+	if (!secrets.success) return new Response(null, { status: 503 });
+	if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+		return new Response(null, { status: 426 });
+	const grant = await verifyClaudeCodeGrant(
+		secrets.data.GIT_PROXY_SECRET,
+		presentedClaudeCodeGrant(request.headers),
+	);
+	if (
+		!grant ||
+		!relaysToBox(grant) ||
+		!expectedName(modelConversationName(grant))
+	)
+		return new Response(null, { status: 401 });
+	return grant;
+}
+
+/**
  * Inside the chat's Durable Object: the grant of a feed upgrade, checked
  * again against this chat, or the response refusing it.
  */
@@ -352,41 +368,30 @@ async function mcpRequestMessage(
  */
 export async function answerRelayedClaudeCodeMcp(
 	request: Request,
-	hold: ClaudeCallHold,
-	grant: Pick<ClaudeCodeGrant, "turnId" | "sessionId">,
+	chat: { fetch(request: Request): Promise<Response> },
 	listedTools: () => Promise<readonly McpToolDefinition[] | null>,
-	relayOptions?: Parameters<typeof relayClaudeCall>[3],
+	grantHeader: string,
 ): Promise<Response> {
 	const parsed = await mcpRequestMessage(request);
 	if (parsed instanceof Response) return parsed;
 	const reply = await handleMcpMessage(parsed.message, {
-		tools: () => relayedClaudeTools(listedTools, relayOptions?.pause),
+		tools: () => relayedClaudeTools(listedTools),
 		call: (name, args, invocationId) =>
-			relayClaudeCall(
-				hold,
-				grant,
-				{
-					name,
-					args,
-					...(invocationId === undefined ? {} : { invocationId }),
-					timeoutMs: CLAUDE_CODE_CALL_TIMEOUT_MS,
-					graceMs: 0,
-				},
-				relayOptions,
-			),
+			relayClaudeCall(chat, grantHeader, {
+				name,
+				args,
+				...(invocationId === undefined ? {} : { invocationId }),
+				timeoutMs: CLAUDE_CODE_CALL_TIMEOUT_MS,
+				graceMs: 0,
+			}),
 		// The box knows whether the user sent a message meanwhile.
 		inbox: async () => {
-			const reply = await relayClaudeCall(
-				hold,
-				grant,
-				{
-					name: CLAUDE_CODE_INBOX_CALL,
-					args: {},
-					timeoutMs: 20_000,
-					graceMs: 120_000,
-				},
-				relayOptions,
-			);
+			const reply = await relayClaudeCall(chat, grantHeader, {
+				name: CLAUDE_CODE_INBOX_CALL,
+				args: {},
+				timeoutMs: 20_000,
+				graceMs: 120_000,
+			});
 			return reply.isError ? "" : reply.text;
 		},
 	});

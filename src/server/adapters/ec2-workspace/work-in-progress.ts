@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import type { WorkspaceId } from "#/domain/ids";
 import type { MachineSizeId } from "#/domain/machine-size";
-import { posixShellQuoted } from "#/domain/posix-command";
 import { loadTenantProjectCheckout } from "#/server/services/project-workspace";
 import { ec2CheckoutOf } from "#/server/services/workspace-placement";
 import { githubInstallationAccessToken } from "../github/installation-token";
@@ -44,12 +43,6 @@ type Deps = {
 		ref: string,
 		token: string,
 	) => Promise<boolean>;
-	/** The ref's files as GitHub's tarball (gzip, one top folder), or null. */
-	readonly tarball?: (
-		fullName: string,
-		ref: string,
-		token: string,
-	) => Promise<Uint8Array | null>;
 	readonly log?: (line: string) => void;
 };
 
@@ -167,93 +160,7 @@ export function liveEc2WorkInProgress(
 			);
 			return response.ok;
 		},
-		tarball: async (fullName, ref, token) => {
-			const headers = {
-				authorization: `Bearer ${token}`,
-				accept: "application/vnd.github+json",
-				"user-agent": "ytimesy",
-			};
-			// The tarball endpoint takes a commit, not a hidden ref.
-			const refResponse = await fetch(
-				`https://api.github.com/repos/${fullName}/git/${ref.replace(/^refs\//, "ref/")}`,
-				{ headers, signal: AbortSignal.timeout(10_000) },
-			);
-			if (!refResponse.ok) return null;
-			const sha = ((await refResponse.json()) as { object?: { sha?: string } })
-				.object?.sha;
-			if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) return null;
-			const response = await fetch(
-				`https://api.github.com/repos/${fullName}/tarball/${sha}`,
-				{ headers, signal: AbortSignal.timeout(60_000) },
-			);
-			if (!response.ok) return null;
-			return new Uint8Array(await response.arrayBuffer());
-		},
 	};
-}
-
-/** The largest work-in-progress tarball carried onto a Freestyle copy. */
-const MAX_TARBALL_BYTES = 48 * 1024 * 1024;
-
-/**
- * Puts an EC2 chat's saved work-in-progress files onto the Freestyle copy it
- * moved to when no EC2 host could take it (spot capacity ran out,
- * 2026-12-01): the files of its last saved tree are written over the copy's
- * checkout, so the work is there even when the repository is too large for
- * a checkpoint. Files deleted since are not removed. False when nothing was
- * saved; never throws (logged).
- */
-export async function restoreEc2WorkInProgressOnFreestyle(
-	session: Ec2Session,
-	target: {
-		readonly writeTextFile: (path: string, text: string) => Promise<void>;
-		readonly exec: (
-			command: string,
-			timeoutMs: number,
-		) => Promise<{ exitCode: number; stderr: string }>;
-	},
-	/** The Freestyle checkout's directory for a repository. */
-	directoryOf: (fullName: string) => string,
-	deps: Deps,
-): Promise<boolean> {
-	try {
-		const repository = await deps.repository(session, "read");
-		if (!repository || !deps.tarball) return false;
-		const bytes = await deps.tarball(
-			repository.fullName,
-			ec2WorkInProgressRef(session.id),
-			repository.token,
-		);
-		if (!bytes) return false;
-		if (bytes.byteLength > MAX_TARBALL_BYTES)
-			throw new Error("The saved work is over the 48 MiB transfer limit.");
-		const transfer = `/tmp/ytimesy-wip-${session.id}.tgz.b64`;
-		await target.writeTextFile(transfer, Buffer.from(bytes).toString("base64"));
-		const directory = posixShellQuoted(directoryOf(repository.fullName));
-		const result = await target.exec(
-			`set -eu; test -d ${directory}; base64 -d < ${posixShellQuoted(transfer)} | tar -xz --strip-components=1 -C ${directory}; rm -f ${posixShellQuoted(transfer)}`,
-			120_000,
-		);
-		if (result.exitCode !== 0)
-			throw new Error(`Unpacking failed: ${result.stderr.slice(-200)}`);
-		(deps.log ?? console.log)(
-			JSON.stringify({
-				event: "ec2.wip_restored_on_freestyle",
-				session: session.id,
-				bytes: bytes.byteLength,
-			}),
-		);
-		return true;
-	} catch (error) {
-		console.warn(
-			"The EC2 work in progress could not be restored on Freestyle.",
-			{
-				session: session.id,
-				error: error instanceof Error ? error.message : String(error),
-			},
-		);
-		return false;
-	}
 }
 
 /**

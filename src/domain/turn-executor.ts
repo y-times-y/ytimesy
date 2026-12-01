@@ -47,16 +47,9 @@ export function chooseTurnExecutor(input: {
  * the database) is small enough to send to a box. A longer one is queued for
  * its chat's object: a box would claim it, find it too long and hand it back,
  * and every claim and the object's own load read the row in full.
- *
- * A Claude Code turn always fits: its prompt is the last messages, and the
- * `claude` process keeps its own session on the VM, so the box is sent a
- * bounded tail of the messages (`TURN_BOX_CLAUDE_MESSAGE_TAIL`) and the turn's
- * own items, never the chat.
  */
-export function historyFitsBox(bytes: number | undefined, claudeCode = false) {
-	return (
-		claudeCode || bytes === undefined || bytes <= TURN_BOX_HANDOFF_HISTORY_BYTES
-	);
+export function historyFitsBox(bytes: number | undefined) {
+	return bytes === undefined || bytes <= TURN_BOX_HANDOFF_HISTORY_BYTES;
 }
 
 /**
@@ -67,30 +60,63 @@ export function historyFitsBox(bytes: number | undefined, claudeCode = false) {
  * - `subagent`: a child chat without a role (a side chat); helpers with a
  *   role run on boxes.
  * - `evaluation`: harness evaluation runs stay in Durable Objects.
+ * - `runtime-secrets`: the project (or the user's account) holds a
+ *   runtime-kind secret. `vm/ensure` answers 403 `secrets` for those unless
+ *   YTIMESY_TURN_BOX_SECRETS=1 (or the Claude runner's
+ *   YTIMESY_CLAUDE_BOX_TOOLS_SECRETS=1); then the VM redacts its own output.
  * - `lead-fusion`: harness variant lead=fusion; its sidekick's round, state
  *   and retirement are not served to a box.
- *
- * Runtime secrets no longer keep a turn off a box: the edge writes the
- * project's secrets file onto the VM and the VM redacts its own output
- * (turn-box-vm-routes.ts `ensure`, vm-secret-redaction.ts); only a VM that
- * cannot redact (no python3, an unreadable env file) hands the turn back.
  *
  * A project's Y² chat and helpers with a role run on boxes (their tools and
  * reports go through the edge: turn-box-y-squared-port.ts,
  * turn-box-helper-port.ts).
  */
-export type BoxTurnBlock = "subagent" | "evaluation" | "lead-fusion";
+export type BoxTurnBlock =
+	| "subagent"
+	| "evaluation"
+	| "runtime-secrets"
+	| "fresh-machine-secrets"
+	| "lead-fusion";
 
-export function boxTurnBlock(facts: {
-	readonly subagent: boolean;
-	readonly evaluation: boolean;
-	readonly ySquared?: boolean;
-	/** Harness variant lead=fusion (its sidekick work is not served to a box). */
-	readonly leadFusion?: boolean;
-}): BoxTurnBlock | null {
+/** Whether turn boxes may run chats whose project or account holds runtime secrets. */
+export function turnBoxSecretsAllowed(env: {
+	readonly YTIMESY_TURN_BOX_SECRETS?: string;
+	readonly YTIMESY_CLAUDE_BOX_TOOLS_SECRETS?: string;
+}) {
+	return (
+		env.YTIMESY_TURN_BOX_SECRETS === "1" ||
+		env.YTIMESY_CLAUDE_BOX_TOOLS_SECRETS === "1"
+	);
+}
+
+export function boxTurnBlock(
+	facts: {
+		readonly subagent: boolean;
+		readonly evaluation: boolean;
+		readonly hasRuntimeSecrets: boolean;
+		readonly ySquared?: boolean;
+		/** Harness variant lead=fusion (its sidekick work is not served to a box). */
+		readonly leadFusion?: boolean;
+		/**
+		 * The chat has no machine yet (its first turn). A box would boot one,
+		 * find it cannot redact the runtime secrets and hand the turn to the
+		 * chat's object, which queues and locks all over again: with runtime
+		 * secrets the turn goes to the object at once.
+		 */
+		readonly freshMachine?: boolean;
+	},
+	env: {
+		readonly YTIMESY_TURN_BOX_SECRETS?: string;
+		readonly YTIMESY_CLAUDE_BOX_TOOLS_SECRETS?: string;
+	} = process.env,
+): BoxTurnBlock | null {
 	if (facts.subagent) return "subagent";
 	if (facts.evaluation) return "evaluation";
 	if (facts.leadFusion) return "lead-fusion";
+	if (facts.hasRuntimeSecrets && !turnBoxSecretsAllowed(env))
+		return "runtime-secrets";
+	if (facts.hasRuntimeSecrets && facts.freshMachine)
+		return "fresh-machine-secrets";
 	return null;
 }
 

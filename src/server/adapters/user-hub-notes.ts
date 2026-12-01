@@ -1,13 +1,13 @@
 import { MAX_HUB_NOTE_TOPICS, userHubEnabledFor } from "#/domain/user-hub";
 import { startAfterResponse } from "./after-response";
-import { noteHubSignals } from "./user-hub-store";
+import { postUserHubNote } from "./realtime-delivery";
 
 type DirectNote = (userId: string, topics: readonly string[]) => Promise<void>;
 let direct: DirectNote | null = null;
 
 /**
- * Inside the edge executor, notes go through the edge's own database scope
- * (a chat object has none of its own).
+ * Inside the edge executor, notes go straight to the user's hub through its
+ * binding instead of a signed request to itself.
  */
 export function deliverUserHubNotesDirectly(note: DirectNote) {
 	direct = note;
@@ -37,7 +37,7 @@ export function noteUserHub(
 	const send = async (sent: readonly string[]) => {
 		try {
 			if (direct) await direct(userId, sent);
-			else await noteHubSignals(userId, sent);
+			else await postUserHubNote({ userId, topics: [...sent] });
 		} catch (error) {
 			console.warn("User hub was not told what changed.", {
 				topics: sent.map((topic) => topic.split(":")[0]),

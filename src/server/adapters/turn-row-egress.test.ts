@@ -181,35 +181,38 @@ type Allowed = { file: string; contains: string; why: string };
 const ALLOWED: readonly Allowed[] = [
 	{
 		file: "src/server/adapters/api-turns.ts",
-		contains: "as resolved_items from api_turn t",
-		why: "readRunningApiTurn, the box edge's loadOwned: no endpoint reads it now (the history endpoint reads boxTurnHistory, the turn's own items; every box endpoint, the port calls and the vm routes read readRunningApiTurnIdentity: a whole row was 2.6 MB a call and 4.2 GB on 2026-11-23, turn-box-routes.test.ts pins it). Kept for a reader that wants the whole transcript with the chat-items shape resolved (box-turn-tail.test.ts).",
+		contains: "select * from api_turn where id=$1 and lease_id=$2",
+		why: "readRunningApiTurn, the box edge's loadOwned, now used by the history endpoint alone (its answer is the whole row, versioned by updated_at so an unchanged one is not sent again). Every other box endpoint, the port calls and the vm routes read readRunningApiTurnIdentity: this was 2.6 MB a call and 4.2 GB on 2026-11-23 (turn-box-routes.test.ts pins it).",
 	},
 	{
 		file: "src/server/adapters/api-turns.ts",
-		contains: "jsonb_array_elements(t.items) e",
-		why: "readTurnNoteItems: two items (the chat's first message and the turn's request) for the crew's start note, selected inside the database; nothing else of the turn or chat is returned.",
-	},
-	{
-		file: "src/server/adapters/api-turns.ts",
-		contains: "returning star",
+		contains: "returning star ; commit",
 		why: 'claimApiTurn returns `*` for the in-process node worker, local runs and turn-start, which run the turn from the claimed row. The box claim (shape "box") has its own slim columns and a counted history size.',
 	},
 	{
 		file: "src/server/adapters/api-turns.ts",
-		contains:
-			"cross join lateral (select api_turn_effective_messages(t) as messages) m",
-		why: "previousTurnHistory: the settled previous turn's history counted inside the database (its length, its size, whether a tool call is unanswered); only those three numbers and the turn's identity are returned.",
+		contains: "(select b.messages from api_turn b where b.id=$16::uuid)",
+		why: "A new turn copies its base turn's messages inside the database; nothing is returned to the caller.",
 	},
 	{
 		file: "src/server/adapters/api-turns.ts",
 		contains:
-			"select api_turn_effective_messages(t) as messages,t.model_id,t.connection_revision,t.state,t.failover from (select * from api_turn",
+			"select messages,model_id,connection_revision,state,failover from api_turn",
 		why: "previousTurnMessages: the settled previous turn's history, read once when a send continues a chat without a cached copy (a recovery path, not per step). Watch it with db.egress_summary: a Y² send reads up to 8 MB here.",
 	},
 	{
+		file: "src/server/adapters/active-turn-history.ts",
+		contains: "from api_turn t join agent_session s on s.id=t.session_id",
+		why: "The chat object's history load: only the messages after the copy it already holds (base_count), the whole array only on a cache miss, items only from the anchor onward.",
+	},
+	{
+		file: "src/server/adapters/turn-history-seed.ts",
+		contains: "from api_turn t join agent_session s on s.id=t.session_id",
+		why: "The same delta read for the history cache seed: messages after the cached copy, changed items by revision.",
+	},
+	{
 		file: "src/server/edge/executor.ts",
-		contains:
-			"select api_turn_effective_messages(t) as messages,case when jsonb_typeof(t.items)='array'",
+		contains: "select t.messages,case when jsonb_typeof(t.items)='array'",
 		why: "The chat object loads its turn's history once, when the turn starts on the object (not per step). Egress here repeats when the object restarts mid-turn (a long chat reset it 38 times an hour before Nov 23): watch it.",
 	},
 	{

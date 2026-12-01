@@ -362,31 +362,6 @@ describe("executeSessionMachinePlan", () => {
 			movedToFreestyle: true,
 		});
 		expect(events.at(-1)).toBe("leave-ec2");
-		// No checkpoint (a repository too large for one): the saved
-		// work-in-progress files still come back on the Freestyle copy.
-		const restoredOn: string[] = [];
-		const noCheckpoint = await executeSessionMachinePlan({
-			...base,
-			replaceMissingReadOnly: true,
-			machines: { ...runtime.api, ensureRunning: gone },
-			recreateEc2: async () => {
-				throw new Error("There is no Spot capacity available");
-			},
-			leaveEc2: async () => undefined,
-			restoreMissingWorkspace: async () => {
-				throw new Error("No checkpoint exists for the lost workspace");
-			},
-			restoreEc2WorkInProgress: async (ref) => {
-				restoredOn.push(ref);
-				return true;
-			},
-			saveSessionProviderRef: async () => undefined,
-		});
-		expect(noCheckpoint).toMatchObject({
-			planKind: "recover-checkpoint",
-			movedToFreestyle: true,
-		});
-		expect(restoredOn).toEqual(["freestyle-vm"]);
 	});
 
 	it("does not bind a replacement when restoring saved work fails", async () => {

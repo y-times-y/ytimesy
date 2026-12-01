@@ -10,7 +10,6 @@ import { xaiSubscriptionFetch } from "../auth/xai-subscription";
 import type { TurnBoxEdgeOps } from "../edge/turn-box-routes";
 import { connectionApiKey } from "../services/model-connections";
 import type { WorkspaceMachines } from "../services/workspace-machines";
-import { boxTurnHistory } from "./active-turn-history";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import type { ApiTurn } from "./api-turns";
 import {
@@ -39,29 +38,6 @@ import {
 	turnRunnerBoxActive,
 	turnRunnerBoxMayRestart,
 } from "./turn-runner-boxes";
-
-/**
- * The turn as the writers plan a box's write against it. A turn in the
- * chat-items row shape (`items_from`: the id of its first item) is written
- * from that item on (planItemsWrite, which compares what precedes it with the
- * list written by reference): the writers send only the turn's own items and
- * keep the chat's earlier ones in place, the tail or the chat's array. The
- * box sends exactly those, so what precedes the first item is empty; a list
- * that does carry earlier items (the chat's) is planned the same way, its
- * prefix being what the row already holds. A row still holding the whole
- * array (no `items_from`) is written whole, as before.
- */
-export function boxWriteTurn(
-	turn: ApiTurn,
-	items: readonly SessionItem[],
-): ApiTurn {
-	if (!turn.items_from) return turn;
-	const start = items.findIndex((item) => item.id === turn.items_from);
-	// Never a write that would replace the chat with a list lacking the turn's
-	// first item (the routes refuse that first; this is the last gate).
-	if (start < 0) throw new Error("The turn's first item is not in its items.");
-	return { ...turn, items: items.slice(0, start) };
-}
 
 /**
  * The edge's database side of the thin-client API for turn runner boxes.
@@ -184,37 +160,22 @@ export function createTurnBoxEdgeOps(
 					? turn
 					: null;
 			}),
-		history: (turn, input) =>
-			scope(async () => {
-				if (!turn.items_from || !turn.lease_id) return null;
-				return boxTurnHistory(turn.id, turn.lease_id, turn.items_from, {
-					...(input.messageTail ? { messageTail: input.messageTail } : {}),
-					...(input.version ? { knownVersion: input.version } : {}),
-				});
-			}),
 		renew: (turn) => scope(() => renewApiTurn(turn)),
 		checkpoint: (turn, input) =>
 			scope(() =>
-				checkpointApiTurn(
-					boxWriteTurn(turn, input.items),
-					input.messages,
-					input.items,
-					input.failover,
-					input.messagesFrom,
-				),
+				checkpointApiTurn(turn, input.messages, input.items, input.failover),
 			),
 		progress: (turn, items) =>
 			scope(async () => {
-				await publishApiTurnProgress(boxWriteTurn(turn, items), items);
+				await publishApiTurnProgress(turn, items);
 			}),
 		finalize: (turn, input) =>
 			scope(async () => {
 				const saved = await finalizeApiTurn(
-					boxWriteTurn(turn, input.items),
+					turn,
 					input.state,
 					input.items,
 					input.messages,
-					input.messagesFrom,
 				);
 				// What the chat's own loop tells Y² and the open tabs when a turn ends.
 				if (saved)

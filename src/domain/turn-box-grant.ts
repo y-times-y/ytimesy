@@ -98,41 +98,9 @@ async function privateKey(pkcs8Base64: string) {
 
 /** The edge's public key: 32 raw bytes, base64 (what a box is configured with). */
 async function publicKey(rawBase64: string) {
-	const known = publicKeys.get(rawBase64);
-	if (known) return known;
 	const bytes = fromBase64(rawBase64, false);
 	if (bytes?.byteLength !== 32) return null;
-	const key = crypto.subtle.importKey("raw", bytes, "Ed25519", false, [
-		"verify",
-	]);
-	if (publicKeys.size >= 4) publicKeys.clear();
-	publicKeys.set(rawBase64, key);
-	return key;
-}
-/** Imported verification keys (the edge has one): a socket's frames each checked a grant and imported the key again. */
-const publicKeys = new Map<string, Promise<CryptoKey>>();
-
-/**
- * Tokens already verified: a box sends the same grant with every call of a
- * turn (hundreds a minute), and a signature never changes. A hit skips the
- * signature check and the parse, never the expiry (the callers compare it
- * to the clock each time); a token is forgotten once it is past its own
- * expiry. Bounded, oldest first.
- */
-const OPENED_LIMIT = 512;
-const opened = new Map<string, { payload: unknown; expiresAt: number }>();
-function rememberOpened(key: string, payload: unknown) {
-	const expiresAt = (payload as { e?: unknown } | null)?.e;
-	if (typeof expiresAt !== "number") return;
-	if (opened.size >= OPENED_LIMIT) {
-		const now = Date.now();
-		for (const [token, entry] of opened)
-			if (entry.expiresAt <= now) opened.delete(token);
-		const oldest = opened.keys().next().value;
-		if (opened.size >= OPENED_LIMIT && oldest !== undefined)
-			opened.delete(oldest);
-	}
-	opened.set(key, { payload, expiresAt });
+	return crypto.subtle.importKey("raw", bytes, "Ed25519", false, ["verify"]);
 }
 
 /** A new keypair for provisioning: private as PKCS#8 base64, public as raw base64. */
@@ -175,9 +143,6 @@ async function open(
 	value: string | null | undefined,
 ): Promise<unknown | null> {
 	if (!value || value.length > MAX_LENGTH) return null;
-	const cacheKey = `${prefix}|${publicKeyBase64}|${value}`;
-	const cached = opened.get(cacheKey);
-	if (cached) return cached.payload;
 	const parts = value.split(".");
 	if (parts.length !== 3 || parts[0] !== prefix) return null;
 	const [, body, signature] = parts as [string, string, string];
@@ -193,9 +158,7 @@ async function open(
 	);
 	if (!valid) return null;
 	try {
-		const payload: unknown = JSON.parse(new TextDecoder().decode(bodyBytes));
-		rememberOpened(cacheKey, payload);
-		return payload;
+		return JSON.parse(new TextDecoder().decode(bodyBytes));
 	} catch {
 		return null;
 	}

@@ -377,7 +377,7 @@ export class RehearsalEdge {
 				ApiTurn & { fresh: boolean; cancel_requested: boolean }
 			>(
 				`select t.id,t.session_id,t.user_id,t.connection_id,t.connection_revision,t.model_id,t.settings,t.failover,
-				 t.state,t.lease_id,t.cancel_requested,api_turn_effective_messages(t) as messages,t.items,
+				 t.state,t.lease_id,t.cancel_requested,t.messages,t.items,
 				 heartbeat_at>=now()-interval '45 seconds' as fresh
 				 from api_turn t where t.id=$1 and t.lease_id=$2 and t.executor='durable-object'`,
 				[step.turnId, step.leaseId],

@@ -26,14 +26,6 @@ export function parseHubNote(value: unknown): HubNote | null {
 
 /** How often the browser pings; the hub answers without waking. */
 export const USER_HUB_PING_MS = 120_000;
-
-/**
- * Text frames a tab sends: its page is hidden (the server stops reading the
- * hub for it) or visible again (it reads at once, from the last version the
- * tab saw, so nothing is missed).
- */
-export const USER_HUB_HIDDEN = "hidden";
-export const USER_HUB_VISIBLE = "visible";
 /** Nothing heard (not even a pong) for this long: the socket is dead. */
 export const USER_HUB_SILENCE_MS = 2 * USER_HUB_PING_MS + 30_000;
 /**

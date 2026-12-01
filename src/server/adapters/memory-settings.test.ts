@@ -13,7 +13,6 @@ import {
 	recentUnsavedMessages,
 	recordMemoryRecalls,
 } from "./memory-settings";
-import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 const holder = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
@@ -27,7 +26,6 @@ beforeEach(async () => {
 	 create table memory_line_recall(user_id text not null,line_hash text not null,first_recalled_at timestamptz not null default now(),recalled_at timestamptz not null default now(),recall_count integer not null default 1,primary key(user_id,line_hash));
 	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,updated_at timestamptz default now());
 	 create table memory_model_usage(id uuid primary key,user_id text,kind text,session_id uuid,outcome text,created_at timestamptz default now());`);
-	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) =>
 		db.query(sql, values),
 	);

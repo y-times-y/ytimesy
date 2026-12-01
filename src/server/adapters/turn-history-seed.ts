@@ -44,7 +44,7 @@ export async function turnHistorySince(
 			  where t.id=$1 and t.base_turn_id::text=$4::text and t.base_count is not null
 			   and (t.base_version=$5::text or t.base_count=$6::int))
 			 select case when exists(select 1 from c) then (select coalesce(jsonb_agg(e order by n),'[]'::jsonb)
-			   from jsonb_array_elements(api_turn_effective_messages(t)) with ordinality x(e,n) where n > (select after from c)) else api_turn_effective_messages(t) end as messages,
+			   from jsonb_array_elements(t.messages) with ordinality x(e,n) where n > (select after from c)) else t.messages end as messages,
 			 (select after from c) as messages_after,
 			 jsonb_typeof(t.items)='array' as whole_items, s.items_rev::text as items_rev,
 			 (select coalesce(max(i.position)+1,0)::int from agent_session_item i where i.session_id=s.id) as count,

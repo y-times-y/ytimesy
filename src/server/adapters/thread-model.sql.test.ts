@@ -10,7 +10,6 @@ vi.mock("./conversation-progress-wake", () => ({
 }));
 
 import { setThreadModel, threadModelSettings } from "./thread-model";
-import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 let db: PGlite;
 const project = randomUUID();
@@ -25,7 +24,6 @@ beforeEach(async () => {
 			"utf8",
 		),
 	);
-	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };

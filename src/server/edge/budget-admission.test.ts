@@ -1,15 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { budgetAdmission } from "./budget-admission";
 
-const read = vi.hoisted(() => ({ usage: vi.fn() }));
-vi.mock("../adapters/user-hub-store", () => ({
-	userUsage: () => read.usage(),
-}));
-// The user's usage is read from Postgres (no hub object): `usage` stands in for that read.
-const hub = (usage: () => Promise<{ state: string }>) => {
-	read.usage.mockImplementation(usage);
-	return {} as never;
-};
+const hub = (usage: () => Promise<{ state: string }>) =>
+	({ USER_HUBS: { getByName: () => ({ usage }) } }) as never;
 
 // The budget is opt-in per user (usage-meter.test.ts covers the default-off cases).
 beforeEach(() => vi.stubEnv("YTIMESY_CF_BUDGET_USERS", "*"));

@@ -207,17 +207,9 @@ describe("validation", () => {
 		assert.equal(parseCheckpointRequest({ remote: "file:///tmp/r.git", ref: "refs/ytimesy/wip/abcd1234" }).message, "ytimesy checkpoint");
 	});
 
-	it("counts capacity in whole 8 GiB workspaces after the host's reserve: memory is never overcommitted", () => {
-		// m6i.2xlarge: 32 GiB, about 31 GiB seen by Linux.
-		assert.equal(defaultCapacity(31 * 1024 ** 3), 3);
-		assert.equal(defaultCapacity(64 * 1024 ** 3), 7);
-		assert.equal(defaultCapacity(8 * 1024 ** 3), 1);
-		// Slots x 8 GiB + the reserve fit in the host's memory.
-		for (const gib of [16, 31, 32, 62, 64, 128])
-			assert.ok(defaultCapacity(gib * 1024 ** 3) * 8 + 3 <= gib || gib < 11, String(gib));
-		// A workspace larger than a slot is refused.
-		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 16384, diskMiB: 1024 }), { status: 400 });
-		assert.doesNotThrow(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 8192, diskMiB: 1024 }));
+	it("counts capacity in default 8 GiB workspaces at 2:1", () => {
+		assert.equal(defaultCapacity(64 * 1024 ** 3), 16);
+		assert.equal(defaultCapacity(16 * 1024 ** 3 - 1), 3);
 	});
 });
 
@@ -404,10 +396,6 @@ describe("docker command lines", () => {
 					env,
 				});
 			checkout(workspace);
-			// The agent's ~/.gitconfig and the checkout's own config send the remote
-			// through the edge's git proxy; the save must reach the remote itself.
-			git("config", "--global", `url.file:///nonexistent-proxy/.insteadOf`, `file://${origin}`);
-			git("-C", workspace, "config", `url.file:///nonexistent-local/.insteadOf`, `file://${origin}`);
 			// Clean and on the remote: nothing to save.
 			assert.equal(save(), "");
 			// A commit the remote does not have is saved as it is.
@@ -420,9 +408,7 @@ describe("docker command lines", () => {
 			assert.match(save(), /^commit [0-9a-f]{40}\npushed\n$/);
 			assert.equal(git("-C", workspace, "rev-parse", "HEAD"), local);
 			assert.equal(git("-C", workspace, "status", "--porcelain"), "M c.txt\n?? n.txt");
-			// A workspace made again from the ref has every file back (a new
-			// container: no proxy config of the agent's yet).
-			git("config", "--global", "--remove-section", "url.file:///nonexistent-proxy/");
+			// A workspace made again from the ref has every file back.
 			checkout(again, "refs/ytimesy/wip/chat");
 			assert.equal(execFileSync("cat", [join(again, "c.txt"), join(again, "n.txt")], { encoding: "utf8" }), "edited\nnew\n");
 		} finally {

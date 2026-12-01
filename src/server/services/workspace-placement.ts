@@ -7,7 +7,6 @@ import {
 	type Placement,
 	type PlacementInput,
 	placeWorkspace,
-	WORKSPACE_OVERFLOW,
 } from "#/domain/workspace-placement";
 import {
 	type Ec2WorkspaceCheckout,
@@ -185,14 +184,7 @@ export async function placeNewSessionMachine(
 	session: NewSessionMachine,
 	deps: SessionMachinePlacementDeps,
 ) {
-	const decided = await deps.decide(session.userId);
-	// A machine size larger than one EC2 slot stays on Freestyle, at its size.
-	const placement: Placement =
-		decided.provider === "ec2" &&
-		ec2WorkspaceResources(session.machineSize).memoryMiB >
-			WORKSPACE_OVERFLOW.ec2SlotMemoryMiB
-			? { provider: "freestyle", reason: "machine-size-over-ec2-slot" }
-			: decided;
+	const placement = await deps.decide(session.userId);
 	(deps.log ?? console.log)(
 		JSON.stringify({
 			event: "machine.placement",
