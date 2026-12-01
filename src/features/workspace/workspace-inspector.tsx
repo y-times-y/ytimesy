@@ -126,7 +126,10 @@ export function WorkspaceInspector({
 	canvasFocus,
 	onCanvasFocusChange,
 	onCanvasCompose,
+	onComputer = false,
 }: {
+	/** The chat runs on a computer: its cloud machine views (desktop, terminal, file tree) are not offered. */
+	onComputer?: boolean;
 	/** The chat's canvases (canvas.ts), shown in the Canvas tab. */
 	canvases?: readonly CanvasThread[];
 	/** The canvas and revision the Canvas tab shows; the latest when absent. */
@@ -181,6 +184,11 @@ export function WorkspaceInspector({
 			);
 	}, [activeView]);
 	const currentView = activeView === "overview" ? null : views[activeView];
+	const offered = (Object.keys(views) as ToolsView[]).filter(
+		(view) =>
+			!onComputer ||
+			(view !== "desktop" && view !== "terminal" && view !== "files"),
+	);
 	return (
 		<aside
 			id="workspace-inspector"
@@ -199,37 +207,39 @@ export function WorkspaceInspector({
 						{overviewIcon ?? <ListTodo size={16} />}
 						Overview
 					</button>
-					{openedViews.map((view) => (
-						<div
-							className="inspector-side-tab"
-							key={view}
-							data-active={activeView === view}
-						>
-							<button
-								type="button"
+					{openedViews
+						.filter((view) => offered.includes(view))
+						.map((view) => (
+							<div
+								className="inspector-side-tab"
 								key={view}
-								aria-pressed={activeView === view}
-								onPointerEnter={() => onViewIntent?.(view)}
-								onClick={() => onActiveViewChange(view)}
+								data-active={activeView === view}
 							>
-								<TabIcon view={view} />
-								{views[view].label}
-							</button>
-							<button
-								type="button"
-								className="inspector-side-close"
-								aria-label={`Close ${views[view].label}`}
-								onClick={() => {
-									setOpenedViews((current) =>
-										current.filter((item) => item !== view),
-									);
-									if (activeView === view) onActiveViewChange("overview");
-								}}
-							>
-								<X size={14} />
-							</button>
-						</div>
-					))}
+								<button
+									type="button"
+									key={view}
+									aria-pressed={activeView === view}
+									onPointerEnter={() => onViewIntent?.(view)}
+									onClick={() => onActiveViewChange(view)}
+								>
+									<TabIcon view={view} />
+									{views[view].label}
+								</button>
+								<button
+									type="button"
+									className="inspector-side-close"
+									aria-label={`Close ${views[view].label}`}
+									onClick={() => {
+										setOpenedViews((current) =>
+											current.filter((item) => item !== view),
+										);
+										if (activeView === view) onActiveViewChange("overview");
+									}}
+								>
+									<X size={14} />
+								</button>
+							</div>
+						))}
 					<DropdownMenu.Root
 						onOpenChange={(open) => {
 							// Most of the menu's views need the chat's machine: wake it now.
@@ -251,7 +261,7 @@ export function WorkspaceInspector({
 								sideOffset={6}
 								align="start"
 							>
-								{(Object.keys(views) as ToolsView[]).map((view) => {
+								{offered.map((view) => {
 									const Icon = views[view].icon;
 									const active = activeView === view;
 									return (

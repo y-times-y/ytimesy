@@ -24,7 +24,10 @@ export function WorkspaceOverview({
 	turnRunning = false,
 	onOpen,
 	onIntent,
+	onComputer = false,
 }: {
+	/** The chat runs on a computer: no cloud desktop, terminal or file tree. */
+	onComputer?: boolean;
 	/** The pointer or focus reached a view's card: it may open next. */
 	onIntent?: (view: ToolsView) => void;
 	tasks: readonly AgentTask[];
@@ -75,6 +78,14 @@ export function WorkspaceOverview({
 			icon: VIEW_ICONS.terminal,
 		},
 	] as const;
+	const shownCards = onComputer
+		? cards.filter(
+				(card) =>
+					card.view !== "desktop" &&
+					card.view !== "terminal" &&
+					card.view !== "files",
+			)
+		: cards;
 	return (
 		<section className="workspace-overview" aria-label="Overview">
 			{/* The pull request first: it stays in view however long the lists get. */}
@@ -115,7 +126,7 @@ export function WorkspaceOverview({
 			) : null}
 			{tasks.length ? <TaskPanel tasks={tasks} /> : null}
 			<div className="overview-cards">
-				{cards.map((card) => (
+				{shownCards.map((card) => (
 					<button
 						key={card.view}
 						className="overview-card"

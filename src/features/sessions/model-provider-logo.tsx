@@ -1,4 +1,5 @@
 import { Box, Server } from "lucide-react";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { ClaudeMark } from "./claude-mark";
 import { GrokMark } from "./grok-mark";
 import icons from "./model-provider-icons.json";
@@ -36,6 +37,9 @@ export function triggerLogoProvider(
 	isClaudeCodeRoute: boolean,
 ): string | null {
 	if (!modelId) return null;
+	// A model on the user's computer: its login's vendor (claude-code → Claude).
+	const local = parseLocalRouteId(modelId);
+	if (local) return local.provider;
 	if (isClaudeCodeRoute) return "anthropic";
 	return route ? modelLogoProvider(route.modelId) : null;
 }
