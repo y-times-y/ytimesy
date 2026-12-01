@@ -206,3 +206,23 @@ it("reports why it ended, with how long it lived", async () => {
 		expect.objectContaining({ reason: "client-closed", livedMs: 0 }),
 	);
 });
+
+it("stops reading while the tab is hidden and reads at once when it is visible again", async () => {
+	const socket = fakeSocket();
+	const source = hub();
+	runHubViewer(socket as unknown as ClientSocket, source.reads, "build-1");
+	await vi.advanceTimersByTimeAsync(0);
+	socket.receive("hidden");
+	const before = source.reads.seq.mock.calls.length;
+	await vi.advanceTimersByTimeAsync(5 * USER_HUB_IDLE_POLL_MS);
+	expect(source.reads.seq.mock.calls.length).toBe(before);
+	source.seq = 4;
+	source.changed = { a: { turnStatus: "idle" } } as HubRead["chats"];
+	socket.receive("visible");
+	await vi.advanceTimersByTimeAsync(0);
+	expect(source.reads.seq.mock.calls.length).toBe(before + 1);
+	expect(parseHubStateMessage(socket.sent.at(-1) ?? "")).toMatchObject({
+		chats: { a: { turnStatus: "idle" } },
+	});
+	socket.drop();
+});
