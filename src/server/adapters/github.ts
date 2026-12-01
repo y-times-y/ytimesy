@@ -25,6 +25,7 @@ import {
 import { pullRequestChecksSummary } from "../../domain/sidebar-chat-status";
 import { serverConfig } from "../config";
 import { timedFetch } from "../services/step-timing";
+import { conditionalFetch } from "./github/conditional-fetch";
 
 const tokenResponse = z.object({
 	access_token: z.string().min(1),
@@ -37,7 +38,11 @@ interface GithubCredentials {
 	expiresAt: number | null;
 }
 /** Every GitHub call shows in step timing (development diagnostics) as github:<method> <path>. */
-const githubFetch = timedFetch("github", (input, init) => fetch(input, init));
+const githubFetch = timedFetch(
+	"github",
+	// Reads revalidate with ETags (a 304 is free of rate limit and body work).
+	conditionalFetch((input, init) => fetch(input, init)),
+);
 export function githubClient(token: string) {
 	return new Octokit({
 		auth: token,

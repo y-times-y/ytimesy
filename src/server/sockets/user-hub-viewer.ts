@@ -3,7 +3,12 @@ import {
 	LIVE_SOCKET_PING,
 	LIVE_SOCKET_PONG,
 } from "#/domain/live-progress-socket";
-import { hubStateMessage, USER_HUB_AUTHORIZATION_MS } from "#/domain/user-hub";
+import {
+	hubStateMessage,
+	USER_HUB_AUTHORIZATION_MS,
+	USER_HUB_HIDDEN,
+	USER_HUB_VISIBLE,
+} from "#/domain/user-hub";
 import type { HubRead } from "../adapters/user-hub-store";
 import type { ClientSocket } from "./client-socket";
 
@@ -59,6 +64,8 @@ export function runHubViewer(
 			startedAt + Math.round(authorizationMs * (0.8 + random() * 0.2));
 		let seen = 0;
 		let ended = false;
+		// The tab said its page is hidden: no reads until it says visible.
+		let hidden = false;
 		const running = new Set<string>();
 		const track = (chats: HubRead["chats"]) => {
 			for (const [id, chat] of Object.entries(chats))
@@ -90,6 +97,8 @@ export function runHubViewer(
 		const send = (text: string) => {
 			if (socket.open) socket.send(text);
 		};
+		let polling = false;
+		let ready = false;
 		const poll = async () => {
 			const current = await reads.seq();
 			if (ended || current <= seen) return;
@@ -109,10 +118,20 @@ export function runHubViewer(
 			if (ended) return;
 			if (Date.now() >= authorizedUntil)
 				return end(LIVE_SOCKET_CLOSE.reauthorize, "reauthorize");
-			poll().then(() => schedule(), failed);
+			polling = true;
+			poll().then(
+				() => {
+					polling = false;
+					schedule();
+				},
+				(error) => {
+					polling = false;
+					failed(error);
+				},
+			);
 		};
 		const schedule = () => {
-			if (!ended)
+			if (!ended && !hidden)
 				timer = setTimeout(
 					tick,
 					running.size ? USER_HUB_POLL_MS : USER_HUB_IDLE_POLL_MS,
@@ -120,6 +139,15 @@ export function runHubViewer(
 		};
 		socket.onMessage((data) => {
 			if (data === LIVE_SOCKET_PING) send(LIVE_SOCKET_PONG);
+			else if (data === USER_HUB_HIDDEN) {
+				hidden = true;
+				clearTimeout(timer);
+				timer = undefined;
+			} else if (data === USER_HUB_VISIBLE && hidden) {
+				hidden = false;
+				// Read now (a read in flight is not doubled), from the last version seen.
+				if (!ended && ready && timer === undefined && !polling) tick();
+			}
 		});
 		socket.onClose(() => end());
 		reads
@@ -127,6 +155,7 @@ export function runHubViewer(
 			.then((whole) => {
 				if (ended) return;
 				seen = whole.seq;
+				ready = true;
 				track(whole.chats);
 				send(
 					hubStateMessage(whole.chats, true, {
