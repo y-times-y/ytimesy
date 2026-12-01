@@ -223,7 +223,9 @@ Wants=network-online.target
 [Service]
 DynamicUser=yes
 ExecStartPre=+/usr/local/sbin/ytimesy-origin-tunnel-env
-EnvironmentFile=/run/ytimesy-cloudflared.env
+# Optional ("-"): systemd reads it before the pre-start step that writes it exists on a fresh
+# boot, and a missing file otherwise fails the unit before that step can run.
+EnvironmentFile=-/run/ytimesy-cloudflared.env
 ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
 Restart=always
 RestartSec=5
