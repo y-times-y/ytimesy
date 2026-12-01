@@ -237,20 +237,9 @@ const { createTurnBoxEdgeOps } = await import(
 	"../src/server/adapters/turn-box-edge"
 );
 const { TurnBoxReplayGuard } = await import("../src/domain/turn-box-grant");
-/**
- * The real ops, but the conversation coordinator (a Durable Object, only on
- * the deployed edge) answers "this turn is yours", as it does for a turn
- * nobody else holds.
- */
+/** The real ops. */
 function previewEdgeOps() {
-	const ops = createTurnBoxEdgeOps((run) => run());
-	return {
-		...ops,
-		port: (async (turn, op, args) =>
-			op === "coordinateTurn"
-				? { served: true, result: true }
-				: ops.port(turn, op, args)) as typeof ops.port,
-	};
+	return createTurnBoxEdgeOps((run) => run());
 }
 const edgeDeps = {
 	publicKey: keys.publicKey,

@@ -4,7 +4,8 @@
 // positional arguments ($1, $2, …) or on stdin. Secrets (git tokens, exec env)
 // travel on stdin, so they never appear in a process list or on disk.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { connect as connectTcpSocket } from "node:net";
 import { posix } from "node:path";
 import { Duplex } from "node:stream";
@@ -18,6 +19,8 @@ export const DEFAULT_EXEC_MS = 120_000;
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 /** The default workspace (2 vCPU, 8 GiB) that capacity is counted in. */
 export const DEFAULT_WORKSPACE = { cpu: 2, memoryMiB: 8192 };
+/** Kept for the host itself: the OS, Docker, the agent, cloudflared and gVisor's per-sandbox overhead. */
+export const HOST_RESERVED_MEMORY_MIB = 3072;
 const CONTAINER_PREFIX = "ytimesy-ws-";
 const FORK_IMAGE_REPOSITORY = "ytimesy-workspace-fork";
 const LABEL_ID = "ytimesy.workspace";
@@ -44,10 +47,14 @@ export function isWorkspaceId(id) {
 /**
  * Directories inside the container the edge may read and write: the checkout,
  * and the per-session files it keeps in /tmp and the agent's home (prompts,
- * tool state, model sign-in files). Paths are the container's own: reads and
- * writes run inside it, never on the host.
+ * tool state, model sign-in files), and the project's secrets file
+ * (AGENT_SECRETS_DIRECTORY in src/domain/project-secret.ts: /var/tmp, which
+ * survives a reboot; refused here, every EC2 turn of a project with secrets
+ * failed on 2026-11-30). Paths are the container's own: reads and writes run
+ * inside it, never on the host.
  */
-const FILE_ROOTS = [WORKSPACE_ROOT, "/tmp", `/home/${WORKSPACE_USER}`];
+export const AGENT_SECRETS_DIRECTORY = "/var/tmp/ytimesy-secrets";
+const FILE_ROOTS = [WORKSPACE_ROOT, "/tmp", `/home/${WORKSPACE_USER}`, AGENT_SECRETS_DIRECTORY];
 
 /** The absolute container path `path` names (relative ones under /workspace), or null outside FILE_ROOTS. */
 export function workspacePath(path) {
@@ -65,9 +72,10 @@ export function forkImageName(newId) {
 	return `${FORK_IMAGE_REPOSITORY}:${newId}`;
 }
 
-/** floor(host memory × 2 / a default workspace's memory): memory is overcommitted 2:1. */
+/** floor((host memory - the host reserve) / a workspace's 8 GiB): memory is never overcommitted (a workspace may use all of its limit). */
 export function defaultCapacity(totalMemoryBytes) {
-	return Math.floor((totalMemoryBytes * 2) / (DEFAULT_WORKSPACE.memoryMiB * 1024 * 1024));
+	const usable = totalMemoryBytes - HOST_RESERVED_MEMORY_MIB * 1024 * 1024;
+	return Math.max(1, Math.floor(usable / (DEFAULT_WORKSPACE.memoryMiB * 1024 * 1024)));
 }
 
 const isGitUrl = (url) => typeof url === "string" && url.length <= 2048 && /^(https:\/\/|file:\/\/\/)[^\s\0]+$/.test(url);
@@ -83,7 +91,9 @@ export function parseCreateRequest(body) {
 	const { id, cpu, memoryMiB, diskMiB, image, checkout } = body ?? {};
 	if (!isWorkspaceId(id)) throw invalid("id must match ^[a-z0-9-]{8,64}$");
 	if (typeof cpu !== "number" || !(cpu > 0 && cpu <= 64)) throw invalid("cpu must be a number in (0, 64]");
-	if (!positiveInteger(memoryMiB, 262_144) || memoryMiB < 256) throw invalid("memoryMiB must be an integer in [256, 262144]");
+	// One slot is one default workspace's memory: a larger one would overcommit the host.
+	if (!positiveInteger(memoryMiB, DEFAULT_WORKSPACE.memoryMiB) || memoryMiB < 256)
+		throw invalid(`memoryMiB must be an integer in [256, ${DEFAULT_WORKSPACE.memoryMiB}]`);
 	if (!positiveInteger(diskMiB, 4_194_304)) throw invalid("diskMiB must be a positive integer");
 	if (image !== undefined && !isImage(image)) throw invalid("image is not a valid image reference");
 	if (checkout !== undefined) {
@@ -230,20 +240,37 @@ const CHECKOUT_SCRIPT = checkoutScript(WORKSPACE_ROOT);
 
 // A scratch index seeded from the user's index: the user's branch, HEAD and
 // index stay as they were, and only the pushed ref learns the new commit.
-const CHECKPOINT_SCRIPT = `set -euo pipefail
+export function checkpointScript(root) {
+	return `set -euo pipefail
 remote=$1; ref=$2; message=$3
 ${READ_STDIN_ENV}
 export GIT_TERMINAL_PROMPT=0
-cd ${WORKSPACE_ROOT}
+cd '${root}'
 git_dir=$(git rev-parse --absolute-git-dir)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export GIT_INDEX_FILE="$scratch/index"
 if [ -f "$git_dir/index" ]; then cp "$git_dir/index" "$GIT_INDEX_FILE"; fi
 head=$(git rev-parse -q --verify 'HEAD^{commit}' || true)
+# The push ignores every git config (the agent's ~/.gitconfig and the
+# checkout's own send GitHub URLs through the edge's git proxy, which takes
+# no hidden refs: every save failed, 2026-11-30): it runs from a bare
+# repository borrowing the checkout's objects, with only the token header.
+push() {
+	git init -q --bare "$scratch/push.git"
+	echo "$git_dir/objects" > "$scratch/push.git/objects/info/alternates"
+	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git --git-dir="$scratch/push.git" push -q "$remote" "+$1:$ref"
+}
 git add -A
 tree=$(git write-tree)
-if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then exit 0; fi
+if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then
+	# A clean tree may still hold commits no remote has: those are saved as they are.
+	if [ -n "$(git branch -r --contains "$head" 2>/dev/null)" ]; then exit 0; fi
+	echo "commit $head"
+	push "$head"
+	echo pushed
+	exit 0
+fi
 export GIT_AUTHOR_NAME="$(git config user.name || echo '${BOT_NAME}')"
 export GIT_AUTHOR_EMAIL="$(git config user.email || echo '${BOT_EMAIL}')"
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
@@ -253,8 +280,11 @@ else
 	commit=$(git commit-tree "$tree" -m "$message")
 fi
 echo "commit $commit"
-git push -q "$remote" "+$commit:$ref"
+push "$commit"
 echo pushed`;
+}
+
+const CHECKPOINT_SCRIPT = checkpointScript(WORKSPACE_ROOT);
 
 const READ_SCRIPT = `[ -f "$1" ] || exit 3
 exec cat -- "$1"`;
@@ -567,9 +597,24 @@ export async function detectRuntime(docker) {
 }
 
 /** Builds ytimesy-workspace:base from the Dockerfile in `directory` unless it is already there. */
-export async function ensureBaseImage(docker, { directory, baseImage = "ubuntu:24.04" }) {
-	if ((await docker(["image", "inspect", "--", BASE_IMAGE_TAG], { timeoutMs: 30_000 })).exitCode === 0) return { built: false };
-	const result = await docker(["build", "--build-arg", `BASE_IMAGE=${baseImage}`, "--tag", BASE_IMAGE_TAG, "--", directory], {
+/** The label naming the Dockerfile (and base image) an image was built from. */
+const IMAGE_SOURCE_LABEL = "ytimesy.image-source";
+
+/**
+ * Builds the base image unless the one there was built from this Dockerfile
+ * and base image: a host whose agent was updated (packages added, e.g. tmux,
+ * which every agent command runs in) rebuilds it, where a fixed tag kept the
+ * old image forever. Running workspaces keep the image they started from.
+ */
+export async function ensureBaseImage(docker, { directory, baseImage = "ubuntu:24.04", readFile = readFileSync }) {
+	const source = createHash("sha256")
+		.update(readFile(`${directory}/Dockerfile`))
+		.update(`\0${baseImage}`)
+		.digest("hex")
+		.slice(0, 32);
+	const inspected = await docker(["image", "inspect", "--format", `{{index .Config.Labels "${IMAGE_SOURCE_LABEL}"}}`, "--", BASE_IMAGE_TAG], { timeoutMs: 30_000 });
+	if (inspected.exitCode === 0 && inspected.stdout.toString().trim() === source) return { built: false };
+	const result = await docker(["build", "--build-arg", `BASE_IMAGE=${baseImage}`, "--label", `${IMAGE_SOURCE_LABEL}=${source}`, "--tag", BASE_IMAGE_TAG, "--", directory], {
 		timeoutMs: 30 * 60_000,
 	});
 	if (result.exitCode !== 0) throw new Error(`docker build failed: ${result.stderr.toString().slice(-2000)}`);

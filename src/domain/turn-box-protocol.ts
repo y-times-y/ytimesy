@@ -29,6 +29,8 @@ export const TURN_BOX_PATHS = {
 	/** One lease-checked call of a turn "port" (see `boxPortArgs`). */
 	port: `${TURN_BOX_API_PREFIX}/port`,
 	socket: `${TURN_BOX_API_PREFIX}/socket`,
+	/** GET upgrade, by identity: the box's own socket (register and claim travel on it, turn-box-tunnel.ts). */
+	link: `${TURN_BOX_API_PREFIX}/link`,
 	/** `${model}/<provider path>`: the model proxy (API-key connections only). */
 	model: `${TURN_BOX_API_PREFIX}/model`,
 	/**
@@ -55,18 +57,30 @@ export const TURN_BOX_MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const TURN_BOX_GZIP_ABOVE_BYTES = 256 * 1024;
 /** Largest body the edge inflates a gzipped request to. */
 export const TURN_BOX_MAX_INFLATED_BYTES = 64 * 1024 * 1024;
-/** Largest history the edge returns; a bigger turn must be compacted first. */
+/** Largest history the edge returns (the turn's model messages and its own items); a bigger turn must be compacted first. */
 export const TURN_BOX_MAX_HISTORY_BYTES = 16 * 1024 * 1024;
 /**
- * A turn claimed with more history than this runs in its chat's Durable
- * Object instead: it can still grow during the turn within the limit above
- * (a long Y² chat once had 8.5 MB and failed on a box).
+ * A turn that is not a Claude Code turn and is claimed with more model
+ * messages than this runs in its chat's Durable Object instead: it can still
+ * grow during the turn within the limit above (a long Y² chat once had 8.5 MB
+ * and failed on a box). The chat's items do not count (a box is sent the
+ * turn's own), and a Claude Code turn is never held back by size.
  */
 export const TURN_BOX_HANDOFF_HISTORY_BYTES = 8 * 1024 * 1024;
-/** Progress is sent at most this often (a WebSocket message bills 1/20 request). */
+/**
+ * A Claude Code turn's box is sent only this many of the last model messages
+ * (its prompt is the user messages since the last answer and at most 40,000
+ * characters of earlier text), whatever the chat's length.
+ */
+export const TURN_BOX_CLAUDE_MESSAGE_TAIL = 100;
+/** Progress is sent at most this often (a Worker WebSocket message is not a billed request, and the chat's Durable Object is not on the path). */
 export const TURN_BOX_PROGRESS_EVERY_MS = 500;
-/** The lease heartbeat goes over HTTP (a socket message wakes the chat's object) this often; the lease lasts 45 s. */
-export const TURN_BOX_RENEW_EVERY_MS = 15_000;
+/**
+ * The lease heartbeat goes over the box's socket (it ends in the edge Worker,
+ * never the chat's Durable Object) this often; the lease lasts 45 s. The
+ * answer carries Stop, so Stop reaches the box within this long.
+ */
+export const TURN_BOX_RENEW_EVERY_MS = 5_000;
 
 // Messages and items are validated by the server's own writers; here only
 // their shape (arrays of objects) and size are fixed.
@@ -146,16 +160,31 @@ export const renewResponse = z.object({
 });
 export type TurnBoxRenewResponse = z.infer<typeof renewResponse>;
 
+/**
+ * A box never sends or receives the whole chat (docs/turn-runner-boxes.md,
+ * "What crosses the wire"). `from` is the id of the turn's first item (the one
+ * its row names, which the edge checks): `items` are the turn's own items,
+ * the first being `from`'s, and the chat's earlier items stay in the database.
+ * `messagesFrom` says how many saved messages precede `messages` (a Claude
+ * Code turn is sent only the tail of a long history): the edge keeps those
+ * and replaces the rest.
+ */
+const itemsFrom = z.string().min(1).max(256);
+const messagesFrom = z.number().int().min(0).max(1_000_000);
 export const checkpointRequest = z.object({
 	messages,
+	messagesFrom: messagesFrom.optional(),
+	from: itemsFrom,
 	items,
 	failover: z.custom<TurnFailoverColumn>().optional(),
 });
-export const progressRequest = z.object({ items });
+export const progressRequest = z.object({ from: itemsFrom, items });
 export const finalizeRequest = z.object({
 	state: z.enum(["completed", "failed", "cancelled"]),
+	from: itemsFrom,
 	items,
 	messages: messages.optional(),
+	messagesFrom: messagesFrom.optional(),
 	/**
 	 * The box's turn committed changes the edge still has to push (a draft
 	 * pull request): the edge does it after the turn is settled, with its own
@@ -194,6 +223,11 @@ export const historyResponse = z.union([
 		notModified: z.literal(false).default(false),
 		version: z.string(),
 		messages,
+		/** How many saved messages precede `messages` (0: all of them are here). */
+		messagesFrom: messagesFrom.default(0),
+		/** The id of the turn's first item (what `items` start at, and what every write names). */
+		itemsFrom,
+		/** The turn's own items, from `itemsFrom` to the end of the chat. */
 		items,
 	}),
 ]);
@@ -224,8 +258,13 @@ export const errorResponse = z.object({
 
 /** Messages over the per-turn WebSocket (box <-> the chat's Durable Object). */
 export const boxSocketMessage = z.discriminatedUnion("t", [
-	/** Coalesced progress: the turn's full item list (the latest replaces older ones). */
-	z.object({ t: z.literal("progress"), seq: z.number().int(), items }),
+	/** Coalesced progress: the turn's own items from `from` (the latest replaces older ones). */
+	z.object({
+		t: z.literal("progress"),
+		seq: z.number().int(),
+		from: itemsFrom,
+		items,
+	}),
 	z.object({ t: z.literal("renew"), seq: z.number().int() }),
 	/** A Claude Code turn's MCP tools, for the edge to list to the run (claude-relay.ts). */
 	z.object({
@@ -475,16 +514,6 @@ export const boxPortArgs = {
 	// The chat's peer inbox: read, then accept what a checkpoint has saved.
 	peerInboxRead: z.object({}),
 	peerInboxAccept: z.object({ ids: z.array(portText).min(1).max(16) }),
-	coordinateTurn: z.object({
-		action: z.enum([
-			"acquire",
-			"renew",
-			"release",
-			"resume",
-			"takeover",
-			"cancel",
-		]),
-	}),
 	/**
 	 * The edge writes the turn's project secrets (env file) onto the chat's
 	 * VM with its own machines: the values never reach the box, which sends

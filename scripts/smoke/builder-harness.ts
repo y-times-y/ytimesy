@@ -364,7 +364,7 @@ export async function turnState(sessionId: string) {
 			items: unknown;
 			messages: unknown;
 		}>(
-			"select t.state,s.items,t.messages from api_turn t join agent_session s on s.id=t.session_id where t.session_id=$1 order by t.created_at desc limit 1",
+			"select t.state,agent_session_effective_items(s) as items,api_turn_effective_messages(t) as messages from api_turn t join agent_session s on s.id=t.session_id where t.session_id=$1 order by t.created_at desc limit 1",
 			[sessionId],
 		)
 	).rows[0];

@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { ec2WorkspacesAllowedFor } from "#/domain/machine-provider";
+import { WORKSPACE_OVERFLOW } from "#/domain/workspace-placement";
 import { loadTenantProjectCheckout } from "#/server/services/project-workspace";
 import {
 	decideNewMachinePlacement,
@@ -33,8 +34,8 @@ type PlacementSettings = {
 	readonly YTIMESY_EC2_SLOTS_PER_HOST?: string;
 };
 
-const DEFAULT_HOST_HOURLY_USD = 0.32;
-const DEFAULT_SLOTS_PER_HOST = 16;
+const DEFAULT_HOST_HOURLY_USD = WORKSPACE_OVERFLOW.ec2HostHourlyUsd;
+const DEFAULT_SLOTS_PER_HOST = WORKSPACE_OVERFLOW.ec2SlotsPerHost;
 
 function positiveNumber(value: string | undefined, fallback: number) {
 	const parsed = Number(value);
@@ -71,7 +72,7 @@ async function ec2SlotHoursToday() {
 
 let placementClient: { key: string; client: Ec2WorkspaceMachines } | undefined;
 /** One client per isolate and configuration, so its 10 s health cache is shared. */
-function placementEc2Client(config: {
+export function placementEc2Client(config: {
 	hosts: readonly string[];
 	listHosts?: () => Promise<readonly string[]>;
 	signingKey: string;

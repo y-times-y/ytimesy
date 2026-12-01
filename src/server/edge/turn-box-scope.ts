@@ -1,6 +1,9 @@
 import type { BackgroundJob } from "#/domain/background-job";
 import { withBackgroundJobDispatcher } from "../adapters/background-job-dispatch";
-import { withDatabaseScope } from "../adapters/database-scope";
+import {
+	openDatabaseScope,
+	withDatabaseScope,
+} from "../adapters/database-scope";
 
 /**
  * One box request's scope: its own database scope and the edge's background
@@ -20,4 +23,31 @@ export function turnBoxRequestScope(
 			() => withBackgroundJobDispatcher(dispatch, run),
 			null,
 		);
+}
+
+/** Idle connections of a socket's scope close after this long (its traffic is a message every few hundred ms). */
+const SOCKET_SCOPE_IDLE_MS = 30_000;
+/** Calls of one socket that may query at once (the tunnel runs up to 32 calls beside the in-order messages). */
+const SOCKET_SCOPE_CONNECTIONS = 4;
+
+/**
+ * A box socket's own scope: one database pool for the socket's whole life
+ * (the Worker is billed CPU for every connection it opens, and each read or
+ * write used to open one). `scope` has the shape of turnBoxRequestScope's;
+ * `close` ends the pool when the socket closes. Lease checks, revocation and
+ * fencing are still queries per message: only the connection is shared.
+ */
+export function turnBoxSocketScope(
+	connectionString: string,
+	dispatch: (job: BackgroundJob) => Promise<void>,
+) {
+	const opened = openDatabaseScope(connectionString, null, {
+		max: SOCKET_SCOPE_CONNECTIONS,
+		idleTimeoutMillis: SOCKET_SCOPE_IDLE_MS,
+	});
+	return {
+		scope: <T>(run: () => Promise<T>) =>
+			opened.run(() => withBackgroundJobDispatcher(dispatch, run)),
+		close: () => opened.close(),
+	};
 }
