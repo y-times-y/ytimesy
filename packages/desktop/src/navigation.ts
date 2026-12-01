@@ -88,6 +88,11 @@ export function classifyNavigation(
 	} catch {
 		return "block";
 	}
+	// blob: and data: pages report their creator's origin (blob:https://ytimesy.com/<id>
+	// has origin https://ytimesy.com), so only http(s) can be an app page.
+	if (url.protocol !== "https:" && url.protocol !== "http:") {
+		return url.protocol === "mailto:" ? "external" : "block";
+	}
 	if (url.origin === appOrigin) return "app";
 	if (url.protocol === "mailto:") return "external";
 	if (url.protocol !== "https:" && url.protocol !== "http:") return "block";
