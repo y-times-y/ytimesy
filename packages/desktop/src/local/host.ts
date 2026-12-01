@@ -114,6 +114,8 @@ export function startLocalChats(input: {
 	const onChange = input.onChange;
 	const store = new LocalChatsStore(input.userData, keychainCipher());
 	let worker: Worker | null = null;
+	/** Why this computer unpaired itself, shown until it is paired again. */
+	let unpairedNote: string | undefined;
 	let runner: {
 		status: LocalChatsState["runner"];
 		running: number;
@@ -131,6 +133,7 @@ export function startLocalChats(input: {
 		const saved = store.state(runner);
 		return {
 			...saved,
+			...(!saved.paired && unpairedNote ? { message: unpairedNote } : {}),
 			// Claude Code is offered when its CLI is here: it signs in by itself.
 			providers: claudeCode
 				? [...saved.providers, "claude-code"]
@@ -225,6 +228,14 @@ export function startLocalChats(input: {
 					store.setKey(message.provider, message.login);
 				return;
 			}
+			if (message.state.rejected && store.device()) {
+				// The edge no longer accepts this identity: unpair once (with no
+				// device there is no runner, so no loop) and say why.
+				unpairedNote = message.state.message;
+				store.unpair();
+				startRunner();
+				return;
+			}
 			const next: typeof runner = {
 				status:
 					message.state.status === "running"
@@ -278,10 +289,15 @@ export function startLocalChats(input: {
 		if (!input.allowEdge(edge))
 			throw new Error("This computer pairs only with ytimesy.");
 		store.pair(pairing);
+		unpairedNote = undefined;
 		startRunner();
 		return state();
 	});
-	handle(CHANNELS.localUnpair, () => {
+	handle(CHANNELS.localUnpair, (_event, reason) => {
+		unpairedNote =
+			typeof reason === "string" && reason.trim()
+				? reason.trim().slice(0, 200)
+				: undefined;
 		store.unpair();
 		startRunner();
 		return state();

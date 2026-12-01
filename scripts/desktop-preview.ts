@@ -631,14 +631,16 @@ if (values.browser) {
 	).rows[0]?.userId;
 	if (!owner) throw new Error("No user to pair computers for.");
 	const offer = (folders: object[]) =>
-		JSON.stringify({ providers: ["openai"], folders });
-	const miniFolder = { name: "site", path: "/Users/remote/site" };
-	await database().query<{ id: string; name: string }>(
+		JSON.stringify({ providers: ["anthropic"], folders });
+	// The remote computer's folder is the preview's real repository, so its
+	// runner (below) can work in it when the chat is claimed.
+	const miniFolder = { name: "parser", path: repo };
+	const devices = await database().query<{ id: string; name: string }>(
 		`insert into local_device(id,user_id,name,platform,last_seen_at,capabilities) values
 		 (gen_random_uuid(),$1,'Mac mini','darwin',now(),$2::jsonb),
 		 (gen_random_uuid(),$1,'Old desktop','win32',now()-interval '1 hour',$2::jsonb),
 		 (gen_random_uuid(),$1,'Bare laptop','linux',now(),$3::jsonb)
-		 returning id`,
+		 returning id,name`,
 		[owner, offer([miniFolder]), offer([])],
 	);
 	const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -697,10 +699,148 @@ if (values.browser) {
 			path: join(shots, "20-browser-where-it-runs.png"),
 		});
 		await options.filter({ hasText: "Mac mini" }).click();
-		await page.locator("[data-kind=local-folder]").getByText("site").waitFor();
+		await page
+			.locator("[data-kind=local-folder]")
+			.getByText("parser")
+			.waitFor();
 		await page.screenshot({
 			path: join(shots, "21-browser-remote-computer.png"),
 		});
+		page.on("console", (message) => {
+			if (message.type() === "error" || message.type() === "warning")
+				console.log(`[page ${message.type()}] ${message.text().slice(0, 400)}`);
+		});
+		page.on("response", (response) => {
+			if (response.status() >= 400)
+				console.log(
+					`[http ${response.status()}] ${response.url().slice(0, 160)}`,
+				);
+		});
+		await page
+			.getByPlaceholder("What would you like to work on?")
+			.fill("Add hello.txt");
+		await page.getByRole("button", { name: "Send", exact: true }).click();
+		const miniId = devices.rows.find((row) => row.name === "Mac mini")?.id;
+		// The first send from a plain browser: the chat is placed on the
+		// computer, and a device turn (never a Durable Object one) is queued.
+		let sent: {
+			execution_place: string;
+			device_id: string | null;
+			device_folder: string | null;
+			executor: string | null;
+			turn_device: string | null;
+			state: string | null;
+			id: string;
+		} | null = null;
+		for (let attempt = 0; attempt < 120 && !sent?.executor; attempt++) {
+			await delay(500);
+			sent =
+				(
+					await database().query(
+						`select s.id,s.execution_place,s.device_id,s.device_folder,t.executor,t.device_id as turn_device,t.state
+						 from agent_session s join api_turn t on t.session_id=s.id
+						 
+						 order by t.created_at desc limit 1`,
+					)
+				).rows[0] ?? null;
+		}
+		await page.screenshot({ path: join(shots, "22-browser-sent.png") });
+		check(
+			"the chat is placed on the computer, in its folder",
+			sent?.execution_place === "device" &&
+				sent.device_id === miniId &&
+				sent.device_folder === repo,
+		);
+		check(
+			"a device turn is queued for that computer, not a Durable Object one",
+			sent?.executor === "device" && sent.turn_device === miniId,
+		);
+		// That computer's runner (the app's, in this process) claims it, and
+		// the reply reaches the chat in the browser.
+		const { issueDeviceIdentity } = await import(
+			"../src/domain/turn-box-grant"
+		);
+		const { startDeviceRunner } = await import(
+			"../src/server/jobs/device-runner"
+		);
+		const runner = startDeviceRunner({
+			edgeUrl: `http://127.0.0.1:${edgePort}`,
+			identity: await issueDeviceIdentity(keys.privateKey, {
+				userId: owner,
+				deviceId: miniId as string,
+			}),
+			logins: { apiKey: async () => "sk-ant-preview-key" },
+			allowed: (folder) => folder === repo,
+			modelBaseUrl: { anthropic: modelUrl },
+			name: "Mac mini",
+			pollMs: 1_000,
+		});
+		try {
+			await page
+				.getByText("Added hello.txt on this computer.")
+				.first()
+				.waitFor({ timeout: 90_000 });
+			check("the computer's runner claimed the turn and answered", true);
+		} finally {
+			await runner.stop();
+		}
+		await page.screenshot({ path: join(shots, "23-browser-reply.png") });
+		// A follow-up from the browser queues another device turn for the same
+		// computer (the chat's place stays), not a cloud one.
+		await page
+			.getByPlaceholder(/Follow up…/)
+			.first()
+			.fill("And a second file");
+		// The preview's "just updated" toast can cover the Send button.
+		await page.keyboard.press("Enter");
+		let followUp = { n: 0, other: 0 };
+		for (let attempt = 0; attempt < 40 && !followUp.n; attempt++) {
+			await delay(500);
+			followUp =
+				(
+					await database().query<{ n: number; other: number }>(
+						`select count(*) filter (where executor='device' and device_id=$2 and state='queued')::int as n,
+					 count(*) filter (where executor<>'device')::int as other
+					 from api_turn where session_id=$1`,
+						[sent?.id, miniId],
+					)
+				).rows[0] ?? followUp;
+		}
+		check(
+			"a follow-up from the browser queues a device turn on the same computer",
+			followUp.n === 1 && followUp.other === 0,
+		);
+		// A new chat to a computer that went offline since the list was read:
+		// the person gets the server's own sentence, not a generic error.
+		await page.keyboard.press("Meta+Shift+O");
+		await page.getByPlaceholder("What would you like to work on?").waitFor();
+		await page
+			.locator("[data-kind=where-it-runs]")
+			.getByRole("button")
+			.first()
+			.click();
+		await page.getByRole("option").filter({ hasText: "Mac mini" }).click();
+		await page
+			.locator("[data-kind=local-folder]")
+			.getByText("parser")
+			.waitFor();
+		await page
+			.getByPlaceholder("What would you like to work on?")
+			.fill("Add a second thing");
+		await database().query(
+			"update local_device set last_seen_at=now()-interval '1 hour' where id=$1",
+			[miniId],
+		);
+		await page.keyboard.press("Escape");
+		await page
+			.getByPlaceholder("What would you like to work on?")
+			.press("Enter");
+		await page
+			.getByText(/Mac mini is offline/)
+			.first()
+			.waitFor({ timeout: 20_000 });
+		check("a send to a computer that just went offline says so", true);
+		await page.screenshot({ path: join(shots, "24-browser-offline-send.png") });
 	} catch (error) {
 		await page
 			.screenshot({ path: join(shots, "failed-browser.png") })

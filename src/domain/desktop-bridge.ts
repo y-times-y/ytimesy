@@ -211,7 +211,8 @@ export type LocalChatsState = {
 export interface LocalChatsBridge {
 	status(): Promise<LocalChatsState>;
 	pair(pairing: DevicePairing): Promise<LocalChatsState>;
-	unpair(): Promise<LocalChatsState>;
+	/** Forgets this computer's pairing; the reason, if any, is what Settings then says. */
+	unpair(reason?: string): Promise<LocalChatsState>;
 	/** Saves (or with null removes) a provider's key in the OS keychain. */
 	setModelKey(
 		provider: LocalProvider,
