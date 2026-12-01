@@ -133,4 +133,4 @@ The tail column, its flag and the per-chat switch are gone: rows after the
 array are the source of truth for appends (docs/transcript-storage.md, "Update
 2026-11-30 (night)"). The enablement plan above no longer applies; the
 migrations `20261129240000_*` and `20261130010000_*` stay (their columns are
-unused) and `20261130050000_*` / `20261130060000_*` add the row functions.
+unused) and `20261130090000_*` / `20261130100000_*` add the row functions.

@@ -5,7 +5,7 @@ import type { SessionItem } from "#/domain/session-item";
 
 /**
  * The writers of a chat's whole transcript while a turn's items are rows past
- * the array (supabase/migrations/20261130050000_*): a stale-turn sweep, a
+ * the array (supabase/migrations/20261130090000_*): a stale-turn sweep, a
  * failed turn, a replaced card, an idle compare-and-set, and a turn's progress
  * writes. Each runs the real adapter function against PGlite with the real
  * migrations. None may lose the turn's rows, duplicate an item, or leave rows
@@ -55,7 +55,7 @@ beforeEach(async () => {
 		"20261105100000_agent_session_items_rev.sql",
 		"20261129240000_agent_session_items_tail.sql",
 		"20261130010000_agent_session_items_tail_enabled.sql",
-		"20261130050000_transcript_rows_source.sql",
+		"20261130090000_transcript_rows_source.sql",
 	])
 		await db.exec(migration(name));
 	holder.query.mockImplementation(run);

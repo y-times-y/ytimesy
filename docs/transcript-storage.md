@@ -151,8 +151,8 @@ remains readable until stage 8.
 ## Update 2026-11-30 (night): the turn's own writes are O(the turn)
 
 Built, tested on PGlite with every real migration and on Docker Postgres 17, and
-**not applied, not deployed** (migrations `20261130050000_transcript_rows_source.sql`
-and `20261130060000_api_turn_message_rows.sql`, both additive).
+**not applied, not deployed** (migrations `20261130090000_transcript_rows_source.sql`
+and `20261130100000_api_turn_message_rows.sql`, both additive).
 
 - The tail columns are no longer written; there is no `YTIMESY_TRANSCRIPT_TAIL`
   and no per-chat switch. `agent_session.items` is the chat's **base** array;

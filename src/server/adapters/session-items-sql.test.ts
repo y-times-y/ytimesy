@@ -75,7 +75,7 @@ beforeEach(async () => {
 		"20261026100000_agent_session_item.sql",
 		"20261105100000_agent_session_items_rev.sql",
 		"20261129240000_agent_session_items_tail.sql",
-		"20261130050000_transcript_rows_source.sql",
+		"20261130090000_transcript_rows_source.sql",
 	])
 		await db.exec(strip(name));
 	// One chat holds everything in the array ...

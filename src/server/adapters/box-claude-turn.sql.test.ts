@@ -64,8 +64,8 @@ beforeEach(async () => {
 		"20261105100000_agent_session_items_rev.sql",
 		"20261129240000_agent_session_items_tail.sql",
 		"20261130010000_agent_session_items_tail_enabled.sql",
-		"20261130050000_transcript_rows_source.sql",
-		"20261130060000_api_turn_message_rows.sql",
+		"20261130090000_transcript_rows_source.sql",
+		"20261130100000_api_turn_message_rows.sql",
 	])
 		await db.exec(migration(name));
 	holder.query.mockImplementation(run);

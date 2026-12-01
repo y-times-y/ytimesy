@@ -1138,7 +1138,7 @@ type MessagesWrite = {
  * back only those: the earlier ones stay, so the next turn that continues from
  * them still has the whole history); `from` is 0 when `messages` is the whole
  * list. The saved messages are not rewritten: the row's messages_cut says where
- * the rows (api_turn_message) take over from its array (20261130060000_*).
+ * the rows (api_turn_message) take over from its array (20261130100000_*).
  */
 export function planMessagesWrite(
 	turn: object,
