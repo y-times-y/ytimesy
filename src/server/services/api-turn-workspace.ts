@@ -153,6 +153,9 @@ export function deferredApiTurnWorkspace(
 				machines: machinesForAgentSession(machines, earlier.session),
 				vm: earlier.vm,
 				cwd: earlier.cwd,
+				...(earlier.session.machineProvider === "ec2"
+					? { provider: "ec2" as const }
+					: {}),
 			};
 		const { workspace, session } = await prepare();
 		reuse?.save({ session, vm: workspace.vm, cwd: workspace.cwd });
@@ -357,6 +360,9 @@ export function deferredApiTurnWorkspace(
 				cwd,
 				...("replaced" in bound && bound.replaced
 					? { replacedFrom: bound.replacedProviderRef ?? "" }
+					: {}),
+				...(bound.session.machineProvider === "ec2"
+					? { provider: "ec2" as const }
 					: {}),
 			},
 			session: bound.session,

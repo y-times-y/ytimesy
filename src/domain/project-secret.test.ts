@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	AGENT_SECRETS_DIRECTORY,
 	AGENT_SECRETS_ENV_PATH,
 	agentSecretsEnvFile,
 	parseProjectSecretKind,
@@ -226,4 +227,14 @@ describe("the secrets context line", () => {
 	it("the full instructions carry the same check rule", () => {
 		expect(projectSecretsInstructions(names)).toContain(SECRETS_CHECK_RULE);
 	});
+});
+
+it("the EC2 workspace host lets the edge write the secrets file where every turn writes it", async () => {
+	const { readFileSync } = await import("node:fs");
+	const host = readFileSync("infra/workspace-host/workspaces.mjs", "utf8");
+	// The host refused this path once and every EC2 turn of a project with secrets failed (2026-11-30).
+	expect(host).toContain(
+		`export const AGENT_SECRETS_DIRECTORY = "${AGENT_SECRETS_DIRECTORY}";`,
+	);
+	expect(host).toMatch(/const FILE_ROOTS = \[[^\]]*AGENT_SECRETS_DIRECTORY\]/);
 });

@@ -139,6 +139,8 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 		new TurnBoxEdgeClient({
 			edgeUrl: edgeUrl as string,
 			identity: identity as string,
+			// Register and claim travel over the box's own socket.
+			link: true,
 		});
 	const id = env.YTIMESY_TURN_BOX_ID || hostname();
 	const capacity = Number(env.YTIMESY_TURN_BOX_CAPACITY ?? "6");

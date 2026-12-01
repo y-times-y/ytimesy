@@ -154,6 +154,28 @@ export async function conversationUpdateSince(
 }
 
 /**
+ * What a live viewer's socket polls: the chat's delivery revision and turn
+ * status, one indexed row (conversation_delivery's primary key, then the
+ * chat's). Null when the chat is gone or not the user's. Reads no items.
+ */
+export async function conversationDeliveryState(
+	userId: string,
+	sessionId: string,
+) {
+	const result = await database().query<{
+		revision: string;
+		turn_status: string;
+	}>(
+		`select d.revision::text revision, s.turn_status
+	 from conversation_delivery d join agent_session s on s.id=d.session_id
+	 where d.session_id=$1 and s.user_id=$2`,
+		[sessionId, userId],
+	);
+	const row = result.rows[0];
+	return row ? { revision: row.revision, turnStatus: row.turn_status } : null;
+}
+
+/**
  * Release the PG connection before WAN delivery. Failed rooms receive their own retry deadline.
  * A room that took the last delivery is at its items revision (delivered_items_rev): it is
  * sent a delta against it; one that is not answers so and is sent a full snapshot.

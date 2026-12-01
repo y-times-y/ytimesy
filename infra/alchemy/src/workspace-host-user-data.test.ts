@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { WORKSPACE_HOSTS } from "./workspace-host-fleet.ts";
 import { workspaceHostUserData } from "./workspace-host-user-data.ts";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", "..", path), "utf8");
@@ -32,4 +34,20 @@ test("refuses changed placeholders, a non-https edge URL and a URL with a path o
 	);
 	for (const edgeUrl of ["http://edge.example.test", "https://edge.example.test/x", "https://a'b.test", "__WORKSPACE_HOST_EDGE_URL__"])
 		assert.throws(() => workspaceHostUserData({ ...real, edgeUrl }), /edge URL/);
+});
+
+test("ships the agent's and tunnel's logs to the fleet's CloudWatch log group, one stream per instance", () => {
+	const script = workspaceHostUserData(real);
+	assert.ok(script.includes("--unit=workspace-host --unit=workspace-host-tunnel >> /var/log/workspace-host.log"));
+	// The CloudWatch agent's configuration, as the function writes it on the host.
+	const body = script.slice(script.indexOf("install_log_shipping() {"), script.indexOf("\n}\n", script.indexOf("install_log_shipping() {")));
+	const lines = body.split("\n").filter((line) => /^\t(local|echo)/.test(line)).map((line) => line.trim().replace(/^local /, "").replace(/ > \/opt\/cw.json$/, ""));
+	const json = execFileSync("bash", ["-c", `${lines[0]}; ${lines[1]}`], { encoding: "utf8" });
+	const files = JSON.parse(json).logs.logs_collected.files.collect_list;
+	assert.deepEqual(files, [
+		{ file_path: "/var/log/workspace-host.log", log_group_name: WORKSPACE_HOSTS.logGroup, log_stream_name: "{instance_id}" },
+		{ file_path: "/var/log/cloud-init-output.log", log_group_name: WORKSPACE_HOSTS.logGroup, log_stream_name: "{instance_id}-boot" },
+	]);
+	// Shipping starts before the agent, so an enrollment failure is shipped too.
+	assert.ok(script.indexOf("install_log_shipping ||") < script.indexOf("systemctl enable --now workspace-host\n"));
 });

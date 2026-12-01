@@ -19,6 +19,8 @@ import {
 	machineStartAbandoned,
 } from "#/domain/machine-replacement";
 import type { MachineSizeId } from "#/domain/machine-size";
+import { projectCheckoutPath } from "#/domain/project-checkout";
+import { projectFolderName } from "#/domain/projects";
 import { sessionTitleFromText } from "#/domain/session-item";
 import { sharesParentMachine } from "#/domain/subagent";
 import {
@@ -35,6 +37,7 @@ import {
 	latestAgentSessionMetadata,
 	listAgentSessions,
 	listedModelBlockItemsForOwner,
+	moveAgentSessionToFreestyle,
 	providerRefsHeldOutside,
 	reusableEmptyChat,
 	saveAgentSessionProviderRef,
@@ -55,6 +58,11 @@ import {
 	removeChatObjects,
 } from "../adapters/checkpoints/storage";
 import { conversationForkPending } from "../adapters/conversation-fork";
+import {
+	liveEc2WorkInProgress,
+	recreateLostEc2Workspace,
+	restoreEc2WorkInProgressOnFreestyle,
+} from "../adapters/ec2-workspace/work-in-progress";
 import {
 	machineBudgetSpent,
 	machineStartOverloaded,
@@ -472,14 +480,63 @@ export async function bindAgentSessionMachine(
 						throw new Error(
 							"No checkpoint exists for the lost workspace; recovery stopped without discarding edits.",
 						);
+					// The copy is a Freestyle machine, also for a chat that left EC2.
 					await restoreSessionWorkspace(
 						machines,
 						input.userId,
 						session.id,
 						newId,
+						"freestyle",
 					);
 				}
 			: undefined,
+		...(selectedSession.machineProvider === "ec2" && session.providerRef
+			? {
+					recreateEc2: async () => {
+						const deps = liveEc2WorkInProgress();
+						if (!deps) return null;
+						return recreateLostEc2Workspace(
+							{
+								id: session.id,
+								userId: input.userId,
+								projectId: input.projectId,
+								providerRef: session.providerRef as string,
+								...(machineSize ? { machineSize } : {}),
+							},
+							deps,
+						);
+					},
+					restoreEc2WorkInProgress: async (newId: string) => {
+						const deps = liveEc2WorkInProgress();
+						if (!deps) return false;
+						return restoreEc2WorkInProgressOnFreestyle(
+							{
+								id: session.id,
+								userId: input.userId,
+								projectId: input.projectId,
+							},
+							{
+								writeTextFile: (path, text) =>
+									machines.writeTextFile(WorkspaceId(newId), path, text),
+								exec: (command, timeoutMs) =>
+									machines.exec(WorkspaceId(newId), command, timeoutMs),
+							},
+							(fullName) =>
+								projectCheckoutPath(
+									"/home/ubuntu",
+									projectFolderName(fullName),
+								),
+							deps,
+						);
+					},
+					leaveEc2: async () => {
+						await moveAgentSessionToFreestyle(
+							session.id,
+							session.providerRef as string,
+						);
+					},
+				}
+			: {}),
 		// A root chat whose machine is gone (and has no checkpoint) gets a fresh
 		// copy; its committed turns are on its GitHub branch. Codex subscription
 		// and API chats both run through api-turn with their transcript in the
@@ -562,7 +619,13 @@ export async function bindAgentSessionMachine(
 			console.warn("The project's saved services could not be started."),
 		);
 	return {
-		session: { ...selectedSession, providerRef: executed.providerRef },
+		session: {
+			...selectedSession,
+			providerRef: executed.providerRef,
+			...(executed.movedToFreestyle
+				? { machineProvider: "freestyle" as const }
+				: {}),
+		},
 		providerRef: executed.providerRef,
 		/** True when the chat's VM could not start for too long and a new one replaced it. */
 		replaced: executed.planKind === "replace-unstartable",
@@ -819,6 +882,24 @@ export async function executeSessionMachinePlan(input: {
 		cause: unknown,
 	) => Promise<boolean>;
 	readonly restoreMissingWorkspace?: (newId: string) => Promise<void>;
+	/**
+	 * An EC2 chat whose workspace is gone (its spot host was reclaimed) moves
+	 * to Freestyle before its replacement is made, so the copy comes from the
+	 * project's template (the repository is there) and its checkpoint is
+	 * restored onto it; on EC2 it would have been an empty workspace.
+	 */
+	readonly leaveEc2?: () => Promise<void>;
+	/**
+	 * Tried first for a lost EC2 workspace: made again under the same id on a
+	 * host with room, its saved work-in-progress tree restored (null: no
+	 * repository). A throw (no host can take it) falls back to leaveEc2.
+	 */
+	/** Writes a chat's saved EC2 work-in-progress files onto its Freestyle copy; true when there were any. */
+	readonly restoreEc2WorkInProgress?: (newId: string) => Promise<boolean>;
+	readonly recreateEc2?: () => Promise<{
+		providerRef: string;
+		restoredWork: boolean;
+	} | null>;
 	/** Rebuilds the project's environment (once) when its template is gone; the start then waits and retries. */
 	readonly rebuildMissingTemplate?: () => Promise<void>;
 	readonly workspaceId: string;
@@ -855,6 +936,8 @@ export async function executeSessionMachinePlan(input: {
 		| "replace-unstartable";
 	/** The VM a replace-unstartable copy replaced; never destroyed (it may hold unpushed work). */
 	replacedProviderRef?: string;
+	/** The lost EC2 workspace was replaced on Freestyle (leaveEc2). */
+	movedToFreestyle?: true;
 }> {
 	let snapshotId = input.templateSnapshotId;
 	let plan = sessionMachinePlan({
@@ -885,6 +968,29 @@ export async function executeSessionMachinePlan(input: {
 				workspaceLooksGone(failureMessage(cause)) &&
 				snapshotId
 			) {
+				const recreated = input.recreateEc2
+					? await input.recreateEc2().catch((error: unknown) => {
+							console.warn(
+								"The lost EC2 workspace could not be made again; moving to Freestyle.",
+								{
+									session: input.sessionId,
+									error: failureMessage(error),
+								},
+							);
+							return null;
+						})
+					: null;
+				if (recreated) {
+					await input.saveSessionProviderRef(recreated.providerRef);
+					return {
+						providerRef: recreated.providerRef,
+						planKind: recreated.restoredWork
+							? "recover-checkpoint"
+							: "recover-read-only",
+					};
+				}
+				if (input.leaveEc2) await input.leaveEc2();
+				const moved = input.leaveEc2 ? { movedToFreestyle: true as const } : {};
 				const replacement = await copyAgentSessionFromTemplate(
 					input,
 					snapshotId,
@@ -907,11 +1013,26 @@ export async function executeSessionMachinePlan(input: {
 						!/No checkpoint exists/.test(failureMessage(restoreFailure))
 					)
 						throw restoreFailure;
+					// A chat that left EC2 has its last turn's work saved on its
+					// work-in-progress ref, also when no checkpoint could hold it.
+					const restoredWork =
+						input.leaveEc2 &&
+						(await input.restoreEc2WorkInProgress?.(replacement));
 					await input.saveSessionProviderRef(replacement);
-					return { providerRef: replacement, planKind: "recover-read-only" };
+					return {
+						providerRef: replacement,
+						planKind: restoredWork ? "recover-checkpoint" : "recover-read-only",
+						...moved,
+					};
 				}
+				// The work-in-progress ref is newer than any checkpoint: it is saved at every turn's end.
+				if (input.leaveEc2) await input.restoreEc2WorkInProgress?.(replacement);
 				await input.saveSessionProviderRef(replacement);
-				return { providerRef: replacement, planKind: "recover-checkpoint" };
+				return {
+					providerRef: replacement,
+					planKind: "recover-checkpoint",
+					...moved,
+				};
 			}
 			const gone = workspaceLooksGone(failureMessage(cause));
 			if (

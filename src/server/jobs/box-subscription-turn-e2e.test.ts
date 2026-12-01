@@ -210,6 +210,7 @@ async function scenario(input: {
 	const edge = await fakeEdge();
 	const codex = input.provider === "codex";
 	edge.row.messages = [{ role: "user", content: "add a file" }];
+	edge.row.items_from = "m1";
 	edge.row.items = [
 		{ kind: "userMessage", id: "m1", text: "add a file" } as never,
 	];
@@ -358,7 +359,6 @@ async function scenario(input: {
 		otherRunningTurnOnMachine: false,
 		isDevEvalUser: false,
 		peerInboxRead: [],
-		coordinateTurn: true,
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		modelConnection: {

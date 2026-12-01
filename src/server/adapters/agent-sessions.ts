@@ -42,11 +42,7 @@ import { database } from "./database";
 import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
-import {
-	foldTailSetSql,
-	sessionItemsColumn,
-	sessionItemsSql,
-} from "./session-items-sql";
+import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
 import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
@@ -106,12 +102,12 @@ export async function reusableEmptyChat(
 	const result = await database().query(
 		`/* reusableEmptyChat */ update agent_session set harness=$3,title=coalesce($4,title),updated_at=now()
 		 where title='New session' and turn_status <> 'running'
-			and coalesce(jsonb_array_length(items),0)=0 and id=(
+			and not exists(select 1 from agent_session_item e where e.session_id=agent_session.id) and id=(
 			select s.id from agent_session s
 			where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
 				and s.title='New session' and s.turn_status <> 'running'
 				and s.provider_ref is null
-				and coalesce(jsonb_array_length(s.items),0)=0
+				and not exists(select 1 from agent_session_item e where e.session_id=s.id)
 				and not exists (select 1 from api_turn t where t.session_id=s.id)
 				-- A chat holding a message (one waiting for setup) is in use.
 				and not exists (select 1 from agent_peer_inbox q where q.recipient_id=s.id
@@ -175,7 +171,7 @@ export async function releaseChatClaim(
 	await database().query(
 		`/* releaseChatClaim */ update agent_session s set title='New session', environment_setup=false
 		 where s.user_id=$1 and s.id=$2 and (s.title=$3 or (s.environment_setup and s.title=$4))
-		 and s.turn_status <> 'running' and coalesce(jsonb_array_length(s.items),0)=0
+		 and s.turn_status <> 'running' and not exists(select 1 from agent_session_item e where e.session_id=s.id)
 		 and not exists (select 1 from api_turn t where t.session_id=s.id)
 		 and not exists (select 1 from agent_peer_inbox q where q.recipient_id=s.id
 		  and not q.accepted and q.queued_send is not null)`,
@@ -371,7 +367,7 @@ export async function listSidebarAgentSessions(
 		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,
 		  -- Opened but never used (as reusableEmptyChat): the sidebar lists it only while open.
 		  case when s.title='New session' and s.turn_status <> 'running' then
-		    coalesce(jsonb_array_length(s.items),0)=0
+		    not exists(select 1 from agent_session_item e where e.session_id=s.id)
 		    and not exists (select 1 from api_turn t where t.session_id=s.id)
 		    -- A message waiting in it (held for setup) makes it a used chat.
 		    and not exists (select 1 from agent_peer_inbox q where q.recipient_id=s.id
@@ -705,7 +701,7 @@ export async function applyBackgroundCommandExits(
 	const result = await database().query<{ changed: boolean; open: boolean }>(
 		`/* applyBackgroundCommandExits */ with exits as (select x from jsonb_array_elements($3::jsonb) x),
 		 updated as (
-		  update agent_session s set ${foldTailSetSql()}items = (
+		  update agent_session s set items = (
 		    select jsonb_agg(case when m.x is null then e.it
 		        else jsonb_set(jsonb_set(e.it, '{background,exitCode}', coalesce(m.x->'exitCode','null'::jsonb)), '{background,endedAt}', coalesce(m.x->'endedAt','null'::jsonb)) end
 		        order by e.o)
@@ -1490,6 +1486,26 @@ export async function saveAgentSessionEc2Machine(
 }
 
 /**
+ * Moves an EC2 chat whose workspace is gone (its spot host was reclaimed) to
+ * Freestyle, before its replacement is made: placement looks the provider up
+ * by chat, so the copy then lands on Freestyle, from the project's template,
+ * and its checkpoint is restored there. Only while the chat still names the
+ * lost workspace; true when this call moved it.
+ */
+export async function moveAgentSessionToFreestyle(
+	sessionId: string,
+	lostProviderRef: string,
+) {
+	const result = await database().query(
+		`/* moveAgentSessionToFreestyle */ update agent_session
+		 set machine_provider='freestyle', updated_at=now()
+		 where id=$1 and provider_ref=$2 and machine_provider='ec2' returning id`,
+		[sessionId, lostProviderRef],
+	);
+	return result.rows.length > 0;
+}
+
+/**
  * Compare-and-swap of a chat's machine: only the caller that still sees `from`
  * wins, so two turns replacing the same unstartable VM can never leave a chat
  * owned by two machines. Returns whether this call made the swap.
@@ -1517,7 +1533,7 @@ export async function saveAgentSessionItems(
 ) {
 	const result = await database().query(
 		`/* saveAgentSessionItems */ update agent_session
-		 set ${foldTailSetSql()}items=$2::jsonb,
+		 set items=$2::jsonb,
 		     title=coalesce($3, title),
 		     listed_model_id=coalesce($4, listed_model_id),
 		     turn_status=coalesce($5, turn_status),

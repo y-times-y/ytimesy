@@ -110,6 +110,7 @@ async function scenario(input: {
 }) {
 	const edge = await fakeEdge();
 	edge.row.messages = [{ role: "user", content: "add a file" }];
+	edge.row.items_from = "m1";
 	edge.row.items = [
 		{ kind: "userMessage", id: "m1", text: "add a file" } as never,
 	];
@@ -162,7 +163,6 @@ async function scenario(input: {
 		otherRunningTurnOnMachine: false,
 		isDevEvalUser: false,
 		peerInboxRead: [],
-		coordinateTurn: true,
 		projectSecretNames: { names: [] },
 		sessionMetadata: owner,
 		modelConnection: {
@@ -972,7 +972,7 @@ describe("request counts (Worker requests a box makes to the edge)", () => {
 			"port:savePreparedCheckoutDirectory",
 		])
 			expect(count(once), once).toBeLessThanOrEqual(1);
-		expect(count("port:coordinateTurn")).toBeLessThanOrEqual(2); // acquire, release
+		expect(count("port:coordinateTurn")).toBe(0); // no room lease: the chat's object is not called
 		expect(count("renew")).toBeLessThanOrEqual(2);
 		expect(count("port:peerInboxRead")).toBeLessThanOrEqual(2);
 		expect(count("port:analytics")).toBeLessThanOrEqual(3);

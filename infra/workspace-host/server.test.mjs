@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -14,9 +14,11 @@ import {
 	WORKSPACE_ROOT,
 	checkoutArgs,
 	checkoutScript,
+	checkpointScript,
 	createArgs,
 	createWorkspaces,
 	defaultCapacity,
+	ensureBaseImage,
 	envOnStdin,
 	execArgs,
 	forkCommitArgs,
@@ -149,6 +151,30 @@ describe("validation", () => {
 			assert.equal(isWorkspaceId(id), false, String(id));
 	});
 
+	it("builds the base image again when its Dockerfile changed, and only then", async () => {
+		const calls = [];
+		let label = "";
+		const docker = async (args) => {
+			calls.push(args);
+			if (args[0] === "image") return { exitCode: label ? 0 : 1, stdout: Buffer.from(`${label}\n`), stderr: Buffer.from("") };
+			label = args[args.indexOf("--label") + 1].split("=")[1];
+			return { exitCode: 0, stdout: Buffer.from(""), stderr: Buffer.from("") };
+		};
+		let dockerfile = "FROM ubuntu\n";
+		const readFile = () => dockerfile;
+		assert.deepEqual(await ensureBaseImage(docker, { directory: "/d", readFile }), { built: true });
+		assert.deepEqual(await ensureBaseImage(docker, { directory: "/d", readFile }), { built: false });
+		dockerfile = "FROM ubuntu\nRUN apt-get install -y tmux\n";
+		assert.deepEqual(await ensureBaseImage(docker, { directory: "/d", readFile }), { built: true });
+		assert.equal(calls.filter((args) => args[0] === "build").length, 2);
+	});
+
+	it("installs what every agent command and search needs in the base image", () => {
+		const dockerfile = readFileSync(new URL("./Dockerfile", import.meta.url), "utf8");
+		for (const tool of ["tmux", "python3", "git", "ripgrep", "jq", "acl"])
+			assert.match(dockerfile, new RegExp(`\\s${tool}\\s`), tool);
+	});
+
 	it("keeps paths inside /workspace", () => {
 		assert.equal(workspacePath("src/a.ts"), "/workspace/src/a.ts");
 		assert.equal(workspacePath("/workspace/b"), "/workspace/b");
@@ -157,7 +183,10 @@ describe("validation", () => {
 		// The edge also keeps per-session files in the container's /tmp and the agent's home.
 		assert.equal(workspacePath("/tmp/ytimesy-sessions/s1/prompt.md"), "/tmp/ytimesy-sessions/s1/prompt.md");
 		assert.equal(workspacePath("/home/agent/.codex/auth.json"), "/home/agent/.codex/auth.json");
-		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "/tmp", "/tmpx/a", "/home/agentx/a", "/home/other/a", "/tmp/../etc/shadow", "a\0b", "", 3, undefined])
+		// The project's secrets file, where every turn writes it (src/domain/project-secret.ts).
+		assert.equal(workspacePath("/var/tmp/ytimesy-secrets/agent.env"), "/var/tmp/ytimesy-secrets/agent.env");
+		assert.doesNotThrow(() => parseWriteRequest({ path: "/var/tmp/ytimesy-secrets/agent.env", base64: "", mode: 0o600 }));
+		for (const path of ["../etc/passwd", "/etc/passwd", "/workspace/../root", "/workspacex/a", "/tmp", "/tmpx/a", "/home/agentx/a", "/home/other/a", "/tmp/../etc/shadow", "/var/tmp/other", "/var/tmp/ytimesy-secrets", "/var/tmp/ytimesy-secretsx/a", "a\0b", "", 3, undefined])
 			assert.equal(workspacePath(path), null, String(path));
 	});
 
@@ -178,9 +207,17 @@ describe("validation", () => {
 		assert.equal(parseCheckpointRequest({ remote: "file:///tmp/r.git", ref: "refs/ytimesy/wip/abcd1234" }).message, "ytimesy checkpoint");
 	});
 
-	it("counts capacity in default 8 GiB workspaces at 2:1", () => {
-		assert.equal(defaultCapacity(64 * 1024 ** 3), 16);
-		assert.equal(defaultCapacity(16 * 1024 ** 3 - 1), 3);
+	it("counts capacity in whole 8 GiB workspaces after the host's reserve: memory is never overcommitted", () => {
+		// m6i.2xlarge: 32 GiB, about 31 GiB seen by Linux.
+		assert.equal(defaultCapacity(31 * 1024 ** 3), 3);
+		assert.equal(defaultCapacity(64 * 1024 ** 3), 7);
+		assert.equal(defaultCapacity(8 * 1024 ** 3), 1);
+		// Slots x 8 GiB + the reserve fit in the host's memory.
+		for (const gib of [16, 31, 32, 62, 64, 128])
+			assert.ok(defaultCapacity(gib * 1024 ** 3) * 8 + 3 <= gib || gib < 11, String(gib));
+		// A workspace larger than a slot is refused.
+		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 16384, diskMiB: 1024 }), { status: 400 });
+		assert.doesNotThrow(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 8192, diskMiB: 1024 }));
 	});
 });
 
@@ -340,6 +377,54 @@ describe("docker command lines", () => {
 				env: { PATH: process.env.PATH, HOME: home },
 			});
 			assert.deepEqual(git("config", "--global", "--get-all", "safe.directory").split("\n"), [workspace]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("saves work in progress: edits, and commits no remote has; a clean pushed tree saves nothing; a new checkout restores it", () => {
+		const root = mkdtempSync(join(tmpdir(), "workspace-wip-"));
+		try {
+			const origin = join(root, "origin");
+			const home = join(root, "home");
+			const workspace = join(root, "workspace");
+			const again = join(root, "again");
+			const env = { PATH: process.env.PATH, HOME: home };
+			const git = (...args) => execFileSync("git", args, { encoding: "utf8", env }).trim();
+			for (const dir of [home, workspace, again]) execFileSync("mkdir", ["-p", dir]);
+			git("init", "-q", "-b", "main", origin);
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+			git("-C", origin, "config", "receive.denyCurrentBranch", "ignore");
+			const checkout = (dir, wip = "") =>
+				execFileSync("bash", ["-c", checkoutScript(dir), "s", `file://${origin}`, "main", wip], { input: "", env });
+			const save = () =>
+				execFileSync("bash", ["-c", checkpointScript(workspace), "s", `file://${origin}`, "refs/ytimesy/wip/chat", "wip"], {
+					input: "",
+					encoding: "utf8",
+					env,
+				});
+			checkout(workspace);
+			// The agent's ~/.gitconfig and the checkout's own config send the remote
+			// through the edge's git proxy; the save must reach the remote itself.
+			git("config", "--global", `url.file:///nonexistent-proxy/.insteadOf`, `file://${origin}`);
+			git("-C", workspace, "config", `url.file:///nonexistent-local/.insteadOf`, `file://${origin}`);
+			// Clean and on the remote: nothing to save.
+			assert.equal(save(), "");
+			// A commit the remote does not have is saved as it is.
+			execFileSync("bash", ["-c", "echo committed > c.txt && git add c.txt && git commit -qm local"], { cwd: workspace, env });
+			const local = git("-C", workspace, "rev-parse", "HEAD");
+			assert.equal(save(), `commit ${local}\npushed\n`);
+			assert.equal(git("-C", origin, "rev-parse", "refs/ytimesy/wip/chat"), local);
+			// Uncommitted and untracked edits are saved on top, the branch and index untouched.
+			execFileSync("bash", ["-c", "echo edited > c.txt && echo new > n.txt"], { cwd: workspace, env });
+			assert.match(save(), /^commit [0-9a-f]{40}\npushed\n$/);
+			assert.equal(git("-C", workspace, "rev-parse", "HEAD"), local);
+			assert.equal(git("-C", workspace, "status", "--porcelain"), "M c.txt\n?? n.txt");
+			// A workspace made again from the ref has every file back (a new
+			// container: no proxy config of the agent's yet).
+			git("config", "--global", "--remove-section", "url.file:///nonexistent-proxy/");
+			checkout(again, "refs/ytimesy/wip/chat");
+			assert.equal(execFileSync("cat", [join(again, "c.txt"), join(again, "n.txt")], { encoding: "utf8" }), "edited\nnew\n");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

@@ -58,16 +58,9 @@ const { routeTurnBoxEdge } = await import("../src/server/edge/turn-box-routes");
 const { createTurnBoxEdgeOps } = await import(
 	"../src/server/adapters/turn-box-edge"
 );
-/** The real ops; the conversation coordinator (a Durable Object, only on the deployed edge) answers "this turn is yours". */
+/** The real ops. */
 function edgeOps() {
-	const ops = createTurnBoxEdgeOps((run) => run());
-	return {
-		...ops,
-		port: (async (turn, op, args) =>
-			op === "coordinateTurn"
-				? { served: true, result: true }
-				: ops.port(turn, op, args)) as typeof ops.port,
-	};
+	return createTurnBoxEdgeOps((run) => run());
 }
 const edgeDeps = {
 	publicKey: keys.publicKey,
