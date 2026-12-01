@@ -281,6 +281,28 @@ export async function followParentPlacement(
 	return true;
 }
 
+/**
+ * Which of these chats are local for privacy: placed on a computer now, or
+ * once ran a turn there (its history holds that computer's output). The cloud
+ * model of Y² and of peer reads never gets their content
+ * (docs/local-execution.md, "Y² and local chats"). Ids not the user's are
+ * never returned.
+ */
+export async function localChatIds(
+	userId: string,
+	ids: readonly string[],
+): Promise<Set<string>> {
+	if (!ids.length) return new Set();
+	const result = await database().query<{ id: string }>(
+		`select s.id::text as id from agent_session s
+		 where s.user_id=$1 and s.id::text = any($2::text[])
+		 and (s.execution_place='device'
+		   or exists(select 1 from api_turn d where d.session_id=s.id and d.executor='device'))`,
+		[userId, [...ids]],
+	);
+	return new Set(result.rows.map((row) => row.id));
+}
+
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
 export async function placeChatInCloud(
 	userId: string,

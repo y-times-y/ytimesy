@@ -82,6 +82,8 @@ const env = new Proxy(
 let db: PGlite;
 beforeAll(async () => {
 	db = await crewHubDb();
+	await db.exec(`create table agent_session(id uuid primary key,user_id text,execution_place text not null default 'cloud');
+	create table api_turn(id uuid primary key default gen_random_uuid(),session_id uuid,executor text);`);
 }, 60_000);
 let n = 0;
 let project: string;
@@ -126,6 +128,30 @@ const events = async () =>
 			[project],
 		)
 	).rows;
+
+it("a local chat reaches Y² as state only: no reply, request, ask or pull request", async () => {
+	const local = "11111111-1111-4111-8111-111111111111";
+	await db.query(
+		"insert into agent_session(id,user_id,execution_place) values($1,'u','device') on conflict do nothing",
+		[local],
+	);
+	await noteCrewThread(
+		env,
+		note({
+			sessionId: local,
+			lastReply: "SECRET-REPLY",
+			result: "SECRET-RESULT",
+			prUrl: "https://github.com/a/b/pull/9",
+		}),
+	);
+	const body = String(world.deliver.mock.calls[0]?.[1]?.body ?? "");
+	expect(body).toContain("Fix sign-up");
+	expect(body).not.toMatch(/SECRET|pull\/9/);
+	const stored = await db.query("select * from ysq_crew where project_id=$1", [
+		project,
+	]);
+	expect(JSON.stringify(stored.rows)).not.toMatch(/SECRET|pull\/9/);
+});
 
 it("a settled thread arms the alarm and the due crew wakes Y² once", async () => {
 	await noteCrewThread(env, note());

@@ -83,6 +83,7 @@ import {
 	type CrewState,
 	crewDigest,
 	crewTitle,
+	metadataOnlyCrewRow,
 } from "#/domain/y-squared-crew";
 import { guardAgainstResend } from "#/domain/y-squared-duplicate";
 import {
@@ -152,6 +153,14 @@ type Deps = {
 	readonly metadata: typeof agentSessionMetadataForOwner;
 	/** What a thread's final turn produced (its reply, questions, plan, canvases): two small reads, only when Y² asks. */
 	readonly outcome: typeof threadOutcomeForOwner;
+	/**
+	 * Which of these chats are local for privacy (on a computer, or once ran a
+	 * turn there). Y² is a cloud model, so it sees only their title and state.
+	 */
+	readonly localChats: (
+		userId: string,
+		ids: readonly string[],
+	) => Promise<ReadonlySet<string>>;
 	/** One canvas of a thread, latest revision, read whole (one item by id): only when Y² reads or shows it. */
 	readonly canvas: typeof latestCanvasForOwner;
 	/** One attachment's base64 bytes (checks the owner). */
@@ -229,6 +238,8 @@ const defaultDeps: Deps = {
 	now: () => Date.now(),
 	download: (...args) => downloadMessageAttachment(...args),
 	metadata: (...args) => agentSessionMetadataForOwner(...args),
+	localChats: async (userId, ids) =>
+		(await import("../adapters/local-devices")).localChatIds(userId, ids),
 	outcome: (...args) => threadOutcomeForOwner(...args),
 	canvas: (...args) => latestCanvasForOwner(...args),
 	send: async (machines, scope, input) => {
@@ -289,6 +300,10 @@ const defaultDeps: Deps = {
 
 /** The product's deps, for the edge's side of the `ySquared` port. */
 export const ySquaredToolDefaultDeps = defaultDeps;
+
+/** What Y² (a cloud model) is told about a thread that runs on the person's computer. */
+export const LOCAL_THREAD_NOTE =
+	"This thread runs on the person's computer: its messages, replies and files stay there. You see only its title and whether it is working. Ask the person, or message the thread, for more.";
 
 type Sidebar = Awaited<ReturnType<typeof listSidebarAgentSessions>>[number];
 
@@ -490,6 +505,24 @@ export function ySquaredTools(input: {
 			.map(rowFromSidebar);
 	/** The crew's rows; an empty, never-filled crew is filled once from the sidebar. */
 	const crewRows = async (): Promise<CrewRow[]> => {
+		const rows = await crewRowsRaw();
+		// A failed read hides the words of every thread rather than leak a local one.
+		const local = await deps
+			.localChats(
+				input.userId,
+				rows.map((row) => row.sessionId),
+			)
+			.catch(() => new Set(rows.map((row) => row.sessionId)));
+		return rows.map((row) =>
+			local.has(row.sessionId) ? metadataOnlyCrewRow(row) : row,
+		);
+	};
+	/** True when this thread is local for privacy: only its title and state may be read. */
+	const isLocal = async (id: string) =>
+		(await deps.localChats(input.userId, [id]).catch(() => new Set([id]))).has(
+			id,
+		);
+	const crewRowsRaw = async (): Promise<CrewRow[]> => {
 		const crew = deps.crew(input.projectId);
 		if (!crew) return fromSidebar(await sidebar());
 		// Both at once: on a box each is a hop through the edge.
@@ -692,8 +725,15 @@ export function ySquaredTools(input: {
 			inputSchema: reuseCandidatesInput,
 			execute: async ({ task, cleanCheckout, modelId }) => {
 				const now = deps.now();
+				const localIds = await deps
+					.localChats(
+						input.userId,
+						(await crewRows()).map((r) => r.sessionId),
+					)
+					.catch(() => null);
 				const rows = (await crewRows())
 					.filter((row) => row.state === "finished")
+					.filter((row) => localIds && !localIds.has(row.sessionId))
 					.sort((a, b) => b.updatedAt - a.updatedAt)
 					.slice(0, SETTLED_LIST_LIMIT);
 				const extras = new Map(
@@ -767,22 +807,29 @@ export function ySquaredTools(input: {
 						);
 				// Not noted yet (just started, queued): the thread's own row.
 				const unnoted = noted ? null : await ownThread(id).catch(() => null);
-				const row = noted ?? (unnoted ? rowFromMetadata(unnoted) : null);
-				if (!row || row.sessionId === input.selfId)
+				const found = noted ?? (unnoted ? rowFromMetadata(unnoted) : null);
+				if (!found || found.sessionId === input.selfId)
 					return "No such thread in this project.";
+				// A local chat: title and state only, never its words.
+				const local = await isLocal(found.sessionId);
+				const row = local ? metadataOnlyCrewRow(found) : found;
 				const now = deps.now();
 				const digest = crewDigest(row, now);
 				// The thread's own words: the full final reply (long ones start and
 				// end), its questions, plan and canvases. Best effort: the crew's short
 				// last reply stands in when the read fails.
-				const outcome = await deps.outcome(input.userId, id).catch(() => null);
-				const substance = outcome
-					? threadOutcomeLines(outcome)
-					: [
-							digest.lastReply
-								? `Last reply: ${digest.lastReply}`
-								: "No reply yet.",
-						];
+				const outcome = local
+					? null
+					: await deps.outcome(input.userId, id).catch(() => null);
+				const substance = local
+					? [LOCAL_THREAD_NOTE]
+					: outcome
+						? threadOutcomeLines(outcome)
+						: [
+								digest.lastReply
+									? `Last reply: ${digest.lastReply}`
+									: "No reply yet.",
+							];
 				return [
 					`"${digest.title}" (id ${digest.id})`,
 					digest.waitingOn
@@ -805,6 +852,7 @@ export function ySquaredTools(input: {
 			execute: async ({ id, title, part, offset, limit }) => {
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				if (await isLocal(chat.id)) return LOCAL_THREAD_NOTE;
 				const name = canvasTitle(title);
 				const found = await deps.canvas(input.userId, chat.id, name);
 				if (!found) return noCanvas(chat.title, name);
@@ -847,6 +895,7 @@ export function ySquaredTools(input: {
 			execute: async ({ id, title }): Promise<CanvasToolResult | string> => {
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				if (await isLocal(chat.id)) return LOCAL_THREAD_NOTE;
 				const name = canvasTitle(title);
 				const found = await deps.canvas(input.userId, chat.id, name);
 				if (!found) return noCanvas(chat.title, name);

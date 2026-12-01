@@ -2,7 +2,9 @@ import { Effect } from "effect";
 import { childTaskEventQueueText } from "../../domain/child-task-activity";
 import { wakeMessageId } from "../../domain/pull-request-wake";
 import {
+	type CrewNote,
 	type CrewRow,
+	metadataOnlyCrewNote,
 	parseCrewNote,
 	parseCrewWaitingHint,
 } from "../../domain/y-squared-crew";
@@ -50,14 +52,42 @@ const RUN_NOW_WITHIN_MS = 1_000;
 /** The cron's run keeps looking again (a held wake rechecks every 5 s) for this long. */
 const CRON_LOOP_MS = 25_000;
 
+/**
+ * Whether the thread's chat is local for privacy (on a computer, or once ran
+ * a turn there). A failed read says yes: the words stay out rather than leak.
+ */
+async function chatIsLocal(note: CrewNote): Promise<boolean> {
+	try {
+		const { rows } = await poolQuery(
+			`select 1 from agent_session s where s.id::text=$1 and s.user_id=$2
+			 and (s.execution_place='device'
+			   or exists(select 1 from api_turn d where d.session_id=s.id and d.executor='device'))`,
+			[note.sessionId, note.userId],
+		);
+		return rows.length > 0;
+	} catch (error) {
+		console.warn(
+			"Crew could not tell whether a thread is local; sending its state only.",
+			{
+				message: error instanceof Error ? error.message.slice(0, 200) : "?",
+			},
+		);
+		return true;
+	}
+}
+
 /** A thread's turn started or settled (from its chat object). */
 export async function noteCrewThread(
 	env: EdgeExecutorEnvironment,
 	raw: unknown,
 ) {
-	const note = parseCrewNote(raw);
-	if (!note) return;
+	const parsed = parseCrewNote(raw);
+	if (!parsed) return;
 	await inEdgeScope(env, async () => {
+		// Y² is a cloud model: a local chat reaches it as title and state only.
+		const note = (await chatIsLocal(parsed))
+			? metadataOnlyCrewNote(parsed)
+			: parsed;
 		const { alarmAt } = await crewTransaction(note.projectId, (crew) =>
 			crew.noteThread(note, Date.now()),
 		);
