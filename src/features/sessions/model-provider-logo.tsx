@@ -10,6 +10,9 @@ import { XaiMark } from "./xai-mark";
  * plan's or direct key's bare id ("grok-4.7", "gpt-6.1-sol") by its family.
  */
 export function modelLogoProvider(modelId: string) {
+	// A model on the user's computer: its login's vendor, never "local".
+	const onComputer = parseLocalRouteId(modelId);
+	if (onComputer) return onComputer.provider;
 	const [prefix, rest] = modelId.split("/", 2);
 	if (rest) return rest.startsWith("grok") ? "grok" : prefix;
 	const id = modelId.toLowerCase();
