@@ -37,10 +37,19 @@ export function reuseUnchangedItems<Item extends { readonly id: string }>(
 	next: readonly Item[],
 ): readonly Item[] {
 	if (previous === next) return previous;
-	const byId = new Map(previous.map((item) => [item.id, item]));
+	// Items keep their places in an update (it changes the end): the item at
+	// the same place is looked at first, and the map by id is built only for
+	// one that moved (a page added above).
+	let byId: Map<string, Item> | undefined;
+	const previousOf = (item: Item, index: number) => {
+		const atIndex = previous[index];
+		if (atIndex?.id === item.id) return atIndex;
+		byId ??= new Map(previous.map((old) => [old.id, old]));
+		return byId.get(item.id);
+	};
 	let changed = previous.length !== next.length;
 	const reused = next.map((item, index) => {
-		const old = byId.get(item.id);
+		const old = previousOf(item, index);
 		const kept = old && sameJsonValue(old, item) ? old : item;
 		if (kept !== previous[index]) changed = true;
 		return kept;

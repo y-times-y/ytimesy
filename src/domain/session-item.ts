@@ -408,19 +408,43 @@ export function liveActivityStatus(
 export function fileChangesFromSessionItems(
 	items: readonly SessionItem[],
 ): readonly FileChangeEntry[] {
+	return fileChangesFromSources([fileChangeSources(items)]);
+}
+
+/** What some items say about files: what their commands wrote, and their file changes, latest by path. */
+export type FileChangeSources = {
+	readonly commands: ReadonlyMap<string, FileChangeEntry>;
+	readonly files: ReadonlyMap<string, FileChangeEntry>;
+};
+
+export function fileChangeSources(
+	items: readonly SessionItem[],
+): FileChangeSources {
+	const commands = new Map<string, FileChangeEntry>();
+	const files = new Map<string, FileChangeEntry>();
+	for (const item of items) {
+		if (item.kind === "commandExecution")
+			for (const change of fileChangesFromShellCommand(item.command))
+				commands.set(change.path, change);
+		else if (item.kind === "fileChange")
+			for (const change of item.changes) files.set(change.path, change);
+	}
+	return { commands, files };
+}
+
+/**
+ * fileChangesFromSessionItems of items read in parts (`sources` in order):
+ * every command's writes, then every file change, latest by path.
+ */
+export function fileChangesFromSources(
+	sources: readonly FileChangeSources[],
+): readonly FileChangeEntry[] {
 	const latestByPath = new Map<string, FileChangeEntry>();
-	for (const item of items) {
-		if (item.kind !== "commandExecution") continue;
-		for (const change of fileChangesFromShellCommand(item.command)) {
-			latestByPath.set(change.path, change);
-		}
-	}
-	for (const item of items) {
-		if (item.kind !== "fileChange") continue;
-		for (const change of item.changes) {
-			latestByPath.set(change.path, change);
-		}
-	}
+	for (const source of sources)
+		for (const [path, change] of source.commands)
+			latestByPath.set(path, change);
+	for (const source of sources)
+		for (const [path, change] of source.files) latestByPath.set(path, change);
 	return [...latestByPath.values()];
 }
 
@@ -851,7 +875,7 @@ export function itemsKeepingSends(
 		const shown = current.find(
 			(item) => item.kind === "userMessage" && item.id === send.id,
 		);
-		if (!shown || shown.kind !== "userMessage") continue;
+		if (shown?.kind !== "userMessage") continue;
 		const item: SessionItem =
 			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
 				? { ...shown, sending: true }
@@ -952,7 +976,7 @@ export function compactTimelineItems(
 	return presented;
 }
 
-function isWorkspacePreamble(text: string): boolean {
+export function isWorkspacePreamble(text: string): boolean {
 	return text.startsWith("You are in a ytimesy workspace VM.");
 }
 
@@ -961,7 +985,7 @@ export function showTurnWorking(
 	turnStatus: SessionTurnStatus,
 ): boolean {
 	if (turnStatus !== "running") return false;
-	const last = compactTimelineItems(items).at(-1);
+	const last = lastCompactTimelineItem(items);
 	if (last == null || last.kind === "userMessage") return true;
 	if (
 		last.kind === "agentMessage" ||
@@ -986,6 +1010,17 @@ export function showTurnWorking(
 		return false;
 	}
 	return true;
+}
+
+/** compactTimelineItems(items).at(-1), reading back from the end only as far as it needs (it maps item by item). */
+function lastCompactTimelineItem(
+	items: readonly SessionItem[],
+): SessionItem | undefined {
+	for (let index = items.length - 1; index >= 0; index--) {
+		const last = compactTimelineItems([items[index] as SessionItem]).at(-1);
+		if (last) return last;
+	}
+	return undefined;
 }
 
 function presentCommandExecution(item: CommandExecutionItem): SessionItem[] {

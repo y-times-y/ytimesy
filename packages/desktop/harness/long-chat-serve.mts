@@ -24,7 +24,11 @@ const LIVE_SECONDS = Number(process.env.LIVE_SECONDS ?? 120);
 const LIVE_INTERVAL_MS = 100;
 const ITEMS_PER_TURN = 7;
 /** RELEASE=0: hold every page read (the app before withoutDistantPages). */
-const query = process.env.RELEASE === "0" ? "?release=0" : "";
+const params = new URLSearchParams();
+if (process.env.RELEASE === "0") params.set("release", "0");
+/** ALL=1: the chat opens holding every item (the reader scrolled up, as after reading back). */
+if (process.env.ALL === "1") params.set("all", "1");
+const query = params.size ? `?${params}` : "";
 /** The most time the reader spends paging back to the chat's start. */
 const SCROLL_BACK_SECONDS = Number(process.env.SCROLL_BACK_SECONDS ?? 420);
 const sizes = process.argv.slice(2).map(Number).filter(Boolean);
@@ -272,13 +276,13 @@ for (const size of sizes) {
 	}
 
 	const heldAfterLive = await page.evaluate(() => (window as unknown as { harness: { held(): { items: number } } }).harness.held().items);
-	const row = { items, turns, release: !query, mountMs, opened, scroll, scrolledBack, heldAtEnd, backAtEnd: scrolled, live, heldAfterLive, afterLive: streamed };
+	const row = { items, turns, release: process.env.RELEASE !== "0", mountMs, opened, scroll, scrolledBack, heldAtEnd, backAtEnd: scrolled, live, heldAfterLive, afterLive: streamed };
 	results.push(row);
 	console.log(JSON.stringify(row));
 }
 const fmt = (s: Sample) =>
 	`${s.heapMB}MB ${s.nodes}n ${s.rows}r ${s.images}img ${s.layers}L p95 ${s.p95FrameMs}/max ${s.worstFrameMs}ms LT ${s.longTasks}(${s.longTaskMs}ms)`;
-console.log(`\nrelease ${!query} | items | open | scrolled back (pages, held) | back at end (held) | live 2 min (held)`);
+console.log(`\nrelease ${process.env.RELEASE !== "0"} all ${process.env.ALL === "1"} | items | open | scrolled back (pages, held) | back at end (held) | live 2 min (held)`);
 for (const r of results as any[])
 	console.log(`${r.items} | ${fmt(r.opened)} | ${r.scroll.pages}p ${r.scroll.maxHeld}h start=${r.scroll.reachedStart} ${fmt(r.scrolledBack)} | ${r.heldAtEnd}h ${fmt(r.backAtEnd)} | ${r.heldAfterLive}h ${fmt(r.afterLive)} upd mean ${r.live.meanUpdateMs} p95 ${r.live.p95UpdateMs} max ${r.live.worstUpdateMs} ms`);
 await app.close();

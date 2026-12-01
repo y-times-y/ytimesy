@@ -121,6 +121,8 @@ type Api = {
 
 /** ?release=0 holds every page read, as the app did before withoutDistantPages. */
 const release = new URLSearchParams(location.search).get("release") !== "0";
+/** ?all=1 opens holding every item (as after reading back to the start), without paging there. */
+const holdAll = new URLSearchParams(location.search).get("all") === "1";
 let turnCount = 0;
 let streamedText = "";
 let view: View = { agentSessionId: "chat", items: [], hasOlderItems: false };
@@ -190,6 +192,10 @@ const api: Api = {
 		streamedText = "";
 		chunks = 0;
 		const start = performance.now();
+		if (holdAll) {
+			setView({ agentSessionId: "chat", items: turnRange(0, turns), hasOlderItems: false });
+			return performance.now() - start;
+		}
 		const tail = turnRange(turns - WINDOW_TURNS, turns);
 		const page = latestTranscriptPage(tail, OPEN_PAGE_TURNS);
 		setView({ agentSessionId: "chat", items: page.items, hasOlderItems: page.hasOlderItems || turns > WINDOW_TURNS });

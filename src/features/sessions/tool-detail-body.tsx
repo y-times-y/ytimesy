@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useMemo } from "react";
+import { type ComponentProps, type ReactNode, useMemo, useState } from "react";
 import {
 	commandOutputLanguage,
 	type DiffOutputFile,
@@ -10,6 +10,7 @@ import {
 } from "#/domain/command-output-language";
 import { commandOutputTones } from "#/domain/command-output-tone";
 import { fileBasename } from "#/domain/file-kind";
+import { shownOutput } from "#/domain/shown-output";
 import type { McpBlock } from "#/domain/mcp-call-view";
 import type { DynamicToolCallItem } from "#/domain/session-item";
 import {
@@ -166,6 +167,10 @@ function CommandPanel({
  * language; a diff is plain text with added and removed lines tinted; any
  * other output is coloured by what the command prints (search hits, test
  * results, errors, listings, git status).
+ *
+ * A long output draws its last lines (a diff its first ones) until the
+ * reader asks for the rest (shown-output.ts): a row stays a few hundred
+ * lines however much a command printed.
  */
 export function CommandOutput({
 	command,
@@ -175,6 +180,54 @@ export function CommandOutput({
 	command: string;
 	output: string;
 	className?: string;
+}) {
+	const [whole, setWhole] = useState(false);
+	const from = commandOutputLanguage(command) === "diff" ? "start" : "end";
+	const shown = useMemo(
+		() => (whole ? null : shownOutput(output, from)),
+		[whole, output, from],
+	);
+	if (!shown?.hiddenLines)
+		return (
+			<CommandOutputLines
+				command={command}
+				output={output}
+				className={className}
+			/>
+		);
+	const more = (
+		<button
+			type="button"
+			className="tool-show-more"
+			data-output-more=""
+			onClick={() => setWhole(true)}
+		>
+			{from === "end"
+				? `Show ${shown.hiddenLines.toLocaleString()} earlier lines`
+				: `Show ${shown.hiddenLines.toLocaleString()} more lines`}
+		</button>
+	);
+	return (
+		<>
+			{from === "end" ? more : null}
+			<CommandOutputLines
+				command={command}
+				output={shown.text}
+				className={className}
+			/>
+			{from === "start" ? more : null}
+		</>
+	);
+}
+
+function CommandOutputLines({
+	command,
+	output,
+	className,
+}: {
+	command: string;
+	output: string;
+	className: string;
 }) {
 	const language = commandOutputLanguage(command);
 	const tokens = useHighlightedLines(
