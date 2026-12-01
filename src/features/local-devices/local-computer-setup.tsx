@@ -13,6 +13,10 @@ import {
 } from "#/components/ui/tooltip";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import {
+	LOCAL_CHAT_WARNING,
+	LOCAL_CHAT_WARNING_TOOLTIP,
+} from "#/domain/local-copy";
+import {
 	CLAUDE_CODE_INSTALL_URL,
 	gitInstallHelp,
 } from "#/domain/local-requirements";
@@ -104,10 +108,15 @@ export function LocalComputerSetup({ state }: { state: LocalChatsState }) {
 							Start a chat on this computer
 						</Button>
 					</span>
-					<p className="local-quiet">
+					<p
+						className="local-quiet"
+						title={
+							blocker && state.paired ? undefined : LOCAL_CHAT_WARNING_TOOLTIP
+						}
+					>
 						{blocker && state.paired
 							? blocker
-							: "Local chats run on this computer. Your history stays in your account."}
+							: `${LOCAL_CHAT_WARNING} Your history stays in your account.`}
 					</p>
 				</div>
 			</div>

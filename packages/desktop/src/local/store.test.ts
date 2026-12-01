@@ -115,3 +115,26 @@ it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on s
 	expect(store.keys().codex).toBeUndefined();
 	expect(store.state({ status: "off", running: 0 }).planModels).toEqual({});
 });
+
+it("a saved connection that cannot be decrypted is not a connection", () => {
+	new LocalChatsStore(directory, cipher).pair({
+		deviceId: DEVICE,
+		identity: IDENTITY,
+		edgeUrl: "https://edge.ytimesy.com/box/v1",
+		expiresAt: 123,
+	});
+	// The same file under another keychain: the sealed identity cannot be read.
+	const other: Cipher = {
+		encrypt: cipher.encrypt,
+		decrypt: () => {
+			throw new Error("Cannot decrypt");
+		},
+	};
+	const state = new LocalChatsStore(directory, other).state({
+		status: "off",
+		running: 0,
+	});
+	expect(state.paired).toBe(false);
+	expect(state.deviceId).toBeNull();
+	expect(state.message).toContain("could not be read");
+});

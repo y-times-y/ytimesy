@@ -237,9 +237,18 @@ export class LocalChatsStore {
 		readonly running: number;
 		readonly message?: string;
 	}): LocalChatsState {
-		const device = this.saved.device;
+		// A saved connection this app cannot decrypt (the keychain item changed
+		// or was removed) is no connection: not paired, with the reason.
+		const unreadable = Boolean(this.saved.device) && this.device() === null;
+		const device = unreadable ? undefined : this.saved.device;
 		return {
 			paired: Boolean(device),
+			...(unreadable
+				? {
+						message:
+							"This computer's saved connection could not be read. Turn on Run chats here to connect it again.",
+					}
+				: {}),
 			deviceId: device?.deviceId ?? null,
 			expiresAt: device?.expiresAt ?? null,
 			runner: runner.status,
