@@ -218,6 +218,9 @@ import {
 	startInteraction,
 } from "#/features/analytics/web-vitals";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
+import { useChatPlacement } from "#/features/local-devices/local-chat-place";
+import { useComputers } from "#/features/local-devices/use-computers";
+import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -374,6 +377,7 @@ import {
 	useHubRead,
 	userHubStore,
 } from "./user-hub-store";
+import type { ChatPlace } from "./where-it-runs-card";
 import { workItemsTarget } from "./work-items-focus";
 import type { WorkItemsFocus, WorkItemsKind } from "./work-items-page";
 import {
@@ -1279,6 +1283,50 @@ export function WorkspaceHome({
 	const chatOnComputer = Boolean(
 		session.listedModelId && parseLocalRouteId(session.listedModelId),
 	);
+	const chatPlacement = useChatPlacement(
+		selectedSessionId ?? null,
+		chatOnComputer,
+	);
+	const chatComputers = useComputers(chatOnComputer && inspectorOpen);
+	const thisComputer = useLocalChats();
+	const chatPlace = useMemo((): ChatPlace | undefined => {
+		const sessionId = selectedSessionId;
+		if (!chatOnComputer || !sessionId) return undefined;
+		const placed =
+			chatPlacement.data?.place === "device" ? chatPlacement.data : null;
+		const folder = placed?.folder ?? null;
+		const bridge = desktopBridge();
+		const here = Boolean(
+			placed?.deviceId &&
+				thisComputer?.deviceId === placed.deviceId &&
+				folder &&
+				bridge?.local?.revealChat,
+		);
+		return {
+			sessionId,
+			computerName:
+				chatComputers.data?.devices.find((d) => d.id === placed?.deviceId)
+					?.name ?? null,
+			folder,
+			...(here && folder && bridge?.local?.revealChat
+				? {
+						reveal: {
+							platform: bridge.platform,
+							run: () =>
+								void bridge.local
+									?.revealChat?.(folder, sessionId)
+									.catch((error: Error) => toast.error(error.message)),
+						},
+					}
+				: {}),
+		};
+	}, [
+		chatOnComputer,
+		selectedSessionId,
+		chatPlacement.data,
+		chatComputers.data,
+		thisComputer?.deviceId,
+	]);
 	const gitChanges = useQuery({
 		queryKey: ["workspace-changes", selectedProject?.id, selectedSessionId],
 		queryFn: () =>
@@ -4907,10 +4955,8 @@ export function WorkspaceHome({
 													/>
 												) : (
 													<WorkspaceOverview
-														onComputer={Boolean(
-															session.listedModelId &&
-																parseLocalRouteId(session.listedModelId),
-														)}
+														onComputer={chatOnComputer}
+														place={chatPlace}
 														tasks={agentTasks.data ?? []}
 														items={session.items}
 														changes={fileChanges}
