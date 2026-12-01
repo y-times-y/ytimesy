@@ -1047,6 +1047,7 @@ const app = await _electron.launch({
 		XDG_CONFIG_HOME: join(work, "config"),
 		YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
 		YTIMESY_LOCAL_POLL_MS: "1000",
+		YTIMESY_DEV_MOCK_KEYCHAIN: "1",
 	},
 	// A busy machine (several previews at once) starts Electron slowly.
 	timeout: 240_000,
@@ -1204,7 +1205,9 @@ await step("local-turn", async () => {
 		.locator("#session-harness-select")
 		.innerText();
 	if (!/Claude|Opus|Sonnet|on this computer/i.test(labelAfterSend))
-		throw new Error(`The model label reverted after the send: ${labelAfterSend}`);
+		throw new Error(
+			`The model label reverted after the send: ${labelAfterSend}`,
+		);
 	console.log(`ok   the model label after the first send is ${labelAfterSend}`);
 	const worktrees = join(home, "code", ".ytimesy-worktrees");
 	const made = (await readdir(worktrees).catch(() => [] as string[]))[0];
