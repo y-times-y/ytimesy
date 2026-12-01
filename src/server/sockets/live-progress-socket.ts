@@ -44,7 +44,7 @@ export type LiveSocketDeps = {
 	hold(work: Promise<unknown>): void;
 };
 
-const defaults: LiveSocketDeps = {
+export const liveSocketDefaults: LiveSocketDeps = {
 	trustedOrigins: trustedSocketOrigins,
 	requireUser: (headers) => requireUser(headers),
 	watchableSnapshot: watchableChatSnapshot,
@@ -76,7 +76,7 @@ const viewers = new Map<string, number>();
  */
 export async function handleLiveProgressSocket(
 	request: Request,
-	deps: LiveSocketDeps = defaults,
+	deps: LiveSocketDeps = liveSocketDefaults,
 ): Promise<Response | null> {
 	const url = new URL(request.url);
 	if (url.pathname !== LIVE_PROGRESS_PATH) return null;

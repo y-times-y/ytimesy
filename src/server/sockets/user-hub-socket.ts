@@ -38,7 +38,7 @@ export type UserHubSocketDeps = {
 
 const sharedSeq = shortAnswerCache<number>({ ttlMs: 1_000, maxEntries: 500 });
 
-const defaults: UserHubSocketDeps = {
+export const userHubSocketDefaults: UserHubSocketDeps = {
 	trustedOrigins: trustedSocketOrigins,
 	requireUser: (headers) => requireUser(headers),
 	enabled: userHubEnabled,
@@ -70,7 +70,7 @@ const open = new Map<string, number>();
  */
 export async function handleUserHubSocket(
 	request: Request,
-	deps: UserHubSocketDeps = defaults,
+	deps: UserHubSocketDeps = userHubSocketDefaults,
 ): Promise<Response | null> {
 	if (new URL(request.url).pathname !== USER_HUB_PATH) return null;
 	if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
