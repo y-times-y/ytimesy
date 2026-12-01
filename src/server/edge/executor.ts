@@ -72,11 +72,7 @@ import {
 	shouldRetryStep,
 	stepRetryDelayMs,
 } from "../../domain/turn-interruption";
-import {
-	parseHubNote,
-	settledHubTurnStatus,
-	userHubEnabledFor,
-} from "../../domain/user-hub";
+import { settledHubTurnStatus, userHubEnabledFor } from "../../domain/user-hub";
 import { isWorkspaceHostEdgePath } from "../../domain/workspace-host-protocol";
 import { crewNoteFromItems, crewProjectFor } from "../../domain/y-squared-crew";
 import { BUILD_ID } from "../../lib/build-id";
@@ -220,7 +216,10 @@ import { SqliteCrewScope } from "./crew-scope-store";
 
 export { YSquaredCrew } from "./y-squared-crew";
 
+import { addUserUsage, noteHubTurn } from "../adapters/user-hub-store";
+import { inEdgeScope } from "./edge-database-scope";
 import { registerUserHubNotes } from "./user-hub-notes-binding";
+import { noteCrewThread, runDueCrews } from "./y-squared-crew-service";
 
 // Workers cannot compile WebAssembly from bytes; Wrangler precompiles the
 // code-mode sandbox's module, imported only when a program first runs.
@@ -398,11 +397,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			const userId = this.meterUserId();
 			if (!userId) return;
 			await this.usage.rollup(
-				(delta) =>
-					this.env.USER_HUBS.getByName(
-						userId,
-						durableObjectLocation(),
-					).addUsage(delta),
+				(delta) => inEdgeScope(this.env, () => addUserUsage(userId, delta)),
 				!this.activeTurn(),
 			);
 		} catch (error) {
@@ -696,13 +691,13 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		try {
 			this.background(
 				boundedWait(
-					this.env.USER_HUBS.getByName(scope.userId, durableObjectLocation())
-						.noteTurn({
+					inEdgeScope(this.env, () =>
+						noteHubTurn(scope.userId, {
 							sessionId: scope.sessionId,
 							turnStatus,
 							at: Date.now(),
-						})
-						.catch(warn),
+						}),
+					).catch(warn),
 					BEST_EFFORT_TAIL_MS,
 				),
 			);
@@ -763,11 +758,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				projectId,
 				ySquaredId: crew.ySquaredId,
 			};
-			const send = () =>
-				this.env.Y_SQUARED_CREWS.getByName(
-					projectId,
-					durableObjectLocation(),
-				).noteThread(note);
+			const send = () => noteCrewThread(this.env, note);
 			// A turn end is what Y² wakes for: one more try if the note's request
 			// to the crew failed, so a blip does not lose it.
 			this.background(
@@ -2320,11 +2311,16 @@ const edgeExecutorWorker = {
 						() => console.warn("Codex egress probe failed."),
 					)
 				: undefined;
+		// The Super agent's crews whose wake is due (the old Durable Object
+		// alarms: a retry, a held wake, a heartbeat, a schedule).
+		const crews = runDueCrews(env).catch(() =>
+			console.warn("Due crews could not be run."),
+		);
 		if (
 			process.env.BACKGROUND_EXECUTION_ENABLED !== "1" ||
 			process.env.YTIMESY_BACKGROUND_CRON_ENABLED !== "1"
 		) {
-			await probe;
+			await Promise.all([probe, crews]);
 			return;
 		}
 		const jobs = [
@@ -2432,7 +2428,7 @@ const edgeExecutorWorker = {
 					).catch(() => undefined),
 				);
 			}
-		await Promise.all([...failures, probe, queued, expired]);
+		await Promise.all([...failures, probe, crews, queued, expired]);
 	},
 	async handleFetch(
 		request: Request,
@@ -2467,53 +2463,6 @@ const edgeExecutorWorker = {
 						durableObjectLocation(),
 					).fetch(authenticated),
 				);
-			}
-			// A signed-in tab's hub socket, after the web Worker checked the user.
-			if (route === "user-hub") {
-				const secret = process.env.YTIMESY_REALTIME_SECRET;
-				if (!secret || secret.length < 32)
-					return new Response(null, { status: 503 });
-				if (request.method !== "GET")
-					return new Response(null, { status: 404 });
-				if (!(await verifyDeliveryRequest(secret, request, "")))
-					return new Response(null, { status: 401 });
-				const userId = new URL(request.url).searchParams.get("userId");
-				if (!userId) return new Response(null, { status: 400 });
-				// No signal: it would stay bound to the socket after the handshake.
-				return env.USER_HUBS.getByName(userId, durableObjectLocation()).fetch(
-					new Request(request.url, { headers: request.headers }),
-				);
-			}
-			// The web Worker tells a user's hub what changed (noteUserHub).
-			if (route === "user-note") {
-				const secret = process.env.YTIMESY_REALTIME_SECRET;
-				if (!secret || secret.length < 32)
-					return new Response(null, { status: 503 });
-				if (request.method !== "POST")
-					return new Response(null, { status: 404 });
-				let body: string;
-				try {
-					body = await readBoundedRequestBody(request, 4_000);
-				} catch {
-					return new Response(null, { status: 413 });
-				}
-				if (!(await verifyDeliveryRequest(secret, request, body)))
-					return new Response(null, { status: 401 });
-				let value: unknown;
-				try {
-					value = JSON.parse(body);
-				} catch {
-					return new Response(null, { status: 400 });
-				}
-				const note = parseHubNote(value);
-				if (!note) return new Response(null, { status: 400 });
-				if (!userHubEnabledFor(process.env.YTIMESY_USER_HUB_USERS, note.userId))
-					return new Response(null, { status: 204 });
-				await env.USER_HUBS.getByName(
-					note.userId,
-					durableObjectLocation(),
-				).noteSignals(note.topics);
-				return new Response(null, { status: 204 });
 			}
 			// The web Worker claimed a sent message's turn on its own database
 			// connection (turn-start.ts) and hands it to the chat's loop here.

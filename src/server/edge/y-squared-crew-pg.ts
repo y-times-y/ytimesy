@@ -48,15 +48,36 @@ import {
 	Y_SQUARED_SCHEDULE_LIMIT,
 	type YSquaredSettings,
 } from "../../domain/y-squared-proactive";
+import {
+	type PgQuery,
+	poolQuery,
+	withKeyedTransaction,
+} from "../adapters/pg-transaction";
 
-type Binding = string | number | null;
-/** The part of a Durable Object's SQLite storage the store uses. */
-type CrewSql = {
-	exec<T extends Record<string, Binding>>(
-		query: string,
+type Binding = string | number | boolean | null;
+/**
+ * One project's statements: `:p` is the project id, `?` the next binding.
+ * Rows come back as plain objects (counts are cast to integers in the query).
+ */
+export type CrewSql = <T extends Record<string, unknown>>(
+	query: string,
+	...bindings: Binding[]
+) => Promise<T[]>;
+
+/** Binds a connection's query to one project (`:p` becomes `$1`, each `?` the next). */
+export function bindCrewSql(query: PgQuery, projectId: string): CrewSql {
+	return async <T extends Record<string, unknown>>(
+		text: string,
 		...bindings: Binding[]
-	): { toArray(): T[] };
-};
+	) => {
+		let index = 1;
+		const numbered = text
+			.replace(/:p\b/g, "$1")
+			.replace(/\?/g, () => `$${++index}`);
+		const result = await query(numbered, [projectId, ...bindings]);
+		return result.rows as T[];
+	};
+}
 
 type WakeRow = {
 	pending: number;
@@ -79,6 +100,28 @@ type WakeRow = {
 	timezone: string | null;
 };
 
+/** What a project with no row yet reads as. */
+const NEW_WAKE: WakeRow = {
+	pending: 0,
+	last_wake_at: 0,
+	wakes_this_hour: 0,
+	hour_start: 0,
+	alarm_at: null,
+	user_id: null,
+	y2_session_id: null,
+	reconciled: 0,
+	pruned_at: 0,
+	pending_due_at: null,
+	last_heartbeat_at: 0,
+	wake_failures: 0,
+	proactive_day_start: 0,
+	proactive_today: 0,
+	proactive_hold_until: 0,
+	stall_nudges: 1,
+	model_choice: 1,
+	timezone: null,
+};
+
 type ScheduleRow = {
 	id: string;
 	prompt: string;
@@ -99,126 +142,33 @@ const NO_PROACTIVE: DeliveredProactive = { scheduleIds: [], signals: [] };
 const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * One project's crew: a row per thread (rewritten in place, never one row per
- * turn) and the wake bookkeeping. All time comes in as an argument so the
- * debounce and the hourly cap test with a fake clock.
+ * One project's crew, in Postgres: a row per thread (rewritten in place, never
+ * one row per turn) and the wake bookkeeping. A write runs inside
+ * `crewTransaction`, which holds the project's lock, so these methods behave
+ * as the single-threaded Durable Object did. All time comes in as an argument
+ * so the debounce and the hourly cap test with a fake clock.
  */
-export class SqliteYSquaredCrew {
-	constructor(private readonly sql: CrewSql) {
-		sql.exec(`create table if not exists crew(
-			session_id text primary key, title text not null, state text not null,
-			waiting_on text, pr_url text, last_reply text, updated_at integer not null,
-			created_at integer not null default 0, last_request text,
-			last_active_at integer not null default 0, working_since integer,
-			start_wake_at integer not null default 0)`);
-		// A table an earlier deploy made lacks the newer columns: add them,
-		// once each. Old rows keep working: created is "not recorded" (0) and
-		// the last activity is taken from their last note.
-		const columns = new Set(
-			sql
-				.exec<{ name: string }>("select name from pragma_table_info('crew')")
-				.toArray()
-				.map((column) => column.name),
+export class YSquaredCrewStore {
+	constructor(private readonly sql: CrewSql) {}
+
+	/** Makes the project's wake row (a write holds the lock first). */
+	async ensure() {
+		await this.sql(
+			"insert into ysq_wake_state(project_id) values(:p) on conflict do nothing",
 		);
-		if (!columns.has("created_at"))
-			sql.exec(
-				"alter table crew add column created_at integer not null default 0",
-			);
-		if (!columns.has("last_request"))
-			sql.exec("alter table crew add column last_request text");
-		if (!columns.has("last_active_at")) {
-			sql.exec(
-				"alter table crew add column last_active_at integer not null default 0",
-			);
-			sql.exec("update crew set last_active_at=updated_at");
-		}
-		if (!columns.has("working_since"))
-			sql.exec("alter table crew add column working_since integer");
-		// The person's last direct message to the thread, kept until Y² sends into it.
-		if (!columns.has("person_msg"))
-			sql.exec("alter table crew add column person_msg text");
-		if (!columns.has("person_msg_at"))
-			sql.exec(
-				"alter table crew add column person_msg_at integer not null default 0",
-			);
-		if (!columns.has("start_wake_at"))
-			sql.exec(
-				"alter table crew add column start_wake_at integer not null default 0",
-			);
-		// Stall signals: a moving average of this thread's turn durations, the
-		// working run already nudged, the waiting reminders already sent, and
-		// the last real progress its running turn showed (checked in Postgres
-		// when a stall comes due; 0: not checked this run).
-		for (const column of [
-			"typical_work_ms",
-			"stall_nudged_for",
-			"reminded_at",
-			"remind_n",
-			"progress_at",
-		])
-			if (!columns.has(column))
-				sql.exec(
-					`alter table crew add column ${column} integer not null default 0`,
-				);
-		sql.exec(`create table if not exists wake_state(
-			id integer primary key check(id=1), last_wake_at integer not null default 0,
-			wakes_this_hour integer not null default 0, hour_start integer not null default 0,
-			pending integer not null default 0, alarm_at integer, user_id text,
-			y2_session_id text, reconciled integer not null default 0,
-			pruned_at integer not null default 0)`);
-		sql.exec("insert or ignore into wake_state(id) values(1)");
-		const wakeColumns = new Set(
-			sql
-				.exec<{ name: string }>(
-					"select name from pragma_table_info('wake_state')",
-				)
-				.toArray()
-				.map((column) => column.name),
-		);
-		if (!wakeColumns.has("pending_due_at"))
-			sql.exec("alter table wake_state add column pending_due_at integer");
-		if (!wakeColumns.has("last_heartbeat_at"))
-			sql.exec(
-				"alter table wake_state add column last_heartbeat_at integer not null default 0",
-			);
-		if (!wakeColumns.has("wake_failures"))
-			sql.exec(
-				"alter table wake_state add column wake_failures integer not null default 0",
-			);
-		for (const [column, type] of [
-			["proactive_day_start", "integer not null default 0"],
-			["proactive_today", "integer not null default 0"],
-			["proactive_hold_until", "integer not null default 0"],
-			["stall_nudges", "integer not null default 1"],
-			["model_choice", "integer not null default 1"],
-			["timezone", "text"],
-		] as const)
-			if (!wakeColumns.has(column))
-				sql.exec(`alter table wake_state add column ${column} ${type}`);
-		// The person's scheduled check-ins (at most 10 active).
-		sql.exec(`create table if not exists schedules(
-			id text primary key, prompt text not null, spec text not null, tz text not null,
-			status text not null, next_due_at integer, last_run_at integer, created_at integer not null)`);
-		// What changed since Y²'s last wake (told in the next wake's message),
-		// and the sends Y² itself made (so its threads' starts are not "the person's").
-		sql.exec(`create table if not exists wake_events(
-			id integer primary key autoincrement, kind text not null,
-			session_id text not null, title text not null, detail text, at integer not null)`);
-		sql.exec(`create table if not exists y2_sent(
-			id integer primary key autoincrement, session_id text not null, at integer not null)`);
-		// A thread's "waiting on the person" told ahead of its settle note.
-		sql.exec(`create table if not exists waiting_hint(
-			session_id text primary key, waiting_on text not null, at integer not null)`);
 	}
 
-	private wakeRow() {
-		return this.sql
-			.exec<WakeRow>("select * from wake_state where id=1")
-			.toArray()[0] as WakeRow;
+	private async wakeRow(): Promise<WakeRow> {
+		const row = (
+			await this.sql<WakeRow>(
+				"select * from ysq_wake_state where project_id=:p",
+			)
+		)[0];
+		return row ?? NEW_WAKE;
 	}
 
-	wakeState(): WakeState {
-		const row = this.wakeRow();
+	async wakeState(): Promise<WakeState> {
+		const row = await this.wakeRow();
 		return {
 			pending: row.pending === 1,
 			lastWakeAt: row.last_wake_at,
@@ -228,10 +178,15 @@ export class SqliteYSquaredCrew {
 		};
 	}
 
-	private saveWake(state: WakeState) {
-		this.sql.exec(
-			`update wake_state set pending=?,last_wake_at=?,wakes_this_hour=?,
-			 hour_start=?,alarm_at=? where id=1`,
+	/** The time the crew next needs to run, null when nothing is armed. */
+	async alarmAt(): Promise<number | null> {
+		return (await this.wakeRow()).alarm_at;
+	}
+
+	private async saveWake(state: WakeState) {
+		await this.sql(
+			`update ysq_wake_state set pending=?,last_wake_at=?,wakes_this_hour=?,
+			 hour_start=?,alarm_at=? where project_id=:p`,
 			state.pending ? 1 : 0,
 			state.lastWakeAt,
 			state.wakesThisHour,
@@ -240,9 +195,16 @@ export class SqliteYSquaredCrew {
 		);
 	}
 
+	private async setWake(set: string, ...bindings: Binding[]) {
+		await this.sql(
+			`update ysq_wake_state set ${set} where project_id=:p`,
+			...bindings,
+		);
+	}
+
 	/** Who an alarm's wake goes to. */
-	target() {
-		const row = this.wakeRow();
+	async target() {
+		const row = await this.wakeRow();
 		return row.user_id && row.y2_session_id
 			? { userId: row.user_id, sessionId: row.y2_session_id }
 			: null;
@@ -254,16 +216,16 @@ export class SqliteYSquaredCrew {
 	 * written. Any other note for the thread retires the hint (a new turn or
 	 * a failure means the card no longer holds), so it never outlives its turn.
 	 */
-	private withWaitingHint(note: CrewNote, now: number): CrewNote {
-		const hint = this.sql
-			.exec<{ waiting_on: string; at: number }>(
-				"select waiting_on,at from waiting_hint where session_id=?",
+	private async withWaitingHint(note: CrewNote, now: number) {
+		const hint = (
+			await this.sql<{ waiting_on: string; at: number }>(
+				"select waiting_on,at from ysq_waiting_hint where project_id=:p and session_id=?",
 				note.sessionId,
 			)
-			.toArray()[0];
+		)[0];
 		if (!hint) return note;
-		this.sql.exec(
-			"delete from waiting_hint where session_id=?",
+		await this.sql(
+			"delete from ysq_waiting_hint where project_id=:p and session_id=?",
 			note.sessionId,
 		);
 		if (
@@ -271,7 +233,7 @@ export class SqliteYSquaredCrew {
 			!note.waitingOn &&
 			now - hint.at <= CREW_WAITING_HINT_TTL_MS
 		)
-			return { ...note, state: "waiting", waitingOn: hint.waiting_on };
+			return { ...note, state: "waiting" as const, waitingOn: hint.waiting_on };
 		return note;
 	}
 
@@ -281,11 +243,14 @@ export class SqliteYSquaredCrew {
 	 * the settle note already wrote as finished becomes waiting now. Y²'s own
 	 * chat is never recorded.
 	 */
-	noteWaiting(hint: CrewWaitingHint, now: number): { alarmAt: number | null } {
+	async noteWaiting(
+		hint: CrewWaitingHint,
+		now: number,
+	): Promise<{ alarmAt: number | null }> {
 		if (hint.ySquaredId && hint.sessionId === hint.ySquaredId)
 			return { alarmAt: null };
-		const existing = this.sql
-			.exec<{
+		const existing = (
+			await this.sql<{
 				title: string;
 				state: string;
 				waiting_on: string | null;
@@ -294,10 +259,10 @@ export class SqliteYSquaredCrew {
 				last_request: string | null;
 				updated_at: number;
 			}>(
-				"select title,state,waiting_on,pr_url,last_reply,last_request,updated_at from crew where session_id=?",
+				"select title,state,waiting_on,pr_url,last_reply,last_request,updated_at from ysq_crew where project_id=:p and session_id=?",
 				hint.sessionId,
 			)
-			.toArray()[0];
+		)[0];
 		// Already settled as finished within the hint's life: upgrade it now.
 		if (
 			existing?.state === "finished" &&
@@ -320,9 +285,9 @@ export class SqliteYSquaredCrew {
 				now,
 			);
 		if (existing && existing.state !== "working") return { alarmAt: null };
-		this.sql.exec(
-			`insert into waiting_hint(session_id,waiting_on,at) values(?,?,?)
-			 on conflict(session_id) do update set waiting_on=excluded.waiting_on,at=excluded.at`,
+		await this.sql(
+			`insert into ysq_waiting_hint(project_id,session_id,waiting_on,at) values(:p,?,?,?)
+			 on conflict(project_id,session_id) do update set waiting_on=excluded.waiting_on,at=excluded.at`,
 			hint.sessionId,
 			hint.waitingOn,
 			now,
@@ -332,15 +297,18 @@ export class SqliteYSquaredCrew {
 
 	/**
 	 * Records one thread's state: one upsert, skipped entirely when nothing
-	 * changed. Returns the time to set the wake alarm for (null: none to set).
+	 * changed. Returns the time the crew now needs to run (null: none to set).
 	 * Y²'s own chat is never recorded and never wakes.
 	 */
-	noteThread(note: CrewNote, now: number): { alarmAt: number | null } {
-		if (note.ySquaredId && note.sessionId === note.ySquaredId)
+	async noteThread(
+		rawNote: CrewNote,
+		now: number,
+	): Promise<{ alarmAt: number | null }> {
+		if (rawNote.ySquaredId && rawNote.sessionId === rawNote.ySquaredId)
 			return { alarmAt: null };
-		note = this.withWaitingHint(note, now);
-		const existing = this.sql
-			.exec<{
+		const note = await this.withWaitingHint(rawNote, now);
+		const existing = (
+			await this.sql<{
 				title: string;
 				state: string;
 				waiting_on: string | null;
@@ -351,10 +319,10 @@ export class SqliteYSquaredCrew {
 				working_since: number | null;
 				typical_work_ms: number;
 			}>(
-				"select title,state,waiting_on,pr_url,last_reply,last_request,start_wake_at,working_since,typical_work_ms from crew where session_id=?",
+				"select title,state,waiting_on,pr_url,last_reply,last_request,start_wake_at,working_since,typical_work_ms from ysq_crew where project_id=:p and session_id=?",
 				note.sessionId,
 			)
-			.toArray()[0];
+		)[0];
 		// A row never stays untitled while its note or its request names it.
 		const title = existing?.title || note.title || crewTitle(note.lastRequest);
 		const reply = note.lastReply?.slice(0, CREW_REPLY_LIMIT) ?? null;
@@ -373,19 +341,19 @@ export class SqliteYSquaredCrew {
 			(!request || existing.last_request === request) &&
 			existing.title === title;
 		if (!unchanged) {
-			this.sql.exec(
-				`insert into crew(session_id,title,state,waiting_on,pr_url,last_reply,updated_at,
+			await this.sql(
+				`insert into ysq_crew(project_id,session_id,title,state,waiting_on,pr_url,last_reply,updated_at,
 				 created_at,last_request,last_active_at,working_since)
-				 values(?,?,?,?,?,?,?,?,?,?,?)
-				 on conflict(session_id) do update set title=excluded.title,state=excluded.state,
+				 values(:p,?,?,?,?,?,?,?,?,?,?,?)
+				 on conflict(project_id,session_id) do update set title=excluded.title,state=excluded.state,
 				 waiting_on=excluded.waiting_on,pr_url=excluded.pr_url,
-				 last_reply=coalesce(excluded.last_reply,crew.last_reply),
-				 last_request=coalesce(excluded.last_request,crew.last_request),
+				 last_reply=coalesce(excluded.last_reply,ysq_crew.last_reply),
+				 last_request=coalesce(excluded.last_request,ysq_crew.last_request),
 				 updated_at=excluded.updated_at,last_active_at=excluded.last_active_at,
 				 reminded_at=0,remind_n=0,
-				 progress_at=case when excluded.state='working' and crew.state='working' then crew.progress_at else 0 end,
+				 progress_at=case when excluded.state='working' and ysq_crew.state='working' then ysq_crew.progress_at else 0 end,
 				 working_since=case when excluded.state='working'
-				  then coalesce(case when crew.state='working' then crew.working_since end,excluded.working_since)
+				  then coalesce(case when ysq_crew.state='working' then ysq_crew.working_since end,excluded.working_since)
 				  else null end`,
 				note.sessionId,
 				title,
@@ -407,15 +375,15 @@ export class SqliteYSquaredCrew {
 			existing.working_since &&
 			note.state !== "working"
 		)
-			this.sql.exec(
-				"update crew set typical_work_ms=? where session_id=?",
+			await this.sql(
+				"update ysq_crew set typical_work_ms=? where project_id=:p and session_id=?",
 				nextTypicalWorkMs(
 					existing.typical_work_ms,
 					now - existing.working_since,
 				),
 				note.sessionId,
 			);
-		const wake = this.wakeRow();
+		const wake = await this.wakeRow();
 		const stale =
 			wake.user_id !== note.userId ||
 			wake.y2_session_id !== (note.ySquaredId ?? wake.y2_session_id);
@@ -425,25 +393,25 @@ export class SqliteYSquaredCrew {
 		// minutes per thread. Its own sends were marked before they were made.
 		let startedWake = false;
 		if (note.state === "working" && existing?.state !== "working") {
-			const byY2 = this.takeY2Sent(note.sessionId, !existing, now);
+			const byY2 = await this.takeY2Sent(note.sessionId, !existing, now);
 			if (!byY2 && request) {
 				if (!request.startsWith('From thread "'))
-					this.sql.exec(
-						"update crew set person_msg=?,person_msg_at=? where session_id=?",
+					await this.sql(
+						"update ysq_crew set person_msg=?,person_msg_at=? where project_id=:p and session_id=?",
 						request.slice(0, PERSON_MESSAGE_KEEP),
 						now,
 						note.sessionId,
 					);
 				startedWake =
 					now - (existing?.start_wake_at ?? 0) >= CREW_STARTED_WAKE_EVERY_MS;
-				this.addEvent(
+				await this.addEvent(
 					{ kind: startedWake ? "started" : "direct", title, detail: request },
 					note.sessionId,
 					now,
 				);
 				if (startedWake)
-					this.sql.exec(
-						"update crew set start_wake_at=? where session_id=?",
+					await this.sql(
+						"update ysq_crew set start_wake_at=? where project_id=:p and session_id=?",
 						now,
 						note.sessionId,
 					);
@@ -451,7 +419,7 @@ export class SqliteYSquaredCrew {
 		}
 		const settled = !unchanged && crewNoteMatters(note.state);
 		if (settled)
-			this.addEvent(
+			await this.addEvent(
 				{
 					kind: note.state,
 					title,
@@ -481,8 +449,8 @@ export class SqliteYSquaredCrew {
 			);
 		const matters = settled || startedWake;
 		if (stale || matters) {
-			this.sql.exec(
-				"update wake_state set user_id=?,y2_session_id=coalesce(?,y2_session_id) where id=1",
+			await this.setWake(
+				"user_id=?,y2_session_id=coalesce(?,y2_session_id)",
 				note.userId,
 				note.ySquaredId,
 			);
@@ -493,35 +461,35 @@ export class SqliteYSquaredCrew {
 				now,
 				crewWakeDelayMs(settled ? note.state : "started"),
 			);
-			this.sql.exec(
-				"update wake_state set pending=1,pending_due_at=? where id=1",
+			await this.setWake(
+				"pending=1,pending_due_at=?",
 				wake.pending === 1 && wake.pending_due_at !== null
 					? Math.min(wake.pending_due_at, due)
 					: due,
 			);
 		}
-		const alarmAt = hasY2 ? this.rearm(now) : null;
-		if (now - wake.pruned_at >= PRUNE_EVERY_MS) this.prune(now);
+		const alarmAt = hasY2 ? await this.rearm(now) : null;
+		if (now - wake.pruned_at >= PRUNE_EVERY_MS) await this.prune(now);
 		return { alarmAt };
 	}
 
 	/** Remembers a change for the next wake's message (a thread's latest of each kind). */
-	private addEvent(event: CrewWakeEvent, sessionId: string, now: number) {
-		this.sql.exec(
-			"delete from wake_events where session_id=? and kind=?",
+	private async addEvent(event: CrewWakeEvent, sessionId: string, now: number) {
+		await this.sql(
+			"delete from ysq_wake_event where project_id=:p and session_id=? and kind=?",
 			sessionId,
 			event.kind,
 		);
-		this.sql.exec(
-			"insert into wake_events(kind,session_id,title,detail,at) values(?,?,?,?,?)",
+		await this.sql(
+			"insert into ysq_wake_event(project_id,kind,session_id,title,detail,at) values(:p,?,?,?,?,?)",
 			event.kind,
 			sessionId,
 			event.title,
 			event.detail,
 			now,
 		);
-		this.sql.exec(
-			"delete from wake_events where id <= (select max(id) from wake_events) - ?",
+		await this.sql(
+			"delete from ysq_wake_event where project_id=:p and id <= (select max(id) from ysq_wake_event where project_id=:p) - ?",
 			CREW_EVENT_LIMIT,
 		);
 	}
@@ -531,48 +499,59 @@ export class SqliteYSquaredCrew {
 	 * with null), so that thread's turn start is not taken for the person's.
 	 * Made before the send, so it is always there when the start note comes.
 	 */
-	noteY2Sent(sessionId: string | null, now: number) {
+	async noteY2Sent(sessionId: string | null, now: number) {
 		// Y² speaking to the thread closes the person's earlier message.
 		if (sessionId)
-			this.sql.exec(
-				"update crew set person_msg=null,person_msg_at=0 where session_id=?",
+			await this.sql(
+				"update ysq_crew set person_msg=null,person_msg_at=0 where project_id=:p and session_id=?",
 				sessionId,
 			);
-		this.sql.exec(
-			"insert into y2_sent(session_id,at) values(?,?)",
+		await this.sql(
+			"insert into ysq_y2_sent(project_id,session_id,at) values(:p,?,?)",
 			sessionId ?? "",
 			now,
 		);
-		this.sql.exec("delete from y2_sent where at<?", now - CREW_Y2_SENT_TTL_MS);
+		await this.sql(
+			"delete from ysq_y2_sent where project_id=:p and at<?",
+			now - CREW_Y2_SENT_TTL_MS,
+		);
 	}
 
-	private takeY2Sent(sessionId: string, isNew: boolean, now: number) {
-		this.sql.exec("delete from y2_sent where at<?", now - CREW_Y2_SENT_TTL_MS);
-		const find = (id: string) =>
-			this.sql
-				.exec<{ id: number }>(
-					"select id from y2_sent where session_id=? order by id limit 1",
+	private async takeY2Sent(sessionId: string, isNew: boolean, now: number) {
+		await this.sql(
+			"delete from ysq_y2_sent where project_id=:p and at<?",
+			now - CREW_Y2_SENT_TTL_MS,
+		);
+		const find = async (id: string) =>
+			(
+				await this.sql<{ id: number }>(
+					"select id from ysq_y2_sent where project_id=:p and session_id=? order by id limit 1",
 					id,
 				)
-				.toArray()[0];
-		const mark = find(sessionId) ?? (isNew ? find("") : undefined);
+			)[0];
+		const mark =
+			(await find(sessionId)) ?? (isNew ? await find("") : undefined);
 		if (!mark) return false;
-		this.sql.exec("delete from y2_sent where id=?", mark.id);
+		await this.sql(
+			"delete from ysq_y2_sent where project_id=:p and id=?",
+			mark.id,
+		);
 		return true;
 	}
 
-	private workingRows(now: number) {
-		return this.sql
-			.exec<{ title: string; working_since: number }>(
-				"select title,working_since from crew where state='working' and working_since is not null order by working_since",
+	private async workingRows(now: number) {
+		return (
+			await this.sql<{ title: string; working_since: number }>(
+				"select title,working_since from ysq_crew where project_id=:p and state='working' and working_since is not null order by working_since",
 			)
-			.toArray()
-			.filter((row) => row.working_since <= now);
+		).filter((row) => row.working_since <= now);
 	}
 
-	private heartbeatDue(now: number, wake: WakeRow) {
+	private async heartbeatDue(now: number, wake: WakeRow) {
 		return heartbeatDueAt({
-			workingSince: this.workingRows(now).map((row) => row.working_since),
+			workingSince: (await this.workingRows(now)).map(
+				(row) => row.working_since,
+			),
 			lastWakeAt: wake.last_wake_at,
 			lastHeartbeatAt: wake.last_heartbeat_at,
 			now,
@@ -581,43 +560,44 @@ export class SqliteYSquaredCrew {
 
 	/**
 	 * The one alarm: the pending wake's due time or the next heartbeat,
-	 * whichever is sooner. Returns the time to set it for, null when none is
-	 * needed (nothing pending, nothing working) or one as early is set.
+	 * whichever is sooner. Stored in the wake row; returns the time it was set
+	 * for, null when none is needed (nothing pending, nothing working) or one
+	 * as early is set.
 	 */
-	private rearm(now: number, skipProactive = false): number | null {
-		const wake = this.wakeRow();
+	private async rearm(now: number, skipProactive = false) {
+		const wake = await this.wakeRow();
 		const due = [
 			wake.pending === 1 ? wake.pending_due_at : null,
-			this.heartbeatDue(now, wake),
-			...(skipProactive ? [] : this.proactiveDueTimes(now, wake)),
+			await this.heartbeatDue(now, wake),
+			...(skipProactive ? [] : await this.proactiveDueTimes(now, wake)),
 		].filter((at): at is number => at !== null);
 		if (!due.length) return null;
 		const at = Math.min(...due);
 		if (wake.alarm_at !== null && wake.alarm_at <= at) return null;
-		this.sql.exec("update wake_state set alarm_at=? where id=1", at);
+		await this.setWake("alarm_at=?", at);
 		return at;
 	}
 
 	/** The alarm slot's proactive candidates: the earliest active schedule and the earliest stall signal (never before a failed send's hold). */
-	private proactiveDueTimes(now: number, wake: WakeRow): number[] {
+	private async proactiveDueTimes(now: number, wake: WakeRow) {
 		const times: number[] = [];
-		const schedule = this.sql
-			.exec<{ at: number | null }>(
-				"select min(next_due_at) as at from schedules where status='active'",
+		const schedule = (
+			await this.sql<{ at: number | null }>(
+				"select min(next_due_at) as at from ysq_schedule where project_id=:p and status='active'",
 			)
-			.toArray()[0]?.at;
+		)[0]?.at;
 		if (schedule !== null && schedule !== undefined) times.push(schedule);
 		if (wake.stall_nudges === 1)
-			for (const row of this.stallRows()) {
+			for (const row of await this.stallRows()) {
 				const at = stallDueAt(row, now);
 				if (at !== null) times.push(at);
 			}
 		return times.map((at) => Math.max(at, wake.proactive_hold_until));
 	}
 
-	private stallRows(): StallRow[] {
-		return this.sql
-			.exec<{
+	private async stallRows(): Promise<StallRow[]> {
+		return (
+			await this.sql<{
 				session_id: string;
 				title: string;
 				state: string;
@@ -629,21 +609,20 @@ export class SqliteYSquaredCrew {
 				remind_n: number;
 				progress_at: number;
 			}>(
-				"select session_id,title,state,working_since,updated_at,typical_work_ms,stall_nudged_for,reminded_at,remind_n,progress_at from crew where state in ('working','waiting','failed')",
+				"select session_id,title,state,working_since,updated_at,typical_work_ms,stall_nudged_for,reminded_at,remind_n,progress_at from ysq_crew where project_id=:p and state in ('working','waiting','failed')",
 			)
-			.toArray()
-			.map((row) => ({
-				sessionId: row.session_id,
-				title: row.title,
-				state: row.state as StallRow["state"],
-				workingSince: row.working_since,
-				updatedAt: row.updated_at,
-				typicalWorkMs: row.typical_work_ms,
-				stallNudgedFor: row.stall_nudged_for,
-				remindedAt: row.reminded_at,
-				remindCount: row.remind_n,
-				progressAt: row.progress_at,
-			}));
+		).map((row) => ({
+			sessionId: row.session_id,
+			title: row.title,
+			state: row.state as StallRow["state"],
+			workingSince: row.working_since,
+			updatedAt: row.updated_at,
+			typicalWorkMs: row.typical_work_ms,
+			stallNudgedFor: row.stall_nudged_for,
+			remindedAt: row.reminded_at,
+			remindCount: row.remind_n,
+			progressAt: row.progress_at,
+		}));
 	}
 
 	/**
@@ -653,9 +632,9 @@ export class SqliteYSquaredCrew {
 	 * stuck). Rows past the 6-hour mark are included: those never get a signal,
 	 * and the check settles the ones whose settle note was lost.
 	 */
-	progressChecks(now: number, limit = 20): string[] {
-		if (this.wakeRow().stall_nudges !== 1) return [];
-		return this.stallRows()
+	async progressChecks(now: number, limit = 20): Promise<string[]> {
+		if ((await this.wakeRow()).stall_nudges !== 1) return [];
+		return (await this.stallRows())
 			.filter(
 				(row) =>
 					row.state === "working" &&
@@ -676,7 +655,7 @@ export class SqliteYSquaredCrew {
 	 * that no longer exists is dropped. Runs at the alarm, before `takeWake`,
 	 * which then decides the signals and the next alarm from these rows.
 	 */
-	applyProgress(
+	async applyProgress(
 		checked: readonly string[],
 		facts: readonly {
 			readonly sessionId: string;
@@ -686,13 +665,16 @@ export class SqliteYSquaredCrew {
 			readonly turnStatus: string | null;
 		}[],
 		now: number,
-	): void {
+	): Promise<void> {
 		const bySession = new Map(facts.map((fact) => [fact.sessionId, fact]));
-		const wake = this.wakeRow();
+		const wake = await this.wakeRow();
 		for (const sessionId of checked) {
 			const fact = bySession.get(sessionId);
 			if (!fact) {
-				this.sql.exec("delete from crew where session_id=?", sessionId);
+				await this.sql(
+					"delete from ysq_crew where project_id=:p and session_id=?",
+					sessionId,
+				);
 				continue;
 			}
 			// Running (or a turn this crew cannot see, such as a chat the
@@ -702,16 +684,16 @@ export class SqliteYSquaredCrew {
 					fact.queued || fact.progressAt === null
 						? now
 						: Math.min(now, fact.progressAt);
-				this.sql.exec(
-					"update crew set progress_at=max(progress_at,?) where session_id=? and state='working'",
+				await this.sql(
+					"update ysq_crew set progress_at=greatest(progress_at,?::double precision) where project_id=:p and session_id=? and state='working'",
 					at,
 					sessionId,
 				);
 				continue;
 			}
-			const row = this.thread(sessionId);
+			const row = await this.thread(sessionId);
 			if (row?.state !== "working" || !wake.user_id) continue;
-			this.noteThread(
+			await this.noteThread(
 				{
 					sessionId,
 					title: row.title,
@@ -735,8 +717,8 @@ export class SqliteYSquaredCrew {
 
 	// ------------------------------------------------------------- settings
 
-	settings(): YSquaredSettings {
-		const row = this.wakeRow();
+	async settings(): Promise<YSquaredSettings> {
+		const row = await this.wakeRow();
 		return {
 			stallNudges: row.stall_nudges === 1,
 			modelChoice: row.model_choice !== 0,
@@ -744,23 +726,14 @@ export class SqliteYSquaredCrew {
 		};
 	}
 
-	saveSettings(patch: Partial<YSquaredSettings>, now: number) {
+	async saveSettings(patch: Partial<YSquaredSettings>, now: number) {
 		if (patch.stallNudges !== undefined)
-			this.sql.exec(
-				"update wake_state set stall_nudges=? where id=1",
-				patch.stallNudges ? 1 : 0,
-			);
+			await this.setWake("stall_nudges=?", patch.stallNudges ? 1 : 0);
 		if (patch.modelChoice !== undefined)
-			this.sql.exec(
-				"update wake_state set model_choice=? where id=1",
-				patch.modelChoice ? 1 : 0,
-			);
+			await this.setWake("model_choice=?", patch.modelChoice ? 1 : 0);
 		if (patch.timezone !== undefined)
-			this.sql.exec(
-				"update wake_state set timezone=? where id=1",
-				patch.timezone,
-			);
-		return { settings: this.settings(), alarmAt: this.rearm(now) };
+			await this.setWake("timezone=?", patch.timezone);
+		return { settings: await this.settings(), alarmAt: await this.rearm(now) };
 	}
 
 	// ------------------------------------------------------------ schedules
@@ -778,21 +751,20 @@ export class SqliteYSquaredCrew {
 	}
 
 	/** The active schedules, soonest first. */
-	schedules(): ScheduleView[] {
-		return this.sql
-			.exec<ScheduleRow>(
-				"select * from schedules where status='active' order by next_due_at",
+	async schedules(): Promise<ScheduleView[]> {
+		return (
+			await this.sql<ScheduleRow>(
+				"select * from ysq_schedule where project_id=:p and status='active' order by next_due_at",
 			)
-			.toArray()
-			.map((row) => this.scheduleView(row));
+		).map((row) => this.scheduleView(row));
 	}
 
 	/** Proactive status for the settings and the schedule tool. */
-	proactiveStatus(now: number) {
-		const row = this.wakeRow();
+	async proactiveStatus(now: number) {
+		const row = await this.wakeRow();
 		return {
-			settings: this.settings(),
-			schedules: this.schedules(),
+			settings: await this.settings(),
+			schedules: await this.schedules(),
 			proactiveToday:
 				now - row.proactive_day_start >= Y_SQUARED_DAY_MS
 					? 0
@@ -801,27 +773,28 @@ export class SqliteYSquaredCrew {
 		};
 	}
 
-	createSchedule(
+	async createSchedule(
 		draft: ScheduleDraft,
 		target: { userId: string; ySquaredId: string },
 		now: number,
-	):
+	): Promise<
 		| { ok: true; schedule: ScheduleView; alarmAt: number | null }
-		| { ok: false; error: string } {
-		const active = this.sql
-			.exec<{ n: number }>(
-				"select count(*) as n from schedules where status='active'",
+		| { ok: false; error: string }
+	> {
+		const active = (
+			await this.sql<{ n: number }>(
+				"select count(*)::int as n from ysq_schedule where project_id=:p and status='active'",
 			)
-			.toArray()[0]?.n;
+		)[0]?.n;
 		if ((active ?? 0) >= Y_SQUARED_SCHEDULE_LIMIT)
 			return {
 				ok: false,
 				error: `This project already has ${Y_SQUARED_SCHEDULE_LIMIT} active schedules. Cancel one first.`,
 			};
 		const id = crypto.randomUUID().slice(0, 8);
-		this.sql.exec(
-			`insert into schedules(id,prompt,spec,tz,status,next_due_at,created_at)
-			 values(?,?,?,?,'active',?,?)`,
+		await this.sql(
+			`insert into ysq_schedule(project_id,id,prompt,spec,tz,status,next_due_at,created_at)
+			 values(:p,?,?,?,?,'active',?,?)`,
 			id,
 			draft.prompt,
 			JSON.stringify(draft.spec),
@@ -830,78 +803,84 @@ export class SqliteYSquaredCrew {
 			now,
 		);
 		// Who the wake goes to: the schedule is made inside Y²'s own turn.
-		this.sql.exec(
-			"update wake_state set user_id=?,y2_session_id=? where id=1",
+		await this.setWake(
+			"user_id=?,y2_session_id=?",
 			target.userId,
 			target.ySquaredId,
 		);
-		const created = this.sql
-			.exec<ScheduleRow>("select * from schedules where id=?", id)
-			.toArray()[0] as ScheduleRow;
+		const created = (
+			await this.sql<ScheduleRow>(
+				"select * from ysq_schedule where project_id=:p and id=?",
+				id,
+			)
+		)[0] as ScheduleRow;
 		return {
 			ok: true,
 			schedule: this.scheduleView(created),
-			alarmAt: this.rearm(now),
+			alarmAt: await this.rearm(now),
 		};
 	}
 
-	cancelSchedule(id: string) {
-		const before = this.sql
-			.exec<{ n: number }>(
-				"select count(*) as n from schedules where id=? and status='active'",
+	async cancelSchedule(id: string) {
+		const before = (
+			await this.sql<{ n: number }>(
+				"select count(*)::int as n from ysq_schedule where project_id=:p and id=? and status='active'",
 				id,
 			)
-			.toArray()[0]?.n;
-		this.sql.exec(
-			"update schedules set status='cancelled',next_due_at=null where id=? and status='active'",
+		)[0]?.n;
+		await this.sql(
+			"update ysq_schedule set status='cancelled',next_due_at=null where project_id=:p and id=? and status='active'",
 			id,
 		);
 		return (before ?? 0) > 0;
 	}
 
 	/** One-time check-ins long overdue (the project was unreachable) are dropped, not fired late. */
-	private settleMissed(now: number) {
-		this.sql.exec(
-			"update schedules set status='missed' where status='active' and next_due_at is not null and next_due_at<? and spec=?",
+	private async settleMissed(now: number) {
+		await this.sql(
+			"update ysq_schedule set status='missed' where project_id=:p and status='active' and next_due_at is not null and next_due_at<? and spec=?",
 			now - Y_SQUARED_ONCE_MISSED_AFTER_MS,
 			JSON.stringify({ kind: "once" }),
 		);
 	}
 
 	/** Due schedules and stall signals; empty while a failed send holds them back. */
-	private dueProactive(now: number, wake: WakeRow) {
+	private async dueProactive(now: number, wake: WakeRow) {
 		if (now < wake.proactive_hold_until)
 			return { schedules: [] as ScheduleRow[], signals: [] as StallSignal[] };
 		return {
-			schedules: this.sql
-				.exec<ScheduleRow>(
-					"select * from schedules where status='active' and next_due_at<=? order by next_due_at",
-					now,
-				)
-				.toArray(),
+			schedules: await this.sql<ScheduleRow>(
+				"select * from ysq_schedule where project_id=:p and status='active' and next_due_at<=? order by next_due_at",
+				now,
+			),
 			signals:
-				wake.stall_nudges === 1 ? stallSignals(this.stallRows(), now) : [],
+				wake.stall_nudges === 1
+					? stallSignals(await this.stallRows(), now)
+					: [],
 		};
 	}
 
 	/** A wake carrying these went out (or was skipped by the daily cap): they are not due again. */
-	private consumeProactive(items: DeliveredProactive, now: number) {
+	private async consumeProactive(items: DeliveredProactive, now: number) {
 		for (const id of items.scheduleIds) {
-			const row = this.sql
-				.exec<ScheduleRow>("select * from schedules where id=?", id)
-				.toArray()[0];
+			const row = (
+				await this.sql<ScheduleRow>(
+					"select * from ysq_schedule where project_id=:p and id=?",
+					id,
+				)
+			)[0];
 			if (row?.status !== "active") continue;
 			const spec = JSON.parse(row.spec) as ScheduleSpec;
 			const next = nextDueAt(spec, row.tz, now);
 			if (next === null)
-				this.sql.exec(
-					"update schedules set status='done',next_due_at=null,last_run_at=? where id=?",
+				await this.sql(
+					"update ysq_schedule set status='done',next_due_at=null,last_run_at=? where project_id=:p and id=?",
 					now,
 					id,
 				);
 			else
-				this.sql.exec(
-					"update schedules set next_due_at=?,last_run_at=? where id=?",
+				await this.sql(
+					"update ysq_schedule set next_due_at=?,last_run_at=? where project_id=:p and id=?",
 					next,
 					now,
 					id,
@@ -909,74 +888,60 @@ export class SqliteYSquaredCrew {
 		}
 		for (const signal of items.signals)
 			if (signal.kind === "stalled")
-				this.sql.exec(
-					"update crew set stall_nudged_for=? where session_id=?",
+				await this.sql(
+					"update ysq_crew set stall_nudged_for=? where project_id=:p and session_id=?",
 					signal.workingSince,
 					signal.sessionId,
 				);
 			else
-				this.sql.exec(
-					"update crew set reminded_at=?,remind_n=remind_n+1 where session_id=?",
+				await this.sql(
+					"update ysq_crew set reminded_at=?,remind_n=remind_n+1 where project_id=:p and session_id=?",
 					now,
 					signal.sessionId,
 				);
 	}
 
 	/** Drops threads untouched for 30 days. */
-	prune(now: number) {
-		this.sql.exec(
-			"delete from schedules where status<>'active' and coalesce(last_run_at,created_at)<?",
+	async prune(now: number) {
+		await this.sql(
+			"delete from ysq_schedule where project_id=:p and status<>'active' and coalesce(last_run_at,created_at)<?",
 			now - Y_SQUARED_SCHEDULE_KEEP_MS,
 		);
-		this.sql.exec(
-			"delete from crew where updated_at<?",
+		await this.sql(
+			"delete from ysq_crew where project_id=:p and updated_at<?",
 			now - CREW_RETENTION_MS,
 		);
-		this.sql.exec(
-			"delete from waiting_hint where at<?",
+		await this.sql(
+			"delete from ysq_waiting_hint where project_id=:p and at<?",
 			now - CREW_WAITING_HINT_TTL_MS,
 		);
-		this.sql.exec("update wake_state set pruned_at=? where id=1", now);
+		await this.setWake("pruned_at=?", now);
 	}
 
 	/** Threads that need the person first (waiting, failed), then working, then the rest, newest first. */
-	list(limit = Y_SQUARED_THREAD_LIMIT): {
+	async list(limit = Y_SQUARED_THREAD_LIMIT): Promise<{
 		reconciled: boolean;
 		rows: CrewRow[];
-	} {
-		const rows = this.sql
-			.exec<{
-				session_id: string;
-				title: string;
-				state: string;
-				waiting_on: string | null;
-				pr_url: string | null;
-				last_reply: string | null;
-				last_request: string | null;
-				updated_at: number;
-				created_at: number;
-				last_active_at: number;
-				working_since: number | null;
-			}>(
-				`select * from crew order by
-				 case state when 'waiting' then 0 when 'failed' then 0 when 'working' then 1 else 2 end,
-				 last_active_at desc, updated_at desc limit ?`,
-				Math.min(limit, Y_SQUARED_THREAD_LIMIT),
-			)
-			.toArray();
+	}> {
+		const rows = await this.sql<Parameters<typeof toRow>[0]>(
+			`select * from ysq_crew where project_id=:p order by
+			 case state when 'waiting' then 0 when 'failed' then 0 when 'working' then 1 else 2 end,
+			 last_active_at desc, updated_at desc limit ?`,
+			Math.min(limit, Y_SQUARED_THREAD_LIMIT),
+		);
 		return {
-			reconciled: this.wakeRow().reconciled === 1,
+			reconciled: (await this.wakeRow()).reconciled === 1,
 			rows: rows.map(toRow),
 		};
 	}
 
-	thread(sessionId: string): CrewRow | null {
-		const row = this.sql
-			.exec<Parameters<typeof toRow>[0]>(
-				"select * from crew where session_id=?",
+	async thread(sessionId: string): Promise<CrewRow | null> {
+		const row = (
+			await this.sql<Parameters<typeof toRow>[0]>(
+				"select * from ysq_crew where project_id=:p and session_id=?",
 				sessionId,
 			)
-			.toArray()[0];
+		)[0];
 		return row ? toRow(row) : null;
 	}
 
@@ -984,13 +949,13 @@ export class SqliteYSquaredCrew {
 	 * The cold start's one fill from the sidebar's metadata. Rows a note
 	 * already wrote win; nothing changes once reconciled.
 	 */
-	reconcile(rows: readonly CrewRow[], limit = Y_SQUARED_THREAD_LIMIT) {
-		if (this.wakeRow().reconciled === 1) return false;
+	async reconcile(rows: readonly CrewRow[], limit = Y_SQUARED_THREAD_LIMIT) {
+		if ((await this.wakeRow()).reconciled === 1) return false;
 		for (const row of rows.slice(0, limit))
-			this.sql.exec(
-				`insert or ignore into crew(session_id,title,state,waiting_on,pr_url,last_reply,updated_at,
+			await this.sql(
+				`insert into ysq_crew(project_id,session_id,title,state,waiting_on,pr_url,last_reply,updated_at,
 				 created_at,last_request,last_active_at,working_since)
-				 values(?,?,?,?,?,?,?,?,?,?,?)`,
+				 values(:p,?,?,?,?,?,?,?,?,?,?,?) on conflict do nothing`,
 				row.sessionId,
 				row.title,
 				row.state,
@@ -1003,8 +968,14 @@ export class SqliteYSquaredCrew {
 				row.lastActiveAt || row.updatedAt,
 				row.state === "working" ? (row.workingSince ?? row.updatedAt) : null,
 			);
-		this.sql.exec("update wake_state set reconciled=1 where id=1");
+		await this.setWake("reconciled=1");
 		return true;
+	}
+
+	/** Whether the alarm is set and due: only the run that finds it so takes the wake. */
+	async alarmDue(now: number) {
+		const at = (await this.wakeRow()).alarm_at;
+		return at !== null && at <= now;
 	}
 
 	/**
@@ -1014,15 +985,15 @@ export class SqliteYSquaredCrew {
 	 * still working: `body` is the message, `eventsUpTo` what to clear with
 	 * `wakeSent` once it was enqueued.
 	 */
-	takeWake(now: number) {
-		this.settleMissed(now);
-		const state = this.wakeState();
-		const row = this.wakeRow();
-		const beat = this.heartbeatDue(now, row);
+	async takeWake(now: number) {
+		await this.settleMissed(now);
+		const state = await this.wakeState();
+		const row = await this.wakeRow();
+		const beat = await this.heartbeatDue(now, row);
 		const pendingDue = state.pending && now >= (row.pending_due_at ?? 0);
 		const heartbeatDue = beat !== null && now >= beat;
 		const baseDue = pendingDue || heartbeatDue;
-		const proactive = this.dueProactive(now, row);
+		const proactive = await this.dueProactive(now, row);
 		const hasProactive =
 			proactive.schedules.length > 0 || proactive.signals.length > 0;
 		// A due wake with no change to tell and nothing proactive is only a
@@ -1033,44 +1004,46 @@ export class SqliteYSquaredCrew {
 		if (
 			baseDue &&
 			!hasProactive &&
-			this.sql
-				.exec<{ n: number }>("select count(*) n from wake_events")
-				.toArray()[0]?.n === 0
+			(
+				await this.sql<{ n: number }>(
+					"select count(*)::int as n from ysq_wake_event where project_id=:p",
+				)
+			)[0]?.n === 0
 		) {
-			this.sql.exec(
-				"update wake_state set pending=0,pending_due_at=null,last_heartbeat_at=case when ? then ? else last_heartbeat_at end where id=1",
-				heartbeatDue ? 1 : 0,
+			await this.setWake(
+				"pending=0,pending_due_at=null,last_heartbeat_at=case when ?::boolean then ?::double precision else last_heartbeat_at end",
+				heartbeatDue,
 				now,
 			);
-			this.saveWake({ ...state, pending: false, alarmAt: null });
+			await this.saveWake({ ...state, pending: false, alarmAt: null });
 			return {
 				action: "none" as const,
 				next: { ...state, pending: false, alarmAt: null },
-				rearmAt: this.rearm(now),
+				rearmAt: await this.rearm(now),
 			};
 		}
 		if (!baseDue && !hasProactive) {
 			// An early or stale alarm: nothing to send; set the next one.
-			this.saveWake({ ...state, alarmAt: null });
+			await this.saveWake({ ...state, alarmAt: null });
 			return {
 				action: "none" as const,
 				next: { ...state, alarmAt: null },
-				rearmAt: this.rearm(now),
+				rearmAt: await this.rearm(now),
 			};
 		}
 		let next: WakeState = { ...state, alarmAt: null, lastWakeAt: now };
 		if (baseDue) {
 			const urgent =
-				(this.sql
-					.exec<{ n: number }>(
-						"select count(*) n from wake_events where kind in ('waiting','failed')",
+				((
+					await this.sql<{ n: number }>(
+						"select count(*)::int as n from ysq_wake_event where project_id=:p and kind in ('waiting','failed')",
 					)
-					.toArray()[0]?.n ?? 0) > 0;
+				)[0]?.n ?? 0) > 0;
 			const decided = decideWake({ ...state, pending: true }, now, urgent);
 			if (decided.action === "capped") {
 				// A heartbeat held by the cap is not a pending wake. Due
 				// schedules and signals wait for the window too.
-				this.saveWake({
+				await this.saveWake({
 					...decided.next,
 					pending: state.pending,
 					alarmAt: decided.retryAt ?? null,
@@ -1099,46 +1072,46 @@ export class SqliteYSquaredCrew {
 				},
 				now,
 			);
-			this.sql.exec(
-				"update wake_state set proactive_day_start=?,proactive_today=? where id=1",
+			await this.setWake(
+				"proactive_day_start=?,proactive_today=?",
 				cap.next.dayStart,
 				cap.next.count,
 			);
 			if (cap.allowed) {
 				delivered = items;
 				counted = true;
-			} else this.consumeProactive(items, now); // skipped for today, not replayed
+			} else await this.consumeProactive(items, now); // skipped for today, not replayed
 		}
 		if (!baseDue && !counted) {
-			this.saveWake({ ...state, alarmAt: null });
+			await this.saveWake({ ...state, alarmAt: null });
 			return {
 				action: "none" as const,
 				next: { ...state, alarmAt: null },
-				rearmAt: this.rearm(now),
+				rearmAt: await this.rearm(now),
 			};
 		}
-		this.saveWake(next);
+		await this.saveWake(next);
 		if (baseDue)
-			this.sql.exec(
-				"update wake_state set pending_due_at=null,last_heartbeat_at=case when ? then ? else last_heartbeat_at end where id=1",
-				heartbeatDue ? 1 : 0,
+			await this.setWake(
+				"pending_due_at=null,last_heartbeat_at=case when ?::boolean then ?::double precision else last_heartbeat_at end",
+				heartbeatDue,
 				now,
 			);
-		const events = this.sql
-			.exec<{
-				id: number;
-				kind: string;
-				title: string;
-				detail: string | null;
-			}>("select id,kind,title,detail from wake_events order by id")
-			.toArray();
+		const events = await this.sql<{
+			id: number;
+			kind: string;
+			title: string;
+			detail: string | null;
+		}>(
+			"select id,kind,title,detail from ysq_wake_event where project_id=:p order by id",
+		);
 		const body = crewWakeBody({
 			events: events.map((event) => ({
 				kind: event.kind as CrewWakeEvent["kind"],
 				title: event.title,
 				detail: event.detail,
 			})),
-			working: this.workingRows(now).map((thread) => ({
+			working: (await this.workingRows(now)).map((thread) => ({
 				title: thread.title,
 				since: thread.working_since,
 			})),
@@ -1157,21 +1130,24 @@ export class SqliteYSquaredCrew {
 			eventsUpTo: events.at(-1)?.id ?? 0,
 			// What this wake carries is not due again once it is enqueued
 			// (rearmAfterSend then moves the alarm to the next one).
-			rearmAt: this.rearm(now, true),
+			rearmAt: await this.rearm(now, true),
 			delivered,
 			counted,
 		};
 	}
 
 	/** The wake was enqueued: its changes are told, forget them; due schedules and signals it carried move on. */
-	wakeSent(
+	async wakeSent(
 		eventsUpTo: number,
 		delivered: DeliveredProactive = NO_PROACTIVE,
 		now = Date.now(),
 	) {
-		this.sql.exec("delete from wake_events where id<=?", eventsUpTo);
-		this.sql.exec("update wake_state set wake_failures=0 where id=1");
-		this.consumeProactive(delivered, now);
+		await this.sql(
+			"delete from ysq_wake_event where project_id=:p and id<=?",
+			eventsUpTo,
+		);
+		await this.setWake("wake_failures=0");
+		await this.consumeProactive(delivered, now);
 	}
 
 	/**
@@ -1181,26 +1157,28 @@ export class SqliteYSquaredCrew {
 	 * slot is given back. Held at most CREW_BUSY_HOLD_MAX_MS after the oldest
 	 * event (the caller queues behind the turn then). Null: not held (too long).
 	 */
-	holdWake(now: number): { retryAt: number | null } {
-		const oldest = this.sql
-			.exec<{ at: number | null }>("select min(at) at from wake_events")
-			.toArray()[0]?.at;
+	async holdWake(now: number): Promise<{ retryAt: number | null }> {
+		const oldest = (
+			await this.sql<{ at: number | null }>(
+				"select min(at) as at from ysq_wake_event where project_id=:p",
+			)
+		)[0]?.at;
 		if (
 			oldest !== null &&
 			oldest !== undefined &&
 			now - oldest >= CREW_BUSY_HOLD_MAX_MS
 		)
 			return { retryAt: null };
-		const state = this.wakeState();
+		const state = await this.wakeState();
 		const retryAt = now + CREW_BUSY_RECHECK_MS;
-		this.saveWake({
+		await this.saveWake({
 			...state,
 			pending: true,
 			wakesThisHour: Math.max(0, state.wakesThisHour - 1),
 			alarmAt: null,
 		});
-		this.sql.exec("update wake_state set pending_due_at=? where id=1", retryAt);
-		return { retryAt: this.rearm(now) ?? retryAt };
+		await this.setWake("pending_due_at=?", retryAt);
+		return { retryAt: (await this.rearm(now)) ?? retryAt };
 	}
 
 	/**
@@ -1211,28 +1189,27 @@ export class SqliteYSquaredCrew {
 	 * schedules or signals gives its daily-cap slot back and holds them until
 	 * the retry.
 	 */
-	returnWake(now: number, hadProactive = false): { retryAt: number | null } {
-		const state = this.wakeState();
-		const failures = this.wakeRow().wake_failures + 1;
+	async returnWake(
+		now: number,
+		hadProactive = false,
+	): Promise<{ retryAt: number | null }> {
+		const state = await this.wakeState();
+		const failures = (await this.wakeRow()).wake_failures + 1;
 		const retryAt = now + wakeRetryDelayMs(failures);
-		this.saveWake({
+		await this.saveWake({
 			...state,
 			pending: true,
 			wakesThisHour: Math.max(0, state.wakesThisHour - 1),
 			alarmAt: null,
 		});
-		this.sql.exec(
-			"update wake_state set wake_failures=?,pending_due_at=? where id=1",
-			failures,
-			retryAt,
-		);
+		await this.setWake("wake_failures=?,pending_due_at=?", failures, retryAt);
 		if (hadProactive)
-			this.sql.exec(
-				"update wake_state set proactive_today=max(0,proactive_today-1),proactive_hold_until=? where id=1",
+			await this.setWake(
+				"proactive_today=greatest(0,proactive_today-1),proactive_hold_until=?",
 				retryAt,
 			);
 		if (failures >= CREW_WAKE_RETRIES) return { retryAt: null };
-		return { retryAt: this.rearm(now) ?? retryAt };
+		return { retryAt: (await this.rearm(now)) ?? retryAt };
 	}
 }
 
@@ -1266,4 +1243,28 @@ function toRow(row: {
 		personMessage: row.person_msg ?? null,
 		personMessageAt: row.person_msg_at ?? 0,
 	};
+}
+
+/**
+ * A write to one project's crew: its lock is held and its wake row exists for
+ * the whole of `run`, so two writers of one project never interleave (the
+ * single writer the Durable Object was). Different projects run in parallel.
+ */
+export function crewTransaction<T>(
+	projectId: string,
+	run: (store: YSquaredCrewStore) => Promise<T>,
+): Promise<T> {
+	return withKeyedTransaction(`ysq:${projectId}`, async (query) => {
+		const store = new YSquaredCrewStore(bindCrewSql(query, projectId));
+		await store.ensure();
+		return run(store);
+	});
+}
+
+/** A read of one project's crew (no lock). */
+export function crewRead<T>(
+	projectId: string,
+	run: (store: YSquaredCrewStore) => Promise<T>,
+): Promise<T> {
+	return run(new YSquaredCrewStore(bindCrewSql(poolQuery, projectId)));
 }

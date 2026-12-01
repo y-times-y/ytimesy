@@ -1,8 +1,8 @@
-import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { Y_SQUARED_MAX_STARTS_PER_TURN } from "#/domain/y-squared";
-import { SqliteYSquaredCrew } from "../edge/y-squared-crew-store";
+import { crewTestDb } from "../edge/crew-test-store";
+import type { YSquaredCrewStore } from "../edge/y-squared-crew-pg";
 import { ySquaredTools } from "./y-squared-tools";
 
 const run = (
@@ -16,39 +16,35 @@ const run = (
 		}
 	).execute(input, { toolCallId: "c", messages: [] });
 
-function store() {
-	const db = new DatabaseSync(":memory:");
-	return new SqliteYSquaredCrew({
-		exec(query: string, ...bindings: (string | number | null)[]) {
-			const statement = db.prepare(query);
-			if (/^\s*select/i.test(query)) {
-				const rows = statement.all(...bindings);
-				return { toArray: () => rows.map((row) => ({ ...row })) };
-			}
-			statement.run(...bindings);
-			return { toArray: () => [] };
-		},
-	} as never);
+// The first test database loads PGlite and the migration.
+beforeAll(async () => {
+	await crewTestDb();
+}, 60_000);
+
+async function store() {
+	return (await crewTestDb()).store;
 }
 
 const NOW = Date.parse("2026-11-12T12:00:00Z");
 
-function fixture(seed: (crew: SqliteYSquaredCrew) => void = () => {}) {
-	const crew = store();
-	seed(crew);
+async function fixture(
+	seed: (crew: YSquaredCrewStore) => Promise<void> = async () => {},
+) {
+	const crew = await store();
+	await seed(crew);
 	const requests = { list: 0, thread: 0, reconcile: 0 };
 	const client = {
 		list: async () => {
 			requests.list++;
-			return crew.list();
+			return await crew.list();
 		},
 		thread: async (id: string) => {
 			requests.thread++;
-			return crew.thread(id);
+			return await crew.thread(id);
 		},
 		reconcile: async (rows: never) => {
 			requests.reconcile++;
-			crew.reconcile(rows);
+			await crew.reconcile(rows);
 		},
 	};
 	const list = vi.fn(async () => [
@@ -98,7 +94,7 @@ function fixture(seed: (crew: SqliteYSquaredCrew) => void = () => {}) {
 	return { tools, list, requests };
 }
 
-const seeded = (crew: SqliteYSquaredCrew) => {
+const seeded = async (crew: YSquaredCrewStore) => {
 	const base = {
 		userId: "u",
 		projectId: "p",
@@ -107,7 +103,7 @@ const seeded = (crew: SqliteYSquaredCrew) => {
 		lastReply: null,
 		waitingOn: null,
 	};
-	crew.noteThread(
+	await crew.noteThread(
 		{
 			...base,
 			sessionId: "t1",
@@ -118,11 +114,11 @@ const seeded = (crew: SqliteYSquaredCrew) => {
 		},
 		NOW - 3_600_000,
 	);
-	crew.noteThread(
+	await crew.noteThread(
 		{ ...base, sessionId: "t2", title: "Health endpoint", state: "working" },
 		NOW - 5 * 60_000,
 	);
-	crew.noteThread(
+	await crew.noteThread(
 		{
 			...base,
 			sessionId: "t4",
@@ -135,15 +131,15 @@ const seeded = (crew: SqliteYSquaredCrew) => {
 	);
 };
 
-const store0 = (id: string) => {
-	const crew = store();
-	seeded(crew);
-	return crew.thread(id);
+const store0 = async (id: string) => {
+	const crew = await store();
+	await seeded(crew);
+	return await crew.thread(id);
 };
 
 describe("ySquaredTools", () => {
 	it("threads: needs-you first, one crew request, no sidebar or transcript read", async () => {
-		const { tools, list, requests } = fixture(seeded);
+		const { tools, list, requests } = await fixture(seeded);
 		const text = await run(tools, "threads", {});
 		expect(text).not.toContain("Y²");
 		expect(text.indexOf("Verbose flag")).toBeLessThan(
@@ -159,9 +155,9 @@ describe("ySquaredTools", () => {
 	});
 
 	it("threads: leaves out crew rows of helper chats and archived threads", async () => {
-		const crew = store();
+		const crew = await store();
 		seeded(crew);
-		crew.noteThread(
+		await crew.noteThread(
 			{
 				userId: "u",
 				projectId: "p",
@@ -175,7 +171,7 @@ describe("ySquaredTools", () => {
 			},
 			NOW - 60_000,
 		);
-		const client = { list: async () => crew.list() };
+		const client = { list: async () => await crew.list() };
 		const tools = ySquaredTools({
 			userId: "u",
 			projectId: "p",
@@ -202,7 +198,7 @@ describe("ySquaredTools", () => {
 	});
 
 	it("thread: one row in one request; another project's id and Y² are refused", async () => {
-		const { tools, requests } = fixture(seeded);
+		const { tools, requests } = await fixture(seeded);
 		const text = await run(tools, "thread", { id: "t1" });
 		expect(text).toContain('"Verbose flag" (id t1)');
 		expect(text).toContain("Status: it needs your answer to a question");
@@ -217,7 +213,7 @@ describe("ySquaredTools", () => {
 	});
 
 	it("cold start: fills the crew once from sidebar metadata, then never again", async () => {
-		const { tools, list, requests } = fixture();
+		const { tools, list, requests } = await fixture();
 		const first = await run(tools, "threads", {});
 		expect(first).toContain("Verbose flag");
 		expect(first).not.toContain("New session");
@@ -477,7 +473,7 @@ describe("ySquaredTools write tools", () => {
 	});
 
 	it("message_thread does not re-send what the person already told the thread", async () => {
-		const crew = store();
+		const crew = await store();
 		const note = {
 			userId: "u",
 			projectId: "p",
@@ -490,7 +486,7 @@ describe("ySquaredTools write tools", () => {
 		};
 		const said =
 			"Add a --verbose flag to the CLI and print debug lines to stderr";
-		crew.noteThread(
+		await crew.noteThread(
 			{ ...note, state: "working", lastRequest: said } as never,
 			NOW - 120_000,
 		);
@@ -510,8 +506,9 @@ describe("ySquaredTools write tools", () => {
 				now: () => NOW,
 				crew: () =>
 					({
-						thread: async (id: string) => crew.thread(id),
-						noteY2Sent: async (id: string | null) => crew.noteY2Sent(id, NOW),
+						thread: async (id: string) => await crew.thread(id),
+						noteY2Sent: async (id: string | null) =>
+							await crew.noteY2Sent(id, NOW),
 					}) as never,
 			},
 		});
@@ -544,7 +541,7 @@ describe("ySquaredTools write tools", () => {
 		).toContain("QUEUED (not steered)");
 	});
 
-	it("rejects an oversized message in the schema", () => {
+	it("rejects an oversized message in the schema", async () => {
 		const f = writeFixture({ t1: chat() });
 		const schema = (f.tools.message_thread as { inputSchema: z.ZodType })
 			.inputSchema;
@@ -788,7 +785,7 @@ describe("ySquaredTools write tools", () => {
 		).not.toHaveProperty("released");
 	});
 
-	it("the message_thread schema leaves the mode optional (queue is applied in execute) and rejects an unknown one; the description no longer says steer is queue", () => {
+	it("the message_thread schema leaves the mode optional (queue is applied in execute) and rejects an unknown one; the description no longer says steer is queue", async () => {
 		const f = writeFixture({ t1: chat() });
 		const tool = f.tools.message_thread as {
 			inputSchema: z.ZodType;
@@ -810,7 +807,7 @@ describe("ySquaredTools write tools", () => {
 });
 
 describe("ySquaredTools: which thread did what, and when", () => {
-	const seed = (crew: SqliteYSquaredCrew) => {
+	const seed = async (crew: YSquaredCrewStore) => {
 		const base = {
 			userId: "u",
 			projectId: "p",
@@ -819,11 +816,11 @@ describe("ySquaredTools: which thread did what, and when", () => {
 			lastReply: null,
 			waitingOn: null,
 		};
-		crew.noteThread(
+		await crew.noteThread(
 			{ ...base, sessionId: "t1", title: "Docs", state: "working" },
 			NOW - 3 * 86_400_000,
 		);
-		crew.noteThread(
+		await crew.noteThread(
 			{
 				...base,
 				sessionId: "t1",
@@ -834,7 +831,7 @@ describe("ySquaredTools: which thread did what, and when", () => {
 			},
 			NOW - 3 * 86_400_000 + 60_000,
 		);
-		crew.noteThread(
+		await crew.noteThread(
 			{
 				...base,
 				sessionId: "t2",
@@ -848,7 +845,7 @@ describe("ySquaredTools: which thread did what, and when", () => {
 	};
 
 	it("threads: last active, created, last request and reply; most recently active first; compact", async () => {
-		const { tools } = fixture(seed);
+		const { tools } = await fixture(seed);
 		const text = await run(tools, "threads", {});
 		expect(text.indexOf("Health endpoint")).toBeLessThan(
 			text.indexOf('"Docs"'),
@@ -862,7 +859,7 @@ describe("ySquaredTools: which thread did what, and when", () => {
 	});
 
 	it("thread: shows the same facts for one thread", async () => {
-		const { tools } = fixture(seed);
+		const { tools } = await fixture(seed);
 		const text = await run(tools, "thread", { id: "t2" });
 		expect(text).toContain("last active 2 h ago · created 2026-11-12");
 		expect(text).toContain("Last request: Add a health endpoint");
@@ -870,7 +867,7 @@ describe("ySquaredTools: which thread did what, and when", () => {
 	});
 
 	it("says what is not recorded for a thread seeded from the sidebar", async () => {
-		const crew = fixture();
+		const crew = await fixture();
 		// The overview fills the empty crew from the sidebar once.
 		await run(crew.tools, "threads", {});
 		const text = await run(crew.tools, "thread", { id: "t1" });
@@ -880,7 +877,7 @@ describe("ySquaredTools: which thread did what, and when", () => {
 
 	it("thread: reads the thread's full final reply, its questions and canvases, not the crew's 300 characters", async () => {
 		const long = `Audit findings\n${"A finding about licences and secrets. ".repeat(400)}\nVERDICT: safe to open-source after rotating the two keys.`;
-		const { tools } = fixture(seeded);
+		const { tools } = await fixture(seeded);
 		const outcome = vi.fn(async () => ({
 			items: [
 				{
@@ -930,7 +927,7 @@ describe("ySquaredTools: which thread did what, and when", () => {
 	});
 
 	it("thread: still answers from the crew's short reply when the full read fails", async () => {
-		const { tools } = fixture(seeded);
+		const { tools } = await fixture(seeded);
 		const failing = ySquaredTools({
 			userId: "u",
 			projectId: "p",
@@ -967,8 +964,8 @@ describe("a thread Y² just started can be found and linked", () => {
 		createdAt: "2026-11-12T11:59:00Z",
 		updatedAt: "2026-11-12T11:59:30Z",
 	};
-	function startFixture() {
-		const crew = store();
+	async function startFixture() {
+		const crew = await store();
 		const tools = ySquaredTools({
 			userId: "u",
 			projectId: "p",
@@ -989,8 +986,8 @@ describe("a thread Y² just started can be found and linked", () => {
 				// The crew has not heard of the new thread yet.
 				crew: () =>
 					({
-						list: async () => crew.list(),
-						thread: async (id: string) => crew.thread(id),
+						list: async () => await crew.list(),
+						thread: async (id: string) => await crew.thread(id),
 						reconcile: async () => undefined,
 						noteY2Sent: async () => undefined,
 					}) as never,
@@ -1000,7 +997,7 @@ describe("a thread Y² just started can be found and linked", () => {
 	}
 
 	it("start_thread names the new thread's id", async () => {
-		const { tools } = startFixture();
+		const { tools } = await startFixture();
 		expect(
 			await run(tools, "start_thread", {
 				title: "Add health",
@@ -1010,7 +1007,7 @@ describe("a thread Y² just started can be found and linked", () => {
 	});
 
 	it("thread reads a thread the crew has not noted yet from its own row", async () => {
-		const { tools } = startFixture();
+		const { tools } = await startFixture();
 		const text = await run(tools, "thread", { id: "t-new" });
 		expect(text).toContain('"Add health" (id t-new)');
 		expect(text).toContain("Status: working");
