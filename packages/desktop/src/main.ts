@@ -551,6 +551,12 @@ function guardContents(contents: WebContents) {
 	};
 	contents.on("will-navigate", (event, url) => {
 		if (toBrowser(url)) return event.preventDefault();
+		// Cancel or Try again on the sign-in wait page: that sign-in is over, so
+		// a late browser redirect cannot sign the window in afterwards.
+		if (contents.getURL().includes("sign-in-wait.html")) {
+			pendingSignIn?.cancel();
+			pendingSignIn = null;
+		}
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app" || kind === "sign-in") return;
 		// The offline page's Retry goes to the app (classified "app" above).
