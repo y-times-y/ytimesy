@@ -4,6 +4,7 @@ import { socketPair, upgradeResponse } from "#/realtime/socket-upgrade";
 import { startAfterResponse } from "../adapters/after-response";
 import { readHub, readHubSeq } from "../adapters/user-hub-store";
 import { requireUser } from "../auth/auth";
+import { shortAnswerCache } from "../services/short-answer";
 import type { ClientSocket } from "./client-socket";
 import {
 	SOCKET_ORIGIN_REFUSED,
@@ -35,12 +36,15 @@ export type UserHubSocketDeps = {
 	build: string;
 };
 
+const sharedSeq = shortAnswerCache<number>({ ttlMs: 1_000, maxEntries: 500 });
+
 const defaults: UserHubSocketDeps = {
 	trustedOrigins: trustedSocketOrigins,
 	requireUser: (headers) => requireUser(headers),
 	enabled: userHubEnabled,
 	readsFor: (userId) => ({
-		seq: () => readHubSeq(userId),
+		// A user's tabs in this isolate share one version read per second.
+		seq: () => sharedSeq.read(userId, () => readHubSeq(userId)),
 		read: (after) => readHub(userId, after),
 	}),
 	accept() {
