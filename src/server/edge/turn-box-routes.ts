@@ -51,6 +51,7 @@ import {
 } from "../../domain/turn-box-protocol";
 import { boxTurnUsers, localDeviceUsers } from "../../domain/turn-executor";
 import type { ApiTurn } from "../adapters/api-turns";
+import { deviceCheckFor } from "./turn-box-runner-check";
 import {
 	isTurnBoxVmPath,
 	releaseTurnBoxVmIdentity,
@@ -681,10 +682,26 @@ export async function routeTurnBoxEdge(
 			path === TURN_BOX_PATHS.renew || path === TURN_BOX_PATHS.port;
 		const boxActive = checksBox ? runnerActive(grant) : undefined;
 		boxActive?.catch(() => {});
+		// A device's progress, checkpoint and finalize also stop once it is
+		// revoked: asked once per few seconds, not for every message.
+		const deviceId = grantDeviceId(grant.boxId);
+		const checksDevice =
+			deviceId !== null &&
+			(path === TURN_BOX_PATHS.checkpoint ||
+				path === TURN_BOX_PATHS.progress ||
+				path === TURN_BOX_PATHS.finalize);
+		const deviceOk =
+			checksDevice && deviceId
+				? deviceCheckFor(deps.ops)(`${grant.userId}:${deviceId}`, now(), () =>
+						deps.ops.deviceActive(grant.userId, deviceId),
+					)
+				: undefined;
+		deviceOk?.catch(() => {});
 		const turn = await (light
 			? deps.ops.loadOwnedIdentity?.(grant)
 			: deps.ops.loadOwned(grant));
 		if (!turn) return refuse("lease-lost", 409);
+		if (deviceOk && !(await deviceOk)) return refuse("forbidden", 403);
 
 		if (path === TURN_BOX_PATHS.renew) {
 			if (!(await boxActive)) return refuse("forbidden", 403);
