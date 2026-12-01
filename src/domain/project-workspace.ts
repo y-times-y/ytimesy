@@ -6,6 +6,7 @@ import { WORKSPACE_QUEUE_STALL_SECONDS } from "./environment-build-limits";
 import {
 	isWorkspaceAtCapacity,
 	isWorkspaceComputeAllowanceExhausted,
+	plainServerMessage,
 } from "./failure-message";
 
 const workspaceStatuses = [
