@@ -50,7 +50,7 @@ export function TrainingChoice(props: {
 				</label>
 				{desktop ? (
 					<span className="text-muted-foreground">
-						Cloud chats only, never local ones.{" "}
+						Chats on your computer are never used for training.{" "}
 						<TrainingLearnMore />
 					</span>
 				) : (
