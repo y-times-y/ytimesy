@@ -39,6 +39,7 @@
 				font-size: 13px;
 				min-height: 1.5em;
 				margin-top: -8px;
+				font-variant-numeric: tabular-nums;
 			}
 			p {
 				font-size: 14px;
@@ -56,6 +57,10 @@
 				color: inherit;
 				cursor: pointer;
 			}
+			button:focus-visible {
+				outline: 2px solid rgba(237, 237, 237, 0.6);
+				outline-offset: 2px;
+			}
 			button:hover {
 				background: rgba(127, 127, 127, 0.12);
 			}
@@ -65,8 +70,7 @@
 		<main>
 			<h1>Can't reach ytimesy</h1>
 			<p id="detail">
-				Check your internet connection. Your chats keep running in the cloud
-				meanwhile.
+				Check your connection. Cloud chats keep running meanwhile.
 			</p>
 			<p id="next" aria-live="polite"></p>
 			<button id="retry" type="button">Try again</button>
