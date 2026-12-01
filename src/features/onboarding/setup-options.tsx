@@ -18,10 +18,10 @@ import { XaiSubscriptionSignIn } from "../sessions/xai-subscription-sign-in";
 import { GithubMark } from "../workspace/github-mark";
 
 /** Every action inside an option: the same height, size and weight as the sign-in buttons. */
-const ACTION = "h-7 px-2.5 text-xs! font-medium!";
+export const ACTION = "h-7 px-2.5 text-xs! font-medium!";
 
 /** One thing to do inside a step: a mark, a name, a line, and its control. */
-function Option({
+export function Option({
 	mark,
 	title,
 	line,
