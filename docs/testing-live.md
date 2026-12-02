@@ -62,3 +62,13 @@ one cheap API key once (below); until then a turn cannot run.
 - Using production secrets or the database URL to "test".
 
 If the script cannot do what you need, say what is missing; do not work around it.
+
+## End-to-end check after a deploy
+
+`node --import tsx scripts/e2e-live.ts` signs in as the test account, restores its
+project (`seed`), opens a new chat with the Meta+Shift+O shortcut, sends a message and
+requires the model's reply (exit 0 only on a reply). Run it after every production
+deploy and **before moving any traffic to a new path** (2026-12-02: boxes were pointed at
+the AWS origin without one, and Claude turns failed). The composer is labelled
+"Task description"; the sidebar's "New chat in <project>" button is hidden behind the
+main pane in the headless viewport, so use the shortcut.
