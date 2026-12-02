@@ -26,6 +26,7 @@ export type TurnUsageFact = {
 	readonly inputTokens: number;
 	readonly outputTokens: number;
 	readonly cacheReadTokens: number;
+	readonly cacheWriteTokens: number;
 	/** False when the turn recorded no usable counts. */
 	readonly known: boolean;
 };
@@ -46,6 +47,7 @@ export function turnUsageFact(items: readonly SessionItem[]): TurnUsageFact {
 		inputTokens: usage?.inputTokens ?? 0,
 		outputTokens: usage?.outputTokens ?? 0,
 		cacheReadTokens: usage?.cacheReadTokens ?? 0,
+		cacheWriteTokens: usage?.cacheWriteTokens ?? 0,
 		known,
 	};
 }
