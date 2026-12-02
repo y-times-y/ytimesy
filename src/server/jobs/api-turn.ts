@@ -135,6 +135,7 @@ import {
 	MAX_SUBAGENT_LEVEL,
 	writesOwnCheckout,
 } from "#/domain/subagent";
+import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import { isTemplateRebuilding } from "#/domain/template-rebuild";
 import { startedByPeerMessage } from "#/domain/thread-peer";
@@ -2138,6 +2139,7 @@ async function runApiTurnAttempt(
 			signal: abort.signal,
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
+			modelChoice: variant.subagentModel === "on",
 			lead: variant.lead,
 			y: variant.y === "on",
 			parentReasoning: turnReasoning,
@@ -4696,6 +4698,7 @@ function inLeanToolOrder(
 		...groups.surface,
 		AGENT_TOOL,
 		AGENT_SEND_TOOL,
+		SUBAGENT_MODELS_TOOL,
 		...groups.webSearch,
 		REQUEST_PROJECT_SECRET_TOOL,
 		ASK_USER_TOOL,

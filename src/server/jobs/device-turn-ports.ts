@@ -10,6 +10,7 @@ import {
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import type { FileChangeEntry } from "#/domain/session-item";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { forkWriterWorkspace } from "../services/subagent-writer";
@@ -258,6 +259,14 @@ export async function deviceTurnPorts(
 			// No role models: a helper runs on its lead's model, with this
 			// computer's key.
 			routes: async () => [],
+			// A helper's model choice: this computer's own models, never the
+			// cloud's (the edge answers from the capabilities it reported).
+			modelChoices: async () =>
+				(
+					(await session.port("deviceModels", {})) as {
+						models: ThreadModel[];
+					}
+				).models,
 			// A writer's report reached its lead (patch and ref in the lead's
 			// repository): its worktree here may go after the grace period.
 			mergeFork: async (sessionId, fields) => {
