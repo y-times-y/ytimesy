@@ -479,21 +479,17 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		turnId: string;
 		leaseId: string;
 	}) {
-		const bound = this.bindIdentity(input);
-		const watched = bound && this.room.watched();
-		console.info("box-progress-wake", { bound, watched });
-		if (!bound) return false;
-		if (!watched) return true;
-		await this.relayToViewers(input, () =>
-			withDatabaseScope(
-				this.env.HYPERDRIVE.connectionString,
-				async () => {
-					// The trigger that marks a delivery does not fire for item rows.
-					await markConversationDelivery(input.sessionId);
-					await wakeConversationProgress();
-				},
-				null,
-			),
+		if (!this.bindIdentity(input)) return false;
+		// Viewers attach to the realtime service, not to this object's own room (which is empty
+		// for them), so there is no "watched" check: mark the delivery (the items trigger does not
+		// fire for item rows) and relay it, which sends the viewers' sockets the new items.
+		await withDatabaseScope(
+			this.env.HYPERDRIVE.connectionString,
+			async () => {
+				await markConversationDelivery(input.sessionId);
+				await relayConversationDeliveriesOnce(input.sessionId);
+			},
+			null,
 		).catch(() => {});
 		return true;
 	}
