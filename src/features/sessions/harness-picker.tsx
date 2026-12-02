@@ -28,7 +28,11 @@ import {
 	isClaudeCodeRoute,
 } from "#/domain/claude-code-route";
 import { type LocalProvider, parseLocalRouteId } from "#/domain/local-route";
-import { groupLocalModels } from "#/domain/local-sources";
+import {
+	groupLocalModels,
+	type LocalModelGroup,
+	localSourceLogo,
+} from "#/domain/local-sources";
 import { parseModelRouteId } from "#/domain/model-connection";
 import { apiPickerSections } from "#/domain/provider-access";
 import {
@@ -455,128 +459,137 @@ export function HarnessPicker({
 							if (event.pointerType === "mouse") setDetail(null);
 						}}
 					>
-						<nav
-							className="model-provider-rail"
-							aria-label="Model providers"
-							hidden={localOnly}
-							style={localOnly ? { display: "none" } : undefined}
-						>
-							<button
-								type="button"
-								aria-label="Favorites"
-								title="Favorites across all models"
-								aria-pressed={favoritesOnly}
-								onClick={() => {
-									setBrowse(false);
-									setClaudeView(false);
-									setLocalView(false);
-									setFavoritesOnly(!favoritesOnly);
+						{localOnly ? (
+							<LocalSourceRail
+								groups={groupLocalModels(localModels)}
+								name={localName}
+								favoritesOnly={favoritesOnly}
+								onFavorites={() => setFavoritesOnly(!favoritesOnly)}
+								selectedProvider={parseLocalRouteId(modelId)?.provider ?? null}
+								onShown={() => {
+									setFavoritesOnly(false);
+									setSearch("");
 								}}
-							>
-								<Star size={19} />
-							</button>
-							{localModels.length > 0 ? (
+							/>
+						) : (
+							<nav className="model-provider-rail" aria-label="Model providers">
 								<button
 									type="button"
-									className="model-provider-subscription"
-									title={`${localName} · runs there with its own keys`}
-									aria-label={localName}
-									aria-pressed={localView && !favoritesOnly}
+									aria-label="Favorites"
+									title="Favorites across all models"
+									aria-pressed={favoritesOnly}
 									onClick={() => {
-										setFavoritesOnly(false);
 										setBrowse(false);
 										setClaudeView(false);
-										setGrokView(false);
-										setLocalView(true);
-										setSearch("");
+										setLocalView(false);
+										setFavoritesOnly(!favoritesOnly);
 									}}
 								>
-									<Laptop size={19} />
+									<Star size={19} />
 								</button>
-							) : null}
-							{options
-								.filter((option) => option.id === "codex")
-								.map((option) => (
+								{localModels.length > 0 ? (
 									<button
-										key={option.id}
-										className="model-provider-subscription"
 										type="button"
-										title={`${option.name} · ChatGPT subscription`}
-										aria-label={option.name}
-										aria-pressed={
-											!browse && !favoritesOnly && !claudeView && !localView
-										}
+										className="model-provider-subscription"
+										title={`${localName} · runs there with its own keys`}
+										aria-label={localName}
+										aria-pressed={localView && !favoritesOnly}
 										onClick={() => {
 											setFavoritesOnly(false);
 											setBrowse(false);
 											setClaudeView(false);
+											setGrokView(false);
+											setLocalView(true);
+											setSearch("");
+										}}
+									>
+										<Laptop size={19} />
+									</button>
+								) : null}
+								{options
+									.filter((option) => option.id === "codex")
+									.map((option) => (
+										<button
+											key={option.id}
+											className="model-provider-subscription"
+											type="button"
+											title={`${option.name} · ChatGPT subscription`}
+											aria-label={option.name}
+											aria-pressed={
+												!browse && !favoritesOnly && !claudeView && !localView
+											}
+											onClick={() => {
+												setFavoritesOnly(false);
+												setBrowse(false);
+												setClaudeView(false);
+												setLocalView(false);
+												setGrokView(false);
+												setSearch("");
+											}}
+										>
+											<SubscriptionMark brand="codex" size={21} />
+										</button>
+									))}
+								{claudeData ? (
+									<button
+										className="model-provider-subscription"
+										type="button"
+										title="Claude Agent · Claude subscription"
+										aria-label="Claude Agent"
+										aria-pressed={
+											claudeView && !browse && !favoritesOnly && !localView
+										}
+										onClick={() => {
+											setFavoritesOnly(false);
+											setBrowse(false);
+											setClaudeView(true);
 											setLocalView(false);
 											setGrokView(false);
 											setSearch("");
 										}}
 									>
-										<SubscriptionMark brand="codex" size={21} />
+										<SubscriptionMark brand="claude" size={21} />
 									</button>
-								))}
-							{claudeData ? (
-								<button
-									className="model-provider-subscription"
-									type="button"
-									title="Claude Agent · Claude subscription"
-									aria-label="Claude Agent"
-									aria-pressed={
-										claudeView && !browse && !favoritesOnly && !localView
-									}
-									onClick={() => {
-										setFavoritesOnly(false);
-										setBrowse(false);
-										setClaudeView(true);
-										setLocalView(false);
+								) : null}
+								{grokSubscription ? (
+									<button
+										className="model-provider-subscription"
+										type="button"
+										title="Grok · Grok subscription"
+										aria-label="Grok subscription"
+										aria-pressed={
+											browse &&
+											grokView &&
+											apiProvider === "x-ai" &&
+											!favoritesOnly
+										}
+										onClick={() => {
+											setFavoritesOnly(false);
+											setClaudeView(false);
+											setLocalView(false);
+											setGrokView(true);
+											setApiProvider("x-ai");
+											setBrowse(true);
+											setSearch("");
+										}}
+									>
+										<SubscriptionMark brand="grok" size={21} />
+									</button>
+								) : null}
+								<ApiProviderRail
+									selected={browse && !grokView ? apiProvider : null}
+									onSelect={(id) => {
+										setBrowse(true);
 										setGrokView(false);
-										setSearch("");
-									}}
-								>
-									<SubscriptionMark brand="claude" size={21} />
-								</button>
-							) : null}
-							{grokSubscription ? (
-								<button
-									className="model-provider-subscription"
-									type="button"
-									title="Grok · Grok subscription"
-									aria-label="Grok subscription"
-									aria-pressed={
-										browse &&
-										grokView &&
-										apiProvider === "x-ai" &&
-										!favoritesOnly
-									}
-									onClick={() => {
-										setFavoritesOnly(false);
 										setClaudeView(false);
 										setLocalView(false);
-										setGrokView(true);
-										setApiProvider("x-ai");
-										setBrowse(true);
+										setApiProvider(id);
+										setFavoritesOnly(false);
 										setSearch("");
 									}}
-								>
-									<SubscriptionMark brand="grok" size={21} />
-								</button>
-							) : null}
-							<ApiProviderRail
-								selected={browse && !grokView ? apiProvider : null}
-								onSelect={(id) => {
-									setBrowse(true);
-									setGrokView(false);
-									setClaudeView(false);
-									setLocalView(false);
-									setApiProvider(id);
-									setFavoritesOnly(false);
-									setSearch("");
-								}}
-							/>
-						</nav>
+								/>
+							</nav>
+						)}
 						<section
 							className="model-picker-catalog"
 							aria-label={
@@ -595,7 +608,10 @@ export function HarnessPicker({
 								<LocalModels
 									models={localModels.filter(
 										(model) =>
-											(!favoritesOnly || favorites.includes(model.id)) &&
+											(!favoritesOnly ||
+												favorites.includes(
+													favoriteModelKey("api", model.id),
+												)) &&
 											model.label
 												.toLowerCase()
 												.includes(search.trim().toLowerCase()),
@@ -619,7 +635,10 @@ export function HarnessPicker({
 									<LocalModels
 										models={localModels.filter(
 											(model) =>
-												(!favoritesOnly || favorites.includes(model.id)) &&
+												(!favoritesOnly ||
+													favorites.includes(
+														favoriteModelKey("api", model.id),
+													)) &&
 												model.label
 													.toLowerCase()
 													.includes(search.trim().toLowerCase()),
@@ -967,10 +986,87 @@ export type LocalPickerModel = {
 
 const NO_LOCAL_MODELS: readonly LocalPickerModel[] = [];
 
+/** The mark a local source shows: its vendor's, never a generic one. */
+function LocalSourceMark({
+	provider,
+	size,
+}: {
+	provider: LocalProvider;
+	size: number;
+}) {
+	if (provider === "claude-code")
+		return <SubscriptionMark brand="claude" size={size} />;
+	if (provider === "codex")
+		return <SubscriptionMark brand="codex" size={size} />;
+	return <ModelProviderLogo provider={localSourceLogo(provider)} size={size} />;
+}
+
 /**
- * "This computer": the providers' models with a key saved in the desktop
- * app. A new chat on one of them runs on this computer, in a folder the
- * person picks (the composer's folder chip).
+ * The rail of a computer chat's picker: the same rail as the cloud picker
+ * (favorites, then one mark per source that exists on the computer). A click
+ * jumps to that source's section in the list.
+ */
+export function LocalSourceRail({
+	groups,
+	name,
+	favoritesOnly,
+	onFavorites,
+	selectedProvider,
+	onShown,
+}: {
+	groups: readonly LocalModelGroup<LocalPickerModel>[];
+	name: string;
+	favoritesOnly: boolean;
+	onFavorites: () => void;
+	selectedProvider: LocalProvider | null;
+	/** The list shows every source again (a click leaves favorites and search). */
+	onShown: () => void;
+}) {
+	const [jumped, setJumped] = useState<LocalProvider | null>(null);
+	const current = jumped ?? selectedProvider ?? groups[0]?.provider ?? null;
+	return (
+		<nav className="model-provider-rail" aria-label="Model providers">
+			<button
+				type="button"
+				aria-label="Favorites"
+				title="Favorites across all models"
+				aria-pressed={favoritesOnly}
+				onClick={onFavorites}
+			>
+				<Star size={19} />
+			</button>
+			{groups.map((group) => (
+				<button
+					key={group.provider}
+					type="button"
+					className={group.plan ? "model-provider-subscription" : undefined}
+					title={`${group.name} · ${group.source} · on ${name}`}
+					aria-label={group.name}
+					aria-pressed={!favoritesOnly && current === group.provider}
+					onClick={(event) => {
+						const root = event.currentTarget.closest(".harness-picker");
+						setJumped(group.provider);
+						onShown();
+						// After the list shows every source, scroll to this one.
+						requestAnimationFrame(() =>
+							root
+								?.querySelector(`[data-local-source="${group.provider}"]`)
+								?.scrollIntoView?.({ block: "start" }),
+						);
+					}}
+				>
+					<LocalSourceMark provider={group.provider} size={21} />
+				</button>
+			))}
+		</nav>
+	);
+}
+
+/**
+ * A computer's models in the cloud picker's own look: one section per login
+ * that exists there (its mark and plain name, "On this computer" as the quiet
+ * caption), rows with the plan or key cell and the check. A new chat on one
+ * of them runs on this computer, in a folder the person picks.
  */
 export function LocalModels({
 	models,
@@ -986,41 +1082,41 @@ export function LocalModels({
 	renderFavorite?: RenderModelFavorite;
 	selectedRoute: string;
 	onSelect: (id: string) => void;
-	/** In search results: no heading when nothing matches. */
+	/** In search results: no caption, and nothing when nothing matches. */
 	compact?: boolean;
 }) {
 	const detail = useModelDetail();
 	if (compact && models.length === 0) return null;
 	return (
 		<>
-			<div className="model-section-head">
-				<h3 className="inline-flex items-center gap-1.5">
-					<Laptop size={13} strokeWidth={1.5} aria-hidden="true" />
-					{name}
-				</h3>
-			</div>
 			{models.length === 0 ? (
 				<p className="model-picker-status">No models match.</p>
 			) : null}
-			{groupLocalModels(models).map((group, _index, groups) => (
+			{groupLocalModels(models).map((group) => (
 				<div key={group.provider} data-local-source={group.provider}>
-					{groups.length > 1 ? (
+					<div className="model-section-head">
+						<h3 className="inline-flex items-center gap-1.5">
+							<LocalSourceMark provider={group.provider} size={14} />
+							{group.name}
+						</h3>
+					</div>
+					{compact ? null : (
 						<p
 							className="model-browser-caption"
-							title="Runs on this computer, in a folder you pick. Never used for training."
+							title={`${group.source}. Runs on this computer, in a folder you pick. Never used for training.`}
 						>
-							{group.source}
+							{name === "This computer" ? "On this computer" : `On ${name}`}
 						</p>
-					) : null}
+					)}
 					<div className="model-picker-list">
 						{group.models.map((model) => {
 							const spec = {
 								id: model.id,
 								provider: "api",
 								label: model.label,
-								logo: model.provider,
+								logo: localSourceLogo(model.provider),
 								priceId: model.id,
-								plan: true,
+								plan: group.plan,
 							} as const;
 							return (
 								<div
@@ -1037,10 +1133,17 @@ export function LocalModels({
 										{...detail?.rowProps(spec)}
 										onClick={() => onSelect(model.id)}
 									>
-										<ModelProviderLogo provider={model.provider} size={16} />
+										<LocalSourceMark provider={model.provider} size={16} />
 										<span>{model.label}</span>
+										<ModelRowMeta
+											priceId={model.id}
+											plan={group.plan}
+											note={group.plan ? undefined : "Your key"}
+											selected={model.id === selectedRoute}
+										/>
 									</button>
 									{renderFavorite?.(model.id, model.label)}
+									<ModelInfoButton spec={spec} />
 								</div>
 							);
 						})}
