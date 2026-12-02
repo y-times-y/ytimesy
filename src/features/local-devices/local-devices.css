@@ -222,3 +222,16 @@
 	gap: 0.5rem 0.75rem;
 	margin-top: 1.5rem;
 }
+
+/* A row's note or error sits under the row, full width, instead of squeezing
+   the title and the button into the left of one line. */
+.settings-row:has(> .settings-row-note, > .local-error) {
+	flex-wrap: wrap;
+}
+.settings-row > .settings-row-note,
+.settings-row > .local-error {
+	flex: 1 1 100%;
+	margin: 0;
+	/* Lines up with the title (icon width plus gap). */
+	padding-left: 44px;
+}
