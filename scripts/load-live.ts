@@ -21,6 +21,8 @@ const stagger = Number(flag("--stagger", "300"));
 const waitMs = Number(flag("--wait", "180000"));
 /** ms per keystroke; 0 pastes the whole prompt at once (no pre-warm lead time). */
 const typeDelay = Number(flag("--type-delay", "70"));
+/** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
+const modelPick = flag("--model", "");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
@@ -77,6 +79,20 @@ async function one(chat: number): Promise<Result> {
 		await page.waitForTimeout(4000);
 		await page.keyboard.press("Meta+Shift+O");
 		await page.waitForTimeout(2500);
+		if (modelPick) {
+			const [rail, ...rest] = modelPick.split(":");
+			const model = rest.join(":");
+			await page.getByLabel("Model", { exact: true }).first().click();
+			await page.waitForTimeout(1000);
+			await page
+				.getByLabel(rail as string, { exact: true })
+				.first()
+				.click();
+			await page.waitForTimeout(1000);
+			if (model) await page.getByText(model, { exact: false }).first().click();
+			await page.waitForTimeout(500);
+			await page.keyboard.press("Escape");
+		}
 		// Typed at human speed: the app prepares the chat's machine when the draft starts.
 		const typingStart = Date.now();
 		await page
