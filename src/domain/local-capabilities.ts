@@ -38,6 +38,8 @@ export const deviceCapabilitiesSchema = z
 				z.object({
 					name: z.string().min(1).max(200),
 					path: z.string().min(1).max(1024),
+					/** The GitHub repository its remote points at, `owner/name`. */
+					repo: z.string().min(1).max(200).optional(),
 				}),
 			)
 			.max(100),
@@ -69,6 +71,8 @@ export function capabilitiesFromState(state: {
 	readonly planModels?: Partial<
 		Record<LocalProvider, readonly LocalPlanModel[]>
 	>;
+	/** Folder path to the repository (`owner/name`) its GitHub remote points at. */
+	readonly repos?: Readonly<Record<string, string>>;
 }): DeviceCapabilities {
 	const detected = (state.detected ?? []).filter(
 		(id) => !state.providers.includes(id),
@@ -84,7 +88,11 @@ export function capabilitiesFromState(state: {
 		providers: [...state.providers],
 		...(detected.length ? { detected } : {}),
 		...(Object.keys(planModels).length ? { planModels } : {}),
-		folders: state.folders.map((path) => ({ name: folderLabel(path), path })),
+		folders: state.folders.map((path) => ({
+			name: folderLabel(path),
+			path,
+			...(state.repos?.[path] ? { repo: state.repos[path] } : {}),
+		})),
 	};
 }
 

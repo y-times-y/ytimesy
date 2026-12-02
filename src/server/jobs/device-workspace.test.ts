@@ -4,12 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+	adoptCloudBranch,
 	deviceApiTurnWorkspace,
 	ensureChatWorktree,
+	folderRepository,
 	LOCAL_COMMIT_FALLBACK,
 	localTurnCommit,
 	pushApprovedLocally,
 	pushChatBranch,
+	remoteForRepository,
 } from "./device-workspace";
 import { forkLocalWorktree } from "./local-workspace-machines";
 
@@ -351,4 +354,148 @@ it("decides the default-branch push guard from this computer's own choice, never
 	// The user turned the guard off for this folder in the app.
 	await workspace((folder) => folder === cwd)();
 	expect(variables.get("YTIMESY_ALLOW_DEFAULT_PUSH")).toBe("1");
+});
+
+/** A bare remote with a cloud chat's branch pushed to it by someone else. */
+function cloudBranch(env: NodeJS.ProcessEnv, git: (...a: string[]) => string) {
+	const remote = path.join(base, "remote.git");
+	execFileSync("git", ["init", "--bare", "--quiet", remote], { env });
+	git("remote", "add", "origin", remote);
+	git("push", "--quiet", "origin", "main");
+	const cloud = path.join(base, "cloud");
+	execFileSync("git", ["clone", "--quiet", remote, cloud], { env });
+	const cloudGit = (...args: string[]) =>
+		execFileSync("git", args, { cwd: cloud, env, encoding: "utf8" }).trim();
+	cloudGit("checkout", "--quiet", "-b", "ytimesy/cloud-chat");
+	const commit = (file: string, text: string) => {
+		fs.writeFileSync(path.join(cloud, file), text);
+		cloudGit("add", ".");
+		cloudGit(
+			"-c",
+			"user.name=Cloud",
+			"-c",
+			"user.email=c@e.com",
+			"commit",
+			"--quiet",
+			"-m",
+			file,
+		);
+		cloudGit("push", "--quiet", "origin", "ytimesy/cloud-chat");
+		return cloudGit("rev-parse", "HEAD");
+	};
+	return { remote, commit };
+}
+
+it("moves a cloud chat to this computer: fetches its branch and makes the worktree on it", async () => {
+	const { cwd, env, git } = computer("");
+	fs.rmSync(path.join(cwd, "hello.txt"));
+	const { commit } = cloudBranch(env, git);
+	const tip = commit("cloud.txt", "from the cloud\n");
+	const session = "abcdef12-0000-4000-8000-000000000000";
+	const worktree = await adoptCloudBranch(
+		cwd,
+		session,
+		"ytimesy/cloud-chat",
+		{},
+		env,
+	);
+	expect(worktree.branch).toBe("ytimesy/local-abcdef12");
+	expect(
+		fs.readFileSync(path.join(worktree.directory, "cloud.txt"), "utf8"),
+	).toBe("from the cloud\n");
+	const head = execFileSync("git", ["rev-parse", "HEAD"], {
+		cwd: worktree.directory,
+		env,
+		encoding: "utf8",
+	}).trim();
+	expect(head).toBe(tip);
+	// The user's own checkout is untouched.
+	expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+	expect(fs.existsSync(path.join(cwd, "cloud.txt"))).toBe(false);
+});
+
+it("refuses a cloud branch that is not on the remote instead of losing the work", async () => {
+	const { cwd, env, git } = computer("");
+	fs.rmSync(path.join(cwd, "hello.txt"));
+	cloudBranch(env, git);
+	await expect(
+		adoptCloudBranch(
+			cwd,
+			"abcdef12-0000-4000-8000-000000000000",
+			"ytimesy/never-pushed",
+			{},
+			env,
+		),
+	).rejects.toThrow(/not on the remote/);
+});
+
+it("brings a worktree from an earlier stay up to the cloud's work, and refuses when they diverged", async () => {
+	const { cwd, env, git } = computer("");
+	fs.rmSync(path.join(cwd, "hello.txt"));
+	const { commit } = cloudBranch(env, git);
+	commit("one.txt", "1\n");
+	const session = "abcdef12-0000-4000-8000-000000000000";
+	const first = await adoptCloudBranch(
+		cwd,
+		session,
+		"ytimesy/cloud-chat",
+		{},
+		env,
+	);
+	const tip = commit("two.txt", "2\n");
+	const again = await adoptCloudBranch(
+		cwd,
+		session,
+		"ytimesy/cloud-chat",
+		{},
+		env,
+	);
+	expect(again.directory).toBe(first.directory);
+	expect(fs.existsSync(path.join(again.directory, "two.txt"))).toBe(true);
+	// Work made on the computer that the cloud branch does not have.
+	fs.writeFileSync(path.join(again.directory, "local.txt"), "x\n");
+	await localTurnCommit(env)({ cwd: again.directory } as never, "Local work");
+	commit("three.txt", "3\n");
+	await expect(
+		adoptCloudBranch(cwd, session, "ytimesy/cloud-chat", {}, env),
+	).rejects.toThrow(/both changed/);
+	expect(tip).toMatch(/^[0-9a-f]{40}$/);
+});
+
+it("finds the remote and the repository a folder's GitHub remote names", async () => {
+	const { cwd, env, git } = computer("");
+	git("remote", "add", "origin", "git@github.com:Acme/Demo-App.git");
+	git("remote", "add", "fork", "https://github.com/me/demo-app");
+	expect(await folderRepository(cwd, env)).toBe("acme/demo-app");
+	expect(await remoteForRepository(cwd, "me/demo-app", env)).toBe("fork");
+	expect(await remoteForRepository(cwd, "x/y", env)).toBeNull();
+});
+
+it("a chat that came from the cloud gets its worktree from the cloud's branch on its first turn, then the edge is told", async () => {
+	const { cwd, env, git } = computer("");
+	fs.rmSync(path.join(cwd, "hello.txt"));
+	const { commit } = cloudBranch(env, git);
+	commit("cloud.txt", "from the cloud\n");
+	const calls: string[] = [];
+	const session = {
+		port: async (op: string) => {
+			calls.push(op);
+			return op === "devicePlacement"
+				? { folder: cwd, adoptBranch: "ytimesy/cloud-chat" }
+				: {};
+		},
+	};
+	const workspace = await deviceApiTurnWorkspace({
+		session: session as never,
+		allowed: () => true,
+		env,
+	})(
+		{} as never,
+		{ id: "abcdef12-0000-4000-8000-000000000000" } as never,
+		new AbortController().signal,
+	)();
+	expect(fs.readFileSync(path.join(workspace.cwd, "cloud.txt"), "utf8")).toBe(
+		"from the cloud\n",
+	);
+	expect(calls).toEqual(["devicePlacement", "deviceAdopted"]);
 });

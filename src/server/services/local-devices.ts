@@ -11,6 +11,8 @@ import {
 	LocalDeviceLimit,
 	listLocalDevices,
 	localDeviceActive,
+	MoveToDeviceRefused,
+	moveChatToDevice,
 	placeChatInCloud,
 	revokeLocalDevice,
 } from "../adapters/local-devices";
@@ -156,6 +158,32 @@ export async function moveChatToCloud(
 	if (!(await placeChatInCloud(userId, sessionId, branch)))
 		throw new Error("Stop the running turn before moving the chat.");
 	return { moved: true as const };
+}
+
+/**
+ * Moves a cloud chat to one of the user's computers (docs/local-execution.md,
+ * "Move to this computer"). Refusals come back as messages the person can act
+ * on: a turn is running, the work is not pushed, the computer is offline or
+ * has no folder for the project.
+ */
+export async function moveChatToComputer(
+	userId: string,
+	sessionId: string,
+	input: {
+		readonly deviceId: string;
+		readonly folder: string;
+		/** The app on that computer already made the chat's worktree. */
+		readonly adopted?: boolean;
+	},
+) {
+	assertEnabled(userId);
+	try {
+		return await moveChatToDevice({ userId, sessionId, ...input });
+	} catch (error) {
+		if (error instanceof MoveToDeviceRefused)
+			throw new LocalDevicesUnavailable(error.message);
+		throw error;
+	}
 }
 
 export { chatPlacement };

@@ -401,6 +401,7 @@ export function deviceApiTurnWorkspace(input: {
 			signal.throwIfAborted();
 			const placement = (await input.session.port("devicePlacement", {})) as {
 				folder: string | null;
+				adoptBranch?: string | null;
 			};
 			const folder = placement.folder;
 			if (!folder || !input.allowed(folder))
@@ -412,9 +413,22 @@ export function deviceApiTurnWorkspace(input: {
 				input.allowDefaultPush?.(folder) ? "1" : "0",
 			);
 			const directory = await helperCheckout(folder, owner, input.env);
-			const worktree = directory
-				? { directory }
-				: await ensureChatWorktree(folder, owner.id, input.env);
+			let worktree: { directory: string };
+			if (directory) worktree = { directory };
+			else if (placement.adoptBranch) {
+				// A chat that came from the cloud: its branch is fetched first.
+				worktree = await adoptCloudBranch(
+					folder,
+					owner.id,
+					placement.adoptBranch,
+					{
+						repository:
+							(await folderRepository(folder, input.env)) ?? undefined,
+					},
+					input.env,
+				);
+				await input.session.port("deviceAdopted", {});
+			} else worktree = await ensureChatWorktree(folder, owner.id, input.env);
 			return {
 				machines,
 				vm: localWorkspaceId(worktree.directory),
@@ -490,34 +504,20 @@ export async function pushApprovedLocally(
 		() => false,
 	);
 	if (!exists) return failed("the commit is no longer on this computer");
-	const names = (await git(top, ["remote"], env).catch(() => ""))
-		.split("\n")
-		.filter(Boolean);
-	const wanted = `${request.owner}/${request.name}`.toLowerCase();
-	let remote: string | undefined;
-	for (const name of names) {
-		const url = await git(
-			top,
-			["config", "--get", `remote.${name}.url`],
-			env,
-		).catch(() => "");
-		const match = /github\.com[:/]+([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
-		if (match && `${match[1]}/${match[2]}`.toLowerCase() === wanted) {
-			remote = name;
-			break;
-		}
-	}
+	const remote = await remoteForRepository(
+		top,
+		`${request.owner}/${request.name}`,
+		env,
+	);
 	if (!remote)
 		return failed(
 			`no remote on this computer points at ${request.owner}/${request.name}`,
 		);
 	const target = `refs/heads/${request.branch}`;
 	const current = async () =>
-		(
-			await git(top, ["ls-remote", remote as string, target], env).catch(
-				() => "",
-			)
-		).split(/\s/)[0] ?? "";
+		(await git(top, ["ls-remote", remote, target], env).catch(() => "")).split(
+			/\s/,
+		)[0] ?? "";
 	const before = await current();
 	if (
 		before !== request.oldId &&
@@ -552,4 +552,168 @@ export async function chatWorktreeDirectory(
 		await git(folder, ["rev-parse", "--show-toplevel"], env),
 	);
 	return chatWorktreePlace(repository, sessionId).directory;
+}
+
+const GITHUB_REMOTE = /github\.com[:/]+([^/]+)\/([^/]+?)(?:\.git)?\/?$/;
+
+/** The `owner/name` (lower case) a remote URL points at on GitHub, or null. */
+export function githubRepositoryOf(url: string) {
+	const match = GITHUB_REMOTE.exec(url.trim());
+	return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+}
+
+async function remoteUrls(top: string, env?: NodeJS.ProcessEnv) {
+	const names = (await git(top, ["remote"], env).catch(() => ""))
+		.split("\n")
+		.filter(Boolean);
+	return Promise.all(
+		names.map(async (name) => ({
+			name,
+			url: await git(top, ["config", "--get", `remote.${name}.url`], env).catch(
+				() => "",
+			),
+		})),
+	);
+}
+
+/** The name of the remote that points at this GitHub repository, or null. */
+export async function remoteForRepository(
+	top: string,
+	repository: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const wanted = repository.toLowerCase();
+	for (const { name, url } of await remoteUrls(top, env))
+		if (githubRepositoryOf(url) === wanted) return name;
+	return null;
+}
+
+/**
+ * The GitHub repository a folder's remotes point at (`origin` first), as
+ * `owner/name` in lower case; null when it is no repository or has no GitHub
+ * remote. The app reports it so a cloud chat finds this folder.
+ */
+export async function folderRepository(
+	folder: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const top = await git(folder, ["rev-parse", "--show-toplevel"], env).catch(
+		() => "",
+	);
+	if (!top) return null;
+	const remotes = await remoteUrls(top, env);
+	const ordered = [
+		...remotes.filter((remote) => remote.name === "origin"),
+		...remotes.filter((remote) => remote.name !== "origin"),
+	];
+	for (const { url } of ordered) {
+		const repository = githubRepositoryOf(url);
+		if (repository) return repository;
+	}
+	return null;
+}
+
+/**
+ * A cloud chat comes to this computer: fetches its branch from the remote
+ * with the user's git and credentials, and makes the chat's worktree on
+ * `ytimesy/local-<8>` at that commit. A worktree left by an earlier stay is
+ * brought up to the cloud's work when that only moves it forward. Refuses
+ * (with a reason) when the branch is not on the remote or the two sides both
+ * changed, rather than overwrite or lose work.
+ */
+export async function adoptCloudBranch(
+	folder: string,
+	sessionId: string,
+	branch: string,
+	options: { readonly repository?: string },
+	env?: NodeJS.ProcessEnv,
+): Promise<ChatWorktree> {
+	if (!fs.existsSync(folder))
+		throw new LocalFolderRefused(
+			`The chat's folder is gone from this computer (${folder}).`,
+		);
+	let repository: string;
+	try {
+		repository = path.resolve(
+			await git(folder, ["rev-parse", "--show-toplevel"], env),
+		);
+	} catch {
+		throw new LocalFolderRefused(`${folder} is not a git repository.`);
+	}
+	if (!sameDirectory(folder, repository))
+		throw new LocalFolderRefused(
+			`Pick the top folder of the repository: ${repository}`,
+		);
+	const remote = options.repository
+		? await remoteForRepository(repository, options.repository, env)
+		: "origin";
+	if (!remote)
+		throw new LocalFolderRefused(
+			`No remote of ${folder} points at ${options.repository}.`,
+		);
+	try {
+		await git(repository, ["fetch", "--quiet", remote, branch], env);
+	} catch (error) {
+		const detail = (error as { stderr?: string }).stderr?.trim() ?? "";
+		throw new LocalFolderRefused(
+			/couldn't find remote ref|not found/i.test(detail)
+				? `The chat's branch ${branch} is not on the remote, so its work cannot come to this computer. Push it from the cloud chat first.`
+				: `Could not fetch ${branch} from ${remote}${detail ? `: ${detail.split("\n").at(-1)}` : ""}.`,
+		);
+	}
+	const tip = await git(repository, ["rev-parse", "FETCH_HEAD^{commit}"], env);
+	const place = chatWorktreePlace(repository, sessionId);
+	const ancestor = (older: string, newer: string, cwd: string) =>
+		git(cwd, ["merge-base", "--is-ancestor", older, newer], env).then(
+			() => true,
+			() => false,
+		);
+	const both = new LocalFolderRefused(
+		`This chat's work on this computer and in the cloud both changed. Move it by hand: merge ${branch} into ${place.branch}.`,
+	);
+	if (fs.existsSync(path.join(place.directory, ".git"))) {
+		const head = await git(place.directory, ["rev-parse", "HEAD"], env);
+		if (head === tip || (await ancestor(tip, head, place.directory)))
+			return { repository, ...place };
+		if (!(await ancestor(head, tip, place.directory))) throw both;
+		try {
+			await git(place.directory, ["merge", "--ff-only", "--quiet", tip], env);
+		} catch {
+			throw new LocalFolderRefused(
+				"This chat's worktree has uncommitted changes the cloud's work would overwrite. Commit or discard them first.",
+			);
+		}
+		return { repository, ...place };
+	}
+	const local = await git(
+		repository,
+		["rev-parse", "--verify", "--quiet", `refs/heads/${place.branch}`],
+		env,
+	).catch(() => "");
+	try {
+		if (!local) {
+			await git(
+				repository,
+				["worktree", "add", "-b", place.branch, place.directory, tip],
+				env,
+			);
+		} else {
+			if (!(await ancestor(tip, local, repository))) {
+				if (!(await ancestor(local, tip, repository))) throw both;
+				await git(repository, ["branch", "-f", place.branch, tip], env);
+			}
+			await git(
+				repository,
+				["worktree", "add", place.directory, place.branch],
+				env,
+			);
+		}
+	} catch (error) {
+		if (error === both) throw error;
+		const detail = (error as { stderr?: string }).stderr?.trim();
+		throw new LocalFolderRefused(
+			`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}.`,
+		);
+	}
+	return { repository, ...place };
 }

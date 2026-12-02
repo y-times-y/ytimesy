@@ -40,6 +40,12 @@ beforeEach(async () => {
 			"utf8",
 		),
 	);
+	await db.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261201090000_chat_device_adopt_branch.sql",
+			"utf8",
+		),
+	);
 	await db.query(
 		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
 		[chat],

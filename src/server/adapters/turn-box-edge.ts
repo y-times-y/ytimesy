@@ -97,6 +97,7 @@ export const DEVICE_LOCAL_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"deviceProjectSecrets",
 	"deviceSaveSecret",
+	"deviceAdopted",
 	"deviceRefusedPush",
 	"deviceMarkPushRequested",
 ]);

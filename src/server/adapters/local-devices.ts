@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sameRepository } from "#/domain/chat-place-toggle";
 import {
 	type DeviceCapabilities,
 	localPlaceAllowed,
@@ -311,7 +312,7 @@ export async function placeChatInCloud(
 	branch?: string,
 ) {
 	const result = await database().query(
-		`update agent_session set execution_place='cloud',device_id=null,updated_at=now(),
+		`update agent_session set execution_place='cloud',device_id=null,device_adopt_branch=null,updated_at=now(),
 		 selected_branch=coalesce($3,selected_branch),working_branch=coalesce($3,working_branch)
 		 where id=$1 and user_id=$2 and execution_place='device'
 		 and turn_status is distinct from 'running'`,
@@ -339,4 +340,153 @@ export async function chatPlacement(userId: string, sessionId: string) {
 				folder: row.device_folder,
 			}
 		: { place: "cloud" as const };
+}
+
+/** Why a cloud chat could not move to a computer; the message is shown to the person. */
+export class MoveToDeviceRefused extends Error {
+	constructor(
+		readonly code:
+			| "not_found"
+			| "not_cloud"
+			| "running"
+			| "no_branch"
+			| "not_pushed"
+			| "no_device"
+			| "offline"
+			| "no_folder"
+			| "no_repository",
+		message: string,
+	) {
+		super(message);
+		this.name = "MoveToDeviceRefused";
+	}
+}
+
+/**
+ * Moves a cloud chat to one of the user's computers, in a folder whose git
+ * remote is the chat's repository (docs/local-execution.md). Refuses, with a
+ * reason, while a turn runs or is queued, when the chat's work is not pushed
+ * (the computer builds its worktree from the remote, so nothing may be left
+ * only on the cloud machine), or when the computer is not the user's, is
+ * offline, or did not offer a matching folder. The computer makes the
+ * worktree on the chat's branch before its first turn (adoptCloudBranch);
+ * `device_adopt_branch` tells it which branch. The chat becomes private: never
+ * training data, past turns included.
+ */
+export async function moveChatToDevice(input: {
+	readonly userId: string;
+	readonly sessionId: string;
+	readonly deviceId: string;
+	readonly folder: string;
+	/** True when the app on that computer already made the worktree. */
+	readonly adopted?: boolean;
+	readonly now?: number;
+}) {
+	const chat = await database().query<{
+		execution_place: string;
+		working_branch: string | null;
+		turn_status: string | null;
+		repository: string | null;
+		unpushed: boolean;
+	}>(
+		`select s.execution_place,s.working_branch,s.turn_status,p.full_name as repository,
+		   exists (select 1 from agent_session_item n
+		     where n.session_id=s.id and n.kind='notice'
+		       and (n.item->>'message' like 'Changes are committed in this chat but were not pushed%'
+		         or n.item->>'message' like 'Changes stay in this chat but were not committed%')
+		       and n.position > coalesce((select max(o.position) from agent_session_item o
+		         where o.session_id=s.id and o.kind='notice'
+		           and o.item->'pullRequest'->>'state'='opened'),-1)) as unpushed
+		 from agent_session s left join project p on p.id::text=s.project_id::text
+		 where s.id=$1 and s.user_id=$2 and s.parent_session_id is null`,
+		[input.sessionId, input.userId],
+	);
+	const row = chat.rows[0];
+	if (!row)
+		throw new MoveToDeviceRefused("not_found", "This chat is not available.");
+	if (row.execution_place !== "cloud")
+		throw new MoveToDeviceRefused(
+			"not_cloud",
+			"This chat is already on a computer.",
+		);
+	if (row.turn_status === "running")
+		throw new MoveToDeviceRefused(
+			"running",
+			"Stop the running turn before moving the chat.",
+		);
+	if (!row.repository)
+		throw new MoveToDeviceRefused(
+			"no_repository",
+			"This project has no GitHub repository.",
+		);
+	if (!row.working_branch)
+		throw new MoveToDeviceRefused(
+			"no_branch",
+			"This chat has no branch on GitHub yet. Let it finish a turn first.",
+		);
+	if (row.unpushed)
+		throw new MoveToDeviceRefused(
+			"not_pushed",
+			"This chat's latest work is not pushed to GitHub, so it would be lost. Push it from the cloud chat first.",
+		);
+	const device = await localDeviceOffer(input.userId, input.deviceId);
+	if (!device)
+		throw new MoveToDeviceRefused(
+			"no_device",
+			"That computer is not paired with your account.",
+		);
+	if (!deviceSeenRecently(device.last_seen_at, input.now))
+		throw new MoveToDeviceRefused(
+			"offline",
+			`${device.name} is offline. Open ytimesy there, or pick another computer.`,
+		);
+	const offered = device.capabilities?.folders.find(
+		(folder) => folder.path === input.folder,
+	);
+	if (!offered?.repo || !sameRepository(offered.repo, row.repository))
+		throw new MoveToDeviceRefused(
+			"no_folder",
+			"Add this project's folder on this computer.",
+		);
+	const moved = await database().query(
+		`update agent_session s set execution_place='device',device_id=$3,device_folder=$4,
+		   device_adopt_branch=$5,turn_status='idle',updated_at=now()
+		 where s.id=$1 and s.user_id=$2 and s.execution_place='cloud'
+		 and s.turn_status is distinct from 'running'
+		 and not exists(select 1 from api_turn t where t.session_id=s.id and t.state in ('queued','running'))`,
+		[
+			input.sessionId,
+			input.userId,
+			input.deviceId,
+			input.folder,
+			input.adopted ? null : row.working_branch,
+		],
+	);
+	if (!moved.rowCount)
+		throw new MoveToDeviceRefused(
+			"running",
+			"Stop the running turn before moving the chat.",
+		);
+	await withdrawTrainingForChat(input.sessionId);
+	return { branch: row.working_branch };
+}
+
+/** The cloud branch a computer still has to fetch for this chat; null once it has (or never needed to). */
+export async function deviceAdoptBranch(userId: string, sessionId: string) {
+	const result = await database().query<{ device_adopt_branch: string | null }>(
+		"select device_adopt_branch from agent_session where id=$1 and user_id=$2",
+		[sessionId, userId],
+	);
+	return result.rows[0]?.device_adopt_branch ?? null;
+}
+
+/** The computer made the chat's worktree: nothing left to fetch. */
+export async function clearDeviceAdoptBranch(
+	userId: string,
+	sessionId: string,
+) {
+	await database().query(
+		"update agent_session set device_adopt_branch=null where id=$1 and user_id=$2",
+		[sessionId, userId],
+	);
 }
