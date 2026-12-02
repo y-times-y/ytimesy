@@ -20,6 +20,7 @@ import { readThreadProgress } from "../adapters/crew-facts";
 import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../adapters/freestyle/workspace-machines";
+import { chatPlacement } from "../adapters/local-devices";
 import { poolQuery } from "../adapters/pg-transaction";
 import {
 	removePendingServerPeerMessage,
@@ -290,6 +291,10 @@ async function sendWake(
 		target.sessionId,
 	);
 	if (!chat) return false;
+	// Y² placed on a computer: its wakes are turns queued to that computer.
+	const onComputer =
+		(await chatPlacement(target.userId, target.sessionId).catch(() => null))
+			?.place === "device";
 	return deliverY2Wake(
 		{
 			// Dormant until the person has a connected model that can run
@@ -299,6 +304,7 @@ async function sendWake(
 					userId: target.userId,
 					harnessId: c.harness === "codex" ? "codex" : "api",
 					listedModelId: c.listedModelId ?? null,
+					onComputer,
 				}),
 			busy: async (c) =>
 				c.turnStatus === "running" ||

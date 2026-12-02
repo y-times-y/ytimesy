@@ -15,6 +15,8 @@ import {
 	chatPlacementFn,
 	moveChatToCloudFn,
 	moveChatToComputerFn,
+	moveYSquaredToCloudFn,
+	moveYSquaredToComputerFn,
 } from "./local-devices.fn";
 import { folderName } from "./local-folder-chip";
 
@@ -66,6 +68,7 @@ export function ChatPlace({
 	cloudBranch,
 	onMovedToCloud,
 	onMovedToComputer,
+	ySquared,
 }: {
 	sessionId: string;
 	placement:
@@ -93,10 +96,23 @@ export function ChatPlace({
 	onMovedToCloud?: () => boolean | undefined;
 	/** The chat now runs on a computer: the composer switches to its model. Returns false when it has none. */
 	onMovedToComputer?: (deviceId: string) => boolean | undefined;
+	/**
+	 * This is the project's Super agent (Y²): it moves with the project's own
+	 * calls, needs no pushed branch, and comes back to the cloud as a fresh chat.
+	 */
+	ySquared?: {
+		readonly projectId: string;
+		/** The model Y² runs on at that computer ("" when it offers none). */
+		readonly modelFor: (deviceId: string) => string;
+		/** Y² in the cloud is a new chat: open it. */
+		readonly onReplaced?: (id: string) => void;
+	};
 }) {
 	const queryClient = useQueryClient();
 	const toCloud = useServerFn(moveChatToCloudFn);
 	const toComputer = useServerFn(moveChatToComputerFn);
+	const yToCloud = useServerFn(moveYSquaredToCloudFn);
+	const yToComputer = useServerFn(moveYSquaredToComputerFn);
 	const chatDeviceId = placement.place === "device" ? placement.deviceId : null;
 	const view: ChatPlaceView = chatPlaceToggleView({
 		serverEnabled,
@@ -104,12 +120,38 @@ export function ChatPlace({
 		busy,
 		repository,
 		devices,
-		hereDeviceId: local?.paired ? local.deviceId : null,
+		// Y² pushes nothing: it can come back to the cloud from any window.
+		hereDeviceId: ySquared
+			? chatDeviceId
+			: local?.paired
+				? local.deviceId
+				: null,
 		chatDeviceId,
-		canPushFromHere: Boolean(desktopBridge()?.local),
+		canPushFromHere: ySquared ? true : Boolean(desktopBridge()?.local),
 	});
 	const moving = useMutation({
 		mutationFn: async (option: "cloud" | PlaceTarget) => {
+			if (ySquared) {
+				if (option === "cloud") {
+					const moved = await yToCloud({
+						data: { projectId: ySquared.projectId },
+					});
+					if (moved.id) ySquared.onReplaced?.(moved.id);
+					return option;
+				}
+				const modelId = ySquared.modelFor(option.deviceId);
+				if (!modelId)
+					throw new Error("That computer has no model to run this on.");
+				await yToComputer({
+					data: {
+						projectId: ySquared.projectId,
+						deviceId: option.deviceId,
+						folder: option.folder,
+						modelId,
+					},
+				});
+				return option;
+			}
 			if (option === "cloud") {
 				if (placement.place !== "device")
 					throw new Error("This chat already runs in the cloud.");
@@ -147,6 +189,27 @@ export function ChatPlace({
 			return option;
 		},
 		onSuccess: async (option) => {
+			if (ySquared) {
+				await queryClient.invalidateQueries({
+					queryKey: chatPlacementKey(sessionId),
+				});
+				if (option === "cloud") {
+					toast("Y² now runs in the cloud, as a new chat.");
+					return;
+				}
+				queryClient.setQueryData(chatPlacementKey(sessionId), {
+					place: "device" as const,
+					deviceId: option.deviceId,
+					folder: option.folder,
+				});
+				const hasLocalModel = onMovedToComputer?.(option.deviceId) !== false;
+				toast(
+					hasLocalModel
+						? `Y² now runs on ${option.deviceName}.`
+						: `Y² now runs on ${option.deviceName}. Choose a model on that computer.`,
+				);
+				return;
+			}
 			if (option === "cloud") {
 				await queryClient.invalidateQueries({
 					queryKey: chatPlacementKey(sessionId),

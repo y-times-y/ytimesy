@@ -6,6 +6,7 @@ import {
 	parseDeviceCapabilities,
 } from "#/domain/local-capabilities";
 import { database } from "./database";
+import { noteSessionsChanged } from "./list-change-notes";
 import { withdrawTrainingForChat } from "./training-consent";
 
 /**
@@ -192,6 +193,7 @@ export async function placeChatOnDevice(input: {
 	if (!result.rowCount)
 		throw new Error("That computer is not paired with your account.");
 	await withdrawTrainingForChat(input.sessionId);
+	await followLocalChat(input.userId, input.sessionId);
 }
 
 /**
@@ -225,7 +227,9 @@ export async function placeNewChatOnDevice(input: {
 		 where s.id in (select id from eligible)`,
 		[input.sessionId, input.userId, input.deviceId, input.folder],
 	);
-	return (result.rowCount ?? 0) > 0;
+	const placed = (result.rowCount ?? 0) > 0;
+	if (placed) await followLocalChat(input.userId, input.sessionId);
+	return placed;
 }
 
 /**
@@ -489,4 +493,167 @@ export async function clearDeviceAdoptBranch(
 		"update agent_session set device_adopt_branch=null where id=$1 and user_id=$2",
 		[sessionId, userId],
 	);
+}
+
+/**
+ * A project's Y² on a computer follows the person's choice of computer: when
+ * they place a chat of the project on a computer, an idle Y² that already
+ * runs on one moves to that computer and folder, if that computer offers its
+ * model. Bookkeeping: never throws, never blocks the placement.
+ */
+export async function followLocalChat(userId: string, sessionId: string) {
+	try {
+		const rows = await database().query<{
+			y_id: string;
+			model: string | null;
+			device_id: string;
+			device_folder: string;
+		}>(
+			`select y.id as y_id,y.listed_model_id as model,c.device_id,c.device_folder
+			 from agent_session c join agent_session y
+			   on y.user_id=c.user_id and y.project_id=c.project_id
+			 where c.id=$1 and c.user_id=$2 and c.chat_role is null
+			   and c.parent_session_id is null and c.execution_place='device'
+			   and c.device_id is not null and c.device_folder is not null
+			   and y.chat_role='y2' and y.archived_at is null and y.execution_place='device'
+			   and (y.device_id is distinct from c.device_id
+			     or y.device_folder is distinct from c.device_folder)`,
+			[sessionId, userId],
+		);
+		const row = rows.rows[0];
+		if (!row) return false;
+		const device = await localDeviceOffer(userId, row.device_id);
+		if (!device) return false;
+		if (
+			!row.model ||
+			!localPlaceAllowed(
+				device.capabilities,
+				{ folder: row.device_folder },
+				row.model,
+			).ok
+		)
+			return false;
+		const moved = await database().query(
+			`update agent_session y set device_id=$3,device_folder=$4,updated_at=now()
+			 where y.id=$1 and y.user_id=$2 and y.execution_place='device'
+			 and y.turn_status is distinct from 'running'
+			 and not exists(select 1 from api_turn t where t.session_id=y.id and t.state in ('queued','running'))`,
+			[row.y_id, userId, row.device_id, row.device_folder],
+		);
+		return (moved.rowCount ?? 0) > 0;
+	} catch {
+		return false;
+	}
+}
+
+/** Why a project's Y² could not move; the message is shown to the person. */
+export class YSquaredPlaceRefused extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "YSquaredPlaceRefused";
+	}
+}
+
+const Y_SQUARED_BUSY = "Y² is working. Try again when it is done.";
+
+/**
+ * Places a project's Y² chat on one of the person's computers, in a folder
+ * there, on one of that computer's models (docs/local-execution.md, "Y² and
+ * local chats"). Its wakes then become turns queued to that computer. Refused
+ * while Y² works or has a turn waiting. The chat is private from now on (never
+ * training data, earlier turns included).
+ */
+export async function placeYSquaredOnComputer(input: {
+	readonly userId: string;
+	readonly projectId: string;
+	readonly deviceId: string;
+	readonly folder: string;
+	readonly modelId: string;
+	readonly now?: number;
+}) {
+	await assertLocalPlaceAllowed(
+		input.userId,
+		{ deviceId: input.deviceId, folder: input.folder },
+		input.modelId,
+		input.now,
+	);
+	const result = await database().query<{ id: string }>(
+		`update agent_session y set execution_place='device',device_id=$3,device_folder=$4,
+		   listed_model_id=$5,harness='api',updated_at=now()
+		 where y.user_id=$1 and y.project_id::text=$2 and y.chat_role='y2' and y.archived_at is null
+		 and y.turn_status is distinct from 'running'
+		 and not exists(select 1 from api_turn t where t.session_id=y.id and t.state in ('queued','running'))
+		 returning y.id`,
+		[
+			input.userId,
+			input.projectId,
+			input.deviceId,
+			input.folder,
+			input.modelId,
+		],
+	);
+	const id = result.rows[0]?.id;
+	if (!id) throw new YSquaredPlaceRefused(Y_SQUARED_BUSY);
+	await withdrawTrainingForChat(id);
+	noteSessionsChanged(input.userId, input.projectId);
+	return id;
+}
+
+/**
+ * Takes a project's Y² off a computer. Its history holds that computer's
+ * work, which must never reach a cloud model, so the chat is archived (kept,
+ * Settings > Archived restores it) and the project gets a fresh Y² in the
+ * cloud. False when Y² is not on a computer; refused while it works.
+ */
+export async function archiveComputerYSquared(
+	userId: string,
+	projectId: string,
+) {
+	const result = await database().query(
+		`update agent_session y set archived_at=now(),updated_at=now()
+		 where y.user_id=$1 and y.project_id::text=$2 and y.chat_role='y2' and y.archived_at is null
+		 and y.execution_place='device'
+		 and y.turn_status is distinct from 'running'
+		 and not exists(select 1 from api_turn t where t.session_id=y.id and t.state in ('queued','running'))`,
+		[userId, projectId],
+	);
+	if (result.rowCount) {
+		noteSessionsChanged(userId, projectId);
+		return true;
+	}
+	const placed = await database().query(
+		`select 1 from agent_session y where y.user_id=$1 and y.project_id::text=$2
+		 and y.chat_role='y2' and y.archived_at is null and y.execution_place='device'`,
+		[userId, projectId],
+	);
+	if (placed.rowCount) throw new YSquaredPlaceRefused(Y_SQUARED_BUSY);
+	return false;
+}
+
+/**
+ * The computer a project's Y² would run on by default: the one the person
+ * last placed a chat of this project on, if it is online. Null when none.
+ */
+export async function defaultYSquaredComputer(
+	userId: string,
+	projectId: string,
+	now = Date.now(),
+) {
+	const result = await database().query<{
+		device_id: string;
+		device_folder: string;
+		last_seen_at: Date | null;
+	}>(
+		`select c.device_id,c.device_folder,d.last_seen_at
+		 from agent_session c join local_device d on d.id=c.device_id and d.user_id=c.user_id
+		 where c.user_id=$1 and c.project_id::text=$2 and c.chat_role is null
+		   and c.parent_session_id is null and c.execution_place='device'
+		   and c.device_folder is not null and d.revoked_at is null
+		 order by c.updated_at desc limit 5`,
+		[userId, projectId],
+	);
+	const row = result.rows.find((entry) =>
+		deviceSeenRecently(entry.last_seen_at, now),
+	);
+	return row ? { deviceId: row.device_id, folder: row.device_folder } : null;
 }
