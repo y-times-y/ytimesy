@@ -57,6 +57,7 @@ function fixture(options: { onComputer: boolean }) {
 	const setModel = vi.fn(async () => ({ found: true, lineWritten: true }));
 	const models = vi.fn(async () => choices);
 	const outcome = vi.fn(async () => null as never);
+	const crewKeys: string[] = [];
 	const tools = ySquaredTools({
 		userId: "u",
 		projectId: "p",
@@ -76,7 +77,22 @@ function fixture(options: { onComputer: boolean }) {
 					workingSince: null,
 					updatedAt: null,
 				}))) as never,
-			crew: () => null,
+			crew: (key: string) => {
+				crewKeys.push(key);
+				return null;
+			},
+			isYSquared: async (_u: string, id: string) => id === "cloud-y2",
+			deviceChats: async (
+				_u: string,
+				deviceId: string,
+				ids: readonly string[],
+			) =>
+				new Set(
+					ids.filter((id) => {
+						const place = places[id];
+						return place?.place === "device" && place.deviceId === deviceId;
+					}),
+				),
 			metadata: (async (_u: string, id: string) => chats[id] ?? null) as never,
 			placeOf: async (_u: string, id: string) => places[id] ?? null,
 			localChats: async () => new Set(["onhere", "other"]),
@@ -87,7 +103,7 @@ function fixture(options: { onComputer: boolean }) {
 			threadExtras: async () => [],
 		},
 	});
-	return { tools, send, setModel, models, outcome };
+	return { tools, send, setModel, models, outcome, crewKeys };
 }
 
 describe("Y² on a computer", () => {
@@ -162,17 +178,35 @@ describe("Y² on a computer", () => {
 			await run(f.tools, "message_thread", { id: "onhere", text: "go on" }),
 		).toMatch(/Sent|Queued/);
 		expect(f.send).toHaveBeenCalledTimes(1);
-		const cloud = await run(f.tools, "message_thread", {
-			id: "cloud",
-			text: "go on",
-		});
-		expect(cloud).toMatch(/cloud thread/);
-		const other = await run(f.tools, "message_thread", {
-			id: "other",
-			text: "go on",
-		});
-		expect(other).toMatch(/another computer/);
+		// A cloud thread and another computer's thread are not this Super
+		// agent's: it does not see them at all.
+		for (const id of ["cloud", "other"])
+			expect(await run(f.tools, "message_thread", { id, text: "go on" })).toBe(
+				"No such thread in this project.",
+			);
 		expect(f.send).toHaveBeenCalledTimes(1);
+	});
+
+	it("lists and reads only the threads on its own computer", async () => {
+		const f = fixture({ onComputer: true });
+		const listed = await run(f.tools, "threads", {});
+		expect(listed).toContain("onhere");
+		expect(listed).not.toContain("Thread cloud");
+		expect(listed).not.toContain("Thread other");
+		for (const id of ["cloud", "other"])
+			expect(await run(f.tools, "thread", { id })).toBe(
+				"No such thread in this project.",
+			);
+	});
+
+	it("has its own crew, keyed by its own chat (never the project's)", async () => {
+		const f = fixture({ onComputer: true });
+		await run(f.tools, "threads", {});
+		expect(f.crewKeys.length).toBeGreaterThan(0);
+		expect(new Set(f.crewKeys)).toEqual(new Set(["y2"]));
+		const cloud = fixture({ onComputer: false });
+		await run(cloud.tools, "threads", {});
+		expect(new Set(cloud.crewKeys)).toEqual(new Set(["p"]));
 	});
 
 	it("retry_thread and set_thread_model refuse a cloud thread too", async () => {
@@ -200,10 +234,12 @@ describe("Y² on a computer", () => {
 				setModel: f.setModel as never,
 			},
 		});
-		expect(await run(tools, "retry_thread", { id: "cloud" })).toMatch(/cloud/);
+		expect(await run(tools, "retry_thread", { id: "cloud" })).toMatch(
+			/No such thread|cloud/,
+		);
 		expect(
 			await run(tools, "set_thread_model", { id: "cloud", model: LOCAL }),
-		).toMatch(/cloud/);
+		).toMatch(/No such thread|cloud/);
 		expect(f.send).not.toHaveBeenCalled();
 		expect(f.setModel).not.toHaveBeenCalled();
 	});
@@ -217,6 +253,14 @@ describe("Y² on a computer", () => {
 });
 
 describe("Y² in the cloud keeps its rule", () => {
+	it("never takes a computer's Super agent for a thread to read or message", async () => {
+		const f = fixture({ onComputer: false });
+		expect(
+			await run(f.tools, "message_thread", { id: "cloud-y2", text: "hi" }),
+		).toMatch(/No such thread|not a thread/i);
+		expect(f.send).not.toHaveBeenCalled();
+	});
+
 	it("a local thread stays title and state only, and it may message a cloud thread", async () => {
 		const f = fixture({ onComputer: false });
 		await run(f.tools, "thread", { id: "onhere" });

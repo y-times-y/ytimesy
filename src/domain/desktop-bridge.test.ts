@@ -3,6 +3,7 @@ import {
 	DESKTOP_BRIDGE_VERSION,
 	DESKTOP_MARK_SCRIPT,
 	desktopBridge,
+	isDesktopUserAgent,
 } from "./desktop-bridge";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -54,4 +55,14 @@ it("tags analytics with the desktop app's version and OS only", async () => {
 		desktop_version: "unknown",
 		desktop_os: "other",
 	});
+});
+
+it("knows the desktop app from its user agent, so the server can draw its first paint", () => {
+	expect(
+		isDesktopUserAgent(
+			"Mozilla/5.0 (Macintosh) ytimesy-desktop/1.2.3 Electron/30",
+		),
+	).toBe(true);
+	expect(isDesktopUserAgent("Mozilla/5.0 (Macintosh) Safari/605")).toBe(false);
+	expect(isDesktopUserAgent(null)).toBe(false);
 });

@@ -105,6 +105,7 @@ import {
 	sessionReceivesProjectSecrets,
 } from "#/domain/project-secret";
 import { publicFailureMessage } from "#/domain/project-workspace";
+import { isProjectYSquared } from "#/domain/project-y-mode";
 import {
 	openedPullRequestItem,
 	openingPullRequestItem,
@@ -1306,8 +1307,7 @@ async function runApiTurnAttempt(
 		const ySquared =
 			variant.y === "on" &&
 			!owner.parentSessionId &&
-			!!projectY?.ySquaredId &&
-			owner.id === projectY.ySquaredId;
+			isProjectYSquared(projectY, owner.id);
 		if (owner.agentRole && !sideConversation) subagentSession = owner;
 		// Builder subagents (harness variant subagents=on): the agent tools
 		// and per-level budgets. Children carry the role.

@@ -4538,7 +4538,6 @@ export function WorkspaceHome({
 												}}
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
-												onOpenChat={openChat}
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen

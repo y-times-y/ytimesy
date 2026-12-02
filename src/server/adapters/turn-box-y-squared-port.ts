@@ -1,6 +1,7 @@
 import { parseLocalRouteId } from "#/domain/local-route";
 import { incomingAttachments } from "#/domain/message-attachment";
 import { harnessForModelId } from "#/domain/model-harness";
+import { isProjectYSquared } from "#/domain/project-y-mode";
 import {
 	TurnBoxPortForbidden,
 	type YSquaredPortDep,
@@ -66,10 +67,10 @@ export async function ySquaredPort(
 		throw new TurnBoxPortForbidden("y2:session");
 	const project = self.projectId;
 	const mode = await (deps.yMode ?? projectYMode)(user, project);
-	if (!mode?.enabled || mode.ySquaredId !== self.id)
+	if (!isProjectYSquared(mode, self.id))
 		throw new TurnBoxPortForbidden("y2:not-y2");
-	// Y² on a computer: what it starts and messages stays on that computer, on
-	// its local models. Read here from Y²'s own row, never taken from the box.
+	// A computer's Y²: it manages only threads on that computer, on its local
+	// models. Read here from Y²'s own row, never taken from the box.
 	const placementOf = deps.placement ?? chatPlacement;
 	const mine = await placementOf(user, self.id);
 	const computer =
@@ -99,7 +100,10 @@ export async function ySquaredPort(
 		if (value !== project) throw new TurnBoxPortForbidden(`y2:${dep}:project`);
 		return project;
 	};
-	/** A root thread of the project other than Y²: read here, never taken from the box. */
+	/**
+	 * A root thread of the project other than a Y² (on this computer, for a
+	 * computer's Y²): read here, never taken from the box.
+	 */
 	const thread = async (value: unknown) => {
 		const id = text(value, `y2:${dep}:thread`, 128);
 		const chat = id === self.id ? null : await run.metadata(user, id);
@@ -107,16 +111,23 @@ export async function ySquaredPort(
 			!chat ||
 			chat.projectId !== project ||
 			chat.parentSessionId ||
-			chat.agentRole
+			chat.agentRole ||
+			isProjectYSquared(mode, chat.id)
 		)
 			throw new TurnBoxPortForbidden(`y2:${dep}:thread`);
+		if (computer) {
+			const there = await placementOf(user, chat.id);
+			if (there?.place !== "device" || there.deviceId !== computer.deviceId)
+				throw new TurnBoxPortForbidden(`y2:${dep}:thread`);
+		}
 		return chat;
 	};
 	const machines = () => {
 		if (!deps.machines) throw new TurnBoxPortForbidden(`y2:${dep}:machines`);
 		return deps.machines();
 	};
-	const crew = () => run.crew(project);
+	// A computer's Y² has its own crew, keyed by its chat id; the cloud Y²'s is the project's.
+	const crew = () => run.crew(computer ? self.id : project);
 	switch (dep) {
 		case "list":
 			ownUser(args[0]);
