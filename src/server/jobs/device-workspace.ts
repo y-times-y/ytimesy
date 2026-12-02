@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
@@ -51,7 +52,147 @@ export type ChatWorktree = {
 	readonly repository: string;
 	readonly directory: string;
 	readonly branch: string;
+	/** Set when this turn made the folder a git repository (shown once in the chat). */
+	readonly gitSetupNotice?: string;
 };
+
+/** What the agent needs to set git up in a folder that is not a repository. */
+export type GitSetupOptions = {
+	/** The device's allowed-folder check (the folders the user picked). */
+	readonly allowed: (folder: string) => boolean;
+	/** The user re-sent with GIT_SETUP_CONFIRMATION after a large-folder refusal. */
+	readonly confirmed: boolean;
+};
+
+/** The message that lets a large folder be set up (compared trimmed, any case, ignoring a final full stop). */
+export const GIT_SETUP_CONFIRMATION = "confirm git setup";
+
+export function isGitSetupConfirmation(text: string) {
+	return (
+		text
+			.trim()
+			.replace(/[.!\s]+$/, "")
+			.toLowerCase() === GIT_SETUP_CONFIRMATION
+	);
+}
+
+const SETUP_MAX_FILES = 2000;
+const SETUP_MAX_FILE_BYTES = 50 * 1024 * 1024;
+const SETUP_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+const NO_NODE_MODULES = [":(exclude,glob)**/node_modules/**"];
+
+/** What `git add` would take from a new repository, over the limits, or null. */
+async function largeFolderReason(
+	folder: string,
+	env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
+	const listed = await git(
+		folder,
+		[
+			"ls-files",
+			"-z",
+			"--others",
+			"--exclude-standard",
+			"--",
+			".",
+			...NO_NODE_MODULES,
+		],
+		env,
+	);
+	const files = listed.split("\0").filter(Boolean);
+	if (files.length > SETUP_MAX_FILES) return `over ${SETUP_MAX_FILES} files`;
+	let total = 0;
+	for (const file of files) {
+		const size = fs.lstatSync(path.join(folder, file), {
+			throwIfNoEntry: false,
+		})?.size;
+		if (!size) continue;
+		if (size > SETUP_MAX_FILE_BYTES) return "a file over 50 MB";
+		total += size;
+	}
+	return total > SETUP_MAX_TOTAL_BYTES ? "over 500 MB in total" : null;
+}
+
+function gitDetail(error: unknown) {
+	const detail = (error as { stderr?: string }).stderr?.trim();
+	return detail ? (detail.split("\n").at(-1) ?? "") : "git failed";
+}
+
+/**
+ * A local chat in a folder that is no git repository: `git init` and one
+ * first commit (what .gitignore allows, never node_modules or .git), with the
+ * person's own git identity or, lacking one, the fallback for this commit
+ * only (nothing is written to any config). Refuses the home folder, the
+ * filesystem root and folders the user did not pick; a large folder waits for
+ * the user's confirmation. What this made is removed when it cannot finish,
+ * so a re-send starts clean. Only the folder's own name is ever reported.
+ */
+async function setUpGit(
+	folder: string,
+	options: GitSetupOptions,
+	env?: NodeJS.ProcessEnv,
+): Promise<string> {
+	const name = path.basename(folder) || folder;
+	if (!options.allowed(folder))
+		throw new LocalFolderRefused(
+			"This computer did not pick this chat's folder. Start local chats from the desktop app on this computer.",
+		);
+	const resolved = path.resolve(folder);
+	if (resolved === path.parse(resolved).root)
+		throw new LocalFolderRefused(
+			"I will not set up git at the root of the file system. Pick a project folder.",
+		);
+	const homes = [env?.HOME, env?.USERPROFILE, os.homedir()].filter(
+		(home): home is string => Boolean(home),
+	);
+	if (homes.some((home) => sameDirectory(folder, home)))
+		throw new LocalFolderRefused(
+			"I will not set up git in your home folder. Pick a project folder.",
+		);
+	// An existing .git that git cannot read is the person's to fix.
+	if (fs.existsSync(path.join(folder, ".git")))
+		throw new LocalFolderRefused(
+			`${name} has a .git that git cannot use here. Fix or remove it, then send again.`,
+		);
+	await git(folder, ["init", "--quiet"], env).catch((error) => {
+		throw new LocalFolderRefused(
+			`Could not run git init in ${name}: ${gitDetail(error)}`,
+		);
+	});
+	const undo = () =>
+		fs.rmSync(path.join(folder, ".git"), { recursive: true, force: true });
+	try {
+		if (!options.confirmed) {
+			const reason = await largeFolderReason(folder, env);
+			if (reason)
+				throw new LocalFolderRefused(
+					`${name} is not a git repository and is large (${reason}). Send "${GIT_SETUP_CONFIRMATION}" to set one up here and commit everything git does not ignore.`,
+				);
+		}
+		await git(folder, ["add", "-A", "--", ".", ...NO_NODE_MODULES], env);
+		await git(
+			folder,
+			[
+				...(await missingIdentity(folder, env)),
+				"-c",
+				"commit.gpgsign=false",
+				"commit",
+				"--quiet",
+				"--allow-empty",
+				"-m",
+				"Initial commit (set up by ytimesy)",
+			],
+			env,
+		);
+	} catch (error) {
+		undo();
+		if (error instanceof LocalFolderRefused) throw error;
+		throw new LocalFolderRefused(
+			`Could not set up git in ${name}: ${gitDetail(error)}`,
+		);
+	}
+	return `This folder (${name}) was not a git repository, so I set one up here (git init and a first commit).`;
+}
 
 /** Where a chat's worktree and branch are, whether or not they exist yet. */
 export function chatWorktreePlace(repository: string, sessionId: string) {
@@ -82,19 +223,26 @@ export async function ensureChatWorktree(
 	folder: string,
 	sessionId: string,
 	env?: NodeJS.ProcessEnv,
+	setup?: GitSetupOptions,
 ): Promise<ChatWorktree> {
 	if (!fs.existsSync(folder))
 		throw new LocalFolderRefused(
 			`The chat's folder is gone from this computer (${folder}).`,
 		);
 	let repository: string;
+	let gitSetupNotice: string | undefined;
 	try {
 		repository = path.resolve(
 			await git(folder, ["rev-parse", "--show-toplevel"], env),
 		);
 	} catch {
-		throw new LocalFolderRefused(
-			`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
+		if (!setup)
+			throw new LocalFolderRefused(
+				`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
+			);
+		gitSetupNotice = await setUpGit(folder, setup, env);
+		repository = path.resolve(
+			await git(folder, ["rev-parse", "--show-toplevel"], env),
 		);
 	}
 	// A folder inside a larger repository would hand the agent the whole
@@ -105,7 +253,11 @@ export async function ensureChatWorktree(
 		);
 	const place = chatWorktreePlace(repository, sessionId);
 	if (fs.existsSync(path.join(place.directory, ".git")))
-		return { repository, ...place };
+		return {
+			repository,
+			...place,
+			...(gitSetupNotice ? { gitSetupNotice } : {}),
+		};
 	const branchExists = await git(
 		repository,
 		["rev-parse", "--verify", "--quiet", `refs/heads/${place.branch}`],
@@ -128,7 +280,11 @@ export async function ensureChatWorktree(
 			`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}. A repository needs at least one commit.`,
 		);
 	}
-	return { repository, ...place };
+	return {
+		repository,
+		...place,
+		...(gitSetupNotice ? { gitSetupNotice } : {}),
+	};
 }
 
 /**
@@ -159,12 +315,15 @@ async function missingIdentity(cwd: string, env?: NodeJS.ProcessEnv) {
 export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 	return async (workspace, message) => {
 		const cwd = workspace.cwd;
+		// Set up git in this turn: said once, before what the turn committed.
+		const setup = (workspace as { gitSetupNotice?: string }).gitSetupNotice;
+		const said = (notice: string) => (setup ? `${setup} ${notice}` : notice);
 		await git(cwd, ["add", "-A"], env);
 		const changed = await git(cwd, ["diff", "--cached", "--quiet"], env).then(
 			() => false,
 			() => true,
 		);
-		if (!changed) return undefined;
+		if (!changed) return setup ? { notice: setup } : undefined;
 		const branch = await git(cwd, ["branch", "--show-current"], env).catch(
 			() => "",
 		);
@@ -183,12 +342,16 @@ export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 		} catch (error) {
 			const detail = (error as { stderr?: string }).stderr?.trim();
 			return {
-				notice: `The changes were not committed on this computer${detail ? `: ${detail.split("\n").at(-1)}` : ""}. They are in ${cwd}.`,
+				notice: said(
+					`The changes were not committed on this computer${detail ? `: ${detail.split("\n").at(-1)}` : ""}. They are in ${cwd}.`,
+				),
 			};
 		}
 		const changes = await committedChanges(cwd, env).catch(() => []);
 		return {
-			notice: `Committed on ${branch || "the chat's branch"} on this computer (${cwd}); not pushed.`,
+			notice: said(
+				`Committed on ${branch || "the chat's branch"} on this computer (${cwd}); not pushed.`,
+			),
 			...(changes.length > 0 ? { changes } : {}),
 		};
 	};
@@ -376,6 +539,32 @@ export async function withLocalParentVms<
 	});
 }
 
+function messageText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) =>
+			part && typeof part === "object" && "text" in part
+				? String((part as { text: unknown }).text)
+				: "",
+		)
+		.join("");
+}
+
+/** Whether the chat's latest user message is the git-setup confirmation. */
+export async function lastMessageConfirmsGitSetup(session: {
+	history?: () => Promise<{ messages: unknown }>;
+}) {
+	const history = await session.history?.().catch(() => undefined);
+	const messages = Array.isArray(history?.messages) ? history.messages : [];
+	const last = [...messages]
+		.reverse()
+		.find((message) => (message as { role?: string })?.role === "user") as
+		| { content?: unknown }
+		| undefined;
+	return Boolean(last) && isGitSetupConfirmation(messageText(last?.content));
+}
+
 /**
  * `deferredApiTurnWorkspace` for a device's turn: the chat's folder comes
  * from the edge (`devicePlacement`) and must be one the user picked on this
@@ -428,11 +617,18 @@ export function deviceApiTurnWorkspace(input: {
 					input.env,
 				);
 				await input.session.port("deviceAdopted", {});
-			} else worktree = await ensureChatWorktree(folder, owner.id, input.env);
+			} else
+				worktree = await ensureChatWorktree(folder, owner.id, input.env, {
+					allowed: input.allowed,
+					confirmed: await lastMessageConfirmsGitSetup(input.session),
+				});
 			return {
 				machines,
 				vm: localWorkspaceId(worktree.directory),
 				cwd: worktree.directory,
+				...("gitSetupNotice" in worktree && worktree.gitSetupNotice
+					? { gitSetupNotice: worktree.gitSetupNotice }
+					: {}),
 			};
 		};
 		const workspace = () => {

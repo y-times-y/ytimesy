@@ -120,6 +120,18 @@ local `deferredApiTurnWorkspace` makes the chat's worktree on its first turn:
 VM-only features (the cloud Desktop, published previews, VM forks) say they
 are cloud-only.
 
+**A folder that is not a git repository.** The runner sets git up itself on
+the first send (`setUpGit` in `device-workspace.ts`): `git init` and one first
+commit of what `.gitignore` allows (never `node_modules` or `.git`), with the
+user's own git identity or a fallback for that commit only (no config is
+written). The chat gets one notice naming only the folder's name. It refuses
+the home folder, the file system root and folders the user did not pick, and
+leaves a folder inside another repository to the "pick the top folder" error.
+A large folder (over 2000 files, a file over 50 MB, or over 500 MB, counting
+only what would be committed) is not committed silently: the turn fails with
+one line, and sending the message `confirm git setup` proceeds. Nothing is
+left behind by a refusal, so a re-send never loops.
+
 **Windows.** Commands run in Git Bash (Git for Windows). The user's Python
 (the `py` launcher or `python`) is put behind a `python3` wrapper; there is no
 tmux, so the stand-in (`local-tmux-shim.ts`) runs each session through a small
