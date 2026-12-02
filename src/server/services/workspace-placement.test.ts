@@ -52,6 +52,7 @@ const ec2On = {
 	userAllowed: true,
 	preferred: false,
 	hostHourlyUsd: 0.32,
+	dailyBudgetUsd: 10,
 	slotsPerHost: 16,
 };
 
@@ -372,19 +373,28 @@ describe("placeNewSessionMachine", () => {
 		});
 	});
 
-	it("keeps a machine size larger than one EC2 slot on Freestyle, and says why", async () => {
+	it("places a large machine on EC2 too: a workspace's memory is a ceiling, not a reservation", async () => {
 		const run = deps({ provider: "ec2", reason: "owner-trial" });
 		expect(
 			await placeNewSessionMachine(
 				{ ...session, machineSize: "large" },
 				run.value,
 			),
-		).toBeNull();
-		expect(run.created).toEqual([]);
+		).not.toBeNull();
+		expect(run.created).toHaveLength(1);
 		expect(JSON.parse(run.lines[0] ?? "")).toMatchObject({
-			provider: "freestyle",
-			reason: "machine-size-over-ec2-slot",
+			provider: "ec2",
+			reason: "owner-trial",
 		});
+	});
+
+	it("places the largest machine size on EC2 as well", async () => {
+		const run = deps({ provider: "ec2", reason: "owner-trial" });
+		await placeNewSessionMachine(
+			{ ...session, machineSize: "extra-large" },
+			run.value,
+		);
+		expect(run.created).toHaveLength(1);
 	});
 
 	it("creates an EC2 workspace with the checkout and names it on the chat", async () => {
