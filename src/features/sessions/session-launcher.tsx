@@ -78,6 +78,7 @@ import {
 	composerModelPlaces,
 	modelAfterMoveToCloud,
 	parseLocalRouteId,
+	ySquaredComposerKind,
 } from "#/domain/local-route";
 import {
 	type IncomingAttachment,
@@ -553,6 +554,7 @@ export function SessionLauncher({
 	const placement = useChatPlacement(
 		session.agentSessionId,
 		ranLocally ||
+			branchless ||
 			(variant !== "side" && !newChat && computersQuery.data?.enabled === true),
 	);
 	// A chat on a computer is private: replay stops and error text is withheld.
@@ -578,6 +580,13 @@ export function SessionLauncher({
 	const [placePick, setPlacePick] = useState<string | null>(null);
 	const chatDeviceId =
 		placement.data?.place === "device" ? placement.data.deviceId : null;
+	// A Y² never moves: a computer's keeps its own model and computer, the
+	// cloud one its cloud models, and neither offers a place switch.
+	const ySquaredKind = ySquaredComposerKind({
+		ySquared: branchless && variant !== "side",
+		listedModelId: session.listedModelId || null,
+		chatPlace: placement.data?.place ?? null,
+	});
 	// The computer whose models and folders the composer offers: the one
 	// picked, else this one (new chat); a local chat's own computer.
 	// A side chat takes Main's computer and its models, nothing else.
@@ -592,9 +601,11 @@ export function SessionLauncher({
 	const targetId =
 		sideOnComputer && parentPlace?.place === "device"
 			? parentPlace.deviceId
-			: newChat
-				? (placePick ?? here?.deviceId ?? null)
-				: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
+			: ySquaredKind === "computer"
+				? chatDeviceId
+				: newChat
+					? (placePick ?? here?.deviceId ?? null)
+					: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
 	const target = localChatsOff
 		? undefined
 		: computers.find(
@@ -605,6 +616,7 @@ export function SessionLauncher({
 		listedModelId: session.listedModelId || null,
 		newChat,
 		chatPlace: placement.data?.place ?? null,
+		ySquared: ySquaredKind,
 	});
 	const modelPlaces = sideOnComputer
 		? { cloud: false, local: Boolean(target), chatIsLocal: true }
@@ -987,9 +999,20 @@ export function SessionLauncher({
 	useEffect(() => {
 		const choice = readComposerChoice();
 		setRememberedChoice(choice);
-		if (choice && session.items.length === 0 && choice.harnessId !== harnessId)
+		if (
+			choice &&
+			session.items.length === 0 &&
+			!ySquaredKind &&
+			choice.harnessId !== harnessId
+		)
 			onHarnessIdChange(choice.harnessId);
 	}, []);
+	// A computer Y² runs ytimesy's own harness: its computer's models are
+	// listed on it only.
+	useEffect(() => {
+		if (ySquaredKind === "computer" && harnessId !== "api")
+			onHarnessIdChange("api");
+	}, [ySquaredKind, harnessId, onHarnessIdChange]);
 	const selectedModel = models.find((model) => model.id === modelId);
 	const [optimisticItems, setOptimisticItems] = useState<SessionItem[]>([]);
 	const [slashIndex, setSlashIndex] = useState(0);
@@ -1240,6 +1263,7 @@ export function SessionLauncher({
 		Boolean(target) &&
 		localModels.length > 0 &&
 		(sideOnComputer ||
+			ySquaredKind === "computer" ||
 			localModelChosen ||
 			(!newChat && modelPlaces.chatIsLocal));
 	/** "Where it runs": Cloud, or a computer and one of its models. */
@@ -1405,9 +1429,14 @@ export function SessionLauncher({
 		const lastUsedForCatalog =
 			lastModelByHarness[harnessId] ||
 			(connectedHarness === harnessId ? session.listedModelId : "") ||
-			(session.items.length === 0 ? (rememberedChoice?.modelId ?? "") : "");
+			(session.items.length === 0 && !ySquaredKind
+				? (rememberedChoice?.modelId ?? "")
+				: "");
 		setModelId((current) => {
 			if (current && !catalogSettled) return current;
+			// A computer Y² keeps its own model while its computer's models load.
+			if (ySquaredKind === "computer" && models.length === 0 && current)
+				return current;
 			// The chat's own retired model is no longer listed: keep sending on
 			// it until the person picks another.
 			if (keepsRetiredChatModel(current, session.listedModelId)) return current;
@@ -1420,6 +1449,7 @@ export function SessionLauncher({
 			return next === current ? current : next;
 		});
 	}, [
+		ySquaredKind,
 		catalogSettled,
 		harnessId,
 		lastModelByHarness,
@@ -1564,7 +1594,7 @@ export function SessionLauncher({
 		const startBranch = followUpLayout ? null : baseBranch;
 		// A new local chat names the folder it works in on this computer.
 		const localPlace =
-			!followUpLayout && parseLocalRouteId(modelId) && target
+			!followUpLayout && !ySquaredKind && parseLocalRouteId(modelId) && target
 				? localFolder
 					? { deviceId: target.id, folder: localFolder }
 					: null
@@ -1919,7 +1949,7 @@ export function SessionLauncher({
 						branchless={branchless}
 						onComputer={!followUpLayout && localModelChosen && Boolean(target)}
 					>
-						{!followUpLayout && whereView.show ? (
+						{!followUpLayout && !ySquaredKind && whereView.show ? (
 							<WhereItRuns
 								choices={computers}
 								value={localModelChosen && target ? target.id : WHERE_CLOUD}
@@ -1928,7 +1958,7 @@ export function SessionLauncher({
 								onHint={() => onOpenSettings?.("computer")}
 							/>
 						) : null}
-						{!followUpLayout && localModelChosen && target ? (
+						{!followUpLayout && !ySquaredKind && localModelChosen && target ? (
 							<LocalFolderChip
 								folders={target.folders}
 								folder={localFolder}
@@ -1941,7 +1971,7 @@ export function SessionLauncher({
 						) : null}
 					</ProjectContext>
 				) : null}
-				{!side && session.agentSessionId && placement.data ? (
+				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
 					<ChatPlace
 						sessionId={session.agentSessionId}
 						placement={placement.data}
