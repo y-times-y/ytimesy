@@ -470,3 +470,32 @@ it("finds the remote and the repository a folder's GitHub remote names", async (
 	expect(await remoteForRepository(cwd, "me/demo-app", env)).toBe("fork");
 	expect(await remoteForRepository(cwd, "x/y", env)).toBeNull();
 });
+
+it("a chat that came from the cloud gets its worktree from the cloud's branch on its first turn, then the edge is told", async () => {
+	const { cwd, env, git } = computer("");
+	fs.rmSync(path.join(cwd, "hello.txt"));
+	const { commit } = cloudBranch(env, git);
+	commit("cloud.txt", "from the cloud\n");
+	const calls: string[] = [];
+	const session = {
+		port: async (op: string) => {
+			calls.push(op);
+			return op === "devicePlacement"
+				? { folder: cwd, adoptBranch: "ytimesy/cloud-chat" }
+				: {};
+		},
+	};
+	const workspace = await deviceApiTurnWorkspace({
+		session: session as never,
+		allowed: () => true,
+		env,
+	})(
+		{} as never,
+		{ id: "abcdef12-0000-4000-8000-000000000000" } as never,
+		new AbortController().signal,
+	)();
+	expect(fs.readFileSync(path.join(workspace.cwd, "cloud.txt"), "utf8")).toBe(
+		"from the cloud\n",
+	);
+	expect(calls).toEqual(["devicePlacement", "deviceAdopted"]);
+});

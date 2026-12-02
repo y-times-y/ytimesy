@@ -31,7 +31,11 @@ import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
 import { gitPushRequests } from "./git-push-requests";
-import { chatPlacement } from "./local-devices";
+import {
+	chatPlacement,
+	clearDeviceAdoptBranch,
+	deviceAdoptBranch,
+} from "./local-devices";
 import { projectImportedSessions } from "./local-imports";
 import { loadModelConnection } from "./model-connections";
 import { enabledPluginSkillIndex, pluginSkillBody } from "./plugin-installs";
@@ -143,7 +147,17 @@ async function handle(
 			// Only the folder. Whether the default-branch push guard is off is the
 			// user's own per-folder choice kept in the app on that computer; the
 			// project's cloud setting decides nothing there.
-			return { folder: placement.folder };
+			return {
+				folder: placement.folder,
+				// A chat that came from the cloud: the branch to fetch before its
+				// worktree is made (adoptCloudBranch).
+				adoptBranch: await deviceAdoptBranch(user, session),
+			};
+		}
+		case "deviceAdopted": {
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			await clearDeviceAdoptBranch(user, session);
+			return {};
 		}
 		case "deviceRefusedPush": {
 			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
