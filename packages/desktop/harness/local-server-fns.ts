@@ -18,6 +18,8 @@ export const renewLocalDeviceFn = (input: Input) =>
 export const localDevicesFn = () => call("/harness/devices");
 export const removeLocalDeviceFn = (input: Input) =>
 	call("/harness/remove", input.data);
+export const setRemoteStartsFn = () =>
+	Promise.resolve({ updated: true });
 export const chatPlacementFn = () =>
 	call("/harness/placement");
 export const moveChatToCloudFn = () => call("/harness/move");

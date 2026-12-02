@@ -55,6 +55,67 @@ lasts 30 days, is renewed while the app runs, and is revocable
 (`local_device.revoked_at`). It is kept in the OS keychain (Electron
 `safeStorage`).
 
+**Automatic pairing.** In the desktop app a computer is always paired: there
+is no "turn on" step. Once the person is signed in and the account has local
+chats on, the signed-in page (`ThisComputer`, mounted in the root; renders
+nothing, runs after mount) pairs the app by itself, silently (no dialog), on
+first run, after an identity that expired, and for a different account, and
+renews the identity (7 days before it ends) while the app runs
+(`src/domain/auto-pair.ts`). The app still pairs only with ytimesy's own edge
+origin (`allowEdge`); the native confirm remains only for a pairing that would
+REPLACE another computer's identity in the app. After an unpair that was not
+the person's choice (the edge stopped accepting the identity, the stale
+check), the app keeps the computer's id (`lastDeviceId`), and the page renews
+that same computer instead of adding another; only when the server does not
+know it (reset database, another account) is a new one paired. A failed
+attempt (offline, server error) adds nothing and retries after a minute.
+
+What stays off: **Turn off** (Settings > This computer > Advanced) calls
+`local.turnOff()`, which unpairs and remembers the choice (`turnedOff` in
+`local-chats.json`); nothing pairs it again until the person presses *Turn on*
+in Settings. A computer the owner **removed** (`revoked_at`, from Settings or
+the web) is never paired again silently: `renewLocalDevice` answers
+`COMPUTER_TURNED_OFF`, the page calls `turnOff` with the note, and Settings
+shows it with *Turn on*. Signing out clears nothing server-side beyond what it
+did before.
+
+**Remote starts.** Pairing no longer lets the person's OTHER devices start
+chats on this computer. `local_device.remote_starts` (default false; migration
+`20261202130000_local_device_remote_starts.sql`) is the setting "Let my other
+devices start chats here" in Settings > This computer. Off: only the desktop
+app on that same computer starts chats there; the composer's *Where it runs*
+lists that computer disabled ("Remote off", with a tooltip) in any other client.
+Enforced on the server (`src/domain/remote-starts.ts`):
+
+- *Proof of origin.* The desktop app's main process adds its device identity
+  to the app's own requests (`x-ytimesy-device`, `session.webRequest` in
+  `host.ts`; the page cannot read it). `src/server.ts` records the header per
+  request (`withWebRequestDevice`); `callerDeviceId` verifies it (signature,
+  expiry, same user) and names the computer. A browser, a phone, another
+  computer's app, or an older app (no header) is not that computer.
+- *What counts as remote* (refused with one line, before any turn row exists):
+  a web request whose verified device is not the target computer, at
+  `enqueueApiTurn`'s gate (new turns, with the chat row locked), at new-chat
+  placement (`assertLocalPlaceAllowed`), when moving a chat or the Super agent
+  to a computer (`moveChatToComputer`, `moveYSquaredToComputer`), and when a
+  message is queued into a running chat there (`assertRemoteStartForChat`).
+- *What counts as local* (always allowed): a request carrying that computer's
+  own identity; the cloud's own work with no web request behind it (a Super
+  agent placed on the computer waking, a helper or side chat of a chat there,
+  a helper's result waking its lead), because it can only continue a chat that
+  already runs there and placing one is itself a checked request; and the
+  delivery of a message the chat's queue already held (`withQueuedDelivery`;
+  its arrival was checked). A cloud Super agent has no way to start or place a
+  chat on a computer.
+- *Turning it on* is accepted only from the app on that same computer
+  (`setRemoteStarts` checks the caller's identity), so a stolen web session
+  cannot grant itself the right. Turning it off works from anywhere.
+- The device claim route cannot tell a turn's origin (no column records it);
+  refusing at enqueue is what holds.
+- Existing paired computers get `false`: after the migration, chats started
+  from the web or a phone on an already paired computer are refused until the
+  person turns the setting on in the app on that computer.
+
 **Chat placement.** `agent_session.execution_place` (`cloud` | `device`),
 `device_id`, and the repository folder on that device. A new chat picks
 *This computer* or *Cloud* in the composer (desktop only).
@@ -196,11 +257,12 @@ branch, with the same chat history.
 ## In the app
 
 - **Settings › This computer** (`src/features/local-devices/`) is one page:
-  *Run chats here* (name the computer, *Turn on*; it pairs the app,
-  `pairLocalDeviceFn`, identity straight into the app's keychain store; *Turn
-  off* unpairs), *Models* (a key per provider, the ChatGPT plan, found logins
+  the computer (its name, status, the *Let my other devices start chats here*
+  switch with a tooltip that it can run code here, and *Advanced* > *Turn off*,
+  which is remembered; no pairing step: see Automatic pairing), *Models* (a key per provider, the ChatGPT plan, found logins
   with *Use it*), *Projects* (*Add project folder…*: the folders chats may work
-  in), *Your computers* (lists and removes paired computers) and *What this
+  in), *Your computers* (lists and removes paired computers; in a browser each
+  shows whether remote starts are on, and can turn them off) and *What this
   computer needs* (Git, Git Bash, Claude Code). The identity lasts 30 days and
   is renewed while the app is open.
 - **Composer, Where it runs**: a new chat has a chip beside the project and

@@ -10,10 +10,3 @@
 .setup-slot[data-slot="bar"] .setup-standin[data-standin="card"] {
 	display: none;
 }
-/* The desktop app's own row: laid out only under <html data-desktop>, set before the first paint. */
-.setup-desktop-row {
-	display: none;
-}
-html[data-desktop] .setup-desktop-row {
-	display: flex;
-}

@@ -219,6 +219,8 @@ function computerUnavailable(computer: ComputerChoice | undefined) {
 	if (!computer) return "That computer is not paired with your account.";
 	if (computer.note === "offline")
 		return `${computer.name} is offline. Open ytimesy there.`;
+	if (computer.note === "remote starts off")
+		return `${computer.name} does not accept chats from other devices. Turn it on in ytimesy there.`;
 	if (computer.models.length === 0)
 		return `${computer.name} has no models. Add a key or sign in there.`;
 	return null;

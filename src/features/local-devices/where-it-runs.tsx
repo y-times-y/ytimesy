@@ -2,6 +2,7 @@ import "./local-devices.css";
 import { Cloud, Laptop } from "lucide-react";
 import { MenuSelect } from "#/components/ui/menu-select";
 import type { ComputerChoice } from "#/domain/local-capabilities";
+import { REMOTE_STARTS_OFF_TOOLTIP } from "#/domain/remote-starts";
 
 export const WHERE_CLOUD = "cloud";
 
@@ -71,9 +72,12 @@ export function WhereItRuns({
 							value: choice.id,
 							textValue: choice.name,
 							disabled: choice.disabled,
-							title: choice.note
-								? `${choice.name}: ${choice.note}`
-								: choice.name,
+							title:
+								choice.note === "remote starts off"
+									? `${choice.name}: ${REMOTE_STARTS_OFF_TOOLTIP}`
+									: choice.note
+										? `${choice.name}: ${choice.note}`
+										: choice.name,
 							label: (
 								<span className="where-row">
 									<Dot online={choice.online} />
@@ -82,7 +86,11 @@ export function WhereItRuns({
 										<span className="where-note">This computer</span>
 									) : null}
 									{choice.note ? (
-										<span className="where-note">{choice.note}</span>
+										<span className="where-note">
+											{choice.note === "remote starts off"
+												? "Remote off"
+												: choice.note}
+										</span>
 									) : null}
 								</span>
 							),

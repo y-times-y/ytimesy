@@ -56,6 +56,12 @@ beforeEach(async () => {
 	);
 	await db.exec(
 		fs.readFileSync(
+			"supabase/migrations/20261202130000_local_device_remote_starts.sql",
+			"utf8",
+		),
+	);
+	await db.exec(
+		fs.readFileSync(
 			"supabase/migrations/20261201090000_chat_device_adopt_branch.sql",
 			"utf8",
 		),
@@ -662,4 +668,77 @@ it("moving back to the cloud clears what the computer was to fetch", async () =>
 		true,
 	);
 	expect(await devices.deviceAdoptBranch("alice", chat)).toBeNull();
+});
+
+it("remote starts are off for a new computer, and for one paired before the setting existed", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	expect((await devices.listLocalDevices("alice"))[0]?.remote_starts).toBe(
+		false,
+	);
+	expect(await devices.deviceRemoteStarts("alice", laptop)).toBe(false);
+	// A database from before the migration: its paired computer takes the default.
+	const old = new PGlite();
+	await old.exec(`create table public.local_device(id uuid primary key,user_id text);
+	insert into local_device values ('${laptop}','alice');`);
+	await old.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261202130000_local_device_remote_starts.sql",
+			"utf8",
+		),
+	);
+	expect(
+		(await old.query("select remote_starts from local_device")).rows,
+	).toEqual([{ remote_starts: false }]);
+	await old.close();
+});
+
+it("turns remote starts on and off only for the owner's live computer", async () => {
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	expect(await devices.setDeviceRemoteStarts("bob", laptop, true)).toBe(false);
+	expect(await devices.setDeviceRemoteStarts("alice", laptop, true)).toBe(true);
+	expect(await devices.deviceRemoteStarts("alice", laptop)).toBe(true);
+	expect(await devices.deviceRemoteStarts("bob", laptop)).toBeNull();
+	await devices.revokeLocalDevice("alice", laptop);
+	expect(await devices.setDeviceRemoteStarts("alice", laptop, false)).toBe(
+		false,
+	);
+	expect(await devices.deviceRemoteStarts("alice", laptop)).toBeNull();
+	// A removed computer is told apart from one that never existed.
+	expect(await devices.localDeviceRevoked("alice", laptop)).toBe(true);
+	expect(await devices.localDeviceRevoked("bob", laptop)).toBe(false);
+	expect(
+		await devices.localDeviceRevoked(
+			"alice",
+			"99999999-9999-4999-8999-999999999999",
+		),
+	).toBe(false);
+});
+
+it("a new chat for a computer from another device needs its remote starts on", async () => {
+	const { withCallerDevice } = await import("./caller-device");
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	const place = { deviceId: laptop, folder: "/Users/alice/demo-app" };
+	const model = "local/openai/gpt-6";
+	const attempt = (caller: string | null | undefined) =>
+		withCallerDevice(caller, () =>
+			devices.assertLocalPlaceAllowed("alice", place, model),
+		);
+	await expect(attempt(null)).rejects.toThrow(/other devices/);
+	await expect(attempt("99999999-9999-4999-8999-999999999999")).rejects.toThrow(
+		/other devices/,
+	);
+	// The app on that computer, and work with no request, are not remote.
+	await expect(attempt(laptop)).resolves.toBeUndefined();
+	await expect(attempt(undefined)).resolves.toBeUndefined();
+	await devices.setDeviceRemoteStarts("alice", laptop, true);
+	await expect(attempt(null)).resolves.toBeUndefined();
 });
