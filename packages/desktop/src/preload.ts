@@ -82,6 +82,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),
 		pushChatBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
+		adoptCloudBranch: (input) =>
+			ipcRenderer.invoke(CHANNELS.localAdoptBranch, input),
 		revealChat: (folder, sessionId) =>
 			ipcRenderer.invoke(CHANNELS.localRevealChat, { folder, sessionId }),
 		listChatFiles: (folder, sessionId) =>

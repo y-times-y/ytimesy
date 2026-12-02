@@ -32,6 +32,69 @@
 	font-size: 0.8125rem;
 }
 
+/* The toggle in that strip (chat-place-toggle.tsx): two options, the active one marked. */
+.chat-place {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.375rem 0.625rem;
+	margin: 0 0 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+.chat-place-toggle {
+	display: inline-flex;
+	padding: 2px;
+	gap: 2px;
+	border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+	border-radius: 999px;
+}
+.chat-place-option {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	height: 22px;
+	padding: 0 0.625rem;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.chat-place-option:hover:not([data-disabled]):not([data-active="true"]) {
+	color: var(--foreground, #fff);
+}
+.chat-place-option[data-active="true"] {
+	background: var(--accent, rgba(255, 255, 255, 0.1));
+	color: var(--foreground, #fff);
+	cursor: default;
+}
+.chat-place-option[data-disabled="true"] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.chat-place-option:focus-visible {
+	outline: 2px solid var(--ring, currentColor);
+	outline-offset: 1px;
+}
+.chat-place-folder {
+	max-width: 14rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.chat-place-targets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 0.75rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	flex-basis: 100%;
+}
+
 /* A sign-in's code and where to approve it, under its row. */
 .settings-row-note {
 	flex-basis: 100%;

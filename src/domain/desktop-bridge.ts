@@ -310,6 +310,16 @@ export interface LocalChatsBridge {
 		readonly folder: string;
 		readonly sessionId: string;
 	}): Promise<{ branch: string }>;
+	/**
+	 * A cloud chat comes to this computer: fetches its branch with the user's
+	 * git and makes the chat's worktree in a picked folder. Absent in older
+	 * apps (the computer's runner then does it before the chat's first turn).
+	 */
+	adoptCloudBranch?(input: {
+		readonly folder: string;
+		readonly sessionId: string;
+		readonly branch: string;
+	}): Promise<{ branch: string }>;
 	onStatus(listener: (state: LocalChatsState) => void): () => void;
 }
 

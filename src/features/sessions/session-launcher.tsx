@@ -144,8 +144,8 @@ import {
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
 import {
+	ChatPlace,
 	chatPlacementKey,
-	LocalChatPlace,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
 import { LocalFolderChip } from "#/features/local-devices/local-folder-chip";
@@ -541,18 +541,25 @@ export function SessionLauncher({
 			selectedModelId: modelId,
 			newChat,
 		});
-	const placement = useChatPlacement(session.agentSessionId, ranLocally);
-	// A chat on a computer is private: replay stops and error text is withheld.
-	// A side chat of a chat on a computer is a local chat too.
 	const sideOnComputer = variant === "side" && parentPlace?.place === "device";
-	useLocalChatPrivate(
-		ranLocally || placement.data?.place === "device" || sideOnComputer,
-	);
 	// Where a new chat may run: Cloud or a paired computer (this one read from
 	// the app, the others as they last reported; any browser sees them).
 	// A side chat reads them only to list its parent's computer.
 	const computersQuery = useComputers(variant !== "side" || sideOnComputer);
 	const localChatsOff = computersQuery.data?.enabled === false;
+	// Where an open chat runs: read for a chat whose model ran locally, and for
+	// any chat that already has messages once local chats are on, so the
+	// place toggle can move it either way.
+	const placement = useChatPlacement(
+		session.agentSessionId,
+		ranLocally ||
+			(variant !== "side" && !newChat && computersQuery.data?.enabled === true),
+	);
+	// A chat on a computer is private: replay stops and error text is withheld.
+	// A side chat of a chat on a computer is a local chat too.
+	useLocalChatPrivate(
+		ranLocally || placement.data?.place === "device" || sideOnComputer,
+	);
 	// A pairing the server does not know (database reset, computer removed)
 	// counts as not paired, and the app unpairs itself.
 	useUnpairWhenUnknown(localChats, computersQuery.data);
@@ -1934,20 +1941,38 @@ export function SessionLauncher({
 						) : null}
 					</ProjectContext>
 				) : null}
-				{!side &&
-				session.agentSessionId &&
-				placement.data?.place === "device" ? (
-					<LocalChatPlace
+				{!side && session.agentSessionId && placement.data ? (
+					<ChatPlace
 						sessionId={session.agentSessionId}
 						placement={placement.data}
-						local={localChats}
-						computerName={
-							computers.find((c) => c.id === chatDeviceId && !c.here)?.name
+						serverEnabled={computersQuery.data?.enabled}
+						devices={
+							computersQuery.data?.enabled ? computersQuery.data.devices : []
 						}
+						local={here}
+						repository={selectedProject?.fullName ?? null}
+						busy={busy || turnStatus === "running"}
+						cloudBranch={session.selectedBranch ?? null}
+						// After a move to a computer the composer holds that computer's
+						// model: the one last used there when it is offered, else its
+						// first (as a new chat does).
+						onMovedToComputer={(deviceId) => {
+							const computer = computers.find((c) => c.id === deviceId);
+							const last = lastModelByHarness.api;
+							const next =
+								(last && computer?.models.some((model) => model.id === last)
+									? last
+									: computer?.models[0]?.id) ?? "";
+							if (harnessId !== "api") onHarnessIdChange("api");
+							setModelId(next);
+							if (next)
+								writeComposerChoice({ harnessId: "api", modelId: next });
+							return next !== "";
+						}}
 						// Its next turn runs in the cloud: on a cloud model.
 						// With no cloud model connected it is empty, and the composer
 						// asks to choose one instead of sending on a local model.
-						onMoved={() => {
+						onMovedToCloud={() => {
 							const cloud = modelAfterMoveToCloud(
 								cloudModels,
 								lastModelByHarness.api,

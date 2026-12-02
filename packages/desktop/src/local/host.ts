@@ -35,6 +35,8 @@ import {
 	startCodexSignIn,
 } from "../../../../src/server/jobs/device-codex.ts";
 import {
+	adoptCloudBranch,
+	folderRepository,
 	pushApprovedLocally,
 	pushChatBranch,
 } from "../../../../src/server/jobs/device-workspace.ts";
@@ -46,6 +48,7 @@ import {
 	devAutoConfirm,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
+import { listChatFiles, readChatFile } from "./chat-files.ts";
 import {
 	adoptCodexCliLogin,
 	adoptXaiEnvKey,
@@ -54,7 +57,6 @@ import {
 	detectLogins,
 } from "./logins.ts";
 import { gitVersion } from "./requirements.ts";
-import { listChatFiles, readChatFile } from "./chat-files.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
 	RunnerWorkerCommand,
@@ -196,9 +198,33 @@ export function startLocalChats(input: {
 			keys: store.keys(),
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
-			capabilities: capabilitiesFromState(state()),
+			capabilities: capabilities(),
 		} satisfies RunnerWorkerCommand);
 		broadcast();
+		void refreshRepos();
+	};
+	/**
+	 * Each folder's GitHub repository (`owner/name`), read from its git
+	 * remotes and reported with the folder, so a cloud chat finds this
+	 * computer's folder for its project. Re-reported once it changes.
+	 */
+	let repos: Record<string, string> = {};
+	const capabilities = () => capabilitiesFromState({ ...state(), repos });
+	const refreshRepos = async () => {
+		const entries = await Promise.all(
+			store.folders().map(async (folder) => {
+				const repository = await folderRepository(folder, env).catch(
+					() => null,
+				);
+				return repository ? ([folder, repository] as const) : null;
+			}),
+		);
+		const next = Object.fromEntries(
+			entries.filter((entry): entry is readonly [string, string] => !!entry),
+		);
+		if (JSON.stringify(next) === JSON.stringify(repos)) return;
+		repos = next;
+		if (worker) updateRunner();
 	};
 
 	const startRunner = () => {
@@ -215,7 +241,7 @@ export function startLocalChats(input: {
 			keys: store.keys(),
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
-			capabilities: capabilitiesFromState(state()),
+			capabilities: capabilities(),
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
@@ -230,6 +256,7 @@ export function startLocalChats(input: {
 			workerData: data,
 		});
 		worker = started;
+		void refreshRepos();
 		started.on("message", (message: RunnerWorkerMessage) => {
 			if (worker !== started) return;
 			if (message.type === "turn-failed") {
@@ -430,6 +457,33 @@ export function startLocalChats(input: {
 		if (!store.allows(folder))
 			throw new Error("This computer did not pick that folder.");
 		return { branch: await pushChatBranch(folder, sessionId) };
+	});
+	handle(CHANNELS.localAdoptBranch, async (_event, value) => {
+		const { folder, sessionId, branch } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+			branch?: unknown;
+		};
+		if (
+			typeof folder !== "string" ||
+			typeof branch !== "string" ||
+			!branch ||
+			branch.length > 255 ||
+			typeof sessionId !== "string" ||
+			!/^[0-9a-f-]{36}$/i.test(sessionId)
+		)
+			throw new Error("Invalid chat.");
+		if (!store.allows(folder))
+			throw new Error("This computer did not pick that folder.");
+		const repository = await folderRepository(folder, env);
+		const worktree = await adoptCloudBranch(
+			folder,
+			sessionId,
+			branch,
+			repository ? { repository } : {},
+			env,
+		);
+		return { branch: worktree.branch };
 	});
 	handle(CHANNELS.localRevealChat, async (_event, value) => {
 		const { folder, sessionId } = (value ?? {}) as {
