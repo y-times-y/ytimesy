@@ -6919,10 +6919,11 @@ html[data-desktop-platform="darwin"] .workspace-shell {
 }
 html[data-desktop-platform="darwin"] .project-sidebar {
 	position: relative;
-	padding-top: 48px;
+	padding-top: 40px;
 	background: rgba(10, 10, 10, 0.55);
 }
-html[data-desktop-platform="darwin"] .project-sidebar::before {
+html[data-desktop-platform="darwin"][data-sidebar="open"]
+	.project-sidebar::before {
 	content: "";
 	position: absolute;
 	inset: 0 0 auto 0;
@@ -6971,7 +6972,7 @@ html[data-desktop-platform="darwin"]
 	.project-sidebar
 	.sidebar-brand-row
 	.brand {
-	transform: scale(0.8);
+	transform: scale(0.9);
 	transform-origin: left center;
 }
 html[data-desktop] .workspace-sidebar-toggle:focus-visible {
@@ -6979,4 +6980,15 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 	border-radius: 10px;
 	background: rgba(255, 255, 255, 0.08);
 	color: #f2f2f2;
+}
+/* Closed sidebar: the chat's top row is the window's drag handle; its controls are not. */
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+.session-title-row {
+	-webkit-app-region: drag;
+}
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.session-title-row
+	:is(button, a, input, [role="button"]),
+html[data-desktop-platform="darwin"] .workspace-sidebar-toggle {
+	-webkit-app-region: no-drag;
 }
