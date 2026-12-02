@@ -107,16 +107,16 @@ export function pinnedYSquared<
 ): readonly (Chat & { readonly role?: "y2"; readonly unused?: boolean })[] {
 	const ids =
 		typeof ySquaredIds === "string" ? [ySquaredIds] : (ySquaredIds ?? []);
-	const listed = ids.flatMap((id) => chats.find((chat) => chat.id === id) ?? []);
+	const listed = ids.flatMap(
+		(id) => chats.find((chat) => chat.id === id) ?? [],
+	);
 	const hidden = chats.some(
 		(chat) => chat.chatRole === "y2" && !ids.includes(chat.id),
 	);
 	if (!listed.length && !hidden) return chats;
 	return [
 		...listed.map((chat) => ({ ...chat, role: "y2" as const, unused: false })),
-		...chats.filter(
-			(chat) => !ids.includes(chat.id) && chat.chatRole !== "y2",
-		),
+		...chats.filter((chat) => !ids.includes(chat.id) && chat.chatRole !== "y2"),
 	];
 }
 

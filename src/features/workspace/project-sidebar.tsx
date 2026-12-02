@@ -539,7 +539,9 @@ export function ProjectSidebar({
 							{/* A computer's Super agent names its computer; the cloud one
 							    keeps its summary. Each has the thread rows' place icon. */}
 							<span className="sidebar-chat-meta-project">
-								<span>{onComputer ? (chat.computerName ?? summary) : summary}</span>
+								<span>
+									{onComputer ? (chat.computerName ?? summary) : summary}
+								</span>
 							</span>
 							{onComputer ? (
 								<span

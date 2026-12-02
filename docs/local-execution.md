@@ -78,14 +78,24 @@ committed the writer's work) stays, so a writer resumed later gets its
 worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
 (`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
 
-**Y² and local chats.** A cloud Y² is a cloud chat on a cloud model. It sees a
-local chat (on a computer now, or once ran a turn there) as title and state
-only, and a cloud thread cannot read a local thread's reply (`localChatIds`,
-`metadataOnlyCrewNote`). A project's Y² can instead be placed on a computer
-with a local model: it reads every thread in full, but starts and messages
-only threads on that same computer, on that computer's models, each in its own
-worktree (`y-squared-local.ts`, `ySquaredPort`). Its wakes are turns queued to
-that computer. What is not done is in
+**Y² and local chats.** A project has two kinds of Super agent (Y²) and they
+never move between places. The cloud Y² is a cloud chat on a cloud model: it
+manages the project's cloud threads and sees a local chat (on a computer now,
+or once ran a turn there) as title and state only, and a cloud thread cannot
+read a local thread's reply (`localChatIds`, `metadataOnlyCrewNote`). A
+computer Y² is one per paired computer that runs threads of the project: it
+runs a local model on that computer, reads and manages only that computer's
+threads in full, and starts and messages only threads on that computer, on
+that computer's models, each in its own worktree (`y-squared-local.ts`,
+`ySquaredPort`). It never sees, messages or starts a cloud thread. Its wakes
+(a thread of that computer settling) are turns queued to that computer and
+wait while it is off. Identity is unique per project and place
+(`agent_session_one_cloud_y2`, `agent_session_one_computer_y2`); the sidebar
+lists them by place (`projectYSquaredSet`): the desktop app's computer Y²
+first, from the start; the cloud Y² once the project has a cloud thread; on
+the web the cloud Y² first and a computer Y² only where the project has a
+thread. Each has its own crew (the cloud one keyed by the project, a
+computer's by its own chat). What is not done is in
 [desktop-known-limitations.md](desktop-known-limitations.md).
 
 **Routing.** When a local chat's turn is queued, `executor = 'device'`

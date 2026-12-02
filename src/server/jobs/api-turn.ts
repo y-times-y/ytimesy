@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type { ModelMessage, ToolSet } from "ai";
-import { isProjectYSquared } from "#/domain/project-y-mode";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
 import {
@@ -106,6 +105,7 @@ import {
 	sessionReceivesProjectSecrets,
 } from "#/domain/project-secret";
 import { publicFailureMessage } from "#/domain/project-workspace";
+import { isProjectYSquared } from "#/domain/project-y-mode";
 import {
 	openedPullRequestItem,
 	openingPullRequestItem,

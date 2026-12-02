@@ -114,7 +114,10 @@ describe("y2Rows with a computer's Super agent beside the cloud one", () => {
 		const lone = recentSections([
 			{
 				project: alpha,
-				chats: [y2("2026-10-01T00:00:00Z"), onMac("m-1", "2026-10-02T00:00:00Z")],
+				chats: [
+					y2("2026-10-01T00:00:00Z"),
+					onMac("m-1", "2026-10-02T00:00:00Z"),
+				],
 			},
 		]);
 		const [row] = y2Rows({

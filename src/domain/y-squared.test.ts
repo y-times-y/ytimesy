@@ -513,9 +513,9 @@ describe("openChatIsSuperAgent", () => {
 	});
 	it("knows a computer's Super agent from the project's list of them", () => {
 		const both = { ySquaredId: "super-1", ySquaredIds: ["super-1", "mac-1"] };
-		expect(openChatIsSuperAgent({ activeSessionId: "mac-1", project: both })).toBe(
-			true,
-		);
+		expect(
+			openChatIsSuperAgent({ activeSessionId: "mac-1", project: both }),
+		).toBe(true);
 		expect(openChatIsSuperAgent({ activeSessionId: "t", project: both })).toBe(
 			false,
 		);

@@ -506,7 +506,7 @@ export type ProjectComputer = {
 	readonly folder: string | null;
 };
 
-/** The user's online computers that run a root thread of this project (newest thread first). */
+/** The user's computers (not removed) that run a live root thread of this project, each with its newest thread's folder. */
 export async function projectComputers(
 	userId: string,
 	projectId: string,

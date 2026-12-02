@@ -22,6 +22,7 @@ export function isProjectYSquared(
 	return (
 		!!mode?.enabled &&
 		(mode.ySquaredId === chatId ||
-			mode.computers.some((computer) => computer.id === chatId))
+			// An older caller's mode (a test double, a cached edge reply) may lack the list.
+			(mode.computers ?? []).some((computer) => computer.id === chatId))
 	);
 }

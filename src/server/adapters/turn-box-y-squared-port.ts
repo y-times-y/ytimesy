@@ -1,7 +1,7 @@
-import { isProjectYSquared } from "#/domain/project-y-mode";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { incomingAttachments } from "#/domain/message-attachment";
 import { harnessForModelId } from "#/domain/model-harness";
+import { isProjectYSquared } from "#/domain/project-y-mode";
 import {
 	TurnBoxPortForbidden,
 	type YSquaredPortDep,

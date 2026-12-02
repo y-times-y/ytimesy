@@ -118,7 +118,9 @@ it("a thread tells the project's cloud Y² (never a computer's); each Y² is its
 	expect(await readChatCrewScope("alice", computerY2)).toMatchObject({
 		ySquaredId: computerY2,
 	});
-	expect(await readChatCrewScope("alice", y2)).toMatchObject({ ySquaredId: y2 });
+	expect(await readChatCrewScope("alice", y2)).toMatchObject({
+		ySquaredId: y2,
+	});
 });
 
 it("reads real progress: renewals and checkpoints, and no active turn as settled", async () => {

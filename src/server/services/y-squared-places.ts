@@ -117,8 +117,7 @@ export async function projectYSquaredSet(
 	// for a cloud thread.
 	const cloudListed =
 		!!cloudId &&
-		(!mine ||
-			(await deps.hasCloudThread(userId, projectId).catch(() => true)));
+		(!mine || (await deps.hasCloudThread(userId, projectId).catch(() => true)));
 	const cloud = cloudListed && cloudId ? [cloudId] : [];
 	const ids = mine
 		? [

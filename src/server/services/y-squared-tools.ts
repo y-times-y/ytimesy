@@ -1456,7 +1456,10 @@ export function ySquaredTools(input: {
 				if (id === input.selfId) return noThread;
 				const found = await deps.metadata(input.userId, id);
 				if (!found || found.projectId !== input.projectId) return noThread;
-				if ((await isOtherYSquared(found.id)) || (await outsideDomain(found.id)))
+				if (
+					(await isOtherYSquared(found.id)) ||
+					(await outsideDomain(found.id))
+				)
 					return noThread;
 				if (found.parentSessionId || found.agentRole)
 					return `"${found.title}" is a helper chat (a ${found.agentRole ?? "child"} of another thread), not a thread of its own: it is not in the threads list and is archived with its parent thread.`;

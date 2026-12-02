@@ -87,9 +87,7 @@ export function y2Rows<P extends { readonly id: string }>(input: {
 	const at = (row: Y2Row<P>) =>
 		row.activityAt ? Date.parse(row.activityAt) : 0;
 	const projectAt = (projectId: string) =>
-		Math.max(
-			...rows.filter((row) => row.project.id === projectId).map(at),
-		);
+		Math.max(...rows.filter((row) => row.project.id === projectId).map(at));
 	return rows
 		.map((row, index) => ({ row, index }))
 		.sort(

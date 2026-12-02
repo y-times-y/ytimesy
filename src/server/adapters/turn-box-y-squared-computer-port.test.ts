@@ -38,8 +38,12 @@ function world(places: Record<string, Place>, threadModel = LOCAL) {
 			listedModelId: threadModel,
 		},
 	};
+	const crewKeys: string[] = [];
 	const run = {
-		crew: () => null,
+		crew: (key: string) => {
+			crewKeys.push(key);
+			return null;
+		},
 		metadata: async (_user: string, id: string) => chats[id] ?? null,
 		send: record("send", { turnStatus: "running" }),
 		models: record("models", {
@@ -52,6 +56,7 @@ function world(places: Record<string, Place>, threadModel = LOCAL) {
 	const turn = { id: "t1", user_id: "u1", session_id: Y2 } as ApiTurn;
 	return {
 		calls,
+		crewKeys,
 		call: (dep: Parameters<typeof ySquaredPort>[1], args: unknown[]) =>
 			ySquaredPort(turn, dep, JSON.parse(JSON.stringify(args)), {
 				run,
@@ -59,7 +64,15 @@ function world(places: Record<string, Place>, threadModel = LOCAL) {
 				owner: (async (_u: string, id: string) => chats[id] ?? null) as never,
 				placement: (async (_u: string, id: string) =>
 					places[id] ?? { place: "cloud" }) as never,
-				yMode: (async () => ({ enabled: true, ySquaredId: Y2 })) as never,
+				// A Y² placed on a computer is that computer's; any other is the cloud one.
+				yMode: (async () =>
+					places[Y2]?.place === "device"
+						? {
+								enabled: true,
+								ySquaredId: "cloud-y2",
+								computers: [{ id: Y2, deviceId: "d1" }],
+							}
+						: { enabled: true, ySquaredId: Y2, computers: [] }) as never,
 			}),
 	};
 }
@@ -136,6 +149,33 @@ describe("ySquared port: Y² placed on a computer keeps what it sends on that co
 			{ sessionId: THREAD, modelId: LOCAL, line: "x", changeId: "c" },
 		]);
 		expect(ok.calls.some((c) => c.dep === "setModel")).toBe(true);
+	});
+
+	it("has its own crew, keyed by its own chat; the cloud Y²'s is the project's", async () => {
+		const mine = world({ [Y2]: here });
+		await mine.call("crewList", []);
+		expect(mine.crewKeys).toEqual([Y2]);
+		const cloud = world({});
+		await cloud.call("crewList", []);
+		expect(cloud.crewKeys).toEqual(["p1"]);
+	});
+
+	it("reads and manages only threads on its own computer: a cloud thread, another computer's and another Y² are refused", async () => {
+		const read = (w: ReturnType<typeof world>) =>
+			w.call("outcome", ["u1", THREAD]);
+		await refused(read(world({ [Y2]: here })));
+		await refused(
+			read(
+				world({
+					[Y2]: here,
+					[THREAD]: { place: "device", deviceId: "d2", folder: "/x" },
+				}),
+			),
+		);
+		await refused(world({ [Y2]: here }).call("archive", ["u1", THREAD]));
+		// Another of the project's Y²s is never a thread.
+		const other = world({ [Y2]: here, "cloud-y2": here });
+		await refused(other.call("outcome", ["u1", "cloud-y2"]));
 	});
 
 	it("a cloud-placed Y² is unchanged: machine size kept, no local place added", async () => {

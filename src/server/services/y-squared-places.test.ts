@@ -17,7 +17,9 @@ function fakes(
 		caps?: unknown;
 	} = {},
 ) {
-	const ensureComputer = vi.fn(async (x: { deviceId: string }) => `y2-${x.deviceId}`);
+	const ensureComputer = vi.fn(
+		async (x: { deviceId: string }) => `y2-${x.deviceId}`,
+	);
 	const ensureCloud = vi.fn(async () => "cloud-new");
 	const deps = {
 		mode: async () => ({
@@ -36,7 +38,11 @@ function fakes(
 			})),
 		desktopComputer: async () =>
 			input.here
-				? { deviceId: LAPTOP, name: "Laptop", capabilities: (input.caps ?? caps) as never }
+				? {
+						deviceId: LAPTOP,
+						name: "Laptop",
+						capabilities: (input.caps ?? caps) as never,
+					}
 				: null,
 		lastModel: async () => null,
 		repositories: async () => ["me/app"],
@@ -76,7 +82,8 @@ describe("which Y²s a project lists", () => {
 		);
 		const withCloud = fakes({ here: true, cloudThread: true });
 		expect(
-			(await projectYSquaredSet("u", "p", { desktop: true }, withCloud.deps)).ids,
+			(await projectYSquaredSet("u", "p", { desktop: true }, withCloud.deps))
+				.ids,
 		).toEqual([`y2-${LAPTOP}`, "cloud"]);
 	});
 
@@ -90,7 +97,10 @@ describe("which Y²s a project lists", () => {
 	it("makes no computer Y² when the project's folder is not on the computer: the cloud one stays", async () => {
 		const { deps, ensureComputer } = fakes({
 			here: true,
-			caps: { providers: ["openai"], folders: [{ name: "x", path: "/x", repo: "o/x" }] },
+			caps: {
+				providers: ["openai"],
+				folders: [{ name: "x", path: "/x", repo: "o/x" }],
+			},
 		});
 		const set = await projectYSquaredSet("u", "p", { desktop: true }, deps);
 		expect(ensureComputer).not.toHaveBeenCalled();

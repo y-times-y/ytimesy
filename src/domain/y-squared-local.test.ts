@@ -70,7 +70,9 @@ describe("a computer's Y² defaults", () => {
 		expect(defaultComputerModel(two, null)).toBe(first);
 		expect(defaultComputerModel(two, "local/openai/gone")).toBe(first);
 		expect(defaultComputerModel(null, null)).toBeNull();
-		expect(defaultComputerModel({ providers: [], folders: [] } as never, null)).toBeNull();
+		expect(
+			defaultComputerModel({ providers: [], folders: [] } as never, null),
+		).toBeNull();
 	});
 	it("takes the folder of the project's newest thread there when offered", () => {
 		expect(
@@ -88,7 +90,10 @@ describe("a computer's Y² defaults", () => {
 			}),
 		).toBe("/Users/a/app");
 		expect(
-			defaultComputerFolder(two, { threadFolder: null, repositories: ["me/app"] }),
+			defaultComputerFolder(two, {
+				threadFolder: null,
+				repositories: ["me/app"],
+			}),
 		).toBe("/Users/a/app");
 	});
 	it("none when no folder is the project's: Y² never picks an unrelated folder", () => {
@@ -96,7 +101,10 @@ describe("a computer's Y² defaults", () => {
 			defaultComputerFolder(two, { threadFolder: null, repositories: ["x/y"] }),
 		).toBeNull();
 		expect(
-			defaultComputerFolder(null, { threadFolder: null, repositories: ["me/app"] }),
+			defaultComputerFolder(null, {
+				threadFolder: null,
+				repositories: ["me/app"],
+			}),
 		).toBeNull();
 	});
 });
