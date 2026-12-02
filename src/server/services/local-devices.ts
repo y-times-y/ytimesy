@@ -5,10 +5,8 @@ import {
 } from "#/domain/turn-box-grant";
 import { localDevicesEnabledFor } from "#/domain/turn-executor";
 import {
-	archiveComputerYSquared,
 	chatPlacement,
 	createLocalDevice,
-	defaultYSquaredComputer,
 	deviceSeenRecently,
 	LocalDeviceLimit,
 	listLocalDevices,
@@ -16,9 +14,7 @@ import {
 	MoveToDeviceRefused,
 	moveChatToDevice,
 	placeChatInCloud,
-	placeYSquaredOnComputer,
 	revokeLocalDevice,
-	YSquaredPlaceRefused,
 } from "../adapters/local-devices";
 
 /**
@@ -191,58 +187,3 @@ export async function moveChatToComputer(
 }
 
 export { chatPlacement };
-
-/**
- * A project's Y² (the Super agent) moves to one of the person's computers, in
- * a folder there, on one of its models (docs/local-execution.md, "Y² and
- * local chats"). Refusals come back as messages the person can act on.
- */
-export async function moveYSquaredToComputer(
-	userId: string,
-	projectId: string,
-	input: {
-		readonly deviceId: string;
-		readonly folder: string;
-		readonly modelId: string;
-	},
-) {
-	assertEnabled(userId);
-	try {
-		return {
-			id: await placeYSquaredOnComputer({ userId, projectId, ...input }),
-		};
-	} catch (error) {
-		// The adapter's checks (offline, folder, model) are written for the person.
-		if (error instanceof Error)
-			throw new LocalDevicesUnavailable(error.message);
-		throw error;
-	}
-}
-
-/**
- * Y² goes back to the cloud as a fresh chat: its history holds the computer's
- * work, which a cloud model must never read, so that chat is archived and
- * `ensure` makes the project's new one. `ensure` is the project's own
- * "make the Super agent chat" (ensureYSquaredChat).
- */
-export async function moveYSquaredToCloud(
-	userId: string,
-	projectId: string,
-	ensure: (userId: string, projectId: string) => Promise<string | null>,
-) {
-	assertEnabled(userId);
-	try {
-		if (!(await archiveComputerYSquared(userId, projectId)))
-			return { moved: false as const, id: null };
-	} catch (error) {
-		if (error instanceof YSquaredPlaceRefused)
-			throw new LocalDevicesUnavailable(error.message);
-		throw error;
-	}
-	return { moved: true as const, id: await ensure(userId, projectId) };
-}
-
-/** The computer Y² would run on by default for this project (null: none). */
-export function ySquaredDefaultComputer(userId: string, projectId: string) {
-	return defaultYSquaredComputer(userId, projectId);
-}

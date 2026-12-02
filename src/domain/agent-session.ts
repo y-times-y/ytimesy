@@ -93,17 +93,30 @@ export function workspaceCopyCapacityRetryDelaysMs(message: string) {
 		: [];
 }
 
-/** Marks the project's Y² chat and lists it first; the others keep their order. */
-export function pinnedYSquared<Chat extends { readonly id: string }>(
+/**
+ * Marks the project's listed Y²s (its cloud one and its computers') and lists
+ * them first, in the order given; the others keep their order. A Y² chat that
+ * is not listed (a computer's, on a web page with no thread there; the cloud
+ * one beside a desktop's computer Y²) is left out, never drawn as a thread.
+ */
+export function pinnedYSquared<
+	Chat extends { readonly id: string; readonly chatRole?: "y2" },
+>(
 	chats: readonly Chat[],
-	ySquaredId: string | null | undefined,
+	ySquaredIds: string | readonly string[] | null | undefined,
 ): readonly (Chat & { readonly role?: "y2"; readonly unused?: boolean })[] {
-	if (!ySquaredId) return chats;
-	const ySquared = chats.find((chat) => chat.id === ySquaredId);
-	if (!ySquared) return chats;
+	const ids =
+		typeof ySquaredIds === "string" ? [ySquaredIds] : (ySquaredIds ?? []);
+	const listed = ids.flatMap((id) => chats.find((chat) => chat.id === id) ?? []);
+	const hidden = chats.some(
+		(chat) => chat.chatRole === "y2" && !ids.includes(chat.id),
+	);
+	if (!listed.length && !hidden) return chats;
 	return [
-		{ ...ySquared, role: "y2" as const, unused: false },
-		...chats.filter((chat) => chat.id !== ySquaredId),
+		...listed.map((chat) => ({ ...chat, role: "y2" as const, unused: false })),
+		...chats.filter(
+			(chat) => !ids.includes(chat.id) && chat.chatRole !== "y2",
+		),
 	];
 }
 
@@ -132,6 +145,11 @@ export function chatsFromAgentSessions(
 		readonly waitsForSetup?: boolean;
 		/** The thread's number in its project (src/domain/thread-label.ts). */
 		readonly threadNumber?: number | null;
+		/** A Y² chat (one of the project's Super agents). */
+		readonly chatRole?: "y2";
+		/** The computer the chat runs on, and its name (computer chats and computer Y²s). */
+		readonly deviceId?: string | null;
+		readonly computerName?: string | null;
 	}[],
 ) {
 	return sessions
@@ -147,6 +165,9 @@ export function chatsFromAgentSessions(
 			...(session.threadNumber != null
 				? { threadNumber: session.threadNumber }
 				: {}),
+			...(session.chatRole ? { chatRole: session.chatRole } : {}),
+			...(session.deviceId ? { deviceId: session.deviceId } : {}),
+			...(session.computerName ? { computerName: session.computerName } : {}),
 			...(session.workingSince ? { workingSince: session.workingSince } : {}),
 			...(session.unused ? { unused: true as const } : {}),
 			...(session.waitsForSetup ? { waitsForSetup: true as const } : {}),

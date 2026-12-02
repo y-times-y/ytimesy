@@ -24,6 +24,11 @@ const migration = readFileSync(
 	"utf8",
 );
 
+const placeMigration = readFileSync(
+	"supabase/migrations/20261202120000_y_squared_per_computer.sql",
+	"utf8",
+);
+
 beforeEach(async () => {
 	db = new PGlite();
 	// The schema before this migration: y_enabled defaults to false.
@@ -40,11 +45,14 @@ beforeEach(async () => {
 	create table agent_session(id text primary key, user_id text, project_id uuid, workspace_id uuid,
 	 harness text not null, title text not null, listed_model_id text, status text not null,
 	 chat_role text, parent_session_id text, archived_at timestamptz, items jsonb not null default '[]',
+	 execution_place text not null default 'cloud', device_id uuid,
 	 updated_at timestamptz not null default now());
 	create unique index agent_session_one_y2 on agent_session(user_id, project_id)
 	 where chat_role='y2' and archived_at is null;
 	insert into auth_user values ('u'),('v');`);
 	await db.exec(migration);
+	// Y² per place replaces the one-per-project index.
+	await db.exec(placeMigration);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };

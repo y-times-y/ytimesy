@@ -16,7 +16,10 @@ export async function listProjects(userId: string): Promise<Project[]> {
 		// which turns and workspaces read), so the page knows it before any chat list.
 		`select ${projectColumns},
 		  case when p.y_enabled then (select s.id from agent_session s
-		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null limit 1) end as "ySquaredId"
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null
+		     and s.execution_place='cloud' limit 1) end as "ySquaredId",
+		  case when p.y_enabled then (select coalesce(json_agg(s.id order by s.created_at),'[]'::json) from agent_session s
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null) end as "ySquaredIds"
 		 from project p where p.user_id=$1 and p.archived_at is null order by p.created_at`,
 		[userId],
 	);

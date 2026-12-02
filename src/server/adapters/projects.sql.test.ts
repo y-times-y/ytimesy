@@ -16,7 +16,7 @@ beforeEach(async () => {
 	 unique(user_id,repository_id,repository_set_key));
 	 create table project_repository(project_id uuid, repository_id bigint, installation_id bigint,
 	 full_name text, branch text, position integer);
-	 create table agent_session(id text primary key, user_id text, project_id uuid, chat_role text, archived_at timestamptz);
+	 create table agent_session(id text primary key, user_id text, project_id uuid, chat_role text, archived_at timestamptz, created_at timestamptz default now(), execution_place text not null default 'cloud');
 	 create table user_y_setting(user_id text primary key, enabled boolean not null default true);`);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
@@ -94,11 +94,20 @@ it("lists a Y project's Super agent chat id with the project, and none for other
 	await db.query(
 		"update agent_session set archived_at=now() where id='old-super'",
 	);
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,chat_role,execution_place) values('mac-super','u',$1,'y2','device')",
+		[y.id],
+	);
 	const byName = Object.fromEntries(
 		(await listProjects("u")).map((p) => [p.fullName, p.ySquaredId]),
 	);
-	// The live Super agent chat of the Y project; not an archived one, not a thread.
+	// The live cloud Super agent chat of the Y project; not an archived one, not a thread.
 	expect(byName["me/yproject"]).toBe("super-1");
+	// Every live Super agent (the cloud one and a computer's) comes with it.
+	expect(
+		(await listProjects("u")).find((p) => p.fullName === "me/yproject")
+			?.ySquaredIds,
+	).toEqual(expect.arrayContaining(["super-1", "mac-super"]));
 	// A plain project has none, even if a stray y2 row exists for it.
 	expect(byName["me/plain"] ?? null).toBeNull();
 });

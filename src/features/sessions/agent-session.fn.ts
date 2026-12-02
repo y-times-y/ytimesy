@@ -17,7 +17,9 @@ import type { ChatWaitingOn } from "#/domain/sidebar-chats";
 import { startAfterResponse } from "#/server/adapters/after-response";
 import { listSidebarAgentSessions } from "#/server/adapters/agent-sessions";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
-import { ensureYSquaredChat, projectYMode } from "#/server/adapters/y-mode";
+import { projectYMode } from "#/server/adapters/y-mode";
+import { projectYSquaredSet } from "#/server/services/y-squared-places";
+import { isDesktopUserAgent } from "#/domain/desktop-bridge";
 import { ySquaredCrewFor } from "#/server/adapters/y-squared-crew-client";
 import { requireUser } from "#/server/auth/auth";
 import { requireSameOrigin } from "#/server/http";
@@ -85,18 +87,20 @@ export const listProjectAgentSessions = createServerFn({ method: "GET" })
 		try {
 			// A Y project gets its Y² chat on first listing (after a thread
 			// exists to stand beside), pinned first.
-			const yMode = await projectYMode(user.id, data.projectId);
-			const ySquaredId = yMode?.enabled
-				? (yMode.ySquaredId ??
-					(await ensureYSquaredChat(user.id, data.projectId).catch(
-						(error: unknown) => {
-							console.error("y_squared.ensure_failed", error);
-							return null;
-						},
-					)))
-				: null;
+			// The project's Super agents: its cloud one and one per computer that
+			// runs its threads (which are listed depends on the app; see
+			// projectYSquaredSet).
+			const ySquared = await projectYSquaredSet(user.id, data.projectId, {
+				desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+			}).catch((error: unknown) => {
+				console.error("y_squared.ensure_failed", error);
+				return null;
+			});
 			const sessions = await listSidebarAgentSessions(user.id, data.projectId);
-			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredId);
+			return pinnedYSquared(
+				chatsFromAgentSessions(sessions),
+				ySquared?.ids ?? [],
+			);
 		} catch (error) {
 			console.error("agent_sessions.list_failed", error);
 			throw error;

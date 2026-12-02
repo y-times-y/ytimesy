@@ -9,12 +9,9 @@ import {
 	localDevicesView,
 	moveChatToCloud,
 	moveChatToComputer,
-	moveYSquaredToCloud,
-	moveYSquaredToComputer,
 	pairLocalDevice,
 	removeLocalDevice,
 	renewLocalDevice,
-	ySquaredDefaultComputer,
 } from "#/server/services/local-devices";
 
 /** The page's message for a refusal the person can act on; the rest stays generic. */
@@ -127,59 +124,4 @@ export const moveChatToComputerFn = createServerFn({ method: "POST" })
 		const user = await requireUser(getRequest().headers);
 		const { sessionId, ...rest } = data;
 		return moveChatToComputer(user.id, sessionId, rest).catch(readable);
-	});
-
-/**
- * The project's Super agent (Y²) runs on one of the user's computers, on one
- * of its models. Its wakes then become turns for that computer.
- */
-export const moveYSquaredToComputerFn = createServerFn({ method: "POST" })
-	.validator((data: unknown) =>
-		z
-			.object({
-				projectId: z.string().min(1).max(64),
-				deviceId: z.uuid(),
-				folder: z.string().min(1).max(1024),
-				modelId: z.string().min(1).max(512),
-			})
-			.strict()
-			.parse(data),
-	)
-	.handler(async ({ data }) => {
-		requireSameOrigin(getRequest());
-		const user = await requireUser(getRequest().headers);
-		const { projectId, ...rest } = data;
-		return moveYSquaredToComputer(user.id, projectId, rest).catch(readable);
-	});
-
-/** Y² goes back to the cloud as a fresh chat; its old chat stays in Archived. */
-export const moveYSquaredToCloudFn = createServerFn({ method: "POST" })
-	.validator((data: unknown) =>
-		z
-			.object({ projectId: z.string().min(1).max(64) })
-			.strict()
-			.parse(data),
-	)
-	.handler(async ({ data }) => {
-		requireSameOrigin(getRequest());
-		const user = await requireUser(getRequest().headers);
-		const { ensureYSquaredChat } = await import("#/server/adapters/y-mode");
-		return moveYSquaredToCloud(
-			user.id,
-			data.projectId,
-			ensureYSquaredChat,
-		).catch(readable);
-	});
-
-/** The computer the person last used for a chat of this project, if online: Y²'s default place. */
-export const ySquaredDefaultComputerFn = createServerFn({ method: "GET" })
-	.validator((data: unknown) =>
-		z
-			.object({ projectId: z.string().min(1).max(64) })
-			.strict()
-			.parse(data),
-	)
-	.handler(async ({ data }) => {
-		const user = await requireUser(getRequest().headers);
-		return ySquaredDefaultComputer(user.id, data.projectId);
 	});
