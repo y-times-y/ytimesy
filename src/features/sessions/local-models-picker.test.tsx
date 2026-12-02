@@ -95,8 +95,8 @@ describe("the rail of a computer's picker", () => {
 				name="This computer"
 				favoritesOnly={false}
 				onFavorites={() => {}}
-				selectedProvider="codex"
-				onShown={() => {}}
+				current="codex"
+				onPick={() => {}}
 			/>,
 		);
 		expect(html).toContain('aria-label="Model providers"');

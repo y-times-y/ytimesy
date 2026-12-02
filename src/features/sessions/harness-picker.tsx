@@ -260,6 +260,9 @@ export function HarnessPicker({
 	const codexRetry = harnessId === "codex" ? onConnect : codexCatalog.refetch;
 	const [search, setSearch] = useState("");
 	const [favoritesOnly, setFavoritesOnly] = useState(false);
+	// A computer chat's picker shows one source at a time, like the cloud picker's
+	// provider rail; null means the selected model's source.
+	const [localSource, setLocalSource] = useState<LocalProvider | null>(null);
 	const [favorites, setFavorites] = useState<readonly string[]>([]);
 	// The model the side card shows: the last row hovered or focused. Set from
 	// what the rows already hold, so hovering never reads anything.
@@ -467,8 +470,14 @@ export function HarnessPicker({
 								name={localName}
 								favoritesOnly={favoritesOnly}
 								onFavorites={() => setFavoritesOnly(!favoritesOnly)}
-								selectedProvider={parseLocalRouteId(modelId)?.provider ?? null}
-								onShown={() => {
+								current={
+									localSource ??
+									parseLocalRouteId(modelId)?.provider ??
+									groupLocalModels(localModels)[0]?.provider ??
+									null
+								}
+								onPick={(provider) => {
+									setLocalSource(provider);
 									setFavoritesOnly(false);
 									setSearch("");
 								}}
@@ -614,6 +623,13 @@ export function HarnessPicker({
 												favorites.includes(
 													favoriteModelKey("api", model.id),
 												)) &&
+											// One source at a time; a search or favorites spans them all.
+											(favoritesOnly ||
+												search.trim() !== "" ||
+												model.provider ===
+													(localSource ??
+														parseLocalRouteId(modelId)?.provider ??
+														groupLocalModels(localModels)[0]?.provider)) &&
 											model.label
 												.toLowerCase()
 												.includes(search.trim().toLowerCase()),
@@ -1029,19 +1045,18 @@ export function LocalSourceRail({
 	name,
 	favoritesOnly,
 	onFavorites,
-	selectedProvider,
-	onShown,
+	current,
+	onPick,
 }: {
 	groups: readonly LocalModelGroup<LocalPickerModel>[];
 	name: string;
 	favoritesOnly: boolean;
 	onFavorites: () => void;
-	selectedProvider: LocalProvider | null;
-	/** The list shows every source again (a click leaves favorites and search). */
-	onShown: () => void;
+	/** The source whose models the list shows. */
+	current: LocalProvider | null;
+	/** Show this source's models (a click also leaves favorites and search). */
+	onPick: (provider: LocalProvider) => void;
 }) {
-	const [jumped, setJumped] = useState<LocalProvider | null>(null);
-	const current = jumped ?? selectedProvider ?? groups[0]?.provider ?? null;
 	return (
 		<nav className="model-provider-rail" aria-label="Model providers">
 			<button
@@ -1061,17 +1076,7 @@ export function LocalSourceRail({
 					title={`${group.name} · ${group.source} · on ${name}`}
 					aria-label={group.name}
 					aria-pressed={!favoritesOnly && current === group.provider}
-					onClick={(event) => {
-						const root = event.currentTarget.closest(".harness-picker");
-						setJumped(group.provider);
-						onShown();
-						// After the list shows every source, scroll to this one.
-						requestAnimationFrame(() =>
-							root
-								?.querySelector(`[data-local-source="${group.provider}"]`)
-								?.scrollIntoView?.({ block: "start" }),
-						);
-					}}
+					onClick={() => onPick(group.provider)}
 				>
 					<LocalSourceMark provider={group.provider} size={21} />
 				</button>
