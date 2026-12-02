@@ -107,6 +107,11 @@
 	letter-spacing: 0.04em;
 }
 
+/* A missing tool reads as a warning, not an error. */
+.local-warning-row .settings-row-icon {
+	color: #d69e2e;
+}
+
 /* What this computer needs: a missing tool reads as a warning, not an error. */
 .local-requirements .settings-row[data-ok="false"] .settings-row-icon {
 	color: #d69e2e;
@@ -149,26 +154,15 @@
 	gap: 0.375rem;
 }
 
-/* Settings › This computer: one page, the steps greyed until it is turned on. */
-.local-setup {
-	display: grid;
-	gap: 0.25rem;
-}
-.local-steps[data-off] {
+/* Settings › This computer: sections of list rows, greyed until it is turned on. */
+.local-setup .settings-section[data-off] {
 	opacity: 0.45;
 	pointer-events: none;
-}
-.local-start {
-	margin-top: 1.25rem;
-}
-.local-pair .settings-row-actions {
-	margin-top: 0;
 }
 
 /* A long folder path or computer name shortens with an ellipsis instead of
    pushing the page wider than the Settings dialog. */
 .local-setup,
-.local-steps,
 .local-setup .settings-group,
 .local-setup .settings-row {
 	min-width: 0;
@@ -205,15 +199,7 @@
 	margin: 0;
 }
 
-/* Settings › This computer as the cloud's setup cards (local-computer-setup.tsx). */
-.local-setup {
-	gap: 0.75rem;
-}
-.local-steps {
-	display: flex;
-	flex-direction: column;
-	gap: 0.75rem;
-}
+/* Notes under a row (errors, a missing tool, the footer). */
 .local-quiet {
 	margin: 0;
 	font-size: 0.6875rem;
@@ -221,69 +207,18 @@
 	color: var(--muted-foreground);
 }
 .local-error {
+	flex-basis: 100%;
 	margin: 0.375rem 0 0;
 	font-size: 0.6875rem;
 	color: var(--destructive, #e5484d);
+}
+.local-setup > .local-quiet {
+	margin-top: 1rem;
 }
 .local-footer {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.5rem 0.75rem;
-}
-.local-warning {
-	display: flex;
-	align-items: center;
-	gap: 0.625rem;
-	padding: 0.625rem 0.75rem;
-	border-radius: 0.5rem;
-	background: color-mix(in srgb, #d69e2e 10%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, #d69e2e 35%, transparent);
-	color: #d69e2e;
-}
-.local-warning p:first-child {
-	color: var(--foreground);
-}
-.local-folders {
-	display: flex;
-	flex-direction: column;
-	gap: 0.125rem;
-	margin: 0 0 0.5rem;
-	padding: 0;
-	list-style: none;
-}
-.local-folder {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	min-width: 0;
-}
-.local-folder-text {
-	display: flex;
-	align-items: baseline;
-	gap: 0.5rem;
-	min-width: 0;
-	flex: 1 1 auto;
-}
-.local-folder-name {
-	flex: 0 1 auto;
-	min-width: 0;
-	max-width: 60%;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	font-size: 0.75rem;
-	font-weight: 500;
-}
-.local-folder-path {
-	flex: 1 1 0;
-	min-width: 0;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	font-size: 0.6875rem;
-	color: var(--muted-foreground);
-}
-.local-keys {
-	min-width: 0;
+	margin-top: 1.5rem;
 }

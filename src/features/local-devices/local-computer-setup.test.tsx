@@ -1,25 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ReactNode } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import type { LocalChatsState } from "#/domain/desktop-bridge";
 
-// The setup card's options pull in the whole cloud model flow; only the card's
-// frame matters here.
-vi.mock("../onboarding/setup-options", () => ({
-	ACTION: "action",
-	Option: (props: {
-		title: string;
-		line: string;
-		children: ReactNode;
-	}) => (
-		<div>
-			<p>{props.title}</p>
-			<p>{props.line}</p>
-			{props.children}
-		</div>
-	),
-}));
 const { LocalComputerSetup } = await import("./local-computer-setup");
 
 const base: LocalChatsState = {
@@ -35,13 +18,10 @@ const base: LocalChatsState = {
 };
 const device = { id: "d1", name: "My Mac", remoteStarts: false };
 
-function render(
-	state: LocalChatsState,
-	listed: typeof device | undefined = device,
-) {
+function render(state: LocalChatsState, listed: typeof device | null = device) {
 	return renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
-			<LocalComputerSetup state={state} device={listed} />
+			<LocalComputerSetup state={state} device={listed ?? undefined} />
 		</QueryClientProvider>,
 	);
 }
@@ -79,6 +59,45 @@ it("connects by itself: an unpaired app that pairs automatically has nothing to 
 	});
 	expect(html).toContain("Connecting");
 	expect(html).not.toContain(">Turn on<");
+});
+
+it("uses the shared settings sections and list rows, not cards", () => {
+	const html = render(base);
+	expect(html).toContain("settings-section-head");
+	expect(html).toContain("settings-group");
+	expect(html).toContain("<h3>Computer</h3>");
+	expect(html).toContain("<h3>Models on this computer</h3>");
+	expect(html).toContain("<h3>Projects</h3>");
+	expect(html).not.toContain("local-card");
+});
+
+it("names the models by what they are for, with one-line meta", () => {
+	const html = render(base);
+	for (const title of ["Claude Code", "Codex", "Grok", "API keys"])
+		expect(html).toContain(`aria-label="${title}"`);
+	expect(html).not.toContain("ChatGPT subscription");
+	expect(html).toContain("Runs here with your plan");
+});
+
+it("lists folders as rows with a remove action and an add action", () => {
+	const html = render(base);
+	expect(html).toContain('aria-label="Remove app"');
+	expect(html).toContain("Add project folder");
+});
+
+it("waits for the device before showing the switch value", () => {
+	expect(render(base, null)).toContain('aria-busy="true"');
+});
+
+it("greys the model and project sections until the computer is on", () => {
+	const html = render({
+		...base,
+		paired: false,
+		deviceId: null,
+		runner: "off",
+	});
+	expect(html.match(/data-off=""/g)).toHaveLength(2);
+	expect(html).toContain("Turn on this computer first.");
 });
 
 it("offers Turn on only after the person turned the computer off", () => {
