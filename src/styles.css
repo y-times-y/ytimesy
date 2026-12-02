@@ -6976,19 +6976,15 @@ html[data-desktop-platform="darwin"]
 	transform-origin: left center;
 }
 html[data-desktop] .workspace-sidebar-toggle:focus-visible {
-	outline: none;
-	border-radius: 10px;
-	background: rgba(255, 255, 255, 0.08);
+	outline: 1px solid rgba(255, 255, 255, 0.22);
+	outline-offset: -10px;
+	border-radius: 8px;
+	background: transparent;
 	color: #f2f2f2;
 }
-/* Closed sidebar: the chat's top row is the window's drag handle; its controls are not. */
+/* Closed sidebar: the title text is the window's drag handle. Only that text:
+   a drag area painted after a button covers it and kills its clicks. */
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
-.session-title-row {
+.session-title-copy {
 	-webkit-app-region: drag;
-}
-html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
-	.session-title-row
-	:is(button, a, input, [role="button"]),
-html[data-desktop-platform="darwin"] .workspace-sidebar-toggle {
-	-webkit-app-region: no-drag;
 }
