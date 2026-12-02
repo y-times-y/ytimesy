@@ -108,3 +108,77 @@ describe("a box turn's workspace", () => {
 		expect(box.ensureRunning).toHaveBeenCalledTimes(2);
 	});
 });
+
+describe("a new chat's plan on a box", () => {
+	const newChat = {
+		...owner,
+		providerRef: null,
+	} as unknown as AgentSessionRecord;
+	const plan = {
+		pinnedBase: "b".repeat(40),
+		plannedDirectory: "/home/ubuntu/repo",
+		hooksFile: { present: false as const },
+	};
+	function planning(answer: () => Promise<typeof plan | null>) {
+		const box = machines(async () => "vm-1") as unknown as WorkspaceMachines & {
+			plan: ReturnType<typeof vi.fn>;
+		};
+		box.plan = vi.fn(answer);
+		return box;
+	}
+
+	it("reports the planned commit, directory and hook file before any VM exists", async () => {
+		const box = planning(async () => plan);
+		const prepare = boxTurnWorkspace(box).workspace(
+			box,
+			newChat,
+			new AbortController().signal,
+		);
+		expect(await prepare.pinnedBase()).toBe(plan.pinnedBase);
+		expect(await prepare.plannedDirectory()).toBe(plan.plannedDirectory);
+		expect(
+			await prepare.pinnedBaseFile(plan.pinnedBase, ".ytimesy/hooks.json"),
+		).toEqual({
+			present: false,
+		});
+		expect(box.ensureRunning).not.toHaveBeenCalled();
+	});
+
+	it("answers a hook file only for the planned commit", async () => {
+		const box = planning(async () => plan);
+		const prepare = boxTurnWorkspace(box).workspace(
+			box,
+			newChat,
+			new AbortController().signal,
+		);
+		expect(
+			await prepare.pinnedBaseFile("c".repeat(40), ".ytimesy/hooks.json"),
+		).toBeNull();
+	});
+
+	it("never plans for a chat that already has a machine", async () => {
+		const box = planning(async () => plan);
+		const prepare = boxTurnWorkspace(box).workspace(
+			box,
+			owner,
+			new AbortController().signal,
+		);
+		expect(await prepare.pinnedBase()).toBeNull();
+		expect(await prepare.plannedDirectory()).toBeNull();
+		expect(box.plan).not.toHaveBeenCalled();
+	});
+
+	it("waits for the workspace as before when the plan cannot be read", async () => {
+		const box = planning(async () => {
+			throw new Error("edge unavailable");
+		});
+		const prepare = boxTurnWorkspace(box).workspace(
+			box,
+			newChat,
+			new AbortController().signal,
+		);
+		expect(await prepare.pinnedBase()).toBeNull();
+		expect(await prepare.plannedDirectory()).toBeNull();
+		expect(await prepare.pinnedBaseFile("x", ".ytimesy/hooks.json")).toBeNull();
+	});
+});
