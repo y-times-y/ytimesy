@@ -1,3 +1,4 @@
+import { databaseCa } from "./database-ca";
 import { Pool } from "pg";
 import { databaseConfig } from "../config";
 import {
@@ -19,7 +20,7 @@ export function database() {
 export function processDatabasePool() {
 	if (!processDatabase.ytimesyDatabasePool) {
 		const config = databaseConfig();
-		const sslCa = process.env.DATABASE_SSL_CA;
+		const sslCa = databaseCa(process.env.DATABASE_SSL_CA);
 		let connectionString = config.DATABASE_URL;
 		if (sslCa) {
 			// pg's URL parser overrides explicit TLS options if URL certificate fields remain.
