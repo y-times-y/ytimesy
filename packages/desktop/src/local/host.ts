@@ -15,6 +15,7 @@ import {
 	type IpcMainInvokeEvent,
 	ipcMain,
 	safeStorage,
+	session,
 	shell,
 } from "electron";
 import type { DesktopEventName } from "../../../../src/domain/analytics.ts";
@@ -182,6 +183,40 @@ export function startLocalChats(input: {
 		}
 	};
 
+	/**
+	 * The device identity the app's own requests carry, so the server can tell
+	 * a request from this computer's app from one by a browser, a phone or
+	 * another computer ("Let my other devices start chats here", remote-starts.ts).
+	 * Added by the main process, never readable by the page; read from the
+	 * keychain once per pairing change.
+	 */
+	let identityHeader: string | null | undefined;
+	const requestIdentity = () => {
+		if (identityHeader === undefined)
+			identityHeader = store.device()?.identity ?? null;
+		return identityHeader;
+	};
+	session.defaultSession.webRequest.onBeforeSendHeaders(
+		{ urls: [`${input.appOrigin}/*`] },
+		(details, callback) => {
+			const identity = requestIdentity();
+			const fromAppPage =
+				details.webContents && !details.webContents.isDestroyed()
+					? input.isAppUrl(details.webContents.getURL())
+					: false;
+			callback(
+				identity && fromAppPage
+					? {
+							requestHeaders: {
+								...details.requestHeaders,
+								"x-ytimesy-device": identity,
+							},
+						}
+					: { requestHeaders: details.requestHeaders },
+			);
+		},
+	);
+
 	const stopRunner = () => {
 		const old = worker;
 		worker = null;
@@ -228,6 +263,7 @@ export function startLocalChats(input: {
 	};
 
 	const startRunner = () => {
+		identityHeader = undefined;
 		stopRunner();
 		const device = store.device();
 		if (!device) {
@@ -343,7 +379,12 @@ export function startLocalChats(input: {
 		}
 		if (!input.allowEdge(edge))
 			throw new Error("This computer pairs only with ytimesy.");
-		if (!(await confirmPair({ ...confirmWith(event), edge })))
+		// The app pairs its own computer by itself (first run, an expired
+		// identity, a different account) and renews its identity quietly. Only
+		// a pairing that REPLACES another computer's is asked about.
+		const replacing =
+			store.device() !== null && store.device()?.deviceId !== pairing.deviceId;
+		if (replacing && !(await confirmPair({ ...confirmWith(event), edge })))
 			throw new Error("Pairing was cancelled.");
 		store.pair(pairing);
 		unpairedNote = undefined;
@@ -356,6 +397,17 @@ export function startLocalChats(input: {
 				? reason.trim().slice(0, 200)
 				: undefined;
 		store.unpair();
+		startRunner();
+		return state();
+	});
+	// The person's choice (Turn off, or a computer they removed): it stays off
+	// until they turn it on; nothing pairs it again by itself.
+	handle(CHANNELS.localTurnOff, (_event, reason) => {
+		unpairedNote =
+			typeof reason === "string" && reason.trim()
+				? reason.trim().slice(0, 200)
+				: undefined;
+		store.turnOff();
 		startRunner();
 		return state();
 	});

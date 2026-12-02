@@ -67,6 +67,7 @@ if (
 		status: () => ipcRenderer.invoke(CHANNELS.localStatus),
 		pair: (pairing) => ipcRenderer.invoke(CHANNELS.localPair, pairing),
 		unpair: (reason) => ipcRenderer.invoke(CHANNELS.localUnpair, reason),
+		turnOff: (reason) => ipcRenderer.invoke(CHANNELS.localTurnOff, reason),
 		setModelKey: (provider, key) =>
 			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),

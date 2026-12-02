@@ -2,9 +2,9 @@ import "./local-devices.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { CircleAlert, Folder, Laptop, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
+import { Switch } from "#/components/ui/switch";
 import {
 	Tooltip,
 	TooltipContent,
@@ -32,29 +32,13 @@ import {
 import { ACTION, Option } from "../onboarding/setup-options";
 import { ModelProviderLogo } from "../sessions/model-provider-logo";
 import { SubscriptionMark } from "../sessions/subscription-mark";
-import { pairLocalDeviceFn, renewLocalDeviceFn } from "./local-devices.fn";
+import { defaultComputerName } from "./computer-name";
+import { pairLocalDeviceFn, setRemoteStartsFn } from "./local-devices.fn";
 import { DEVICES_KEY } from "./use-computers";
 
-/** Renew the computer's identity when less than this is left of it. */
-const RENEW_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
-
-export function defaultComputerName(platform: string | undefined) {
-	if (platform === "darwin") return "My Mac";
-	if (platform === "win32") return "My Windows PC";
-	return "My computer";
-}
-
-/** Whether the computer's identity should be renewed now. */
-export function shouldRenewLocalDevice(
-	state: Pick<LocalChatsState, "paired" | "expiresAt"> | null,
-	now: number,
-) {
-	return Boolean(
-		state?.paired &&
-			state.expiresAt !== null &&
-			state.expiresAt - now < RENEW_BEFORE_MS,
-	);
-}
+/** The switch's tooltip: what it allows, and where it can be turned on. */
+const REMOTE_STARTS_TOOLTIP =
+	"Lets the web app, your phone and your other computers start chats here. They can run code on this computer, in the folders you picked. Off: only this app starts chats here. It can be turned on only in the app on this computer.";
 
 const KEY_LABEL: Record<string, string> = {
 	anthropic: "Anthropic",
@@ -77,13 +61,19 @@ const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
  * step: the computer, a grid of ways to run chats here, the project folders,
  * and one button to start. Used as the body of Settings › This computer.
  */
-export function LocalComputerSetup({ state }: { state: LocalChatsState }) {
+export function LocalComputerSetup({
+	state,
+	device,
+}: {
+	state: LocalChatsState;
+	device?: ThisComputerListing | undefined;
+}) {
 	const blocker = localStartBlocker(state);
 	return (
 		<TooltipProvider>
 			<div className="local-setup" data-kind="local-setup">
 				{state.git === null ? <GitMissing state={state} /> : null}
-				<ComputerCard state={state} />
+				<ComputerCard state={state} device={device} />
 				<div className="local-steps" data-off={state.paired ? undefined : ""}>
 					{state.paired ? null : (
 						<p className="local-quiet">Turn on this computer first.</p>
@@ -124,20 +114,37 @@ export function LocalComputerSetup({ state }: { state: LocalChatsState }) {
 	);
 }
 
-/** The computer itself: its name and Turn on; once on, its status and Turn off. */
-function ComputerCard({ state }: { state: LocalChatsState }) {
+/** What the server lists for this computer (name and its remote-starts setting). */
+export type ThisComputerListing = {
+	readonly id: string;
+	readonly name: string;
+	readonly remoteStarts: boolean;
+};
+
+/**
+ * The computer itself: its name and status. It is paired by itself
+ * (this-computer.tsx), so there is no step to turn on; the one setting is
+ * whether the person's other devices may start chats here. Turn off is an
+ * advanced choice and is remembered.
+ */
+function ComputerCard({
+	state,
+	device,
+}: {
+	state: LocalChatsState;
+	device: ThisComputerListing | undefined;
+}) {
 	const bridge = desktopBridge();
 	const queryClient = useQueryClient();
 	const pair = useServerFn(pairLocalDeviceFn);
-	const renew = useServerFn(renewLocalDeviceFn);
-	const [name, setName] = useState(() => defaultComputerName(bridge?.platform));
-	const pairing = useMutation({
+	const setRemoteStarts = useServerFn(setRemoteStartsFn);
+	const turningOn = useMutation({
 		mutationFn: async () => {
 			const local = bridge?.local;
 			if (!local) throw new Error("Open ytimesy in the desktop app.");
 			const paired = await pair({
 				data: {
-					name: name.trim() || defaultComputerName(bridge.platform),
+					name: defaultComputerName(bridge.platform),
 					platform: bridge.platform,
 					version: bridge.appVersion,
 				},
@@ -146,80 +153,89 @@ function ComputerCard({ state }: { state: LocalChatsState }) {
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
 	});
-	const unpairing = useMutation({
+	const turningOff = useMutation({
 		mutationFn: async () => {
-			await bridge?.local?.unpair();
+			const local = bridge?.local;
+			// An older app has no remembered choice: its unpair is the same step.
+			if (local?.turnOff) await local.turnOff();
+			else await local?.unpair();
 		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
 	});
-	// The identity lasts 30 days: renewed quietly while the app is open.
-	const renewing = useRef(false);
-	useEffect(() => {
-		const local = bridge?.local;
-		if (!local || !state.deviceId || renewing.current) return;
-		if (!shouldRenewLocalDevice(state, Date.now())) return;
-		renewing.current = true;
-		renew({ data: { deviceId: state.deviceId } })
-			.then((next) => local.pair(next))
-			.catch(() => undefined)
-			.finally(() => {
-				renewing.current = false;
-			});
-	}, [bridge, renew, state]);
+	const remote = useMutation({
+		mutationFn: async (allowed: boolean) => {
+			if (!state.deviceId) return;
+			await setRemoteStarts({ data: { deviceId: state.deviceId, allowed } });
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
+	});
 	return (
 		<Option
 			mark={<Laptop size={18} strokeWidth={1.7} />}
-			title="This computer"
+			title={device?.name ?? "This computer"}
 			line={
 				state.paired
 					? computerStatusLine(state)
-					: (state.message ?? "Name it, then turn it on.")
+					: state.autoPair === true
+						? (state.message ?? "Connecting…")
+						: (state.message ?? "Off.")
 			}
 			done={state.paired}
 		>
 			{state.paired ? (
-				<div className="flex items-center gap-2">
-					<Button
-						type="button"
-						size="sm"
-						variant="ghost"
-						className={`${ACTION} -ml-2.5`}
-						disabled={unpairing.isPending}
-						onClick={() => unpairing.mutate()}
-					>
-						Turn off
-					</Button>
+				<div className="flex flex-col gap-2">
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<label className="flex items-center gap-2 text-xs">
+								<Switch
+									size="sm"
+									checked={device?.remoteStarts ?? false}
+									disabled={!device || remote.isPending}
+									aria-label="Let my other devices start chats here"
+									onCheckedChange={(allowed) => remote.mutate(allowed)}
+								/>
+								Let my other devices start chats here
+							</label>
+						</TooltipTrigger>
+						<TooltipContent>{REMOTE_STARTS_TOOLTIP}</TooltipContent>
+					</Tooltip>
+					{remote.error ? (
+						<p role="alert" className="local-error">
+							{remote.error.message}
+						</p>
+					) : null}
 					{state.message ? (
 						<span className="local-quiet">{state.message}</span>
 					) : null}
+					<details className="local-advanced">
+						<summary className="local-quiet cursor-pointer">Advanced</summary>
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							className={`${ACTION} -ml-2.5`}
+							disabled={turningOff.isPending}
+							title="Stops chats on this computer until you turn it on again."
+							onClick={() => turningOff.mutate()}
+						>
+							Turn off
+						</Button>
+					</details>
 				</div>
-			) : (
-				<form
-					className="flex items-center gap-2"
-					onSubmit={(event) => {
-						event.preventDefault();
-						pairing.mutate();
-					}}
+			) : state.autoPair === true ? null : (
+				<Button
+					type="button"
+					size="sm"
+					className={ACTION}
+					disabled={turningOn.isPending}
+					onClick={() => turningOn.mutate()}
 				>
-					<Input
-						aria-label="Computer name"
-						className="max-w-56 text-xs"
-						value={name}
-						maxLength={120}
-						onChange={(event) => setName(event.target.value)}
-					/>
-					<Button
-						type="submit"
-						size="sm"
-						className={ACTION}
-						disabled={pairing.isPending}
-					>
-						{pairing.isPending ? "Turning on…" : "Turn on"}
-					</Button>
-				</form>
+					{turningOn.isPending ? "Turning on…" : "Turn on"}
+				</Button>
 			)}
-			{pairing.error ? (
+			{turningOn.error ? (
 				<p role="alert" className="local-error">
-					{pairing.error.message}
+					{turningOn.error.message}
 				</p>
 			) : null}
 		</Option>

@@ -1,5 +1,6 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { captureServerException } from "./server/adapters/analytics";
+import { withWebRequestDevice } from "./server/adapters/caller-device";
 import { registerAuthEmailBinding } from "./server/adapters/email";
 import { registerMemoryRepos } from "./server/adapters/memory-repos";
 import { handleLiveProgressSocket } from "./server/sockets/live-progress-socket";
@@ -53,7 +54,11 @@ async function monitored(
 
 /** Pages answer with Link headers that Cloudflare turns into 103 Early Hints. */
 function renderPage(request: Request) {
-	return handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS });
+	// Which computer's app (if any) sent it: read where a turn is queued for
+	// a computer ("Let my other devices start chats here", remote-starts.ts).
+	return withWebRequestDevice(request.headers, () =>
+		handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+	);
 }
 
 export default createServerEntry({

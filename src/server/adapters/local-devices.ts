@@ -5,6 +5,8 @@ import {
 	localPlaceAllowed,
 	parseDeviceCapabilities,
 } from "#/domain/local-capabilities";
+import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
+import { callerDeviceId } from "./caller-device";
 import { database } from "./database";
 import { noteSessionsChanged } from "./list-change-notes";
 import { withdrawTrainingForChat } from "./training-consent";
@@ -25,6 +27,8 @@ export type LocalDeviceRow = {
 	readonly running: number;
 	/** What it last reported offering (local-capabilities.ts); null until it does. */
 	readonly capabilities: DeviceCapabilities | null;
+	/** Whether the person's other devices may start chats here (off by default). */
+	readonly remote_starts: boolean;
 };
 
 /** A device seen within this long is shown as online and can take new turns at once. */
@@ -78,7 +82,7 @@ export async function listLocalDevices(
 	userId: string,
 ): Promise<LocalDeviceRow[]> {
 	const result = await database().query<LocalDeviceRow>(
-		`select id,name,platform,version,created_at,last_seen_at,running,capabilities from local_device
+		`select id,name,platform,version,created_at,last_seen_at,running,capabilities,remote_starts from local_device
 		 where user_id=$1 and revoked_at is null order by created_at`,
 		[userId],
 	);
@@ -121,12 +125,53 @@ export async function assertLocalPlaceAllowed(
 	const device = await localDeviceOffer(userId, place.deviceId);
 	if (!device)
 		throw new Error("That computer is not paired with your account.");
+	// A new chat from a browser, a phone or another computer is a remote
+	// start (remote-starts.ts); work with no request is not checked here.
+	const caller = await callerDeviceId(userId);
+	if (caller !== undefined && caller !== place.deviceId) {
+		if (!(await deviceRemoteStarts(userId, place.deviceId)))
+			throw new Error(REMOTE_STARTS_REFUSAL);
+	}
 	if (!deviceSeenRecently(device.last_seen_at, now))
 		throw new Error(
 			`${device.name} is offline. Open ytimesy there, or pick another place.`,
 		);
 	const verdict = localPlaceAllowed(device.capabilities, place, modelId);
 	if (!verdict.ok) throw new Error(verdict.reason);
+}
+
+/**
+ * Whether the person's other devices may start chats on this computer; null
+ * when the computer is not theirs or was removed.
+ */
+export async function deviceRemoteStarts(userId: string, deviceId: string) {
+	const result = await database().query<{ remote_starts: boolean }>(
+		"select remote_starts from local_device where id=$1 and user_id=$2 and revoked_at is null",
+		[deviceId, userId],
+	);
+	return result.rows[0] ? result.rows[0].remote_starts : null;
+}
+
+/** Turns "Let my other devices start chats here" on or off; false when it is not their live computer. */
+export async function setDeviceRemoteStarts(
+	userId: string,
+	deviceId: string,
+	allowed: boolean,
+) {
+	const result = await database().query(
+		"update local_device set remote_starts=$3 where id=$1 and user_id=$2 and revoked_at is null",
+		[deviceId, userId, allowed],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/** Whether the computer was removed (revoked) by its owner: a removed one is never paired again silently. */
+export async function localDeviceRevoked(userId: string, deviceId: string) {
+	const result = await database().query(
+		"select 1 from local_device where id=$1 and user_id=$2 and revoked_at is not null",
+		[deviceId, userId],
+	);
+	return (result.rowCount ?? 0) > 0;
 }
 
 /** The device is the user's and not revoked. */

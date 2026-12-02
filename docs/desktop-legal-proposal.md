@@ -59,14 +59,17 @@ signed-in users are asked to accept again.
 
 ### Add to section 1, "What we collect" (new paragraphs after "Workspaces")
 
-> **Desktop app and your computers.** If you turn on "Run chats here" in the
-> desktop app, we create a record of that computer: the name you give it, its
+> **Desktop app and your computers.** When you sign in to the
+> desktop app, it registers the computer with your account and we create a record of that computer: the name you give it, its
 > operating system and app version, when it was last online, how many local
 > chats it is running, and what it offers: the model providers you have set up
 > (not the keys), the model names of a ChatGPT plan you signed in with, and the
 > project folders you allowed, with their names and paths. For each local chat
-> we store the folder it works in and the computer it runs on. You can remove a
-> computer in Settings, which stops it from running chats.
+> we store the folder it works in and the computer it runs on. Other devices (the web app,
+> your phone) can start chats on a computer only if you turn on "Let my other
+> devices start chats here" in the app on that computer; it is off by default.
+> You can turn the computer off or remove it in Settings, which stops it from
+> running chats.
 >
 > **Local chats.** A chat that runs on your computer is stored in your account
 > like any other chat: your messages, the agent's replies and tool output

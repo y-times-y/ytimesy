@@ -6,6 +6,11 @@ const moves = vi.hoisted(() => ({
 	move: vi.fn(),
 	Refused: class MoveToDeviceRefused extends Error {},
 }));
+const remote = vi.hoisted(() => ({
+	starts: false as boolean | null,
+	set: vi.fn(async () => true),
+	revoked: vi.fn(async () => false),
+}));
 vi.mock("../adapters/local-devices", () => ({
 	listLocalDevices: async () => rows.list,
 	deviceSeenRecently: (seen: Date | null, now: number) =>
@@ -18,11 +23,18 @@ vi.mock("../adapters/local-devices", () => ({
 	chatPlacement: vi.fn(),
 	moveChatToDevice: moves.move,
 	MoveToDeviceRefused: moves.Refused,
+	deviceRemoteStarts: async () => remote.starts,
+	setDeviceRemoteStarts: remote.set,
+	localDeviceRevoked: remote.revoked,
 }));
 
-const { localDevicesView, moveChatToComputer } = await import(
-	"./local-devices"
-);
+const {
+	localDevicesView,
+	moveChatToComputer,
+	renewLocalDevice,
+	setRemoteStarts,
+} = await import("./local-devices");
+const { withCallerDevice } = await import("../adapters/caller-device");
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const caps = {
@@ -102,6 +114,92 @@ describe("moving a cloud chat to a computer", () => {
 		vi.stubEnv("YTIMESY_LOCAL_DEVICES", "");
 		await expect(moveChatToComputer("alice", "s1", input)).rejects.toThrow(
 			/not enabled/,
+		);
+	});
+});
+
+describe("remote starts", () => {
+	const input = { deviceId: "d1", folder: "/Users/a/app" };
+	beforeEach(() => {
+		remote.starts = false;
+		remote.set.mockClear();
+		remote.revoked.mockReset().mockResolvedValue(false);
+	});
+
+	it("lists each computer's setting, off unless it was turned on", async () => {
+		rows.list = [
+			{
+				id: "d1",
+				name: "Mac",
+				platform: "darwin",
+				running: 0,
+				last_seen_at: new Date(NOW),
+				capabilities: null,
+				remote_starts: true,
+			},
+			{
+				id: "d2",
+				name: "Old",
+				platform: null,
+				running: 0,
+				last_seen_at: null,
+				capabilities: null,
+				remote_starts: false,
+			},
+		];
+		const view = await localDevicesView("alice", NOW);
+		expect(view.devices.map((d) => [d.id, d.remoteStarts])).toEqual([
+			["d1", true],
+			["d2", false],
+		]);
+	});
+
+	it("turns it on only from the app on that same computer", async () => {
+		await expect(
+			withCallerDevice(null, () => setRemoteStarts("alice", "d1", true)),
+		).rejects.toThrow(/on that computer/);
+		await expect(
+			withCallerDevice("d2", () => setRemoteStarts("alice", "d1", true)),
+		).rejects.toThrow(/on that computer/);
+		expect(remote.set).not.toHaveBeenCalled();
+		await withCallerDevice("d1", () => setRemoteStarts("alice", "d1", true));
+		expect(remote.set).toHaveBeenCalledWith("alice", "d1", true);
+	});
+
+	it("turns it off from anywhere, a browser included", async () => {
+		await withCallerDevice(null, () => setRemoteStarts("alice", "d1", false));
+		expect(remote.set).toHaveBeenCalledWith("alice", "d1", false);
+	});
+
+	it("refuses to move a chat to a computer from another device while it is off", async () => {
+		await expect(
+			withCallerDevice(null, () => moveChatToComputer("alice", "s1", input)),
+		).rejects.toMatchObject({
+			name: "LocalDevicesUnavailable",
+			message: expect.stringMatching(/other devices/),
+		});
+		expect(moves.move).not.toHaveBeenCalled();
+		moves.move.mockResolvedValueOnce({ branch: "b" });
+		await withCallerDevice("d1", () =>
+			moveChatToComputer("alice", "s1", input),
+		);
+		expect(moves.move).toHaveBeenCalledOnce();
+	});
+
+	it("says a removed computer was turned off, so the app does not pair it again by itself", async () => {
+		const active = (await import("../adapters/local-devices"))
+			.localDeviceActive as ReturnType<typeof vi.fn>;
+		active.mockResolvedValue(false);
+		remote.revoked.mockResolvedValue(true);
+		vi.stubEnv("TURN_BOX_EDGE_PRIVATE_KEY", "x");
+		vi.stubEnv("TURN_BOX_EDGE_PUBLIC_KEY", "y");
+		await expect(renewLocalDevice("alice", "d1")).rejects.toThrow(
+			"COMPUTER_TURNED_OFF",
+		);
+		// Not removed, just not in this account (a reset database, another account).
+		remote.revoked.mockResolvedValue(false);
+		await expect(renewLocalDevice("alice", "d1")).rejects.toThrow(
+			/not in your account/,
 		);
 	});
 });

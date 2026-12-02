@@ -32,6 +32,17 @@ type Saved = {
 		edgeUrl: string;
 		expiresAt: number;
 	};
+	/**
+	 * The computer the app was last paired as (not secret). An unpair that was
+	 * not the user's choice keeps it, so the page can renew that same
+	 * computer instead of adding another.
+	 */
+	lastDeviceId?: string;
+	/**
+	 * The person turned this computer off (Settings > This computer, or its
+	 * removal): the app does not pair it by itself until it is turned on.
+	 */
+	turnedOff?: boolean;
 	keys: Partial<Record<LocalProvider, string>>;
 	folders: string[];
 	/**
@@ -66,6 +77,11 @@ export class LocalChatsStore {
 			return {
 				version: 1,
 				...(value.device ? { device: value.device } : {}),
+				...(typeof value.lastDeviceId === "string" &&
+				UUID.test(value.lastDeviceId)
+					? { lastDeviceId: value.lastDeviceId }
+					: {}),
+				...(value.turnedOff === true ? { turnedOff: true } : {}),
 				keys: Object.fromEntries(
 					Object.entries(value.keys ?? {}).filter(([provider]) =>
 						isLocalProvider(provider),
@@ -111,12 +127,36 @@ export class LocalChatsStore {
 			edgeUrl: edge.origin,
 			expiresAt: Number(pairing.expiresAt) || 0,
 		};
+		this.saved.lastDeviceId = pairing.deviceId;
+		// Pairing is the way back on: the person's choice to be off ends here.
+		delete this.saved.turnedOff;
 		this.write();
 	}
 
+	/**
+	 * Forgets the pairing for a reason that is not the person's choice (an
+	 * expired identity, a different account, a database reset): the app pairs
+	 * again by itself.
+	 */
 	unpair() {
 		delete this.saved.device;
 		this.write();
+	}
+
+	/** The person's choice: unpaired, and not paired again until they turn it on. */
+	turnOff() {
+		delete this.saved.device;
+		this.saved.turnedOff = true;
+		this.write();
+	}
+
+	/** Whether the app may pair this computer by itself (not turned off). */
+	autoPairs() {
+		return this.saved.turnedOff !== true;
+	}
+
+	lastDeviceId() {
+		return this.saved.lastDeviceId ?? null;
 	}
 
 	/** The identity and edge for the runner; null when not paired or unreadable. */
@@ -246,10 +286,12 @@ export class LocalChatsStore {
 			...(unreadable
 				? {
 						message:
-							"This computer's saved connection could not be read. Turn on Run chats here to connect it again.",
+							"This computer's saved connection could not be read. It connects again by itself.",
 					}
 				: {}),
 			deviceId: device?.deviceId ?? null,
+			lastDeviceId: this.saved.lastDeviceId ?? null,
+			autoPair: this.autoPairs(),
 			expiresAt: device?.expiresAt ?? null,
 			runner: runner.status,
 			running: runner.running,

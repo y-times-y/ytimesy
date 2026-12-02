@@ -1,0 +1,119 @@
+/**
+ * The desktop app always has this computer paired (docs/local-execution.md,
+ * "Automatic pairing"): the signed-in page pairs it by itself on first run,
+ * after an expired identity, and for a different account, and renews its
+ * identity while the app runs. Only the person's own choice (Turn off, or a
+ * computer they removed) keeps it unpaired.
+ */
+import type { DevicePairing, LocalChatsState } from "./desktop-bridge";
+
+/** The server's refusal for a computer its owner removed (never paired again silently). */
+export const COMPUTER_TURNED_OFF = "COMPUTER_TURNED_OFF";
+
+/** The server's refusal for a computer that is simply not in the account (a reset database, another account). */
+export const COMPUTER_UNKNOWN =
+	"This computer is not in your account any more.";
+
+/** What Settings says once a removed computer stays off. */
+export const REMOVED_COMPUTER_NOTE =
+	"This computer was removed from your account. Turn it on to use it again.";
+
+/** Renew the identity when less than this is left of it. */
+export const RENEW_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Whether the computer's identity should be renewed now. */
+export function shouldRenewLocalDevice(
+	state: Pick<LocalChatsState, "paired" | "expiresAt"> | null,
+	now: number,
+) {
+	return Boolean(
+		state?.paired &&
+			state.expiresAt !== null &&
+			state.expiresAt - now < RENEW_BEFORE_MS,
+	);
+}
+
+export type AutoPairAction =
+	| { readonly kind: "none" }
+	/** Renew this computer's identity (still paired, or the same computer after an unpair). */
+	| {
+			readonly kind: "renew";
+			readonly deviceId: string;
+			readonly paired: boolean;
+	  }
+	| { readonly kind: "pair" };
+
+/**
+ * What the page should do now. `serverEnabled` is the server's answer about
+ * local chats for this account (undefined until it arrives, false when off).
+ * An older app, which has no automatic pairing, only has its identity renewed.
+ */
+export function autoPairAction(input: {
+	readonly local: LocalChatsState | null;
+	readonly serverEnabled: boolean | undefined;
+	readonly now: number;
+}): AutoPairAction {
+	const { local } = input;
+	if (!local || input.serverEnabled !== true) return { kind: "none" };
+	if (local.paired) {
+		return local.deviceId && shouldRenewLocalDevice(local, input.now)
+			? { kind: "renew", deviceId: local.deviceId, paired: true }
+			: { kind: "none" };
+	}
+	// Not paired: only an app that pairs by itself, and not after the person's choice.
+	if (local.autoPair !== true) return { kind: "none" };
+	return local.lastDeviceId
+		? { kind: "renew", deviceId: local.lastDeviceId, paired: false }
+		: { kind: "pair" };
+}
+
+export type AutoPairDeps = {
+	readonly renew: (deviceId: string) => Promise<DevicePairing>;
+	readonly pairNew: () => Promise<DevicePairing>;
+	readonly pair: (pairing: DevicePairing) => Promise<unknown>;
+	readonly turnOff: (reason: string) => Promise<unknown>;
+};
+export type AutoPairOutcome =
+	| "paired"
+	| "renewed"
+	| "turned-off"
+	| "unchanged"
+	| "failed";
+
+const messageOf = (error: unknown) =>
+	error instanceof Error ? error.message : "";
+
+/**
+ * Does it. A computer the owner removed stays off (the app is told, so Settings
+ * shows it and nothing retries); one the server does not know is paired anew;
+ * any other failure (offline, a server error) changes nothing and is retried
+ * later, so no second computer is added by a flaky connection.
+ */
+export async function runAutoPair(
+	action: AutoPairAction,
+	deps: AutoPairDeps,
+): Promise<AutoPairOutcome> {
+	if (action.kind === "none") return "unchanged";
+	try {
+		if (action.kind === "pair") {
+			await deps.pair(await deps.pairNew());
+			return "paired";
+		}
+		try {
+			await deps.pair(await deps.renew(action.deviceId));
+			return action.paired ? "renewed" : "paired";
+		} catch (error) {
+			const message = messageOf(error);
+			if (message.includes(COMPUTER_TURNED_OFF)) {
+				await deps.turnOff(REMOVED_COMPUTER_NOTE);
+				return "turned-off";
+			}
+			// A paired computer the server does not know is the stale check's to unpair.
+			if (!message.includes(COMPUTER_UNKNOWN) || action.paired) throw error;
+			await deps.pair(await deps.pairNew());
+			return "paired";
+		}
+	} catch {
+		return "failed";
+	}
+}

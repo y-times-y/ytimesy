@@ -23,6 +23,10 @@ import {
 	type TurnFailoverColumn,
 	turnFailover,
 } from "#/domain/model-failover";
+import {
+	REMOTE_STARTS_REFUSAL,
+	remoteStartAllowed,
+} from "#/domain/remote-starts";
 import { continuedTurnHistory, sameTransport } from "#/domain/runtime-handoff";
 import type { SessionItem } from "#/domain/session-item";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
@@ -54,6 +58,7 @@ import { startAfterResponse } from "./after-response";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
 import { dispatchBackgroundJob } from "./background-job-dispatch";
+import { callerDeviceId, inQueuedDelivery } from "./caller-device";
 import { wakeConversationProgress } from "./conversation-progress-wake";
 import {
 	recordConversationPoint,
@@ -437,8 +442,7 @@ export async function enqueueApiTurn(input: {
 			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
 			 chat.execution_place,chat.device_id,
-			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,
-			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
+			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
 			 from (select 1) one left join chat on true`,
@@ -479,6 +483,22 @@ export async function enqueueApiTurn(input: {
 				if (onComputer) {
 					executor = onComputer.executor;
 					deviceId = onComputer.deviceId;
+					// "Let my other devices start chats here" (remote-starts.ts):
+					// refused here, with the chat row locked, before any turn exists.
+					const facts = {
+						deviceId: onComputer.deviceId,
+						callerDeviceId: await callerDeviceId(input.userId),
+						queuedDelivery: inQueuedDelivery(),
+					};
+					// The setting is read only when the other facts do not allow it.
+					if (!remoteStartAllowed({ ...facts, remoteStarts: false })) {
+						const target = await client.query<{ remote_starts: boolean }>(
+							"select remote_starts from local_device where id=$1 and user_id=$2 and revoked_at is null",
+							[onComputer.deviceId, input.userId],
+						);
+						if (target.rows[0] && !target.rows[0].remote_starts)
+							throw new Error(REMOTE_STARTS_REFUSAL);
+					}
 				}
 			}
 			// Y² has no machine: its Claude Code turns need a Claude runner box.
