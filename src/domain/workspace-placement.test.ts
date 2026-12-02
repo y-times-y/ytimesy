@@ -4,6 +4,7 @@ import {
 	type PlacementInput,
 	placeWorkspace,
 	WORKSPACE_OVERFLOW,
+	ec2Blocker,
 } from "./workspace-placement";
 
 const ec2Ready = {
@@ -188,4 +189,17 @@ it("prices and sizes EC2 placement as the host fleet and host agent are built", 
 		Math.floor((31 * 1024 - 3072) / WORKSPACE_OVERFLOW.ec2SlotMemoryMiB),
 	);
 	expect(fleet).toContain('instanceType: "m6i.2xlarge"');
+});
+
+describe("the EC2 daily budget is a setting", () => {
+	const ready = { enabled: true, userAllowed: true, healthy: true };
+	it("blocks at the default budget and not at a raised one", () => {
+		expect(ec2Blocker({ ...ready, spentTodayUsd: 15 })).toBe("ec2-over-budget");
+		expect(
+			ec2Blocker({ ...ready, spentTodayUsd: 15, dailyBudgetUsd: 80 }),
+		).toBeNull();
+		expect(
+			ec2Blocker({ ...ready, spentTodayUsd: 81, dailyBudgetUsd: 80 }),
+		).toBe("ec2-over-budget");
+	});
 });
