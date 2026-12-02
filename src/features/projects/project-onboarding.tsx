@@ -1,3 +1,4 @@
+import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 import { authClient } from "../auth/client";
 import { IdentityGate } from "../auth/identity-gate";
@@ -10,9 +11,9 @@ export function ProjectOnboarding() {
 		<IdentityGate>
 			<OnboardingShell>
 				<section className="onboarding-card">
-					<a href="/" className="brand">
+					<BrandLink label="Y times Y home">
 						<Wordmark />
-					</a>
+					</BrandLink>
 					<h1>Add a project</h1>
 					<AddProjectForm
 						variant="page"

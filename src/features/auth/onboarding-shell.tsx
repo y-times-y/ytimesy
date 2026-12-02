@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
+import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 
 export function YtimesyBrand() {
 	return (
-		<a href="/" className="brand" aria-label="Y times Y home">
+		<BrandLink>
 			<Wordmark />
-		</a>
+		</BrandLink>
 	);
 }
 
