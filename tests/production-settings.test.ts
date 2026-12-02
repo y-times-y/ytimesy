@@ -276,11 +276,11 @@ it("refuses an EC2 trial naming a user id production does not have (a developmen
 	).not.toThrow();
 });
 
-it("points boxes at the AWS origin first, and 'off' returns them to the Worker", () => {
-	expect(productionRuntimeSettings({}).YTIMESY_ORIGIN_URLS).toBe(
-		"https://origin.ytimesy.com",
-	);
+it("keeps boxes on the Worker unless an origin URL is given", () => {
+	expect(productionRuntimeSettings({}).YTIMESY_ORIGIN_URLS).toBe("off");
 	expect(
-		productionRuntimeSettings({ YTIMESY_ORIGIN_URLS: "off" }),
-	).not.toHaveProperty("YTIMESY_ORIGIN_URLS");
+		productionRuntimeSettings({
+			YTIMESY_ORIGIN_URLS: "https://origin.ytimesy.com",
+		}).YTIMESY_ORIGIN_URLS,
+	).toBe("https://origin.ytimesy.com");
 });
