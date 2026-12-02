@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, Suspense, use } from "react";
+import setiFont from "../assets/fonts/seti.woff?url";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
 import { DesktopWelcome } from "../features/auth/desktop-welcome";
-import { IdentityGate } from "../features/auth/identity-gate";
+import { IdentityGateCore } from "../features/auth/identity-gate-core";
 import {
 	SITE_JSON_LD,
 	SITE_ORIGIN,
@@ -66,6 +67,16 @@ export const Route = createFileRoute("/")({
 						href: `#${WORKSPACE_PANES_END}`,
 						blocking: "render",
 					},
+					// The file-type icons' font (a file, not inlined in the stylesheet:
+					// it was 40 KB of every first load's render-blocking CSS) loads
+					// beside the stylesheet, as the Inter font does.
+					{
+						rel: "preload",
+						href: setiFont,
+						as: "font",
+						type: "font/woff",
+						crossOrigin: "anonymous",
+					},
 				]
 			: [{ rel: "canonical", href: `${SITE_ORIGIN}/` }],
 		scripts: loaderData?.signedIn
@@ -113,7 +124,7 @@ function HomePage() {
 	// privacy choice are asked for where they are needed: the composer's project
 	// picker, a send that has no model, and the privacy card below.
 	return (
-		<IdentityGate
+		<IdentityGateCore
 			initialSignedIn={signedIn}
 			signedOut={desktop ? <DesktopWelcome /> : <LandingPage />}
 		>
@@ -142,7 +153,7 @@ function HomePage() {
 			) : (
 				home(openChatView)
 			)}
-		</IdentityGate>
+		</IdentityGateCore>
 	);
 }
 
