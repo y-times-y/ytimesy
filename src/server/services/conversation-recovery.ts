@@ -544,8 +544,7 @@ export async function recoverConversation(
 			: undefined;
 	const recovered = await recoverLocked(machines, userId, input, fork);
 	// A local chat's fork is a local chat: never training data.
-	if (fork?.placement.kind === "device")
-		await withdrawTrainingForChat(fork.id);
+	if (fork?.placement.kind === "device") await withdrawTrainingForChat(fork.id);
 	if (fork?.journal)
 		await startForkWorkspace(machines, userId, fork.id, fork.journal.attempt);
 	return recovered;
