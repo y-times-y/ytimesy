@@ -2558,8 +2558,18 @@ const edgeExecutorWorker = {
 					return Response.json({ state: "done" }, { status: 202 });
 				}
 				// Re-admitting the same signed job is a no-op that reports its state.
+				// Recorded through Hyperdrive, like the model-admission wake above: a direct
+				// pooler connection from a Worker is refused or dropped under load
+				// ("Connection terminated unexpectedly", 2026-12-02), which left new
+				// projects' setup builds un-started.
 				return Response.json(
-					{ state: await startBackgroundJob(env, parsed.data) },
+					{
+						state: await withDatabaseScope(
+							env.HYPERDRIVE.connectionString,
+							() => startBackgroundJob(env, parsed.data),
+							null,
+						),
+					},
 					{ status: 202 },
 				);
 			}
