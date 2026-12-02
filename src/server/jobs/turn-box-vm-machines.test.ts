@@ -13,10 +13,13 @@ function fakeWorld() {
 		edgeCalls: [] as string[],
 		guestCalls: [] as { token: string; command: string }[],
 		now: 1_000,
+		pinnedBase: "a".repeat(40) as string | null,
+		ensureRequests: [] as unknown[],
 	};
 	const edge: BoxVmEdge = {
 		ensure: async (request): Promise<VmEnsureResponse> => {
 			world.edgeCalls.push("ensure");
+			world.ensureRequests.push(request);
 			world.paused = false; // the account key resumes it
 			if (request.knownVm === world.vm && !request.remint)
 				return { vm: world.vm, grant: null };
@@ -41,6 +44,14 @@ function fakeWorld() {
 		},
 		release: async () => {
 			world.edgeCalls.push("release");
+		},
+		plan: async () => {
+			world.edgeCalls.push("plan");
+			return {
+				pinnedBase: world.pinnedBase,
+				plannedDirectory: "/home/ubuntu/repo",
+				hooksFile: { present: false as const },
+			};
 		},
 	};
 	const guest =
@@ -133,6 +144,11 @@ describe("boxWorkspaceMachines", () => {
 				pause: async () => "skipped",
 				op: async () => ({}),
 				release: async () => {},
+				plan: async () => ({
+					pinnedBase: null,
+					plannedDirectory: null,
+					hooksFile: null,
+				}),
 			},
 			guest: () => async () => {
 				throw Object.assign(new Error("revoked"), { status: 401 });
@@ -182,5 +198,37 @@ describe("boxWorkspaceMachines", () => {
 		const { world, machines } = fakeWorld();
 		await machines.release();
 		expect(world.edgeCalls).toEqual(["release"]);
+	});
+});
+
+describe("a new chat's plan", () => {
+	it("asks the edge once however many callers want it", async () => {
+		const { world, machines } = fakeWorld();
+		const [a, b] = await Promise.all([machines.plan(), machines.plan()]);
+		await machines.plan();
+		expect(a).toEqual(b);
+		expect(world.edgeCalls.filter((call) => call === "plan")).toHaveLength(1);
+	});
+
+	it("sends the planned commit with the first ensure, so the checkout lands on it", async () => {
+		const { world, machines } = fakeWorld();
+		await machines.plan();
+		await machines.ensureRunning(WorkspaceId("pending"));
+		expect(world.ensureRequests[0]).toMatchObject({
+			pinnedBase: "a".repeat(40),
+		});
+	});
+
+	it("sends no commit when there is no plan, or once the machine is known", async () => {
+		const { world, machines } = fakeWorld();
+		await machines.ensureRunning(WorkspaceId("pending"));
+		await machines.ensureRunning(WorkspaceId("vm-1"));
+		for (const request of world.ensureRequests)
+			expect(request).not.toHaveProperty("pinnedBase");
+		const second = fakeWorld();
+		await second.machines.plan();
+		await second.machines.ensureRunning(WorkspaceId("pending"));
+		await second.machines.ensureRunning(WorkspaceId("vm-1"));
+		expect(second.world.ensureRequests[1]).not.toHaveProperty("pinnedBase");
 	});
 });

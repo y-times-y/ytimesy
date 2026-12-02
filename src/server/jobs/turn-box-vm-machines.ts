@@ -4,9 +4,11 @@ import {
 	type VmEnsureRequest,
 	type VmEnsureResponse,
 	type VmOpRequest,
+	type VmPlanResponse,
 	vmEnsureResponse,
 	vmOpResponse,
 	vmPauseResponse,
+	vmPlanResponse,
 } from "../../domain/turn-box-vm-protocol";
 import type { VmNetworkPolicy } from "../../domain/vm-network-policy";
 import {
@@ -41,6 +43,8 @@ export type BoxVmEdge = {
 	}): Promise<"paused" | "skipped" | "overtaken">;
 	op(request: VmOpRequest): Promise<{ snapshotId?: string }>;
 	release(): Promise<void>;
+	/** A new chat's plan, with no VM involved (TURN_BOX_VM_PATHS.plan). */
+	plan(): Promise<VmPlanResponse>;
 };
 
 /** An HTTP failure of a `vm/*` call; `error` is the edge's code (secrets, admission, lease-lost, ...). */
@@ -102,6 +106,8 @@ export function turnBoxVmEdgeClient(input: {
 		release: async () => {
 			await call(TURN_BOX_VM_PATHS.release, {});
 		},
+		plan: async () =>
+			vmPlanResponse.parse(await call(TURN_BOX_VM_PATHS.plan, {})),
 	};
 }
 
@@ -114,6 +120,8 @@ function unsupported(name: string): Promise<never> {
 export type BoxWorkspaceMachines = WorkspaceMachines & {
 	/** Deletes the turn's identity at the edge (turn end). */
 	readonly release: () => Promise<void>;
+	/** A new chat's plan from the edge, asked once per turn and shared by every caller. */
+	readonly plan: () => Promise<VmPlanResponse>;
 };
 
 export function boxWorkspaceMachines(input: {
@@ -141,6 +149,7 @@ export function boxWorkspaceMachines(input: {
 	// it (it reaches exec only), so the next guest call asks the edge first.
 	let pausedByUs = false;
 	let ensuring: Promise<void> | undefined;
+	let planned: Promise<VmPlanResponse> | undefined;
 	let quietSince = now();
 
 	const build = () => {
@@ -163,9 +172,14 @@ export function boxWorkspaceMachines(input: {
 	const ensure = (force: { remint?: boolean } = {}) => {
 		ensuring ??= (async () => {
 			try {
+				// A new chat's checkout lands on the commit its first request was decided on.
+				const pinnedBase = planned
+					? (await planned.catch(() => null))?.pinnedBase
+					: null;
 				const answered = await input.edge.ensure({
 					...(vm ? { knownVm: vm } : {}),
 					...(force.remint ? { remint: true } : {}),
+					...(pinnedBase && !vm ? { pinnedBase } : {}),
 				});
 				const replaced = vm !== undefined && vm !== answered.vm;
 				vm = answered.vm;
@@ -246,6 +260,7 @@ export function boxWorkspaceMachines(input: {
 			return snapshotId;
 		},
 		release: () => input.edge.release(),
+		plan: () => (planned ??= input.edge.plan()),
 		createProofWorkspace: () => unsupported("createProofWorkspace"),
 		destroySnapshot: () => unsupported("destroySnapshot"),
 		destroy: () => unsupported("destroy"),
