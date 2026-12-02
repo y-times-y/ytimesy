@@ -6919,7 +6919,7 @@ html[data-desktop-platform="darwin"] .workspace-shell {
 }
 html[data-desktop-platform="darwin"] .project-sidebar {
 	position: relative;
-	padding-top: 40px;
+	padding: 40px 8px 10px;
 	background: rgba(10, 10, 10, 0.55);
 }
 html[data-desktop-platform="darwin"][data-sidebar="open"]
@@ -6956,8 +6956,8 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
 html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-row {
 	position: absolute;
 	top: 0;
-	left: 84px;
-	right: 6px;
+	left: 92px;
+	right: 4px;
 	height: 44px;
 	margin: 0;
 }
@@ -6974,6 +6974,19 @@ html[data-desktop-platform="darwin"]
 	.brand {
 	transform: scale(0.9);
 	transform-origin: left center;
+	margin-right: -12px;
+}
+/* The toggle's box is narrower than elsewhere so the row never overflows the
+   sidebar (an overflow let the frame scroll, shifting the whole sidebar). */
+html[data-desktop-platform="darwin"]
+	.project-sidebar
+	.sidebar-brand-row
+	.sidebar-brand-toggle {
+	width: 32px;
+	min-width: 32px;
+}
+html[data-desktop-platform="darwin"] .project-sidebar-frame {
+	overflow: clip;
 }
 html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 	outline: 1px solid rgba(255, 255, 255, 0.22);
