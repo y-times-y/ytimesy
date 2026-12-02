@@ -348,7 +348,6 @@ import {
 	prefetchMemoryPage,
 	readSavedMemoryView,
 } from "./memory-page";
-import { ProjectSettings } from "./project-settings";
 import { ProjectSidebar, type SidebarAccount } from "./project-sidebar";
 import {
 	listedPullRequestSummary,
@@ -441,6 +440,16 @@ const WorkItemsPage = lazy(() =>
 	import("./work-items-page").then((module) => ({
 		default: module.WorkItemsPage,
 	})),
+);
+
+/**
+ * Settings is an overlay that renders nothing while closed, so its code is not
+ * part of the first load: it is fetched when the page is idle (or when Settings
+ * is asked for first) and mounted then.
+ */
+const loadProjectSettings = () => import("./project-settings");
+const ProjectSettings = lazy(() =>
+	loadProjectSettings().then((module) => ({ default: module.ProjectSettings })),
 );
 
 const READ_AHEAD_DELAY_MS = 800;
@@ -881,6 +890,19 @@ export function WorkspaceHome({
 	/** A chat whose Desktop was clicked while its quiet warm-up was running. */
 	const desktopClickedWhileWarming = useRef<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	// Mounts the (lazy) Settings overlay once its code is fetched in the idle time.
+	const [settingsReady, setSettingsReady] = useState(false);
+	useEffect(() => {
+		const load = () => {
+			void loadProjectSettings().then(() => setSettingsReady(true));
+		};
+		if (typeof window.requestIdleCallback === "function") {
+			const handle = window.requestIdleCallback(load, { timeout: 4000 });
+			return () => window.cancelIdleCallback(handle);
+		}
+		const timer = setTimeout(load, 1500);
+		return () => clearTimeout(timer);
+	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
 	// `?settings=import` (the desktop app's menu): open Settings at that section.
 	useEffect(() => {
@@ -4327,23 +4349,27 @@ export function WorkspaceHome({
 							renderedAtMs={renderedAtMs}
 							account={account}
 						/>
-						<ProjectSettings
-							onSetUpEnvironment={startProjectSetup}
-							codexUsage={session.usage}
-							open={settingsOpen}
-							projectId={selectedProject?.id}
-							projects={projects.data ?? []}
-							selectedProject={selectedProject}
-							onProjectAdded={(project) => {
-								selectProject(project.id);
-								void projects.refetch();
-							}}
-							onSignOut={() => {
-								void signOut();
-							}}
-							onClose={() => setSettingsOpen(false)}
-							initialSection={settingsSection}
-						/>
+						{settingsOpen || settingsReady ? (
+							<Suspense fallback={null}>
+								<ProjectSettings
+									onSetUpEnvironment={startProjectSetup}
+									codexUsage={session.usage}
+									open={settingsOpen}
+									projectId={selectedProject?.id}
+									projects={projects.data ?? []}
+									selectedProject={selectedProject}
+									onProjectAdded={(project) => {
+										selectProject(project.id);
+										void projects.refetch();
+									}}
+									onSignOut={() => {
+										void signOut();
+									}}
+									onClose={() => setSettingsOpen(false)}
+									initialSection={settingsSection}
+								/>
+							</Suspense>
+						) : null}
 						<UsageWarningBanner
 							turnRunning={session?.turnStatus === "running"}
 						/>
