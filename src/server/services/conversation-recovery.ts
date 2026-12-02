@@ -9,6 +9,8 @@ import {
 	type ConversationForkJournal,
 	conversationForkEnabled,
 	conversationForkStatus,
+	type ForkPlacement,
+	forkPlacement,
 } from "#/domain/conversation-fork";
 import {
 	publicRecoveryFailure,
@@ -36,6 +38,7 @@ import {
 	bindConversationForkVm,
 	conversationForkJournal,
 	failConversationFork,
+	forkSourcePlacement,
 	openConversationForkJournal,
 	retryConversationForkJournal,
 } from "../adapters/conversation-fork";
@@ -50,6 +53,7 @@ import { database } from "../adapters/database";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { projectMachineSize } from "../adapters/project-machine-size";
 import { sessionItemsSql } from "../adapters/session-items-sql";
+import { withdrawTrainingForChat } from "../adapters/training-consent";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 import {
 	assertConversationCodePresent,
@@ -182,6 +186,8 @@ type ConversationFork = {
 	readonly branch: string | null;
 	/** The VM copy still to make after the chat opens; null for a fresh fork. */
 	readonly journal: ConversationForkJournal | null;
+	/** Cloud, or the source's computer and folder (a local chat's fork stays local). */
+	readonly placement: Exclude<ForkPlacement, { kind: "refused" }>;
 };
 
 /**
@@ -191,7 +197,7 @@ type ConversationFork = {
  * fresh checkout at its first turn. A code restore after the message is
  * refused here, before any chat is made.
  */
-async function planConversationFork(
+export async function planConversationFork(
 	machines: WorkspaceMachines,
 	userId: string,
 	input: z.infer<typeof conversationRecoveryRequest>,
@@ -209,6 +215,15 @@ async function planConversationFork(
 	);
 	if (!point)
 		throw new RecoveryRefused("This message has no saved recovery point.");
+	// A fork of a local chat stays on its computer (no VM to copy; its worktree
+	// and branch are made at its first turn); it is never made in the cloud.
+	const sourcePlacement = await forkSourcePlacement(userId, input.sessionId);
+	if (!sourcePlacement) throw new RecoveryRefused("Session is unavailable.");
+	const placement = forkPlacement(sourcePlacement);
+	if (placement.kind === "refused")
+		throw new RecoveryRefused(placement.message);
+	if (placement.kind === "device")
+		return { id, branch: null, journal: null, placement };
 	const start = forkCodeStart({
 		ownsCheckout: ownsWritableCheckout({
 			provider_ref: session.providerRef,
@@ -222,6 +237,7 @@ async function planConversationFork(
 			id,
 			branch: session.baseBranch ? branch : null,
 			journal: null,
+			placement,
 		};
 	if (!machinesForAgentSession(machines, session).forkWorkspace)
 		throw new Error("This workspace provider cannot fork a chat's machine.");
@@ -236,6 +252,7 @@ async function planConversationFork(
 			branch,
 			attempt: 1,
 		},
+		placement,
 	};
 }
 
@@ -526,6 +543,8 @@ export async function recoverConversation(
 			? await planConversationFork(machines, userId, input)
 			: undefined;
 	const recovered = await recoverLocked(machines, userId, input, fork);
+	// A local chat's fork is a local chat: never training data.
+	if (fork?.placement.kind === "device") await withdrawTrainingForChat(fork.id);
 	if (fork?.journal)
 		await startForkWorkspace(machines, userId, fork.id, fork.journal.attempt);
 	return recovered;
@@ -604,8 +623,8 @@ async function recoverLocked(
 			// Its row starts without a VM; a pending copy's journal holds the
 			// fork's turns back until the copy is bound.
 			await client.query(
-				`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,turn_status,selected_branch,working_branch,base_branch)
-        values($1,$2,$3,$4,$5,$6,$7,'starting','idle',$8,$9,$10)`,
+				`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,turn_status,selected_branch,working_branch,base_branch,execution_place,device_id,device_folder)
+        values($1,$2,$3,$4,$5,$6,$7,'starting','idle',$8,$9,$10,$11,$12,$13)`,
 				[
 					id,
 					userId,
@@ -620,6 +639,9 @@ async function recoverLocked(
 						row.task_branch,
 					fork.branch,
 					fork.branch ? row.base_branch : null,
+					fork.placement.kind,
+					fork.placement.kind === "device" ? fork.placement.deviceId : null,
+					fork.placement.kind === "device" ? fork.placement.folder : null,
 				],
 			);
 			if (fork.journal)
