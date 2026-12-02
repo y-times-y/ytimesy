@@ -29,6 +29,13 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	// values the origin holds, so the Worker's shim routes accept its signed calls.
 	"ORIGIN_SHIM_SECRET",
 	"YTIMESY_ORIGIN_SIGNING_SECRET",
+	// The turn boxes' edge keys and scope: the same values on the Worker and the origin
+	// (the origin serves /box/v1 with them). Rotated 2026-12-02: the originals were
+	// write-only Worker secrets nobody had a copy of.
+	"TURN_BOX_EDGE_PRIVATE_KEY",
+	"TURN_BOX_EDGE_PUBLIC_KEY",
+	"YTIMESY_BOX_TURN_USERS",
+	"TURN_BOX_AWS_ACCOUNT_ID",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */
