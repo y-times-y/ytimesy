@@ -12,12 +12,12 @@ import { Analytics } from "../features/analytics/analytics";
 import { AppError, AppNotFound } from "../features/app/app-status";
 import { FIRST_PAINT_SCRIPT } from "../features/app/first-paint";
 import { NewVersionNotice } from "../features/app/new-version-notice";
-import { ThisComputer } from "../features/local-devices/this-computer";
 import { PrivacyRegionProvider } from "../features/app/privacy-region";
 import { readPrivacyRegionFn } from "../features/app/privacy-region.fn";
 import { SPECULATION_RULES } from "../features/app/speculation-rules";
 import { AuthProviders } from "../features/auth/auth-providers";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
+import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
 import { followOtherTabSaves } from "../lib/optimistic-mutation";
 import appCss from "../styles.css?url";
@@ -149,7 +149,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					>
 						<AuthProviders>
 							<Analytics />
-							<ThisComputer />
+							<ThisComputerLoader />
 							<LegalUpdateNotice />
 							<NewVersionNotice />
 							<ReconnectingNotice />
