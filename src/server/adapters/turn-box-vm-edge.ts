@@ -4,7 +4,12 @@ import { UsageWindowExhausted } from "../../domain/infrastructure-usage";
 import { budgetAdmission } from "../edge/budget-admission";
 import type { EdgeExecutorEnvironment } from "../edge/environment";
 import type { TurnBoxVmOps } from "../edge/turn-box-vm-routes";
-import { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
+import {
+	deferredApiTurnWorkspace,
+	planNewChat,
+} from "../services/api-turn-workspace";
+import { LIFECYCLE_CONFIG_PATH } from "../services/harness-lifecycle-hooks";
+import { loadTenantProjectCheckout } from "../services/project-workspace";
 import type { BoxToolIdentityStore } from "../services/claude-box-tool-grant";
 import {
 	loadAgentProjectSecrets,
@@ -68,6 +73,41 @@ export function createTurnBoxVmOps(
 		},
 		currentVm: async (turn) =>
 			(await session(turn.user_id, turn.session_id))?.providerRef ?? null,
+		plan: async (turn) => {
+			const none = {
+				pinnedBase: null,
+				plannedDirectory: null,
+				hooksFile: null,
+			};
+			const owner = await session(turn.user_id, turn.session_id);
+			// Only a chat that never had a machine gets a plan (a continuing chat knows its baseline).
+			if (!owner || owner.providerRef || owner.parentSessionId) return none;
+			return scope(async () => {
+				const planned = planNewChat(
+					owner,
+					Effect.runPromise(
+						Effect.result(
+							loadTenantProjectCheckout({
+								userId: owner.userId,
+								projectId: owner.projectId,
+								sessionId: owner.id,
+							}),
+						),
+					),
+				);
+				const pinnedBase = await planned.pinnedBase;
+				if (!pinnedBase) return none;
+				const file = await planned.pinnedBaseFile(
+					pinnedBase,
+					LIFECYCLE_CONFIG_PATH,
+				);
+				return {
+					pinnedBase,
+					plannedDirectory: await planned.plannedDirectory,
+					hooksFile: file,
+				};
+			});
+		},
 		prepare: async (turn, hooks) => {
 			const owner = await session(turn.user_id, turn.session_id);
 			if (!owner) throw new Error("Task no longer exists.");
@@ -80,6 +120,9 @@ export function createTurnBoxVmOps(
 					new AbortController().signal,
 					undefined,
 					{
+						// The checkout lands on the commit an early first request used.
+						pinNewChatBase: true,
+						knownPinnedBase: hooks?.pinnedBase ?? null,
 						onRunning: onRunning ? (vm) => onRunning(vm) : undefined,
 						onPhase: (phase) => {
 							if (phase !== "workspaceRunning") hooks?.onPhase?.(phase);

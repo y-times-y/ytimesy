@@ -1,3 +1,4 @@
+import type { VmPlanResponse } from "../../domain/turn-box-vm-protocol";
 import { WorkspaceId } from "#/domain/ids";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
@@ -82,11 +83,25 @@ export function boxTurnWorkspace(
 	};
 }
 
+/** What a box asks of its machines beyond the interface: the edge's plan for a new chat. */
+type PlanningMachines = WorkspaceMachines & {
+	readonly plan?: () => Promise<VmPlanResponse>;
+};
+
 function boxWorkspaceFrom(
 	warmed: () => Promise<WorkspaceId | undefined> | undefined,
 	reportCheckoutNote: (timing: CheckoutNoteTiming) => void,
 ): typeof deferredApiTurnWorkspace {
 	return (machines, owner, signal) => {
+		// A new chat (no machine yet) learns its checkout's commit, path and hook file from the edge
+		// while the VM is still starting, so its first request need not wait for the workspace. Any
+		// failure is the old behaviour: no plan, the request waits.
+		const planFor = () =>
+			owner.providerRef || owner.parentSessionId
+				? Promise.resolve(null)
+				: (
+						(machines as PlanningMachines).plan?.() ?? Promise.resolve(null)
+					).catch(() => null);
 		let prepared: Promise<AgentToolWorkspace> | undefined;
 		const prepare = async (): Promise<AgentToolWorkspace> => {
 			signal.throwIfAborted();
@@ -107,9 +122,12 @@ function boxWorkspaceFrom(
 		};
 		return Object.assign(workspace, {
 			checkedOut: workspace,
-			pinnedBase: async () => null,
-			plannedDirectory: async () => null,
-			pinnedBaseFile: async () => null,
+			pinnedBase: async () => (await planFor())?.pinnedBase ?? null,
+			plannedDirectory: async () => (await planFor())?.plannedDirectory ?? null,
+			pinnedBaseFile: async (revision: string) => {
+				const plan = await planFor();
+				return plan?.pinnedBase === revision ? plan.hooksFile : null;
+			},
 		});
 	};
 }
