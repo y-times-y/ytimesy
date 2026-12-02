@@ -14,6 +14,7 @@ import {
 	parseLocalConnectionId,
 	parseLocalRevision,
 	parseLocalRouteId,
+	ySquaredComposerKind,
 } from "./local-route";
 import { harnessForModelId } from "./model-harness";
 
@@ -243,4 +244,55 @@ it("a model on the user's computer runs the API harness, never Codex's", () => {
 	expect(harnessForModelId("local/claude-code/claude-opus-5-5")).toBe("api");
 	expect(harnessForModelId("local/openai/gpt-6")).toBe("api");
 	expect(harnessForModelId("gpt-6.1-sol")).toBe("codex");
+});
+
+describe("a Y²'s composer", () => {
+	const local = "local/claude-code/claude-opus-5-5";
+	it("a computer Y² offers its computer's models only, even with no message yet", () => {
+		expect(
+			composerModelPlaces({
+				localReady: true,
+				listedModelId: local,
+				newChat: true,
+				chatPlace: null,
+				ySquared: "computer",
+			}),
+		).toEqual({ cloud: false, local: true, chatIsLocal: true });
+	});
+	it("a cloud Y² offers cloud models only, never this computer's", () => {
+		expect(
+			composerModelPlaces({
+				localReady: true,
+				listedModelId: "api/x",
+				newChat: true,
+				chatPlace: null,
+				ySquared: "cloud",
+			}),
+		).toEqual({ cloud: true, local: false, chatIsLocal: false });
+	});
+	it("names the kind from the chat's place, else from its stored model", () => {
+		expect(
+			ySquaredComposerKind({ ySquared: false, listedModelId: local }),
+		).toBeNull();
+		expect(ySquaredComposerKind({ ySquared: true, listedModelId: local })).toBe(
+			"computer",
+		);
+		expect(
+			ySquaredComposerKind({
+				ySquared: true,
+				listedModelId: null,
+				chatPlace: "device",
+			}),
+		).toBe("computer");
+		expect(
+			ySquaredComposerKind({
+				ySquared: true,
+				listedModelId: "api/x",
+				chatPlace: "cloud",
+			}),
+		).toBe("cloud");
+		expect(ySquaredComposerKind({ ySquared: true, listedModelId: null })).toBe(
+			"cloud",
+		);
+	});
 });

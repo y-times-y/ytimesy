@@ -245,7 +245,13 @@ export function composerModelPlaces(input: {
 	readonly newChat: boolean;
 	/** Where the chat runs, once read; it wins over the model (Move to cloud). */
 	readonly chatPlace?: "cloud" | "device" | null;
+	/** A Super agent: it never moves, so its kind alone decides the models. */
+	readonly ySquared?: "computer" | "cloud" | null;
 }) {
+	if (input.ySquared === "computer")
+		return { cloud: false, local: input.localReady, chatIsLocal: true };
+	if (input.ySquared === "cloud")
+		return { cloud: true, local: false, chatIsLocal: false };
 	const chatIsLocal =
 		!input.newChat &&
 		(input.chatPlace
@@ -257,6 +263,25 @@ export function composerModelPlaces(input: {
 		local: input.localReady && (input.newChat || chatIsLocal),
 		chatIsLocal,
 	};
+}
+
+/**
+ * Which Y² the composer is in: null for any other chat. The place read from
+ * the server wins, else the stored model (a `local/` route is a computer's);
+ * with neither it is the cloud Y².
+ */
+export function ySquaredComposerKind(input: {
+	readonly ySquared: boolean;
+	readonly listedModelId: string | null;
+	readonly chatPlace?: "cloud" | "device" | null;
+}): "computer" | "cloud" | null {
+	if (!input.ySquared) return null;
+	if (input.chatPlace)
+		return input.chatPlace === "device" ? "computer" : "cloud";
+	return input.listedModelId !== null &&
+		parseLocalRouteId(input.listedModelId) !== null
+		? "computer"
+		: "cloud";
 }
 
 /**
