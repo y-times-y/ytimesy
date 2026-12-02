@@ -9,6 +9,7 @@ interface SessionControlsProps {
 	/** Models this computer runs (the desktop app): the picker's "This computer". */
 	localModels?: readonly LocalPickerModel[];
 	localName?: string;
+	localComputerName?: string;
 	/** The chat runs on a computer: the picker lists only its models. */
 	localOnly?: boolean;
 	/** The computer is online (the picker footer's dot). */
@@ -61,6 +62,7 @@ export function SessionControls({
 	withoutClaudeCode,
 	localModels,
 	localName,
+	localComputerName,
 	localOnly,
 	localOnline,
 	onAddLocalKey,
@@ -106,6 +108,7 @@ export function SessionControls({
 					withoutClaudeCode={withoutClaudeCode}
 					localModels={localModels}
 					localName={localName}
+					localComputerName={localComputerName}
 					localOnly={localOnly}
 					localOnline={localOnline}
 					onAddLocalKey={onAddLocalKey}

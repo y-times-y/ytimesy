@@ -156,6 +156,7 @@ export function HarnessPicker({
 	withoutClaudeCode = false,
 	localModels = NO_LOCAL_MODELS,
 	localName = "This computer",
+	localComputerName,
 	localOnly = false,
 	localOnline = true,
 	onAddLocalKey,
@@ -173,6 +174,8 @@ export function HarnessPicker({
 	localModels?: readonly LocalPickerModel[];
 	/** The computer those models run on. */
 	localName?: string;
+	/** The computer's own name, for the footer (localName is "This computer" here). */
+	localComputerName?: string;
 	/**
 	 * The chat runs on a computer: the picker lists only that computer's
 	 * models, grouped by the login that provides them (no cloud models).
@@ -855,7 +858,10 @@ export function HarnessPicker({
 						</section>
 					</div>
 					{localOnly ? (
-						<LocalComputerLine name={localName} online={localOnline} />
+						<LocalComputerLine
+							name={localComputerName ?? localName}
+							online={localOnline}
+						/>
 					) : localView ? null : (
 						<ModelPickerUsage windows={usageWindows} />
 					)}

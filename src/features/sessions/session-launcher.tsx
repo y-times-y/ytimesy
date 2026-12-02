@@ -2280,6 +2280,7 @@ export function SessionLauncher({
 										: undefined
 								}
 								localName={target && !target.here ? target.name : undefined}
+								localComputerName={target?.name}
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {
