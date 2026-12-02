@@ -6984,7 +6984,6 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 }
 /* Closed sidebar: the title text is the window's drag handle. Only that text:
    a drag area painted after a button covers it and kills its clicks. */
-html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
-.session-title-copy {
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
 	-webkit-app-region: drag;
 }
