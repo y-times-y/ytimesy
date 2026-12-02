@@ -1,6 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, ChevronUp, Layers, SquareTerminal } from "lucide-react";
+import {
+	ArrowUpRight,
+	Check,
+	ChevronUp,
+	Layers,
+	SquareTerminal,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
 import type { FirstRunState } from "#/domain/first-run";
@@ -15,7 +21,7 @@ import { cn } from "#/lib/utils";
 import { authClient } from "../auth/client";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
-import { GithubOptions, ModelOptions, SessionsOptions } from "./setup-options";
+import { ModelOptions } from "./setup-options";
 import { readSetupPrefs, writeSetupPrefs } from "./setup-prefs";
 import { getSetupState } from "./setup-state.fn";
 
@@ -135,9 +141,12 @@ export function SetupChecklist() {
 	const data: FirstRunState = state.data;
 	const progress = setupProgress({
 		state: data,
+		// A failed lookup says nothing about the install: do not ask a signed-in person for it.
 		repositoryCount: repositories.data
 			? repositories.data.repositories.length
-			: null,
+			: repositories.isError && data.githubConnected
+				? 1
+				: null,
 		sessionsSkipped: prefs.sessionsSkipped,
 	});
 	if (progress.complete) return null;
@@ -159,7 +168,6 @@ export function SetupChecklist() {
 			progress={progress}
 			state={data}
 			installationUrl={repositories.data?.installationUrl}
-			repositoriesLoading={repositories.isPending}
 			open={open}
 			onToggle={(id) => setOpen((current) => (current === id ? null : id))}
 			onHide={() => update({ ...prefs, hidden: true })}
@@ -167,178 +175,134 @@ export function SetupChecklist() {
 				setOpen(null);
 				void state.refetch();
 			}}
-			onSessionsDone={() => {
-				setOpen(null);
-				update({ ...prefs, sessionsSkipped: true });
-			}}
 		/>
 	);
 }
 
-/** The card itself, from plain props. */
+/** What the one open step asks for, and what its button does. */
+function stepCopy(id: SetupStepId, signedIn: boolean) {
+	if (id === "github" && signedIn)
+		return {
+			title: "Install the ytimesy app",
+			blurb: "So it can open your repositories.",
+			action: "Install",
+		};
+	return COPY[id];
+}
+
+/** Connect GitHub (straight to GitHub) or install the app (straight to its page): no sub-cards. */
+function GithubAction({
+	signedIn,
+	installationUrl,
+}: {
+	signedIn: boolean;
+	installationUrl: string | undefined;
+}) {
+	const connect = useMutation({
+		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
+		onSuccess: ({ url }) => window.location.assign(url),
+	});
+	if (signedIn)
+		return installationUrl ? (
+			<Button asChild size="lg" variant="outline">
+				<a href={installationUrl} target="_blank" rel="noreferrer">
+					Install
+					<ArrowUpRight size={13} />
+				</a>
+			</Button>
+		) : null;
+	return (
+		<Button
+			type="button"
+			size="lg"
+			variant="outline"
+			disabled={connect.isPending}
+			onClick={() => connect.mutate()}
+		>
+			{connect.isPending ? "Opening GitHub…" : "Connect"}
+		</Button>
+	);
+}
+
+/**
+ * The card itself, from plain props: one flat row for the one thing still
+ * missing (GitHub, then a model), with a button that does it. Importing local
+ * sessions is not here: it lives in Settings.
+ */
 export function SetupChecklistView({
 	progress,
 	state: data,
 	installationUrl,
-	repositoriesLoading,
 	open,
 	onToggle,
 	onHide,
 	onModelDone,
-	onSessionsDone,
 }: {
 	progress: SetupProgress;
 	state: FirstRunState;
 	installationUrl: string | undefined;
-	repositoriesLoading: boolean;
+	repositoriesLoading?: boolean;
 	open: SetupStepId | null;
 	onToggle: (id: SetupStepId) => void;
 	onHide: () => void;
 	onModelDone: () => void;
-	onSessionsDone: () => void;
+	onSessionsDone?: () => void;
 }) {
-	const percent = Math.round((progress.settled / progress.total) * 100);
-	const stepNumber = Math.min(progress.settled + 1, progress.total);
+	const step = progress.steps.find(
+		(candidate) => !candidate.optional && candidate.status !== "done",
+	);
+	if (!step) return null;
+	const copy = stepCopy(step.id, data.githubConnected);
+	const expanded = open === step.id && step.id === "model";
 	return (
 		<section
 			aria-labelledby="setup-title"
-			className="mx-auto mb-3 w-full max-w-[44rem] overflow-hidden rounded-2xl bg-gradient-to-b from-card to-card/90 text-[0.8125rem] text-card-foreground shadow-xl shadow-black/30 ring-1 ring-foreground/10"
+			className="mx-auto mb-3 w-full max-w-[44rem] rounded-2xl border border-foreground/10 text-[0.8125rem]"
 		>
-			<div className="flex items-start gap-4 px-6 pt-5 pb-4">
-				<div className="min-w-0">
-					<p className="mb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
-						Step {stepNumber} of {progress.total}
+			<div className="flex items-center gap-3 px-4 py-3">
+				<StepIcon id={step.id} status="current" />
+				<div className="min-w-0 flex-1">
+					<p id="setup-title" className="text-sm font-medium">
+						{copy.title}
 					</p>
-					<h2
-						id="setup-title"
-						className="text-base font-semibold tracking-tight"
-					>
-						Get set up
-					</h2>
-					<p className="mt-0.5 text-muted-foreground">
-						{progress.settled === 0
-							? "A few quick steps. You can type your request now."
-							: `${progress.total - progress.settled} to go.`}
-					</p>
+					<p className="text-muted-foreground">{copy.blurb}</p>
 				</div>
+				{step.id === "github" ? (
+					<GithubAction
+						signedIn={data.githubConnected}
+						installationUrl={installationUrl}
+					/>
+				) : (
+					<Button
+						type="button"
+						size="lg"
+						variant="outline"
+						aria-expanded={expanded}
+						onClick={() => onToggle(step.id)}
+					>
+						{copy.action}
+					</Button>
+				)}
 				<Button
 					type="button"
 					variant="ghost"
 					size="sm"
-					className="ml-auto text-muted-foreground"
+					className="text-muted-foreground"
 					onClick={onHide}
 				>
 					Hide
 				</Button>
 			</div>
-			<div
-				role="progressbar"
-				aria-valuemin={0}
-				aria-valuemax={progress.total}
-				aria-valuenow={progress.settled}
-				aria-label="Setup progress"
-				className="mx-6 h-1 overflow-hidden rounded-full bg-foreground/10"
-			>
-				<div
-					className="h-full rounded-full bg-primary transition-[width] duration-500"
-					style={{ width: `${percent}%` }}
-				/>
-			</div>
-			<ol className="mt-3 pb-2">
-				{progress.steps.map((step) => {
-					const copy = COPY[step.id];
-					const expanded =
-						open === step.id &&
-						step.status !== "done" &&
-						step.status !== "skipped";
-					const note =
-						step.status === "done"
-							? step.id === "github"
-								? "Connected"
-								: "Ready"
-							: step.status === "skipped"
-								? "Skipped. Import any time from Settings."
-								: copy.blurb;
-					return (
-						<li key={step.id}>
-							<div
-								className={cn(
-									"grid grid-cols-[2.25rem_1fr_auto] items-center gap-4 px-6 py-3.5",
-									step.status === "todo" && "opacity-70",
-								)}
-							>
-								<StepIcon id={step.id} status={step.status} />
-								<div className="min-w-0">
-									<p className="flex items-center gap-2 text-sm font-medium">
-										{copy.title}
-										{step.optional ? (
-											<span className="rounded-full bg-foreground/[0.07] px-2 py-px text-[0.625rem] font-normal text-muted-foreground">
-												Optional
-											</span>
-										) : null}
-									</p>
-									<p className="mt-0.5 text-muted-foreground">{note}</p>
-								</div>
-								{step.optional &&
-								(step.status === "current" || step.status === "todo") ? (
-									<div className="flex items-center gap-1.5">
-										<Button
-											type="button"
-											size="lg"
-											variant="ghost"
-											className="text-muted-foreground"
-											onClick={onSessionsDone}
-										>
-											Skip
-										</Button>
-										<Button
-											type="button"
-											size="lg"
-											variant="outline"
-											aria-expanded={expanded}
-											onClick={() => onToggle(step.id)}
-										>
-											{copy.action}
-										</Button>
-									</div>
-								) : step.status === "current" || step.status === "todo" ? (
-									<Button
-										type="button"
-										size="lg"
-										variant={step.status === "current" ? "default" : "outline"}
-										aria-expanded={expanded}
-										onClick={() => onToggle(step.id)}
-									>
-										{copy.action}
-									</Button>
-								) : null}
-							</div>
-							{expanded ? (
-								<div className="px-6 pb-5 pl-[4.75rem]">
-									<div className="rounded-xl bg-foreground/[0.03] p-3.5 ring-1 ring-foreground/[0.06]">
-										{step.id === "github" ? (
-											<GithubOptions
-												signedIn={data.githubConnected}
-												checking={data.githubConnected && repositoriesLoading}
-												installationUrl={installationUrl}
-											/>
-										) : step.id === "model" ? (
-											<ModelOptions
-												ready={data.modelReady}
-												xaiSubscription={data.xaiSubscription}
-												claudeSubscription={data.claudeSubscription}
-												onDone={onModelDone}
-											/>
-										) : (
-											<SessionsOptions onSkip={onSessionsDone} />
-										)}
-									</div>
-								</div>
-							) : null}
-						</li>
-					);
-				})}
-			</ol>
+			{expanded ? (
+				<div className="px-4 pb-4">
+					<ModelOptions
+						ready={data.modelReady}
+						xaiSubscription={data.xaiSubscription}
+						claudeSubscription={data.claudeSubscription}
+						onDone={onModelDone}
+					/>
+				</div>
+			) : null}
 		</section>
 	);
 }
