@@ -152,7 +152,35 @@ it("lists Grok accounts with the xAI sign-in for adding another", () => {
 		account({ id: "g1", provider: "grok", label: "SuperGrok" }),
 		account({ id: "g2", provider: "grok", label: "Heavy", active: false }),
 	]);
-	expect(html).toContain("Grok (xAI)");
+	expect(html).toContain("Grok");
 	expect(html).toContain("SuperGrok");
 	expect(html).toContain("Heavy");
+});
+
+it("shows a provider once: its accounts and sign-in rows in one group", () => {
+	const client = new QueryClient();
+	client.setQueryData(SUBSCRIPTION_ACCOUNTS_KEY, [
+		account({
+			id: "c",
+			provider: "codex",
+			label: "Main account",
+			state: "expired",
+		}),
+	]);
+	const html = renderToStaticMarkup(
+		<QueryClientProvider client={client}>
+			<SubscriptionAccountsSection
+				connect={{
+					codex: <li>Sign in again</li>,
+					grok: <li>Sign in with xAI</li>,
+				}}
+			/>
+		</QueryClientProvider>,
+	);
+	expect(html.match(/account-provider-head/g)).toHaveLength(2);
+	expect(html.match(/<span>Codex<\/span>/g)).toHaveLength(1);
+	expect(html).toContain("Main account");
+	expect(html).toContain("Sign in again");
+	expect(html).toContain("Sign in with xAI");
+	expect(html).toContain("Chats use them in this order");
 });

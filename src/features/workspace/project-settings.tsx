@@ -61,14 +61,15 @@ import { requestJson } from "../projects/api";
 import { clearChatCache } from "../sessions/chat-cache";
 import { ChatgptSignIn, DeviceCodeHint } from "../sessions/chatgpt-sign-in";
 import { getClaudeSubscription } from "../sessions/claude-subscription.fn";
-import { ClaudeSubscriptionRow } from "../sessions/claude-subscription-row";
-import { CodexMark } from "../sessions/codex-mark";
+import {
+	ClaudeSubscriptionRow,
+	useClaudeSubscriptionShown,
+} from "../sessions/claude-subscription-row";
 import {
 	ClaudeSubscriptionUsage,
 	CodexSubscriptionUsage,
 	GrokSubscriptionUsage,
 } from "../sessions/codex-usage";
-import { GrokMark } from "../sessions/grok-mark";
 import { McpServers } from "../sessions/mcp-servers";
 import { ModelConnections } from "../sessions/model-connections";
 import { ModelFailoverSettings } from "../sessions/model-failover-settings";
@@ -1174,91 +1175,83 @@ function AgentsSection({
 			await refreshAccount();
 		},
 	});
+	const claudeShown = useClaudeSubscriptionShown();
 	const connected = account.status === "connected";
-	const meta = connected
-		? [account.planType ? `${account.planType} plan` : null, account.email]
-				.filter(Boolean)
-				.join(" · ") || "Connected"
-		: account.status === "expired"
+	const meta =
+		account.status === "expired"
 			? "Sign-in expired. Your chats are kept."
 			: "Use your ChatGPT plan for Codex models.";
 	return (
 		<>
-			<section className="settings-section">
-				<SettingsHeader
-					title="Models"
-					description={
-						xaiSubscription
-							? "Your subscriptions or your API keys."
-							: "Your Codex subscription or your API keys."
-					}
-				/>
-				<ul className="settings-group">
-					<SubscriptionConnectionRow
-						name="Codex subscription"
-						mark={<CodexMark size={18} />}
-						meta={meta}
-						hint={<DeviceCodeHint />}
-						signedIn={connected}
-						badge={{ text: "Connected", ok: true }}
-						signIn={
-							<ChatgptSignIn
-								label={
-									account.status === "expired"
-										? "Sign in again"
-										: "Sign in with ChatGPT"
-								}
-								onConnected={() => void refreshAccount()}
-								showHint={false}
-							/>
-						}
-						onSignOut={() => signOut.mutateAsync()}
-					/>
-					{xaiSubscription ? (
-						<XaiSubscriptionRow
-							subscription={xaiSubscription}
-							onChange={() => void refreshAccount()}
+			<SubscriptionAccountsSection
+				connect={{
+					// A connected plan is an account row; these rows only sign in.
+					codex: connected ? null : (
+						<SubscriptionConnectionRow
+							name="Sign in to Codex"
+							mark={null}
+							meta={meta}
+							hint={<DeviceCodeHint />}
+							signedIn={false}
+							badge={{ text: "Connected", ok: true }}
+							signIn={
+								<ChatgptSignIn
+									label={
+										account.status === "expired"
+											? "Sign in again"
+											: "Sign in with ChatGPT"
+									}
+									onConnected={() => void refreshAccount()}
+									showHint={false}
+								/>
+							}
+							onSignOut={() => signOut.mutateAsync()}
 						/>
-					) : null}
-					<ClaudeSubscriptionRow />
-				</ul>
-			</section>
-			<SubscriptionAccountsSection />
+					),
+					...(xaiSubscription
+						? {
+								grok: (
+									<XaiConnectRow
+										subscription={xaiSubscription}
+										onChange={() => void refreshAccount()}
+									/>
+								),
+							}
+						: {}),
+					...(claudeShown ? { claude: <ClaudeSubscriptionRow /> } : {}),
+				}}
+			/>
 			<ModelConnections />
 			<ModelFailoverSettings />
 		</>
 	);
 }
 
-/** Settings > Agents: the SuperGrok subscription, beside the Codex one. */
-function XaiSubscriptionRow({
+/** Settings > Agents, Grok group: sign in, reconnect, or the retry note. Ready is an account row. */
+function XaiConnectRow({
 	subscription,
 	onChange,
 }: {
 	subscription: XaiSubscriptionView;
 	onChange: () => void;
 }) {
-	const disconnect = useServerFn(disconnectXaiSubscriptionFn);
+	const disconnectXai = useServerFn(disconnectXaiSubscriptionFn);
 	const status = subscription.status;
-	const meta =
-		status === "disconnected"
-			? "Use your SuperGrok or X subscription for Grok models."
-			: status === "ready"
-				? `${subscription.modelCount} Grok models`
-				: xaiSubscriptionMessage(status);
+	if (status === "ready") return null;
+	const needsSignIn = xaiSubscriptionNeedsSignIn(status);
 	return (
 		<SubscriptionConnectionRow
-			name="Grok subscription"
-			mark={<GrokMark size={18} />}
-			meta={meta}
-			metaTitle="Grok runs on your SuperGrok or X subscription, with no API bill. Usage counts against your plan's limits."
-			signedIn={!xaiSubscriptionNeedsSignIn(status)}
-			// A refused plan is retried by the next Grok turn, not by signing in.
-			badge={
-				status === "ready"
-					? { text: "Connected", ok: true }
-					: { text: "Retrying" }
+			name={needsSignIn ? "Sign in to Grok" : "Grok is retrying"}
+			mark={null}
+			meta={
+				status === "disconnected"
+					? "Use your SuperGrok or X subscription for Grok models."
+					: xaiSubscriptionMessage(status)
 			}
+			metaTitle="Grok runs on your SuperGrok or X subscription, with no API bill. Usage counts against your plan's limits."
+			signedIn={!needsSignIn}
+			// A refused plan is retried by the next Grok turn, not by signing in.
+			badge={{ text: "Retrying" }}
 			signIn={
 				<XaiSubscriptionSignIn
 					label={status === "disconnected" ? "Sign in with xAI" : "Reconnect"}
@@ -1266,7 +1259,7 @@ function XaiSubscriptionRow({
 				/>
 			}
 			onSignOut={async () => {
-				await disconnect({ data: {} });
+				await disconnectXai({ data: {} });
 				onChange();
 			}}
 		/>
