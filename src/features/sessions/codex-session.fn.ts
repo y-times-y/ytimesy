@@ -10,7 +10,10 @@ import {
 import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { childTaskPublicItems } from "#/domain/child-task-activity";
 import { savedDefaultBranchesFromCookies } from "#/domain/default-branch-cookie";
-import { DESKTOP_USER_AGENT_PRODUCT } from "#/domain/desktop-bridge";
+import {
+	DESKTOP_USER_AGENT_PRODUCT,
+	isDesktopUserAgent,
+} from "#/domain/desktop-bridge";
 import { isEnvironmentSetupPrompt } from "#/domain/environment-setup";
 import { savedInspectorFromCookies } from "#/domain/inspector-split";
 import { parseLocalRouteId } from "#/domain/local-route";
@@ -39,10 +42,6 @@ import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { listProjects } from "#/server/adapters/projects";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
-import {
-	ensureYSquaredChat,
-	ySquaredChatsByProject,
-} from "#/server/adapters/y-mode";
 import { requireUser } from "#/server/auth/auth";
 import {
 	advanceCodexDeviceLogin,
@@ -80,6 +79,7 @@ import {
 import { timed, withStepTrace } from "#/server/services/step-timing";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
 import { repairMissingYSquared } from "#/server/services/y-on-add";
+import { projectYSquaredSet } from "#/server/services/y-squared-places";
 
 /** A fallback route's key: the connection ("codex" or a connection id), then the model. */
 const failoverRouteKey = z
@@ -398,25 +398,26 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 		// If this read fails the project's list is not seeded (the browser
 		// reads it itself): a list without its Y² chat marked would draw a Y
 		// project as a plain one.
-		const ySquaredChats = ySquaredChatsByProject(user.id);
-		ySquaredChats.catch(() => undefined);
+		const desktopApp = isDesktopUserAgent(
+			getRequest().headers.get("user-agent"),
+		);
 		const sidebarChats = async (projectId: string) => {
-			// A Y project that has threads but no Y² chat yet gets it here, as
-			// the browser's own list read does (listProjectAgentSessions), so a
-			// page that loaded before the chat existed still draws its row.
-			const known = (await ySquaredChats).get(projectId);
-			const ySquaredId =
-				known ??
-				((await listed)?.find((project) => project.id === projectId)?.yEnabled
-					? await ensureYSquaredChat(user.id, projectId).catch(
-							(error: unknown) => {
-								console.error("y_squared.ensure_failed", error);
-								return undefined;
-							},
-						)
-					: undefined);
+			// A Y project's Super agents (its cloud one and its computers') are
+			// made and picked here, as the browser's own list read does
+			// (listProjectAgentSessions), so a page that loaded before a chat
+			// existed still draws its row, and the app (known from the request)
+			// decides which are listed before the first paint.
+			const ySquared = await projectYSquaredSet(user.id, projectId, {
+				desktop: desktopApp,
+			}).catch((error: unknown) => {
+				console.error("y_squared.ensure_failed", error);
+				return null;
+			});
 			const sessions = await listSidebarAgentSessions(user.id, projectId);
-			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredId);
+			return pinnedYSquared(
+				chatsFromAgentSessions(sessions),
+				ySquared?.ids ?? [],
+			);
 		};
 		const projectChatReads = listed.then(
 			(projects) =>

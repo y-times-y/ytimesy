@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ModelMessage, ToolSet } from "ai";
+import { isProjectYSquared } from "#/domain/project-y-mode";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
 import {
@@ -1305,8 +1306,7 @@ async function runApiTurnAttempt(
 		const ySquared =
 			variant.y === "on" &&
 			!owner.parentSessionId &&
-			!!projectY?.ySquaredId &&
-			owner.id === projectY.ySquaredId;
+			isProjectYSquared(projectY, owner.id);
 		if (owner.agentRole && !sideConversation) subagentSession = owner;
 		// Builder subagents (harness variant subagents=on): the agent tools
 		// and per-level budgets. Children carry the role.

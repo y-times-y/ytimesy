@@ -53,6 +53,79 @@ describe("y2Summary", () => {
 	});
 });
 
+describe("y2Rows with a computer's Super agent beside the cloud one", () => {
+	const mac = (updatedAt?: string): SidebarChat => ({
+		id: "y2-mac",
+		title: "Y²",
+		role: "y2",
+		deviceId: "d1",
+		computerName: "Mac",
+		updatedAt,
+	});
+	const onMac = (id: string, updatedAt?: string): SidebarChat => ({
+		...thread(id, updatedAt),
+		deviceId: "d1",
+	});
+	const groups = [
+		{
+			project: alpha,
+			chats: [
+				mac("2026-10-01T00:00:00Z"),
+				y2("2026-10-01T00:00:00Z"),
+				onMac("m-run", "2026-10-02T00:00:00Z"),
+				thread("c-ask", "2026-10-03T00:00:00Z"),
+				thread("c-done", "2026-10-04T00:00:00Z"),
+			],
+		},
+	];
+	const sections = recentSections(groups);
+	const rows = y2Rows({
+		y2: sections.y2,
+		threads: sections.y,
+		statusOf: statusFrom({ "m-run": "working", "c-ask": "needs-you" }),
+	});
+
+	it("each Super agent counts its own place's threads only", () => {
+		expect(rows.map((row) => row.chat.id)).toEqual(["y2-mac", "y2"]);
+		expect(rows[0]).toMatchObject({ working: 1, needsYou: 0, total: 1 });
+		expect(rows[1]).toMatchObject({ working: 0, needsYou: 1, total: 2 });
+	});
+
+	it("keeps a project's Super agents in the order given, whatever moved last", () => {
+		const cloudNewer = recentSections([
+			{
+				project: alpha,
+				chats: [
+					mac("2026-10-01T00:00:00Z"),
+					y2("2026-10-09T00:00:00Z"),
+					onMac("m-run", "2026-10-02T00:00:00Z"),
+				],
+			},
+		]);
+		const reordered = y2Rows({
+			y2: cloudNewer.y2,
+			threads: cloudNewer.y,
+			statusOf: statusFrom({}),
+		});
+		expect(reordered.map((row) => row.chat.id)).toEqual(["y2-mac", "y2"]);
+	});
+
+	it("a thread on a computer with no Super agent counts for the cloud one", () => {
+		const lone = recentSections([
+			{
+				project: alpha,
+				chats: [y2("2026-10-01T00:00:00Z"), onMac("m-1", "2026-10-02T00:00:00Z")],
+			},
+		]);
+		const [row] = y2Rows({
+			y2: lone.y2,
+			threads: lone.y,
+			statusOf: statusFrom({}),
+		});
+		expect(row?.total).toBe(1);
+	});
+});
+
 describe("y2Rows", () => {
 	const groups = [
 		{

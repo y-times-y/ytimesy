@@ -14,7 +14,8 @@ beforeEach(async () => {
 	await db.exec(`
 	 create table project(id uuid primary key,user_id text,y_enabled boolean not null default false);
 	 create table agent_session(id uuid primary key,user_id text,project_id uuid,parent_session_id uuid,
-	  title text,chat_role text,turn_status text default 'idle',archived_at timestamptz);
+	  title text,chat_role text,turn_status text default 'idle',archived_at timestamptz,
+	  execution_place text not null default 'cloud');
 	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,executor text,lease_id uuid,
 	  created_at timestamptz default now(),updated_at timestamptz default now(),heartbeat_at timestamptz);`);
 	await db.query(
@@ -102,6 +103,22 @@ it("keeps helper chats out of the crew and other users' chats unread", async () 
 		ySquaredId: null,
 	});
 	expect(await readChatCrewScope("mallory", thread)).toBeNull();
+});
+
+it("a thread tells the project's cloud Y² (never a computer's); each Y² is its own scope", async () => {
+	const computerY2 = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,title,chat_role,execution_place) values($1,'alice',$2,'Y²','y2','device')",
+		[computerY2, project],
+	);
+	const thread = await chat({});
+	expect(await readChatCrewScope("alice", thread)).toMatchObject({
+		ySquaredId: y2,
+	});
+	expect(await readChatCrewScope("alice", computerY2)).toMatchObject({
+		ySquaredId: computerY2,
+	});
+	expect(await readChatCrewScope("alice", y2)).toMatchObject({ ySquaredId: y2 });
 });
 
 it("reads real progress: renewals and checkpoints, and no active turn as settled", async () => {

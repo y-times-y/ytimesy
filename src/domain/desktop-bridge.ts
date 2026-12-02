@@ -19,6 +19,11 @@ export const DESKTOP_BRIDGE_VERSION = 1;
 /** The name the desktop app adds to its user agent (`ytimesy-desktop/<version>`). */
 export const DESKTOP_USER_AGENT_PRODUCT = "ytimesy-desktop";
 
+/** Whether a request comes from the desktop app (known on the server, so the first paint needs no client state). */
+export function isDesktopUserAgent(userAgent: string | null | undefined) {
+	return (userAgent ?? "").includes(`${DESKTOP_USER_AGENT_PRODUCT}/`);
+}
+
 /** One coding-agent session on this computer, as the desktop's list shows it. */
 export type LocalSessionSummary = {
 	/** The reader's tool id (`cursor-agent` and `cursor` are both Cursor). */

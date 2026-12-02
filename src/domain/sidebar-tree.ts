@@ -45,8 +45,24 @@ export function y2Rows<P extends { readonly id: string }>(input: {
 	readonly threads: readonly Row<P>[];
 	readonly statusOf: (chat: SidebarChat) => SidebarStatusGroup;
 }): Y2Row<P>[] {
+	/** The computers that have a Super agent of their own, by project. */
+	const covered = new Map<string, Set<string>>();
+	for (const { chat, project } of input.y2)
+		if (chat.deviceId)
+			covered.set(
+				project.id,
+				(covered.get(project.id) ?? new Set()).add(chat.deviceId),
+			);
 	const rows = input.y2.map(({ chat, project }) => {
-		const own = input.threads.filter((row) => row.project.id === project.id);
+		// A computer's Super agent counts that computer's threads; the cloud one
+		// the rest (a computer's threads with no Super agent of their own too).
+		const own = input.threads.filter((row) => {
+			if (row.project.id !== project.id) return false;
+			if (chat.deviceId) return row.chat.deviceId === chat.deviceId;
+			return (
+				!row.chat.deviceId || !covered.get(project.id)?.has(row.chat.deviceId)
+			);
+		});
 		const statuses = own.map((row) => input.statusOf(row.chat));
 		const working = statuses.filter((status) => status === "working").length;
 		const needsYou = statuses.filter((status) => status === "needs-you").length;
@@ -65,10 +81,23 @@ export function y2Rows<P extends { readonly id: string }>(input: {
 			activityAt,
 		};
 	});
-	// Newest activity first, whichever of the Y² chat or its threads moved last.
+	// Projects newest activity first, whichever of the Y² chat or its threads
+	// moved last; a project's own Super agents keep the order given (the
+	// server's: the app's computer first on the desktop).
 	const at = (row: Y2Row<P>) =>
 		row.activityAt ? Date.parse(row.activityAt) : 0;
-	return rows.sort((a, b) => at(b) - at(a));
+	const projectAt = (projectId: string) =>
+		Math.max(
+			...rows.filter((row) => row.project.id === projectId).map(at),
+		);
+	return rows
+		.map((row, index) => ({ row, index }))
+		.sort(
+			(a, b) =>
+				projectAt(b.row.project.id) - projectAt(a.row.project.id) ||
+				(a.row.project.id === b.row.project.id ? a.index - b.index : 0),
+		)
+		.map(({ row }) => row);
 }
 
 export type ThreadSections<P> = {

@@ -365,6 +365,8 @@ export async function listSidebarAgentSessions(
 	// turn_status; supabase/migrations/20261026110000_agent_session_waiting_on.sql).
 	const result = await database().query(
 		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,
+		  s.chat_role,s.device_id::text as device_id,
+		  (select d.name from local_device d where d.id=s.device_id) as computer_name,
 		  -- Opened but never used (as reusableEmptyChat): the sidebar lists it only while open.
 		  case when s.title='New session' and s.turn_status <> 'running' then
 		    not exists(select 1 from agent_session_item e where e.session_id=s.id)
@@ -401,6 +403,9 @@ export async function listSidebarAgentSessions(
 			unused,
 			waits_for_setup,
 			starting,
+			chat_role,
+			device_id,
+			computer_name,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
@@ -408,9 +413,17 @@ export async function listSidebarAgentSessions(
 			unused: boolean | null;
 			waits_for_setup?: boolean | null;
 			starting?: boolean | null;
+			chat_role?: string | null;
+			device_id?: string | null;
+			computer_name?: string | null;
 		}) => ({
 			...withoutItems(toSession(row)),
 			waitingOn: waiting_on,
+			// A Y² is one of the project's Super agents; a computer's chat names its
+			// computer (the rows of the Super agent section say where each runs).
+			...(chat_role === "y2" ? { chatRole: "y2" as const } : {}),
+			...(device_id ? { deviceId: device_id } : {}),
+			...(computer_name ? { computerName: computer_name } : {}),
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
 			...(starting ? { starting: true as const } : {}),
