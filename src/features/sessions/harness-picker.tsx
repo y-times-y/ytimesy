@@ -41,8 +41,10 @@ import {
 } from "../workspace/usage-windows";
 import { AgentProviderMark } from "./agent-provider-mark";
 import { ApiModelBrowser } from "./api-model-browser";
+import { ClaudeMark } from "./claude-mark";
 import { getClaudeSubscription } from "./claude-subscription.fn";
 import { codexCatalogKey } from "./codex-catalog-store";
+import { CodexMark } from "./codex-mark";
 import {
 	type ComposerSpeed,
 	resolveReasoningLevel,
@@ -1002,6 +1004,22 @@ function LocalSourceMark({
 }
 
 /**
+ * A row's mark: the plain glyph, like the cloud rows (a direct svg child of the
+ * option, so the name keeps the room; the badge is for the rail and heads).
+ */
+function LocalRowMark({
+	provider,
+	size,
+}: {
+	provider: LocalProvider;
+	size: number;
+}) {
+	if (provider === "claude-code") return <ClaudeMark size={size} />;
+	if (provider === "codex") return <CodexMark size={size} />;
+	return <ModelProviderLogo provider={localSourceLogo(provider)} size={size} />;
+}
+
+/**
  * The rail of a computer chat's picker: the same rail as the cloud picker
  * (favorites, then one mark per source that exists on the computer). A click
  * jumps to that source's section in the list.
@@ -1133,7 +1151,7 @@ export function LocalModels({
 										{...detail?.rowProps(spec)}
 										onClick={() => onSelect(model.id)}
 									>
-										<LocalSourceMark provider={model.provider} size={16} />
+										<LocalRowMark provider={model.provider} size={16} />
 										<span>{model.label}</span>
 										<ModelRowMeta
 											priceId={model.id}
