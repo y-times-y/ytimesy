@@ -12,7 +12,11 @@ import {
 import { SessionItemId } from "#/domain/ids";
 import { isSafeLocalModelId } from "#/domain/local-route";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
-import { ensureChatWorktree, localTurnCommit } from "./device-workspace";
+import {
+	ensureChatWorktree,
+	lastMessageConfirmsGitSetup,
+	localTurnCommit,
+} from "./device-workspace";
 import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
@@ -224,7 +228,12 @@ export async function runClaudeCodeOnComputer(
 		return fail(
 			"This computer did not pick this chat's folder. Add it in Settings › This computer, then send again.",
 		);
-	const worktree = await ensureChatWorktree(folder, turn.session_id, baseEnv);
+	const worktree = await ensureChatWorktree(folder, turn.session_id, baseEnv, {
+		allowed: options.allowed,
+		confirmed: await lastMessageConfirmsGitSetup({
+			history: async () => ({ messages }),
+		}),
+	});
 	const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
 	// The agent's pushes to the default branch wait for the user's approval.
 	const env = {
@@ -359,6 +368,9 @@ export async function runClaudeCodeOnComputer(
 			machines: localWorkspaceMachines({ env: baseEnv }),
 			vm: localWorkspaceId(worktree.directory),
 			cwd: worktree.directory,
+			...(worktree.gitSetupNotice
+				? { gitSetupNotice: worktree.gitSetupNotice }
+				: {}),
 		},
 		(prompt.split("\n").find((line) => line.trim()) ?? "Claude Code").slice(
 			0,
