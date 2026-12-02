@@ -31,8 +31,9 @@ function render(paths: string[] | undefined, text = "export const a = 1;") {
 			root: null,
 			paths,
 		});
-		client.setQueryData(localSourceQuery(local, paths[0]).queryKey, {
-			path: paths[0],
+		const first = paths[0] ?? "";
+		client.setQueryData([...localSourceQuery(local, first).queryKey], {
+			path: first,
 			text,
 		});
 	}
