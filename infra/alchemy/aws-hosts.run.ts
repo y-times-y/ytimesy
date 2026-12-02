@@ -72,6 +72,21 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 				],
 			},
 			managedPolicyArns: ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"],
+			// A host scales its own fleet (infra/workspace-host/scaler.mjs): ask for hosts when the fleet
+			// runs low, retire itself when empty. This group only.
+			inlinePolicies: {
+				"host-fleet-scaling": {
+					Version: "2012-10-17",
+					Statement: [
+						{ Effect: "Allow", Action: ["autoscaling:DescribeAutoScalingGroups"], Resource: "*" },
+						{
+							Effect: "Allow",
+							Action: ["autoscaling:SetDesiredCapacity", "autoscaling:TerminateInstanceInAutoScalingGroup"],
+							Resource: `arn:aws:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/${WORKSPACE_HOSTS.group}`,
+						},
+					],
+				},
+			},
 			tags: hostTags,
 		}).pipe(RemovalPolicy.protect());
 
