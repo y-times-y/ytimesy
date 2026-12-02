@@ -273,6 +273,15 @@ export const HARNESS_VARIANT_VALUES = {
 	 * builder, as before (the default).
 	 */
 	y: ["off", "on"],
+	/**
+	 * The lead's choice of a subagent's model (src/domain/subagent-model-
+	 * choice.ts): on adds optional model and reasoning inputs to `agent` and
+	 * the `agent_models` tool that lists the choices, so a chat's main agent
+	 * may run a helper on another model of the person's own routes. off = the
+	 * agent tool's text and schema unchanged (the default, and every eval and
+	 * benchmark arm); on for real users (PRODUCT_HARNESS_VARIANT).
+	 */
+	subagentModel: ["off", "on"],
 } as const;
 
 type Values = typeof HARNESS_VARIANT_VALUES;
@@ -332,6 +341,7 @@ export const DEFAULT_HARNESS_VARIANT: HarnessVariant = {
 	search: "hosted",
 	checks: "full",
 	y: "off",
+	subagentModel: "off",
 	roleModels: {},
 };
 
@@ -347,6 +357,7 @@ export const PRODUCT_HARNESS_VARIANT: HarnessVariant = {
 	codeMode: "on",
 	fetch: "on",
 	plan: "on",
+	subagentModel: "on",
 };
 
 /** The outputCap variant's limit in characters; undefined when off. */

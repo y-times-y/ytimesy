@@ -1,5 +1,6 @@
 import { WorkspaceId } from "#/domain/ids";
 import { sessionReceivesProjectSecrets } from "#/domain/project-secret";
+import { localSubagentModels } from "#/domain/subagent-model-choice";
 import type { BoxPortArgs, BoxPortOp } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import { subscriptionRefusalOf } from "#/domain/turn-box-subscription";
@@ -35,6 +36,7 @@ import {
 	chatPlacement,
 	clearDeviceAdoptBranch,
 	deviceAdoptBranch,
+	localDeviceOffer,
 } from "./local-devices";
 import { projectImportedSessions } from "./local-imports";
 import { loadModelConnection } from "./model-connections";
@@ -153,6 +155,18 @@ async function handle(
 				// worktree is made (adoptCloudBranch).
 				adoptBranch: await deviceAdoptBranch(user, session),
 			};
+		}
+		case "deviceModels": {
+			if (turn.executor !== "device" || !turn.device_id)
+				throw new TurnBoxPortForbidden(call.op);
+			const placement = await chatPlacement(user, session);
+			if (
+				placement?.place !== "device" ||
+				placement.deviceId !== turn.device_id
+			)
+				throw new TurnBoxPortForbidden(call.op);
+			const device = await localDeviceOffer(user, turn.device_id);
+			return { models: localSubagentModels(device?.capabilities ?? null) };
 		}
 		case "deviceAdopted": {
 			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);

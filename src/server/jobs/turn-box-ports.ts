@@ -621,6 +621,8 @@ export function boxSubagentToolDeps(
 				...(options ? [options] : []),
 			),
 		routes: (userId) => dep("routes", userId),
+		modelChoices: (userId, projectId, leadModelId) =>
+			dep("modelChoices", userId, projectId, leadModelId),
 		markFailed: (sessionId) => dep("markFailed", sessionId),
 		releaseStart: (userId, projectId, taskId) =>
 			dep("releaseStart", userId, projectId, taskId),
