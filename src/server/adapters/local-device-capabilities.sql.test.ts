@@ -31,6 +31,7 @@ beforeEach(async () => {
 	for (const file of [
 		"20261121200000_local_devices.sql",
 		"20261130110000_local_device_capabilities.sql",
+		"20261202130000_local_device_remote_starts.sql",
 	])
 		await db.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
 });

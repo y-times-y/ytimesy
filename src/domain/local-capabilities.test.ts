@@ -124,6 +124,29 @@ describe("computer choices for the composer", () => {
 		expect(choices[2]?.note).toBe("offline");
 		expect(choices[1]?.note).toBe("not set up");
 	});
+	it("disables a computer that does not accept remote starts, except for the app on it", () => {
+		const closed = [
+			{ ...devices[0], remoteStarts: false },
+			{ ...devices[0], id: "4", name: "Open", remoteStarts: true },
+		];
+		// A browser (no computer of its own): the closed one cannot be picked.
+		const fromBrowser = computerChoices(closed, null);
+		expect(fromBrowser.find((c) => c.id === "1")).toMatchObject({
+			disabled: true,
+			note: "remote starts off",
+		});
+		expect(fromBrowser.find((c) => c.id === "4")?.disabled).toBe(false);
+		// The desktop app on that computer: still its own.
+		expect(
+			computerChoices(closed, "1").find((c) => c.id === "1"),
+		).toMatchObject({ disabled: false, here: true });
+		// From another computer's app it is closed again.
+		expect(
+			computerChoices(closed, "4").find((c) => c.id === "1"),
+		).toMatchObject({ disabled: true, note: "remote starts off" });
+		// An older server that does not say is not a refusal.
+		expect(computerChoices(devices, null)[0]?.disabled).toBe(false);
+	});
 	it("gives a choosable computer its folders and models", () => {
 		const first = computerChoices(devices, null)[0];
 		expect(first?.folders).toEqual(writable.folders);

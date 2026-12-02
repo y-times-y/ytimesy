@@ -1,7 +1,7 @@
 import "./setup-checklist.css";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, ChevronUp, Laptop, Layers, SquareTerminal } from "lucide-react";
+import { Check, ChevronUp, Layers, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { desktopBridge } from "#/domain/desktop-bridge";
@@ -198,8 +198,6 @@ export function SetupChecklist() {
 				state={state.data}
 				installationUrl={repositories.data?.installationUrl}
 				repositoriesLoading={repositories.isPending}
-				// Laid out in the desktop app only (setup-checklist.css).
-				onComputer={() => window.location.assign("/?settings=computer")}
 				open={open}
 				onToggle={(id) => setOpen((current) => (current === id ? null : id))}
 				onHide={() => update({ ...prefs, hidden: true })}
@@ -251,7 +249,6 @@ function SetupStandIns() {
 					state={state}
 					installationUrl={undefined}
 					repositoriesLoading={false}
-					onComputer={nothing}
 					open={null}
 					onToggle={nothing}
 					onHide={nothing}
@@ -272,7 +269,6 @@ export function SetupChecklistView({
 	state: data,
 	installationUrl,
 	repositoriesLoading,
-	onComputer,
 	open,
 	onToggle,
 	onHide,
@@ -283,8 +279,6 @@ export function SetupChecklistView({
 	state: FirstRunState;
 	installationUrl: string | undefined;
 	repositoriesLoading: boolean;
-	/** The desktop app only: opens Settings > This computer. */
-	onComputer?: () => void;
 	open: SetupStepId | null;
 	onToggle: (id: SetupStepId) => void;
 	onHide: () => void;
@@ -346,26 +340,6 @@ export function SetupChecklistView({
 					style={{ width: `${percent}%` }}
 				/>
 			</div>
-			{onComputer ? (
-				<div className="setup-desktop-row mx-6 mt-3 items-center gap-4 rounded-xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-foreground/10">
-					<Laptop
-						aria-hidden="true"
-						size={17}
-						strokeWidth={1.7}
-						className="shrink-0 text-foreground/80"
-					/>
-					<div className="min-w-0 flex-1">
-						<p className="text-sm font-medium">Run chats on this computer</p>
-						<p className="mt-0.5 text-muted-foreground">
-							No GitHub needed. Use your folders and Claude Code, ChatGPT or a
-							key.
-						</p>
-					</div>
-					<Button type="button" size="lg" onClick={onComputer}>
-						Set up
-					</Button>
-				</div>
-			) : null}
 			<ol className="mt-3 pb-2">
 				{progress.steps.map((step) => {
 					const copy = COPY[step.id];

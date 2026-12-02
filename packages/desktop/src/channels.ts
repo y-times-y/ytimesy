@@ -13,6 +13,7 @@ export const CHANNELS = {
 	localStatus: "ytimesy:local-status",
 	localPair: "ytimesy:local-pair",
 	localUnpair: "ytimesy:local-unpair",
+	localTurnOff: "ytimesy:local-turn-off",
 	localSetKey: "ytimesy:local-set-key",
 	localAddFolder: "ytimesy:local-add-folder",
 	localRemoveFolder: "ytimesy:local-remove-folder",
