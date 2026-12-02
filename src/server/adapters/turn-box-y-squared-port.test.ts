@@ -105,6 +105,7 @@ function world(
 				yMode: (async () => ({
 					enabled: options.yEnabled ?? true,
 					ySquaredId: options.ySquaredId ?? Y2,
+					computers: [],
 				})) as never,
 			}),
 	};

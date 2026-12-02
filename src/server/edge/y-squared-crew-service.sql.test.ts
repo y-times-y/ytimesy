@@ -190,7 +190,10 @@ it("a thread on a computer with no Y² there reaches only the cloud crew, as sta
 		"insert into agent_session(id,user_id,execution_place,project_id,device_id) values($1,'u','device','proj',$2)",
 		[thread, device],
 	);
-	await noteCrewThread(env, note({ sessionId: thread, lastReply: "FULL-REPLY" }));
+	await noteCrewThread(
+		env,
+		note({ sessionId: thread, lastReply: "FULL-REPLY" }),
+	);
 	const all = await db.query("select * from ysq_crew where session_id=$1", [
 		thread,
 	]);

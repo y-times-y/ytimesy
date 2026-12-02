@@ -19,7 +19,8 @@ const PROJECT = randomUUID();
 const FOLDER = "/Users/alice/code/app";
 const { localModelOptions } = await import("#/domain/local-route");
 const MODEL = localModelOptions(["openai"])[0]?.id as string;
-const MIGRATION = "supabase/migrations/20261202120000_y_squared_per_computer.sql";
+const MIGRATION =
+	"supabase/migrations/20261202120000_y_squared_per_computer.sql";
 
 beforeEach(async () => {
 	db = new PGlite();
@@ -214,9 +215,9 @@ it("finds the computers that run threads of a project, their folders, last model
 	expect(await devices.projectRepositoryNames("alice", PROJECT)).toEqual([
 		"me/app",
 	]);
-	expect(
-		[...(await devices.deviceChatIds("alice", id, [thread, randomUUID()]))],
-	).toEqual([thread]);
+	expect([
+		...(await devices.deviceChatIds("alice", id, [thread, randomUUID()])),
+	]).toEqual([thread]);
 	expect((await devices.newestOnlineComputer("alice"))?.deviceId).toBe(id);
 	await devices.revokeLocalDevice("alice", id);
 	expect(await devices.projectComputers("alice", PROJECT)).toEqual([]);

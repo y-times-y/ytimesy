@@ -11,6 +11,7 @@ import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { HELPER_MESSAGE_MAX } from "#/domain/agent-steering";
 import type { AgentTaskActivity } from "#/domain/child-task-activity";
 import { publicRecoveryFailure } from "#/domain/conversation-recovery-failure";
+import { isDesktopUserAgent } from "#/domain/desktop-bridge";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import type { ChatWaitingOn } from "#/domain/sidebar-chats";
@@ -18,8 +19,6 @@ import { startAfterResponse } from "#/server/adapters/after-response";
 import { listSidebarAgentSessions } from "#/server/adapters/agent-sessions";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { projectYMode } from "#/server/adapters/y-mode";
-import { projectYSquaredSet } from "#/server/services/y-squared-places";
-import { isDesktopUserAgent } from "#/domain/desktop-bridge";
 import { ySquaredCrewFor } from "#/server/adapters/y-squared-crew-client";
 import { requireUser } from "#/server/auth/auth";
 import { requireSameOrigin } from "#/server/http";
@@ -33,6 +32,7 @@ import {
 import { WorkspaceMachineService } from "#/server/services/capabilities";
 import { prewarmChatMachine } from "#/server/services/machine-prewarm";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
+import { projectYSquaredSet } from "#/server/services/y-squared-places";
 
 type PublicAgentChat = {
 	readonly id: string;
