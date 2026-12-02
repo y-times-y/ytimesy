@@ -205,6 +205,21 @@ describe("POST /host/v1/heartbeat", () => {
 		]);
 	});
 
+	it("passes the fleet totals back so a host can decide to scale", async () => {
+		const fleet = { hosts: 3, capacity: 150, freeSlots: 21 };
+		const { ops } = fakeOps({ heartbeat: async () => fleet });
+		const grant = await issueWorkspaceHostGrant(
+			signingKey,
+			{ hostId, slot: 2 },
+			1_000_000,
+		);
+		const response = await routeWorkspaceHostEdge(
+			beat(grant, { capacity: 16, freeSlots: 9, version: "v1" }),
+			deps({ ops }),
+		);
+		expect(await response.json()).toEqual({ ok: true, fleet });
+	});
+
 	it("gives a fresh grant when less than half of it is left", async () => {
 		const grant = await issueWorkspaceHostGrant(
 			signingKey,

@@ -122,18 +122,45 @@ export async function consumeWorkspaceHostEnrollment(
 	return result.rows.length > 0;
 }
 
-/** False when the host no longer holds its slot (released or revoked): it must enroll again. */
+/** What the live fleet holds, as a heartbeat answers it: hosts heard in the last 2 minutes. */
+export type WorkspaceFleetTotals = {
+	readonly hosts: number;
+	readonly capacity: number;
+	readonly freeSlots: number;
+};
+
+/**
+ * False when the host no longer holds its slot (released or revoked): it must enroll again.
+ * Otherwise the fleet's totals, so each host can see whether the fleet as a whole is running out
+ * of room (scale out) or has plenty (an empty host may retire itself).
+ */
 export async function recordWorkspaceHostHeartbeat(
 	hostId: string,
 	heartbeat: WorkspaceHostHeartbeat,
-) {
+): Promise<false | WorkspaceFleetTotals> {
 	const result = await database().query(
 		`/* workspaceHostHeartbeat */ update workspace_host
 		 set last_seen_at=now(), capacity=$2, free_slots=$3, version=$4
 		 where id=$1 and ${LIVE} returning 1`,
 		[hostId, heartbeat.capacity, heartbeat.freeSlots, heartbeat.version],
 	);
-	return result.rows.length > 0;
+	if (result.rows.length === 0) return false;
+	const totals = await database().query<{
+		hosts: number;
+		capacity: number;
+		free: number;
+	}>(
+		`/* workspaceFleetTotals */ select count(*)::int as hosts,
+		   coalesce(sum(capacity),0)::int as capacity, coalesce(sum(free_slots),0)::int as free
+		 from workspace_host
+		 where ${LIVE} and capacity is not null and last_seen_at >= now() - ${SILENT}`,
+	);
+	const row = totals.rows[0];
+	return {
+		hosts: row?.hosts ?? 1,
+		capacity: row?.capacity ?? heartbeat.capacity,
+		freeSlots: row?.free ?? heartbeat.freeSlots,
+	};
 }
 
 export async function workspaceHostActive(hostId: string) {
