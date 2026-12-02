@@ -42,6 +42,8 @@ async function vmEdge(
 		) => Promise<string>;
 		/** Each turn check takes this long (ms) and is logged as it starts and ends. */
 		checkMs?: number;
+		/** What `vm.plan` answers (default: nothing known). */
+		plan?: Awaited<ReturnType<TurnBoxVmOps["plan"]>>;
 	} = {},
 ) {
 	const keys = await generateTurnBoxKeyPair();
@@ -61,6 +63,7 @@ async function vmEdge(
 		loads: [] as string[],
 		events: [] as string[],
 		secretsWritten: [] as string[],
+		pinnedBases: [] as (string | null)[],
 	};
 	const check = async <T>(name: string, value: () => T): Promise<T> => {
 		if (!options.checkMs) return value();
@@ -116,8 +119,19 @@ async function vmEdge(
 		machines,
 		prepare: async (_turn, hooks) => {
 			state.prepared += 1;
+			state.pinnedBases.push(hooks?.pinnedBase ?? null);
 			if (options.prepare) return options.prepare(hooks, state.events);
 			return state.vm;
+		},
+		plan: async () => {
+			state.events.push("plan");
+			return (
+				options.plan ?? {
+					pinnedBase: null,
+					plannedDirectory: null,
+					hooksFile: null,
+				}
+			);
 		},
 		currentVm: async () => state.vm,
 		admit: async () => options.admit ?? { ok: true },
@@ -612,5 +626,58 @@ describe("vm/* endpoints", () => {
 			expect(body).not.toContain(ACCOUNT_KEY);
 			expect(body).not.toMatch(/fsk-/i);
 		}
+	});
+});
+
+describe("vm/plan", () => {
+	const PLAN = {
+		pinnedBase: "d".repeat(40),
+		plannedDirectory: "/home/ubuntu/repo",
+		hooksFile: { present: true as const, text: "{}" },
+	};
+
+	it("answers a new chat's plan without starting a VM or minting anything", async () => {
+		const edge = await vmEdge({ plan: PLAN });
+		const response = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.plan,
+			await edge.grant(),
+		);
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual(PLAN);
+		expect(edge.state.prepared).toBe(0);
+		expect(edge.state.minted).toEqual([]);
+	});
+
+	it("needs the turn's grant like every vm route", async () => {
+		const edge = await vmEdge({ plan: PLAN });
+		expect((await edge.fetchEdge(TURN_BOX_VM_PATHS.plan, null)).status).toBe(
+			401,
+		);
+		const refused = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.plan,
+			await edge.grant({ leaseId: "99999999-9999-4999-8999-999999999999" }),
+		);
+		expect(refused.status).toBe(409);
+	});
+
+	it("refuses a body with extra fields", async () => {
+		const edge = await vmEdge({ plan: PLAN });
+		const response = await edge.fetchEdge(
+			TURN_BOX_VM_PATHS.plan,
+			await edge.grant(),
+			{ extra: 1 },
+		);
+		expect(response.status).toBe(400);
+	});
+
+	it("hands the planned commit on to the preparation, so the checkout lands on it", async () => {
+		const edge = await vmEdge();
+		await edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, await edge.grant(), {
+			pinnedBase: PLAN.pinnedBase,
+		});
+		expect(edge.state.pinnedBases).toEqual([PLAN.pinnedBase]);
+		const without = await vmEdge();
+		await without.fetchEdge(TURN_BOX_VM_PATHS.ensure, await without.grant());
+		expect(without.state.pinnedBases).toEqual([null]);
 	});
 });
