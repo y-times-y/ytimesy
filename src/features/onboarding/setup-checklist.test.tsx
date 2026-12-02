@@ -206,3 +206,31 @@ it("offers this computer as an equal option in the desktop app only", () => {
 	expect(html).toContain("Run chats on this computer");
 	expect(html).toContain(">Set up<");
 });
+
+it("takes the same room whatever the steps' state, so the card never changes height", () => {
+	// Every step's note is in the markup, one visible, so a finished step holds
+	// the space of its blurb and the card stands in for itself before its
+	// answers arrive (setup-slot.ts).
+	for (const options of [
+		{},
+		{ githubConnected: true, repositoryCount: 1 },
+		{
+			githubConnected: true,
+			repositoryCount: 1,
+			modelReady: true,
+			sessionsSkipped: true,
+		},
+	]) {
+		const html = render(options);
+		for (const text of [
+			"ytimesy works in your repositories through its GitHub app.",
+			"Connected",
+			"Use a plan you already pay for, or your own API key.",
+			"Ready",
+			"Continue a local agent&#x27;s work here.",
+			"Skipped. Import any time from Settings.",
+			"A few quick steps. You can type your request now.",
+		])
+			expect(html).toContain(text);
+	}
+});

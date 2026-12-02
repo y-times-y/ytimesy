@@ -1,3 +1,4 @@
+import "./setup-checklist.css";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check, ChevronUp, Laptop, Layers, SquareTerminal } from "lucide-react";
@@ -14,11 +15,17 @@ import {
 } from "#/domain/setup-steps";
 import { cn } from "#/lib/utils";
 import { useInDesktopApp } from "../analytics/usage-choice";
+import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
 import { GithubOptions, ModelOptions, SessionsOptions } from "./setup-options";
 import { readSetupPrefs, writeSetupPrefs } from "./setup-prefs";
+import {
+	SETUP_SLOT_SCRIPT,
+	type SetupSlot,
+	writeSetupSlot,
+} from "./setup-slot";
 import { getSetupState } from "./setup-state.fn";
 
 const COPY: Record<
@@ -99,6 +106,7 @@ function StepIcon({
  * left, never blocks the composer, and the person can hide it.
  */
 export function SetupChecklist() {
+	const hydrated = useHydrated();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
 	const readState = useServerFn(getSetupState);
@@ -144,53 +152,117 @@ export function SetupChecklist() {
 	// Nothing until every answer is in: GitHub only counts as done once the
 	// repository list has loaded, so deciding earlier flashes the card at
 	// someone who finished setup long ago.
-	if (!userId || !prefs || !state.data || repositories.isPending) return null;
-
-	const data: FirstRunState = state.data;
-	const progress = setupProgress({
-		state: data,
-		repositoryCount: repositories.data
-			? repositories.data.repositories.length
-			: null,
-		sessionsSkipped: prefs.sessionsSkipped,
-	});
-	if (progress.complete || computerReady) return null;
+	const progress =
+		userId && prefs && state.data && !repositories.isPending
+			? setupProgress({
+					state: state.data,
+					repositoryCount: repositories.data
+						? repositories.data.repositories.length
+						: null,
+					sessionsSkipped: prefs.sessionsSkipped,
+				})
+			: null;
+	// What this card takes up now; null while its answers are on their way.
+	const slot: SetupSlot | null =
+		// Signed out, or the answers cannot be read: no card is coming.
+		(session.isPending === false && !userId) || state.isError
+			? "none"
+			: !progress
+				? null
+				: progress.complete || computerReady
+					? "none"
+					: prefs?.hidden
+						? "bar"
+						: "card";
+	useEffect(() => {
+		if (slot) writeSetupSlot(slot);
+	}, [slot]);
 
 	function update(next: { hidden: boolean; sessionsSkipped: boolean }) {
 		setPrefs(next);
 		if (userId) writeSetupPrefs(window.localStorage, userId, next);
 	}
-	// Hiding folds the card into one line instead of losing it for good.
-	if (prefs.hidden)
+	function shown() {
+		if (!progress || !prefs || !state.data || slot === "none") return null;
+		// Hiding folds the card into one line instead of losing it for good.
+		if (prefs.hidden)
+			return (
+				<SetupChecklistBar
+					progress={progress}
+					onShow={() => update({ ...prefs, hidden: false })}
+				/>
+			);
 		return (
-			<SetupChecklistBar
+			<SetupChecklistView
 				progress={progress}
-				onShow={() => update({ ...prefs, hidden: false })}
+				state={state.data}
+				installationUrl={repositories.data?.installationUrl}
+				repositoriesLoading={repositories.isPending}
+				// Laid out in the desktop app only (setup-checklist.css).
+				onComputer={() => window.location.assign("/?settings=computer")}
+				open={open}
+				onToggle={(id) => setOpen((current) => (current === id ? null : id))}
+				onHide={() => update({ ...prefs, hidden: true })}
+				onModelDone={() => {
+					setOpen(null);
+					void state.refetch();
+				}}
+				onSessionsDone={() => {
+					setOpen(null);
+					update({ ...prefs, sessionsSkipped: true });
+				}}
 			/>
 		);
+	}
 	return (
-		<SetupChecklistView
-			progress={progress}
-			state={data}
-			installationUrl={repositories.data?.installationUrl}
-			repositoriesLoading={repositories.isPending}
-			onComputer={
-				desktop
-					? () => window.location.assign("/?settings=computer")
-					: undefined
-			}
-			open={open}
-			onToggle={(id) => setOpen((current) => (current === id ? null : id))}
-			onHide={() => update({ ...prefs, hidden: true })}
-			onModelDone={() => {
-				setOpen(null);
-				void state.refetch();
-			}}
-			onSessionsDone={() => {
-				setOpen(null);
-				update({ ...prefs, sessionsSkipped: true });
-			}}
-		/>
+		<>
+			<div className="setup-slot" data-slot="card" suppressHydrationWarning>
+				{slot === null ? <SetupStandIns /> : shown()}
+			</div>
+			{!hydrated ? (
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: SETUP_SLOT_SCRIPT }}
+					suppressHydrationWarning
+				/>
+			) : null}
+		</>
+	);
+}
+
+/**
+ * The card's place before its answers are in: the real card and the folded
+ * line, invisible, so the composer already sits where it will. The card's
+ * height does not depend on its state (see SetupChecklistView).
+ */
+function SetupStandIns() {
+	const state = { githubConnected: false, modelReady: false };
+	const progress = setupProgress({
+		state,
+		repositoryCount: null,
+		sessionsSkipped: false,
+	});
+	const nothing = () => undefined;
+	return (
+		<>
+			<div className="setup-standin" data-standin="card" aria-hidden inert>
+				<SetupChecklistView
+					progress={progress}
+					state={state}
+					installationUrl={undefined}
+					repositoriesLoading={false}
+					onComputer={nothing}
+					open={null}
+					onToggle={nothing}
+					onHide={nothing}
+					onModelDone={nothing}
+					onSessionsDone={nothing}
+				/>
+			</div>
+			<div className="setup-standin" data-standin="bar" aria-hidden inert>
+				<SetupChecklistBar progress={progress} onShow={nothing} />
+			</div>
+		</>
 	);
 }
 
@@ -237,11 +309,19 @@ export function SetupChecklistView({
 					>
 						Get set up
 					</h2>
-					<p className="mt-0.5 text-muted-foreground">
-						{progress.settled === 0
-							? "A few quick steps. You can type your request now."
-							: `${progress.total - progress.settled} to go.`}
-					</p>
+					<Notes
+						className="mt-0.5"
+						notes={[
+							{
+								text: "A few quick steps. You can type your request now.",
+								shown: progress.settled === 0,
+							},
+							{
+								text: `${progress.total - progress.settled} to go.`,
+								shown: progress.settled !== 0,
+							},
+						]}
+					/>
 				</div>
 				<Button
 					type="button"
@@ -267,7 +347,7 @@ export function SetupChecklistView({
 				/>
 			</div>
 			{onComputer ? (
-				<div className="mx-6 mt-3 flex items-center gap-4 rounded-xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-foreground/10">
+				<div className="setup-desktop-row mx-6 mt-3 items-center gap-4 rounded-xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-foreground/10">
 					<Laptop
 						aria-hidden="true"
 						size={17}
@@ -293,14 +373,21 @@ export function SetupChecklistView({
 						open === step.id &&
 						step.status !== "done" &&
 						step.status !== "skipped";
-					const note =
-						step.status === "done"
-							? step.id === "github"
-								? "Connected"
-								: "Ready"
-							: step.status === "skipped"
-								? "Skipped. Import any time from Settings."
-								: copy.blurb;
+					const notes = [
+						{
+							text: copy.blurb,
+							shown: step.status !== "done" && step.status !== "skipped",
+						},
+						step.id === "sessions"
+							? {
+									text: "Skipped. Import any time from Settings.",
+									shown: step.status === "skipped",
+								}
+							: {
+									text: step.id === "github" ? "Connected" : "Ready",
+									shown: step.status === "done",
+								},
+					];
 					return (
 						<li key={step.id}>
 							<div
@@ -319,41 +406,51 @@ export function SetupChecklistView({
 											</span>
 										) : null}
 									</p>
-									<p className="mt-0.5 text-muted-foreground">{note}</p>
+									<Notes className="mt-0.5" notes={notes} />
 								</div>
-								{step.optional &&
-								(step.status === "current" || step.status === "todo") ? (
-									<div className="flex items-center gap-1.5">
+								{/* The same width whatever the step's state, so its note wraps the same. */}
+								<div
+									className={cn(
+										"flex justify-end",
+										step.optional ? "min-w-[9.5rem]" : "min-w-[5rem]",
+									)}
+								>
+									{step.optional &&
+									(step.status === "current" || step.status === "todo") ? (
+										<div className="flex items-center gap-1.5">
+											<Button
+												type="button"
+												size="lg"
+												variant="ghost"
+												className="text-muted-foreground"
+												onClick={onSessionsDone}
+											>
+												Skip
+											</Button>
+											<Button
+												type="button"
+												size="lg"
+												variant="outline"
+												aria-expanded={expanded}
+												onClick={() => onToggle(step.id)}
+											>
+												{copy.action}
+											</Button>
+										</div>
+									) : step.status === "current" || step.status === "todo" ? (
 										<Button
 											type="button"
 											size="lg"
-											variant="ghost"
-											className="text-muted-foreground"
-											onClick={onSessionsDone}
-										>
-											Skip
-										</Button>
-										<Button
-											type="button"
-											size="lg"
-											variant="outline"
+											variant={
+												step.status === "current" ? "default" : "outline"
+											}
 											aria-expanded={expanded}
 											onClick={() => onToggle(step.id)}
 										>
 											{copy.action}
 										</Button>
-									</div>
-								) : step.status === "current" || step.status === "todo" ? (
-									<Button
-										type="button"
-										size="lg"
-										variant={step.status === "current" ? "default" : "outline"}
-										aria-expanded={expanded}
-										onClick={() => onToggle(step.id)}
-									>
-										{copy.action}
-									</Button>
-								) : null}
+									) : null}
+								</div>
 							</div>
 							{expanded ? (
 								<div className="px-6 pb-5 pl-[4.75rem]">
@@ -382,6 +479,33 @@ export function SetupChecklistView({
 				})}
 			</ol>
 		</section>
+	);
+}
+
+/**
+ * Lines of which one shows. All of them take the space, so the block is as
+ * tall as its longest whatever the step's state, and the card does not
+ * change height when a step is done.
+ */
+function Notes({
+	notes,
+	className,
+}: {
+	notes: readonly { readonly text: string; readonly shown: boolean }[];
+	className?: string;
+}) {
+	return (
+		<p className={cn("grid text-muted-foreground", className)}>
+			{notes.map((note) => (
+				<span
+					key={note.text}
+					className={cn("col-start-1 row-start-1", !note.shown && "invisible")}
+					aria-hidden={note.shown ? undefined : true}
+				>
+					{note.text}
+				</span>
+			))}
+		</p>
 	);
 }
 
