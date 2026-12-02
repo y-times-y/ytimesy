@@ -1,0 +1,19 @@
+/* The setup card's place is held from the first paint (setup-slot.ts): the
+   stand-ins are invisible and take the card's or the folded line's height.
+   The slot's data-slot says which one this device last needed. */
+.setup-standin {
+	visibility: hidden;
+	pointer-events: none;
+}
+.setup-slot[data-slot="none"] .setup-standin,
+.setup-slot[data-slot="card"] .setup-standin[data-standin="bar"],
+.setup-slot[data-slot="bar"] .setup-standin[data-standin="card"] {
+	display: none;
+}
+/* The desktop app's own row: laid out only under <html data-desktop>, set before the first paint. */
+.setup-desktop-row {
+	display: none;
+}
+html[data-desktop] .setup-desktop-row {
+	display: flex;
+}
