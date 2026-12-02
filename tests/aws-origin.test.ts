@@ -13,6 +13,7 @@ import {
 import {
 	ORIGIN_REQUIRED_VARIABLES,
 	originEnvironment,
+	pemWithNewlines,
 	plainValue,
 	staleParameters,
 } from "../scripts/origin-env";
@@ -239,6 +240,20 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 		expect(result.variables.get("GITHUB_PRIVATE_KEY")).toBe(
 			"-----BEGIN KEY-----\nabc\n-----END KEY-----",
 		);
+	});
+
+	it("gives pg a certificate with real line breaks even when the secret stores them as backslash-n", () => {
+		const real = "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----";
+		const oneLine =
+			"-----BEGIN CERTIFICATE-----\\nabc\\n-----END CERTIFICATE-----";
+		expect(pemWithNewlines(real)).toBe(real);
+		expect(pemWithNewlines(oneLine)).toBe(real);
+		const result = originEnvironment({
+			productionEnvFile: file,
+			supabaseCaCertificate: oneLine,
+			processEnv: overrides,
+		});
+		expect(result.variables.get("DATABASE_SSL_CA")).toBe(real);
 	});
 
 	it("refuses missing settings, a weak database URL and a value too large for SSM, naming no value", () => {
