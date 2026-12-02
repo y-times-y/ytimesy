@@ -6950,25 +6950,29 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
 	.inspector-toolbar {
 	padding-left: 128px;
 }
-/* The desktop app: the toggle shares the traffic lights' row (their centers
-   line up at 22px), and keyboard focus is a soft rounded fill, not a sharp box. */
-html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-toggle {
+/* The desktop app on macOS: the traffic lights, then the logo, with the
+   toggle at the end of the same row (the lights' center is 22px down). */
+html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-row {
 	position: absolute;
 	top: 0;
-	left: 80px;
-	-webkit-app-region: no-drag;
-}
-/* No wordmark beside the traffic lights: the toggle sits right after them and
-   the sidebar's content starts below. */
-html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-row {
-	height: 0;
+	left: 84px;
+	right: 6px;
+	height: 44px;
 	margin: 0;
+}
+html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-row .brand,
+html[data-desktop-platform="darwin"]
+	.project-sidebar
+	.sidebar-brand-row
+	.sidebar-brand-toggle {
+	-webkit-app-region: no-drag;
 }
 html[data-desktop-platform="darwin"]
 	.project-sidebar
 	.sidebar-brand-row
 	.brand {
-	display: none;
+	transform: scale(0.8);
+	transform-origin: left center;
 }
 html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 	outline: none;
