@@ -67,7 +67,8 @@ try {
 		throw new Error(`browser run failed: ${shot.stderr.slice(0, 400)}`);
 	const text: string = JSON.parse(shot.stdout).text;
 	const sent = text.indexOf(`exactly the word ${word}`);
-	const replied = sent >= 0 && text.indexOf(word, sent + 40) > sent;
+	// Only the assistant's reply is the word alone on a line (the title and the prompt are sentences).
+	const replied = text.split("\n").some((line) => line.trim() === word);
 	console.log(
 		replied
 			? `PASS: the chat answered (${word})`
