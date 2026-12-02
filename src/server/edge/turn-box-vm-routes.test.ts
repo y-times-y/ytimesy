@@ -35,6 +35,8 @@ async function vmEdge(
 		secretsFail?: boolean;
 		/** The VM cannot redact secrets itself (its probe finds no filter). */
 		noRedaction?: boolean;
+		/** The provider grants no identities (an EC2 machine): mint answers nothing. */
+		noGrant?: boolean;
 		/** Replaces the preparation: told when the VM runs, before its checkout. */
 		prepare?: (
 			hooks: { onRunning?: (vm: string) => void } | undefined,
@@ -104,6 +106,7 @@ async function vmEdge(
 				_user: string,
 				record: (id: string) => Promise<boolean>,
 			) => {
+				if (options.noGrant) return null;
 				const id = `identity-${state.minted.length + 1}`;
 				state.events.push(`mint ${_vm}`);
 				if (!(await record(id))) return null;
@@ -434,6 +437,23 @@ describe("vm/* endpoints", () => {
 		expect(refused.body).toEqual({ error: "lease-lost" });
 		expect(blind.state.handedOff).toEqual([TURN.id]);
 		expect(blind.state.minted).toEqual([]);
+	});
+
+	it("hands a turn on a machine that grants no identity (EC2) to its chat's object, which serves the tools; without a handoff it is a 503", async () => {
+		const ec2 = await vmEdge({ noGrant: true, handOff: true });
+		const handed = await ec2.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await ec2.grant(),
+		);
+		expect(handed.status).toBe(409);
+		expect(handed.body).toEqual({ error: "lease-lost" });
+		expect(ec2.state.handedOff).toEqual([TURN.id]);
+		const alone = await vmEdge({ noGrant: true });
+		const refused = await alone.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await alone.grant(),
+		);
+		expect(refused.status).toBe(503);
 	});
 
 	it("is refused by admission before the VM starts or an identity is minted", async () => {
