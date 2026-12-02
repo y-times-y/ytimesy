@@ -401,6 +401,7 @@ export function deviceApiTurnWorkspace(input: {
 			signal.throwIfAborted();
 			const placement = (await input.session.port("devicePlacement", {})) as {
 				folder: string | null;
+				adoptBranch?: string | null;
 			};
 			const folder = placement.folder;
 			if (!folder || !input.allowed(folder))
@@ -412,9 +413,22 @@ export function deviceApiTurnWorkspace(input: {
 				input.allowDefaultPush?.(folder) ? "1" : "0",
 			);
 			const directory = await helperCheckout(folder, owner, input.env);
-			const worktree = directory
-				? { directory }
-				: await ensureChatWorktree(folder, owner.id, input.env);
+			let worktree: { directory: string };
+			if (directory) worktree = { directory };
+			else if (placement.adoptBranch) {
+				// A chat that came from the cloud: its branch is fetched first.
+				worktree = await adoptCloudBranch(
+					folder,
+					owner.id,
+					placement.adoptBranch,
+					{
+						repository:
+							(await folderRepository(folder, input.env)) ?? undefined,
+					},
+					input.env,
+				);
+				await input.session.port("deviceAdopted", {});
+			} else worktree = await ensureChatWorktree(folder, owner.id, input.env);
 			return {
 				machines,
 				vm: localWorkspaceId(worktree.directory),

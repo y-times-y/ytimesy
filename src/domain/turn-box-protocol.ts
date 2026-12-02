@@ -486,6 +486,11 @@ export const boxPortArgs = {
 	 */
 	devicePlacement: z.object({}),
 	/**
+	 * The computer made the worktree of a chat that came from the cloud
+	 * (adoptCloudBranch): the edge stops telling it to fetch the branch.
+	 */
+	deviceAdopted: z.object({}),
+	/**
 	 * Several subscription accounts of one provider (subscription-accounts.ts):
 	 * the edge puts the chat's pinned or Auto's account in use before a turn
 	 * (`prepare`), or moves to the next one when the plan hit a limit

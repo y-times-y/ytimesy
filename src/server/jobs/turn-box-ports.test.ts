@@ -311,6 +311,7 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						"cloudProjectReport",
 						// A device's workspace asks it (device-turn-e2e.test.ts), not the box's ports.
 						"devicePlacement",
+						"deviceAdopted",
 						// A device's own chat's secrets: device-turn-e2e.test.ts.
 						"deviceProjectSecrets",
 						"deviceSaveSecret",
