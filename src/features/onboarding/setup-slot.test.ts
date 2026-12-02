@@ -25,9 +25,9 @@ function run(stored: string | null, storageThrows = false) {
 	return slot.dataset.slot;
 }
 
-it("holds the full card's place when this device has seen nothing", () => {
+it("holds the row's place when this device has seen nothing", () => {
 	expect(run(null)).toBeUndefined();
-	expect(run("card")).toBeUndefined();
+	expect(run("row")).toBeUndefined();
 	expect(run("garbage")).toBeUndefined();
 });
 
@@ -36,13 +36,13 @@ it("holds the folded line's place, or none, as this device last needed", () => {
 	expect(run("none")).toBe("none");
 });
 
-it("keeps the full card's place when storage is blocked", () => {
+it("keeps the row's place when storage is blocked", () => {
 	expect(run(null, true)).toBeUndefined();
 });
 
 it("the script and the component read a saved answer the same way", () => {
-	for (const saved of [null, "card", "bar", "none", "x"]) {
-		const fromScript = run(saved) ?? "card";
+	for (const saved of [null, "row", "bar", "none", "x"]) {
+		const fromScript = run(saved) ?? "row";
 		expect(fromScript).toBe(parseSetupSlot(saved));
 	}
 });

@@ -3,24 +3,24 @@
  * model, this browser's choices), and the new chat centers its content, so a
  * card that arrives late moves the composer. The card's place is therefore
  * held from the first paint: a hidden stand-in with the card's own height.
- * What this device saw last time says which stand-in (the full card, the
+ * What this device saw last time says which stand-in (the flat row, the
  * folded line, or none for an account that finished setup), and the inline
  * script below applies it before the first paint. No saved answer holds the
- * full card, as a new account needs it.
+ * row, as a new account needs it.
  */
-export type SetupSlot = "card" | "bar" | "none";
+export type SetupSlot = "row" | "bar" | "none";
 
 export const SETUP_SLOT_KEY = "ytimesy.setup.slot";
 
 export function parseSetupSlot(raw: string | null): SetupSlot {
-	return raw === "bar" || raw === "none" ? raw : "card";
+	return raw === "bar" || raw === "none" ? raw : "row";
 }
 
 export function writeSetupSlot(slot: SetupSlot) {
 	try {
 		window.localStorage.setItem(SETUP_SLOT_KEY, slot);
 	} catch {
-		// No storage: the next load holds the full card again.
+		// No storage: the next load holds the row again.
 	}
 }
 
@@ -36,7 +36,7 @@ export function showSetupSlot(key: string) {
 	try {
 		saved = window.localStorage.getItem(key);
 	} catch {
-		// No storage: the full card's place stays held.
+		// No storage: the row's place stays held.
 	}
 	if (saved === "bar" || saved === "none") slot.dataset.slot = saved;
 }
