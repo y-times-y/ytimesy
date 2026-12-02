@@ -19,6 +19,8 @@ const base = flag("--base", "https://ytimesy.com");
 const chats = Number(flag("--chats", "5"));
 const stagger = Number(flag("--stagger", "300"));
 const waitMs = Number(flag("--wait", "180000"));
+/** ms per keystroke; 0 pastes the whole prompt at once (no pre-warm lead time). */
+const typeDelay = Number(flag("--type-delay", "70"));
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
@@ -75,10 +77,17 @@ async function one(chat: number): Promise<Result> {
 		await page.waitForTimeout(4000);
 		await page.keyboard.press("Meta+Shift+O");
 		await page.waitForTimeout(2500);
+		// Typed at human speed: the app prepares the chat's machine when the draft starts.
+		const typingStart = Date.now();
 		await page
 			.getByLabel("Task description")
 			.first()
-			.fill(`Reply with exactly the word ${word} and nothing else.`);
+			.pressSequentially(
+				`Reply with exactly the word ${word} and nothing else.`,
+				{
+					delay: typeDelay,
+				},
+			);
 		const t0 = Date.now();
 		await page.keyboard.press("Enter");
 		const deadline = t0 + waitMs;
@@ -88,7 +97,12 @@ async function one(chat: number): Promise<Result> {
 			const sent = text.indexOf(`exactly the word ${word}`);
 			// Only the assistant's reply is the word alone on a line (the title and the prompt are sentences).
 			if (text.split("\n").some((line) => line.trim() === word))
-				return { chat, ok: true, replyMs: Date.now() - t0 };
+				return {
+					chat,
+					ok: true,
+					replyMs: Date.now() - t0,
+					fromFirstKeyMs: Date.now() - typingStart,
+				};
 			if (
 				/could not|failed|went wrong|API connection changed/i.test(
 					text.slice(sent >= 0 ? sent : 0),
