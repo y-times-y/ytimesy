@@ -222,6 +222,8 @@ export async function deviceTurnPorts(
 		loadModelConnection: (async (_userId: string, id: string) =>
 			connection(id)) as unknown as TurnPorts["loadModelConnection"],
 		variantOverride: DEVICE_VARIANT,
+		// Y² placed on this computer: what it starts and messages stays here.
+		ySquaredComputer: true,
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,

@@ -168,3 +168,25 @@ describe("chatPlaceToggleView", () => {
 		);
 	});
 });
+
+describe("the Super agent's toggle (Y² pushes nothing)", () => {
+	it("a Y² on a computer can come back to the cloud from any window", () => {
+		// The launcher passes the chat's own computer as "here" and allows the move.
+		const view = chatPlaceToggleView({
+			...base,
+			place: "device",
+			chatDeviceId: "a",
+			hereDeviceId: "a",
+			canPushFromHere: true,
+		});
+		expect(view).toMatchObject({ show: true, active: "device", cloud: {} });
+	});
+	it("a cloud Y² lists the project's folders on online computers", () => {
+		const view = chatPlaceToggleView({ ...base, place: "cloud" });
+		expect(view).toMatchObject({
+			show: true,
+			active: "cloud",
+			device: { targets: [{ deviceId: "a", folder: "/p/demo-app" }] },
+		});
+	});
+});

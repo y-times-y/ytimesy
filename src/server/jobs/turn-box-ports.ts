@@ -870,6 +870,7 @@ export function boxYSquaredToolDeps(
 			await dep("logDecisions", userId, projectId, [...rows]);
 		},
 		models: (userId, projectId) => dep("models", userId, projectId),
+		placeOf: (userId, sessionId) => dep("place", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
 		// A crew answers through the edge; one that is missing there answers null.
 		crew: () => crew,
