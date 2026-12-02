@@ -44,6 +44,18 @@ export function plainValue(raw: string): string {
 	return raw;
 }
 
+/**
+ * A certificate with real line breaks. The CA reaches this script as an account
+ * secret, and a secret stored on one line carries its line breaks as the two
+ * characters backslash-n: left as they are, pg cannot read the certificate and
+ * every connection fails with "self-signed certificate in certificate chain"
+ * (the origin's first web boot, 2026-12-02).
+ */
+export function pemWithNewlines(pem: string): string {
+	const text = pem.trim();
+	return text.includes("\n") ? text : text.replace(/\\n/g, "\n");
+}
+
 export type OriginEnvironment = {
 	/** NAME to value, in name order. */
 	readonly variables: ReadonlyMap<string, string>;
@@ -60,7 +72,10 @@ export function originEnvironment(input: {
 	for (const [name, raw] of parseProductionEnvSecret(input.productionEnvFile))
 		if (!NOT_FOR_THE_ORIGIN.test(name)) variables.set(name, plainValue(raw));
 	if (input.supabaseCaCertificate)
-		variables.set("DATABASE_SSL_CA", input.supabaseCaCertificate);
+		variables.set(
+			"DATABASE_SSL_CA",
+			pemWithNewlines(input.supabaseCaCertificate),
+		);
 	for (const [name, value] of Object.entries(input.processEnv)) {
 		if (!name.startsWith(ORIGIN_OVERRIDE_PREFIX) || !value) continue;
 		variables.set(name.slice(ORIGIN_OVERRIDE_PREFIX.length), value);
