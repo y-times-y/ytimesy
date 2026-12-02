@@ -19,6 +19,7 @@ export const CHANNELS = {
 	localWake: "ytimesy:local-wake",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
+	localAdoptBranch: "ytimesy:local-adopt-branch",
 	localRevealChat: "ytimesy:local-reveal-chat",
 	localListChatFiles: "ytimesy:local-list-chat-files",
 	localReadChatFile: "ytimesy:local-read-chat-file",
