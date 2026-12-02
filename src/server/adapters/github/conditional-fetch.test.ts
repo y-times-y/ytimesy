@@ -29,6 +29,15 @@ function github() {
 }
 
 describe("conditional GitHub reads", () => {
+	it("keeps the request URL on every answer (Octokit's pagination builds the next page from response.url)", async () => {
+		const upstream = github();
+		const fetcher = conditionalFetch(upstream.transport);
+		const url = "https://api.github.com/a?page=1";
+		const first = await fetcher(get(url));
+		expect(first.url).toBe(url);
+		const replayed = await fetcher(get(url));
+		expect(replayed.url).toBe(url);
+	});
 	it("revalidates with the ETag and turns a 304 into the kept 200", async () => {
 		const upstream = github();
 		const fetcher = conditionalFetch(upstream.transport);
