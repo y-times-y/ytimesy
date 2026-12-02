@@ -72,3 +72,14 @@ deploy and **before moving any traffic to a new path** (2026-12-02: boxes were p
 the AWS origin without one, and Claude turns failed). The composer is labelled
 "Task description"; the sidebar's "New chat in <project>" button is hidden behind the
 main pane in the headless viewport, so use the shortcut.
+
+## Load check
+
+`node --import tsx scripts/load-live.ts --chats 10 --stagger 1500` opens N chats at once as the
+test account (one browser, N pages, one real message each) and prints each chat's reply time, plus
+the start and end of the window so Worker CPU and requests for exactly that window can be read from
+Cloudflare (GraphQL `workersInvocationsAdaptive`). Real turns: a little model spend and one
+Freestyle VM per chat. Keep N small. Measured 2026-12-02 (Opus 5.5 API key, boxes via the Worker):
+1 chat 37-40 s to a one-word reply (VM prepare `granted` 9-151 s, median ~30 s, in the
+`box-vm-ensure` log line); 10 chats at once: 5 replied in 37-100 s, 5 had not in 240 s; web Worker
+about 6 CPU-s and 100 requests per open tab per 5 minutes.
