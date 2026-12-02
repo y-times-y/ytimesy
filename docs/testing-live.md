@@ -83,3 +83,11 @@ Freestyle VM per chat. Keep N small. Measured 2026-12-02 (Opus 5.5 API key, boxe
 1 chat 37-40 s to a one-word reply (VM prepare `granted` 9-151 s, median ~30 s, in the
 `box-vm-ensure` log line); 10 chats at once: 5 replied in 37-100 s, 5 had not in 240 s; web Worker
 about 6 CPU-s and 100 requests per open tab per 5 minutes.
+
+### Measured 2026-12-02, after fixing setup dispatch (#139) and with a project template
+
+- One fresh chat, one-word reply: 17-25 s with a template, 37-53 s without one (a project whose setup never ran).
+- Ten chats at once (one user, one project): all turns completed on the server (average 9 s each); pages saw the reply in 17-33 s. Pages that lost the race for the shared empty draft chat never showed theirs: a harness limit, not an app failure.
+- Web Worker per 10 open tabs per 5 minutes: about 1,110 requests and 61 CPU-seconds (about 74 CPU-s and 1,330 requests per tab-hour). Edge Worker: about 100 requests and 7 CPU-seconds.
+- Workers Paid includes about 1,000 CPU-s and 333,000 requests per day. 100 users at one tab-hour a day use about 7,400 CPU-s (7x over); at four hours, 29x over; overage is about $19 a month at four hours.
+- Known gaps: GPT models, the Claude subscription path and 100 distinct users were not measured (the test account has one API-key model).
