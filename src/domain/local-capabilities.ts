@@ -135,7 +135,7 @@ export type ComputerChoice = {
 	readonly here: boolean;
 	readonly disabled: boolean;
 	/** Why it cannot be picked, in a word or two. */
-	readonly note?: "offline" | "not set up";
+	readonly note?: "offline" | "not set up" | "remote starts off";
 	readonly folders: DeviceCapabilities["folders"];
 	readonly models: LocalModelOption[];
 };
@@ -146,6 +146,11 @@ export type ListedComputer = {
 	readonly name: string;
 	readonly online: boolean;
 	readonly capabilities: DeviceCapabilities | null;
+	/**
+	 * "Let my other devices start chats here": off means only the app on that
+	 * computer may start chats there. Absent (an older server) is not a refusal.
+	 */
+	readonly remoteStarts?: boolean;
 };
 
 /** The desktop app's own state, as far as the composer needs it. */
@@ -168,7 +173,7 @@ function byUsefulness(choices: ComputerChoice[]) {
 			? 0
 			: !choice.disabled
 				? 1
-				: choice.note === "not set up"
+				: choice.note === "not set up" || choice.note === "remote starts off"
 					? 2
 					: 3;
 	return choices.sort((a, b) => rank(a) - rank(b));
@@ -189,17 +194,23 @@ export function computerChoices(
 				: [];
 			const folders = device.capabilities?.folders ?? [];
 			const ready = folders.length > 0 && models.length > 0;
+			const here = device.id === hereDeviceId;
+			// Another client may not start chats on a computer that has not
+			// allowed it; the app on that computer always may.
+			const blocked = !here && device.remoteStarts === false;
 			return {
 				id: device.id,
 				name: device.name,
 				online: device.online,
-				here: device.id === hereDeviceId,
-				disabled: !device.online || !ready,
+				here,
+				disabled: !device.online || !ready || blocked,
 				...(!device.online
 					? { note: "offline" as const }
-					: !ready
-						? { note: "not set up" as const }
-						: {}),
+					: blocked
+						? { note: "remote starts off" as const }
+						: !ready
+							? { note: "not set up" as const }
+							: {}),
 				folders,
 				models,
 			};
@@ -284,7 +295,7 @@ export function unlessStalePairing<
 
 /** Why the app turned itself off, as Settings says it. */
 export const STALE_PAIRING_REASON =
-	"This computer is no longer in your account. Turn it on again.";
+	"This computer is no longer in your account.";
 
 /**
  * Whether the new-chat composer shows "Where it runs", and, in the desktop

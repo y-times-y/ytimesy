@@ -10,7 +10,11 @@ import {
 	gitInstallHelp,
 } from "#/domain/local-requirements";
 import { LocalComputerSetup } from "./local-computer-setup";
-import { localDevicesFn, removeLocalDeviceFn } from "./local-devices.fn";
+import {
+	localDevicesFn,
+	removeLocalDeviceFn,
+	setRemoteStartsFn,
+} from "./local-devices.fn";
 import { DEVICES_KEY, useUnpairWhenUnknown } from "./use-computers";
 import { useLocalChats } from "./use-local-chats";
 
@@ -48,7 +52,12 @@ export function LocalDevicesSettings() {
 					Local chats are not available for your account yet.
 				</p>
 			) : shown ? (
-				<LocalComputerSetup state={shown} />
+				<LocalComputerSetup
+					state={shown}
+					device={devices.data?.devices.find(
+						(device) => device.id === shown.deviceId,
+					)}
+				/>
 			) : (
 				<p className="settings-copy">Loading…</p>
 			)}
@@ -71,11 +80,19 @@ function PairedComputers({
 		readonly name: string;
 		readonly platform: string | null;
 		readonly online: boolean;
+		readonly remoteStarts?: boolean;
 	}[];
 	thisDeviceId: string | null;
 }) {
 	const queryClient = useQueryClient();
 	const remove = useServerFn(removeLocalDeviceFn);
+	const setRemoteStarts = useServerFn(setRemoteStartsFn);
+	// Turning it off works from anywhere; turning it on only in the app on that computer.
+	const turningOff = useMutation({
+		mutationFn: (deviceId: string) =>
+			setRemoteStarts({ data: { deviceId, allowed: false } }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
+	});
 	const removing = useMutation({
 		mutationFn: async (deviceId: string) => {
 			await remove({ data: { deviceId } });
@@ -100,10 +117,33 @@ function PairedComputers({
 								</span>
 								<span className="settings-row-meta">
 									{device.online ? "Online" : "Offline"}
+									{" · "}
+									<span
+										title={
+											device.remoteStarts
+												? "Your other devices can start chats here. They can run code on this computer."
+												: "Only the app on this computer starts chats here. Turn it on in ytimesy on that computer."
+										}
+									>
+										{device.remoteStarts
+											? "Remote starts on"
+											: "Remote starts off"}
+									</span>
 								</span>
 							</div>
 						</div>
 						<div className="settings-row-actions">
+							{device.remoteStarts ? (
+								<button
+									type="button"
+									className="settings-secondary"
+									disabled={turningOff.isPending}
+									title="Stops your other devices from starting chats on this computer."
+									onClick={() => turningOff.mutate(device.id)}
+								>
+									Turn off remote starts
+								</button>
+							) : null}
 							<button
 								type="button"
 								className="settings-danger"

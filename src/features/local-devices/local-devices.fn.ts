@@ -14,6 +14,7 @@ import {
 	pairLocalDevice,
 	removeLocalDevice,
 	renewLocalDevice,
+	setRemoteStarts,
 	ySquaredDefaultComputer,
 } from "#/server/services/local-devices";
 
@@ -72,6 +73,26 @@ export const removeLocalDeviceFn = createServerFn({ method: "POST" })
 		requireSameOrigin(getRequest());
 		const user = await requireUser(getRequest().headers);
 		return { removed: await removeLocalDevice(user.id, data.deviceId) };
+	});
+
+/**
+ * "Let my other devices start chats here". Turning it on works only from the
+ * desktop app on that computer (the server checks its device identity).
+ */
+export const setRemoteStartsFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z.object({ deviceId: z.uuid(), allowed: z.boolean() }).strict().parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		return {
+			updated: await setRemoteStarts(
+				user.id,
+				data.deviceId,
+				data.allowed,
+			).catch(readable),
+		};
 	});
 
 /** Where a chat runs: the cloud, or a computer and a folder on it. */

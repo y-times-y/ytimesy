@@ -34,6 +34,8 @@ it("keeps the identity and keys sealed on disk and out of the page's state", () 
 	expect(state).toEqual({
 		paired: true,
 		deviceId: DEVICE,
+		lastDeviceId: DEVICE,
+		autoPair: true,
 		expiresAt: 123,
 		runner: "running",
 		running: 1,

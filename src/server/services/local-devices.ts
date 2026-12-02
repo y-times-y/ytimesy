@@ -1,9 +1,12 @@
+import { COMPUTER_TURNED_OFF, COMPUTER_UNKNOWN } from "#/domain/auto-pair";
 import { localChatBranch } from "#/domain/local-route";
+import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
 import {
 	issueDeviceIdentity,
 	verifyDeviceIdentity,
 } from "#/domain/turn-box-grant";
 import { localDevicesEnabledFor } from "#/domain/turn-executor";
+import { callerDeviceId } from "../adapters/caller-device";
 import {
 	archiveComputerYSquared,
 	chatPlacement,
@@ -13,13 +16,16 @@ import {
 	LocalDeviceLimit,
 	listLocalDevices,
 	localDeviceActive,
+	localDeviceRevoked,
 	MoveToDeviceRefused,
 	moveChatToDevice,
 	placeChatInCloud,
 	placeYSquaredOnComputer,
 	revokeLocalDevice,
+	setDeviceRemoteStarts,
 	YSquaredPlaceRefused,
 } from "../adapters/local-devices";
+import { assertRemotePlacementAllowed } from "../adapters/remote-start-check";
 
 /**
  * A user's computers running local chats (docs/local-execution.md): pairing
@@ -104,10 +110,13 @@ export async function pairLocalDevice(
 export async function renewLocalDevice(userId: string, deviceId: string) {
 	assertEnabled(userId);
 	const keys = signingKeys();
-	if (!(await localDeviceActive(userId, deviceId)))
-		throw new LocalDevicesUnavailable(
-			"This computer was removed from your account. Pair it again.",
-		);
+	if (!(await localDeviceActive(userId, deviceId))) {
+		// A computer its owner turned off or removed is never brought back
+		// silently: the app shows this and waits for Settings.
+		if (await localDeviceRevoked(userId, deviceId))
+			throw new LocalDevicesUnavailable(COMPUTER_TURNED_OFF);
+		throw new LocalDevicesUnavailable(COMPUTER_UNKNOWN);
+	}
 	const identity = await issueDeviceIdentity(keys.privateKey, {
 		userId,
 		deviceId,
@@ -135,8 +144,32 @@ export async function localDevicesView(userId: string, now = Date.now()) {
 			running: device.running,
 			/** What it offers (ids and folder paths); null until its app reports. */
 			capabilities: device.capabilities,
+			/** "Let my other devices start chats here" (off by default). */
+			remoteStarts: device.remote_starts,
 		})),
 	};
+}
+
+/**
+ * Turns "Let my other devices start chats here" on or off. Turning it ON is
+ * accepted only from the desktop app on that same computer (its device
+ * identity on the request): a browser, a phone or another computer cannot
+ * grant itself the right to run code there. Turning it OFF works from anywhere.
+ */
+export async function setRemoteStarts(
+	userId: string,
+	deviceId: string,
+	allowed: boolean,
+) {
+	assertEnabled(userId);
+	if (allowed) {
+		const caller = await callerDeviceId(userId);
+		if (caller !== deviceId)
+			throw new LocalDevicesUnavailable(
+				"Turn this on in ytimesy on that computer.",
+			);
+	}
+	return setDeviceRemoteStarts(userId, deviceId, allowed);
 }
 
 export function removeLocalDevice(userId: string, deviceId: string) {
@@ -181,6 +214,14 @@ export async function moveChatToComputer(
 	},
 ) {
 	assertEnabled(userId);
+	// A move from another device makes this computer run the chat (remote-starts.ts).
+	await assertRemotePlacementAllowed(userId, input.deviceId).catch(
+		(error: unknown) => {
+			throw new LocalDevicesUnavailable(
+				error instanceof Error ? error.message : REMOTE_STARTS_REFUSAL,
+			);
+		},
+	);
 	try {
 		return await moveChatToDevice({ userId, sessionId, ...input });
 	} catch (error) {
@@ -207,6 +248,14 @@ export async function moveYSquaredToComputer(
 	},
 ) {
 	assertEnabled(userId);
+	// Placing the Super agent from another device is a remote start too.
+	await assertRemotePlacementAllowed(userId, input.deviceId).catch(
+		(error: unknown) => {
+			throw new LocalDevicesUnavailable(
+				error instanceof Error ? error.message : REMOTE_STARTS_REFUSAL,
+			);
+		},
+	);
 	try {
 		return {
 			id: await placeYSquaredOnComputer({ userId, projectId, ...input }),

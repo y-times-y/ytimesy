@@ -169,6 +169,18 @@ export type LocalLoginSource = "codex-cli" | "xai-env";
 export type LocalChatsState = {
 	readonly paired: boolean;
 	readonly deviceId: string | null;
+	/**
+	 * The computer this app was last paired as (kept after an unpair that was
+	 * not the person's choice, so it is renewed rather than added again).
+	 * Absent in older apps.
+	 */
+	readonly lastDeviceId?: string | null;
+	/**
+	 * False once the person turned this computer off: the page does not pair
+	 * it by itself until they turn it on. Absent in older apps, which have
+	 * no automatic pairing.
+	 */
+	readonly autoPair?: boolean;
 	/** When the identity must be renewed by (ms); null when not paired. */
 	readonly expiresAt: number | null;
 	readonly runner: "off" | "running" | "refused";
@@ -234,8 +246,18 @@ export type LocalChatsState = {
 export interface LocalChatsBridge {
 	status(): Promise<LocalChatsState>;
 	pair(pairing: DevicePairing): Promise<LocalChatsState>;
-	/** Forgets this computer's pairing; the reason, if any, is what Settings then says. */
+	/**
+	 * Forgets this computer's pairing for a reason that is not the person's
+	 * choice (the page pairs it again by itself); the reason, if any, is what
+	 * Settings then says.
+	 */
 	unpair(reason?: string): Promise<LocalChatsState>;
+	/**
+	 * The person's choice (Settings > This computer > Turn off, or a computer
+	 * they removed): unpaired and remembered, so nothing pairs it again until
+	 * `pair` is called by their "Turn on". Absent in older apps.
+	 */
+	turnOff?(reason?: string): Promise<LocalChatsState>;
 	/** Saves (or with null removes) a provider's key in the OS keychain. */
 	setModelKey(
 		provider: LocalProvider,
