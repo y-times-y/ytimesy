@@ -119,9 +119,12 @@ async function one(chat: number): Promise<Result> {
 					replyMs: Date.now() - t0,
 					fromFirstKeyMs: Date.now() - typingStart,
 				};
+			// Only after this chat's own prompt is on the page: before that, the sidebar's
+			// older failed chats would count as this chat's failure.
 			if (
+				sent >= 0 &&
 				/could not|failed|went wrong|API connection changed/i.test(
-					text.slice(sent >= 0 ? sent : 0),
+					text.slice(sent + 1),
 				)
 			)
 				return { chat, ok: false, replyMs: null, note: "error text on page" };
