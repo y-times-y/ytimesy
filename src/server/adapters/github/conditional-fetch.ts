@@ -52,13 +52,25 @@ export function conditionalFetch(transport: typeof fetch) {
 		bytes += entry.body.length;
 		stats.stored += 1;
 	};
-	const replay = (entry: Kept) =>
-		new Response(entry.body, {
-			status: 200,
-			headers: new Headers(
-				entry.headers.map(([name, value]) => [name, value] as [string, string]),
-			),
-		});
+	/**
+	 * A Response made here has an empty `url`, and Octokit's pagination builds
+	 * the next page from `new URL(response.url)`: every paginated read failed
+	 * with "Invalid URL" from 2026-11-30 (#118). Carry the request's URL over.
+	 */
+	const withUrl = (response: Response, url: string) =>
+		Object.defineProperty(response, "url", { value: url });
+	const replay = (entry: Kept, url: string) =>
+		withUrl(
+			new Response(entry.body, {
+				status: 200,
+				headers: new Headers(
+					entry.headers.map(
+						([name, value]) => [name, value] as [string, string],
+					),
+				),
+			}),
+			url,
+		);
 	const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const request = new Request(input as RequestInfo, init);
 		const authorization = request.headers.get("authorization");
@@ -80,7 +92,7 @@ export function conditionalFetch(transport: typeof fetch) {
 			// Most recently used last, so the oldest is dropped first.
 			kept.delete(key);
 			kept.set(key, known);
-			return replay(known);
+			return replay(known, request.url);
 		}
 		const etag = response.headers.get("etag");
 		if (response.status === 200 && etag) {
@@ -94,11 +106,14 @@ export function conditionalFetch(transport: typeof fetch) {
 							name !== "content-length" && name !== "content-encoding",
 					),
 				});
-			return new Response(body, {
-				status: response.status,
-				statusText: response.statusText,
-				headers: response.headers,
-			});
+			return withUrl(
+				new Response(body, {
+					status: response.status,
+					statusText: response.statusText,
+					headers: response.headers,
+				}),
+				request.url,
+			);
 		}
 		if (known) forget(key);
 		return response;

@@ -5,7 +5,7 @@
 # instance role reads its tunnel token, its environment and the pointer to the
 # current release from SSM Parameter Store, and the release tarball from S3
 # (docs/aws-origin-runbook.md). Installed here:
-#   - Node 22 (pinned, checksum verified) and pnpm (corepack, pinned)
+#   - Node 22 (pinned, checksum verified) and pnpm (npm, pinned)
 #   - AWS CLI v2 and cloudflared (Cloudflare's signed apt repository)
 #   - ytimesy-origin-edge (src/server/origin/main.ts) and ytimesy-origin-web
 #     (.output/server/index.mjs), systemd units on 127.0.0.1 only
@@ -37,8 +37,11 @@ curl -fsSL -o "/tmp/$node_archive" "https://nodejs.org/dist/v${NODE_VERSION}/$no
 curl -fsSL -o /tmp/node-SHASUMS256.txt "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt"
 (cd /tmp && grep " $node_archive\$" node-SHASUMS256.txt | sha256sum -c -)
 tar -xJf "/tmp/$node_archive" -C /usr/local --strip-components=1
-corepack enable
-corepack prepare "pnpm@${PNPM_VERSION}" --activate
+# pnpm, pinned, from the npm registry. Not corepack: Node 22.11's corepack cannot verify
+# pnpm against the registry's rotated signing keys ("Cannot find matching keyid"), which
+# stopped the first boot of this server on 2026-12-01.
+npm install -g "pnpm@${PNPM_VERSION}"
+pnpm --version
 
 # AWS CLI v2 (reads SSM and S3 with the instance role).
 curl -fsSL -o /tmp/awscli.zip https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip
@@ -220,7 +223,9 @@ Wants=network-online.target
 [Service]
 DynamicUser=yes
 ExecStartPre=+/usr/local/sbin/ytimesy-origin-tunnel-env
-EnvironmentFile=/run/ytimesy-cloudflared.env
+# Optional ("-"): systemd reads it before the pre-start step that writes it exists on a fresh
+# boot, and a missing file otherwise fails the unit before that step can run.
+EnvironmentFile=-/run/ytimesy-cloudflared.env
 ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
 Restart=always
 RestartSec=5
