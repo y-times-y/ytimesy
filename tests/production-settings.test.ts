@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { retentionTouchParams } from "#/server/adapters/freestyle/workspace-retention";
 import {
@@ -282,7 +282,7 @@ it("forwards no local chat setting when none is set (the feature stays off)", ()
 	expect(
 		localChatSettings({
 			YTIMESY_LOCAL_DEVICES: "  ",
-			TURN_BOX_EDGE_PUBLIC_KEY: "",
+			YTIMESY_DEVICE_EDGE_URL: "",
 		}),
 	).toEqual({});
 });
@@ -296,7 +296,7 @@ it("forwards YTIMESY_LOCAL_DEVICES as '*' or a user list, trimmed", () => {
 	).toEqual({ YTIMESY_LOCAL_DEVICES: "user-a,user-b" });
 });
 
-it("forwards the box keys and the device edge URL only when given", () => {
+it("forwards the device edge URL only when given, and never the box keys (main's list carries those)", () => {
 	expect(
 		localChatSettings({
 			YTIMESY_LOCAL_DEVICES: "*",
@@ -304,31 +304,41 @@ it("forwards the box keys and the device edge URL only when given", () => {
 			TURN_BOX_EDGE_PUBLIC_KEY: "pub",
 			UNRELATED: "x",
 		}),
-	).toEqual({
-		YTIMESY_LOCAL_DEVICES: "*",
-		TURN_BOX_EDGE_PRIVATE_KEY: "priv",
-		TURN_BOX_EDGE_PUBLIC_KEY: "pub",
-	});
+	).toEqual({ YTIMESY_LOCAL_DEVICES: "*" });
 	expect(
 		localChatSettings({ YTIMESY_DEVICE_EDGE_URL: "https://edge.ytimesy.com" }),
 	).toEqual({ YTIMESY_DEVICE_EDGE_URL: "https://edge.ytimesy.com" });
 });
 
-it("carries the local chat secrets only in the deploy's secrets upload, never vars", () => {
+it("gives both Workers the box key pair once, as secrets, and never as a var", () => {
 	const env = {
 		YTIMESY_LOCAL_DEVICES: "*",
 		TURN_BOX_EDGE_PRIVATE_KEY: "priv",
 		TURN_BOX_EDGE_PUBLIC_KEY: "pub",
 	};
+	// Each name has exactly one forwarding path into the secrets object.
+	const forwarded = PROJECT_FORWARDED_SETTINGS as readonly string[];
+	const local = Object.keys(localChatSettings(env));
+	expect(local).toEqual(["YTIMESY_LOCAL_DEVICES"]);
+	for (const name of local) expect(forwarded).not.toContain(name);
+	expect(forwarded).toContain("TURN_BOX_EDGE_PRIVATE_KEY");
+	expect(forwarded).toContain("TURN_BOX_EDGE_PUBLIC_KEY");
 	const runtime = productionRuntimeSettings(env);
-	for (const name of Object.keys(env)) {
-		expect(runtime).not.toHaveProperty(name);
-		expect(PROJECT_FORWARDED_SETTINGS as readonly string[]).not.toContain(name);
-	}
+	expect(runtime.TURN_BOX_EDGE_PRIVATE_KEY).toBe("priv");
+	expect(runtime).not.toHaveProperty("YTIMESY_LOCAL_DEVICES");
+	// Both feed `secrets`, which becomes the edge and (minus wrangler vars) the
+	// web secrets files; no wrangler config declares either key as a var.
 	const deploy = readFileSync("scripts/deploy-production.ts", "utf8");
+	expect(deploy).toContain(
+		"Object.assign(secrets, productionRuntimeSettings(process.env))",
+	);
 	expect(deploy).toContain(
 		"Object.assign(secrets, localChatSettings(process.env))",
 	);
+	for (const file of ["wrangler.edge-executor.jsonc", "wrangler.web.jsonc"]) {
+		if (existsSync(file))
+			expect(readFileSync(file, "utf8")).not.toContain("TURN_BOX_EDGE_");
+	}
 });
 
 it("keeps boxes on the Worker unless an origin URL is given", () => {
