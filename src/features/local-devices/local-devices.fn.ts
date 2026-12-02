@@ -8,6 +8,7 @@ import {
 	LocalDevicesUnavailable,
 	localDevicesView,
 	moveChatToCloud,
+	moveChatToComputer,
 	pairLocalDevice,
 	removeLocalDevice,
 	renewLocalDevice,
@@ -99,4 +100,28 @@ export const moveChatToCloudFn = createServerFn({ method: "POST" })
 		requireSameOrigin(getRequest());
 		const user = await requireUser(getRequest().headers);
 		return moveChatToCloud(user.id, data.sessionId, data.branch);
+	});
+
+/**
+ * A cloud chat continues on one of the user's computers, in a folder of the
+ * chat's repository. The computer fetches the chat's branch and makes its
+ * worktree (the app first, here, or its runner before the first turn).
+ */
+export const moveChatToComputerFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z
+			.object({
+				sessionId: z.uuid(),
+				deviceId: z.uuid(),
+				folder: z.string().min(1).max(1024),
+				adopted: z.boolean().optional(),
+			})
+			.strict()
+			.parse(data),
+	)
+	.handler(async ({ data }) => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		const { sessionId, ...rest } = data;
+		return moveChatToComputer(user.id, sessionId, rest).catch(readable);
 	});
