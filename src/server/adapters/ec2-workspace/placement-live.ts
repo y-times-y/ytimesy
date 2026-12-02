@@ -32,6 +32,8 @@ type PlacementSettings = {
 	readonly BETTER_AUTH_SECRET?: string;
 	readonly YTIMESY_EC2_HOST_HOURLY_USD?: string;
 	readonly YTIMESY_EC2_SLOTS_PER_HOST?: string;
+	readonly YTIMESY_EC2_DAILY_BUDGET_USD?: string;
+	readonly YTIMESY_EC2_FIRST?: string;
 };
 
 const DEFAULT_HOST_HOURLY_USD = WORKSPACE_OVERFLOW.ec2HostHourlyUsd;
@@ -111,6 +113,10 @@ export function ec2SessionMachinePlacement(
 		slotsPerHost: positiveNumber(
 			env.YTIMESY_EC2_SLOTS_PER_HOST,
 			DEFAULT_SLOTS_PER_HOST,
+		),
+		dailyBudgetUsd: positiveNumber(
+			env.YTIMESY_EC2_DAILY_BUDGET_USD,
+			WORKSPACE_OVERFLOW.ec2DailyBudgetUsd,
 		),
 	};
 	return (session) =>
