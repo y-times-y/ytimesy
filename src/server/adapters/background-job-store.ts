@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BackgroundJob } from "../../domain/background-job";
 import { database } from "./database";
+import { retryDroppedConnection } from "./dropped-connection-retry";
 
 export type JobState = "queued" | "running" | "done" | "failed";
 
@@ -31,12 +32,16 @@ export async function insertJob(
 	job: BackgroundJob,
 	now: Date = new Date(),
 ): Promise<{ state: JobState; created: boolean }> {
-	const inserted = await database().query<{ state: JobState }>(
-		`insert into background_job (id, kind, payload, run_at, created_at, updated_at)
+	// Idempotent by id, so a connection dropped mid-statement is safe to repeat
+	// (under load a chat object's turn failed here on one dropped connection).
+	const inserted = await retryDroppedConnection(() =>
+		database().query<{ state: JobState }>(
+			`insert into background_job (id, kind, payload, run_at, created_at, updated_at)
 		 values ($1, $2, $3::jsonb, $4, $4, $4)
 		 on conflict (id) do nothing
 		 returning state`,
-		[job.id, job.kind, JSON.stringify(job), now],
+			[job.id, job.kind, JSON.stringify(job), now],
+		),
 	);
 	if (inserted.rows[0]) return { state: inserted.rows[0].state, created: true };
 	const existing = await database().query<{ state: JobState }>(
