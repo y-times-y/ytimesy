@@ -76,6 +76,7 @@ function render(kind: "computer" | "cloud") {
 				onSend={() => undefined}
 				onConnect={() => {}}
 				onStop={() => {}}
+				onOpenInspector={() => {}}
 				projects={[]}
 				selectedProject={undefined}
 				onSelectProject={() => {}}
