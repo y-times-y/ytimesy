@@ -78,6 +78,21 @@ committed the writer's work) stays, so a writer resumed later gets its
 worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
 (`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
 
+**Choosing a helper's model.** With harness variant `subagentModel=on` (the
+product; off for every eval and benchmark arm) the lead's `agent` tool takes an
+optional `model` and `reasoning`, and `agent_models` lists the choices (one line
+each: id, cost class, reasoning levels; nothing is added to the prompt until the
+lead calls it). An explicit choice overrides `roleModels` for that child only;
+omitting both changes nothing. A lead on a computer chooses only from that
+computer's own models (the `deviceModels` port answers from the capabilities
+the computer reported); a cloud lead never gets a `local/` model, and the tool
+filters by the lead's own model even if a list says otherwise. The enqueue gate
+(`localTurnExecutor`) still refuses any other pairing, and the child stays on
+the computer. A reasoning level the model lacks falls back to its default with a
+`modelNotice`; an unknown or unusable model is refused. The usage-window check
+and failover rules apply as for any child. Not offered: the Claude plan's
+models, a checker, the persistent fusion writer.
+
 **Y² and local chats.** A cloud Y² is a cloud chat on a cloud model. It sees a
 local chat (on a computer now, or once ran a turn there) as title and state
 only, and a cloud thread cannot read a local thread's reply (`localChatIds`,

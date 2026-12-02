@@ -78,6 +78,24 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 		expect(w.calls[2]?.args).toEqual([CHILD, { now: true }]);
 	});
 
+	it("lists model choices for the turn's own project only, and never to a computer's turn", async () => {
+		const w = world();
+		await w.call("modelChoices", ["u1", "p1", "ignored"]);
+		expect(w.calls.at(-1)).toEqual({
+			dep: "modelChoices",
+			args: ["u1", "p1", ""],
+		});
+		await refused(w.call("modelChoices", ["u2", "p1", ""]));
+		await refused(w.call("modelChoices", ["u1", "other-project", ""]));
+		const onComputer = { ...turn, executor: "device" } as ApiTurn;
+		await refused(
+			subagentPort(onComputer, "modelChoices", ["u1", "p1", ""], {
+				run: {} as never,
+				family,
+			}),
+		);
+	});
+
 	it("refuses another user and a chat outside the turn's family", async () => {
 		const w = world();
 		await refused(w.call("tree", ["u2", ROOT]));

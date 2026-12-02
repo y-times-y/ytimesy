@@ -5,6 +5,7 @@ import {
 	leanToolRole,
 } from "#/domain/harness-model-profile";
 import { AGENT_SEND_TOOL, AGENT_TOOL } from "#/domain/subagent";
+import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { withOutputCap } from "./tool-output-cap";
 
 /**
@@ -208,7 +209,11 @@ export function thinLeadTools(tools: ToolSet): ToolSet {
 		const role = leanToolRole(name);
 		if (role === "command") own[name] = inspection(name, definition);
 		else if (role === "read") own[name] = definition;
-		else if (name === AGENT_TOOL || name === AGENT_SEND_TOOL)
+		else if (
+			name === AGENT_TOOL ||
+			name === AGENT_SEND_TOOL ||
+			name === SUBAGENT_MODELS_TOOL
+		)
 			agents[name] = definition;
 		else if (KEPT.has(name)) own[name] = definition;
 	}
