@@ -148,7 +148,6 @@ import {
 	chatPlacementKey,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
-import { ySquaredDefaultComputerFn } from "#/features/local-devices/local-devices.fn";
 import { LocalFolderChip } from "#/features/local-devices/local-folder-chip";
 import {
 	useComputers,
@@ -296,7 +295,6 @@ export function SessionLauncher({
 	onOpenSettings,
 	setupPlaceholder,
 	branchless = false,
-	onOpenChat,
 	emptyState,
 	mentionThreads = NO_MENTION_THREADS,
 }: {
@@ -309,8 +307,6 @@ export function SessionLauncher({
 	mentionThreads?: readonly MentionThread[];
 	/** A chat without a branch of its own (Y²): no branch pill or picker. */
 	branchless?: boolean;
-	/** Opens another chat (Y² moved back to the cloud is a new chat). */
-	onOpenChat?: (id: string) => void;
 	/**
 	 * Drawn instead of the transcript while the chat has no messages; `send`
 	 * sends a message the way the message box does.
@@ -580,18 +576,6 @@ export function SessionLauncher({
 		[computersQuery.data, here],
 	);
 	const [placePick, setPlacePick] = useState<string | null>(null);
-	// Y² starts on the computer the person last used for this project's chats.
-	const readYDefault = useServerFn(ySquaredDefaultComputerFn);
-	const ySquaredDefault = useQuery({
-		queryKey: ["y-squared-default-computer", selectedProject?.id ?? null],
-		queryFn: () =>
-			readYDefault({ data: { projectId: selectedProject?.id ?? "" } }),
-		enabled:
-			branchless &&
-			Boolean(selectedProject?.id) &&
-			computersQuery.data?.enabled === true,
-		staleTime: 60_000,
-	});
 	const chatDeviceId =
 		placement.data?.place === "device" ? placement.data.deviceId : null;
 	// The computer whose models and folders the composer offers: the one
@@ -609,10 +593,7 @@ export function SessionLauncher({
 		sideOnComputer && parentPlace?.place === "device"
 			? parentPlace.deviceId
 			: newChat
-				? (placePick ??
-					(branchless ? ySquaredDefault.data?.deviceId : undefined) ??
-					here?.deviceId ??
-					null)
+				? (placePick ?? here?.deviceId ?? null)
 				: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
 	const target = localChatsOff
 		? undefined
@@ -1972,24 +1953,6 @@ export function SessionLauncher({
 						repository={selectedProject?.fullName ?? null}
 						busy={busy || turnStatus === "running"}
 						cloudBranch={session.selectedBranch ?? null}
-						{...(branchless && selectedProject
-							? {
-									ySquared: {
-										projectId: selectedProject.id,
-										modelFor: (deviceId: string) => {
-											const computer = computers.find((c) => c.id === deviceId);
-											const last = lastModelByHarness.api;
-											return (
-												(last &&
-												computer?.models.some((model) => model.id === last)
-													? last
-													: computer?.models[0]?.id) ?? ""
-											);
-										},
-										onReplaced: (id: string) => onOpenChat?.(id),
-									},
-								}
-							: {})}
 						// After a move to a computer the composer holds that computer's
 						// model: the one last used there when it is offered, else its
 						// first (as a new chat does).

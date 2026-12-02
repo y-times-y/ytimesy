@@ -51,12 +51,19 @@ export const SUPER_AGENT_NAME = "Super agent";
 export function openChatIsSuperAgent(input: {
 	readonly activeChat?: { readonly role?: string } | undefined;
 	readonly activeSessionId?: string | null | undefined;
-	readonly project?: { readonly ySquaredId?: string | null } | undefined;
+	readonly project?:
+		| {
+				readonly ySquaredId?: string | null;
+				readonly ySquaredIds?: readonly string[] | null;
+		  }
+		| undefined;
 }): boolean {
 	if (input.activeChat) return input.activeChat.role === "y2";
+	const id = input.activeSessionId;
 	return Boolean(
-		input.activeSessionId &&
-			input.project?.ySquaredId === input.activeSessionId,
+		id &&
+			(input.project?.ySquaredId === id ||
+				input.project?.ySquaredIds?.includes(id)),
 	);
 }
 
