@@ -33,24 +33,31 @@ export function LocalDevicesSettings() {
 	// "Ready" must not outlive the server's record of this computer.
 	useUnpairWhenUnknown(local, devices.data);
 	const shown = unlessStalePairing(local, devices.data);
+	const unavailable = !bridge?.local ? (
+		<p className="settings-copy">
+			Open ytimesy in the desktop app to run chats on this computer.
+		</p>
+	) : devices.data && !devices.data.enabled ? (
+		<p className="settings-copy">
+			Local chats are not available for your account yet.
+		</p>
+	) : shown ? null : (
+		<p className="settings-copy">Loading…</p>
+	);
 	return (
-		<section className="settings-section">
-			<header className="settings-section-head">
-				<div>
-					<h3>This computer</h3>
-					<p title="The model is reached from this computer with your own key, in a folder you pick. Your chats and history stay in your account.">
-						Run chats on your computer, in your own folders.
-					</p>
-				</div>
-			</header>
-			{!bridge?.local ? (
-				<p className="settings-copy">
-					Open ytimesy in the desktop app to run chats on this computer.
-				</p>
-			) : devices.data && !devices.data.enabled ? (
-				<p className="settings-copy">
-					Local chats are not available for your account yet.
-				</p>
+		<>
+			{unavailable ? (
+				<section className="settings-section">
+					<header className="settings-section-head">
+						<div>
+							<h3>This computer</h3>
+							<p title="The model is reached from this computer with your own key, in a folder you pick. Your chats and history stay in your account.">
+								Run chats on your computer, in your own folders.
+							</p>
+						</div>
+					</header>
+					{unavailable}
+				</section>
 			) : shown ? (
 				<LocalComputerSetup
 					state={shown}
@@ -58,16 +65,14 @@ export function LocalDevicesSettings() {
 						(device) => device.id === shown.deviceId,
 					)}
 				/>
-			) : (
-				<p className="settings-copy">Loading…</p>
-			)}
+			) : null}
 			{devices.data?.enabled && devices.data.devices.length > 0 ? (
 				<PairedComputers
 					devices={devices.data.devices}
 					thisDeviceId={local?.deviceId ?? null}
 				/>
 			) : null}
-		</section>
+		</>
 	);
 }
 

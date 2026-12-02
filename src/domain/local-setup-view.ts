@@ -1,6 +1,5 @@
 /**
- * Settings › This computer as the same cards the cloud's model step shows:
- * one card per way to run chats here, each with one state and one action.
+ * Settings › This computer: one list row per way to run chats here, each with one state and one action.
  * Pure, so the card states and the footer are tested without a screen.
  */
 import type { LocalChatsState, LocalLoginSource } from "./desktop-bridge";
@@ -56,14 +55,14 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 		{
 			key: "claude-code",
 			title: "Claude Code",
-			line: "Your Claude plan, running here.",
+			line: "Runs here with your plan",
 			done: claudeFound,
 			action: claudeFound ? "check" : "install",
 		},
 		{
 			key: "codex",
-			title: "ChatGPT subscription",
-			line: "Your Codex plan, running here.",
+			title: "Codex",
+			line: "Runs here with your plan",
 			done: has("codex"),
 			action: codexAction,
 			use: codexUse ? "codex-cli" : undefined,
@@ -71,7 +70,7 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 		{
 			key: "grok",
 			title: "Grok",
-			line: "Your xAI key.",
+			line: "Runs here with your xAI key",
 			done: has("xai"),
 			action: grokEnv ? "use-env-key" : "add-key",
 			use: grokEnv ? "xai-env" : undefined,
@@ -82,8 +81,8 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 		},
 		{
 			key: "api-key",
-			title: "API key",
-			line: "Your OpenAI, Anthropic, Google or OpenRouter key.",
+			title: "API keys",
+			line: "OpenAI, Anthropic, Google, OpenRouter",
 			done: API_KEY_PROVIDERS.some(has),
 			action: "add-key",
 		},

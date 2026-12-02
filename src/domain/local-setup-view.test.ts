@@ -35,6 +35,15 @@ describe("localSetupCards", () => {
 		]);
 	});
 
+	it("names each by what it is for, never as a second ChatGPT account", () => {
+		expect(localSetupCards(base).map((c) => c.title)).toEqual([
+			"Claude Code",
+			"Codex",
+			"Grok",
+			"API keys",
+		]);
+	});
+
 	it("Claude Code: install when missing, check again when found", () => {
 		expect(card(base, "claude-code")).toMatchObject({
 			done: false,
