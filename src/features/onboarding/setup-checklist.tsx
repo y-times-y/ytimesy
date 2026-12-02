@@ -1,10 +1,14 @@
-import "./setup-checklist.css";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, ChevronUp, Layers, SquareTerminal } from "lucide-react";
+import {
+	ArrowUpRight,
+	Check,
+	ChevronUp,
+	Layers,
+	SquareTerminal,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
-import { desktopBridge } from "#/domain/desktop-bridge";
 import type { FirstRunState } from "#/domain/first-run";
 import type { RepositoryChoice } from "#/domain/projects";
 import {
@@ -14,18 +18,11 @@ import {
 	setupProgress,
 } from "#/domain/setup-steps";
 import { cn } from "#/lib/utils";
-import { useInDesktopApp } from "../analytics/usage-choice";
-import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
-import { GithubOptions, ModelOptions, SessionsOptions } from "./setup-options";
+import { ModelOptions } from "./setup-options";
 import { readSetupPrefs, writeSetupPrefs } from "./setup-prefs";
-import {
-	SETUP_SLOT_SCRIPT,
-	type SetupSlot,
-	writeSetupSlot,
-} from "./setup-slot";
 import { getSetupState } from "./setup-state.fn";
 
 const COPY: Record<
@@ -106,7 +103,6 @@ function StepIcon({
  * left, never blocks the composer, and the person can hide it.
  */
 export function SetupChecklist() {
-	const hydrated = useHydrated();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
 	const readState = useServerFn(getSetupState);
@@ -133,18 +129,6 @@ export function SetupChecklist() {
 		sessionsSkipped: boolean;
 	} | null>(null);
 	const [open, setOpen] = useState<SetupStepId | null>(null);
-	const desktop = useInDesktopApp();
-	// A computer that already runs chats needs none of the cloud steps.
-	const [computerReady, setComputerReady] = useState(false);
-	useEffect(() => {
-		if (!desktop) return;
-		void desktopBridge()
-			?.local?.status()
-			.then((local) =>
-				setComputerReady(local.paired && local.providers.length > 0),
-			)
-			.catch(() => undefined);
-	}, [desktop]);
 	// Read after hydration: the server cannot know this browser's choices.
 	useEffect(() => {
 		if (userId) setPrefs(readSetupPrefs(window.localStorage, userId));
@@ -152,334 +136,174 @@ export function SetupChecklist() {
 	// Nothing until every answer is in: GitHub only counts as done once the
 	// repository list has loaded, so deciding earlier flashes the card at
 	// someone who finished setup long ago.
-	const progress =
-		userId && prefs && state.data && !repositories.isPending
-			? setupProgress({
-					state: state.data,
-					repositoryCount: repositories.data
-						? repositories.data.repositories.length
-						: null,
-					sessionsSkipped: prefs.sessionsSkipped,
-				})
-			: null;
-	// What this card takes up now; null while its answers are on their way.
-	const slot: SetupSlot | null =
-		// Signed out, or the answers cannot be read: no card is coming.
-		(session.isPending === false && !userId) || state.isError
-			? "none"
-			: !progress
-				? null
-				: progress.complete || computerReady
-					? "none"
-					: prefs?.hidden
-						? "bar"
-						: "card";
-	useEffect(() => {
-		if (slot) writeSetupSlot(slot);
-	}, [slot]);
+	if (!userId || !prefs || !state.data || repositories.isPending) return null;
+
+	const data: FirstRunState = state.data;
+	const progress = setupProgress({
+		state: data,
+		// A failed lookup says nothing about the install: do not ask a signed-in person for it.
+		repositoryCount: repositories.data
+			? repositories.data.repositories.length
+			: repositories.isError && data.githubConnected
+				? 1
+				: null,
+		sessionsSkipped: prefs.sessionsSkipped,
+	});
+	if (progress.complete) return null;
 
 	function update(next: { hidden: boolean; sessionsSkipped: boolean }) {
 		setPrefs(next);
 		if (userId) writeSetupPrefs(window.localStorage, userId, next);
 	}
-	function shown() {
-		if (!progress || !prefs || !state.data || slot === "none") return null;
-		// Hiding folds the card into one line instead of losing it for good.
-		if (prefs.hidden)
-			return (
-				<SetupChecklistBar
-					progress={progress}
-					onShow={() => update({ ...prefs, hidden: false })}
-				/>
-			);
+	// Hiding folds the card into one line instead of losing it for good.
+	if (prefs.hidden)
 		return (
-			<SetupChecklistView
+			<SetupChecklistBar
 				progress={progress}
-				state={state.data}
-				installationUrl={repositories.data?.installationUrl}
-				repositoriesLoading={repositories.isPending}
-				open={open}
-				onToggle={(id) => setOpen((current) => (current === id ? null : id))}
-				onHide={() => update({ ...prefs, hidden: true })}
-				onModelDone={() => {
-					setOpen(null);
-					void state.refetch();
-				}}
-				onSessionsDone={() => {
-					setOpen(null);
-					update({ ...prefs, sessionsSkipped: true });
-				}}
+				onShow={() => update({ ...prefs, hidden: false })}
 			/>
 		);
-	}
 	return (
-		<>
-			<div className="setup-slot" data-slot="card" suppressHydrationWarning>
-				{slot === null ? <SetupStandIns /> : shown()}
-			</div>
-			{!hydrated ? (
-				<script
-					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
-					dangerouslySetInnerHTML={{ __html: SETUP_SLOT_SCRIPT }}
-					suppressHydrationWarning
-				/>
-			) : null}
-		</>
+		<SetupChecklistView
+			progress={progress}
+			state={data}
+			installationUrl={repositories.data?.installationUrl}
+			open={open}
+			onToggle={(id) => setOpen((current) => (current === id ? null : id))}
+			onHide={() => update({ ...prefs, hidden: true })}
+			onModelDone={() => {
+				setOpen(null);
+				void state.refetch();
+			}}
+		/>
+	);
+}
+
+/** What the one open step asks for, and what its button does. */
+function stepCopy(id: SetupStepId, signedIn: boolean) {
+	if (id === "github" && signedIn)
+		return {
+			title: "Install the ytimesy app",
+			blurb: "So it can open your repositories.",
+			action: "Install",
+		};
+	return COPY[id];
+}
+
+/** Connect GitHub (straight to GitHub) or install the app (straight to its page): no sub-cards. */
+function GithubAction({
+	signedIn,
+	installationUrl,
+}: {
+	signedIn: boolean;
+	installationUrl: string | undefined;
+}) {
+	const connect = useMutation({
+		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
+		onSuccess: ({ url }) => window.location.assign(url),
+	});
+	if (signedIn)
+		return installationUrl ? (
+			<Button asChild size="lg" variant="outline">
+				<a href={installationUrl} target="_blank" rel="noreferrer">
+					Install
+					<ArrowUpRight size={13} />
+				</a>
+			</Button>
+		) : null;
+	return (
+		<Button
+			type="button"
+			size="lg"
+			variant="outline"
+			disabled={connect.isPending}
+			onClick={() => connect.mutate()}
+		>
+			{connect.isPending ? "Opening GitHub…" : "Connect"}
+		</Button>
 	);
 }
 
 /**
- * The card's place before its answers are in: the real card and the folded
- * line, invisible, so the composer already sits where it will. The card's
- * height does not depend on its state (see SetupChecklistView).
+ * The card itself, from plain props: one flat row for the one thing still
+ * missing (GitHub, then a model), with a button that does it. Importing local
+ * sessions is not here: it lives in Settings.
  */
-function SetupStandIns() {
-	const state = { githubConnected: false, modelReady: false };
-	const progress = setupProgress({
-		state,
-		repositoryCount: null,
-		sessionsSkipped: false,
-	});
-	const nothing = () => undefined;
-	return (
-		<>
-			<div className="setup-standin" data-standin="card" aria-hidden inert>
-				<SetupChecklistView
-					progress={progress}
-					state={state}
-					installationUrl={undefined}
-					repositoriesLoading={false}
-					open={null}
-					onToggle={nothing}
-					onHide={nothing}
-					onModelDone={nothing}
-					onSessionsDone={nothing}
-				/>
-			</div>
-			<div className="setup-standin" data-standin="bar" aria-hidden inert>
-				<SetupChecklistBar progress={progress} onShow={nothing} />
-			</div>
-		</>
-	);
-}
-
-/** The card itself, from plain props. */
 export function SetupChecklistView({
 	progress,
 	state: data,
 	installationUrl,
-	repositoriesLoading,
 	open,
 	onToggle,
 	onHide,
 	onModelDone,
-	onSessionsDone,
 }: {
 	progress: SetupProgress;
 	state: FirstRunState;
 	installationUrl: string | undefined;
-	repositoriesLoading: boolean;
+	repositoriesLoading?: boolean;
 	open: SetupStepId | null;
 	onToggle: (id: SetupStepId) => void;
 	onHide: () => void;
 	onModelDone: () => void;
-	onSessionsDone: () => void;
+	onSessionsDone?: () => void;
 }) {
-	const percent = Math.round((progress.settled / progress.total) * 100);
-	const stepNumber = Math.min(progress.settled + 1, progress.total);
+	const step = progress.steps.find(
+		(candidate) => !candidate.optional && candidate.status !== "done",
+	);
+	if (!step) return null;
+	const copy = stepCopy(step.id, data.githubConnected);
+	const expanded = open === step.id && step.id === "model";
 	return (
 		<section
 			aria-labelledby="setup-title"
-			className="mx-auto mb-3 w-full max-w-[44rem] overflow-hidden rounded-2xl bg-gradient-to-b from-card to-card/90 text-[0.8125rem] text-card-foreground shadow-xl shadow-black/30 ring-1 ring-foreground/10"
+			className="mx-auto mb-3 w-full max-w-[44rem] rounded-2xl border border-foreground/10 text-[0.8125rem]"
 		>
-			<div className="flex items-start gap-4 px-6 pt-5 pb-4">
-				<div className="min-w-0">
-					<p className="mb-1 text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
-						Step {stepNumber} of {progress.total}
+			<div className="flex items-center gap-3 px-4 py-3">
+				<StepIcon id={step.id} status="current" />
+				<div className="min-w-0 flex-1">
+					<p id="setup-title" className="text-sm font-medium">
+						{copy.title}
 					</p>
-					<h2
-						id="setup-title"
-						className="text-base font-semibold tracking-tight"
-					>
-						Get set up
-					</h2>
-					<Notes
-						className="mt-0.5"
-						notes={[
-							{
-								text: "A few quick steps. You can type your request now.",
-								shown: progress.settled === 0,
-							},
-							{
-								text: `${progress.total - progress.settled} to go.`,
-								shown: progress.settled !== 0,
-							},
-						]}
-					/>
+					<p className="text-muted-foreground">{copy.blurb}</p>
 				</div>
+				{step.id === "github" ? (
+					<GithubAction
+						signedIn={data.githubConnected}
+						installationUrl={installationUrl}
+					/>
+				) : (
+					<Button
+						type="button"
+						size="lg"
+						variant="outline"
+						aria-expanded={expanded}
+						onClick={() => onToggle(step.id)}
+					>
+						{copy.action}
+					</Button>
+				)}
 				<Button
 					type="button"
 					variant="ghost"
 					size="sm"
-					className="ml-auto text-muted-foreground"
+					className="text-muted-foreground"
 					onClick={onHide}
 				>
 					Hide
 				</Button>
 			</div>
-			<div
-				role="progressbar"
-				aria-valuemin={0}
-				aria-valuemax={progress.total}
-				aria-valuenow={progress.settled}
-				aria-label="Setup progress"
-				className="mx-6 h-1 overflow-hidden rounded-full bg-foreground/10"
-			>
-				<div
-					className="h-full rounded-full bg-primary transition-[width] duration-500"
-					style={{ width: `${percent}%` }}
-				/>
-			</div>
-			<ol className="mt-3 pb-2">
-				{progress.steps.map((step) => {
-					const copy = COPY[step.id];
-					const expanded =
-						open === step.id &&
-						step.status !== "done" &&
-						step.status !== "skipped";
-					const notes = [
-						{
-							text: copy.blurb,
-							shown: step.status !== "done" && step.status !== "skipped",
-						},
-						step.id === "sessions"
-							? {
-									text: "Skipped. Import any time from Settings.",
-									shown: step.status === "skipped",
-								}
-							: {
-									text: step.id === "github" ? "Connected" : "Ready",
-									shown: step.status === "done",
-								},
-					];
-					return (
-						<li key={step.id}>
-							<div
-								className={cn(
-									"grid grid-cols-[2.25rem_1fr_auto] items-center gap-4 px-6 py-3.5",
-									step.status === "todo" && "opacity-70",
-								)}
-							>
-								<StepIcon id={step.id} status={step.status} />
-								<div className="min-w-0">
-									<p className="flex items-center gap-2 text-sm font-medium">
-										{copy.title}
-										{step.optional ? (
-											<span className="rounded-full bg-foreground/[0.07] px-2 py-px text-[0.625rem] font-normal text-muted-foreground">
-												Optional
-											</span>
-										) : null}
-									</p>
-									<Notes className="mt-0.5" notes={notes} />
-								</div>
-								{/* The same width whatever the step's state, so its note wraps the same. */}
-								<div
-									className={cn(
-										"flex justify-end",
-										step.optional ? "min-w-[9.5rem]" : "min-w-[5rem]",
-									)}
-								>
-									{step.optional &&
-									(step.status === "current" || step.status === "todo") ? (
-										<div className="flex items-center gap-1.5">
-											<Button
-												type="button"
-												size="lg"
-												variant="ghost"
-												className="text-muted-foreground"
-												onClick={onSessionsDone}
-											>
-												Skip
-											</Button>
-											<Button
-												type="button"
-												size="lg"
-												variant="outline"
-												aria-expanded={expanded}
-												onClick={() => onToggle(step.id)}
-											>
-												{copy.action}
-											</Button>
-										</div>
-									) : step.status === "current" || step.status === "todo" ? (
-										<Button
-											type="button"
-											size="lg"
-											variant={
-												step.status === "current" ? "default" : "outline"
-											}
-											aria-expanded={expanded}
-											onClick={() => onToggle(step.id)}
-										>
-											{copy.action}
-										</Button>
-									) : null}
-								</div>
-							</div>
-							{expanded ? (
-								<div className="px-6 pb-5 pl-[4.75rem]">
-									<div className="rounded-xl bg-foreground/[0.03] p-3.5 ring-1 ring-foreground/[0.06]">
-										{step.id === "github" ? (
-											<GithubOptions
-												signedIn={data.githubConnected}
-												checking={data.githubConnected && repositoriesLoading}
-												installationUrl={installationUrl}
-											/>
-										) : step.id === "model" ? (
-											<ModelOptions
-												ready={data.modelReady}
-												xaiSubscription={data.xaiSubscription}
-												claudeSubscription={data.claudeSubscription}
-												onDone={onModelDone}
-											/>
-										) : (
-											<SessionsOptions onSkip={onSessionsDone} />
-										)}
-									</div>
-								</div>
-							) : null}
-						</li>
-					);
-				})}
-			</ol>
+			{expanded ? (
+				<div className="px-4 pb-4">
+					<ModelOptions
+						ready={data.modelReady}
+						xaiSubscription={data.xaiSubscription}
+						claudeSubscription={data.claudeSubscription}
+						onDone={onModelDone}
+					/>
+				</div>
+			) : null}
 		</section>
-	);
-}
-
-/**
- * Lines of which one shows. All of them take the space, so the block is as
- * tall as its longest whatever the step's state, and the card does not
- * change height when a step is done.
- */
-function Notes({
-	notes,
-	className,
-}: {
-	notes: readonly { readonly text: string; readonly shown: boolean }[];
-	className?: string;
-}) {
-	return (
-		<p className={cn("grid text-muted-foreground", className)}>
-			{notes.map((note) => (
-				<span
-					key={note.text}
-					className={cn("col-start-1 row-start-1", !note.shown && "invisible")}
-					aria-hidden={note.shown ? undefined : true}
-				>
-					{note.text}
-				</span>
-			))}
-		</p>
 	);
 }
 

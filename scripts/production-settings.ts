@@ -25,6 +25,17 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	"YTIMESY_EC2_WORKSPACE_USERS",
 	"YTIMESY_EC2_PREFER_USERS",
 	"YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE",
+	// The AWS origin's shared signing secrets (docs/aws-origin-runbook.md): the same
+	// values the origin holds, so the Worker's shim routes accept its signed calls.
+	"ORIGIN_SHIM_SECRET",
+	"YTIMESY_ORIGIN_SIGNING_SECRET",
+	// The turn boxes' edge keys and scope: the same values on the Worker and the origin
+	// (the origin serves /box/v1 with them). Rotated 2026-12-02: the originals were
+	// write-only Worker secrets nobody had a copy of.
+	"TURN_BOX_EDGE_PRIVATE_KEY",
+	"TURN_BOX_EDGE_PUBLIC_KEY",
+	"YTIMESY_BOX_TURN_USERS",
+	"TURN_BOX_AWS_ACCOUNT_ID",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */
@@ -141,6 +152,12 @@ export function productionRuntimeSettings(
 		// A turn's VM pauses while the model thinks (thinking-pause.ts). "false" turns it off.
 		YTIMESY_PAUSE_VM_WHILE_THINKING:
 			env.YTIMESY_PAUSE_VM_WHILE_THINKING === "false" ? "false" : "true",
+		// Turn boxes use the AWS origin only when a URL is given here
+		// (docs/aws-origin-runbook.md step 4). "off" is written explicitly: an unset
+		// Worker secret keeps its old value, so leaving it out would not revert.
+		// 2026-12-02: the origin refused Claude turns ("claude:disabled"), so boxes
+		// are back on the Worker until its Claude relay settings are published.
+		YTIMESY_ORIGIN_URLS: env.YTIMESY_ORIGIN_URLS || "off",
 	};
 }
 

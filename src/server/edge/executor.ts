@@ -1,5 +1,6 @@
 /// <reference path="../../../.ytimesy/edge-executor-runtime.d.ts" />
 
+import { failureDetail } from "./failure-detail";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -2560,8 +2561,18 @@ const edgeExecutorWorker = {
 					return Response.json({ state: "done" }, { status: 202 });
 				}
 				// Re-admitting the same signed job is a no-op that reports its state.
+				// Recorded through Hyperdrive, like the model-admission wake above: a direct
+				// pooler connection from a Worker is refused or dropped under load
+				// ("Connection terminated unexpectedly", 2026-12-02), which left new
+				// projects' setup builds un-started.
 				return Response.json(
-					{ state: await startBackgroundJob(env, parsed.data) },
+					{
+						state: await withDatabaseScope(
+							env.HYPERDRIVE.connectionString,
+							() => startBackgroundJob(env, parsed.data),
+							null,
+						),
+					},
 					{ status: 202 },
 				);
 			}
@@ -2782,6 +2793,13 @@ const edgeExecutorWorker = {
 					/^[A-Z0-9]{3,24}$/.test(String(error.code))
 						? String(error.code)
 						: "unclassified",
+				// No code: say what it was (class and a redacted, short message).
+				...(error &&
+				typeof error === "object" &&
+				"code" in error &&
+				/^[A-Z0-9]{3,24}$/.test(String(error.code))
+					? {}
+					: failureDetail(error)),
 			});
 			return new Response(null, { status: 503 });
 		}

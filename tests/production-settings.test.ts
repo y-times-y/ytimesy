@@ -330,3 +330,12 @@ it("carries the local chat secrets only in the deploy's secrets upload, never va
 		"Object.assign(secrets, localChatSettings(process.env))",
 	);
 });
+
+it("keeps boxes on the Worker unless an origin URL is given", () => {
+	expect(productionRuntimeSettings({}).YTIMESY_ORIGIN_URLS).toBe("off");
+	expect(
+		productionRuntimeSettings({
+			YTIMESY_ORIGIN_URLS: "https://origin.ytimesy.com",
+		}).YTIMESY_ORIGIN_URLS,
+	).toBe("https://origin.ytimesy.com");
+});

@@ -84,56 +84,42 @@ function render(options: {
 				onToggle={() => {}}
 				onHide={() => {}}
 				onModelDone={() => {}}
-				onSessionsDone={() => {}}
 			/>
 		</QueryClientProvider>,
 	);
 }
 
-it("starts with three steps, each with its own icon, and the way to hide it", () => {
+it("asks for the one missing thing: connect GitHub first, with a button that does it", () => {
 	const html = render({});
-	expect(html).toContain("Get set up");
-	expect(html).toContain("Step 1 of 2");
-	for (const title of [
-		"Connect GitHub",
-		"Choose a model",
-		"Bring your agent sessions",
-	])
-		expect(html).toContain(title);
-	expect(html).toContain("Optional");
+	expect(html).toContain("Connect GitHub");
+	expect(html).toContain(">Connect<");
 	expect(html).toContain(">Hide<");
-	expect(html).toContain('aria-valuenow="0"');
-	expect(html).toContain('aria-valuemax="2"');
-	// The first step is the current one; the rest wait.
-	expect(html.match(/data-status="current"/g)).toHaveLength(1);
-	expect(html.match(/data-status="todo"/g)).toHaveLength(2);
-	expect(html).not.toContain("0 of 3");
-	expect(html).toContain(">Connect<");
-	expect(html).toContain(">Choose<");
-	expect(html).toContain(">Import<");
-	// The optional import can be skipped without opening it.
-	expect(html).toContain(">Skip<");
+	// One row: no step counter, no progress bar, no import step.
+	expect(html).not.toContain("Step 1 of");
+	expect(html).not.toContain("progressbar");
+	expect(html).not.toContain("Bring your agent sessions");
+	expect(html).not.toContain("Sign in with GitHub");
 });
 
-it("shows finished steps as checked and counts what is left", () => {
-	const html = render({ githubConnected: true, repositoryCount: 2 });
-	expect(html).toContain('aria-valuenow="1"');
-	expect(html).toContain("1 to go.");
-	expect(html).toContain("Step 2 of 2");
-	expect(html).toContain("Connected");
-	expect(html.match(/data-status="done"/g)).toHaveLength(1);
-	expect(html).not.toContain(">Connect<");
-	expect(html).toContain(">Choose<");
-	expect(html).toContain(">Import<");
-});
-
-it("signing in to GitHub alone leaves the step open until the app is installed", () => {
+it("signed in but the app reaches no repository: one Install link, not a second Connect", () => {
 	const html = render({ githubConnected: true, repositoryCount: 0 });
-	expect(html).toContain('aria-valuenow="0"');
-	expect(html).toContain(">Connect<");
+	expect(html).toContain("Install the ytimesy app");
+	expect(html).toContain(
+		'href="https://github.com/apps/ytimesy/installations/new"',
+	);
+	expect(html).not.toContain(">Connect<");
+	expect(html).not.toContain("Connect GitHub");
 });
 
-it("opens a step in place", () => {
+it("moves on to a model once GitHub is done", () => {
+	const html = render({ githubConnected: true, repositoryCount: 2 });
+	expect(html).toContain("Choose a model");
+	expect(html).toContain(">Choose<");
+	expect(html).not.toContain("Connect GitHub");
+	expect(html).not.toContain("Install the ytimesy app");
+});
+
+it("opens the model choice in place", () => {
 	const html = render({
 		githubConnected: true,
 		repositoryCount: 1,
@@ -143,15 +129,13 @@ it("opens a step in place", () => {
 	expect(html).toContain('aria-expanded="true"');
 });
 
-it("keeps a skipped import out of the way", () => {
+it("shows nothing once GitHub and a model are done", () => {
 	const html = render({
 		githubConnected: true,
 		repositoryCount: 1,
 		modelReady: true,
-		sessionsSkipped: true,
 	});
-	expect(html).toContain('aria-valuenow="2"');
-	expect(html).not.toContain(">Skip<");
+	expect(html).toBe("");
 });
 
 it("offers ChatGPT, Claude and Grok subscriptions and an API key when they are on", () => {
