@@ -54,6 +54,12 @@ beforeEach(async () => {
 			"utf8",
 		),
 	);
+	await db.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261201090000_chat_device_adopt_branch.sql",
+			"utf8",
+		),
+	);
 	await db.query(
 		"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
 		[chat],
@@ -498,4 +504,162 @@ it("a device's lost turn waits for that device again, and the chat can move to t
 	expect(await devices.chatPlacement("alice", chat)).toEqual({
 		place: "cloud",
 	});
+});
+
+/** A cloud chat of a project on acme/demo-app, with its work pushed on a branch. */
+async function cloudWorld() {
+	await db.exec(`create table public.project(id text primary key,full_name text,training_excluded boolean default false);
+	create table public.agent_session_item(session_id uuid,position integer,kind text,item jsonb);
+	create table public.training_consent(user_id text primary key,enabled boolean);
+	insert into project(id,full_name) values ('p1','acme/demo-app');
+	insert into training_consent values ('alice',true);`);
+	await db.query(
+		"update agent_session set working_branch='ytimesy/fix-bug',turn_status='idle' where id=$1",
+		[chat],
+	);
+	const laptop = await devices.createLocalDevice({
+		userId: "alice",
+		name: "Laptop",
+	});
+	await devices.touchLocalDevice("alice", laptop, {
+		running: 0,
+		capabilities: {
+			providers: ["openai"],
+			folders: [
+				{
+					name: "demo-app",
+					path: "/Users/alice/demo-app",
+					repo: "acme/demo-app",
+				},
+				{ name: "other", path: "/Users/alice/other", repo: "acme/other" },
+			],
+		},
+	});
+	return laptop;
+}
+
+const moveOf = (deviceId: string, over: Record<string, unknown> = {}) =>
+	devices.moveChatToDevice({
+		userId: "alice",
+		sessionId: chat,
+		deviceId,
+		folder: "/Users/alice/demo-app",
+		...over,
+	});
+
+it("moves a cloud chat to a computer: placement, privacy, and what the computer must fetch", async () => {
+	const laptop = await cloudWorld();
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state,training_eligible) values($1,$2,'alice','completed',true)",
+		[randomUUID(), chat],
+	);
+	expect(await moveOf(laptop)).toEqual({ branch: "ytimesy/fix-bug" });
+	expect(await devices.chatPlacement("alice", chat)).toEqual({
+		place: "device",
+		deviceId: laptop,
+		folder: "/Users/alice/demo-app",
+	});
+	expect(await devices.deviceAdoptBranch("alice", chat)).toBe(
+		"ytimesy/fix-bug",
+	);
+	// Never training data from now on, and the turns it stored before are withdrawn.
+	const { trainingEligibleAtTurnStart } = await import("./training-consent");
+	const eligible = (
+		await db.query<{ eligible: boolean }>(
+			`select ${trainingEligibleAtTurnStart("$1", "$2")} as eligible`,
+			["alice", chat],
+		)
+	).rows[0]?.eligible;
+	expect(eligible).toBe(false);
+	const stored = await db.query<{ training_eligible: boolean }>(
+		"select training_eligible from api_turn where session_id=$1",
+		[chat],
+	);
+	expect(stored.rows.every((row) => !row.training_eligible)).toBe(true);
+	// The computer made the worktree: nothing left to fetch.
+	await devices.clearDeviceAdoptBranch("alice", chat);
+	expect(await devices.deviceAdoptBranch("alice", chat)).toBeNull();
+});
+
+it("leaves nothing to fetch when the app on that computer already made the worktree", async () => {
+	const laptop = await cloudWorld();
+	await moveOf(laptop, { adopted: true });
+	expect(await devices.deviceAdoptBranch("alice", chat)).toBeNull();
+});
+
+it("refuses to move a cloud chat while a turn runs or is queued", async () => {
+	const laptop = await cloudWorld();
+	await db.query("update agent_session set turn_status='running' where id=$1", [
+		chat,
+	]);
+	await expect(moveOf(laptop)).rejects.toMatchObject({ code: "running" });
+	await db.query("update agent_session set turn_status='idle' where id=$1", [
+		chat,
+	]);
+	await db.query(
+		"insert into api_turn(id,session_id,user_id,state) values($1,$2,'alice','queued')",
+		[randomUUID(), chat],
+	);
+	await expect(moveOf(laptop)).rejects.toMatchObject({ code: "running" });
+	expect((await devices.chatPlacement("alice", chat))?.place).toBe("cloud");
+});
+
+it("refuses a chat whose work is not pushed, or that has no branch", async () => {
+	const laptop = await cloudWorld();
+	await db.query(
+		`insert into agent_session_item values($1,1,'notice',
+		 '{"message":"Changes are committed in this chat but were not pushed: it works directly on main"}')`,
+		[chat],
+	);
+	await expect(moveOf(laptop)).rejects.toMatchObject({ code: "not_pushed" });
+	// A later opened pull request means it was pushed after that.
+	await db.query(
+		`insert into agent_session_item values($1,2,'notice','{"pullRequest":{"state":"opened"}}')`,
+		[chat],
+	);
+	await expect(moveOf(laptop)).resolves.toEqual({ branch: "ytimesy/fix-bug" });
+	await db.query(
+		"update agent_session set execution_place='cloud',device_id=null,device_folder=null,working_branch=null where id=$1",
+		[chat],
+	);
+	await expect(moveOf(laptop)).rejects.toMatchObject({ code: "no_branch" });
+});
+
+it("refuses the wrong computer: not the user's, offline, or without the project's folder", async () => {
+	const laptop = await cloudWorld();
+	const bobs = await devices.createLocalDevice({ userId: "bob", name: "Bob" });
+	await expect(moveOf(bobs)).rejects.toMatchObject({ code: "no_device" });
+	await expect(
+		moveOf(laptop, { folder: "/Users/alice/other" }),
+	).rejects.toMatchObject({ code: "no_folder" });
+	await expect(
+		moveOf(laptop, { folder: "/Users/alice/not-offered" }),
+	).rejects.toMatchObject({ code: "no_folder" });
+	await expect(
+		moveOf(laptop, { now: Date.now() + 10 * 60_000 }),
+	).rejects.toMatchObject({ code: "offline" });
+	expect((await devices.chatPlacement("alice", chat))?.place).toBe("cloud");
+});
+
+it("refuses a chat that is already on a computer, and one that is not the user's", async () => {
+	const laptop = await cloudWorld();
+	await moveOf(laptop);
+	await expect(moveOf(laptop)).rejects.toMatchObject({ code: "not_cloud" });
+	await expect(
+		devices.moveChatToDevice({
+			userId: "bob",
+			sessionId: chat,
+			deviceId: laptop,
+			folder: "/Users/alice/demo-app",
+		}),
+	).rejects.toMatchObject({ code: "not_found" });
+});
+
+it("moving back to the cloud clears what the computer was to fetch", async () => {
+	const laptop = await cloudWorld();
+	await moveOf(laptop);
+	expect(await devices.placeChatInCloud("alice", chat, "ytimesy/local-x")).toBe(
+		true,
+	);
+	expect(await devices.deviceAdoptBranch("alice", chat)).toBeNull();
 });
