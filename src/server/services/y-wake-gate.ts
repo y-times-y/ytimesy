@@ -1,4 +1,5 @@
 import { parseClaudeCodeRouteId } from "#/domain/claude-code-route";
+import { parseLocalRouteId } from "#/domain/local-route";
 import {
 	planBlocksWake,
 	type WakeSkipReason,
@@ -44,9 +45,22 @@ export async function yWakeGate(
 		readonly userId: string;
 		readonly harnessId: "codex" | "api";
 		readonly listedModelId: string | null;
+		/**
+		 * Y² is placed on a computer: it runs on that computer's local model (its
+		 * own), whatever cloud models are connected. Without a local model it
+		 * stays dormant; no cloud model is ever tried.
+		 */
+		readonly onComputer?: boolean;
 	},
 	deps: WakeGateDeps = liveDeps,
 ): Promise<WakeGate> {
+	if (input.onComputer) {
+		const modelId = input.listedModelId ?? "";
+		if (!parseLocalRouteId(modelId)) return { ok: false, reason: "no-model" };
+		if (!(await deps.consumeWake(input.userId, Y_WAKES_PER_USER_PER_DAY)))
+			return { ok: false, reason: "user-daily-cap" };
+		return { ok: true, harnessId: "api", modelId };
+	}
 	let route: { harnessId: "codex" | "api"; modelId: string };
 	try {
 		const resolved = await deps.route({

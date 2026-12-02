@@ -2389,6 +2389,8 @@ async function runApiTurnAttempt(
 						modelId: owner.listedModelId,
 						harnessId: owner.harness,
 						turnId: turn.id,
+						// Y² on a computer: reads every thread, sends only there.
+						...(ports.ySquaredComputer ? { onComputer: true } : {}),
 						// To see which canvas revisions Y² already shows (show_canvas).
 						items: () => items,
 						// On a box: its reads and sends go through the edge.

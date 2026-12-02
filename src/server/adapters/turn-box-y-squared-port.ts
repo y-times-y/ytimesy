@@ -1,3 +1,4 @@
+import { parseLocalRouteId } from "#/domain/local-route";
 import { incomingAttachments } from "#/domain/message-attachment";
 import { harnessForModelId } from "#/domain/model-harness";
 import {
@@ -12,6 +13,7 @@ import {
 } from "../services/y-squared-tools";
 import { agentSessionMetadataForOwner } from "./agent-sessions";
 import type { ApiTurn } from "./api-turns";
+import { chatPlacement } from "./local-devices";
 import { projectYMode } from "./y-mode";
 
 /**
@@ -33,6 +35,8 @@ export type TurnBoxYSquaredDeps = {
 	readonly run?: YSquaredToolDeps;
 	readonly owner?: typeof agentSessionMetadataForOwner;
 	readonly yMode?: typeof projectYMode;
+	/** Where a chat runs (default: the database). */
+	readonly placement?: typeof chatPlacement;
 };
 
 const text = (value: unknown, op: string, max = 512) => {
@@ -64,6 +68,29 @@ export async function ySquaredPort(
 	const mode = await (deps.yMode ?? projectYMode)(user, project);
 	if (!mode?.enabled || mode.ySquaredId !== self.id)
 		throw new TurnBoxPortForbidden("y2:not-y2");
+	// Y² on a computer: what it starts and messages stays on that computer, on
+	// its local models. Read here from Y²'s own row, never taken from the box.
+	const placementOf = deps.placement ?? chatPlacement;
+	const mine = await placementOf(user, self.id);
+	const computer =
+		mine?.place === "device" && mine.deviceId
+			? { deviceId: mine.deviceId, folder: mine.folder }
+			: null;
+	/** A thread a computer-placed Y² may send to: on its own computer, on a local model. */
+	const sameComputer = async (chat: {
+		id: string;
+		listedModelId?: unknown;
+	}) => {
+		if (!computer) return;
+		const there = await placementOf(user, chat.id);
+		if (
+			there?.place !== "device" ||
+			there.deviceId !== computer.deviceId ||
+			(typeof chat.listedModelId === "string" &&
+				!parseLocalRouteId(chat.listedModelId))
+		)
+			throw new TurnBoxPortForbidden(`y2:${dep}:computer`);
+	};
 	const ownUser = (value: unknown) => {
 		if (value !== user) throw new TurnBoxPortForbidden(`y2:${dep}:user`);
 		return user;
@@ -121,6 +148,14 @@ export async function ySquaredPort(
 			const input = record(args[1], dep);
 			const target =
 				scope.createNew === true ? null : await thread(scope.sessionId);
+			if (target) await sameComputer(target);
+			const modelId = text(input.modelId, "y2:send:model", 256);
+			// A new thread of a computer-placed Y²: on that computer, in its folder,
+			// on a local model, whatever the box asks for.
+			if (computer && !target && !parseLocalRouteId(modelId))
+				throw new TurnBoxPortForbidden("y2:send:cloud-model");
+			if (computer && !target && !computer.folder)
+				throw new TurnBoxPortForbidden("y2:send:folder");
 			const parsed =
 				input.attachments === undefined
 					? undefined
@@ -136,8 +171,9 @@ export async function ySquaredPort(
 					// A new thread takes Y²'s own harness; an existing one keeps its
 					// own. A model chosen for the thread names its harness (the send
 					// switches a chat between runtimes), so only those two are taken.
-					harnessId:
-						scope.harnessId === "codex" || scope.harnessId === "api"
+					harnessId: computer
+						? "api"
+						: scope.harnessId === "codex" || scope.harnessId === "api"
 							? scope.harnessId
 							: target
 								? target.harness
@@ -145,15 +181,24 @@ export async function ySquaredPort(
 					...(target
 						? { sessionId: target.id, createNew: false }
 						: { createNew: true }),
-					...(scope.machineSize === "small" ||
-					scope.machineSize === "medium" ||
-					scope.machineSize === "large"
+					...(!computer &&
+					(scope.machineSize === "small" ||
+						scope.machineSize === "medium" ||
+						scope.machineSize === "large")
 						? { machineSize: scope.machineSize }
 						: {}),
 				} as never,
 				{
 					text: text(input.text, "y2:send:text", 100_000),
-					modelId: text(input.modelId, "y2:send:model", 256),
+					modelId,
+					...(computer && !target && computer.folder
+						? {
+								localPlace: {
+									deviceId: computer.deviceId,
+									folder: computer.folder,
+								},
+							}
+						: {}),
 					idempotencyKey: text(input.idempotencyKey, "y2:send:key", 256),
 					...(files ? { attachments: files } : {}),
 					...(input.released === true ? { released: true } : {}),
@@ -224,17 +269,30 @@ export async function ySquaredPort(
 		case "prOpen":
 			ownUser(args[0]);
 			return run.prOpen(user, ownProject(args[1]), text(args[2], dep, 400));
+		case "place": {
+			// Where one chat of the project runs (Y² itself included): no content.
+			ownUser(args[0]);
+			const id = text(args[1], dep, 128);
+			const chat = id === self.id ? self : await run.metadata(user, id);
+			if (!chat || chat.projectId !== project)
+				throw new TurnBoxPortForbidden("y2:place:thread");
+			const place = await placementOf(user, chat.id);
+			return place?.place === "device"
+				? { place: "device", deviceId: place.deviceId }
+				: { place: "cloud" };
+		}
 		case "models":
 			ownUser(args[0]);
 			ownProject(args[1]);
-			return run.models(user, project);
+			return run.models(user, project, computer?.deviceId);
 		case "setModel": {
 			// Only a thread of the project (never Y²): the edge reads the thread itself.
 			const change = record(args[0], dep);
 			const target = await thread(change.sessionId);
 			const modelId = text(change.modelId, "y2:setModel:model", 512);
 			// The tools checked it; the edge does not take the box's word for it.
-			const choices = await run.models(user, project);
+			await sameComputer(target);
+			const choices = await run.models(user, project, computer?.deviceId);
 			if (
 				!choices.enabled ||
 				!choices.models.some((model) => model.id === modelId && model.usable)
