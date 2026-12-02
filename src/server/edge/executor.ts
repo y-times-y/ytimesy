@@ -479,8 +479,11 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		turnId: string;
 		leaseId: string;
 	}) {
-		if (!this.bindIdentity(input)) return false;
-		if (!this.room.watched()) return true;
+		const bound = this.bindIdentity(input);
+		const watched = bound && this.room.watched();
+		console.info("box-progress-wake", { bound, watched });
+		if (!bound) return false;
+		if (!watched) return true;
 		await this.relayToViewers(input, () =>
 			withDatabaseScope(
 				this.env.HYPERDRIVE.connectionString,
