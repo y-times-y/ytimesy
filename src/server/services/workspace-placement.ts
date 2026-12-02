@@ -44,6 +44,8 @@ export type Ec2PlacementSettings = {
 	readonly preferred?: boolean;
 	readonly hostHourlyUsd: number;
 	readonly slotsPerHost: number;
+	/** The day's EC2 spend ceiling; default WORKSPACE_OVERFLOW.ec2DailyBudgetUsd. */
+	readonly dailyBudgetUsd?: number;
 };
 
 type QueueReason = Extract<Placement, { provider: "queue" }>["reason"];
@@ -128,6 +130,7 @@ export async function decideNewMachinePlacement(input: {
 			enabled: ec2.enabled,
 			userAllowed: ec2.userAllowed,
 			preferred: ec2.preferred ?? false,
+			dailyBudgetUsd: ec2.dailyBudgetUsd,
 			healthy: health !== null && roomiestHost(health) !== null,
 			spentTodayUsd:
 				slotHours === null
