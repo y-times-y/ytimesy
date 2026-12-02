@@ -8,13 +8,13 @@ export const WORKSPACE_OVERFLOW = {
 	/** Freestyle Hobby runs 40 at once; overflow from 36 so a start is never refused. */
 	freestyleSoftCap: 36,
 	/** A daily ceiling on EC2 workspace spend; past it starts wait, as before. */
-	ec2DailyBudgetUsd: 10,
+	ec2DailyBudgetUsd: 80,
 	/** The trial host: on-demand m6i.2xlarge with its disk (infra/alchemy/src/workspace-host-fleet.ts). */
-	ec2HostHourlyUsd: 0.395,
+	ec2HostHourlyUsd: 0.559,
 	/** Its slots: whole 8 GiB workspaces after a 3 GiB host reserve (defaultCapacity in infra/workspace-host/workspaces.mjs). */
-	ec2SlotsPerHost: 3,
-	/** One slot's memory: a larger machine size never goes to EC2 (the host refuses it). */
-	ec2SlotMemoryMiB: 8192,
+	ec2SlotsPerHost: 40,
+	/** The most memory one EC2 workspace may be given (the largest machine size): a ceiling, not a reservation; admission follows real memory. */
+	ec2SlotMemoryMiB: 16_384,
 	/** One user's machines on both providers together; far above the measured peak of 19. */
 	userRunningCeiling: 40,
 } as const;
