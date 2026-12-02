@@ -6987,3 +6987,7 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
 	-webkit-app-region: drag;
 }
+/* The desktop app's logo is not a link. */
+html[data-desktop] a.brand {
+	cursor: default;
+}

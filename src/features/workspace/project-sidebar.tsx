@@ -29,6 +29,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
@@ -1025,9 +1026,9 @@ export function ProjectSidebar({
 					}}
 				>
 					<div className="sidebar-brand-row">
-						<a href="/" className="brand" aria-label="Y times Y home">
+						<BrandLink>
 							<Wordmark />
-						</a>
+						</BrandLink>
 						<button
 							ref={sidebarToggle}
 							type="button"
