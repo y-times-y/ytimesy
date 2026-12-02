@@ -18,11 +18,11 @@ MIGRATION_DATABASE_URL=<production url> pnpm db:migrate                       # 
 MIGRATION_DATABASE_URL=<production url> pnpm db:migrate --apply --only <file> # each file
 ```
 
-From this branch, in order: `20261121200000_local_devices.sql`, `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, then any later desktop files that land (Y² per computer, remote starts). Main's own pending files (read `transcript_rows_source` and `api_turn_message_rows` first, they replace functions and triggers). All additive; apply before the Workers that read them. Finish with a dry run that says the database is up to date.
+From this branch, in order: `20261121200000_local_devices.sql`, `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, then any later desktop files that land (Y² per computer, remote starts). Main's own pending files (read `transcript_rows_source` and `api_turn_message_rows` first, they replace functions and triggers). Apply before the Workers that read them. All are additive EXCEPT `20261202120000_y_squared_per_computer.sql`, which drops the old one-Y²-per-project index: the live Worker's `ensureYSquaredChat` (`on conflict (user_id, project_id) where chat_role='y2'...`) fails until the new code is deployed, so apply that one immediately before the deploy (projects that already have a Y² are unaffected; only creating a first Y² fails in the gap). Finish with a dry run that says the database is up to date.
 
 ## 2. Production settings (names only; values never in chat or commits)
 
-On both Workers: `TURN_BOX_EDGE_PRIVATE_KEY`, `TURN_BOX_EDGE_PUBLIC_KEY` (same pair on both; generate with `node --import tsx scripts/turn-box-keys.ts keypair --private-key-out <file>`), and `YTIMESY_LOCAL_DEVICES=<your production user id>` (the id in the production `auth_user`, not the development one). Details and the other variables: checklist section 3.
+DO NOT generate a new key pair: it was rotated on 2026-12-02 for the turn boxes (the AWS origin holds the same pair), and a new pair would break the running boxes. Deploy from the environment that holds the project secrets (`deploy-production-from-secret.ts`, which forwards the live pair) so the same pair reaches both Workers. Generating a pair applies only to a first-ever setup. On both Workers: `TURN_BOX_EDGE_PRIVATE_KEY`, `TURN_BOX_EDGE_PUBLIC_KEY` (same pair on both; generate with `node --import tsx scripts/turn-box-keys.ts keypair --private-key-out <file>`), and `YTIMESY_LOCAL_DEVICES=<your production user id>` (the id in the production `auth_user`, not the development one). Details and the other variables: checklist section 3.
 
 ## 3. Deploy
 
