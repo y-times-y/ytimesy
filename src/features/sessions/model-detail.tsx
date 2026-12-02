@@ -64,12 +64,15 @@ export function ModelRowMeta({
 	plan,
 	selected,
 	note,
+	priceTitle,
 }: {
 	priceId: string;
 	plan: boolean;
 	selected: boolean;
 	/** A fixed cell in place of the price ("Your key"): no price is claimed. */
 	note?: string;
+	/** The price cell's tooltip ("Billed to your own key"). */
+	priceTitle?: string;
 }) {
 	const price = note ? null : modelPriceDisplay(priceId, plan);
 	return (
@@ -83,6 +86,7 @@ export function ModelRowMeta({
 				<span
 					className="model-row-price"
 					data-plan={price.kind === "plan" || undefined}
+					title={priceTitle}
 				>
 					<span aria-hidden="true">
 						{price.kind === "plan" ? INCLUDED_IN_PLAN : price.short}

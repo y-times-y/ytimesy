@@ -11,6 +11,10 @@ interface SessionControlsProps {
 	localName?: string;
 	/** The chat runs on a computer: the picker lists only its models. */
 	localOnly?: boolean;
+	/** The computer is online (the picker footer's dot). */
+	localOnline?: boolean;
+	/** Opens Settings to this computer's API keys (only when it is this one). */
+	onAddLocalKey?: () => void;
 	contextIndicator?: ReactNode;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
@@ -58,6 +62,8 @@ export function SessionControls({
 	localModels,
 	localName,
 	localOnly,
+	localOnline,
+	onAddLocalKey,
 	agentSessionId,
 }: SessionControlsProps) {
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -101,6 +107,8 @@ export function SessionControls({
 					localModels={localModels}
 					localName={localName}
 					localOnly={localOnly}
+					localOnline={localOnline}
+					onAddLocalKey={onAddLocalKey}
 					agentSessionId={agentSessionId}
 					reasoningId={reasoningId}
 					onReasoningIdChange={onReasoningIdChange}
