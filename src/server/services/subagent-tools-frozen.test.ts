@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { ToolSet } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import {
 
 /**
  * The subagent tools' descriptions and input schemas a frozen benchmark or
- * eval variant shows the model. The file under __snapshots__ was written
+ * eval variant shows the model. The JSON under __snapshots__ was written
  * before the model choice (subagentModel) existed: it must stay byte for byte
  * the same while that flag is off.
  */
@@ -55,8 +56,17 @@ describe("frozen variants keep the subagent tools unchanged", () => {
 				checkerWorkerTools({ ...base, checkerMode: "pair" }),
 			),
 		};
-		await expect(`${JSON.stringify(shown, null, "\t")}\n`).toMatchFileSnapshot(
-			"./__snapshots__/subagent-tool-schemas.frozen.json",
+		// Compared as data, so a formatter may reflow the file: every
+		// description and schema is still the text written before the choice.
+		const golden = JSON.parse(
+			readFileSync(
+				new URL(
+					"./__snapshots__/subagent-tool-schemas.frozen.json",
+					import.meta.url,
+				),
+				"utf8",
+			),
 		);
+		expect(JSON.parse(JSON.stringify(shown))).toEqual(golden);
 	});
 });

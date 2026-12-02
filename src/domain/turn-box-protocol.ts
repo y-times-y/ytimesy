@@ -378,6 +378,7 @@ export const SUBAGENT_PORT_DEPS = [
 	"mergeFork",
 	"start",
 	"routes",
+	"modelChoices",
 	"markFailed",
 	"releaseStart",
 	"takeReport",
@@ -491,6 +492,12 @@ export const boxPortArgs = {
 	 * (adoptCloudBranch): the edge stops telling it to fetch the branch.
 	 */
 	deviceAdopted: z.object({}),
+	/**
+	 * The models of the computer this device turn runs on, for a lead that
+	 * chooses a helper's model: the capabilities that computer reported
+	 * (never a cloud model). Answered for device turns only.
+	 */
+	deviceModels: z.object({}),
 	/**
 	 * Several subscription accounts of one provider (subscription-accounts.ts):
 	 * the edge puts the chat's pinned or Auto's account in use before a turn

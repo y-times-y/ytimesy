@@ -224,6 +224,16 @@ export async function subagentPort(
 		}
 		case "routes":
 			return run.routes(ownUser(args[0]));
+		case "modelChoices": {
+			// The turn's own project and the model of its own chat. A computer's
+			// turn asks `deviceModels` instead: it never gets cloud models.
+			if (turn.executor === "device") throw new TurnBoxPortForbidden(dep);
+			ownUser(args[0]);
+			const chat = await ownChat(turn.session_id);
+			if (!chat.projectId || args[1] !== chat.projectId)
+				throw new TurnBoxPortForbidden(`${dep}:project`);
+			return run.modelChoices(user, chat.projectId, chat.listedModelId ?? "");
+		}
 		case "markFailed":
 			return run.markFailed((await ownChat(args[0])).id);
 		case "releaseStart": {
