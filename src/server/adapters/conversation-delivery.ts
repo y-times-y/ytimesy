@@ -176,6 +176,21 @@ export async function conversationDeliveryState(
 }
 
 /**
+ * Marks a chat's delivery pending, as the `items`/`turn_status` trigger does. A box turn writes its
+ * progress as item rows (a revision bump, not those columns), so the trigger never fires for it:
+ * without this its open pages hear nothing between the turn's start and its end.
+ */
+export async function markConversationDelivery(sessionId: string) {
+	await database().query(
+		`insert into conversation_delivery(session_id) values($1)
+	 on conflict(session_id) do update set
+	 revision=nextval('conversation_delivery_revision'),
+	 retry_at=case when conversation_delivery.attempts=0 then now() else conversation_delivery.retry_at end`,
+		[sessionId],
+	);
+}
+
+/**
  * Release the PG connection before WAN delivery. Failed rooms receive their own retry deadline.
  * A room that took the last delivery is at its items revision (delivered_items_rev): it is
  * sent a delta against it; one that is not answers so and is sent a full snapshot.

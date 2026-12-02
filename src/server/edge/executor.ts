@@ -131,6 +131,7 @@ import { registerMemoryRepos } from "../adapters/memory-repos";
 import { withConversationPublisher } from "../adapters/realtime-delivery";
 import { withTurnHistoryMirror } from "../adapters/turn-history-mirror";
 import { turnStartRequest } from "../adapters/turn-start";
+import { markConversationDelivery } from "../adapters/conversation-delivery";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
 import {
 	executeModelStep,
@@ -483,7 +484,11 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		await this.relayToViewers(input, () =>
 			withDatabaseScope(
 				this.env.HYPERDRIVE.connectionString,
-				() => wakeConversationProgress(),
+				async () => {
+					// The trigger that marks a delivery does not fire for item rows.
+					await markConversationDelivery(input.sessionId);
+					await wakeConversationProgress();
+				},
 				null,
 			),
 		).catch(() => {});
