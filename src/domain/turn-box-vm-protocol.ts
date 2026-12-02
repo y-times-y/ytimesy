@@ -13,6 +13,12 @@ import { vmNetworkPolicy } from "./vm-network-policy";
 export const TURN_BOX_VM_PATHS = {
 	/** Start/resume the chat's VM (admission included) and mint the turn's scoped identity. */
 	ensure: `${TURN_BOX_API_PREFIX}/vm/ensure`,
+	/**
+	 * What a new chat's first request may know before its VM exists: the commit its checkout will
+	 * hold, where the repository will be, and the repository's hook configuration at that commit.
+	 * Answered from the database and GitHub alone, so it returns while the VM is still starting.
+	 */
+	plan: `${TURN_BOX_API_PREFIX}/vm/plan`,
 	/** Pause the VM while the model thinks (the edge checks nothing else needs it). */
 	pause: `${TURN_BOX_API_PREFIX}/vm/pause`,
 	/** One of the few account-key operations on the chat's own VM (see vmOpRequest). */
@@ -31,9 +37,30 @@ export const vmEnsureRequest = z
 		knownVm: vmId.optional(),
 		/** Mint a new identity even if the turn holds one (the box lost its token). */
 		remint: z.boolean().optional(),
+		/** The commit `vm/plan` reported: a new chat's checkout lands on exactly it. */
+		pinnedBase: z.string().min(7).max(64).optional(),
 	})
 	.strict();
 export type VmEnsureRequest = z.infer<typeof vmEnsureRequest>;
+
+export const vmPlanRequest = z.object({}).strict();
+export const vmPlanResponse = z
+	.object({
+		/** Null: not a new chat, or the plan could not be read (the box waits for its workspace as before). */
+		pinnedBase: z.string().min(7).max(64).nullable(),
+		plannedDirectory: z.string().min(1).max(512).nullable(),
+		/** The repository's lifecycle hook file at `pinnedBase`: absent, or its text; null: unknown. */
+		hooksFile: z
+			.union([
+				z.object({ present: z.literal(false) }).strict(),
+				z
+					.object({ present: z.literal(true), text: z.string().max(200_000) })
+					.strict(),
+			])
+			.nullable(),
+	})
+	.strict();
+export type VmPlanResponse = z.infer<typeof vmPlanResponse>;
 
 /** The only credential-shaped thing a box ever receives, and only for its own VM and Linux user. */
 export const vmEnsureResponse = z

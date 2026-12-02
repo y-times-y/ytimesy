@@ -13,6 +13,9 @@ import {
 	vmOpResponse,
 	vmPauseRequest,
 	vmPauseResponse,
+	vmPlanRequest,
+	vmPlanResponse,
+	type VmPlanResponse,
 } from "../../domain/turn-box-vm-protocol";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
@@ -47,10 +50,18 @@ export interface TurnBoxVmOps {
 	prepare(
 		turn: ApiTurn,
 		hooks?: {
+			/** The commit `plan` reported, so the checkout lands on exactly it. */
+			readonly pinnedBase?: string;
 			readonly onRunning?: (vm: string) => void;
 			readonly onPhase?: (phase: BoxPreparationPhase) => void;
 		},
 	): Promise<string>;
+	/**
+	 * A new chat's plan, with no VM involved (see TURN_BOX_VM_PATHS.plan): the commit its checkout
+	 * will hold, the repository path and the hook file at that commit. All null for a chat that
+	 * already has a machine.
+	 */
+	plan(turn: ApiTurn): Promise<VmPlanResponse>;
 	/** The VM the chat is bound to now, without starting it; null: none. */
 	currentVm(turn: ApiTurn): Promise<string | null>;
 	/**
@@ -193,6 +204,11 @@ export async function routeTurnBoxVm(
 			await releaseTurnBoxVmIdentity(deps.vm, turn);
 			return reply({ ok: true });
 		}
+		if (path === TURN_BOX_VM_PATHS.plan) {
+			if (!vmPlanRequest.safeParse(body).success)
+				return refuse("bad-request", 400);
+			return reply(vmPlanResponse.parse(await deps.vm.plan(turn)));
+		}
 		if (path === TURN_BOX_VM_PATHS.ensure) {
 			const input = vmEnsureRequest.safeParse(body);
 			if (!input.success) return refuse("bad-request", 400);
@@ -301,6 +317,7 @@ async function ensure(
 	let vmId: string;
 	try {
 		vmId = await vm.prepare(turn, {
+			...(input.pinnedBase ? { pinnedBase: input.pinnedBase } : {}),
 			onPhase: timing.mark,
 			onRunning: (running) => {
 				timing.mark("running");
