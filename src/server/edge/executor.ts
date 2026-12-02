@@ -468,6 +468,27 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		).catch(() => {});
 		return true;
 	}
+	/**
+	 * A box turn made progress (written to Postgres by the edge): the open pages hear it now, so the
+	 * answer streams instead of appearing at the end. Nothing happens when no page watches the chat.
+	 */
+	async noteBoxProgress(input: {
+		userId: string;
+		sessionId: string;
+		turnId: string;
+		leaseId: string;
+	}) {
+		if (!this.bindIdentity(input)) return false;
+		if (!this.room.watched()) return true;
+		await this.relayToViewers(input, () =>
+			withDatabaseScope(
+				this.env.HYPERDRIVE.connectionString,
+				() => wakeConversationProgress(),
+				null,
+			),
+		).catch(() => {});
+		return true;
+	}
 	/** This chat's own title, read with its crew scope (not stored): a start note's title before the transcript has a message. */
 	private chatTitle: string | null = null;
 	private readonly crewScopes = new SqliteCrewScope(this.ctx.storage.sql);
