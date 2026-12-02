@@ -41,6 +41,13 @@ function workerHost(env: EdgeExecutorEnvironment): TurnBoxHost {
 		admit: (scope) => scope(() => admitQueuedTurns(env)),
 		claudePlacement: (turn, candidate) =>
 			chat(turn).claudeRunnerPlacement(candidate),
+		noteProgress: (turn) =>
+			chat(turn).noteBoxProgress({
+				userId: turn.user_id,
+				sessionId: turn.session_id,
+				turnId: turn.id,
+				leaseId: turn.lease_id ?? "",
+			}),
 		noteChat: (turn, turnStatus, items) =>
 			chat(turn).noteBoxTurn({
 				userId: turn.user_id,
