@@ -411,6 +411,7 @@ export const Y_SQUARED_PORT_DEPS = [
 	"crewSchedule",
 	"models",
 	"setModel",
+	"place",
 	"threadExtras",
 	"logDecisions",
 ] as const;

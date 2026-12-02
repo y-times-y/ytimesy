@@ -52,6 +52,47 @@ describe("the Y² wake gate", () => {
 		expect(d.consumeWake).not.toHaveBeenCalled();
 	});
 
+	it("on a computer, runs on its own local model and never asks the cloud routes", async () => {
+		const d = deps({
+			route: vi.fn(async () => {
+				throw new NoModelConnectedError();
+			}),
+		});
+		expect(
+			await yWakeGate(
+				{
+					...input,
+					listedModelId: "local/openai/gpt-6",
+					onComputer: true,
+				},
+				d,
+			),
+		).toEqual({ ok: true, harnessId: "api", modelId: "local/openai/gpt-6" });
+		expect(d.route).not.toHaveBeenCalled();
+		expect(d.consumeWake).toHaveBeenCalled();
+	});
+
+	it("on a computer without a local model it stays dormant, never falls back to a cloud model", async () => {
+		const d = deps();
+		expect(
+			await yWakeGate(
+				{ ...input, listedModelId: "gpt-6-sol", onComputer: true },
+				d,
+			),
+		).toEqual({ ok: false, reason: "no-model" });
+		expect(d.route).not.toHaveBeenCalled();
+		expect(d.consumeWake).not.toHaveBeenCalled();
+	});
+
+	it("on a computer still stops at the daily cap", async () => {
+		expect(
+			await yWakeGate(
+				{ ...input, listedModelId: "local/openai/gpt-6", onComputer: true },
+				deps({ consumeWake: vi.fn(async () => false) }),
+			),
+		).toEqual({ ok: false, reason: "user-daily-cap" });
+	});
+
 	it("stops at the user's daily cap", async () => {
 		expect(
 			await yWakeGate(input, deps({ consumeWake: vi.fn(async () => false) })),

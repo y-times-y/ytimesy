@@ -254,6 +254,11 @@ export interface TurnPorts {
 	 */
 	readonly ySquaredToolDeps?: Partial<YSquaredToolDeps>;
 	/**
+	 * Set on a computer: this turn runs on that computer (device-turn-ports.ts),
+	 * so Y² there reads every thread but sends only to threads on it.
+	 */
+	readonly ySquaredComputer?: true;
+	/**
 	 * read_thread's read of another thread of the project (thread-peer-read.ts):
 	 * here in the Durable Object, through the edge on a box.
 	 */

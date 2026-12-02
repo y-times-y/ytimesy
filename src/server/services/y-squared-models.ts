@@ -14,6 +14,7 @@ import {
 	SUBSCRIPTION_LABEL,
 } from "#/domain/model-failover";
 import { harnessForModelId } from "#/domain/model-harness";
+import { computerThreadChoices } from "#/domain/y-squared-local";
 import type {
 	ThreadModel,
 	ThreadModelChoices,
@@ -94,7 +95,20 @@ async function modelChoiceEnabled(projectId: string) {
 export async function ySquaredThreadModels(
 	userId: string,
 	projectId: string,
+	/**
+	 * Y² runs on this computer: it chooses among that computer's own models
+	 * only (a cloud model would take local work off the computer).
+	 */
+	computerDeviceId?: string,
 ): Promise<ThreadModelChoices> {
+	if (computerDeviceId) {
+		const { localDeviceOffer } = await import("../adapters/local-devices");
+		const device = await localDeviceOffer(userId, computerDeviceId);
+		return computerThreadChoices(
+			device?.capabilities ?? null,
+			await modelChoiceEnabled(projectId),
+		);
+	}
 	const now = Date.now();
 	const [enabled, failover, hasCodex, apiModels, connections, claude] =
 		await Promise.all([

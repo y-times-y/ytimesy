@@ -526,8 +526,11 @@ export async function enqueueApiTurn(input: {
 				messagesUnknown: Boolean(input.base),
 			});
 			// Development only: Y² (no machine) runs in this process (local-turn.ts).
+			// A Y² placed on a computer is never taken into this process: its turn
+			// stays queued for that computer.
 			if (
 				localTurnsEnabled() &&
+				executor !== "device" &&
 				checked.project_id &&
 				(await isActiveYSquaredChat(input.userId, checked.project_id, {
 					id: input.sessionId,
