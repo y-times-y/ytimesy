@@ -1,3 +1,4 @@
+import "./setup-checklist.css";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -18,11 +19,17 @@ import {
 	setupProgress,
 } from "#/domain/setup-steps";
 import { cn } from "#/lib/utils";
+import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
 import { ModelOptions } from "./setup-options";
 import { readSetupPrefs, writeSetupPrefs } from "./setup-prefs";
+import {
+	SETUP_SLOT_SCRIPT,
+	type SetupSlot,
+	writeSetupSlot,
+} from "./setup-slot";
 import { getSetupState } from "./setup-state.fn";
 
 const COPY: Record<
@@ -103,6 +110,7 @@ function StepIcon({
  * left, never blocks the composer, and the person can hide it.
  */
 export function SetupChecklist() {
+	const hydrated = useHydrated();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
 	const readState = useServerFn(getSetupState);
@@ -136,46 +144,130 @@ export function SetupChecklist() {
 	// Nothing until every answer is in: GitHub only counts as done once the
 	// repository list has loaded, so deciding earlier flashes the card at
 	// someone who finished setup long ago.
-	if (!userId || !prefs || !state.data || repositories.isPending) return null;
-
-	const data: FirstRunState = state.data;
-	const progress = setupProgress({
-		state: data,
-		// A failed lookup says nothing about the install: do not ask a signed-in person for it.
-		repositoryCount: repositories.data
-			? repositories.data.repositories.length
-			: repositories.isError && data.githubConnected
-				? 1
-				: null,
-		sessionsSkipped: prefs.sessionsSkipped,
-	});
-	if (progress.complete) return null;
+	const data: FirstRunState | undefined = state.data;
+	const progress =
+		userId && prefs && data && !repositories.isPending
+			? setupProgress({
+					state: data,
+					// A failed lookup says nothing about the install: do not ask a signed-in person for it.
+					repositoryCount: repositories.data
+						? repositories.data.repositories.length
+						: repositories.isError && data.githubConnected
+							? 1
+							: null,
+					sessionsSkipped: prefs.sessionsSkipped,
+				})
+			: null;
+	// What this card takes up now; null while its answers are on their way.
+	const slot: SetupSlot | null =
+		// Signed out, or the answers cannot be read: no card is coming.
+		(session.isPending === false && !userId) || state.isError
+			? "none"
+			: !progress
+				? null
+				: progress.complete
+					? "none"
+					: prefs?.hidden
+						? "bar"
+						: "row";
+	useEffect(() => {
+		if (slot) writeSetupSlot(slot);
+	}, [slot]);
 
 	function update(next: { hidden: boolean; sessionsSkipped: boolean }) {
 		setPrefs(next);
 		if (userId) writeSetupPrefs(window.localStorage, userId, next);
 	}
-	// Hiding folds the card into one line instead of losing it for good.
-	if (prefs.hidden)
+	function shown() {
+		if (!progress || !prefs || !data || slot === "none") return null;
+		// Hiding folds the card into one line instead of losing it for good.
+		if (prefs.hidden)
+			return (
+				<SetupChecklistBar
+					progress={progress}
+					onShow={() => update({ ...prefs, hidden: false })}
+				/>
+			);
 		return (
-			<SetupChecklistBar
+			<SetupChecklistView
 				progress={progress}
-				onShow={() => update({ ...prefs, hidden: false })}
+				state={data}
+				installationUrl={repositories.data?.installationUrl}
+				open={open}
+				onToggle={(id) => setOpen((current) => (current === id ? null : id))}
+				onHide={() => update({ ...prefs, hidden: true })}
+				onModelDone={() => {
+					setOpen(null);
+					void state.refetch();
+				}}
 			/>
 		);
+	}
 	return (
-		<SetupChecklistView
-			progress={progress}
-			state={data}
-			installationUrl={repositories.data?.installationUrl}
-			open={open}
-			onToggle={(id) => setOpen((current) => (current === id ? null : id))}
-			onHide={() => update({ ...prefs, hidden: true })}
-			onModelDone={() => {
-				setOpen(null);
-				void state.refetch();
-			}}
-		/>
+		<SetupSlotFrame hydrated={hydrated} waiting={slot === null}>
+			{shown()}
+		</SetupSlotFrame>
+	);
+}
+
+/**
+ * The card's place from the first paint (setup-slot.ts). The new chat centers
+ * its content and the card's answers arrive late, so while they are on their
+ * way the slot holds invisible stand-ins of the flat row and of the folded
+ * line; this device's saved choice (set by the inline script before the first
+ * paint) shows the matching one, or neither.
+ */
+export function SetupSlotFrame({
+	hydrated,
+	waiting,
+	children,
+}: {
+	hydrated: boolean;
+	waiting: boolean;
+	children: React.ReactNode;
+}) {
+	return (
+		<>
+			<div className="setup-slot" data-slot="row" suppressHydrationWarning>
+				{waiting ? <SetupStandIns /> : children}
+			</div>
+			{!hydrated ? (
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: SETUP_SLOT_SCRIPT }}
+					suppressHydrationWarning
+				/>
+			) : null}
+		</>
+	);
+}
+
+/** The row and the folded line, invisible, so the composer already sits where it will. */
+function SetupStandIns() {
+	const state = { githubConnected: false, modelReady: false };
+	const progress = setupProgress({
+		state,
+		repositoryCount: null,
+		sessionsSkipped: false,
+	});
+	const nothing = () => undefined;
+	return (
+		<>
+			<div className="setup-standin" data-standin="row" aria-hidden inert>
+				<SetupChecklistView
+					progress={progress}
+					state={state}
+					installationUrl={undefined}
+					open={null}
+					onToggle={nothing}
+					onHide={nothing}
+					onModelDone={nothing}
+				/>
+			</div>
+			<div className="setup-standin" data-standin="bar" aria-hidden inert>
+				<SetupChecklistBar progress={progress} onShow={nothing} />
+			</div>
+		</>
 	);
 }
 
