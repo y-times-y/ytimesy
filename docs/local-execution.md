@@ -184,8 +184,33 @@ branch, with the same chat history.
   folder and that model (`assertLocalPlaceAllowed`); a computer that never
   reported (an older app) is trusted as before. A just-added folder or key can
   be refused for a few seconds until the heartbeat lands.
-- **Move to cloud** above a local chat's composer: the app pushes the chat's
-  branch with the user's git, then the chat's next turn runs on a VM.
+- **Where this chat runs**, above an open chat's composer: a two-option
+  toggle, *This computer* and *Cloud* (`chat-place-toggle.tsx`, view in
+  `src/domain/chat-place-toggle.ts`). The active place is marked; the other
+  option moves the chat, and a disabled one says why in its tooltip (a turn
+  runs, no GitHub repository, no computer online, "Add this project's folder
+  on this computer", the chat is on another computer than this window).
+  - *To the cloud*: the app pushes the chat's branch with the user's git,
+    then the chat's next turn runs on a VM. Only from the app on the computer
+    the chat runs on (the push is the user's git there).
+  - *To a computer* (cloud chat): the target is one of the user's online
+    computers with a folder whose GitHub remote is the chat's repository (each
+    computer reports `repo` per folder with its heartbeat; several matches are
+    picked from a short list). The server (`moveChatToDevice`) refuses while a
+    turn runs or is queued, when the chat has no branch or its work is not
+    pushed (the cloud machine's only copy would be lost), or when the computer
+    is not the user's, offline, or has no matching folder. It then sets
+    `execution_place='device'`, the device and folder, and withdraws training
+    eligibility. The computer fetches the chat's branch (`git fetch origin
+    <branch>`, the user's credentials) and makes the worktree on
+    `ytimesy/local-<8>` at that commit (`adoptCloudBranch`): the desktop app
+    right away when it is this computer (a failed fetch stops the move before
+    anything changes), otherwise the computer's runner before the chat's first
+    turn there (`agent_session.device_adopt_branch`, answered by
+    `devicePlacement`, cleared by `deviceAdopted`). A worktree left by an
+    earlier stay is fast-forwarded; one where both sides changed is refused.
+    The cloud machine is left to pause and expire as for any idle chat; past
+    cloud turns stay in the transcript.
 - Key and folder changes reach the running runner in place; pairing and
   unpairing replace it, and a replaced runner finishes its turns first.
 
