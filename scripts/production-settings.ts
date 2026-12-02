@@ -124,6 +124,15 @@ export function productionRuntimeSettings(
 		// A turn's VM pauses while the model thinks (thinking-pause.ts). "false" turns it off.
 		YTIMESY_PAUSE_VM_WHILE_THINKING:
 			env.YTIMESY_PAUSE_VM_WHILE_THINKING === "false" ? "false" : "true",
+		// Turn boxes open their socket on the AWS origin first and fall back to the Worker
+		// (docs/aws-origin-runbook.md step 4): the Worker is billed for the relay, the origin is not.
+		// "off" returns boxes to the Worker at their next register.
+		...(env.YTIMESY_ORIGIN_URLS === "off"
+			? {}
+			: {
+					YTIMESY_ORIGIN_URLS:
+						env.YTIMESY_ORIGIN_URLS || "https://origin.ytimesy.com",
+				}),
 	};
 }
 
