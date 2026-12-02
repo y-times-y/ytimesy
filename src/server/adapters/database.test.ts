@@ -95,3 +95,14 @@ it("closes an invocation pool even when its operation fails", async () => {
 	).rejects.toThrow("operation failed");
 	expect(pool?.end).toHaveBeenCalledOnce();
 });
+
+it("reads a CA whose line breaks arrived as backslash-n (systemd keeps them literal in an EnvironmentFile)", async () => {
+	const pem = "-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----";
+	vi.stubEnv("DATABASE_SSL_CA", pem.replace(/\n/g, "\\n"));
+	try {
+		(await import("./database")).database();
+		expect(pools.options.ssl).toMatchObject({ ca: pem, rejectUnauthorized: true });
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
