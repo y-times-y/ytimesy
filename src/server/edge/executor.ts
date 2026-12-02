@@ -1,5 +1,6 @@
 /// <reference path="../../../.ytimesy/edge-executor-runtime.d.ts" />
 
+import { failureDetail } from "./failure-detail";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -2779,6 +2780,13 @@ const edgeExecutorWorker = {
 					/^[A-Z0-9]{3,24}$/.test(String(error.code))
 						? String(error.code)
 						: "unclassified",
+				// No code: say what it was (class and a redacted, short message).
+				...(error &&
+				typeof error === "object" &&
+				"code" in error &&
+				/^[A-Z0-9]{3,24}$/.test(String(error.code))
+					? {}
+					: failureDetail(error)),
 			});
 			return new Response(null, { status: 503 });
 		}
