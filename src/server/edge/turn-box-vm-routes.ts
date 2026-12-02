@@ -347,7 +347,10 @@ async function ensure(
 	const granted = decided.granted;
 	if (!granted)
 		return (
-			(secrets ? await handOff("no-redaction") : null) ??
+			// No grant: the VM cannot redact its output, or the provider grants no
+			// identity at all (an EC2 machine: its tools stay on the edge). Either
+			// way the chat's object serves the turn.
+			(await handOff(secrets ? "no-redaction" : "no-identity")) ??
 			refuse("unavailable", 503, { reason: "no-grant" })
 		);
 	return reply(
