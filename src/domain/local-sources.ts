@@ -18,6 +18,36 @@ export function localSourceLine(provider: LocalProvider): string {
 	}
 }
 
+/** The plain name of a source, as a section head and a rail tooltip. */
+export function localSourceName(provider: LocalProvider): string {
+	switch (provider) {
+		case "claude-code":
+			return "Claude Code";
+		case "codex":
+			return "Codex";
+		case "xai":
+			return "Grok";
+		case "anthropic":
+			return "Anthropic";
+		case "openai":
+			return "OpenAI";
+		case "google":
+			return "Google";
+		case "openrouter":
+			return "OpenRouter";
+	}
+}
+
+/** Plan-backed logins (no price, included in the plan) against pasted keys. */
+export function localSourceIsPlan(provider: LocalProvider): boolean {
+	return provider === "claude-code" || provider === "codex";
+}
+
+/** The key ModelProviderLogo knows this source by. */
+export function localSourceLogo(provider: LocalProvider): string {
+	return provider === "xai" ? "x-ai" : provider;
+}
+
 /** CLI and plan logins first, then keys, in a steady order. */
 const GROUP_ORDER: readonly LocalProvider[] = [
 	"claude-code",
@@ -32,6 +62,8 @@ const GROUP_ORDER: readonly LocalProvider[] = [
 export type LocalModelGroup<T> = {
 	readonly provider: LocalProvider;
 	readonly source: string;
+	readonly name: string;
+	readonly plan: boolean;
 	readonly models: T[];
 };
 
@@ -51,6 +83,8 @@ export function groupLocalModels<
 		.map(([provider, grouped]) => ({
 			provider,
 			source: localSourceLine(provider),
+			name: localSourceName(provider),
+			plan: localSourceIsPlan(provider),
 			models: grouped,
 		}));
 }

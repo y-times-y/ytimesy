@@ -63,14 +63,22 @@ export function ModelRowMeta({
 	priceId,
 	plan,
 	selected,
+	note,
 }: {
 	priceId: string;
 	plan: boolean;
 	selected: boolean;
+	/** A fixed cell in place of the price ("Your key"): no price is claimed. */
+	note?: string;
 }) {
-	const price = modelPriceDisplay(priceId, plan);
+	const price = note ? null : modelPriceDisplay(priceId, plan);
 	return (
 		<>
+			{note ? (
+				<span className="model-row-price" data-plan>
+					{note}
+				</span>
+			) : null}
 			{price ? (
 				<span
 					className="model-row-price"
