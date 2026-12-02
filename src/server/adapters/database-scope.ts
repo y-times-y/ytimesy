@@ -1,3 +1,4 @@
+import { databaseCa } from "./database-ca";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool } from "pg";
 import { stepTimingEnabled, timed, timedCall } from "../services/step-timing";
@@ -113,6 +114,7 @@ export function openDatabaseScope(
 		readonly idleTimeoutMillis?: number;
 	} = {},
 ) {
+	sslCa = databaseCa(sslCa);
 	const url = new URL(connectionString);
 	if (sslCa) {
 		// pg's URL parser overrides explicit TLS options if URL certificate fields remain.
