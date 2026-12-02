@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
 	ChevronDown,
+	KeyRound,
 	Laptop,
+	LockKeyhole,
 	RefreshCw,
 	Search,
 	Star,
@@ -11,7 +13,7 @@ import {
 import { contextWindowLabel } from "#/domain/context-window-option";
 import { modelDisplayName } from "#/domain/model-display";
 import "./model-picker.css";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
 import {
 	Popover,
 	PopoverContent,
@@ -29,10 +31,11 @@ import {
 } from "#/domain/claude-code-route";
 import { type LocalProvider, parseLocalRouteId } from "#/domain/local-route";
 import {
-	groupLocalModels,
-	type LocalModelGroup,
-	localSourceLogo,
-} from "#/domain/local-sources";
+	filterLocalSections,
+	type LocalSection,
+	localSections,
+} from "#/domain/local-sections";
+import { localSourceLogo } from "#/domain/local-sources";
 import { parseModelRouteId } from "#/domain/model-connection";
 import { apiPickerSections } from "#/domain/provider-access";
 import {
@@ -70,7 +73,7 @@ import {
 	readModelFavorites,
 	writeModelFavorites,
 } from "./model-picker-favorites";
-import { nextFocusIndex } from "./model-picker-format";
+import { modelContextLabel, nextFocusIndex } from "./model-picker-format";
 import { ModelPickerSettings } from "./model-picker-settings";
 import { ModelProviderLogo, triggerLogoProvider } from "./model-provider-logo";
 import {
@@ -154,6 +157,8 @@ export function HarnessPicker({
 	localModels = NO_LOCAL_MODELS,
 	localName = "This computer",
 	localOnly = false,
+	localOnline = true,
+	onAddLocalKey,
 	agentSessionId,
 }: {
 	/** The saved chat, for choosing which of several plan accounts it uses. */
@@ -173,6 +178,13 @@ export function HarnessPicker({
 	 * models, grouped by the login that provides them (no cloud models).
 	 */
 	localOnly?: boolean;
+	/** The computer is online (the footer's dot). */
+	localOnline?: boolean;
+	/**
+	 * Opens Settings to this computer's API keys. Only when the chat's
+	 * computer is the one this app runs on (keys are saved on it).
+	 */
+	onAddLocalKey?: () => void;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
 	onHarnessIdChange: (id: AgentProviderId) => void;
@@ -262,7 +274,19 @@ export function HarnessPicker({
 	const [favoritesOnly, setFavoritesOnly] = useState(false);
 	// A computer chat's picker shows one source at a time, like the cloud picker's
 	// provider rail; null means the selected model's source.
-	const [localSource, setLocalSource] = useState<LocalProvider | null>(null);
+	const [localSource, setLocalSource] = useState<string | null>(null);
+	const sections = useMemo(
+		() => (localOnly ? localSections(localModels) : []),
+		[localOnly, localModels],
+	);
+	// The rail entry shown: the one picked, else the selected model's, else the first.
+	const localCurrent =
+		sections.find((section) => section.id === localSource)?.id ??
+		sections.find((section) =>
+			section.rows.some((row) => row.route === modelId),
+		)?.id ??
+		sections[0]?.id ??
+		null;
 	const [favorites, setFavorites] = useState<readonly string[]>([]);
 	// The model the side card shows: the last row hovered or focused. Set from
 	// what the rows already hold, so hovering never reads anything.
@@ -451,9 +475,18 @@ export function HarnessPicker({
 						<ModelPickerSettings
 							model={model}
 							speed={speed}
-							onSpeedChange={onSpeedChange}
+							// The computer's runner takes no speed or context choice: the
+							// window is shown (when the catalog knows it), nothing is set.
+							onSpeedChange={localOnly ? undefined : onSpeedChange}
 							alternateContext={alternateContext}
-							onAlternateContextChange={onAlternateContextChange}
+							onAlternateContextChange={
+								localOnly ? undefined : onAlternateContextChange
+							}
+							context={
+								localOnly
+									? localContextLabel(sections, modelId, model)
+									: undefined
+							}
 						/>
 					) : null}
 					<div
@@ -466,18 +499,13 @@ export function HarnessPicker({
 					>
 						{localOnly ? (
 							<LocalSourceRail
-								groups={groupLocalModels(localModels)}
+								sections={sections}
 								name={localName}
 								favoritesOnly={favoritesOnly}
 								onFavorites={() => setFavoritesOnly(!favoritesOnly)}
-								current={
-									localSource ??
-									parseLocalRouteId(modelId)?.provider ??
-									groupLocalModels(localModels)[0]?.provider ??
-									null
-								}
-								onPick={(provider) => {
-									setLocalSource(provider);
+								current={localCurrent}
+								onPick={(id) => {
+									setLocalSource(id);
 									setFavoritesOnly(false);
 									setSearch("");
 								}}
@@ -617,26 +645,32 @@ export function HarnessPicker({
 						>
 							{localOnly ? (
 								<LocalModels
-									models={localModels.filter(
-										(model) =>
-											(!favoritesOnly ||
-												favorites.includes(
-													favoriteModelKey("api", model.id),
-												)) &&
-											// One source at a time; a search or favorites spans them all.
-											(favoritesOnly ||
-												search.trim() !== "" ||
-												model.provider ===
-													(localSource ??
-														parseLocalRouteId(modelId)?.provider ??
-														groupLocalModels(localModels)[0]?.provider)) &&
-											model.label
-												.toLowerCase()
-												.includes(search.trim().toLowerCase()),
-									)}
+									sections={
+										favoritesOnly || searching
+											? filterLocalSections(sections, {
+													search,
+													favorite: favoritesOnly
+														? (route) =>
+																favorites.includes(
+																	favoriteModelKey("api", route),
+																)
+														: undefined,
+												})
+											: sections.filter(
+													(section) => section.id === localCurrent,
+												)
+									}
 									name={localName}
 									renderFavorite={renderFavorite("api")}
 									selectedRoute={harnessId === "api" ? modelId : ""}
+									onAddKey={
+										onAddLocalKey
+											? () => {
+													setOpen(false);
+													onAddLocalKey();
+												}
+											: undefined
+									}
 									onSelect={(id) => {
 										if (harnessId !== "api") onHarnessIdChange("api");
 										onModelIdChange(id);
@@ -651,15 +685,14 @@ export function HarnessPicker({
 										</p>
 									) : null}
 									<LocalModels
-										models={localModels.filter(
-											(model) =>
-												(!favoritesOnly ||
-													favorites.includes(
-														favoriteModelKey("api", model.id),
-													)) &&
-												model.label
-													.toLowerCase()
-													.includes(search.trim().toLowerCase()),
+										sections={usableSections(
+											filterLocalSections(localSections(localModels), {
+												search,
+												favorite: favoritesOnly
+													? (route) =>
+															favorites.includes(favoriteModelKey("api", route))
+													: undefined,
+											}),
 										)}
 										renderFavorite={renderFavorite("api")}
 										selectedRoute={harnessId === "api" ? modelId : ""}
@@ -727,7 +760,8 @@ export function HarnessPicker({
 								</>
 							) : localView ? (
 								<LocalModels
-									models={localModels}
+									sections={usableSections(localSections(localModels))}
+									name={localName}
 									renderFavorite={renderFavorite("api")}
 									selectedRoute={harnessId === "api" ? modelId : ""}
 									onSelect={(id) => {
@@ -820,7 +854,11 @@ export function HarnessPicker({
 							)}
 						</section>
 					</div>
-					{localView ? null : <ModelPickerUsage windows={usageWindows} />}
+					{localOnly ? (
+						<LocalComputerLine name={localName} online={localOnline} />
+					) : localView ? null : (
+						<ModelPickerUsage windows={usageWindows} />
+					)}
 					{shownDetail ? (
 						<ModelDetailCard
 							spec={shownDetail}
@@ -1035,27 +1073,42 @@ function LocalRowMark({
 	return <ModelProviderLogo provider={localSourceLogo(provider)} size={size} />;
 }
 
+/** A section's mark: a plan source's badge, or the maker's plain glyph. */
+function LocalSectionMark({
+	section,
+	size,
+}: {
+	section: LocalSection;
+	size: number;
+}) {
+	return section.plan ? (
+		<LocalSourceMark provider={section.plan} size={size} />
+	) : (
+		<ModelProviderLogo provider={section.id} size={size} />
+	);
+}
+
 /**
- * The rail of a computer chat's picker: the same rail as the cloud picker
- * (favorites, then one mark per source that exists on the computer). A click
- * jumps to that source's section in the list.
+ * The rail of a computer chat's picker: the cloud picker's rail (favorites,
+ * the plan sources on the computer, then every maker). A maker no key on the
+ * computer serves stays in the rail, dimmed with a lock.
  */
 export function LocalSourceRail({
-	groups,
+	sections,
 	name,
 	favoritesOnly,
 	onFavorites,
 	current,
 	onPick,
 }: {
-	groups: readonly LocalModelGroup<LocalPickerModel>[];
+	sections: readonly LocalSection[];
 	name: string;
 	favoritesOnly: boolean;
 	onFavorites: () => void;
-	/** The source whose models the list shows. */
-	current: LocalProvider | null;
-	/** Show this source's models (a click also leaves favorites and search). */
-	onPick: (provider: LocalProvider) => void;
+	/** The section whose models the list shows. */
+	current: string | null;
+	/** Show this section's models (a click also leaves favorites and search). */
+	onPick: (id: string) => void;
 }) {
 	return (
 		<nav className="model-provider-rail" aria-label="Model providers">
@@ -1068,104 +1121,218 @@ export function LocalSourceRail({
 			>
 				<Star size={19} />
 			</button>
-			{groups.map((group) => (
+			{sections.map((section) => (
 				<button
-					key={group.provider}
+					key={section.id}
 					type="button"
-					className={group.plan ? "model-provider-subscription" : undefined}
-					title={`${group.name} · ${group.source} · on ${name}`}
-					aria-label={group.name}
-					aria-pressed={!favoritesOnly && current === group.provider}
-					onClick={() => onPick(group.provider)}
+					className={section.plan ? "model-provider-subscription" : undefined}
+					data-locked={section.locked || undefined}
+					title={
+						section.locked
+							? `${section.name} · add a key to use`
+							: `${section.name} · ${section.line} · on ${name}`
+					}
+					aria-label={section.name}
+					aria-pressed={!favoritesOnly && current === section.id}
+					onClick={() => onPick(section.id)}
 				>
-					<LocalSourceMark provider={group.provider} size={21} />
+					<LocalSectionMark section={section} size={21} />
+					{section.locked ? (
+						<LockKeyhole
+							className="model-provider-lock"
+							size={9}
+							aria-hidden="true"
+						/>
+					) : null}
 				</button>
 			))}
 		</nav>
 	);
 }
 
+/** Sections and rows a key on the computer serves (the mixed picker lists no locked model). */
+function usableSections(sections: readonly LocalSection[]): LocalSection[] {
+	return sections
+		.filter((section) => !section.locked)
+		.map((section) => ({
+			...section,
+			rows: section.rows.filter((row) => row.route),
+		}))
+		.filter((section) => section.rows.length > 0);
+}
+
+/** The selected model's context window, where the catalog knows it. */
+function localContextLabel(
+	sections: readonly LocalSection[],
+	modelId: string,
+	model: SessionModel,
+): string | null {
+	const row = sections
+		.flatMap((section) => section.rows)
+		.find((candidate) => candidate.route === modelId);
+	return modelContextLabel(
+		row?.priceId ?? parseLocalRouteId(modelId)?.modelId ?? "",
+		model.contextWindow?.standard,
+	);
+}
+
+/** The footer of a computer chat's picker: where it runs, in place of cloud usage. */
+function LocalComputerLine({
+	name,
+	online,
+}: {
+	name: string;
+	online: boolean;
+}) {
+	return (
+		<section
+			className="model-picker-usage model-picker-computer"
+			aria-label="This computer"
+		>
+			<span className="model-picker-usage-label">This computer</span>
+			<span className="model-picker-computer-name">
+				<span
+					className="model-picker-computer-dot"
+					data-online={online}
+					role="img"
+					aria-label={online ? "Online" : "Offline"}
+					title={online ? "Online" : "Offline"}
+				/>
+				{name}
+			</span>
+		</section>
+	);
+}
+
 /**
- * A computer's models in the cloud picker's own look: one section per login
- * that exists there (its mark and plain name, "On this computer" as the quiet
- * caption), rows with the plan or key cell and the check. A new chat on one
- * of them runs on this computer, in a folder the person picks.
+ * A computer's models in the cloud picker's own look: one section per rail
+ * entry (its mark and plain name, one quiet line), rows with the price cell
+ * and the check. A section no key serves is locked: the same rows, dimmed
+ * and not selectable, and one row to add a key. A new chat on a usable row
+ * runs on this computer, in a folder the person picks.
  */
 export function LocalModels({
-	models,
+	sections,
 	name = "This computer",
 	renderFavorite,
 	selectedRoute,
 	onSelect,
+	onAddKey,
 	compact = false,
 }: {
-	models: readonly LocalPickerModel[];
+	sections: readonly LocalSection[];
 	/** The computer these models run on. */
 	name?: string;
 	renderFavorite?: RenderModelFavorite;
 	selectedRoute: string;
 	onSelect: (id: string) => void;
+	/** Opens Settings to the computer's keys; absent when this app cannot add one there. */
+	onAddKey?: () => void;
 	/** In search results: no caption, and nothing when nothing matches. */
 	compact?: boolean;
 }) {
 	const detail = useModelDetail();
-	if (compact && models.length === 0) return null;
+	if (compact && sections.length === 0) return null;
 	return (
 		<>
-			{models.length === 0 ? (
+			{sections.length === 0 ? (
 				<p className="model-picker-status">No models match.</p>
 			) : null}
-			{groupLocalModels(models).map((group) => (
-				<div key={group.provider} data-local-source={group.provider}>
+			{sections.map((section) => (
+				<div
+					key={section.id}
+					data-local-source={section.id}
+					data-locked={section.locked || undefined}
+				>
 					<div className="model-section-head">
 						<h3 className="inline-flex items-center gap-1.5">
-							<LocalSourceMark provider={group.provider} size={14} />
-							{group.name}
+							<LocalSectionMark section={section} size={14} />
+							{section.name}
 						</h3>
 					</div>
 					{compact ? null : (
 						<p
 							className="model-browser-caption"
-							title={`${group.source}. Runs on this computer, in a folder you pick. Never used for training.`}
+							title={
+								section.plan
+									? `${section.line}. Runs on this computer, in a folder you pick. Never used for training.`
+									: "The request is made by this computer with your key, not by ytimesy."
+							}
 						>
-							{name === "This computer" ? "On this computer" : `On ${name}`}
+							{section.plan
+								? name === "This computer"
+									? "On this computer"
+									: `On ${name}`
+								: section.line}
 						</p>
 					)}
+					{section.locked ? (
+						onAddKey ? (
+							<button
+								type="button"
+								className="model-picker-addkey"
+								onClick={onAddKey}
+							>
+								<KeyRound size={14} aria-hidden="true" />
+								<span>Add a key</span>
+							</button>
+						) : (
+							<p className="model-picker-status">{`Add a key on ${name}`}</p>
+						)
+					) : null}
 					<div className="model-picker-list">
-						{group.models.map((model) => {
+						{section.rows.map((row) => {
+							const locked = row.route === null;
 							const spec = {
-								id: model.id,
+								id: row.route ?? `locked:${row.priceId}`,
 								provider: "api",
-								label: model.label,
-								logo: localSourceLogo(model.provider),
-								priceId: model.id,
-								plan: group.plan,
+								label: row.label,
+								logo: row.logo,
+								priceId: row.priceId,
+								plan: section.plan !== null,
 							} as const;
+							const chosen = !locked && row.route === selectedRoute;
 							return (
 								<div
 									className="model-picker-row"
-									key={model.id}
-									data-selected={model.id === selectedRoute}
+									key={row.route ?? row.priceId}
+									data-selected={chosen}
+									data-locked={locked || undefined}
 								>
 									<button
 										type="button"
 										className="model-picker-option"
-										data-model-option
-										aria-pressed={model.id === selectedRoute}
-										title={`${model.label} · ${group.source}`}
+										data-model-option={locked ? undefined : true}
+										aria-pressed={locked ? undefined : chosen}
+										aria-disabled={locked || undefined}
+										title={
+											locked
+												? "Add a key to use this"
+												: `${row.label} · ${section.line}`
+										}
 										{...detail?.rowProps(spec)}
-										onClick={() => onSelect(model.id)}
+										onClick={() => {
+											if (row.route) onSelect(row.route);
+										}}
 									>
-										<LocalRowMark provider={model.provider} size={16} />
-										<span>{model.label}</span>
+										{section.plan ? (
+											<LocalRowMark provider={section.plan} size={16} />
+										) : (
+											<ModelProviderLogo provider={row.logo} size={16} />
+										)}
+										<span>{row.label}</span>
 										<ModelRowMeta
-											priceId={model.id}
-											plan={group.plan}
-											note={group.plan ? undefined : "Your key"}
-											selected={model.id === selectedRoute}
+											priceId={row.priceId}
+											plan={section.plan !== null}
+											priceTitle={
+												section.plan ? undefined : "Billed to your own key"
+											}
+											selected={chosen}
 										/>
 									</button>
-									{renderFavorite?.(model.id, model.label)}
+									{!locked && row.route
+										? renderFavorite?.(row.route, row.label)
+										: null}
 									<ModelInfoButton spec={spec} />
 								</div>
 							);

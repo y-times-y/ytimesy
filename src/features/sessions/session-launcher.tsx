@@ -2273,6 +2273,12 @@ export function SessionLauncher({
 								withoutClaudeCode={withoutClaudeCode}
 								localModels={localOnlyPicker ? localPickerModels : []}
 								localOnly={localOnlyPicker}
+								localOnline={target?.online ?? true}
+								onAddLocalKey={
+									target?.here && onOpenSettings
+										? () => onOpenSettings("computer")
+										: undefined
+								}
 								localName={target && !target.here ? target.name : undefined}
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}

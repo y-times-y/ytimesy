@@ -779,6 +779,70 @@
 	opacity: 1;
 }
 
+/* A computer chat's picker: makers no key on the computer serves stay, dimmed. */
+.model-provider-rail button[data-locked] {
+	position: relative;
+}
+.model-provider-rail button[data-locked] > :not(.model-provider-lock) {
+	opacity: 0.4;
+}
+.model-provider-rail button[data-locked] .model-provider-lock {
+	position: absolute;
+	right: 3px;
+	bottom: 3px;
+	color: var(--list-icon-color);
+}
+.model-picker-row[data-locked] .model-picker-option {
+	opacity: 0.45;
+	cursor: default;
+}
+.model-picker-row[data-locked] .model-picker-option:hover {
+	background: transparent;
+}
+.model-picker-addkey {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	margin: 0 0 4px;
+	padding: 6px var(--list-row-pad-x);
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text-strong);
+	font: inherit;
+	font-size: var(--list-meta-size);
+	cursor: pointer;
+}
+.model-picker-addkey:hover {
+	background: var(--list-hover-bg);
+}
+/* The footer of a computer chat's picker: its name and whether it is online. */
+.model-picker-computer {
+	align-items: center;
+}
+.model-picker-computer-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.model-picker-computer-dot {
+	flex-shrink: 0;
+	width: 7px;
+	height: 7px;
+	border-radius: 99px;
+	background: var(--list-text-muted);
+	opacity: 0.5;
+}
+.model-picker-computer-dot[data-online="true"] {
+	background: #3fb950;
+	opacity: 1;
+}
+
 /* Sticky section headers while the list scrolls. */
 .model-picker-catalog > .model-section-head,
 .model-picker-catalog > h3 {
