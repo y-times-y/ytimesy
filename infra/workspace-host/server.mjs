@@ -393,8 +393,13 @@ async function main() {
 	const directory = dirname(fileURLToPath(import.meta.url));
 	const runtime = await detectRuntime(dockerCli);
 	await ensureBaseImage(dockerCli, { directory, baseImage: process.env.WORKSPACE_HOST_IMAGE || "ubuntu:24.04" });
-	const capacity = process.env.WORKSPACE_HOST_CAPACITY ? Number(process.env.WORKSPACE_HOST_CAPACITY) : defaultCapacity(totalmem());
+	// Admission follows the host's real memory and disk (density.mjs); a fixed number only caps memory-resident workspaces.
+	const capacity = process.env.WORKSPACE_HOST_CAPACITY ? Number(process.env.WORKSPACE_HOST_CAPACITY) : undefined;
 	const workspaces = createWorkspaces({ runtime, capacity, diskQuota: process.env.WORKSPACE_HOST_DISK_QUOTA === "1" });
+	// Idle workspaces are stopped (disk kept) so a host carries far more workspaces than it can run at once.
+	setInterval(() => {
+		workspaces.reapIdle().catch((error) => console.error(JSON.stringify({ level: "error", message: "Idle reaper failed", error: String(error?.message ?? error) })));
+	}, Number(process.env.WORKSPACE_HOST_REAP_MS ?? 30_000)).unref();
 	const certificate = process.env.WORKSPACE_HOST_TLS_CERT;
 	const tls = certificate ? { cert: readFileSync(certificate), key: readFileSync(process.env.WORKSPACE_HOST_TLS_KEY ?? "") } : undefined;
 	const server = createWorkspaceHostServer({ publicKey, workspaces, tls });

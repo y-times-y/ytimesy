@@ -126,3 +126,27 @@ it("deletes copies nothing was sent to and marks them swept", async () => {
 	expect(mocks.finish).toHaveBeenCalledWith("a", { swept: true });
 	expect(mocks.finish).toHaveBeenCalledWith("b", { swept: true });
 });
+
+it("copies nothing for a user whose new workspaces start on EC2 (placement decides there)", async () => {
+	const env = {
+		YTIMESY_EC2_WORKSPACES: "1",
+		YTIMESY_EC2_WORKSPACE_USERS: "*",
+		YTIMESY_EC2_FIRST: "1",
+	};
+	const provisionSession = vi.fn(async () => "vm-1");
+	expect(
+		await prewarmChatMachine({ provisionSession } as never, input, env),
+	).toBe("skipped");
+	expect(provisionSession).not.toHaveBeenCalled();
+	expect(mocks.claim).not.toHaveBeenCalled();
+});
+
+it("still copies a Freestyle machine when EC2 is off or the user is not preferred", async () => {
+	const provisionSession = vi.fn(async () => "vm-1");
+	expect(
+		await prewarmChatMachine({ provisionSession } as never, input, {
+			YTIMESY_EC2_WORKSPACES: "1",
+			YTIMESY_EC2_WORKSPACE_USERS: "*",
+		}),
+	).toBe("started");
+});

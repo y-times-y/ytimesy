@@ -27,6 +27,8 @@ export type Ec2State = {
 	/** A host answered recently. */
 	readonly healthy: boolean;
 	readonly spentTodayUsd: number;
+	/** The day's EC2 spend ceiling (default WORKSPACE_OVERFLOW.ec2DailyBudgetUsd). */
+	readonly dailyBudgetUsd?: number;
 	/**
 	 * An owner trial: this user's new workspaces start on EC2 whenever it can
 	 * take them, not only when Freestyle is full. Freestyle is the fallback.
@@ -92,7 +94,12 @@ export function ec2Blocker(
 	if (!ec2.enabled) return "ec2-off";
 	if (!ec2.userAllowed) return "user-not-in-rollout";
 	if (!ec2.healthy) return "ec2-unhealthy";
-	if (!(ec2.spentTodayUsd < WORKSPACE_OVERFLOW.ec2DailyBudgetUsd))
+	if (
+		!(
+			ec2.spentTodayUsd <
+			(ec2.dailyBudgetUsd ?? WORKSPACE_OVERFLOW.ec2DailyBudgetUsd)
+		)
+	)
 		return "ec2-over-budget";
 	return null;
 }
