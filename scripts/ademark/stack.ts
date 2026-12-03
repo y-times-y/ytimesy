@@ -11,7 +11,7 @@
 // and runs until stopped (SIGINT). Never touches a hosted database.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import {
 	createServer as createHttpServer,
@@ -167,9 +167,22 @@ async function readBody(request: IncomingMessage) {
 	for await (const chunk of request) chunks.push(chunk as Buffer);
 	return Buffer.concat(chunks);
 }
+// A simulated network round trip on every request the computer makes to the
+// edge: the milliseconds in <out>/edge-delay-ms (read per request, so a test
+// can change it without a restart; absent or 0: none).
+const delayFile = join(out, "edge-delay-ms");
+const edgeDelay = () => {
+	try {
+		return Number(readFileSync(delayFile, "utf8")) || 0;
+	} catch {
+		return 0;
+	}
+};
 const edgeServer = createHttpServer(async (request, response) => {
 	try {
 		const raw = await readBody(request);
+		const lag = edgeDelay();
+		if (lag) await delay(lag);
 		const headers = new Headers();
 		for (const [name, value] of Object.entries(request.headers))
 			if (typeof value === "string") headers.set(name, value);

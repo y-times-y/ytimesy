@@ -497,9 +497,49 @@ const FIRST_WORD_PROBE = `(() => {
 async function firstWord() {
 	const { app, c } = await ready();
 	const runs: number[] = [];
+	const hops: unknown[] = [];
+	// HOPS=1: the page's network events with wall clocks (adds a little overhead,
+	// so the headline numbers are taken without it).
+	const net: { at: number; what: string }[] = [];
+	if (process.env.HOPS) {
+		await c.send("Network.enable");
+		const at = (what: string) => net.push({ at: Date.now(), what });
+		c.on("Network.requestWillBeSent", (p) =>
+			at(
+				`req ${p.request.method} ${new URL(p.request.url).pathname.slice(0, 60)}`,
+			),
+		);
+		c.on("Network.responseReceived", (p) =>
+			at(
+				`res ${p.response.status} ${new URL(p.response.url).pathname.slice(0, 60)}`,
+			),
+		);
+		c.on("Network.webSocketCreated", (p) => at(`ws open ${p.url.slice(-40)}`));
+		c.on("Network.webSocketFrameReceived", (p) =>
+			at(`ws frame ${String(p.response.payloadData).length}b`),
+		);
+		c.on("Network.eventSourceMessageReceived", (p) =>
+			at(`sse ${p.eventName} ${String(p.data).length}b`),
+		);
+	}
+	// RTT_MS=80: a simulated round trip to the server on the page's requests
+	// (Chromium's network emulation) and on the computer's edge requests (the
+	// stack's edge-delay-ms file). Loopback otherwise.
+	const rtt = Number(process.env.RTT_MS ?? 0);
+	writeFileSync(join(out, "edge-delay-ms"), String(rtt));
+	if (rtt) {
+		await c.send("Network.enable");
+		await c.send("Network.emulateNetworkConditions", {
+			offline: false,
+			latency: rtt,
+			downloadThroughput: -1,
+			uploadThroughput: -1,
+		});
+	}
 	let failed = 0;
 	for (let i = 0; i < RUNS; i++) {
 		try {
+			net.length = 0;
 			await newThreadKey(c);
 			await waitFor(
 				c,
@@ -514,6 +554,14 @@ async function firstWord() {
 			await waitFor(c, `window.__fw && window.__fw.t1 !== null`, 30_000, 50);
 			const fw = await c.eval<{ t0: number; t1: number }>(`window.__fw`, false);
 			runs.push(fw.t1 - fw.t0);
+			if (process.env.HOPS) {
+				const origin = await c.eval<number>(`performance.timeOrigin`, false);
+				hops.push({
+					t0: origin + fw.t0,
+					t1: origin + fw.t1,
+					net: net.filter((e) => e.at >= origin + fw.t0 - 50),
+				});
+			}
 		} catch (error) {
 			failed++;
 			const why = await c
@@ -528,12 +576,15 @@ async function firstWord() {
 		}
 		await delay(1500);
 	}
-	save("first_word_ms", {
+	save(`first_word_ms${rtt ? `_rtt${rtt}` : ""}${process.env.LABEL ? `_${process.env.LABEL}` : ""}`, {
 		runs,
 		failedRuns: failed,
 		...stats(runs),
+		rtt_ms: rtt,
 		note: "local route, anthropic key, replay server; send wakes the runner at once",
 	});
+	writeFileSync(join(out, "edge-delay-ms"), "0");
+	if (hops.length) save("first_word_hops", hops);
 	await quit(app, c);
 }
 const TYPING_PROBE = `(() => {

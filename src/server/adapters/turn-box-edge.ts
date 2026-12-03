@@ -23,6 +23,7 @@ import {
 	checkpointApiTurn,
 	claimApiTurn,
 	claimDeviceTurn,
+	deviceHasQueuedTurn,
 	finalizeApiTurn,
 	handClaimedApiTurnToObject,
 	publishApiTurnProgress,
@@ -156,6 +157,8 @@ export function createTurnBoxEdgeOps(
 			scope(() => touchLocalDevice(userId, deviceId, input)),
 		claimDevice: (userId, deviceId) =>
 			scope(() => claimDeviceTurn(userId, deviceId)),
+		deviceHasQueued: (userId, deviceId) =>
+			scope(() => deviceHasQueuedTurn(userId, deviceId)),
 		register: (boxId, input) =>
 			scope(() => registerTurnRunnerBox({ id: boxId, ...input })),
 		restartApproved: (boxId, latest) =>

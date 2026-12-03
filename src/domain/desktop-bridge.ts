@@ -397,6 +397,11 @@ export interface LocalChatsBridge {
 		readonly branch: string;
 	}): Promise<{ branch: string }>;
 	onStatus(listener: (state: LocalChatsState) => void): () => void;
+	/**
+	 * The items of a turn running on this computer, as the runner makes them,
+	 * before the server has them (local-progress.ts shows them in the open chat).
+	 */
+	onTurnProgress?(listener: (event: unknown) => void): () => void;
 }
 
 declare global {

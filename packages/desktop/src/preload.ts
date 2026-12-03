@@ -97,6 +97,13 @@ if (
 			}),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
+		onTurnProgress: (listener) => {
+			const forward = (_event: unknown, value: unknown) => listener(value);
+			ipcRenderer.on(CHANNELS.localTurnProgress, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.localTurnProgress, forward);
+			};
+		},
 		onStatus: (listener) => {
 			const forward = (_event: unknown, state: unknown) => {
 				if (state && typeof state === "object") listener(state as never);

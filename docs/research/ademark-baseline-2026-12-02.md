@@ -262,6 +262,119 @@ and this document were added.
   no equivalent we could drive the same way here).
 - Another A/B on the same Mac as the table's (an M4 mini): not available.
 
+## After first-word work (2026-12-03)
+
+Same Mac (M2 Pro), same packaged app and stand-in stack, replay model,
+loopback. Raw runs are in `results.json` (`first_word_ms_final`,
+`first_word_ms_rtt80_final`, `first_word_ms_rtt150_final`).
+
+| First word, ms | n | median | p95 | min | max |
+| --- | --- | --- | --- | --- | --- |
+| Baseline (table above, pooled; 6 of 21 sends never answered) | 15 | 1784 | n/a | 732 | 10175 |
+| Same stack, before the change (hop run) | 7 | 10,170 | 10,190 | 10,134 | 10,191 |
+| After, loopback | 15 | **389** | 710 | 350 | 710 |
+| After, +80 ms simulated round trip | 15 | 1,183 | 1,374 | 1,146 | 1,374 |
+| After, +150 ms simulated round trip | 15 | 1,931 | 2,293 | 1,881 | 2,293 |
+
+The best published number (220 ms) is **not reached**: 389 ms median on this
+Mac with no network. The floor here is about 275 ms from the moment the turn
+starts (hop table below) plus about 100 ms for the send's own request.
+
+### Where the time went (per hop, loopback, medians of 15)
+
+| Hop | ms |
+| --- | --- |
+| Enter to the send's server request answered | ~75 to 100 (page trace) |
+| Send answered to the runner woken (IPC) | < 5 |
+| Wake to claim answered | 8 |
+| Claim answered to step start | 7 |
+| Step start to lease 8, settings 14, tools 29 | 29 |
+| Worktree ready | 119 |
+| Prompt built = model request sent | 271 |
+| First streamed chunk from the model | 274 |
+| Turn end (finalize included) | 349 |
+
+Before the change the turn itself was just as fast (completed in 0.4 to 0.9 s
+in the database) and the page showed nothing for **10.1 s**.
+
+### Root cause of the 10 s sends and the never-answered sends
+
+Not the claim, queue, wake, dispatcher or the device socket. The runner woke
+within 25 ms of the send, claimed in under 10 ms and finished the turn in under
+a second. The page learned nothing: what tells an open page about a turn's
+progress is the chat Durable Object's relay, and the benchmark's in-process
+edge stand-in has none (no DO; the web Worker is another process), so the page
+waited for its next read, which came 5 s and 10 s later; the unanswered sends
+are the same wait running past the test's 30 s limit. The product has the relay
+(the box socket ends in the chat's object), so the 10 s is mostly a property of
+the stand-in, but it is also what a missed push looks like to a user, and the
+page had no local source of truth. Not verified on a real edge.
+
+### What changed
+
+1. **Local live relay (the big one).** A turn running on this computer hands its
+   items to the app's own window as the runner makes them (first at once, then
+   at most every 60 ms; checkpoint and finalize at once) over a new bridge event
+   (`local.onTurnProgress`: runner worker to main to the app's windows only,
+   never the built-in browser). The open chat merges them into its view
+   (`src/domain/local-progress.ts`: never rolls back to an older copy; needs the
+   turn's first item in the view; the newest event is kept, so one arriving
+   before the send's own answer is still shown). The server stays the record and
+   its next snapshot replaces what the window shows. 10.1 s to 0.39 s.
+2. **Server push to a computer (sends from the web, a phone, another computer).**
+   New `POST /box/v1/device/wait`: same device identity, user and
+   revoked-device checks as the claim, held up to 20 s, rechecking the device's
+   queue every second, answering `queued` or 204. It claims nothing; the
+   computer then makes the unchanged claim (per-turn grant, single use, skip
+   locked), so exactly-once and the remote-starts checks are untouched. The 3 s
+   poll stays as the fallback (every fifth tick while the wait answers, every
+   tick if it does not). Not measured end to end (the benchmark's only send is
+   from the app itself, which already wakes the runner at once); covered by
+   tests. Cost: one DB look per second per connected computer while a wait is
+   held (the poll was one per 3 s).
+3. Hop timing marks: a `device-hops` line (wake, claim sent and answered, run)
+   and `startedAtMs` in `turn-timing`; numbers and the turn id only. The
+   first-word test can record the page's network events (`HOPS=1`) and run with
+   a simulated round trip (`RTT_MS=80`: Chromium latency on the page plus a
+   delay on every edge request).
+
+### What the simulated round trip shows
+
+80 ms of round trip costs about 800 ms and 150 ms costs about 1,540 ms: **about
+ten serial round trips to the server remain before the first word**, even with
+the local relay. They are the turn's own start-up reads, not the claim: the
+send's server calls (about 3), the claim, lease renewal and session read,
+project secrets, memory, MCP and plugins, the prompt-hook configuration, and
+the model route and reserve calls, each awaited in turn by `runApiTurn` (spans
+at +80 ms: renew 90, secrets 94, memory 110, mcp 87, plugins 88, promptHook 187,
+then 228 ms before the model request). The requirement that the model start
+not wait on the server is therefore **not met**. A computer that builds its own
+turn (optimistic start with a client-made turn id) was not attempted: the turn's
+messages, settings, route and history are assembled by the server's send path,
+and the computer cannot reproduce them without risking a change to what the
+model sees. The safe cut is to run those reads concurrently (about seven of the
+ten round trips could overlap) and to put what the turn needs in the claim
+response. Estimate for production: 390 ms plus about ten times the real round
+trip to the nearest edge (about 1.2 s at 80 ms, 1.9 s at 150 ms), plus the real
+send request.
+
+### Not done, and why
+
+- Prompt, worktree and model-call overlap, worktree pre-warm, git metadata
+  cache (step 3): the loopback cost is 119 ms for the workspace and 150 ms more
+  to the prompt, and the bigger prize is the ten round trips; a new chat's first
+  request cannot name the worktree path before the worktree exists
+  (`earlyReason: no-reported-directory`), so overlapping would change what the
+  model sees. Not attempted.
+- Claude Code route warm CLI (step 4): not measured or changed; it needs real
+  `claude` spawns (plan usage) and a per-chat hot-session design.
+- Optimistic local start: see above.
+- One run in the first batch after a fresh setup never showed the reply in 30 s
+  (1 of 17 on the first build; none of 45 on the final build, which also keeps
+  the newest local event for a chat that opens after it arrives). The stand-in's
+  server path cannot rescue such a miss.
+- A real network, the M4 mini, a real model and the Claude Code route.
+
 ## Incident to know about
 
 Early in the work, a port used by the harness (9333) was in fact held by the
