@@ -103,6 +103,16 @@ async function one(chat: number): Promise<Result> {
 		const page = await context.newPage();
 		await page.goto(base);
 		await page.waitForTimeout(4000);
+		// A first visit (every load user) asks for a privacy choice and cookie consent.
+		await page
+			.getByRole("button", { name: "Continue" })
+			.click({ timeout: 3000 })
+			.catch(() => {});
+		await page
+			.getByRole("button", { name: "Reject all" })
+			.click({ timeout: 1500 })
+			.catch(() => {});
+		await page.waitForTimeout(500);
 		// The new-chat shortcut is Cmd on a Mac and Ctrl elsewhere.
 		await page.keyboard.press(
 			process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O",
