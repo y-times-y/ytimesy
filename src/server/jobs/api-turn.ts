@@ -204,6 +204,7 @@ import {
 	leanSurfaceToolNames,
 } from "../services/builder-shell-surface";
 import { canvasTools } from "../services/canvas-tool";
+import { LOCAL_BROWSER_TOOL_NAMES } from "../services/local-browser-tools";
 import { checkerPairGate } from "../services/checker-pair-gate";
 import {
 	type BoxToolIdentityStore,
@@ -1960,7 +1961,19 @@ async function runApiTurnAttempt(
 					: {}),
 			},
 		});
-		const surfaceTools = surface.tools;
+		// A chat on a computer with the desktop app's built-in browser gets its
+		// browser tools on every surface (a lean surface has no cloud desktop
+		// command to reach it by).
+		const surfaceTools = machines.browser
+			? {
+					...surface.tools,
+					...Object.fromEntries(
+						Object.entries(originalTools).filter(([name]) =>
+							(LOCAL_BROWSER_TOOL_NAMES as readonly string[]).includes(name),
+						),
+					),
+				}
+			: surface.tools;
 		// A lean surface names the repository's absolute path in its system
 		// prompt (Claude Code's tools take absolute paths). Later steps reuse
 		// the memo, so the prompt stays byte-stable for caching. An early first
