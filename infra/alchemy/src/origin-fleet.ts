@@ -102,3 +102,11 @@ export function originIngress(
 
 /** The app hostnames the origin tunnel serves: the rehearsal host first (docs/aws-origin-runbook.md, cutover step 5). */
 export const ORIGIN_APP_HOSTNAMES = ["app-test.ytimesy.com"] as const;
+
+/**
+ * App hostnames the tunnel serves whose DNS record this stack never creates:
+ * ytimesy.com itself. Its record belongs to the Worker's custom domain today
+ * and is replaced by a proxied CNAME to the tunnel in one reversible manual
+ * step (docs/aws-origin-runbook.md, cutover step 5).
+ */
+export const ORIGIN_APP_INGRESS_ONLY = ["ytimesy.com"] as const;
