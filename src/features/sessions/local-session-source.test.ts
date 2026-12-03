@@ -179,12 +179,36 @@ describe("the page's data source for a chat on this computer", () => {
 		const read = await source.delta({ projectId: "p", sessionId: CHAT });
 		expect(read.mode).toBe("full");
 		if (read.mode !== "full") return;
-		expect(read.view.items.map((item) => item.id)).toEqual([
-			"u1",
-			"a1",
-			"q1",
-		]);
+		expect(read.view.items.map((item) => item.id)).toEqual(["u1", "a1", "q1"]);
 		expect(read.queuedCount).toBe(1);
+	});
+
+	it("lists this computer's chats for the sidebar, and tells the store which project lists each", async () => {
+		const { source, bridge } = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						id: CHAT,
+						title: "local title",
+						state: "idle",
+						updatedAt: 1,
+						itemsRev: 4,
+						complete: true,
+					},
+				],
+			},
+		});
+		expect((await source.entries()).map((entry) => entry.id)).toEqual([CHAT]);
+		await source.noteProject(CHAT, "p1");
+		expect(bridge.rememberView).toHaveBeenCalledWith({
+			chatId: CHAT,
+			projectId: "p1",
+		});
+		// A chat the store does not hold is never noted; a known project is not noted twice.
+		bridge.rememberView.mockClear();
+		await source.noteProject(OTHER, "p1");
+		expect(bridge.rememberView).not.toHaveBeenCalled();
 	});
 
 	it("reads a chat the store does not hold, or holds only in part, from the server", async () => {

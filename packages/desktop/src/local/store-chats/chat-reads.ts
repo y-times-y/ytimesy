@@ -76,6 +76,7 @@ export function listChats(store: ChatStore): LocalChatList {
 			title: info.title,
 			...(info.meta?.folder ? { folder: info.meta.folder } : {}),
 			...(info.meta?.branch ? { branch: info.meta.branch } : {}),
+			...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
 			state: info.state,
 			updatedAt: info.updatedAt,
 			itemsRev: info.itemsRev,
@@ -254,7 +255,9 @@ export function rememberView(store: ChatStore, note: LocalViewNote) {
 	if (!info) return false;
 	const folder = stringField(note.folder);
 	const branch = stringField(note.branch);
+	const projectId = stringField(note.projectId);
 	store.setChatMeta(note.chatId, {
+		...(projectId ? { projectId } : {}),
 		...(note.fields
 			? { fields: { ...info.meta?.fields, ...note.fields } }
 			: {}),

@@ -65,6 +65,7 @@ export type ChatsRequest =
 	| {
 			readonly op: "remember";
 			readonly chatId: string;
+			readonly projectId?: string;
 			readonly fields?: Record<string, unknown>;
 			readonly folder?: string;
 			readonly branch?: string;
@@ -180,9 +181,14 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				typeof raw.folder === "string" ? raw.folder.slice(0, 1000) : undefined;
 			const branch =
 				typeof raw.branch === "string" ? raw.branch.slice(0, 500) : undefined;
+			const projectId =
+				typeof raw.projectId === "string" && raw.projectId.length <= 100
+					? raw.projectId
+					: undefined;
 			return {
 				op: "remember",
 				chatId,
+				...(projectId ? { projectId } : {}),
 				...(fields ? { fields } : {}),
 				...(folder ? { folder } : {}),
 				...(branch ? { branch } : {}),

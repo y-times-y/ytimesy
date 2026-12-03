@@ -165,7 +165,7 @@ describe("a send from the desktop on this computer", () => {
 		const view = (await source.sendOnThisComputerOrServer({
 			...SEND,
 			viaServer,
-		})) as { items: { id: string; queued?: boolean }[] };
+		})) as unknown as { items: { id: string; queued?: boolean }[] };
 		expect(calls).toEqual(["send"]);
 		expect(viaServer).not.toHaveBeenCalled();
 		expect(view.items.find((item) => item.id === waiting.id)).toMatchObject({

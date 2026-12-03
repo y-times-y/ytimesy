@@ -11,7 +11,12 @@
 // and runs until stopped (SIGINT). Never touches a hosted database.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import {
 	createServer as createHttpServer,
@@ -180,11 +185,26 @@ const edgeDelay = () => {
 		return 0;
 	}
 };
+// The server out of reach for the computer (the outbox proof): while the file
+// <out>/edge-down exists every request to the edge is answered 503. Each send
+// registration (device/start) and its status is logged to <out>/edge-log.jsonl.
+const downFile = join(out, "edge-down");
+const edgeLog = join(out, "edge-log.jsonl");
+writeFileSync(edgeLog, "");
 const edgeServer = createHttpServer(async (request, response) => {
 	try {
 		const raw = await readBody(request);
 		const lag = edgeDelay();
 		if (lag) await delay(lag);
+		if (existsSync(downFile)) {
+			if ((request.url ?? "").includes("/device/start"))
+				appendFileSync(
+					edgeLog,
+					`${JSON.stringify({ at: Date.now(), path: "device/start", status: 503 })}\n`,
+				);
+			response.writeHead(503);
+			return response.end("down");
+		}
 		const headers = new Headers();
 		for (const [name, value] of Object.entries(request.headers))
 			if (typeof value === "string") headers.set(name, value);
@@ -196,6 +216,11 @@ const edgeServer = createHttpServer(async (request, response) => {
 			}),
 			edgeDeps as never,
 		);
+		if ((request.url ?? "").includes("/device/start"))
+			appendFileSync(
+				edgeLog,
+				`${JSON.stringify({ at: Date.now(), path: "device/start", status: answer.status })}\n`,
+			);
 		const gzip = answer.headers.get("content-encoding") === "gzip";
 		const body = Buffer.from(await answer.arrayBuffer());
 		response.writeHead(
@@ -295,6 +320,14 @@ const modelServer = createHttpServer(async (request, response) => {
 			}, 40);
 			request.on("close", () => clearInterval(timer));
 			return;
+		}
+		// A slow model (the queue proof: a message sent while a turn runs): the
+		// milliseconds in <out>/model-delay-ms, read per request, held before the answer.
+		try {
+			const hold = Number(readFileSync(join(out, "model-delay-ms"), "utf8"));
+			if (hold > 0) await delay(hold);
+		} catch {
+			// no knob: the answer arrives at once
 		}
 		// Replay: the answer arrives at once.
 		return response.end(
