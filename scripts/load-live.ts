@@ -123,7 +123,7 @@ async function one(chat: number): Promise<Result> {
 			// older failed chats would count as this chat's failure.
 			if (
 				sent >= 0 &&
-				/could not|failed|went wrong|API connection changed/i.test(
+				/Your last turn failed|went wrong|API connection changed/i.test(
 					text.slice(sent + 1),
 				)
 			)
