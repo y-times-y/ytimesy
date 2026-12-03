@@ -62,6 +62,12 @@ beforeEach(async () => {
 	);
 	await db.exec(
 		fs.readFileSync(
+			"supabase/migrations/20261202140000_local_first_hub.sql",
+			"utf8",
+		),
+	);
+	await db.exec(
+		fs.readFileSync(
 			"supabase/migrations/20261201090000_chat_device_adopt_branch.sql",
 			"utf8",
 		),

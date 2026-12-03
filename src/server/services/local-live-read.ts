@@ -179,6 +179,18 @@ export async function liveRead(
 	return json("unavailable", response.status >= 500 ? 503 : 502);
 }
 
+export type SendDeps = LiveReadDeps & {
+	readonly remoteStarts: typeof deviceRemoteStarts;
+	readonly enqueue: typeof enqueueInbox;
+	readonly push: typeof notifyDeviceHub;
+};
+export const sendDefaults: SendDeps = {
+	...liveReadDefaults,
+	remoteStarts: deviceRemoteStarts,
+	enqueue: enqueueInbox,
+	push: notifyDeviceHub,
+};
+
 export const SEND_MAX_PLAINTEXT_BYTES = 200 * 1024;
 
 /**
@@ -196,7 +208,7 @@ export async function sendToLocalChat(
 		/** What the computer opens: the message and its settings (JSON). */
 		payload: unknown;
 	},
-	deps: LiveReadDeps & { push?: typeof notifyDeviceHub } = liveReadDefaults,
+	deps: SendDeps = sendDefaults,
 ): Promise<Response> {
 	if (!deps.enabled(input.userId)) return json("unavailable", 404);
 	if (!/^[A-Za-z0-9_-]{8,128}$/.test(input.messageId))
@@ -207,7 +219,7 @@ export async function sendToLocalChat(
 	const device = await deps.device(input.userId, placed.deviceId);
 	if (!device) return json("computer-gone", 404);
 	if (!device.online) return json("computer-off", 409);
-	if (!(await deviceRemoteStarts(input.userId, placed.deviceId)))
+	if (!(await deps.remoteStarts(input.userId, placed.deviceId)))
 		return json(
 			"starts-off",
 			403,
@@ -224,7 +236,7 @@ export async function sendToLocalChat(
 		plaintext,
 		sealedContext(placed.deviceId, input.sessionId, input.messageId),
 	);
-	const queued = await enqueueInbox({
+	const queued = await deps.enqueue({
 		userId: input.userId,
 		deviceId: placed.deviceId,
 		chatId: input.sessionId,
@@ -234,7 +246,7 @@ export async function sendToLocalChat(
 	});
 	if (queued === "full") return json("busy", 429, { message: "Too many messages are waiting for this computer." });
 	if (queued === "too-large") return json("too-large", 413);
-	await (deps.push ?? notifyDeviceHub)(placed.deviceId, "inbox");
+	await deps.push(placed.deviceId, "inbox");
 	return Response.json(
 		{ status: queued },
 		{ status: queued === "queued" ? 202 : 200, headers: { "cache-control": "no-store" } },
