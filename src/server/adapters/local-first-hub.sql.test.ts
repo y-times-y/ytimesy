@@ -15,7 +15,7 @@ import {
 } from "#/domain/sealed-box";
 
 /**
- * The hub migration (supabase/migrations/20261202140000_local_first_hub.sql)
+ * The hub migration (supabase/migrations/20261203020000_local_first_hub.sql)
  * on a real Postgres engine (PGlite): the new computer columns, the presence
  * writes the hub makes, and the sealed transit queue (enqueue, list, delete on
  * ack, expiry, per-device cap, cascade on removal). Nothing here touches a real
@@ -48,7 +48,7 @@ beforeEach(async () => {
 		"20261121200000_local_devices.sql",
 		"20261130110000_local_device_capabilities.sql",
 		"20261202130000_local_device_remote_starts.sql",
-		"20261202140000_local_first_hub.sql",
+		"20261203020000_local_first_hub.sql",
 	])
 		await db.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
 	device = await devices.createLocalDevice({ userId: "alice", name: "Mac" });
@@ -89,7 +89,7 @@ describe("the migration", () => {
 	it("can be run twice (idempotent) and refuses a malformed public key", async () => {
 		await db.exec(
 			fs.readFileSync(
-				"supabase/migrations/20261202140000_local_first_hub.sql",
+				"supabase/migrations/20261203020000_local_first_hub.sql",
 				"utf8",
 			),
 		);

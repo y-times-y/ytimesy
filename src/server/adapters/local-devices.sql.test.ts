@@ -62,7 +62,7 @@ beforeEach(async () => {
 	);
 	await db.exec(
 		fs.readFileSync(
-			"supabase/migrations/20261202140000_local_first_hub.sql",
+			"supabase/migrations/20261203020000_local_first_hub.sql",
 			"utf8",
 		),
 	);
