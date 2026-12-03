@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { turnBoxCapacity } from "../../domain/turn-box-capacity";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
@@ -309,9 +310,7 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 			link: true,
 		});
 	const id = env.YTIMESY_TURN_BOX_ID || hostname();
-	const capacity = Number(env.YTIMESY_TURN_BOX_CAPACITY ?? "6");
-	if (!Number.isInteger(capacity) || capacity < 1 || capacity > 32)
-		throw new Error("Turn box capacity must be between 1 and 32.");
+	const capacity = turnBoxCapacity(env.YTIMESY_TURN_BOX_CAPACITY);
 	const pollMs = Math.max(
 		1_000,
 		Number(env.YTIMESY_TURN_BOX_POLL_MS ?? DEFAULT_POLL_MS) || DEFAULT_POLL_MS,
