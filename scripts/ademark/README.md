@@ -22,6 +22,8 @@ Where it is not stated, the definitions are ours; the research doc lists each.
   without `--allow-model`. Each sends one "hi" and one short task.
 - Every app instance the script starts is killed when the script exits.
 
+- Run unpackaged (`ADEMARK_APP`/`ADEMARK_APP_DIR`), the app starts hidden: no window, no dock icon, never focused (`YTIMESY_DEV_HIDE_WINDOW=1`, set by `lib.ts`, honoured only by a development build). `ADEMARK_SHOW=1` shows it. Batch runs; do not launch many short ones.
+
 ## Commands
 
 ```bash

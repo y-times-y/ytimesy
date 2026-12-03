@@ -46,7 +46,41 @@ export const TURN_BOX_PATHS = {
 	 * answer only tells the computer to claim now (`deviceClaim`, unchanged).
 	 */
 	deviceWait: `${TURN_BOX_API_PREFIX}/device/wait`,
+	/**
+	 * A computer's own send (local-first phase 2): the app already started the
+	 * turn on the computer with an id it chose; this registers the same send
+	 * (stores the message, creates the turn with THAT id under the computer's
+	 * lease, checks the usual gates) and answers with the per-turn grant.
+	 */
+	deviceStart: `${TURN_BOX_API_PREFIX}/device/start`,
 } as const;
+
+export const deviceStartRequest = z.object({
+	chatId: z.uuid(),
+	/** Chosen by the computer; the turn row is created with it (exactly once by this id). */
+	turnId: z.uuid(),
+	/** The turn's lease, chosen with the id so the turn's identity is whole before the server answers. */
+	leaseId: z.uuid(),
+	/** When the computer started the turn (ms): the stored message keeps this start time, so both copies agree. */
+	startedAt: z.number().int().positive(),
+	/** The message's id (the send's idempotency key and its transcript item's id). */
+	messageId: z.uuid(),
+	text: z.string().min(1).max(200_000),
+	/** The local route id (`local:<provider>:<model>`). */
+	modelId: z.string().min(1).max(600),
+	variant: z.string().max(64).optional(),
+});
+export type DeviceStartRequest = z.infer<typeof deviceStartRequest>;
+
+/** Why the server did not start the turn: the computer cancels its own and shows the message. */
+export const DEVICE_START_REFUSALS = [
+	"not-found",
+	"not-here",
+	"queued",
+	"duplicate",
+	"refused",
+] as const;
+export type DeviceStartRefusal = (typeof DEVICE_START_REFUSALS)[number];
 
 export const deviceWaitRequest = z.object({
 	waitMs: z.number().int().min(0).max(25_000).optional(),

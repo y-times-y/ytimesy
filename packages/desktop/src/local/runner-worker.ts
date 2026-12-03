@@ -24,6 +24,7 @@ import {
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
+import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
 
 export type RunnerWorkerData = {
@@ -153,6 +154,9 @@ function openLocalStore() {
 				store,
 				epoch: config.epoch,
 				verify: config.verify,
+				...(accountIdFromIdentity(data.identity)
+					? { userId: accountIdFromIdentity(data.identity) as string }
+					: {}),
 			}),
 		};
 	} catch (error) {
@@ -222,6 +226,27 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();
 	if (message?.type === "chats-request") {
 		const request = parseChatsRequest(message.request);
+		// A send starts the turn here at once; the answer is only "started".
+		if (request?.op === "send") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			if (!runner.startLocal) return reply({ started: false, reason: "off" });
+			void runner
+				.startLocal({
+					chatId: request.chatId,
+					text: request.text,
+					modelId: request.modelId,
+					...(request.variant ? { variant: request.variant } : {}),
+					clientTurnId: request.clientTurnId,
+					...(request.messageId ? { messageId: request.messageId } : {}),
+				})
+				.then(reply, () => reply({ started: false, reason: "off" }));
+			return;
+		}
 		const answer = request
 			? answerChatsRequest(local?.store ?? null, request)
 			: null;

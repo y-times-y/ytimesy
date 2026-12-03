@@ -27,6 +27,8 @@ export const CHANNELS = {
 	chatsDetail: "ytimesy:chats-detail",
 	chatsBlob: "ytimesy:chats-blob",
 	chatsRememberView: "ytimesy:chats-remember-view",
+	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
+	chatsSend: "ytimesy:chats-send",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",

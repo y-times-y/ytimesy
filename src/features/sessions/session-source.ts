@@ -80,6 +80,26 @@ export function readSessionItemDetail(options: {
 		: (getSessionItemDetail(options as never) as Promise<Output<"detail">>);
 }
 
+/**
+ * Starts a send on this computer (the app's `chats.send`) and answers the
+ * chat's local view, or null: not a chat the store holds, an eligible-only
+ * send ("plain") it declined, or no bridge. Null means: send through the server.
+ */
+export async function startSendOnThisComputer(input: {
+	chatId: string | null | undefined;
+	projectId: string | undefined;
+	harnessId: string;
+	text: string;
+	modelId: string;
+	messageId: string;
+	variant?: string | undefined;
+	plain: boolean;
+}) {
+	const local = localSource();
+	if (!local || !input.chatId || !input.plain) return null;
+	return (await local).send({ ...input, chatId: input.chatId });
+}
+
 /** The page sent a message through the server (not started on this computer). */
 export function noteSentViaServer(
 	chatId: string | null | undefined,

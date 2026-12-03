@@ -9,7 +9,6 @@ import type {
 	SessionReadFull,
 	SessionViewFields,
 } from "#/domain/session-delta";
-import { SESSION_VIEW_FIELD_KEYS } from "#/domain/session-delta";
 import type { UserMessageItem } from "#/domain/session-item";
 import type { TranscriptPage } from "#/domain/transcript-page";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -53,12 +52,26 @@ export type ServerReads = {
 	queued(sessionId: string): Promise<readonly UserMessageItem[]>;
 };
 
+/**
+ * session-delta.ts's SESSION_VIEW_FIELD_KEYS, copied: a value import here would
+ * make that module shared with the lazy chunk and move it out of the route's
+ * chunk (the first-load budget). A test keeps the two equal.
+ */
+export const VIEW_FIELD_KEYS = [
+	"snapshotAvailable",
+	"connection",
+	"models",
+	"blockedListedModelIds",
+	"canSend",
+	"sendBlockers",
+] as const;
+
 /** How long the list of local chats is trusted before it is read again. */
 export const LOCAL_LIST_TTL_MS = 3_000;
 
 /** The view fields the page keeps with the local copy (what a delta cannot carry). */
 const REMEMBERED = [
-	...SESSION_VIEW_FIELD_KEYS,
+	...VIEW_FIELD_KEYS,
 	"workspaceId",
 	"listedModelId",
 	"usage",
@@ -185,10 +198,31 @@ export function createLocalSessionSource(options: {
 		return server.queued(chatId).catch(() => []);
 	}
 
+	/** Chats whose display fields were asked of the server once (so a chat the store holds learns its send permission). */
+	const fieldsAsked = new Set<string>();
+
+	/**
+	 * The store has the chat but not what the server last said about sending
+	 * (connection, models, permission): read the chat from the server once, in
+	 * the background; its answer is kept with the local copy (noteServerView).
+	 * Until then the chat reads but does not send.
+	 */
+	function askForFields(input: SessionRead) {
+		const chatId = input.sessionId;
+		if (!chatId || fieldsAsked.has(chatId)) return;
+		fieldsAsked.add(chatId);
+		void server
+			.session(input)
+			.then((view) => noteServerView(chatId, view))
+			.catch(() => fieldsAsked.delete(chatId));
+	}
+
 	async function full(
 		chatId: string,
 		page: Extract<LocalChatPage, { local: true }>,
+		input?: SessionRead,
 	): Promise<SessionReadFull<PublicCodexSession>> {
+		if (page.fields === null && input) askForFields(input);
 		const queued = await queuedFor(chatId, page.turnStatus);
 		const view = viewOf(page, queued);
 		local.add(chatId);
@@ -262,7 +296,7 @@ export function createLocalSessionSource(options: {
 				}
 				const page = await bridge.page({ chatId });
 				if (!page.local) throw new Error(page.reason);
-				return await full(chatId, page);
+				return await full(chatId, page, input);
 			} catch {
 				// Missing, incomplete or failing: the server, whole.
 				listed = null;
@@ -275,7 +309,7 @@ export function createLocalSessionSource(options: {
 			if (chatId && (await reads(chatId))) {
 				try {
 					const page = await bridge.page({ chatId });
-					if (page.local) return (await full(chatId, page)).view;
+					if (page.local) return (await full(chatId, page, input)).view;
 				} catch {
 					listed = null;
 				}
@@ -319,6 +353,40 @@ export function createLocalSessionSource(options: {
 			}
 			return server.detail(input);
 		},
+		/**
+		 * `chats.send`: the turn starts on this computer at once (the app registers
+		 * it with the server in parallel). The chat's local view, or null when the
+		 * app declines (the page sends through the server, same message id).
+		 */
+		async send(input: {
+			chatId: string;
+			projectId?: string | undefined;
+			harnessId: string;
+			text: string;
+			modelId: string;
+			messageId: string;
+			variant?: string | undefined;
+		}) {
+			if (!bridge.send || !input.modelId.startsWith("local:")) return null;
+			if (!(await reads(input.chatId))) return null;
+			try {
+				const answer = await bridge.send({
+					chatId: input.chatId,
+					text: input.text,
+					modelId: input.modelId,
+					...(input.variant ? { variant: input.variant } : {}),
+					clientTurnId: crypto.randomUUID(),
+					messageId: input.messageId,
+				});
+				if (!answer.started) return null;
+				listed = null;
+				const page = await bridge.page({ chatId: input.chatId });
+				if (!page.local) return null;
+				return (await full(input.chatId, page)).view;
+			} catch {
+				return null;
+			}
+		},
 		/** The sidebar's titles for chats on this computer (the local copy's title, when it has one). */
 		async titles() {
 			const map = await chats();
@@ -331,7 +399,7 @@ export function createLocalSessionSource(options: {
 
 function pickViewFields(fields: LocalViewFields | null): SessionViewFields {
 	const out: Record<string, unknown> = {};
-	for (const key of SESSION_VIEW_FIELD_KEYS)
+	for (const key of VIEW_FIELD_KEYS)
 		if (fields && key in fields) out[key] = fields[key];
 	return out as SessionViewFields;
 }

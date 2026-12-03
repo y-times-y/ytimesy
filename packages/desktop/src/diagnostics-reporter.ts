@@ -262,8 +262,10 @@ export function choiceAllowsReports(value: unknown) {
 /** The saved last-seen choice (main cannot read the page's storage at start-up). */
 export function readSavedChoice(dir: string) {
 	return (
-		readJson<{ allowed?: boolean }>(path.join(dir, "diagnostics-consent.json"), {})
-			.allowed === true
+		readJson<{ allowed?: boolean }>(
+			path.join(dir, "diagnostics-consent.json"),
+			{},
+		).allowed === true
 	);
 }
 /** Whether a choice was ever seen on this computer (false on the first run). */

@@ -576,13 +576,16 @@ async function firstWord() {
 		}
 		await delay(1500);
 	}
-	save(`first_word_ms${rtt ? `_rtt${rtt}` : ""}${process.env.LABEL ? `_${process.env.LABEL}` : ""}`, {
-		runs,
-		failedRuns: failed,
-		...stats(runs),
-		rtt_ms: rtt,
-		note: "local route, anthropic key, replay server; send wakes the runner at once",
-	});
+	save(
+		`first_word_ms${rtt ? `_rtt${rtt}` : ""}${process.env.LABEL ? `_${process.env.LABEL}` : ""}`,
+		{
+			runs,
+			failedRuns: failed,
+			...stats(runs),
+			rtt_ms: rtt,
+			note: "local route, anthropic key, replay server; send wakes the runner at once",
+		},
+	);
 	writeFileSync(join(out, "edge-delay-ms"), "0");
 	if (hops.length) save("first_word_hops", hops);
 	await quit(app, c);

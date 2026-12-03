@@ -5,12 +5,14 @@ import type {
 	LocalChatPage,
 	LocalChatSince,
 } from "#/domain/local-chat-reads";
+import { SESSION_VIEW_FIELD_KEYS } from "#/domain/session-delta";
 import type { SessionItem } from "#/domain/session-item";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
 	createLocalSessionSource,
 	LOCAL_LIST_TTL_MS,
 	type ServerReads,
+	VIEW_FIELD_KEYS,
 } from "./local-session-source";
 import { createSessionDeltaReader } from "./session-delta-reader";
 
@@ -92,6 +94,7 @@ function setup(
 		detail: vi.fn(async () => ({ local: true as const, json: '{"id":"t1"}' })),
 		blob: vi.fn(async () => null),
 		rememberView: vi.fn(async () => undefined),
+		send: vi.fn(async () => ({ started: false as const, reason: "off" })),
 	} satisfies LocalChatsReadBridge;
 	const down = () => Promise.reject(new Error("offline"));
 	const server = {
@@ -301,6 +304,47 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(read.mode === "full" && read.view.canSend).toBe(false);
 	});
 
+	it("asks the server once for the fields a chat's local copy lacks, and keeps what it says", async () => {
+		const { source, server, bridge } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 1, count: 1 },
+				turnStatus: "completed",
+				fields: null,
+			},
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		await vi.waitFor(() => expect(bridge.rememberView).toHaveBeenCalled());
+		expect(server.session).toHaveBeenCalledTimes(1);
+		expect(server.session).toHaveBeenCalledWith({
+			projectId: "p",
+			sessionId: CHAT,
+		});
+	});
+
+	it("does not fail a local read when the server cannot give the fields", async () => {
+		const { source } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 1, count: 1 },
+				turnStatus: "completed",
+				fields: null,
+			},
+			serverDown: true,
+		});
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(read.mode).toBe("full");
+	});
+
 	it("keeps the server's display fields with the local copy of a chat it holds", async () => {
 		const { source, bridge, tick } = setup({
 			list: {
@@ -394,4 +438,8 @@ describe("the page's data source for a chat on this computer", () => {
 			"a2",
 		]);
 	});
+});
+
+it("keeps its copy of the view field names equal to the page's", () => {
+	expect([...VIEW_FIELD_KEYS]).toEqual([...SESSION_VIEW_FIELD_KEYS]);
 });

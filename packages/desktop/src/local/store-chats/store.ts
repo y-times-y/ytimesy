@@ -22,7 +22,10 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
-import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import {
+	type SessionItem,
+	sessionTitleFromText,
+} from "../../../../../src/domain/session-item.ts";
 import { Sealer } from "./crypto.ts";
 
 /** Forward-only. Each runs in one transaction, after a backup copy of an existing database. */
@@ -104,6 +107,18 @@ create table parity (
 );
 `,
 	},
+	{
+		// Phase 2: what the page needs to open a chat without the server. from_start:
+		// the local copy holds the chat from its first item (a chat that began before
+		// the store existed starts mid-way and is read from the server). title and
+		// meta are sealed (the title is content).
+		version: 2,
+		sql: `
+alter table chat add column from_start integer not null default 0;
+alter table chat add column title blob;
+alter table chat add column meta blob;
+`,
+	},
 ];
 
 export type StoreHook = (point: string) => void;
@@ -149,6 +164,39 @@ export type ChatSummary = {
 	readonly updatedAt: number;
 };
 
+/** What the page's display fields keep per chat (sealed): the server's view fields as last read, folder and branch as shown. */
+export type ChatMeta = {
+	readonly fields?: Record<string, unknown>;
+	readonly folder?: string;
+	readonly branch?: string;
+};
+
+export type ChatInfo = {
+	readonly id: string;
+	readonly state: string;
+	readonly itemsRev: number;
+	readonly itemCount: number;
+	readonly incomplete: boolean;
+	/** The local copy starts at the chat's first item (a chat begun before the store is read from the server). */
+	readonly fromStart: boolean;
+	readonly updatedAt: number;
+	readonly title: string | null;
+	readonly meta: ChatMeta | null;
+};
+
+type ChatRow = {
+	id: string;
+	state: string;
+	items_rev: number;
+	incomplete: number;
+	incomplete_reason: string | null;
+	from_start: number;
+	updated_at: number;
+	title: Uint8Array | null;
+	meta: Uint8Array | null;
+	item_count: number;
+};
+
 export type CommandReceipt =
 	| { readonly kind: "claimed" }
 	| { readonly kind: "processing" }
@@ -160,18 +208,15 @@ const INTERRUPTED_ERROR =
 const hex = (buffer: Uint8Array) => Buffer.from(buffer).toString("hex");
 
 /**
- * What an item's content hash is computed over. The server stamps a user
- * message's `timing.completedAt` at finalize with its own clock (turn-end.ts),
- * which this computer cannot reproduce to the millisecond; the stamp is left
- * out of the comparison, so the same item hashes the same on both sides. (The
- * stored item keeps it.) In phase 2 the computer is the source and stamps it.
+ * What an item's content hash is computed over. Phase 2: the computer stamps
+ * a user message's `timing.completedAt` at its own settle and sends the SAME
+ * settled items to the server, which keeps the stamp (turn-end.ts is
+ * idempotent), so both sides hold one value and the stamp is compared too.
+ * (Rows a phase 1 build wrote before this change may carry a stamp the server
+ * overwrote; they compare unequal until rewritten, development only.)
  */
 function comparable(item: unknown): unknown {
-	if (!item || typeof item !== "object") return item;
-	const value = item as { kind?: unknown; timing?: Record<string, unknown> };
-	if (value.kind !== "userMessage" || !value.timing) return item;
-	const { completedAt: _completedAt, ...timing } = value.timing;
-	return { ...value, timing };
+	return item;
 }
 
 function sqlText(value: unknown) {
@@ -556,7 +601,22 @@ export class ChatStore {
 		readonly messagesFrom: number;
 	}) {
 		this.write("receipt", true, () => {
+			const existed = Boolean(
+				this.prepare("select 1 x from chat where id=?").get(input.chatId),
+			);
 			this.apply(input.chatId, input.turnId, input);
+			if (!existed) {
+				// The copy is the whole chat only when this turn began it: no saved
+				// messages before these, and the person's first message the only one.
+				const users = input.messages.filter(
+					(message) => (message as { role?: unknown })?.role === "user",
+				).length;
+				if (input.messagesFrom === 0 && users === 1)
+					this.prepare("update chat set from_start=1 where id=?").run(
+						input.chatId,
+					);
+			}
+			this.nameChat(input.chatId, input.items);
 			this.prepare(
 				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at)
 				 values(?,?,?,?,?,?)
@@ -632,6 +692,62 @@ export class ChatStore {
 			this.prepare(
 				"update chat set incomplete=?, incomplete_reason=? where id=?",
 			).run(reason ? 1 : 0, reason, chatId);
+		});
+	}
+
+	// ---- local send (phase 2) --------------------------------------------------------
+
+	/** A chat's state and whether its local copy is whole (null: no such chat). */
+	sendState(chatId: string): { state: string; incomplete: boolean } | null {
+		const row = this.prepare(
+			"select state, incomplete from chat where id=?",
+		).get(chatId) as { state: string; incomplete: number } | undefined;
+		return row ? { state: row.state, incomplete: row.incomplete === 1 } : null;
+	}
+
+	/** The state of the chat's newest turn (null: none). */
+	lastTurnState(chatId: string): string | null {
+		const row = this.prepare(
+			"select state from turn where chat_id=? order by started_at desc, rowid desc limit 1",
+		).get(chatId) as { state: string } | undefined;
+		return row?.state ?? null;
+	}
+
+	/**
+	 * The server never held a send the computer started ahead of it (refused,
+	 * or never answered): the turn's items, model messages and row go, and the
+	 * chat is idle again with a newer revision, so a reader sees the message
+	 * leave. Durable.
+	 */
+	discardTurn(chatId: string, turnId: string) {
+		this.write("discard", true, () => {
+			const turn = this.prepare(
+				"select first_item_id from turn where id=? and chat_id=?",
+			).get(turnId, chatId) as { first_item_id: string | null } | undefined;
+			if (!turn) return;
+			const start = turn.first_item_id
+				? (
+						this.prepare(
+							"select max(position) p from item where chat_id=? and item_id=?",
+						).get(chatId, turn.first_item_id) as { p: number | null }
+					).p
+				: null;
+			if (start !== null)
+				this.prepare("delete from item where chat_id=? and position>=?").run(
+					chatId,
+					start,
+				);
+			this.prepare("delete from message where chat_id=? and turn_id=?").run(
+				chatId,
+				turnId,
+			);
+			this.prepare("delete from turn where id=?").run(turnId);
+			this.prepare(
+				"update chat set state='idle', items_rev=items_rev+1 where id=?",
+			).run(chatId);
+			this.itemHashes.delete(chatId);
+			this.messageHashes.delete(chatId);
+			this.refs.delete(chatId);
 		});
 	}
 
@@ -736,6 +852,139 @@ export class ChatStore {
 			state: row.state,
 			runAttempts: Number(row.run_attempts),
 		}));
+	}
+
+	// ---- phase 2: what the page reads ---------------------------------------------
+
+	/** The chat's title from its first message, when it has none yet (the server's own rule). */
+	private nameChat(chatId: string, items: readonly SessionItem[]) {
+		const has = this.prepare("select title from chat where id=?").get(chatId) as
+			| { title: Uint8Array | null }
+			| undefined;
+		if (!has || has.title) return;
+		const first = items.find((item) => item.kind === "userMessage") as
+			| { text?: string }
+			| undefined;
+		if (!first) return;
+		this.prepare("update chat set title=? where id=?").run(
+			this.sealer.seal(
+				sessionTitleFromText(first.text ?? ""),
+				`chat-title|${chatId}`,
+			),
+			chatId,
+		);
+	}
+
+	/** One chat's row for the page: null when this computer holds no copy. */
+	chatInfo(chatId: string): ChatInfo | null {
+		const row = this.prepare(
+			`select c.id, c.state, c.items_rev, c.incomplete, c.incomplete_reason, c.from_start, c.updated_at, c.title, c.meta,
+			 (select coalesce(max(position)+1,0) from item where chat_id=c.id) as item_count
+			 from chat c where c.id=?`,
+		).get(chatId) as ChatRow | undefined;
+		return row ? this.toInfo(row) : null;
+	}
+
+	/** Every chat's row (the sidebar's local titles and the complete flags). */
+	chatInfos(): ChatInfo[] {
+		return (
+			this.prepare(
+				`select c.id, c.state, c.items_rev, c.incomplete, c.incomplete_reason, c.from_start, c.updated_at, c.title, c.meta,
+				 (select coalesce(max(position)+1,0) from item where chat_id=c.id) as item_count
+				 from chat c order by c.updated_at desc`,
+			).all() as ChatRow[]
+		).map((row) => this.toInfo(row));
+	}
+
+	private toInfo(row: ChatRow): ChatInfo {
+		return {
+			id: row.id,
+			state: row.state,
+			itemsRev: Number(row.items_rev),
+			itemCount: Number(row.item_count),
+			incomplete: row.incomplete === 1,
+			fromStart: row.from_start === 1,
+			updatedAt: Number(row.updated_at),
+			title: row.title
+				? this.sealer.open(row.title, `chat-title|${row.id}`)
+				: null,
+			meta: row.meta
+				? (JSON.parse(
+						this.sealer.open(row.meta, `chat-meta|${row.id}`),
+					) as ChatMeta)
+				: null,
+		};
+	}
+
+	/** Merges display fields the page learned (the server's view fields, folder, branch) into the chat's sealed meta. */
+	setChatMeta(chatId: string, patch: Partial<ChatMeta>) {
+		this.write("meta", false, () => {
+			const row = this.prepare("select meta from chat where id=?").get(
+				chatId,
+			) as { meta: Uint8Array | null } | undefined;
+			if (!row) return;
+			const current = row.meta
+				? (JSON.parse(
+						this.sealer.open(row.meta, `chat-meta|${chatId}`),
+					) as ChatMeta)
+				: {};
+			const next = { ...current, ...patch };
+			this.prepare("update chat set meta=? where id=?").run(
+				this.sealer.seal(JSON.stringify(next), `chat-meta|${chatId}`),
+				chatId,
+			);
+		});
+	}
+
+	/** The position of an item by its id (the last one if an id repeats), or null. */
+	positionOfItem(chatId: string, itemId: string): number | null {
+		const row = this.prepare(
+			"select max(position) p from item where chat_id=? and item_id=?",
+		).get(chatId, itemId) as { p: number | null };
+		return row.p === null ? null : Number(row.p);
+	}
+
+	/** Items from `from` (inclusive) to `to` (exclusive), decrypted, in order. */
+	itemsRange(
+		chatId: string,
+		from: number,
+		to: number,
+	): { position: number; rev: number; item: SessionItem }[] {
+		return (
+			this.prepare(
+				"select position, rev, body from item where chat_id=? and position>=? and position<? order by position",
+			).all(chatId, from, to) as {
+				position: number;
+				rev: number;
+				body: Uint8Array;
+			}[]
+		).map((row) => ({
+			position: Number(row.position),
+			rev: Number(row.rev),
+			item: JSON.parse(
+				this.sealer.open(row.body, `item|${chatId}|${row.position}`),
+			) as SessionItem,
+		}));
+	}
+
+	/** The first position written after revision `rev`, or null when nothing changed since. */
+	firstChangedAfter(chatId: string, rev: number): number | null {
+		const row = this.prepare(
+			"select min(position) p from item where chat_id=? and rev>?",
+		).get(chatId, rev) as { p: number | null };
+		return row.p === null ? null : Number(row.p);
+	}
+
+	/** One item whole, by id, when it is a tool call or a canvas (what a page read cuts). */
+	itemDetail(chatId: string, itemId: string): SessionItem | null {
+		const row = this.prepare(
+			"select position, body from item where chat_id=? and item_id=? and kind in ('dynamicToolCall','canvas') order by position desc limit 1",
+		).get(chatId, itemId) as { position: number; body: Uint8Array } | undefined;
+		return row
+			? (JSON.parse(
+					this.sealer.open(row.body, `item|${chatId}|${row.position}`),
+				) as SessionItem)
+			: null;
 	}
 
 	// ---- tool journal -------------------------------------------------------------

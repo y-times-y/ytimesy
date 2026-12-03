@@ -22,7 +22,9 @@ describe("the store's revision on a local turn's event", () => {
 		expect(parseLocalTurnProgress({ ...base, rev: 7 })?.rev).toBe(7);
 		expect(parseLocalTurnProgress(base)).not.toHaveProperty("rev");
 		for (const rev of [-1, 1.5, "7", null])
-			expect(parseLocalTurnProgress({ ...base, rev })).not.toHaveProperty("rev");
+			expect(parseLocalTurnProgress({ ...base, rev })).not.toHaveProperty(
+				"rev",
+			);
 	});
 });
 
