@@ -1,4 +1,4 @@
-import { TEST_ACCOUNT_ID } from "#/domain/test-account";
+import { isTestAccountId, TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { database } from "../adapters/database";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
 
@@ -41,7 +41,7 @@ export async function testAccountGithubToken(
 	userId: string,
 	deps: Deps = defaults,
 ): Promise<string | null> {
-	if (userId !== TEST_ACCOUNT_ID) return null;
+	if (!isTestAccountId(userId)) return null;
 	const installationId = await deps.lookup();
 	if (!installationId)
 		throw new Error("The seed repository has no installation.");
