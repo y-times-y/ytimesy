@@ -176,15 +176,15 @@ describe("the ingest validation", () => {
 			}).ok,
 		).toBe(false);
 		expect(
-			parseDiagnosticEvent({ ...good, frames: [{ file: "/Users/x/a.js" }] })
-				.ok,
+			parseDiagnosticEvent({ ...good, frames: [{ file: "/Users/x/a.js" }] }).ok,
 		).toBe(false);
 		expect(parseDiagnosticEvent({ ...good, surface: "other" }).ok).toBe(false);
 	});
 	it("rejects an event over 8 KB", () => {
-		expect(
-			parseDiagnosticEvent({ ...good, junk: "x".repeat(9000) }),
-		).toEqual({ ok: false, reason: "too-large" });
+		expect(parseDiagnosticEvent({ ...good, junk: "x".repeat(9000) })).toEqual({
+			ok: false,
+			reason: "too-large",
+		});
 	});
 });
 
@@ -217,10 +217,7 @@ describe("the fingerprint", () => {
 		).not.toBe(a);
 		expect(
 			await fingerprintOf(
-				buildDiagnosticEvent(
-					{ ...context, appVersion: "desktop-2.0.0" },
-					base,
-				),
+				buildDiagnosticEvent({ ...context, appVersion: "desktop-2.0.0" }, base),
 			),
 		).not.toBe(a);
 	});

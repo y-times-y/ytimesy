@@ -19,6 +19,8 @@ import {
 	type BoxPortArgs,
 	type BoxPortOp,
 	claimResponse,
+	type DeviceStartRefusal,
+	type DeviceStartRequest,
 	edgeSocketMessage,
 	historyResponse,
 	portResponse,
@@ -30,6 +32,7 @@ import {
 	type TurnBoxEdgeSocketMessage,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
+	turnIdentity,
 } from "#/domain/turn-box-protocol";
 import {
 	SUBSCRIPTION_ERROR_HEADER,
@@ -287,6 +290,12 @@ export type LocalProgressEvent = {
 	readonly items: readonly SessionItem[];
 	/** Set on the turn's last write. */
 	readonly settled?: "completed" | "failed" | "cancelled";
+	/**
+	 * A send the window started on this computer that the server then refused
+	 * (or never answered): the turn was cancelled and its copy removed; the
+	 * page shows `message` (local-send.ts).
+	 */
+	readonly refused?: { readonly code: string; readonly message: string };
 };
 /** At most one local event per this many ms (the newest items; the first at once). */
 const LOCAL_PROGRESS_EVERY_MS = 60;
@@ -608,6 +617,58 @@ export class DeviceEdgeClient {
 		if (!response.ok) throw new Error(`Inbox ack failed (${response.status}).`);
 	}
 
+	/**
+	 * A computer's own send (local-first phase 2): registers the send the app
+	 * already started, with the turn id it chose. Throws on a transport failure
+	 * (the caller retries: the turn id makes a repeat harmless) and
+	 * DeviceNotAuthorized when the identity is refused.
+	 */
+	async startSend(
+		request: DeviceStartRequest,
+		signal?: AbortSignal,
+	): Promise<DeviceStartAnswer> {
+		const response = await this.call(TURN_BOX_PATHS.deviceStart, request, {});
+		void signal;
+		if (response.status === 401 || response.status === 403) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new DeviceNotAuthorized(response.status);
+		}
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Device send registration failed (${response.status}).`);
+		}
+		const body = (await response.json()) as
+			| { ok: false; code: DeviceStartRefusal; message: string }
+			| {
+					ok: true;
+					grant: string;
+					turn: unknown;
+					messageCount?: number;
+			  };
+		if (!body.ok) return body;
+		return {
+			ok: true,
+			grant: body.grant,
+			turn: turnIdentity.parse(body.turn),
+			messageCount: Number(body.messageCount ?? 0),
+		};
+	}
+
+	/**
+	 * The session of a turn the computer started ahead of the server's answer:
+	 * whole identity (it chose the id and the lease), no grant yet. Server calls
+	 * wait for `grantArrived`.
+	 */
+	startedSession(turn: TurnBoxTurnIdentity): TurnBoxTurnSession {
+		const session = new TurnBoxTurnSession(
+			{ ...this.options, endpoints: this.endpoints },
+			turn,
+			"",
+		);
+		session.awaitGrant();
+		return session;
+	}
+
 	/** Claims the oldest turn queued for this device; null when there is none. */
 	async claim(): Promise<TurnBoxTurnSession | null> {
 		const response = await this.call(
@@ -631,6 +692,29 @@ export class DeviceEdgeClient {
 		);
 	}
 }
+
+/** What the port cache keeps for an op the edge does not serve (so a repeat does not ask again). */
+const PORT_UNAVAILABLE = Symbol("port-unavailable");
+
+/** Port writes whose answer the turn ignores: a started-ahead turn sends them after its grant. */
+const PORT_WRITES_DEFERRED: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"savePreparedCheckoutDirectory",
+]);
+
+/** What a computer's own send registration answers (the edge's `deviceStart`). */
+export type DeviceStartAnswer =
+	| {
+			readonly ok: true;
+			readonly grant: string;
+			readonly turn: TurnBoxTurnIdentity;
+			/** The saved model messages the server holds for the turn: compared with the computer's own. */
+			readonly messageCount: number;
+	  }
+	| {
+			readonly ok: false;
+			readonly code: DeviceStartRefusal;
+			readonly message: string;
+	  };
 
 /** The device's identity was refused (revoked, expired, or local chats are off for the user). */
 export class DeviceNotAuthorized extends Error {
@@ -695,6 +779,33 @@ export class TurnBoxTurnSession {
 	private claudeTools: string | null = null;
 	private finished = false;
 	private reconnecting = false;
+	/**
+	 * A computer's own send starts before the server has answered (local-first
+	 * phase 2): until the grant arrives every call to the server waits here, and
+	 * the turn's first history is the one the computer seeded. Null for a
+	 * claimed turn (it has its grant), which is every other turn.
+	 */
+	private grantGate: {
+		readonly wait: Promise<void>;
+		readonly open: () => void;
+		readonly refuse: (error: Error) => void;
+	} | null = null;
+	private granted = false;
+	private grantRefusedAt = false;
+	/**
+	 * A computer's own send serves a few reads that do not change from what the
+	 * chat's last turn asked (local-first phase 2), so they do not wait for the
+	 * grant. Set by the send; null on every other turn.
+	 */
+	portCache: {
+		get(op: string, args: unknown): { readonly value: unknown } | undefined;
+		set(op: string, args: unknown, value: unknown): void;
+	} | null = null;
+	private seededHistory: {
+		version: string;
+		messages: ModelMessage[];
+		items: SessionItem[];
+	} | null = null;
 
 	private get endpoints() {
 		return this.options.endpoints;
@@ -730,6 +841,50 @@ export class TurnBoxTurnSession {
 	get grant() {
 		return this.grantToken;
 	}
+
+	/** Marks this turn as started ahead of its grant: server calls wait for `grantArrived`. */
+	awaitGrant() {
+		let open = () => {};
+		let refuse = (_error: Error) => {};
+		const wait = new Promise<void>((resolve, reject) => {
+			open = resolve;
+			refuse = reject;
+		});
+		// A refusal nobody is waiting on yet is not an unhandled rejection.
+		wait.catch(() => undefined);
+		this.grantGate = { wait, open, refuse };
+	}
+
+	/** The server's answer: the grant that lets the waiting calls through. */
+	grantArrived(grant: string) {
+		this.grantToken = grant;
+		this.grantIssuedAt = this.clock();
+		this.granted = true;
+		this.grantGate?.open();
+	}
+
+	/** The server refused (or never answered): the waiting calls fail with `error`. */
+	grantRefused(_error?: Error) {
+		// Every call waiting on the grant ends as a cancelled turn (the loop stops
+		// on it; it is not a failure to retry).
+		this.grantRefusedAt = true;
+		this.markCancelled();
+		this.grantGate?.refuse(new ApiTurnCancelled());
+	}
+
+	/** The history the computer built itself, returned once by the first `history()` without the edge. */
+	seedHistory(
+		history: {
+			messages: ModelMessage[];
+			items: SessionItem[];
+		},
+		itemsFrom: string,
+		messagesFrom: number,
+	) {
+		this.itemsFromId = itemsFrom;
+		this.messagesOffset = messagesFrom;
+		this.seededHistory = { version: "local-start", ...history };
+	}
 	/**
 	 * The model SDK's settings: the edge proxy as base URL, a placeholder
 	 * "key" (the SDK needs one; the box holds no provider key) and a fetch
@@ -760,6 +915,7 @@ export class TurnBoxTurnSession {
 	}
 
 	private async post(path: string, body: unknown, timeoutMs?: number) {
+		if (this.grantGate) await this.grantGate.wait;
 		const json = JSON.stringify(body);
 		// A long chat's history can pass the edge's body limit as JSON; sent
 		// gzipped (the edge inflates it with its own, larger, limit). Over the
@@ -881,6 +1037,11 @@ export class TurnBoxTurnSession {
 		});
 	}
 
+	/** The computer stops its own turn (the server refused the send it started ahead of). */
+	cancelNow() {
+		this.markCancelled();
+	}
+
 	private markCancelled() {
 		if (this.cancelled) return;
 		this.cancelled = true;
@@ -892,6 +1053,14 @@ export class TurnBoxTurnSession {
 	 * turn's tool relay); falls back to HTTP when it cannot.
 	 */
 	async openSocket(stillNeeded: () => boolean = () => true) {
+		if (this.grantGate && !this.granted) {
+			// The turn's first steps do not wait for the socket: it opens once the
+			// grant is here (until then the HTTP calls wait on the gate themselves).
+			void this.grantGate.wait
+				.then(() => this.openSocket(stillNeeded))
+				.catch(() => undefined);
+			return false;
+		}
 		const factory = this.options.socket ?? runtimeBoxSocket;
 		try {
 			// The preferred address first; one that does not open in time cools off
@@ -971,9 +1140,26 @@ export class TurnBoxTurnSession {
 		op: Op,
 		args: BoxPortArgs<Op>,
 	): Promise<unknown> {
+		const cached = this.portCache?.get(op, args);
+		if (cached) {
+			if (cached.value === PORT_UNAVAILABLE) throw new TurnPortUnavailable(op);
+			return cached.value;
+		}
+		// A write the turn does not read back: asked once the grant is here.
+		if (
+			this.grantGate &&
+			!this.granted &&
+			PORT_WRITES_DEFERRED.has(op as BoxPortOp)
+		) {
+			void this.grantGate.wait
+				.then(() => this.port(op, args))
+				.catch(() => undefined);
+			return null;
+		}
 		const response = await this.post(TURN_BOX_PATHS.port, { op, args });
 		if (response.status === 501) {
 			await response.body?.cancel().catch(() => undefined);
+			this.portCache?.set(op, args, PORT_UNAVAILABLE);
 			throw new TurnPortUnavailable(op);
 		}
 		if (response.status === 403) {
@@ -984,7 +1170,9 @@ export class TurnBoxTurnSession {
 			await response.body?.cancel().catch(() => undefined);
 			throw new TurnPortFailed(op, response.status);
 		}
-		return portResponse.parse(await response.json()).result;
+		const result = portResponse.parse(await response.json()).result;
+		this.portCache?.set(op, args, result);
+		return result;
 	}
 
 	/**
@@ -996,6 +1184,9 @@ export class TurnBoxTurnSession {
 	 */
 	async renew(): Promise<"renewed" | "cancel" | "lost"> {
 		if (this.cancelled) return "cancel";
+		// A turn started ahead of its grant holds a lease the computer chose; the
+		// server creates it with the registration, so there is nothing to renew yet.
+		if (this.grantGate && !this.granted) return "renewed";
 		const grantAging =
 			this.clock() - this.grantIssuedAt >=
 			TURN_BOX_GRANT_TTL_MS - TURN_BOX_GRANT_REFRESH_MS;
@@ -1295,6 +1486,15 @@ export class TurnBoxTurnSession {
 
 	/** The turn's messages and items; the edge answers "not modified" for the version held. */
 	async history() {
+		if (this.grantRefusedAt) throw new ApiTurnCancelled();
+		if (this.seededHistory) {
+			this.historyCache = this.seededHistory;
+			this.seededHistory = null;
+			return this.historyCache;
+		}
+		// Before the grant the turn's history is the one the computer built.
+		if (this.grantGate && !this.granted && this.historyCache)
+			return this.historyCache;
 		const response = await this.post(TURN_BOX_PATHS.history, {
 			version: this.historyCache?.version,
 		});
@@ -1323,6 +1523,8 @@ export class TurnBoxTurnSession {
 
 	async cancelRequested() {
 		if (this.cancelled) return true;
+		// Nobody can have asked the server to stop a turn it does not know yet.
+		if (this.grantGate && !this.granted) return false;
 		const body = (await (
 			await this.post(TURN_BOX_PATHS.cancel, {})
 		).json()) as {

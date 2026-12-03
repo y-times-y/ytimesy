@@ -33,6 +33,7 @@ import {
 } from "./device-turn-ports";
 import { deviceApiTurnWorkspace, localTurnCommit } from "./device-workspace";
 import { sweepHelperForks } from "./local-helper-forks";
+import { type LocalSendRequest, startLocalSend } from "./local-send";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
@@ -566,6 +567,50 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	dispatcher.wake();
 	report();
 	return {
+		/**
+		 * A send from this app's own window (local-first phase 2): the turn starts
+		 * here at once and the same send is registered with the server in parallel
+		 * (local-send.ts). Absent without the local store; a declined send (the
+		 * local copy is not whole, a turn is running, ...) is sent the server's way.
+		 */
+		startLocal: options.local?.send
+			? (request: LocalSendRequest) => {
+					const send = options.local?.send;
+					if (!send || refused || stopped)
+						return Promise.resolve({
+							started: false as const,
+							reason: "not-eligible" as const,
+						});
+					return startLocalSend(
+						{
+							client,
+							store: send.store,
+							userId: send.userId,
+							lastRoute: send.lastRoute,
+							portCache: send.portCache,
+							run: async (session) => {
+								running++;
+								report();
+								try {
+									await runDeviceTurn(session, options);
+								} finally {
+									running--;
+									report();
+								}
+							},
+							refused: (refusal) =>
+								options.onLocalProgress?.({
+									sessionId: refusal.chatId,
+									turnId: refusal.turnId,
+									items: [],
+									settled: "failed",
+									refused: { code: refusal.code, message: refusal.message },
+								}),
+						},
+						request,
+					);
+				}
+			: undefined,
 		/** Claims at once (a send from this app), instead of at the next poll. */
 		wake: () => {
 			lastWakeAt = Date.now();

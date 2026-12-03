@@ -20,6 +20,8 @@ function argument(name: string) {
 
 const appOrigin = argument(PRELOAD_ARGUMENT.appOrigin);
 const appVersion = argument(PRELOAD_ARGUMENT.appVersion) ?? "0.0.0";
+// The local chat store's reads exist only when the app runs with YTIMESY_LOCAL_FIRST.
+const localFirst = argument(PRELOAD_ARGUMENT.localFirst) === "1";
 
 // The origin of a blob: page is its creator's, so the scheme is checked too.
 if (
@@ -140,9 +142,20 @@ if (
 			};
 		},
 	};
+	const chats: NonNullable<DesktopBridge["chats"]> = {
+		list: () => ipcRenderer.invoke(CHANNELS.chatsList),
+		page: (input) => ipcRenderer.invoke(CHANNELS.chatsPage, input),
+		since: (input) => ipcRenderer.invoke(CHANNELS.chatsSince, input),
+		detail: (input) => ipcRenderer.invoke(CHANNELS.chatsDetail, input),
+		blob: (hash) => ipcRenderer.invoke(CHANNELS.chatsBlob, hash),
+		rememberView: (note) =>
+			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
+		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
+	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,
 		local,
 		browser,
+		...(localFirst ? { chats } : {}),
 	});
 }

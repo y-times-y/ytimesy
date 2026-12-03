@@ -20,6 +20,15 @@ export const CHANNELS = {
 	localWake: "ytimesy:local-wake",
 	/** This computer's turn items, main to the app's own window (never the built-in browser). */
 	localTurnProgress: "ytimesy:local-turn-progress",
+	// The local chat store's reads for the app's own page (phase 2, flag YTIMESY_LOCAL_FIRST).
+	chatsList: "ytimesy:chats-list",
+	chatsPage: "ytimesy:chats-page",
+	chatsSince: "ytimesy:chats-since",
+	chatsDetail: "ytimesy:chats-detail",
+	chatsBlob: "ytimesy:chats-blob",
+	chatsRememberView: "ytimesy:chats-remember-view",
+	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
+	chatsSend: "ytimesy:chats-send",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",
@@ -55,4 +64,6 @@ export const CHANNELS = {
 export const PRELOAD_ARGUMENT = {
 	appOrigin: "ytimesy-app-origin",
 	appVersion: "ytimesy-app-version",
+	/** "1" when YTIMESY_LOCAL_FIRST is set: only then does the page get `chats`. */
+	localFirst: "ytimesy-local-first",
 } as const;

@@ -16,6 +16,18 @@ const agent = (text: string) =>
 		phase: "final_answer",
 	}) as SessionItem;
 
+describe("the store's revision on a local turn's event", () => {
+	it("keeps a whole-number revision and drops anything else", () => {
+		const base = { sessionId: "s", turnId: "t", items: [user] };
+		expect(parseLocalTurnProgress({ ...base, rev: 7 })?.rev).toBe(7);
+		expect(parseLocalTurnProgress(base)).not.toHaveProperty("rev");
+		for (const rev of [-1, 1.5, "7", null])
+			expect(parseLocalTurnProgress({ ...base, rev })).not.toHaveProperty(
+				"rev",
+			);
+	});
+});
+
 describe("a local turn's items shown before the server has them", () => {
 	it("replaces the turn's tail with the runner's newer copy", () => {
 		const merged = mergeLocalTurnItems([earlier, user], [user, agent("Hello")]);

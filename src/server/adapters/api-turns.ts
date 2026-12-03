@@ -69,6 +69,7 @@ import {
 } from "./conversation-recovery";
 import { database } from "./database";
 import { harnessVariantForUser } from "./dev-eval-users";
+import { currentDeviceStart } from "./device-start-scope";
 import {
 	CONNECT_RETRY_DELAYS_MS,
 	isConnectFailure,
@@ -567,7 +568,12 @@ export async function enqueueApiTurn(input: {
 				throw new Error(
 					"Models on your computer run only in chats on that computer.",
 				);
-			turnId = randomUUID();
+			// A computer's own send names its turn (device-start-scope.ts): that
+			// turn is created already running under the computer's lease.
+			const deviceStart = currentDeviceStart();
+			if (deviceStart && executor !== "device")
+				throw new Error("A computer can start only its own chat's turn.");
+			turnId = deviceStart?.turnId ?? randomUUID();
 			started = {
 				userId: input.userId,
 				harness: subscription ? "codex" : "api",
@@ -577,7 +583,11 @@ export async function enqueueApiTurn(input: {
 			};
 			// The turn and the chat's running state in one statement.
 			const append = input.appendItems !== undefined;
-			const written = append ? (input.appendItems ?? []) : input.items;
+			const written = withComputerStart(
+				append ? (input.appendItems ?? []) : input.items,
+				deviceStart?.startedAt,
+				input.idempotencyKey,
+			);
 			// Appending: the stored transcript plus this send's items (the row is
 			// locked above); a turn row keeping whole items gets the same.
 			const whole = append
@@ -589,8 +599,8 @@ export async function enqueueApiTurn(input: {
 				? "(select api_turn_effective_messages(b) from api_turn b where b.id=$16::uuid)||$7::jsonb"
 				: "$7";
 			await client.query(
-				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
-			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
+				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,heartbeat_at,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
+			 values($1,$2,$3,$4,$5,$6,case when $20::uuid is null then 'queued' else 'running' end,$20::uuid,case when $20::uuid is null then null else now() end,${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
 			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
@@ -618,6 +628,7 @@ export async function enqueueApiTurn(input: {
 					input.base?.version ?? null,
 					input.base?.count ?? null,
 					deviceId,
+					deviceStart?.leaseId ?? null,
 				],
 			);
 			// The send's message is a row after the chat's last item: nothing of the
@@ -716,6 +727,23 @@ export async function enqueueApiTurn(input: {
 		// A failed relay keeps its durable receipt for the step to deliver.
 		startAfterResponse(() => relayConversationDeliveriesOnce(input.sessionId));
 	}
+}
+
+/**
+ * A computer's own send keeps the start time the computer stamped on the
+ * message (the computer owns its stamps), so both copies hold one value.
+ */
+function withComputerStart(
+	items: readonly SessionItem[],
+	startedAt: number | undefined,
+	messageId: string | undefined,
+): readonly SessionItem[] {
+	if (startedAt === undefined || !messageId) return items;
+	return items.map((item) =>
+		item.kind === "userMessage" && item.id === messageId && item.timing
+			? { ...item, timing: { ...item.timing, startedAt } }
+			: item,
+	);
 }
 
 /** The history changed between planning a send on it and queueing the send. */
@@ -1863,6 +1891,31 @@ export async function claimDeviceTurn(
 		[userId, deviceId, randomUUID(), CONVERSATION_FORK_REQUEST_ID],
 	);
 	return result.rows[0] ?? null;
+}
+
+/**
+ * A turn of the user's by id, as a claim returns it (identity, no history),
+ * with its device and its saved message count: what a computer's own send
+ * registers against (device-send-start.ts). Null when there is none.
+ */
+export async function readDeviceStartTurn(userId: string, turnId: string) {
+	if (!UUID.test(turnId)) return null;
+	const result = await database().query<
+		ApiTurn & { device_id: string | null; message_count: number }
+	>(
+		`select ${BOX_CLAIM_COLUMNS},device_id,api_turn_message_count(api_turn) as message_count
+		 from api_turn where id=$1::uuid and user_id=$2`,
+		[turnId, userId],
+	);
+	const row = result.rows[0];
+	if (!row) return null;
+	const { device_id: deviceId, message_count: messageCount, ...turn } = row;
+	return {
+		turn: turn as ApiTurn,
+		sessionId: turn.session_id,
+		deviceId,
+		messageCount: Number(messageCount),
+	};
 }
 
 /**

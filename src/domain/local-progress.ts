@@ -11,6 +11,11 @@ export type LocalTurnProgress = {
 	readonly turnId: string;
 	readonly items: readonly SessionItem[];
 	readonly settled?: "completed" | "failed" | "cancelled";
+	/**
+	 * The local store's revision of the chat once these items were committed
+	 * there (the commit comes before the event). Absent when no store holds it.
+	 */
+	readonly rev?: number;
 };
 
 /** What came over the bridge, or null when it is not a local turn's items. */
@@ -34,6 +39,11 @@ export function parseLocalTurnProgress(
 		sessionId: event.sessionId,
 		turnId: event.turnId,
 		items: event.items as SessionItem[],
+		...(typeof event.rev === "number" &&
+		Number.isInteger(event.rev) &&
+		event.rev >= 0
+			? { rev: event.rev }
+			: {}),
 		...(event.settled === "completed" ||
 		event.settled === "failed" ||
 		event.settled === "cancelled"

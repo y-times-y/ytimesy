@@ -35,6 +35,11 @@ import { createLocalHooks } from "../../../packages/desktop/src/local/store-chat
 import { compareChat } from "../../../packages/desktop/src/local/store-chats/parity";
 import { ChatStore } from "../../../packages/desktop/src/local/store-chats/store";
 import { runDeviceTurn, startDeviceRunner } from "./device-runner";
+import {
+	type LocalSendDeps,
+	type LocalSendRefusal,
+	startLocalSend,
+} from "./local-send";
 import { DeviceEdgeClient } from "./turn-box-client";
 
 const KEY = "sk-ant-local-test-key";
@@ -367,6 +372,8 @@ async function scenario(input: {
 	])
 		ports[op] = async () => defaults[op] ?? null;
 	if (input.variant) ports.harnessVariant = async () => input.variant;
+	// Memory is off for this user: its mode read answers null.
+	ports.memory = async () => null;
 	// The real handlers refuse a device's machine ports; so does this fake.
 	for (const op of ["commitTurn", "writeSecretsToVm", "ensureCodePoint"])
 		ports[op] = async () => {
@@ -374,6 +381,10 @@ async function scenario(input: {
 		};
 
 	const requests: string[] = [];
+	/** Simulated round trip to the edge (ms) added to each edge call; the model is reached directly. */
+	const net = { rtt: 0 };
+	/** When each model step's request arrived (epoch ms). */
+	const modelAt: number[] = [];
 	const modelKeys: string[] = [];
 	const offeredTools: string[][] = [];
 	let modelCalls = 0;
@@ -436,6 +447,7 @@ async function scenario(input: {
 					(tool) => tool.name,
 				),
 			);
+			modelAt.push(Date.now());
 			input.onModel?.(modelCalls, edge);
 			const step = input.model[Math.min(modelCalls, input.model.length) - 1];
 			return anthropicStream(step as ModelStep, modelCalls);
@@ -453,6 +465,7 @@ async function scenario(input: {
 		if (url.pathname.endsWith("/port") && typeof next?.body === "string")
 			label = `port:${(JSON.parse(next.body) as { op: string }).op}`;
 		requests.push(label);
+		if (net.rtt) await new Promise((resolve) => setTimeout(resolve, net.rtt));
 		return edge.fetchEdge(target, next);
 	}) as typeof fetch;
 
@@ -482,30 +495,71 @@ async function scenario(input: {
 		? createLocalHooks({
 				store,
 				epoch: "test-launch",
+				userId: FAKE_TURN.user_id,
 				verify: true,
 				warn: (line) => warnings.push(line),
 			})
 		: null;
+	const turnOptions = () => ({
+		...(local ? { local } : {}),
+		logins: {
+			apiKey: async (provider) =>
+				provider === (input.provider ?? "anthropic")
+					? input.key === undefined
+						? KEY
+						: input.key
+					: null,
+		},
+		allowed: input.allowed ?? ((folder) => folder === repo),
+		fetch: fetchAll,
+		env,
+		...(input.browser ? { browser: input.browser } : {}),
+	});
 	const run = async () => {
 		const session = await client.claim();
 		if (!session) throw new Error("nothing was claimed");
-		return runDeviceTurn(session, {
-			...(local ? { local } : {}),
-			logins: {
-				apiKey: async (provider) =>
-					provider === (input.provider ?? "anthropic")
-						? input.key === undefined
-							? KEY
-							: input.key
-						: null,
+		return runDeviceTurn(session, turnOptions());
+	};
+	/** A send from the app's own window (local-first phase 2): starts at once, registers in parallel. */
+	const sendLocal = (
+		request: Parameters<typeof startLocalSend>[1],
+		extra: {
+			refused?: (refusal: LocalSendRefusal) => void;
+			granted?: LocalSendDeps["granted"];
+			wait?: LocalSendDeps["wait"];
+			grantWaitMs?: number;
+			retryMs?: number;
+			now?: () => number;
+			done?: Promise<unknown>[];
+		} = {},
+	) => {
+		if (!local?.send) throw new Error("the local store is off");
+		return startLocalSend(
+			{
+				client,
+				store: local.send.store,
+				userId: FAKE_TURN.user_id,
+				lastRoute: local.send.lastRoute,
+				portCache: local.send.portCache,
+				run: (session) => {
+					const ended = runDeviceTurn(session, turnOptions());
+					extra.done?.push(ended.catch(() => undefined));
+					return ended;
+				},
+				refused: extra.refused ?? (() => undefined),
+				...(extra.granted ? { granted: extra.granted } : {}),
+				...(extra.wait ? { wait: extra.wait } : {}),
+				...(extra.grantWaitMs ? { grantWaitMs: extra.grantWaitMs } : {}),
+				...(extra.retryMs ? { retryMs: extra.retryMs } : {}),
+				...(extra.now ? { now: extra.now } : {}),
 			},
-			allowed: input.allowed ?? ((folder) => folder === repo),
-			fetch: fetchAll,
-			env,
-			...(input.browser ? { browser: input.browser } : {}),
-		});
+			request,
+		);
 	};
 	return {
+		net,
+		modelAt,
+		sendLocal,
 		store,
 		warnings,
 		edge,
@@ -1277,4 +1331,234 @@ describe("the device's identity", () => {
 		await runner.stop();
 		expect(s.edge.state.deviceOffered).toEqual(offer);
 	});
+});
+
+describe("a send from the app's own window (local-first phase 2)", () => {
+	const CHAT = FAKE_TURN.session_id;
+	const TURN_2 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+	const MESSAGE_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+	const ROUTE = localRouteId("anthropic", MODEL);
+
+	/** A chat that already ran one claimed turn here (its copy is whole, its route known). */
+	async function afterFirstTurn() {
+		const s = await scenario({
+			localStore: true,
+			owner: { listedModelId: ROUTE },
+			model: [{ text: "First." }, { text: "Second." }, { text: "Third." }],
+		});
+		expect(await s.run()).toBe("completed");
+		const store = s.store as ChatStore;
+		s.edge.state.startMessages = store
+			.messages(CHAT)
+			.map((entry) => entry.message);
+		return { s, store };
+	}
+	const request = (text = "and now this") => ({
+		chatId: CHAT,
+		text,
+		modelId: ROUTE,
+		clientTurnId: TURN_2,
+		messageId: MESSAGE_2,
+	});
+	const pause = (ms: number) =>
+		new Promise((resolve) => setTimeout(resolve, ms));
+
+	it("starts the model before the server answers, then runs once under the server's grant", async () => {
+		const { s, store } = await afterFirstTurn();
+		let open = () => {};
+		const gate = new Promise<void>((resolve) => {
+			open = resolve;
+		});
+		const original = s.edge.ops.startDeviceSend as NonNullable<
+			typeof s.edge.ops.startDeviceSend
+		>;
+		s.edge.ops.startDeviceSend = async (...args) => {
+			await gate;
+			return original(...args);
+		};
+		const done: Promise<unknown>[] = [];
+		const answer = await s.sendLocal(request(), { done });
+		expect(answer).toMatchObject({ started: true, turnId: TURN_2 });
+		// The server has not answered, and the model has already been called.
+		for (let wait = 0; wait < 100 && s.modelCalls() < 2; wait++)
+			await pause(20);
+		expect(s.modelCalls()).toBe(2);
+		expect(s.edge.state.started).toEqual([]);
+		// The local copy already holds the message.
+		const mine = store
+			.items(CHAT)
+			.map((entry) => entry.item as { kind: string; id: string });
+		expect(mine.some((item) => item.id === MESSAGE_2)).toBe(true);
+		open();
+		await Promise.all(done);
+		// Registered with the id and message the computer chose; the turn is the
+		// one row, completed, and nothing is left for the old claim path.
+		expect(s.edge.state.started).toEqual([
+			expect.objectContaining({
+				turnId: TURN_2,
+				messageId: MESSAGE_2,
+				chatId: CHAT,
+				text: "and now this",
+			}),
+		]);
+		expect(s.edge.row).toMatchObject({ id: TURN_2, state: "completed" });
+		expect(s.edge.deviceQueue).toEqual([]);
+		expect(await s.client.claim()).toBeNull();
+		expect(s.modelCalls()).toBe(2);
+		// The model saw the saved history plus the request, as the server builds it.
+		const messages = s.edge.row.messages as {
+			role: string;
+			content: unknown;
+		}[];
+		expect(
+			messages.some((m) => m.role === "user" && m.content === "and now this"),
+		).toBe(true);
+		// Both copies agree, the computer-owned end time included.
+		const served = (s.edge.row.items as unknown[]).map((item) => ({ item }));
+		expect(compareChat(store, CHAT, served, { fromId: MESSAGE_2 }).ok).toBe(
+			true,
+		);
+		const stamped = (
+			s.edge.row.items as { id: string; timing?: { completedAt?: number } }[]
+		).find((item) => item.id === MESSAGE_2);
+		expect(stamped?.timing?.completedAt).toBeTypeOf("number");
+	}, 60_000);
+
+	it("cancels the turn and takes its copy back when the server refuses; the old claim path then runs the queued message once", async () => {
+		const { s, store } = await afterFirstTurn();
+		const before = {
+			items: store.items(CHAT).length,
+			messages: store.messages(CHAT).length,
+		};
+		s.edge.state.startVerdict = {
+			code: "queued",
+			message: "A turn is already running in this chat.",
+		};
+		const refused: LocalSendRefusal[] = [];
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(request(), {
+			done,
+			refused: (refusal) => refused.push(refusal),
+		});
+		for (let wait = 0; wait < 100 && !refused.length; wait++) await pause(20);
+		expect(refused).toEqual([
+			expect.objectContaining({ code: "queued", turnId: TURN_2 }),
+		]);
+		await Promise.all(done);
+		// The server never held the message, so neither does the computer.
+		expect(store.items(CHAT).length).toBe(before.items);
+		expect(store.messages(CHAT).length).toBe(before.messages);
+		expect(store.chats()[0]).toMatchObject({ state: "idle" });
+		expect(store.turns().filter((turn) => turn.id === TURN_2)).toEqual([]);
+		// The message the server queued reaches the old claim path: it runs once.
+		const calls = s.modelCalls();
+		s.edge.deviceQueue.push({
+			...s.edge.row,
+			id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+			state: "queued",
+			executor: "device",
+			device_id: FAKE_DEVICE,
+			connection_id: null,
+			connection_revision: localRevision("anthropic"),
+			model_id: MODEL,
+			messages: [
+				...(s.edge.state.startMessages as never[]),
+				{ role: "user", content: "and now this" },
+			],
+			items_from: MESSAGE_2,
+			items: [
+				{ kind: "userMessage", id: MESSAGE_2, text: "and now this" },
+			] as never,
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.edge.deviceQueue).toEqual([]);
+		expect(await s.client.claim()).toBeNull();
+		expect(s.modelCalls()).toBeGreaterThan(calls);
+		const mine = store
+			.items(CHAT)
+			.filter((entry) => (entry.item as { id: string }).id === MESSAGE_2);
+		expect(mine).toHaveLength(1);
+	}, 60_000);
+
+	it("with the server unreachable it retries for the bound, then cancels and shows why", async () => {
+		const { s, store } = await afterFirstTurn();
+		const before = store.items(CHAT).length;
+		s.edge.ops.startDeviceSend = async () => {
+			throw new Error("offline");
+		};
+		const refused: LocalSendRefusal[] = [];
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(request(), {
+			done,
+			grantWaitMs: 150,
+			retryMs: 20,
+			refused: (refusal) => refused.push(refusal),
+		});
+		for (let wait = 0; wait < 200 && !refused.length; wait++) await pause(20);
+		expect(refused).toEqual([expect.objectContaining({ code: "offline" })]);
+		await Promise.all(done);
+		expect(store.items(CHAT).length).toBe(before);
+		expect(s.edge.row.id).not.toBe(TURN_2);
+	}, 60_000);
+
+	it("declines what the computer cannot build the way the server does, so the page sends it the old way", async () => {
+		const { s } = await afterFirstTurn();
+		const decline = async (patch: object) =>
+			s.sendLocal({ ...request(), ...patch });
+		// A secret pasted in the message: the server saves and replaces it.
+		expect(
+			await decline({
+				text: "key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+			}),
+		).toEqual({ started: false, reason: "needs-server" });
+		// A chat this computer has no copy of.
+		expect(
+			await decline({ chatId: "99999999-9999-4999-8999-999999999999" }),
+		).toEqual({ started: false, reason: "no-local-copy" });
+		// Another model than the last turn ran on: the server rebuilds the history.
+		expect(
+			await decline({ modelId: localRouteId("anthropic", "claude-other-1") }),
+		).toEqual({ started: false, reason: "route-changed" });
+		// Claude Code runs its own CLI.
+		expect(
+			await decline({ modelId: localRouteId("claude-code", "sonnet") }),
+		).toEqual({ started: false, reason: "not-eligible" });
+		expect(s.edge.state.started).toEqual([]);
+	}, 60_000);
+
+	it("starts the model without the server's round trips: first request to the model at 0, 80 and 150 ms round trips (harness measure)", async () => {
+		const rows: { rtt: number; before: number; after: number }[] = [];
+		for (const rtt of [0, 80, 150]) {
+			// Today's path: the page's server send, then the claim, history and the
+			// reads the turn makes, each a round trip to the edge.
+			const old = await scenario({
+				localStore: true,
+				owner: { listedModelId: ROUTE },
+				model: [{ text: "A." }],
+			});
+			old.net.rtt = rtt;
+			const t0 = Date.now();
+			await pause(rtt);
+			await old.run();
+			const before = (old.modelAt[0] as number) - t0;
+			// A send from the window: the same turn on a chat whose copy is whole.
+			const { s } = await afterFirstTurn();
+			s.net.rtt = rtt;
+			const t1 = Date.now();
+			const done: Promise<unknown>[] = [];
+			await s.sendLocal(request(), { done });
+			for (let wait = 0; wait < 400 && s.modelAt.length < 2; wait++)
+				await pause(5);
+			const after = (s.modelAt[1] as number) - t1;
+			await Promise.all(done);
+			rows.push({ rtt, before, after });
+		}
+		if (process.env.YTIMESY_MEASURE_FIRST_WORD)
+			console.log(`FIRSTWORD ${JSON.stringify(rows)}`);
+		const slow = rows.at(-1) as (typeof rows)[number];
+		const loop = rows[0] as (typeof rows)[number];
+		// Independent of the round trip: within a small margin of the loopback value.
+		expect(slow.after - loop.after).toBeLessThan(60);
+		expect(slow.after).toBeLessThan(slow.before);
+	}, 120_000);
 });
