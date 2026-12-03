@@ -39,6 +39,11 @@ import { hubTopic } from "#/domain/user-hub";
 import { captureServerAnalytics } from "./analytics";
 import { NOT_CANARY_CHAT } from "./canary-chat";
 import { database } from "./database";
+import {
+	assertChatReadableNow,
+	CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL,
+	hidesOfflineComputers,
+} from "./local-chat-visibility";
 import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
@@ -360,6 +365,9 @@ export async function listSidebarAgentSessions(
 	userId: string,
 	projectId: string,
 ) {
+	// A computer that is off shows none of its chats on the web or a phone
+	// (local-chat-visibility.ts; behind YTIMESY_LOCAL_FIRST).
+	const onlineOnly = await hidesOfflineComputers(userId);
 	// No history: what each chat waits on from the user (chatWaitingOn) is
 	// kept on the row (waiting_on, maintained by a trigger on items and
 	// turn_status; supabase/migrations/20261026110000_agent_session_waiting_on.sql).
@@ -394,6 +402,7 @@ export async function listSidebarAgentSessions(
 		 where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
 		   and s.archived_at is null and ${NOT_CANARY_CHAT}
 		   and ${NOT_UNPINNED_Y_SQUARED_CHAT}
+		   ${onlineOnly ? `and ${CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL}` : ""}
 		 order by s.updated_at desc`,
 		[userId, projectId],
 	);
@@ -470,6 +479,8 @@ export async function agentSessionPageForOwner(
 	  })
 	| null
 > {
+	// A chat on a computer that is off fails closed on the web and phone.
+	await assertChatReadableNow(userId, sessionId);
 	// Reads agent_session_item (transcript-page-sql.ts): the cursor and the
 	// turn starts by index, then only the page's rows.
 	return readPageOnce(userId, sessionId, page);
@@ -1250,6 +1261,7 @@ export async function sessionItemDetailForOwner(
 	sessionId: string,
 	itemId: string,
 ): Promise<unknown | null> {
+	await assertChatReadableNow(userId, sessionId);
 	const result = await database().query<{ item: unknown }>(
 		`/* sessionItemDetailForOwner */ select i.item from agent_session_item i join agent_session s on s.id=i.session_id and s.user_id=$1
 		 where i.session_id=$2 and i.item_id=$3 and i.kind in ('dynamicToolCall','canvas') limit 1`,

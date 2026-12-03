@@ -2,6 +2,7 @@ import type { AuthEmailBinding } from "../adapters/email";
 import type { registerMemoryEmbeddings } from "../adapters/memory-embeddings";
 import type { ArtifactsNamespace } from "../adapters/memory-repos";
 import type { BackgroundJobRunner } from "./background-jobs";
+import type { DeviceHub } from "./device-hub/device-hub-worker";
 import type { ModelConversation } from "./executor";
 import type { ProjectEnvironment } from "./project-environment";
 import type { UserHub } from "./user-hub";
@@ -15,6 +16,8 @@ export interface EdgeExecutorEnvironment {
 	BACKGROUND_JOBS: DurableObjectNamespace<BackgroundJobRunner>;
 	/** Each user's push hub (turn status of their chats), by user id. */
 	USER_HUBS: DurableObjectNamespace<UserHub>;
+	/** Each computer's standing connection (device-hub/), by device id. */
+	DEVICE_HUBS: DurableObjectNamespace<DeviceHub>;
 	/** Each Y project's crew (thread status for Y² and its wakes), by project id. */
 	Y_SQUARED_CREWS: DurableObjectNamespace<YSquaredCrew>;
 	ENVIRONMENT_EXECUTION_ENABLED?: string;

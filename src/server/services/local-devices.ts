@@ -7,6 +7,7 @@ import {
 } from "#/domain/turn-box-grant";
 import { localDevicesEnabledFor } from "#/domain/turn-executor";
 import { callerDeviceId } from "../adapters/caller-device";
+import { revokeDeviceHub } from "../adapters/device-hub-notify";
 import {
 	chatPlacement,
 	createLocalDevice,
@@ -19,6 +20,7 @@ import {
 	moveChatToDevice,
 	placeChatInCloud,
 	revokeLocalDevice,
+	setDeviceRemoteReads,
 	setDeviceRemoteStarts,
 } from "../adapters/local-devices";
 import { assertRemotePlacementAllowed } from "../adapters/remote-start-check";
@@ -136,12 +138,14 @@ export async function localDevicesView(userId: string, now = Date.now()) {
 			id: device.id,
 			name: device.name,
 			platform: device.platform,
-			online: deviceSeenRecently(device.last_seen_at, now),
+			online: deviceSeenRecently(device.last_seen_at, now, device.hub_connected),
 			running: device.running,
 			/** What it offers (ids and folder paths); null until its app reports. */
 			capabilities: device.capabilities,
 			/** "Let my other devices start chats here" (off by default). */
 			remoteStarts: device.remote_starts,
+			/** "Let my other devices read chats on this computer" (on by default). */
+			remoteReads: device.remote_reads,
 		})),
 	};
 }
@@ -168,8 +172,32 @@ export async function setRemoteStarts(
 	return setDeviceRemoteStarts(userId, deviceId, allowed);
 }
 
-export function removeLocalDevice(userId: string, deviceId: string) {
-	return revokeLocalDevice(userId, deviceId);
+/**
+ * Turns "Let my other devices read chats on this computer" on or off. Like
+ * remote starts, ON is accepted only from the desktop app on that computer;
+ * OFF works from anywhere (a stolen session cannot turn it back on).
+ */
+export async function setRemoteReads(
+	userId: string,
+	deviceId: string,
+	allowed: boolean,
+) {
+	assertEnabled(userId);
+	if (allowed) {
+		const caller = await callerDeviceId(userId);
+		if (caller !== deviceId)
+			throw new LocalDevicesUnavailable(
+				"Turn this on in ytimesy on that computer.",
+			);
+	}
+	return setDeviceRemoteReads(userId, deviceId, allowed);
+}
+
+export async function removeLocalDevice(userId: string, deviceId: string) {
+	const removed = await revokeLocalDevice(userId, deviceId);
+	// Its standing connection closes now, not at its next presence check.
+	if (removed) void revokeDeviceHub(deviceId);
+	return removed;
 }
 
 /**
