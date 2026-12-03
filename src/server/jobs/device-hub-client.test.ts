@@ -85,7 +85,7 @@ function make(
 		onUp: () => events.push("up"),
 		onDown: (code) => events.push(`down:${code}`),
 		pingMs: 20,
-		livenessMs: options.livenessMs ?? 70,
+		livenessMs: options.livenessMs ?? 250,
 		presenceMs: 60_000,
 		backoff: { minMs: 20, maxMs: 80 },
 		stableMs: 60_000,
