@@ -185,6 +185,7 @@ export function apiAgentTools(
 		apiAgentBrowserTools({
 			workspace,
 			readOnly,
+			...(machines.browser ? { localBrowser: machines.browser } : {}),
 			sessionId: session.id,
 			executeCommand: tools.execute_command?.execute,
 			signal,

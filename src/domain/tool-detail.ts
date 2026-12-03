@@ -571,6 +571,23 @@ function harnessToolActivity(
 			return { verb: "Clicked", target: text("selector") ?? text("text") };
 		case "browser_type":
 			return { verb: "Typed into page" };
+		case "browser_snapshot":
+			return { verb: "Read the browser page" };
+		case "browser_page": {
+			const move = text("do");
+			return {
+				verb:
+					move === "back"
+						? "Went back in the browser"
+						: move === "forward"
+							? "Went forward in the browser"
+							: move === "reload"
+								? "Reloaded the browser page"
+								: move === "wait"
+									? "Waited in the browser"
+									: "Scrolled the browser page",
+			};
+		}
 		case "browser_key":
 			return { verb: "Pressed", target: text("key"), code: true };
 		case "report_task_blocked":

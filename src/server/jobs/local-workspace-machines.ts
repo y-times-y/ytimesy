@@ -5,6 +5,7 @@ import path from "node:path";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { COMPUTER_WORKSPACE_PREFIX } from "#/domain/computer-workspace";
 import { WorkspaceId as toWorkspaceId, type WorkspaceId } from "#/domain/ids";
+import type { LocalBrowserPort } from "#/domain/local-browser";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { COMMAND_TMUX_SOCKET } from "../services/api-agent-command-tools";
 import type {
@@ -480,6 +481,8 @@ export function localWorkspaceMachines(
 		 * held in memory, never written to a file). Read at each command.
 		 */
 		readonly extraEnv?: () => Readonly<Record<string, string>>;
+		/** The desktop app's built-in browser for this turn (the browser tools drive it). */
+		readonly browser?: LocalBrowserPort;
 	} = {},
 ): WorkspaceMachines {
 	const shell = options.shell === undefined ? localShell() : options.shell;
@@ -509,6 +512,7 @@ export function localWorkspaceMachines(
 	const cloudOnly = (feature: string) => () =>
 		Promise.reject(new CloudOnlyFeature(feature));
 	return {
+		...(options.browser ? { browser: options.browser } : {}),
 		exec: async (_workspace, command, timeoutMs = 120_000) =>
 			runLocalCommand(
 				needShell(),
