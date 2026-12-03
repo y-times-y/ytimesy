@@ -6,6 +6,7 @@ import {
 	parseDeviceCapabilities,
 } from "#/domain/local-capabilities";
 import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
+import { HUB_ONLINE_WINDOW_MS } from "#/domain/device-hub-protocol";
 import { callerDeviceId } from "./caller-device";
 import { database } from "./database";
 import { withdrawTrainingForChat } from "./training-consent";
@@ -28,16 +29,29 @@ export type LocalDeviceRow = {
 	readonly capabilities: DeviceCapabilities | null;
 	/** Whether the person's other devices may start chats here (off by default). */
 	readonly remote_starts: boolean;
+	/** Whether the hub holds this computer's standing socket (the hub writes it). */
+	readonly hub_connected: boolean;
+	/** Whether other devices may read this computer's chats live (on by default). */
+	readonly remote_reads: boolean;
 };
 
 /** A device seen within this long is shown as online and can take new turns at once. */
 export const DEVICE_ONLINE_MS = 60_000;
 
-/** Whether a device's last heartbeat is recent enough to take a new turn now. */
-export function deviceSeenRecently(lastSeen: Date | null, now = Date.now()) {
-	return (
-		lastSeen !== null && now - new Date(lastSeen).getTime() < DEVICE_ONLINE_MS
-	);
+/**
+ * Whether a device is online: its last heartbeat is recent (the 60 s HTTP
+ * heartbeat), or the hub holds its socket and has written presence within
+ * the hub window (the hub writes only on a change and every few minutes,
+ * docs/design/local-first-chats.md 3.5).
+ */
+export function deviceSeenRecently(
+	lastSeen: Date | null,
+	now = Date.now(),
+	hubConnected = false,
+) {
+	if (lastSeen === null) return false;
+	const age = now - new Date(lastSeen).getTime();
+	return age < DEVICE_ONLINE_MS || (hubConnected && age < HUB_ONLINE_WINDOW_MS);
 }
 
 /** Computers one account may hold at once (pairing is a signed-in page's call). */
@@ -81,7 +95,7 @@ export async function listLocalDevices(
 	userId: string,
 ): Promise<LocalDeviceRow[]> {
 	const result = await database().query<LocalDeviceRow>(
-		`select id,name,platform,version,created_at,last_seen_at,running,capabilities,remote_starts from local_device
+		`select id,name,platform,version,created_at,last_seen_at,running,capabilities,remote_starts,hub_connected,remote_reads from local_device
 		 where user_id=$1 and revoked_at is null order by created_at`,
 		[userId],
 	);
@@ -98,9 +112,10 @@ export async function localDeviceOffer(userId: string, deviceId: string) {
 		id: string;
 		name: string;
 		last_seen_at: Date | null;
+		hub_connected: boolean;
 		capabilities: unknown;
 	}>(
-		`select id,name,last_seen_at,capabilities from local_device
+		`select id,name,last_seen_at,hub_connected,capabilities from local_device
 		 where id=$1 and user_id=$2 and revoked_at is null`,
 		[deviceId, userId],
 	);
@@ -131,7 +146,7 @@ export async function assertLocalPlaceAllowed(
 		if (!(await deviceRemoteStarts(userId, place.deviceId)))
 			throw new Error(REMOTE_STARTS_REFUSAL);
 	}
-	if (!deviceSeenRecently(device.last_seen_at, now))
+	if (!deviceSeenRecently(device.last_seen_at, now, device.hub_connected))
 		throw new Error(
 			`${device.name} is offline. Open ytimesy there, or pick another place.`,
 		);
@@ -193,12 +208,17 @@ export async function touchLocalDevice(
 		readonly version?: string;
 		/** What this computer offers now; absent from an older app (the last report stays). */
 		readonly capabilities?: DeviceCapabilities;
+		/** Its sealing public key (base64url); absent: the published one stays. */
+		readonly publicKey?: string;
+		/** The hub holds its socket (the hub's own write); a plain heartbeat means it does not. */
+		readonly viaHub?: boolean;
 	},
 ) {
 	const result = await database().query(
 		`update local_device set last_seen_at=now(),running=$3,
 		 name=coalesce($4,name),platform=coalesce($5,platform),version=coalesce($6,version),
-		 capabilities=coalesce($7::jsonb,capabilities)
+		 capabilities=coalesce($7::jsonb,capabilities),
+		 public_key=coalesce($8,public_key),hub_connected=$9
 		 where id=$1 and user_id=$2 and revoked_at is null`,
 		[
 			deviceId,
@@ -208,9 +228,67 @@ export async function touchLocalDevice(
 			input.platform?.slice(0, 32) ?? null,
 			input.version?.slice(0, 64) ?? null,
 			input.capabilities ? JSON.stringify(input.capabilities) : null,
+			input.publicKey ?? null,
+			input.viaHub === true,
 		],
 	);
 	return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * The hub's last word on a computer that is gone (no socket for its grace
+ * period): offline at once, not after the heartbeat window.
+ */
+export async function markDeviceOffline(userId: string, deviceId: string) {
+	await database().query(
+		`update local_device set hub_connected=false,
+		 last_seen_at=least(coalesce(last_seen_at, now()), now() - make_interval(secs => $3))
+		 where id=$1 and user_id=$2`,
+		[deviceId, userId, DEVICE_ONLINE_MS / 1000 + 1],
+	);
+}
+
+/** Whether other devices may read this computer's chats live (on by default); null when not theirs or removed. */
+export async function deviceRemoteReads(userId: string, deviceId: string) {
+	const result = await database().query<{ remote_reads: boolean }>(
+		"select remote_reads from local_device where id=$1 and user_id=$2 and revoked_at is null",
+		[deviceId, userId],
+	);
+	return result.rows[0] ? result.rows[0].remote_reads : null;
+}
+
+/** Turns "Let my other devices read chats on this computer" on or off; false when it is not their live computer. */
+export async function setDeviceRemoteReads(
+	userId: string,
+	deviceId: string,
+	allowed: boolean,
+) {
+	const result = await database().query(
+		"update local_device set remote_reads=$3 where id=$1 and user_id=$2 and revoked_at is null",
+		[deviceId, userId, allowed],
+	);
+	return (result.rowCount ?? 0) > 0;
+}
+
+/** What a live read needs to know about the computer: its setting, whether it is online, its sealing key. */
+export async function deviceForLiveRead(userId: string, deviceId: string) {
+	const result = await database().query<{
+		remote_reads: boolean;
+		hub_connected: boolean;
+		last_seen_at: Date | null;
+		public_key: string | null;
+	}>(
+		`select remote_reads,hub_connected,last_seen_at,public_key from local_device
+		 where id=$1 and user_id=$2 and revoked_at is null`,
+		[deviceId, userId],
+	);
+	const row = result.rows[0];
+	if (!row) return null;
+	return {
+		remoteReads: row.remote_reads,
+		online: deviceSeenRecently(row.last_seen_at, Date.now(), row.hub_connected),
+		publicKey: row.public_key,
+	};
 }
 
 export async function revokeLocalDevice(userId: string, deviceId: string) {
@@ -481,7 +559,9 @@ export async function moveChatToDevice(input: {
 			"no_device",
 			"That computer is not paired with your account.",
 		);
-	if (!deviceSeenRecently(device.last_seen_at, input.now))
+	if (
+		!deviceSeenRecently(device.last_seen_at, input.now, device.hub_connected)
+	)
 		throw new MoveToDeviceRefused(
 			"offline",
 			`${device.name} is offline. Open ytimesy there, or pick another computer.`,
@@ -588,15 +668,17 @@ export async function newestOnlineComputer(userId: string, now = Date.now()) {
 		id: string;
 		name: string;
 		last_seen_at: Date | null;
+		hub_connected: boolean;
 		capabilities: unknown;
 	}>(
-		`select id::text as id,name,last_seen_at,capabilities from local_device
+		`select id::text as id,name,last_seen_at,hub_connected,capabilities from local_device
 		 where user_id=$1 and revoked_at is null and last_seen_at is not null
 		 order by last_seen_at desc limit 1`,
 		[userId],
 	);
 	const row = result.rows[0];
-	if (!row || !deviceSeenRecently(row.last_seen_at, now)) return null;
+	if (!row || !deviceSeenRecently(row.last_seen_at, now, row.hub_connected))
+		return null;
 	return {
 		deviceId: row.id,
 		name: row.name,

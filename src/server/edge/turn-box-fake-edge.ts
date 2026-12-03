@@ -114,12 +114,6 @@ export async function fakeEdge(
 			}
 			return false;
 		},
-		deviceHasQueued: async (userId, deviceId) => {
-			calls.push("device-wait-look");
-			return deviceQueue.some(
-				(turn) => turn.user_id === userId && turn.device_id === deviceId,
-			);
-		},
 		claimDevice: async (userId, deviceId) => {
 			calls.push("device-claim");
 			const index = deviceQueue.findIndex(

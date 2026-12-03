@@ -183,6 +183,8 @@ import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { failureDetail } from "./failure-detail";
 import { isGitEdgePath, routeGitEdge } from "./git-routes";
+import { isDeviceHubPath } from "../../domain/device-hub-protocol";
+import { routeDeviceHubWorker } from "./device-hub/device-hub-worker";
 import { executorIngressRoute } from "./ingress-route";
 import { withEdgeModelEndpoints } from "./model-endpoint";
 import {
@@ -214,6 +216,7 @@ import { routeWorkspaceHostWorker } from "./workspace-host-worker";
 
 export { BackgroundJobRunner } from "./background-jobs";
 export { ProjectEnvironment } from "./project-environment";
+export { DeviceHub } from "./device-hub/device-hub-worker";
 export { UserHub } from "./user-hub";
 
 import { SqliteCrewScope } from "./crew-scope-store";
@@ -2760,6 +2763,9 @@ const edgeExecutorWorker = {
 				});
 			if (isWorkspaceHostEdgePath(new URL(request.url).pathname))
 				return await routeWorkspaceHostWorker(request, env);
+			// A computer's standing connection and the web Worker's signed calls into it.
+			if (isDeviceHubPath(new URL(request.url).pathname))
+				return await routeDeviceHubWorker(request, env);
 			if (isTurnBoxEdgePath(new URL(request.url).pathname))
 				// A box's turn coordinates with, and publishes to, its chat's
 				// object through this same Worker's realtime routes: in process,
