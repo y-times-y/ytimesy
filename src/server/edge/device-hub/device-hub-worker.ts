@@ -1,9 +1,6 @@
 import { localFirstEnabledFor } from "../../../domain/turn-executor";
 import { withDatabaseScope } from "../../adapters/database-scope";
-import {
-	ackInbox,
-	listInbox,
-} from "../../adapters/local-chat-inbox";
+import { ackInbox, listInbox } from "../../adapters/local-chat-inbox";
 import {
 	localDeviceActive,
 	markDeviceOffline,

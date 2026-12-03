@@ -29,9 +29,9 @@ import { realtimeDeliveryConfiguration } from "../adapters/realtime-delivery";
  */
 
 const PLAIN: Record<string, string> = {
-	"computer-off":
-		"Your computer is off. Turn it on to read this chat.",
-	"computer-gone": "This chat's computer is no longer paired with your account.",
+	"computer-off": "Your computer is off. Turn it on to read this chat.",
+	"computer-gone":
+		"This chat's computer is no longer paired with your account.",
 	"reads-off":
 		"Reading chats on this computer from other devices is turned off there.",
 	"not-local": "This chat does not live on a computer.",
@@ -220,17 +220,18 @@ export async function sendToLocalChat(
 	if (!device) return json("computer-gone", 404);
 	if (!device.online) return json("computer-off", 409);
 	if (!(await deps.remoteStarts(input.userId, placed.deviceId)))
-		return json(
-			"starts-off",
-			403,
-			{ message: "Other devices may not send to this computer. Turn that on in ytimesy there." },
-		);
+		return json("starts-off", 403, {
+			message:
+				"Other devices may not send to this computer. Turn that on in ytimesy there.",
+		});
 	if (!device.publicKey)
 		return json("no-key", 409, {
-			message: "This computer has not published its key yet. Open ytimesy there.",
+			message:
+				"This computer has not published its key yet. Open ytimesy there.",
 		});
 	const plaintext = new TextEncoder().encode(JSON.stringify(input.payload));
-	if (plaintext.length > SEND_MAX_PLAINTEXT_BYTES) return json("too-large", 413);
+	if (plaintext.length > SEND_MAX_PLAINTEXT_BYTES)
+		return json("too-large", 413);
 	const sealed = await sealToPublicKey(
 		device.publicKey,
 		plaintext,
@@ -244,11 +245,17 @@ export async function sendToLocalChat(
 		sealed,
 		recipientKey: device.publicKey,
 	});
-	if (queued === "full") return json("busy", 429, { message: "Too many messages are waiting for this computer." });
+	if (queued === "full")
+		return json("busy", 429, {
+			message: "Too many messages are waiting for this computer.",
+		});
 	if (queued === "too-large") return json("too-large", 413);
 	await deps.push(placed.deviceId, "inbox");
 	return Response.json(
 		{ status: queued },
-		{ status: queued === "queued" ? 202 : 200, headers: { "cache-control": "no-store" } },
+		{
+			status: queued === "queued" ? 202 : 200,
+			headers: { "cache-control": "no-store" },
+		},
 	);
 }

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { HubToDevice } from "#/domain/device-hub-protocol";
 import { FAKE_DEVICE, FAKE_TURN, fakeEdge } from "../edge/turn-box-fake-edge";
-import { startDeviceRunner } from "./device-runner";
 import type { HubSocket, HubSocketFactory } from "./device-hub-client";
+import { startDeviceRunner } from "./device-runner";
 import { DeviceEdgeClient } from "./turn-box-client";
 
 /**
@@ -136,9 +136,9 @@ describe("the push over the standing connection", () => {
 		queuedTurn(edge);
 		socket.push({ t: "wake", why: "turn" });
 		expect(await until(() => edge.deviceQueue.length === 0)).toBe(true);
-		expect(edge.calls.filter((c) => c === "device-claim").length).toBeGreaterThan(
-			before,
-		);
+		expect(
+			edge.calls.filter((c) => c === "device-claim").length,
+		).toBeGreaterThan(before);
 	});
 
 	it("claims what waited while the socket was down, at the moment it is up (a push is not repeated)", async () => {
@@ -177,7 +177,8 @@ describe("the push over the standing connection", () => {
 		const hub = fakeHub();
 		const runner = start(edge, hub, { registerMs: 40 });
 		await until(() => runner.hubConnected());
-		const registers = () => edge.calls.filter((c) => c === "device-register").length;
+		const registers = () =>
+			edge.calls.filter((c) => c === "device-register").length;
 		const atStart = registers();
 		await new Promise((r) => setTimeout(r, 300));
 		expect(registers()).toBe(atStart);

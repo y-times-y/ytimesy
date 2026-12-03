@@ -88,7 +88,9 @@ type Written = {
 	name: string;
 };
 
-export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> {
+export abstract class DeviceHubObject<
+	Env = unknown,
+> extends DurableObject<Env> {
 	protected abstract ops(): DeviceHubOps;
 	protected now() {
 		return Date.now();
@@ -155,9 +157,9 @@ export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> 
 		const deviceId = request.headers.get("x-hub-device");
 		if (!userId || !deviceId) return new Response(null, { status: 400 });
 		const now = this.now();
-		const recent = (
-			this.ctx.storage.kv.get<number[]>("connects") ?? []
-		).filter((at) => now - at < 10 * 60_000);
+		const recent = (this.ctx.storage.kv.get<number[]>("connects") ?? []).filter(
+			(at) => now - at < 10 * 60_000,
+		);
 		if (recent.length >= HUB_MAX_CONNECTS_PER_10_MIN)
 			return new Response(null, { status: 429 });
 		recent.push(now);
@@ -238,7 +240,8 @@ export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> 
 		const online = this.ctx.storage.kv.get<boolean>("dbOnline") ?? false;
 		const caps = frame.capabilities ? JSON.stringify(frame.capabilities) : "";
 		const key = frame.publicKey ?? "";
-		const name = frame.t === "hello" ? (frame.name ?? "") : (written?.name ?? "");
+		const name =
+			frame.t === "hello" ? (frame.name ?? "") : (written?.name ?? "");
 		const changed =
 			!online ||
 			(frame.t === "hello" && name !== (written?.name ?? "")) ||
@@ -319,7 +322,9 @@ export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> 
 			await this.ops().offline(identity.u, identity.d);
 			this.ctx.storage.kv.put("dbOnline", false);
 		} catch {
-			await this.ctx.storage.setAlarm(this.now() + this.timing.offlineGraceMs * 2);
+			await this.ctx.storage.setAlarm(
+				this.now() + this.timing.offlineGraceMs * 2,
+			);
 		}
 	}
 
@@ -424,7 +429,10 @@ export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> 
 		const attached = this.attachment(socket);
 		if (!attached) return this.refuse(404, "computer-off");
 		const reqId = crypto.randomUUID();
-		const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+		const { readable, writable } = new TransformStream<
+			Uint8Array,
+			Uint8Array
+		>();
 		const writer = writable.getWriter();
 		const pending: Pending = {
 			reqId,
@@ -529,9 +537,7 @@ export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> 
 		if (pending.finished) return;
 		this.arm(pending, this.timing.idleMs, "idle");
 		try {
-			socket.send(
-				JSON.stringify({ t: "credit", reqId: pending.reqId, n: 1 }),
-			);
+			socket.send(JSON.stringify({ t: "credit", reqId: pending.reqId, n: 1 }));
 		} catch {}
 	}
 
@@ -549,7 +555,9 @@ export abstract class DeviceHubObject<Env = unknown> extends DurableObject<Env> 
 		pending.writer
 			.write(line(terminal))
 			.then(() => pending.writer.close())
-			.catch(() => pending.writer.abort(new Error("viewer-gone")).catch(() => {}))
+			.catch(() =>
+				pending.writer.abort(new Error("viewer-gone")).catch(() => {}),
+			)
 			.finally(() => clearTimeout(guard));
 	}
 }

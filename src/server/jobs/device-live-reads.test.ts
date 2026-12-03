@@ -5,7 +5,10 @@ import {
 	HUB_FRAME_BYTES,
 	type HubToDevice,
 } from "#/domain/device-hub-protocol";
-import { generateTurnBoxKeyPair, issueReadRequest } from "#/domain/turn-box-grant";
+import {
+	generateTurnBoxKeyPair,
+	issueReadRequest,
+} from "#/domain/turn-box-grant";
 import {
 	type LiveReadHandler,
 	LiveReadService,
@@ -26,7 +29,10 @@ type Req = Extract<HubToDevice, { t: "req" }>;
 function fakeStore(overrides: Partial<LiveReadHandler> = {}): LiveReadHandler {
 	return {
 		has: (chatId) => chatId === CHAT,
-		page: async () => ({ items: [{ id: "i1", kind: "user" }], hasOlderItems: false }),
+		page: async () => ({
+			items: [{ id: "i1", kind: "user" }],
+			hasOlderItems: false,
+		}),
 		since: async (_chat, rev) => ({ items: [], itemsRev: rev }),
 		subscribe: async (_chat, _rev, emit, signal) => {
 			await emit({ n: 1 });
@@ -73,7 +79,9 @@ async function setup(
 		...(options.subscribePingMs
 			? { subscribePingMs: options.subscribePingMs }
 			: {}),
-		...(options.subscribeMaxMs ? { subscribeMaxMs: options.subscribeMaxMs } : {}),
+		...(options.subscribeMaxMs
+			? { subscribeMaxMs: options.subscribeMaxMs }
+			: {}),
 	});
 	let counter = 0;
 	async function request(
@@ -152,7 +160,9 @@ describe("a read the computer serves", () => {
 			expect(result.lines[0]?.t).toBe("result");
 			expect(result.terminal?.t).toBe("end");
 		}
-		expect(t.log.map((entry) => entry.outcome)).toEqual(Array(6).fill("served"));
+		expect(t.log.map((entry) => entry.outcome)).toEqual(
+			Array(6).fill("served"),
+		);
 		expect(t.log[0]).toMatchObject({
 			viewerLabel: "Safari on iPhone",
 			op: "page",
@@ -171,7 +181,9 @@ describe("a read the computer serves", () => {
 		}[];
 		expect(pieces.length).toBeGreaterThan(1);
 		expect(pieces.at(-1)?.last).toBe(true);
-		const bytes = Buffer.concat(pieces.map((p) => Buffer.from(p.b64, "base64")));
+		const bytes = Buffer.concat(
+			pieces.map((p) => Buffer.from(p.b64, "base64")),
+		);
 		expect(bytes.length).toBe(250_000);
 		expect(bytes.every((byte) => byte === 7)).toBe(true);
 	});
@@ -203,12 +215,18 @@ describe("a read the computer serves", () => {
 	it("a slow viewer (no credit for too long) ends the stream with slow-viewer", async () => {
 		const t = await setup({
 			creditWaitMs: 200,
-			handler: fakeStore({ page: async () => ({ text: "x".repeat(2_000_000) }) }),
+			handler: fakeStore({
+				page: async () => ({ text: "x".repeat(2_000_000) }),
+			}),
 		});
 		const frame = await t.request({ op: "page" });
 		const out: DeviceToHub[] = [];
 		await t.service.handle(frame, (sent) => out.push(sent));
-		expect(out.at(-1)).toEqual({ t: "err", reqId: frame.reqId, code: "slow-viewer" });
+		expect(out.at(-1)).toEqual({
+			t: "err",
+			reqId: frame.reqId,
+			code: "slow-viewer",
+		});
 	});
 
 	it("subscribe streams deltas, pings to stay alive, and stops on cancel", async () => {
@@ -284,9 +302,9 @@ describe("what the computer refuses", () => {
 			viewerId: "viewer-session-1",
 			viewerLabel: "x",
 		});
-		expect(errorCode((await t.run(await t.request({ envelope: foreign }))).out)).toBe(
-			"expired",
-		);
+		expect(
+			errorCode((await t.run(await t.request({ envelope: foreign }))).out),
+		).toBe("expired");
 	});
 
 	it("a replayed envelope, even when the hub's own check was bypassed", async () => {

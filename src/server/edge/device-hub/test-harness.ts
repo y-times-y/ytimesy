@@ -4,14 +4,15 @@
  * device is a `ws` client; a fake viewer is the web Worker's signed POST. No
  * Cloudflare account, no network beyond localhost.
  */
-import http from "node:http";
-import type { AddressInfo } from "node:net";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import net from "node:net";
 import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { signDeliveryRequest } from "../../../domain/delivery-auth";
 import {
@@ -47,7 +48,13 @@ export type OpsState = {
 	revoked: Set<string>;
 	presence: { userId: string; deviceId: string; [key: string]: unknown }[];
 	offline: string[];
-	inbox: { id: string; chatId: string; messageId: string; sealed: string; createdAt: string }[];
+	inbox: {
+		id: string;
+		chatId: string;
+		messageId: string;
+		sealed: string;
+		createdAt: string;
+	}[];
 	acked: string[];
 };
 
@@ -72,7 +79,8 @@ export async function startHubHarness(options: { fast?: boolean } = {}) {
 			const input = body ? JSON.parse(body) : {};
 			state.calls[op] = (state.calls[op] ?? 0) + 1;
 			let result: unknown = {};
-			if (op === "active") result = { active: !state.revoked.has(input.deviceId) };
+			if (op === "active")
+				result = { active: !state.revoked.has(input.deviceId) };
 			if (op === "present") {
 				state.presence.push(input);
 				result = { active: !state.revoked.has(input.deviceId) };
@@ -157,8 +165,7 @@ export async function startHubHarness(options: { fast?: boolean } = {}) {
 	async function connectDevice(
 		input: { userId?: string; deviceId?: string; token?: string } = {},
 	) {
-		const token =
-			input.token ?? (await identity(input.userId, input.deviceId));
+		const token = input.token ?? (await identity(input.userId, input.deviceId));
 		const socket = new WebSocket(
 			`${url.replace("http", "ws")}${DEVICE_HUB_CONNECT_PATH}`,
 			{ headers: { authorization: `Bearer ${token}` } },
@@ -216,11 +223,13 @@ export async function startHubHarness(options: { fast?: boolean } = {}) {
 				socket.send(typeof frame === "string" ? frame : JSON.stringify(frame)),
 			waitFor,
 			waitForFrame: <K extends HubToDevice["t"]>(type: K, from = 0) =>
-				waitFor(
-					() =>
-						frames
-							.slice(from)
-							.find((frame): frame is Extract<HubToDevice, { t: K }> => frame.t === type),
+				waitFor(() =>
+					frames
+						.slice(from)
+						.find(
+							(frame): frame is Extract<HubToDevice, { t: K }> =>
+								frame.t === type,
+						),
 				),
 			waitForClose: () => waitFor(() => closed),
 			hello: (extra: Record<string, unknown> = {}) =>

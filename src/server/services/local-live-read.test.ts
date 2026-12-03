@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readLines } from "#/domain/device-hub-protocol";
-import { generateSealingKey, openSealed, sealedContext } from "#/domain/sealed-box";
+import {
+	generateSealingKey,
+	openSealed,
+	sealedContext,
+} from "#/domain/sealed-box";
 import { viewerLabel } from "#/domain/viewer-label";
 import {
 	CHAT,
@@ -16,8 +20,8 @@ import {
 	type LocalLiveHandlerDeps,
 } from "../sockets/local-live-read";
 import {
-	liveRead,
 	type LiveReadDeps,
+	liveRead,
 	resetReadWindows,
 	type SendDeps,
 	sendToLocalChat,
@@ -41,8 +45,15 @@ type World = {
 	enabled: boolean;
 	place: "device" | "cloud" | null;
 	deviceId: string | null;
-	device: { remoteReads: boolean; online: boolean; publicKey: string | null } | null;
-	otherChats: Record<string, { place: "device" | "cloud"; deviceId: string | null }>;
+	device: {
+		remoteReads: boolean;
+		online: boolean;
+		publicKey: string | null;
+	} | null;
+	otherChats: Record<
+		string,
+		{ place: "device" | "cloud"; deviceId: string | null }
+	>;
 };
 let world: World;
 beforeEach(() => {
@@ -60,7 +71,10 @@ function deps(): LiveReadDeps {
 	return {
 		enabled: () => world.enabled,
 		placement: async (_user, chatId) => {
-			if (chatId !== CHAT) return world.otherChats[chatId] ? ({ ...world.otherChats[chatId], folder: "/x" } as never) : null;
+			if (chatId !== CHAT)
+				return world.otherChats[chatId]
+					? ({ ...world.otherChats[chatId], folder: "/x" } as never)
+					: null;
 			if (!world.place) return null;
 			return world.place === "device"
 				? ({ place: "device", deviceId: world.deviceId, folder: "/x" } as never)
@@ -105,14 +119,20 @@ describe("the web Worker's live read", () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toBe("application/x-ndjson");
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines).toEqual([
 			{ t: "result", data: { args: { turns: 4 } } },
 			{ t: "end" },
 		]);
-		const req = d.frames.find((frame) => frame.t === "req") as { envelope: string };
+		const req = d.frames.find((frame) => frame.t === "req") as {
+			envelope: string;
+		};
 		const { verifyReadRequest } = await import("#/domain/turn-box-grant");
-		const envelope = await verifyReadRequest(harness.keys.publicKey, req.envelope);
+		const envelope = await verifyReadRequest(
+			harness.keys.publicKey,
+			req.envelope,
+		);
 		expect(envelope).toMatchObject({
 			userId: USER,
 			chatId: CHAT,
@@ -160,13 +180,16 @@ describe("the web Worker's live read", () => {
 
 	it("refuses an unknown op and arguments it does not know", async () => {
 		expect((await read("delete")).status).toBe(400);
-		expect((await read("page", { path: "../../etc" , x: 1 })).status).toBe(400);
+		expect((await read("page", { path: "../../etc", x: 1 })).status).toBe(400);
 	});
 
 	it("a titles read may name only chats of this user on this computer", async () => {
 		const d = await serving(() => [`{"t":"result","data":{}}\n`]);
 		const other = "99999999-9999-4999-8999-999999999999";
-		world.otherChats[other] = { place: "device", deviceId: "33333333-3333-4333-8333-333333333333" };
+		world.otherChats[other] = {
+			place: "device",
+			deviceId: "33333333-3333-4333-8333-333333333333",
+		};
 		const refused = await read("titles", { chatIds: [CHAT, other] });
 		expect(refused.status).toBe(404);
 		world.otherChats[other] = { place: "device", deviceId: DEVICE };
@@ -209,7 +232,10 @@ describe("sealed sends", () => {
 			return true;
 		},
 	});
-	const send = (payload: unknown = { text: "hello" }, message = "message-0001") =>
+	const send = (
+		payload: unknown = { text: "hello" },
+		message = "message-0001",
+	) =>
 		sendToLocalChat(
 			{ userId: USER, sessionId: CHAT, messageId: message, payload },
 			sendDeps(),
@@ -229,7 +255,11 @@ describe("sealed sends", () => {
 		expect(noKey.status).toBe(409);
 		expect((await noKey.json()).error).toBe("no-key");
 		const key = await generateSealingKey();
-		world.device = { remoteReads: true, online: true, publicKey: key.publicKey };
+		world.device = {
+			remoteReads: true,
+			online: true,
+			publicKey: key.publicKey,
+		};
 		starts = false;
 		expect((await send()).status).toBe(403);
 		starts = true;
@@ -242,28 +272,48 @@ describe("sealed sends", () => {
 
 	it("seals to the computer's key, queues it, pushes the computer, and the computer alone opens it", async () => {
 		const key = await generateSealingKey();
-		world.device = { remoteReads: true, online: true, publicKey: key.publicKey };
+		world.device = {
+			remoteReads: true,
+			online: true,
+			publicKey: key.publicKey,
+		};
 		const response = await send({ text: "from my phone" });
 		expect(response.status).toBe(202);
 		expect(pushed).toEqual([`${DEVICE}:inbox`]);
 		const row = queued[0];
-		expect(row).toMatchObject({ userId: USER, deviceId: DEVICE, chatId: CHAT, messageId: "message-0001", recipientKey: key.publicKey });
-		expect(Buffer.from(row?.sealed ?? []).toString("latin1")).not.toContain("phone");
+		expect(row).toMatchObject({
+			userId: USER,
+			deviceId: DEVICE,
+			chatId: CHAT,
+			messageId: "message-0001",
+			recipientKey: key.publicKey,
+		});
+		expect(Buffer.from(row?.sealed ?? []).toString("latin1")).not.toContain(
+			"phone",
+		);
 		const opened = await openSealed(
 			key.private,
 			row?.sealed ?? new Uint8Array(),
 			sealedContext(DEVICE, CHAT, "message-0001"),
 		);
-		expect(JSON.parse(new TextDecoder().decode(opened))).toEqual({ text: "from my phone" });
+		expect(JSON.parse(new TextDecoder().decode(opened))).toEqual({
+			text: "from my phone",
+		});
 		const other = await generateSealingKey();
 		await expect(
-			openSealed(other.private, row?.sealed ?? new Uint8Array(), sealedContext(DEVICE, CHAT, "message-0001")),
+			openSealed(
+				other.private,
+				row?.sealed ?? new Uint8Array(),
+				sealedContext(DEVICE, CHAT, "message-0001"),
+			),
 		).rejects.toThrow();
 	});
 });
 
 describe("the endpoint", () => {
-	const handlerDeps = (over: Partial<LocalLiveHandlerDeps> = {}): LocalLiveHandlerDeps => ({
+	const handlerDeps = (
+		over: Partial<LocalLiveHandlerDeps> = {},
+	): LocalLiveHandlerDeps => ({
 		trustedOrigins: () => ["https://app.test"],
 		session: async () => ({ userId: USER, sessionId: "session-token-1" }),
 		read: async (input) => {
@@ -274,29 +324,71 @@ describe("the endpoint", () => {
 		...over,
 	});
 	const seen: Parameters<LocalLiveHandlerDeps["read"]>[0][] = [];
-	const post = (body: unknown, headers: Record<string, string> = {}, path = LIVE_READ_PATH) =>
+	const post = (
+		body: unknown,
+		headers: Record<string, string> = {},
+		path = LIVE_READ_PATH,
+	) =>
 		new Request(`https://app.test${path}`, {
 			method: "POST",
-			headers: { origin: "https://app.test", "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1", ...headers },
+			headers: {
+				origin: "https://app.test",
+				"user-agent":
+					"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
+				...headers,
+			},
 			body: JSON.stringify(body),
 		});
 
 	it("ignores other paths, refuses GET, a foreign origin, a missing session and a bad body", async () => {
-		expect(await handleLocalLiveRead(new Request("https://app.test/x"), handlerDeps())).toBeNull();
 		expect(
-			(await handleLocalLiveRead(new Request(`https://app.test${LIVE_READ_PATH}`), handlerDeps()))?.status,
+			await handleLocalLiveRead(
+				new Request("https://app.test/x"),
+				handlerDeps(),
+			),
+		).toBeNull();
+		expect(
+			(
+				await handleLocalLiveRead(
+					new Request(`https://app.test${LIVE_READ_PATH}`),
+					handlerDeps(),
+				)
+			)?.status,
 		).toBe(405);
 		expect(
-			(await handleLocalLiveRead(post({ sessionId: CHAT, op: "page" }, { origin: "https://evil.test" }), handlerDeps()))?.status,
+			(
+				await handleLocalLiveRead(
+					post(
+						{ sessionId: CHAT, op: "page" },
+						{ origin: "https://evil.test" },
+					),
+					handlerDeps(),
+				)
+			)?.status,
 		).toBe(403);
 		expect(
-			(await handleLocalLiveRead(post({ sessionId: CHAT, op: "page" }, { origin: "" }), handlerDeps()))?.status,
+			(
+				await handleLocalLiveRead(
+					post({ sessionId: CHAT, op: "page" }, { origin: "" }),
+					handlerDeps(),
+				)
+			)?.status,
 		).toBe(403);
 		expect(
-			(await handleLocalLiveRead(post({ sessionId: CHAT, op: "page" }), handlerDeps({ session: async () => null })))?.status,
+			(
+				await handleLocalLiveRead(
+					post({ sessionId: CHAT, op: "page" }),
+					handlerDeps({ session: async () => null }),
+				)
+			)?.status,
 		).toBe(401);
 		expect(
-			(await handleLocalLiveRead(post({ sessionId: "nope", op: "page" }), handlerDeps()))?.status,
+			(
+				await handleLocalLiveRead(
+					post({ sessionId: "nope", op: "page" }),
+					handlerDeps(),
+				)
+			)?.status,
 		).toBe(400);
 	});
 
@@ -317,15 +409,27 @@ describe("the endpoint", () => {
 		expect(seen[0]?.viewer.id).toMatch(/^[0-9a-f]{32}$/);
 		expect(JSON.stringify(seen[0])).not.toContain("session-token-1");
 		const sent = await handleLocalLiveRead(
-			post({ sessionId: CHAT, messageId: "message-0001", payload: { text: "hi" } }, {}, LIVE_SEND_PATH),
+			post(
+				{ sessionId: CHAT, messageId: "message-0001", payload: { text: "hi" } },
+				{},
+				LIVE_SEND_PATH,
+			),
 			handlerDeps(),
 		);
 		expect(sent?.status).toBe(202);
 	});
 
 	it("labels browsers", () => {
-		expect(viewerLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17 Safari/605.1.15")).toBe("Safari on Mac");
-		expect(viewerLabel("Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36 Edg/130.0")).toBe("Edge on Windows");
+		expect(
+			viewerLabel(
+				"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17 Safari/605.1.15",
+			),
+		).toBe("Safari on Mac");
+		expect(
+			viewerLabel(
+				"Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36 Edg/130.0",
+			),
+		).toBe("Edge on Windows");
 		expect(viewerLabel(null)).toBe("A browser");
 	});
 });

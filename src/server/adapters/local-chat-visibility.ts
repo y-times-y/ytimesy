@@ -1,7 +1,11 @@
 import { HUB_ONLINE_WINDOW_MS } from "#/domain/device-hub-protocol";
 import { localFirstEnabledFor } from "#/domain/turn-executor";
 import { callerDeviceId } from "./caller-device";
-import { chatPlacement, DEVICE_ONLINE_MS, deviceForLiveRead } from "./local-devices";
+import {
+	chatPlacement,
+	DEVICE_ONLINE_MS,
+	deviceForLiveRead,
+} from "./local-devices";
 
 /**
  * Owner decision (docs/design/local-first-chats.md): a computer that is off
@@ -23,7 +27,9 @@ export class ComputerOffError extends Error {
 
 /** True when this request is a browser or phone (not a desktop app, not the cloud's own work) of a user on the rollout. */
 export async function hidesOfflineComputers(userId: string) {
-	return localFirstEnabledFor(userId) && (await callerDeviceId(userId)) === null;
+	return (
+		localFirstEnabledFor(userId) && (await callerDeviceId(userId)) === null
+	);
 }
 
 /**

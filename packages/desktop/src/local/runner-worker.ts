@@ -9,6 +9,11 @@ import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
+import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
+import type {
+	ReadApprovals,
+	ReadLogEntry,
+} from "../../../../src/server/jobs/device-live-reads.ts";
 import {
 	type DeviceRunnerState,
 	startDeviceRunner,
@@ -19,6 +24,7 @@ import {
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
+import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatStore } from "./store-chats/store.ts";
 
@@ -37,6 +43,16 @@ export type RunnerWorkerData = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	readonly pollMs?: number;
 	/**
+	 * The standing connection to the edge's DeviceHub (the server's push,
+	 * presence, live reads). Default on; `false` leaves the HTTP heartbeat and
+	 * claim poll as the only path (development).
+	 */
+	readonly hub?: boolean;
+	/** Sealing keys for the transit queue, current first (the public half is published at connect). */
+	readonly sealingKeys?: readonly SealingKey[];
+	/** "Let my other devices read chats on this computer" (default on). */
+	readonly remoteReads?: boolean;
+	/**
 	 * The local chat store (docs/design/local-first-chats.md, phase 1, flag
 	 * YTIMESY_LOCAL_FIRST): where it lives and its data key (held in memory
 	 * only). Absent: the flag is off, and no store file is ever created.
@@ -54,6 +70,14 @@ export type RunnerWorkerData = {
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	| { readonly type: "turn-failed" }
+	/** A viewer's first read: the main process asks the person here (read-approvals.ts). */
+	| {
+			readonly type: "read-approval";
+			readonly id: string;
+			readonly viewer: { readonly id: string; readonly label: string };
+	  }
+	/** One read served or refused, for the log kept on this computer. */
+	| { readonly type: "read-log"; readonly entry: ReadLogEntry }
 	/** A turn's items as they are made, for the app's own window (before the server has them). */
 	| { readonly type: "turn-progress"; readonly event: LocalProgressEvent }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
@@ -66,6 +90,12 @@ export type RunnerWorkerMessage =
 /** What the main process sends: keys and folders change in place. */
 export type RunnerWorkerCommand =
 	| { readonly type: "wake" }
+	| {
+			readonly type: "read-approval-answer";
+			readonly id: string;
+			readonly allow: boolean;
+	  }
+	| { readonly type: "read-access"; readonly remoteReads: boolean }
 	| { readonly type: "stop" }
 	| {
 			readonly type: "update";
@@ -83,6 +113,7 @@ let unguarded = new Set(
 	(data.unguardedFolders ?? []).map((folder) => path.resolve(folder)),
 );
 let failures = 0;
+let remoteReads = data.remoteReads !== false;
 
 /** The built-in browser lives in the main process; the agent's browser tools reach it by messages. */
 const browser = workerBrowserLink({
@@ -152,6 +183,35 @@ function openLocalStore() {
 }
 const local = openLocalStore();
 
+/** First-read approvals are asked in the main process (a native dialog); a thread cannot show one. */
+const approvalWaiting = new Map<string, (allow: boolean) => void>();
+const approvals: ReadApprovals = {
+	decide: (viewer, hold) =>
+		new Promise((resolve) => {
+			const id = crypto.randomUUID();
+			// The viewer waits while a person decides; no answer is a no.
+			hold(65_000);
+			const timer = setTimeout(() => {
+				approvalWaiting.delete(id);
+				resolve("deny");
+			}, 65_000);
+			approvalWaiting.set(id, (allow) => {
+				clearTimeout(timer);
+				resolve(allow ? "allow" : "deny");
+			});
+			parentPort?.postMessage({
+				type: "read-approval",
+				id,
+				viewer,
+			} satisfies RunnerWorkerMessage);
+		}),
+	log: (entry) =>
+		parentPort?.postMessage({
+			type: "read-log",
+			entry,
+		} satisfies RunnerWorkerMessage),
+};
+
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
 	edgeUrl: data.edgeUrl,
@@ -176,6 +236,23 @@ const runner = startDeviceRunner({
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
+	...(data.hub === false
+		? {}
+		: {
+				hub: {
+					// Live reads need the local store; without it the computer answers none.
+					...(local
+						? {
+								reads: {
+									handler: storeLiveReadHandler(local.store),
+									remoteReads: () => remoteReads,
+									approvals,
+								},
+							}
+						: {}),
+					publicKey: () => data.sealingKeys?.[0]?.publicKey,
+				},
+			}),
 	onLocalProgress: (event) =>
 		parentPort?.postMessage({
 			type: "turn-progress",
@@ -190,6 +267,9 @@ const runner = startDeviceRunner({
 
 parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();
+	if (message?.type === "read-approval-answer")
+		approvalWaiting.get(message.id)?.(message.allow);
+	if (message?.type === "read-access") remoteReads = message.remoteReads;
 	if (message?.type === "update") {
 		keys = message.keys;
 		offer = message.capabilities ?? offer;

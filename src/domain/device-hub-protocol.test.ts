@@ -40,7 +40,8 @@ describe("canonical arguments", () => {
 
 describe("frame chunking", () => {
 	it("keeps every piece within the byte limit and never splits a surrogate pair", () => {
-		const text = "a".repeat(10) + "\u{1F600}".repeat(50_000) + "é".repeat(90_000);
+		const text =
+			"a".repeat(10) + "\u{1F600}".repeat(50_000) + "é".repeat(90_000);
 		const pieces = frameChunks(text);
 		expect(pieces.join("")).toBe(text);
 		for (const piece of pieces) {
@@ -99,9 +100,9 @@ describe("the read envelope", () => {
 			await verifyReadRequest(keys.publicKey, `${token.slice(0, -3)}AAA`, now),
 		).toBe(null);
 		// A read envelope is not a grant or an identity.
-		expect(
-			await verifyReadRequest(keys.publicKey, "ytbg1.x.y", now),
-		).toBe(null);
+		expect(await verifyReadRequest(keys.publicKey, "ytbg1.x.y", now)).toBe(
+			null,
+		);
 	});
 });
 
@@ -124,10 +125,7 @@ describe("reading a relayed stream", () => {
 		const lines = await collect(
 			body('{"t":"result","da', 'ta":1}\n{"t":"end"}\n{"t":"result"}\n'),
 		);
-		expect(lines).toEqual([
-			{ t: "result", data: 1 },
-			{ t: "end" },
-		]);
+		expect(lines).toEqual([{ t: "result", data: 1 }, { t: "end" }]);
 	});
 
 	it("reports a stream without a terminal line as failed", async () => {

@@ -288,12 +288,14 @@ export class LiveReadService {
 			return sent === "ok" ? ("ok" as const) : sent;
 		};
 		if (op === "page") return result(await handler.page(chatId, args));
-		if (op === "since") return result(await handler.since(chatId, args.rev ?? 0));
+		if (op === "since")
+			return result(await handler.since(chatId, args.rev ?? 0));
 		if (op === "detail") {
 			if (!args.itemId) return "bad-request";
 			return result(await handler.detail(chatId, args.itemId));
 		}
-		if (op === "canvas") return result(await handler.canvas(chatId, args.canvasId));
+		if (op === "canvas")
+			return result(await handler.canvas(chatId, args.canvasId));
 		if (op === "files") return result(await handler.files(chatId, args.path));
 		if (op === "titles")
 			return result(await handler.titles(args.chatIds ?? [chatId]));
@@ -326,14 +328,11 @@ export class LiveReadService {
 			reason ??= why;
 			state.abort.abort();
 		};
-		const ping = setInterval(
-			() => {
-				void this.emit({ t: "ping" }, context).then((outcome) => {
-					if (outcome === "slow-viewer") stop("slow-viewer");
-				});
-			},
-			this.options.subscribePingMs ?? 20_000,
-		);
+		const ping = setInterval(() => {
+			void this.emit({ t: "ping" }, context).then((outcome) => {
+				if (outcome === "slow-viewer") stop("slow-viewer");
+			});
+		}, this.options.subscribePingMs ?? 20_000);
 		const limit = setTimeout(
 			() => stop("max"),
 			this.options.subscribeMaxMs ?? 30 * 60_000,
