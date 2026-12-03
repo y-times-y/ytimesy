@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	EDGE_ORIGIN_PATH,
 	ORIGIN,
+	ORIGIN_APP_HOSTNAMES,
 	ORIGIN_PARAMETERS,
 } from "../infra/alchemy/src/origin-fleet";
 import {
@@ -96,10 +97,12 @@ describe("the origin stack (infra/alchemy/origin.run.ts)", () => {
 			);
 	});
 
-	it("adds exactly one DNS record, origin.ytimesy.com; ytimesy.com and edge.ytimesy.com are not named", () => {
-		expect(stack.match(/DNS\.Record\(/g)).toHaveLength(1);
+	it("adds the origin record and one record per rehearsal app host (new names only); ytimesy.com and edge.ytimesy.com are not named", () => {
+		// origin.ytimesy.com, plus the loop that adds each ORIGIN_APP_HOSTNAMES name.
+		expect(stack.match(/DNS\.Record\(/g)).toHaveLength(2);
 		expect(stack).toMatch(/name: ORIGIN\.hostname/);
 		expect(ORIGIN.hostname).toBe("origin.ytimesy.com");
+		expect(ORIGIN_APP_HOSTNAMES).toEqual(["app-test.ytimesy.com"]);
 		expect(stack).not.toMatch(/"(edge\.)?ytimesy\.com"[^)]*\n?[^)]*DNS/);
 		expect(stack).not.toMatch(/Cloudflare\.(Worker|Zone)\.[A-Za-z]+\("/);
 	});
@@ -239,6 +242,65 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 		expect(result.variables.get("DATABASE_URL")).toContain("pooler.invalid");
 		expect(result.variables.get("GITHUB_PRIVATE_KEY")).toBe(
 			"-----BEGIN KEY-----\nabc\n-----END KEY-----",
+		);
+	});
+
+	it("mirrors the web Worker's whole runtime (the settings the deploy computes), leaving out what only a Worker uses", () => {
+		const runtime = {
+			YTIMESY_USER_HUB_USERS: "*",
+			YTIMESY_LIVE_WS_USERS: "owner-id",
+			YTIMESY_REALTIME_URL: "https://realtime.invalid",
+			YTIMESY_USER_5H_MICRO_USD: "1000000",
+			YTIMESY_EC2_WORKSPACES: "1",
+			// A Worker-only setting: the origin reads Postgres directly, not through Hyperdrive.
+			YTIMESY_DATABASE_VIA_HYPERDRIVE: "1",
+			YTIMESY_ORIGIN_URLS: "off",
+			ALCHEMY_STAGE: "production",
+			// Deploy credentials never reach the origin, wherever they come from.
+			CLOUDFLARE_API_TOKEN: "x",
+			AWS_SECRET_ACCESS_KEY: "y",
+			DATABASE_URL: "postgres://hyperdrive.invalid/db",
+			APP_URL: "https://ytimesy.com",
+		};
+		const result = originEnvironment({
+			productionEnvFile: file,
+			supabaseCaCertificate:
+				"-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----",
+			processEnv: overrides,
+			runtime,
+		});
+		expect(result.problems).toEqual([]);
+		const names = [...result.variables.keys()];
+		for (const name of [
+			"YTIMESY_USER_HUB_USERS",
+			"YTIMESY_LIVE_WS_USERS",
+			"YTIMESY_REALTIME_URL",
+			"YTIMESY_USER_5H_MICRO_USD",
+			"YTIMESY_EC2_WORKSPACES",
+		])
+			expect(names).toContain(name);
+		for (const name of [
+			"YTIMESY_DATABASE_VIA_HYPERDRIVE",
+			"YTIMESY_ORIGIN_URLS",
+			"ALCHEMY_STAGE",
+			"CLOUDFLARE_API_TOKEN",
+			"AWS_SECRET_ACCESS_KEY",
+		])
+			expect(names).not.toContain(name);
+		expect(result.variables.get("DATABASE_URL")).toContain("pooler.invalid");
+		// An override still wins over the mirrored value (the rehearsal's APP_URL).
+		const rehearsal = originEnvironment({
+			productionEnvFile: file,
+			supabaseCaCertificate:
+				"-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----",
+			processEnv: {
+				...overrides,
+				YTIMESY_ORIGIN_SET_APP_URL: "https://app-test.ytimesy.com",
+			},
+			runtime,
+		});
+		expect(rehearsal.variables.get("APP_URL")).toBe(
+			"https://app-test.ytimesy.com",
 		);
 	});
 
