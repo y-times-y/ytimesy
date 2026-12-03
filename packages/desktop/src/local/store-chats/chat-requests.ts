@@ -12,6 +12,11 @@ import type {
 	LocalChatSince,
 } from "../../../../../src/domain/local-chat-reads.ts";
 import {
+	type IncomingAttachment,
+	incomingAttachments,
+} from "../../../../../src/domain/message-attachment.ts";
+import type { UserMessageItem } from "../../../../../src/domain/session-item.ts";
+import {
 	listChats,
 	readDetail,
 	readPage,
@@ -49,10 +54,18 @@ export type ChatsRequest =
 			readonly variant?: string;
 			readonly clientTurnId: string;
 			readonly messageId?: string;
+			/** Files attached to the message (they become files on this computer). */
+			readonly attachments?: readonly IncomingAttachment[];
+	  }
+	| {
+			/** The chat's messages waiting on this computer behind a running turn. */
+			readonly op: "queued";
+			readonly chatId: string;
 	  }
 	| {
 			readonly op: "remember";
 			readonly chatId: string;
+			readonly projectId?: string;
 			readonly fields?: Record<string, unknown>;
 			readonly folder?: string;
 			readonly branch?: string;
@@ -128,6 +141,12 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const variant =
 				typeof raw.variant === "string" ? raw.variant.slice(0, 64) : undefined;
 			if (!text.trim() || text.length > 200_000 || !modelId) return null;
+			let attachments: IncomingAttachment[] | undefined;
+			if (raw.attachments !== undefined) {
+				const parsed = incomingAttachments.safeParse(raw.attachments);
+				if (!parsed.success) return null;
+				if (parsed.data.length) attachments = parsed.data;
+			}
 			return {
 				op: "send",
 				chatId,
@@ -136,7 +155,12 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				...(variant ? { variant } : {}),
 				clientTurnId,
 				...(messageId ? { messageId } : {}),
+				...(attachments ? { attachments } : {}),
 			};
+		}
+		case "queued": {
+			const chatId = id(raw.chatId);
+			return chatId ? { op: "queued", chatId } : null;
 		}
 		case "blob":
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
@@ -157,9 +181,14 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				typeof raw.folder === "string" ? raw.folder.slice(0, 1000) : undefined;
 			const branch =
 				typeof raw.branch === "string" ? raw.branch.slice(0, 500) : undefined;
+			const projectId =
+				typeof raw.projectId === "string" && raw.projectId.length <= 100
+					? raw.projectId
+					: undefined;
 			return {
 				op: "remember",
 				chatId,
+				...(projectId ? { projectId } : {}),
 				...(fields ? { fields } : {}),
 				...(folder ? { folder } : {}),
 				...(branch ? { branch } : {}),
@@ -168,6 +197,32 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		default:
 			return null;
 	}
+}
+
+/** The chat's waiting messages as the page shows them: user messages marked queued, oldest first (what the server's queue read returns). */
+function queuedItems(store: ChatStore, chatId: string): UserMessageItem[] {
+	return store.queueList(chatId).map(
+		(entry) =>
+			({
+				kind: "userMessage",
+				id: entry.messageId,
+				text: entry.text,
+				queued: true,
+				...(entry.attachments?.length
+					? {
+							attachments: entry.attachments.map((file) => ({
+								id: file.id,
+								name: file.name,
+								mediaType: file.mediaType,
+								size: file.size,
+								...(file.lines !== undefined ? { lines: file.lines } : {}),
+								...(file.peek !== undefined ? { peek: file.peek } : {}),
+							})),
+						}
+					: {}),
+				timing: { startedAt: entry.queuedAt },
+			}) as unknown as UserMessageItem,
+	);
 }
 
 export function answerChatsRequest(
@@ -179,9 +234,11 @@ export function answerChatsRequest(
 	| LocalChatSince
 	| LocalChatDetail
 	| Uint8Array
+	| readonly UserMessageItem[]
 	| null
 	| boolean {
 	if (!store) {
+		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
 		if (request.op === "remember") return false;
@@ -203,12 +260,15 @@ export function answerChatsRequest(
 			}
 			case "remember":
 				return rememberView(store, request);
+			case "queued":
+				return queuedItems(store, request.chatId);
 			default:
 				// Not a store read (a send is the runner's, not the store's).
 				return OFF;
 		}
 	} catch {
 		// The store could not answer (a record failed its tag, the file is busy): the page reads the server.
+		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
 		if (request.op === "remember") return false;

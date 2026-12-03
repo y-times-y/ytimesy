@@ -33,7 +33,12 @@ import {
 } from "./device-turn-ports";
 import { deviceApiTurnWorkspace, localTurnCommit } from "./device-workspace";
 import { sweepHelperForks } from "./local-helper-forks";
-import { type LocalSendRequest, startLocalSend } from "./local-send";
+import { createLocalQueue } from "./local-queue";
+import {
+	type LocalSendRequest,
+	resumeOutbox,
+	startLocalSend,
+} from "./local-send";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
@@ -554,7 +559,95 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (running === 0 && !stopped)
 			sweepHelperForks(options.env ? { env: options.env } : {});
 	};
+	// The computer's own sends (local-first phase 2): the queue starts a chat's
+	// messages one turn at a time, in order; the outbox keeps a started send
+	// until the server has it (local-send.ts, local-queue.ts).
+	const ownSend = options.local?.send;
+	/** Turns this process started whose send may still be unregistered. */
+	const liveSends = new Set<string>();
+	const showRefusal = (refusal: {
+		chatId: string;
+		turnId: string;
+		code: string;
+		message: string;
+	}) =>
+		options.onLocalProgress?.({
+			sessionId: refusal.chatId,
+			turnId: refusal.turnId,
+			items: [],
+			settled: "failed",
+			refused: { code: refusal.code, message: refusal.message },
+		});
+	const localQueue = ownSend
+		? createLocalQueue({
+				store: ownSend.outgoing,
+				idle: (chatId) => ownSend.chatState(chatId) === "idle",
+				start: (request) =>
+					startLocalSend(
+						{
+							client,
+							store: ownSend.store,
+							outbox: ownSend.outgoing,
+							userId: ownSend.userId,
+							lastRoute: ownSend.lastRoute,
+							portCache: ownSend.portCache,
+							run: async (session) => {
+								running++;
+								report();
+								try {
+									await runDeviceTurn(session, options);
+								} finally {
+									running--;
+									report();
+								}
+							},
+							refused: (refusal) => {
+								liveSends.delete(refusal.turnId);
+								showRefusal(refusal);
+							},
+							ended: (chatId, turnId) => {
+								liveSends.delete(turnId);
+								void localQueue?.turnEnded(chatId);
+							},
+						},
+						request,
+					).then((result) => {
+						if (result.started) liveSends.add(result.turnId);
+						return result;
+					}),
+				dropped: (entry) =>
+					showRefusal({
+						chatId: entry.chatId,
+						turnId: entry.clientTurnId,
+						code: "refused",
+						message:
+							"This message could not start on this computer. Send it again.",
+					}),
+			})
+		: null;
+	let resuming = false;
+	const resumeSends = () => {
+		if (!ownSend || resuming || refused || stopped) return;
+		resuming = true;
+		void resumeOutbox({
+			client,
+			store: ownSend.store,
+			outbox: ownSend.outgoing,
+			live: liveSends,
+			refused: showRefusal,
+		})
+			.catch(() => undefined)
+			.finally(() => {
+				resuming = false;
+			});
+	};
 	const timers = [
+		...(localQueue
+			? [
+					setInterval(() => void localQueue.pump().catch(() => undefined), 2_000),
+					setInterval(resumeSends, 15_000),
+				]
+			: []),
 		// The HTTP heartbeat is the fallback: it rests while the hub has presence.
 		setInterval(() => {
 			if (!hubUp) void register();
@@ -566,6 +659,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	hub?.start();
 	dispatcher.wake();
 	report();
+	// What a restart left: unregistered sends are registered, waiting ones start.
+	resumeSends();
+	void localQueue?.pump().catch(() => undefined);
 	return {
 		/**
 		 * A send from this app's own window (local-first phase 2): the turn starts
@@ -573,45 +669,17 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		 * (local-send.ts). Absent without the local store; a declined send (the
 		 * local copy is not whole, a turn is running, ...) is sent the server's way.
 		 */
-		startLocal: options.local?.send
+		startLocal: localQueue
 			? (request: LocalSendRequest) => {
-					const send = options.local?.send;
-					if (!send || refused || stopped)
+					if (refused || stopped)
 						return Promise.resolve({
 							started: false as const,
 							reason: "off" as const,
 						});
-					return startLocalSend(
-						{
-							client,
-							store: send.store,
-							userId: send.userId,
-							lastRoute: send.lastRoute,
-							portCache: send.portCache,
-							run: async (session) => {
-								running++;
-								report();
-								try {
-									await runDeviceTurn(session, options);
-								} finally {
-									running--;
-									report();
-								}
-							},
-							refused: (refusal) =>
-								options.onLocalProgress?.({
-									sessionId: refusal.chatId,
-									turnId: refusal.turnId,
-									items: [],
-									settled: "failed",
-									refused: { code: refusal.code, message: refusal.message },
-								}),
-						},
-						request,
-					);
+					// Behind a running turn (or waiting messages) it is queued here, in order.
+					return localQueue.submit(request);
 				}
-			: undefined,
-		/** Claims at once (a send from this app), instead of at the next poll. */
+			: undefined,		/** Claims at once (a send from this app), instead of at the next poll. */
 		wake: () => {
 			lastWakeAt = Date.now();
 			dispatcher.wake();

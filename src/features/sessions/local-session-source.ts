@@ -1,4 +1,7 @@
-import type { LocalChatsReadBridge } from "#/domain/desktop-bridge";
+import type {
+	LocalChatSendInput,
+	LocalChatsReadBridge,
+} from "#/domain/desktop-bridge";
 import type {
 	LocalChatListEntry,
 	LocalChatPage,
@@ -204,9 +207,18 @@ export function createLocalSessionSource(options: {
 	}
 
 	async function queuedFor(chatId: string, status: string) {
-		// Messages waiting behind a running turn live on the server, not in the transcript.
-		if (status !== "running") return [];
-		return server.queued(chatId).catch(() => []);
+		// Messages this computer keeps behind a running turn (sealed, in its own
+		// store): always asked, they outlive the turn for a moment while it starts them.
+		const mine: readonly UserMessageItem[] =
+			typeof bridge.queued === "function"
+				? await bridge.queued({ chatId }).catch(() => [])
+				: [];
+		// Messages waiting behind a running turn on the server's side live there, not in the transcript.
+		const theirs: readonly UserMessageItem[] =
+			status === "running" ? await server.queued(chatId).catch(() => []) : [];
+		if (!mine.length) return theirs;
+		const known = new Set(theirs.map((item) => item.id));
+		return [...theirs, ...mine.filter((item) => !known.has(item.id))];
 	}
 
 	/** Chats whose display fields were asked of the server once (so a chat the store holds learns its send permission). */
@@ -378,6 +390,7 @@ export function createLocalSessionSource(options: {
 			modelId: string;
 			messageId: string;
 			variant?: string | undefined;
+			attachments?: LocalChatSendInput["attachments"];
 		}): Promise<
 			{ readonly view: PublicCodexSession } | { readonly declined: string }
 		> {
@@ -395,7 +408,17 @@ export function createLocalSessionSource(options: {
 					...(input.variant ? { variant: input.variant } : {}),
 					clientTurnId: crypto.randomUUID(),
 					messageId: input.messageId,
+					...(input.attachments?.length
+						? { attachments: input.attachments }
+						: {}),
 				});
+				// Kept by the computer behind a running turn: shown as waiting.
+				if (!answer.started && "queued" in answer) {
+					listed = null;
+					const waiting = await bridge.page({ chatId: input.chatId });
+					if (!waiting.local) return { declined: "queued-but-unreadable" };
+					return { view: (await full(input.chatId, waiting)).view };
+				}
 				if (!answer.started)
 					return { declined: `app-declined:${answer.reason ?? "unknown"}` };
 				listed = null;
@@ -405,6 +428,18 @@ export function createLocalSessionSource(options: {
 			} catch {
 				return { declined: "send-error" };
 			}
+		},
+		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
+		async entries() {
+			return [...(await chats()).values()];
+		},
+		/** The page saw the server list this chat under a project: kept, so the list works without the server. */
+		async noteProject(chatId: string, projectId: string) {
+			const held = (await chats()).get(chatId);
+			if (!held || held.projectId === projectId) return;
+			await bridge.rememberView({ chatId, projectId }).catch(() => undefined);
+			// What the page holds of the list says it too, until the list is read again.
+			listed?.chats.set(chatId, { ...held, projectId });
 		},
 		/** The sidebar's titles for chats on this computer (the local copy's title, when it has one). */
 		async titles() {

@@ -79,7 +79,7 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
-import { withLocalChatTitles } from "#/domain/local-chat-reads";
+import { withLocalChats, withLocalChatTitles } from "#/domain/local-chat-reads";
 import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
@@ -298,7 +298,11 @@ import {
 	updateQueuedSessionMessage,
 } from "../sessions/codex-session.fn";
 import { MODEL_PICKER_ID } from "../sessions/harness-picker";
-import { useLocalChatTitles } from "../sessions/local-titles";
+import {
+	localChatTitles,
+	useLocalChatEntries,
+	useNoteLocalChatProjects,
+} from "../sessions/local-titles";
 import {
 	mcpSignInResult,
 	takeMcpSignInReturn,
@@ -744,16 +748,34 @@ export function WorkspaceHome({
 			...chatListRetry,
 		})),
 	});
-	// This computer's own titles (desktop app with the local store): they show
-	// only where the server holds a neutral label, after the server's first paint.
-	const localChatTitles = useLocalChatTitles();
+	// This computer's own chat list (desktop app with the local store), read
+	// after the server's first paint: its titles show where the server holds a
+	// neutral label, and its chats of a project show where the server's list
+	// does not have them (out of reach, or behind).
+	const localEntries = useLocalChatEntries();
+	const localChatTitleMap = useMemo(
+		() => localChatTitles(localEntries),
+		[localEntries],
+	);
 	const projectChats = (projects.data ?? []).map((project, index) => ({
 		project,
 		chats: withLocalChatTitles(
-			projectChatLists[index]?.data ?? [],
-			localChatTitles,
+			withLocalChats(
+				projectChatLists[index]?.data ?? [],
+				// Only while the server's list cannot be read: when it answers, it decides
+				// which chats exist (an archived or deleted chat must not come back).
+				projectChatLists[index]?.isError ? localEntries : null,
+				project.id,
+			),
+			localChatTitleMap,
 		),
 	}));
+	useNoteLocalChatProjects(
+		(projects.data ?? []).map((project, index) => ({
+			projectId: project.id,
+			chatIds: (projectChatLists[index]?.data ?? []).map((chat) => chat.id),
+		})),
+	);
 	// How many chats the user has in all: starter prompts are for a new user only.
 	const allChatListsLoaded =
 		projects.data !== undefined &&
@@ -1501,8 +1523,14 @@ export function WorkspaceHome({
 			repositoryPullRequests[index]?.isError,
 	);
 	const sidebarChats = withLocalChatTitles(
-		chats.data ?? [],
-		localChatTitles,
+		selectedProject
+			? withLocalChats(
+					chats.data ?? [],
+					chats.isError ? localEntries : null,
+					selectedProject.id,
+				)
+			: (chats.data ?? []),
+		localChatTitleMap,
 	).map((chat) => {
 		if (!pullRequestsRead)
 			return { ...chat, pr: savedSidebarPr(savedPullRequests, chat.id) };
@@ -3699,6 +3727,7 @@ export function WorkspaceHome({
 				modelId: resolvedModel,
 				messageId: pending.messageId,
 				variant: pending.variant,
+				attachments: pending.attachments,
 				serverOnly: serverOnlySendReason(pending),
 				viaServer: () =>
 					withinTimeout(

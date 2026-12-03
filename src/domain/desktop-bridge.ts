@@ -183,6 +183,12 @@ export type LocalChatSendInput = {
 	readonly clientTurnId: string;
 	/** The message's id (uuid): its transcript item and the server's idempotency key. */
 	readonly messageId?: string;
+	/** Files attached to the message: they become files on this computer, never sent to the server. */
+	readonly attachments?: readonly {
+		readonly name: string;
+		readonly mediaType: string;
+		readonly base64: string;
+	}[];
 };
 
 export type LocalChatSendAnswer =
@@ -190,6 +196,15 @@ export type LocalChatSendAnswer =
 			readonly started: true;
 			readonly turnId: string;
 			readonly messageId: string;
+	  }
+	| {
+			/**
+			 * A turn runs in the chat (or messages wait ahead): the computer keeps
+			 * the message, sealed, and starts it in order when the chat is idle.
+			 */
+			readonly started: false;
+			readonly queued: true;
+			readonly position: number;
 	  }
 	| {
 			readonly started: false;
@@ -236,6 +251,10 @@ export interface LocalChatsReadBridge {
 	 * turn and removed the message from its copy. Never sent from a web page.
 	 */
 	send(input: LocalChatSendInput): Promise<LocalChatSendAnswer>;
+	/** The chat's messages the computer keeps behind a running turn, oldest first, as queued user messages. */
+	queued(input: {
+		readonly chatId: string;
+	}): Promise<readonly import("./session-item").UserMessageItem[]>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

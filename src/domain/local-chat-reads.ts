@@ -25,6 +25,8 @@ export type LocalChatListEntry = {
 	readonly title: string | null;
 	readonly folder?: string;
 	readonly branch?: string;
+	/** The project the page last saw this chat listed under (so the sidebar can list it without the server). */
+	readonly projectId?: string | undefined;
 	readonly state: string;
 	readonly updatedAt: number;
 	readonly itemsRev: number;
@@ -75,6 +77,8 @@ export type LocalViewNote = {
 	readonly fields?: LocalViewFields;
 	readonly folder?: string;
 	readonly branch?: string;
+	/** The project the server lists this chat under. */
+	readonly projectId?: string;
 };
 
 /** A server title that names no chat: empty, the untitled sentinel, or a neutral "Chat on <computer>" label. */
@@ -102,4 +106,53 @@ export function withLocalChatTitles<
 		return { ...chat, title: local };
 	});
 	return changed ? next : chats;
+}
+
+/** A chat of this computer's own list, in the sidebar's row shape. */
+export type LocalListedChat = {
+	readonly id: string;
+	readonly title: string;
+	readonly turnStatus: "running" | "failed" | "completed";
+	readonly updatedAt: string;
+};
+
+/**
+ * One project's sidebar list with this computer's chats added where the
+ * server's list does not have them: only chats this computer holds whole and
+ * has seen listed under that project. The server's row always wins for a chat
+ * both list. The same array comes back when there is nothing to add. The
+ * caller passes the entries only while the server's list cannot be read (an
+ * answered list decides which chats exist: an archived or deleted chat must
+ * not come back from the computer's copy).
+ */
+export function withLocalChats<
+	Chat extends { readonly id: string; readonly title: string },
+>(
+	chats: readonly Chat[],
+	entries: readonly LocalChatListEntry[] | null,
+	projectId: string,
+): readonly Chat[] {
+	if (!entries?.length) return chats;
+	const known = new Set(chats.map((chat) => chat.id));
+	const added = entries
+		.filter(
+			(entry) =>
+				entry.complete && entry.projectId === projectId && !known.has(entry.id),
+		)
+		.sort((a, b) => b.updatedAt - a.updatedAt)
+		.map(
+			(entry): LocalListedChat => ({
+				id: entry.id,
+				title: entry.title?.trim() || "New chat",
+				turnStatus:
+					entry.state === "running" || entry.state === "interrupted"
+						? "running"
+						: entry.state === "failed"
+							? "failed"
+							: "completed",
+				updatedAt: new Date(entry.updatedAt).toISOString(),
+			}),
+		);
+	// A listed chat's other fields are all optional in the sidebar's rows.
+	return added.length ? [...chats, ...(added as unknown as Chat[])] : chats;
 }

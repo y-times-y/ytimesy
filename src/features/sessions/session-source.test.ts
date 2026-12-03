@@ -125,10 +125,55 @@ describe("a send from the desktop on this computer", () => {
 		expect(line).not.toContain(CHAT);
 	});
 
-	it.each([
-		["attachments", "attachments"],
-		["environment-setup", "environment-setup"],
-	])(
+	it("hands the app the files of a send, and the server never sees them", async () => {
+		const seen: unknown[] = [];
+		wiredBridge(async (input) => {
+			seen.push(input);
+			return { started: true };
+		});
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const attachments = [
+			{ name: "a.txt", mediaType: "text/plain", base64: "aGk=" },
+		];
+		await source.sendOnThisComputerOrServer({
+			...SEND,
+			attachments,
+			viaServer,
+		});
+		expect(seen).toEqual([expect.objectContaining({ attachments })]);
+		expect(viaServer).not.toHaveBeenCalled();
+	});
+
+	it("shows a message the computer queued behind a running turn, and never sends it the server's way", async () => {
+		const calls = wiredBridge(async () => ({
+			started: false,
+			queued: true,
+			position: 1,
+		}));
+		const waiting = {
+			kind: "userMessage",
+			id: "44444444-4444-4444-8444-444444444444",
+			text: "later",
+			queued: true,
+		};
+		(bridge.current as { queued: unknown }).queued = vi.fn(async () => [
+			waiting,
+		]);
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const view = (await source.sendOnThisComputerOrServer({
+			...SEND,
+			viaServer,
+		})) as unknown as { items: { id: string; queued?: boolean }[] };
+		expect(calls).toEqual(["send"]);
+		expect(viaServer).not.toHaveBeenCalled();
+		expect(view.items.find((item) => item.id === waiting.id)).toMatchObject({
+			queued: true,
+		});
+	});
+
+	it.each([["environment-setup", "environment-setup"]])(
 		"never asks the app for a send that only the server can do (%s)",
 		async (_name, serverOnly) => {
 			const info = vi

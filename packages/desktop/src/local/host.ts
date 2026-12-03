@@ -582,6 +582,9 @@ export async function startLocalChats(input: {
 		handle(CHANNELS.chatsRememberView, (_event, value) =>
 			chats({ ...object(value), op: "remember" }),
 		);
+		handle(CHANNELS.chatsQueued, (_event, value) =>
+			chats({ ...object(value), op: "queued" }),
+		);
 		handle(CHANNELS.chatsSend, async (_event, value) => {
 			const answer = await chats({ ...object(value), op: "send" });
 			// Why a send did not start here (a name from a fixed list, no content).

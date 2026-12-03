@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { isNeutralChatTitle, withLocalChatTitles } from "./local-chat-reads";
+import {
+	isNeutralChatTitle,
+	type LocalChatListEntry,
+	withLocalChats,
+	withLocalChatTitles,
+} from "./local-chat-reads";
 
 const chats = [
 	{ id: "a", title: "Chat on Het.local" },
@@ -27,6 +32,52 @@ it("shows the computer's title only where the server holds a neutral label", () 
 		"Refactor router",
 		"",
 	]);
+});
+
+const entry = (
+	id: string,
+	extra: Partial<LocalChatListEntry> = {},
+): LocalChatListEntry => ({
+	id,
+	title: `title ${id}`,
+	state: "idle",
+	updatedAt: Date.parse("2026-12-03T10:00:00Z"),
+	itemsRev: 3,
+	complete: true,
+	projectId: "p1",
+	...extra,
+});
+
+it("lists this computer's chats of a project where the server's list lacks them", () => {
+	const server = [{ id: "a", title: "From the server" }];
+	const entries = [
+		entry("a", { title: "local a" }),
+		entry("b"),
+		entry("c", { projectId: "p2" }),
+		entry("d", { complete: false }),
+		entry("e", { projectId: undefined }),
+		entry("f", { state: "running", title: null }),
+	];
+	const merged = withLocalChats(server, entries, "p1");
+	// The server's row wins; local chats of this project are added, newest first.
+	expect(merged.map((chat) => chat.id)).toEqual(["a", "b", "f"]);
+	expect(merged[0]).toBe(server[0]);
+	expect(merged[1]).toMatchObject({
+		id: "b",
+		title: "title b",
+		turnStatus: "completed",
+		updatedAt: "2026-12-03T10:00:00.000Z",
+	});
+	expect(merged[2]).toMatchObject({ title: "New chat", turnStatus: "running" });
+});
+
+it("returns the same list when the computer has nothing to add", () => {
+	const server = [{ id: "a", title: "x" }];
+	expect(withLocalChats(server, null, "p1")).toBe(server);
+	expect(withLocalChats(server, [entry("a")], "p1")).toBe(server);
+	expect(withLocalChats(server, [entry("z", { projectId: "p2" })], "p1")).toBe(
+		server,
+	);
 });
 
 it("returns the same list when nothing changes", () => {
