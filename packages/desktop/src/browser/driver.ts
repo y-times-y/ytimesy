@@ -23,6 +23,12 @@ export interface PageSurface {
 	url(): string;
 	title(): string;
 	isLoading(): boolean;
+	/**
+	 * Whether the page is on screen (the panel shows it). Real mouse input
+	 * reaches only a page that paints frames; an unseen page is clicked in
+	 * script instead. Absent means seen.
+	 */
+	interactive?(): boolean;
 	/** Loads a URL (already checked by the policy); resolves when it stops loading or fails. */
 	load(url: string): Promise<void>;
 	cdp<T = Record<string, unknown>>(
@@ -173,9 +179,32 @@ async function mouseClick(page: PageSurface, x: number, y: number) {
 	await page.cdp("Input.dispatchMouseEvent", { ...base, type: "mouseReleased" });
 }
 
+/** A click made in script: for a page no one is looking at (it paints no frames to hit-test). */
+async function scriptClick(page: PageSurface, backendNodeId: number) {
+	let object: { object?: { objectId?: string } };
+	try {
+		object = await page.cdp("DOM.resolveNode", { backendNodeId });
+	} catch {
+		throw new Error(
+			"That element is gone or not visible. Take a new snapshot and pick its ref again.",
+		);
+	}
+	const objectId = object.object?.objectId;
+	if (!objectId) throw new Error("That element is gone. Take a new snapshot.");
+	await page.cdp("Runtime.callFunctionOn", {
+		objectId,
+		functionDeclaration:
+			"function () { this.scrollIntoView({ block: 'center', inline: 'center' }); this.click(); }",
+	});
+}
+
 export async function click(page: PageSurface, ref: string) {
-	const { x, y } = await centerOf(page, backendIdOf(ref));
-	await mouseClick(page, x, y);
+	const backendNodeId = backendIdOf(ref);
+	if (page.interactive?.() === false) await scriptClick(page, backendNodeId);
+	else {
+		const { x, y } = await centerOf(page, backendNodeId);
+		await mouseClick(page, x, y);
+	}
 	await settle(page);
 	return { url: redactedUrl(page.url()), title: page.title().slice(0, 300) };
 }

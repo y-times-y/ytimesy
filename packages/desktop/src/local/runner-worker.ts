@@ -10,6 +10,11 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import {
+	type BrowserToMain,
+	type BrowserToWorker,
+	workerBrowserLink,
+} from "../browser/link.ts";
+import {
 	type DeviceRunnerState,
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
@@ -61,6 +66,16 @@ let unguarded = new Set(
 );
 let failures = 0;
 
+/** The built-in browser lives in the main process; the agent's browser tools reach it by messages. */
+const browser = workerBrowserLink({
+	post: (message: BrowserToMain) => parentPort?.postMessage(message),
+	onAnswer: (listener) =>
+		parentPort?.on("message", (message: unknown) => {
+			if ((message as BrowserToWorker | null)?.type === "browser-answer")
+				listener(message as BrowserToWorker);
+		}),
+});
+
 const runner = startDeviceRunner({
 	edgeUrl: data.edgeUrl,
 	identity: data.identity,
@@ -75,6 +90,7 @@ const runner = startDeviceRunner({
 			} satisfies RunnerWorkerMessage);
 		},
 	},
+	browser,
 	allowed: (folder) => folders.has(path.resolve(folder)),
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
 	capabilities: () => offer ?? { providers: [], folders: [] },

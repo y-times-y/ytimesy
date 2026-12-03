@@ -38,7 +38,7 @@ function fakePage(start = "about:blank") {
 		destroy: () => {
 			page.destroyed = true;
 		},
-		cdp: async (method, params) => {
+		cdp: (async (method: string, params?: Record<string, unknown>) => {
 			sent.push({ method, ...(params ? { params } : {}) });
 			switch (method) {
 				case "Runtime.evaluate": {
@@ -85,6 +85,8 @@ function fakePage(start = "about:blank") {
 				case "DOM.getBoxModel":
 					if (params?.backendNodeId === 99) throw new Error("No node");
 					return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
+				case "DOM.resolveNode":
+					return { object: { objectId: "object-1" } };
 				case "Page.getLayoutMetrics":
 					return { cssVisualViewport: { clientWidth: 1000, clientHeight: 500 } };
 				case "Page.captureScreenshot":
@@ -92,7 +94,7 @@ function fakePage(start = "about:blank") {
 				default:
 					return {};
 			}
-		},
+		}) as PageSurface["cdp"],
 	};
 	return page;
 }
@@ -202,6 +204,20 @@ describe("the browser service", () => {
 		expect(bad.ok).toBe(false);
 	});
 
+	it("clicks an unseen page in script, since it paints no frames to hit-test", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", { action: "snapshot" });
+		const page = h.pages[0] as ReturnType<typeof fakePage>;
+		page.interactive = () => false;
+		const answer = await service.call("c", "t", { action: "click", ref: "e12" });
+		expect(answer.ok).toBe(true);
+		const methods = page.sent.map((entry) => entry.method);
+		expect(methods).toContain("Runtime.callFunctionOn");
+		expect(methods).not.toContain("Input.dispatchMouseEvent");
+	});
+
 	it("types into a field by replacing its text, submits with Enter, presses keys", async () => {
 		const h = host();
 		const service = createBrowserService(h);
@@ -250,11 +266,11 @@ describe("the browser service", () => {
 		const page = h.pages[0] as ReturnType<typeof fakePage>;
 		const original = page.cdp;
 		const clips: number[] = [];
-		page.cdp = async (method, params) => {
+		page.cdp = (async (method: string, params?: Record<string, unknown>) => {
 			if (method !== "Page.captureScreenshot") return original(method, params);
 			clips.push((params?.clip as { scale: number }).scale);
 			return { data: "A".repeat(BROWSER_LIMITS.screenshotBytes * 2) };
-		};
+		}) as PageSurface["cdp"];
 		const answer = await service.call("c", "t", { action: "screenshot" });
 		expect(answer.ok).toBe(false);
 		expect(clips.length).toBeGreaterThan(1);
