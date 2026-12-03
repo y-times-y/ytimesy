@@ -1,0 +1,386 @@
+// The local stack the ADEMark-style measurements run the packaged desktop app
+// against: production web build in wrangler dev --local, a throwaway Postgres
+// database (the rehearsal container), the edge's device API in this process,
+// a seeded user with chats, and a scripted Anthropic-format model server that
+// answers at once (the "replay server") and records every request it gets.
+//
+//   YTIMESY_TARGET=cloudflare pnpm build      # once
+//   node --import tsx scripts/ademark/stack.ts --out <dir> [--port 8801]
+//
+// It writes <dir>/stack.json (origin, cookie, model URL, chat ids) when ready
+// and runs until stopped (SIGINT). Never touches a hosted database.
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+	createServer as createHttpServer,
+	type IncomingMessage,
+} from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { gunzipSync } from "node:zlib";
+import { generateTurnBoxKeyPair } from "../../src/domain/turn-box-grant";
+import { freshDatabase } from "../rehearsal/db";
+import { applyRehearsalEnvironment } from "../rehearsal/env";
+
+const { values } = parseArgs({
+	options: {
+		out: { type: "string" },
+		port: { type: "string", default: "8861" },
+		dist: { type: "string", default: "dist" },
+		threads: { type: "string", default: "25" },
+		long: { type: "string", default: "2000" },
+	},
+});
+if (!values.out) throw new Error("--out <dir> is required");
+const out = resolve(values.out);
+await mkdir(out, { recursive: true });
+const root = resolve(import.meta.dirname, "../..");
+const dist = resolve(values.dist);
+const port = Number(values.port);
+const origin = `http://127.0.0.1:${port}`;
+const requestLog = join(out, "model-requests.jsonl");
+writeFileSync(requestLog, "");
+
+const turn = (n: number, tag: string) => [
+	{
+		kind: "userMessage",
+		id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+		text: `${tag} ${n}: the config is read on every request. Can you fix that?`,
+	},
+	{
+		kind: "agentMessage",
+		id: `agent-${tag}-${n}`,
+		text: `Here is the fix for ${tag} ${n}.\n\n\`\`\`ts\nexport function readConfig(raw: string | null) {\n\treturn raw ? JSON.parse(raw) : null;\n}\n\`\`\`\n\nNothing else changes.`,
+		phase: "final_answer",
+	},
+];
+
+async function seed() {
+	const { seedOwner, createRehearsalUser } = await import("../rehearsal/seed");
+	const { harnessVariantFromFlags } = await import(
+		"../../src/domain/harness-variant"
+	);
+	const { insertAgentSession } = await import(
+		"../../src/server/adapters/agent-sessions"
+	);
+	const { database } = await import("../../src/server/adapters/database");
+	const { recordLegalAcceptance } = await import(
+		"../../src/server/adapters/legal-acceptance"
+	);
+	const owner = await seedOwner();
+	const user = await createRehearsalUser(
+		owner,
+		"ademark",
+		harnessVariantFromFlags(),
+	);
+	await recordLegalAcceptance(user.userId, "signup");
+	const make = async (title: string, items: unknown[], seconds: number) => {
+		const session = await insertAgentSession({
+			userId: user.userId,
+			projectId: user.projectId,
+			workspaceId: user.workspaceId,
+			harness: "api",
+			title,
+			listedModelId: "gpt-6.1-sol",
+		});
+		await database().query(
+			`update agent_session set status='ready', items=$2::jsonb,
+				updated_at=now() - make_interval(secs => $3), created_at=now() - make_interval(secs => $3)
+			 where id=$1`,
+			[session.id, JSON.stringify(items), seconds],
+		);
+		return session.id as string;
+	};
+	const threads: string[] = [];
+	for (let i = 1; i <= Number(values.threads); i++)
+		threads.push(
+			await make(
+				`Thread ${i}`,
+				[1, 2, 3].flatMap((n) => turn(n, `T${i}`)),
+				60 * i,
+			),
+		);
+	// About `long` messages: half user, half agent.
+	const pairs = Math.floor(Number(values.long) / 2);
+	const longItems = Array.from({ length: pairs }, (_, i) =>
+		turn(i + 1, "L"),
+	).flat();
+	const long = await make("Long thread", longItems, 5);
+	const token = randomBytes(24).toString("base64url");
+	await database().query(
+		`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
+		[randomUUID(), token, user.userId],
+	);
+	const signature = createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? "")
+		.update(token)
+		.digest("base64");
+	return {
+		threads,
+		long,
+		cookie: encodeURIComponent(`${token}.${signature}`),
+	};
+}
+
+const work = await mkdtemp(join(tmpdir(), "ademark-stack-"));
+const databaseUrl = await freshDatabase(root, `ademark_${port}`);
+const before = { ...process.env };
+applyRehearsalEnvironment(databaseUrl);
+const keys = await generateTurnBoxKeyPair();
+Object.assign(process.env, {
+	APP_URL: origin,
+	BETTER_AUTH_URL: origin,
+	YTIMESY_LOCAL_DEVICES: "*",
+	FREESTYLE_API_KEY: "ademark-unused",
+	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
+	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,
+	YTIMESY_DEVICE_EDGE_URL: `http://127.0.0.1:${port + 100}`,
+});
+const workerEnv = Object.entries(process.env).filter(
+	([key, value]) =>
+		before[key] !== value && value !== undefined && key !== "DATABASE_URL",
+);
+
+// ---- the edge's device API ---------------------------------------------------
+const edgePort = port + 100;
+const { routeTurnBoxEdge } = await import(
+	"../../src/server/edge/turn-box-routes"
+);
+const { createTurnBoxEdgeOps } = await import(
+	"../../src/server/adapters/turn-box-edge"
+);
+const { TurnBoxReplayGuard } = await import("../../src/domain/turn-box-grant");
+const edgeDeps = {
+	publicKey: keys.publicKey,
+	privateKey: keys.privateKey,
+	boxUsers: new Set<string>(),
+	deviceUsers: new Set(["*"]),
+	ops: createTurnBoxEdgeOps((run) => run()),
+	replay: new TurnBoxReplayGuard(),
+	forwardSocket: async () => new Response(null, { status: 503 }),
+};
+async function readBody(request: IncomingMessage) {
+	const chunks: Buffer[] = [];
+	for await (const chunk of request) chunks.push(chunk as Buffer);
+	return Buffer.concat(chunks);
+}
+const edgeServer = createHttpServer(async (request, response) => {
+	try {
+		const raw = await readBody(request);
+		const headers = new Headers();
+		for (const [name, value] of Object.entries(request.headers))
+			if (typeof value === "string") headers.set(name, value);
+		const answer = await routeTurnBoxEdge(
+			new Request(`http://127.0.0.1:${edgePort}${request.url}`, {
+				method: request.method,
+				headers,
+				...(raw.length ? { body: raw } : {}),
+			}),
+			edgeDeps as never,
+		);
+		const gzip = answer.headers.get("content-encoding") === "gzip";
+		const body = Buffer.from(await answer.arrayBuffer());
+		response.writeHead(
+			answer.status,
+			Object.fromEntries(
+				[...answer.headers].filter(
+					([name]) => name !== "content-length" && name !== "content-encoding",
+				),
+			),
+		);
+		response.end(gzip ? gunzipSync(body) : body);
+	} catch (error) {
+		response.writeHead(500);
+		response.end(String(error));
+	}
+});
+await new Promise<void>((done) =>
+	edgeServer.listen(edgePort, "127.0.0.1", done),
+);
+
+// ---- the replay model server --------------------------------------------------
+const MODEL = "claude-sonnet-5-5";
+const sse = (type: string, data: object) =>
+	`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+const head = (id: string) =>
+	sse("message_start", {
+		message: {
+			id,
+			type: "message",
+			role: "assistant",
+			model: MODEL,
+			content: [],
+			stop_reason: null,
+			stop_sequence: null,
+			usage: { input_tokens: 5, output_tokens: 1 },
+		},
+	}) +
+	sse("content_block_start", {
+		index: 0,
+		content_block: { type: "text", text: "" },
+	});
+const tail =
+	sse("content_block_stop", { index: 0 }) +
+	sse("message_delta", {
+		delta: { stop_reason: "end_turn", stop_sequence: null },
+		usage: { output_tokens: 3 },
+	}) +
+	sse("message_stop", {});
+const delta = (text: string) =>
+	sse("content_block_delta", {
+		index: 0,
+		delta: { type: "text_delta", text },
+	});
+function firstUserText(body: string) {
+	try {
+		const first = (
+			JSON.parse(body) as {
+				messages?: { role: string; content: string | { text?: string }[] }[];
+			}
+		).messages?.find((m) => m.role === "user");
+		const c = first?.content;
+		return typeof c === "string"
+			? c
+			: (c ?? []).map((b) => b.text ?? "").join("");
+	} catch {
+		return "";
+	}
+}
+let calls = 0;
+const modelServer = createHttpServer(async (request, response) => {
+	const body = (await readBody(request)).toString("utf8");
+	const url = request.url ?? "";
+	if (url.startsWith("/v1/models/")) {
+		response.setHeader("content-type", "application/json");
+		return response.end(
+			JSON.stringify({ id: MODEL, type: "model", display_name: MODEL }),
+		);
+	}
+	if (url.startsWith("/v1/messages")) {
+		calls++;
+		const text = firstUserText(body);
+		appendFileSync(
+			requestLog,
+			`${JSON.stringify({ n: calls, at: Date.now(), firstUser: text.slice(0, 80), bytes: body.length, body })}\n`,
+		);
+		response.setHeader("content-type", "text/event-stream");
+		if (text.includes("STREAM")) {
+			// Agents streaming for minutes: small deltas, 25 per second, ~4 minutes.
+			response.write(head(`msg_${calls}`));
+			let n = 0;
+			const timer = setInterval(() => {
+				response.write(delta(`word${n++} `));
+				if (n >= 6000) {
+					clearInterval(timer);
+					response.end(tail);
+				}
+			}, 40);
+			request.on("close", () => clearInterval(timer));
+			return;
+		}
+		// Replay: the answer arrives at once.
+		return response.end(
+			head(`msg_${calls}`) + delta("Hello there, friend.") + tail,
+		);
+	}
+	response.writeHead(404);
+	response.end();
+});
+await new Promise<void>((done) => modelServer.listen(0, "127.0.0.1", done));
+const modelUrl = `http://127.0.0.1:${(modelServer.address() as { port: number }).port}/v1`;
+
+// ---- the web Worker ------------------------------------------------------------
+const { threads, long, cookie } = await seed();
+const built = JSON.parse(
+	await readFile(join(dist, "server", "wrangler.json"), "utf8"),
+);
+for (const key of ["services", "vpc_networks", "artifacts", "send_email"])
+	delete built[key];
+const config = join(dist, "server", "wrangler.ademark.json");
+await writeFile(config, JSON.stringify(built));
+const envFile = join(work, "worker.env");
+await writeFile(
+	envFile,
+	[...workerEnv, ["DATABASE_URL", "hyperdrive"]]
+		.map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+		.join("\n"),
+);
+const worker: ChildProcess = spawn(
+	join(root, "node_modules/.bin/wrangler"),
+	[
+		"dev",
+		"--local",
+		"-c",
+		config,
+		"--env-file",
+		envFile,
+		"--port",
+		String(port),
+		"--ip",
+		"127.0.0.1",
+		"--inspector-port",
+		"0",
+		"--show-interactive-dev-session=false",
+	],
+	{
+		cwd: root,
+		env: {
+			...process.env,
+			CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: databaseUrl,
+			WRANGLER_SEND_METRICS: "false",
+		},
+		stdio: ["ignore", "pipe", "pipe"],
+	},
+);
+let log = "";
+worker.stdout?.on("data", (c) => {
+	log += c;
+});
+worker.stderr?.on("data", (c) => {
+	log += c;
+});
+let up = false;
+for (let attempt = 0; attempt < 120 && worker.exitCode === null; attempt++) {
+	const status = await fetch(`${origin}/privacy`)
+		.then((r) => r.status)
+		.catch(() => 0);
+	if (status === 200) {
+		up = true;
+		break;
+	}
+	await delay(1000);
+}
+if (!up) {
+	worker.kill();
+	throw new Error(`Worker did not start.\n${log.slice(-3000)}`);
+}
+// Warm the Worker so the first measured page is not its cold start.
+await fetch(`${origin}/`, {
+	headers: { cookie: `better-auth.session_token=${cookie}` },
+}).catch(() => undefined);
+await writeFile(
+	join(out, "stack.json"),
+	JSON.stringify({
+		origin,
+		cookie,
+		modelUrl,
+		threads,
+		long,
+		requestLog,
+		pid: process.pid,
+		workerPid: worker.pid,
+	}),
+);
+console.log(`READY ${origin}`);
+const stop = () => {
+	worker.kill();
+	edgeServer.close();
+	modelServer.close();
+	process.exit(0);
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+await new Promise(() => undefined);
