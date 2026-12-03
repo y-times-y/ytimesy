@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
 	deriveTestSessionToken,
@@ -210,4 +211,13 @@ describe("runLoadAction", () => {
 			),
 		).rejects.toThrow("apiKey");
 	});
+});
+
+it("reads the source project with the project table's real columns (its branch column is `branch`; it has no default_branch or private column)", () => {
+	const source = readFileSync(
+		"src/server/services/test-account-load.ts",
+		"utf8",
+	);
+	expect(source).toContain("p.branch");
+	expect(source).not.toMatch(/p\.default_branch|p\.private/);
 });
