@@ -30,6 +30,8 @@ export type InboxRow = {
 	messageId: string;
 	/** base64url of the sealed box (domain/sealed-box.ts). */
 	sealed: string;
+	/** The public key it was sealed to (a rotated key still opens what was sealed to the old one). */
+	recipientKey: string;
 	createdAt: string;
 };
 

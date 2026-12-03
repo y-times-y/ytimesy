@@ -7,7 +7,8 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
-import { TURN_BOX_DEVICE_WAIT_MS } from "#/domain/turn-box-protocol";
+import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
+import { openSealed, sealedContext, type SealingKey, fromBase64Url } from "#/domain/sealed-box";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
@@ -17,6 +18,11 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
+import {
+	DeviceHubClient,
+	type HubSocketFactory,
+} from "./device-hub-client";
+import { LiveReadService, type LiveReadOptions } from "./device-live-reads";
 import {
 	type DeviceModelLogins,
 	deviceSecretMemory,
@@ -79,12 +85,17 @@ export type DeviceRunnerOptions = {
 	readonly capabilities?: () => DeviceCapabilities;
 	/** Local chats running at once (default 2). */
 	readonly capacity?: number;
+	/** The claim poll's base interval while the hub socket is down (the fallback). */
 	readonly pollMs?: number;
 	/**
-	 * How long each held wait for a queued turn lasts (the server's push). 0
-	 * turns the push off: the poll alone claims.
+	 * The standing connection to the edge's DeviceHub (device-hub-client.ts):
+	 * the server's push, presence and live reads. Absent: the HTTP heartbeat
+	 * and claim poll alone, as before the hub. With it, those run only while
+	 * the socket is down.
 	 */
-	readonly waitMs?: number;
+	readonly hub?: DeviceHubOptions;
+	/** The HTTP heartbeat's interval while the hub socket is down (tests shorten it). */
+	readonly registerMs?: number;
 	readonly fetch?: typeof fetch;
 	/** Tests: the clock the claim's timestamp is read from. */
 	readonly now?: () => number;
@@ -111,24 +122,41 @@ export type DeviceRunnerOptions = {
 	readonly local?: LocalTurnHooks;
 };
 
-const DEFAULT_POLL_MS = 3_000;
-/** After a push that found a turn, the next wait starts this much later (a full runner must not spin). */
-const WATCH_REARM_MS = 1_000;
-/** While the push answered within this long, the poll only runs every fifth tick (a missed push is still found). */
-const WATCH_FRESH_MS = 30_000;
+export type DeviceHubOptions = {
+	readonly socket?: HubSocketFactory;
+	/** Live reads: absent, the computer answers none (every read is refused). */
+	readonly reads?: Omit<LiveReadOptions, "edgeKey" | "deviceId" | "account">;
+	/**
+	 * The transit queue: opens a sealed message with the computer's key and
+	 * stores it. Absent: sealed messages are left alone (they expire).
+	 * `store` must make the message durable BEFORE it resolves: the ack, and so
+	 * the server's deletion, follows it.
+	 */
+	readonly inbox?: {
+		readonly keys: () => readonly SealingKey[];
+		readonly store: (message: {
+			rowId: string;
+			chatId: string;
+			messageId: string;
+			plaintext: Uint8Array;
+		}) => Promise<void>;
+	};
+	/** The sealing public key published at connect (the first of `inbox.keys`, when there is one). */
+	readonly publicKey?: () => string | undefined;
+	readonly pingMs?: number;
+	readonly livenessMs?: number;
+	readonly presenceMs?: number;
+	readonly backoff?: { minMs: number; maxMs: number };
+	readonly stableMs?: number;
+	readonly random?: () => number;
+};
 
-function sleepUnlessAborted(ms: number, signal: AbortSignal) {
-	return new Promise<void>((resolve) => {
-		if (signal.aborted) return resolve();
-		const timer = setTimeout(done, ms);
-		function done() {
-			clearTimeout(timer);
-			signal.removeEventListener("abort", done);
-			resolve();
-		}
-		signal.addEventListener("abort", done, { once: true });
-	});
-}
+const DEFAULT_POLL_MS = 3_000;
+/** With the socket up a missed push is still found, but only this rarely (a push lost in flight is also covered by the claim at every reconnect). */
+const HUB_SAFETY_POLL_MS = 10 * 60_000;
+/** The fallback poll slows while the socket stays down: doubling each 30 s of downtime, up to this. */
+const FALLBACK_POLL_MAX_MS = 15_000;
+
 const REGISTER_EVERY_MS = 20_000;
 const SWEEP_EVERY_MS = 60_000;
 
@@ -361,6 +389,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				...(options.capabilities
 					? { capabilities: options.capabilities() }
 					: {}),
+				...(options.hub?.publicKey?.()
+					? { publicKey: options.hub.publicKey() }
+					: {}),
 			});
 			if (!ok) {
 				refused =
@@ -377,45 +408,141 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		}
 	};
 	void register();
-	// The push: a held wait that answers the moment a turn is queued for this
-	// computer (a send from the web or a phone), so the claim does not wait
-	// for the next poll. It claims nothing; the claim below is unchanged
-	// (identity, per-turn grant, single use). A missed or failed wait leaves
-	// the poll to find the turn.
-	const watching = new AbortController();
-	let watchAnsweredAt = 0;
-	const watchWaitMs = options.waitMs ?? TURN_BOX_DEVICE_WAIT_MS;
-	const watch = async () => {
-		let failures = 0;
-		while (!stopped) {
-			if (refused) {
-				await sleepUnlessAborted(5_000, watching.signal);
-				continue;
-			}
-			try {
-				const queued = await client.waitForQueued(watchWaitMs, watching.signal);
-				watchAnsweredAt = Date.now();
-				failures = 0;
-				if (queued) {
-					dispatcher.wake();
-					await sleepUnlessAborted(WATCH_REARM_MS, watching.signal);
+	// The standing connection (device-hub-client.ts): the server's push, the
+	// computer's presence and live reads. While it is up the HTTP heartbeat and
+	// the claim poll rest; while it is down they are the fallback. The claim
+	// itself is unchanged (identity, per-turn grant, single use, skip-locked).
+	const identityPayload = options.identity.split(".")[1];
+	const identityBody = (() => {
+		try {
+			return JSON.parse(
+				Buffer.from(identityPayload ?? "", "base64url").toString("utf8"),
+			) as { u?: string; d?: string };
+		} catch {
+			return {};
+		}
+	})();
+	let hubUp = false;
+	let downSince = Date.now();
+	let pinnedKey: string | null = null;
+	const live =
+		options.hub?.reads && identityBody.u && identityBody.d
+			? new LiveReadService({
+					...options.hub.reads,
+					deviceId: identityBody.d,
+					account: identityBody.u,
+					edgeKey: async () => {
+						pinnedKey ??= await client.edgeKey().catch(() => null);
+						return pinnedKey;
+					},
+				})
+			: null;
+	const offering = () => ({
+		running,
+		...(options.capabilities ? { capabilities: options.capabilities() } : {}),
+		...(options.hub?.publicKey?.() ? { publicKey: options.hub.publicKey() } : {}),
+	});
+	const pullInbox = async () => {
+		const inbox = options.hub?.inbox;
+		if (!inbox || refused || stopped) return;
+		try {
+			const rows = await client.inbox();
+			const done: string[] = [];
+			for (const row of rows) {
+				const key = inbox
+					.keys()
+					.find((candidate) => candidate.publicKey === row.recipientKey);
+				if (!key) continue;
+				try {
+					const plaintext = await openSealed(
+						key.private,
+						fromBase64Url(row.sealed),
+						sealedContext(identityBody.d ?? "", row.chatId, row.messageId),
+					);
+					// Durable first, then the ack: a crash between them redelivers, and
+					// the store dedupes by message id.
+					await inbox.store({
+						rowId: row.id,
+						chatId: row.chatId,
+						messageId: row.messageId,
+						plaintext,
+					});
+					done.push(row.id);
+				} catch {
+					// Not opened or not stored: it stays, and expires.
 				}
-			} catch (error) {
-				if (stopped) return;
-				if (refuse(error)) {
-					await sleepUnlessAborted(5_000, watching.signal);
-					continue;
-				}
-				failures++;
-				await sleepUnlessAborted(
-					Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)),
-					watching.signal,
-				);
 			}
+			await client.ackInbox(done);
+		} catch (error) {
+			refuse(error);
 		}
 	};
-	if (watchWaitMs > 0) void watch();
-	let ticks = 0;
+	const hub = options.hub
+		? new DeviceHubClient({
+				edgeUrl: options.edgeUrl,
+				identity: options.identity,
+				...(options.hub.socket ? { socket: options.hub.socket } : {}),
+				...(options.hub.pingMs ? { pingMs: options.hub.pingMs } : {}),
+				...(options.hub.livenessMs
+					? { livenessMs: options.hub.livenessMs }
+					: {}),
+				...(options.hub.presenceMs
+					? { presenceMs: options.hub.presenceMs }
+					: {}),
+				...(options.hub.backoff ? { backoff: options.hub.backoff } : {}),
+				...(options.hub.stableMs ? { stableMs: options.hub.stableMs } : {}),
+				...(options.hub.random ? { random: options.hub.random } : {}),
+				hello: () => ({
+					t: "hello" as const,
+					...offering(),
+					...(options.name ? { name: options.name } : {}),
+					...(options.platform ? { platform: options.platform } : {}),
+					...(options.version ? { version: options.version } : {}),
+				}),
+				presence: () => ({ t: "presence" as const, ...offering() }),
+				onFrame: (frame: HubToDevice) => {
+					if (frame.t === "wake") {
+						lastWakeAt = Date.now();
+						if (frame.why === "inbox") void pullInbox();
+						else dispatcher.wake();
+					}
+					if (frame.t === "req" && live)
+						void live.handle(frame, (out: DeviceToHub) => hub?.send(out));
+					if (frame.t === "credit") live?.credit(frame.reqId, frame.n);
+					if (frame.t === "cancel") live?.cancel(frame.reqId);
+				},
+				onUp: () => {
+					hubUp = true;
+					schedulePoll();
+					// A push sent while the socket was down is not repeated: claim now,
+					// and fetch anything sealed that waited.
+					dispatcher.wake();
+					void pullInbox();
+				},
+				onDown: () => {
+					hubUp = false;
+					downSince = Date.now();
+					live?.cancelAll();
+					schedulePoll();
+				},
+			})
+		: null;
+	let pollTimer: ReturnType<typeof setTimeout> | undefined;
+	const pollDelay = () => {
+		if (hubUp) return HUB_SAFETY_POLL_MS;
+		const base = Math.max(1_000, options.pollMs ?? DEFAULT_POLL_MS);
+		const slowed = base * 2 ** Math.floor((Date.now() - downSince) / 30_000);
+		return Math.min(Math.max(base, FALLBACK_POLL_MAX_MS), slowed);
+	};
+	const schedulePoll = () => {
+		clearTimeout(pollTimer);
+		if (stopped) return;
+		pollTimer = setTimeout(() => {
+			dispatcher.wake();
+			schedulePoll();
+		}, pollDelay());
+		pollTimer.unref?.();
+	};
 	// Finished writers' worktrees go while nothing runs here (a turn that
 	// starts later adds its own back).
 	const sweep = () => {
@@ -423,23 +550,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			sweepHelperForks(options.env ? { env: options.env } : {});
 	};
 	const timers = [
-		setInterval(() => void register(), REGISTER_EVERY_MS),
+		// The HTTP heartbeat is the fallback: it rests while the hub has presence.
+		setInterval(() => {
+			if (!hubUp) void register();
+		}, options.registerMs ?? REGISTER_EVERY_MS),
 		setInterval(sweep, SWEEP_EVERY_MS),
-		setInterval(
-			() => {
-				ticks++;
-				if (
-					watchWaitMs > 0 &&
-					Date.now() - watchAnsweredAt < WATCH_FRESH_MS &&
-					ticks % 5 !== 0
-				)
-					return;
-				dispatcher.wake();
-			},
-			Math.max(1_000, options.pollMs ?? DEFAULT_POLL_MS),
-		),
 	];
 	for (const timer of timers) timer.unref?.();
+	schedulePoll();
+	hub?.start();
 	dispatcher.wake();
 	report();
 	return {
@@ -449,10 +568,16 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			dispatcher.wake();
 		},
 		/** Heartbeats now (a key or folder changed), so the web list is current. */
-		refresh: () => void register(),
+		refresh: () => {
+			if (!hub?.sendPresence()) void register();
+		},
+		/** Whether the standing connection is up (tests, diagnostics). */
+		hubConnected: () => hubUp,
+		hub,
 		async stop() {
 			stopped = true;
-			watching.abort();
+			clearTimeout(pollTimer);
+			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
 			await dispatcher.drain();
 			report();

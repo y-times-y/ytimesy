@@ -162,11 +162,11 @@ export async function sealToPublicKey(
 		await crypto.subtle.encrypt(
 			{
 				name: "AES-GCM",
-				iv: nonce,
+				iv: nonce as Uint8Array<ArrayBuffer>,
 				additionalData: additionalData(ephemeralPublic, context),
 			},
 			key,
-			plaintext,
+			plaintext as Uint8Array<ArrayBuffer>,
 		),
 	);
 	const sealed = new Uint8Array(HEADER_BYTES + encrypted.length);
@@ -212,7 +212,7 @@ export async function openSealed(
 		await crypto.subtle.decrypt(
 			{
 				name: "AES-GCM",
-				iv: nonce,
+				iv: nonce as Uint8Array<ArrayBuffer>,
 				additionalData: additionalData(ephemeralPublic, context),
 			},
 			key,
