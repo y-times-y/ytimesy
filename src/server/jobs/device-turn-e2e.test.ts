@@ -31,6 +31,9 @@ vi.mock("../adapters/database", () => ({
 	withDatabaseScope: async (_: unknown, run: () => unknown) => run(),
 }));
 
+import { createLocalHooks } from "../../../packages/desktop/src/local/store-chats/local-turn-session";
+import { compareChat } from "../../../packages/desktop/src/local/store-chats/parity";
+import { ChatStore } from "../../../packages/desktop/src/local/store-chats/store";
 import { runDeviceTurn, startDeviceRunner } from "./device-runner";
 import { DeviceEdgeClient } from "./turn-box-client";
 
@@ -178,6 +181,10 @@ function anthropicStream(step: ModelStep, index: number) {
 
 let base: string;
 let repo: string;
+/** Stores a scenario opened (closed before its folder goes). */
+const openStores: ChatStore[] = [];
+/** YTIMESY_TEST_LOCAL_FIRST=1 runs every scenario with the local store on (phase 1 dual-write). */
+const LOCAL_FIRST = process.env.YTIMESY_TEST_LOCAL_FIRST === "1";
 
 function git(cwd: string, ...args: string[]) {
 	return execFileSync("git", args, {
@@ -214,6 +221,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	for (const store of openStores.splice(0))
+		try {
+			store.close();
+		} catch {
+			// Closed by the test.
+		}
 	fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -238,6 +251,8 @@ async function scenario(input: {
 	owner?: Record<string, unknown>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	browser?: LocalBrowserLink;
+	/** The local store beside the server (phase 1); default: on when YTIMESY_TEST_LOCAL_FIRST=1. */
+	localStore?: boolean;
 	/** What the edge answers for the chat's project secrets. */
 	secrets?: {
 		secrets: { name: string; kind: string; value: string }[];
@@ -457,10 +472,25 @@ async function scenario(input: {
 		GIT_CONFIG_NOSYSTEM: "1",
 		...input.env,
 	};
+	const store =
+		(input.localStore ?? LOCAL_FIRST)
+			? ChatStore.open(path.join(base, "chat-store"), Buffer.alloc(32, 7))
+			: null;
+	if (store) openStores.push(store);
+	const warnings: string[] = [];
+	const local = store
+		? createLocalHooks({
+				store,
+				epoch: "test-launch",
+				verify: true,
+				warn: (line) => warnings.push(line),
+			})
+		: null;
 	const run = async () => {
 		const session = await client.claim();
 		if (!session) throw new Error("nothing was claimed");
 		return runDeviceTurn(session, {
+			...(local ? { local } : {}),
 			logins: {
 				apiKey: async (provider) =>
 					provider === (input.provider ?? "anthropic")
@@ -476,6 +506,8 @@ async function scenario(input: {
 		});
 	};
 	return {
+		store,
+		warnings,
 		edge,
 		run,
 		requests,
@@ -496,6 +528,62 @@ const worktree = () =>
 	);
 
 describe("a local chat's turn on this computer", () => {
+	it("with the local store on, writes the turn there too and the parity checker agrees with the server", async () => {
+		const s = await scenario({
+			localStore: true,
+			model: [
+				{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+				{ text: "Added hello.txt." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.edge.row.state).toBe("completed");
+		const store = s.store as ChatStore;
+		const server = (s.edge.row.items as unknown[]).map((item) => ({ item }));
+		const report = compareChat(store, FAKE_TURN.session_id, server);
+		expect(report).toMatchObject({
+			ok: true,
+			serverItems: server.length,
+			localItems: server.length,
+			idMismatches: 0,
+			contentMismatches: 0,
+		});
+		expect(server.length).toBeGreaterThan(2);
+		// The turn and the chat settled; nothing was flagged; the model history is there.
+		expect(store.turns()).toEqual([
+			expect.objectContaining({ id: FAKE_TURN.id, state: "completed" }),
+		]);
+		expect(store.chats()[0]).toMatchObject({
+			state: "idle",
+			incomplete: false,
+		});
+		expect(store.messages(FAKE_TURN.session_id).length).toBe(
+			(s.edge.row.messages as unknown[]).length,
+		);
+		// The step boundaries read the server's copy back: the in-turn parity said OK.
+		expect(store.parityResults()).toEqual([
+			expect.objectContaining({ ok: true, mismatches: 0 }),
+		]);
+		expect(store.integrity()).toBe("ok");
+		expect(s.warnings).toEqual([]);
+		expect(dbCalls.stacks).toEqual([]);
+	}, 60_000);
+
+	it("a local write that fails never fails the turn, and the copy is marked incomplete", async () => {
+		const s = await scenario({
+			localStore: true,
+			model: [{ text: "Fine." }],
+		});
+		// The store is gone before the turn: every local write throws.
+		(s.store as ChatStore).close();
+		expect(await s.run()).toBe("completed");
+		expect(s.edge.row.state).toBe("completed");
+		// One content-free warning per operation, never the content.
+		expect(s.warnings.length).toBeGreaterThan(0);
+		expect(s.warnings.join("\n")).toMatch(/local-store-warning op=/);
+		expect(s.warnings.join("\n")).not.toContain("add a file");
+	}, 60_000);
+
 	it("runs a command in the chat's worktree, commits there, and uses the local key", async () => {
 		const s = await scenario({
 			model: [

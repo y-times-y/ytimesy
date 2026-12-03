@@ -400,7 +400,7 @@ describe("the key and the recovery key", () => {
 		const wrong = formatRecoveryKey(crypto.randomBytes(32));
 		await expect(unlockWithRecoveryKey(dir, reset, wrong)).rejects.toThrow(/not the one/);
 		// A one-character typo fails the checksum.
-		const typo = created.recoveryKeyText.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+		const typo = created.recoveryKeyText.slice(0, 10) + (created.recoveryKeyText[10] === "A" ? "B" : "A") + created.recoveryKeyText.slice(11);
 		await expect(unlockWithRecoveryKey(dir, reset, typo)).rejects.toThrow();
 		const key = await unlockWithRecoveryKey(dir, reset, created.recoveryKeyText.toLowerCase());
 		expect(key.equals(created.dataKey)).toBe(true);

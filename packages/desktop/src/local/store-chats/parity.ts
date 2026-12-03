@@ -197,3 +197,16 @@ export function storeCheck(store: ChatStore): StoreCheck {
 			parityMismatch === 0,
 	};
 }
+
+/** The check as the lines the Diagnostics menu shows: counts and OK or mismatch, never content. */
+export function describeStoreCheck(check: StoreCheck) {
+	return [
+		`Result: ${check.ok ? "OK" : "needs attention"}`,
+		`Chats: ${check.chats}`,
+		`Integrity: ${check.integrity}`,
+		`Records that did not open: ${check.undecryptableChats}`,
+		`Incomplete copies: ${check.incompleteChats}`,
+		`Interrupted chats: ${check.interruptedChats}`,
+		`Compared with the server: ${check.parityOk} OK, ${check.parityMismatch} mismatch, ${check.parityUnchecked} not yet checked`,
+	].join("\n");
+}
