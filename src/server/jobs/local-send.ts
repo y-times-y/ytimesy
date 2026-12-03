@@ -49,12 +49,18 @@ export const LOCAL_START_RETRY_MS = 2_000;
 
 /** Why a send did not start on this computer: the page then sends the old way (the server's). */
 export type LocalSendDeclined =
-	| "not-eligible"
+	/** The local store is off, or the runner is stopped or refused. */
+	| "off"
+	| "not-a-local-route"
+	| "claude-code"
+	| "empty"
+	| "pasted-secrets"
+	| "setup-prompt"
+	| "history-too-large"
 	| "no-local-copy"
 	| "incomplete-copy"
 	| "turn-running"
-	| "route-changed"
-	| "needs-server";
+	| "route-changed";
 
 export type LocalSendRequest = {
 	readonly chatId: string;
@@ -202,14 +208,15 @@ function declined(
 	request: LocalSendRequest,
 ): LocalSendDeclined | null {
 	const route = parseLocalRouteId(request.modelId);
-	if (!route || route.provider === "claude-code") return "not-eligible";
+	if (!route) return "not-a-local-route";
+	if (route.provider === "claude-code") return "claude-code";
 	const text = request.text.trim();
-	if (!text) return "not-eligible";
+	if (!text) return "empty";
 	// What the server does to a message that the computer cannot reproduce:
 	// secrets pasted in it are saved and replaced, and a project setup request
 	// has its own start.
-	if (findPastedSecrets(text).length || isEnvironmentSetupPrompt(text))
-		return "needs-server";
+	if (findPastedSecrets(text).length) return "pasted-secrets";
+	if (isEnvironmentSetupPrompt(text)) return "setup-prompt";
 	const chat = deps.store.chat(request.chatId);
 	if (!chat) return "no-local-copy";
 	if (chat.incomplete) return "incomplete-copy";
@@ -229,7 +236,7 @@ function declined(
 	)
 		return "route-changed";
 	// The server refuses a history over its transport bound with its own message.
-	if (JSON.stringify(messages).length > 7_000_000) return "needs-server";
+	if (JSON.stringify(messages).length > 7_000_000) return "history-too-large";
 	return null;
 }
 
@@ -266,7 +273,7 @@ export async function startLocalSend(
 	const leaseId = (deps.randomId ?? randomUUID)();
 	const startedAt = now();
 	const item = queuedUserItem(request.text, messageId);
-	if (!item) return { started: false, reason: "not-eligible" };
+	if (!item) return { started: false, reason: "empty" };
 	// The computer's start time is the message's (the server keeps it).
 	const userItem = {
 		...item,

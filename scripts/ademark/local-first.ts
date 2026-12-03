@@ -1,7 +1,8 @@
 // Real-Electron proof of local-first phase 2 (docs/design/local-first-chats.md):
-//   1. a chat that ran on this computer opens from the local store while the
-//      the web Worker frozen (SIGSTOP) (and does NOT open that way with
-//      YTIMESY_LOCAL_FIRST off: the control);
+//   1. a chat that ran on this computer opens from the local store while every
+//      request the page makes to the server is failed in Chromium (CDP
+//      Fetch.failRequest plus offline), and a follow-up sent then streams its
+//      answer (and does NOT, with YTIMESY_LOCAL_FIRST off: the control);
 //   2. a follow-up send streams its first word, at loopback and with an
 //      injected round trip.
 //
@@ -14,14 +15,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import {
-	Cdp,
-	copyProfile,
-	type Launched,
-	launch,
-	pageTarget,
-	tree,
-} from "./lib";
+import { Cdp, copyProfile, type Launched, launch, pageTarget } from "./lib";
 
 const { values } = parseArgs({
 	options: {
@@ -30,6 +24,7 @@ const { values } = parseArgs({
 		rtt: { type: "string", default: "0" },
 		runs: { type: "string", default: "2" },
 		port: { type: "string", default: "48500" },
+		offline: { type: "boolean", default: false },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -116,6 +111,32 @@ async function enter(c: Cdp) {
 }
 
 const results: Record<string, unknown> = { mode: on ? "on" : "off" };
+/**
+ * A person sends the next message after the last turn has finished: wait until
+ * the store says the chat is idle (a message sent while a turn runs is queued
+ * behind it by design, and is the server's). Records how long that took.
+ */
+async function waitIdle(c: Cdp, chatId: string, label: string) {
+	const t0 = Date.now();
+	if (!on) {
+		await delay(4000);
+		return;
+	}
+	for (;;) {
+		const state = await c
+			.eval<string>(
+				`window.ytimesyDesktop.chats.list().then(r => (r.chats || []).find(x => x.id === ${JSON.stringify(chatId)})?.state ?? 'none')`,
+			)
+			.catch(() => "error");
+		if (state === "idle" || Date.now() - t0 > 60_000) {
+			(results.idleWaitMs as Record<string, unknown>)[label] =
+				`${Date.now() - t0} (${state})`;
+			return;
+		}
+		await delay(50);
+	}
+}
+results.idleWaitMs = {};
 copyProfile(join(out, "profile-base"), join(out, `profile-lf-${values.mode}`));
 const app: Launched = launch({
 	profile: join(out, `profile-lf-${values.mode}`),
@@ -246,24 +267,79 @@ try {
 		`document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
 		false,
 	);
-	// The web Worker (and its workerd children, started by the stack) is stopped
-	// with SIGSTOP: every request the page makes to the server, the live socket
-	// included, hangs. Nothing is "blocked by pattern": a read that reaches the
-	// server cannot answer.
-	const frozen = tree(stack.workerPid).map((p) => p.pid);
-	const thaw = () => {
-		for (const pid of frozen)
-			try {
-				process.kill(pid, "SIGCONT");
-			} catch {
-				// gone
-			}
+	// The page cannot reach the server at all: every request to the stack's
+	// origin is failed in Chromium itself (CDP Fetch.failRequest, the page's own
+	// network stack: fetches, server functions, images), and the page is put
+	// offline (which also refuses WebSockets). The Worker itself keeps running,
+	// so the app's main process (the runner) can still register a send with it:
+	// this proves what the PAGE reads, and nothing else. Every failed request is
+	// counted, so "the page never needed the server" is a number, not a guess.
+	const blockedRequests: string[] = [];
+	let blocking = false;
+	const onPaused = (p: {
+		requestId: string;
+		request: { url: string; method: string };
+	}) => {
+		blockedRequests.push(
+			`${p.request.method} ${new URL(p.request.url).pathname.slice(0, 32)}`,
+		);
+		void c
+			.send("Fetch.failRequest", {
+				requestId: p.requestId,
+				errorReason: "BlockedByClient",
+			})
+			.catch(() => undefined);
 	};
-	process.on("exit", thaw);
-	for (const pid of frozen) process.kill(pid, "SIGSTOP");
-	results.frozenProcesses = frozen.length;
-	results.serverAnswersWhileFrozen = await c.eval<string>(
-		`new Promise(res => { const a = new AbortController(); const t = setTimeout(() => { a.abort(); res('hung'); }, 3000); fetch('/privacy?nocache=' + Math.random(), { signal: a.signal, cache: 'no-store' }).then(r => { clearTimeout(t); res('status ' + r.status); }).catch(e => { clearTimeout(t); res('error ' + e.name); }); })`,
+	const block = async () => {
+		blocking = true;
+		c.on("Fetch.requestPaused", (p) => {
+			if (blocking) onPaused(p);
+		});
+		await c.send("Fetch.enable", {
+			// Server functions: every chat read and send of the page is one (GET and POST).
+			// The sign-in check, static files and the live socket stay up, so the
+			// page loads and stays signed in; only its data is cut.
+			patterns: [{ urlPattern: `${stack.origin}/_serverFn/*` }],
+		});
+		// Offline emulation is optional: it makes the page show its own "offline"
+		// banner and stop asking, which would hide a read that depends on the server.
+		if (values.offline)
+			await c.send("Network.emulateNetworkConditions", {
+				offline: true,
+				latency: 0,
+				downloadThroughput: -1,
+				uploadThroughput: -1,
+			});
+	};
+	const thaw = async () => {
+		blocking = false;
+		await c.send("Fetch.disable").catch(() => undefined);
+		await c
+			.send("Network.emulateNetworkConditions", {
+				offline: false,
+				latency: 0,
+				downloadThroughput: -1,
+				uploadThroughput: -1,
+			})
+			.catch(() => undefined);
+	};
+	await block();
+	results.blockedBy = values.offline
+		? "cdp Fetch.failRequest + offline"
+		: "cdp Fetch.failRequest";
+	results.serverAnswersWhileBlocked = await c.eval<string>(
+		`new Promise(res => { const a = new AbortController(); const t = setTimeout(() => { a.abort(); res('hung'); }, 3000); fetch('/_serverFn/probe?nocache=' + Math.random(), { signal: a.signal, cache: 'no-store' }).then(r => { clearTimeout(t); res('status ' + r.status); }).catch(e => { clearTimeout(t); res('error ' + e.name); }); })`,
+	);
+	// The page's own memory also holds chats it read ahead (up to 12 views), which
+	// no storage clearing reaches: reload it now, with the data blocked, so it
+	// starts empty and cannot have read anything it could still show.
+	await c.send("Page.reload");
+	await delay(1500);
+	await waitFor(c, COMPOSER, 30_000);
+	await delay(2500);
+	results.afterReloadHoldsChat = await c.eval<boolean>(
+		`document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
+		false,
 	);
 	const asked: string[] = [];
 	c.on("Network.requestWillBeSent", (p) =>
@@ -299,13 +375,17 @@ try {
 		answered.push(`cache ${p.requestId}`),
 	);
 	try {
-		const clicked = await clickText(c, "a, button, [role=link]", "proof alpha");
-		results.clickedSidebarChat = clicked;
+		// The sidebar's list comes from the server (blocked), so the chat is opened
+		// by the router itself, the way a sidebar click does: history + popstate.
+		results.clickedSidebarChat = await c.eval<boolean>(
+			`(() => { history.pushState({}, '', '/thread/${chatId}'); dispatchEvent(new PopStateEvent('popstate', { state: {} })); return true; })()`,
+			false,
+		);
 		const shown = `[...document.querySelectorAll('li[data-kind=agentMessage]')].some(e => e.textContent.includes(${JSON.stringify(ANSWER)}))`;
-		results.shownWhileFrozen = await waitFor(c, shown, 12_000);
+		results.shownWhileBlocked = await waitFor(c, shown, 12_000);
 		// Held, not a flash: still there while the server stays frozen.
 		await delay(5000);
-		results.stillShownAfter5s = await c.eval<boolean>(shown, false);
+		results.stillShownAfter5sBlocked = await c.eval<boolean>(shown, false);
 		results.userMessageShown = await c.eval<boolean>(
 			`[...document.querySelectorAll('li[data-kind=userMessage]')].some(e => e.textContent.includes('proof alpha'))`,
 			false,
@@ -318,9 +398,11 @@ try {
 			`JSON.stringify({ href: location.href, lis: [...document.querySelectorAll('li[data-kind]')].map(e => e.getAttribute('data-kind')), mainText: (document.querySelector('main')?.innerText ?? '').slice(0, 400), skeleton: document.querySelectorAll('[class*=skeleton],[aria-busy=true]').length })`,
 			false,
 		);
-		results.answeredWhileFrozen = answered.slice(0, 12);
-		results.consoleWhileFrozen = consoleLines.slice(-8);
-		results.requestsWhileFrozen = [...new Set(asked)].slice(0, 12);
+		results.answeredWhileBlocked = answered.slice(0, 12);
+		results.consoleWhileBlocked = consoleLines.slice(-8);
+		results.requestsWhileBlocked = [...new Set(asked)].slice(0, 12);
+		results.failedRequestsWhileBlocked = blockedRequests.length;
+		results.failedRequestNames = [...new Set(blockedRequests)].slice(0, 12);
 		results.answerElement = await c.eval(
 			`(() => { const all=[...document.querySelectorAll('*')].filter(e => e.children.length===0 && (e.textContent||'').includes(${JSON.stringify(ANSWER)})); return all.map(e => { const chain=[]; for (let n=e; n && chain.length<6; n=n.parentElement) chain.push(n.tagName.toLowerCase()+(n.dataset&&n.dataset.kind?'[kind='+n.dataset.kind+']':'')+(n.getAttribute('role')?'[role='+n.getAttribute('role')+']':'')+(n.getAttribute('data-testid')?'[t='+n.getAttribute('data-testid')+']':'')); return chain.join(' < '); }); })()`,
 			false,
@@ -330,11 +412,72 @@ try {
 			`JSON.stringify({ href: location.href, origin: performance.timeOrigin, agentMessages: [...document.querySelectorAll('li[data-kind=agentMessage]')].length, entries: performance.getEntriesByType('resource').slice(-6).map(e => e.name.slice(-50) + ' ' + Math.round(e.duration)) })`,
 			false,
 		);
+		// 2b. A follow-up sent from the page while it still cannot reach the server.
+		//     With local-first on, the send starts on this computer (the app's own
+		//     process registers it) and the answer streams to the page over the
+		//     bridge; with it off, the page's send is a server call and fails.
+		await waitIdle(c, chatId, "before-blocked-send");
+		const answersBefore = await c.eval<number>(
+			`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1`,
+			false,
+		);
+		const failedBefore = blockedRequests.length;
+		await waitFor(c, COMPOSER, 15_000);
+		await c.eval(`${COMPOSER}.focus()`, false);
+		await c.send("Input.insertText", { text: "proof blocked follow-up" });
+		await delay(300);
+		await enter(c);
+		results.blockedSendAnswered = await waitFor(
+			c,
+			`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1 > ${answersBefore}`,
+			20_000,
+		);
+		results.blockedSendUserMessageShown = await c.eval<boolean>(
+			`document.body.innerText.includes('proof blocked follow-up')`,
+			false,
+		);
+		results.blockedSendFailedRequests = blockedRequests.length - failedBefore;
+		results.blockedSendErrorText = await c.eval<string>(
+			`(document.body.innerText.match(/(could not|failed|Failed|Retry|offline)[^\\n]{0,80}/) || [''])[0]`,
+			false,
+		);
+	} catch (error) {
+		// Keep what was seen: a page that cannot load without the server is a result.
+		results.blockedStepError = String(error).slice(0, 300);
+		results.failedRequestNames = [...new Set(blockedRequests)].slice(0, 20);
+		results.failedRequestsWhileBlocked = blockedRequests.length;
+		results.pageLocation = await c
+			.eval<string>("location.href", false)
+			.catch(() => "?");
 	} finally {
-		thaw();
+		await thaw();
+	}
+	if (results.blockedStepError) {
+		await c.send("Page.navigate", { url: `${stack.origin}/thread/${chatId}` });
+		await waitFor(c, COMPOSER, 60_000);
+		await delay(3000);
 	}
 	await delay(1500);
 
+	// The decline log (content-free lines the page and the app write).
+	const sendLog: string[] = [];
+	c.on("Runtime.consoleAPICalled", (p) => {
+		const line = (p.args ?? [])
+			.map((a: { value?: unknown; description?: string }) =>
+				String(a.value ?? a.description),
+			)
+			.join(" ");
+		if (line.includes("[local-send]")) sendLog.push(line.slice(0, 200));
+	});
+	results.sendLog = sendLog;
+	const trace: { at: number; what: string }[] = [];
+	c.on("Network.requestWillBeSent", (p) =>
+		trace.push({
+			at: Date.now(),
+			what: `${p.request.method} ${new URL(p.request.url).pathname.slice(0, 40)}`,
+		}),
+	);
+	const traces: Record<string, string[]> = {};
 	// 3. First word of a follow-up, at loopback and with an injected round trip.
 	const rtts = String(values.rtt)
 		.split(",")
@@ -351,6 +494,7 @@ try {
 		const list: number[] = [];
 		for (let run = 0; run < Number(values.runs); run++) {
 			await waitFor(c, COMPOSER, 30_000);
+			await waitIdle(c, chatId, `${rtt}/${run}`);
 			await c.eval(`${COMPOSER}.focus()`, false);
 			const before = await c.eval<number>(
 				`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1`,
@@ -365,12 +509,16 @@ try {
 				false,
 			);
 			await delay(300);
+			const enterAt = Date.now();
 			await enter(c);
 			const got = await waitFor(
 				c,
 				`window.__fw && window.__fw.t1 !== null`,
 				30_000,
 			);
+			traces[`${rtt}/${run}`] = trace
+				.filter((t) => t.at >= enterAt)
+				.map((t) => `+${t.at - enterAt} ${t.what}`);
 			if (got) {
 				const fw = await c.eval<{ t0: number; t1: number }>(
 					`window.__fw`,
@@ -383,6 +531,7 @@ try {
 		firstWords[String(rtt)] = list;
 	}
 	results.firstWordMs = firstWords;
+	results.requestsAfterEnter = traces;
 	await c.send("Network.emulateNetworkConditions", {
 		offline: false,
 		latency: 0,

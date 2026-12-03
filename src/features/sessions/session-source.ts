@@ -80,12 +80,40 @@ export function readSessionItemDetail(options: {
 		: (getSessionItemDetail(options as never) as Promise<Output<"detail">>);
 }
 
+/** What only the server can do in a send (a name for the decline log), or undefined for a plain one. */
+export function serverOnlySendReason(pending: {
+	attachments?: readonly unknown[] | undefined;
+	heldForSetup?: boolean | undefined;
+	approvesPlan?: boolean | undefined;
+	continueOn?: unknown;
+	environmentSetup?: boolean | undefined;
+	alternateContext?: boolean | undefined;
+}) {
+	if (pending.attachments?.length) return "attachments";
+	if (pending.heldForSetup) return "held-for-setup";
+	if (pending.approvesPlan) return "approves-plan";
+	if (pending.continueOn) return "continue-on";
+	if (pending.environmentSetup) return "environment-setup";
+	// `false` is the standard window every plain send names; only a chosen
+	// alternate window is the server's.
+	if (pending.alternateContext === true) return "alternate-context";
+	return undefined;
+}
+
 /**
- * Starts a send on this computer (the app's `chats.send`) and answers the
- * chat's local view, or null: not a chat the store holds, an eligible-only
- * send ("plain") it declined, or no bridge. Null means: send through the server.
+ * What a desktop send does: start the turn on this computer when the chat is
+ * held whole here and the app takes it (`chats.send`), else send through the
+ * server (`viaServer`) with the same message id. This function owns the order:
+ * the chat is marked as sent through the server only once the local start has
+ * declined (the mark pins the chat's reads to the server until the local copy
+ * holds the message, so marking first would decline the very send it
+ * precedes). Why a send goes the server's way is logged, content-free (a name,
+ * never an id or text): `[local-send] declined: <reason>`.
+ *
+ * `serverOnly` is a name for what only the server can do (attachments, a held
+ * setup, a plan approval, ...): the app is not asked at all.
  */
-export async function startSendOnThisComputer(input: {
+export async function sendOnThisComputerOrServer<Server>(input: {
 	chatId: string | null | undefined;
 	projectId: string | undefined;
 	harnessId: string;
@@ -93,15 +121,30 @@ export async function startSendOnThisComputer(input: {
 	modelId: string;
 	messageId: string;
 	variant?: string | undefined;
-	plain: boolean;
+	serverOnly?: string | undefined;
+	viaServer: () => Promise<Server>;
 }) {
+	const { viaServer, serverOnly, ...send } = input;
 	const local = localSource();
-	if (!local || !input.chatId || !input.plain) return null;
-	return (await local).send({ ...input, chatId: input.chatId });
+	let declined: string | null = null;
+	if (!local) declined = null;
+	else if (!send.chatId) declined = "no-chat";
+	else if (serverOnly) declined = `page-server-only:${serverOnly}`;
+	else {
+		const answer = await (await local).send({
+			...send,
+			chatId: send.chatId,
+		});
+		if ("view" in answer) return answer.view;
+		declined = answer.declined;
+	}
+	if (declined) console.info(`[local-send] declined: ${declined}`);
+	noteSentViaServer(send.chatId, send.messageId);
+	return viaServer();
 }
 
 /** The page sent a message through the server (not started on this computer). */
-export function noteSentViaServer(
+function noteSentViaServer(
 	chatId: string | null | undefined,
 	messageId: string,
 ) {

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ENVIRONMENT_SETUP_PROMPT } from "../../domain/environment-setup";
 import type { LocalBrowserLink } from "../../domain/local-browser";
 import { localRevision, localRouteId } from "../../domain/local-route";
 import {
@@ -1510,7 +1511,12 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 			await decline({
 				text: "key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
 			}),
-		).toEqual({ started: false, reason: "needs-server" });
+		).toEqual({ started: false, reason: "pasted-secrets" });
+		// A project setup request has its own start.
+		expect(await decline({ text: ENVIRONMENT_SETUP_PROMPT })).toEqual({
+			started: false,
+			reason: "setup-prompt",
+		});
 		// A chat this computer has no copy of.
 		expect(
 			await decline({ chatId: "99999999-9999-4999-8999-999999999999" }),
@@ -1522,7 +1528,16 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		// Claude Code runs its own CLI.
 		expect(
 			await decline({ modelId: localRouteId("claude-code", "sonnet") }),
-		).toEqual({ started: false, reason: "not-eligible" });
+		).toEqual({ started: false, reason: "claude-code" });
+		// Not a local route at all, and an empty message.
+		expect(await decline({ modelId: "gpt-6.1-sol" })).toEqual({
+			started: false,
+			reason: "not-a-local-route",
+		});
+		expect(await decline({ text: "   " })).toEqual({
+			started: false,
+			reason: "empty",
+		});
 		expect(s.edge.state.started).toEqual([]);
 	}, 60_000);
 

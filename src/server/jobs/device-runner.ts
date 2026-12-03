@@ -579,7 +579,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					if (!send || refused || stopped)
 						return Promise.resolve({
 							started: false as const,
-							reason: "not-eligible" as const,
+							reason: "off" as const,
 						});
 					return startLocalSend(
 						{

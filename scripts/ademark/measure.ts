@@ -372,6 +372,8 @@ async function prepareProfile() {
 	const verify = await open({ fresh: true });
 	const v = await attach(verify.port);
 	await waitFor(v, `${COMPOSER}`, 60_000);
+	// The shortcut only works once the page has hydrated.
+	await delay(5000);
 	await newThreadKey(v);
 	await waitFor(
 		v,
