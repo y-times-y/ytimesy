@@ -1857,6 +1857,23 @@ export async function claimDeviceTurn(
 }
 
 /**
+ * Whether a turn waits for this device (read only: what the computer's held
+ * wait asks; the claim above is the only thing that takes a turn).
+ */
+export async function deviceHasQueuedTurn(
+	userId: string,
+	deviceId: string,
+): Promise<boolean> {
+	if (!UUID.test(deviceId)) throw new Error("Invalid device id.");
+	const result = await database().query(
+		`select 1 from api_turn where state='queued' and executor='device'
+		 and device_id=$2::uuid and user_id=$1 and not cancel_requested limit 1`,
+		[userId, deviceId],
+	);
+	return result.rows.length > 0;
+}
+
+/**
  * The running turn's identity only (no messages or items): what a box
  * socket's renewal and progress need. A long chat's full row is megabytes,
  * and progress arrives twice a second. `items_from` is the turn's first item
