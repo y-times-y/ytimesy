@@ -51,6 +51,10 @@ const browser = await chromium.launch({
 	executablePath: process.env.CHROME_PATH || undefined,
 	channel: process.env.CHROME_PATH ? undefined : "chrome",
 	headless: true,
+	// CHROME_ARGS: e.g. --host-resolver-rules="MAP app.example.com 1.2.3.4" for a name this machine cannot resolve yet.
+	args: process.env.CHROME_ARGS
+		? process.env.CHROME_ARGS.split(/\s+(?=--)/)
+		: [],
 });
 
 type Result = {
