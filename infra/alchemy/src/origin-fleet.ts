@@ -43,11 +43,15 @@ export const ORIGIN = {
 	/** Instance on demand $0.0725/h x 730 h, c7g.large us-east-1 (list price, to re-check). */
 	instanceMonthlyUsd: 52.93,
 	rootGiB: 20,
-	minSize: 1,
-	// Two so a rolling replacement (raise the desired capacity to 2, drain
-	// the first) fits; nothing scales on its own, because scaling out doubles
-	// the bill. The CPU alarm says when to grow.
-	maxSize: 2,
+	// Two instances always: the app host is served from here, and one instance
+	// is a single point of failure. A page render is about 300 ms of one core
+	// (a 100-user load test, 2026-12-03: 100 simultaneous page loads took 16 s
+	// on two instances, linear in the load), so each instance renders about 3
+	// pages a second.
+	minSize: 2,
+	// Room to grow by hand (raise the group's desired capacity); nothing scales
+	// on its own, because scaling out raises the bill. The CPU alarm says when.
+	maxSize: 8,
 	/** The web server (`node .output/server/index.mjs`) and the edge origin (src/server/origin/main.ts). */
 	webPort: 3000,
 	edgePort: 8787,
