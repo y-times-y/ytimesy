@@ -63,11 +63,10 @@ function realPorts(db: TestAccountDb): LoadSeedPorts {
 					repository_id: string;
 					installation_id: string;
 					full_name: string;
-					default_branch: string;
-					private: boolean;
+					branch: string;
 					template_snapshot_id: string | null;
 				}>(
-					`select p.repository_id::text, p.installation_id::text, p.full_name, p.default_branch, p.private,
+					`select p.repository_id::text, p.installation_id::text, p.full_name, p.branch,
 					        (select w.template_snapshot_id from workspace w where w.project_id=p.id order by w.created_at desc limit 1) as template_snapshot_id
 					 from project p where p.full_name=$1 and p.user_id=$2 order by p.created_at limit 1`,
 					[SEED_REPOSITORY, TEST_ACCOUNT_ID],
@@ -78,8 +77,9 @@ function realPorts(db: TestAccountDb): LoadSeedPorts {
 						repositoryId: Number(row.repository_id),
 						installationId: Number(row.installation_id),
 						fullName: row.full_name,
-						defaultBranch: row.default_branch,
-						private: row.private,
+						defaultBranch: row.branch,
+						// The seed repository is private; the project table keeps no such column.
+						private: true,
 						templateSnapshotId: row.template_snapshot_id,
 					}
 				: null;
