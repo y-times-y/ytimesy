@@ -28,11 +28,12 @@ import {
 	parseCheckpointRequest,
 	parseCreateRequest,
 	parseExecRequest,
+	parseSnapshotRequest,
 	parseReadRequest,
 	parseWriteRequest,
 } from "./workspaces.mjs";
 
-export const VERSION = "workspace-host-v1/1.1.0";
+export const VERSION = "workspace-host-v1/1.2.0";
 export const EXPIRY_HEADER = "x-ytimesy-delivery-expires";
 export const NONCE_HEADER = "x-ytimesy-runner-nonce";
 export const ED25519_HEADER = "x-ytimesy-runner-signature-ed25519";
@@ -112,6 +113,9 @@ const ROUTES = [
 	["POST", /^\/v1\/workspaces\/([^/]+)\/pause$/, (w, _input, id) => w.pause(id)],
 	["POST", /^\/v1\/workspaces\/([^/]+)\/resume$/, (w, _input, id) => w.resume(id)],
 	["POST", /^\/v1\/workspaces\/([^/]+)\/fork$/, (w, input, id) => w.fork(id, workspaceId(input?.newId)), 201],
+	["POST", /^\/v1\/workspaces\/([^/]+)\/snapshot$/, (w, input, id) => w.snapshot(id, parseSnapshotRequest(input)), 201],
+	["GET", /^\/v1\/templates$/, (w) => w.templates()],
+	["DELETE", /^\/v1\/templates\/([^/]+)$/, (w, _input, name) => w.removeTemplate(name)],
 ];
 
 const INTERACTIVE = /^\/v1\/workspaces\/([^/?]+)\/(pty|http)(?:\/([^/?]*))?([^?]*)(\?.*)?$/;
