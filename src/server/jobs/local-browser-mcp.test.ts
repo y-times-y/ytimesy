@@ -1,0 +1,121 @@
+import fs from "node:fs";
+import http from "node:http";
+import { afterEach, describe, expect, it } from "vitest";
+import type { BrowserCall } from "#/domain/local-browser";
+import { type LocalBrowserMcp, startLocalBrowserMcp } from "./local-browser-mcp";
+
+let running: LocalBrowserMcp | undefined;
+afterEach(async () => {
+	await running?.close();
+	running = undefined;
+});
+
+async function start(calls: BrowserCall[] = []) {
+	running = await startLocalBrowserMcp({
+		browser: {
+			call: async (call) => {
+				calls.push(call);
+				if (call.action === "screenshot") return { base64: "iVBORw0KGgo=" };
+				if (call.action === "page") throw new Error("The user took control.");
+				return { url: "http://localhost:3000/", title: "App" };
+			},
+		},
+	});
+	const config = JSON.parse(fs.readFileSync(running.configFile, "utf8")) as {
+		mcpServers: { ytimesy: { url: string; headers: { Authorization: string } } };
+	};
+	const server = config.mcpServers.ytimesy;
+	const rpc = (body: unknown, headers: Record<string, string> = server.headers) =>
+		fetch(server.url, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	return { server, rpc };
+}
+
+describe("the built-in browser as MCP tools for Claude Code", () => {
+	it("serves the same tools under the route's server name, on a private config file", async () => {
+		const { rpc } = await start();
+		expect(running?.toolNames).toContain("mcp__ytimesy__browser_open");
+		expect(running?.toolNames).toContain("mcp__ytimesy__browser_click");
+		expect((fs.statSync(running?.configFile as string).mode & 0o777).toString(8)).toBe("600");
+		const init = await (await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })).json();
+		expect(init.result.serverInfo.name).toBe("ytimesy");
+		const list = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
+		const names = list.result.tools.map((tool: { name: string }) => tool.name);
+		expect(names).toEqual(
+			expect.arrayContaining(["browser_open", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "browser_inspect"]),
+		);
+		const open = list.result.tools.find((tool: { name: string }) => tool.name === "browser_open");
+		expect(open.inputSchema.properties.url).toBeDefined();
+	});
+
+	it("runs a tool call against the browser and returns a screenshot as an image", async () => {
+		const calls: BrowserCall[] = [];
+		const { rpc } = await start(calls);
+		const opened = await (
+			await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_open", arguments: { url: "http://localhost:3000/" } } })
+		).json();
+		expect(opened.result.content[0].text).toContain("localhost:3000");
+		const shot = await (
+			await rpc({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_screenshot", arguments: {} } })
+		).json();
+		expect(shot.result.content[0]).toEqual({ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" });
+		expect(calls.map((call) => call.action)).toEqual(["open", "screenshot"]);
+	});
+
+	it("reports a refusal or bad input as a tool error, not a crash", async () => {
+		const { rpc } = await start();
+		const refused = await (
+			await rpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "browser_page", arguments: { do: "scroll" } } })
+		).json();
+		expect(refused.result.isError).toBe(true);
+		expect(refused.result.content[0].text).toContain("took control");
+		const invalid = await (
+			await rpc({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "browser_open", arguments: { url: "nope" } } })
+		).json();
+		expect(invalid.result.isError).toBe(true);
+		const unknown = await (
+			await rpc({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "bash", arguments: {} } })
+		).json();
+		expect(unknown.result.isError).toBe(true);
+	});
+
+	it("answers only requests with the turn's token, to a loopback host", async () => {
+		const { server, rpc } = await start();
+		expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, {})).status).toBe(403);
+		expect((await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, { Authorization: "Bearer wrong" })).status).toBe(403);
+		const get = await fetch(server.url, { headers: server.headers });
+		expect(get.status).toBe(405);
+		// fetch cannot set Host; a DNS-rebinding page's request carries its own name there.
+		const url = new URL(server.url);
+		const status = await new Promise<number>((resolve, reject) => {
+			const request = http.request(
+				{
+					host: url.hostname,
+					port: url.port,
+					path: url.pathname,
+					method: "POST",
+					headers: { ...server.headers, host: "evil.example" },
+				},
+				(response) => {
+					response.resume();
+					resolve(response.statusCode ?? 0);
+				},
+			);
+			request.on("error", reject);
+			request.end("{}");
+		});
+		expect(status).toBe(403);
+	});
+
+	it("stops listening and removes its config when the turn ends", async () => {
+		const { server } = await start();
+		const file = running?.configFile as string;
+		await running?.close();
+		running = undefined;
+		expect(fs.existsSync(file)).toBe(false);
+		await expect(fetch(server.url, { method: "POST", headers: server.headers, body: "{}" })).rejects.toThrow();
+	});
+});

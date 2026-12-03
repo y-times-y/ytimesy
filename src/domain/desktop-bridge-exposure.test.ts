@@ -89,3 +89,56 @@ describe("which pages of the window get the desktop bridge", () => {
 		).toBe("block");
 	});
 });
+
+/**
+ * The built-in browser (packages/desktop/src/browser) shows arbitrary sites
+ * for the user and the agent. Its pages must never get `window.ytimesyDesktop`:
+ * they run no preload at all, and even the app's own address does not load.
+ */
+describe("the built-in browser never gets the bridge", () => {
+	it("runs pages without any preload, in a session of its own", async () => {
+		const { browserWebPreferences, BROWSER_PARTITION } = await import(
+			"../../packages/desktop/src/browser/security"
+		);
+		const preferences = browserWebPreferences() as Record<string, unknown>;
+		expect("preload" in preferences).toBe(false);
+		expect(preferences.partition).toBe(BROWSER_PARTITION);
+		expect(preferences.sandbox).toBe(true);
+		expect(preferences.contextIsolation).toBe(true);
+		expect(preferences.nodeIntegration).toBe(false);
+	});
+
+	it("refuses the app's own origin, so no browser page is ever an app page", async () => {
+		const { navigationBlockedAsApp } = await import(
+			"../../packages/desktop/src/browser/security"
+		);
+		expect(navigationBlockedAsApp(`${APP}/`, APP)).toBe(true);
+		expect(navigationBlockedAsApp("http://localhost:3000/", "http://localhost:3000")).toBe(true);
+		expect(navigationBlockedAsApp("https://example.com/", APP)).toBe(false);
+	});
+
+	it("exposes nothing even if a preload did run on a page the browser shows", async () => {
+		for (const origin of [
+			"https://example.com",
+			"http://localhost:5173",
+			"http://127.0.0.1:3000",
+			"https://evil.example",
+		])
+			expect(await bridgeFor(origin), origin).toBeUndefined();
+	});
+
+	it("gives a browser page no preload file to run", async () => {
+		const fs = await import("node:fs");
+		const text = fs
+			.readFileSync(
+				new URL(
+					"../../packages/desktop/src/browser/controller.ts",
+					import.meta.url,
+				),
+				"utf8",
+			)
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/(^|[^:])\/\/.*$/gm, "$1");
+		expect(text).not.toMatch(/preload/i);
+	});
+});
