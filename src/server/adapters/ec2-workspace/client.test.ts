@@ -28,7 +28,7 @@ type Seen = {
 	body: string;
 };
 
-function health(freeSlots: number) {
+function health(freeSlots: number, templates?: string[]) {
 	return {
 		ok: true,
 		version: "1",
@@ -36,6 +36,7 @@ function health(freeSlots: number) {
 		capacity: 8,
 		freeSlots,
 		runtime: "runsc",
+		...(templates ? { templates } : {}),
 	};
 }
 
@@ -327,5 +328,113 @@ describe("EC2 workspace client", () => {
 		).toBe(true);
 		expect(listed).toBeGreaterThanOrEqual(2);
 		expect(seen.every((request) => request.url.host === "b.test")).toBe(true);
+	});
+
+	describe("templates (a built workspace kept as an image on a host)", () => {
+		it("prefers the roomiest host that holds the template, and any roomiest host without one", () => {
+			const seen = [
+				{ host: "a", health: health(2, ["tpl-aaaaaaaa"]) as never },
+				{ host: "b", health: health(9, []) as never },
+				{ host: "c", health: health(5, ["tpl-aaaaaaaa"]) as never },
+			];
+			expect(roomiestHost(seen, "tpl-aaaaaaaa")).toBe("c");
+			expect(roomiestHost(seen)).toBe("b");
+			// Nobody holds it, or the holders are full: no host for that template.
+			expect(roomiestHost(seen, "tpl-zzzzzzzz")).toBeNull();
+			expect(
+				roomiestHost(
+					[{ host: "a", health: health(0, ["tpl-aaaaaaaa"]) as never }],
+					"tpl-aaaaaaaa",
+				),
+			).toBeNull();
+		});
+
+		it("creates from the template image on a host that holds it, and from the base image when none does", async () => {
+			const { fetcher, seen } = fakeFetch({
+				"GET a.test/health": health(9, []),
+				"GET b.test/health": health(3, ["tpl-aaaaaaaa"]),
+				"POST a.test/v1/workspaces": () => [
+					201,
+					{ id: "ws-00000001", state: "running" },
+				],
+				"POST b.test/v1/workspaces": () => [
+					201,
+					{ id: "ws-00000002", state: "running" },
+				],
+			});
+			const client = createEc2WorkspaceMachines({
+				hosts: ["https://a.test", "https://b.test"],
+				signingKey,
+				fetch: fetcher,
+				now: () => 0,
+			});
+			const base = { cpu: 2, memoryMiB: 2048, diskMiB: 4096 };
+			await client.createWorkspace({
+				id: "ws-00000001",
+				...base,
+				template: "tpl-zzzzzzzz",
+			});
+			await client.createWorkspace({
+				id: "ws-00000002",
+				...base,
+				template: "tpl-aaaaaaaa",
+			});
+			const creates = seen.filter(
+				(request) =>
+					request.method === "POST" &&
+					request.url.pathname === "/v1/workspaces",
+			);
+			const first = JSON.parse(creates[0]?.body ?? "{}");
+			const second = JSON.parse(creates[1]?.body ?? "{}");
+			// No host has tpl-zzzzzzzz: the roomiest host builds it from the base image, with no image named.
+			expect(creates[0]?.url.host).toBe("a.test");
+			expect(first.image).toBeUndefined();
+			expect(first.template).toBeUndefined();
+			// b holds tpl-aaaaaaaa: it starts from that image.
+			expect(creates[1]?.url.host).toBe("b.test");
+			expect(second.image).toBe("ytimesy-template:tpl-aaaaaaaa");
+			expect(second.template).toBeUndefined();
+		});
+
+		it("snapshots a workspace on its own host and removes a template from every host", async () => {
+			const { fetcher, seen } = fakeFetch({
+				"GET a.test/health": health(9, []),
+				"POST a.test/v1/workspaces": () => [
+					201,
+					{ id: "ws-00000001", state: "running" },
+				],
+				"POST a.test/v1/workspaces/ws-00000001/snapshot": () => [
+					201,
+					{ name: "tpl-bbbbbbbb", image: "ytimesy-template:tpl-bbbbbbbb" },
+				],
+				"DELETE a.test/v1/templates/tpl-bbbbbbbb": { removed: true },
+				"DELETE b.test/v1/templates/tpl-bbbbbbbb": { removed: false },
+			});
+			const client = createEc2WorkspaceMachines({
+				hosts: ["https://a.test", "https://b.test"],
+				signingKey,
+				fetch: fetcher,
+				now: () => 0,
+			});
+			const id = await client.createWorkspace({
+				id: "ws-00000001",
+				cpu: 2,
+				memoryMiB: 2048,
+				diskMiB: 4096,
+			});
+			expect(await client.snapshotTemplate(id, "tpl-bbbbbbbb")).toEqual({
+				name: "tpl-bbbbbbbb",
+				host: "a.test",
+			});
+			const snapshot = seen.find((request) =>
+				request.url.pathname.endsWith("/snapshot"),
+			);
+			expect(JSON.parse(snapshot?.body ?? "{}")).toEqual({
+				name: "tpl-bbbbbbbb",
+			});
+			expect(await client.removeTemplate("tpl-bbbbbbbb")).toEqual({
+				removedOn: ["a.test"],
+			});
+		});
 	});
 });
