@@ -112,6 +112,8 @@ export function startLocalChats(input: {
 	readonly fromApp: (event: IpcMainInvokeEvent) => void;
 	readonly isAppUrl: (url: string) => boolean;
 	readonly report: (name: DesktopEventName) => void;
+	/** A failed local turn or a runner that stopped (error class only is kept). */
+	readonly reportFailure?: (error?: unknown) => void;
 	/**
 	 * Whether a pairing's edge may run this computer's chats: ytimesy's own
 	 * hosts (or this computer, in tests). A page cannot point the runner at
@@ -312,6 +314,7 @@ export function startLocalChats(input: {
 			if (worker !== started) return;
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
+				input.reportFailure?.();
 				return;
 			}
 			if (message.type === "turn-progress") {
@@ -360,9 +363,10 @@ export function startLocalChats(input: {
 			runner = next;
 			broadcast();
 		});
-		started.on("error", () => {
+		started.on("error", (error) => {
 			if (worker !== started) return;
 			input.report("local_turn_failed");
+			input.reportFailure?.(error);
 			runner = {
 				status: "off",
 				running: 0,
