@@ -129,7 +129,7 @@ export function subscriptionLimits(
 	return { updatedAt: now / 1000, limits: { rateLimitsByLimitId: buckets } };
 }
 
-async function subscriptionRequest(
+async function subscriptionRequestOnce(
 	userId: string,
 	path: string,
 	/** A token read moments ago (sharedSubscriptionConnection); see subscriptionFetch. */
@@ -170,9 +170,15 @@ async function subscriptionRequest(
 	}
 	if (!response.ok) {
 		const challenge = response.headers.get("cf-mitigated") === "challenge";
+		const retryAfter = Number(response.headers.get("retry-after"));
 		await response.body?.cancel().catch(() => {});
-		throw new SubscriptionMetadataFailure(
-			challenge ? "access-challenge" : response.status,
+		throw Object.assign(
+			new SubscriptionMetadataFailure(
+				challenge ? "access-challenge" : response.status,
+			),
+			Number.isFinite(retryAfter) && retryAfter >= 0
+				? { retryAfterMs: retryAfter * 1000 }
+				: {},
 		);
 	}
 	try {
@@ -181,6 +187,42 @@ async function subscriptionRequest(
 		) as unknown;
 	} catch {
 		throw new SubscriptionMetadataFailure("invalid-response");
+	}
+}
+
+/** Attempts per metadata read: a burst of turns can make the provider answer 429 for a moment. */
+const METADATA_ATTEMPTS = 3;
+const METADATA_BACKOFF_MS = 300;
+const METADATA_MAX_WAIT_MS = 2_000;
+
+/**
+ * One metadata read, repeated on a rate limit (429) or a server error (5xx):
+ * waits what Retry-After says (at most 2 s) or a growing, jittered pause.
+ * Any other refusal (403, a challenge, a bad body) is final.
+ */
+async function subscriptionRequest(
+	userId: string,
+	path: string,
+	loaded?: { accessToken: string; chatgptAccountId: string },
+) {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await subscriptionRequestOnce(userId, path, loaded);
+		} catch (error) {
+			const status =
+				error instanceof SubscriptionMetadataFailure
+					? (error as { reason?: unknown }).reason
+					: undefined;
+			const retryable =
+				typeof status === "number" && (status === 429 || status >= 500);
+			if (!retryable || attempt >= METADATA_ATTEMPTS) throw error;
+			const told = (error as { retryAfterMs?: number }).retryAfterMs;
+			const wait = Math.min(
+				told ?? METADATA_BACKOFF_MS * attempt * (1 + Math.random()),
+				METADATA_MAX_WAIT_MS,
+			);
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
 	}
 }
 
