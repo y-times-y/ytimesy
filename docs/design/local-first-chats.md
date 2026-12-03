@@ -28,6 +28,15 @@ Today the desktop app has no native crash reporting: no `crashReporter`, no Sent
 3. **A manual "Send diagnostics" bundle** for a failed local chat turn: built on the computer from the local log plus the turn's error class and timings, redacted by default, previewed before sending, and attached to a support request by the person. It carries no chat content unless the person adds it.
 Open: whether crash reports default to on in the first-run privacy step (the current choice's default must be checked), retention of minidumps, and symbol upload in the release workflow.
 
+## Diagnostics phase and the web app (owner decision, 2026-12-02)
+
+Diagnostics on Cloudflare is its own phase (after the local-first phase-0 spike) and covers BOTH the desktop app and the web app through one ingest Worker, D1 issue table, R2 store and admin page, distinguished by a `surface` field (`desktop-main`, `desktop-renderer`, `desktop-runner`, `web-browser`, `web-worker`).
+- **Web today** (verified in `src/features/analytics/client.ts`): uncaught errors and unhandled rejections are captured as PostHog `$exception` events under the visitor's analytics choice; there are also `heap-watch.ts` and the diagnostic switches (Settings > Privacy). Nothing groups them, no source maps, no alerts.
+- **Web target:** the same scrubbed event shape as the desktop (error class, our own top frames, route name without ids, app version, browser and OS family, a random install id), posted to the ingest Worker under the same analytics choice (the cookie banner's "Reject all" sends nothing). React error boundaries report their component stack names only. Source maps per web build go to R2 at deploy (the deploy script already builds with one build id).
+- **Server side (web Worker and edge executor):** unhandled exceptions and failed turns report error class, route and build id only (never message text or user content) from the Workers themselves; no consent step is needed because no user content or identifier leaves the server, but the scrub and allowlist apply the same way.
+- **PostHog:** stays for product analytics; once the new path is live, turn off `capture_exceptions` there to avoid double counting.
+- **Effort (estimate):** one shared ingest and admin page about 5-8 engineer-days, plus about 2-3 days for the web client and Worker hooks and source-map upload in the deploy.
+
 ## Decision this document designs to (not re-argued here)
 
 For a chat that runs on a computer (`agent_session.execution_place='device'`):
