@@ -44,8 +44,13 @@ export function createChatsCall(
 				resolve(answer);
 			};
 			const listener = (message: unknown) => {
-				const reply = message as { type?: string; id?: number; answer?: unknown };
-				if (reply?.type === "chats-reply" && reply.id === id) done(reply.answer);
+				const reply = message as {
+					type?: string;
+					id?: number;
+					answer?: unknown;
+				};
+				if (reply?.type === "chats-reply" && reply.id === id)
+					done(reply.answer);
 			};
 			const timer = setTimeout(
 				() => done(miss(request)),

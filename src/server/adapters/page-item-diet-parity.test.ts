@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { agentSessionPageForOwner } from "./agent-sessions";
 import { pageItem } from "#/domain/page-item-diet";
+import { agentSessionPageForOwner } from "./agent-sessions";
 
 const holder = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));

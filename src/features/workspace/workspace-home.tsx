@@ -79,6 +79,7 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { withLocalChatTitles } from "#/domain/local-chat-reads";
 import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
@@ -288,8 +289,6 @@ import { chatSideKeys } from "../sessions/chat-side-queries";
 import {
 	connectCodexSession,
 	getCodexSession,
-	getCodexSessionDelta,
-	getOlderSessionItems,
 	type OpenChatView,
 	pollCodexLogin,
 	releaseQueuedSessionMessage,
@@ -299,6 +298,7 @@ import {
 	updateQueuedSessionMessage,
 } from "../sessions/codex-session.fn";
 import { MODEL_PICKER_ID } from "../sessions/harness-picker";
+import { useLocalChatTitles } from "../sessions/local-titles";
 import {
 	mcpSignInResult,
 	takeMcpSignInReturn,
@@ -318,6 +318,13 @@ import {
 	SideChat,
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
+import {
+	noteLocalTurnStarted,
+	noteSentViaServer,
+	readOlderSessionItems,
+	readSession,
+	readSessionDelta,
+} from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
 import { ChatHeaderTitle } from "./chat-header-title";
@@ -736,9 +743,15 @@ export function WorkspaceHome({
 			...chatListRetry,
 		})),
 	});
+	// This computer's own titles (desktop app with the local store): they show
+	// only where the server holds a neutral label, after the server's first paint.
+	const localChatTitles = useLocalChatTitles();
 	const projectChats = (projects.data ?? []).map((project, index) => ({
 		project,
-		chats: projectChatLists[index]?.data ?? [],
+		chats: withLocalChatTitles(
+			projectChatLists[index]?.data ?? [],
+			localChatTitles,
+		),
 	}));
 	// How many chats the user has in all: starter prompts are for a new user only.
 	const allChatListsLoaded =
@@ -1111,7 +1124,7 @@ export function WorkspaceHome({
 	const sessionDeltaReader = useMemo(
 		() =>
 			createSessionDeltaReader({
-				read: (data) => getCodexSessionDelta({ data }),
+				read: (data) => readSessionDelta({ data }),
 			}),
 		[],
 	);
@@ -1486,7 +1499,10 @@ export function WorkspaceHome({
 			repositoryPullRequests[index]?.data !== undefined ||
 			repositoryPullRequests[index]?.isError,
 	);
-	const sidebarChats = (chats.data ?? []).map((chat) => {
+	const sidebarChats = withLocalChatTitles(
+		chats.data ?? [],
+		localChatTitles,
+	).map((chat) => {
 		if (!pullRequestsRead)
 			return { ...chat, pr: savedSidebarPr(savedPullRequests, chat.id) };
 		const mark = sidebarChatPrMarkForWorkspace({
@@ -2401,6 +2417,7 @@ export function WorkspaceHome({
 		return listen((raw) => {
 			const event = parseLocalTurnProgress(raw);
 			if (!event) return;
+			noteLocalTurnStarted(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
 		});
@@ -3409,13 +3426,13 @@ export function WorkspaceHome({
 			olderRead.current = null;
 			setOlderLoading(false);
 		};
-		void getOlderSessionItems({
+		void readOlderSessionItems({
 			data: { projectId, sessionId: chatId, before },
 		})
 			.then(async (page) => {
 				if (epoch !== sessionEpoch.current) return;
 				if (!page.found) {
-					const fresh = await getCodexSession({
+					const fresh = await readSession({
 						data: { projectId, sessionId: chatId, harnessId },
 					});
 					if (epoch !== sessionEpoch.current) return;
@@ -3469,7 +3486,7 @@ export function WorkspaceHome({
 		);
 		if (!listed) return;
 		holdCachedChat(chatId);
-		const read = getCodexSession({
+		const read = readSession({
 			data: {
 				projectId: listed.project.id,
 				sessionId: chatId,
@@ -3669,6 +3686,10 @@ export function WorkspaceHome({
 				);
 			}
 			requested = true;
+			noteSentViaServer(
+				scope.sessionId ?? view.agentSessionId,
+				pending.messageId,
+			);
 			// A send that hangs is reported (and checked for having landed)
 			// instead of leaving the message showing as sent.
 			const next = await withinTimeout(

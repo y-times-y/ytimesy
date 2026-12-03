@@ -72,9 +72,11 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		case "page": {
 			const chatId = id(raw.chatId);
 			if (!chatId) return null;
-			const turns = raw.turns === undefined ? undefined : count(raw.turns, 1, 100);
+			const turns =
+				raw.turns === undefined ? undefined : count(raw.turns, 1, 100);
 			if (turns === null) return null;
-			const beforeId = raw.beforeId === undefined ? undefined : id(raw.beforeId, 500);
+			const beforeId =
+				raw.beforeId === undefined ? undefined : id(raw.beforeId, 500);
 			if (beforeId === null) return null;
 			return {
 				op: "page",
@@ -103,13 +105,17 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const chatId = id(raw.chatId);
 			if (!chatId) return null;
 			const fields =
-				raw.fields && typeof raw.fields === "object" && !Array.isArray(raw.fields)
+				raw.fields &&
+				typeof raw.fields === "object" &&
+				!Array.isArray(raw.fields)
 					? (raw.fields as Record<string, unknown>)
 					: undefined;
 			// Display fields only: bounded, so a page cannot fill the store.
 			if (fields && JSON.stringify(fields).length > 64_000) return null;
-			const folder = typeof raw.folder === "string" ? raw.folder.slice(0, 1000) : undefined;
-			const branch = typeof raw.branch === "string" ? raw.branch.slice(0, 500) : undefined;
+			const folder =
+				typeof raw.folder === "string" ? raw.folder.slice(0, 1000) : undefined;
+			const branch =
+				typeof raw.branch === "string" ? raw.branch.slice(0, 500) : undefined;
 			return {
 				op: "remember",
 				chatId,

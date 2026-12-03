@@ -11,6 +11,13 @@
  */
 import type { DesktopEventName } from "./analytics";
 import type { DesktopSignInProvider } from "./desktop-sign-in";
+import type {
+	LocalChatDetail,
+	LocalChatList,
+	LocalChatPage,
+	LocalChatSince,
+	LocalViewNote,
+} from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
 
@@ -158,6 +165,42 @@ export interface DesktopBridge {
 	readonly local?: LocalChatsBridge;
 	/** The built-in browser panel for local chats (docs/local-execution.md); absent in older apps. */
 	readonly browser?: BrowserPanelBridge;
+	/**
+	 * Reads of the local chat store on this computer (docs/design/local-first-chats.md,
+	 * phase 2). Absent unless the app runs with YTIMESY_LOCAL_FIRST, and in older apps.
+	 */
+	readonly chats?: LocalChatsReadBridge;
+}
+
+/**
+ * A chat's page and deltas from the encrypted store on this computer, in the
+ * shapes of the server's reads. Every answer can be `local: false`: read the
+ * server then. Decrypted in the app's runner, passed by structured clone.
+ */
+export interface LocalChatsReadBridge {
+	/** The chats this computer holds (titles, folder and branch as shown, whether the copy is whole). */
+	list(): Promise<LocalChatList>;
+	/** The page a chat opens on, or (with `beforeId`) the turns before that item. */
+	page(input: {
+		readonly chatId: string;
+		readonly turns?: number;
+		readonly beforeId?: string;
+	}): Promise<LocalChatPage>;
+	/** What changed since the page's token. */
+	since(input: {
+		readonly chatId: string;
+		readonly rev: number;
+		readonly count: number;
+	}): Promise<LocalChatSince>;
+	/** A tool call or canvas whole (the page read cut it), as JSON text. */
+	detail(input: {
+		readonly chatId: string;
+		readonly itemId: string;
+	}): Promise<LocalChatDetail>;
+	/** An attachment's bytes by its content hash, or null. */
+	blob(hash: string): Promise<Uint8Array | null>;
+	/** Display fields the page read from the server (view fields, folder, branch), kept beside the local copy. */
+	rememberView(note: LocalViewNote): Promise<void>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

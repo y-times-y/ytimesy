@@ -76,3 +76,30 @@ export type LocalViewNote = {
 	readonly folder?: string;
 	readonly branch?: string;
 };
+
+/** A server title that names no chat: empty, the untitled sentinel, or a neutral "Chat on <computer>" label. */
+export function isNeutralChatTitle(title: string | null | undefined) {
+	const text = (title ?? "").trim();
+	return text === "" || text === "New session" || /^Chat on .+/.test(text);
+}
+
+/**
+ * The sidebar's chats with this computer's own title where the server holds
+ * only a neutral label. A title the server holds (a rename, an older chat)
+ * wins: this phase still writes titles to the server. The same array comes
+ * back when nothing changes.
+ */
+export function withLocalChatTitles<
+	Chat extends { readonly id: string; readonly title: string },
+>(chats: readonly Chat[], titles: ReadonlyMap<string, string> | null) {
+	if (!titles?.size) return chats;
+	let changed = false;
+	const next = chats.map((chat) => {
+		const local = titles.get(chat.id);
+		if (!local || !isNeutralChatTitle(chat.title) || local === chat.title)
+			return chat;
+		changed = true;
+		return { ...chat, title: local };
+	});
+	return changed ? next : chats;
+}

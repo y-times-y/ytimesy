@@ -41,6 +41,7 @@ import { isCanaryChat } from "#/server/adapters/canary-chat";
 import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { listProjects } from "#/server/adapters/projects";
+import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
 import { requireUser } from "#/server/auth/auth";
 import {
@@ -268,6 +269,19 @@ export const getOlderSessionItems = createServerFn({ method: "GET" })
 			hasOlderItems: page.hasOlderItems,
 			found: page.pageFound,
 		};
+	});
+
+/**
+ * The messages waiting behind the chat's running turn. The desktop app reads a
+ * chat on its own computer from the local store, which holds the transcript but
+ * not this queue (it lives on the server until delivery).
+ */
+export const getQueuedMessages = createServerFn({ method: "GET" })
+	.validator((data: unknown) => z.object({ sessionId: z.uuid() }).parse(data))
+	.handler(async ({ data }) => {
+		const user = await requireUser(getRequest().headers);
+		const chat = await agentSessionMetadataForOwner(user.id, data.sessionId);
+		return chat ? await queuedUserMessageItems(data.sessionId) : [];
 	});
 
 /**
