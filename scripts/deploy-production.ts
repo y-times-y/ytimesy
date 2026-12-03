@@ -777,7 +777,12 @@ const smokeProblems = await runSmokeChecks(
 			body: await response.text(),
 		};
 	},
-	{ attempts: 7, delayMs: 10_000, log: (line) => console.log(line) },
+	// Served by the origin: its instances apply a release on a one-minute timer.
+	{
+		attempts: appOnOrigin ? 26 : 7,
+		delayMs: 10_000,
+		log: (line) => console.log(line),
+	},
 );
 // The Workers must still carry the bindings they cannot work without (the
 // Codex egress network); a deploy that dropped one is rolled back like a
