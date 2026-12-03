@@ -50,6 +50,7 @@ has run it on the real system; it is not a claim that it fails.
 - **Local chats are private from analytics and training, not from ytimesy's servers.** Their transcript is saved in the account's history, and the folder paths (`agent_session.device_folder`, `local_device.capabilities`) are stored. Diagnostics and analytics events carry no paths; the account database does. A "nothing leaves this computer" claim would be false and must not be made (see [desktop-legal-proposal.md](desktop-legal-proposal.md)).
 - The app's web pages still send page views (path only, project pages collapsed), web vitals and client/OS/version fields for any chat, under the user's analytics choice (`docs/local-execution.md`, "Not covered").
 - Server error text is redacted for home-folder paths only (`redactErrorText`); other personal text inside an error message is not recognised.
+- Crash and error diagnostics ([diagnostics.md](diagnostics.md)) send only error classes, our own code frames, versions and counts, and only under the same "Share anonymous usage stats" choice. A native crash dump is the exception: it is a memory snapshot and can contain chat text; it is uploaded only with that choice on and kept 30 days.
 - Never training data: a chat placed on a computer, or that ever ran a turn there.
 
 ## Product

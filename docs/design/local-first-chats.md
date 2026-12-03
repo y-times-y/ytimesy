@@ -28,6 +28,12 @@ Today the desktop app has no native crash reporting: no `crashReporter`, no Sent
 3. **A manual "Send diagnostics" bundle** for a failed local chat turn: built on the computer from the local log plus the turn's error class and timings, redacted by default, previewed before sending, and attached to a support request by the person. It carries no chat content unless the person adds it.
 Open: whether crash reports default to on in the first-run privacy step (the current choice's default must be checked), retention of minidumps, and symbol upload in the release workflow.
 
+### Built so far (2026-12-02, branch diagnostics-cf; see [../diagnostics.md](../diagnostics.md))
+
+- **Built and tested locally:** the shared event schema, scrubber and fingerprint (`src/domain/diagnostics-event.ts`); the ingest, token, minidump and owner-only admin routes in the web Worker over D1 and R2 (`src/server/diagnostics/`); server-side reports from the web Worker and the edge executor (through `captureServerException` and `captureTurnFinished`); owner emails for a new fingerprint and a spike; source map lookup on the issue page (no upload pipeline); the desktop reporter (main-process errors, `render-process-gone`, `child-process-gone`, runner and update failures, the crash reporter, consent gate, bounded queue, local ring buffer, Help > Diagnostics). A real Electron forced renderer crash reached a local stand-in server as an event plus a minidump.
+- **Not done:** nothing is deployed (D1, R2 and the token secret are staged config only); no source map upload at release; browser (`web-browser`) reporting; the "Send diagnostics" bundle (layer 3 above); the manual symbolication of minidumps.
+- **Decided by building it:** the desktop reads the usage choice from the app page's localStorage (main cannot see it otherwise), so a change can take up to 30 seconds to apply; a minidump is a memory snapshot and can contain chat text, so it is the one report that is not content-free (consent, 30-day retention, no route serves it).
+
 ## Diagnostics phase and the web app (owner decision, 2026-12-02)
 
 Diagnostics on Cloudflare is its own phase (after the local-first phase-0 spike) and covers BOTH the desktop app and the web app through one ingest Worker, D1 issue table, R2 store and admin page, distinguished by a `surface` field (`desktop-main`, `desktop-renderer`, `desktop-runner`, `web-browser`, `web-worker`).
