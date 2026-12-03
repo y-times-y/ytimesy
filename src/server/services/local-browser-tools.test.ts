@@ -57,7 +57,7 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 		}
 		// The inspection description is the same words (the cloud's says "shared browser").
 		expect(local.browser_inspect?.description).toBe(
-			cloud.browser_inspect?.description?.replace("shared ", ""),
+			String(cloud.browser_inspect?.description).replace("shared ", ""),
 		);
 	});
 

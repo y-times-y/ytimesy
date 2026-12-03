@@ -63,6 +63,8 @@ type Entry = {
 };
 
 const MAX_ADDRESS = 2048;
+/** A hidden page with no running turn is closed after this long (memory). */
+const IDLE_CLOSE_MS = 10 * 60_000;
 /** A page's size before (or without) a panel to show it. */
 const DETACHED_SIZE = { width: 1100, height: 760 } as const;
 
@@ -301,6 +303,19 @@ export function createBrowserController(deps: {
 		return entries.get(chatId);
 	}
 
+	// A page nobody shows and no turn uses frees its memory after a while.
+	const reaper = setInterval(() => {
+		for (const id of service.idleChats(IDLE_CLOSE_MS)) {
+			const entry = entries.get(id);
+			const shown = Boolean(
+				entry?.window && !entry.window.isDestroyed() && entry.view.getVisible(),
+			);
+			if (shown) service.touch(id);
+			else service.closePage(id);
+		}
+	}, 60_000);
+	reaper.unref?.();
+
 	return {
 		service,
 		/** True for a page of this browser: the app's own page guards skip it, and the bridge refuses it. */
@@ -372,6 +387,7 @@ export function createBrowserController(deps: {
 			approvedHosts.clear();
 		},
 		closeAll() {
+			clearInterval(reaper);
 			for (const id of [...entries.keys()]) service.closePage(id);
 		},
 		/** The panel's view of a chat's page, for the first paint of the panel. */

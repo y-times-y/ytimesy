@@ -5,6 +5,7 @@ import {
 	FolderTree,
 	GitCompare,
 	GitPullRequest,
+	Globe,
 	type LucideIcon,
 	MessagesSquare,
 	Monitor,
@@ -25,4 +26,5 @@ export const VIEW_ICONS = {
 	memory: BookMarked,
 	side: MessagesSquare,
 	canvas: AppWindow,
+	browser: Globe,
 } as const satisfies Record<string, LucideIcon>;
