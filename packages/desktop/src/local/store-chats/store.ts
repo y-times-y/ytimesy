@@ -1,0 +1,1007 @@
+/**
+ * The local chat store (docs/design/local-first-chats.md, section 3.2): one
+ * SQLite database per account under `<userData>/chats/<account>/`, through
+ * `node:sqlite`, WAL, with the content of every item, message, tool-journal
+ * result, canvas and blob sealed field by field (crypto.ts). Ids, states,
+ * timestamps, revisions, kinds and sizes stay plain: queries need them.
+ *
+ * Phase 1: the server stays the source of truth. This store is written beside
+ * it (local-turn-session.ts) and compared with it (parity.ts).
+ *
+ * Durability (spike section 3): `kill -9` never loses a committed transaction
+ * in any setting. Progress items commit with `synchronous=NORMAL`; the writes
+ * that end a step or a turn (message receipt, checkpoint, finalize) commit
+ * with `synchronous=FULL` and `fullfsync` (on macOS plain FULL does not flush
+ * the drive's cache; power loss is what the setting decides).
+ *
+ * The interface is narrow on purpose: a SQLCipher swap changes this file and
+ * `crypto.ts`, nothing that calls it.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
+import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { Sealer } from "./crypto.ts";
+
+/** Forward-only. Each runs in one transaction, after a backup copy of an existing database. */
+const MIGRATIONS: readonly { version: number; sql: string }[] = [
+	{
+		version: 1,
+		sql: `
+create table chat (
+  id text primary key,
+  state text not null default 'idle',
+  items_rev integer not null default 0,
+  created_at integer not null,
+  updated_at integer not null,
+  incomplete integer not null default 0,
+  incomplete_reason text
+);
+create table item (
+  chat_id text not null,
+  position integer not null,
+  item_id text,
+  kind text,
+  starts_turn integer not null default 0,
+  rev integer not null,
+  hash blob not null,
+  body blob not null,
+  primary key (chat_id, position)
+) without rowid;
+create index item_by_id on item(chat_id, item_id);
+create table turn (
+  id text primary key,
+  chat_id text not null,
+  state text not null,
+  first_item_id text,
+  owner_epoch text not null,
+  run_attempts integer not null default 0,
+  started_at integer not null,
+  ended_at integer
+);
+create index turn_by_state on turn(state);
+create table message (
+  chat_id text not null,
+  position integer not null,
+  turn_id text not null,
+  hash blob not null,
+  body blob not null,
+  primary key (chat_id, position)
+) without rowid;
+create table tool_journal (
+  chat_id text not null,
+  request_id text not null,
+  owner_epoch text not null,
+  status text not null,
+  body blob,
+  updated_at integer not null,
+  primary key (chat_id, request_id)
+) without rowid;
+create table canvas (
+  chat_id text not null,
+  canvas_id text not null,
+  rev integer not null,
+  hash blob not null,
+  body blob not null,
+  primary key (chat_id, canvas_id)
+) without rowid;
+create table blob (
+  hash text primary key,
+  bytes integer not null,
+  mime text,
+  created_at integer not null
+);
+create table parity (
+  chat_id text not null,
+  checked_at integer not null,
+  ok integer not null,
+  server_items integer not null,
+  local_items integer not null,
+  mismatches integer not null
+);
+`,
+	},
+];
+
+export type StoreHook = (point: string) => void;
+
+export type ChatStoreOptions = {
+	readonly now?: () => number;
+	/** Fault injection: called before BEGIN, before COMMIT and after COMMIT of every write (`name:before|mid|after`). */
+	readonly hook?: StoreHook;
+	/** Daily backups kept (default 3). */
+	readonly backupsKept?: number;
+};
+
+export type OpenInfo = {
+	/** The database failed its integrity check: it was set aside, and this is where. */
+	readonly setAside?: string;
+	/** A backup was restored in its place. */
+	readonly restoredFrom?: string;
+};
+
+export type DurableWrite = "receipt" | "checkpoint" | "finalize";
+
+export type ItemSummary = {
+	readonly position: number;
+	readonly itemId: string | null;
+	readonly kind: string | null;
+	readonly rev: number;
+	readonly hash: string;
+};
+
+export type ChatSummary = {
+	readonly id: string;
+	readonly state: string;
+	readonly itemsRev: number;
+	readonly incomplete: boolean;
+	readonly incompleteReason: string | null;
+	readonly updatedAt: number;
+};
+
+export type CommandReceipt =
+	| { readonly kind: "claimed" }
+	| { readonly kind: "processing" }
+	| { readonly kind: "done"; readonly response: AgentTaskToolResponse };
+
+const INTERRUPTED_ERROR =
+	"This computer restarted while the command ran. It was not run again; ask for it again if it is still needed.";
+
+const hex = (buffer: Uint8Array) => Buffer.from(buffer).toString("hex");
+
+function sqlText(value: unknown) {
+	return typeof value === "string" ? value : String(value);
+}
+
+export class ChatStore {
+	private readonly db: DatabaseSync;
+	private readonly sealer: Sealer;
+	private readonly now: () => number;
+	private readonly hook: StoreHook | undefined;
+	private readonly directory: string;
+	private readonly backupsKept: number;
+	/** chat -> position -> content hash (hex): what the database holds, so an unchanged item is not written again. */
+	private readonly itemHashes = new Map<string, Map<number, string>>();
+	private readonly messageHashes = new Map<string, Map<number, string>>();
+	/** Items last written from this very object: progress skips them without hashing. */
+	private readonly refs = new Map<string, Map<number, object>>();
+	private readonly statements = new Map<string, StatementSync>();
+	readonly info: OpenInfo;
+
+	private constructor(
+		directory: string,
+		db: DatabaseSync,
+		dataKey: Buffer,
+		options: ChatStoreOptions,
+		info: OpenInfo,
+	) {
+		this.directory = directory;
+		this.db = db;
+		this.sealer = new Sealer(dataKey);
+		this.now = options.now ?? Date.now;
+		this.hook = options.hook;
+		this.backupsKept = options.backupsKept ?? 3;
+		this.info = info;
+	}
+
+	/**
+	 * Opens (or creates) the account's database in `directory`. A database that
+	 * fails its integrity check is set aside and the newest backup restored; with
+	 * no backup a fresh one is made, so a damaged file never blocks chats.
+	 */
+	static open(
+		directory: string,
+		dataKey: Buffer,
+		options: ChatStoreOptions = {},
+	): ChatStore {
+		fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+		const file = path.join(directory, "chats.db");
+		let info: OpenInfo = {};
+		let db = ChatStore.connect(file);
+		if (!ChatStore.healthy(db)) {
+			db.close();
+			const aside = `${file}.damaged-${Date.now()}`;
+			for (const suffix of ["", "-wal", "-shm"])
+				if (fs.existsSync(file + suffix))
+					fs.renameSync(file + suffix, aside + suffix);
+			const backup = ChatStore.backups(directory).at(-1);
+			if (backup) {
+				fs.copyFileSync(path.join(directory, "backups", backup), file);
+				info = { setAside: aside, restoredFrom: backup };
+			} else info = { setAside: aside };
+			db = ChatStore.connect(file);
+			if (!ChatStore.healthy(db)) {
+				db.close();
+				fs.rmSync(file, { force: true });
+				db = ChatStore.connect(file);
+			}
+		}
+		const store = new ChatStore(directory, db, dataKey, options, info);
+		store.migrate();
+		store.backup();
+		return store;
+	}
+
+	private static connect(file: string) {
+		const db = new DatabaseSync(file);
+		db.exec("pragma busy_timeout=5000");
+		db.exec("pragma journal_mode=WAL");
+		db.exec("pragma synchronous=NORMAL");
+		db.exec("pragma fullfsync=1");
+		db.exec("pragma checkpoint_fullfsync=1");
+		db.exec("pragma wal_autocheckpoint=1000");
+		db.exec("pragma foreign_keys=ON");
+		return db;
+	}
+
+	/** The integrity check at open: SQLite's quick check (the full one is `integrity()`). */
+	private static healthy(db: DatabaseSync) {
+		try {
+			const rows = db.prepare("pragma quick_check").all() as {
+				quick_check: string;
+			}[];
+			return rows.length === 1 && rows[0]?.quick_check === "ok";
+		} catch {
+			return false;
+		}
+	}
+
+	private static backups(directory: string) {
+		try {
+			return fs
+				.readdirSync(path.join(directory, "backups"))
+				.filter((name) => /^chats-\d{8}\.db$/.test(name))
+				.sort();
+		} catch {
+			return [];
+		}
+	}
+
+	private prepare(sql: string) {
+		let statement = this.statements.get(sql);
+		if (!statement) {
+			statement = this.db.prepare(sql);
+			this.statements.set(sql, statement);
+		}
+		return statement;
+	}
+
+	private migrate() {
+		this.db.exec(
+			"create table if not exists migrations (version integer primary key, applied_at integer not null)",
+		);
+		const current = Number(
+			(
+				this.db
+					.prepare("select coalesce(max(version),0) v from migrations")
+					.get() as { v: number }
+			).v,
+		);
+		const pending = MIGRATIONS.filter(
+			(migration) => migration.version > current,
+		);
+		if (!pending.length) return;
+		// A database that holds anything is copied first (VACUUM INTO).
+		if (current > 0) this.copyTo(`pre-migration-v${current}.db`);
+		for (const migration of pending) {
+			this.db.exec("begin immediate");
+			try {
+				this.db.exec(migration.sql);
+				this.db
+					.prepare("insert into migrations(version, applied_at) values(?,?)")
+					.run(migration.version, this.now());
+				this.db.exec(`pragma user_version=${migration.version}`);
+				this.db.exec("commit");
+			} catch (error) {
+				this.db.exec("rollback");
+				throw error;
+			}
+		}
+	}
+
+	private copyTo(name: string) {
+		const target = path.join(this.directory, "backups", name);
+		fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+		fs.rmSync(target, { force: true });
+		this.db.exec(`vacuum into '${target.replace(/'/g, "''")}'`);
+		return target;
+	}
+
+	/** One backup per day while the app runs, kept three, taken only from a database that passes its check. */
+	backup() {
+		const day = new Date(this.now()).toISOString().slice(0, 10).replace(/-/g, "");
+		const name = `chats-${day}.db`;
+		const existing = ChatStore.backups(this.directory);
+		if (existing.includes(name) || !ChatStore.healthy(this.db)) return null;
+		this.copyTo(name);
+		const all = ChatStore.backups(this.directory);
+		for (const old of all.slice(0, Math.max(0, all.length - this.backupsKept)))
+			fs.rmSync(path.join(this.directory, "backups", old), { force: true });
+		return name;
+	}
+
+	// ---- transactions ---------------------------------------------------------
+
+	/**
+	 * One write, one transaction. A durable write commits with FULL (the pragma
+	 * cannot change inside a transaction, so it is set around it).
+	 */
+	private write<T>(name: string, durable: boolean, run: () => T): T {
+		this.hook?.(`${name}:before`);
+		if (durable) this.db.exec("pragma synchronous=FULL");
+		this.db.exec("begin immediate");
+		let result: T;
+		try {
+			result = run();
+			this.hook?.(`${name}:mid`);
+			this.db.exec("commit");
+		} catch (error) {
+			try {
+				this.db.exec("rollback");
+			} catch {
+				// Already rolled back.
+			}
+			// What the caches say may not be what the database holds now.
+			this.itemHashes.clear();
+			this.messageHashes.clear();
+			this.refs.clear();
+			throw error;
+		} finally {
+			if (durable) this.db.exec("pragma synchronous=NORMAL");
+		}
+		this.hook?.(`${name}:after`);
+		return result;
+	}
+
+	// ---- chats and turns --------------------------------------------------------
+
+	private touchChat(chatId: string) {
+		const now = this.now();
+		this.prepare(
+			"insert into chat(id, created_at, updated_at) values(?,?,?) on conflict(id) do update set updated_at=excluded.updated_at",
+		).run(chatId, now, now);
+	}
+
+	private hashesOf(cache: Map<string, Map<number, string>>, chatId: string, table: "item" | "message") {
+		let hashes = cache.get(chatId);
+		if (!hashes) {
+			hashes = new Map();
+			for (const row of this.prepare(
+				`select position, hash from ${table} where chat_id=?`,
+			).all(chatId) as { position: number; hash: Uint8Array }[])
+				hashes.set(row.position, hex(row.hash));
+			cache.set(chatId, hashes);
+		}
+		return hashes;
+	}
+
+	/**
+	 * Writes a turn's items and messages as they stand (what the server was
+	 * sent): the item rows from the turn's first item to the end, and the model
+	 * messages from `messagesFrom`. Rows that did not change are not written
+	 * again; rows past the new end are removed.
+	 */
+	private apply(
+		chatId: string,
+		turnId: string,
+		input: {
+			readonly fromId: string | null;
+			readonly items: readonly SessionItem[];
+			readonly messages?: readonly unknown[];
+			readonly messagesFrom?: number;
+			readonly trustRefs?: boolean;
+		},
+	) {
+		this.touchChat(chatId);
+		const itemHashes = this.hashesOf(this.itemHashes, chatId, "item");
+		let refs = this.refs.get(chatId);
+		if (!refs) {
+			refs = new Map();
+			this.refs.set(chatId, refs);
+		}
+		const start = (() => {
+			const from = input.fromId ?? input.items[0]?.id ?? null;
+			if (from === null) return null;
+			const found = this.prepare(
+				"select max(position) p from item where chat_id=? and item_id=?",
+			).get(chatId, from) as { p: number | null };
+			if (found.p !== null) return found.p;
+			const last = this.prepare(
+				"select coalesce(max(position)+1,0) n from item where chat_id=?",
+			).get(chatId) as { n: number };
+			return last.n;
+		})();
+		let revision: number | null = null;
+		const nextRevision = () => {
+			if (revision === null) {
+				this.prepare("update chat set items_rev=items_rev+1 where id=?").run(
+					chatId,
+				);
+				revision = Number(
+					(
+						this.prepare("select items_rev r from chat where id=?").get(
+							chatId,
+						) as { r: number }
+					).r,
+				);
+			}
+			return revision;
+		};
+		if (start !== null) {
+			const put = this.prepare(
+				"insert or replace into item(chat_id, position, item_id, kind, starts_turn, rev, hash, body) values(?,?,?,?,?,?,?,?)",
+			);
+			input.items.forEach((item, index) => {
+				const position = start + index;
+				if (input.trustRefs && refs.get(position) === item) return;
+				const hash = this.sealer.hash(item);
+				refs.set(position, item);
+				if (itemHashes.get(position) === hex(hash)) return;
+				put.run(
+					chatId,
+					position,
+					String(item.id),
+					String(item.kind),
+					startsTurn(item) ? 1 : 0,
+					nextRevision(),
+					hash,
+					this.sealer.seal(
+						JSON.stringify(item),
+						`item|${chatId}|${position}`,
+					),
+				);
+				itemHashes.set(position, hex(hash));
+			});
+			const end = start + input.items.length;
+			const removed = this.prepare(
+				"delete from item where chat_id=? and position>=?",
+			).run(chatId, end);
+			if (Number(removed.changes)) {
+				nextRevision();
+				for (const position of [...itemHashes.keys()])
+					if (position >= end) itemHashes.delete(position);
+				for (const position of [...refs.keys()])
+					if (position >= end) refs.delete(position);
+			}
+		}
+		if (input.messages) {
+			const messageHashes = this.hashesOf(
+				this.messageHashes,
+				chatId,
+				"message",
+			);
+			const offset = input.messagesFrom ?? 0;
+			const put = this.prepare(
+				"insert or replace into message(chat_id, position, turn_id, hash, body) values(?,?,?,?,?)",
+			);
+			input.messages.forEach((message, index) => {
+				const position = offset + index;
+				const hash = this.sealer.hash(message);
+				if (messageHashes.get(position) === hex(hash)) return;
+				put.run(
+					chatId,
+					position,
+					turnId,
+					hash,
+					this.sealer.seal(
+						JSON.stringify(message),
+						`message|${chatId}|${position}`,
+					),
+				);
+				messageHashes.set(position, hex(hash));
+			});
+			const end = offset + input.messages.length;
+			this.prepare("delete from message where chat_id=? and position>=?").run(
+				chatId,
+				end,
+			);
+			for (const position of [...messageHashes.keys()])
+				if (position >= end) messageHashes.delete(position);
+		}
+	}
+
+	/**
+	 * The turn reached this computer (a message receipt): its row, the items and
+	 * the model messages the server holds for it. Durable.
+	 */
+	receiveTurn(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly epoch: string;
+		readonly fromId: string | null;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly messagesFrom: number;
+	}) {
+		this.write("receipt", true, () => {
+			this.apply(input.chatId, input.turnId, input);
+			this.prepare(
+				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at)
+				 values(?,?,?,?,?,?)
+				 on conflict(id) do update set state='running', owner_epoch=excluded.owner_epoch, first_item_id=excluded.first_item_id, run_attempts=run_attempts+1, ended_at=null`,
+			).run(
+				input.turnId,
+				input.chatId,
+				"running",
+				input.fromId ?? input.items[0]?.id ?? null,
+				input.epoch,
+				this.now(),
+			);
+			this.prepare("update chat set state='running' where id=?").run(
+				input.chatId,
+			);
+		});
+	}
+
+	/** Progress items: not durable on their own (a kill never loses them; power loss may lose the tail). */
+	appendProgress(
+		chatId: string,
+		turnId: string,
+		fromId: string | null,
+		items: readonly SessionItem[],
+	) {
+		this.write("item-append", false, () =>
+			this.apply(chatId, turnId, { fromId, items, trustRefs: true }),
+		);
+	}
+
+	/** A step boundary: the turn's items and its model messages, in one durable transaction. */
+	checkpoint(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly fromId: string | null;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly messagesFrom: number;
+	}) {
+		this.write("checkpoint", true, () =>
+			this.apply(input.chatId, input.turnId, input),
+		);
+	}
+
+	/** The turn's end: the last items (and messages when sent) and the turn and chat states, durable. */
+	finalizeTurn(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly state: "completed" | "failed" | "cancelled";
+		readonly fromId: string | null;
+		readonly items: readonly SessionItem[];
+		readonly messages?: readonly unknown[];
+		readonly messagesFrom?: number;
+	}) {
+		this.write("finalize", true, () => {
+			this.apply(input.chatId, input.turnId, input);
+			this.prepare("update turn set state=?, ended_at=? where id=?").run(
+				input.state,
+				this.now(),
+				input.turnId,
+			);
+			this.prepare("update chat set state=? where id=?").run(
+				input.state === "failed" ? "failed" : "idle",
+				input.chatId,
+			);
+		});
+	}
+
+	/** Marks a chat's local copy as incomplete (a write failed) or clears the mark (a later full write succeeded). */
+	setIncomplete(chatId: string, reason: string | null) {
+		this.write("flag", false, () => {
+			this.touchChat(chatId);
+			this.prepare(
+				"update chat set incomplete=?, incomplete_reason=? where id=?",
+			).run(reason ? 1 : 0, reason, chatId);
+		});
+	}
+
+	// ---- reads --------------------------------------------------------------------
+
+	chats(): ChatSummary[] {
+		return (
+			this.prepare(
+				"select id, state, items_rev, incomplete, incomplete_reason, updated_at from chat order by updated_at desc",
+			).all() as {
+				id: string;
+				state: string;
+				items_rev: number;
+				incomplete: number;
+				incomplete_reason: string | null;
+				updated_at: number;
+			}[]
+		).map((row) => ({
+			id: row.id,
+			state: row.state,
+			itemsRev: Number(row.items_rev),
+			incomplete: row.incomplete === 1,
+			incompleteReason: row.incomplete_reason,
+			updatedAt: Number(row.updated_at),
+		}));
+	}
+
+	/** Item rows without decrypting anything. */
+	itemSummaries(chatId: string): ItemSummary[] {
+		return (
+			this.prepare(
+				"select position, item_id, kind, rev, hash from item where chat_id=? order by position",
+			).all(chatId) as {
+				position: number;
+				item_id: string | null;
+				kind: string | null;
+				rev: number;
+				hash: Uint8Array;
+			}[]
+		).map((row) => ({
+			position: Number(row.position),
+			itemId: row.item_id,
+			kind: row.kind,
+			rev: Number(row.rev),
+			hash: hex(row.hash),
+		}));
+	}
+
+	/** The chat's items, decrypted (throws if any record fails its tag). */
+	items(chatId: string): { position: number; rev: number; item: SessionItem }[] {
+		return (
+			this.prepare(
+				"select position, rev, body from item where chat_id=? order by position",
+			).all(chatId) as { position: number; rev: number; body: Uint8Array }[]
+		).map((row) => ({
+			position: Number(row.position),
+			rev: Number(row.rev),
+			item: JSON.parse(
+				this.sealer.open(row.body, `item|${chatId}|${row.position}`),
+			) as SessionItem,
+		}));
+	}
+
+	messages(chatId: string): { position: number; message: unknown }[] {
+		return (
+			this.prepare(
+				"select position, body from message where chat_id=? order by position",
+			).all(chatId) as { position: number; body: Uint8Array }[]
+		).map((row) => ({
+			position: Number(row.position),
+			message: JSON.parse(
+				this.sealer.open(row.body, `message|${chatId}|${row.position}`),
+			),
+		}));
+	}
+
+	/** Keyed hash of a value, as the item rows record theirs (what the parity check compares with). */
+	hashOf(value: unknown) {
+		return hex(this.sealer.hash(value));
+	}
+
+	turns(): { id: string; chatId: string; state: string; runAttempts: number }[] {
+		return (
+			this.prepare(
+				"select id, chat_id, state, run_attempts from turn order by started_at",
+			).all() as {
+				id: string;
+				chat_id: string;
+				state: string;
+				run_attempts: number;
+			}[]
+		).map((row) => ({
+			id: row.id,
+			chatId: row.chat_id,
+			state: row.state,
+			runAttempts: Number(row.run_attempts),
+		}));
+	}
+
+	// ---- tool journal -------------------------------------------------------------
+
+	/**
+	 * A tool call's claim. Unanswered calls of an earlier run of the app are
+	 * closed as interrupted and never run again.
+	 */
+	claimCall(chatId: string, requestId: string, epoch: string): CommandReceipt {
+		return this.write("journal", false, () => {
+			const row = this.prepare(
+				"select owner_epoch, status, body from tool_journal where chat_id=? and request_id=?",
+			).get(chatId, requestId) as
+				| { owner_epoch: string; status: string; body: Uint8Array | null }
+				| undefined;
+			if (!row) {
+				this.prepare(
+					"insert into tool_journal(chat_id, request_id, owner_epoch, status, updated_at) values(?,?,?,?,?)",
+				).run(chatId, requestId, epoch, "processing", this.now());
+				return { kind: "claimed" } as const;
+			}
+			if (row.status === "processing" && row.owner_epoch === epoch)
+				return { kind: "processing" } as const;
+			if (row.status === "processing") {
+				const response: AgentTaskToolResponse = {
+					id: requestId,
+					ok: false,
+					error: INTERRUPTED_ERROR,
+				};
+				this.closeCall(chatId, requestId, "interrupted", response);
+				return { kind: "done", response } as const;
+			}
+			return {
+				kind: "done",
+				response: this.openCall(chatId, requestId, row.body),
+			} as const;
+		});
+	}
+
+	completeCall(chatId: string, response: AgentTaskToolResponse) {
+		this.write("journal", false, () =>
+			this.closeCall(chatId, response.id, "done", response),
+		);
+	}
+
+	/** Whether the call is still this run's and processing. */
+	callIsProcessing(chatId: string, requestId: string, epoch: string) {
+		const row = this.prepare(
+			"select owner_epoch, status from tool_journal where chat_id=? and request_id=?",
+		).get(chatId, requestId) as
+			| { owner_epoch: string; status: string }
+			| undefined;
+		return row?.status === "processing" && row.owner_epoch === epoch;
+	}
+
+	private closeCall(
+		chatId: string,
+		requestId: string,
+		status: "done" | "interrupted",
+		response: AgentTaskToolResponse,
+	) {
+		this.prepare(
+			`insert into tool_journal(chat_id, request_id, owner_epoch, status, body, updated_at) values(?,?,?,?,?,?)
+			 on conflict(chat_id, request_id) do update set status=excluded.status, body=excluded.body, updated_at=excluded.updated_at`,
+		).run(
+			chatId,
+			requestId,
+			"",
+			status,
+			this.sealer.seal(
+				JSON.stringify(response),
+				`journal|${chatId}|${requestId}`,
+			),
+			this.now(),
+		);
+	}
+
+	private openCall(
+		chatId: string,
+		requestId: string,
+		body: Uint8Array | null,
+	): AgentTaskToolResponse {
+		if (!body) return { id: requestId, ok: false, error: INTERRUPTED_ERROR };
+		return JSON.parse(
+			this.sealer.open(body, `journal|${chatId}|${requestId}`),
+		) as AgentTaskToolResponse;
+	}
+
+	// ---- restart recovery -----------------------------------------------------------
+
+	/**
+	 * After a crash: a turn left running by another run of the app (a different
+	 * epoch) is marked `resumable` (the server's own takeover re-runs it; nothing
+	 * here replays), its unanswered tool calls are closed as interrupted, and its
+	 * tool items still showing "in progress" are settled as failed. Content-free
+	 * counts.
+	 */
+	recoverOrphans(epoch: string) {
+		return this.write("recover", true, () => {
+			const turns = this.prepare(
+				"select id, chat_id, first_item_id from turn where state='running' and owner_epoch<>?",
+			).all(epoch) as {
+				id: string;
+				chat_id: string;
+				first_item_id: string | null;
+			}[];
+			let interruptedCalls = 0;
+			let settledItems = 0;
+			for (const turn of turns) {
+				this.prepare(
+					"update turn set state='resumable', run_attempts=run_attempts+1 where id=?",
+				).run(turn.id);
+				this.prepare(
+					"update chat set state='interrupted' where id=? and state='running'",
+				).run(turn.chat_id);
+				const open = this.prepare(
+					"select request_id from tool_journal where chat_id=? and status='processing' and owner_epoch<>?",
+				).all(turn.chat_id, epoch) as { request_id: string }[];
+				for (const call of open) {
+					this.closeCall(turn.chat_id, call.request_id, "interrupted", {
+						id: call.request_id,
+						ok: false,
+						error: INTERRUPTED_ERROR,
+					});
+					interruptedCalls++;
+				}
+				const from = turn.first_item_id
+					? ((
+							this.prepare(
+								"select max(position) p from item where chat_id=? and item_id=?",
+							).get(turn.chat_id, turn.first_item_id) as { p: number | null }
+						).p ?? 0)
+					: 0;
+				const tail = this.prepare(
+					"select position, body from item where chat_id=? and position>=? order by position",
+				).all(turn.chat_id, from) as { position: number; body: Uint8Array }[];
+				let changed = false;
+				for (const row of tail) {
+					const aad = `item|${turn.chat_id}|${row.position}`;
+					const item = JSON.parse(this.sealer.open(row.body, aad)) as Record<
+						string,
+						unknown
+					>;
+					if (item.status !== "inProgress") continue;
+					const next = { ...item, status: "failed" };
+					this.prepare(
+						"update item set hash=?, body=?, rev=(select items_rev+1 from chat where id=?) where chat_id=? and position=?",
+					).run(
+						this.sealer.hash(next),
+						this.sealer.seal(JSON.stringify(next), aad),
+						turn.chat_id,
+						turn.chat_id,
+						row.position,
+					);
+					settledItems++;
+					changed = true;
+				}
+				if (changed)
+					this.prepare("update chat set items_rev=items_rev+1 where id=?").run(
+						turn.chat_id,
+					);
+				this.itemHashes.delete(turn.chat_id);
+				this.refs.delete(turn.chat_id);
+			}
+			return { turns: turns.length, interruptedCalls, settledItems };
+		});
+	}
+
+	// ---- canvases and blobs (the store is ready for them; phase 1 does not write them) ----
+
+	putCanvas(chatId: string, canvasId: string, rev: number, canvas: unknown) {
+		this.write("canvas", false, () => {
+			this.touchChat(chatId);
+			this.prepare(
+				"insert or replace into canvas(chat_id, canvas_id, rev, hash, body) values(?,?,?,?,?)",
+			).run(
+				chatId,
+				canvasId,
+				rev,
+				this.sealer.hash(canvas),
+				this.sealer.seal(
+					JSON.stringify(canvas),
+					`canvas|${chatId}|${canvasId}`,
+				),
+			);
+		});
+	}
+
+	canvas(chatId: string, canvasId: string): unknown | null {
+		const row = this.prepare(
+			"select body from canvas where chat_id=? and canvas_id=?",
+		).get(chatId, canvasId) as { body: Uint8Array } | undefined;
+		return row
+			? JSON.parse(this.sealer.open(row.body, `canvas|${chatId}|${canvasId}`))
+			: null;
+	}
+
+	/** A file's bytes, sealed, on disk under `blobs/<aa>/<keyed hash>`; returns the hash. */
+	putBlob(bytes: Uint8Array, mime?: string): string {
+		const hash = hex(this.sealer.digest(bytes));
+		const file = path.join(this.directory, "blobs", hash.slice(0, 2), hash);
+		if (!fs.existsSync(file)) {
+			fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+			const temporary = `${file}.${process.pid}.tmp`;
+			const descriptor = fs.openSync(temporary, "w", 0o600);
+			try {
+				fs.writeSync(
+					descriptor,
+					this.sealer.seal(
+						Buffer.from(bytes).toString("base64"),
+						`blob|${hash}`,
+					),
+				);
+				fs.fsyncSync(descriptor);
+			} finally {
+				fs.closeSync(descriptor);
+			}
+			fs.renameSync(temporary, file);
+		}
+		this.prepare(
+			"insert or ignore into blob(hash, bytes, mime, created_at) values(?,?,?,?)",
+		).run(hash, bytes.byteLength, mime ?? null, this.now());
+		return hash;
+	}
+
+	blob(hash: string): Buffer | null {
+		if (!/^[0-9a-f]{64}$/.test(hash)) return null;
+		try {
+			const record = fs.readFileSync(
+				path.join(this.directory, "blobs", hash.slice(0, 2), hash),
+			);
+			return Buffer.from(this.sealer.open(record, `blob|${hash}`), "base64");
+		} catch {
+			return null;
+		}
+	}
+
+	// ---- parity and health --------------------------------------------------------------
+
+	recordParity(input: {
+		chatId: string;
+		ok: boolean;
+		serverItems: number;
+		localItems: number;
+		mismatches: number;
+	}) {
+		this.write("parity", false, () => {
+			this.prepare(
+				"insert into parity(chat_id, checked_at, ok, server_items, local_items, mismatches) values(?,?,?,?,?,?)",
+			).run(
+				input.chatId,
+				this.now(),
+				input.ok ? 1 : 0,
+				input.serverItems,
+				input.localItems,
+				input.mismatches,
+			);
+			// Only the latest result per chat is kept.
+			this.prepare(
+				"delete from parity where chat_id=? and checked_at<(select max(checked_at) from parity where chat_id=?)",
+			).run(input.chatId, input.chatId);
+		});
+	}
+
+	parityResults() {
+		return (
+			this.prepare(
+				"select chat_id, ok, server_items, local_items, mismatches, checked_at from parity",
+			).all() as {
+				chat_id: string;
+				ok: number;
+				server_items: number;
+				local_items: number;
+				mismatches: number;
+				checked_at: number;
+			}[]
+		).map((row) => ({
+			chatId: row.chat_id,
+			ok: row.ok === 1,
+			serverItems: Number(row.server_items),
+			localItems: Number(row.local_items),
+			mismatches: Number(row.mismatches),
+			checkedAt: Number(row.checked_at),
+		}));
+	}
+
+	/** SQLite's full integrity check ("ok" when sound). */
+	integrity() {
+		return (
+			this.db.prepare("pragma integrity_check").all() as {
+				integrity_check: string;
+			}[]
+		)
+			.map((row) => sqlText(row.integrity_check))
+			.join(",");
+	}
+
+	/** Every sealed record opens under its place (no tag fails): the count of records that did not. */
+	undecryptable() {
+		let failed = 0;
+		for (const { id } of this.chats()) {
+			try {
+				this.items(id);
+				this.messages(id);
+			} catch {
+				failed++;
+			}
+		}
+		return failed;
+	}
+
+	close() {
+		this.statements.clear();
+		this.db.close();
+	}
+}
