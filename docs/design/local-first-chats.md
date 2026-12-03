@@ -15,6 +15,19 @@ query the owner must run.
 - **A computer that is off: the web and phone do not show its chats at all.** No neutral-label rows for an offline computer; they appear when the computer is on. Consequence to confirm: the 7-day transit queue is mostly unnecessary (a send needs an online computer), so its TTL can be minutes.
 - **Usage telemetry stays** (counts, durations, outcomes, no content). Two things are named differently and must stay apart: analytics telemetry (under the person's analytics choice) and usage accounting for the allowances. DECIDED: local turns do NOT count against the 5-hour or weekly allowances and are not shown as usage (they use none of our resources); cloud usage still counts, including a chat's cloud turns after Move to cloud. The allowances are infrastructure spend reservations (VM time and model spend), which a computer turn never makes; the usage rollup (`recordTurnUsage`) now skips `executor='device'` turns.
 
+- **Reads from other devices:** on by default, with first-read approval on the computer and a read log (confirmed).
+- **Opaque folder ids** on the server instead of paths and names (confirmed).
+- **Existing chats are not migrated.** The owner is the only user today; chats already stored in the account stay as they are (labelled "stored in account") and can be deleted by the owner. Phase 5 shrinks to Move to cloud and Move to computer only (about 6-10 engineer-days instead of 10-16, by estimate).
+- **Diagnostics are required** (the user: "something like Sentry"). See "Diagnostics" below.
+
+## Diagnostics (proposal, for approval)
+
+Today the desktop app has no native crash reporting: no `crashReporter`, no Sentry-style SDK (searched `packages/desktop`). It has `diagnostics.ts` (recent app events by name) and `reportAppEvent("page_crashed")` sent as a product event under the person's analytics choice. Main-process exceptions, GPU and utility crashes, runner-worker failures and update failures are not captured. Three layers, each content-free by construction:
+1. **Automatic crash and error reports** (Sentry-like, `@sentry/electron`: JS errors in main and renderer plus native crashes as minidumps). Sent only when the person's "Share anonymous usage stats (counts and crashes)" choice allows it (the existing choice, `usage-choice.tsx`). Scrubbing in `beforeSend`: no message or exception text that can carry chat content (replace with error class and our own stack frames), home folder replaced by `~`, URLs without query or credentials, no request bodies, no breadcrumbs of console, fetch or DOM text, `sendDefaultPii` off, attachments off, user id is a random install id (never the account id, never the computer's name). Alternative considered: PostHog error tracking (already integrated) covers JS exceptions but cannot take native minidumps, so it cannot replace this for crashes; keep PostHog for product events. Vendor recommendation: Sentry's free tier to start (no cash outlay); GlitchTip (Sentry-compatible, self-hosted) if we later want the data on our own infrastructure.
+2. **A local diagnostics log** on the computer (ring buffer of events and timings with no content: app version, OS, runner state, hop timings, error classes), visible in the app (Help > Diagnostics) and never sent by itself.
+3. **A manual "Send diagnostics" bundle** for a failed local chat turn: built on the computer from the local log plus the turn's error class and timings, redacted by default, previewed before sending, and attached to a support request by the person. It carries no chat content unless the person adds it.
+Open: whether crash reports default to on in the first-run privacy step (the current choice's default must be checked), retention of minidumps, and symbol upload in the release workflow.
+
 ## Decision this document designs to (not re-argued here)
 
 For a chat that runs on a computer (`agent_session.execution_place='device'`):
