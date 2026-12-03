@@ -141,7 +141,7 @@ export type LocalOutbox = {
 };
 
 /** How long a repeated registration waits at most (it backs off from `retryMs` to this). */
-export const OUTBOX_RETRY_MAX_MS = 30_000;
+export const OUTBOX_RETRY_MAX_MS = 10_000;
 
 export type LocalSendDeps = {
 	readonly client: Pick<DeviceEdgeClient, "startSend" | "startedSession">;
@@ -157,7 +157,7 @@ export type LocalSendDeps = {
 	readonly attachmentDirectory?: string;
 	/** The started turn has ended (its run settled): the queue starts the chat's next message. */
 	readonly ended?: (chatId: string, turnId: string) => void;
-	/** The registration's longest wait between two tries (default 30 s). */
+	/** The registration's longest wait between two tries (default 10 s). */
 	readonly retryMaxMs?: number;
 	readonly userId: string;
 	/** Runs the started session (runDeviceTurn): resolves when the turn ends. */

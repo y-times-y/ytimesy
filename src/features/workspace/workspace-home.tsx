@@ -762,7 +762,9 @@ export function WorkspaceHome({
 		chats: withLocalChatTitles(
 			withLocalChats(
 				projectChatLists[index]?.data ?? [],
-				localEntries,
+				// Only while the server's list cannot be read: when it answers, it decides
+				// which chats exist (an archived or deleted chat must not come back).
+				projectChatLists[index]?.isError ? localEntries : null,
 				project.id,
 			),
 			localChatTitleMap,
@@ -1522,7 +1524,11 @@ export function WorkspaceHome({
 	);
 	const sidebarChats = withLocalChatTitles(
 		selectedProject
-			? withLocalChats(chats.data ?? [], localEntries, selectedProject.id)
+			? withLocalChats(
+					chats.data ?? [],
+					chats.isError ? localEntries : null,
+					selectedProject.id,
+				)
 			: (chats.data ?? []),
 		localChatTitleMap,
 	).map((chat) => {

@@ -11,6 +11,7 @@
 // Needs the stack (stack.ts) and a prepared profile (measure.ts --tests setup)
 // in the same --out, and ADEMARK_APP / ADEMARK_APP_DIR for the unpackaged app.
 // Own ports only (--port, default 48500 and up); it kills only what it started.
+import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -169,12 +170,24 @@ const answersOnPage = (c: Cdp) =>
 		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1`,
 		false,
 	);
+/** Types a message and sends it; checks the text really landed and that the composer emptied (a swallowed key is retried). */
 async function sendText(c: Cdp, message: string) {
-	await waitFor(c, COMPOSER, 15_000);
-	await c.eval(`${COMPOSER}.focus()`, false);
-	await c.send("Input.insertText", { text: message });
-	await delay(300);
-	await enter(c);
+	const shown = `document.body.innerText.includes(${JSON.stringify(message)})`;
+	for (let attempt = 0; attempt < 6; attempt++) {
+		await waitFor(c, COMPOSER, 15_000);
+		await c.eval(`${COMPOSER}.focus()`, false);
+		const held = await c.eval<string>(`${COMPOSER}.value`, false);
+		if (held !== message) {
+			await c.eval(`${COMPOSER}.select()`, false);
+			await c.send("Input.insertText", { text: message });
+			await delay(300);
+			// The text did not land (the composer was not ready): again, not a send of nothing.
+			if ((await c.eval<string>(`${COMPOSER}.value`, false)) !== message)
+				continue;
+		}
+		await enter(c);
+		if (await waitFor(c, shown, 3000)) return;
+	}
 }
 const edgeStarts = () =>
 	readFileSync(join(out, "edge-log.jsonl"), "utf8")
@@ -362,6 +375,7 @@ try {
 	//    the store). The second is the newest, so the page reads that one ahead of a
 	//    click and the first has to be opened by a real read.
 	let chatUrl = "";
+	let gammaUrl = "";
 	for (const name of ["proof alpha", "proof gamma"]) {
 		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
 		await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
@@ -388,7 +402,9 @@ try {
 		await delay(3000);
 		if (name === "proof alpha")
 			chatUrl = await c.eval<string>("location.href", false);
+		else gammaUrl = await c.eval<string>("location.href", false);
 	}
+	const gammaId = gammaUrl.split("/thread/")[1]?.split(/[?#]/)[0] ?? "";
 	const chatId = chatUrl.split("/thread/")[1]?.split(/[?#]/)[0] ?? "";
 	results.chatId = chatId;
 	if (on) {
@@ -513,6 +529,19 @@ try {
 		}
 		results.projectsNotedForChats = Array.isArray(noted) ? noted.length : -1;
 	}
+	// Gamma is archived on the server (the rehearsal database only): the server's
+	// list no longer has it, this computer's store still does.
+	execFileSync("docker", [
+		"exec",
+		"ytimesy-rehearsal-db",
+		"psql",
+		"-U",
+		"rehearsal",
+		"-d",
+		`ademark_${new URL(stack.origin).port}`,
+		"-c",
+		`update agent_session set archived_at=now() where id='${gammaId}'`,
+	]);
 	await block();
 	results.blockedBy = values.offline
 		? "cdp Fetch.failRequest + offline"
@@ -565,18 +594,38 @@ try {
 		answered.push(`cache ${p.requestId}`),
 	);
 	try {
-		// The sidebar with the server's list cut: this computer's chats are listed
-		// from its own store (titles from the first message), or, without
-		// local-first, not at all. The seeded chats are the server's and cannot show.
+		// The sidebar with the server's list cut. The server-rendered list of the
+		// reloaded page holds the chats the server lists (alpha); gamma was archived
+		// on the server before the reload, so the server's list lacks it. When the
+		// page's own refetch of the list fails, this computer's list fills the
+		// sidebar with it (title from its first message); without local-first
+		// nothing does. Waited for in both modes: the list refetches every 60 s.
 		const rowOf = (id: string) =>
 			`document.querySelector('[data-chat-id="${id}"]')`;
-		results.sidebarRowShownWhileBlocked = await waitFor(
-			c,
-			rowOf(chatId),
-			on ? 15_000 : 4_000,
+		results.sidebarAlphaRowFromServerRender = await c.eval<boolean>(
+			`Boolean(${rowOf(chatId)})`,
+			false,
 		);
-		results.sidebarRowText = await c.eval<string>(
-			`(${rowOf(chatId)}?.textContent || '').trim().slice(0, 60)`,
+		results.sidebarGammaRowRightAfterReload = await c.eval<boolean>(
+			`Boolean(${rowOf(gammaId)})`,
+			false,
+		);
+		const blockedBefore = blockedRequests.length;
+		results.sidebarGammaRowShownWhileBlocked = await waitFor(
+			c,
+			rowOf(gammaId),
+			75_000,
+		);
+		results.sidebarRefetchesBlockedWhileWaiting =
+			blockedRequests.length - blockedBefore;
+		results.sidebarDebug = await c.eval(
+			`(async () => ({ gamma: ${JSON.stringify(gammaId.slice(0, 8))}, rows: [...document.querySelectorAll('[data-chat-id]')].map(e => e.dataset.chatId.slice(0, 8)), entry: on ? ((await window.ytimesyDesktop.chats.list()).chats || []).filter(x => x.id === ${JSON.stringify(gammaId)}).map(x => ({ projectId: x.projectId && x.projectId.slice(0, 8), complete: x.complete, state: x.state })) : null }))()`.replace(
+				"on ?",
+				`${on} ?`,
+			),
+		);
+		results.sidebarGammaRowText = await c.eval<string>(
+			`(${rowOf(gammaId)}?.textContent || '').trim().slice(0, 60)`,
 			false,
 		);
 		results.sidebarRowsWhileBlocked = await c.eval<number>(
