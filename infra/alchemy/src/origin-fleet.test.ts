@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EDGE_ORIGIN_PATH, ORIGIN, ORIGIN_PARAMETERS, originIngress } from "./origin-fleet.ts";
 
-test("one small ARM instance, a group of 1 to 2, in us-east-1 with a single size constant", () => {
+test("one small ARM instance size, a group of 2 to 8, in us-east-1 with a single size constant", () => {
 	assert.equal(ORIGIN.instanceType, "c7g.large");
 	assert.match(ORIGIN.instanceType, /^c7g\./, "Graviton (arm64), as the user data's Node and AWS CLI builds assume");
-	assert.equal(ORIGIN.minSize, 1);
-	assert.equal(ORIGIN.maxSize, 2);
+	// Two always (the app host is served from here), room to grow to eight.
+	assert.equal(ORIGIN.minSize, 2);
+	assert.equal(ORIGIN.maxSize, 8);
 	// c7g.large on demand: $0.0725 an hour for 730 hours.
 	assert.equal(ORIGIN.instanceMonthlyUsd, Math.round(0.0725 * 730 * 100) / 100);
 });
