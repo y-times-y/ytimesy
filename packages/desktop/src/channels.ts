@@ -18,6 +18,8 @@ export const CHANNELS = {
 	localAddFolder: "ytimesy:local-add-folder",
 	localRemoveFolder: "ytimesy:local-remove-folder",
 	localWake: "ytimesy:local-wake",
+	/** This computer's turn items, main to the app's own window (never the built-in browser). */
+	localTurnProgress: "ytimesy:local-turn-progress",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",

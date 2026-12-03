@@ -274,7 +274,24 @@ function repeatable(pathname: string, body: unknown) {
 /** One lease-renewal request waits this long; two attempts stay well inside the 45 s lease. */
 export const TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS = 8_000;
 
+/** What a turn on this computer shows its own window before the server has it (local-progress.ts). */
+export type LocalProgressEvent = {
+	readonly sessionId: string;
+	readonly turnId: string;
+	readonly items: readonly SessionItem[];
+	/** Set on the turn's last write. */
+	readonly settled?: "completed" | "failed" | "cancelled";
+};
+/** At most one local event per this many ms (the newest items; the first at once). */
+const LOCAL_PROGRESS_EVERY_MS = 60;
+
 type ClientOptions = {
+	/**
+	 * A computer's own turn also hands its items to this window as they are
+	 * made, ahead of the round trip through the server. Never sent anywhere
+	 * but the app's own window (desktop host).
+	 */
+	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 	/** The edge Worker's public origin, e.g. https://ytimesy.example (always the last address tried). */
 	readonly edgeUrl: string;
 	/**
@@ -642,6 +659,7 @@ export class TurnBoxTurnSession {
 	/** How many saved messages precede the ones this box holds (a Claude Code turn is sent only the last). */
 	private messagesOffset = 0;
 	private readonly progressSender: LatestCoalescer<readonly SessionItem[]>;
+	private readonly localSender: LatestCoalescer<readonly SessionItem[]> | null;
 	/** Called once when Stop reaches the box (socket push, or a heartbeat/write refusal). */
 	onCancel?: () => void;
 	/** A Claude Code turn's relayed MCP calls (claude-relay.ts): who runs them. */
@@ -670,6 +688,13 @@ export class TurnBoxTurnSession {
 	) {
 		this.grantToken = grant;
 		this.grantIssuedAt = this.clock();
+		const tap = options.onLocalProgress;
+		this.localSender = tap
+			? new LatestCoalescer((items) => this.tapLocal(items), {
+					everyMs: LOCAL_PROGRESS_EVERY_MS,
+					now: options.now,
+				})
+			: null;
 		this.progressSender = new LatestCoalescer(
 			(items) => this.sendProgress(items),
 			{
@@ -1015,7 +1040,25 @@ export class TurnBoxTurnSession {
 
 	/** Coalesced: at most one message per TURN_BOX_PROGRESS_EVERY_MS, the newest items. */
 	publishProgress(items: readonly SessionItem[]) {
+		this.localSender?.push(items);
 		this.progressSender.push(items);
+	}
+
+	private tapLocal(
+		items: readonly SessionItem[],
+		settled?: "completed" | "failed" | "cancelled",
+	) {
+		try {
+			const own = this.turnItems(items);
+			this.options.onLocalProgress?.({
+				sessionId: this.turn.session_id,
+				turnId: this.turn.id,
+				items: own.items,
+				...(settled ? { settled } : {}),
+			});
+		} catch {
+			// The window's copy is a convenience; the server's write is the record.
+		}
 	}
 
 	async checkpoint(
@@ -1025,6 +1068,8 @@ export class TurnBoxTurnSession {
 	) {
 		// The checkpoint carries the items: nothing older may land after it.
 		this.progressSender.discard();
+		this.localSender?.discard();
+		this.tapLocal(items);
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
 			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
@@ -1197,6 +1242,8 @@ export class TurnBoxTurnSession {
 		messages?: readonly ModelMessage[],
 	) {
 		this.progressSender.close();
+		this.localSender?.close();
+		this.tapLocal(items, state);
 		this.finished = true;
 		const response = await this.post(TURN_BOX_PATHS.finalize, {
 			state,

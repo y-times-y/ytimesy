@@ -13,6 +13,7 @@ import {
 	type DeviceRunnerState,
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
+import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
 import {
 	type BrowserToMain,
 	type BrowserToWorker,
@@ -38,6 +39,8 @@ export type RunnerWorkerData = {
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	| { readonly type: "turn-failed" }
+	/** A turn's items as they are made, for the app's own window (before the server has them). */
+	| { readonly type: "turn-progress"; readonly event: LocalProgressEvent }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
 	| {
 			readonly type: "save-login";
@@ -99,6 +102,11 @@ const runner = startDeviceRunner({
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
+	onLocalProgress: (event) =>
+		parentPort?.postMessage({
+			type: "turn-progress",
+			event,
+		} satisfies RunnerWorkerMessage),
 	onState: (state) =>
 		parentPort?.postMessage({
 			type: "state",
