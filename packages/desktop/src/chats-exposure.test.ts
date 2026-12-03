@@ -40,7 +40,9 @@ it("exposes `chats` only on the app's origin and only with the flag", () => {
 });
 
 it("answers the reads only through handle(), which checks the sender, and only with the flag", () => {
-	const block = host.slice(host.indexOf("if (env.YTIMESY_LOCAL_FIRST?.trim()) {"));
+	const block = host.slice(
+		host.indexOf("if (env.YTIMESY_LOCAL_FIRST?.trim()) {"),
+	);
 	expect(block.length).toBeGreaterThan(0);
 	for (const name of READ_CHANNELS) {
 		expect(block).toContain(`handle(CHANNELS.${name},`);

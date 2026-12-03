@@ -98,9 +98,7 @@ function pageAt(
 	let width = FIRST_WINDOW;
 	for (;;) {
 		const start = Math.max(0, end - width);
-		const window = store
-			.itemsRange(chatId, start, end)
-			.map((row) => row.item);
+		const window = store.itemsRange(chatId, start, end).map((row) => row.item);
 		const page = transcriptPageBefore(window, window.length, turns);
 		// A page that reached the window's first item may continue before it.
 		if (start > 0 && page.items.length >= window.length) {
@@ -228,7 +226,8 @@ export function readSince(
 		anchorId = String(item.id);
 		break;
 	}
-	if (anchorId === undefined) anchorId = before.length === from ? null : undefined;
+	if (anchorId === undefined)
+		anchorId = before.length === from ? null : undefined;
 	if (anchorId === undefined) return { ...base, change: undefined };
 	const change: SessionDeltaChange = { anchorId, tail };
 	return { ...base, change };
@@ -256,7 +255,9 @@ export function rememberView(store: ChatStore, note: LocalViewNote) {
 	const folder = stringField(note.folder);
 	const branch = stringField(note.branch);
 	store.setChatMeta(note.chatId, {
-		...(note.fields ? { fields: note.fields } : {}),
+		...(note.fields
+			? { fields: { ...info.meta?.fields, ...note.fields } }
+			: {}),
 		...(folder ? { folder } : {}),
 		...(branch ? { branch } : {}),
 	});

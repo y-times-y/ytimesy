@@ -95,9 +95,9 @@ describe("local page reads", () => {
 		expect(page.local).toBe(true);
 		if (!page.local) return;
 		// Four short turns do not fill a screen: the page is widened once, as the server's is.
-		expect(latestTranscriptPage(all, OPEN_PAGE_TURNS).items.length).toBeLessThan(
-			OPEN_PAGE_MIN_ITEMS,
-		);
+		expect(
+			latestTranscriptPage(all, OPEN_PAGE_TURNS).items.length,
+		).toBeLessThan(OPEN_PAGE_MIN_ITEMS);
 		const expected = latestTranscriptPage(all, OPEN_PAGE_FALLBACK_TURNS);
 		expect(page.items.map((item) => item.id)).toEqual(
 			expected.items.map((item) => item.id),

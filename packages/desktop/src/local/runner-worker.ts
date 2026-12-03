@@ -19,6 +19,10 @@ import {
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
+import {
+	answerChatsRequest,
+	parseChatsRequest,
+} from "./store-chats/chat-requests.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatStore } from "./store-chats/store.ts";
 
@@ -54,6 +58,12 @@ export type RunnerWorkerData = {
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	| { readonly type: "turn-failed" }
+	/** The answer to a page read of the local store (chat-requests.ts). */
+	| {
+			readonly type: "chats-reply";
+			readonly id: number;
+			readonly answer: unknown;
+	  }
 	/** A turn's items as they are made, for the app's own window (before the server has them). */
 	| { readonly type: "turn-progress"; readonly event: LocalProgressEvent }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
@@ -66,6 +76,12 @@ export type RunnerWorkerMessage =
 /** What the main process sends: keys and folders change in place. */
 export type RunnerWorkerCommand =
 	| { readonly type: "wake" }
+	/** A page read of the local store, forwarded by the main process (chats-bridge.ts). */
+	| {
+			readonly type: "chats-request";
+			readonly id: number;
+			readonly request: unknown;
+	  }
 	| { readonly type: "stop" }
 	| {
 			readonly type: "update";
@@ -152,6 +168,18 @@ function openLocalStore() {
 }
 const local = openLocalStore();
 
+/** The event with the store's revision for its chat (only when the store holds the chat). */
+function localRevision<Event extends { readonly sessionId: string }>(
+	event: Event,
+): Event | (Event & { readonly rev: number }) {
+	try {
+		const info = local?.store.chatInfo(event.sessionId);
+		return info ? { ...event, rev: info.itemsRev } : event;
+	} catch {
+		return event;
+	}
+}
+
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
 	edgeUrl: data.edgeUrl,
@@ -179,7 +207,9 @@ const runner = startDeviceRunner({
 	onLocalProgress: (event) =>
 		parentPort?.postMessage({
 			type: "turn-progress",
-			event,
+			// The store committed these items before this event (local-turn-session.ts):
+			// `rev` is the chat's revision then, so the page can order it against its reads.
+			event: localRevision(event),
 		} satisfies RunnerWorkerMessage),
 	onState: (state) =>
 		parentPort?.postMessage({
@@ -190,6 +220,17 @@ const runner = startDeviceRunner({
 
 parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();
+	if (message?.type === "chats-request") {
+		const request = parseChatsRequest(message.request);
+		const answer = request
+			? answerChatsRequest(local?.store ?? null, request)
+			: null;
+		parentPort?.postMessage({
+			type: "chats-reply",
+			id: message.id,
+			answer,
+		} satisfies RunnerWorkerMessage);
+	}
 	if (message?.type === "update") {
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
