@@ -298,6 +298,15 @@ export type DiagnosticInput = {
 	readonly count?: number;
 };
 
+/** The class of an event that has no error object (a process that went away, a failed update). */
+const TYPE_CLASS: Record<DiagnosticEventType, string> = {
+	error: "NonError",
+	crash: "CrashError",
+	"child-process-gone": "ChildProcessGoneError",
+	"update-failed": "UpdateFailedError",
+	"runner-failed": "RunnerFailedError",
+};
+
 const OS_FAMILIES = { darwin: "darwin", win32: "win32", linux: "linux" } as const;
 
 /**
@@ -318,7 +327,9 @@ export function buildDiagnosticEvent(
 		const errorClass =
 			input.errorClass && identifier.safeParse(input.errorClass).success
 				? input.errorClass
-				: errorClassOf(input.error);
+				: input.error === undefined && input.stack === undefined
+					? TYPE_CLASS[input.type]
+					: errorClassOf(input.error);
 		const draft: Record<string, unknown> = {
 			v: 1,
 			surface: context.surface,

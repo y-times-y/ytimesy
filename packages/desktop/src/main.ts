@@ -60,6 +60,7 @@ import {
 	CHOICE_STORAGE_KEY,
 	choiceAllowsReports,
 	createDiagnosticsReporter,
+	hasSavedChoice,
 	logSummary,
 	readSavedChoice,
 	saveChoice,
@@ -198,10 +199,22 @@ const reporter = createDiagnosticsReporter({
 	consent: () => sharingAllowed,
 });
 
+let crashReporterStarted = false;
+
 function applyChoice(allowed: boolean) {
+	// The first run has no saved choice: the crash reporter waits for the first
+	// page, so its upload setting follows the person's choice from the start.
+	if (!crashReporterStarted && !hasSavedChoice(USER_DATA)) {
+		sharingAllowed = allowed;
+		saveChoice(USER_DATA, allowed);
+		void startCrashReporter();
+		return;
+	}
 	if (allowed === sharingAllowed) return;
 	sharingAllowed = allowed;
 	saveChoice(USER_DATA, allowed);
+	// A token for the next launch's crash upload URL (this launch's is fixed).
+	if (allowed) void reporter.token();
 	// Native crash dumps follow the same choice.
 	try {
 		crashReporter.setUploadToServer(allowed);
@@ -254,6 +267,8 @@ function startDiagnostics() {
  * and only when sharing is on.
  */
 async function startCrashReporter() {
+	if (crashReporterStarted) return;
+	crashReporterStarted = true;
 	try {
 		let token = reporter.cachedToken();
 		if (!token && sharingAllowed) token = await reporter.token();
@@ -1277,7 +1292,9 @@ void app.whenReady().then(async () => {
 	screen.on("display-metrics-changed", recheck);
 	// Crash and error diagnostics start before any window exists.
 	startDiagnostics();
-	await startCrashReporter();
+	// With a saved choice the crash reporter starts now; on the first run it
+	// starts when the first page has told us the choice (applyChoice).
+	if (hasSavedChoice(USER_DATA)) await startCrashReporter();
 	// The usage choice can change in Settings without a page load: look again.
 	setInterval(() => {
 		for (const window of BrowserWindow.getAllWindows())
