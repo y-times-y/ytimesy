@@ -33,6 +33,7 @@ import {
 	ec2TrialUserIds,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
+	appHostOnTunnel,
 } from "./production-settings";
 import {
 	productionBuildId,
@@ -585,6 +586,57 @@ function publishOrigin(extraArguments: string[]) {
 if (process.env.YTIMESY_ORIGIN_PUBLISH === "env") publishOrigin(["--env-only"]);
 if (preflightOnly) process.exit(0);
 
+/**
+ * Where the app host is served from: the AWS origin once its DNS record is a
+ * CNAME to the origin tunnel (cutover step 5), else the web Worker. Read from
+ * Cloudflare, so moving the app back to the Worker needs no code change.
+ */
+async function appServedByOrigin(): Promise<boolean> {
+	if (process.env.YTIMESY_GO_LIVE !== "1") return false;
+	const token =
+		process.env.CLOUDFLARE_API_TOKEN ?? process.env.CLOUDFLARE_DEPLOY_TOKEN;
+	if (!token)
+		throw new Error("No Cloudflare token to see where the app is served from.");
+	const host = new URL(secrets.APP_URL).hostname;
+	const api = async (path: string) =>
+		(await (
+			await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+				headers: { authorization: `Bearer ${token}` },
+				signal: AbortSignal.timeout(15_000),
+			})
+		).json()) as {
+			result?: { id?: string; type: string; name: string; content: string }[];
+		};
+	const zone = await api(`/zones?name=${host.split(".").slice(-2).join(".")}`);
+	const zoneId = zone.result?.[0]?.id;
+	if (!zoneId)
+		throw new Error(
+			"Could not read the DNS zone to see where the app is served from; nothing was deployed.",
+		);
+	const records = await api(`/zones/${zoneId}/dns_records?name=${host}`);
+	return appHostOnTunnel(
+		(records.result ?? []).map((record) => ({
+			type: record.type,
+			name: record.name,
+			content: String(record.content),
+		})),
+		host,
+	);
+}
+const appOnOrigin = await appServedByOrigin();
+if (appOnOrigin) {
+	console.log(
+		"The app host is served by the AWS origin: this deploy publishes the origin with the same build.",
+	);
+	if (
+		process.env.YTIMESY_ORIGIN_PUBLISH !== "1" ||
+		!process.env.AWS_ACCESS_KEY_ID
+	)
+		throw new Error(
+			"The app host is served by the AWS origin. Run this deploy with YTIMESY_ORIGIN_PUBLISH=1 and AWS credentials in the environment so the origin is published with it; nothing was deployed.",
+		);
+}
+
 /** The versions a Worker serves now (none before its first deploy). */
 function currentVersions(config: string[]): ServingVersions {
 	try {
@@ -683,6 +735,17 @@ for (const name of deployedWorkers)
 // Smoke check: each Worker answers with this build, retried for about a
 // minute while the new versions reach every location. Otherwise every Worker
 // deployed above goes back to what it served before, web first.
+// The app host is served by the origin: it goes out with this build before the
+// smoke check (which retries while it applies); a failed publish counts as a
+// failed check, so the Workers roll back with it.
+const originProblems: string[] = [];
+if (appOnOrigin) {
+	try {
+		publishOrigin([]);
+	} catch (error) {
+		originProblems.push(String(error instanceof Error ? error.message : error));
+	}
+}
 const smokeProblems = await runSmokeChecks(
 	productionSmokeChecks({
 		appUrl: process.env.YTIMESY_GO_LIVE === "1" ? secrets.APP_URL : null,
@@ -708,6 +771,7 @@ const smokeProblems = await runSmokeChecks(
 // failed smoke check (2026-11-25 incident review).
 const cloudflareToken =
 	process.env.CLOUDFLARE_API_TOKEN ?? process.env.CLOUDFLARE_DEPLOY_TOKEN;
+smokeProblems.push(...originProblems);
 smokeProblems.push(
 	...(cloudflareToken
 		? await liveWorkerBindingProblems(cloudflareToken)
@@ -718,6 +782,28 @@ if (smokeProblems.length) {
 		`Production smoke check failed for build ${buildId}:\n- ${smokeProblems.join("\n- ")}`,
 	);
 	const notRolledBack: string[] = [];
+	if (appOnOrigin) {
+		const back = spawnSync(
+			process.execPath,
+			["--import", "tsx", "scripts/publish-origin.ts", "--rollback"],
+			{
+				stdio: "inherit",
+				env: {
+					PATH: process.env.PATH,
+					HOME: process.env.HOME,
+					...Object.fromEntries(
+						Object.entries(process.env).filter(([name]) =>
+							/^AWS_[A-Z_]+$/.test(name),
+						),
+					),
+				},
+			},
+		);
+		if (back.status !== 0)
+			notRolledBack.push(
+				"the AWS origin: rollback failed; run node --import tsx scripts/publish-origin.ts --rollback",
+			);
+	}
 	for (const name of [...deployedWorkers].reverse()) {
 		const { config, previous } = workers[name];
 		const decision = rollbackDecision({
@@ -799,7 +885,7 @@ console.log(
 );
 console.log(IN_FLIGHT_WORK_NOTE);
 // After the Workers deployed: a failure here is reported and does not undo the deploy.
-if (process.env.YTIMESY_ORIGIN_PUBLISH === "1") {
+if (process.env.YTIMESY_ORIGIN_PUBLISH === "1" && !appOnOrigin) {
 	try {
 		publishOrigin([]);
 	} catch (error) {

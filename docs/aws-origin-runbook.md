@@ -191,3 +191,17 @@ Each step is separate and reversible. Stop at any step.
    owns it).
 6. Cron (optional, later): set `YTIMESY_ORIGIN_CRON=1` through
    `YTIMESY_ORIGIN_SET_YTIMESY_ORIGIN_CRON` and publish with `--env-only`.
+
+## The app host on the origin (cutover done 2026-12-03)
+
+`ytimesy.com` is a proxied CNAME to the origin tunnel; the web Worker keeps no route and stays deployed.
+
+- The tunnel serves the app host (`ORIGIN_APP_INGRESS_ONLY`); the stack never creates its DNS record.
+- Every production deploy asks Cloudflare DNS where the app is served from (`appHostOnTunnel`). On the origin it needs `YTIMESY_ORIGIN_PUBLISH=1` and AWS credentials, publishes the origin with the same build before the smoke check, and rolls the origin back with the Workers if the check fails.
+- The origin's settings come from the settings the deploy computes for the web Worker (`publishOrigin`); a setting the Worker only holds from an older deploy (TOKEN_VAULT_KEY, YTIMESY_ADMIN_USER_IDS, the Codex tunnel URL and key) must be passed as `YTIMESY_ORIGIN_SET_<NAME>`.
+- "Add visitor location headers" is on for the zone (the origin has no `request.cf`).
+
+Roll back to the Worker (the Worker is still deployed): delete the `ytimesy.com` CNAME, then attach the custom domain again with
+`PUT /accounts/<id>/workers/domains` `{ "hostname": "ytimesy.com", "service": "ytimesy-web-production", "environment": "production", "zone_id": "<zone>" }`.
+Deploys notice the change by themselves (the record is an AAAA again) and stop publishing the origin.
+

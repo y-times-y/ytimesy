@@ -253,3 +253,25 @@ export function assertProductionRoutes(input: {
 			`may only route its custom domain ${host} (YTIMESY_GIT_PROXY_URL): [{ "pattern": "${host}", "custom_domain": true }].`,
 		);
 }
+
+/**
+ * Whether the app host is served by the AWS origin: its DNS record is a CNAME to
+ * a Cloudflare tunnel (docs/aws-origin-runbook.md, cutover step 5). While the
+ * Worker holds the custom domain the record is a proxied AAAA instead. The
+ * deploy asks this to know whether the origin must be published with it.
+ */
+export function appHostOnTunnel(
+	records: readonly {
+		readonly type: string;
+		readonly name: string;
+		readonly content: string;
+	}[],
+	host: string,
+): boolean {
+	return records.some(
+		(record) =>
+			record.type === "CNAME" &&
+			record.name.toLowerCase() === host.toLowerCase() &&
+			record.content.toLowerCase().endsWith(".cfargotunnel.com"),
+	);
+}
