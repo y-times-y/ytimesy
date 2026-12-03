@@ -119,6 +119,20 @@ alter table chat add column title blob;
 alter table chat add column meta blob;
 `,
 	},
+	{
+		// Phase 4: messages sent from another of the person's devices, pulled from
+		// the server's sealed transit queue (the server deletes its copy only after
+		// this write). The body is sealed (it is the person's text).
+		version: 3,
+		sql: `
+create table inbox (
+  message_id text primary key,
+  chat_id text not null,
+  received_at integer not null,
+  body blob not null
+);
+`,
+	},
 ];
 
 export type StoreHook = (point: string) => void;
@@ -1151,6 +1165,61 @@ export class ChatStore {
 				this.refs.delete(turn.chat_id);
 			}
 			return { turns: turns.length, interruptedCalls, settledItems };
+		});
+	}
+
+	// ---- the sealed inbox (messages from the person's other devices) ----------------
+
+	/** Durable before it returns (the server's copy is deleted after this). Once per message id. */
+	storeInboxMessage(input: {
+		readonly chatId: string;
+		readonly messageId: string;
+		readonly plaintext: Uint8Array;
+	}): "stored" | "duplicate" {
+		return this.write("inbox", true, () => {
+			const result = this.prepare(
+				"insert or ignore into inbox(message_id, chat_id, received_at, body) values(?,?,?,?)",
+			).run(
+				input.messageId,
+				input.chatId,
+				this.now(),
+				this.sealer.seal(
+					Buffer.from(input.plaintext).toString("base64"),
+					`inbox|${input.chatId}|${input.messageId}`,
+				),
+			);
+			return Number(result.changes) > 0 ? "stored" : "duplicate";
+		});
+	}
+
+	inboxMessages(): {
+		chatId: string;
+		messageId: string;
+		receivedAt: number;
+		plaintext: Uint8Array;
+	}[] {
+		const rows = this.prepare(
+			"select message_id, chat_id, received_at, body from inbox order by received_at, message_id",
+		).all() as {
+			message_id: string;
+			chat_id: string;
+			received_at: number;
+			body: Uint8Array;
+		}[];
+		return rows.map((row) => ({
+			chatId: row.chat_id,
+			messageId: row.message_id,
+			receivedAt: Number(row.received_at),
+			plaintext: Buffer.from(
+				this.sealer.open(row.body, `inbox|${row.chat_id}|${row.message_id}`),
+				"base64",
+			),
+		}));
+	}
+
+	removeInboxMessage(messageId: string) {
+		this.write("inbox-remove", false, () => {
+			this.prepare("delete from inbox where message_id=?").run(messageId);
 		});
 	}
 
