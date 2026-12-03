@@ -11,7 +11,7 @@ query the owner must run.
 
 ## Owner decisions since the first draft (2026-12-02, from the user)
 
-- **Encryption is in v1 and on by default.** It is not deferred (the draft recommended deferring field encryption to v1.1). Phase 1 grows accordingly; the key comes from the OS keychain, read once per launch and held in memory, so there is no repeated Keychain prompt (the user objected to those earlier). Open sub-question: field-level encryption versus a full-database cipher (native module cost), and how local search works over encrypted content.
+- **Encryption is in v1 and on by default.** It is not deferred (the draft recommended deferring field encryption to v1.1). Phase 1 grows accordingly; the key comes from the OS keychain, read once per launch and held in memory, so there is no repeated Keychain prompt (the user objected to those earlier). Settled by the spike ([local-first-spike.md](local-first-spike.md), section 2): field-level AES-256-GCM on `node:sqlite` with a recovery key; local search is an in-memory index (SQLCipher is the swap if full-text search over all chats becomes a requirement).
 - **A computer that is off: the web and phone do not show its chats at all.** No neutral-label rows for an offline computer; they appear when the computer is on. Consequence to confirm: the 7-day transit queue is mostly unnecessary (a send needs an online computer), so its TTL can be minutes.
 - **Usage telemetry stays** (counts, durations, outcomes, no content). Two things are named differently and must stay apart: analytics telemetry (under the person's analytics choice) and usage accounting for the allowances. DECIDED: local turns do NOT count against the 5-hour or weekly allowances and are not shown as usage (they use none of our resources); cloud usage still counts, including a chat's cloud turns after Move to cloud. The allowances are infrastructure spend reservations (VM time and model spend), which a computer turn never makes; the usage rollup (`recordTurnUsage`) now skips `executor='device'` turns.
 
@@ -296,10 +296,12 @@ Key facts behind the diagram **[V]**:
 **Engine.** SQLite through `node:sqlite` (`DatabaseSync`) in the runner
 worker. `src/local-sessions/sqlite.ts` already uses it as an optional reader
 (needs Node 22.13+) **[V]**; the desktop pins Electron 45.4.1
-(`packages/desktop/package.json`) **[V]**, whose bundled Node should have it
-**[?: confirm in a 1-day spike, including in a packaged build on all three
-OS]**. Fallback if unavailable or too slow: `better-sqlite3` as a native
-module (cost: electron rebuild per platform and arch, signing).
+(`packages/desktop/package.json`) **[V]**, which embeds Node 24.22.3 and
+SQLite 3.54.1 (with FTS5). **[spike: loads and works in the packaged macOS
+build in main, a worker_thread and a utilityProcess; +2.1 ms cold start; no
+ASAR unpack needed (the DB lives in `userData`); Windows and Linux not run]**.
+Fallback not needed; if ever wanted, `better-sqlite3-multiple-ciphers` ships
+N-API prebuilds that load in Electron 45 without a rebuild.
 Alternatives rejected: JSON/NDJSON files per chat (no atomic multi-row update,
 no index for paging, the very thing that loses threads); IndexedDB in the
 renderer (the renderer crashes on large chats, `crash-recovery.ts` **[V]**).
@@ -311,9 +313,12 @@ second account on the same computer never sees the first's chats. File mode
 0600, directory 0700. The existing `local-chats.json` is unchanged (keys,
 identity).
 
-**Pragmas.** `journal_mode=WAL`, `foreign_keys=ON`, `synchronous=FULL` for
-the writes that end a step or a turn (checkpoint, finalize, message receipt)
-and `NORMAL` for streaming progress; `busy_timeout=5000`;
+**Pragmas.** `journal_mode=WAL`, `foreign_keys=ON`, `synchronous=NORMAL` for
+streaming progress and `synchronous=FULL` **with `fullfsync=1`** for the writes
+that end a step or a turn (checkpoint, finalize, message receipt) **[spike: on
+macOS plain FULL is not power-loss durable and is as fast as NORMAL; fullfsync
+costs about 4.4 ms per commit (p99 8 ms); kill -9 never loses a committed
+transaction in any setting]**; `busy_timeout=5000`;
 `wal_autocheckpoint=1000`. `user_version` carries the schema version;
 forward-only migrations run inside a transaction after a backup copy
 (`VACUUM INTO`).
@@ -387,8 +392,8 @@ up to position N plus the worktree commit at that turn", both local.
 | Option | What it gives | Cost | Verdict |
 |---|---|---|---|
 | A. None in the app; rely on OS disk encryption (FileVault, BitLocker, LUKS); show one line in Settings and a warning if disk encryption is detected off [I: `fdesetup status` on macOS, `manage-bde` on Windows] | A stolen locked laptop is protected as well as everything else on it | None. A malware process running as the user reads the database either way (it can also ask the keychain) | **Recommended for v1** |
-| B. Field-level: encrypt `item.item`, `message.message` and blobs with a data key wrapped by `safeStorage` (the existing `Cipher` in `store.ts`) | Protects a copied database file (Time Machine, cloud-synced home) | no SQL text search over items (decrypt in app); a lost or reset keychain makes the history **unreadable**, which is exactly the vanished-thread failure we are avoiding; Linux without a keyring is obfuscation only **[V known-limitations]** | v1.1 as an opt-in "Encrypt chat history" switch, with a recovery key shown once |
-| C. SQLCipher (whole file) | Same protection as B, SQL still works | Native module on 3 OS, rebuild and signing, license check | Only if B is demanded and a native module is already shipped |
+| B. Field-level: encrypt `item.item`, `message.message` and blobs with a data key wrapped by `safeStorage` (the existing `Cipher` in `store.ts`) and by a recovery key | Protects a copied database file (Time Machine, cloud-synced home) | no SQL text search over items (in-memory index instead); a lost or reset keychain makes the history **unreadable** without the recovery key; Linux without a keyring is obfuscation only **[V known-limitations]**. **[spike: 5 to 25 percent write cost, 2,000-item thread opens in 24 ms vs 12 ms; no prompt for the creating signed app; recovery key tested; `safeStorage` sync API is deprecated in Electron 45, use the async forms]** | **v1, on by default (owner decision)** |
+| C. SQLCipher (whole file, `better-sqlite3-multiple-ciphers`) | Same protection as B plus hidden metadata and SQL FTS5 **[spike: query 0.06 ms; open 2,000 thread 52 ms (SQLCipher) or 26 ms (ChaCha20); passphrase mode costs a 141 ms KDF, use a raw key]** | One N-API `.node` per platform (2.3 to 3.3 MB, no rebuild), unpacked from asar, signed on the update path; leaves `node:sqlite` | The swap if full-text search over all chats or metadata hiding is required; keep the store interface narrow |
 
 **Size and retention.** Measured anchors **[V from migration comments]**: a
 6,865-item chat is 13 MB of jsonb, and one chat reached 100,000 items; a
@@ -607,7 +612,11 @@ replayed**, they become a visible "interrupted" tool result (same wording as
 the server's "uncertain tool calls were not replayed"); (b) else mark the turn
 failed with the error item written **locally** and a state event queued. Sleep
 is the same path: the model stream breaks, the turn resumes on wake, the
-server shows `offline` after 45 s of missing heartbeats.
+server shows `offline` after 45 s of missing heartbeats. **[spike: proven with
+kill -9 at every write boundary of a scripted turn (before BEGIN, before
+COMMIT, after COMMIT), 160 random kills and truncated WAL tails: no acked loss,
+integrity ok, checkpoint all-or-nothing, started tool calls become interrupted
+items; power loss not simulated]**
 
 **Notifications.** State changes reach other devices as user-hub topics
 (`noteUserHub`, content-free **[V]**) after the state event; the web tab then
@@ -630,7 +639,18 @@ opens it at startup with its device identity (`ytdi1...`, scoped to user and
 device **[V]**) and keeps it with a 30 s ping. The same socket carries the
 first-word push and the cancel signal, and replaces the 20 s HTTP heartbeat for
 presence (`last_seen_at` written when the socket opens, closes and every few
-minutes).
+minutes). **[spike, local emulation: hibernates after idle and wakes with the
+socket intact; the runtime's ping auto-response runs no code and is not billed;
+`getWebSocketAutoResponseTimestamp` gives liveness. Protocol rules found:
+frames of 256 KB (hard cap 32 MiB, over it the socket closes 1009); a 4-frame
+credit window bounds hub memory (1 MB vs 17 MB for a slow viewer); an explicit
+terminal frame is required because a truncated HTTP stream otherwise looks
+complete; `webSocketClose` must fail in-flight requests and never echo 1006;
+the device client needs its own liveness watchdog and must not rely on a
+server-initiated close completing. Cost: idle connection about $0 at 1,000
+computers and about $1 at 10,000; readers cost about $0.0016 per reader-hour;
+today's 20 s heartbeat plus 3 s claim is about $324 and 383 db qps at 1,000
+computers, the first-word long poll about $82 but 1,050 db qps.]**
 
 **Request path.** Browser -> web Worker server function (session cookie,
 `requireUser`) -> checks `agent_session.user_id`, `device_id`,
@@ -712,7 +732,11 @@ public key) and the attachment objects it references (stored under
 
 Flow: server function seals the message (an X25519 sealed box to
 `local_device.public_key`, a key the app generates at pairing and keeps in the
-keychain) -> inserts row -> pushes `inbox` over the standing socket (or the
+keychain; format `0x01 | epk | nonce | AES-256-GCM`, key from HKDF-SHA256 over
+the ECDH secret, AAD binds device, chat and message ids; **[spike: byte-identical
+between workerd WebCrypto and node:crypto, RFC 7748 and 5869 vectors pass, 61
+bytes overhead]**; attachments are encrypted client-side with the content key
+inside the sealed payload) -> inserts row -> pushes `inbox` over the standing socket (or the
 computer finds it at its next connect) -> computer **writes the message to its
 store first, then acks** `{rowId}` -> the server deletes the row and the
 attachment objects in one handler (`delete ... returning`, then object
@@ -756,9 +780,11 @@ message will wait up to 7 days."
   down to the computer and recall locally; the agent's explicit saves go to a
   computer-local memory folder).
 - **Search**: there is no server-side chat search in the code **[V grep]**;
-  local full-text search is a later feature on the local store (FTS5 over a
-  non-encrypted `item.item`), which is a point for option A (no field
-  encryption).
+  local full-text search is a later feature. With field-level encryption it is
+  an in-memory index built in the background at launch **[spike: 30,000 items
+  (169 MB) 3.6 s, +75 MB, 0.0001 ms per query]**; a blind-token index in the file
+  was rejected (7x slower writes, leaks frequencies). Whole-file SQLCipher gives
+  FTS5 directly if search over all chats becomes a requirement.
 
 ---
 
@@ -914,7 +940,7 @@ above; (6) neutralize; (7) after the last chat is migrated, enable the
 
 | Threat | Today | Under local-first | Mitigation |
 |---|---|---|---|
-| Stolen computer | N/A (content in account) | Content on the disk | OS disk encryption (warn if off); optional field encryption v1.1; remote revoke blocks live reads and the device identity at once (`revoked_at`); no remote wipe promised |
+| Stolen computer | N/A (content in account) | Content on the disk | OS disk encryption (warn if off); field encryption on by default (owner decision); remote revoke blocks live reads and the device identity at once (`revoked_at`); no remote wipe promised |
 | Malware as the user | Reads local files; the account is separate | Reads the store (and the keychain) | Out of scope; file mode 0600; same exposure class as the user's code and keys |
 | Stolen web session | Reads all content in the account | Reads live content **only while the computer is on** and only if the computer allows | Per-computer `remote_reads`, **first-read approval on the computer**, read log and notification; metadata only otherwise |
 | Compromised ytimesy server / insider | Can read everything | Can read in-transit queue (sealed at rest, plaintext during sealing) and live relays in memory | Sealed queue; no content logging; later E2E from the browser (X25519) is a v2 item |
@@ -961,7 +987,7 @@ Each phase ships and tests on its own; flags per account
 
 | # | Phase | Ships | Tests |
 |---|---|---|---|
-| 0 | Spike | `node:sqlite` in the packaged Electron on three OS, `kill -9` durability, DeviceHub hibernation cost, sealed box in Workers, bridge latency | Throwaway; the answers settle encryption and transport |
+| 0 | Spike (done, [local-first-spike.md](local-first-spike.md)) | `node:sqlite` in the packaged Electron (macOS only run), `kill -9` durability, DeviceHub hibernation cost, sealed box in Workers, bridge latency | Throwaway; all go or go-with-change; Windows, Linux, power loss and a real Cloudflare account not run |
 | 1 | **Local store + dual-write** (flag) | Store package; `LocalTurnSession` writes locally **and** to the server as now; parity checker compares both per chat | Unit tests of schema and paging; fault injection: kill the process at every write boundary of a scripted turn (`device-turn-e2e.test.ts` harness, `HARNESS_DRIVE`), assert store equals what the server holds; corruption injection (truncate WAL) |
 | 2 | **Read path from the store on the computer** | Bridge `chats.*`; the desktop page reads device chats locally; local send path (pairs with `first-word`) | Harness: app with the fake edge **off**, chat still opens and sends; page and delta equality against server reads from phase 1; Playwright on the packaged app |
 | 3 | **Metadata-only server + stop sending content** | `content_home`, neutral label, slim finalize, stale sweeps content-free, ports refused or localized, transit queue (sealed), crew and Y² local, capabilities without paths, `refuse_device_content` | **Canary test**: a unique string in the prompt, in a file the agent reads, in a tool result, in an attachment and in a screenshot name, run through a full device turn (including a helper, a fork and a Y² wake) on PGlite and a fake object store, then scan **every table, every storage prefix, every log line and every analytics payload** for the canary; also lease-recovery fault injection (kill runner mid-turn, server restarts, 45 s sweep) |
@@ -978,10 +1004,10 @@ Sizing is by order and risk, not by human time: phase 3 is the audit-heavy one (
    (`agent-session.fn.ts` and the chat route) in phase 0 and prototype
    `chats.page` behind the existing view model.
 2. `node:sqlite` is available, stable and fast in the packaged Electron on all
-   three OS. Check: spike.
+   three OS. Check: spike confirmed macOS arm64 only; Windows and Linux remain.
 3. A hibernating DO socket per computer is affordable and reliable at
-   power-user scale [?]. Check: spike plus the existing cost doc
-   (`docs/cloudflare-budget.md`).
+   power-user scale. Spike: affordable by the docs' model and works under local
+   emulation; production hibernation billing and close behaviour unverified.
 4. No other server path stores a device chat's content. Check: the canary test
    in phase 3 is the only credible proof; reading code is not enough.
 5. Crash recovery from a single local copy is as good as the server's current
@@ -994,7 +1020,7 @@ Sizing is by order and risk, not by human time: phase 3 is the audit-heavy one (
 
 | # | Decision | Recommendation | Cost of the alternative |
 |---|---|---|---|
-| 1 | Encryption at rest default | **DECIDED by the owner: ON by default in v1** (field-level encryption with a data key wrapped by `safeStorage`, plus a recovery key the person can save, so a reset keychain does not make history unreadable) | Loses SQL search over text (the app decrypts and searches in memory or keeps an encrypted index); a lost keychain without the recovery key makes history unreadable (the vanished-thread failure) |
+| 1 | Encryption at rest default | **DECIDED by the owner: ON by default in v1** (field-level encryption with a data key wrapped by `safeStorage`, plus a recovery key the person can save, so a reset keychain does not make history unreadable) | Loses SQL search over text (in-memory index; spike measured it); the safeStorage sync API is deprecated in Electron 45 (use async); a lost keychain without the recovery key makes history unreadable (the vanished-thread failure) |
 | 2 | Account sync in v1 | **Defer.** Build the store with stable ids and revs so a later "Back up this chat to my account" is one more export path | In v1: a second source of truth again (the Codex lesson), conflict handling, and a weaker claim; 10-15 days plus ongoing bugs. If wanted later, do it as per-chat opt-in snapshots first, not live sync |
 | 3 | What web shows when the computer is off | Metadata only, with the neutral label; sends queue for 7 days | Showing a last-seen snapshot would put content on the server; refusing sends loses today's behaviour |
 | 4 | Existing local chats | **B then C** (bring home, then automatic for untouched chats), A for orphans; do it before launch | A only: two classes of local chat forever; C immediately: risk of a purge bug with no user in the loop |
@@ -1006,7 +1032,7 @@ Sizing is by order and risk, not by human time: phase 3 is the audit-heavy one (
 | 10 | Transit TTL | 7 days | Shorter (24 h): less content at rest, more lost "sent while off" messages; longer: more time at rest |
 | 11 | Sealed queue vs plain | **Sealed to the computer's key** (`local_device.public_key`) | Plain: no key management, content at rest in the queue |
 | 12 | Cloud Y² title text | Neutral label | Real title would break the decision |
-| 13 | Offline reading in the desktop with no network | **Not in v1** (the shell loads from the web origin); decide whether to cache the shell | Caching the shell is a separate 8-12 day task and changes the update model |
+| 13 | Offline reading in the desktop with no network | **Not in v1** (the shell loads from the web origin); decide whether to cache the shell | Caching the shell works in Electron (spike: service-worker shell loads offline), but the app is SSR with server functions, so offline reading needs the bridge-backed data layer first; it also changes the update model |
 
 ---
 
@@ -1036,7 +1062,7 @@ holds fewer items than today only if pages come from the store with the same
 page sizes (256 KB) **[V constants]**; the existing renderer out-of-memory
 handling (`crash-recovery.ts`) stays relevant.
 
-**Cold start.** Open the database and read the chat list (a few ms). Run
+**Cold start.** Open the database and read the chat list (a few ms; **[spike: node:sqlite adds 2.1 ms median to a packaged cold start]**). Run
 `quick_check` after the window is visible (it is O(database size), hundreds of
 ms to seconds for a GB-scale file **[I]**). The runner no longer needs a
 server round trip to start a local send.

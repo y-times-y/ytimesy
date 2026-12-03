@@ -1,0 +1,9 @@
+{
+	// Throwaway spike (docs/design/local-first-spike.md). Run ONLY with `wrangler dev --local`.
+	"name": "spike-device-hub",
+	"main": "src/index.ts",
+	"compatibility_date": "2025-09-01",
+	"durable_objects": { "bindings": [{ "name": "HUB", "class_name": "DeviceHub" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["DeviceHub"] }],
+	"vars": { "EDGE_SECRET": "spike-edge-secret", "DEVICE_TOKEN": "spike-device-token" }
+}
