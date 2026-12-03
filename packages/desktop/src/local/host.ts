@@ -65,6 +65,7 @@ import {
 	detectedProviders,
 	detectLogins,
 } from "./logins.ts";
+import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
@@ -72,6 +73,7 @@ import type {
 	RunnerWorkerData,
 	RunnerWorkerMessage,
 } from "./runner-worker.ts";
+import { SealingKeys } from "./sealing-key.ts";
 import { recoveryDialogs } from "./store-chats/dialogs.ts";
 import { nativeDialogSurface } from "./store-chats/native.ts";
 import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
@@ -163,6 +165,20 @@ export async function startLocalChats(input: {
 	const onChange = input.onChange;
 	await prepareKeychain();
 	const store = await LocalChatsStore.open(input.userData, keychainCipher());
+	// Other devices reading this computer's chats (docs/design/local-first-chats.md
+	// 3.5): on by default, the first read of a web session asks here, a log is
+	// kept here. Sealing keys for the transit queue (3.6) live beside the store.
+	const readCenter = new ReadApprovalCenter({
+		directory: path.join(input.userData, "chats"),
+		ask: devAutoConfirm({ packaged: app.isPackaged, env })
+			? async () => true
+			: readQuestion((options) => dialog.showMessageBox(options)),
+		...(env.YTIMESY_REMOTE_READS === "0" ? { initialRemoteReads: false } : {}),
+	});
+	const sealing = await SealingKeys.open({
+		directory: path.join(input.userData, "chats"),
+		cipher: keychainCipher(),
+	}).catch(() => null);
 	/** One id per launch of the app: a turn left running by another launch is an orphan (store-chats). */
 	const launchEpoch = crypto.randomUUID();
 	/**
@@ -414,6 +430,9 @@ export async function startLocalChats(input: {
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
+			remoteReads: readCenter.remoteReads(),
+			...(sealing ? { sealingKeys: sealing.keys() } : {}),
+			...(env.YTIMESY_DEVICE_HUB === "0" ? { hub: false } : {}),
 			...(localStore ? { localStore } : {}),
 			...(localModelBaseUrl(env)
 				? { modelBaseUrl: localModelBaseUrl(env) }
@@ -434,6 +453,22 @@ export async function startLocalChats(input: {
 				return;
 			}
 			if (worker !== started) return;
+			if (message.type === "read-approval") {
+				void readCenter
+					.decide(message.viewer, () => undefined)
+					.then((decision) =>
+						started.postMessage({
+							type: "read-approval-answer",
+							id: message.id,
+							allow: decision === "allow",
+						} satisfies RunnerWorkerCommand),
+					);
+				return;
+			}
+			if (message.type === "read-log") {
+				readCenter.log(message.entry);
+				return;
+			}
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
 				input.reportFailure?.();

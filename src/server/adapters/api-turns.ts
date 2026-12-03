@@ -55,6 +55,7 @@ import {
 } from "../services/turn-analytics";
 import { ADVISORY_LOCKS } from "./advisory-locks";
 import { startAfterResponse } from "./after-response";
+import { notifyDeviceHub } from "./device-hub-notify";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
 import { dispatchBackgroundJob } from "./background-job-dispatch";
@@ -656,6 +657,14 @@ export async function enqueueApiTurn(input: {
 		}
 	}
 	if (turnId && started) void captureTurnStarted(started, turnId, new Date());
+	// A turn queued for a computer: tell its standing connection to claim
+	// (device-hub-notify.ts). No database read; a missed push is covered by the
+	// computer's claim at its next connect and by its fallback poll.
+	if (turnId && executor === "device" && deviceId) {
+		const device = deviceId;
+		const push = () => notifyDeviceHub(device, "turn").then(() => undefined);
+		if (!startAfterResponse(push)) void push();
+	}
 
 	if (turnId && executor === "node" && runsLocally) {
 		const { runQueuedLocalTurn } = await import("../jobs/local-turn");
@@ -1854,23 +1863,6 @@ export async function claimDeviceTurn(
 		[userId, deviceId, randomUUID(), CONVERSATION_FORK_REQUEST_ID],
 	);
 	return result.rows[0] ?? null;
-}
-
-/**
- * Whether a turn waits for this device (read only: what the computer's held
- * wait asks; the claim above is the only thing that takes a turn).
- */
-export async function deviceHasQueuedTurn(
-	userId: string,
-	deviceId: string,
-): Promise<boolean> {
-	if (!UUID.test(deviceId)) throw new Error("Invalid device id.");
-	const result = await database().query(
-		`select 1 from api_turn where state='queued' and executor='device'
-		 and device_id=$2::uuid and user_id=$1 and not cancel_requested limit 1`,
-		[userId, deviceId],
-	);
-	return result.rows.length > 0;
 }
 
 /**

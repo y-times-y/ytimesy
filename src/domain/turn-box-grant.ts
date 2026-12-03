@@ -373,3 +373,91 @@ export function presentedTurnBoxToken(headers: Headers) {
 		/^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1] ?? null
 	);
 }
+
+/**
+ * A live read of a chat on a computer (docs/design/local-first-chats.md 3.5):
+ * `ytrq1.<b64url {u,c,d,o,e,n,a,v,l}>.<b64url sig>`, signed by the edge for
+ * ONE request: the user, the chat, the computer, the operation, a 60 s expiry,
+ * a single-use nonce and a digest of the arguments. The computer checks it
+ * again (signature, expiry, nonce, that it is its own device and the paired
+ * account, that the chat is in its store), so a hub that relays it cannot
+ * widen what the edge allowed. `v` names the viewing session (an opaque id
+ * the computer's first-read approval is keyed by) and `l` a short label for
+ * the dialog and the read log.
+ */
+const READ_PREFIX = "ytrq1";
+export const READ_REQUEST_TTL_MS = 60_000;
+const readPayload = z
+	.object({
+		u: z.string().min(1).max(128),
+		c: z.string().min(1).max(64),
+		d: z.uuid(),
+		o: z.string().regex(/^[a-z]{3,16}$/),
+		e: z.number().int().positive(),
+		n: nonce,
+		a: z.string().regex(/^[a-f0-9]{64}$/),
+		v: z.string().regex(/^[A-Za-z0-9_-]{8,48}$/),
+		l: z.string().max(64),
+	})
+	.strict();
+
+export type ReadRequest = {
+	readonly userId: string;
+	readonly chatId: string;
+	readonly deviceId: string;
+	readonly op: string;
+	readonly expiresAt: number;
+	readonly nonce: string;
+	/** SHA-256 hex of the canonical JSON of the arguments the request carries. */
+	readonly argsDigest: string;
+	readonly viewerId: string;
+	readonly viewerLabel: string;
+};
+
+export async function issueReadRequest(
+	privateKeyBase64: string,
+	input: Omit<ReadRequest, "expiresAt" | "nonce"> & {
+		readonly expiresAt?: number;
+	},
+	now = Date.now(),
+) {
+	return sign(
+		privateKeyBase64,
+		READ_PREFIX,
+		readPayload.parse({
+			u: input.userId,
+			c: input.chatId,
+			d: input.deviceId,
+			o: input.op,
+			e: input.expiresAt ?? now + READ_REQUEST_TTL_MS,
+			n: randomNonce(),
+			a: input.argsDigest,
+			v: input.viewerId,
+			l: input.viewerLabel,
+		}),
+	);
+}
+
+/** The request a value carries, or null when malformed, forged or expired. */
+export async function verifyReadRequest(
+	publicKeyBase64: string,
+	value: string | null | undefined,
+	now = Date.now(),
+): Promise<ReadRequest | null> {
+	const parsed = readPayload.safeParse(
+		await open(publicKeyBase64, READ_PREFIX, value),
+	);
+	if (!parsed.success || parsed.data.e <= now) return null;
+	const { u, c, d, o, e, n, a, v, l } = parsed.data;
+	return {
+		userId: u,
+		chatId: c,
+		deviceId: d,
+		op: o,
+		expiresAt: e,
+		nonce: n,
+		argsDigest: a,
+		viewerId: v,
+		viewerLabel: l,
+	};
+}

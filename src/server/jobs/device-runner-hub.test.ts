@@ -1,0 +1,261 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { HubToDevice } from "#/domain/device-hub-protocol";
+import { FAKE_DEVICE, FAKE_TURN, fakeEdge } from "../edge/turn-box-fake-edge";
+import type { HubSocket, HubSocketFactory } from "./device-hub-client";
+import { startDeviceRunner } from "./device-runner";
+import { DeviceEdgeClient } from "./turn-box-client";
+
+/**
+ * The computer's connection to the hub, in the runner: the server's push
+ * (a wake frame) makes it claim at once; a missed push, a down socket or a
+ * restart are covered by the HTTP claim, which is unchanged (identity,
+ * per-turn grant, single use). The turn itself fails here (no logins, no
+ * database); these tests are about who claims what, and when.
+ */
+const EDGE = "http://edge.test";
+type Edge = Awaited<ReturnType<typeof fakeEdge>>;
+const TURN_ID = "55555555-5555-4555-8555-555555555555";
+const queuedTurn = (edge: Edge, id = TURN_ID) =>
+	edge.deviceQueue.push({
+		...edge.row,
+		id,
+		state: "queued",
+		device_id: FAKE_DEVICE,
+	} as never);
+const until = async (check: () => boolean, ms = 3_000) => {
+	const end = Date.now() + ms;
+	while (!check() && Date.now() < end)
+		await new Promise((r) => setTimeout(r, 10));
+	return check();
+};
+
+class FakeSocket implements HubSocket {
+	sent: string[] = [];
+	closed = false;
+	private messages: ((text: string) => void)[] = [];
+	private closes: ((code: number) => void)[] = [];
+	send(text: string) {
+		this.sent.push(text);
+	}
+	close() {
+		this.closed = true;
+	}
+	terminate() {
+		this.closed = true;
+	}
+	onMessage(handler: (text: string) => void) {
+		this.messages.push(handler);
+	}
+	onClose(handler: (code: number) => void) {
+		this.closes.push(handler);
+	}
+	push(frame: HubToDevice | "pong") {
+		const text = typeof frame === "string" ? frame : JSON.stringify(frame);
+		for (const handler of this.messages) handler(text);
+	}
+	drop(code = 1006) {
+		for (const handler of this.closes) handler(code);
+	}
+	frames() {
+		return this.sent
+			.filter((text) => text !== "ping")
+			.map((text) => JSON.parse(text) as { t: string; [key: string]: unknown });
+	}
+}
+
+function fakeHub(options: { refuse?: boolean } = {}) {
+	const sockets: FakeSocket[] = [];
+	let refuse = options.refuse ?? false;
+	const factory: HubSocketFactory = async () => {
+		if (refuse) throw new Error("hub unavailable");
+		const socket = new FakeSocket();
+		sockets.push(socket);
+		return socket;
+	};
+	return {
+		sockets,
+		factory,
+		setRefuse: (value: boolean) => {
+			refuse = value;
+		},
+		current: () => sockets.at(-1),
+	};
+}
+
+const stops: (() => Promise<void>)[] = [];
+afterEach(async () => {
+	for (const stop of stops.splice(0)) await stop();
+});
+const start = (
+	edge: Edge,
+	hub: ReturnType<typeof fakeHub> | null,
+	extra: {
+		pollMs?: number;
+		registerMs?: number;
+		onState?: (state: { status: string }) => void;
+	} = {},
+) => {
+	const runner = startDeviceRunner({
+		edgeUrl: EDGE,
+		identity: edge.deviceIdentity,
+		logins: { apiKey: async () => null, saveLogin: async () => undefined },
+		allowed: () => false,
+		fetch: edge.fetchEdge,
+		now: () => edge.state.now,
+		pollMs: extra.pollMs ?? 600_000,
+		...(extra.registerMs ? { registerMs: extra.registerMs } : {}),
+		...(hub
+			? {
+					hub: {
+						socket: hub.factory,
+						backoff: { minMs: 20, maxMs: 100 },
+						pingMs: 60_000,
+						livenessMs: 120_000,
+					},
+				}
+			: {}),
+		...(extra.onState ? { onState: extra.onState } : {}),
+	});
+	stops.push(() => runner.stop());
+	return runner;
+};
+
+describe("the push over the standing connection", () => {
+	it("says hello with what the computer offers, and a wake makes it claim at once (the poll is ten minutes away)", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const runner = start(edge, hub);
+		expect(await until(() => hub.current() !== undefined)).toBe(true);
+		const socket = hub.current() as FakeSocket;
+		expect(await until(() => socket.frames().length > 0)).toBe(true);
+		expect(socket.frames()[0]).toMatchObject({ t: "hello", running: 0 });
+		expect(await until(() => runner.hubConnected())).toBe(true);
+		// The first claim (at connect) found nothing; now a turn is queued and pushed.
+		await until(() => edge.calls.includes("device-claim"));
+		const before = edge.calls.filter((c) => c === "device-claim").length;
+		queuedTurn(edge);
+		socket.push({ t: "wake", why: "turn" });
+		expect(await until(() => edge.deviceQueue.length === 0)).toBe(true);
+		expect(
+			edge.calls.filter((c) => c === "device-claim").length,
+		).toBeGreaterThan(before);
+	});
+
+	it("claims what waited while the socket was down, at the moment it is up (a push is not repeated)", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		queuedTurn(edge);
+		const hub = fakeHub();
+		start(edge, hub);
+		expect(await until(() => edge.deviceQueue.length === 0)).toBe(true);
+	});
+
+	it("a push that arrives twice for one turn claims it once", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		start(edge, hub);
+		await until(() => hub.current() !== undefined);
+		const socket = hub.current() as FakeSocket;
+		await until(() => edge.calls.includes("device-claim"));
+		queuedTurn(edge);
+		socket.push({ t: "wake", why: "turn" });
+		socket.push({ t: "wake", why: "turn" });
+		expect(await until(() => edge.deviceQueue.length === 0)).toBe(true);
+		// Two claims at the same time (the edge's own check is single use): one gets the turn.
+		const device = new DeviceEdgeClient({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		queuedTurn(edge, "66666666-6666-4666-8666-666666666666");
+		const claims = await Promise.all([device.claim(), device.claim()]);
+		expect(claims.filter(Boolean)).toHaveLength(1);
+	});
+
+	it("the HTTP heartbeat rests while the socket is up (presence travels on it) and resumes when it drops", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const runner = start(edge, hub, { registerMs: 40 });
+		await until(() => runner.hubConnected());
+		const registers = () =>
+			edge.calls.filter((c) => c === "device-register").length;
+		const atStart = registers();
+		await new Promise((r) => setTimeout(r, 300));
+		expect(registers()).toBe(atStart);
+		// A change to what the computer offers goes over the socket, not HTTP.
+		runner.refresh();
+		const socket = hub.current() as FakeSocket;
+		expect(socket.frames().some((f) => f.t === "presence")).toBe(true);
+		expect(registers()).toBe(atStart);
+		// The socket drops (and the hub is unreachable): the heartbeat is back.
+		hub.setRefuse(true);
+		socket.drop(1006);
+		expect(await until(() => registers() > atStart)).toBe(true);
+	});
+});
+
+describe("when the push is missed or the socket is down", () => {
+	it("the poll claims when the hub never connects (HTTP fallback)", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		queuedTurn(edge);
+		const hub = fakeHub({ refuse: true });
+		start(edge, hub, { pollMs: 1_000 });
+		expect(await until(() => edge.deviceQueue.length === 0, 4_000)).toBe(true);
+	});
+
+	it("without a hub configured the poll alone claims, as before", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		queuedTurn(edge);
+		start(edge, null, { pollMs: 1_000 });
+		expect(await until(() => edge.deviceQueue.length === 0, 4_000)).toBe(true);
+	});
+
+	it("reconnects after a drop with backoff and claims what was queued meanwhile", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const runner = start(edge, hub);
+		await until(() => runner.hubConnected());
+		const first = hub.current() as FakeSocket;
+		first.drop(1006);
+		expect(await until(() => !runner.hubConnected())).toBe(true);
+		queuedTurn(edge);
+		expect(await until(() => hub.sockets.length === 2)).toBe(true);
+		// The new connection's first act is a claim: the push sent while down is not needed.
+		expect(await until(() => edge.deviceQueue.length === 0)).toBe(true);
+	});
+
+	it("a pushed-but-unclaimed turn stays queued and a restarted runner claims it", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const first = start(edge, hub);
+		await until(() => first.hubConnected());
+		await first.stop();
+		queuedTurn(edge);
+		expect(edge.deviceQueue).toHaveLength(1);
+		start(edge, fakeHub());
+		expect(await until(() => edge.deviceQueue.length === 0)).toBe(true);
+	});
+
+	it("a revoked computer is refused by the HTTP fallback and the runner says so", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		edge.state.deviceRevoked = true;
+		queuedTurn(edge);
+		const states: string[] = [];
+		start(edge, fakeHub({ refuse: true }), {
+			onState: (state) => states.push(state.status),
+		});
+		expect(await until(() => states.includes("refused"))).toBe(true);
+		expect(edge.deviceQueue).toHaveLength(1);
+	});
+
+	it("ignores an unknown or malformed frame from the hub", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const runner = start(edge, hub);
+		await until(() => runner.hubConnected());
+		const socket = hub.current() as FakeSocket;
+		socket.push({ t: "nonsense" } as never);
+		socket.push("pong");
+		expect(runner.hubConnected()).toBe(true);
+	});
+});

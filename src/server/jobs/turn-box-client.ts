@@ -3,6 +3,11 @@ import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
 import { LatestCoalescer } from "#/domain/latest-coalescer";
+import {
+	DEVICE_INBOX_ACK_PATH,
+	DEVICE_INBOX_PATH,
+	DEVICE_HUB_KEY_PATH,
+} from "#/domain/device-hub-protocol";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import type { TurnFailoverColumn } from "#/domain/model-failover";
 import type { SessionItem } from "#/domain/session-item";
@@ -36,6 +41,7 @@ import {
 	TURN_BOX_TUNNEL_LINK_PATHS,
 	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
 } from "#/domain/turn-box-tunnel";
+import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
 import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
@@ -546,6 +552,8 @@ export class DeviceEdgeClient {
 		version?: string;
 		/** What this computer offers (providers, plan models, folders): no secrets. */
 		capabilities?: DeviceCapabilities;
+		/** The sealing public key (base64url) the transit queue seals to. */
+		publicKey?: string;
 	}) {
 		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
 		await response.body?.cancel().catch(() => undefined);
@@ -556,34 +564,48 @@ export class DeviceEdgeClient {
 	}
 
 	/**
-	 * The server's push: held until a turn is queued for this device or
-	 * `waitMs` passes. True means claim now; it claims nothing itself. An edge
-	 * without the endpoint (404) answers false at once: the poll stands in.
+	 * The edge's public key, for checking a live read's envelope. Fetched over
+	 * the edge's own TLS with the device identity; the caller pins it for the
+	 * life of the process.
 	 */
-	async waitForQueued(waitMs: number, signal?: AbortSignal): Promise<boolean> {
+	async edgeKey(): Promise<string | null> {
 		const response = await (this.options.fetch ?? fetch)(
-			new URL(TURN_BOX_PATHS.deviceWait, this.options.edgeUrl).href,
+			new URL(DEVICE_HUB_KEY_PATH, this.options.edgeUrl).href,
 			{
-				method: "POST",
-				headers: {
-					authorization: `Bearer ${this.options.identity}`,
-					"content-type": "application/json",
-				},
-				body: JSON.stringify({ waitMs }),
-				...(signal ? { signal } : {}),
+				headers: { authorization: `Bearer ${this.options.identity}` },
 			},
 		);
-		if (response.status === 204) return false;
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			return null;
+		}
+		const body = (await response.json().catch(() => null)) as {
+			publicKey?: unknown;
+		} | null;
+		return typeof body?.publicKey === "string" ? body.publicKey : null;
+	}
+
+	/** Sealed messages waiting for this computer (the transit queue). */
+	async inbox(): Promise<InboxRow[]> {
+		const response = await this.call(DEVICE_INBOX_PATH, {});
 		if (response.status === 401 || response.status === 403) {
 			await response.body?.cancel().catch(() => undefined);
 			throw new DeviceNotAuthorized(response.status);
 		}
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => undefined);
-			throw new Error(`Device wait failed (${response.status}).`);
+			throw new Error(`Inbox read failed (${response.status}).`);
 		}
+		const body = (await response.json()) as { messages?: InboxRow[] };
+		return body.messages ?? [];
+	}
+
+	/** Tells the server these messages are stored here: it deletes them. */
+	async ackInbox(ids: string[]): Promise<void> {
+		if (ids.length === 0) return;
+		const response = await this.call(DEVICE_INBOX_ACK_PATH, { ids });
 		await response.body?.cancel().catch(() => undefined);
-		return true;
+		if (!response.ok) throw new Error(`Inbox ack failed (${response.status}).`);
 	}
 
 	/** Claims the oldest turn queued for this device; null when there is none. */
