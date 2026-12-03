@@ -17,7 +17,7 @@ query the owner must run.
 
 - **Reads from other devices:** on by default, with first-read approval on the computer and a read log (confirmed).
 - **Opaque folder ids** on the server instead of paths and names (confirmed).
-- **Existing chats are not migrated.** The owner is the only user today; chats already stored in the account stay as they are (labelled "stored in account") and can be deleted by the owner. Phase 5 shrinks to Move to cloud and Move to computer only (about 6-10 engineer-days instead of 10-16, by estimate).
+- **Existing chats are not migrated.** The owner is the only user today; chats already stored in the account stay as they are (labelled "stored in account") and can be deleted by the owner. Phase 5 shrinks to Move to cloud and Move to computer only.
 - **Diagnostics are required** (the user: "something like Sentry"). See "Diagnostics" below.
 
 ## Diagnostics (proposal, for approval)
@@ -35,7 +35,6 @@ Diagnostics on Cloudflare is its own phase (after the local-first phase-0 spike)
 - **Web target:** the same scrubbed event shape as the desktop (error class, our own top frames, route name without ids, app version, browser and OS family, a random install id), posted to the ingest Worker under the same analytics choice (the cookie banner's "Reject all" sends nothing). React error boundaries report their component stack names only. Source maps per web build go to R2 at deploy (the deploy script already builds with one build id).
 - **Server side (web Worker and edge executor):** unhandled exceptions and failed turns report error class, route and build id only (never message text or user content) from the Workers themselves; no consent step is needed because no user content or identifier leaves the server, but the scrub and allowlist apply the same way.
 - **PostHog:** stays for product analytics; once the new path is live, turn off `capture_exceptions` there to avoid double counting.
-- **Effort (estimate):** one shared ingest and admin page about 5-8 engineer-days, plus about 2-3 days for the web client and Worker hooks and source-map upload in the deploy.
 
 ## Decision this document designs to (not re-argued here)
 
@@ -300,7 +299,7 @@ worker. `src/local-sessions/sqlite.ts` already uses it as an optional reader
 (`packages/desktop/package.json`) **[V]**, whose bundled Node should have it
 **[?: confirm in a 1-day spike, including in a packaged build on all three
 OS]**. Fallback if unavailable or too slow: `better-sqlite3` as a native
-module (cost: electron rebuild per platform and arch, signing; 2-3 days).
+module (cost: electron rebuild per platform and arch, signing).
 Alternatives rejected: JSON/NDJSON files per chat (no atomic multi-row update,
 no index for paging, the very thing that loses threads); IndexedDB in the
 renderer (the renderer crashes on large chats, `crash-recovery.ts` **[V]**).
@@ -389,7 +388,7 @@ up to position N plus the worktree commit at that turn", both local.
 |---|---|---|---|
 | A. None in the app; rely on OS disk encryption (FileVault, BitLocker, LUKS); show one line in Settings and a warning if disk encryption is detected off [I: `fdesetup status` on macOS, `manage-bde` on Windows] | A stolen locked laptop is protected as well as everything else on it | None. A malware process running as the user reads the database either way (it can also ask the keychain) | **Recommended for v1** |
 | B. Field-level: encrypt `item.item`, `message.message` and blobs with a data key wrapped by `safeStorage` (the existing `Cipher` in `store.ts`) | Protects a copied database file (Time Machine, cloud-synced home) | 5-8 days; no SQL text search over items (decrypt in app); a lost or reset keychain makes the history **unreadable**, which is exactly the vanished-thread failure we are avoiding; Linux without a keyring is obfuscation only **[V known-limitations]** | v1.1 as an opt-in "Encrypt chat history" switch, with a recovery key shown once |
-| C. SQLCipher (whole file) | Same protection as B, SQL still works | Native module on 3 OS, rebuild and signing, license check; 6-10 days | Only if B is demanded and a native module is already shipped |
+| C. SQLCipher (whole file) | Same protection as B, SQL still works | Native module on 3 OS, rebuild and signing, license check | Only if B is demanded and a native module is already shipped |
 
 **Size and retention.** Measured anchors **[V from migration comments]**: a
 6,865-item chat is 13 MB of jsonb, and one chat reached 100,000 items; a
@@ -960,21 +959,17 @@ see live traffic in memory, or that a copy never existed in a backup.
 Each phase ships and tests on its own; flags per account
 (`YTIMESY_LOCAL_FIRST` user list, like `YTIMESY_LOCAL_DEVICES`).
 
-| # | Phase | Ships | Effort (engineer-days) | Tests |
-|---|---|---|---|---|
-| 0 | Spike | `node:sqlite` in the packaged Electron on three OS, `kill -9` durability, DeviceHub hibernation cost, sealed box in Workers, bridge latency | 3-5 | Throwaway; the answers settle encryption and transport |
-| 1 | **Local store + dual-write** (flag) | Store package; `LocalTurnSession` writes locally **and** to the server as now; parity checker compares both per chat | 8-12 | Unit tests of schema and paging; fault injection: kill the process at every write boundary of a scripted turn (`device-turn-e2e.test.ts` harness, `HARNESS_DRIVE`), assert store equals what the server holds; corruption injection (truncate WAL) |
-| 2 | **Read path from the store on the computer** | Bridge `chats.*`; the desktop page reads device chats locally; local send path (pairs with `first-word`) | 12-18 | Harness: app with the fake edge **off**, chat still opens and sends; page and delta equality against server reads from phase 1; Playwright on the packaged app |
-| 3 | **Metadata-only server + stop sending content** | `content_home`, neutral label, slim finalize, stale sweeps content-free, ports refused or localized, transit queue (sealed), crew and Y² local, capabilities without paths, `refuse_device_content` | 20-28 | **Canary test**: a unique string in the prompt, in a file the agent reads, in a tool result, in an attachment and in a screenshot name, run through a full device turn (including a helper, a fork and a Y² wake) on PGlite and a fake object store, then scan **every table, every storage prefix, every log line and every analytics payload** for the canary; also lease-recovery fault injection (kill runner mid-turn, server restarts, 45 s sweep) |
-| 4 | **Live fetch for web/phone** | DeviceHub, protocol, consent and approval, offline states, chat-cache exclusion | 15-22 | Protocol tests with a fake device; backpressure and slow-viewer tests; auth tests (wrong user, wrong chat, expired envelope, replay); screenshot checks for the offline card and the no-snap title swap |
-| 5 | **Migration and moves** | Bring-home and purge, Move to cloud upload, Move to computer pull, non-git bundle | 10-16 | Two-phase fault injection (kill between pull and purge, between upload and flip); purge idempotence; canary scan after migration; rollback restore |
-| 6 | Optional account sync | See section 10 | 10-15 if built | Convergence and conflict tests |
+| # | Phase | Ships | Tests |
+|---|---|---|---|
+| 0 | Spike | `node:sqlite` in the packaged Electron on three OS, `kill -9` durability, DeviceHub hibernation cost, sealed box in Workers, bridge latency | Throwaway; the answers settle encryption and transport |
+| 1 | **Local store + dual-write** (flag) | Store package; `LocalTurnSession` writes locally **and** to the server as now; parity checker compares both per chat | Unit tests of schema and paging; fault injection: kill the process at every write boundary of a scripted turn (`device-turn-e2e.test.ts` harness, `HARNESS_DRIVE`), assert store equals what the server holds; corruption injection (truncate WAL) |
+| 2 | **Read path from the store on the computer** | Bridge `chats.*`; the desktop page reads device chats locally; local send path (pairs with `first-word`) | Harness: app with the fake edge **off**, chat still opens and sends; page and delta equality against server reads from phase 1; Playwright on the packaged app |
+| 3 | **Metadata-only server + stop sending content** | `content_home`, neutral label, slim finalize, stale sweeps content-free, ports refused or localized, transit queue (sealed), crew and Y² local, capabilities without paths, `refuse_device_content` | **Canary test**: a unique string in the prompt, in a file the agent reads, in a tool result, in an attachment and in a screenshot name, run through a full device turn (including a helper, a fork and a Y² wake) on PGlite and a fake object store, then scan **every table, every storage prefix, every log line and every analytics payload** for the canary; also lease-recovery fault injection (kill runner mid-turn, server restarts, 45 s sweep) |
+| 4 | **Live fetch for web/phone** | DeviceHub, protocol, consent and approval, offline states, chat-cache exclusion | Protocol tests with a fake device; backpressure and slow-viewer tests; auth tests (wrong user, wrong chat, expired envelope, replay); screenshot checks for the offline card and the no-snap title swap |
+| 5 | **Migration and moves** | Bring-home and purge, Move to cloud upload, Move to computer pull, non-git bundle | Two-phase fault injection (kill between pull and purge, between upload and flip); purge idempotence; canary scan after migration; rollback restore |
+| 6 | Optional account sync | See section 10 | Convergence and conflict tests |
 
-Total without phase 6: roughly **70-100 engineer-days** (about 14-20
-calendar weeks for one engineer). Uncertainty is skewed up: phase 3 is the
-audit-heavy one (every server reader and writer in section 2.3), phase 2
-depends on how the page's data layer is structured, and phase 4 depends on the
-spike. A realistic range is 60 to 130 days.
+Sizing is by order and risk, not by human time: phase 3 is the audit-heavy one (every server reader and writer in section 2.3), phase 2 depends on how the page's data layer is structured, and phase 4 depends on the spike. Each phase is an independent run of agents with its own tests.
 
 **Riskiest assumptions** (each has a cheap early check):
 
