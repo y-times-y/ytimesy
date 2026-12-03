@@ -118,10 +118,12 @@ export type LocalListedChat = {
 
 /**
  * One project's sidebar list with this computer's chats added where the
- * server's list does not have them (the server's list failed, or has not
- * caught up): only chats this computer holds whole and has seen listed under
- * that project. The server's row always wins for a chat both list. The same
- * array comes back when there is nothing to add.
+ * server's list does not have them: only chats this computer holds whole and
+ * has seen listed under that project. The server's row always wins for a chat
+ * both list. The same array comes back when there is nothing to add. The
+ * caller passes the entries only while the server's list cannot be read (an
+ * answered list decides which chats exist: an archived or deleted chat must
+ * not come back from the computer's copy).
  */
 export function withLocalChats<
 	Chat extends { readonly id: string; readonly title: string },
