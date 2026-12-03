@@ -116,6 +116,13 @@ export function parseCreateRequest(body) {
 	};
 }
 
+/** A snapshot request: the template's name, shaped like a workspace id. */
+export function parseSnapshotRequest(body) {
+	const { name } = body ?? {};
+	if (!isWorkspaceId(name)) throw invalid("name must match ^[a-z0-9-]{8,64}$");
+	return { name };
+}
+
 export function parseExecRequest(body) {
 	const { command, cwd, timeoutMs = DEFAULT_EXEC_MS, env = {} } = body ?? {};
 	if (typeof command !== "string" || command.length === 0 || command.includes("\0")) throw invalid("command must be a non-empty string");
@@ -538,6 +545,19 @@ export const tmpCopyInArgs = (id) => [
 	"base64 -d | tar -C /tmp -xf - 2>/dev/null",
 ];
 export const forkCommitArgs = (id, newId, pauseFirst = true) => ["commit", `--pause=${pauseFirst}`, containerName(id), forkImageName(newId)];
+
+/**
+ * Templates: a built workspace (repository checked out, dependencies installed)
+ * kept as a named image on this host. A chat then starts from it with the
+ * usual create (`image`, `checkout`): the checkout script finds the repository
+ * already there and only fetches what changed. Names have the shape of a
+ * workspace id, so the routes treat them alike.
+ */
+export const TEMPLATE_REPOSITORY = "ytimesy-template";
+export const templateImageName = (name) => `${TEMPLATE_REPOSITORY}:${name}`;
+export const templateCommitArgs = (id, name, pauseFirst = true) => ["commit", `--pause=${pauseFirst}`, containerName(id), templateImageName(name)];
+export const templateListArgs = () => ["image", "ls", "--filter", `reference=${TEMPLATE_REPOSITORY}:*`, "--format", "{{.Tag}}\t{{.Size}}\t{{.CreatedAt}}"];
+export const templateRemoveArgs = (name) => ["image", "rm", "--", templateImageName(name)];
 export const listArgs = () => ["ps", "--all", "--filter", `label=${LABEL_ID}`, "--format", `{{.Label "${LABEL_ID}"}}`];
 /** Memory-resident workspaces: running or paused (`docker ps` without --all), unlike listArgs which includes stopped ones. */
 export const residentListArgs = () => ["ps", "--filter", `label=${LABEL_ID}`, "--format", `{{.Label "${LABEL_ID}"}}`];
@@ -885,6 +905,35 @@ export function createWorkspaces({
 		});
 	};
 
+	/** Keeps a workspace as a template image (replacing the one of that name); the workspace itself carries on. */
+	const snapshot = async (id, { name }) => {
+		const source = await inspect(id);
+		if (!source) throw new WorkspaceError(404, "workspace not found");
+		touch(id);
+		await run("docker commit", templateCommitArgs(id, name, !source.paused), { timeoutMs: 30 * 60_000 });
+		return { name, image: templateImageName(name) };
+	};
+
+	const templates = async () => {
+		const result = await docker(templateListArgs(), { timeoutMs: 30_000 });
+		if (result.exitCode !== 0) throw failure("docker image ls", result);
+		return result.stdout
+			.toString()
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => {
+				const [name, size, createdAt] = line.split("\t");
+				return { name, size, createdAt };
+			});
+	};
+
+	const removeTemplate = async (name) => {
+		const result = await docker(templateRemoveArgs(name), { timeoutMs: 120_000 });
+		if (result.exitCode === 0) return { removed: true };
+		if (/no such image/i.test(result.stderr.toString())) return { removed: false };
+		throw failure("docker image rm", result);
+	};
+
 	const remove = async (id) => {
 		const container = await inspect(id);
 		checkpointTargets.delete(id);
@@ -912,6 +961,8 @@ export function createWorkspaces({
 			freeSlots,
 			memoryAvailableMiB: memoryAvailableMiB(),
 			runtime,
+			// The templates this host can start chats from (the edge prefers such a host).
+			templates: (await templates().catch(() => [])).map((template) => template.name),
 		};
 	};
 
@@ -1038,5 +1089,5 @@ export function createWorkspaces({
 		});
 	};
 
-	return { create, exec, read, write, checkpoint, pause, resume, fork, remove, describe, health, reapIdle, checkpointAll, openPty, connectPort };
+	return { create, exec, read, write, checkpoint, pause, resume, fork, snapshot, templates, removeTemplate, remove, describe, health, reapIdle, checkpointAll, openPty, connectPort };
 }

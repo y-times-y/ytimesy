@@ -84,6 +84,8 @@ export type Ec2WorkspaceHealth = {
 	readonly capacity: number;
 	readonly freeSlots: number;
 	readonly runtime: "runsc" | "runc";
+	/** Template images this host holds (a chat can start from one: workspace-host v1.2). */
+	readonly templates?: readonly string[];
 };
 
 export type Ec2WorkspaceCheckout = {
@@ -100,6 +102,8 @@ export type Ec2WorkspaceCreate = {
 	readonly memoryMiB: number;
 	readonly diskMiB: number;
 	readonly image?: string;
+	/** Start from this template (a host that holds it is preferred); without one, from the base image. */
+	readonly template?: string;
 	readonly checkout?: Ec2WorkspaceCheckout;
 };
 
@@ -167,12 +171,15 @@ export function roomiestHost(
 		readonly host: string;
 		readonly health: Ec2WorkspaceHealth | null;
 	}[],
+	/** Only a host that holds this template counts. */
+	template?: string,
 ) {
 	let best: { host: string; freeSlots: number } | null = null;
 	for (const { host, health: seen } of health)
 		if (
 			seen?.ok &&
 			seen.freeSlots > 0 &&
+			(template === undefined || seen.templates?.includes(template)) &&
 			seen.freeSlots > (best?.freeSlots ?? 0)
 		)
 			best = { host, freeSlots: seen.freeSlots };
@@ -227,6 +234,13 @@ export type Ec2WorkspaceMachines = WorkspaceMachines &
 		readonly health: () => Promise<
 			{ host: string; health: Ec2WorkspaceHealth | null }[]
 		>;
+		/** Keeps the workspace as a template image on its own host (replacing one of that name). */
+		readonly snapshotTemplate: (
+			id: WorkspaceId,
+			name: string,
+		) => Promise<{ name: string; host: string }>;
+		/** Removes a template from every host that has it; the hosts it was removed from. */
+		readonly removeTemplate: (name: string) => Promise<{ removedOn: string[] }>;
 	};
 
 export function createEc2WorkspaceMachines(
@@ -340,15 +354,19 @@ export function createEc2WorkspaceMachines(
 		return health.hosts;
 	}
 
-	async function hostForNewWorkspace() {
-		const host = roomiestHost(await hostHealth());
+	async function hostForNewWorkspace(template?: string) {
+		const seen = await hostHealth();
+		// A host holding the template starts from it; with none (not built yet, or its holders full) any host builds from the base image.
+		const holder = template ? roomiestHost(seen, template) : null;
+		if (holder) return { host: holder, fromTemplate: true };
+		const host = roomiestHost(seen);
 		if (!host)
 			throw new Ec2WorkspaceHostError(
 				"create",
 				503,
 				"No EC2 workspace host has a free slot.",
 			);
-		return host;
+		return { host, fromTemplate: false };
 	}
 
 	/** The host holding this id, asking every host when it is not known yet; null when none has it. */
@@ -412,16 +430,27 @@ export function createEc2WorkspaceMachines(
 
 	async function createWorkspace(request: Ec2WorkspaceCreate) {
 		const id = workspaceIdOf(request.id);
+		const { template, ...rest } = request;
 		// Idempotent on the host: a retry of a create lands where the first did.
-		const host = (await locate(id)) ?? (await hostForNewWorkspace());
+		const known = await locate(id);
+		const placed = known
+			? { host: known, fromTemplate: false }
+			: await hostForNewWorkspace(template);
 		await call(
-			host,
+			placed.host,
 			"create",
 			"POST",
 			"/v1/workspaces",
-			{ ...request, id },
+			{
+				...rest,
+				id,
+				...(placed.fromTemplate && template
+					? { image: `ytimesy-template:${template}` }
+					: {}),
+			},
 			BUILD_CALL_MS,
 		);
+		const host = placed.host;
 		hostOf.set(id, host);
 		health = undefined;
 		return WorkspaceId(id);
@@ -584,6 +613,40 @@ export function createEc2WorkspaceMachines(
 		checkpoint: (id, request) =>
 			onHost(id, "checkpoint", "POST", "/checkpoint", request, BUILD_CALL_MS),
 		health: hostHealth,
+		snapshotTemplate: async (id, name) => {
+			await onHost(
+				id,
+				"snapshot",
+				"POST",
+				"/snapshot",
+				{ name },
+				BUILD_CALL_MS,
+			);
+			health = undefined;
+			const host = await locate(id);
+			return { name, host: host ? new URL(host).host : "" };
+		},
+		removeTemplate: async (name) => {
+			const removedOn: string[] = [];
+			await Promise.all(
+				(await currentHosts()).map(async (host) => {
+					try {
+						const answer = await call<{ removed?: boolean }>(
+							host,
+							"removeTemplate",
+							"DELETE",
+							`/v1/templates/${encodeURIComponent(name)}`,
+							undefined,
+						);
+						if (answer.value.removed) removedOn.push(new URL(host).host);
+					} catch {
+						// An unreachable host keeps its copy; the next removal asks again.
+					}
+				}),
+			);
+			health = undefined;
+			return { removedOn: removedOn.sort() };
+		},
 		exec: async (workspaceId, command, timeoutMs): Promise<CommandOutput> => {
 			const limit = Math.min(timeoutMs ?? DEFAULT_CALL_MS, MAX_EXEC_MS);
 			const output = await onHost<{
