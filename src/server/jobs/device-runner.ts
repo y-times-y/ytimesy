@@ -7,6 +7,7 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
+import { TURN_BOX_DEVICE_WAIT_MS } from "#/domain/turn-box-protocol";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
@@ -28,6 +29,7 @@ import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
+	type LocalProgressEvent,
 	type TurnBoxTurnSession,
 } from "./turn-box-client";
 import { TurnDispatcher } from "./turn-dispatcher";
@@ -77,7 +79,14 @@ export type DeviceRunnerOptions = {
 	/** Local chats running at once (default 2). */
 	readonly capacity?: number;
 	readonly pollMs?: number;
+	/**
+	 * How long each held wait for a queued turn lasts (the server's push). 0
+	 * turns the push off: the poll alone claims.
+	 */
+	readonly waitMs?: number;
 	readonly fetch?: typeof fetch;
+	/** Tests: the clock the claim's timestamp is read from. */
+	readonly now?: () => number;
 	readonly env?: NodeJS.ProcessEnv;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
@@ -87,11 +96,49 @@ export type DeviceRunnerOptions = {
 	readonly machines?: WorkspaceMachines;
 	readonly run?: typeof runApiTurn;
 	readonly onState?: (state: DeviceRunnerState) => void;
+	/**
+	 * This computer's turns hand their items to the app's own window as they
+	 * are made, without waiting for the server (the window's copy; the server
+	 * keeps the record).
+	 */
+	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 };
 
 const DEFAULT_POLL_MS = 3_000;
+/** After a push that found a turn, the next wait starts this much later (a full runner must not spin). */
+const WATCH_REARM_MS = 1_000;
+/** While the push answered within this long, the poll only runs every fifth tick (a missed push is still found). */
+const WATCH_FRESH_MS = 30_000;
+
+function sleepUnlessAborted(ms: number, signal: AbortSignal) {
+	return new Promise<void>((resolve) => {
+		if (signal.aborted) return resolve();
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		}
+		signal.addEventListener("abort", done, { once: true });
+	});
+}
 const REGISTER_EVERY_MS = 20_000;
 const SWEEP_EVERY_MS = 60_000;
+
+/**
+ * One log line of the runner's hops before a turn runs: when the app's send
+ * woke the runner, when the claim went out and came back, when the run began.
+ * Epoch ms and the turn id only.
+ */
+function deviceHops(hops: {
+	turn: string;
+	wakeAt: number;
+	claimSentAt: number;
+	claimedAt: number;
+	runAt: number;
+}) {
+	console.log(JSON.stringify({ ytimesy: "device-hops", ...hops }));
+}
 
 /** A turn that could not start here is ended with the reason shown in the chat. */
 async function failBeforeStart(session: TurnBoxTurnSession, message: string) {
@@ -227,6 +274,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		edgeUrl: options.edgeUrl,
 		identity: options.identity,
 		...(options.fetch ? { fetch: options.fetch } : {}),
+		...(options.now ? { now: options.now } : {}),
+		...(options.onLocalProgress
+			? { onLocalProgress: options.onLocalProgress }
+			: {}),
 	});
 	let running = 0;
 	let refused: string | null = null;
@@ -246,12 +297,20 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		report();
 		return true;
 	};
+	// Hop clocks (epoch ms, numbers only) for the first-word timing line, kept
+	// per claimed turn (the dispatcher claims again before a turn's run starts).
+	let lastWakeAt = 0;
+	const claimClocks = new Map<string, { sentAt: number; gotAt: number }>();
 	const dispatcher = new TurnDispatcher({
 		concurrency: options.capacity ?? 2,
 		claim: async () => {
 			if (refused || stopped) return null;
 			try {
-				return await client.claim();
+				const sentAt = Date.now();
+				const session = await client.claim();
+				if (session)
+					claimClocks.set(session.turn.id, { sentAt, gotAt: Date.now() });
+				return session;
 			} catch (error) {
 				if (!refuse(error)) throw error;
 				return null;
@@ -260,6 +319,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		run: async (session) => {
 			running++;
 			report();
+			const clocks = claimClocks.get(session.turn.id);
+			claimClocks.delete(session.turn.id);
+			deviceHops({
+				turn: session.turn.id,
+				wakeAt: lastWakeAt,
+				claimSentAt: clocks?.sentAt ?? 0,
+				claimedAt: clocks?.gotAt ?? 0,
+				runAt: Date.now(),
+			});
 			try {
 				await runDeviceTurn(session, options);
 			} finally {
@@ -296,6 +364,45 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		}
 	};
 	void register();
+	// The push: a held wait that answers the moment a turn is queued for this
+	// computer (a send from the web or a phone), so the claim does not wait
+	// for the next poll. It claims nothing; the claim below is unchanged
+	// (identity, per-turn grant, single use). A missed or failed wait leaves
+	// the poll to find the turn.
+	const watching = new AbortController();
+	let watchAnsweredAt = 0;
+	const watchWaitMs = options.waitMs ?? TURN_BOX_DEVICE_WAIT_MS;
+	const watch = async () => {
+		let failures = 0;
+		while (!stopped) {
+			if (refused) {
+				await sleepUnlessAborted(5_000, watching.signal);
+				continue;
+			}
+			try {
+				const queued = await client.waitForQueued(watchWaitMs, watching.signal);
+				watchAnsweredAt = Date.now();
+				failures = 0;
+				if (queued) {
+					dispatcher.wake();
+					await sleepUnlessAborted(WATCH_REARM_MS, watching.signal);
+				}
+			} catch (error) {
+				if (stopped) return;
+				if (refuse(error)) {
+					await sleepUnlessAborted(5_000, watching.signal);
+					continue;
+				}
+				failures++;
+				await sleepUnlessAborted(
+					Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)),
+					watching.signal,
+				);
+			}
+		}
+	};
+	if (watchWaitMs > 0) void watch();
+	let ticks = 0;
 	// Finished writers' worktrees go while nothing runs here (a turn that
 	// starts later adds its own back).
 	const sweep = () => {
@@ -306,7 +413,16 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		setInterval(() => void register(), REGISTER_EVERY_MS),
 		setInterval(sweep, SWEEP_EVERY_MS),
 		setInterval(
-			() => dispatcher.wake(),
+			() => {
+				ticks++;
+				if (
+					watchWaitMs > 0 &&
+					Date.now() - watchAnsweredAt < WATCH_FRESH_MS &&
+					ticks % 5 !== 0
+				)
+					return;
+				dispatcher.wake();
+			},
 			Math.max(1_000, options.pollMs ?? DEFAULT_POLL_MS),
 		),
 	];
@@ -315,11 +431,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	report();
 	return {
 		/** Claims at once (a send from this app), instead of at the next poll. */
-		wake: () => dispatcher.wake(),
+		wake: () => {
+			lastWakeAt = Date.now();
+			dispatcher.wake();
+		},
 		/** Heartbeats now (a key or folder changed), so the web list is current. */
 		refresh: () => void register(),
 		async stop() {
 			stopped = true;
+			watching.abort();
 			for (const timer of timers) clearInterval(timer);
 			await dispatcher.drain();
 			report();

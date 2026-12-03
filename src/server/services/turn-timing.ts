@@ -54,6 +54,8 @@ export function turnTimingLine(record: TurnTimingRecord): string {
 		ytimesy: "turn-timing",
 		turn: record.turnId,
 		step: record.step,
+		// Epoch ms of the step's start, to line its phases up with other hops' clocks.
+		startedAtMs: Math.round(record.startedAt),
 		...(record.queuedAt !== undefined && Number.isFinite(record.queuedAt)
 			? {
 					queuedMs: Math.max(0, Math.round(record.startedAt - record.queuedAt)),
