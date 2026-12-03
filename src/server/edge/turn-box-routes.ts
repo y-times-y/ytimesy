@@ -32,6 +32,7 @@ import {
 	checkpointRequest,
 	claimRequest,
 	deviceRegisterRequest,
+	deviceWaitRequest,
 	finalizeRequest,
 	historyRequest,
 	portRequest,
@@ -41,6 +42,7 @@ import {
 	TURN_BOX_API_PREFIX,
 	TURN_BOX_CLAIM_RECHECK_MS,
 	TURN_BOX_CLAUDE_MESSAGE_TAIL,
+	TURN_BOX_DEVICE_RECHECK_MS,
 	TURN_BOX_HANDOFF_HISTORY_BYTES,
 	TURN_BOX_MAX_BODY_BYTES,
 	TURN_BOX_MAX_HISTORY_BYTES,
@@ -81,6 +83,8 @@ export interface TurnBoxEdgeOps {
 	): Promise<boolean>;
 	/** Claims the oldest queued turn routed to this user's device, or null. */
 	claimDevice(userId: string, deviceId: string): Promise<ApiTurn | null>;
+	/** Whether a turn waits in this device's queue (read only: nothing is claimed). */
+	deviceHasQueued(userId: string, deviceId: string): Promise<boolean>;
 	/** Registers/heartbeats the box; false when it has been revoked. */
 	register(
 		boxId: string,
@@ -300,7 +304,8 @@ export async function routeTurnBoxEdge(
 	// claims only that user's turns queued for that device.
 	if (
 		path === TURN_BOX_PATHS.deviceClaim ||
-		path === TURN_BOX_PATHS.deviceRegister
+		path === TURN_BOX_PATHS.deviceRegister ||
+		path === TURN_BOX_PATHS.deviceWait
 	) {
 		if (request.method !== "POST") return new Response(null, { status: 405 });
 		const device = await verifyDeviceIdentity(
@@ -328,6 +333,33 @@ export async function routeTurnBoxEdge(
 				))
 					? json({ ok: true })
 					: refuse("forbidden", 403);
+			}
+			if (path === TURN_BOX_PATHS.deviceWait) {
+				// The push: the same identity and device checks as a claim, but it
+				// only reports that a turn waits, so a repeated or replayed wait
+				// changes nothing and needs no nonce.
+				const input = deviceWaitRequest.safeParse(body ?? {});
+				if (!input.success) return refuse("bad-request", 400);
+				if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+					return refuse("forbidden", 403);
+				const waits = Math.floor(
+					(input.data.waitMs ?? 0) / TURN_BOX_DEVICE_RECHECK_MS,
+				);
+				let queued = await deps.ops.deviceHasQueued(
+					device.userId,
+					device.deviceId,
+				);
+				for (let wait = 0; !queued && wait < waits; wait++) {
+					await (deps.sleep ?? sleepFor)(TURN_BOX_DEVICE_RECHECK_MS);
+					if (request.signal?.aborted) break;
+					queued = await deps.ops.deviceHasQueued(
+						device.userId,
+						device.deviceId,
+					);
+				}
+				return queued
+					? json({ queued: true })
+					: new Response(null, { status: 204 });
 			}
 			// Single use, like a box's claim.
 			const nonce = request.headers.get("x-ytimesy-nonce") ?? "";

@@ -538,6 +538,37 @@ export class DeviceEdgeClient {
 		return true;
 	}
 
+	/**
+	 * The server's push: held until a turn is queued for this device or
+	 * `waitMs` passes. True means claim now; it claims nothing itself. An edge
+	 * without the endpoint (404) answers false at once: the poll stands in.
+	 */
+	async waitForQueued(waitMs: number, signal?: AbortSignal): Promise<boolean> {
+		const response = await (this.options.fetch ?? fetch)(
+			new URL(TURN_BOX_PATHS.deviceWait, this.options.edgeUrl).href,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${this.options.identity}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ waitMs }),
+				...(signal ? { signal } : {}),
+			},
+		);
+		if (response.status === 204) return false;
+		if (response.status === 401 || response.status === 403) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new DeviceNotAuthorized(response.status);
+		}
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Device wait failed (${response.status}).`);
+		}
+		await response.body?.cancel().catch(() => undefined);
+		return true;
+	}
+
 	/** Claims the oldest turn queued for this device; null when there is none. */
 	async claim(): Promise<TurnBoxTurnSession | null> {
 		const response = await this.call(

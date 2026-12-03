@@ -27,6 +27,7 @@ it("formats one line of ids, numbers and fixed codes", () => {
 		ytimesy: "turn-timing",
 		turn: "turn-1",
 		step: 1,
+		startedAtMs: 10_500,
 		queuedMs: 500,
 		early: false,
 		earlyReason: "hook-config-unknown",
@@ -40,7 +41,13 @@ it("leaves out what it does not know", () => {
 		JSON.parse(
 			turnTimingLine({ turnId: "t", step: 2, startedAt: 1, phases: {} }),
 		),
-	).toEqual({ ytimesy: "turn-timing", turn: "t", step: 2, phases: {} });
+	).toEqual({
+		ytimesy: "turn-timing",
+		turn: "t",
+		step: 2,
+		startedAtMs: 1,
+		phases: {},
+	});
 });
 
 it("keeps each phase's first mark and the first early decision, and writes once", () => {
