@@ -9,6 +9,12 @@ Marks used below: **[V]** verified by reading the code named next to it;
 **[I]** inferred or proposed, not run; **[?]** unknown, needs a spike or a
 query the owner must run.
 
+## Owner decisions since the first draft (2026-12-02, from the user)
+
+- **Encryption is in v1 and on by default.** It is not deferred (the draft recommended deferring field encryption to v1.1). Phase 1 grows accordingly; the key comes from the OS keychain, read once per launch and held in memory, so there is no repeated Keychain prompt (the user objected to those earlier). Open sub-question: field-level encryption versus a full-database cipher (native module cost), and how local search works over encrypted content.
+- **A computer that is off: the web and phone do not show its chats at all.** No neutral-label rows for an offline computer; they appear when the computer is on. Consequence to confirm: the 7-day transit queue is mostly unnecessary (a send needs an online computer), so its TTL can be minutes.
+- **Usage telemetry stays** (counts, durations, outcomes, no content). Two things are named differently and must stay apart: analytics telemetry (under the person's analytics choice) and usage accounting for the allowances (whether local turns count is still undecided).
+
 ## Decision this document designs to (not re-argued here)
 
 For a chat that runs on a computer (`agent_session.execution_place='device'`):
