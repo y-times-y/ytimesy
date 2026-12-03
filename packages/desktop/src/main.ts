@@ -52,6 +52,7 @@ import { confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
+	devHideWindow,
 	devMockKeychain,
 	devSessionCookie,
 } from "./dev-hooks.ts";
@@ -162,6 +163,7 @@ function openDeepLink(link: string) {
 }
 
 function focus(window: BrowserWindow) {
+	if (hiddenRun()) return;
 	if (window.isMinimized()) window.restore();
 	window.show();
 	window.focus();
@@ -631,7 +633,13 @@ async function maybeFirstRun(window: BrowserWindow) {
 	setPreferences({ firstRunDone: true });
 }
 
+/** YTIMESY_DEV_HIDE_WINDOW=1 (never in a packaged build): no window is shown and nothing takes focus. */
+function hiddenRun() {
+	return devHideWindow({ packaged: app.isPackaged, env: process.env });
+}
+
 function createWindow(target = APP_ORIGIN, show = true) {
+	if (hiddenRun()) show = false;
 	const saved = readWindowState(app.getPath("userData"));
 	const placed = visibleOn(
 		saved,
@@ -1306,6 +1314,7 @@ function refreshChrome() {
 let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 
 void app.whenReady().then(async () => {
+	if (hiddenRun()) app.dock?.hide();
 	// A monitor unplugged or rescaled: every window stays reachable.
 	const recheck = () => {
 		for (const window of BrowserWindow.getAllWindows())
@@ -1363,7 +1372,9 @@ void app.whenReady().then(async () => {
 		reportFailure: (error) =>
 			reporter.record("desktop-runner", {
 				type: "runner-failed",
-				...(error === undefined ? { errorClass: "TurnFailedError" } : { error }),
+				...(error === undefined
+					? { errorClass: "TurnFailedError" }
+					: { error }),
 			}),
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),

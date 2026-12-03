@@ -228,7 +228,11 @@ export class DeviceHubClient {
 	private async session(): Promise<number | null> {
 		const url = new URL(DEVICE_HUB_CONNECT_PATH, this.options.edgeUrl).href;
 		const factory = this.options.socket ?? runtimeHubSocket;
-		const socket = await factory(url, this.options.identity, this.controller.signal);
+		const socket = await factory(
+			url,
+			this.options.identity,
+			this.controller.signal,
+		);
 		this.connects++;
 		const pingMs = this.options.pingMs ?? HUB_PING_MS;
 		const livenessMs = this.options.livenessMs ?? HUB_LIVENESS_MS;
@@ -280,12 +284,9 @@ export class DeviceHubClient {
 				}, pingMs),
 			);
 			timers.push(
-				setInterval(
-					() => {
-						if (!ended) this.sendPresence();
-					},
-					this.options.presenceMs ?? HUB_PRESENCE_MS,
-				),
+				setInterval(() => {
+					if (!ended) this.sendPresence();
+				}, this.options.presenceMs ?? HUB_PRESENCE_MS),
 			);
 			try {
 				socket.send(JSON.stringify(this.options.hello()));

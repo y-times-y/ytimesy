@@ -48,11 +48,7 @@ export type DeviceHubRouteDeps = {
 	ops: {
 		deviceActive(userId: string, deviceId: string): Promise<boolean>;
 		inboxList(userId: string, deviceId: string): Promise<InboxRow[]>;
-		inboxAck(
-			userId: string,
-			deviceId: string,
-			ids: string[],
-		): Promise<number>;
+		inboxAck(userId: string, deviceId: string, ids: string[]): Promise<number>;
 	};
 	now?: () => number;
 };
@@ -101,7 +97,8 @@ export async function routeDeviceHub(
 		// Revocation is checked here on every connect, and again at each presence write.
 		if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
 			return refuse("forbidden", 403);
-		if (path === DEVICE_HUB_KEY_PATH) return json({ publicKey: deps.publicKey });
+		if (path === DEVICE_HUB_KEY_PATH)
+			return json({ publicKey: deps.publicKey });
 		if (path === DEVICE_INBOX_PATH) {
 			if (!deps.localFirst(device.userId)) return json({ messages: [] });
 			return json({

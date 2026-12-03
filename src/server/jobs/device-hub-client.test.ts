@@ -103,7 +103,9 @@ describe("the computer's liveness watchdog", () => {
 		await new Promise((r) => setTimeout(r, 200));
 		expect(t.client.connected).toBe(true);
 		expect(t.sockets).toHaveLength(1);
-		expect(t.sockets[0]?.sent.filter((s) => s === "ping").length).toBeGreaterThan(3);
+		expect(
+			t.sockets[0]?.sent.filter((s) => s === "ping").length,
+		).toBeGreaterThan(3);
 		expect(t.sockets[0]?.sent[0]).toContain('"t":"hello"');
 		expect(t.client.livenessFailures).toBe(0);
 	});
@@ -125,7 +127,10 @@ describe("the computer's liveness watchdog", () => {
 		t.client.start();
 		await until(() => t.client.connected);
 		const socket = t.sockets[0] as Socket;
-		const beat = setInterval(() => socket.push(JSON.stringify({ t: "wake", why: "settings" })), 30);
+		const beat = setInterval(
+			() => socket.push(JSON.stringify({ t: "wake", why: "settings" })),
+			30,
+		);
 		await new Promise((r) => setTimeout(r, 400));
 		clearInterval(beat);
 		expect(t.client.livenessFailures).toBe(0);
@@ -163,7 +168,9 @@ describe("reconnect with backoff", () => {
 		t.client.start();
 		await until(() => t.client.connected, 5_000);
 		expect(t.opens).toHaveLength(7);
-		const gaps = t.opens.slice(1).map((at, index) => at - (t.opens[index] ?? 0));
+		const gaps = t.opens
+			.slice(1)
+			.map((at, index) => at - (t.opens[index] ?? 0));
 		// Ceilings 40, 80, 80, 80...: with random 1 the delay is the ceiling.
 		expect(gaps[0] ?? 0).toBeGreaterThanOrEqual(30);
 		expect(Math.max(...gaps)).toBeLessThan(250);
@@ -174,7 +181,9 @@ describe("reconnect with backoff", () => {
 		const t = make({ failOpens: 3, random: () => 0 });
 		t.client.start();
 		await until(() => t.client.connected, 3_000);
-		const gaps = t.opens.slice(1).map((at, index) => at - (t.opens[index] ?? 0));
+		const gaps = t.opens
+			.slice(1)
+			.map((at, index) => at - (t.opens[index] ?? 0));
 		for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(10);
 	});
 

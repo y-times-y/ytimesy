@@ -24,9 +24,7 @@ afterAll(async () => {
 });
 
 const devices: FakeDevice[] = [];
-async function device(
-	input: Parameters<HubHarness["connectDevice"]>[0] = {},
-) {
+async function device(input: Parameters<HubHarness["connectDevice"]>[0] = {}) {
 	const next = await harness.connectDevice(input);
 	devices.push(next);
 	return next;
@@ -234,7 +232,8 @@ describe("a live read", () => {
 		const response = await harness.read({ op: "page", args: { turns: 4 } });
 		expect(response.status).toBe(200);
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines).toEqual([
 			{ t: "result", data: { echoed: { turns: 4 } } },
 			{ t: "end" },
@@ -257,7 +256,10 @@ describe("a live read", () => {
 		serveWith(d, () => [`{"t":"result","data":1}\n`]);
 		await d.waitFor(() => harness.state.presence.length === 1);
 		// Expired: signed in the past.
-		const expired = await harness.read({ op: "page", now: Date.now() - 120_000 });
+		const expired = await harness.read({
+			op: "page",
+			now: Date.now() - 120_000,
+		});
 		expect(expired.status).toBe(401);
 		// Replay: the very same envelope twice.
 		const first = await harness.read({ op: "page" });
@@ -286,7 +288,10 @@ describe("a live read", () => {
 		});
 		expect(bare.status).toBe(401);
 		// Another key's envelope.
-		const forgedKey = await harness.read({ op: "page", envelope: "ytrq1.e30.AAAA" });
+		const forgedKey = await harness.read({
+			op: "page",
+			envelope: "ytrq1.e30.AAAA",
+		});
 		expect(forgedKey.status).toBe(401);
 	});
 
@@ -320,7 +325,8 @@ describe("a live read", () => {
 		await d.waitFor(() => harness.state.presence.length === 1);
 		const response = await harness.read({ op: "subscribe", args: { rev: 0 } });
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines[0]).toEqual({ t: "delta", data: 1 });
 		expect(lines.at(-1)).toEqual({ t: "error", code: "device-disconnected" });
 	});
@@ -333,7 +339,8 @@ describe("a live read", () => {
 		await d.waitFor(() => harness.state.presence.length === 1);
 		const response = await harness.read({ op: "page" });
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines).toEqual([{ t: "error", code: "slow-computer" }]);
 		await d.waitForFrame("cancel");
 	});
@@ -349,14 +356,19 @@ describe("a live read", () => {
 			if (frame.t !== "req") return;
 			d.send({ t: "hold", reqId: frame.reqId, ms: 3_000 });
 			setTimeout(() => {
-				d.send({ t: "chunk", reqId: frame.reqId, data: `{"t":"result","data":"late"}\n` });
+				d.send({
+					t: "chunk",
+					reqId: frame.reqId,
+					data: `{"t":"result","data":"late"}\n`,
+				});
 				d.send({ t: "end", reqId: frame.reqId });
 			}, 1_200);
 		});
 		await d.waitFor(() => harness.state.presence.length === 1);
 		const response = await harness.read({ op: "page" });
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines).toEqual([{ t: "result", data: "late" }, { t: "end" }]);
 	});
 
@@ -368,12 +380,14 @@ describe("a live read", () => {
 			const text = data.toString();
 			if (text === "pong") return;
 			const frame = JSON.parse(text);
-			if (frame.t === "req") d.send({ t: "err", reqId: frame.reqId, code: "denied" });
+			if (frame.t === "req")
+				d.send({ t: "err", reqId: frame.reqId, code: "denied" });
 		});
 		await d.waitFor(() => harness.state.presence.length === 1);
 		const response = await harness.read({ op: "page" });
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines).toEqual([{ t: "error", code: "denied" }]);
 	});
 
@@ -462,7 +476,8 @@ describe("a live read", () => {
 		await d.waitFor(() => harness.state.presence.length === 1);
 		const response = await harness.read({ op: "page" });
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
 		expect(lines).toEqual([{ t: "error", code: "too-large" }]);
 	});
 
@@ -490,11 +505,9 @@ describe("a live read", () => {
 		await new Promise((resolve) => setTimeout(resolve, 12_000));
 		const response = await harness.read({ op: "page" });
 		const lines = [];
-		for await (const line of readLines(response.body as never)) lines.push(line);
-		expect(lines).toEqual([
-			{ t: "result", data: "after-wake" },
-			{ t: "end" },
-		]);
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
+		expect(lines).toEqual([{ t: "result", data: "after-wake" }, { t: "end" }]);
 		d.send("ping");
 		await d.waitFor(() => d.pongs.length === 1);
 		expect(CHAT).toBeTruthy();

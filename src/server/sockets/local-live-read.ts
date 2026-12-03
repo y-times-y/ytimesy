@@ -41,7 +41,10 @@ export const localLiveDefaults: LocalLiveHandlerDeps = {
 };
 
 const refuse = (status: number, error: string) =>
-	Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
+	Response.json(
+		{ error },
+		{ status, headers: { "cache-control": "no-store" } },
+	);
 
 /** The viewing session's opaque id: a hash, so the computer's approval list never holds a session token. */
 async function viewerId(sessionId: string) {
@@ -61,7 +64,9 @@ export async function handleLocalLiveRead(
 	const path = new URL(request.url).pathname;
 	if (path !== LIVE_READ_PATH && path !== LIVE_SEND_PATH) return null;
 	if (request.method !== "POST") return new Response(null, { status: 405 });
-	if (!socketOriginAllowed(request.headers.get("origin"), deps.trustedOrigins()))
+	if (
+		!socketOriginAllowed(request.headers.get("origin"), deps.trustedOrigins())
+	)
 		return refuse(403, "origin");
 	const session = await deps.session(request.headers);
 	if (!session) return refuse(401, "sign-in");

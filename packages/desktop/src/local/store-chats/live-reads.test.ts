@@ -1,0 +1,184 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { storeLiveReadHandler } from "./live-reads.ts";
+import { ChatStore } from "./store.ts";
+
+/**
+ * A live read answered from the real encrypted local store (the phase-1 read
+ * APIs): paging by turns, deltas by revision, a subscription that sees new
+ * items, details, canvases, blobs and titles.
+ */
+let dir: string;
+let store: ChatStore;
+beforeEach(() => {
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-livereads-"));
+	store = ChatStore.open(dir, crypto.randomBytes(32));
+});
+afterEach(() => {
+	store.close();
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const user = (id: string, text: string) =>
+	({ kind: "userMessage", id, text }) as unknown as SessionItem;
+const agent = (id: string, text: string) =>
+	({ kind: "agentMessage", id, text }) as unknown as SessionItem;
+
+/** `turns` turns of one user message and one answer each. */
+function seed(chat: string, turns: number) {
+	const items: SessionItem[] = [];
+	for (let turn = 1; turn <= turns; turn++) {
+		items.push(user(`u${turn}`, `question ${turn} SECRET`));
+		items.push(agent(`a${turn}`, `answer ${turn}`));
+	}
+	store.receiveTurn({
+		chatId: chat,
+		turnId: "t1",
+		epoch: "e1",
+		fromId: "u1",
+		items,
+		messages: [{ role: "user", content: "x" }],
+		messagesFrom: 0,
+	});
+	store.finalizeTurn({
+		chatId: chat,
+		turnId: "t1",
+		state: "completed",
+		fromId: "u1",
+		items,
+	});
+}
+
+describe("the store as a live read source", () => {
+	it("knows which chats it holds", () => {
+		seed("c1", 2);
+		const handler = storeLiveReadHandler(store);
+		expect(handler.has("c1")).toBe(true);
+		expect(handler.has("someone-elses")).toBe(false);
+	});
+
+	it("pages the latest turns, then the page before with its anchor", async () => {
+		seed("c1", 10);
+		const handler = storeLiveReadHandler(store);
+		const latest = (await handler.page("c1", { turns: 4 })) as {
+			items: { item: { id: string }; position: number }[];
+			hasOlderItems: boolean;
+			itemsRev: number;
+		};
+		expect(latest.items.map((entry) => entry.item.id)).toEqual([
+			"u7",
+			"a7",
+			"u8",
+			"a8",
+			"u9",
+			"a9",
+			"u10",
+			"a10",
+		]);
+		expect(latest.hasOlderItems).toBe(true);
+		const older = (await handler.page("c1", {
+			turns: 4,
+			beforeId: "u7",
+		})) as typeof latest;
+		expect(older.items.map((entry) => entry.item.id)).toEqual([
+			"u3",
+			"a3",
+			"u4",
+			"a4",
+			"u5",
+			"a5",
+			"u6",
+			"a6",
+		]);
+		// An anchor the chat no longer holds: the viewer reads again.
+		const gone = (await handler.page("c1", { beforeId: "nope" })) as {
+			restart?: boolean;
+		};
+		expect(gone.restart).toBe(true);
+	});
+
+	it("answers since(rev) with only the newer items and the chat's revision", async () => {
+		seed("c1", 3);
+		const handler = storeLiveReadHandler(store);
+		const all = (await handler.since("c1", 0)) as {
+			items: unknown[];
+			itemsRev: number;
+			state: string;
+		};
+		expect(all.items).toHaveLength(6);
+		expect(all.state).toBe("idle");
+		const none = (await handler.since("c1", all.itemsRev)) as {
+			items: unknown[];
+		};
+		expect(none.items).toEqual([]);
+	});
+
+	it("a subscription emits what arrives while it is open and stops when aborted", async () => {
+		seed("c1", 1);
+		const handler = storeLiveReadHandler(store, { pollMs: 20 });
+		const rev = store.chats()[0]?.itemsRev ?? 0;
+		const seen: { items: { item: { id: string } }[] }[] = [];
+		const abort = new AbortController();
+		const running = handler.subscribe(
+			"c1",
+			rev,
+			async (delta) => {
+				seen.push(delta as never);
+			},
+			abort.signal,
+		);
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		expect(seen).toEqual([]);
+		store.receiveTurn({
+			chatId: "c1",
+			turnId: "t2",
+			epoch: "e1",
+			fromId: "u2",
+			items: [user("u2", "next SECRET")],
+			messages: [{ role: "user", content: "y" }],
+			messagesFrom: 1,
+		});
+		for (let index = 0; index < 100 && seen.length === 0; index++)
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(seen[0]?.items.map((entry) => entry.item.id)).toContain("u2");
+		abort.abort();
+		await running;
+	});
+
+	it("reads one item in full, a canvas, a blob (with a range) and titles", async () => {
+		seed("c1", 2);
+		store.putCanvas("c1", "cv1", 1, { html: "<p>canvas</p>" });
+		const hash = store.putBlob(new Uint8Array([1, 2, 3, 4, 5, 6]), "image/png");
+		const handler = storeLiveReadHandler(store, {
+			titleOf: (id) => (id === "c1" ? "Fix the login bug" : null),
+			files: async (_chat, filePath) => ({ listing: filePath ?? "all" }),
+		});
+		expect(
+			(await handler.detail("c1", "a2")) as { item: { text: string } },
+		).toMatchObject({
+			item: { text: "answer 2" },
+		});
+		expect(await handler.detail("c1", "missing")).toBeNull();
+		expect(await handler.canvas("c1", "cv1")).toEqual({
+			html: "<p>canvas</p>",
+		});
+		expect(await handler.canvas("c1", "other")).toBeNull();
+		expect(Array.from((await handler.blob("c1", hash, {})) ?? [])).toEqual([
+			1, 2, 3, 4, 5, 6,
+		]);
+		expect(
+			Array.from((await handler.blob("c1", hash, { from: 2, to: 4 })) ?? []),
+		).toEqual([3, 4]);
+		expect(await handler.blob("c1", "f".repeat(64), {})).toBeNull();
+		expect(await handler.titles(["c1", "c2"])).toEqual({
+			c1: "Fix the login bug",
+		});
+		expect(await handler.files("c1", "src")).toEqual({ listing: "src" });
+		expect(await storeLiveReadHandler(store).files("c1", undefined)).toBeNull();
+		expect(await storeLiveReadHandler(store).titles(["c1"])).toEqual({});
+	});
+});

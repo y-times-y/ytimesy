@@ -1,3 +1,4 @@
+import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
@@ -6,9 +7,13 @@ import {
 	localConnectionId,
 	parseLocalRevision,
 } from "#/domain/local-route";
+import {
+	fromBase64Url,
+	openSealed,
+	type SealingKey,
+	sealedContext,
+} from "#/domain/sealed-box";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
-import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
-import { openSealed, sealedContext, type SealingKey, fromBase64Url } from "#/domain/sealed-box";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
@@ -18,11 +23,8 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
-import {
-	DeviceHubClient,
-	type HubSocketFactory,
-} from "./device-hub-client";
-import { LiveReadService, type LiveReadOptions } from "./device-live-reads";
+import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
+import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
 import {
 	type DeviceModelLogins,
 	deviceSecretMemory,
@@ -440,7 +442,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const offering = () => ({
 		running,
 		...(options.capabilities ? { capabilities: options.capabilities() } : {}),
-		...(options.hub?.publicKey?.() ? { publicKey: options.hub.publicKey() } : {}),
+		...(options.hub?.publicKey?.()
+			? { publicKey: options.hub.publicKey() }
+			: {}),
 	});
 	const pullInbox = async () => {
 		const inbox = options.hub?.inbox;

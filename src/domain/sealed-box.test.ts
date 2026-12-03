@@ -101,12 +101,10 @@ describe("sealed box", () => {
 		const recipient = await realPair();
 		const ephemeral = await realPair();
 		const plaintext = Buffer.from("a message sent from a phone");
-		const web = await sealToPublicKey(
-			recipient.x,
-			plaintext,
-			CONTEXT,
-			{ ephemeral, nonce: NONCE },
-		);
+		const web = await sealToPublicKey(recipient.x, plaintext, CONTEXT, {
+			ephemeral,
+			nonce: NONCE,
+		});
 		const reference = referenceSeal(
 			Buffer.from(recipient.x, "base64url"),
 			plaintext,
@@ -118,9 +116,9 @@ describe("sealed box", () => {
 		expect(
 			Buffer.from(await openSealed(recipient, reference, CONTEXT)).toString(),
 		).toBe(plaintext.toString());
-		expect(Buffer.from(await openSealed(recipient, web, CONTEXT)).toString()).toBe(
-			plaintext.toString(),
-		);
+		expect(
+			Buffer.from(await openSealed(recipient, web, CONTEXT)).toString(),
+		).toBe(plaintext.toString());
 	});
 
 	it("pins a vector: fixed keys and nonce always give the same bytes, and the recipient opens it", async () => {

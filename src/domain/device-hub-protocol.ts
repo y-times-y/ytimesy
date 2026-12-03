@@ -151,7 +151,10 @@ export const hubToDevice = z.discriminatedUnion("t", [
 	}),
 	z.object({ t: z.literal("cancel"), reqId: z.string() }),
 	/** Something waits for this computer: claim a turn, or fetch the sealed inbox. */
-	z.object({ t: z.literal("wake"), why: z.enum(["turn", "inbox", "settings"]) }),
+	z.object({
+		t: z.literal("wake"),
+		why: z.enum(["turn", "inbox", "settings"]),
+	}),
 	z.object({ t: z.literal("bye"), why: z.string().max(64) }),
 ]);
 export type HubToDevice = z.infer<typeof hubToDevice>;

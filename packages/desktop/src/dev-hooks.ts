@@ -35,6 +35,16 @@ export function devMockKeychain(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * Run with no visible window and no focus theft (proof scripts, driven runs):
+ * windows are created hidden, never shown or focused, and the macOS dock icon
+ * is hidden. Never in an installed build.
+ */
+export function devHideWindow(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_HIDE_WINDOW === "1";
+}
+
+/**
  * Answer the native "push / send / pair" confirmations without a dialog (a
  * driven run has no one to click it). Never in an installed build.
  */
