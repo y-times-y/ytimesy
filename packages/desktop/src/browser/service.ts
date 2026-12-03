@@ -58,6 +58,8 @@ type Chat = {
 	abort: AbortController | null;
 	/** Calls run one at a time per chat. */
 	queue: Promise<unknown>;
+	/** The last time the agent or the panel used the page (epoch ms). */
+	lastUsed: number;
 };
 
 const ACTIONS = new Set(["open", "click", "type", "key", "page"]);
@@ -84,6 +86,7 @@ export function createBrowserService(
 				userControl: false,
 				abort: null,
 				queue: Promise.resolve(),
+				lastUsed: Date.now(),
 			};
 			chats.set(id, value);
 		}
@@ -189,6 +192,7 @@ export function createBrowserService(
 			if (state.actions > BROWSER_LIMITS.actionsPerTurn)
 				return fail("This turn made too many browser actions. Finish with what you have.");
 		}
+		state.lastUsed = Date.now();
 		const first = state.page === null;
 		if (!state.page) state.page = host.createPage(chatId);
 		if (first) host.wantPanel(chatId);
@@ -284,6 +288,22 @@ export function createBrowserService(
 		/** Checks an address the user typed in the panel with the same policy. */
 		checkAddress: allowedAddress,
 		hasPage: (chatId: string) => Boolean(chats.get(chatId)?.page),
+		/** The panel is looking at the page (or the user used it): not idle. */
+		touch(chatId: string) {
+			const state = chats.get(chatId);
+			if (state) state.lastUsed = Date.now();
+		},
+		/** Pages no turn runs on and no one used for `ms`: the app frees their memory. */
+		idleChats(ms: number, now = Date.now()) {
+			return [...chats.entries()]
+				.filter(
+					([, state]) =>
+						state.page !== null &&
+						state.turnId === null &&
+						now - state.lastUsed >= ms,
+				)
+				.map(([id]) => id);
+		},
 		/** Test and shutdown helper. */
 		chatIds: () => [...chats.keys()],
 	};

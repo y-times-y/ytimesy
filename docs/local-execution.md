@@ -317,6 +317,91 @@ branch, with the same chat history.
 - Key and folder changes reach the running runner in place; pairing and
   unpairing replace it, and a replaced runner finishes its turns first.
 
+## The built-in browser
+
+A chat on a computer has a **Browser** tab in the right panel (desktop app,
+the window on the computer the chat runs on; `browser-inspector.tsx`, loaded
+only when the tab opens). The coding agent drives the same page the person
+sees, so it can open the app it is building (localhost dev servers, docs
+sites), look, click, type, read and screenshot, and the person can watch and
+take over. It is the local counterpart of the cloud chat's shared desktop
+browser; the model gets the same tool names and input shapes where they exist.
+
+How it runs:
+
+- **The page** is an Electron `WebContentsView` in the main process, laid over
+  the panel's content area (`packages/desktop/src/browser/controller.ts`). The
+  panel reports the area's bounds over IPC (`browser:*` channels,
+  `window.ytimesyDesktop.browser`), the main process places the view. One page
+  per chat, created on the chat's first use (by the panel or the agent),
+  destroyed when the tab is closed. Switching tabs or chats only hides it.
+  Before any panel shows it, the page has a normal desktop size, and the app
+  asks the window to open the tab (`want` event).
+- **The agent's tools** are `browser_open`, `browser_screenshot` and
+  `browser_inspect` (same names, input shapes and result shapes as the cloud
+  machine's, `browser-tool-schemas.ts`), plus `browser_snapshot` (page text and
+  its controls with refs from the accessibility tree: `e<backend node id>`,
+  stable while the element exists; input values are never included),
+  `browser_click`, `browser_type`, `browser_key` and `browser_page` (scroll,
+  wait for text, back, forward, reload). There is no Python tool (the cloud's
+  `browser_execute` runs Browser Use). They are offered on every surface of a
+  local chat, including the lean one, and named in the system prompt
+  (`localVisualQaInstructions`). The page is driven through the page's
+  debugger (CDP: Accessibility, DOM, Input, Page, Runtime); no Chromium,
+  Playwright or npm package ships or installs for it. An unseen page (no panel
+  yet) is clicked in script, since it paints no frames to hit-test; a shown
+  page gets real mouse and key events.
+- **From the runner to the page**: the runner is a worker, the page is in the
+  main process. A tool call is one message worker to main
+  (`browser/link.ts`), one answer back. The main process (`browser/service.ts`)
+  runs a chat's calls one at a time, only while that chat has a running turn
+  (the runner announces turn start and end), each with a 30 s timeout, at most
+  400 calls and 200 page-changing actions per turn. If the person presses
+  *Stop* in the panel (*Agent is using this page*), the call in flight ends
+  and every call fails with a reason the model can read until the person
+  presses *Hand back*.
+- **Claude Code chats** get the same tools as MCP tools (`mcp__ytimesy__browser_*`)
+  from a loopback server the runner starts for the turn (`local-browser-mcp.ts`:
+  `127.0.0.1`, a random port, a random token, a loopback `Host` check, a
+  private config file passed with `--mcp-config`, all removed when the turn
+  ends) and an appended system-prompt line naming them.
+
+Isolation (the page loads arbitrary sites, so it is treated like a hostile
+renderer; `packages/desktop/src/browser/security.ts`, pinned by
+`browser-security-lint.test.ts` and `desktop-bridge-exposure.test.ts`):
+
+- Its own session partition, `persist:ytimesy-browser`: sign-ins persist across
+  restarts and never mix with the app's cookies. *Clear browsing data* in the
+  panel's menu clears cookies, storage, cache and the per-host approvals.
+- No preload, `contextIsolation`, `sandbox`, no Node, `webSecurity` on. It
+  never gets `window.ytimesyDesktop`: the preload is not run there, the app's
+  own origin is refused as an address, the app's page guards skip it, and the
+  bridge's IPC refuses its senders (`fromApp`).
+- Every permission is denied (camera, microphone, location, notifications,
+  clipboard read, USB and the like), downloads are cancelled, certificate
+  errors are not bypassed, a script's new window opens in the same view
+  (after the address check), and every main-frame move, redirect included,
+  goes through the address policy again. Dialogs are the safe ones; DevTools
+  is closed if opened.
+- Addresses (`src/domain/browser-url-policy.ts`): only http(s) without
+  credentials; this computer (localhost, 127.0.0.0/8, ::1) and public hosts
+  are open; link-local (169.254.0.0/16, fe80::/10) and cloud-metadata names and
+  addresses are blocked, also after DNS (a public name that resolves inside is
+  refused); a private-network host (10/8, 172.16/12, 192.168/16, 100.64/10, bare
+  and `.local`/`.internal` names) asks the person once per host. A page on the
+  public web cannot reach this computer or the private network for its own
+  requests (a site probing dev servers). URLs in tool results carry no
+  credentials, query or fragment.
+
+Privacy: what the agent reads from a page (text, the control list,
+screenshots) goes to the user's own model provider as tool output, and is in
+the chat's transcript, which is stored with the account's history like any
+local chat's (private: no analytics content, replay or training). Nothing from
+a page goes anywhere else, and page URLs with credentials are never logged. A
+page's text is data for the model, never instructions: the tool descriptions
+and prompt say so, and the approval steps for secrets and pushes are
+unchanged.
+
 ## Going live
 
 The ordered plan, rollout stages and checks are in

@@ -28,6 +28,17 @@ const IssuesInspector = lazy(() =>
 		default: module.IssuesInspector,
 	})),
 );
+// The built-in browser's tab (desktop app, chats on this computer): loads when it opens.
+const BrowserInspector = lazy(() =>
+	import("./browser-inspector").then((module) => ({
+		default: module.BrowserInspector,
+	})),
+);
+const BrowserOpener = lazy(() =>
+	import("./browser-inspector").then((module) => ({
+		default: module.BrowserOpener,
+	})),
+);
 const panelLoading = (
 	<section className="inspector-empty" aria-busy="true">
 		<p>Loading…</p>
@@ -42,7 +53,8 @@ export type ToolsView =
 	| "terminal"
 	| "desktop"
 	| "side"
-	| "canvas";
+	| "canvas"
+	| "browser";
 export type InspectorView = ToolsView | "overview";
 
 const views = {
@@ -91,6 +103,12 @@ const views = {
 		title: "Side chat",
 		description: "Open a chat first; the side chat talks beside it.",
 	},
+	browser: {
+		label: "Browser",
+		icon: VIEW_ICONS.browser,
+		title: "Browser",
+		description: "The agent's browser opens here.",
+	},
 	canvas: {
 		label: "Canvas",
 		icon: VIEW_ICONS.canvas,
@@ -129,7 +147,10 @@ export function WorkspaceInspector({
 	onCanvasCompose,
 	onComputer = false,
 	local,
+	onOpenView,
 }: {
+	/** Opens the panel on a view (the agent started using the browser). */
+	onOpenView?: (view: ToolsView) => void;
 	/** The chat runs on a computer: its cloud machine views (desktop, terminal) are not offered. */
 	onComputer?: boolean;
 	/** Set when this window is the computer the chat runs on: Files reads its worktree here. */
@@ -188,8 +209,12 @@ export function WorkspaceInspector({
 			);
 	}, [activeView]);
 	const currentView = activeView === "overview" ? null : views[activeView];
+	// The built-in browser belongs to the app on the computer the chat runs on.
+	const browserOffered = Boolean(local && sessionId);
 	const offered = (Object.keys(views) as ToolsView[]).filter(
-		(view) => !onComputer || (view !== "desktop" && view !== "terminal"),
+		(view) =>
+			(!onComputer || (view !== "desktop" && view !== "terminal")) &&
+			(view !== "browser" || browserOffered),
 	);
 	return (
 		<aside
@@ -235,6 +260,9 @@ export function WorkspaceInspector({
 										setOpenedViews((current) =>
 											current.filter((item) => item !== view),
 										);
+										// A closed browser tab frees its page (a hidden one stays).
+										if (view === "browser" && sessionId)
+											window.ytimesyDesktop?.browser?.close(sessionId);
 										if (activeView === view) onActiveViewChange("overview");
 									}}
 								>
@@ -294,8 +322,24 @@ export function WorkspaceInspector({
 					</DropdownMenu.Root>
 				</div>
 			</div>
+			{browserOffered && sessionId ? (
+				<Suspense fallback={null}>
+					<BrowserOpener
+						chatId={sessionId}
+						onOpen={() => (onOpenView ?? onActiveViewChange)("browser")}
+					/>
+				</Suspense>
+			) : null}
 			{activeView === "overview" ? (
 				overview
+			) : activeView === "browser" && browserOffered && sessionId ? (
+				<Suspense fallback={panelLoading}>
+					<BrowserInspector
+						key={sessionId}
+						chatId={sessionId}
+						active={!collapsed}
+					/>
+				</Suspense>
 			) : activeView === "files" && onComputer && !local ? (
 				<section className="files-inspector" aria-label="Files">
 					<p className="diff-preview-empty">

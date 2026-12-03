@@ -379,6 +379,20 @@ describe("the browser service", () => {
 		);
 	});
 
+	it("lists pages that no turn runs on and no one used for a while, for the app to free", async () => {
+		const service = createBrowserService(host());
+		service.beginTurn("busy", "t1");
+		await service.call("busy", "t1", { action: "snapshot" });
+		service.beginTurn("done", "t2");
+		await service.call("done", "t2", { action: "snapshot" });
+		service.endTurn("done", "t2");
+		const later = Date.now() + 11 * 60_000;
+		expect(service.idleChats(10 * 60_000, later)).toEqual(["done"]);
+		// Using it again makes it fresh.
+		service.touch("done");
+		expect(service.idleChats(10 * 60_000, Date.now() + 60_000)).toEqual([]);
+	});
+
 	it("inspects an open page with the cloud tool's result shape", async () => {
 		const h = host();
 		const service = createBrowserService(h);

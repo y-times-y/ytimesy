@@ -859,7 +859,8 @@ export function WorkspaceHome({
 		// biome-ignore lint/suspicious/noDocumentCookie: one small cookie; cookieStore is missing in older Safari.
 		document.cookie = savedInspectorCookie({
 			open: inspectorOpen,
-			view: inspectorView,
+			// The browser tab is the app's, never server-rendered: a reload opens the overview.
+			view: inspectorView === "browser" ? "overview" : inspectorView,
 			split: customSplit,
 		});
 	}, [
@@ -4927,6 +4928,7 @@ export function WorkspaceHome({
 									<div className="inspector-frame">
 										<WorkspaceInspector
 											local={localFiles}
+											onOpenView={openInspector}
 											onComputer={Boolean(
 												session.listedModelId &&
 													parseLocalRouteId(session.listedModelId),
