@@ -266,6 +266,10 @@ export function readSavedChoice(dir: string) {
 			.allowed === true
 	);
 }
+/** Whether a choice was ever seen on this computer (false on the first run). */
+export function hasSavedChoice(dir: string) {
+	return fs.existsSync(path.join(dir, "diagnostics-consent.json"));
+}
 export function saveChoice(dir: string, allowed: boolean) {
 	writeJson(path.join(dir, "diagnostics-consent.json"), { allowed });
 }
