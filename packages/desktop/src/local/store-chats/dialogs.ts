@@ -83,7 +83,11 @@ export function recoveryDialogs(surface: DialogSurface): RecoveryDialogs {
 						const check = await surface.message({
 							message: "Check your recovery key",
 							detail: `${again ? `${again}\n\n` : ""}Copy the key from where you saved it, or choose the file you saved.`,
-							buttons: ["Check my clipboard", "Choose the saved file…", "Go back"],
+							buttons: [
+								"Check my clipboard",
+								"Choose the saved file…",
+								"Go back",
+							],
 						});
 						if (check === 2) break;
 						let text = "";
@@ -109,7 +113,11 @@ export function recoveryDialogs(surface: DialogSurface): RecoveryDialogs {
 				const choice = await surface.message({
 					message: "Enter your recovery key",
 					detail: `${problem ? `${problem}\n\n` : ""}This computer's keychain no longer opens your local chats. Copy your recovery key and press Paste, or choose the file you saved it in.`,
-					buttons: ["Paste from clipboard", "Choose the saved file…", "Not now"],
+					buttons: [
+						"Paste from clipboard",
+						"Choose the saved file…",
+						"Not now",
+					],
 				});
 				if (choice === 2) return null;
 				if (choice === 0) return keyIn(await surface.readClipboard());

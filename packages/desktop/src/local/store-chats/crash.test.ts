@@ -28,12 +28,28 @@ afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
 type Run = { stdout: string; signal: string | null; code: number | null };
 /** `killAfterAcks`: SIGKILL a random few ms after that many writes were acknowledged (startup time varies under load). */
-function child(dir: string, mode: string, kill?: string, killAfterAcks?: number) {
+function child(
+	dir: string,
+	mode: string,
+	kill?: string,
+	killAfterAcks?: number,
+) {
 	return new Promise<Run>((resolve) => {
 		const proc: ChildProcess = spawn(
 			process.execPath,
-			["--import", "tsx", CHILD, dir, KEY.toString("hex"), mode, ...(kill ? [`kill=${kill}`] : [])],
-			{ cwd: path.resolve(import.meta.dirname, "../../../../.."), stdio: ["ignore", "pipe", "ignore"] },
+			[
+				"--import",
+				"tsx",
+				CHILD,
+				dir,
+				KEY.toString("hex"),
+				mode,
+				...(kill ? [`kill=${kill}`] : []),
+			],
+			{
+				cwd: path.resolve(import.meta.dirname, "../../../../.."),
+				stdio: ["ignore", "pipe", "ignore"],
+			},
 		);
 		let stdout = "";
 		let scheduled = false;
@@ -65,7 +81,7 @@ function inspect(dir: string, chat: string) {
 			undecryptable: store.undecryptable(),
 			contiguous: rows.every((row, index) => row.position === index),
 			items: rows.length,
-			messages: store.chats().length ? (store.messages(chat).length) : 0,
+			messages: store.chats().length ? store.messages(chat).length : 0,
 			turns: store.turns(),
 			store,
 		};
@@ -84,7 +100,11 @@ const BOUNDARIES: [string, number[]][] = [
 ];
 const CASES = BOUNDARIES.flatMap(([name, nths]) =>
 	nths.flatMap((nth) =>
-		(["before", "mid", "after"] as const).map((phase) => ({ name, nth, phase })),
+		(["before", "mid", "after"] as const).map((phase) => ({
+			name,
+			nth,
+			phase,
+		})),
 	),
 );
 
@@ -109,21 +129,36 @@ describe("kill -9 at every write boundary of a scripted turn", () => {
 			const seen = acks(run.stdout);
 			const acked = seen.at(-1)?.items ?? 0;
 			const state = inspect(dir, "C");
-			if (state.integrity !== "ok") failures.push(`${label}: integrity ${state.integrity}`);
+			if (state.integrity !== "ok")
+				failures.push(`${label}: integrity ${state.integrity}`);
 			if (state.undecryptable) failures.push(`${label}: undecryptable records`);
-			if (!state.contiguous) failures.push(`${label}: positions not contiguous`);
-			if (state.items < acked) failures.push(`${label}: lost acknowledged items (${state.items} < ${acked})`);
-			if (state.items - acked > 1) failures.push(`${label}: more than the one in-flight item (${state.items} vs ${acked})`);
+			if (!state.contiguous)
+				failures.push(`${label}: positions not contiguous`);
+			if (state.items < acked)
+				failures.push(
+					`${label}: lost acknowledged items (${state.items} < ${acked})`,
+				);
+			if (state.items - acked > 1)
+				failures.push(
+					`${label}: more than the one in-flight item (${state.items} vs ${acked})`,
+				);
 			// The checkpoint's messages are all or none.
-			if (![0, 1, 12, 13].includes(state.messages)) failures.push(`${label}: torn messages (${state.messages})`);
-			if (seen.some((entry) => entry.label === "checkpoint") && state.messages < 12)
+			if (![0, 1, 12, 13].includes(state.messages))
+				failures.push(`${label}: torn messages (${state.messages})`);
+			if (
+				seen.some((entry) => entry.label === "checkpoint") &&
+				state.messages < 12
+			)
 				failures.push(`${label}: acknowledged checkpoint lost its messages`);
 			// Recovery on the next launch.
-			const finalized = seen.some((entry) => entry.label === "finalize") || (name === "finalize" && phase === "after");
+			const finalized =
+				seen.some((entry) => entry.label === "finalize") ||
+				(name === "finalize" && phase === "after");
 			const recovered = state.store.recoverOrphans("next-launch");
 			const turn = state.store.turns()[0];
 			if (finalized) {
-				if (turn?.state !== "completed") failures.push(`${label}: finalized turn is ${turn?.state}`);
+				if (turn?.state !== "completed")
+					failures.push(`${label}: finalized turn is ${turn?.state}`);
 			} else if (turn) {
 				if (turn.state !== "resumable" || recovered.turns !== 1)
 					failures.push(`${label}: orphan not recovered (${turn.state})`);
@@ -134,11 +169,14 @@ describe("kill -9 at every write boundary of a scripted turn", () => {
 				seen.some((entry) => entry.label === "tool-complete") ||
 				(name === "journal" && nth === 2 && phase === "after");
 			if (started && !answered && !finalized) {
-				if (recovered.interruptedCalls !== 1) failures.push(`${label}: tool call not interrupted`);
+				if (recovered.interruptedCalls !== 1)
+					failures.push(`${label}: tool call not interrupted`);
 				const next = state.store.claimCall("C", "call-1", "next-launch");
-				if (next.kind !== "done") failures.push(`${label}: tool call would be replayed`);
+				if (next.kind !== "done")
+					failures.push(`${label}: tool call would be replayed`);
 			}
-			if (state.store.integrity() !== "ok") failures.push(`${label}: integrity after recovery`);
+			if (state.store.integrity() !== "ok")
+				failures.push(`${label}: integrity after recovery`);
 			state.store.close();
 		}
 		expect(killed).toBe(CASES.length);
@@ -162,7 +200,12 @@ describe("random kills of a continuous writer", () => {
 		const runs = await Promise.all(
 			Array.from({ length: 24 }, (_, index) => {
 				const dir = path.join(base, `r-${index}`);
-				return child(dir, "loop", undefined, 3 + Math.floor(Math.random() * 40)).then((run) => ({ dir, run }));
+				return child(
+					dir,
+					"loop",
+					undefined,
+					3 + Math.floor(Math.random() * 40),
+				).then((run) => ({ dir, run }));
 			}),
 		);
 		const failures: string[] = [];
@@ -172,11 +215,14 @@ describe("random kills of a continuous writer", () => {
 			if (!fs.existsSync(path.join(dir, "chats.db"))) continue;
 			const state = inspect(dir, "L");
 			if (acked > 1) withData++;
-			if (state.integrity !== "ok") failures.push(`integrity ${state.integrity}`);
+			if (state.integrity !== "ok")
+				failures.push(`integrity ${state.integrity}`);
 			if (state.undecryptable) failures.push("undecryptable");
 			if (!state.contiguous) failures.push("not contiguous");
-			if (state.items < acked) failures.push(`lost acked ${state.items} < ${acked}`);
-			if (state.items - acked > 1) failures.push(`unacked surplus ${state.items - acked}`);
+			if (state.items < acked)
+				failures.push(`lost acked ${state.items} < ${acked}`);
+			if (state.items - acked > 1)
+				failures.push(`unacked surplus ${state.items - acked}`);
 			state.store.close();
 		}
 		expect(withData).toBeGreaterThan(12);
@@ -198,7 +244,10 @@ describe("a WAL cut short (a torn tail write)", () => {
 			fs.mkdirSync(copy);
 			fs.copyFileSync(path.join(live, "chats.db"), path.join(copy, "chats.db"));
 			fs.copyFileSync(wal, path.join(copy, "chats.db-wal"));
-			fs.truncateSync(path.join(copy, "chats.db-wal"), Math.floor(size * fraction));
+			fs.truncateSync(
+				path.join(copy, "chats.db-wal"),
+				Math.floor(size * fraction),
+			);
 			const state = inspect(copy, "C");
 			expect(state.integrity).toBe("ok");
 			expect(state.undecryptable).toBe(0);

@@ -14,13 +14,13 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
-import { createLocalHooks } from "./store-chats/local-turn-session.ts";
-import { ChatStore } from "./store-chats/store.ts";
 import {
 	type BrowserToMain,
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
+import { createLocalHooks } from "./store-chats/local-turn-session.ts";
+import { ChatStore } from "./store-chats/store.ts";
 
 export type RunnerWorkerData = {
 	readonly edgeUrl: string;
@@ -108,18 +108,37 @@ function openLocalStore() {
 		);
 		const recovered = store.recoverOrphans(config.epoch);
 		if (recovered.turns)
-			console.log(JSON.stringify({ ytimesy: "local-store-recovered", ...recovered }));
+			console.log(
+				JSON.stringify({ ytimesy: "local-store-recovered", ...recovered }),
+			);
 		if (store.info.setAside)
-			console.warn(JSON.stringify({ ytimesy: "local-store-warning", op: "open", error: "damaged-set-aside", restored: Boolean(store.info.restoredFrom) }));
+			console.warn(
+				JSON.stringify({
+					ytimesy: "local-store-warning",
+					op: "open",
+					error: "damaged-set-aside",
+					restored: Boolean(store.info.restoredFrom),
+				}),
+			);
 		// One backup a day while the app runs.
-		setInterval(() => {
-			try {
-				store.backup();
-			} catch {
-				// The next day's try.
-			}
-		}, 6 * 60 * 60_000).unref();
-		return { store, hooks: createLocalHooks({ store, epoch: config.epoch, verify: config.verify }) };
+		setInterval(
+			() => {
+				try {
+					store.backup();
+				} catch {
+					// The next day's try.
+				}
+			},
+			6 * 60 * 60_000,
+		).unref();
+		return {
+			store,
+			hooks: createLocalHooks({
+				store,
+				epoch: config.epoch,
+				verify: config.verify,
+			}),
+		};
 	} catch (error) {
 		console.warn(
 			JSON.stringify({

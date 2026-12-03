@@ -13,8 +13,10 @@
  * write (a checkpoint or the finalize writes the whole turn again) backfills it
  * and clears the mark.
  */
-import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
 import {
 	type CommandJournal,
 	memoryCommandJournal,
@@ -174,17 +176,18 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 			items: readonly SessionItem[],
 			messages?: Parameters<TurnBoxTurnSession["finalize"]>[2],
 		) => {
+			// The server settles the items at finalize (turn-end.ts: the end time on
+			// the user message, "Saving changes" removed); the local copy does the same.
+			const settled = settledTurnItems(items, Date.now());
 			if (
 				local("finalize", () =>
 					store.finalizeTurn({
 						chatId,
 						turnId,
 						state,
-						fromId: fromId(items),
-						items,
-						...(messages
-							? { messages, messagesFrom: inner.messagesFrom }
-							: {}),
+						fromId: fromId(settled),
+						items: settled,
+						...(messages ? { messages, messagesFrom: inner.messagesFrom } : {}),
 					}),
 				)
 			)

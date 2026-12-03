@@ -40,7 +40,9 @@ it("pairs by itself unless the person turned this computer off", async () => {
 	});
 	// Turn off is remembered across restarts until the person turns it on.
 	store.turnOff();
-	expect((await LocalChatsStore.open(directory, cipher)).state(off)).toMatchObject({
+	expect(
+		(await LocalChatsStore.open(directory, cipher)).state(off),
+	).toMatchObject({
 		paired: false,
 		autoPair: false,
 		lastDeviceId: DEVICE,

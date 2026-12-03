@@ -38,7 +38,9 @@ export function accountIdFromIdentity(identity: string): string | null {
 	const payload = identity.split(".")[1];
 	if (!payload) return null;
 	try {
-		const value = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+		const value = JSON.parse(
+			Buffer.from(payload, "base64url").toString("utf8"),
+		);
 		return typeof value?.u === "string" && value.u ? value.u : null;
 	} catch {
 		return null;

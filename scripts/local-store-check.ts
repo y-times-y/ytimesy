@@ -15,8 +15,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import { open } from "../packages/desktop/src/local/store-chats/crypto";
-import { parseRecoveryKey } from "../packages/desktop/src/local/store-chats/crypto";
+import {
+	open,
+	parseRecoveryKey,
+} from "../packages/desktop/src/local/store-chats/crypto";
 import {
 	compareChat,
 	describeStoreCheck,
@@ -44,7 +46,8 @@ const source = resolve(values.dir);
 const copy = mkdtempSync(join(tmpdir(), "local-store-check-"));
 cpSync(source, copy, { recursive: true });
 const recoveryText = readFileSync(values["recovery-file"], "utf8");
-const found = /YTY1(?:-[A-Za-z2-7]{1,4})+/.exec(recoveryText)?.[0] ?? recoveryText;
+const found =
+	/YTY1(?:-[A-Za-z2-7]{1,4})+/.exec(recoveryText)?.[0] ?? recoveryText;
 const keys = JSON.parse(readFileSync(join(copy, "keys.json"), "utf8")) as {
 	recoveryWrap: string;
 };
@@ -72,7 +75,8 @@ try {
 			rev: Number(row.rev),
 		}));
 		// A chat still running has a server copy ahead of the last write.
-		const running = store.chats().find((chat) => chat.id === chatId)?.state === "running";
+		const running =
+			store.chats().find((chat) => chat.id === chatId)?.state === "running";
 		const report = compareChat(store, chatId, server, {
 			allowServerAhead: running,
 		});

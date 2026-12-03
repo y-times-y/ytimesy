@@ -47,6 +47,7 @@ create table item (
   starts_turn integer not null default 0,
   rev integer not null,
   hash blob not null,
+  view_hash blob not null,
   body blob not null,
   primary key (chat_id, position)
 ) without rowid;
@@ -135,6 +136,7 @@ export type ItemSummary = {
 	readonly itemId: string | null;
 	readonly kind: string | null;
 	readonly rev: number;
+	/** The keyed hash of the item as the parity check compares it. */
 	readonly hash: string;
 };
 
@@ -156,6 +158,21 @@ const INTERRUPTED_ERROR =
 	"This computer restarted while the command ran. It was not run again; ask for it again if it is still needed.";
 
 const hex = (buffer: Uint8Array) => Buffer.from(buffer).toString("hex");
+
+/**
+ * What an item's content hash is computed over. The server stamps a user
+ * message's `timing.completedAt` at finalize with its own clock (turn-end.ts),
+ * which this computer cannot reproduce to the millisecond; the stamp is left
+ * out of the comparison, so the same item hashes the same on both sides. (The
+ * stored item keeps it.) In phase 2 the computer is the source and stamps it.
+ */
+function comparable(item: unknown): unknown {
+	if (!item || typeof item !== "object") return item;
+	const value = item as { kind?: unknown; timing?: Record<string, unknown> };
+	if (value.kind !== "userMessage" || !value.timing) return item;
+	const { completedAt: _completedAt, ...timing } = value.timing;
+	return { ...value, timing };
+}
 
 function sqlText(value: unknown) {
 	return typeof value === "string" ? value : String(value);
@@ -204,7 +221,8 @@ export class ChatStore {
 	): ChatStore {
 		const file = path.join(directory, "chats.db");
 		if (options.passive) {
-			if (!fs.existsSync(file)) throw new Error("There is no local chat store.");
+			if (!fs.existsSync(file))
+				throw new Error("There is no local chat store.");
 			const db = ChatStore.connect(file);
 			if (!ChatStore.healthy(db)) {
 				db.close();
@@ -326,7 +344,10 @@ export class ChatStore {
 
 	/** One backup per day while the app runs, kept three, taken only from a database that passes its check. */
 	backup() {
-		const day = new Date(this.now()).toISOString().slice(0, 10).replace(/-/g, "");
+		const day = new Date(this.now())
+			.toISOString()
+			.slice(0, 10)
+			.replace(/-/g, "");
 		const name = `chats-${day}.db`;
 		const existing = ChatStore.backups(this.directory);
 		if (existing.includes(name) || !ChatStore.healthy(this.db)) return null;
@@ -379,7 +400,11 @@ export class ChatStore {
 		).run(chatId, now, now);
 	}
 
-	private hashesOf(cache: Map<string, Map<number, string>>, chatId: string, table: "item" | "message") {
+	private hashesOf(
+		cache: Map<string, Map<number, string>>,
+		chatId: string,
+		table: "item" | "message",
+	) {
 		let hashes = cache.get(chatId);
 		if (!hashes) {
 			hashes = new Map();
@@ -446,11 +471,13 @@ export class ChatStore {
 		};
 		if (start !== null) {
 			const put = this.prepare(
-				"insert or replace into item(chat_id, position, item_id, kind, starts_turn, rev, hash, body) values(?,?,?,?,?,?,?,?)",
+				"insert or replace into item(chat_id, position, item_id, kind, starts_turn, rev, hash, view_hash, body) values(?,?,?,?,?,?,?,?,?)",
 			);
 			input.items.forEach((item, index) => {
 				const position = start + index;
 				if (input.trustRefs && refs.get(position) === item) return;
+				// `hash` sees every change (what is written); `view_hash` is what the
+				// parity check compares (comparable()).
 				const hash = this.sealer.hash(item);
 				refs.set(position, item);
 				if (itemHashes.get(position) === hex(hash)) return;
@@ -462,10 +489,8 @@ export class ChatStore {
 					startsTurn(item) ? 1 : 0,
 					nextRevision(),
 					hash,
-					this.sealer.seal(
-						JSON.stringify(item),
-						`item|${chatId}|${position}`,
-					),
+					this.sealer.hash(comparable(item)),
+					this.sealer.seal(JSON.stringify(item), `item|${chatId}|${position}`),
 				);
 				itemHashes.set(position, hex(hash));
 			});
@@ -638,7 +663,7 @@ export class ChatStore {
 	itemSummaries(chatId: string): ItemSummary[] {
 		return (
 			this.prepare(
-				"select position, item_id, kind, rev, hash from item where chat_id=? order by position",
+				"select position, item_id, kind, rev, view_hash as hash from item where chat_id=? order by position",
 			).all(chatId) as {
 				position: number;
 				item_id: string | null;
@@ -656,7 +681,9 @@ export class ChatStore {
 	}
 
 	/** The chat's items, decrypted (throws if any record fails its tag). */
-	items(chatId: string): { position: number; rev: number; item: SessionItem }[] {
+	items(
+		chatId: string,
+	): { position: number; rev: number; item: SessionItem }[] {
 		return (
 			this.prepare(
 				"select position, rev, body from item where chat_id=? order by position",
@@ -685,10 +712,15 @@ export class ChatStore {
 
 	/** Keyed hash of a value, as the item rows record theirs (what the parity check compares with). */
 	hashOf(value: unknown) {
-		return hex(this.sealer.hash(value));
+		return hex(this.sealer.hash(comparable(value)));
 	}
 
-	turns(): { id: string; chatId: string; state: string; runAttempts: number }[] {
+	turns(): {
+		id: string;
+		chatId: string;
+		state: string;
+		runAttempts: number;
+	}[] {
 		return (
 			this.prepare(
 				"select id, chat_id, state, run_attempts from turn order by started_at",
@@ -850,9 +882,10 @@ export class ChatStore {
 					if (item.status !== "inProgress") continue;
 					const next = { ...item, status: "failed" };
 					this.prepare(
-						"update item set hash=?, body=?, rev=(select items_rev+1 from chat where id=?) where chat_id=? and position=?",
+						"update item set hash=?, view_hash=?, body=?, rev=(select items_rev+1 from chat where id=?) where chat_id=? and position=?",
 					).run(
 						this.sealer.hash(next),
+						this.sealer.hash(comparable(next)),
 						this.sealer.seal(JSON.stringify(next), aad),
 						turn.chat_id,
 						turn.chat_id,

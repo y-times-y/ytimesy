@@ -67,7 +67,9 @@ it("refuses a malformed pairing and a plain-http edge", async () => {
 		expiresAt: 1,
 	};
 	await expect(store.pair({ ...pairing, deviceId: "x" })).rejects.toThrow();
-	await expect(store.pair({ ...pairing, identity: "ytbi1.box.sig" })).rejects.toThrow();
+	await expect(
+		store.pair({ ...pairing, identity: "ytbi1.box.sig" }),
+	).rejects.toThrow();
 	await expect(
 		store.pair({ ...pairing, edgeUrl: "http://edge.evil.test" }),
 	).rejects.toThrow(/https/);
@@ -112,7 +114,9 @@ it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on s
 	});
 	expect(JSON.stringify(state)).not.toContain("refresh_token");
 	// A pasted key stays short; a plan's login may be long.
-	await expect(store.setKey("openai", "k".repeat(600))).rejects.toThrow("too long");
+	await expect(store.setKey("openai", "k".repeat(600))).rejects.toThrow(
+		"too long",
+	);
 	await store.setKey("codex", null);
 	expect(store.keys().codex).toBeUndefined();
 	expect(store.state({ status: "off", running: 0 }).planModels).toEqual({});

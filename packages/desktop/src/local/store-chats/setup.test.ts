@@ -24,12 +24,24 @@ const keychain = (secret: Buffer): KeyWrap => ({
 	wrap: async (data) => {
 		const nonce = crypto.randomBytes(12);
 		const cipher = crypto.createCipheriv("aes-256-gcm", secret, nonce);
-		return Buffer.concat([nonce, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+		return Buffer.concat([
+			nonce,
+			cipher.update(data),
+			cipher.final(),
+			cipher.getAuthTag(),
+		]);
 	},
 	unwrap: async (sealed) => {
-		const decipher = crypto.createDecipheriv("aes-256-gcm", secret, sealed.subarray(0, 12));
+		const decipher = crypto.createDecipheriv(
+			"aes-256-gcm",
+			secret,
+			sealed.subarray(0, 12),
+		);
 		decipher.setAuthTag(sealed.subarray(sealed.length - 16));
-		return Buffer.concat([decipher.update(sealed.subarray(12, sealed.length - 16)), decipher.final()]);
+		return Buffer.concat([
+			decipher.update(sealed.subarray(12, sealed.length - 16)),
+			decipher.final(),
+		]);
 	},
 });
 
@@ -43,17 +55,30 @@ describe("the flag and the account", () => {
 		expect(localFirstEnabled("*", null)).toBe(false);
 	});
 	it("reads the user from a device identity and keeps the directory inside chats", () => {
-		const payload = Buffer.from(JSON.stringify({ u: "user-1", d: "x" })).toString("base64url");
+		const payload = Buffer.from(
+			JSON.stringify({ u: "user-1", d: "x" }),
+		).toString("base64url");
 		expect(accountIdFromIdentity(`ytdi1.${payload}.sig`)).toBe("user-1");
 		expect(accountIdFromIdentity("garbage")).toBeNull();
-		expect(storeDirectory("/data", "../../etc")).toBe(path.join("/data", "chats", "______etc"));
+		expect(storeDirectory("/data", "../../etc")).toBe(
+			path.join("/data", "chats", "______etc"),
+		);
 	});
 });
 
 describe("the first-run recovery key flow", () => {
 	it("keeps the store off and leaves nothing behind when the key is not confirmed saved", async () => {
-		const dialogs: RecoveryDialogs = { showNewKey: async () => false, askRecoveryKey: async () => null };
-		expect(await openStoreKey({ directory: dir, keychain: keychain(crypto.randomBytes(32)), dialogs })).toBeNull();
+		const dialogs: RecoveryDialogs = {
+			showNewKey: async () => false,
+			askRecoveryKey: async () => null,
+		};
+		expect(
+			await openStoreKey({
+				directory: dir,
+				keychain: keychain(crypto.randomBytes(32)),
+				dialogs,
+			}),
+		).toBeNull();
 		expect(fs.existsSync(path.join(dir, "keys.json"))).toBe(false);
 	});
 
@@ -67,11 +92,23 @@ describe("the first-run recovery key flow", () => {
 			},
 			askRecoveryKey: async () => null,
 		};
-		const key = await openStoreKey({ directory: dir, keychain: keychain(secret), dialogs });
+		const key = await openStoreKey({
+			directory: dir,
+			keychain: keychain(secret),
+			dialogs,
+		});
 		expect(key?.length).toBe(32);
 		expect(shown).toMatch(/^YTY1-/);
 		shown = "";
-		expect((await openStoreKey({ directory: dir, keychain: keychain(secret), dialogs }))?.equals(key as Buffer)).toBe(true);
+		expect(
+			(
+				await openStoreKey({
+					directory: dir,
+					keychain: keychain(secret),
+					dialogs,
+				})
+			)?.equals(key as Buffer),
+		).toBe(true);
 		expect(shown).toBe("");
 	});
 
@@ -89,16 +126,26 @@ describe("the first-run recovery key flow", () => {
 			},
 		}).catch(() => "quit");
 		expect(first).toBe("quit");
-		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({ recoverySaved: false });
+		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({
+			recoverySaved: false,
+		});
 		let shown = "";
 		const again = await openStoreKey({
 			directory: dir,
 			keychain: keychain(secret),
-			dialogs: { showNewKey: async (k) => ((shown = k), true), askRecoveryKey: async () => null },
+			dialogs: {
+				showNewKey: async (k) => {
+					shown = k;
+					return true;
+				},
+				askRecoveryKey: async () => null,
+			},
 		});
 		expect(again?.length).toBe(32);
 		expect(shown).toMatch(/^YTY1-/);
-		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({ recoverySaved: true });
+		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({
+			recoverySaved: true,
+		});
 	});
 
 	it("a reset keychain asks for the recovery key, rejects wrong ones, and re-wraps on the right one", async () => {
@@ -106,17 +153,32 @@ describe("the first-run recovery key flow", () => {
 		const created = await openStoreKey({
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
-			dialogs: { showNewKey: async (k) => ((recovery = k), true), askRecoveryKey: async () => null },
+			dialogs: {
+				showNewKey: async (k) => {
+					recovery = k;
+					return true;
+				},
+				askRecoveryKey: async () => null,
+			},
 		});
 		const reset = keychain(crypto.randomBytes(32));
-		const attempts = ["YTY1-AAAA-BBBB", recovery.slice(0, 10) + (recovery[10] === "A" ? "B" : "A") + recovery.slice(11), recovery];
+		const attempts = [
+			"YTY1-AAAA-BBBB",
+			recovery.slice(0, 10) +
+				(recovery[10] === "A" ? "B" : "A") +
+				recovery.slice(11),
+			recovery,
+		];
 		const problems: (string | undefined)[] = [];
 		const key = await openStoreKey({
 			directory: dir,
 			keychain: reset,
 			dialogs: {
 				showNewKey: async () => false,
-				askRecoveryKey: async (problem) => (problems.push(problem), attempts.shift() ?? null),
+				askRecoveryKey: async (problem) => {
+					problems.push(problem);
+					return attempts.shift() ?? null;
+				},
 			},
 		});
 		expect(key?.equals(created as Buffer)).toBe(true);
@@ -131,13 +193,19 @@ describe("the first-run recovery key flow", () => {
 		await openStoreKey({
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
-			dialogs: { showNewKey: async () => true, askRecoveryKey: async () => null },
+			dialogs: {
+				showNewKey: async () => true,
+				askRecoveryKey: async () => null,
+			},
 		});
 		const before = fs.readFileSync(path.join(dir, "keys.json"), "utf8");
 		const result = await openStoreKey({
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
-			dialogs: { showNewKey: async () => false, askRecoveryKey: async () => null },
+			dialogs: {
+				showNewKey: async () => false,
+				askRecoveryKey: async () => null,
+			},
 		});
 		expect(result).toBeNull();
 		expect(fs.readFileSync(path.join(dir, "keys.json"), "utf8")).toBe(before);
@@ -145,7 +213,11 @@ describe("the first-run recovery key flow", () => {
 });
 
 describe("the native dialogs' proof that the key was saved", () => {
-	function surface(script: { message: (number | (() => number))[]; save?: string | null; open?: string | null }) {
+	function surface(script: {
+		message: (number | (() => number))[];
+		save?: string | null;
+		open?: string | null;
+	}) {
 		const files = new Map<string, string>();
 		let clipboard = "";
 		const messages: string[] = [];
@@ -182,7 +254,6 @@ describe("the native dialogs' proof that the key was saved", () => {
 			},
 		};
 	}
-	const KEY = "YTY1-" + "AAAA-".repeat(13) + "AA";
 
 	// A real key for these (the checksum is checked).
 	const real = async () => {
@@ -190,14 +261,24 @@ describe("the native dialogs' proof that the key was saved", () => {
 		await openStoreKey({
 			directory: fs.mkdtempSync(path.join(os.tmpdir(), "yt-real-")),
 			keychain: keychain(crypto.randomBytes(32)),
-			dialogs: { showNewKey: async (k) => ((key = k), true), askRecoveryKey: async () => null },
+			dialogs: {
+				showNewKey: async (k) => {
+					key = k;
+					return true;
+				},
+				askRecoveryKey: async () => null,
+			},
 		});
 		return key;
 	};
 
 	it("is proven by the saved file: save, then 'I have saved it', then choose the file", async () => {
 		const key = await real();
-		const t = surface({ message: [1, 2, 1], save: "/saved/key.txt", open: "/saved/key.txt" });
+		const t = surface({
+			message: [1, 2, 1],
+			save: "/saved/key.txt",
+			open: "/saved/key.txt",
+		});
 		expect(await recoveryDialogs(t.s).showNewKey(key)).toBe(true);
 		expect(t.files.get("/saved/key.txt")).toContain(key);
 		expect(t.messages[0]).toContain(key);
@@ -224,11 +305,17 @@ describe("the native dialogs' proof that the key was saved", () => {
 
 	it("a wrong clipboard is refused and 'Go back' returns to the key", async () => {
 		const key = await real();
-		const t = surface({ message: [2, 0, 2, 2, 1], save: "/k.txt", open: "/k.txt" });
+		const t = surface({
+			message: [2, 0, 2, 2, 1],
+			save: "/k.txt",
+			open: "/k.txt",
+		});
 		// 2: "I have saved it"; 0: check clipboard (empty: refused); 2: go back; 2: saved it again; 1: choose file (none saved) ...
 		const dialogs = recoveryDialogs(t.s);
 		await expect(dialogs.showNewKey(key)).rejects.toThrow("script ran out");
-		expect(t.messages.some((m) => m.includes("That is not your recovery key."))).toBe(true);
+		expect(
+			t.messages.some((m) => m.includes("That is not your recovery key.")),
+		).toBe(true);
 	});
 
 	it("takes the recovery key from the clipboard or a file, and 'Not now' keeps the store off", async () => {
@@ -239,7 +326,8 @@ describe("the native dialogs' proof that the key was saved", () => {
 		const b = surface({ message: [1], open: "/f.txt" });
 		b.files.set("/f.txt", `ytimesy recovery key\n\n${key}\n\nKeep this.`);
 		expect(await recoveryDialogs(b.s).askRecoveryKey()).toBe(key);
-		expect(await recoveryDialogs(surface({ message: [2] }).s).askRecoveryKey()).toBeNull();
-		void KEY;
+		expect(
+			await recoveryDialogs(surface({ message: [2] }).s).askRecoveryKey(),
+		).toBeNull();
 	});
 });
