@@ -129,3 +129,13 @@ it("keeps the Workers' build output across the origin publish: the origin build 
 	// Restored even when the publish fails.
 	expect(publish).toMatch(/finally\s*\{[\s\S]*rmSync\("dist"[\s\S]*cpSync\(/);
 });
+
+it("gives the smoke check longer when the app is served by the origin: two instances apply a release on a one-minute timer, which took longer than 70 s once", () => {
+	const script = readFileSync("scripts/deploy-production.ts", "utf8");
+	expect(script).toMatch(/attempts:\s*appOnOrigin\s*\?\s*\d+\s*:\s*7/);
+	const longer = Number(
+		/attempts:\s*appOnOrigin\s*\?\s*(\d+)/.exec(script)?.[1],
+	);
+	// At 10 s apiece: at least four minutes.
+	expect(longer * 10).toBeGreaterThanOrEqual(240);
+});
