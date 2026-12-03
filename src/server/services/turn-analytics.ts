@@ -1,4 +1,5 @@
 import { captureServerAnalytics } from "../adapters/analytics";
+import { reportServerDiagnostic } from "../diagnostics/server-report";
 
 export function analyticsAgentRole(session: {
 	readonly parentSessionId: string | null;
@@ -57,6 +58,13 @@ export function captureTurnFinished(
 	outcome: "completed" | "failed" | "cancelled",
 	timing: { readonly startedAt: Date | null; readonly endedAt: Date },
 ) {
+	// A failed turn is also a diagnostics event: class and build only, no text.
+	if (outcome === "failed")
+		void reportServerDiagnostic(null, {
+			type: "error",
+			errorClass: "TurnFailedError",
+			route: "/turn",
+		});
 	const duration = timing.startedAt
 		? timing.endedAt.getTime() - timing.startedAt.getTime()
 		: Number.NaN;

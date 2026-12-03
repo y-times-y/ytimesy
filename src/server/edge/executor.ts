@@ -1,5 +1,6 @@
 /// <reference path="../../../.ytimesy/edge-executor-runtime.d.ts" />
 
+import "./edge-diagnostics";
 import { failureDetail } from "./failure-detail";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";

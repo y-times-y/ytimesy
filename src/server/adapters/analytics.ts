@@ -7,6 +7,7 @@ import {
 } from "#/domain/analytics";
 import { redactSecrets } from "#/domain/redact-secrets";
 import { isTestAccountId } from "#/domain/test-account";
+import { reportServerDiagnostic } from "../diagnostics/server-report";
 import { scopedResource } from "./database-scope";
 import { trackInvocationTask } from "./invocation-tasks";
 
@@ -122,6 +123,13 @@ export function captureServerException(
 ): Promise<void> {
 	return trackInvocationTask(
 		(async () => {
+			// Our own crash and error diagnostics (class, route, build id only).
+			await reportServerDiagnostic(error, {
+				route:
+					typeof context.properties?.path === "string"
+						? context.properties.path
+						: undefined,
+			});
 			try {
 				const token = process.env.POSTHOG_PROJECT_TOKEN;
 				if (!token) return;

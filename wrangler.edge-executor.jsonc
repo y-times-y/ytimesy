@@ -38,6 +38,15 @@
   // Cross-chat memory: one private Git repo per user, and line embeddings for recall.
   "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ytimesy-memory-development" }],
   "ai": { "binding": "AI" },
+  // The edge's own exceptions and failed turns go to the diagnostics D1 table
+  // (the web Worker owns the migrations and the R2 bucket). STAGED, NOT DEPLOYED.
+  "d1_databases": [
+    {
+      "binding": "DIAGNOSTICS_DB",
+      "database_name": "ytimesy-diagnostics-development",
+      "database_id": "00000000-0000-0000-0000-000000000002"
+    }
+  ],
   "workers_dev": true,
   "env": {
     // Production (not deployed yet). Bindings do not inherit, so each is restated.
@@ -66,6 +75,13 @@
       "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@ytimesy.com"] }],
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ytimesy-memory-production" }],
       "ai": { "binding": "AI" },
+      "d1_databases": [
+        {
+          "binding": "DIAGNOSTICS_DB",
+          "database_name": "ytimesy-diagnostics-production",
+          "database_id": "00000000-0000-0000-0000-000000000003"
+        }
+      ],
       "routes": [{ "pattern": "edge.ytimesy.com", "custom_domain": true }],
       "workers_dev": false
     }

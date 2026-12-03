@@ -159,6 +159,8 @@ const ROUTE_WORDS = new Set([
 	"workspaces",
 	"admin",
 	"issues",
+	"turn",
+	"cron",
 ]);
 
 /** A route name without ids, search or hash: "/projects/ytimesy-28/x" -> "/projects/:x/:x". */
@@ -224,6 +226,9 @@ export function ownBundleFile(raw: string): string | null {
 			? file.slice(at + marker.length)
 			: file.slice(at + 1);
 	}
+	// A Worker's single root file ("/index.js", "file:///edge-executor.js").
+	if (reduced === null && /^\/[A-Za-z0-9_.-]{1,60}\.(?:m?js|cjs)$/.test(file))
+		reduced = file.slice(1);
 	if (reduced === null) {
 		// A bare bundle name ("index.js", "chunk/a.js") with no leading slash,
 		// drive letter or home marker is ours; an absolute path is not.
