@@ -1,5 +1,6 @@
 import { SessionItemId } from "#/domain/ids";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
+import type { LocalBrowserLink } from "#/domain/local-browser";
 import {
 	type LocalProvider,
 	localConnectionId,
@@ -80,6 +81,8 @@ export type DeviceRunnerOptions = {
 	readonly env?: NodeJS.ProcessEnv;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** The desktop app's built-in browser (the agent's browser tools drive it). */
+	readonly browser?: LocalBrowserLink;
 	/** Tests: shared machines and model loop. */
 	readonly machines?: WorkspaceMachines;
 	readonly run?: typeof runApiTurn;
@@ -135,6 +138,7 @@ export async function runDeviceTurn(
 		| "fetch"
 		| "env"
 		| "machines"
+		| "browser"
 		| "run"
 		| "modelBaseUrl"
 	>,
@@ -150,6 +154,7 @@ export async function runDeviceTurn(
 				? { allowDefaultPush: options.allowDefaultPush }
 				: {}),
 			...(options.env ? { env: options.env } : {}),
+			...(options.browser ? { browser: options.browser } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
@@ -182,9 +187,17 @@ export async function runDeviceTurn(
 		);
 		return "failed" as const;
 	}
+	const browserTurn = options.browser?.turn(
+		session.turn.session_id,
+		session.turn.id,
+	);
 	const machines =
 		options.machines ??
-		localWorkspaceMachines({ env: options.env, extraEnv: secrets.commandEnv });
+		localWorkspaceMachines({
+			env: options.env,
+			extraEnv: secrets.commandEnv,
+			...(browserTurn ? { browser: browserTurn } : {}),
+		});
 	const deps = edgeTurnDeps(session, ports, options.run);
 	// Tool calls are journaled here, in memory: a device has no database.
 	try {
@@ -204,6 +217,7 @@ export async function runDeviceTurn(
 			),
 		);
 	} finally {
+		browserTurn?.end();
 		await ports.flush().catch(() => undefined);
 	}
 }

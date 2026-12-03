@@ -3,13 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ModelMessage } from "ai";
+import { localVisualQaInstructions } from "#/domain/agent-desktop";
 import { applyApiProgress } from "#/domain/api-progress";
 import {
+	CLAUDE_CODE_MCP_SERVER,
 	claudeCodeEffects,
 	claudeCodePrompt,
 	isClaudeCodeSessionId,
 } from "#/domain/claude-code-stream";
 import { SessionItemId } from "#/domain/ids";
+import type { LocalBrowserLink } from "#/domain/local-browser";
 import { isSafeLocalModelId } from "#/domain/local-route";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import {
@@ -18,6 +21,10 @@ import {
 	localTurnCommit,
 } from "./device-workspace";
 import { localGitGuard } from "./local-git-guard";
+import {
+	type LocalBrowserMcp,
+	startLocalBrowserMcp,
+} from "./local-browser-mcp";
 import {
 	localWorkspaceId,
 	localWorkspaceMachines,
@@ -44,6 +51,8 @@ export type ClaudeCodeOnComputer = {
 	readonly bin?: string;
 	/** How often a Stop is looked for (ms). */
 	readonly pollMs?: number;
+	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
+	readonly browser?: LocalBrowserLink;
 };
 
 /**
@@ -261,8 +270,32 @@ export async function runClaudeCodeOnComputer(
 		"bypassPermissions",
 		...(resume ? ["--resume", resume] : []),
 	];
+	// The built-in browser, as MCP tools on a loopback server for this turn only.
+	const browserTurn = options.browser?.turn(turn.session_id, turn.id);
+	let browserServer: LocalBrowserMcp | undefined;
+	if (browserTurn) {
+		try {
+			browserServer = await startLocalBrowserMcp({ browser: browserTurn });
+			args.push(
+				"--mcp-config",
+				browserServer.configFile,
+				"--append-system-prompt",
+				localVisualQaInstructions((name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`),
+			);
+		} catch {
+			// No browser this turn; the turn itself is unaffected.
+			browserTurn.end();
+		}
+	}
+	const closeBrowser = () => {
+		browserTurn?.end();
+		void browserServer?.close();
+	};
 	const launch = claudeLaunch(bin, args);
-	if ("error" in launch) return fail(launch.error);
+	if ("error" in launch) {
+		closeBrowser();
+		return fail(launch.error);
+	}
 	const child = spawn(launch.command, launch.args, {
 		cwd: worktree.directory,
 		env,
@@ -336,6 +369,7 @@ export async function runClaudeCodeOnComputer(
 	}, options.pollMs ?? 1_000);
 	const code = await exited;
 	clearInterval(watch);
+	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
 	items = applyApiProgress(items, turn.id, {
 		type: "finish",

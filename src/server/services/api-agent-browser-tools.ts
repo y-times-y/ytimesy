@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import type { LocalBrowserPort } from "#/domain/local-browser";
 import { publicToolDetail } from "#/domain/tool-detail";
 import { browserUseCommand } from "#/server/adapters/browser-use-cli";
 import { DESKTOP_X_ENVIRONMENT } from "#/server/adapters/freestyle/start-desktop";
@@ -12,9 +13,14 @@ import {
 } from "./agent-tool-workspace";
 import {
 	BROWSER_INSPECTION_SOURCE,
-	browserAssertion,
 	browserInspection,
 } from "./browser-inspection";
+import {
+	browserInspectInput,
+	browserOpenInput,
+	browserScreenshotInput,
+} from "./browser-tool-schemas";
+import { localBrowserTools } from "./local-browser-tools";
 import { runGuestCapability } from "./guest-node-capability";
 import {
 	ensureDesktopProcesses,
@@ -68,11 +74,20 @@ export function apiAgentBrowserTools(
 		readOnly: boolean;
 		sessionId?: string;
 		executeCommand?: NonNullable<ToolSet[string]["execute"]>;
+		/** A local chat: this computer's built-in browser instead of a cloud desktop. */
+		localBrowser?: LocalBrowserPort;
 		signal: AbortSignal;
 		once: (id: string, run: () => Promise<unknown>) => Promise<unknown>;
 	},
 ): ToolSet {
 	const { signal, once } = input;
+	if (input.localBrowser)
+		return localBrowserTools({
+			browser: input.localBrowser,
+			readOnly: input.readOnly,
+			signal,
+			once,
+		});
 	let viewerExposed: Promise<unknown> | undefined;
 	async function desktop() {
 		signal.throwIfAborted();
@@ -93,11 +108,7 @@ export function apiAgentBrowserTools(
 		browser_inspect: tool({
 			description:
 				"Inspect an already-open shared browser page: rendered text and control structure (without input values), selector/text/visibility assertions, and console/network observations during a bounded interval. passed is false and appError is set when the page shows a crash (error heading or dev-server overlay) instead of the app. This is not historical logging. Do not inspect private account pages or expose secrets unnecessarily.",
-			inputSchema: z.object({
-				url: z.url().max(2048),
-				assertions: z.array(browserAssertion).max(20).default([]),
-				observeMilliseconds: z.number().int().min(0).max(10000).default(0),
-			}),
+			inputSchema: browserInspectInput,
 			execute: async (args) => {
 				const url = await safeBrowserUrl(args.url);
 				return runGuestCapability(
@@ -113,7 +124,7 @@ export function apiAgentBrowserTools(
 		browser_open: tool({
 			description:
 				"Open an HTTP or HTTPS URL in the task's shared Linux desktop browser. The user can watch in the Desktop tab.",
-			inputSchema: z.object({ url: z.url().max(2048) }),
+			inputSchema: browserOpenInput,
 			execute: ({ url }, options) =>
 				once(options.toolCallId, async () => {
 					const target = await safeBrowserUrl(url);
@@ -135,7 +146,7 @@ export function apiAgentBrowserTools(
 		browser_screenshot: tool({
 			description:
 				"Capture the task's shared desktop as an image. Do not use this to expose credentials or private account pages unnecessarily.",
-			inputSchema: z.object({}),
+			inputSchema: browserScreenshotInput,
 			execute: async () => {
 				const { machines, vm } = await desktop();
 				const path = `/tmp/ytimesy-api-screenshot-${randomUUID()}.png`;
