@@ -1,4 +1,5 @@
 import { desktopBridge } from "#/domain/desktop-bridge";
+import type { IncomingAttachment } from "#/domain/message-attachment";
 import {
 	getCodexSession,
 	getCodexSessionDelta,
@@ -89,7 +90,7 @@ export function serverOnlySendReason(pending: {
 	environmentSetup?: boolean | undefined;
 	alternateContext?: boolean | undefined;
 }) {
-	if (pending.attachments?.length) return "attachments";
+	// Files go to the computer with the message (it keeps them; local-queue.ts).
 	if (pending.heldForSetup) return "held-for-setup";
 	if (pending.approvesPlan) return "approves-plan";
 	if (pending.continueOn) return "continue-on";
@@ -121,6 +122,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	modelId: string;
 	messageId: string;
 	variant?: string | undefined;
+	attachments?: readonly IncomingAttachment[] | undefined;
 	serverOnly?: string | undefined;
 	viaServer: () => Promise<Server>;
 }) {
@@ -133,8 +135,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	else {
 		const answer = await (await local).send({
 			...send,
-			chatId: send.chatId,
-		});
+			chatId: send.chatId,		});
 		if ("view" in answer) return answer.view;
 		declined = answer.declined;
 	}
