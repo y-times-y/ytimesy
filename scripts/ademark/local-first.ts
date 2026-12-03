@@ -619,10 +619,7 @@ try {
 		results.sidebarRefetchesBlockedWhileWaiting =
 			blockedRequests.length - blockedBefore;
 		results.sidebarDebug = await c.eval(
-			`(async () => ({ gamma: ${JSON.stringify(gammaId.slice(0, 8))}, rows: [...document.querySelectorAll('[data-chat-id]')].map(e => e.dataset.chatId.slice(0, 8)), entry: on ? ((await window.ytimesyDesktop.chats.list()).chats || []).filter(x => x.id === ${JSON.stringify(gammaId)}).map(x => ({ projectId: x.projectId && x.projectId.slice(0, 8), complete: x.complete, state: x.state })) : null }))()`.replace(
-				"on ?",
-				`${on} ?`,
-			),
+			`(async () => ({ gamma: ${JSON.stringify(gammaId.slice(0, 8))}, rows: [...document.querySelectorAll('[data-chat-id]')].map(e => e.dataset.chatId.slice(0, 8)), entry: ${on} ? ((await window.ytimesyDesktop.chats.list()).chats || []).filter(x => x.id === ${JSON.stringify(gammaId)}).map(x => ({ projectId: x.projectId && x.projectId.slice(0, 8), complete: x.complete, state: x.state })) : null }))()`,
 		);
 		results.sidebarGammaRowText = await c.eval<string>(
 			`(${rowOf(gammaId)}?.textContent || '').trim().slice(0, 60)`,
