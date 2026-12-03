@@ -1,6 +1,6 @@
 import type { LanguageModel, ModelMessage } from "ai";
 import {
-	ANTHROPIC_THINKING_BINDING,
+	anthropicThinkingOption,
 	thinkingBindingApplies,
 } from "#/domain/anthropic-thinking-binding";
 import type { ApiModelSpeedId } from "#/domain/api-model-list";
@@ -324,7 +324,7 @@ export async function apiModelRuntime(
 									...cacheSettings.providerOptions,
 									anthropic: {
 										...cacheSettings.providerOptions?.anthropic,
-										thinking: ANTHROPIC_THINKING_BINDING,
+										thinking: anthropicThinkingOption(input.modelId),
 									},
 								},
 							}
