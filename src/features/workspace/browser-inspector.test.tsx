@@ -1,7 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("./browser-inspector.css", () => ({}));
+import { describe, expect, it } from "vitest";
 
 const { BrowserPanelView, browserPanelModel } = await import(
 	"./browser-inspector"
@@ -88,7 +86,10 @@ describe("the Browser panel", () => {
 
 	it("keeps the copy short: no paragraph in the panel", () => {
 		const html = render({ ...page, agentActive: true });
-		const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+		const text = html
+			.replace(/<[^>]+>/g, " ")
+			.replace(/\s+/g, " ")
+			.trim();
 		expect(text.length).toBeLessThan(120);
 	});
 
@@ -108,7 +109,11 @@ describe("what the toolbar shows for a page state", () => {
 
 	it("tells the agent's hold from the person's", () => {
 		expect(browserPanelModel({ ...page, agentActive: true }).agent).toBe(true);
-		const taken = browserPanelModel({ ...page, agentActive: true, userControl: true });
+		const taken = browserPanelModel({
+			...page,
+			agentActive: true,
+			userControl: true,
+		});
 		expect(taken.agent).toBe(false);
 		expect(taken.user).toBe(true);
 	});

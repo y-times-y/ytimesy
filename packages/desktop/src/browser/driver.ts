@@ -6,8 +6,9 @@
  * for this: the page is the app's own Electron `WebContents`, reached through
  * `PageSurface`, which a test replaces with a fake.
  */
-import { BROWSER_LIMITS } from "../../../../src/domain/local-browser.ts";
+
 import { redactedUrl } from "../../../../src/domain/browser-url-policy.ts";
+import { BROWSER_LIMITS } from "../../../../src/domain/local-browser.ts";
 
 export type PageEvent =
 	| { readonly kind: "console"; readonly type: string; readonly text: string }
@@ -162,7 +163,9 @@ async function centerOf(page: PageSurface, backendNodeId: number) {
 	}
 	const quad = box.model?.content;
 	if (!quad || quad.length < 8)
-		throw new Error("That element has no visible box. Scroll to it or try another.");
+		throw new Error(
+			"That element has no visible box. Scroll to it or try another.",
+		);
 	const xs = [quad[0], quad[2], quad[4], quad[6]] as number[];
 	const ys = [quad[1], quad[3], quad[5], quad[7]] as number[];
 	const x = xs.reduce((a, b) => a + b, 0) / 4;
@@ -176,7 +179,10 @@ async function mouseClick(page: PageSurface, x: number, y: number) {
 	const base = { x, y, button: "left", clickCount: 1 };
 	await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
 	await page.cdp("Input.dispatchMouseEvent", { ...base, type: "mousePressed" });
-	await page.cdp("Input.dispatchMouseEvent", { ...base, type: "mouseReleased" });
+	await page.cdp("Input.dispatchMouseEvent", {
+		...base,
+		type: "mouseReleased",
+	});
 }
 
 /** A click made in script: for a page no one is looking at (it paints no frames to hit-test). */
@@ -396,8 +402,7 @@ export async function move(
 	}>("Page.getNavigationHistory");
 	const target =
 		history.entries[history.currentIndex + (input.do === "back" ? -1 : 1)];
-	if (!target)
-		throw new Error(`There is no page to go ${input.do} to.`);
+	if (!target) throw new Error(`There is no page to go ${input.do} to.`);
 	await page.cdp("Page.navigateToHistoryEntry", { entryId: target.id });
 	await settle(page);
 	return summary();
@@ -410,7 +415,10 @@ export async function screenshot(page: PageSurface) {
 	}>("Page.getLayoutMetrics");
 	const width = Math.max(1, metrics.cssVisualViewport?.clientWidth ?? 1024);
 	const height = Math.max(1, metrics.cssVisualViewport?.clientHeight ?? 768);
-	let scale = Math.min(1, BROWSER_LIMITS.screenshotSide / Math.max(width, height));
+	let scale = Math.min(
+		1,
+		BROWSER_LIMITS.screenshotSide / Math.max(width, height),
+	);
 	for (let attempt = 0; attempt < 4; attempt++) {
 		const shot = await page.cdp<{ data: string }>("Page.captureScreenshot", {
 			format: "png",
@@ -498,10 +506,11 @@ export async function inspect(
 				return { count: 1, visible, text: (node.innerText || '').slice(0, 20000) };
 			})()`;
 			const answer = await page
-				.cdp<{ result?: { value?: { count: number; visible?: boolean; text?: string } } }>(
-					"Runtime.evaluate",
-					{ expression, returnByValue: true },
-				)
+				.cdp<{
+					result?: {
+						value?: { count: number; visible?: boolean; text?: string };
+					};
+				}>("Runtime.evaluate", { expression, returnByValue: true })
 				.catch(() => ({ result: undefined }));
 			const value = answer.result?.value;
 			const passed =

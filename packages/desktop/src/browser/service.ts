@@ -13,11 +13,7 @@
  * - a turn is capped (calls and page-changing actions) and every call times out;
  * - the answer to a call is plain data; page text is data for the model.
  */
-import {
-	BROWSER_LIMITS,
-	type BrowserAnswer,
-	type BrowserCall,
-} from "../../../../src/domain/local-browser.ts";
+
 import {
 	browserUrlVerdict,
 	classifyAddress,
@@ -25,8 +21,13 @@ import {
 	redactedUrl,
 	strictest,
 } from "../../../../src/domain/browser-url-policy.ts";
-import * as driver from "./driver.ts";
+import {
+	BROWSER_LIMITS,
+	type BrowserAnswer,
+	type BrowserCall,
+} from "../../../../src/domain/local-browser.ts";
 import type { PageSurface } from "./driver.ts";
+import * as driver from "./driver.ts";
 
 export interface BrowserHost {
 	/** A new page for a chat (hidden until the panel shows it). */
@@ -106,7 +107,10 @@ export function createBrowserService(
 		raw: string,
 	): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
 		if (host.isAppAddress?.(raw))
-			return { ok: false, error: "ytimesy itself does not open in the browser." };
+			return {
+				ok: false,
+				error: "ytimesy itself does not open in the browser.",
+			};
 		const first = browserUrlVerdict(raw, approved);
 		if (first.verdict === "block") return { ok: false, error: first.reason };
 		const hostName = first.host;
@@ -135,7 +139,8 @@ export function createBrowserService(
 			if (!(await host.askPrivateHost(hostName)))
 				return {
 					ok: false,
-					error: "The user did not allow the browser to open that private-network host.",
+					error:
+						"The user did not allow the browser to open that private-network host.",
 				};
 			approved.add(hostName);
 		}
@@ -179,18 +184,24 @@ export function createBrowserService(
 	): Promise<BrowserAnswer> {
 		const state = chat(chatId);
 		if (state.turnId !== turnId)
-			return fail("This chat is not running a turn, so it cannot use the browser.");
+			return fail(
+				"This chat is not running a turn, so it cannot use the browser.",
+			);
 		if (state.userControl)
 			return fail(
 				"The user took control of the browser. Do not use it until they hand it back; continue without it or ask them.",
 			);
 		state.calls++;
 		if (state.calls > BROWSER_LIMITS.callsPerTurn)
-			return fail("This turn used the browser too many times. Finish with what you have.");
+			return fail(
+				"This turn used the browser too many times. Finish with what you have.",
+			);
 		if (ACTIONS.has(call.action)) {
 			state.actions++;
 			if (state.actions > BROWSER_LIMITS.actionsPerTurn)
-				return fail("This turn made too many browser actions. Finish with what you have.");
+				return fail(
+					"This turn made too many browser actions. Finish with what you have.",
+				);
 		}
 		state.lastUsed = Date.now();
 		const first = state.page === null;
@@ -209,14 +220,18 @@ export function createBrowserService(
 						BROWSER_LIMITS.callTimeoutMs,
 					);
 					abort.signal.addEventListener("abort", () =>
-						reject(new Error("The user stopped the agent's use of the browser.")),
+						reject(
+							new Error("The user stopped the agent's use of the browser."),
+						),
 					);
 				}),
 			]);
 			return { ok: true, result };
 		} catch (error) {
 			return fail(
-				error instanceof Error ? error.message.slice(0, 600) : "The browser failed.",
+				error instanceof Error
+					? error.message.slice(0, 600)
+					: "The browser failed.",
 			);
 		} finally {
 			clearTimeout(timer);

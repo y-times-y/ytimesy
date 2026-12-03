@@ -1,6 +1,6 @@
 import { SessionItemId } from "#/domain/ids";
-import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import type { LocalBrowserLink } from "#/domain/local-browser";
+import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import {
 	type LocalProvider,
 	localConnectionId,

@@ -59,8 +59,7 @@ export function workerBrowserLink(channel: {
 			let ended = false;
 			return {
 				call(call, signal) {
-					if (ended)
-						return Promise.reject(new Error("This turn is over."));
+					if (ended) return Promise.reject(new Error("This turn is over."));
 					signal?.throwIfAborted();
 					const id = next++;
 					mine.add(id);
@@ -130,7 +129,9 @@ export function handleWorkerBrowserMessage(
 	}
 	void service
 		.call(message.chatId, message.turnId, message.call)
-		.then((answer) => reply({ type: "browser-answer", id: message.id, answer }));
+		.then((answer) =>
+			reply({ type: "browser-answer", id: message.id, answer }),
+		);
 }
 
 export function isBrowserToMain(value: unknown): value is BrowserToMain {

@@ -60,9 +60,10 @@ function ipv6(value: string): number[] | null {
 		const four = ipv4(tail[1] as string);
 		if (!four) return null;
 		text = `${text.slice(0, -(tail[1] as string).length)}${(
-			((four[0] as number) << 8) |
-			(four[1] as number)
-		).toString(16)}:${(((four[2] as number) << 8) | (four[3] as number)).toString(16)}`;
+			((four[0] as number) << 8) | (four[1] as number)
+		).toString(
+			16,
+		)}:${(((four[2] as number) << 8) | (four[3] as number)).toString(16)}`;
 	}
 	const halves = text.split("::");
 	if (halves.length > 2) return null;
@@ -104,10 +105,7 @@ export function classifyAddress(address: string): HostClass {
 		if (g.slice(0, 7).every((group) => group === 0))
 			return g[7] === 1 ? "loopback" : g[7] === 0 ? "blocked" : "blocked";
 		// ::ffff:a.b.c.d (mapped) is the IPv4 address.
-		if (
-			g.slice(0, 5).every((group) => group === 0) &&
-			g[5] === 0xffff
-		)
+		if (g.slice(0, 5).every((group) => group === 0) && g[5] === 0xffff)
 			return classifyAddress(
 				`${(g[6] as number) >> 8}.${(g[6] as number) & 255}.${(g[7] as number) >> 8}.${(g[7] as number) & 255}`,
 			);
@@ -121,7 +119,10 @@ export function classifyAddress(address: string): HostClass {
 
 /** Sorts a host name or address (without a port). Names are sorted by their text only. */
 export function classifyHost(hostname: string): HostClass {
-	const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+	const host = hostname
+		.replace(/^\[|\]$/g, "")
+		.toLowerCase()
+		.replace(/\.$/, "");
 	if (!host) return "blocked";
 	if (METADATA_NAMES.has(host)) return "blocked";
 	if (host.includes(":") || ipv4(host)) return classifyAddress(host);

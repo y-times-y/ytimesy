@@ -34,18 +34,18 @@ import {
 import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import {
+	type BrowserController,
+	createBrowserController,
+} from "./browser/controller.ts";
+import { registerBrowserIpc } from "./browser/ipc.ts";
+import { handleWorkerBrowserMessage } from "./browser/link.ts";
+import {
 	type BrowserSignInResult,
 	exchangeRequest,
 	isBrowserSignInStart,
 	isSocialSignInPage,
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
-import {
-	type BrowserController,
-	createBrowserController,
-} from "./browser/controller.ts";
-import { registerBrowserIpc } from "./browser/ipc.ts";
-import { handleWorkerBrowserMessage } from "./browser/link.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
 import { confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";

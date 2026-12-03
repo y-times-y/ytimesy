@@ -20,11 +20,11 @@ import {
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 } from "./device-workspace";
-import { localGitGuard } from "./local-git-guard";
 import {
 	type LocalBrowserMcp,
 	startLocalBrowserMcp,
 } from "./local-browser-mcp";
+import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
 	localWorkspaceMachines,
@@ -280,7 +280,9 @@ export async function runClaudeCodeOnComputer(
 				"--mcp-config",
 				browserServer.configFile,
 				"--append-system-prompt",
-				localVisualQaInstructions((name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`),
+				localVisualQaInstructions(
+					(name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`,
+				),
 			);
 		} catch {
 			// No browser this turn; the turn itself is unaffected.

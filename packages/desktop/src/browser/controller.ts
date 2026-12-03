@@ -9,11 +9,11 @@
 import dns from "node:dns/promises";
 import {
 	BrowserWindow,
+	dialog,
 	type Session,
 	session,
 	type WebContents,
 	WebContentsView,
-	dialog,
 } from "electron";
 import {
 	browserUrlVerdict,
@@ -60,6 +60,16 @@ type Entry = {
 	page: PageSurface & { destroy(): void };
 	window: BrowserWindow | null;
 	loading: boolean;
+};
+
+/** The parts of the debugger's console and network events that are read. */
+type DevtoolsParams = {
+	type?: string;
+	args?: { value?: unknown; description?: string }[];
+	exceptionDetails?: { text?: string; exception?: { description?: string } };
+	requestId?: string;
+	request?: { method?: string };
+	response?: { url?: string; status?: number };
 };
 
 const MAX_ADDRESS = 2048;
@@ -189,12 +199,19 @@ export function createBrowserController(deps: {
 	function createEntry(chatId: string): Entry {
 		// The session exists (and is remembered) before its first page is made.
 		sessionFor();
-		const view = new WebContentsView({ webPreferences: browserWebPreferences() });
+		const view = new WebContentsView({
+			webPreferences: browserWebPreferences(),
+		});
 		const contents = view.webContents;
 		// Opaque while loading; the page paints its own background.
 		view.setBackgroundColor("#ffffff");
 		// Until the panel shows it, the page has a normal desktop size (the agent may use it first).
-		view.setBounds({ x: 0, y: 0, width: DETACHED_SIZE.width, height: DETACHED_SIZE.height });
+		view.setBounds({
+			x: 0,
+			y: 0,
+			width: DETACHED_SIZE.width,
+			height: DETACHED_SIZE.height,
+		});
 		contents.setWindowOpenHandler(({ url }) => {
 			void checkedLoad(entry, url);
 			return { action: "deny" };
@@ -221,16 +238,14 @@ export function createBrowserController(deps: {
 		const methods = new Map<string, string>();
 		contents.debugger.on("message", (_event, method, params) => {
 			if (!listeners.size) return;
-			const p = params as Record<string, any>;
+			const p = params as DevtoolsParams;
 			if (method === "Runtime.consoleAPICalled")
 				for (const listener of listeners)
 					listener({
 						kind: "console",
 						type: String(p.type),
 						text: (p.args ?? [])
-							.map((arg: { value?: unknown; description?: string }) =>
-								String(arg.value ?? arg.description ?? ""),
-							)
+							.map((arg) => String(arg.value ?? arg.description ?? ""))
 							.join(" "),
 					});
 			if (method === "Runtime.exceptionThrown")
@@ -238,7 +253,11 @@ export function createBrowserController(deps: {
 					listener({
 						kind: "console",
 						type: "pageerror",
-						text: String(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text ?? ""),
+						text: String(
+							p.exceptionDetails?.exception?.description ??
+								p.exceptionDetails?.text ??
+								"",
+						),
 					});
 			if (method === "Network.requestWillBeSent")
 				methods.set(String(p.requestId), String(p.request?.method ?? "GET"));
@@ -350,10 +369,13 @@ export function createBrowserController(deps: {
 		async navigate(chatId: string, raw: string) {
 			if (typeof raw !== "string" || raw.length > MAX_ADDRESS)
 				throw new Error("That address is not valid.");
-			const entry = entryOf(chatId) ?? (service.ensurePage(chatId), entryOf(chatId));
+			service.ensurePage(chatId);
+			const entry = entryOf(chatId);
 			if (!entry) throw new Error("No page.");
 			// The user may type a bare host: assume https, as an address bar does.
-			const text = /^[a-z][a-z0-9+.-]*:/i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+			const text = /^[a-z][a-z0-9+.-]*:/i.test(raw.trim())
+				? raw.trim()
+				: `https://${raw.trim()}`;
 			if (navigationBlockedAsApp(text, deps.appOrigin))
 				throw new Error("ytimesy itself does not open here.");
 			const verdict = browserUrlVerdict(text);
@@ -364,7 +386,8 @@ export function createBrowserController(deps: {
 		},
 		back(chatId: string) {
 			const contents = entryOf(chatId)?.view.webContents;
-			if (contents?.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+			if (contents?.navigationHistory.canGoBack())
+				contents.navigationHistory.goBack();
 		},
 		forward(chatId: string) {
 			const contents = entryOf(chatId)?.view.webContents;

@@ -7004,3 +7004,179 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
 html[data-desktop] a.brand {
 	cursor: default;
 }
+
+/* The desktop app's built-in browser tab (browser-inspector.tsx). */
+.browser-inspector {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+}
+
+.browser-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+}
+
+.browser-tool {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--list-icon-color-active);
+	cursor: pointer;
+}
+
+.browser-tool:hover:not(:disabled) {
+	background: var(--list-hover-bg);
+}
+
+.browser-tool:disabled {
+	color: var(--list-icon-color);
+	opacity: 0.5;
+	cursor: default;
+}
+
+.browser-tool svg[data-spinning] {
+	animation: browser-spin 1s linear infinite;
+}
+
+@keyframes browser-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.browser-tool svg[data-spinning] {
+		animation: none;
+	}
+}
+
+.browser-address {
+	flex: 1;
+	min-width: 0;
+}
+
+.browser-address input {
+	width: 100%;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--menu-border);
+	border-radius: 8px;
+	background: var(--list-hover-bg);
+	color: var(--list-text);
+	font-size: var(--list-font-size);
+}
+
+.browser-address input:focus-visible {
+	outline: 2px solid var(--accent-blue);
+	outline-offset: -1px;
+}
+
+.browser-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin: 0 8px 6px;
+	padding: 4px 8px;
+	border-radius: 8px;
+	background: var(--list-selected-bg);
+	color: var(--list-text);
+	font-size: var(--list-meta-size);
+}
+
+.browser-banner button {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 8px;
+	border: 1px solid var(--menu-border);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--list-text-strong);
+	font-size: var(--list-meta-size);
+	cursor: pointer;
+}
+
+.browser-banner button:hover {
+	background: var(--list-hover-bg);
+}
+
+.browser-error,
+.browser-note {
+	margin: 0 8px 6px;
+	font-size: var(--list-meta-size);
+	color: var(--list-text-secondary);
+}
+
+.browser-error {
+	color: var(--diff-removed-fg);
+}
+
+/* The app draws the page over this area. */
+.browser-area {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	margin: 0 8px 8px;
+	border-radius: 8px;
+	overflow: hidden;
+}
+
+.browser-area[data-empty="true"] {
+	display: grid;
+	place-items: center;
+	border: 1px dashed var(--menu-border);
+}
+
+.browser-empty {
+	margin: 0;
+	color: var(--list-text-muted);
+	font-size: var(--list-font-size);
+}
+
+.browser-menu {
+	position: relative;
+}
+
+.browser-menu-list {
+	position: absolute;
+	top: 100%;
+	right: 0;
+	z-index: 20;
+	min-width: 200px;
+	margin-top: 6px;
+	padding: var(--menu-pad);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--menu-radius);
+	background: var(--menu-bg);
+	box-shadow: var(--menu-shadow);
+}
+
+.browser-menu-list button {
+	display: block;
+	width: 100%;
+	height: var(--list-row-height);
+	padding: var(--list-row-pad);
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text);
+	font-size: var(--list-font-size);
+	text-align: left;
+	cursor: pointer;
+}
+
+.browser-menu-list button:hover,
+.browser-menu-list button:focus-visible {
+	background: var(--list-hover-bg);
+}

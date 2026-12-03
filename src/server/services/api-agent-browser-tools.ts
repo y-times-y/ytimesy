@@ -20,8 +20,8 @@ import {
 	browserOpenInput,
 	browserScreenshotInput,
 } from "./browser-tool-schemas";
-import { localBrowserTools } from "./local-browser-tools";
 import { runGuestCapability } from "./guest-node-capability";
+import { localBrowserTools } from "./local-browser-tools";
 import {
 	ensureDesktopProcesses,
 	publishDesktopViewer,

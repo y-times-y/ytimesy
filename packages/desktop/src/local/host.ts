@@ -42,6 +42,11 @@ import {
 	pushChatBranch,
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
+import {
+	type BrowserToMain,
+	type BrowserToWorker,
+	isBrowserToMain,
+} from "../browser/link.ts";
 import { CHANNELS } from "../channels.ts";
 import { confirmPair, confirmPush } from "../confirm.ts";
 import {
@@ -57,11 +62,6 @@ import {
 	detectedProviders,
 	detectLogins,
 } from "./logins.ts";
-import {
-	type BrowserToMain,
-	type BrowserToWorker,
-	isBrowserToMain,
-} from "../browser/link.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {

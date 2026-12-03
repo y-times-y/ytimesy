@@ -1,19 +1,17 @@
-import {
-	ArrowLeft,
-	ArrowRight,
-	Hand,
-	MoreHorizontal,
-	RotateCw,
-	Square,
-} from "lucide-react";
-import { DropdownMenu } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import {
 	type BrowserPanelBridge,
 	type BrowserPanelEvent,
 	desktopBridge,
 } from "#/domain/desktop-bridge";
-import "./browser-inspector.css";
+import {
+	ArrowLeft,
+	ArrowRight,
+	Ellipsis,
+	Hand,
+	RotateCw,
+	Square,
+} from "./browser-icons";
 
 /**
  * The Browser tab of a chat that runs on this computer (desktop app only,
@@ -39,6 +37,64 @@ export function browserPanelModel(state: BrowserPanelState | null) {
 		canGoForward: Boolean(state?.canGoForward),
 		loading: Boolean(state?.loading),
 	};
+}
+
+/** The panel's menu: closes on Escape and on a press outside it. */
+function BrowserMenu({
+	open,
+	onOpenChange,
+	onClear,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	onClear: () => void;
+}) {
+	const root = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!open) return;
+		const outside = (event: PointerEvent) => {
+			if (!root.current?.contains(event.target as Node)) onOpenChange(false);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") onOpenChange(false);
+		};
+		document.addEventListener("pointerdown", outside);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("pointerdown", outside);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [open, onOpenChange]);
+	return (
+		<div className="browser-menu" ref={root}>
+			<button
+				type="button"
+				className="browser-tool"
+				aria-label="Browser menu"
+				title="Browser menu"
+				aria-haspopup="menu"
+				aria-expanded={open}
+				onClick={() => onOpenChange(!open)}
+			>
+				<Ellipsis size={16} strokeWidth={1.5} aria-hidden="true" />
+			</button>
+			{open ? (
+				<div className="browser-menu-list" role="menu">
+					<button
+						type="button"
+						role="menuitem"
+						title="Removes cookies, sign-ins and cache from this browser."
+						onClick={() => {
+							onOpenChange(false);
+							onClear();
+						}}
+					>
+						Clear browsing data
+					</button>
+				</div>
+			) : null}
+		</div>
+	);
 }
 
 export function BrowserPanelView({
@@ -131,32 +187,11 @@ export function BrowserPanelView({
 						onChange={(event) => onAddressChange(event.target.value)}
 					/>
 				</form>
-				<DropdownMenu.Root open={menuOpen} onOpenChange={onMenuOpenChange}>
-					<DropdownMenu.Trigger asChild>
-						<button
-							type="button"
-							className="browser-tool"
-							aria-label="Browser menu"
-							title="Browser menu"
-						>
-							<MoreHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
-						</button>
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Portal>
-						<DropdownMenu.Content
-							className="recovery-menu inspector-view-menu"
-							sideOffset={6}
-							align="end"
-						>
-							<DropdownMenu.Item
-								title="Removes cookies, sign-ins and cache from this browser."
-								onSelect={onClear}
-							>
-								<span className="menu-row-label">Clear browsing data</span>
-							</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Portal>
-				</DropdownMenu.Root>
+				<BrowserMenu
+					open={Boolean(menuOpen)}
+					onOpenChange={(open) => onMenuOpenChange?.(open)}
+					onClear={onClear}
+				/>
 			</div>
 			{model.agent ? (
 				<div className="browser-banner" data-kind="agent" role="status">
@@ -194,7 +229,10 @@ export function BrowserPanelView({
 			) : null}
 			<div className="browser-area" ref={areaRef} data-empty={!model.hasPage}>
 				{model.hasPage ? null : (
-					<p className="browser-empty" title="Pages the agent opens appear here, and you can use them too.">
+					<p
+						className="browser-empty"
+						title="Pages the agent opens appear here, and you can use them too."
+					>
 						Nothing open.
 					</p>
 				)}
@@ -313,7 +351,10 @@ export function BrowserInspector({
 				void bridge.navigate(chatId, address).catch((failure: unknown) => {
 					setError(
 						failure instanceof Error
-							? failure.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, "")
+							? failure.message.replace(
+									/^Error invoking remote method '[^']*': (Error: )?/,
+									"",
+								)
 							: "Could not open that address.",
 					);
 				});
@@ -354,4 +395,28 @@ export function BrowserOpener({
 		});
 	}, [bridge, chatId]);
 	return null;
+}
+
+/**
+ * The Browser tab: the opener while the chat can use the page, and the panel
+ * itself while the tab is shown. One lazy piece, so the first load pays for
+ * one dynamic import only.
+ */
+export function BrowserTab({
+	chatId,
+	shown,
+	active,
+	onOpen,
+}: {
+	chatId: string;
+	shown: boolean;
+	active: boolean;
+	onOpen: () => void;
+}) {
+	return (
+		<>
+			<BrowserOpener chatId={chatId} onOpen={onOpen} />
+			{shown ? <BrowserInspector chatId={chatId} active={active} /> : null}
+		</>
+	);
 }

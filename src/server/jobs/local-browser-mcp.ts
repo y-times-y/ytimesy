@@ -39,20 +39,24 @@ async function callTool(
 ): Promise<{ content: unknown[]; isError?: boolean }> {
 	const definition = tools[name];
 	if (!definition?.execute)
-		return { content: [{ type: "text", text: "Unknown tool." }], isError: true };
+		return {
+			content: [{ type: "text", text: "Unknown tool." }],
+			isError: true,
+		};
 	try {
 		const parsed = (definition.inputSchema as z.ZodType).parse(args ?? {});
-		const output = await definition.execute(parsed as never, {
-			toolCallId: `mcp-${randomBytes(6).toString("hex")}`,
-			messages: [],
-			context: {},
-		} as never);
+		const output = await definition.execute(
+			parsed as never,
+			{
+				toolCallId: `mcp-${randomBytes(6).toString("hex")}`,
+				messages: [],
+				context: {},
+			} as never,
+		);
 		const value = output as { base64?: unknown };
 		if (name === "browser_screenshot" && typeof value?.base64 === "string")
 			return {
-				content: [
-					{ type: "image", data: value.base64, mimeType: "image/png" },
-				],
+				content: [{ type: "image", data: value.base64, mimeType: "image/png" }],
 			};
 		return {
 			content: [{ type: "text", text: JSON.stringify(output ?? null) }],

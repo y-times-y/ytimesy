@@ -3,7 +3,12 @@
  * each one is answered only for the app's own page (`fromApp`); a page of the
  * built-in browser never reaches these, and never has the bridge to try.
  */
-import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain } from "electron";
+import {
+	BrowserWindow,
+	type IpcMainEvent,
+	type IpcMainInvokeEvent,
+	ipcMain,
+} from "electron";
 import { CHANNELS } from "../channels.ts";
 import type { BrowserController } from "./controller.ts";
 

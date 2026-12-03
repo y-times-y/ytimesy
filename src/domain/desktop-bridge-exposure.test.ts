@@ -113,7 +113,9 @@ describe("the built-in browser never gets the bridge", () => {
 			"../../packages/desktop/src/browser/security"
 		);
 		expect(navigationBlockedAsApp(`${APP}/`, APP)).toBe(true);
-		expect(navigationBlockedAsApp("http://localhost:3000/", "http://localhost:3000")).toBe(true);
+		expect(
+			navigationBlockedAsApp("http://localhost:3000/", "http://localhost:3000"),
+		).toBe(true);
 		expect(navigationBlockedAsApp("https://example.com/", APP)).toBe(false);
 	});
 
