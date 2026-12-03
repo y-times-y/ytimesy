@@ -156,6 +156,55 @@ export interface DesktopBridge {
 	focusWindow?(): void;
 	/** Local chats on this computer (docs/local-execution.md); absent in older apps. */
 	readonly local?: LocalChatsBridge;
+	/** The built-in browser panel for local chats (docs/local-execution.md); absent in older apps. */
+	readonly browser?: BrowserPanelBridge;
+}
+
+/** What the Browser panel shows for a chat's page; pushed by the app. */
+export type BrowserPanelEvent =
+	| { readonly chatId: string; readonly kind: "want" }
+	| {
+			readonly chatId: string;
+			readonly kind: "state";
+			readonly url: string;
+			readonly title: string;
+			readonly loading: boolean;
+			readonly canGoBack: boolean;
+			readonly canGoForward: boolean;
+			/** A turn of this chat is running and may use the page. */
+			readonly agentActive: boolean;
+			/** The user took the page over: the agent's calls fail until they hand it back. */
+			readonly userControl: boolean;
+	  };
+
+/**
+ * The built-in browser: a page the app draws over the panel's content area
+ * (it is not part of the web page). The page loads arbitrary sites in a
+ * session of its own and never gets this bridge.
+ */
+export interface BrowserPanelBridge {
+	/** The panel's content area (CSS pixels in the window): show this chat's page there. */
+	show(
+		chatId: string,
+		bounds: { x: number; y: number; width: number; height: number },
+	): void;
+	/** The panel is hidden (another view or chat): the page stays, unseen. */
+	hide(chatId: string): void;
+	navigate(chatId: string, address: string): Promise<void>;
+	back(chatId: string): void;
+	forward(chatId: string): void;
+	reload(chatId: string): void;
+	/** The user takes the page over from the agent. */
+	takeControl(chatId: string): void;
+	/** The user hands the page back to the agent. */
+	handBack(chatId: string): void;
+	/** The panel closed: the page and its memory go. */
+	close(chatId: string): void;
+	/** Sign-ins, cookies, storage and cache of the built-in browser. */
+	clearData(): Promise<void>;
+	/** Asks for the current state of a chat's page (answered as an event). */
+	refresh(chatId: string): void;
+	onEvent(listener: (event: BrowserPanelEvent) => void): () => void;
 }
 
 /** What the page gets from pairing (pairLocalDeviceFn) and hands to the app as is. */

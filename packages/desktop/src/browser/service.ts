@@ -37,6 +37,8 @@ export interface BrowserHost {
 	state(chatId: string, state: BrowserPanelState): void;
 	/** The user's yes or no for a private-network host (asked once). */
 	askPrivateHost(host: string): Promise<boolean>;
+	/** The app's own address: never opened here (it would be an app page without the app's isolation). */
+	isAppAddress?(url: string): boolean;
 	/** Every address a host name resolves to. */
 	resolve(host: string): Promise<readonly string[]>;
 }
@@ -64,10 +66,12 @@ function fail(error: string): BrowserAnswer {
 	return { ok: false, error };
 }
 
-export function createBrowserService(host: BrowserHost) {
+export function createBrowserService(
+	host: BrowserHost,
+	/** Private hosts the user said yes to, until the app quits (shared with the request filter). */
+	approved: Set<string> = new Set(),
+) {
 	const chats = new Map<string, Chat>();
-	/** Private hosts the user said yes to, until the app quits. */
-	const approved = new Set<string>();
 
 	const chat = (id: string): Chat => {
 		let value = chats.get(id);
@@ -98,6 +102,8 @@ export function createBrowserService(host: BrowserHost) {
 	async function allowedAddress(
 		raw: string,
 	): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+		if (host.isAppAddress?.(raw))
+			return { ok: false, error: "ytimesy itself does not open in the browser." };
 		const first = browserUrlVerdict(raw, approved);
 		if (first.verdict === "block") return { ok: false, error: first.reason };
 		const hostName = first.host;

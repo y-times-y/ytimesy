@@ -57,6 +57,11 @@ import {
 	detectedProviders,
 	detectLogins,
 } from "./logins.ts";
+import {
+	type BrowserToMain,
+	type BrowserToWorker,
+	isBrowserToMain,
+} from "../browser/link.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
@@ -115,6 +120,11 @@ export function startLocalChats(input: {
 	readonly allowEdge: (origin: string) => boolean;
 	/** The state changed (the tray and the quit check read it again). */
 	readonly onChange?: () => void;
+	/** The built-in browser: runs the runner's browser calls (browser/link.ts). */
+	readonly browser?: (
+		message: BrowserToMain,
+		reply: (message: BrowserToWorker) => void,
+	) => void;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
 	const env = input.env ?? process.env;
@@ -293,8 +303,12 @@ export function startLocalChats(input: {
 		});
 		worker = started;
 		void refreshRepos();
-		started.on("message", (message: RunnerWorkerMessage) => {
+		started.on("message", (message: RunnerWorkerMessage | BrowserToMain) => {
 			if (worker !== started) return;
+			if (isBrowserToMain(message)) {
+				input.browser?.(message, (answer) => started.postMessage(answer));
+				return;
+			}
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
 				return;

@@ -42,10 +42,11 @@ async function callTool(
 		return { content: [{ type: "text", text: "Unknown tool." }], isError: true };
 	try {
 		const parsed = (definition.inputSchema as z.ZodType).parse(args ?? {});
-		const output = await definition.execute(parsed, {
+		const output = await definition.execute(parsed as never, {
 			toolCallId: `mcp-${randomBytes(6).toString("hex")}`,
 			messages: [],
-		});
+			context: {},
+		} as never);
 		const value = output as { base64?: unknown };
 		if (name === "browser_screenshot" && typeof value?.base64 === "string")
 			return {

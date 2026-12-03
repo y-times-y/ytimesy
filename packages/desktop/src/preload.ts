@@ -107,5 +107,35 @@ if (
 			};
 		},
 	};
-	contextBridge.exposeInMainWorld("ytimesyDesktop", { ...bridge, local });
+	const browser: NonNullable<DesktopBridge["browser"]> = {
+		show: (chatId, bounds) =>
+			ipcRenderer.send(CHANNELS.browserShow, { chatId, bounds }),
+		hide: (chatId) => ipcRenderer.send(CHANNELS.browserHide, { chatId }),
+		navigate: (chatId, address) =>
+			ipcRenderer.invoke(CHANNELS.browserNavigate, { chatId, address }),
+		back: (chatId) => ipcRenderer.send(CHANNELS.browserBack, { chatId }),
+		forward: (chatId) => ipcRenderer.send(CHANNELS.browserForward, { chatId }),
+		reload: (chatId) => ipcRenderer.send(CHANNELS.browserReload, { chatId }),
+		takeControl: (chatId) =>
+			ipcRenderer.send(CHANNELS.browserTakeControl, { chatId }),
+		handBack: (chatId) =>
+			ipcRenderer.send(CHANNELS.browserHandBack, { chatId }),
+		close: (chatId) => ipcRenderer.send(CHANNELS.browserClose, { chatId }),
+		clearData: () => ipcRenderer.invoke(CHANNELS.browserClear),
+		refresh: (chatId) => ipcRenderer.send(CHANNELS.browserRefresh, { chatId }),
+		onEvent: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.browserEvent, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.browserEvent, forward);
+			};
+		},
+	};
+	contextBridge.exposeInMainWorld("ytimesyDesktop", {
+		...bridge,
+		local,
+		browser,
+	});
 }

@@ -33,6 +33,20 @@ export const CHANNELS = {
 	focusWindow: "ytimesy:focus-window",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
+	// The built-in browser panel (docs/local-execution.md). App pages only.
+	browserShow: "ytimesy:browser-show",
+	browserHide: "ytimesy:browser-hide",
+	browserNavigate: "ytimesy:browser-navigate",
+	browserBack: "ytimesy:browser-back",
+	browserForward: "ytimesy:browser-forward",
+	browserReload: "ytimesy:browser-reload",
+	browserTakeControl: "ytimesy:browser-take-control",
+	browserHandBack: "ytimesy:browser-hand-back",
+	browserClose: "ytimesy:browser-close",
+	browserClear: "ytimesy:browser-clear",
+	browserRefresh: "ytimesy:browser-refresh",
+	/** Pushed to app pages: the page's address, title and who holds it. */
+	browserEvent: "ytimesy:browser-event",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */

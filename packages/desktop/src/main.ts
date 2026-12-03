@@ -14,7 +14,6 @@ import {
 	BrowserWindow,
 	clipboard,
 	dialog,
-	type IpcMainInvokeEvent,
 	ipcMain,
 	Menu,
 	type MenuItemConstructorOptions,
@@ -41,6 +40,12 @@ import {
 	isSocialSignInPage,
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
+import {
+	type BrowserController,
+	createBrowserController,
+} from "./browser/controller.ts";
+import { registerBrowserIpc } from "./browser/ipc.ts";
+import { handleWorkerBrowserMessage } from "./browser/link.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
 import { confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
@@ -562,8 +567,13 @@ function createWindow(target = APP_ORIGIN, show = true) {
 	return window;
 }
 
+/** The built-in browser (browser/controller.ts), made when the app is ready. */
+let browser: BrowserController | null = null;
+
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
+	// The built-in browser's pages follow the browser's own rules (browser/security.ts), not the app's.
+	if (browser?.isBrowserContents(contents)) return;
 	/** Social sign-in never runs in the window (browser-sign-in.ts); true when handled. */
 	const toBrowser = (url: string) => {
 		if (isBrowserSignInStart(url, APP_ORIGIN)) {
@@ -631,7 +641,13 @@ function allowPermission(permission: string, origin: string | undefined) {
 // ---- the local bridge ------------------------------------------------------
 
 /** Only the app's own pages may use the bridge (the preload checks too). */
-function fromApp(event: IpcMainInvokeEvent) {
+function fromApp(event: {
+	readonly sender: WebContents;
+	readonly senderFrame?: { readonly url: string } | null;
+}) {
+	// A page of the built-in browser never counts, whatever address it shows.
+	if (browser?.isBrowserContents(event.sender))
+		throw new Error("Not available on this page.");
 	const url = event.senderFrame?.url;
 	if (!url || appOriginFrom(url) !== APP_ORIGIN)
 		throw new Error("Not available on this page.");
@@ -1111,8 +1127,21 @@ void app.whenReady().then(async () => {
 		(_contents, permission, origin) => allowPermission(permission, origin),
 	);
 	registerBridge();
+	// The built-in browser for local chats: made now, its page only on first use.
+	const builtInBrowser = createBrowserController({
+		appOrigin: APP_ORIGIN,
+		push: (event) => {
+			for (const window of BrowserWindow.getAllWindows())
+				if (!window.isDestroyed())
+					window.webContents.send(CHANNELS.browserEvent, event);
+		},
+	});
+	browser = builtInBrowser;
+	registerBrowserIpc({ controller: builtInBrowser, fromApp });
 	// Local chats: this computer runs its paired user's local chats.
 	local = startLocalChats({
+		browser: (message, reply) =>
+			handleWorkerBrowserMessage(builtInBrowser.service, message, reply),
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,
