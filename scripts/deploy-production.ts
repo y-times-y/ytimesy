@@ -545,6 +545,44 @@ if (problems.length)
 		`Production preflight failed; nothing was deployed:\n- ${problems.join("\n- ")}`,
 	);
 console.log("Production preflight passed for the web and edge Workers.");
+
+/**
+ * The AWS origin serves the same app, so it is published from the settings
+ * this deploy just computed for the web Worker (never written to a file: they
+ * travel to the publish in its environment), not from the one account secret
+ * it used to read, which left it without 56 of the Worker's settings.
+ * YTIMESY_ORIGIN_PUBLISH: "env" rewrites the origin's settings now (works with
+ * --preflight-only); "1" also publishes a release after the Workers deploy.
+ */
+function publishOrigin(extraArguments: string[]) {
+	const result = spawnSync(
+		process.execPath,
+		["--import", "tsx", "scripts/publish-origin.ts", ...extraArguments],
+		{
+			stdio: "inherit",
+			env: {
+				PATH: process.env.PATH,
+				HOME: process.env.HOME,
+				SUPABASE_CA_CERT: process.env.SUPABASE_CA_CERT,
+				YTIMESY_ORIGIN_RUNTIME_JSON: JSON.stringify(webRuntime),
+				// The release is the build this deploy made, with its build id (open tabs reload onto it).
+				...(process.env.YTIMESY_BUILD_ID
+					? { YTIMESY_BUILD_ID: process.env.YTIMESY_BUILD_ID }
+					: {}),
+				...Object.fromEntries(
+					Object.entries(process.env).filter(([name]) =>
+						/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
+					),
+				),
+			},
+		},
+	);
+	if (result.status !== 0)
+		throw new Error(
+			"The AWS origin was not published. Run scripts/publish-origin.ts with the same environment.",
+		);
+}
+if (process.env.YTIMESY_ORIGIN_PUBLISH === "env") publishOrigin(["--env-only"]);
 if (preflightOnly) process.exit(0);
 
 /** The versions a Worker serves now (none before its first deploy). */
@@ -760,3 +798,12 @@ console.log(
 		: "Production deployed with no public app route.",
 );
 console.log(IN_FLIGHT_WORK_NOTE);
+// After the Workers deployed: a failure here is reported and does not undo the deploy.
+if (process.env.YTIMESY_ORIGIN_PUBLISH === "1") {
+	try {
+		publishOrigin([]);
+	} catch (error) {
+		console.error(String(error instanceof Error ? error.message : error));
+		process.exitCode = 1;
+	}
+}

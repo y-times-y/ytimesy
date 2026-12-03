@@ -159,39 +159,23 @@ try {
 						}
 					: {}),
 				...(overlay ? { YTIMESY_PRODUCTION_OVERLAY: overlay } : {}),
+				// The AWS origin is published by the deploy itself, from the settings it
+				// computes for the web Worker (deploy-production.ts publishOrigin): off
+				// unless asked for ("env": settings only; "1": settings and release).
+				...(process.env.YTIMESY_ORIGIN_PUBLISH
+					? {
+							YTIMESY_ORIGIN_PUBLISH: process.env.YTIMESY_ORIGIN_PUBLISH,
+							...Object.fromEntries(
+								Object.entries(process.env).filter(([name]) =>
+									/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
+								),
+							),
+						}
+					: {}),
 			},
 		},
 	);
 	process.exitCode = deploy.status ?? 1;
-	// The AWS origin (docs/aws-origin-runbook.md): off unless asked for, and only
-	// after the Workers deployed. It reads the same secret and writes the origin's
-	// settings to SSM; a failure is reported and does not undo the deploy.
-	if (process.env.YTIMESY_ORIGIN_PUBLISH === "1" && deploy.status === 0) {
-		const origin = spawnSync(
-			process.execPath,
-			["--import", "tsx", join(import.meta.dirname, "publish-origin.ts")],
-			{
-				stdio: "inherit",
-				env: {
-					PATH: process.env.PATH,
-					HOME: process.env.HOME,
-					PRODUCTION_ENV_FILE: process.env.PRODUCTION_ENV_FILE,
-					SUPABASE_CA_CERT: process.env.SUPABASE_CA_CERT,
-					...Object.fromEntries(
-						Object.entries(process.env).filter(([name]) =>
-							/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
-						),
-					),
-				},
-			},
-		);
-		if (origin.status !== 0) {
-			console.error(
-				"The Workers deployed, but the AWS origin was not published. Run node --import tsx scripts/publish-origin.ts.",
-			);
-			process.exitCode = 1;
-		}
-	}
 } finally {
 	rmSync(folder, { recursive: true, force: true });
 }
