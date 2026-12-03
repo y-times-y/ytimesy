@@ -478,6 +478,7 @@ try {
 		}),
 	);
 	const traces: Record<string, string[]> = {};
+	results.runLog = [];
 	// 3. First word of a follow-up, at loopback and with an injected round trip.
 	const rtts = String(values.rtt)
 		.split(",")
@@ -525,6 +526,14 @@ try {
 					false,
 				);
 				list.push(Math.round(fw.t1 - fw.t0));
+				// Wall-clock Enter time, to line a slow run up with the stack's
+				// edge-requests.jsonl and model-requests.jsonl.
+				(results.runLog as unknown[]).push({
+					rtt,
+					run,
+					enterAt,
+					firstWordMs: Math.round(fw.t1 - fw.t0),
+				});
 			}
 			await delay(1500);
 		}

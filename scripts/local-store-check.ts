@@ -20,7 +20,7 @@ import {
 	parseRecoveryKey,
 } from "../packages/desktop/src/local/store-chats/crypto";
 import {
-	compareChat,
+	checkChat,
 	describeStoreCheck,
 	type ServerItem,
 	storeCheck,
@@ -77,9 +77,15 @@ try {
 		// A chat still running has a server copy ahead of the last write.
 		const running =
 			store.chats().find((chat) => chat.id === chatId)?.state === "running";
-		const report = compareChat(store, chatId, server, {
-			allowServerAhead: running,
-		});
+		// checkChat also records the result in this COPY, so the summary line below
+		// ("Compared with the server") counts what this command just compared (it
+		// reads the recorded results, which only the app's own verify mode wrote).
+		const report = await checkChat(
+			store,
+			chatId,
+			{ items: async () => server },
+			{ allowServerAhead: running },
+		);
 		if (!report.ok) failed++;
 		console.log(
 			`${report.ok ? "OK      " : "MISMATCH"} chat=${chatId} server=${report.serverItems} local=${report.localItems} alignedAt=${report.alignedAt} missingLocal=${report.missingLocal} extraLocal=${report.extraLocal} ids=${report.idMismatches} content=${report.contentMismatches} revOrder=${report.revOrderViolations} incomplete=${report.incomplete}`,

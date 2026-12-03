@@ -173,6 +173,8 @@ async function readBody(request: IncomingMessage) {
 // edge: the milliseconds in <out>/edge-delay-ms (read per request, so a test
 // can change it without a restart; absent or 0: none).
 const delayFile = join(out, "edge-delay-ms");
+const edgeLog = join(out, "edge-requests.jsonl");
+writeFileSync(edgeLog, "");
 const edgeDelay = () => {
 	try {
 		return Number(readFileSync(delayFile, "utf8")) || 0;
@@ -181,10 +183,25 @@ const edgeDelay = () => {
 	}
 };
 const edgeServer = createHttpServer(async (request, response) => {
+	const arrivedAt = Date.now();
 	try {
 		const raw = await readBody(request);
 		const lag = edgeDelay();
 		if (lag) await delay(lag);
+		// One line per request the computer makes to the edge, for finding where a
+		// slow first word spent its time (path, arrival, the injected lag, handling
+		// time after it; no content).
+		response.once("finish", () =>
+			appendFileSync(
+				edgeLog,
+				`${JSON.stringify({
+					at: arrivedAt,
+					path: (request.url ?? "").slice(0, 60),
+					lag,
+					handledMs: Date.now() - arrivedAt - lag,
+				})}\n`,
+			),
+		);
 		const headers = new Headers();
 		for (const [name, value] of Object.entries(request.headers))
 			if (typeof value === "string") headers.set(name, value);

@@ -17,7 +17,7 @@ import {
 	markRecoverySaved,
 	unlockWithRecoveryKey,
 } from "./keyring.ts";
-import { compareChat, storeCheck } from "./parity.ts";
+import { checkChat, compareChat, storeCheck } from "./parity.ts";
 import { ChatStore } from "./store.ts";
 
 let dir: string;
@@ -203,6 +203,7 @@ describe("the store", () => {
 		expect(raw.prepare("select version from migrations").all()).toEqual([
 			{ version: 1 },
 			{ version: 2 },
+			{ version: 3 },
 		]);
 		raw.close();
 	});
@@ -239,6 +240,56 @@ describe("the store", () => {
 		);
 		expect(onDisk).not.toContain("SECRET-BLOB");
 		expect(store.blob("../../etc/passwd")).toBeNull();
+		store.close();
+	});
+});
+
+describe("the sealed inbox", () => {
+	const bytes = (text: string) => new TextEncoder().encode(text);
+	it("keeps a message from another device durably, sealed, once per message id", () => {
+		const store = ChatStore.open(dir, KEY);
+		expect(
+			store.storeInboxMessage({
+				chatId: "c1",
+				messageId: "m1",
+				plaintext: bytes("SECRET-PHONE-TEXT"),
+			}),
+		).toBe("stored");
+		// A redelivery after a lost ack is a no-op.
+		expect(
+			store.storeInboxMessage({
+				chatId: "c1",
+				messageId: "m1",
+				plaintext: bytes("SECRET-PHONE-TEXT"),
+			}),
+		).toBe("duplicate");
+		expect(store.inboxMessages()).toMatchObject([
+			{ chatId: "c1", messageId: "m1" },
+		]);
+		expect(new TextDecoder().decode(store.inboxMessages()[0]?.plaintext)).toBe(
+			"SECRET-PHONE-TEXT",
+		);
+		store.close();
+		// Survives a restart, and the content is not readable in the file.
+		const next = ChatStore.open(dir, KEY);
+		expect(next.inboxMessages()).toHaveLength(1);
+		next.close();
+		const onDisk = fs
+			.readdirSync(dir)
+			.filter((name) => name.endsWith(".db") || name.endsWith("-wal"))
+			.map((name) => fs.readFileSync(path.join(dir, name)).toString("latin1"))
+			.join("");
+		expect(onDisk).not.toContain("SECRET-PHONE-TEXT");
+	});
+	it("removes a message once it is taken", () => {
+		const store = ChatStore.open(dir, KEY);
+		store.storeInboxMessage({
+			chatId: "c1",
+			messageId: "m1",
+			plaintext: bytes("x"),
+		});
+		store.removeInboxMessage("m1");
+		expect(store.inboxMessages()).toEqual([]);
 		store.close();
 	});
 });
@@ -373,6 +424,34 @@ describe("the parity checker", () => {
 		});
 		// The summary names no content.
 		expect(JSON.stringify(storeCheck(store))).not.toContain("SECRET");
+		store.close();
+	});
+
+	it("counts a check that was run as compared (the developer command records into its copy)", async () => {
+		const store = ChatStore.open(dir, KEY);
+		seed(store);
+		expect(storeCheck(store)).toMatchObject({
+			parityOk: 0,
+			parityUnchecked: 1,
+		});
+		store.finalizeTurn({
+			chatId: "c1",
+			turnId: "t1",
+			state: "completed",
+			fromId: "u1",
+			items: [item("u1", "userMessage", "SECRET-PROMPT"), item("a1")],
+		});
+		const server = [
+			{ item: item("u1", "userMessage", "SECRET-PROMPT") },
+			{ item: item("a1") },
+		];
+		const report = await checkChat(store, "c1", { items: async () => server });
+		expect(report.ok).toBe(true);
+		expect(storeCheck(store)).toMatchObject({
+			parityOk: 1,
+			parityMismatch: 0,
+			parityUnchecked: 0,
+		});
 		store.close();
 	});
 

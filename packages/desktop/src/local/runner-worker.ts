@@ -24,11 +24,12 @@ import {
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
-import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
+import { storeInboxHook } from "./store-chats/inbox.ts";
+import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
@@ -282,6 +283,16 @@ const runner = startDeviceRunner({
 							}
 						: {}),
 					publicKey: () => data.sealingKeys?.[0]?.publicKey,
+					// A sealed message from another device is stored here, then acknowledged;
+					// without the store (or a key) it is left on the server, where it expires.
+					...(local && data.sealingKeys?.length
+						? {
+								inbox: storeInboxHook(
+									local.store,
+									() => data.sealingKeys ?? [],
+								),
+							}
+						: {}),
 				},
 			}),
 	onLocalProgress: (event) =>
