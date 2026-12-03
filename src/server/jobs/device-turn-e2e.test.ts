@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LocalBrowserLink } from "../../domain/local-browser";
 import { localRevision, localRouteId } from "../../domain/local-route";
 import {
 	FAKE_DEVICE,
@@ -235,6 +236,8 @@ async function scenario(input: {
 	ancestors?: unknown[];
 	/** The chat as the edge describes it (a helper's role, fork, parent). */
 	owner?: Record<string, unknown>;
+	/** The desktop app's built-in browser (the agent's browser tools drive it). */
+	browser?: LocalBrowserLink;
 	/** What the edge answers for the chat's project secrets. */
 	secrets?: {
 		secrets: { name: string; kind: string; value: string }[];
@@ -469,6 +472,7 @@ async function scenario(input: {
 			allowed: input.allowed ?? ((folder) => folder === repo),
 			fetch: fetchAll,
 			env,
+			...(input.browser ? { browser: input.browser } : {}),
 		});
 	};
 	return {
@@ -545,6 +549,72 @@ describe("a local chat's turn on this computer", () => {
 		expect(diff?.changes?.[0]?.preview).toContain("+hello");
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
+	}, 60_000);
+
+	it("drives the desktop app's built-in browser from a local chat's tools, for that chat and turn only", async () => {
+		const asked: { chat: string; turn: string; call: unknown }[] = [];
+		let ended = 0;
+		const s = await scenario({
+			browser: {
+				turn: (chat, turn) => ({
+					call: async (call) => {
+						asked.push({ chat, turn, call });
+						return call.action === "snapshot"
+							? {
+									url: "http://localhost:3000/",
+									title: "App",
+									text: "Hi",
+									elements: [{ ref: "e5", role: "button", name: "Go" }],
+								}
+							: {
+									url: "http://localhost:3000/",
+									title: "App",
+									status: "loaded",
+								};
+					},
+					end: () => {
+						ended++;
+					},
+				}),
+			},
+			model: [
+				{ tool: "browser_open", input: { url: "http://localhost:3000/" } },
+				{ tool: "browser_snapshot", input: {} },
+				{ tool: "browser_click", input: { ref: "e5" } },
+				{ text: "Checked the page." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(
+			asked.map((entry) => (entry.call as { action: string }).action),
+		).toEqual(["open", "snapshot", "click"]);
+		expect(new Set(asked.map((entry) => entry.chat))).toEqual(
+			new Set([FAKE_TURN.session_id]),
+		);
+		expect(new Set(asked.map((entry) => entry.turn)).size).toBe(1);
+		expect(ended).toBe(1);
+		// The model is offered the cloud's browser tools plus the interaction ones.
+		expect(s.offeredTools[0]).toEqual(
+			expect.arrayContaining([
+				"browser_open",
+				"browser_screenshot",
+				"browser_inspect",
+				"browser_snapshot",
+				"browser_click",
+				"browser_type",
+			]),
+		);
+		expect(s.offeredTools[0]).not.toContain("browser_execute");
+		const calls = (
+			s.edge.row.items as { kind?: string; tool?: string }[]
+		).filter((item) => item.kind === "dynamicToolCall");
+		expect(calls.map((item) => item.tool)).toEqual(
+			expect.arrayContaining([
+				"browser_open",
+				"browser_snapshot",
+				"browser_click",
+			]),
+		);
 	}, 60_000);
 
 	it("draws a canvas in a local chat, numbered after the chat's saved revisions", async () => {
