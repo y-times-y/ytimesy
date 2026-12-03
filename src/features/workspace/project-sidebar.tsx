@@ -12,6 +12,7 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
 	MessageCircleQuestion,
 	PanelLeft,
 	Pin,
@@ -28,10 +29,12 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
@@ -438,7 +441,9 @@ export function ProjectSidebar({
 					className="sidebar-chat"
 					title={name}
 					aria-current={
-						project.ySquaredId && project.ySquaredId === selectedChatId
+						selectedChatId &&
+						(project.ySquaredId === selectedChatId ||
+							project.ySquaredIds?.includes(selectedChatId))
 							? "page"
 							: undefined
 					}
@@ -486,6 +491,11 @@ export function ProjectSidebar({
 			sinceMs: shownSeenSinceMs,
 		});
 		const age = compactRelativeAge(activityAt ?? chat.updatedAt, nowMs);
+		// Where this Super agent runs: a computer's has a local model there.
+		const onComputer = Boolean(
+			chat.deviceId ||
+				(chat.listedModelId && parseLocalRouteId(chat.listedModelId)),
+		);
 		return (
 			<li
 				key={chat.id}
@@ -501,7 +511,7 @@ export function ProjectSidebar({
 					className="sidebar-chat"
 					data-selected={selected}
 					data-status={shown.kind}
-					title={`${name} · ${summary}`}
+					title={`${name}${onComputer && chat.computerName ? ` on ${chat.computerName}` : ""} · ${summary}`}
 					aria-current={selected ? "page" : undefined}
 					onPointerEnter={() => {
 						onChatIntent?.(chat.id);
@@ -525,7 +535,34 @@ export function ProjectSidebar({
 					</span>
 					<span className="sidebar-chat-body">
 						<span className="sidebar-chat-title">{name}</span>
-						<span className="sidebar-chat-meta">{summary}</span>
+						<span className="sidebar-chat-meta">
+							{/* A computer's Super agent names its computer; the cloud one
+							    keeps its summary. Each has the thread rows' place icon. */}
+							<span className="sidebar-chat-meta-project">
+								<span>
+									{onComputer ? (chat.computerName ?? summary) : summary}
+								</span>
+							</span>
+							{onComputer ? (
+								<span
+									className="sidebar-chat-meta-icon"
+									data-meta="computer"
+									title="Runs on a computer"
+								>
+									<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
+									<span className="sr-only">Runs on a computer</span>
+								</span>
+							) : (
+								<span
+									className="sidebar-chat-meta-icon"
+									data-meta="machine"
+									title="Runs in the cloud"
+								>
+									<Cloud size={12} strokeWidth={1.5} aria-hidden="true" />
+									<span className="sr-only">Runs in the cloud</span>
+								</span>
+							)}
+						</span>
 					</span>
 				</button>
 				<div className="sidebar-chat-trailing">
@@ -823,7 +860,18 @@ export function ProjectSidebar({
 											<span className="sr-only">{chat.listedModelId}</span>
 										</span>
 									) : null}
-									{chat.workspaceId ? (
+									{chat.listedModelId &&
+									parseLocalRouteId(chat.listedModelId) ? (
+										// A chat on a computer: its work is there, not in a cloud workspace.
+										<span
+											className="sidebar-chat-meta-icon"
+											data-meta="computer"
+											title="Runs on a computer"
+										>
+											<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
+											<span className="sr-only">Runs on a computer</span>
+										</span>
+									) : chat.workspaceId ? (
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="machine"
@@ -1012,9 +1060,9 @@ export function ProjectSidebar({
 					}}
 				>
 					<div className="sidebar-brand-row">
-						<a href="/" className="brand" aria-label="Y times Y home">
+						<BrandLink>
 							<Wordmark />
-						</a>
+						</BrandLink>
 						<button
 							ref={sidebarToggle}
 							type="button"

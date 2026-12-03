@@ -10,7 +10,9 @@ import {
 	inheritedSubscriptionSettings,
 	noteBudgetHeldTurn,
 	previousTurnMessages,
+	readRunningApiTurnIdentity,
 	renewApiTurn,
+	turnKeepsOwnItems,
 } from "./api-turns";
 
 const mocks = vi.hoisted(() => ({
@@ -232,7 +234,7 @@ it("checks owner subscription and queues Codex without an API connection", async
 	expect(mocks.capture).toHaveBeenCalledWith(
 		"owner",
 		"turn_started",
-		{ runtime: "codex", role: "lead" },
+		{ runtime: "codex", role: "lead", place: "cloud" },
 		expect.objectContaining({
 			key: expect.stringMatching(/^turn:.+:started$/),
 		}),
@@ -502,4 +504,24 @@ it("a budget notice that matched no row (turn started, notice present) reports n
 			"m",
 		),
 	).toBe(false);
+});
+
+describe("the running turn's identity (a computer's port calls)", () => {
+	it("carries executor and device_id: devicePlacement checks both", async () => {
+		mocks.query.mockResolvedValueOnce({ rows: [] });
+		await readRunningApiTurnIdentity("turn", "lease");
+		const sql = String(mocks.query.mock.calls.at(-1)?.[0]);
+		expect(sql).toContain("executor");
+		expect(sql).toContain("device_id");
+	});
+});
+
+describe("which turns keep only their own items", () => {
+	it("an object's, a box's and a computer's turn do; the in-process run keeps the whole array", () => {
+		expect(turnKeepsOwnItems("durable-object", false, undefined)).toBe(true);
+		expect(turnKeepsOwnItems("device", false, undefined)).toBe(true);
+		expect(turnKeepsOwnItems("node", false, "durable-object")).toBe(true);
+		expect(turnKeepsOwnItems("node", true, "durable-object")).toBe(false);
+		expect(turnKeepsOwnItems("node", false, undefined)).toBe(false);
+	});
 });

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { DESKTOP_MARK_SCRIPT } from "#/domain/desktop-bridge";
 import { DIAGNOSTIC_BOOT_SCRIPT } from "#/features/app/diagnostic-switches";
 import {
 	refetchOnFocusUnlessPushed,
@@ -16,6 +17,7 @@ import { readPrivacyRegionFn } from "../features/app/privacy-region.fn";
 import { SPECULATION_RULES } from "../features/app/speculation-rules";
 import { AuthProviders } from "../features/auth/auth-providers";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
+import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
 import { followOtherTabSaves } from "../lib/optimistic-mutation";
 import appCss from "../styles.css?url";
@@ -121,6 +123,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					dangerouslySetInnerHTML={{ __html: FIRST_PAINT_SCRIPT }}
 					suppressHydrationWarning
 				/>
+				{/* In the desktop app, <html data-desktop> shows its controls from the first paint. */}
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: DESKTOP_MARK_SCRIPT }}
+				/>
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
@@ -142,6 +149,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					>
 						<AuthProviders>
 							<Analytics />
+							<ThisComputerLoader />
 							<LegalUpdateNotice />
 							<NewVersionNotice />
 							<ReconnectingNotice />

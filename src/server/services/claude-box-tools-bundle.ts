@@ -12,10 +12,20 @@ let bundle: { source: string; version: string } | undefined;
 
 export function claudeBoxToolsBundle(): { source: string; version: string } {
 	if (!bundle) {
-		const source: string = readFileSync(
-			new URL("../../../.ytimesy/claude-box-tools.mjs", import.meta.url),
-			"utf8",
-		);
+		let source: string;
+		try {
+			source = readFileSync(
+				new URL("../../../.ytimesy/claude-box-tools.mjs", import.meta.url),
+				"utf8",
+			);
+		} catch {
+			// The desktop's CommonJS bundle has no import.meta.url and no such
+			// file: the cloud's Claude Code turns never run there, so this is
+			// only reached by a mistake, and says so.
+			throw new Error(
+				"The Claude runner's tool server is not part of this build.",
+			);
+		}
 		bundle = {
 			source,
 			version: createHash("sha256").update(source).digest("hex").slice(0, 32),

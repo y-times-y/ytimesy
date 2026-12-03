@@ -1,0 +1,237 @@
+/* Settings › This computer (local-devices-settings.tsx). */
+.settings-subhead {
+	margin: 1.25rem 0 0.5rem;
+	font-size: 0.8125rem;
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+
+.local-pair .settings-row-actions {
+	margin-top: 0.5rem;
+}
+
+/* The folder a new local chat works in, beside the repository (local-folder-chip.tsx). */
+.local-folder-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	max-width: 100%;
+	margin: 0 0 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+
+/* A local chat's place above its composer (local-chat-place.tsx). */
+.local-chat-place {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.375rem;
+	margin: 0 0 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+
+/* The toggle in that strip (chat-place-toggle.tsx): two options, the active one marked. */
+.chat-place {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.375rem 0.625rem;
+	margin: 0 0 0.375rem;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+.chat-place-toggle {
+	display: inline-flex;
+	padding: 2px;
+	gap: 2px;
+	border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+	border-radius: 999px;
+}
+.chat-place-option {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	height: 22px;
+	padding: 0 0.625rem;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.chat-place-option:hover:not([data-disabled]):not([data-active="true"]) {
+	color: var(--foreground, #fff);
+}
+.chat-place-option[data-active="true"] {
+	background: var(--accent, rgba(255, 255, 255, 0.1));
+	color: var(--foreground, #fff);
+	cursor: default;
+}
+.chat-place-option[data-disabled="true"] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.chat-place-option:focus-visible {
+	outline: 2px solid var(--ring, currentColor);
+	outline-offset: 1px;
+}
+.chat-place-folder {
+	max-width: 14rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.chat-place-targets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 0.75rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	flex-basis: 100%;
+}
+
+/* A sign-in's code and where to approve it, under its row. */
+.settings-row-note {
+	flex-basis: 100%;
+	margin: 0.25rem 0 0;
+	font-size: 0.8125rem;
+	color: var(--text-muted, inherit);
+}
+.settings-row-note strong {
+	font-family: var(--font-mono, ui-monospace, monospace);
+	letter-spacing: 0.04em;
+}
+
+/* A missing tool reads as a warning, not an error. */
+.local-warning-row .settings-row-icon {
+	color: #d69e2e;
+}
+
+/* What this computer needs: a missing tool reads as a warning, not an error. */
+.local-requirements .settings-row[data-ok="false"] .settings-row-icon {
+	color: #d69e2e;
+}
+.local-requirements .settings-row[data-ok="true"] .settings-row-icon {
+	color: var(--text-muted);
+}
+
+/* "Where it runs" in the new-chat composer (where-it-runs.tsx). */
+.where-it-runs {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+}
+.where-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+}
+.where-note {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.where-dot {
+	width: 0.4375rem;
+	height: 0.4375rem;
+	border-radius: 999px;
+	background: var(--muted-foreground);
+	opacity: 0.5;
+}
+.where-dot[data-online="true"] {
+	background: var(--success, #3fb950);
+	opacity: 1;
+}
+.where-hint {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+}
+
+/* Settings › This computer: sections of list rows, greyed until it is turned on. */
+.local-setup .settings-section[data-off] {
+	opacity: 0.45;
+	pointer-events: none;
+}
+
+/* A long folder path or computer name shortens with an ellipsis instead of
+   pushing the page wider than the Settings dialog. */
+.local-setup,
+.local-setup .settings-group,
+.local-setup .settings-row {
+	min-width: 0;
+}
+.local-setup .settings-row-main {
+	flex: 1 1 auto;
+}
+.local-setup .settings-row-text {
+	flex: 1 1 0;
+}
+
+/* "Where it runs" and the folder sit in the context row like the project and
+   branch pickers: plain text with a chevron, not a bordered button. */
+.session-context .where-it-runs .menu-select-trigger,
+.session-context .local-folder-chip .menu-select-trigger {
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	padding: 2px 0;
+	height: 24px;
+	min-height: 24px;
+	font-size: 12px;
+	gap: 6px;
+	color: rgba(255, 255, 255, 0.5);
+}
+.session-context .where-it-runs .menu-select-trigger:hover,
+.session-context .local-folder-chip .menu-select-trigger:hover {
+	color: #fff;
+}
+.session-context .where-it-runs {
+	font-size: 12px;
+}
+.session-context .local-folder-chip {
+	margin: 0;
+}
+
+/* Notes under a row (errors, a missing tool, the footer). */
+.local-quiet {
+	margin: 0;
+	font-size: 0.6875rem;
+	line-height: 1.4;
+	color: var(--muted-foreground);
+}
+.local-error {
+	flex-basis: 100%;
+	margin: 0.375rem 0 0;
+	font-size: 0.6875rem;
+	color: var(--destructive, #e5484d);
+}
+.local-setup > .local-quiet {
+	margin-top: 1rem;
+}
+.local-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 0.75rem;
+	margin-top: 1.5rem;
+}
+
+/* A row's note or error sits under the row, full width, instead of squeezing
+   the title and the button into the left of one line. */
+.settings-row:has(> .settings-row-note, > .local-error) {
+	flex-wrap: wrap;
+}
+.settings-row > .settings-row-note,
+.settings-row > .local-error {
+	flex: 1 1 100%;
+	margin: 0;
+	/* Lines up with the title (icon width plus gap). */
+	padding-left: 44px;
+}

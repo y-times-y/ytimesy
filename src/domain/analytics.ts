@@ -8,8 +8,22 @@ import { interactionTimingEvent, webVitalEvent } from "./web-vitals";
 export const ANALYTICS_PROXY_PATH = "/r";
 
 const surface = z.enum(["workspace", "onboarding", "auth", "other"]);
+/** What the desktop app's main process reports (packages/desktop, DESKTOP_EVENTS). */
+export const DESKTOP_EVENT_NAMES = [
+	"offline_shown",
+	"page_crashed",
+	"local_runner_started",
+	"local_runner_refused",
+	"local_turn_failed",
+	"update_ready",
+	"update_failed",
+] as const;
+const desktopEventName = z.enum(DESKTOP_EVENT_NAMES);
+export type DesktopEventName = (typeof DESKTOP_EVENT_NAMES)[number];
 const runtime = z.enum(["codex", "api"]);
 const role = z.enum(["lead", "builder", "reader"]);
+/** Where a turn ran: a cloud machine, or the user's own computer (docs/local-execution.md). */
+const place = z.enum(["cloud", "device"]);
 /** First-touch referral values, already bounded by referral-attribution.ts. */
 const initialRef = z
 	.string()
@@ -50,10 +64,11 @@ export const serverAnalyticsEvents = {
 	/** The sign-up event (email, GitHub or Google), with its first touch. */
 	account_created: initialAttribution,
 	agent_created: z.object({ runtime, role }),
-	turn_started: z.object({ runtime, role }),
+	turn_started: z.object({ runtime, role, place: place.optional() }),
 	turn_finished: z.object({
 		runtime,
 		role,
+		place: place.optional(),
 		outcome: z.enum(["completed", "failed", "cancelled"]),
 		duration_ms: z.number().finite().nonnegative().optional(),
 	}),
@@ -130,8 +145,43 @@ export const analyticsEvents = {
 	auth_funnel: authFunnelEvent,
 	/** How long a key interaction took for this visitor (web-vitals.ts). */
 	interaction_timing: interactionTimingEvent,
+	/** The desktop app opened the web app (once per page load in the app). */
+	desktop_opened: z.object({}),
+	/** Something the desktop app itself saw, relayed through this page (so consent applies). */
+	desktop_event: z.object({ name: desktopEventName }),
+	/** "Continue in the cloud" from the desktop's list of local sessions ended. */
+	local_handoff_finished: z.object({
+		outcome: z.enum(["done", "error", "cancelled"]),
+		agent: z
+			.enum(["claude", "codex", "opencode", "pi", "grok", "gemini", "cursor"])
+			.optional(),
+	}),
 };
 export type AnalyticsEvent = keyof typeof analyticsEvents;
+
+/**
+ * Where a browser event came from, added to every event the page sends:
+ * the web, or the desktop app with its version and OS (never anything about
+ * the computer beyond that).
+ */
+export function analyticsClientContext(
+	desktop: { readonly appVersion: string; readonly platform: string } | null,
+) {
+	if (!desktop) return { client: "web" as const };
+	const version = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]{1,20})?$/.test(
+		desktop.appVersion,
+	)
+		? desktop.appVersion
+		: "unknown";
+	const os = ["darwin", "win32", "linux"].includes(desktop.platform)
+		? desktop.platform
+		: "other";
+	return {
+		client: "desktop" as const,
+		desktop_version: version,
+		desktop_os: os,
+	};
+}
 export type AnalyticsProperties<E extends AnalyticsEvent> = z.input<
 	(typeof analyticsEvents)[E]
 >;

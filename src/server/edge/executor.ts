@@ -1,6 +1,6 @@
 /// <reference path="../../../.ytimesy/edge-executor-runtime.d.ts" />
 
-import { failureDetail } from "./failure-detail";
+import "./edge-diagnostics";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -181,6 +181,7 @@ import { SqliteClaudeVmQuiet } from "./claude-vm-quiet-storage";
 import { SqliteConversationSteps } from "./conversation-step-storage";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
+import { failureDetail } from "./failure-detail";
 import { isGitEdgePath, routeGitEdge } from "./git-routes";
 import { executorIngressRoute } from "./ingress-route";
 import { withEdgeModelEndpoints } from "./model-endpoint";
@@ -288,9 +289,12 @@ async function resolveModelConversation(step: WorkflowStep) {
 		   (p.y_enabled and s.parent_session_id is null
 		     and s.chat_role is distinct from 'canary') as "yEnabled",
 		   case when p.y_enabled and s.parent_session_id is null
-		     and s.chat_role is distinct from 'canary' then (select y.id from agent_session y
+		     and s.chat_role is distinct from 'canary' then
+		     -- A Y² is its own scope (never noted); a thread tells the project's cloud Y².
+		     case when s.chat_role='y2' then s.id::text else (select y.id::text from agent_session y
 		     where y.user_id=s.user_id and y.project_id=s.project_id
-		       and y.chat_role='y2' and y.archived_at is null limit 1) end as "ySquaredId"
+		       and y.chat_role='y2' and y.archived_at is null
+		       and y.execution_place='cloud' limit 1) end end as "ySquaredId"
 		 from api_turn t join agent_session s on s.id=t.session_id and s.user_id=t.user_id
 		 left join project p on p.id=s.project_id and p.user_id=s.user_id
 		 where t.id=$1 and t.lease_id=$2 and t.executor='durable-object'`,

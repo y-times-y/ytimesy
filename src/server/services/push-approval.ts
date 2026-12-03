@@ -34,6 +34,7 @@ import {
 import type { GitTransferHost } from "../adapters/github/git-broker";
 import { pushProxiedRepository } from "../adapters/github/git-proxy-transfer";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
+import { chatPlacement } from "../adapters/local-devices";
 import { repositoryDirectory } from "../adapters/repository-setup";
 import { noteUserHub } from "../adapters/user-hub-notes";
 
@@ -77,6 +78,14 @@ export type PushApprovalDependencies = {
 		sessionId: string,
 	): Promise<AgentSessionRecord | null>;
 	card?(userId: string, sessionId: string, itemId: string): Promise<unknown>;
+	/**
+	 * Where the chat runs (chatPlacement): a local chat's card is pushed by
+	 * the desktop app with the user's own git, never from here.
+	 */
+	placement?(
+		userId: string,
+		sessionId: string,
+	): Promise<{ readonly place: string } | null>;
 	/** The project repository's installation; null when it left the project. */
 	installation(
 		userId: string,
@@ -148,6 +157,34 @@ async function cardRequest(input: CardInput, deps: PushApprovalDependencies) {
 }
 
 /**
+ * What makes a card stale without GitHub: its age and a newer refused push
+ * of the branch. A local chat's card is checked only this way here: its
+ * repository need not be one of the project's (the user's own git pushes
+ * it), and whether the branch moved is checked by the desktop app against
+ * the remote it pushes to (pushApprovedLocally).
+ */
+async function localStaleness(
+	userId: string,
+	request: PushRequestRecord,
+	deps: PushApprovalDependencies,
+): Promise<{ answer: PushAnswer; detail: string } | null> {
+	const posted = (request.requestedAt ?? request.createdAt).getTime();
+	if (deps.now() - posted > PUSH_CARD_LIFETIME_MS)
+		return { answer: "expired", detail: "no answer within 24 hours" };
+	if (await deps.requests.newerRefused(userId, request))
+		return { answer: "outdated", detail: BRANCH_MOVED };
+	return null;
+}
+
+async function onComputer(
+	userId: string,
+	sessionId: string,
+	deps: PushApprovalDependencies,
+) {
+	return (await deps.placement?.(userId, sessionId))?.place === "device";
+}
+
+/**
  * Why a pending card can no longer be pushed, from what needs no workspace:
  * its age, a newer refused push of the branch, and the default branch on
  * GitHub having moved past the commit's base.
@@ -158,11 +195,9 @@ async function staleness(
 	request: PushRequestRecord,
 	deps: PushApprovalDependencies,
 ): Promise<{ answer: PushAnswer; detail: string } | null> {
-	const posted = (request.requestedAt ?? request.createdAt).getTime();
-	if (deps.now() - posted > PUSH_CARD_LIFETIME_MS)
-		return { answer: "expired", detail: "no answer within 24 hours" };
-	if (await deps.requests.newerRefused(userId, request))
-		return { answer: "outdated", detail: BRANCH_MOVED };
+	const local = await localStaleness(userId, request, deps);
+	if (local) return local;
+	if (await onComputer(userId, session.id, deps)) return null;
 	const installation = await deps.installation(userId, request);
 	if (!installation)
 		return {
@@ -272,6 +307,11 @@ export async function pushApprovedChange(
 ): Promise<PushCardState> {
 	const { session, request } = await cardRequest(input, deps);
 	if (request.answer) return stateOf(request);
+	// A local chat's commit is on its computer: the desktop app pushes it.
+	if (await onComputer(input.userId, session.id, deps))
+		throw new Error(
+			"Push it from the desktop app on the computer this chat runs on.",
+		);
 	const stale = await staleness(input.userId, session, request, deps);
 	if (stale) return settle(input.userId, session, request, stale, deps);
 	if (!(await deps.requests.claimPush(input.userId, request.id)))
@@ -464,6 +504,7 @@ export async function withPushResultNotices(
 
 export const pushApprovalDependencies: PushApprovalDependencies = {
 	requests: gitPushRequests,
+	placement: (userId, sessionId) => chatPlacement(userId, sessionId),
 	session: (userId, sessionId) => agentSessionForOwner(userId, sessionId),
 	metadata: async (userId, sessionId) =>
 		(await agentSessionMetadataForOwner(
@@ -523,3 +564,76 @@ export const pushApprovalDependencies: PushApprovalDependencies = {
 		replaceIdleSessionItems(userId, sessionId, expected, next),
 	now: () => Date.now(),
 };
+
+/** What the desktop app pushes for a local chat's approved card. */
+export type LocalPush = {
+	readonly folder: string;
+	readonly owner: string;
+	readonly name: string;
+	readonly branch: string;
+	readonly oldId: string;
+	readonly newId: string;
+};
+
+/**
+ * A local chat's Push (docs/local-execution.md): the commit is on the user's
+ * computer, so the desktop app pushes it with the user's own git. This
+ * claims the push (once) after the checks that need nothing from GitHub;
+ * whether the branch moved is checked by the app, against the remote it
+ * pushes to. Only the computer the chat runs on may claim it.
+ */
+export async function claimLocalPush(
+	input: CardInput & { deviceId: string },
+	deps: PushApprovalDependencies = pushApprovalDependencies,
+): Promise<{ state: PushCardState } | { push: LocalPush }> {
+	const placement = await chatPlacement(input.userId, input.sessionId);
+	if (placement?.place !== "device" || !placement.folder)
+		throw new Error(PUSH_APPROVAL_UNAVAILABLE);
+	if (placement.deviceId !== input.deviceId)
+		throw new Error("Push it from the computer this chat runs on.");
+	const { session, request } = await cardRequest(input, deps);
+	if (request.answer) return { state: stateOf(request) };
+	const stale = await localStaleness(input.userId, request, deps);
+	if (stale)
+		return { state: await settle(input.userId, session, request, stale, deps) };
+	if (!(await deps.requests.claimPush(input.userId, request.id)))
+		return { state: { answer: "pending" } };
+	return {
+		push: {
+			folder: placement.folder,
+			owner: request.owner,
+			name: request.name,
+			branch: request.branch,
+			oldId: request.oldId,
+			newId: request.newId,
+		},
+	};
+}
+
+/** The app's push of a claimed local card: settles it and posts the chat's notice. */
+export async function settleLocalPush(
+	input: CardInput & {
+		answer: "pushed" | "outdated" | "failed";
+		detail: string;
+	},
+	deps: PushApprovalDependencies = pushApprovalDependencies,
+): Promise<PushCardState> {
+	const { session, request } = await cardRequest(input, deps);
+	if (request.answer) return stateOf(request);
+	if (!request.approvedAt) throw new Error(PUSH_APPROVAL_UNAVAILABLE);
+	return settle(
+		input.userId,
+		session,
+		request,
+		{
+			answer: input.answer,
+			detail:
+				input.answer === "pushed"
+					? shortSha(request.newId)
+					: input.answer === "outdated"
+						? MAIN_MOVED(request.branch)
+						: input.detail.slice(0, 300),
+		},
+		deps,
+	);
+}

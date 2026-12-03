@@ -6,6 +6,7 @@ import {
 	ENVIRONMENT_SETUP_PROMPT,
 	initialSetupMessageId,
 } from "#/domain/environment-setup";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type { MessageAttachment } from "#/domain/message-attachment";
 import { withAttachmentNote } from "#/domain/message-attachment";
 import { QUEUED_MESSAGES_PER_CHAT_LIMIT } from "#/domain/peer-inbox-injection";
@@ -40,6 +41,7 @@ import {
 	backgroundJobId,
 	dispatchBackgroundJob,
 } from "../adapters/background-job-dispatch";
+import { withQueuedDelivery } from "../adapters/caller-device";
 import {
 	markEnvironmentSetupChat,
 	otherProjectSetupChat,
@@ -59,6 +61,7 @@ import {
 	takeNextQueuedUserMessages,
 	updateQueuedUserMessage,
 } from "../adapters/queued-user-messages";
+import { assertRemoteStartForChat } from "../adapters/remote-start-check";
 import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
@@ -315,6 +318,8 @@ async function queueBehindRunningTurn(
 		attachments,
 	);
 	if (item?.kind !== "userMessage") return {};
+	// A message for a chat on a computer is a remote start like a new turn is.
+	await assertRemoteStartForChat(scope.userId, session.id);
 	const outcome = await queueUserMessageWhileRunning(scope.userId, session.id, {
 		item,
 		message: await queuedModelText(scope.userId, session.id, item),
@@ -359,7 +364,13 @@ async function holdUntilEnvironmentReady(
 	input: ComposerSend,
 	known: { readonly session?: AgentSessionRecord | null },
 ): Promise<PublicCodexSession | null> {
-	if (!scope.projectId || !sendWaitsForEnvironment(input)) return null;
+	// A local chat runs on the user's computer: no cloud environment to wait for.
+	if (
+		!scope.projectId ||
+		parseLocalRouteId(input.modelId) ||
+		!sendWaitsForEnvironment(input)
+	)
+		return null;
 	const projectId = scope.projectId;
 	const workspace = await workspaceForProject(scope.userId, projectId);
 	if (!workspace || workspaceEnvironmentIsReady(workspace)) return null;
@@ -443,7 +454,12 @@ async function startProjectSetupBesideTask(
 	scope: HarnessSessionScope,
 	input: ComposerSend,
 ) {
-	if (!scope.projectId || !startsSetupBesideTask(input)) return;
+	if (
+		!scope.projectId ||
+		parseLocalRouteId(input.modelId) ||
+		!startsSetupBesideTask(input)
+	)
+		return;
 	const projectId = scope.projectId;
 	try {
 		const workspace = await workspaceForProject(scope.userId, projectId);
@@ -618,37 +634,40 @@ async function deliverQueuedSend(
 			await restore().catch(() => {});
 			return false;
 		}
-		const view = await Effect.runPromise(
-			sendComposerMessage(
-				machines,
-				{
-					userId,
-					projectId: session.projectId,
-					sessionId,
-					harnessId: next.harnessId,
-					createNew: false,
-				},
-				{
-					text: next.item.text,
-					// An agent's queued message (agent_send) starts the turn with the
-					// text the model reads (the sender's role note), as its steering does.
-					...(parseSteering(next.item.text) && next.message !== next.item.text
-						? { runtimeText: merged?.modelText ?? next.message }
-						: {}),
-					...(merged ? { merged } : {}),
-					modelId: next.modelId,
-					...(next.variant ? { variant: next.variant } : {}),
-					...(next.speed ? { speed: next.speed } : {}),
-					...(next.fast !== undefined ? { fast: next.fast } : {}),
-					...(next.alternateContext !== undefined
-						? { alternateContext: next.alternateContext }
-						: {}),
-					idempotencyKey: next.item.id,
-					storedAttachments: next.item.attachments ?? [],
-					...(next.baseBranch ? { baseBranch: next.baseBranch } : {}),
-					...(next.environmentSetup ? { environmentSetup: true } : {}),
-					released: true,
-				},
+		// The message waited in the chat's own queue: its arrival was checked.
+		const view = await withQueuedDelivery(() =>
+			Effect.runPromise(
+				sendComposerMessage(
+					machines,
+					{
+						userId,
+						projectId: session.projectId,
+						sessionId,
+						harnessId: next.harnessId,
+						createNew: false,
+					},
+					{
+						text: next.item.text,
+						// An agent's queued message (agent_send) starts the turn with the
+						// text the model reads (the sender's role note), as its steering does.
+						...(parseSteering(next.item.text) && next.message !== next.item.text
+							? { runtimeText: merged?.modelText ?? next.message }
+							: {}),
+						...(merged ? { merged } : {}),
+						modelId: next.modelId,
+						...(next.variant ? { variant: next.variant } : {}),
+						...(next.speed ? { speed: next.speed } : {}),
+						...(next.fast !== undefined ? { fast: next.fast } : {}),
+						...(next.alternateContext !== undefined
+							? { alternateContext: next.alternateContext }
+							: {}),
+						idempotencyKey: next.item.id,
+						storedAttachments: next.item.attachments ?? [],
+						...(next.baseBranch ? { baseBranch: next.baseBranch } : {}),
+						...(next.environmentSetup ? { environmentSetup: true } : {}),
+						released: true,
+					},
+				),
 			),
 		);
 		if (view.connection.status === "failed")

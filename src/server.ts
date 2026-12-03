@@ -1,5 +1,9 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { captureServerException } from "./server/adapters/analytics";
+import { handleDiagnosticsRequest } from "./server/diagnostics/diagnostics-routes";
+import { registerServerDiagnostics } from "./server/diagnostics/server-report";
+import { webDiagnosticsDeps } from "./server/diagnostics/web-diagnostics";
+import { withWebRequestDevice } from "./server/adapters/caller-device";
 import { registerAuthEmailBinding } from "./server/adapters/email";
 import { registerMemoryRepos } from "./server/adapters/memory-repos";
 import { handleLiveProgressSocket } from "./server/sockets/live-progress-socket";
@@ -53,7 +57,11 @@ async function monitored(
 
 /** Pages answer with Link headers that Cloudflare turns into 103 Early Hints. */
 function renderPage(request: Request) {
-	return handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS });
+	// Which computer's app (if any) sent it: read where a turn is queued for
+	// a computer ("Let my other devices start chats here", remote-starts.ts).
+	return withWebRequestDevice(request.headers, () =>
+		handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+	);
 }
 
 export default createServerEntry({
@@ -86,6 +94,12 @@ export default createServerEntry({
 			);
 		registerAuthEmailBinding(env.EMAIL);
 		registerMemoryRepos(env.ARTIFACTS);
+		// Crash and error diagnostics (docs/diagnostics.md): this Worker's own
+		// errors go to the D1 table, and the ingest and admin routes answer here.
+		const diagnostics = webDiagnosticsDeps(env, (work) =>
+			context.waitUntil(work),
+		);
+		registerServerDiagnostics({ ...diagnostics, surface: "web-worker" });
 		return withWebRequestScope(
 			env,
 			(work) => context.waitUntil(work),
@@ -94,6 +108,7 @@ export default createServerEntry({
 					await monitored(
 						request,
 						async () =>
+							(await handleDiagnosticsRequest(request, diagnostics)) ??
 							(await handleWorkerSocket(request)) ??
 							(await handleLiveProgressSocket(request)) ??
 							(await handleUserHubSocket(request)) ??

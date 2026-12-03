@@ -205,9 +205,15 @@ export function SessionTimeline({
 	queuedSteering = [],
 	readPastedText,
 	olderItems,
+	onReaderAtEnd,
 	trailing,
 	setupProjectId,
 }: {
+	/**
+	 * The reader is at the end of the list (or has left it): the owner may let
+	 * go of older pages only while they are (transcript-page.ts withoutDistantPages).
+	 */
+	onReaderAtEnd?: (atEnd: boolean) => void;
 	/**
 	 * Shown after everything else: a message waiting for the project's setup,
 	 * with the setup's progress (workspace-home.tsx).
@@ -615,6 +621,7 @@ export function SessionTimeline({
 						onNearStart={
 							olderItems && !olderItems.loading ? olderItems.onLoad : undefined
 						}
+						onAtEnd={onReaderAtEnd}
 					/>
 				</AgentMentionContext.Provider>
 			</SenderContext.Provider>

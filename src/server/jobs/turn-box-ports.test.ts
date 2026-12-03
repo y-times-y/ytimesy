@@ -309,6 +309,16 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						// The edge does these itself at finalize (the box's ports are no-ops).
 						"releaseHeldTaskEvents",
 						"cloudProjectReport",
+						// A device's workspace asks it (device-turn-e2e.test.ts), not the box's ports.
+						"devicePlacement",
+						"deviceAdopted",
+						"deviceModels",
+						// A device's own chat's secrets: device-turn-e2e.test.ts.
+						"deviceProjectSecrets",
+						"deviceSaveSecret",
+						// The local git guard's push requests: device-turn-e2e.test.ts.
+						"deviceRefusedPush",
+						"deviceMarkPushRequested",
 						// Helper operations: turn-box-subagent-port.test.ts and box-turn-e2e.test.ts.
 						"subagent",
 						// MCP: turn-box-mcp-port.test.ts and box-turn-e2e.test.ts.
@@ -383,6 +393,7 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			sessionMetadata: { sessionId: SESSION },
 			importedSessions: { projectId: "p" },
 			projectYMode: { projectId: "p" },
+			canvasRevision: { title: "t" },
 			modelConnection: { id: "c" },
 			conversationPointCodeRef: { messageId: "m" },
 			verificationBaseline: { directory: "/" },
@@ -543,6 +554,26 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			event: "harness_tool_completed",
 			identity: { key: "k0", timestamp: 5_000 },
 		});
+	});
+
+	it("sends the step's analytics before finalize, while the edge still takes them", async () => {
+		const { ports, served, requests, edge } = await setup();
+		const seen = served("analytics");
+		await ports.captureServerAnalytics(
+			USER,
+			"harness_tool_completed",
+			{} as never,
+			{ key: "k", timestamp: new Date(5_000) },
+		);
+		const before = requests.length;
+		await ports
+			.finalizeApiTurn({} as never, "completed", [
+				{ kind: "userMessage", id: edge.row.items_from, text: "request" },
+			] as never)
+			.catch(() => undefined);
+		expect(seen).toHaveBeenCalledOnce();
+		expect(requests.slice(before)[0]).toBe("/box/v1/port");
+		expect(requests.slice(before)).toContain("/box/v1/finalize");
 	});
 
 	it("reads the inbox, saves the history, and only then accepts the rows", async () => {

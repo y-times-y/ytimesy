@@ -1,4 +1,6 @@
 import { isInternalChildTaskMessage } from "./child-task-activity";
+import type { ComputerChoice } from "./local-capabilities";
+import { localModelSendRefusal, parseLocalRouteId } from "./local-route";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 import type { SubagentBudget } from "./subagent";
 
@@ -185,4 +187,83 @@ function parentContextLine(item: SessionItem): string | null {
 function clip(text: string) {
 	const flat = text.replace(/\s+/g, " ").trim();
 	return flat.length > LINE_LIMIT ? `${flat.slice(0, LINE_LIMIT)}…` : flat;
+}
+
+/**
+ * Where a side chat runs: where its parent (Main) runs. A chat on a computer
+ * has a side chat on that computer, with local models only; a cloud chat's
+ * has cloud models only. Never the other way: a local chat's project context
+ * is never sent to a cloud model.
+ */
+export type SideChatParentPlace =
+	| { readonly place: "cloud" }
+	| { readonly place: "device"; readonly deviceId: string | null };
+
+/** Why a side send on this model is refused for this parent, or null. */
+export function sideChatModelRefusal(input: {
+	readonly parent: SideChatParentPlace;
+	readonly modelId: string;
+}) {
+	const local = parseLocalRouteId(input.modelId) !== null;
+	if (input.parent.place === "device")
+		return local
+			? null
+			: "This chat runs on your computer: pick a model from This computer.";
+	return local
+		? localModelSendRefusal({ place: "cloud", namesPlace: false })
+		: null;
+}
+
+/** The picker's one line when the parent's computer cannot take a send now. */
+function computerUnavailable(computer: ComputerChoice | undefined) {
+	if (!computer) return "That computer is not paired with your account.";
+	if (computer.note === "offline")
+		return `${computer.name} is offline. Open ytimesy there.`;
+	if (computer.note === "remote starts off")
+		return `${computer.name} does not accept chats from other devices. Turn it on in ytimesy there.`;
+	if (computer.models.length === 0)
+		return `${computer.name} has no models. Add a key or sign in there.`;
+	return null;
+}
+
+/**
+ * The side chat's model picker. On a computer: that computer's models only,
+ * starting on Main's local model (else the computer's first), or none and one
+ * line saying why. The cloud case keeps the usual cloud list.
+ */
+export function sideChatPicker(input: {
+	readonly parent: SideChatParentPlace;
+	readonly computers: readonly ComputerChoice[];
+	readonly mainModelId: string | null;
+}):
+	| { readonly place: "cloud" }
+	| {
+			readonly place: "device";
+			readonly models: ComputerChoice["models"];
+			readonly defaultModelId: string;
+			readonly unavailable: string | null;
+			readonly computerName?: string;
+	  } {
+	if (input.parent.place === "cloud") return { place: "cloud" };
+	const parentDeviceId = input.parent.deviceId;
+	const computer = input.computers.find(
+		(choice) => choice.id === parentDeviceId,
+	);
+	const unavailable = computerUnavailable(computer);
+	if (!computer || unavailable)
+		return {
+			place: "device",
+			models: [],
+			defaultModelId: "",
+			unavailable,
+			...(computer ? { computerName: computer.name } : {}),
+		};
+	const main = computer.models.find((model) => model.id === input.mainModelId);
+	return {
+		place: "device",
+		models: computer.models,
+		defaultModelId: (main ?? computer.models[0])?.id ?? "",
+		unavailable: null,
+		computerName: computer.name,
+	};
 }

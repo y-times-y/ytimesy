@@ -9,11 +9,34 @@ import { database } from "./database";
  * SQL for api_turn.training_eligible at the moment a turn is queued:
  * turnTrainingEligible() over the owner's consent row (none = off) and the
  * chat's project exclusion. `user` and `session` are parameter placeholders.
+ *
+ * A chat that runs on the user's computer (docs/local-execution.md) is never
+ * eligible, and neither is one that ever did (moved to the cloud later): its
+ * history holds output and files from that computer
+ * (src/content/legal/training-opt-in.md).
  */
 export function trainingEligibleAtTurnStart(user: string, session: string) {
-	return `coalesce((select c.enabled and not p.training_excluded from training_consent c
+	return `coalesce((select c.enabled and not p.training_excluded
+			and s.execution_place='cloud'
+			and not exists (select 1 from api_turn d where d.session_id=s.id and d.executor='device')
+			and not exists (select 1 from agent_session ps where ps.id=s.parent_session_id
+				and (ps.execution_place='device'
+					or exists (select 1 from api_turn pd where pd.session_id=ps.id and pd.executor='device')))
+		from training_consent c
 		join agent_session s on s.user_id=c.user_id join project p on p.id=s.project_id
 		where c.user_id=${user} and s.id=${session}), false)`;
+}
+
+/**
+ * Withdraws the eligibility of every turn a chat already stored (made while
+ * it was in the cloud) when it is placed on a computer: from then on its
+ * history is local and private.
+ */
+export async function withdrawTrainingForChat(sessionId: string) {
+	await database().query(
+		"update api_turn set training_eligible=false where session_id=$1 and training_eligible",
+		[sessionId],
+	);
 }
 
 export async function trainingConsentFor(

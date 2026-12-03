@@ -1141,6 +1141,66 @@ button:enabled:active {
 	margin: 6px 0 0;
 	font-size: 12px;
 }
+.where-it-runs-card {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	width: 100%;
+	max-width: 540px;
+	margin: 0 auto;
+	padding: 14px 16px;
+	color: #dedede;
+	background: #ffffff04;
+	border: 1px solid #ffffff12;
+	border-radius: 12px;
+}
+.where-it-runs-card > svg {
+	flex-shrink: 0;
+	color: #999;
+}
+.where-it-runs-lines {
+	flex: 1;
+	min-width: 0;
+}
+.where-it-runs-lines strong {
+	display: block;
+	font-weight: 500;
+	font-size: 14px;
+}
+.where-it-runs-lines small {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 4px;
+	overflow: hidden;
+	font-size: 12px;
+	color: #858585;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.where-it-runs-actions {
+	display: flex;
+	gap: 4px;
+}
+.where-it-runs-button {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	color: #999;
+	background: transparent;
+	border: 0;
+	border-radius: 8px;
+	cursor: pointer;
+}
+.where-it-runs-button:hover {
+	color: #dedede;
+	background: #ffffff0d;
+}
+.where-it-runs-button:focus-visible {
+	outline: 2px solid #aaa;
+	outline-offset: 2px;
+}
 .overview-cards {
 	display: grid;
 	gap: 10px;
@@ -6807,4 +6867,316 @@ html[data-lite] *::after {
 html[data-lite] [style*="gradient"],
 html[data-lite] .landing-hero {
 	background-image: none !important;
+}
+
+.desktop-welcome {
+	display: grid;
+	justify-items: center;
+	gap: 20px;
+	width: min(320px, 100%);
+	text-align: center;
+}
+.desktop-welcome h1 {
+	margin: 4px 0 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+.desktop-welcome-actions {
+	display: grid;
+	gap: 10px;
+	width: 100%;
+}
+.desktop-welcome-actions > button {
+	height: 40px;
+	border-radius: 10px;
+	font-size: 14px;
+}
+.desktop-welcome-email {
+	padding: 4px 8px;
+	border-radius: 6px;
+	font-size: 13px;
+	color: rgb(255 255 255 / 0.6);
+}
+.desktop-welcome-email:focus-visible {
+	outline: 2px solid rgb(255 255 255 / 0.5);
+	outline-offset: 2px;
+}
+.desktop-welcome-email:hover {
+	color: rgb(255 255 255 / 0.85);
+}
+.desktop-welcome-error {
+	margin: -8px 0 0;
+	font-size: 13px;
+	color: rgb(252 165 165);
+}
+
+/* The desktop app on macOS: the window has no title-bar strip, the traffic
+   lights float over the sidebar, and the sidebar is the window's translucent
+   material (the window is vibrant; see packages/desktop/src/main.ts). */
+html[data-desktop-platform="darwin"] body,
+html[data-desktop-platform="darwin"] .workspace-shell {
+	background: transparent;
+}
+html[data-desktop-platform="darwin"] .project-sidebar {
+	position: relative;
+	padding: 40px 8px 10px;
+	background: rgba(10, 10, 10, 0.55);
+}
+html[data-desktop-platform="darwin"][data-sidebar="open"]
+	.project-sidebar::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 38px;
+	-webkit-app-region: drag;
+}
+/* Closed sidebar: the traffic lights take the top left, so the toggle and the
+   chat title start after them (about 72px wide). */
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+.left-sidebar-toggle {
+	left: 76px;
+}
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.session-title-row {
+	padding-left: 124px;
+}
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.workspace-body {
+	-webkit-app-region: no-drag;
+}
+/* With the chat pane collapsed (a narrow window) the right panel's tabs are
+   the leftmost thing: start them after the traffic lights and the toggle. */
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.workspace-body[data-compact="true"][data-inspector-collapsed="false"]
+	.inspector-toolbar {
+	padding-left: 128px;
+}
+/* The desktop app on macOS: the traffic lights, then the logo, with the
+   toggle at the end of the same row (the lights' center is 22px down). */
+html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-row {
+	position: absolute;
+	top: 0;
+	left: 92px;
+	right: 4px;
+	height: 44px;
+	margin: 0;
+}
+html[data-desktop-platform="darwin"] .project-sidebar .sidebar-brand-row .brand,
+html[data-desktop-platform="darwin"]
+	.project-sidebar
+	.sidebar-brand-row
+	.sidebar-brand-toggle {
+	-webkit-app-region: no-drag;
+}
+html[data-desktop-platform="darwin"]
+	.project-sidebar
+	.sidebar-brand-row
+	.brand {
+	transform: scale(0.9);
+	transform-origin: left center;
+	margin-right: -12px;
+}
+/* The toggle's box is narrower than elsewhere so the row never overflows the
+   sidebar (an overflow let the frame scroll, shifting the whole sidebar). */
+html[data-desktop-platform="darwin"]
+	.project-sidebar
+	.sidebar-brand-row
+	.sidebar-brand-toggle {
+	width: 32px;
+	min-width: 32px;
+}
+html[data-desktop-platform="darwin"] .project-sidebar-frame {
+	overflow: clip;
+}
+html[data-desktop] .workspace-sidebar-toggle:focus-visible {
+	outline: 1px solid rgba(255, 255, 255, 0.22);
+	outline-offset: -10px;
+	border-radius: 8px;
+	background: transparent;
+	color: #f2f2f2;
+}
+/* Closed sidebar: the title text is the window's drag handle. Only that text:
+   a drag area painted after a button covers it and kills its clicks. */
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
+	-webkit-app-region: drag;
+}
+/* The desktop app's logo is not a link. */
+html[data-desktop] a.brand {
+	cursor: default;
+}
+
+/* The desktop app's built-in browser tab (browser-inspector.tsx). */
+.browser-inspector {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+}
+
+.browser-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+}
+
+.browser-tool {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--list-icon-color-active);
+	cursor: pointer;
+}
+
+.browser-tool:hover:not(:disabled) {
+	background: var(--list-hover-bg);
+}
+
+.browser-tool:disabled {
+	color: var(--list-icon-color);
+	opacity: 0.5;
+	cursor: default;
+}
+
+.browser-tool svg[data-spinning] {
+	animation: browser-spin 1s linear infinite;
+}
+
+@keyframes browser-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.browser-tool svg[data-spinning] {
+		animation: none;
+	}
+}
+
+.browser-address {
+	flex: 1;
+	min-width: 0;
+}
+
+.browser-address input {
+	width: 100%;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--menu-border);
+	border-radius: 8px;
+	background: var(--list-hover-bg);
+	color: var(--list-text);
+	font-size: var(--list-font-size);
+}
+
+.browser-address input:focus-visible {
+	outline: 2px solid var(--accent-blue);
+	outline-offset: -1px;
+}
+
+.browser-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin: 0 8px 6px;
+	padding: 4px 8px;
+	border-radius: 8px;
+	background: var(--list-selected-bg);
+	color: var(--list-text);
+	font-size: var(--list-meta-size);
+}
+
+.browser-banner button {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 8px;
+	border: 1px solid var(--menu-border);
+	border-radius: 6px;
+	background: transparent;
+	color: var(--list-text-strong);
+	font-size: var(--list-meta-size);
+	cursor: pointer;
+}
+
+.browser-banner button:hover {
+	background: var(--list-hover-bg);
+}
+
+.browser-error,
+.browser-note {
+	margin: 0 8px 6px;
+	font-size: var(--list-meta-size);
+	color: var(--list-text-secondary);
+}
+
+.browser-error {
+	color: var(--diff-removed-fg);
+}
+
+/* The app draws the page over this area. */
+.browser-area {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	margin: 0 8px 8px;
+	border-radius: 8px;
+	overflow: hidden;
+}
+
+.browser-area[data-empty="true"] {
+	display: grid;
+	place-items: center;
+	border: 1px dashed var(--menu-border);
+}
+
+.browser-empty {
+	margin: 0;
+	color: var(--list-text-muted);
+	font-size: var(--list-font-size);
+}
+
+.browser-menu {
+	position: relative;
+}
+
+.browser-menu-list {
+	position: absolute;
+	top: 100%;
+	right: 0;
+	z-index: 20;
+	min-width: 200px;
+	margin-top: 6px;
+	padding: var(--menu-pad);
+	border: 1px solid var(--menu-border);
+	border-radius: var(--menu-radius);
+	background: var(--menu-bg);
+	box-shadow: var(--menu-shadow);
+}
+
+.browser-menu-list button {
+	display: block;
+	width: 100%;
+	height: var(--list-row-height);
+	padding: var(--list-row-pad);
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text);
+	font-size: var(--list-font-size);
+	text-align: left;
+	cursor: pointer;
+}
+
+.browser-menu-list button:hover,
+.browser-menu-list button:focus-visible {
+	background: var(--list-hover-bg);
 }

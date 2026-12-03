@@ -405,6 +405,35 @@ export function liveActivityStatus(
 	return null;
 }
 
+/** The item that shows what a computer's turn committed (its diff); null when nothing changed. */
+export function committedChangesItem(
+	turnId: string,
+	changes: readonly FileChangeEntry[] | undefined,
+	/** Secret values the diffs must not carry (a file the agent wrote one into). */
+	redact: readonly string[] = [],
+): FileChangeItem | null {
+	if (!changes || changes.length === 0) return null;
+	const secrets = redact.filter((value) => value.length > 0);
+	return {
+		kind: "fileChange",
+		id: SessionItemId(`${turnId}:changes`),
+		status: "completed",
+		changes:
+			secrets.length === 0
+				? changes
+				: changes.map((change) => ({
+						...change,
+						preview:
+							change.preview === null
+								? null
+								: secrets.reduce(
+										(text, value) => text.split(value).join("[REDACTED]"),
+										change.preview,
+									),
+					})),
+	};
+}
+
 export function fileChangesFromSessionItems(
 	items: readonly SessionItem[],
 ): readonly FileChangeEntry[] {

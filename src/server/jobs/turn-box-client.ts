@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
 import { LatestCoalescer } from "#/domain/latest-coalescer";
+import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import type { TurnFailoverColumn } from "#/domain/model-failover";
 import type { SessionItem } from "#/domain/session-item";
 import {
@@ -273,7 +274,24 @@ function repeatable(pathname: string, body: unknown) {
 /** One lease-renewal request waits this long; two attempts stay well inside the 45 s lease. */
 export const TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS = 8_000;
 
+/** What a turn on this computer shows its own window before the server has it (local-progress.ts). */
+export type LocalProgressEvent = {
+	readonly sessionId: string;
+	readonly turnId: string;
+	readonly items: readonly SessionItem[];
+	/** Set on the turn's last write. */
+	readonly settled?: "completed" | "failed" | "cancelled";
+};
+/** At most one local event per this many ms (the newest items; the first at once). */
+const LOCAL_PROGRESS_EVERY_MS = 60;
+
 type ClientOptions = {
+	/**
+	 * A computer's own turn also hands its items to this window as they are
+	 * made, ahead of the round trip through the server. Never sent anywhere
+	 * but the app's own window (desktop host).
+	 */
+	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 	/** The edge Worker's public origin, e.g. https://ytimesy.example (always the last address tried). */
 	readonly edgeUrl: string;
 	/**
@@ -489,12 +507,131 @@ export class TurnBoxEdgeClient {
 	}
 }
 
+/**
+ * A user's own computer as a client of the edge (docs/local-execution.md):
+ * like a box, but it presents its device identity and claims only its
+ * user's turns queued for it. The claimed turn's session is a box session:
+ * every endpoint after the claim is the same.
+ */
+export class DeviceEdgeClient {
+	/** The edge's address, shared with every turn this computer claims (its session needs one). */
+	private readonly endpoints: EdgeEndpoints;
+
+	constructor(private readonly options: ClientOptions) {
+		this.endpoints =
+			options.endpoints ??
+			new EdgeEndpoints(options.originUrls ?? [], options.edgeUrl);
+	}
+
+	private call(path: string, body: unknown, headers = {}) {
+		return (this.options.fetch ?? fetch)(
+			new URL(path, this.options.edgeUrl).href,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${this.options.identity}`,
+					"content-type": "application/json",
+					...headers,
+				},
+				body: JSON.stringify(body),
+			},
+		);
+	}
+
+	/** The app's heartbeat (shown as online); false once the device is revoked or not enabled. */
+	async register(input: {
+		running: number;
+		name?: string;
+		platform?: string;
+		version?: string;
+		/** What this computer offers (providers, plan models, folders): no secrets. */
+		capabilities?: DeviceCapabilities;
+	}) {
+		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
+		await response.body?.cancel().catch(() => undefined);
+		if (response.status === 403 || response.status === 401) return false;
+		if (!response.ok)
+			throw new Error(`Device registration failed (${response.status}).`);
+		return true;
+	}
+
+	/**
+	 * The server's push: held until a turn is queued for this device or
+	 * `waitMs` passes. True means claim now; it claims nothing itself. An edge
+	 * without the endpoint (404) answers false at once: the poll stands in.
+	 */
+	async waitForQueued(waitMs: number, signal?: AbortSignal): Promise<boolean> {
+		const response = await (this.options.fetch ?? fetch)(
+			new URL(TURN_BOX_PATHS.deviceWait, this.options.edgeUrl).href,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${this.options.identity}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ waitMs }),
+				...(signal ? { signal } : {}),
+			},
+		);
+		if (response.status === 204) return false;
+		if (response.status === 401 || response.status === 403) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new DeviceNotAuthorized(response.status);
+		}
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Device wait failed (${response.status}).`);
+		}
+		await response.body?.cancel().catch(() => undefined);
+		return true;
+	}
+
+	/** Claims the oldest turn queued for this device; null when there is none. */
+	async claim(): Promise<TurnBoxTurnSession | null> {
+		const response = await this.call(
+			TURN_BOX_PATHS.deviceClaim,
+			{},
+			{
+				"x-ytimesy-nonce": (this.options.randomNonce ?? nonce)(),
+				"x-ytimesy-ts": String((this.options.now ?? Date.now)()),
+			},
+		);
+		if (response.status === 204) return null;
+		if (response.status === 401 || response.status === 403)
+			throw new DeviceNotAuthorized(response.status);
+		if (!response.ok)
+			throw new Error(`Device turn claim failed (${response.status}).`);
+		const claimed = claimResponse.parse(await response.json());
+		return new TurnBoxTurnSession(
+			{ ...this.options, endpoints: this.endpoints },
+			claimed.turn,
+			claimed.grant,
+		);
+	}
+}
+
+/** The device's identity was refused (revoked, expired, or local chats are off for the user). */
+export class DeviceNotAuthorized extends Error {
+	constructor(readonly status: number) {
+		super(
+			status === 403
+				? "This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again."
+				: "This computer's connection expired. Turn on Run chats here to connect it again.",
+		);
+		this.name = "DeviceNotAuthorized";
+	}
+}
+
 export class TurnBoxTurnSession {
 	private grantToken: string;
 	/** When this box got its current grant (a claim's, or a renewal's replacement). */
 	private grantIssuedAt: number;
 	/** Set when the edge committed changes it must still push at finalize. */
 	publishAfterFinalize = false;
+	/** A helper's report, sent with finalize (a computer's turn). */
+	reportAtFinalize:
+		| { summary: string; eventType: "completed" | "failed" }
+		| undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
 	private renewedAt = Number.NEGATIVE_INFINITY;
 	/** The state this box last checkpointed: the turn's own history, kept so a step boundary needs no read. */
@@ -522,6 +659,7 @@ export class TurnBoxTurnSession {
 	/** How many saved messages precede the ones this box holds (a Claude Code turn is sent only the last). */
 	private messagesOffset = 0;
 	private readonly progressSender: LatestCoalescer<readonly SessionItem[]>;
+	private readonly localSender: LatestCoalescer<readonly SessionItem[]> | null;
 	/** Called once when Stop reaches the box (socket push, or a heartbeat/write refusal). */
 	onCancel?: () => void;
 	/** A Claude Code turn's relayed MCP calls (claude-relay.ts): who runs them. */
@@ -550,6 +688,13 @@ export class TurnBoxTurnSession {
 	) {
 		this.grantToken = grant;
 		this.grantIssuedAt = this.clock();
+		const tap = options.onLocalProgress;
+		this.localSender = tap
+			? new LatestCoalescer((items) => this.tapLocal(items), {
+					everyMs: LOCAL_PROGRESS_EVERY_MS,
+					now: options.now,
+				})
+			: null;
 		this.progressSender = new LatestCoalescer(
 			(items) => this.sendProgress(items),
 			{
@@ -895,7 +1040,25 @@ export class TurnBoxTurnSession {
 
 	/** Coalesced: at most one message per TURN_BOX_PROGRESS_EVERY_MS, the newest items. */
 	publishProgress(items: readonly SessionItem[]) {
+		this.localSender?.push(items);
 		this.progressSender.push(items);
+	}
+
+	private tapLocal(
+		items: readonly SessionItem[],
+		settled?: "completed" | "failed" | "cancelled",
+	) {
+		try {
+			const own = this.turnItems(items);
+			this.options.onLocalProgress?.({
+				sessionId: this.turn.session_id,
+				turnId: this.turn.id,
+				items: own.items,
+				...(settled ? { settled } : {}),
+			});
+		} catch {
+			// The window's copy is a convenience; the server's write is the record.
+		}
 	}
 
 	async checkpoint(
@@ -905,6 +1068,8 @@ export class TurnBoxTurnSession {
 	) {
 		// The checkpoint carries the items: nothing older may land after it.
 		this.progressSender.discard();
+		this.localSender?.discard();
+		this.tapLocal(items);
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
 			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
@@ -1066,6 +1231,11 @@ export class TurnBoxTurnSession {
 		return this.itemsFromId ?? undefined;
 	}
 
+	/** How many saved messages precede the ones this box holds (0 until the history named it). */
+	get messagesFrom() {
+		return this.messagesOffset;
+	}
+
 	/** What this box last checkpointed (null before the first): the turn's history without a request. */
 	savedHistory() {
 		return this.saved;
@@ -1077,6 +1247,8 @@ export class TurnBoxTurnSession {
 		messages?: readonly ModelMessage[],
 	) {
 		this.progressSender.close();
+		this.localSender?.close();
+		this.tapLocal(items, state);
 		this.finished = true;
 		const response = await this.post(TURN_BOX_PATHS.finalize, {
 			state,
@@ -1086,6 +1258,7 @@ export class TurnBoxTurnSession {
 				? { messagesFrom: this.messagesOffset }
 				: {}),
 			...(this.publishAfterFinalize ? { publish: true } : {}),
+			...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
 		});
 		if (!response.ok)
 			throw new Error(`Turn box finalize failed (${response.status}).`);

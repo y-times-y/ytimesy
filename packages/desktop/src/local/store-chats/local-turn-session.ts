@@ -1,0 +1,289 @@
+/**
+ * `LocalTurnSession`: the claimed turn's session with the local store beside
+ * it (docs/design/local-first-chats.md, phase 1). It has the same surface as
+ * `TurnBoxTurnSession` and forwards every call to it exactly as before; it
+ * ALSO writes the same items and messages into the local store.
+ *
+ * Order (spike section 6): the local commit comes first, then the call that
+ * emits the window's relay event and posts to the server, so the window never
+ * shows something the store does not hold.
+ *
+ * A local write that fails never fails the turn: a content-free warning is
+ * logged, the chat's local copy is marked incomplete, and the next durable
+ * write (a checkpoint or the finalize writes the whole turn again) backfills it
+ * and clears the mark.
+ */
+
+import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
+import {
+	type CommandJournal,
+	memoryCommandJournal,
+} from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
+import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
+import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
+import { compareChat } from "./parity.ts";
+import type { ChatStore } from "./store.ts";
+
+export type LocalHooksOptions = {
+	readonly store: ChatStore;
+	/** One id per launch of the app: turns left running by another launch are orphans. */
+	readonly epoch: string;
+	/**
+	 * Development: after each checkpoint, read the server's copy back and
+	 * compare (one more history read per step). Results are kept in the store.
+	 */
+	readonly verify?: boolean;
+	/** Content-free warnings (operation and error class only). */
+	readonly warn?: (line: string) => void;
+};
+
+const OVERRIDDEN = new Set([
+	"history",
+	"checkpoint",
+	"publishProgress",
+	"finalize",
+	"adapters",
+]);
+
+export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
+	const { store, epoch } = options;
+	const warn =
+		options.warn ??
+		((line: string) => console.warn(JSON.stringify({ ytimesy: line })));
+
+	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
+		const chatId = inner.turn.session_id;
+		const turnId = inner.turn.id;
+		let received = false;
+		let lastVersion: string | null = null;
+		let behind = false;
+		const warned = new Set<string>();
+		const fromId = (items: readonly SessionItem[]) =>
+			inner.itemsFrom ?? items[0]?.id ?? null;
+
+		/** Runs a local write; never throws. Returns whether it landed. */
+		const local = (operation: string, run: () => void) => {
+			try {
+				run();
+				return true;
+			} catch (error) {
+				if (!warned.has(operation)) {
+					warned.add(operation);
+					warn(
+						`local-store-warning op=${operation} error=${
+							error instanceof Error ? error.name : "unknown"
+						}`,
+					);
+				}
+				behind = true;
+				try {
+					store.setIncomplete(chatId, `write failed: ${operation}`);
+				} catch {
+					// The store is gone; the turn goes on without it.
+				}
+				return false;
+			}
+		};
+		/** After a durable write landed: a copy that fell behind is whole again. */
+		const caughtUp = () => {
+			if (!behind) return;
+			behind = false;
+			local("clear-incomplete", () => store.setIncomplete(chatId, null));
+		};
+
+		const history = async () => {
+			const result = await inner.history();
+			if (result.version === lastVersion) return result;
+			lastVersion = result.version;
+			const wrote = local("receipt", () => {
+				const input = {
+					chatId,
+					turnId,
+					fromId: inner.itemsFrom ?? null,
+					items: result.items,
+					messages: result.messages,
+					messagesFrom: inner.messagesFrom,
+				};
+				if (!received) store.receiveTurn({ ...input, epoch });
+				else store.checkpoint(input);
+			});
+			if (wrote) {
+				received = true;
+				caughtUp();
+			}
+			return result;
+		};
+
+		const verify = async (from: string | null) => {
+			if (!options.verify || from === null) return;
+			try {
+				const served = await inner.history();
+				const report = compareChat(
+					store,
+					chatId,
+					served.items.map((item) => ({ item })),
+					{ fromId: from, allowServerAhead: false },
+				);
+				store.recordParity({
+					chatId,
+					ok: report.ok,
+					serverItems: report.serverItems,
+					localItems: report.localItems,
+					mismatches:
+						report.idMismatches +
+						report.contentMismatches +
+						report.missingLocal +
+						report.extraLocal,
+				});
+			} catch {
+				// A read that failed says nothing about parity.
+			}
+		};
+
+		const checkpoint = async (
+			messages: Parameters<TurnBoxTurnSession["checkpoint"]>[0],
+			items: readonly SessionItem[],
+			failover?: Parameters<TurnBoxTurnSession["checkpoint"]>[2],
+		) => {
+			if (
+				local("checkpoint", () =>
+					store.checkpoint({
+						chatId,
+						turnId,
+						fromId: fromId(items),
+						items,
+						messages,
+						messagesFrom: inner.messagesFrom,
+					}),
+				)
+			)
+				caughtUp();
+			await inner.checkpoint(messages, items, failover);
+			await verify(fromId(items));
+		};
+
+		const publishProgress = (items: readonly SessionItem[]) => {
+			local("progress", () =>
+				store.appendProgress(chatId, turnId, fromId(items), items),
+			);
+			inner.publishProgress(items);
+		};
+
+		const finalize = async (
+			state: "completed" | "failed" | "cancelled",
+			items: readonly SessionItem[],
+			messages?: Parameters<TurnBoxTurnSession["finalize"]>[2],
+		) => {
+			// The server settles the items at finalize (turn-end.ts: the end time on
+			// the user message, "Saving changes" removed); the local copy does the same.
+			const settled = settledTurnItems(items, Date.now());
+			if (
+				local("finalize", () =>
+					store.finalizeTurn({
+						chatId,
+						turnId,
+						state,
+						fromId: fromId(settled),
+						items: settled,
+						...(messages ? { messages, messagesFrom: inner.messagesFrom } : {}),
+					}),
+				)
+			)
+				caughtUp();
+			return inner.finalize(state, items, messages);
+		};
+
+		const adapters = () => {
+			const base = inner.adapters();
+			return {
+				...base,
+				checkpointApiTurn: (
+					_turn: unknown,
+					messages: Parameters<typeof checkpoint>[0],
+					items: readonly SessionItem[],
+					failover?: Parameters<typeof checkpoint>[2],
+				) => checkpoint(messages, items, failover),
+				publishApiTurnProgress: async (
+					_turn: unknown,
+					items: readonly SessionItem[],
+				) => {
+					publishProgress(items);
+					return 0;
+				},
+				finalizeApiTurn: (
+					_turn: unknown,
+					state: "completed" | "failed" | "cancelled",
+					items: readonly SessionItem[],
+					messages?: Parameters<typeof finalize>[2],
+				) => finalize(state, items, messages),
+			};
+		};
+
+		const overrides: Record<string, unknown> = {
+			history,
+			checkpoint,
+			publishProgress,
+			finalize,
+			adapters,
+		};
+		return new Proxy(inner, {
+			get(target, property) {
+				if (typeof property === "string" && OVERRIDDEN.has(property))
+					return overrides[property];
+				const value = Reflect.get(target, property, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+			set(target, property, value) {
+				Reflect.set(target, property, value, target);
+				return true;
+			},
+		});
+	}
+
+	function journal(inner: TurnBoxTurnSession): CommandJournal {
+		void inner;
+		// A store that fails falls back to memory for the rest of the turn: a
+		// tool call is never blocked by the local copy.
+		const memory = memoryCommandJournal();
+		let broken = false;
+		const guard = <T>(use: () => T, fallback: () => T): T => {
+			if (!broken) {
+				try {
+					return use();
+				} catch (error) {
+					broken = true;
+					warn(
+						`local-store-warning op=journal error=${
+							error instanceof Error ? error.name : "unknown"
+						}`,
+					);
+				}
+			}
+			return fallback();
+		};
+		return {
+			claim: async (sessionId, requestId) =>
+				guard(
+					() => store.claimCall(sessionId, requestId, epoch),
+					() => memory.claim(sessionId, requestId) as never,
+				),
+			complete: async (sessionId, response: AgentTaskToolResponse) =>
+				guard(
+					() => store.completeCall(sessionId, response),
+					() => memory.complete(sessionId, response) as never,
+				),
+			renew: async (sessionId, requestId) => {
+				const processing = guard(
+					() => store.callIsProcessing(sessionId, requestId, epoch),
+					() => true,
+				);
+				if (!processing)
+					throw new Error("The command journal claim is no longer processing.");
+			},
+		};
+	}
+
+	return { session, journal };
+}

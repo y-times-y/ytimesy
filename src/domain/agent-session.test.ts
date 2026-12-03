@@ -24,6 +24,51 @@ it("marks a project's Y² chat and lists it first, keeping the others' order", (
 	]);
 	expect(pinnedYSquared(chats, null)).toBe(chats);
 	expect(pinnedYSquared(chats, "gone")).toBe(chats);
+	expect(pinnedYSquared(chats, ["y2"])).toEqual(pinnedYSquared(chats, "y2"));
+});
+
+describe("a project's Super agents in its list", () => {
+	it("marks each listed Y² and lists them first in the order given", () => {
+		const chats = [{ id: "a" }, { id: "cloud" }, { id: "mac" }, { id: "b" }];
+		expect(pinnedYSquared(chats, ["mac", "cloud"])).toEqual([
+			{ id: "mac", role: "y2", unused: false },
+			{ id: "cloud", role: "y2", unused: false },
+			{ id: "a" },
+			{ id: "b" },
+		]);
+	});
+	it("drops a Y² that is not listed (a hidden one is never a plain thread)", () => {
+		const chats = [
+			{ id: "a" },
+			{ id: "cloud", chatRole: "y2" as const },
+			{ id: "mac", chatRole: "y2" as const },
+		];
+		expect(pinnedYSquared(chats, ["mac"]).map((chat) => chat.id)).toEqual([
+			"mac",
+			"a",
+		]);
+		expect(pinnedYSquared(chats, []).map((chat) => chat.id)).toEqual(["a"]);
+		expect(pinnedYSquared(chats, null).map((chat) => chat.id)).toEqual(["a"]);
+	});
+	it("carries the role and the computer through the list", () => {
+		const [y2, thread] = chatsFromAgentSessions([
+			{
+				id: "y",
+				title: "Y²",
+				chatRole: "y2",
+				deviceId: "d1",
+				computerName: "Het's Mac",
+			},
+			{ id: "t", title: "t", deviceId: "d1" },
+		]);
+		expect(y2).toMatchObject({
+			chatRole: "y2",
+			deviceId: "d1",
+			computerName: "Het's Mac",
+		});
+		expect(thread).toMatchObject({ deviceId: "d1" });
+		expect(thread).not.toHaveProperty("chatRole");
+	});
 });
 
 describe("chatsFromAgentSessions branches", () => {

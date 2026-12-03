@@ -24,11 +24,14 @@ export function SourceEditor({
 	value,
 	onChange,
 	onSave,
+	readOnly = false,
 }: {
 	path: string;
 	value: string;
 	onChange: (value: string) => void;
 	onSave: () => void;
+	/** Shows the text without editing it (a file on this computer). */
+	readOnly?: boolean;
 }) {
 	const [language, setLanguage] = useState<{
 		path: string;
@@ -86,6 +89,7 @@ export function SourceEditor({
 				extensions={extensions}
 				height="100%"
 				indentWithTab={false}
+				readOnly={readOnly}
 			/>
 		</div>
 	);

@@ -1,0 +1,81 @@
+/**
+ * The few settings that exist only for development and the end-to-end
+ * harness. Each one is decided here, from `packaged`, so an installed app can
+ * never be steered by an environment variable: main.ts and local/host.ts read
+ * none of the YTIMESY_DEV_* names themselves (dev-hooks.test.ts checks).
+ */
+import {
+	LOCAL_PROVIDERS,
+	type LocalProvider,
+} from "../../../src/domain/local-route.ts";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Start signed in on a local web app (scripts/desktop-dev.ts). Never in an installed build. */
+export function devSessionCookie(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_SESSION_COOKIE || undefined;
+}
+
+/** A project folder added without the native dialog (a driven run). Never in an installed build. */
+export function devAddFolder(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_ADD_FOLDER || undefined;
+}
+
+/**
+ * Chromium's mock keychain: a development run never asks macOS for the
+ * Keychain (each rebuilt or reinstalled dev Electron is a new binary, and
+ * "Always Allow" belongs to one binary). Keys are then not protected by the
+ * OS, so never in an installed build.
+ */
+export function devMockKeychain(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_MOCK_KEYCHAIN === "1";
+}
+
+/**
+ * Answer the native "push / send / pair" confirmations without a dialog (a
+ * driven run has no one to click it). Never in an installed build.
+ */
+export function devAutoConfirm(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_AUTO_CONFIRM === "1";
+}
+
+/**
+ * Answer the local store's first-run recovery-key dialogs from a file (a
+ * driven run has no one to click them): the key is written there and read back
+ * when asked. Never in an installed build.
+ */
+export function devAutoRecoveryFile(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_AUTO_RECOVERY_FILE || undefined;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * A provider's model at another base URL: a proxy on this computer (the
+ * end-to-end harness runs a packaged app against one). The user's API keys go
+ * to this URL, so anything that is not this computer is ignored: a variable
+ * in the app's environment must never be able to send keys elsewhere.
+ */
+export function localModelBaseUrl(env: Env) {
+	const value = env.YTIMESY_LOCAL_MODEL_BASE_URL?.trim();
+	if (!value) return undefined;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return undefined;
+	}
+	if (
+		(url.protocol !== "http:" && url.protocol !== "https:") ||
+		!LOOPBACK_HOSTS.has(url.hostname)
+	)
+		return undefined;
+	return Object.fromEntries(
+		LOCAL_PROVIDERS.map((provider) => [provider, url.toString()]),
+	) as Partial<Record<LocalProvider, string>>;
+}

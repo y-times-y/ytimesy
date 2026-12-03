@@ -1,6 +1,7 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { analyticsSurface } from "#/domain/analytics";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { authClient } from "#/features/auth/client";
 import { useLegalAcceptedForReplay } from "#/features/auth/legal-acceptance-prompt";
 import { useConsentTier } from "../app/privacy-region";
@@ -16,6 +17,7 @@ import {
 	captureReferralCode,
 	firstTouchEventProperties,
 } from "./first-touch";
+import { useInDesktopApp } from "./usage-choice";
 import { useReplayChoice } from "./use-replay-choice";
 import { startWebVitals } from "./web-vitals";
 
@@ -29,6 +31,8 @@ export function Analytics() {
 	const replay = userId === null || legalAccepted;
 	const saved = useReplayChoice();
 	const choice = saved?.choice ?? null;
+	// The desktop app asks in its one privacy step (usage-choice.tsx), not here.
+	const desktop = useInDesktopApp();
 	// Before any effect below can start the client.
 	setConsentTier(tier);
 	// The first-touch cookie is non-essential: not before an Accept in the
@@ -52,6 +56,16 @@ export function Analytics() {
 	useEffect(() => {
 		if (!isPending) setAnalyticsUser(userId, { replay });
 	}, [isPending, userId, replay, choice]);
+	// In the desktop app: that it opened, and what the app itself reports
+	// (relayed here so the same consent applies; the app sends nothing).
+	useEffect(() => {
+		const desktop = desktopBridge();
+		if (!desktop || !analyticsOn) return;
+		captureAnalytics("desktop_opened", {});
+		return desktop.onAppEvent?.((name) =>
+			captureAnalytics("desktop_event", { name }),
+		);
+	}, [analyticsOn]);
 	useEffect(() => {
 		if (!isPending && analyticsOn)
 			captureAnalytics("app_viewed", {
@@ -61,6 +75,7 @@ export function Analytics() {
 	}, [isPending, pathname, analyticsOn]);
 	if (
 		!saved ||
+		desktop ||
 		!consentBannerVisible({
 			tier,
 			choice: saved.choice,

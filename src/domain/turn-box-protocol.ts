@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
+import { deviceCapabilitiesSchema } from "./local-capabilities";
 import type { TurnFailoverColumn } from "./model-failover";
 import type { SessionItem } from "./session-item";
 
@@ -32,7 +33,37 @@ export const TURN_BOX_PATHS = {
 	link: `${TURN_BOX_API_PREFIX}/link`,
 	/** `${model}/<provider path>`: the model proxy (API-key connections only). */
 	model: `${TURN_BOX_API_PREFIX}/model`,
+	/**
+	 * A user's own computer (docs/local-execution.md), with its device
+	 * identity: claims only that user's turns routed to that device. The
+	 * claimed turn's grant then works with every path above.
+	 */
+	deviceClaim: `${TURN_BOX_API_PREFIX}/device/claim`,
+	deviceRegister: `${TURN_BOX_API_PREFIX}/device/register`,
+	/**
+	 * Held until a turn is queued for this device (or the wait ends): the
+	 * server's push to a computer that only dials out. It claims nothing; the
+	 * answer only tells the computer to claim now (`deviceClaim`, unchanged).
+	 */
+	deviceWait: `${TURN_BOX_API_PREFIX}/device/wait`,
 } as const;
+
+export const deviceWaitRequest = z.object({
+	waitMs: z.number().int().min(0).max(25_000).optional(),
+});
+/** How often a held device wait looks at the device's queue. */
+export const TURN_BOX_DEVICE_RECHECK_MS = 1_000;
+/** The longest a computer asks the edge to hold an empty wait. */
+export const TURN_BOX_DEVICE_WAIT_MS = 20_000;
+
+export const deviceRegisterRequest = z.object({
+	name: z.string().min(1).max(120).optional(),
+	platform: z.string().max(32).optional(),
+	version: z.string().max(64).optional(),
+	running: z.number().int().min(0).max(64).default(0),
+	/** What this computer offers (local-capabilities.ts): ids and folder paths, never a key. */
+	capabilities: deviceCapabilitiesSchema.optional(),
+});
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
 export const TURN_BOX_MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -70,6 +101,35 @@ export const TURN_BOX_RENEW_EVERY_MS = 5_000;
 const records = z.array(z.record(z.string(), z.unknown())).max(100_000);
 const messages = records as unknown as z.ZodType<ModelMessage[]>;
 const items = records as unknown as z.ZodType<SessionItem[]>;
+
+/**
+ * What a turn's commit answers: the notice, whether a push is pending and,
+ * from a computer, the files the commit changed (bounded like the computer's
+ * own report: 500 files, 60 KB of diff each).
+ */
+export const commitTurnResult = z
+	.object({
+		notice: z.string().max(4096).optional(),
+		publish: z.boolean(),
+		changes: z
+			.array(
+				z.strictObject({
+					path: z.string().min(1).max(4096),
+					change: z.enum(["add", "delete", "update"]),
+					additions: z.number().int().min(0),
+					deletions: z.number().int().min(0),
+					preview: z
+						.string()
+						.max(60 * 1024)
+						.nullable(),
+				}),
+			)
+			.max(500)
+			.optional(),
+	})
+	.nullable();
+
+export type CommitTurnResult = z.infer<typeof commitTurnResult>;
 
 export const turnIdentity = z.object({
 	id: z.uuid(),
@@ -182,6 +242,17 @@ export const finalizeRequest = z.object({
 	 * GitHub and Freestyle credentials.
 	 */
 	publish: z.boolean().optional(),
+	/**
+	 * A computer's helper turn: its report for its lead, made on the computer
+	 * before the turn settled. The edge files it (and wakes the lead) once
+	 * the turn is settled in this state.
+	 */
+	report: z
+		.object({
+			summary: z.string().min(1).max(200_000),
+			eventType: z.enum(["completed", "failed"]),
+		})
+		.optional(),
 });
 export const finalizeResponse = z.object({
 	state: z.enum(["completed", "failed", "cancelled"]).nullable(),
@@ -321,6 +392,7 @@ export const SUBAGENT_PORT_DEPS = [
 	"mergeFork",
 	"start",
 	"routes",
+	"modelChoices",
 	"markFailed",
 	"releaseStart",
 	"takeReport",
@@ -354,6 +426,9 @@ export const Y_SQUARED_PORT_DEPS = [
 	"crewSchedule",
 	"models",
 	"setModel",
+	"place",
+	"deviceChats",
+	"isYSquared",
 	"threadExtras",
 	"logDecisions",
 ] as const;
@@ -376,6 +451,38 @@ export const boxPortArgs = {
 	sessionAncestors: z.object({}),
 	importedSessions: z.object({ projectId: portText }),
 	projectYMode: z.object({ projectId: portText }),
+	/**
+	 * A local chat's project secret values, for the computer running its turn
+	 * (docs/local-execution.md): kept in its memory, passed to its commands.
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceProjectSecrets: z.object({}),
+	/**
+	 * A push to the default branch the local guard refused
+	 * (local-git-guard.ts): recorded as the git proxy records one in the
+	 * cloud, for request_push_approval's card. Answers the recorded row.
+	 */
+	deviceRefusedPush: z.object({
+		owner: portText,
+		name: portText,
+		branch: portText,
+		oldId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+		newId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+	}),
+	/** request_push_approval posted its card in this chat. */
+	deviceMarkPushRequested: z.object({ requestId: z.uuid() }),
+	/**
+	 * save_project_secret in a local chat: a value the agent found on the
+	 * user's computer, saved to the turn's own project (or the account).
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceSaveSecret: z.object({
+		scope: z.enum(["project", "account"]),
+		name: portText,
+		kind: portText,
+		value: z.string().min(1).max(65_536),
+	}),
+	/** The highest revision of a canvas title in the turn's own chat. */
 	/** The connection WITHOUT its sealed credential. */
 	modelConnection: z.object({ id: portKey }),
 	/**
@@ -391,6 +498,22 @@ export const boxPortArgs = {
 	}),
 	/** Whether the account has a Codex sign-in the turn can use. */
 	codexAuth: z.object({}),
+	/**
+	 * Where a device's turn works (docs/local-execution.md): its chat's folder
+	 * on that device. Answered for device turns only.
+	 */
+	devicePlacement: z.object({}),
+	/**
+	 * The computer made the worktree of a chat that came from the cloud
+	 * (adoptCloudBranch): the edge stops telling it to fetch the branch.
+	 */
+	deviceAdopted: z.object({}),
+	/**
+	 * The models of the computer this device turn runs on, for a lead that
+	 * chooses a helper's model: the capabilities that computer reported
+	 * (never a cloud model). Answered for device turns only.
+	 */
+	deviceModels: z.object({}),
 	/**
 	 * Several subscription accounts of one provider (subscription-accounts.ts):
 	 * the edge puts the chat's pinned or Auto's account in use before a turn

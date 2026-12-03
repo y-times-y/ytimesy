@@ -60,3 +60,73 @@ it("shows the builder's latest plan update as the Todos checklist", () => {
 	expect(html).toContain('data-status="in_progress"');
 	expect(html).not.toContain("<h2>Plan</h2>");
 });
+
+const SESSION = "abcdef12-0000-4000-8000-000000000000";
+const onComputerProps = {
+	tasks: [],
+	items: [],
+	changes: [],
+	pullRequests: [],
+	desktop: { status: "stopped" as const },
+	onOpen: () => {},
+	onComputer: true,
+};
+
+it("a chat on a computer shows where it runs, and no cloud views", () => {
+	const html = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			place: {
+				sessionId: SESSION,
+				computerName: "Het's MacBook",
+				folder:
+					"/Users/het/Documents/projects/a-very-long-folder-name/ytimesy-app",
+				reveal: { platform: "darwin", run: () => {} },
+			},
+		}),
+	);
+	expect(html).toContain("Het&#x27;s MacBook");
+	expect(html).toContain("ytimesy/local-abcdef12");
+	expect(html).toContain('aria-label="Copy branch"');
+	expect(html).toContain('aria-label="Show in Finder"');
+	expect(html).toContain("…");
+	expect(html).not.toContain("Terminal");
+	expect(html).not.toContain("Desktop");
+	expect(html).toContain("<strong>Files</strong>");
+	expect(html).toContain("0 files changed");
+});
+
+it("offers no file manager button away from the computer, and names the platform's own", () => {
+	const away = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			place: { sessionId: SESSION, computerName: null, folder: null },
+		}),
+	);
+	expect(away).toContain("Your computer");
+	expect(away).toContain('aria-label="Copy branch"');
+	expect(away).not.toContain("Show in");
+	const windows = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			place: {
+				sessionId: SESSION,
+				computerName: "PC",
+				folder: "C:\\work\\app",
+				reveal: { platform: "win32", run: () => {} },
+			},
+		}),
+	);
+	expect(windows).toContain('aria-label="Show in Explorer"');
+});
+
+it("a chat in the cloud has no where-it-runs card", () => {
+	const html = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			onComputer: false,
+			place: { sessionId: SESSION, computerName: "x", folder: null },
+		}),
+	);
+	expect(html).not.toContain("where-it-runs");
+});

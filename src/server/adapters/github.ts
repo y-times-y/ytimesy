@@ -23,6 +23,7 @@ import {
 	pullRequestPerson,
 } from "../../domain/pull-request-review";
 import { pullRequestChecksSummary } from "../../domain/sidebar-chat-status";
+import { webUrlOrNull } from "../../domain/web-url";
 import { serverConfig } from "../config";
 import { timedFetch } from "../services/step-timing";
 import { conditionalFetch } from "./github/conditional-fetch";
@@ -853,7 +854,8 @@ async function headChecks(
 		...statuses.map((status) => ({
 			name: status.context,
 			state: checkState(status),
-			url: status.target_url ?? null,
+			// Any CI service sets this: only a web link may reach an <a href>.
+			url: webUrlOrNull(status.target_url),
 		})),
 	];
 }

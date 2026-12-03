@@ -12,6 +12,7 @@ import { AgentMarkdown } from "../sessions/agent-markdown";
 import { TaskPanel } from "../sessions/task-panel";
 import { TodoList } from "../sessions/todo-list";
 import { VIEW_ICONS } from "./view-icons";
+import { type ChatPlace, WhereItRunsCard } from "./where-it-runs-card";
 import type { ToolsView } from "./workspace-inspector";
 
 export function WorkspaceOverview({
@@ -24,7 +25,13 @@ export function WorkspaceOverview({
 	turnRunning = false,
 	onOpen,
 	onIntent,
+	onComputer = false,
+	place,
 }: {
+	/** Where a chat on a computer runs (the card at the top). */
+	place?: ChatPlace;
+	/** The chat runs on a computer: no cloud desktop or terminal. */
+	onComputer?: boolean;
 	/** The pointer or focus reached a view's card: it may open next. */
 	onIntent?: (view: ToolsView) => void;
 	tasks: readonly AgentTask[];
@@ -75,8 +82,14 @@ export function WorkspaceOverview({
 			icon: VIEW_ICONS.terminal,
 		},
 	] as const;
+	const shownCards = onComputer
+		? cards.filter(
+				(card) => card.view !== "desktop" && card.view !== "terminal",
+			)
+		: cards;
 	return (
 		<section className="workspace-overview" aria-label="Overview">
+			{onComputer && place ? <WhereItRunsCard place={place} /> : null}
 			{/* The pull request first: it stays in view however long the lists get. */}
 			{pullRequests.length > 0 ? (
 				<section className="overview-section">
@@ -115,7 +128,7 @@ export function WorkspaceOverview({
 			) : null}
 			{tasks.length ? <TaskPanel tasks={tasks} /> : null}
 			<div className="overview-cards">
-				{cards.map((card) => (
+				{shownCards.map((card) => (
 					<button
 						key={card.view}
 						className="overview-card"

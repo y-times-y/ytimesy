@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react";
 export type SubscriptionConnectionRowProps = {
 	name: string;
 	/** The provider's glyph, drawn at the same 18px for every provider. */
-	mark: ReactNode;
+	mark: ReactNode | null;
 	/** The one-line status under the name. */
 	meta: string;
 	/** Longer detail for the status line's tooltip. */
@@ -54,7 +54,7 @@ export function SubscriptionConnectionRow({
 	return (
 		<li className="settings-row" aria-label={name}>
 			<div className="settings-row-main">
-				<span className="settings-row-icon">{mark}</span>
+				{mark ? <span className="settings-row-icon">{mark}</span> : null}
 				<div className="settings-row-text">
 					<span className="settings-row-title">{name}</span>
 					<span className="settings-row-meta" title={metaTitle}>

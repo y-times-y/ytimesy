@@ -22,6 +22,7 @@ const ROUTED = {
 	settleIdleTimeout: true,
 	pause: true,
 	runCapability: true,
+	browser: true,
 	applyNetworkPolicy: true,
 	restoreRetainedSession: true,
 	rebindRetainedSession: true,

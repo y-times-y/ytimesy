@@ -36,7 +36,9 @@ it("never sets another user's thread or a helper's (a helper shares or forks its
 
 it("is null, not an error, before the column exists", async () => {
 	const bare = new PGlite();
-	await bare.exec("create table agent_session(id uuid primary key, user_id text)");
+	await bare.exec(
+		"create table agent_session(id uuid primary key, user_id text)",
+	);
 	const real = db;
 	db = bare;
 	expect(await threadMachineSize("u", ROOT)).toBeNull();

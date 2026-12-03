@@ -1,0 +1,58 @@
+/** IPC channel names shared by the preload script and the main process. */
+export const CHANNELS = {
+	/** The welcome screen asks the app to sign in with GitHub or Google in the browser. */
+	signIn: "ytimesy:sign-in",
+	listSessions: "ytimesy:local-sessions",
+	planHandoff: "ytimesy:handoff-plan",
+	runHandoff: "ytimesy:handoff-run",
+	cancelHandoff: "ytimesy:handoff-cancel",
+	handoffProgress: "ytimesy:handoff-progress",
+	/** What the app saw, for the page's analytics (consent applies there). */
+	appEvent: "ytimesy:app-event",
+	// Local chats on this computer (docs/local-execution.md).
+	localStatus: "ytimesy:local-status",
+	localPair: "ytimesy:local-pair",
+	localUnpair: "ytimesy:local-unpair",
+	localTurnOff: "ytimesy:local-turn-off",
+	localSetKey: "ytimesy:local-set-key",
+	localAddFolder: "ytimesy:local-add-folder",
+	localRemoveFolder: "ytimesy:local-remove-folder",
+	localWake: "ytimesy:local-wake",
+	/** This computer's turn items, main to the app's own window (never the built-in browser). */
+	localTurnProgress: "ytimesy:local-turn-progress",
+	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
+	localPushBranch: "ytimesy:local-push-branch",
+	localAdoptBranch: "ytimesy:local-adopt-branch",
+	localRevealChat: "ytimesy:local-reveal-chat",
+	localListChatFiles: "ytimesy:local-list-chat-files",
+	localReadChatFile: "ytimesy:local-read-chat-file",
+	localPushApproved: "ytimesy:local-push-approved",
+	localCodexSignIn: "ytimesy:local-codex-sign-in",
+	localCodexSignOut: "ytimesy:local-codex-sign-out",
+	localCheckClaudeCode: "ytimesy:local-check-claude-code",
+	localUseLogin: "ytimesy:local-use-login",
+	/** A page's notification was clicked: bring its window back (even from the tray). */
+	focusWindow: "ytimesy:focus-window",
+	/** Pushed to app pages whenever the runner or the saved state changes. */
+	localState: "ytimesy:local-state",
+	// The built-in browser panel (docs/local-execution.md). App pages only.
+	browserShow: "ytimesy:browser-show",
+	browserHide: "ytimesy:browser-hide",
+	browserNavigate: "ytimesy:browser-navigate",
+	browserBack: "ytimesy:browser-back",
+	browserForward: "ytimesy:browser-forward",
+	browserReload: "ytimesy:browser-reload",
+	browserTakeControl: "ytimesy:browser-take-control",
+	browserHandBack: "ytimesy:browser-hand-back",
+	browserClose: "ytimesy:browser-close",
+	browserClear: "ytimesy:browser-clear",
+	browserRefresh: "ytimesy:browser-refresh",
+	/** Pushed to app pages: the page's address, title and who holds it. */
+	browserEvent: "ytimesy:browser-event",
+} as const;
+
+/** Values the main process hands the preload script on its command line. */
+export const PRELOAD_ARGUMENT = {
+	appOrigin: "ytimesy-app-origin",
+	appVersion: "ytimesy-app-version",
+} as const;

@@ -1,0 +1,442 @@
+/**
+ * What the ytimesy desktop app (packages/desktop) adds to the web app:
+ * `window.ytimesyDesktop`, exposed by its preload script on the app's own
+ * origin only. The web app stays the same page in a browser and on the
+ * desktop; where this bridge exists, it can also read the coding-agent
+ * sessions on the user's computer and continue one in the cloud.
+ *
+ * The desktop app and the page can be different versions (the page is served
+ * by ytimesy, the app is installed), so the page checks `version` and every
+ * field added later is optional.
+ */
+import type { DesktopEventName } from "./analytics";
+import type { DesktopSignInProvider } from "./desktop-sign-in";
+import type { LocalAgent } from "./local-import-view";
+import type { LocalPlanModel, LocalProvider } from "./local-route";
+
+export const DESKTOP_BRIDGE_VERSION = 1;
+
+/** The name the desktop app adds to its user agent (`ytimesy-desktop/<version>`). */
+export const DESKTOP_USER_AGENT_PRODUCT = "ytimesy-desktop";
+
+/** Whether a request comes from the desktop app (known on the server, so the first paint needs no client state). */
+export function isDesktopUserAgent(userAgent: string | null | undefined) {
+	return (userAgent ?? "").includes(`${DESKTOP_USER_AGENT_PRODUCT}/`);
+}
+
+/** One coding-agent session on this computer, as the desktop's list shows it. */
+export type LocalSessionSummary = {
+	/** The reader's tool id (`cursor-agent` and `cursor` are both Cursor). */
+	readonly tool: string;
+	readonly agent: LocalAgent;
+	readonly id: string;
+	readonly title: string | null;
+	/** The folder the work is in: its Git work tree root, or the folder itself. */
+	readonly folder: string;
+	/** The folder as shown (`~/code/app`). */
+	readonly display: string;
+	/** `owner/name` on GitHub, when the folder has a GitHub remote. */
+	readonly repository: string | null;
+	readonly branch: string | null;
+	/** Milliseconds since the epoch. */
+	readonly updatedAt: number;
+	readonly messages: number;
+	readonly bytes: number;
+};
+
+export type LocalSessionList = {
+	readonly sessions: readonly LocalSessionSummary[];
+	/** Sessions left out because their agent does not record a folder. */
+	readonly withoutFolder: number;
+};
+
+/** What continuing a session would do, for the user to confirm. */
+export type HandoffPlanView = {
+	readonly session: {
+		readonly agentName: string;
+		readonly title: string | null;
+		readonly folder: string;
+		readonly messages: number;
+	};
+	/** How the folder reaches ytimesy. */
+	readonly target:
+		| {
+				readonly kind: "project";
+				readonly repository: string;
+				readonly projectName: string;
+				/** No project holds the repository yet; continuing makes one. */
+				readonly newProject: boolean;
+		  }
+		| {
+				/** The ytimesy GitHub app cannot see the repository yet. */
+				readonly kind: "grant-access";
+				readonly repository: string;
+				readonly connectUrl: string;
+		  }
+		| {
+				/** No GitHub repository: a new private one, made with the user's `gh`. */
+				readonly kind: "no-repository";
+				readonly reason: "no-git" | "no-remote" | "other-host";
+				readonly canCreateRepository: boolean;
+				readonly suggestedName: string;
+		  };
+	readonly branch: {
+		readonly name: string;
+		/** The branch or commit it starts from; null for a folder without Git. */
+		readonly from: string | null;
+		readonly visibility: "public" | "private" | "unknown" | "new";
+		readonly trackedChanged: readonly string[];
+		/** Untracked files that can be pushed too (the user decides). */
+		readonly untracked: readonly string[];
+		readonly skipped: number;
+		/** Not a Git repository: the whole folder becomes the first commit. */
+		readonly wholeFolder: boolean;
+	} | null;
+	/** Names of .env / .env.local variables (never values). */
+	readonly secretNames: readonly string[];
+	/** What still blocks the import, in the CLI's words (empty: ready). */
+	readonly needs: readonly string[];
+};
+
+/** The user's answers to the plan. */
+export type HandoffChoices = {
+	readonly pushUntracked: boolean;
+	/** Also allowed in a public repository (or one of unknown visibility). */
+	readonly allowPublic: boolean;
+	readonly secretNames: readonly string[];
+	/** Create a private GitHub repository with this name (folder without one). */
+	readonly createRepository?: string;
+};
+
+export type HandoffRequest = {
+	/** The one-time import code this page just made (createLocalImportFn). */
+	readonly code: string;
+	readonly session: { readonly tool: string; readonly id: string };
+	readonly choices: HandoffChoices;
+};
+
+export type HandoffDone = {
+	readonly openUrl: string;
+	readonly repository: string | null;
+	readonly branch: string;
+	readonly pushed: number;
+	readonly skipped: number;
+	readonly secrets: readonly string[];
+};
+
+export type HandoffResult =
+	| { readonly step: "plan"; readonly plan: HandoffPlanView }
+	| { readonly step: "needs-decision"; readonly needs: readonly string[] }
+	| { readonly step: "done"; readonly done: HandoffDone }
+	| { readonly step: "cancelled" }
+	| { readonly step: "error"; readonly error: string; readonly next: string };
+
+export interface DesktopBridge {
+	readonly version: number;
+	/** `darwin`, `win32` or `linux`. */
+	readonly platform: string;
+	readonly appVersion: string;
+	listLocalSessions(): Promise<LocalSessionList>;
+	/** Uses the code (once) and returns the plan; uploads nothing. */
+	planHandoff(request: HandoffRequest): Promise<HandoffResult>;
+	/** Pushes the work to a ytimesy branch, uploads the session, opens the chat. */
+	runHandoff(request: HandoffRequest): Promise<HandoffResult>;
+	cancelHandoff(code: string): Promise<HandoffResult>;
+	/** Progress lines while a hand-off runs; returns the unsubscribe. */
+	onHandoffProgress(listener: (line: string) => void): () => void;
+	/**
+	 * What the app itself saw (offline page shown, a crashed page, the local
+	 * runner's state), for the page to send to analytics under the user's own
+	 * consent: the app has no tracker of its own. Absent in older apps.
+	 */
+	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
+	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
+	signIn?(provider: DesktopSignInProvider): Promise<void>;
+	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
+	focusWindow?(): void;
+	/** Local chats on this computer (docs/local-execution.md); absent in older apps. */
+	readonly local?: LocalChatsBridge;
+	/** The built-in browser panel for local chats (docs/local-execution.md); absent in older apps. */
+	readonly browser?: BrowserPanelBridge;
+}
+
+/** What the Browser panel shows for a chat's page; pushed by the app. */
+export type BrowserPanelEvent =
+	| { readonly chatId: string; readonly kind: "want" }
+	| {
+			readonly chatId: string;
+			readonly kind: "state";
+			readonly url: string;
+			readonly title: string;
+			readonly loading: boolean;
+			readonly canGoBack: boolean;
+			readonly canGoForward: boolean;
+			/** A turn of this chat is running and may use the page. */
+			readonly agentActive: boolean;
+			/** The user took the page over: the agent's calls fail until they hand it back. */
+			readonly userControl: boolean;
+	  };
+
+/**
+ * The built-in browser: a page the app draws over the panel's content area
+ * (it is not part of the web page). The page loads arbitrary sites in a
+ * session of its own and never gets this bridge.
+ */
+export interface BrowserPanelBridge {
+	/** The panel's content area (CSS pixels in the window): show this chat's page there. */
+	show(
+		chatId: string,
+		bounds: { x: number; y: number; width: number; height: number },
+	): void;
+	/** The panel is hidden (another view or chat): the page stays, unseen. */
+	hide(chatId: string): void;
+	navigate(chatId: string, address: string): Promise<void>;
+	back(chatId: string): void;
+	forward(chatId: string): void;
+	reload(chatId: string): void;
+	/** The user takes the page over from the agent. */
+	takeControl(chatId: string): void;
+	/** The user hands the page back to the agent. */
+	handBack(chatId: string): void;
+	/** The panel closed: the page and its memory go. */
+	close(chatId: string): void;
+	/** Sign-ins, cookies, storage and cache of the built-in browser. */
+	clearData(): Promise<void>;
+	/** Asks for the current state of a chat's page (answered as an event). */
+	refresh(chatId: string): void;
+	onEvent(listener: (event: BrowserPanelEvent) => void): () => void;
+}
+
+/** What the page gets from pairing (pairLocalDeviceFn) and hands to the app as is. */
+export type DevicePairing = {
+	readonly deviceId: string;
+	/** The device identity: kept in the OS keychain, never shown or read back. */
+	readonly identity: string;
+	readonly edgeUrl: string;
+	readonly expiresAt: number;
+};
+
+/** This computer's side of local chats, as the page shows it (never a key or an identity). */
+/** A login found on this computer that "Use it" can take into the keychain. */
+export type LocalLoginSource = "codex-cli" | "xai-env";
+
+export type LocalChatsState = {
+	readonly paired: boolean;
+	readonly deviceId: string | null;
+	/**
+	 * The computer this app was last paired as (kept after an unpair that was
+	 * not the person's choice, so it is renewed rather than added again).
+	 * Absent in older apps.
+	 */
+	readonly lastDeviceId?: string | null;
+	/**
+	 * False once the person turned this computer off: the page does not pair
+	 * it by itself until they turn it on. Absent in older apps, which have
+	 * no automatic pairing.
+	 */
+	readonly autoPair?: boolean;
+	/** When the identity must be renewed by (ms); null when not paired. */
+	readonly expiresAt: number | null;
+	readonly runner: "off" | "running" | "refused";
+	/** Local chats running on this computer now. */
+	readonly running: number;
+	readonly message?: string;
+	/** Providers with a key (or a plan's sign-in) saved on this computer. */
+	readonly providers: readonly LocalProvider[];
+	/** The Claude Code CLI found on this computer (its version), if any. */
+	readonly claudeCode?: string | null;
+	/** CLIs and keys found here: presence and versions only, no token. */
+	readonly logins?: {
+		readonly codexCli: {
+			readonly version: string | null;
+			readonly login: boolean;
+		};
+		readonly grokCli: {
+			readonly version: string | null;
+			readonly login: boolean;
+		};
+		readonly xaiEnvKey: boolean;
+	};
+	/** Providers whose login was found here and is not in use yet. */
+	readonly detected?: readonly LocalProvider[];
+	/**
+	 * Git on this computer (its version), or null when the app found none:
+	 * local chats need it (each chat works in a git worktree). Absent in
+	 * older apps, which did not look.
+	 */
+	readonly git?: string | null;
+	/** Windows: Git Bash (Git for Windows), which runs the agent's commands. */
+	readonly gitBash?: boolean;
+	/**
+	 * Where keys are kept: "system" is the OS keychain (encrypted); "none" is
+	 * a Linux without a keyring, where they are only obfuscated on disk.
+	 */
+	readonly keychain?: "system" | "none";
+	/** A plan's own models (the ChatGPT plan's catalog), as the app last read them. */
+	readonly planModels?: Partial<
+		Record<LocalProvider, readonly LocalPlanModel[]>
+	>;
+	/**
+	 * A ChatGPT sign-in in progress (the code to approve at the link), or why
+	 * the last one failed. Absent in older apps.
+	 */
+	readonly codexSignIn?:
+		| {
+				readonly status: "pending";
+				readonly userCode: string;
+				readonly verificationUrl: string;
+		  }
+		| { readonly status: "failed"; readonly message: string };
+	/** Folders the user picked on this computer; only these may be worked in. */
+	readonly folders: readonly string[];
+	/**
+	 * Picked folders where the user turned the default-branch push guard OFF.
+	 * Absent or not listed: the guard is on (the default). The cloud's
+	 * project setting never decides this. Absent in older apps.
+	 */
+	readonly defaultPushGuardOff?: readonly string[];
+};
+
+export interface LocalChatsBridge {
+	status(): Promise<LocalChatsState>;
+	pair(pairing: DevicePairing): Promise<LocalChatsState>;
+	/**
+	 * Forgets this computer's pairing for a reason that is not the person's
+	 * choice (the page pairs it again by itself); the reason, if any, is what
+	 * Settings then says.
+	 */
+	unpair(reason?: string): Promise<LocalChatsState>;
+	/**
+	 * The person's choice (Settings > This computer > Turn off, or a computer
+	 * they removed): unpaired and remembered, so nothing pairs it again until
+	 * `pair` is called by their "Turn on". Absent in older apps.
+	 */
+	turnOff?(reason?: string): Promise<LocalChatsState>;
+	/** Saves (or with null removes) a provider's key in the OS keychain. */
+	setModelKey(
+		provider: LocalProvider,
+		key: string | null,
+	): Promise<LocalChatsState>;
+	/**
+	 * Starts signing in to the user's ChatGPT plan on this computer (Codex):
+	 * the state carries the code to approve; the app finishes by itself.
+	 * Absent in older apps.
+	 */
+	codexSignIn?(): Promise<LocalChatsState>;
+	/** Forgets the ChatGPT plan's sign-in on this computer. */
+	codexSignOut?(): Promise<LocalChatsState>;
+	/** Looks again for the Claude Code CLI (and, in newer apps, Git) on this computer. */
+	checkClaudeCode?(): Promise<LocalChatsState>;
+	/**
+	 * Uses a login found on this computer: reads it now, keeps it in the
+	 * keychain. Never sent anywhere. Absent in older apps.
+	 */
+	useLogin?(source: LocalLoginSource): Promise<LocalChatsState>;
+	/**
+	 * Turns the default-branch push guard on (true, the default) or off
+	 * (false) for a picked folder; kept in the app's own store. Absent in
+	 * older apps.
+	 */
+	setDefaultPushGuard?(
+		folder: string,
+		guard: boolean,
+	): Promise<LocalChatsState>;
+	/** Opens the folder dialog; the picked folder becomes allowed. */
+	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
+	removeFolder(folder: string): Promise<LocalChatsState>;
+	/** Claims now (after a send from this computer), not at the next poll. */
+	wake(): void;
+	/** Pushes a local chat's branch with the user's git (Move to cloud). */
+	/**
+	 * A local chat's approved push card: that commit to that branch, with the
+	 * user's git (pushApprovedLocally). Only in a folder this computer picked.
+	 */
+	pushApproved?(input: {
+		readonly folder: string;
+		readonly owner: string;
+		readonly name: string;
+		readonly branch: string;
+		readonly oldId: string;
+		readonly newId: string;
+	}): Promise<{ answer: "pushed" | "outdated" | "failed"; detail: string }>;
+	/**
+	 * Shows a local chat's worktree in the file manager. The app works the
+	 * path out itself from a picked folder and the chat id; absent in older
+	 * apps.
+	 */
+	revealChat?(folder: string, sessionId: string): Promise<void>;
+	/**
+	 * The files of a local chat's worktree on this computer, as relative paths
+	 * (the Files tab). The app works the directory out itself from a picked
+	 * folder and the chat id; absent in older apps.
+	 */
+	listChatFiles?(
+		folder: string,
+		sessionId: string,
+	): Promise<{ paths: string[]; truncated: boolean }>;
+	/** One file of that worktree: its text, or why it has none. */
+	readChatFile?(
+		folder: string,
+		sessionId: string,
+		relativePath: string,
+	): Promise<
+		{ text: string; truncated: boolean } | { binary: true } | { tooLarge: true }
+	>;
+	pushChatBranch(input: {
+		readonly folder: string;
+		readonly sessionId: string;
+	}): Promise<{ branch: string }>;
+	/**
+	 * A cloud chat comes to this computer: fetches its branch with the user's
+	 * git and makes the chat's worktree in a picked folder. Absent in older
+	 * apps (the computer's runner then does it before the chat's first turn).
+	 */
+	adoptCloudBranch?(input: {
+		readonly folder: string;
+		readonly sessionId: string;
+		readonly branch: string;
+	}): Promise<{ branch: string }>;
+	onStatus(listener: (state: LocalChatsState) => void): () => void;
+	/**
+	 * The items of a turn running on this computer, as the runner makes them,
+	 * before the server has them (local-progress.ts shows them in the open chat).
+	 */
+	onTurnProgress?(listener: (event: unknown) => void): () => void;
+}
+
+declare global {
+	interface Window {
+		ytimesyDesktop?: DesktopBridge;
+	}
+}
+
+/** The bridge, when this page runs in a desktop app this page understands. */
+export function desktopBridge(): DesktopBridge | null {
+	if (typeof window === "undefined") return null;
+	const bridge = window.ytimesyDesktop;
+	return bridge && bridge.version >= DESKTOP_BRIDGE_VERSION ? bridge : null;
+}
+
+/**
+ * The inline <head> script (no-snap-first-paint): marks `<html>` with
+ * `data-desktop` before the first paint, so CSS shows the desktop's controls
+ * from the start. Self-contained: it runs as `(${fn})()`.
+ */
+export function markDesktopDocument() {
+	try {
+		// 1 is DESKTOP_BRIDGE_VERSION (this runs inlined, without imports).
+		if ((window.ytimesyDesktop?.version ?? 0) >= 1) {
+			document.documentElement.setAttribute("data-desktop", "");
+			const platform = window.ytimesyDesktop?.platform;
+			if (platform)
+				document.documentElement.setAttribute(
+					"data-desktop-platform",
+					platform,
+				);
+		}
+	} catch {
+		// A page without the bridge keeps the browser's controls.
+	}
+}
+
+export const DESKTOP_MARK_SCRIPT = `(${markDesktopDocument})()`;

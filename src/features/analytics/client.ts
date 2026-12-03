@@ -3,8 +3,10 @@ import {
 	ANALYTICS_PROXY_PATH,
 	type AnalyticsEvent,
 	type AnalyticsProperties,
+	analyticsClientContext,
 	filteredAnalyticsProperties,
 } from "#/domain/analytics";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { redactDeep, replaySafeUrl } from "#/domain/redact-secrets";
 import type { ConsentTier } from "./consent-tier";
 import {
@@ -74,6 +76,13 @@ function analyticsClient(): Promise<PostHog | null> {
 				respect_dnt: true,
 				before_send: (event) => {
 					if (!event) return null;
+					// A local chat is private: no replay and no error text (it can
+					// name files on the computer) while one is open.
+					if (
+						localChatOpen &&
+						(event.event === "$snapshot" || event.event === "$exception")
+					)
+						return null;
 					// Replay DOM is already masked by the recorder before this boundary.
 					if (
 						event.event === "$snapshot" &&
@@ -107,6 +116,8 @@ function analyticsClient(): Promise<PostHog | null> {
 						$lib_version: event.properties.$lib_version,
 						$lib_custom_api_host: event.properties.$lib_custom_api_host,
 						environment: import.meta.env.PROD ? "production" : "development",
+						// Web or the desktop app (its version and OS only).
+						...analyticsClientContext(desktopBridge()),
 					};
 					delete event.$set;
 					delete event.$set_once;
@@ -127,6 +138,41 @@ function analyticsClient(): Promise<PostHog | null> {
 let replayAllowed = false;
 
 /**
+ * Whether a chat that runs on the user's computer is open. Everything local
+ * is private (docs/local-execution.md, "Privacy and telemetry"): replay stops
+ * while it is open and its snapshots and error text are dropped.
+ */
+let localChatOpen = false;
+let localChatHolds = 0;
+
+/**
+ * Several views can show local chats at once (Main and its side chat): the
+ * chat counts as open until the last one releases it.
+ */
+export function holdLocalChatOpen() {
+	localChatHolds += 1;
+	setLocalChatOpen(true);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		localChatHolds -= 1;
+		if (localChatHolds <= 0) {
+			localChatHolds = 0;
+			setLocalChatOpen(false);
+		}
+	};
+}
+
+export function setLocalChatOpen(open: boolean) {
+	if (open === localChatOpen) return;
+	localChatOpen = open;
+	void client
+		?.then((posthog) => (posthog ? applyReplay(posthog) : undefined))
+		.catch(() => undefined);
+}
+
+/**
  * Masked session replay (replayPrivacy) runs when the page allows it, no
  * browser signal (Do Not Track, Global Privacy Control) blocks it and the
  * visitor has not turned it off in Cookie settings; otherwise it stops.
@@ -142,6 +188,8 @@ async function applyReplay(posthog: PostHog) {
 		block: replayBrowserBlock(),
 		choice: readReplayChoice(),
 		consentRequired: tier !== "notice",
+		localChat: localChatOpen,
+		desktop: desktopBridge() !== null,
 	});
 	if (record) {
 		// Our own copy of the recorder, fetched only now: the SDK's would load

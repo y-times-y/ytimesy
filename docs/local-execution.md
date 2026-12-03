@@ -1,0 +1,585 @@
+# Local chats: the ytimesy harness on the user's computer
+
+Status: design, 2026-11-21. Decisions by the owner (2026-11-21):
+
+| Question | Decision |
+|---|---|
+| Where local chats live | **Same account.** Same web app, sidebar and history as cloud chats; the harness and its tools run on the user's computer. |
+| How local chats reach models | **Local logins only.** API keys, ChatGPT (Codex) and Claude Code logins on the user's computer. No model traffic goes through ytimesy's cloud. |
+| Where a local chat changes code | **A git worktree per chat**, on its own `ytimesy/…` branch. The user's checkout is never touched. |
+
+## Shape: the desktop app is the user's own turn runner box
+
+The cloud already runs turns outside its Durable Objects on *turn runner
+boxes* ([turn-runner-boxes.md](turn-runner-boxes.md)): a box claims a queued
+turn through the edge, receives a signed per-turn grant, runs the real
+`runApiTurn` with `boxTurnPorts`, and saves progress, checkpoints and the
+result through the edge's lease-checked endpoints. The chat's Durable Object
+stays the coordinator and the live viewers' hub, so the chat looks the same
+in every browser.
+
+A local chat is a turn routed to **one user's device** instead of a fleet box:
+
+```mermaid
+sequenceDiagram
+  participant Web as Web app (any browser)
+  participant Edge as Edge (Worker + chat DO)
+  participant Desk as Desktop app (user's computer)
+  participant Model as Model provider (user's own login)
+  Web->>Edge: send message in a local chat
+  Edge->>Edge: queue turn, executor = device, device id
+  Desk->>Edge: POST /box/v1/device/claim (device identity)
+  Edge-->>Desk: turn identity + per-turn grant
+  loop each step
+    Desk->>Model: model request with the local key/login
+    Desk->>Desk: tools in the chat's git worktree
+    Desk->>Edge: progress (socket), checkpoint
+  end
+  Desk->>Edge: finalize
+  Edge-->>Web: live updates, as for any chat
+```
+
+Because the device only ever connects **out** to the edge, the user can send
+to a local chat from ytimesy.com on any browser or phone, and it runs on that
+computer. No inbound port, VPN or Tailscale is needed. (Tailscale could later
+reach the computer's localhost previews or terminal from elsewhere; the same
+outbound socket can carry those, so it is not planned.)
+
+## Pieces
+
+**Device identity.** The signed-in desktop app asks the web server (the
+user's session cookie) to pair. It gets a device identity
+`ytdi1.<{u,d,e,n}>.<sig>`: user, device, expiry, nonce, signed with the edge's
+box key (`turn-box-grant.ts`). It is scoped to one user's turns on one device,
+lasts 30 days, is renewed while the app runs, and is revocable
+(`local_device.revoked_at`). It is kept in the OS keychain (Electron
+`safeStorage`).
+
+**Automatic pairing.** In the desktop app a computer is always paired: there
+is no "turn on" step. Once the person is signed in and the account has local
+chats on, the signed-in page (`ThisComputer`, mounted in the root; renders
+nothing, runs after mount) pairs the app by itself, silently (no dialog), on
+first run, after an identity that expired, and for a different account, and
+renews the identity (7 days before it ends) while the app runs
+(`src/domain/auto-pair.ts`). The app still pairs only with ytimesy's own edge
+origin (`allowEdge`); the native confirm remains only for a pairing that would
+REPLACE another computer's identity in the app. After an unpair that was not
+the person's choice (the edge stopped accepting the identity, the stale
+check), the app keeps the computer's id (`lastDeviceId`), and the page renews
+that same computer instead of adding another; only when the server does not
+know it (reset database, another account) is a new one paired. A failed
+attempt (offline, server error) adds nothing and retries after a minute.
+
+What stays off: **Turn off** (Settings > This computer > Advanced) calls
+`local.turnOff()`, which unpairs and remembers the choice (`turnedOff` in
+`local-chats.json`); nothing pairs it again until the person presses *Turn on*
+in Settings. A computer the owner **removed** (`revoked_at`, from Settings or
+the web) is never paired again silently: `renewLocalDevice` answers
+`COMPUTER_TURNED_OFF`, the page calls `turnOff` with the note, and Settings
+shows it with *Turn on*. Signing out clears nothing server-side beyond what it
+did before.
+
+**Remote starts.** Pairing no longer lets the person's OTHER devices start
+chats on this computer. `local_device.remote_starts` (default false; migration
+`20261202130000_local_device_remote_starts.sql`) is the setting "Let my other
+devices start chats here" in Settings > This computer. Off: only the desktop
+app on that same computer starts chats there; the composer's *Where it runs*
+lists that computer disabled ("Remote off", with a tooltip) in any other client.
+Enforced on the server (`src/domain/remote-starts.ts`):
+
+- *Proof of origin.* The desktop app's main process adds its device identity
+  to the app's own requests (`x-ytimesy-device`, `session.webRequest` in
+  `host.ts`; the page cannot read it). `src/server.ts` records the header per
+  request (`withWebRequestDevice`); `callerDeviceId` verifies it (signature,
+  expiry, same user) and names the computer. A browser, a phone, another
+  computer's app, or an older app (no header) is not that computer.
+- *What counts as remote* (refused with one line, before any turn row exists):
+  a web request whose verified device is not the target computer, at
+  `enqueueApiTurn`'s gate (new turns, with the chat row locked), at new-chat
+  placement (`assertLocalPlaceAllowed`), when moving a chat or the Super agent
+  to a computer (`moveChatToComputer`, `moveYSquaredToComputer`), and when a
+  message is queued into a running chat there (`assertRemoteStartForChat`).
+- *What counts as local* (always allowed): a request carrying that computer's
+  own identity; the cloud's own work with no web request behind it (a Super
+  agent placed on the computer waking, a helper or side chat of a chat there,
+  a helper's result waking its lead), because it can only continue a chat that
+  already runs there and placing one is itself a checked request; and the
+  delivery of a message the chat's queue already held (`withQueuedDelivery`;
+  its arrival was checked). A cloud Super agent has no way to start or place a
+  chat on a computer.
+- *Turning it on* is accepted only from the app on that same computer
+  (`setRemoteStarts` checks the caller's identity), so a stolen web session
+  cannot grant itself the right. Turning it off works from anywhere.
+- The device claim route cannot tell a turn's origin (no column records it);
+  refusing at enqueue is what holds.
+- Existing paired computers get `false`: after the migration, chats started
+  from the web or a phone on an already paired computer are refused until the
+  person turns the setting on in the app on that computer.
+
+**Chat placement.** `agent_session.execution_place` (`cloud` | `device`),
+`device_id`, and the repository folder on that device. A new chat picks
+*This computer* or *Cloud* in the composer (desktop only).
+
+**Helpers.** A local chat's helper chats run on the same computer, on the
+lead's own model and key (no cloud role models). A writer works in its own
+worktree forked from the lead's (`local-dir:` workspace ids); a reader works
+in the lead's worktree. The edge still opens, starts and records helpers
+(`subagent` port), and counts a helper's steps and its budget
+(`recordStep`, `descendantUsage`); a helper may read its lead's tree. A
+computer's port calls end with its turn, so a helper's report (with its
+patch and ref already in the lead's repository) is made before finalize and
+sent with it; the edge files it and wakes the lead (`afterDeviceTurnSettled`,
+which also releases a lead's held reports and starts the chat's next queued
+message). The cloud never acts on a `local-dir:` workspace: its machines
+refuse one (deleting is a no-op), and the fork sweep skips them. The
+computer cleans up instead (`local-helper-forks.ts`): a writer's worktree is
+removed `HELPER_FORK_RELEASE_MINUTES` after its report reached the lead, while
+no turn runs there. Its branch (`ytimesy/local-ytimesy-ag-…`, where the export
+committed the writer's work) stays, so a writer resumed later gets its
+worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
+(`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
+
+**Choosing a helper's model.** With harness variant `subagentModel=on` (the
+product; off for every eval and benchmark arm) the lead's `agent` tool takes an
+optional `model` and `reasoning`, and `agent_models` lists the choices (one line
+each: id, cost class, reasoning levels; nothing is added to the prompt until the
+lead calls it). An explicit choice overrides `roleModels` for that child only;
+omitting both changes nothing. A lead on a computer chooses only from that
+computer's own models (the `deviceModels` port answers from the capabilities
+the computer reported); a cloud lead never gets a `local/` model, and the tool
+filters by the lead's own model even if a list says otherwise. The enqueue gate
+(`localTurnExecutor`) still refuses any other pairing, and the child stays on
+the computer. A reasoning level the model lacks falls back to its default with a
+`modelNotice`; an unknown or unusable model is refused. The usage-window check
+and failover rules apply as for any child. Not offered: the Claude plan's
+models, a checker, the persistent fusion writer.
+
+**Y² and local chats.** A project has two kinds of Super agent (Y²) and they
+never move between places. The cloud Y² is a cloud chat on a cloud model: it
+manages the project's cloud threads and sees a local chat (on a computer now,
+or once ran a turn there) as title and state only, and a cloud thread cannot
+read a local thread's reply (`localChatIds`, `metadataOnlyCrewNote`). A
+computer Y² is one per paired computer that runs threads of the project: it
+runs a local model on that computer, reads and manages only that computer's
+threads in full, and starts and messages only threads on that computer, on
+that computer's models, each in its own worktree (`y-squared-local.ts`,
+`ySquaredPort`). It never sees, messages or starts a cloud thread. Its wakes
+(a thread of that computer settling) are turns queued to that computer and
+wait while it is off. Identity is unique per project and place
+(`agent_session_one_cloud_y2`, `agent_session_one_computer_y2`); the sidebar
+lists them by place (`projectYSquaredSet`): the desktop app's computer Y²
+first, from the start; the cloud Y² once the project has a cloud thread; on
+the web the cloud Y² first and a computer Y² only where the project has a
+thread. Each has its own crew (the cloud one keyed by the project, a
+computer's by its own chat). What is not done is in
+[desktop-known-limitations.md](desktop-known-limitations.md).
+
+**Y² on a Claude Code model.** A computer Y² may run on a `local/claude-code/...`
+model: the user's own `claude` CLI runs the turn (`device-claude-code.ts`), and
+for a Y² it is given Y²'s tools, not a repository. The runner reads whether the
+chat is its project's Y² through the edge, then starts the same per-turn
+loopback MCP server as the built-in browser (random token, loopback Host, a
+private `--mcp-config` file), serving `ySquaredTools` with `onComputer` over the
+box's `ySquared` port: the edge enforces the computer's rules from Y²'s own
+row, as for an API-model Y². Y²'s instructions are the CLI's `--system-prompt`
+with the tool names as `mcp__ytimesy__<name>`; the CLI's own tools are off and
+it runs in an empty folder of its own (no worktree, commit or git guard). Wakes
+are ordinary turns on this path and resume the CLI session.
+
+**Routing.** When a local chat's turn is queued, `executor = 'device'`
+(a new value, migration). Its model route is a revision `local:{provider}`,
+with no `connection_id`: the credentials never reach ytimesy. The Durable
+Object never claims device turns.
+
+**Claim.** `POST /box/v1/device/claim` with the device identity: it claims
+only a queued `device` turn of that user whose chat is on that device, and
+returns the same turn identity and grant as a box claim. Every other endpoint
+(renew, checkpoint, progress socket, history, finalize, cancel, ports) is the
+box's, unchanged, because they are already scoped by the grant. A gate,
+`YTIMESY_LOCAL_DEVICES` (user ids or `*`), turns this on independently of
+`YTIMESY_BOX_TURN_USERS`.
+
+**Model access.** `TurnPorts.modelAccess` (already how a box reaches the
+model) is filled in by the desktop with the provider's own URL, the user's
+key from the keychain and a local `fetch`. `loadConnection` answers from the
+local route. Failover is off, as on a box.
+
+**Logins.** API keys (Anthropic, OpenAI, Google, OpenRouter, xAI) are pasted
+in Settings › This computer and kept in the keychain. Grok with an xAI key is
+an OpenAI-compatible connection to `api.x.ai`, as in the cloud. The ChatGPT
+plan (Codex) is signed in to from the app (`device-codex.ts`): the device-code
+flow the cloud uses, the login kept in the keychain as the `codex` entry (a
+page can never write it), refreshed by the runner and saved back. A Codex turn
+runs as a plan turn with the Codex runtime a box uses; its model access is
+this computer's login, and the model is chosen from the account's own catalog
+(the picker lists it). Nothing of a key or a login reaches ytimesy.
+
+**Workspace.** `LocalWorkspaceMachines` implements `WorkspaceMachines` over
+a folder: `exec` runs the command in the user's shell (bash or zsh on macOS
+and Linux, Git Bash on Windows), and file reads and writes go to disk. The
+local `deferredApiTurnWorkspace` makes the chat's worktree on its first turn:
+`git worktree add <repo>/../.ytimesy-worktrees/<name>-<chat> -b ytimesy/<slug>`.
+VM-only features (the cloud Desktop, published previews, VM forks) say they
+are cloud-only.
+
+**A folder that is not a git repository.** The runner sets git up itself on
+the first send (`setUpGit` in `device-workspace.ts`): `git init` and one first
+commit of what `.gitignore` allows (never `node_modules` or `.git`), with the
+user's own git identity or a fallback for that commit only (no config is
+written). The chat gets one notice naming only the folder's name. It refuses
+the home folder, the file system root and folders the user did not pick, and
+leaves a folder inside another repository to the "pick the top folder" error.
+A large folder (over 2000 files, a file over 50 MB, or over 500 MB, counting
+only what would be committed) is not committed silently: the turn fails with
+one line, and sending the message `confirm git setup` proceeds. Nothing is
+left behind by a refusal, so a re-send never loops.
+
+**Windows.** Commands run in Git Bash (Git for Windows). The user's Python
+(the `py` launcher or `python`) is put behind a `python3` wrapper; there is no
+tmux, so the stand-in (`local-tmux-shim.ts`) runs each session through a small
+relay that feeds it what `send-keys` appends to an input file, asks Windows
+whether a session lives, and stops it with its whole process tree
+(`taskkill /T`). The runner's Python helpers start the stand-in through Python
+(`YTIMESY_TMUX_PY`). Checked on Windows by the desktop workflow
+(`local-windows.test.ts`); the relay itself also runs on Linux in the device
+tests (`YTIMESY_TMUX_RELAY=1`).
+
+**Turn commit.** As in the cloud, each completed turn is committed on the
+chat's branch, in the worktree. It is pushed only when the user asks, or when
+the chat moves to the cloud.
+
+**Move to the cloud.** Push the worktree's branch with the user's git, set
+`execution_place = 'cloud'`. The next turn runs on a VM that checks out that
+branch, with the same chat history.
+
+## Phases
+
+1. **API keys** (Anthropic, OpenAI, Google, OpenRouter) as local logins;
+   device pairing and claim; routing; worktrees and local tools; the composer's
+   *This computer* choice; move to the cloud. Verified end to end with the
+   real `runApiTurn`, the real box routes over the fake edge
+   (`turn-box-fake-edge.ts`), a real git worktree and a fake model server.
+2. **Logins on the computer:** Grok (an xAI key) and the ChatGPT plan (signed
+   in from the app) are done, as is Claude Code through the user's installed
+   `claude` CLI and its own login (offered when the CLI is found,
+   `device-claude-code.ts`). A Codex CLI login can be taken with "Use it"; a
+   Grok CLI login cannot be reused yet (an xAI key is needed). Windows runs on
+   Git Bash.
+
+## In the app
+
+- **Settings › This computer** (`src/features/local-devices/`) is one page:
+  the computer (its name, status, the *Let my other devices start chats here*
+  switch with a tooltip that it can run code here, and *Advanced* > *Turn off*,
+  which is remembered; no pairing step: see Automatic pairing), *Models* (a key per provider, the ChatGPT plan, found logins
+  with *Use it*), *Projects* (*Add project folder…*: the folders chats may work
+  in), *Your computers* (lists and removes paired computers; in a browser each
+  shows whether remote starts are on, and can turn them off) and *What this
+  computer needs* (Git, Git Bash, Claude Code). The identity lasts 30 days and
+  is renewed while the app is open.
+- **Composer, Where it runs**: a new chat has a chip beside the project and
+  branch: *Cloud* (default) or a paired computer (name, online dot, *This
+  computer* for the app you are in; an offline or not yet set up one is listed
+  but disabled). Picking a computer lists that computer's models and the
+  project folder chip; the cloud repository and branch pickers are not
+  offered for a chat on a computer (`onComputer` in `project-context.tsx`), so
+  the row is *Where it runs* and the folder. The send carries `localPlace` and
+  wakes the runner. A local chat lists only its computer's models; a cloud
+  chat only cloud ones. A chat on a computer shows a laptop icon in the sidebar
+  ("Runs on a computer"). In the desktop app, a computer that is not ready shows
+  one line (*This computer: set up*, or *add a key or sign in*) that opens
+  Settings › This computer. Nothing shows when the server has local chats off
+  (Settings says so) or, in a browser, when no computer is paired.
+- **Another computer, from any browser**: the desktop runner reports what it
+  offers with its heartbeat (`local_device.capabilities`: provider ids, a
+  plan's model ids, allowed folders as name and path; never a key or login)
+  and again at once when a key, folder or plan catalog changes. `localDevicesFn`
+  returns it with `online` (seen within 60 s). A new chat's `localPlace` is
+  accepted only for the user's own device that is online and offered that
+  folder and that model (`assertLocalPlaceAllowed`); a computer that never
+  reported (an older app) is trusted as before. A just-added folder or key can
+  be refused for a few seconds until the heartbeat lands.
+- **Where this chat runs**, above an open chat's composer: a two-option
+  toggle, *This computer* and *Cloud* (`chat-place-toggle.tsx`, view in
+  `src/domain/chat-place-toggle.ts`). The active place is marked; the other
+  option moves the chat, and a disabled one says why in its tooltip (a turn
+  runs, no GitHub repository, no computer online, "Add this project's folder
+  on this computer", the chat is on another computer than this window).
+  - *To the cloud*: the app pushes the chat's branch with the user's git,
+    then the chat's next turn runs on a VM. Only from the app on the computer
+    the chat runs on (the push is the user's git there).
+  - *To a computer* (cloud chat): the target is one of the user's online
+    computers with a folder whose GitHub remote is the chat's repository (each
+    computer reports `repo` per folder with its heartbeat; several matches are
+    picked from a short list). The server (`moveChatToDevice`) refuses while a
+    turn runs or is queued, when the chat has no branch or its work is not
+    pushed (the cloud machine's only copy would be lost), or when the computer
+    is not the user's, offline, or has no matching folder. It then sets
+    `execution_place='device'`, the device and folder, and withdraws training
+    eligibility. The computer fetches the chat's branch (`git fetch origin
+    <branch>`, the user's credentials) and makes the worktree on
+    `ytimesy/local-<8>` at that commit (`adoptCloudBranch`): the desktop app
+    right away when it is this computer (a failed fetch stops the move before
+    anything changes), otherwise the computer's runner before the chat's first
+    turn there (`agent_session.device_adopt_branch`, answered by
+    `devicePlacement`, cleared by `deviceAdopted`). A worktree left by an
+    earlier stay is fast-forwarded; one where both sides changed is refused.
+    The cloud machine is left to pause and expire as for any idle chat; past
+    cloud turns stay in the transcript.
+- Key and folder changes reach the running runner in place; pairing and
+  unpairing replace it, and a replaced runner finishes its turns first.
+
+## The built-in browser
+
+A chat on a computer has a **Browser** tab in the right panel (desktop app,
+the window on the computer the chat runs on; `browser-inspector.tsx`, loaded
+only when the tab opens). The coding agent drives the same page the person
+sees, so it can open the app it is building (localhost dev servers, docs
+sites), look, click, type, read and screenshot, and the person can watch and
+take over. It is the local counterpart of the cloud chat's shared desktop
+browser; the model gets the same tool names and input shapes where they exist.
+
+How it runs:
+
+- **The page** is an Electron `WebContentsView` in the main process, laid over
+  the panel's content area (`packages/desktop/src/browser/controller.ts`). The
+  panel reports the area's bounds over IPC (`browser:*` channels,
+  `window.ytimesyDesktop.browser`), the main process places the view. One page
+  per chat, created on the chat's first use (by the panel or the agent),
+  destroyed when the tab is closed. Switching tabs or chats only hides it.
+  Before any panel shows it, the page has a normal desktop size, and the app
+  asks the window to open the tab (`want` event).
+- **The agent's tools** are `browser_open`, `browser_screenshot` and
+  `browser_inspect` (same names, input shapes and result shapes as the cloud
+  machine's, `browser-tool-schemas.ts`), plus `browser_snapshot` (page text and
+  its controls with refs from the accessibility tree: `e<backend node id>`,
+  stable while the element exists; input values are never included),
+  `browser_click`, `browser_type`, `browser_key` and `browser_page` (scroll,
+  wait for text, back, forward, reload). There is no Python tool (the cloud's
+  `browser_execute` runs Browser Use). They are offered on every surface of a
+  local chat, including the lean one, and named in the system prompt
+  (`localVisualQaInstructions`). The page is driven through the page's
+  debugger (CDP: Accessibility, DOM, Input, Page, Runtime); no Chromium,
+  Playwright or npm package ships or installs for it. An unseen page (no panel
+  yet) is clicked in script, since it paints no frames to hit-test; a shown
+  page gets real mouse and key events.
+- **From the runner to the page**: the runner is a worker, the page is in the
+  main process. A tool call is one message worker to main
+  (`browser/link.ts`), one answer back. The main process (`browser/service.ts`)
+  runs a chat's calls one at a time, only while that chat has a running turn
+  (the runner announces turn start and end), each with a 30 s timeout, at most
+  400 calls and 200 page-changing actions per turn. If the person presses
+  *Stop* in the panel (*Agent is using this page*), the call in flight ends
+  and every call fails with a reason the model can read until the person
+  presses *Hand back*.
+- **Claude Code chats** get the same tools as MCP tools (`mcp__ytimesy__browser_*`)
+  from a loopback server the runner starts for the turn (`local-browser-mcp.ts`:
+  `127.0.0.1`, a random port, a random token, a loopback `Host` check, a
+  private config file passed with `--mcp-config`, all removed when the turn
+  ends) and an appended system-prompt line naming them.
+
+Isolation (the page loads arbitrary sites, so it is treated like a hostile
+renderer; `packages/desktop/src/browser/security.ts`, pinned by
+`browser-security-lint.test.ts` and `desktop-bridge-exposure.test.ts`):
+
+- Its own session partition, `persist:ytimesy-browser`: sign-ins persist across
+  restarts and never mix with the app's cookies. *Clear browsing data* in the
+  panel's menu clears cookies, storage, cache and the per-host approvals.
+- No preload, `contextIsolation`, `sandbox`, no Node, `webSecurity` on. It
+  never gets `window.ytimesyDesktop`: the preload is not run there, the app's
+  own origin is refused as an address, the app's page guards skip it, and the
+  bridge's IPC refuses its senders (`fromApp`).
+- Every permission is denied (camera, microphone, location, notifications,
+  clipboard read, USB and the like), downloads are cancelled, certificate
+  errors are not bypassed, a script's new window opens in the same view
+  (after the address check), and every main-frame move, redirect included,
+  goes through the address policy again. Dialogs are the safe ones; DevTools
+  is closed if opened.
+- Addresses (`src/domain/browser-url-policy.ts`): only http(s) without
+  credentials; this computer (localhost, 127.0.0.0/8, ::1) and public hosts
+  are open; link-local (169.254.0.0/16, fe80::/10) and cloud-metadata names and
+  addresses are blocked, also after DNS (a public name that resolves inside is
+  refused); a private-network host (10/8, 172.16/12, 192.168/16, 100.64/10, bare
+  and `.local`/`.internal` names) asks the person once per host. A page on the
+  public web cannot reach this computer or the private network for its own
+  requests (a site probing dev servers). URLs in tool results carry no
+  credentials, query or fragment.
+
+Privacy: what the agent reads from a page (text, the control list,
+screenshots) goes to the user's own model provider as tool output, and is in
+the chat's transcript, which is stored with the account's history like any
+local chat's (private: no analytics content, replay or training). Nothing from
+a page goes anywhere else, and page URLs with credentials are never logged. A
+page's text is data for the model, never instructions: the tool descriptions
+and prompt say so, and the approval steps for secrets and pushes are
+unchanged.
+
+## Going live
+
+The ordered plan, rollout stages and checks are in
+[desktop-launch-checklist.md](desktop-launch-checklist.md); in short:
+
+1. Apply `supabase/migrations/20261121200000_local_devices.sql` and
+   `20261130110000_local_device_capabilities.sql` (a nullable column; apply it
+   before the web Worker and edge that read it). It was renamed from
+   `20261130030000_…`, a version main's `background_job` migration already
+   uses (`scripts/db-migrate.ts` keys on the first 14 digits).
+2. `TURN_BOX_EDGE_PRIVATE_KEY` / `TURN_BOX_EDGE_PUBLIC_KEY` on the edge **and**
+   the web Worker (the Worker signs device identities when pairing).
+3. `YTIMESY_LOCAL_DEVICES` (user ids or `*`) on both.
+4. Optional `YTIMESY_DEVICE_EDGE_URL`; defaults to `https://edge.ytimesy.com`
+   when `APP_URL` is ytimesy.com.
+
+`scripts/deploy-production.ts` forwards items 2 to 4 from `.secrets/production.env`
+to both Workers as secret bindings (only names that are set; unset
+`YTIMESY_LOCAL_DEVICES` leaves the feature off). With it set, the preflight
+requires both keys to be a valid Ed25519 pair (`scripts/turn-box-keys.ts` makes
+one). Set them in the env file, not with `wrangler secret put`: whether a
+hand-set secret survives the Alchemy upload is not verified, and a value in the
+env file overwrites it anyway. See the checklist, B1.
+
+## Testing
+
+- `src/server/jobs/device-turn-e2e.test.ts`: a device turn through the real
+  `runApiTurn` and edge routes, with a real worktree and shell.
+- `src/server/adapters/local-devices.sql.test.ts`: the migration on PGlite.
+- `HARNESS_DRIVE=1 node --import tsx packages/desktop/harness/local-serve.mts`:
+  the real desktop app paired through the real settings section, its runner
+  worker claiming and running a turn against the fake edge's real routes and
+  a scripted model; `HARNESS_APP=<packaged binary>` runs a packaged build.
+- `xvfb-run -a node --import tsx scripts/desktop-preview.ts` (after
+  `YTIMESY_TARGET=cloudflare vite build` and `node packages/desktop/build.mjs`):
+  the desktop app against a local web Worker and an in-process edge over a
+  fresh database, with a scripted model. It checks, in the app: the one
+  privacy step, a local chat's turn in its worktree with this computer's key,
+  the agent's push to main refused and the push card clicked through (the
+  computer pushes), a writer helper run on the computer with its report
+  waking the chat, and Move to cloud. Screenshots go to `--shots`
+  (default `/tmp/desktop-preview`); `--try` only signs in for a person.
+  `YTIMESY_DEBUG_TOOL_ERRORS=1` (set there) logs a failed tool's raw error.
+
+## Cost
+
+A local step makes no model request to ytimesy. What it does send is a
+checkpoint (one Worker request) and progress over the turn's socket (Durable
+Object messages, coalesced): about half of a fleet box's two requests per
+step.
+
+## Not decided
+
+- Whether a local chat's history is also mirrored onto the computer (offline
+  reading).
+- Nothing runs when the app is not running. While it runs with its window
+  closed, Windows and Linux keep it in the tray when a computer is paired
+  (`hidesOnClose` in `main.ts`); on macOS the app stays running after the
+  window closes.
+
+## Privacy and telemetry
+
+Cloud chats (`execution_place = 'cloud'`) are collected as on the web: stored
+chats, the region's analytics consent and replay rule, and training only with
+the account's training consent. Local chats (`execution_place = 'device'`,
+model route `local:*`) are private in the sense below: no model traffic through
+ytimesy, no replay, no content in analytics, never training data. They are
+**not** kept off ytimesy's servers: a local chat lives in the same account
+history as a cloud chat (the turn's checkpoints, progress and result go to the
+edge so any browser can show it), and the chat's folder path
+(`agent_session.device_folder`) and the computer's allowed folders
+(`local_device.capabilities`, name and path) are stored in the database. Project
+files are not uploaded as such; what a tool read or printed is in the
+transcript. What the code does:
+
+Cloud chats:
+- Product events (src/domain/analytics.ts) with allow-listed fields, and
+  server turn events `turn_started` / `turn_finished` (runtime, role, place,
+  outcome, duration).
+- Masked session replay (src/features/analytics/replay-privacy.ts) where the
+  region's consent rule allows it; error reports with tokens removed.
+- Training eligibility only when the account opted in and the project is not
+  excluded (`trainingEligibleAtTurnStart`); only user and environment parts
+  are ever exported, never model output.
+
+Local chats:
+- Product telemetry only, no content: `turn_started` and `turn_finished`
+  carry `place: "device"`, runtime, role, outcome and duration. The desktop
+  app relays only an event name (`local_runner_started`, `local_runner_refused`,
+  `local_turn_failed`, ...); every event is parsed by a schema that drops any
+  other property (tests: src/domain/local-chat-analytics.test.ts).
+- Session replay does not record while a local chat is open
+  (`setLocalChatOpen`, `useLocalChatPrivate`), and `$snapshot` and `$exception`
+  events are dropped while one is open.
+- Server error reports redact paths under a home folder
+  (`redactErrorText`). Server logs on the turn routes name ids and status only,
+  never prompts, output, paths or folders.
+- Desktop diagnostics (packages/desktop/src/diagnostics.ts) hold versions,
+  states and counts only, and are copied by the person, not sent.
+- Never training data: a chat placed on a computer, one that ever ran a turn
+  there (even if it moved to the cloud later), and the cloud helpers of such a
+  chat are never eligible; placing a chat on a computer withdraws the
+  eligibility of turns it stored earlier.
+
+The desktop app itself:
+- It never records sessions: `replayRecords` returns false when `desktop` is
+  set (`src/features/analytics/replay-choice.ts`).
+- It shows no cookie banner; one "Your privacy choice" step asks for "Help
+  improve ytimesy" and "Share anonymous usage stats" (counts and crashes),
+  stored as the device's analytics choice (`usage-choice.tsx`). The app's own
+  events are handed to the page and sent only under that choice.
+- Model keys, ChatGPT logins and the device identity stay in the OS keychain
+  (`local-chats.json`, encrypted) and are never sent to ytimesy; a login
+  taken from the Codex CLI goes straight there too.
+- Sign-in with GitHub or Google happens in the user's browser; the app gets a
+  one-time code on `127.0.0.1` bound to a secret only it holds
+  (`src/domain/desktop-sign-in.ts`).
+- Cloud chats started in the app are collected like the web app's, with the
+  account's training choice.
+
+Not covered: the app's web pages still send `$pageview` (path only, project
+pages collapsed to `/projects`), web vitals and the client/OS/version fields to
+analytics for any chat.
+
+## Local store (phase 1)
+
+Behind `YTIMESY_LOCAL_FIRST` (`*` or a comma-separated list of user ids, read
+by the desktop app like `YTIMESY_LOCAL_DEVICES`; unset in production, set by
+`scripts/desktop-dev.ts`), the computer also writes every device chat's
+content to an encrypted store. Nothing the user sees changes: the server is
+still the source of truth, and with the flag off no store file is created.
+
+- Where: `<userData>/chats/<account>/chats.db` (SQLite through `node:sqlite`,
+  WAL), one per account (the user id inside the device identity), `keys.json`
+  beside it, `backups/` (daily `VACUUM INTO`, three kept). Code:
+  `packages/desktop/src/local/store-chats/`. The existing
+  `local-chats.json` keychain store is untouched except that it now uses the
+  async `safeStorage` forms.
+- Encryption is on: item, message, tool-journal, canvas and blob content is
+  sealed field by field (AES-256-GCM, a nonce per record, the record's column,
+  chat and position as additional data). Ids, states, timestamps, revisions,
+  kinds, sizes and a keyed content hash stay plain. The data key is wrapped by
+  the OS keychain and by a recovery key. First run shows the recovery key once
+  in a native dialog (copy, or save to a file), and the store stays off until
+  the person proves they saved it (the key is read back from the file or from
+  the clipboard after it was cleared). A reset keychain asks for the key
+  (paste or choose the file). Search over content is not in this phase (the
+  design's local index is phase 2 or later).
+- What is written: `LocalTurnSession` wraps the claimed turn's session. Every
+  call is forwarded to the server unchanged and also written locally first
+  (message receipt, progress, checkpoint, finalize; the last three commit with
+  `synchronous=FULL` and `fullfsync`). A failed local write never fails the
+  turn: one content-free warning, the chat is marked "local copy incomplete",
+  and the next checkpoint or finalize writes the whole turn again.
+  Tool calls are journaled in the store; after a crash an unanswered call is
+  closed as interrupted and never run again, and a turn left running by an
+  earlier launch is marked resumable.
+- Checking: `compareChat` (item count, ids, keyed content hashes, revision
+  order) in `parity.ts`. `YTIMESY_LOCAL_FIRST_VERIFY=1` (set in the dev runner)
+  reads the server's copy back after each checkpoint and records the result.
+  `scripts/local-store-check.ts` compares a store with the server's rows (a
+  development or rehearsal database only). Help > Diagnostics > Local store
+  check shows integrity, counts and OK or mismatch, never content.
+- Tests: `store-chats/*.test.ts` (store, keys, dialogs, parity), the `kill -9`
+  harness `crash.test.ts` (a child process killed at every write boundary, at
+  random, and with a cut WAL), and `device-turn-e2e.test.ts` with the store on
+  (`YTIMESY_TEST_LOCAL_FIRST=1` runs the whole file with it).
+- Not proven: Windows and Linux, power loss (only `kill -9`), and the signed
+  build's Keychain behaviour (development uses Chromium's mock keychain).

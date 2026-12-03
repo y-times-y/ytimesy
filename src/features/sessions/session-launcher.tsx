@@ -48,6 +48,7 @@ import {
 } from "#/domain/composer-drafts";
 import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { activeGoal } from "#/domain/goal-notice";
 import {
 	canResumeDisconnectedFollowUp,
@@ -67,6 +68,18 @@ import {
 	composerModelIdForCatalog,
 	listedModelDisplayName,
 } from "#/domain/listed-model";
+import {
+	composerComputers,
+	unlessStalePairing,
+	whereItRunsView,
+} from "#/domain/local-capabilities";
+import {
+	composerChatRanLocally,
+	composerModelPlaces,
+	modelAfterMoveToCloud,
+	parseLocalRouteId,
+	ySquaredComposerKind,
+} from "#/domain/local-route";
 import {
 	type IncomingAttachment,
 	safeAttachmentName,
@@ -94,7 +107,11 @@ import {
 	sessionUsesFollowUpLayout,
 	visibleSessionItems,
 } from "#/domain/session-item";
-import { slashCommandOpensSideChat } from "#/domain/side-chat";
+import {
+	type SideChatParentPlace,
+	sideChatPicker,
+	slashCommandOpensSideChat,
+} from "#/domain/side-chat";
 import {
 	COMPACT_COMMAND_TEXT,
 	composerSlashCommands,
@@ -127,8 +144,24 @@ import {
 } from "#/features/app/keyboard-shortcuts";
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
+import {
+	ChatPlace,
+	chatPlacementKey,
+	useChatPlacement,
+} from "#/features/local-devices/local-chat-place";
+import { LocalFolderChip } from "#/features/local-devices/local-folder-chip";
+import {
+	useComputers,
+	useUnpairWhenUnknown,
+} from "#/features/local-devices/use-computers";
+import { useLocalChats } from "#/features/local-devices/use-local-chats";
+import {
+	WHERE_CLOUD,
+	WhereItRuns,
+} from "#/features/local-devices/where-it-runs";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import type { OpenChatSide } from "#/server/services/open-chat-side";
+import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { SetupChecklist } from "../onboarding/setup-checklist";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
@@ -163,6 +196,7 @@ import {
 	ConversationRecoverySlot,
 	refreshRecoveredWorkspace,
 } from "./conversation-recovery";
+import { carriesFiles, droppedFiles } from "./dropped-files";
 import { ComposerSignIn } from "./harness-login";
 import { MODEL_PICKER_ID } from "./harness-picker";
 import {
@@ -175,6 +209,7 @@ import { MentionPopover } from "./mention-popover";
 import {
 	type ComposerSpeed,
 	composerListedModels,
+	preferredSessionModelId,
 	resolveReasoningLevel,
 	sessionModelsFromListed,
 } from "./model-capabilities";
@@ -185,8 +220,10 @@ import { useMarkPlanLimitFromSwitches } from "./plan-usage";
 import { ProjectContext } from "./project-context";
 import {
 	cancelPushApprovalFn,
+	claimLocalPushFn,
 	pushApprovalStatusFn,
 	pushApprovedChangeFn,
+	settleLocalPushFn,
 } from "./push-approval.fn";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
@@ -250,9 +287,11 @@ export function SessionLauncher({
 	backgroundRuns,
 	onDraftStarted,
 	olderItems,
+	onReaderAtEnd,
 	olderHelperItems,
 	loadedCatalog,
 	variant = "main",
+	parentPlace,
 	setupHold,
 	onOpenSettings,
 	setupPlaceholder,
@@ -291,8 +330,15 @@ export function SessionLauncher({
 	 * composer and controls, without the project picker, helpers or /side.
 	 */
 	variant?: "main" | "side";
+	/**
+	 * Side chat only: where Main runs. A side chat of a chat on a computer
+	 * runs there and lists that computer's models only (sideChatPicker).
+	 */
+	parentPlace?: SideChatParentPlace;
 	/** The chat holds turns before those shown; they load as the reader scrolls up. */
 	olderItems?: { readonly loading: boolean; readonly onLoad: () => void };
+	/** The reader is at the chat's end, or has left it (SessionTimeline onReaderAtEnd). */
+	onReaderAtEnd?: (atEnd: boolean) => void;
 	/**
 	 * A helper is read as its last page: its view loads older items as the
 	 * reader nears the top (`loadingId` is the helper being read).
@@ -340,6 +386,11 @@ export function SessionLauncher({
 			readonly attachments?: readonly IncomingAttachment[];
 			/** The branch a new chat starts from, when the person picked one. */
 			readonly baseBranch?: string;
+			/** A new local chat: the computer and the folder it works in. */
+			readonly localPlace?: {
+				readonly deviceId: string;
+				readonly folder: string;
+			};
 		},
 	) => Promise<ComposerSendResult> | undefined;
 	onConnect: () => void;
@@ -476,7 +527,133 @@ export function SessionLauncher({
 		branchless &&
 		claudeView.data !== undefined &&
 		!(claudeView.data.enabled && claudeView.data.ySquaredRunner);
-	const models = useMemo(() => {
+	// Local chats (docs/local-execution.md): this computer's models, offered
+	// beside the cloud's to a new chat and alone to a chat that runs here.
+	const localChats = useLocalChats();
+	const [modelId, setModelId] = useState(session.listedModelId);
+	// The app opens a chat before its first message: "new" is no message yet.
+	const newChat =
+		!session.agentSessionId ||
+		!session.items.some((item) => item.kind === "userMessage");
+	const ranLocally =
+		Boolean(session.agentSessionId) &&
+		composerChatRanLocally({
+			listedModelId: session.listedModelId || null,
+			selectedModelId: modelId,
+			newChat,
+		});
+	const sideOnComputer = variant === "side" && parentPlace?.place === "device";
+	// Where a new chat may run: Cloud or a paired computer (this one read from
+	// the app, the others as they last reported; any browser sees them).
+	// A side chat reads them only to list its parent's computer.
+	const computersQuery = useComputers(variant !== "side" || sideOnComputer);
+	const localChatsOff = computersQuery.data?.enabled === false;
+	// Where an open chat runs: read for a chat whose model ran locally, and for
+	// any chat that already has messages once local chats are on, so the
+	// place toggle can move it either way.
+	const placement = useChatPlacement(
+		session.agentSessionId,
+		ranLocally ||
+			branchless ||
+			(variant !== "side" && !newChat && computersQuery.data?.enabled === true),
+	);
+	// A chat on a computer is private: replay stops and error text is withheld.
+	// A side chat of a chat on a computer is a local chat too.
+	useLocalChatPrivate(
+		ranLocally || placement.data?.place === "device" || sideOnComputer,
+	);
+	// A pairing the server does not know (database reset, computer removed)
+	// counts as not paired, and the app unpairs itself.
+	useUnpairWhenUnknown(localChats, computersQuery.data);
+	const here = useMemo(
+		() => unlessStalePairing(localChats, computersQuery.data),
+		[localChats, computersQuery.data],
+	);
+	const computers = useMemo(
+		() =>
+			composerComputers(
+				computersQuery.data?.enabled ? computersQuery.data.devices : [],
+				here,
+			),
+		[computersQuery.data, here],
+	);
+	const [placePick, setPlacePick] = useState<string | null>(null);
+	const chatDeviceId =
+		placement.data?.place === "device" ? placement.data.deviceId : null;
+	// A Y² never moves: a computer's keeps its own model and computer, the
+	// cloud one its cloud models, and neither offers a place switch.
+	const ySquaredKind = ySquaredComposerKind({
+		ySquared: branchless && variant !== "side",
+		listedModelId: session.listedModelId || null,
+		chatPlace: placement.data?.place ?? null,
+	});
+	// The computer whose models and folders the composer offers: the one
+	// picked, else this one (new chat); a local chat's own computer.
+	// A side chat takes Main's computer and its models, nothing else.
+	const sidePicker =
+		sideOnComputer && parentPlace
+			? sideChatPicker({
+					parent: parentPlace,
+					computers,
+					mainModelId: session.listedModelId || null,
+				})
+			: null;
+	const targetId =
+		sideOnComputer && parentPlace?.place === "device"
+			? parentPlace.deviceId
+			: ySquaredKind === "computer"
+				? chatDeviceId
+				: newChat
+					? (placePick ?? here?.deviceId ?? null)
+					: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
+	const target = localChatsOff
+		? undefined
+		: computers.find(
+				(computer) => computer.id === targetId && !computer.disabled,
+			);
+	const chatModelPlaces = composerModelPlaces({
+		localReady: Boolean(target),
+		listedModelId: session.listedModelId || null,
+		newChat,
+		chatPlace: placement.data?.place ?? null,
+		ySquared: ySquaredKind,
+	});
+	const modelPlaces = sideOnComputer
+		? { cloud: false, local: Boolean(target), chatIsLocal: true }
+		: variant === "side"
+			? { cloud: true, local: false, chatIsLocal: false }
+			: chatModelPlaces;
+	// The line when the parent's computer cannot take a send (offline, no models).
+	const sideUnavailable = !sideOnComputer
+		? null
+		: localChatsOff
+			? "Local chats are off for your account."
+			: sidePicker?.place === "device"
+				? sidePicker.unavailable
+				: null;
+	// Offered whatever harness the composer is on: picking one runs it on the
+	// API harness (a new chat starts on Codex).
+	const localModels = useMemo(
+		() =>
+			modelPlaces.local && target ? sessionModelsFromListed(target.models) : [],
+		[modelPlaces.local, target],
+	);
+	const [localFolderPick, setLocalFolderPick] = useState<{
+		deviceId: string;
+		folder: string;
+	} | null>(null);
+	const localFolder =
+		localFolderPick &&
+		localFolderPick.deviceId === target?.id &&
+		target.folders.some((folder) => folder.path === localFolderPick.folder)
+			? localFolderPick.folder
+			: (target?.folders[0]?.path ?? null);
+	const whereView = whereItRunsView({
+		serverEnabled: computersQuery.data?.enabled,
+		choices: computers,
+		here,
+	});
+	const cloudModels = useMemo(() => {
 		const listed = sessionModelsFromListed(
 			composerListedModels({
 				sessionModels: session.models,
@@ -496,6 +673,30 @@ export function SessionLauncher({
 		listedCatalog,
 		catalog.data,
 	]);
+	const localPickerModels = useMemo(
+		() =>
+			localModels.flatMap((model) => {
+				const route = parseLocalRouteId(model.id);
+				return route
+					? [
+							{
+								id: model.id,
+								// The section says where: the row needs the model only.
+								label: model.label.split(" · ")[0] ?? model.label,
+								provider: route.provider,
+							},
+						]
+					: [];
+			}),
+		[localModels],
+	);
+	const models = useMemo(
+		() => [
+			...(modelPlaces.cloud ? cloudModels : []),
+			...(harnessId === "api" ? localModels : []),
+		],
+		[modelPlaces.cloud, cloudModels, localModels, harnessId],
+	);
 	const [attachments, setAttachments] = useState<File[]>([]);
 	/** The branch picked for a new chat, for the project it was picked in. */
 	const [basePick, setBasePick] = useState<{
@@ -727,13 +928,37 @@ export function SessionLauncher({
 	const drafting = draft.trim().length > 0;
 	const draftStarted = useRef(onDraftStarted);
 	draftStarted.current = onDraftStarted;
-	useEffect(() => {
-		if (drafting) draftStarted.current?.();
-	}, [drafting]);
 	const loadProjectCommands = useServerFn(listProjectCommandsFn);
 	const saveProjectSecret = useServerFn(saveProjectSecretFn);
 	const pushApprovalStatus = useServerFn(pushApprovalStatusFn);
 	const pushApprovedChange = useServerFn(pushApprovedChangeFn);
+	const claimLocalPush = useServerFn(claimLocalPushFn);
+	const settleLocalPush = useServerFn(settleLocalPushFn);
+	/**
+	 * A local chat's Push: the commit is on the computer the chat runs on,
+	 * so this app pushes it with the user's git (claimLocalPush, then the
+	 * desktop bridge, then the result to the server for the card and notice).
+	 */
+	async function pushLocally(sessionId: string, itemId: string) {
+		const local = desktopBridge()?.local;
+		const deviceId = localChats?.deviceId;
+		if (!local?.pushApproved || !deviceId)
+			throw new Error(
+				"Push it from the desktop app on the computer this chat runs on.",
+			);
+		const claimed = await claimLocalPush({
+			data: { sessionId, itemId, deviceId },
+		});
+		if ("state" in claimed) return claimed.state;
+		const outcome = await local
+			.pushApproved(claimed.push)
+			.catch((error: unknown) => ({
+				answer: "failed" as const,
+				detail:
+					error instanceof Error ? error.message : "the push could not run",
+			}));
+		return settleLocalPush({ data: { sessionId, itemId, ...outcome } });
+	}
 	const cancelPushApproval = useServerFn(cancelPushApprovalFn);
 	const projectCommands = useQuery({
 		queryKey: ["project-commands", selectedProject?.id, session.agentSessionId],
@@ -750,7 +975,14 @@ export function SessionLauncher({
 					})
 				: [],
 	});
-	const [modelId, setModelId] = useState(session.listedModelId);
+	// Typing copies the new chat's cloud machine ahead (billed while it runs):
+	// not for a chat that runs on a computer, which never uses it.
+	const runsOnComputer = Boolean(target && parseLocalRouteId(modelId));
+	const runsOnComputerRef = useRef(runsOnComputer);
+	runsOnComputerRef.current = runsOnComputer;
+	useEffect(() => {
+		if (drafting && !runsOnComputerRef.current) draftStarted.current?.();
+	}, [drafting]);
 	const [reasoningId, setReasoningId] = useState("");
 	const [speed, setSpeed] = useState<ComposerSpeed>("");
 	const [alternateContext, setAlternateContext] = useState(false);
@@ -767,9 +999,20 @@ export function SessionLauncher({
 	useEffect(() => {
 		const choice = readComposerChoice();
 		setRememberedChoice(choice);
-		if (choice && session.items.length === 0 && choice.harnessId !== harnessId)
+		if (
+			choice &&
+			session.items.length === 0 &&
+			!ySquaredKind &&
+			choice.harnessId !== harnessId
+		)
 			onHarnessIdChange(choice.harnessId);
 	}, []);
+	// A computer Y² runs ytimesy's own harness: its computer's models are
+	// listed on it only.
+	useEffect(() => {
+		if (ySquaredKind === "computer" && harnessId !== "api")
+			onHarnessIdChange("api");
+	}, [ySquaredKind, harnessId, onHarnessIdChange]);
 	const selectedModel = models.find((model) => model.id === modelId);
 	const [optimisticItems, setOptimisticItems] = useState<SessionItem[]>([]);
 	const [slashIndex, setSlashIndex] = useState(0);
@@ -1008,12 +1251,46 @@ export function SessionLauncher({
 			listedTitle,
 		});
 	// The runtime's live model list; null while it is unknown.
-	const availableModelIds =
+	const cloudModelIds =
 		catalog.data && !catalog.isError
 			? catalog.data.map((model) => model.id)
 			: connectedProviderId(session.connection) === harnessId
 				? session.models.map((model) => model.id)
 				: null;
+	const localModelChosen = localModels.some((model) => model.id === modelId);
+	// On a computer the picker lists only that computer's models; in the cloud, only the cloud's.
+	const localOnlyPicker =
+		Boolean(target) &&
+		localModels.length > 0 &&
+		(sideOnComputer ||
+			ySquaredKind === "computer" ||
+			localModelChosen ||
+			(!newChat && modelPlaces.chatIsLocal));
+	/** "Where it runs": Cloud, or a computer and one of its models. */
+	function chooseWhere(where: string) {
+		setAttachmentError(null);
+		if (where === WHERE_CLOUD) {
+			setPlacePick(null);
+			const cloud = preferredSessionModelId(cloudModels, {
+				lastUsedId: lastModelByHarness[harnessId],
+			});
+			setModelId(cloud);
+			if (cloud) writeComposerChoice({ harnessId, modelId: cloud });
+			return;
+		}
+		const computer = computers.find((choice) => choice.id === where);
+		if (!computer || computer.disabled) return;
+		setPlacePick(computer.id);
+		// A local chat runs ytimesy's own harness.
+		if (harnessId !== "api") onHarnessIdChange("api");
+		const keep = computer.models.some((model) => model.id === modelId);
+		const next = keep ? modelId : (computer.models[0]?.id ?? "");
+		setModelId(next);
+		if (next) writeComposerChoice({ harnessId: "api", modelId: next });
+	}
+	const availableModelIds = localModelChosen
+		? localModels.map((model) => model.id)
+		: cloudModelIds;
 	const sendBlock = composerSendBlock({
 		harnessId,
 		blockers: session.sendBlockers,
@@ -1152,9 +1429,14 @@ export function SessionLauncher({
 		const lastUsedForCatalog =
 			lastModelByHarness[harnessId] ||
 			(connectedHarness === harnessId ? session.listedModelId : "") ||
-			(session.items.length === 0 ? (rememberedChoice?.modelId ?? "") : "");
+			(session.items.length === 0 && !ySquaredKind
+				? (rememberedChoice?.modelId ?? "")
+				: "");
 		setModelId((current) => {
 			if (current && !catalogSettled) return current;
+			// A computer Y² keeps its own model while its computer's models load.
+			if (ySquaredKind === "computer" && models.length === 0 && current)
+				return current;
 			// The chat's own retired model is no longer listed: keep sending on
 			// it until the person picks another.
 			if (keepsRetiredChatModel(current, session.listedModelId)) return current;
@@ -1167,6 +1449,7 @@ export function SessionLauncher({
 			return next === current ? current : next;
 		});
 	}, [
+		ySquaredKind,
 		catalogSettled,
 		harnessId,
 		lastModelByHarness,
@@ -1258,7 +1541,8 @@ export function SessionLauncher({
 			setTriedBlock(blocked.kind);
 			return;
 		}
-		if (!composerCanSend(text, false) || attachmentError) return;
+		if (!composerCanSend(text, false) || attachmentError || sideUnavailable)
+			return;
 		const files = attachments;
 		captureAnalytics("prompt_submitted", {
 			runtime: harnessId,
@@ -1308,8 +1592,30 @@ export function SessionLauncher({
 		const reasoning = resolveReasoningLevel(selectedModel, reasoningId);
 		// Only a new chat's first message carries a base; the server ignores it later.
 		const startBranch = followUpLayout ? null : baseBranch;
+		// A new local chat names the folder it works in on this computer.
+		const localPlace =
+			!followUpLayout && !ySquaredKind && parseLocalRouteId(modelId) && target
+				? localFolder
+					? { deviceId: target.id, folder: localFolder }
+					: null
+				: undefined;
+		if (localPlace === null) {
+			unsend(true);
+			setAttachmentError("Choose a folder for this chat.");
+			return;
+		}
+		// The server places the chat on the computer with this send: the
+		// placement read while it was a new cloud draft must not outlive it (it
+		// dropped the local models and reset the model for 30 s).
+		if (localPlace && session.agentSessionId)
+			queryClient.setQueryData(chatPlacementKey(session.agentSessionId), {
+				place: "device" as const,
+				deviceId: localPlace.deviceId,
+				folder: localPlace.folder,
+			});
 		const send = (encoded: readonly IncomingAttachment[]) =>
 			onSend(text, modelId, {
+				...(localPlace ? { localPlace } : {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
 				alternateContext:
@@ -1571,9 +1877,14 @@ export function SessionLauncher({
 											data: { sessionId: session.agentSessionId ?? "", itemId },
 										}),
 									push: (itemId) =>
-										pushApprovedChange({
-											data: { sessionId: session.agentSessionId ?? "", itemId },
-										}),
+										placement.data?.place === "device"
+											? pushLocally(session.agentSessionId ?? "", itemId)
+											: pushApprovedChange({
+													data: {
+														sessionId: session.agentSessionId ?? "",
+														itemId,
+													},
+												}),
 									cancel: (itemId) =>
 										cancelPushApproval({
 											data: { sessionId: session.agentSessionId ?? "", itemId },
@@ -1604,6 +1915,7 @@ export function SessionLauncher({
 					onSendQueued={onSendQueued}
 					readPastedText={loadPastedText}
 					olderItems={olderItems}
+					onReaderAtEnd={onReaderAtEnd}
 				/>
 			)}
 			<div className="session-dock">
@@ -1635,11 +1947,78 @@ export function SessionLauncher({
 						}}
 						currentBranch={session.selectedBranch}
 						branchless={branchless}
+						onComputer={!followUpLayout && localModelChosen && Boolean(target)}
+					>
+						{!followUpLayout && !ySquaredKind && whereView.show ? (
+							<WhereItRuns
+								choices={computers}
+								value={localModelChosen && target ? target.id : WHERE_CLOUD}
+								onChange={chooseWhere}
+								hint={whereView.hint}
+								onHint={() => onOpenSettings?.("computer")}
+							/>
+						) : null}
+						{!followUpLayout && !ySquaredKind && localModelChosen && target ? (
+							<LocalFolderChip
+								folders={target.folders}
+								folder={localFolder}
+								canAdd={target.here}
+								onFolderChange={(folder) => {
+									setLocalFolderPick({ deviceId: target.id, folder });
+									setAttachmentError(null);
+								}}
+							/>
+						) : null}
+					</ProjectContext>
+				) : null}
+				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
+					<ChatPlace
+						sessionId={session.agentSessionId}
+						placement={placement.data}
+						serverEnabled={computersQuery.data?.enabled}
+						devices={
+							computersQuery.data?.enabled ? computersQuery.data.devices : []
+						}
+						local={here}
+						repository={selectedProject?.fullName ?? null}
+						busy={busy || turnStatus === "running"}
+						cloudBranch={session.selectedBranch ?? null}
+						// After a move to a computer the composer holds that computer's
+						// model: the one last used there when it is offered, else its
+						// first (as a new chat does).
+						onMovedToComputer={(deviceId) => {
+							const computer = computers.find((c) => c.id === deviceId);
+							const last = lastModelByHarness.api;
+							const next =
+								(last && computer?.models.some((model) => model.id === last)
+									? last
+									: computer?.models[0]?.id) ?? "";
+							if (harnessId !== "api") onHarnessIdChange("api");
+							setModelId(next);
+							if (next)
+								writeComposerChoice({ harnessId: "api", modelId: next });
+							return next !== "";
+						}}
+						// Its next turn runs in the cloud: on a cloud model.
+						// With no cloud model connected it is empty, and the composer
+						// asks to choose one instead of sending on a local model.
+						onMovedToCloud={() => {
+							const cloud = modelAfterMoveToCloud(
+								cloudModels,
+								lastModelByHarness.api,
+								(listed) => preferredSessionModelId(listed),
+							);
+							if (harnessId !== "api") onHarnessIdChange("api");
+							setModelId(cloud);
+							if (cloud)
+								writeComposerChoice({ harnessId: "api", modelId: cloud });
+							return cloud !== "";
+						}}
 					/>
 				) : null}
 				<div className="composer-shell">
 					<ComposerSignIn
-						harnessReady={harnessReady}
+						harnessReady={harnessReady || localModelChosen}
 						harnessId={harnessId}
 						connection={session.connection}
 						busy={busy}
@@ -1672,7 +2051,33 @@ export function SessionLauncher({
 					) : null}
 					{/* Above the composer, not in it: the composer is a grid of named areas and an unplaced card lands in one cell. */}
 					{!side && session.items.length === 0 ? <SetupChecklist /> : null}
-					<div className="session-composer">
+					{/* Above the composer, not in it: inside, the card lands in one cell of its grid and bends the composer. */}
+					{shownSendBlock && !(noProject && !selectedProject) ? (
+						<SendBlockStep
+							block={shownSendBlock}
+							onFix={
+								shownSendBlock.action === "model_picker" || onOpenSettings
+									? openSendBlockFix
+									: undefined
+							}
+						/>
+					) : null}
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; the paperclip does the same by keyboard. */}
+					<div
+						className="session-composer"
+						// Files dropped on the composer attach like the paperclip
+						// (helpers take text only).
+						onDragOver={(event) => {
+							if (!selectedHelper && carriesFiles(event.dataTransfer))
+								event.preventDefault();
+						}}
+						onDrop={(event) => {
+							const files = droppedFiles(event.dataTransfer);
+							if (selectedHelper || files.length === 0) return;
+							event.preventDefault();
+							attachFiles(files);
+						}}
+					>
 						{visibleMentions.length > 0 ? (
 							<MentionPopover
 								agents={visibleMentions}
@@ -1808,20 +2213,10 @@ export function SessionLauncher({
 								</button>
 							</p>
 						) : null}
-						{attachmentError && (
+						{attachmentError || sideUnavailable ? (
 							<p className="session-attachment-error" role="alert">
-								{attachmentError}
+								{attachmentError || sideUnavailable}
 							</p>
-						)}
-						{shownSendBlock && !(noProject && !selectedProject) ? (
-							<SendBlockStep
-								block={shownSendBlock}
-								onFix={
-									shownSendBlock.action === "model_picker" || onOpenSettings
-										? openSendBlockFix
-										: undefined
-								}
-							/>
 						) : null}
 						<div className="session-toolbar">
 							<SessionControls
@@ -1874,8 +2269,18 @@ export function SessionLauncher({
 								}
 								harnessId={harnessId}
 								onHarnessIdChange={onHarnessIdChange}
-								models={models}
+								models={localOnlyPicker ? localModels : models}
 								withoutClaudeCode={withoutClaudeCode}
+								localModels={localOnlyPicker ? localPickerModels : []}
+								localOnly={localOnlyPicker}
+								localOnline={target?.online ?? true}
+								onAddLocalKey={
+									target?.here && onOpenSettings
+										? () => onOpenSettings("computer")
+										: undefined
+								}
+								localName={target && !target.here ? target.name : undefined}
+								localComputerName={target?.name}
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {
@@ -1933,6 +2338,7 @@ export function SessionLauncher({
 									}
 									disabled={
 										Boolean(attachmentError) ||
+										Boolean(sideUnavailable) ||
 										(draftCommand
 											? draftCommand.availability !== "ready"
 											: !composerCanSend(sendableDraft(draft.trim()), false))
@@ -2029,6 +2435,18 @@ export function SideChat({
 	loadedCatalog?: OpenChatSide["catalog"];
 }) {
 	const chat = useSideChat({ projectId, parent, harnessId });
+	// The side chat runs where Main runs; until that is read, a chat whose last
+	// model is a local one counts as on its computer (never the cloud).
+	const parentLocal = Boolean(
+		parent.listedModelId && parseLocalRouteId(parent.listedModelId),
+	);
+	const parentPlacement = useChatPlacement(parent.agentSessionId, true);
+	const parentPlace: SideChatParentPlace =
+		parentPlacement.data?.place === "device"
+			? { place: "device", deviceId: parentPlacement.data.deviceId }
+			: parentPlacement.data?.place === "cloud" || !parentLocal
+				? { place: "cloud" }
+				: { place: "device", deviceId: null };
 	useEffect(() => {
 		document.getElementById(SIDE_COMPOSER_INPUT_ID)?.focus();
 	}, []);
@@ -2036,6 +2454,7 @@ export function SideChat({
 		<SideChatFrame parentTurnStatus={parentTurnStatus}>
 			<SessionLauncher
 				variant="side"
+				parentPlace={parentPlace}
 				session={chat.session}
 				busy={chat.pending}
 				harnessId={harnessId}

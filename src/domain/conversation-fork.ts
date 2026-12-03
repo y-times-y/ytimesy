@@ -64,3 +64,42 @@ export function conversationForkStatus(
 		};
 	return { state: "preparing" };
 }
+
+export const FORK_OF_LOCAL_CHAT_REFUSAL =
+	"This chat ran on a computer; its fork can't go to the cloud. Fork it while it is on that computer.";
+export const FORK_COMPUTER_REMOVED_REFUSAL =
+	"The computer this chat ran on was removed, so it can't be forked.";
+
+export type ForkPlacement =
+	| { readonly kind: "cloud" }
+	| {
+			readonly kind: "device";
+			readonly deviceId: string;
+			readonly folder: string | null;
+	  }
+	| { readonly kind: "refused"; readonly message: string };
+
+/**
+ * Where a fork runs. Local chat content never reaches a cloud model, so a
+ * fork of a chat on a computer follows it: same computer and folder (its own
+ * worktree and branch are made at its first turn, like any local chat), local
+ * models only, private and withdrawn from training. A chat that ran a turn
+ * on a computer but now sits in the cloud, or whose computer was removed, is
+ * refused rather than forked into the cloud. Offline is fine: the turn waits.
+ */
+export function forkPlacement(source: {
+	readonly executionPlace: "cloud" | "device" | null;
+	readonly deviceId: string | null;
+	readonly folder: string | null;
+	readonly everRanOnDevice: boolean;
+	readonly deviceAvailable: boolean;
+}): ForkPlacement {
+	if (source.executionPlace === "device") {
+		if (!source.deviceId || !source.deviceAvailable)
+			return { kind: "refused", message: FORK_COMPUTER_REMOVED_REFUSAL };
+		return { kind: "device", deviceId: source.deviceId, folder: source.folder };
+	}
+	if (source.everRanOnDevice)
+		return { kind: "refused", message: FORK_OF_LOCAL_CHAT_REFUSAL };
+	return { kind: "cloud" };
+}

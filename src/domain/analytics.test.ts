@@ -157,3 +157,19 @@ it("lets app_viewed carry the first-touch ref and source, nothing else from the 
 		}),
 	).toBeNull();
 });
+
+it("keeps the desktop's events to their allowed values", () => {
+	expect(
+		filteredAnalyticsProperties("desktop_event", { name: "offline_shown" }),
+	).toEqual({ name: "offline_shown" });
+	expect(
+		filteredAnalyticsProperties("desktop_event", { name: "/Users/me/secret" }),
+	).toBeNull();
+	expect(
+		filteredAnalyticsProperties("local_handoff_finished", {
+			outcome: "done",
+			agent: "claude",
+			folder: "/Users/me",
+		}),
+	).toEqual({ outcome: "done", agent: "claude" });
+});

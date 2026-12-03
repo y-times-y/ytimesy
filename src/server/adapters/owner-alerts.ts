@@ -68,6 +68,7 @@ const OWN_ROW_KINDS = new Set([
 	"canary-failed",
 	// Shares the existing row kind too: a new kind needs a constraint migration.
 	"write-pressure",
+	"diagnostics",
 ]);
 function storedAlertClaim(alert: OwnerAlert): [string, string] {
 	return OWN_ROW_KINDS.has(alert.kind)

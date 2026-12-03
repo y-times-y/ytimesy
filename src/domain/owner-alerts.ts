@@ -14,7 +14,8 @@ export type OwnerAlertKind =
 	| "template-missing"
 	| "machine-failure-rate"
 	| "canary-stale"
-	| "write-pressure";
+	| "write-pressure"
+	| "diagnostics";
 
 export type OwnerAlert = {
 	readonly kind: OwnerAlertKind;

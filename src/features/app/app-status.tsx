@@ -1,5 +1,6 @@
 import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
+import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 import { BUILD_ID } from "#/lib/build-id";
 import { OnboardingShell } from "../auth/onboarding-shell";
@@ -18,9 +19,9 @@ function AppStatus({
 	return (
 		<OnboardingShell>
 			<section className="onboarding-card">
-				<a href="/" className="brand" aria-label="Y times Y home">
+				<BrandLink>
 					<Wordmark />
-				</a>
+				</BrandLink>
 				<h1>{title}</h1>
 				<p>{detail}</p>
 				{children}

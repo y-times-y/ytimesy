@@ -1,4 +1,5 @@
 import { captureServerAnalytics } from "../adapters/analytics";
+import { reportServerDiagnostic } from "../diagnostics/server-report";
 
 export function analyticsAgentRole(session: {
 	readonly parentSessionId: string | null;
@@ -17,12 +18,22 @@ export type TurnAnalyticsSession = {
 	readonly harness: string;
 	readonly parentSessionId: string | null;
 	readonly taskAccess: string | null;
+	/** Where the turn runs (the turn's executor): a device is a local chat's computer. */
+	readonly executor?: string | null;
 };
 
 function turnProperties(session: TurnAnalyticsSession) {
 	return {
 		runtime: session.harness === "codex" ? "codex" : "api",
 		role: analyticsAgentRole(session),
+		...(session.executor
+			? {
+					place:
+						session.executor === "device"
+							? ("device" as const)
+							: ("cloud" as const),
+				}
+			: {}),
 	} as const;
 }
 
@@ -47,6 +58,13 @@ export function captureTurnFinished(
 	outcome: "completed" | "failed" | "cancelled",
 	timing: { readonly startedAt: Date | null; readonly endedAt: Date },
 ) {
+	// A failed turn is also a diagnostics event: class and build only, no text.
+	if (outcome === "failed")
+		void reportServerDiagnostic(null, {
+			type: "error",
+			errorClass: "TurnFailedError",
+			route: "/turn",
+		});
 	const duration = timing.startedAt
 		? timing.endedAt.getTime() - timing.startedAt.getTime()
 		: Number.NaN;

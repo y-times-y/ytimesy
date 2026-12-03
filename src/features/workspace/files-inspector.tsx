@@ -37,6 +37,11 @@ import {
 	WorkspaceImagePreview,
 } from "./file-preview";
 import { readFilesSnapshot, saveFilesSnapshot } from "./files-snapshot";
+import {
+	type LocalChatFiles,
+	localExplorerQuery,
+	localSourceQuery,
+} from "./local-chat-files";
 import { SourceEditorPlaceholder } from "./source-editor-placeholder";
 
 /**
@@ -164,7 +169,13 @@ export function FilesInspector({
 	projectId,
 	sessionId,
 	active = true,
+	local,
 }: {
+	/**
+	 * The chat runs on this computer: its files are its worktree here, read
+	 * through the desktop app. No cloud machine is read, woken or written.
+	 */
+	local?: LocalChatFiles;
 	changes: readonly FileChangeEntry[];
 	selectedPath?: string;
 	onSelectPath: (path: string) => void;
@@ -186,11 +197,14 @@ export function FilesInspector({
 	});
 	// The tree and file this browser last showed for the chat stand in until
 	// the server answers.
-	const snapshot = useMemo(() => readFilesSnapshot(sessionId), [sessionId]);
+	const snapshot = useMemo(
+		() => (local ? undefined : readFilesSnapshot(sessionId)),
+		[sessionId, local],
+	);
 	const openHint = selectedPath ?? snapshot?.opened;
-	const explorer = useQuery({
+	const cloudExplorer = useQuery({
 		...explorerQuery(queryClient, projectId, sessionId, openHint),
-		enabled: active && Boolean(projectId && sessionId),
+		enabled: !local && active && Boolean(projectId && sessionId),
 		// A machine still starting is checked again until the chat has it.
 		refetchInterval: (query) =>
 			query.state.data?.machine === "starting" ? 3_000 : false,
@@ -198,6 +212,20 @@ export function FilesInspector({
 			? { root: snapshot.root, paths: snapshot.paths }
 			: undefined,
 	});
+	const localExplorer = useQuery({
+		...localExplorerQuery(local ?? { folder: "", sessionId: "" }),
+		enabled: Boolean(local) && active,
+	});
+	const explorer = local ? localExplorer : cloudExplorer;
+	// This chat's file changes arrived: its worktree on this computer moved.
+	const changeKey = changes.map((c) => `${c.path}:${c.change}`).join("\n");
+	const seenChanges = useRef(changeKey);
+	const refetchLocalListing = localExplorer.refetch;
+	useEffect(() => {
+		if (seenChanges.current === changeKey) return;
+		seenChanges.current = changeKey;
+		if (local && active) void refetchLocalListing();
+	}, [changeKey, local, active, refetchLocalListing]);
 	// Files opened until its tree shows (web-vitals.ts).
 	const treeShown = active && Boolean(explorer.data);
 	useEffect(() => {
@@ -216,26 +244,43 @@ export function FilesInspector({
 		firstWorkspaceFilePath(tree);
 	// The listing reads the file it was asked to open; any other waits for nothing.
 	const listingReadsActive =
+		!local &&
 		!explorer.isFetched &&
 		Boolean(activePath) &&
 		(activePath === openHint || !openHint);
-	const source = useQuery({
+	const cloudSource = useQuery({
 		...sourceQuery(projectId, sessionId, activePath),
 		enabled:
+			!local &&
 			active &&
 			!listingReadsActive &&
 			Boolean(projectId && sessionId && activePath) &&
 			filePreviewKind(activePath ?? "") !== "image",
 	});
+	const localSource = useQuery({
+		...localSourceQuery(local ?? { folder: "", sessionId: "" }, activePath),
+		enabled:
+			Boolean(local) &&
+			active &&
+			Boolean(activePath) &&
+			filePreviewKind(activePath ?? "") !== "image",
+	});
+	const source = local ? localSource : cloudSource;
+	// The open file may have changed with the listing.
+	const refetchLocalSource = localSource.refetch;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: changeKey is the trigger
 	useEffect(() => {
-		if (activePath && explorer.isFetched)
+		if (local && active && activePath) void refetchLocalSource();
+	}, [changeKey, local, active, activePath, refetchLocalSource]);
+	useEffect(() => {
+		if (!local && activePath && explorer.isFetched)
 			saveFilesSnapshot(sessionId, { opened: activePath });
-	}, [activePath, explorer.isFetched, sessionId]);
+	}, [activePath, explorer.isFetched, sessionId, local]);
 	// Reads the next couple of files in the tree, once the open one is shown.
 	const sourceLoaded = source.data !== undefined;
 	const nearby = nearbyFiles(tree, activePath, 3).join("\n");
 	useEffect(() => {
-		if (!active || !sourceLoaded || !nearby) return;
+		if (local || !active || !sourceLoaded || !nearby) return;
 		const timer = window.setTimeout(
 			() =>
 				void prefetchSources(
@@ -247,9 +292,12 @@ export function FilesInspector({
 			1_000,
 		);
 		return () => window.clearTimeout(timer);
-	}, [active, sourceLoaded, nearby, queryClient, projectId, sessionId]);
-	const prefetchFile = (path: string) =>
-		prefetchSource(queryClient, projectId, sessionId, path);
+	}, [active, local, sourceLoaded, nearby, queryClient, projectId, sessionId]);
+	const prefetchFile = (path: string) => {
+		if (!local) return prefetchSource(queryClient, projectId, sessionId, path);
+		if (filePreviewKind(path) !== "image")
+			void queryClient.prefetchQuery(localSourceQuery(local, path));
+	};
 	return (
 		<section ref={filesRef} className="files-inspector" aria-label="Files">
 			<div className="files-toolbar">
@@ -273,13 +321,15 @@ export function FilesInspector({
 					path={activePath}
 					text={source.data?.text ?? null}
 					pending={source.isFetching || listingReadsActive}
+					readOnly={Boolean(local)}
+					failure={local && source.error ? source.error.message : undefined}
 					onRetry={() => {
 						void explorer.refetch();
 						void source.refetch();
 					}}
 					draft={activePath ? drafts[activePath] : undefined}
-					projectId={projectId}
-					sessionId={sessionId}
+					projectId={local ? undefined : projectId}
+					sessionId={local ? undefined : sessionId}
 					onDraftChange={(path, next, saved) => {
 						setDrafts((current) => {
 							if (next === saved) {
@@ -334,7 +384,9 @@ export function FilesInspector({
 								<p className="file-tree-empty">
 									{explorer.isPending
 										? "Loading files…"
-										: "No files in this checkout."}
+										: local && explorer.error
+											? explorer.error.message
+											: "No files in this checkout."}
 								</p>
 							)
 						) : (
@@ -366,7 +418,13 @@ function FileSourcePreview({
 	projectId,
 	sessionId,
 	onDraftChange,
+	readOnly = false,
+	failure,
 }: {
+	/** A file on this computer: shown, never edited or saved to the cloud. */
+	readOnly?: boolean;
+	/** Why the file has no text, when known. */
+	failure?: string;
 	path?: string;
 	text: string | null;
 	pending: boolean;
@@ -423,6 +481,12 @@ function FileSourcePreview({
 			</div>
 		);
 	}
+	if (previewKind === "image" && readOnly)
+		return (
+			<section className="file-editor" aria-label={path}>
+				<p className="diff-preview-empty">No image preview for files here.</p>
+			</section>
+		);
 	if (previewKind === "image")
 		return (
 			<section className="file-editor" aria-label={path}>
@@ -450,8 +514,8 @@ function FileSourcePreview({
 		return (
 			<section className="file-editor" aria-label={path}>
 				<p className="diff-preview-empty">
-					Could not open {fileBasename(path)}. The file or workspace may be
-					unavailable.
+					{failure ??
+						`Could not open ${fileBasename(path)}. The file or workspace may be unavailable.`}
 				</p>
 				<button type="button" className="file-editor-save" onClick={onRetry}>
 					Try again
@@ -504,6 +568,7 @@ function FileSourcePreview({
 							<SourceEditor
 								path={path}
 								value={value}
+								readOnly={readOnly}
 								onChange={(next) => onDraftChange(path, next, saved)}
 								onSave={() => {
 									if (dirty && !save.isPending) save.mutate();

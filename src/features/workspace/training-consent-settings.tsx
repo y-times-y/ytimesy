@@ -93,7 +93,7 @@ export const TRAINING_TOOLTIP_PLACEMENT = {
 	align: "start",
 	sideOffset: 6,
 	collisionPadding: 16,
-	className: "z-[210] leading-snug",
+	className: "z-[300] leading-snug",
 } as const;
 
 /**

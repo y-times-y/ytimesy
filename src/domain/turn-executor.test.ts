@@ -5,6 +5,7 @@ import {
 	boxTurnUsers,
 	chooseTurnExecutor,
 	historyFitsBox,
+	localTurnExecutor,
 	localTurnsEnabled,
 } from "./turn-executor";
 
@@ -119,5 +120,37 @@ describe("historyFitsBox", () => {
 		expect(historyFitsBox(TURN_BOX_HANDOFF_HISTORY_BYTES)).toBe(true);
 		expect(historyFitsBox(0)).toBe(true);
 		expect(historyFitsBox(undefined)).toBe(true);
+	});
+});
+
+describe("localTurnExecutor", () => {
+	const cloud = { executionPlace: "cloud", deviceId: null } as const;
+	const device = { executionPlace: "device", deviceId: "d1" } as const;
+	it("runs a local model's turn only on the computer its chat is on", () => {
+		expect(localTurnExecutor({ local: true, place: device })).toEqual({
+			executor: "device",
+			deviceId: "d1",
+		});
+	});
+	it("refuses a local model in a cloud chat, never queueing it for an object", () => {
+		expect(() => localTurnExecutor({ local: true, place: cloud })).toThrow(
+			/run only in chats on that computer/,
+		);
+	});
+	it("refuses a cloud model in a chat on a computer", () => {
+		expect(() => localTurnExecutor({ local: false, place: device })).toThrow(
+			/pick a model from This computer/,
+		);
+	});
+	it("refuses a chat whose computer was removed", () => {
+		expect(() =>
+			localTurnExecutor({
+				local: true,
+				place: { executionPlace: "device", deviceId: null },
+			}),
+		).toThrow(/was removed/);
+	});
+	it("leaves a cloud model in a cloud chat to the usual choice", () => {
+		expect(localTurnExecutor({ local: false, place: cloud })).toBeNull();
 	});
 });

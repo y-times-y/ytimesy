@@ -57,6 +57,7 @@ import {
 	NO_SAVED_DEFAULT_BRANCHES,
 	type SavedDefaultBranches,
 } from "#/domain/default-branch-cookie";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import {
 	ENVIRONMENT_SETUP_PROMPT,
 	setupRequestKeeping,
@@ -78,6 +79,12 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import {
+	type LocalTurnProgress,
+	mergeLocalTurnItems,
+	parseLocalTurnProgress,
+} from "#/domain/local-progress";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
 	base64ByteLength,
@@ -192,6 +199,7 @@ import {
 	snapshotLeavesGap,
 	withEarlierPages,
 	withOlderPage,
+	withoutDistantPages,
 } from "#/domain/transcript-page";
 import { sessionStoppedByUser } from "#/domain/turn-end";
 import type { HubStateMessage } from "#/domain/user-hub";
@@ -203,7 +211,10 @@ import {
 	desktopUseStreakId,
 	type WorkspaceDesktop,
 } from "#/domain/workspace-desktop";
-import type { SettingsSection } from "#/domain/workspace-settings";
+import {
+	type SettingsSection,
+	settingsSectionFromSearch,
+} from "#/domain/workspace-settings";
 import { openChatIsSuperAgent } from "#/domain/y-squared";
 import { captureAnalytics } from "#/features/analytics/client";
 import {
@@ -212,6 +223,9 @@ import {
 	startInteraction,
 } from "#/features/analytics/web-vitals";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
+import { useChatPlacement } from "#/features/local-devices/local-chat-place";
+import { useComputers } from "#/features/local-devices/use-computers";
+import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -330,6 +344,7 @@ import {
 	sidebarRevalidateInterval,
 } from "./live-freshness";
 import { openLiveProgress } from "./live-progress-connection";
+import type { LocalChatFiles } from "./local-chat-files";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
 import {
 	DEFAULT_MEMORY_VIEW,
@@ -338,7 +353,6 @@ import {
 	prefetchMemoryPage,
 	readSavedMemoryView,
 } from "./memory-page";
-import { ProjectSettings } from "./project-settings";
 import { ProjectSidebar, type SidebarAccount } from "./project-sidebar";
 import {
 	listedPullRequestSummary,
@@ -368,6 +382,7 @@ import {
 	useHubRead,
 	userHubStore,
 } from "./user-hub-store";
+import type { ChatPlace } from "./where-it-runs-card";
 import { workItemsTarget } from "./work-items-focus";
 import type { WorkItemsFocus, WorkItemsKind } from "./work-items-page";
 import {
@@ -411,6 +426,8 @@ type PendingSend = {
 	readonly attachments?: readonly IncomingAttachment[];
 	/** The branch a new chat starts from, when the person picked one. */
 	readonly baseBranch?: string;
+	/** A new local chat: the computer and the folder it works in. */
+	readonly localPlace?: { readonly deviceId: string; readonly folder: string };
 	/** Sent in the chat project setup opened: it becomes a setup chat. */
 	readonly environmentSetup?: boolean;
 	/**
@@ -428,6 +445,16 @@ const WorkItemsPage = lazy(() =>
 	import("./work-items-page").then((module) => ({
 		default: module.WorkItemsPage,
 	})),
+);
+
+/**
+ * Settings is an overlay that renders nothing while closed, so its code is not
+ * part of the first load: it is fetched when the page is idle (or when Settings
+ * is asked for first) and mounted then.
+ */
+const loadProjectSettings = () => import("./project-settings");
+const ProjectSettings = lazy(() =>
+	loadProjectSettings().then((module) => ({ default: module.ProjectSettings })),
 );
 
 const READ_AHEAD_DELAY_MS = 800;
@@ -837,7 +864,8 @@ export function WorkspaceHome({
 		// biome-ignore lint/suspicious/noDocumentCookie: one small cookie; cookieStore is missing in older Safari.
 		document.cookie = savedInspectorCookie({
 			open: inspectorOpen,
-			view: inspectorView,
+			// The browser tab is the app's, never server-rendered: a reload opens the overview.
+			view: inspectorView === "browser" ? "overview" : inspectorView,
 			split: customSplit,
 		});
 	}, [
@@ -868,7 +896,34 @@ export function WorkspaceHome({
 	/** A chat whose Desktop was clicked while its quiet warm-up was running. */
 	const desktopClickedWhileWarming = useRef<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	// Mounts the (lazy) Settings overlay once its code is fetched in the idle time.
+	const [settingsReady, setSettingsReady] = useState(false);
+	useEffect(() => {
+		const load = () => {
+			void loadProjectSettings().then(() => setSettingsReady(true));
+		};
+		if (typeof window.requestIdleCallback === "function") {
+			const handle = window.requestIdleCallback(load, { timeout: 4000 });
+			return () => window.cancelIdleCallback(handle);
+		}
+		const timer = setTimeout(load, 1500);
+		return () => clearTimeout(timer);
+	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
+	// `?settings=import` (the desktop app's menu): open Settings at that section.
+	useEffect(() => {
+		const section = settingsSectionFromSearch(window.location.search);
+		if (!section) return;
+		const here = new URL(window.location.href);
+		here.searchParams.delete("settings");
+		window.history.replaceState(
+			window.history.state,
+			"",
+			`${here.pathname}${here.search}${here.hash}`,
+		);
+		setSettingsSection(section);
+		setSettingsOpen(true);
+	}, []);
 	// Back from an MCP provider's sign-in page: reopen the panel that started it.
 	useEffect(() => {
 		const result = mcpSignInResult(window.location.search);
@@ -983,6 +1038,18 @@ export function WorkspaceHome({
 		(pending: PendingSend, view: PublicCodexSession) => Promise<void>
 	>(async () => undefined);
 	const sessionViews = useRef(new Map<string, PublicCodexSession>());
+	// Whether the reader is at the open chat's end (the list says so): only
+	// then are the older pages they scrolled back through let go.
+	const readerAtEnd = useRef(true);
+	const onReaderAtEnd = useCallback((atEnd: boolean) => {
+		readerAtEnd.current = atEnd;
+		if (!atEnd) return;
+		setSession((current) => withoutDistantPages(current));
+		const chatId = currentSessionRef.current.agentSessionId;
+		const held = chatId ? sessionViews.current.get(chatId) : undefined;
+		if (chatId && held)
+			sessionViews.current.set(chatId, withoutDistantPages(held));
+	}, []);
 	/** Chats running in the background: their views stay (rememberView). */
 	const keepViewIds = useRef<readonly string[]>([]);
 	/** What this page sent that no server view is known to hold yet (session-item.ts). */
@@ -1075,12 +1142,21 @@ export function WorkspaceHome({
 	const rememberSessionView = useCallback(
 		(next: PublicCodexSession) => {
 			if (!next.agentSessionId) return;
-			// Older pages the reader loaded stay with the chat's newer view.
+			// Older pages the reader loaded stay with the chat's newer view,
+			// while they read them: a chat in the background, or one read at its
+			// end, holds only its latest pages.
 			viewHeldAt.current.set(next.agentSessionId, Date.now());
+			const merged = withEarlierPages(
+				sessionViews.current.get(next.agentSessionId),
+				next,
+			);
+			const reading =
+				next.agentSessionId === currentSessionRef.current.agentSessionId &&
+				!readerAtEnd.current;
 			rememberView(
 				sessionViews.current,
 				next.agentSessionId,
-				withEarlierPages(sessionViews.current.get(next.agentSessionId), next),
+				reading ? merged : withoutDistantPages(merged),
 				// The open chat and the chats running in the background stay.
 				new Set(
 					[
@@ -1231,6 +1307,77 @@ export function WorkspaceHome({
 	// Git in the workspace is the source of truth for what changed; the
 	// transcript only fills in while the machine is asleep. Only the right
 	// panel shows git's changes: while it is closed, a switch reads none.
+	// A chat on a computer has no cloud checkout to read: its turns report
+	// their own changes as items.
+	const chatOnComputer = Boolean(
+		session.listedModelId && parseLocalRouteId(session.listedModelId),
+	);
+	const chatPlacement = useChatPlacement(
+		selectedSessionId ?? null,
+		chatOnComputer,
+	);
+	const chatComputers = useComputers(chatOnComputer && inspectorOpen);
+	const thisComputer = useLocalChats();
+	const chatPlace = useMemo((): ChatPlace | undefined => {
+		const sessionId = selectedSessionId;
+		if (!chatOnComputer || !sessionId) return undefined;
+		const placed =
+			chatPlacement.data?.place === "device" ? chatPlacement.data : null;
+		const folder = placed?.folder ?? null;
+		const bridge = desktopBridge();
+		const here = Boolean(
+			placed?.deviceId &&
+				thisComputer?.deviceId === placed.deviceId &&
+				folder &&
+				bridge?.local?.revealChat,
+		);
+		return {
+			sessionId,
+			computerName:
+				chatComputers.data?.devices.find((d) => d.id === placed?.deviceId)
+					?.name ?? null,
+			folder,
+			...(here && folder && bridge?.local?.revealChat
+				? {
+						reveal: {
+							platform: bridge.platform,
+							run: () =>
+								void bridge.local
+									?.revealChat?.(folder, sessionId)
+									.catch((error: Error) => toast.error(error.message)),
+						},
+					}
+				: {}),
+		};
+	}, [
+		chatOnComputer,
+		selectedSessionId,
+		chatPlacement.data,
+		chatComputers.data,
+		thisComputer?.deviceId,
+	]);
+	// Files reads the chat's worktree here only in the app on the computer it runs on.
+	const localFiles = useMemo((): LocalChatFiles | undefined => {
+		const local = desktopBridge()?.local;
+		const placed =
+			chatPlacement.data?.place === "device" ? chatPlacement.data : null;
+		if (
+			!chatOnComputer ||
+			!selectedSessionId ||
+			!placed?.folder ||
+			!placed.deviceId ||
+			thisComputer?.deviceId !== placed.deviceId ||
+			!local?.listChatFiles ||
+			!local.readChatFile
+		)
+			return undefined;
+		return { folder: placed.folder, sessionId: selectedSessionId };
+	}, [
+		chatOnComputer,
+		selectedSessionId,
+		chatPlacement.data,
+		thisComputer?.deviceId,
+	]);
 	const gitChanges = useQuery({
 		queryKey: ["workspace-changes", selectedProject?.id, selectedSessionId],
 		queryFn: () =>
@@ -1238,7 +1385,8 @@ export function WorkspaceHome({
 				data: { projectId: selectedProject?.id, sessionId: selectedSessionId },
 			}),
 		enabled: Boolean(
-			selectedProject?.id &&
+			!chatOnComputer &&
+				selectedProject?.id &&
 				selectedSessionId &&
 				firstChatRead &&
 				inspectorOpen,
@@ -1254,8 +1402,8 @@ export function WorkspaceHome({
 		staleTime: 5_000,
 	});
 	const refetchChanges = gitChanges.refetch;
-	const gitChangesShown = useRef(inspectorOpen);
-	gitChangesShown.current = inspectorOpen;
+	const gitChangesShown = useRef(inspectorOpen && !chatOnComputer);
+	gitChangesShown.current = inspectorOpen && !chatOnComputer;
 	// While the turn streams, a finished tool step (an edit, a command) is
 	// when git may have changed: read then, at most once a minute, not on a timer.
 	const changesMark = changesReadMark(session.items);
@@ -1303,8 +1451,9 @@ export function WorkspaceHome({
 		)
 			void refetchChanges();
 	}, [session.turnStatus, refetchChanges]);
-	const fileChanges =
-		gitChanges.data ?? fileChangesFromSessionItems(session.items);
+	const fileChanges = chatOnComputer
+		? fileChangesFromSessionItems(session.items)
+		: (gitChanges.data ?? fileChangesFromSessionItems(session.items));
 	const canvases = useMemo(() => chatCanvases(session.items), [session.items]);
 	// A card's Open: one function for the whole chat, so memoized cards keep it.
 	const openCanvas = useStableCallback((focus: CanvasFocus) => {
@@ -2231,6 +2380,40 @@ export function WorkspaceHome({
 	}, [codexLogin.data, activeProjectId, activeSessionId, queryClient]);
 
 	const pageRestores = usePageRestores();
+	// A turn on this computer shows its items as the runner makes them (the
+	// desktop app's own bridge only), ahead of the server's write, push and
+	// read; the server's next snapshot replaces them. The newest event is
+	// kept, so one that arrives before the send's own answer (a turn claimed
+	// at once) is shown as soon as the chat is open and running.
+	const localProgress = useRef<LocalTurnProgress | null>(null);
+	const showLocalProgress = useCallback(() => {
+		const event = localProgress.current;
+		if (!event || event.sessionId !== selectedSessionIdRef.current) return;
+		setSession((current) => {
+			if (current.turnStatus !== "running") return current;
+			const merged = mergeLocalTurnItems(current.items, event.items);
+			return merged ? { ...current, items: [...merged] } : current;
+		});
+	}, []);
+	useEffect(() => {
+		const listen = desktopBridge()?.local?.onTurnProgress;
+		if (!listen) return;
+		return listen((raw) => {
+			const event = parseLocalTurnProgress(raw);
+			if (!event) return;
+			localProgress.current = event;
+			showLocalProgress();
+		});
+	}, [showLocalProgress]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-shown when the open chat, its status or its items change.
+	useEffect(() => {
+		showLocalProgress();
+	}, [
+		activeSessionId,
+		session.turnStatus,
+		session.items.length,
+		showLocalProgress,
+	]);
 	// The live connection (a WebSocket when the server offers it, else the
 	// event stream) reconnects by itself with backoff, without telling the user.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a page back from the back/forward cache reopens the connection.
@@ -2309,15 +2492,16 @@ export function WorkspaceHome({
 			const stillPreviewed = previews;
 			setSession((current) => {
 				const next = shown(current);
-				return progressMatchesTurn(current.items, next.items)
-					? {
-							...current,
-							items: withLivePreviews(next.items, stillPreviewed),
-							hasOlderItems: next.hasOlderItems,
-							turnStatus: progress.turnStatus,
-							usage: progress.usage ?? current.usage,
-						}
-					: current;
+				if (!progressMatchesTurn(current.items, next.items)) return current;
+				const updated = {
+					...current,
+					items: withLivePreviews(next.items, stillPreviewed),
+					hasOlderItems: next.hasOlderItems,
+					turnStatus: progress.turnStatus,
+					usage: progress.usage ?? current.usage,
+				};
+				// A long run read at its end holds its latest pages, not every item since it opened.
+				return readerAtEnd.current ? withoutDistantPages(updated) : updated;
 			});
 			if (
 				progress.turnStatus === "completed" ||
@@ -3508,6 +3692,7 @@ export function WorkspaceHome({
 							? { attachments: [...pending.attachments] }
 							: {}),
 						...(pending.baseBranch ? { baseBranch: pending.baseBranch } : {}),
+						...(pending.localPlace ? { localPlace: pending.localPlace } : {}),
 						...(pending.environmentSetup ? { environmentSetup: true } : {}),
 					},
 				}),
@@ -3534,6 +3719,8 @@ export function WorkspaceHome({
 			}
 			applySessionView(epoch, next);
 			pending.settle("sent");
+			// A local chat runs on this computer: claim it now, not at the next poll.
+			if (parseLocalRouteId(resolvedModel)) desktopBridge()?.local?.wake();
 		} catch (cause) {
 			if (requested && (await sendLanded(pending, view))) {
 				pending.settle("sent");
@@ -4202,23 +4389,27 @@ export function WorkspaceHome({
 							renderedAtMs={renderedAtMs}
 							account={account}
 						/>
-						<ProjectSettings
-							onSetUpEnvironment={startProjectSetup}
-							codexUsage={session.usage}
-							open={settingsOpen}
-							projectId={selectedProject?.id}
-							projects={projects.data ?? []}
-							selectedProject={selectedProject}
-							onProjectAdded={(project) => {
-								selectProject(project.id);
-								void projects.refetch();
-							}}
-							onSignOut={() => {
-								void signOut();
-							}}
-							onClose={() => setSettingsOpen(false)}
-							initialSection={settingsSection}
-						/>
+						{settingsOpen || settingsReady ? (
+							<Suspense fallback={null}>
+								<ProjectSettings
+									onSetUpEnvironment={startProjectSetup}
+									codexUsage={session.usage}
+									open={settingsOpen}
+									projectId={selectedProject?.id}
+									projects={projects.data ?? []}
+									selectedProject={selectedProject}
+									onProjectAdded={(project) => {
+										selectProject(project.id);
+										void projects.refetch();
+									}}
+									onSignOut={() => {
+										void signOut();
+									}}
+									onClose={() => setSettingsOpen(false)}
+									initialSection={settingsSection}
+								/>
+							</Suspense>
+						) : null}
 						<UsageWarningBanner
 							turnRunning={session?.turnStatus === "running"}
 						/>
@@ -4600,7 +4791,11 @@ export function WorkspaceHome({
 															: projectSetup.data?.status;
 													// Only the setup request waits for the environment (the
 													// server holds it in its chat); a task goes at once.
+													// A local chat works in a folder on this computer: the cloud
+													// environment never holds it.
+													const localSend = parseLocalRouteId(modelId) !== null;
 													const heldForSetup =
+														!localSend &&
 														Boolean(selectedProject) &&
 														setupStatus !== "missing" &&
 														sendWaitsForSetup(setupStatus, {
@@ -4641,6 +4836,9 @@ export function WorkspaceHome({
 															...(options?.baseBranch
 																? { baseBranch: options.baseBranch }
 																: {}),
+															...(options?.localPlace
+																? { localPlace: options.localPlace }
+																: {}),
 															...(environmentSetup
 																? { environmentSetup: true }
 																: {}),
@@ -4651,7 +4849,11 @@ export function WorkspaceHome({
 														// tab until there is one (the server cannot store it).
 														// Otherwise a send during setup, or after a failed setup,
 														// goes to the server, which keeps it in the chat.
-														if (selectedProject && setupStatus === "missing") {
+														if (
+															selectedProject &&
+															setupStatus === "missing" &&
+															!localSend
+														) {
 															if (heldForSetupRef.current)
 																abandonSend(heldForSetupRef.current, null);
 															heldForSetupRef.current = pending;
@@ -4667,7 +4869,10 @@ export function WorkspaceHome({
 														// A newer send replaces one still waiting for sign-in.
 														if (pendingSendRef.current)
 															abandonSend(pendingSendRef.current, null);
-														if (session.connection.status === "authenticated") {
+														if (
+															session.connection.status === "authenticated" ||
+															localSend
+														) {
 															// A new chat's first message never falls back to the old chat.
 															void deliverSend(
 																pending,
@@ -4689,6 +4894,7 @@ export function WorkspaceHome({
 															}
 														: undefined
 												}
+												onReaderAtEnd={onReaderAtEnd}
 												stopping={
 													!!activeSessionId &&
 													stoppingChatId === activeSessionId
@@ -4760,6 +4966,12 @@ export function WorkspaceHome({
 									</section>
 									<div className="inspector-frame">
 										<WorkspaceInspector
+											local={localFiles}
+											onOpenView={openInspector}
+											onComputer={Boolean(
+												session.listedModelId &&
+													parseLocalRouteId(session.listedModelId),
+											)}
 											overviewIcon={
 												ySquaredOpen ? <YSquaredMark size={16} /> : undefined
 											}
@@ -4834,6 +5046,8 @@ export function WorkspaceHome({
 													/>
 												) : (
 													<WorkspaceOverview
+														onComputer={chatOnComputer}
+														place={chatPlace}
 														tasks={agentTasks.data ?? []}
 														items={session.items}
 														changes={fileChanges}

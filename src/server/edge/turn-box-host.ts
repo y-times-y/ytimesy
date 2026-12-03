@@ -93,6 +93,8 @@ function routeTurnBox(
 		publicKey: config.publicKey,
 		privateKey: config.privateKey,
 		boxUsers: config.boxUsers,
+		// Computers running their users' local chats (YTIMESY_LOCAL_DEVICES).
+		deviceUsers: config.deviceUsers,
 		ops,
 		vm,
 		bundle: turnBoxBundleFromR2,

@@ -2,10 +2,12 @@ import { ApiTurnCancelled } from "../../domain/api-turn-failure";
 import type { SessionItem } from "../../domain/session-item";
 import {
 	generateTurnBoxKeyPair,
+	issueDeviceIdentity,
 	issueTurnBoxIdentity,
 	TurnBoxReplayGuard,
 } from "../../domain/turn-box-grant";
 import type { BoxPortOp } from "../../domain/turn-box-protocol";
+import { settledTurnItems } from "../../domain/turn-end";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
 	routeTurnBoxEdge,
@@ -24,6 +26,8 @@ export const FAKE_TURN = {
 	user_id: "user-1",
 	lease_id: "33333333-3333-4333-8333-333333333333",
 };
+/** The user's own computer in device tests (docs/local-execution.md). */
+export const FAKE_DEVICE = "44444444-4444-4444-8444-444444444444";
 
 /** The id of the turn's first item in the fake chat (what its row names). */
 export const FAKE_ITEMS_FROM = "item-start";
@@ -39,6 +43,8 @@ export async function fakeEdge(
 	options: {
 		users?: string;
 		revoked?: boolean;
+		/** YTIMESY_LOCAL_DEVICES (none by default). */
+		deviceUsers?: string;
 		bundle?: TurnBoxEdgeDeps["bundle"];
 		enroll?: TurnBoxEdgeDeps["enroll"];
 	} = {},
@@ -58,13 +64,21 @@ export async function fakeEdge(
 		run_attempts: 0,
 	};
 	const queue: FakeRow[] = [];
+	/** Turns queued for devices: claimed only by their own user's device. */
+	const deviceQueue: FakeRow[] = [];
 	const calls: string[] = [];
 	const state = {
 		revoked: options.revoked ?? false,
+		deviceRevoked: false,
+		deviceSeen: 0,
+		/** What the computer last reported offering (its heartbeat's capabilities). */
+		deviceOffered: null as unknown,
 		reserveOk: true,
 		/** Answer of the one-box-at-a-time restart approval; undefined leaves the field out. */
 		restartApproved: undefined as boolean | undefined,
 		now: 1_000_000,
+		/** What the last finalize carried (a computer's helper report). */
+		finalized: null as null | { state: string; report?: unknown },
 		/** What the box was sent as history and wrote back (counts, to assert nothing grows with the chat). */
 		historySent: [] as { messages: number; items: number }[],
 		written: [] as { path: string; items: number }[],
@@ -87,6 +101,36 @@ export async function fakeEdge(
 	const ops: TurnBoxEdgeOps = {
 		boxActive: async () => !state.revoked,
 		register: async () => !state.revoked,
+		deviceActive: async (userId, deviceId) =>
+			!state.deviceRevoked &&
+			userId === FAKE_TURN.user_id &&
+			deviceId === FAKE_DEVICE,
+		registerDevice: async (userId, deviceId, input) => {
+			calls.push("device-register");
+			if (await ops.deviceActive(userId, deviceId)) {
+				state.deviceSeen++;
+				if (input.capabilities) state.deviceOffered = input.capabilities;
+				return true;
+			}
+			return false;
+		},
+		deviceHasQueued: async (userId, deviceId) => {
+			calls.push("device-wait-look");
+			return deviceQueue.some(
+				(turn) => turn.user_id === userId && turn.device_id === deviceId,
+			);
+		},
+		claimDevice: async (userId, deviceId) => {
+			calls.push("device-claim");
+			const index = deviceQueue.findIndex(
+				(turn) => turn.user_id === userId && turn.device_id === deviceId,
+			);
+			if (index < 0) return null;
+			const [claimed] = deviceQueue.splice(index, 1);
+			// The claimed turn becomes the running row the grant endpoints fence on.
+			Object.assign(row, claimed, { state: "running", executor: "device" });
+			return { ...row };
+		},
 		restartApproved: async () => {
 			if (state.restartApproved === undefined) throw new Error("no answer");
 			return state.restartApproved;
@@ -175,6 +219,10 @@ export async function fakeEdge(
 		},
 		finalize: async (turn, input) => {
 			calls.push("finalize");
+			state.finalized = {
+				state: input.state,
+				...(input.report ? { report: input.report } : {}),
+			};
 			// Like finalizeApiTurn's SQL: a turn asked to stop still finalizes (as
 			// cancelled); only a lease that moved, or a settled turn, is refused.
 			if (
@@ -184,7 +232,8 @@ export async function fakeEdge(
 			)
 				return null;
 			row.state = row.cancel_requested ? "cancelled" : input.state;
-			row.items = input.items;
+			// Like finalizeApiTurn: the settled turn's messages record when it ended.
+			row.items = settledTurnItems(input.items, Date.now());
 			if (input.messages)
 				row.messages = [
 					...row.messages.slice(0, input.messagesFrom ?? 0),
@@ -218,6 +267,9 @@ export async function fakeEdge(
 		publicKey: keys.publicKey,
 		privateKey: keys.privateKey,
 		boxUsers: new Set((options.users ?? "*").split(",")),
+		deviceUsers: new Set(
+			(options.deviceUsers ?? "").split(",").filter(Boolean),
+		),
 		ops,
 		replay: new TurnBoxReplayGuard(),
 		forwardSocket: async () => new Response(null, { status: 204 }),
@@ -232,6 +284,11 @@ export async function fakeEdge(
 	const identity = await issueTurnBoxIdentity(
 		keys.privateKey,
 		{ boxId: "box-a" },
+		state.now,
+	);
+	const deviceIdentity = await issueDeviceIdentity(
+		keys.privateKey,
+		{ userId: FAKE_TURN.user_id, deviceId: FAKE_DEVICE },
 		state.now,
 	);
 	/** A fetch against the real routes, as a box would call the edge. */
@@ -256,6 +313,8 @@ export async function fakeEdge(
 		state,
 		deps,
 		identity,
+		deviceIdentity,
+		deviceQueue,
 		fetchEdge,
 		ops,
 		ApiTurnCancelled,

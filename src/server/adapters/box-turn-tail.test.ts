@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionItem } from "#/domain/session-item";
+import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 
 /**
  * Turns on a runner box (executor "node") in the new row shape: the edge reads
@@ -51,6 +52,7 @@ beforeEach(async () => {
 	await db.exec(`
 	 create table public.agent_session(id uuid primary key, waiting_on text, user_id text, harness text, parent_session_id uuid, task_access text, task_state text, turn_status text, items jsonb not null default '[]', updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid not null,user_id text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,executor text not null default 'node',run_attempts int not null default 0,connection_id uuid,connection_revision text,base_turn_id uuid,base_version text,base_count int,failover jsonb,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now());`);
+	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
 	await db.exec(
 		"alter table api_turn add column if not exists model_id text, add column if not exists connection_id uuid, add column if not exists connection_revision text, add column if not exists settings jsonb default '{}', add column if not exists failover jsonb",
 	);

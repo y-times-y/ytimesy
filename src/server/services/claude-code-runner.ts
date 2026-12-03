@@ -59,7 +59,7 @@ import {
 	readerNetworkedCommand,
 	readerScratchDirectory,
 } from "#/domain/subagent-reader";
-import { Y_SQUARED_TOOLS } from "#/domain/y-squared";
+import { ySquaredClaudePrompt } from "#/domain/y-squared-claude";
 import type {
 	ClaudeCodeSessionRecord,
 	ClaudeSubscriptionStatus,
@@ -452,13 +452,7 @@ async function writeFilesThenRun(
 		await checked(shell, command, "could not write its input.");
 }
 
-/** "a, b and c" over the offered tool names (Y_SQUARED_TOOLS when the step names none). */
-export function ySquaredToolList(names?: readonly string[]): string {
-	const list = names?.length ? names : [...Y_SQUARED_TOOLS];
-	return list.length > 1
-		? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`
-		: (list[0] ?? "");
-}
+export { ySquaredToolList } from "#/domain/y-squared-claude";
 
 /** The CLI's system prompt; written afresh on every step, so a resumed session and a compacted one carry it. */
 export function systemPrompt(
@@ -471,11 +465,7 @@ export function systemPrompt(
 	delegation?: string,
 ) {
 	if (ySquared)
-		return [
-			"You are running inside ytimesy.",
-			ySquared.instructions,
-			`Your tools are ytimesy's, offered as mcp__${CLAUDE_CODE_MCP_SERVER}__*: ${ySquaredToolList(ySquared.tools)}. You have no repository, shell, files or web of your own: your built-in tools are off. When these instructions name a tool, call its mcp__${CLAUDE_CODE_MCP_SERVER}__ form.`,
-		].join("\n");
+		return ySquaredClaudePrompt(ySquared.instructions, ySquared.tools);
 	return [
 		remote
 			? "You are running inside ytimesy."

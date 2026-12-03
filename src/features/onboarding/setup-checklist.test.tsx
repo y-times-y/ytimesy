@@ -51,7 +51,11 @@ vi.mock("../auth/client", () => ({
 }));
 
 import { setupProgress } from "#/domain/setup-steps";
-import { SetupChecklistBar, SetupChecklistView } from "./setup-checklist";
+import {
+	SetupChecklistBar,
+	SetupChecklistView,
+	SetupSlotFrame,
+} from "./setup-checklist";
 
 function render(options: {
 	githubConnected?: boolean;
@@ -180,4 +184,38 @@ it("folds into one line that says what is left and can be opened again", () => {
 	expect(html).toContain("1 of 2 done");
 	expect(html).toContain('aria-label="Show the setup steps"');
 	expect(html).toContain('aria-valuenow="1"');
+});
+
+it("has no row for pairing this computer: the desktop app pairs by itself", () => {
+	const html = render({});
+	expect(html).not.toContain("Run chats on this computer");
+	expect(html).not.toContain("setup-desktop-row");
+});
+
+it("holds its place before its answers arrive: invisible row and folded-line stand-ins, one script", () => {
+	const html = renderToStaticMarkup(
+		<QueryClientProvider client={new QueryClient()}>
+			<SetupSlotFrame hydrated={false} waiting>
+				{null}
+			</SetupSlotFrame>
+		</QueryClientProvider>,
+	);
+	expect(html).toContain('class="setup-slot" data-slot="row"');
+	// Both stand-ins are hidden from people and tools, and carry the flat row's text.
+	expect(html).toContain('data-standin="row"');
+	expect(html).toContain('data-standin="bar"');
+	expect(html.match(/aria-hidden="true"/g)?.length).toBeGreaterThanOrEqual(2);
+	expect(html).toContain("Connect GitHub");
+	expect(html).toContain("<script>");
+});
+
+it("shows the real content, not stand-ins, once the answers are in, and drops the script after hydration", () => {
+	const html = renderToStaticMarkup(
+		<SetupSlotFrame hydrated waiting={false}>
+			<p>content</p>
+		</SetupSlotFrame>,
+	);
+	expect(html).toContain("<p>content</p>");
+	expect(html).not.toContain("setup-standin");
+	expect(html).not.toContain("<script");
 });
