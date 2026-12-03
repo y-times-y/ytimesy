@@ -113,6 +113,12 @@ export type ChatStoreOptions = {
 	readonly hook?: StoreHook;
 	/** Daily backups kept (default 3). */
 	readonly backupsKept?: number;
+	/**
+	 * Another process's look at the database (the diagnostics check in the main
+	 * process while the runner worker owns it): never creates, migrates, backs
+	 * up or sets anything aside; throws when the file is missing or unsound.
+	 */
+	readonly passive?: boolean;
 };
 
 export type OpenInfo = {
@@ -196,8 +202,17 @@ export class ChatStore {
 		dataKey: Buffer,
 		options: ChatStoreOptions = {},
 	): ChatStore {
-		fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 		const file = path.join(directory, "chats.db");
+		if (options.passive) {
+			if (!fs.existsSync(file)) throw new Error("There is no local chat store.");
+			const db = ChatStore.connect(file);
+			if (!ChatStore.healthy(db)) {
+				db.close();
+				throw new Error("The local chat store failed its integrity check.");
+			}
+			return new ChatStore(directory, db, dataKey, options, {});
+		}
+		fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 		let info: OpenInfo = {};
 		let db = ChatStore.connect(file);
 		if (!ChatStore.healthy(db)) {

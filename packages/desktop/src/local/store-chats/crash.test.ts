@@ -27,7 +27,8 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
 type Run = { stdout: string; signal: string | null; code: number | null };
-function child(dir: string, mode: string, kill?: string, killAfterMs?: number) {
+/** `killAfterAcks`: SIGKILL a random few ms after that many writes were acknowledged (startup time varies under load). */
+function child(dir: string, mode: string, kill?: string, killAfterAcks?: number) {
 	return new Promise<Run>((resolve) => {
 		const proc: ChildProcess = spawn(
 			process.execPath,
@@ -35,8 +36,14 @@ function child(dir: string, mode: string, kill?: string, killAfterMs?: number) {
 			{ cwd: path.resolve(import.meta.dirname, "../../../../.."), stdio: ["ignore", "pipe", "ignore"] },
 		);
 		let stdout = "";
-		proc.stdout?.on("data", (chunk) => (stdout += chunk));
-		if (killAfterMs) setTimeout(() => proc.kill("SIGKILL"), killAfterMs);
+		let scheduled = false;
+		proc.stdout?.on("data", (chunk) => {
+			stdout += chunk;
+			if (killAfterAcks && !scheduled && acks(stdout).length >= killAfterAcks) {
+				scheduled = true;
+				setTimeout(() => proc.kill("SIGKILL"), Math.floor(Math.random() * 120));
+			}
+		});
 		proc.on("exit", (code, signal) => resolve({ stdout, signal, code }));
 	});
 }
@@ -155,7 +162,7 @@ describe("random kills of a continuous writer", () => {
 		const runs = await Promise.all(
 			Array.from({ length: 24 }, (_, index) => {
 				const dir = path.join(base, `r-${index}`);
-				return child(dir, "loop", undefined, 500 + Math.floor(Math.random() * 700)).then((run) => ({ dir, run }));
+				return child(dir, "loop", undefined, 3 + Math.floor(Math.random() * 40)).then((run) => ({ dir, run }));
 			}),
 		);
 		const failures: string[] = [];

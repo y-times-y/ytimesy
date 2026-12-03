@@ -14,6 +14,8 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
+import { createLocalHooks } from "./store-chats/local-turn-session.ts";
+import { ChatStore } from "./store-chats/store.ts";
 import {
 	type BrowserToMain,
 	type BrowserToWorker,
@@ -34,6 +36,19 @@ export type RunnerWorkerData = {
 	readonly version: string;
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	readonly pollMs?: number;
+	/**
+	 * The local chat store (docs/design/local-first-chats.md, phase 1, flag
+	 * YTIMESY_LOCAL_FIRST): where it lives and its data key (held in memory
+	 * only). Absent: the flag is off, and no store file is ever created.
+	 */
+	readonly localStore?: {
+		readonly directory: string;
+		readonly keyHex: string;
+		/** One id per launch of the app. */
+		readonly epoch: string;
+		/** Read the server's copy back at each checkpoint and compare (development). */
+		readonly verify: boolean;
+	};
 };
 
 export type RunnerWorkerMessage =
@@ -79,7 +94,47 @@ const browser = workerBrowserLink({
 		}),
 });
 
+/**
+ * The local store, beside the server (phase 1). A store that will not open
+ * never stops chats: they run as they do without it.
+ */
+function openLocalStore() {
+	const config = data.localStore;
+	if (!config) return null;
+	try {
+		const store = ChatStore.open(
+			config.directory,
+			Buffer.from(config.keyHex, "hex"),
+		);
+		const recovered = store.recoverOrphans(config.epoch);
+		if (recovered.turns)
+			console.log(JSON.stringify({ ytimesy: "local-store-recovered", ...recovered }));
+		if (store.info.setAside)
+			console.warn(JSON.stringify({ ytimesy: "local-store-warning", op: "open", error: "damaged-set-aside", restored: Boolean(store.info.restoredFrom) }));
+		// One backup a day while the app runs.
+		setInterval(() => {
+			try {
+				store.backup();
+			} catch {
+				// The next day's try.
+			}
+		}, 6 * 60 * 60_000).unref();
+		return { store, hooks: createLocalHooks({ store, epoch: config.epoch, verify: config.verify }) };
+	} catch (error) {
+		console.warn(
+			JSON.stringify({
+				ytimesy: "local-store-warning",
+				op: "open",
+				error: error instanceof Error ? error.name : "unknown",
+			}),
+		);
+		return null;
+	}
+}
+const local = openLocalStore();
+
 const runner = startDeviceRunner({
+	...(local ? { local: local.hooks } : {}),
 	edgeUrl: data.edgeUrl,
 	identity: data.identity,
 	logins: {
@@ -128,7 +183,15 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		runner.refresh();
 	}
 	// Running turns finish first; nothing new is claimed meanwhile.
-	if (message?.type === "stop") void runner.stop().then(() => process.exit(0));
+	if (message?.type === "stop")
+		void runner.stop().then(() => {
+			try {
+				local?.store.close();
+			} catch {
+				// Closing is a courtesy; the process ends next.
+			}
+			process.exit(0);
+		});
 });
 
 process.on("unhandledRejection", () => {

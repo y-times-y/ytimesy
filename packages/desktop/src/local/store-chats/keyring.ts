@@ -120,6 +120,29 @@ export async function createKeyring(dir: string, keychain: KeyWrap) {
 	return { dataKey, recoveryKeyText: formatRecoveryKey(recoveryKey) };
 }
 
+/**
+ * A new recovery key for an open store (the first one was never confirmed
+ * saved, and a key is shown once). The old one stops working.
+ */
+export function replaceRecoveryKey(dir: string, dataKey: Buffer) {
+	const file = read(dir);
+	if (!file) throw new Error("There is no local chat store.");
+	const recoveryKey = crypto.randomBytes(32);
+	write(dir, {
+		...file,
+		recoveryWrap: seal(recoveryKey, dataKey, "recovery-wrap").toString(
+			"base64",
+		),
+		recoverySaved: false,
+	});
+	return formatRecoveryKey(recoveryKey);
+}
+
+/** Forgets a key nobody confirmed saving (the person declined to): the next launch starts over. */
+export function discardKeyring(dir: string) {
+	fs.rmSync(path.join(dir, KEY_FILE), { force: true });
+}
+
 /** The person confirmed they saved the recovery key. */
 export function markRecoverySaved(dir: string) {
 	const file = read(dir);
