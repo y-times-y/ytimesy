@@ -18,6 +18,8 @@ const flag = (name: string, fallback: string) => {
 	return at >= 0 && argv[at + 1] ? (argv[at + 1] as string) : fallback;
 };
 const base = flag("--base", "https://ytimesy.com");
+/** Where the session is minted (the app's own host); `--base` is where the chats run (e.g. the AWS origin). */
+const mintBase = flag("--mint-base", base);
 const chats = Number(flag("--chats", "5"));
 const stagger = Number(flag("--stagger", "300"));
 const waitMs = Number(flag("--wait", "180000"));
@@ -31,7 +33,7 @@ if (!token) {
 	process.exit(2);
 }
 
-const minted = await fetch(new URL("/api/internal/test-session", base), {
+const minted = await fetch(new URL("/api/internal/test-session", mintBase), {
 	method: "POST",
 	headers: {
 		authorization: `Bearer ${token}`,
