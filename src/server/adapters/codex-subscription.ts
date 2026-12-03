@@ -28,6 +28,7 @@ import {
 	timed,
 } from "../services/step-timing";
 import { promptCacheScopeKey } from "./api-prompt-cache";
+import { readSharedCatalog, writeSharedCatalog } from "./codex-catalog-cache";
 import {
 	CODEX_BACKEND,
 	type CodexSelection,
@@ -301,13 +302,9 @@ export function forgetSubscriptionConnectionsForTests() {
 	connections.clear();
 }
 
-function loadCatalog(
-	userId: string,
-	previous?: { catalog: Catalog; until: number },
-) {
-	if (catalogs.size >= 1000 && !catalogs.has(userId))
-		catalogs.delete(catalogs.keys().next().value as string);
-	const promise = sharedSubscriptionConnection(userId)
+/** One read of the account's catalog from the provider (retried on a 429 or 5xx), saved as the shared copy. */
+function liveCatalog(userId: string) {
+	return sharedSubscriptionConnection(userId)
 		.promise.catch(() => undefined)
 		.then((connection) =>
 			subscriptionRequest(
@@ -330,8 +327,43 @@ function loadCatalog(
 							`${row.slug}${row.visibility ? `:${row.visibility}` : ""}${row.minimal_client_version ? `@${row.minimal_client_version}` : ""}`,
 					),
 			});
+			// Every other instance and box may use this read instead of asking the provider.
+			void writeSharedCatalog(userId, catalog);
 			return catalog;
 		});
+}
+
+/**
+ * The catalog for an instance with none of its own: the shared copy when it is
+ * under 15 minutes old (another instance's read: a burst of turns makes one
+ * request, not one each), else the provider's; when the provider rejects the
+ * read, an older shared copy (up to 6 hours) stands in instead of failing the
+ * turn. A forced read always asks the provider.
+ */
+function resolveCatalog(userId: string, force: boolean): Promise<Catalog> {
+	if (force) return liveCatalog(userId);
+	return readSharedCatalog(userId).then(async (shared) => {
+		const age = shared
+			? Date.now() - shared.fetchedAt
+			: Number.POSITIVE_INFINITY;
+		if (shared && age < CATALOG_FRESH_MS) return shared.catalog;
+		try {
+			return await liveCatalog(userId);
+		} catch (error) {
+			if (shared && age < CATALOG_STALE_MS) return shared.catalog;
+			throw error;
+		}
+	});
+}
+
+function loadCatalog(
+	userId: string,
+	previous?: { catalog: Catalog; until: number },
+	force = false,
+) {
+	if (catalogs.size >= 1000 && !catalogs.has(userId))
+		catalogs.delete(catalogs.keys().next().value as string);
+	const promise = resolveCatalog(userId, force);
 	const entry: CatalogEntry = {
 		expires: Date.now() + CATALOG_FRESH_MS,
 		promise,
@@ -376,7 +408,7 @@ async function subscriptionCatalog(
 	// A forced read skips the fresh copy and is answered by a new load, unless
 	// one is already running: that one is as fresh as a new one.
 	if (options.force && !(cached?.pending && usableInThisInvocation(cached)))
-		return loadCatalog(userId, cached?.value);
+		return loadCatalog(userId, cached?.value, true);
 	const fresh = !!cached && cached.expires > Date.now();
 	if (cached && fresh && usableInThisInvocation(cached)) return cached.promise;
 	// Past a minute (or while another request refreshes it): answer from the
