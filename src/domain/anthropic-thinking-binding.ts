@@ -11,6 +11,20 @@ export const ANTHROPIC_THINKING_BINDING = {
 } as const;
 
 /**
+ * The `thinking` option to send. The binding alone leaves the thinking mode
+ * to the model, which only models that think by default accept: Haiku and
+ * Sonnet answer 400 "thinking.type: Field required" (a load test found every
+ * Haiku and Sonnet turn on a direct API key failing, 2026-12-03), so they get
+ * adaptive thinking, which carries the binding and lets the model skip
+ * thinking on a trivial prompt. Other models are unchanged.
+ */
+export function anthropicThinkingOption(modelId: string) {
+	return /(?:^|[-/])(?:haiku|sonnet)(?:[-.]|$)/i.test(modelId)
+		? ({ type: "adaptive", ...ANTHROPIC_THINKING_BINDING } as const)
+		: ANTHROPIC_THINKING_BINDING;
+}
+
+/**
  * Whether a connection takes the binding option: the direct Anthropic API
  * (the SDK then sends the `thinking-binding-controls-2026-08-01` beta that
  * the option needs). It does not depend on the model catalog's compaction
