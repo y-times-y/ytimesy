@@ -4,6 +4,7 @@ import { type PageEvent, type PageSurface, timing } from "./driver.ts";
 
 timing.settleMs = 0;
 timing.scrollMs = 0;
+
 import { handleWorkerBrowserMessage, workerBrowserLink } from "./link.ts";
 import { type BrowserHost, createBrowserService } from "./service.ts";
 
@@ -43,7 +44,10 @@ function fakePage(start = "about:blank") {
 			switch (method) {
 				case "Runtime.evaluate": {
 					const expression = String(params?.expression);
-					if (expression.includes("innerText") && !expression.includes("querySelector"))
+					if (
+						expression.includes("innerText") &&
+						!expression.includes("querySelector")
+					)
 						return { result: { value: "Hello world. Sign in below." } };
 					if (expression.includes("querySelectorAll(")) {
 						return {
@@ -88,7 +92,9 @@ function fakePage(start = "about:blank") {
 				case "DOM.resolveNode":
 					return { object: { objectId: "object-1" } };
 				case "Page.getLayoutMetrics":
-					return { cssVisualViewport: { clientWidth: 1000, clientHeight: 500 } };
+					return {
+						cssVisualViewport: { clientWidth: 1000, clientHeight: 500 },
+					};
 				case "Page.captureScreenshot":
 					return { data: "iVBORw0KGgo=" };
 				default:
@@ -211,7 +217,10 @@ describe("the browser service", () => {
 		await service.call("c", "t", { action: "snapshot" });
 		const page = h.pages[0] as ReturnType<typeof fakePage>;
 		page.interactive = () => false;
-		const answer = await service.call("c", "t", { action: "click", ref: "e12" });
+		const answer = await service.call("c", "t", {
+			action: "click",
+			ref: "e12",
+		});
 		expect(answer.ok).toBe(true);
 		const methods = page.sent.map((entry) => entry.method);
 		expect(methods).toContain("Runtime.callFunctionOn");
@@ -240,9 +249,9 @@ describe("the browser service", () => {
 				entry.params?.key === "Enter",
 		);
 		expect(enters?.length).toBe(2);
-		expect((await service.call("c", "t", { action: "key", key: "Escape" })).ok).toBe(
-			true,
-		);
+		expect(
+			(await service.call("c", "t", { action: "key", key: "Escape" })).ok,
+		).toBe(true);
 		expect(
 			(await service.call("c", "t", { action: "key", key: "Hyper+Q" })).ok,
 		).toBe(false);
@@ -268,7 +277,8 @@ describe("the browser service", () => {
 		const clips: number[] = [];
 		page.cdp = (async (method: string, params?: Record<string, unknown>) => {
 			if (method !== "Page.captureScreenshot") return original(method, params);
-			clips.push((params?.clip as { scale: number }).scale);
+			const clip = params?.clip as { scale: number } | undefined;
+			clips.push(clip?.scale ?? 0);
 			return { data: "A".repeat(BROWSER_LIMITS.screenshotBytes * 2) };
 		}) as PageSurface["cdp"];
 		const answer = await service.call("c", "t", { action: "screenshot" });
@@ -282,7 +292,8 @@ describe("the browser service", () => {
 		const h = host({ askPrivateHost: ask });
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		const open = (url: string) => service.call("c", "t", { action: "open", url });
+		const open = (url: string) =>
+			service.call("c", "t", { action: "open", url });
 		expect((await open("http://localhost:3000/")).ok).toBe(true);
 		expect((await open("https://example.com/x?token=abc")).ok).toBe(true);
 		for (const url of [
@@ -316,7 +327,8 @@ describe("the browser service", () => {
 		const ask = vi.fn(async () => true);
 		const service = createBrowserService(host({ askPrivateHost: ask }));
 		service.beginTurn("c", "t");
-		const open = (url: string) => service.call("c", "t", { action: "open", url });
+		const open = (url: string) =>
+			service.call("c", "t", { action: "open", url });
 		expect((await open("http://192.168.1.10/")).ok).toBe(true);
 		expect((await open("http://192.168.1.10/other")).ok).toBe(true);
 		expect(ask).toHaveBeenCalledTimes(1);
@@ -326,7 +338,9 @@ describe("the browser service", () => {
 	});
 
 	it("does not open a private host the user refused", async () => {
-		const service = createBrowserService(host({ askPrivateHost: async () => false }));
+		const service = createBrowserService(
+			host({ askPrivateHost: async () => false }),
+		);
 		service.beginTurn("c", "t");
 		const answer = await service.call("c", "t", {
 			action: "open",
@@ -341,12 +355,17 @@ describe("the browser service", () => {
 		service.beginTurn("c", "t");
 		await service.call("c", "t", { action: "snapshot" });
 		service.takeControl("c");
-		const refused = await service.call("c", "t", { action: "click", ref: "e12" });
+		const refused = await service.call("c", "t", {
+			action: "click",
+			ref: "e12",
+		});
 		expect(refused).toMatchObject({ ok: false });
 		expect((refused as { error: string }).error).toContain("took control");
 		expect(h.states.at(-1)).toMatchObject({ userControl: true });
 		service.handBack("c");
-		expect((await service.call("c", "t", { action: "snapshot" })).ok).toBe(true);
+		expect((await service.call("c", "t", { action: "snapshot" })).ok).toBe(
+			true,
+		);
 	});
 
 	it("stops the call in flight when the user takes control", async () => {
@@ -374,9 +393,9 @@ describe("the browser service", () => {
 		expect((last as { error: string }).error).toContain("too many");
 		// A new turn starts counting again.
 		service.beginTurn("c", "t2");
-		expect((await service.call("c", "t2", { action: "key", key: "Tab" })).ok).toBe(
-			true,
-		);
+		expect(
+			(await service.call("c", "t2", { action: "key", key: "Tab" })).ok,
+		).toBe(true);
 	});
 
 	it("lists pages that no turn runs on and no one used for a while, for the app to free", async () => {
@@ -397,7 +416,10 @@ describe("the browser service", () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", { action: "open", url: "http://localhost:3000/" });
+		await service.call("c", "t", {
+			action: "open",
+			url: "http://localhost:3000/",
+		});
 		const page = h.pages[0] as ReturnType<typeof fakePage>;
 		const pending = service.call("c", "t", {
 			action: "inspect",
@@ -497,8 +519,8 @@ describe("the runner to main route", () => {
 			onAnswer: () => undefined,
 			timeoutMs: 20,
 		});
-		await expect(link.turn("c", "t").call({ action: "snapshot" })).rejects.toThrow(
-			/too long/,
-		);
+		await expect(
+			link.turn("c", "t").call({ action: "snapshot" }),
+		).rejects.toThrow(/too long/);
 	});
 });

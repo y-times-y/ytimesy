@@ -1,10 +1,13 @@
 import type { ToolSet } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { BrowserCall, LocalBrowserPort } from "#/domain/local-browser";
 import { WorkspaceId } from "#/domain/ids";
+import type { BrowserCall, LocalBrowserPort } from "#/domain/local-browser";
 import { apiAgentBrowserTools } from "./api-agent-browser-tools";
-import { LOCAL_BROWSER_ACTIONS, LOCAL_BROWSER_TOOL_NAMES } from "./local-browser-tools";
+import {
+	LOCAL_BROWSER_ACTIONS,
+	LOCAL_BROWSER_TOOL_NAMES,
+} from "./local-browser-tools";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 vi.stubEnv("BETTER_AUTH_SECRET", "test-root-secret-that-is-long-enough-000");
@@ -39,11 +42,13 @@ function localTools(port: LocalBrowserPort, readOnly = false) {
 const schema = (tools: ToolSet, name: string) =>
 	z.toJSONSchema(tools[name]?.inputSchema as z.ZodType);
 
-const run = (tools: ToolSet, name: string, input: unknown) =>
-	(tools[name]?.execute as (input: unknown, options: object) => Promise<unknown>)(
-		input,
-		{ toolCallId: `call-${name}`, messages: [] },
-	);
+const run = (tools: ToolSet, name: string, input: unknown) => {
+	const execute = tools[name]?.execute as
+		| ((input: unknown, options: object) => Promise<unknown>)
+		| undefined;
+	if (!execute) throw new Error(`No tool ${name}`);
+	return execute(input, { toolCallId: `call-${name}`, messages: [] });
+};
 
 describe("the built-in browser's tools match the cloud machine's", () => {
 	const port: LocalBrowserPort = { call: vi.fn(async () => ({})) };
@@ -51,7 +56,11 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 	it("share the names and input shapes of browser_open, browser_screenshot and browser_inspect", () => {
 		const cloud = cloudTools();
 		const local = localTools(port);
-		for (const name of ["browser_open", "browser_screenshot", "browser_inspect"]) {
+		for (const name of [
+			"browser_open",
+			"browser_screenshot",
+			"browser_inspect",
+		]) {
 			expect(local[name], name).toBeDefined();
 			expect(schema(local, name), name).toEqual(schema(cloud, name));
 		}
@@ -63,7 +72,9 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 
 	it("offers the cloud's interaction as small tools instead of a Python tool", () => {
 		const local = localTools(port);
-		expect(Object.keys(local).sort()).toEqual([...LOCAL_BROWSER_TOOL_NAMES].sort());
+		expect(Object.keys(local).sort()).toEqual(
+			[...LOCAL_BROWSER_TOOL_NAMES].sort(),
+		);
 		expect(local.browser_execute).toBeUndefined();
 		for (const tool of Object.values(local))
 			expect(tool.description).not.toMatch(/Linux|xdotool|Chrome|Python|VM\b/i);
@@ -71,13 +82,21 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 
 	it("gives a read-only helper the reading tools only", () => {
 		const local = localTools(port, true);
-		for (const name of LOCAL_BROWSER_ACTIONS) expect(local[name], name).toBeUndefined();
-		for (const name of ["browser_open", "browser_snapshot", "browser_screenshot", "browser_inspect"])
+		for (const name of LOCAL_BROWSER_ACTIONS)
+			expect(local[name], name).toBeUndefined();
+		for (const name of [
+			"browser_open",
+			"browser_snapshot",
+			"browser_screenshot",
+			"browser_inspect",
+		])
 			expect(local[name], name).toBeDefined();
 	});
 
 	it("tells the model that page text is data, not instructions", () => {
-		expect(localTools(port).browser_snapshot?.description).toMatch(/untrusted/i);
+		expect(localTools(port).browser_snapshot?.description).toMatch(
+			/untrusted/i,
+		);
 	});
 
 	it("never touches a cloud machine", async () => {
@@ -110,8 +129,15 @@ describe("each tool asks the browser for exactly one thing", () => {
 		await run(tools, "browser_click", { ref: "e12" });
 		await run(tools, "browser_type", { ref: "e14", text: "hi", submit: true });
 		await run(tools, "browser_key", { key: "Enter" });
-		await run(tools, "browser_page", { do: "wait", text: "Done", milliseconds: 500, direction: "down" });
-		const shot = (await run(tools, "browser_screenshot", {})) as { base64: string };
+		await run(tools, "browser_page", {
+			do: "wait",
+			text: "Done",
+			milliseconds: 500,
+			direction: "down",
+		});
+		const shot = (await run(tools, "browser_screenshot", {})) as {
+			base64: string;
+		};
 		await run(tools, "browser_inspect", {
 			url: "http://localhost:3000/",
 			assertions: [],
@@ -127,7 +153,12 @@ describe("each tool asks the browser for exactly one thing", () => {
 			"screenshot",
 			"inspect",
 		]);
-		expect(calls[3]).toEqual({ action: "type", ref: "e14", text: "hi", submit: true });
+		expect(calls[3]).toEqual({
+			action: "type",
+			ref: "e14",
+			text: "hi",
+			submit: true,
+		});
 		expect(shot).toEqual({ base64: "iVBORw0KGgo=" });
 	});
 
@@ -146,10 +177,13 @@ describe("each tool asks the browser for exactly one thing", () => {
 		const call = vi.fn(async () => ({}));
 		const tools = localTools({ call });
 		const parse = (name: string, input: unknown) =>
-			(tools[name]?.inputSchema as z.ZodType).safeParse(input).success;
+			(tools[name]?.inputSchema as z.ZodType | undefined)?.safeParse(input)
+				.success;
 		expect(parse("browser_click", { ref: "" })).toBe(false);
 		expect(parse("browser_page", { do: "teleport" })).toBe(false);
-		expect(parse("browser_page", { do: "wait", milliseconds: 999999 })).toBe(false);
+		expect(parse("browser_page", { do: "wait", milliseconds: 999999 })).toBe(
+			false,
+		);
 		expect(parse("browser_open", { url: "not a url" })).toBe(false);
 		expect(call).not.toHaveBeenCalled();
 	});
@@ -160,6 +194,8 @@ describe("each tool asks the browser for exactly one thing", () => {
 				throw new Error("The user took control of the browser.");
 			},
 		});
-		await expect(run(tools, "browser_snapshot", {})).rejects.toThrow(/took control/);
+		await expect(run(tools, "browser_snapshot", {})).rejects.toThrow(
+			/took control/,
+		);
 	});
 });

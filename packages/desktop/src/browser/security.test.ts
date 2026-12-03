@@ -59,10 +59,24 @@ describe("the browser page's isolation", () => {
 	});
 
 	it("never loads the app's own origin", () => {
-		expect(navigationBlockedAsApp("https://ytimesy.com/chat", "https://ytimesy.com")).toBe(true);
-		expect(navigationBlockedAsApp("http://localhost:3000/x", "http://localhost:3000")).toBe(true);
-		expect(navigationBlockedAsApp("https://ytimesy.com.evil.example/", "https://ytimesy.com")).toBe(false);
-		expect(navigationBlockedAsApp("https://example.com/", "https://ytimesy.com")).toBe(false);
+		expect(
+			navigationBlockedAsApp("https://ytimesy.com/chat", "https://ytimesy.com"),
+		).toBe(true);
+		expect(
+			navigationBlockedAsApp(
+				"http://localhost:3000/x",
+				"http://localhost:3000",
+			),
+		).toBe(true);
+		expect(
+			navigationBlockedAsApp(
+				"https://ytimesy.com.evil.example/",
+				"https://ytimesy.com",
+			),
+		).toBe(false);
+		expect(
+			navigationBlockedAsApp("https://example.com/", "https://ytimesy.com"),
+		).toBe(false);
 	});
 });
 
@@ -93,11 +107,15 @@ describe("each request of a page", () => {
 				"http://metadata.google.internal/",
 				"http://[fe80::1]/",
 			])
-				expect(verdict(url, { pageUrl }), `${pageUrl} -> ${url}`).toBe("cancel");
+				expect(verdict(url, { pageUrl }), `${pageUrl} -> ${url}`).toBe(
+					"cancel",
+				);
 	});
 
 	it("cancels a public name that resolves inside", () => {
-		expect(verdict("https://rebind.example.com/", { resolved: ["169.254.169.254"] })).toBe("cancel");
+		expect(
+			verdict("https://rebind.example.com/", { resolved: ["169.254.169.254"] }),
+		).toBe("cancel");
 		expect(
 			verdict("https://rebind.example.com/", {
 				resolved: ["93.184.216.34", "10.0.0.5"],
@@ -113,7 +131,9 @@ describe("each request of a page", () => {
 			"http://192.168.1.10/",
 			"http://10.0.0.5/admin",
 		])
-			expect(verdict(url, { pageUrl: "https://evil.example/" }), url).toBe("cancel");
+			expect(verdict(url, { pageUrl: "https://evil.example/" }), url).toBe(
+				"cancel",
+			);
 	});
 
 	it("lets a page on this computer use its own server and approved private hosts only", () => {
@@ -122,7 +142,10 @@ describe("each request of a page", () => {
 		expect(verdict("http://127.0.0.1:4000/", { pageUrl })).toBe("allow");
 		expect(verdict("http://192.168.1.10/", { pageUrl })).toBe("cancel");
 		expect(
-			verdict("http://192.168.1.10/", { pageUrl, approved: new Set(["192.168.1.10"]) }),
+			verdict("http://192.168.1.10/", {
+				pageUrl,
+				approved: new Set(["192.168.1.10"]),
+			}),
 		).toBe("allow");
 	});
 

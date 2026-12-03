@@ -27,7 +27,9 @@ const main = code(path.join(DESKTOP, "main.ts"));
 
 describe("the built-in browser's pages", () => {
 	it("are made only with the browser's own web preferences", () => {
-		const made = [...controller.matchAll(/new\s+WebContentsView\s*\(([\s\S]*?)\)\s*;/g)];
+		const made = [
+			...controller.matchAll(/new\s+WebContentsView\s*\(([\s\S]*?)\)\s*;/g),
+		];
 		expect(made.length).toBe(1);
 		expect(made[0]?.[1]).toMatch(/webPreferences:\s*browserWebPreferences\(\)/);
 		for (const file of files) {
@@ -59,19 +61,27 @@ describe("the built-in browser's pages", () => {
 				/setCertificateVerifyProc/,
 				/setPermissionCheckHandler\(\s*\(\)\s*=>\s*true/,
 			])
-				expect(code(file), `${path.basename(file)} ${loosened}`).not.toMatch(loosened);
+				expect(code(file), `${path.basename(file)} ${loosened}`).not.toMatch(
+					loosened,
+				);
 	});
 
 	it("run in their own session with permissions denied, downloads blocked and requests sorted", () => {
 		expect(controller).toMatch(/session\.fromPartition\(BROWSER_PARTITION\)/);
 		expect(controller).toMatch(/setPermissionRequestHandler/);
 		expect(controller).toMatch(/setPermissionCheckHandler/);
-		expect(controller).toMatch(/setDevicePermissionHandler\(\(\)\s*=>\s*false\)/);
-		expect(controller).toMatch(/"will-download",\s*\(event\)\s*=>\s*event\.preventDefault\(\)/);
+		expect(controller).toMatch(
+			/setDevicePermissionHandler\(\(\)\s*=>\s*false\)/,
+		);
+		expect(controller).toMatch(
+			/"will-download",\s*\(event\)\s*=>\s*event\.preventDefault\(\)/,
+		);
 		expect(controller).toMatch(/webRequest\.onBeforeRequest/);
 		expect(controller).toMatch(/requestVerdict\(/);
 		// A script's new window and every main-frame move go through the policy and load in the same view.
-		expect(controller).toMatch(/setWindowOpenHandler[\s\S]{0,120}action:\s*"deny"/);
+		expect(controller).toMatch(
+			/setWindowOpenHandler[\s\S]{0,120}action:\s*"deny"/,
+		);
 		expect(controller).toMatch(/"will-navigate"/);
 		expect(controller).toMatch(/"will-redirect"/);
 		expect(controller).toMatch(/devtools-opened/);
@@ -90,8 +100,14 @@ describe("the Browser panel's IPC", () => {
 	it("answers only the app's own page", () => {
 		const handlers = ipc.match(/ipcMain\.(handle|on)\(/g) ?? [];
 		// Every channel is registered through `send` (checks fromApp) or handle() that calls fromApp first.
-		expect(ipc).toMatch(/const send =[\s\S]*?ipcMain\.on\(channel,[\s\S]*?fromApp\(event\)/);
-		const direct = [...ipc.matchAll(/ipcMain\.handle\([^,]+,\s*async\s*\(event[^)]*\)\s*=>\s*\{\s*(\w+)\(/g)];
+		expect(ipc).toMatch(
+			/const send =[\s\S]*?ipcMain\.on\(channel,[\s\S]*?fromApp\(event\)/,
+		);
+		const direct = [
+			...ipc.matchAll(
+				/ipcMain\.handle\([^,]+,\s*async\s*\(event[^)]*\)\s*=>\s*\{\s*(\w+)\(/g,
+			),
+		];
 		expect(handlers.length).toBeGreaterThan(0);
 		expect(direct.length).toBe((ipc.match(/ipcMain\.handle\(/g) ?? []).length);
 		for (const match of direct) expect(match[1]).toBe("fromApp");

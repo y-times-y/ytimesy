@@ -10,14 +10,14 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import {
+	type DeviceRunnerState,
+	startDeviceRunner,
+} from "../../../../src/server/jobs/device-runner.ts";
+import {
 	type BrowserToMain,
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
-import {
-	type DeviceRunnerState,
-	startDeviceRunner,
-} from "../../../../src/server/jobs/device-runner.ts";
 
 export type RunnerWorkerData = {
 	readonly edgeUrl: string;

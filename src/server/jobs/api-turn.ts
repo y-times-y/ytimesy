@@ -204,7 +204,6 @@ import {
 	leanSurfaceToolNames,
 } from "../services/builder-shell-surface";
 import { canvasTools } from "../services/canvas-tool";
-import { LOCAL_BROWSER_TOOL_NAMES } from "../services/local-browser-tools";
 import { checkerPairGate } from "../services/checker-pair-gate";
 import {
 	type BoxToolIdentityStore,
@@ -264,6 +263,7 @@ import {
 import { reportInterruption } from "../services/interruption-monitoring";
 import { journaledToolOperation } from "../services/journaled-tool-operation";
 import { registerLiveTurn } from "../services/live-turn-abort";
+import { LOCAL_BROWSER_TOOL_NAMES } from "../services/local-browser-tools";
 import { cancellableMachines } from "../services/machine-call-signal";
 import { type MachineGitStep, machineGitStep } from "../services/machine-git";
 import {

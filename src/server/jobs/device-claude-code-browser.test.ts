@@ -56,7 +56,11 @@ function session(folder: string) {
 	return {
 		finalized,
 		value: {
-			turn: { id: "turn-1", session_id: "22222222-2222-4222-8222-222222222222", model_id: "sonnet" },
+			turn: {
+				id: "turn-1",
+				session_id: "22222222-2222-4222-8222-222222222222",
+				model_id: "sonnet",
+			},
 			history: async () => ({
 				items: [],
 				messages: [{ role: "user", content: "check the page" }],
@@ -103,7 +107,11 @@ describe("Claude Code's turn with the built-in browser", () => {
 			bin,
 			browser,
 			pollMs: 50,
-			env: { ...process.env, HOME: home, YTIMESY_STATE_DIR: path.join(home, "state") },
+			env: {
+				...process.env,
+				HOME: home,
+				YTIMESY_STATE_DIR: path.join(home, "state"),
+			},
 		});
 		expect(outcome).toBe("completed");
 		expect(started).toEqual({
@@ -117,7 +125,9 @@ describe("Claude Code's turn with the built-in browser", () => {
 		expect(JSON.stringify(fake.finalized[0])).toContain("prefixed tools");
 		// Its private config file is gone with the turn.
 		expect(
-			fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("ytimesy-browser-mcp-")),
+			fs
+				.readdirSync(os.tmpdir())
+				.filter((name) => name.startsWith("ytimesy-browser-mcp-")),
 		).toEqual([]);
 	}, 30_000);
 
@@ -133,7 +143,11 @@ describe("Claude Code's turn with the built-in browser", () => {
 			allowed: () => true,
 			bin,
 			pollMs: 50,
-			env: { ...process.env, HOME: home, YTIMESY_STATE_DIR: path.join(home, "state") },
+			env: {
+				...process.env,
+				HOME: home,
+				YTIMESY_STATE_DIR: path.join(home, "state"),
+			},
 		});
 		expect(JSON.stringify(fake.finalized[0])).toContain("no config");
 	}, 30_000);

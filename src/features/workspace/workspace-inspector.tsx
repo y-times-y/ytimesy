@@ -28,15 +28,10 @@ const IssuesInspector = lazy(() =>
 		default: module.IssuesInspector,
 	})),
 );
-// The built-in browser's tab (desktop app, chats on this computer): loads when it opens.
-const BrowserInspector = lazy(() =>
+// The built-in browser's tab (desktop app, chats on this computer): one lazy piece.
+const BrowserTab = lazy(() =>
 	import("./browser-inspector").then((module) => ({
-		default: module.BrowserInspector,
-	})),
-);
-const BrowserOpener = lazy(() =>
-	import("./browser-inspector").then((module) => ({
-		default: module.BrowserOpener,
+		default: module.BrowserTab,
 	})),
 );
 const panelLoading = (
@@ -107,7 +102,7 @@ const views = {
 		label: "Browser",
 		icon: VIEW_ICONS.browser,
 		title: "Browser",
-		description: "The agent's browser opens here.",
+		description: "",
 	},
 	canvas: {
 		label: "Canvas",
@@ -323,24 +318,22 @@ export function WorkspaceInspector({
 				</div>
 			</div>
 			{browserOffered && sessionId ? (
-				<Suspense fallback={null}>
-					<BrowserOpener
+				<Suspense fallback={activeView === "browser" ? panelLoading : null}>
+					<BrowserTab
+						key={sessionId}
 						chatId={sessionId}
+						shown={activeView === "browser"}
+						active={!collapsed}
 						onOpen={() => (onOpenView ?? onActiveViewChange)("browser")}
 					/>
 				</Suspense>
 			) : null}
 			{activeView === "overview" ? (
 				overview
-			) : activeView === "browser" && browserOffered && sessionId ? (
-				<Suspense fallback={panelLoading}>
-					<BrowserInspector
-						key={sessionId}
-						chatId={sessionId}
-						active={!collapsed}
-					/>
-				</Suspense>
-			) : activeView === "files" && onComputer && !local ? (
+			) : activeView === "browser" && browserOffered ? null : activeView ===
+					"files" &&
+				onComputer &&
+				!local ? (
 				<section className="files-inspector" aria-label="Files">
 					<p className="diff-preview-empty">
 						Open this chat in ytimesy on the computer it runs on to browse its

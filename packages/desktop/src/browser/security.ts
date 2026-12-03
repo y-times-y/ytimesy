@@ -7,9 +7,9 @@
  * lint and unit tests can pin them; electron-host.ts applies them.
  */
 import {
-	type HostClass,
 	classifyAddress,
 	classifyHost,
+	type HostClass,
 	strictest,
 } from "../../../../src/domain/browser-url-policy.ts";
 import { appOriginFrom } from "../navigation.ts";
