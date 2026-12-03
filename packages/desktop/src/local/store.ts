@@ -19,9 +19,14 @@ import {
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
 
+/**
+ * The OS keychain, through Electron's async safeStorage (the sync forms are
+ * deprecated in Electron 45). Values are unsealed once at open and held in
+ * memory; a write seals first, then saves.
+ */
 export type Cipher = {
-	encrypt(plain: string): string;
-	decrypt(sealed: string): string;
+	encrypt(plain: string): Promise<string>;
+	decrypt(sealed: string): Promise<string>;
 };
 
 type Saved = {
@@ -61,13 +66,42 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class LocalChatsStore {
 	private saved: Saved;
 	private readonly file: string;
+	/** The identity and keys, unsealed (memory only). A value the keychain cannot open is absent. */
+	private plain: {
+		identity: string | null;
+		keys: Partial<Record<LocalProvider, string>>;
+	} = { identity: null, keys: {} };
 
-	constructor(
+	private constructor(
 		directory: string,
 		private readonly cipher: Cipher,
 	) {
 		this.file = path.join(directory, "local-chats.json");
 		this.saved = this.read();
+	}
+
+	/** Reads the file and unseals what the keychain holds. */
+	static async open(directory: string, cipher: Cipher) {
+		const store = new LocalChatsStore(directory, cipher);
+		await store.unseal();
+		return store;
+	}
+
+	private async unseal() {
+		const device = this.saved.device;
+		if (device)
+			this.plain.identity = await this.cipher
+				.decrypt(device.identity)
+				.catch(() => null);
+		for (const provider of LOCAL_PROVIDERS) {
+			const sealed = this.saved.keys[provider];
+			if (!sealed) continue;
+			try {
+				this.plain.keys[provider] = await this.cipher.decrypt(sealed);
+			} catch {
+				// A key sealed by another keychain (a copied profile) is dropped.
+			}
+		}
 	}
 
 	private read(): Saved {
@@ -111,7 +145,7 @@ export class LocalChatsStore {
 		fs.renameSync(temporary, this.file);
 	}
 
-	pair(pairing: DevicePairing) {
+	async pair(pairing: DevicePairing) {
 		if (!UUID.test(pairing.deviceId)) throw new Error("Invalid device id.");
 		if (!/^ytdi1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(pairing.identity))
 			throw new Error("Invalid device identity.");
@@ -121,9 +155,11 @@ export class LocalChatsStore {
 			!["localhost", "127.0.0.1"].includes(edge.hostname)
 		)
 			throw new Error("The edge must be reached over https.");
+		const sealed = await this.cipher.encrypt(pairing.identity);
+		this.plain.identity = pairing.identity;
 		this.saved.device = {
 			deviceId: pairing.deviceId,
-			identity: this.cipher.encrypt(pairing.identity),
+			identity: sealed,
 			edgeUrl: edge.origin,
 			expiresAt: Number(pairing.expiresAt) || 0,
 		};
@@ -140,12 +176,14 @@ export class LocalChatsStore {
 	 */
 	unpair() {
 		delete this.saved.device;
+		this.plain.identity = null;
 		this.write();
 	}
 
 	/** The person's choice: unpaired, and not paired again until they turn it on. */
 	turnOff() {
 		delete this.saved.device;
+		this.plain.identity = null;
 		this.saved.turnedOff = true;
 		this.write();
 	}
@@ -162,20 +200,16 @@ export class LocalChatsStore {
 	/** The identity and edge for the runner; null when not paired or unreadable. */
 	device() {
 		const device = this.saved.device;
-		if (!device) return null;
-		try {
-			return {
-				deviceId: device.deviceId,
-				identity: this.cipher.decrypt(device.identity),
-				edgeUrl: device.edgeUrl,
-				expiresAt: device.expiresAt,
-			};
-		} catch {
-			return null;
-		}
+		if (!device || !this.plain.identity) return null;
+		return {
+			deviceId: device.deviceId,
+			identity: this.plain.identity,
+			edgeUrl: device.edgeUrl,
+			expiresAt: device.expiresAt,
+		};
 	}
 
-	setKey(provider: LocalProvider, key: string | null) {
+	async setKey(provider: LocalProvider, key: string | null) {
 		if (!isLocalProvider(provider)) throw new Error("Unknown provider.");
 		const trimmed = key?.trim();
 		// A plan's sign-in (tokens) is longer than any API key.
@@ -184,9 +218,12 @@ export class LocalChatsStore {
 			trimmed.length > (isLocalSignInProvider(provider) ? 32_000 : 500)
 		)
 			throw new Error("That key is too long.");
-		if (trimmed) this.saved.keys[provider] = this.cipher.encrypt(trimmed);
-		else {
+		if (trimmed) {
+			this.saved.keys[provider] = await this.cipher.encrypt(trimmed);
+			this.plain.keys[provider] = trimmed;
+		} else {
 			delete this.saved.keys[provider];
+			delete this.plain.keys[provider];
 			if (this.saved.planModels) delete this.saved.planModels[provider];
 		}
 		this.write();
@@ -213,17 +250,7 @@ export class LocalChatsStore {
 	}
 
 	keys(): Partial<Record<LocalProvider, string>> {
-		const keys: Partial<Record<LocalProvider, string>> = {};
-		for (const provider of LOCAL_PROVIDERS) {
-			const sealed = this.saved.keys[provider];
-			if (!sealed) continue;
-			try {
-				keys[provider] = this.cipher.decrypt(sealed);
-			} catch {
-				// A key sealed by another keychain (a copied profile) is dropped.
-			}
-		}
-		return keys;
+		return { ...this.plain.keys };
 	}
 
 	addFolder(folder: string) {

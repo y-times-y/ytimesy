@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { type Cipher, LocalChatsStore } from "./store.ts";
 
 const cipher: Cipher = {
-	encrypt: (plain) => `sealed:${Buffer.from(plain).toString("base64")}`,
-	decrypt: (sealed) =>
+	encrypt: async (plain) => `sealed:${Buffer.from(plain).toString("base64")}`,
+	decrypt: async (sealed) =>
 		Buffer.from(sealed.replace(/^sealed:/, ""), "base64").toString("utf8"),
 };
 const IDENTITY = "ytdi1.eyJ1IjoiYSJ9.c2lnbmF0dXJl";
@@ -18,15 +18,15 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-it("keeps the identity and keys sealed on disk and out of the page's state", () => {
-	const store = new LocalChatsStore(directory, cipher);
-	store.pair({
+it("keeps the identity and keys sealed on disk and out of the page's state", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	await store.pair({
 		deviceId: DEVICE,
 		identity: IDENTITY,
 		edgeUrl: "https://edge.ytimesy.com/box/v1",
 		expiresAt: 123,
 	});
-	store.setKey("anthropic", "  sk-ant-secret  ");
+	await store.setKey("anthropic", "  sk-ant-secret  ");
 	const raw = fs.readFileSync(path.join(directory, "local-chats.json"), "utf8");
 	expect(raw).not.toContain(IDENTITY);
 	expect(raw).not.toContain("sk-ant-secret");
@@ -44,7 +44,7 @@ it("keeps the identity and keys sealed on disk and out of the page's state", () 
 	});
 	expect(JSON.stringify(state)).not.toContain("sk-ant");
 	// A new process reads the same, unsealed only for the runner.
-	const reopened = new LocalChatsStore(directory, cipher);
+	const reopened = await LocalChatsStore.open(directory, cipher);
 	expect(reopened.device()).toEqual({
 		deviceId: DEVICE,
 		identity: IDENTITY,
@@ -52,32 +52,34 @@ it("keeps the identity and keys sealed on disk and out of the page's state", () 
 		expiresAt: 123,
 	});
 	expect(reopened.keys()).toEqual({ anthropic: "sk-ant-secret" });
-	reopened.setKey("anthropic", null);
+	await reopened.setKey("anthropic", null);
 	expect(reopened.keys()).toEqual({});
 	reopened.unpair();
 	expect(reopened.device()).toBeNull();
 });
 
-it("refuses a malformed pairing and a plain-http edge", () => {
-	const store = new LocalChatsStore(directory, cipher);
+it("refuses a malformed pairing and a plain-http edge", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
 	const pairing = {
 		deviceId: DEVICE,
 		identity: IDENTITY,
 		edgeUrl: "https://edge.ytimesy.com",
 		expiresAt: 1,
 	};
-	expect(() => store.pair({ ...pairing, deviceId: "x" })).toThrow();
-	expect(() => store.pair({ ...pairing, identity: "ytbi1.box.sig" })).toThrow();
-	expect(() =>
+	await expect(store.pair({ ...pairing, deviceId: "x" })).rejects.toThrow();
+	await expect(
+		store.pair({ ...pairing, identity: "ytbi1.box.sig" }),
+	).rejects.toThrow();
+	await expect(
 		store.pair({ ...pairing, edgeUrl: "http://edge.evil.test" }),
-	).toThrow(/https/);
-	expect(() =>
+	).rejects.toThrow(/https/);
+	await expect(
 		store.pair({ ...pairing, edgeUrl: "http://localhost:8787" }),
-	).not.toThrow();
+	).resolves.toBeUndefined();
 });
 
-it("allows only the folders picked here", () => {
-	const store = new LocalChatsStore(directory, cipher);
+it("allows only the folders picked here", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
 	const picked = store.addFolder(path.join(directory, "code", "app", "."));
 	expect(picked).toBe(path.join(directory, "code", "app"));
 	expect(store.allows(path.join(directory, "code", "app"))).toBe(true);
@@ -87,8 +89,8 @@ it("allows only the folders picked here", () => {
 	expect(store.allows(picked)).toBe(false);
 });
 
-it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on sign-out", () => {
-	const store = new LocalChatsStore(directory, cipher);
+it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on sign-out", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
 	const login = JSON.stringify({
 		auth_mode: "chatgpt",
 		tokens: {
@@ -97,7 +99,7 @@ it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on s
 			account_id: "x",
 		},
 	});
-	store.setKey("codex", login);
+	await store.setKey("codex", login);
 	store.setPlanModels("codex", [
 		{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
 		{ id: "", label: "dropped" },
@@ -112,14 +114,16 @@ it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on s
 	});
 	expect(JSON.stringify(state)).not.toContain("refresh_token");
 	// A pasted key stays short; a plan's login may be long.
-	expect(() => store.setKey("openai", "k".repeat(600))).toThrow("too long");
-	store.setKey("codex", null);
+	await expect(store.setKey("openai", "k".repeat(600))).rejects.toThrow(
+		"too long",
+	);
+	await store.setKey("codex", null);
 	expect(store.keys().codex).toBeUndefined();
 	expect(store.state({ status: "off", running: 0 }).planModels).toEqual({});
 });
 
-it("a saved connection that cannot be decrypted is not a connection", () => {
-	new LocalChatsStore(directory, cipher).pair({
+it("a saved connection that cannot be decrypted is not a connection", async () => {
+	await (await LocalChatsStore.open(directory, cipher)).pair({
 		deviceId: DEVICE,
 		identity: IDENTITY,
 		edgeUrl: "https://edge.ytimesy.com/box/v1",
@@ -128,11 +132,11 @@ it("a saved connection that cannot be decrypted is not a connection", () => {
 	// The same file under another keychain: the sealed identity cannot be read.
 	const other: Cipher = {
 		encrypt: cipher.encrypt,
-		decrypt: () => {
+		decrypt: async () => {
 			throw new Error("Cannot decrypt");
 		},
 	};
-	const state = new LocalChatsStore(directory, other).state({
+	const state = (await LocalChatsStore.open(directory, other)).state({
 		status: "off",
 		running: 0,
 	});

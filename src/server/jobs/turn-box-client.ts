@@ -1231,6 +1231,11 @@ export class TurnBoxTurnSession {
 		return this.itemsFromId ?? undefined;
 	}
 
+	/** How many saved messages precede the ones this box holds (0 until the history named it). */
+	get messagesFrom() {
+		return this.messagesOffset;
+	}
+
 	/** What this box last checkpointed (null before the first): the turn's history without a request. */
 	savedHistory() {
 		return this.saved;

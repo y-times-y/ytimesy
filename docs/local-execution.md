@@ -537,3 +537,49 @@ The desktop app itself:
 Not covered: the app's web pages still send `$pageview` (path only, project
 pages collapsed to `/projects`), web vitals and the client/OS/version fields to
 analytics for any chat.
+
+## Local store (phase 1)
+
+Behind `YTIMESY_LOCAL_FIRST` (`*` or a comma-separated list of user ids, read
+by the desktop app like `YTIMESY_LOCAL_DEVICES`; unset in production, set by
+`scripts/desktop-dev.ts`), the computer also writes every device chat's
+content to an encrypted store. Nothing the user sees changes: the server is
+still the source of truth, and with the flag off no store file is created.
+
+- Where: `<userData>/chats/<account>/chats.db` (SQLite through `node:sqlite`,
+  WAL), one per account (the user id inside the device identity), `keys.json`
+  beside it, `backups/` (daily `VACUUM INTO`, three kept). Code:
+  `packages/desktop/src/local/store-chats/`. The existing
+  `local-chats.json` keychain store is untouched except that it now uses the
+  async `safeStorage` forms.
+- Encryption is on: item, message, tool-journal, canvas and blob content is
+  sealed field by field (AES-256-GCM, a nonce per record, the record's column,
+  chat and position as additional data). Ids, states, timestamps, revisions,
+  kinds, sizes and a keyed content hash stay plain. The data key is wrapped by
+  the OS keychain and by a recovery key. First run shows the recovery key once
+  in a native dialog (copy, or save to a file), and the store stays off until
+  the person proves they saved it (the key is read back from the file or from
+  the clipboard after it was cleared). A reset keychain asks for the key
+  (paste or choose the file). Search over content is not in this phase (the
+  design's local index is phase 2 or later).
+- What is written: `LocalTurnSession` wraps the claimed turn's session. Every
+  call is forwarded to the server unchanged and also written locally first
+  (message receipt, progress, checkpoint, finalize; the last three commit with
+  `synchronous=FULL` and `fullfsync`). A failed local write never fails the
+  turn: one content-free warning, the chat is marked "local copy incomplete",
+  and the next checkpoint or finalize writes the whole turn again.
+  Tool calls are journaled in the store; after a crash an unanswered call is
+  closed as interrupted and never run again, and a turn left running by an
+  earlier launch is marked resumable.
+- Checking: `compareChat` (item count, ids, keyed content hashes, revision
+  order) in `parity.ts`. `YTIMESY_LOCAL_FIRST_VERIFY=1` (set in the dev runner)
+  reads the server's copy back after each checkpoint and records the result.
+  `scripts/local-store-check.ts` compares a store with the server's rows (a
+  development or rehearsal database only). Help > Diagnostics > Local store
+  check shows integrity, counts and OK or mismatch, never content.
+- Tests: `store-chats/*.test.ts` (store, keys, dialogs, parity), the `kill -9`
+  harness `crash.test.ts` (a child process killed at every write boundary, at
+  random, and with a cut WAL), and `device-turn-e2e.test.ts` with the store on
+  (`YTIMESY_TEST_LOCAL_FIRST=1` runs the whole file with it).
+- Not proven: Windows and Linux, power loss (only `kill -9`), and the signed
+  build's Keychain behaviour (development uses Chromium's mock keychain).

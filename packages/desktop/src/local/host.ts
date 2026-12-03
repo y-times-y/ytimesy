@@ -5,6 +5,8 @@
  * call must come from an app page; the page never gets a key or the identity
  * back, only LocalChatsState.
  */
+import crypto from "node:crypto";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
@@ -52,6 +54,7 @@ import { confirmPair, confirmPush } from "../confirm.ts";
 import {
 	devAddFolder,
 	devAutoConfirm,
+	devAutoRecoveryFile,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { listChatFiles, readChatFile } from "./chat-files.ts";
@@ -69,6 +72,17 @@ import type {
 	RunnerWorkerData,
 	RunnerWorkerMessage,
 } from "./runner-worker.ts";
+import { recoveryDialogs } from "./store-chats/dialogs.ts";
+import { nativeDialogSurface } from "./store-chats/native.ts";
+import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
+import {
+	accountIdFromIdentity,
+	localFirstEnabled,
+	openStoreKey,
+	type RecoveryDialogs,
+	storeDirectory,
+} from "./store-chats/setup.ts";
+import { ChatStore } from "./store-chats/store.ts";
 
 /**
  * How long a replaced runner may keep finishing its turns (it exits by itself
@@ -84,8 +98,20 @@ import { type Cipher, LocalChatsStore } from "./store.ts";
  * or a Linux keyring (libsecret, KWallet). Linux without one falls back to
  * Chromium's "basic_text" (a fixed key), no better than plain text.
  */
+let asyncKeychain: boolean | undefined;
+
+/**
+ * Looks the OS keychain up once (Electron's async safeStorage: the sync forms
+ * are deprecated). Called before `systemKeychain` is read.
+ */
+export async function prepareKeychain() {
+	if (asyncKeychain === undefined)
+		asyncKeychain = await safeStorage.isAsyncEncryptionAvailable();
+	return asyncKeychain;
+}
+
 export function systemKeychain() {
-	if (!safeStorage.isEncryptionAvailable()) return false;
+	if (!asyncKeychain) return false;
 	if (process.platform !== "linux") return true;
 	const backend = safeStorage.getSelectedStorageBackend();
 	return backend !== "basic_text" && backend !== "unknown";
@@ -94,18 +120,22 @@ export function systemKeychain() {
 /** The OS keychain (Keychain, DPAPI, libsecret); plain base64 only where none exists. */
 function keychainCipher(): Cipher {
 	return {
-		encrypt: (plain) =>
-			safeStorage.isEncryptionAvailable()
-				? `k:${safeStorage.encryptString(plain).toString("base64")}`
+		encrypt: async (plain) =>
+			(await prepareKeychain())
+				? `k:${(await safeStorage.encryptStringAsync(plain)).toString("base64")}`
 				: `p:${Buffer.from(plain, "utf8").toString("base64")}`,
-		decrypt: (sealed) =>
+		decrypt: async (sealed) =>
 			sealed.startsWith("k:")
-				? safeStorage.decryptString(Buffer.from(sealed.slice(2), "base64"))
+				? (
+						await safeStorage.decryptStringAsync(
+							Buffer.from(sealed.slice(2), "base64"),
+						)
+					).result
 				: Buffer.from(sealed.slice(2), "base64").toString("utf8"),
 	};
 }
 
-export function startLocalChats(input: {
+export async function startLocalChats(input: {
 	readonly userData: string;
 	readonly appOrigin: string;
 	readonly appVersion: string;
@@ -131,7 +161,97 @@ export function startLocalChats(input: {
 }) {
 	const env = input.env ?? process.env;
 	const onChange = input.onChange;
-	const store = new LocalChatsStore(input.userData, keychainCipher());
+	await prepareKeychain();
+	const store = await LocalChatsStore.open(input.userData, keychainCipher());
+	/** One id per launch of the app: a turn left running by another launch is an orphan (store-chats). */
+	const launchEpoch = crypto.randomUUID();
+	/**
+	 * The local chat store (phase 1, flag YTIMESY_LOCAL_FIRST): its data key,
+	 * once the account's key is open and the recovery key saved. The runner
+	 * starts without it meanwhile (chats never wait on a dialog) and restarts
+	 * with it when it is ready.
+	 */
+	let storeKey: { account: string; key: Buffer } | null = null;
+	const storeKeyTried = new Set<string>();
+	const storeDialogs = (): RecoveryDialogs => {
+		const auto = devAutoRecoveryFile({ packaged: app.isPackaged, env });
+		if (auto)
+			return {
+				showNewKey: async (key) => {
+					fs.writeFileSync(auto, key);
+					return true;
+				},
+				askRecoveryKey: async () => fs.readFileSync(auto, "utf8"),
+			};
+		return recoveryDialogs(nativeDialogSurface());
+	};
+	const keychainWrap = {
+		wrap: async (data: Buffer) =>
+			safeStorage.encryptStringAsync(data.toString("base64")),
+		unwrap: async (sealed: Buffer) =>
+			Buffer.from(
+				(await safeStorage.decryptStringAsync(sealed)).result,
+				"base64",
+			),
+	};
+	const localStoreFor = (
+		device: ReturnType<typeof store.device>,
+	): RunnerWorkerData["localStore"] => {
+		if (!device) return undefined;
+		const account = accountIdFromIdentity(device.identity);
+		if (!account || !localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account))
+			return undefined;
+		const directory = storeDirectory(input.userData, account);
+		if (storeKey?.account === account)
+			return {
+				directory,
+				keyHex: storeKey.key.toString("hex"),
+				epoch: launchEpoch,
+				verify: env.YTIMESY_LOCAL_FIRST_VERIFY === "1",
+			};
+		if (!storeKeyTried.has(account)) {
+			storeKeyTried.add(account);
+			void openStoreKey({
+				directory,
+				keychain: keychainWrap,
+				dialogs: storeDialogs(),
+			})
+				.then((key) => {
+					if (!key) return;
+					storeKey = { account, key };
+					if (worker) startRunner();
+				})
+				.catch(() => undefined);
+		}
+		return undefined;
+	};
+	/** Help > Diagnostics > Local store check: the store's health and parity results, counts only. */
+	const checkLocalStore = async () => {
+		const device = store.device();
+		const account = device ? accountIdFromIdentity(device.identity) : null;
+		if (!account || !localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account))
+			return "The local store is off.";
+		if (!storeKey || storeKey.account !== account)
+			return "The local store is not open yet.";
+		const directory = storeDirectory(input.userData, account);
+		const opened = storeKey;
+		let checked: ChatStore | null = null;
+		try {
+			checked = ChatStore.open(directory, opened.key, { passive: true });
+			const report = storeCheck(checked);
+			const text = describeStoreCheck(report);
+			fs.writeFileSync(
+				path.join(directory, "store-check.json"),
+				JSON.stringify({ at: new Date().toISOString(), ...report }),
+				{ mode: 0o600 },
+			);
+			return text;
+		} catch {
+			return "The local store could not be opened for the check.";
+		} finally {
+			checked?.close();
+		}
+	};
 	let worker: Worker | null = null;
 	/** Why this computer unpaired itself, shown until it is paired again. */
 	let unpairedNote: string | undefined;
@@ -283,6 +403,7 @@ export function startLocalChats(input: {
 			broadcast();
 			return;
 		}
+		const localStore = localStoreFor(device);
 		const data: RunnerWorkerData = {
 			edgeUrl: device.edgeUrl,
 			identity: device.identity,
@@ -293,6 +414,7 @@ export function startLocalChats(input: {
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
+			...(localStore ? { localStore } : {}),
 			...(localModelBaseUrl(env)
 				? { modelBaseUrl: localModelBaseUrl(env) }
 				: {}),
@@ -333,7 +455,9 @@ export function startLocalChats(input: {
 					isLocalSignInProvider(message.provider) &&
 					store.keys()[message.provider]
 				)
-					store.setKey(message.provider, message.login);
+					void store
+						.setKey(message.provider, message.login)
+						.catch(() => undefined);
 				return;
 			}
 			if (message.state.rejected && store.device()) {
@@ -415,7 +539,7 @@ export function startLocalChats(input: {
 			store.device() !== null && store.device()?.deviceId !== pairing.deviceId;
 		if (replacing && !(await confirmPair({ ...confirmWith(event), edge })))
 			throw new Error("Pairing was cancelled.");
-		store.pair(pairing);
+		await store.pair(pairing);
 		unpairedNote = undefined;
 		startRunner();
 		return state();
@@ -440,7 +564,7 @@ export function startLocalChats(input: {
 		startRunner();
 		return state();
 	});
-	handle(CHANNELS.localSetKey, (_event, value) => {
+	handle(CHANNELS.localSetKey, async (_event, value) => {
 		const { provider, key } = (value ?? {}) as {
 			provider?: unknown;
 			key?: unknown;
@@ -449,7 +573,7 @@ export function startLocalChats(input: {
 		// A plan's login is written by the app's own sign-in, never by a page.
 		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
 			throw new Error("Sign in to that plan from Settings › This computer.");
-		store.setKey(provider, typeof key === "string" ? key : null);
+		await store.setKey(provider, typeof key === "string" ? key : null);
 		updateRunner();
 		return state();
 	});
@@ -604,10 +728,9 @@ export function startLocalChats(input: {
 		try {
 			store.setPlanModels(
 				"codex",
-				await codexPlanModels(JSON.parse(login), (next) => {
-					store.setKey("codex", JSON.stringify(next));
-					return Promise.resolve();
-				}),
+				await codexPlanModels(JSON.parse(login), (next) =>
+					store.setKey("codex", JSON.stringify(next)),
+				),
 			);
 			// The web list offers the plan's catalog as it now reads.
 			if (worker) updateRunner();
@@ -644,7 +767,7 @@ export function startLocalChats(input: {
 				return;
 			}
 			if (result.status === "connected") {
-				store.setKey("codex", JSON.stringify(result.login));
+				await store.setKey("codex", JSON.stringify(result.login));
 				codexSignIn = undefined;
 				updateRunner();
 				await refreshCodexModels();
@@ -657,10 +780,10 @@ export function startLocalChats(input: {
 		);
 		return codexState();
 	});
-	handle(CHANNELS.localCodexSignOut, () => {
+	handle(CHANNELS.localCodexSignOut, async () => {
 		clearTimeout(codexPolling);
 		codexSignIn = undefined;
-		store.setKey("codex", null);
+		await store.setKey("codex", null);
 		updateRunner();
 		return codexState();
 	});
@@ -670,7 +793,7 @@ export function startLocalChats(input: {
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
 		const { source } = (value ?? {}) as { source?: unknown };
 		if (source === "codex-cli") {
-			store.setKey(
+			await store.setKey(
 				"codex",
 				JSON.stringify(
 					adoptCodexCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
@@ -679,7 +802,7 @@ export function startLocalChats(input: {
 			updateRunner();
 			await refreshCodexModels();
 		} else if (source === "xai-env") {
-			store.setKey("xai", adoptXaiEnvKey(env));
+			await store.setKey("xai", adoptXaiEnvKey(env));
 			updateRunner();
 		} else throw new Error("Unknown login.");
 		return state();
@@ -693,5 +816,5 @@ export function startLocalChats(input: {
 	});
 
 	startRunner();
-	return { stop: stopRunner, state };
+	return { stop: stopRunner, state, checkLocalStore };
 }
