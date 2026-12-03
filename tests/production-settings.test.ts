@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { retentionTouchParams } from "#/server/adapters/freestyle/workspace-retention";
 import {
 	assertEc2TrialUsersExist,
@@ -11,6 +11,7 @@ import {
 	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
+	appHostOnTunnel,
 } from "../scripts/production-settings";
 import {
 	PRODUCTION_TOOLS_IMAGE,
@@ -168,7 +169,7 @@ it("lets only the executor route its own Git proxy custom domain in production",
 	).toThrow("workers_dev off");
 });
 
-it("passes the committed production wrangler configs at go-live, and only then", () => {
+it("passes the committed production wrangler configs, and the web Worker declares no route (the app host is served by the AWS origin; its Worker domain is never re-attached by a deploy)", () => {
 	const check = (file: string, goLive: boolean) => () =>
 		assertProductionRoutes({
 			file,
@@ -179,8 +180,11 @@ it("passes the committed production wrangler configs at go-live, and only then",
 		});
 	for (const file of ["wrangler.web.jsonc", "wrangler.edge-executor.jsonc"])
 		expect(check(file, true)).not.toThrow();
-	// The web Worker's only public address is the app host: no deploy without go-live.
-	expect(check("wrangler.web.jsonc", false)).toThrow(/no routes until launch/);
+	// The web Worker has no route of its own: the app host is a CNAME to the
+	// origin tunnel, and a route here would make a deploy take the domain back.
+	const web = readFileSync("wrangler.web.jsonc", "utf8");
+	expect(web.slice(web.indexOf('"production"'))).not.toMatch(/"routes"\s*:/);
+	expect(check("wrangler.web.jsonc", false)).not.toThrow();
 });
 
 it("refuses a production deploy without the PR repair webhook secret", () => {
@@ -362,5 +366,38 @@ it("sizes EC2 placement for packed hosts: many workspaces per host and a daily c
 	).toMatchObject({
 		YTIMESY_EC2_SLOTS_PER_HOST: "60",
 		YTIMESY_EC2_DAILY_BUDGET_USD: "120",
+	});
+});
+
+describe("appHostOnTunnel (the app host is served by the AWS origin)", () => {
+	const tunnel = "bcc4b6eb-7922-420f-b459-40e3bd2fb4a5.cfargotunnel.com";
+	it("is true only for a CNAME on the host that points at a Cloudflare tunnel", () => {
+		expect(
+			appHostOnTunnel(
+				[{ type: "CNAME", name: "ytimesy.com", content: tunnel }],
+				"ytimesy.com",
+			),
+		).toBe(true);
+		// The Worker's custom domain leaves a proxied AAAA (100::): not the origin.
+		expect(
+			appHostOnTunnel(
+				[{ type: "AAAA", name: "ytimesy.com", content: "100::" }],
+				"ytimesy.com",
+			),
+		).toBe(false);
+		// A tunnel on another name, or a CNAME elsewhere, does not count.
+		expect(
+			appHostOnTunnel(
+				[{ type: "CNAME", name: "origin.ytimesy.com", content: tunnel }],
+				"ytimesy.com",
+			),
+		).toBe(false);
+		expect(
+			appHostOnTunnel(
+				[{ type: "CNAME", name: "ytimesy.com", content: "example.net" }],
+				"ytimesy.com",
+			),
+		).toBe(false);
+		expect(appHostOnTunnel([], "ytimesy.com")).toBe(false);
 	});
 });
