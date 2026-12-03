@@ -33,6 +33,19 @@ test("an app hostname goes to the web server only (the edge routes stay on the o
 	]);
 });
 
+test("the app host ytimesy.com is an ingress-only name: the tunnel serves it, but the stack never creates its DNS record", async () => {
+	const { ORIGIN_APP_HOSTNAMES, ORIGIN_APP_INGRESS_ONLY } = await import("./origin-fleet.ts");
+	assert.deepEqual([...ORIGIN_APP_INGRESS_ONLY], ["ytimesy.com"]);
+	// DNS records are made only for the rehearsal names; ytimesy.com is moved by hand (docs/aws-origin-runbook.md, cutover step 5).
+	assert.ok(!ORIGIN_APP_HOSTNAMES.includes("ytimesy.com" as never));
+	const rules = originIngress(ORIGIN.hostname, [...ORIGIN_APP_HOSTNAMES, ...ORIGIN_APP_INGRESS_ONLY]);
+	const hosts = rules.flatMap((rule) => ("hostname" in rule ? [rule.hostname] : []));
+	assert.ok(hosts.includes("ytimesy.com"));
+	assert.ok(hosts.includes("app-test.ytimesy.com"));
+	// The last rule is still the catch-all 404.
+	assert.deepEqual(rules.at(-1), { service: "http_status:404" });
+});
+
 test("every parameter is under one prefix, and the release pointer is separate from the settings", () => {
 	for (const name of Object.values(ORIGIN_PARAMETERS)) assert.ok(name.startsWith(`${ORIGIN.ssmPrefix}/`), name);
 	assert.equal(ORIGIN_PARAMETERS.envPrefix, `${ORIGIN.ssmPrefix}/env/`);
