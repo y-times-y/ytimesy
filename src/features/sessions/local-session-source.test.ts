@@ -6,7 +6,7 @@ import type {
 	LocalChatSince,
 } from "#/domain/local-chat-reads";
 import { SESSION_VIEW_FIELD_KEYS } from "#/domain/session-delta";
-import type { SessionItem } from "#/domain/session-item";
+import type { SessionItem, UserMessageItem } from "#/domain/session-item";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
 	createLocalSessionSource,
@@ -53,6 +53,8 @@ function setup(
 		page?: LocalChatPage | (() => Promise<LocalChatPage>);
 		since?: LocalChatSince;
 		serverDown?: boolean;
+		/** What the computer keeps waiting behind a running turn. */
+		queued?: UserMessageItem[];
 	} = {},
 ) {
 	let clock = 0;
@@ -95,6 +97,9 @@ function setup(
 		blob: vi.fn(async () => null),
 		rememberView: vi.fn(async () => undefined),
 		send: vi.fn(async () => ({ started: false as const, reason: "off" })),
+		queued: vi.fn(
+			async (): Promise<readonly UserMessageItem[]> => options.queued ?? [],
+		),
 	} satisfies LocalChatsReadBridge;
 	const down = () => Promise.reject(new Error("offline"));
 	const server = {
@@ -147,6 +152,39 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(server.delta).not.toHaveBeenCalled();
 		expect(server.queued).not.toHaveBeenCalled();
 		expect(bridge.page).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the messages the computer holds behind a running turn, with the server out of reach", async () => {
+		const waiting = {
+			kind: "userMessage",
+			id: "q1",
+			text: "later",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const running = {
+			local: true as const,
+			chatId: CHAT,
+			items: [user("u1"), reply("a1")],
+			hasOlderItems: false,
+			pageFound: true,
+			token: { rev: 4, count: 2 },
+			turnStatus: "running" as const,
+			fields: FIELDS,
+		};
+		const { source } = setup({
+			serverDown: true,
+			queued: [waiting],
+			page: running,
+		});
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(read.mode).toBe("full");
+		if (read.mode !== "full") return;
+		expect(read.view.items.map((item) => item.id)).toEqual([
+			"u1",
+			"a1",
+			"q1",
+		]);
+		expect(read.queuedCount).toBe(1);
 	});
 
 	it("reads a chat the store does not hold, or holds only in part, from the server", async () => {

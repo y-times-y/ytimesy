@@ -309,6 +309,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				userId: options.userId,
 				lastRoute: (chatId) => routes.get(chatId),
 				portCache,
+				outgoing: store,
+				chatState: (chatId) => store.sendState(chatId)?.state ?? null,
 				store: {
 					chat: (chatId) => store.sendState(chatId),
 					messages: (chatId) => {

@@ -322,6 +322,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					...(request.variant ? { variant: request.variant } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
+					...(request.attachments ? { attachments: request.attachments } : {}),
 				})
 				.then(reply, () => reply({ started: false, reason: "off" }));
 			return;

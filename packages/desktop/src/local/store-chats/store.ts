@@ -26,6 +26,10 @@ import {
 	type SessionItem,
 	sessionTitleFromText,
 } from "../../../../../src/domain/session-item.ts";
+import type {
+	OutboxEntry,
+	QueuedSend,
+} from "../../../../../src/domain/local-outgoing.ts";
 import { Sealer } from "./crypto.ts";
 
 /** Forward-only. Each runs in one transaction, after a backup copy of an existing database. */
@@ -117,6 +121,27 @@ create table parity (
 alter table chat add column from_start integer not null default 0;
 alter table chat add column title blob;
 alter table chat add column meta blob;
+`,
+	},
+	{
+		// Sends the computer took that the server does not hold yet. outbox: the
+		// turn runs here, its registration is unanswered. queue: waits for the
+		// chat to be idle, in order (seq). Bodies are sealed (they hold the text).
+		version: 3,
+		sql: `
+create table outbox (
+  turn_id text primary key,
+  chat_id text not null,
+  created_at integer not null,
+  body blob not null
+);
+create table queue (
+  message_id text primary key,
+  chat_id text not null,
+  seq integer not null,
+  body blob not null
+);
+create index queue_by_chat on queue(chat_id, seq);
 `,
 	},
 ];
@@ -933,6 +958,92 @@ export class ChatStore {
 				this.sealer.seal(JSON.stringify(next), `chat-meta|${chatId}`),
 				chatId,
 			);
+		});
+	}
+
+	// ---- sends the server does not hold yet -----------------------------------------
+
+	/** Keeps a started send whose registration is unanswered (replaces the same turn). Durable. */
+	outboxPut(entry: OutboxEntry) {
+		this.write("outbox-put", true, () => {
+			this.prepare(
+				"insert into outbox(turn_id, chat_id, created_at, body) values(?,?,?,?) on conflict(turn_id) do update set body=excluded.body",
+			).run(
+				entry.turnId,
+				entry.chatId,
+				this.now(),
+				this.sealer.seal(JSON.stringify(entry), `outbox|${entry.turnId}`),
+			);
+		});
+	}
+
+	outboxRemove(turnId: string) {
+		this.write("outbox-remove", true, () => {
+			this.prepare("delete from outbox where turn_id=?").run(turnId);
+		});
+	}
+
+	/** Every unregistered send, oldest first. */
+	outboxList(): OutboxEntry[] {
+		const rows = this.prepare(
+			"select turn_id, body from outbox order by created_at, rowid",
+		).all() as { turn_id: string; body: Uint8Array }[];
+		return rows.map(
+			(row) =>
+				JSON.parse(
+					this.sealer.open(row.body, `outbox|${row.turn_id}`),
+				) as OutboxEntry,
+		);
+	}
+
+	/** Adds a message to the chat's queue, last (a message already queued keeps its place). Durable. */
+	queuePut(entry: QueuedSend) {
+		this.write("queue-put", true, () => {
+			if (
+				this.prepare("select 1 from queue where message_id=?").get(
+					entry.messageId,
+				)
+			)
+				return;
+			const next = this.prepare(
+				"select coalesce(max(seq),0)+1 n from queue where chat_id=?",
+			).get(entry.chatId) as { n: number };
+			this.prepare(
+				"insert into queue(message_id, chat_id, seq, body) values(?,?,?,?)",
+			).run(
+				entry.messageId,
+				entry.chatId,
+				Number(next.n),
+				this.sealer.seal(JSON.stringify(entry), `queue|${entry.messageId}`),
+			);
+		});
+	}
+
+	/** A chat's waiting messages, first to send first. */
+	queueList(chatId: string): QueuedSend[] {
+		const rows = this.prepare(
+			"select message_id, body from queue where chat_id=? order by seq",
+		).all(chatId) as { message_id: string; body: Uint8Array }[];
+		return rows.map(
+			(row) =>
+				JSON.parse(
+					this.sealer.open(row.body, `queue|${row.message_id}`),
+				) as QueuedSend,
+		);
+	}
+
+	/** The chats that have a message waiting. */
+	queueChats(): string[] {
+		return (
+			this.prepare("select distinct chat_id from queue").all() as {
+				chat_id: string;
+			}[]
+		).map((row) => row.chat_id);
+	}
+
+	queueRemove(messageId: string) {
+		this.write("queue-remove", true, () => {
+			this.prepare("delete from queue where message_id=?").run(messageId);
 		});
 	}
 

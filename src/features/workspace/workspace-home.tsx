@@ -3699,6 +3699,7 @@ export function WorkspaceHome({
 				modelId: resolvedModel,
 				messageId: pending.messageId,
 				variant: pending.variant,
+				attachments: pending.attachments,
 				serverOnly: serverOnlySendReason(pending),
 				viaServer: () =>
 					withinTimeout(

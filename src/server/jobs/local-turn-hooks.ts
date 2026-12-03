@@ -1,3 +1,4 @@
+import type { OutgoingStore } from "../../domain/local-outgoing";
 import type { CommandJournal } from "../adapters/agent-task-command-receipts";
 import type { LocalRoute, LocalSendStore, PortCacheLike } from "./local-send";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -20,6 +21,10 @@ export type LocalTurnHooks = {
 	send?: {
 		readonly userId: string;
 		readonly store: LocalSendStore;
+		/** The sealed outbox and queue (and the blobs of queued attachments) in the same store. */
+		readonly outgoing: OutgoingStore;
+		/** A chat's state, for the queue: whether a turn runs in it. */
+		readonly chatState: (chatId: string) => string | null;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 	};

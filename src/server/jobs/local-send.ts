@@ -1,12 +1,25 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { ModelMessage } from "ai";
 import { isEnvironmentSetupPrompt } from "../../domain/environment-setup";
+import type { OutboxEntry } from "../../domain/local-outgoing";
 import {
 	type LocalProvider,
 	localRevision,
 	parseLocalRouteId,
 } from "../../domain/local-route";
+import {
+	AGENT_ATTACHMENT_DIRECTORY,
+	declaredMediaType,
+	type IncomingAttachment,
+	incomingAttachments,
+	type MessageAttachment,
+	safeAttachmentName,
+	withAttachmentNote,
+} from "../../domain/message-attachment";
 import { findPastedSecrets } from "../../domain/pasted-secrets";
+import { isPastedText, pastedTextFields } from "../../domain/pasted-text";
 import { queuedUserItem, type SessionItem } from "../../domain/session-item";
 import type {
 	DeviceStartRefusal,
@@ -60,7 +73,11 @@ export type LocalSendDeclined =
 	| "no-local-copy"
 	| "incomplete-copy"
 	| "turn-running"
-	| "route-changed";
+	| "route-changed"
+	/** Attached files over the limits the server also holds. */
+	| "attachments-invalid"
+	/** The files could not be written on this computer. */
+	| "attachments-unwritable";
 
 export type LocalSendRequest = {
 	readonly chatId: string;
@@ -72,6 +89,11 @@ export type LocalSendRequest = {
 	readonly clientTurnId: string;
 	/** The message's id (its transcript item and idempotency key); made here when absent. */
 	readonly messageId?: string;
+	/**
+	 * Files attached to the message, as the composer encodes them. They become
+	 * files on this computer; the server's registration carries the text only.
+	 */
+	readonly attachments?: readonly IncomingAttachment[];
 };
 
 export type LocalSendResult =
@@ -111,9 +133,32 @@ export type LocalSendRefusal = {
 	readonly message: string;
 };
 
+/** What the outbox needs from the store. */
+export type LocalOutbox = {
+	outboxPut(entry: OutboxEntry): void;
+	outboxRemove(turnId: string): void;
+	outboxList(): OutboxEntry[];
+};
+
+/** How long a repeated registration waits at most (it backs off from `retryMs` to this). */
+export const OUTBOX_RETRY_MAX_MS = 30_000;
+
 export type LocalSendDeps = {
 	readonly client: Pick<DeviceEdgeClient, "startSend" | "startedSession">;
 	readonly store: LocalSendStore;
+	/**
+	 * Present: a send whose registration cannot reach the server is KEPT (the
+	 * turn runs on, the message and turn are in the sealed outbox) and
+	 * registered when the server returns, however long that takes. Absent: the
+	 * send is cancelled after `grantWaitMs`.
+	 */
+	readonly outbox?: LocalOutbox;
+	/** Where attached files are written (default: the agent's attachment directory). */
+	readonly attachmentDirectory?: string;
+	/** The started turn has ended (its run settled): the queue starts the chat's next message. */
+	readonly ended?: (chatId: string, turnId: string) => void;
+	/** The registration's longest wait between two tries (default 30 s). */
+	readonly retryMaxMs?: number;
 	readonly userId: string;
 	/** Runs the started session (runDeviceTurn): resolves when the turn ends. */
 	readonly run: (session: TurnBoxTurnSession) => Promise<unknown>;
@@ -202,9 +247,12 @@ export function createPortCache(now: () => number = Date.now) {
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-/** Whether this send can start on the computer now: the local copy is whole and the server's own build is reproducible from it. */
-function declined(
-	deps: LocalSendDeps,
+/**
+ * What in the request itself the computer cannot do the way the server does
+ * (not the chat's state): the page sends such a message the server's way, even
+ * behind a running turn.
+ */
+export function contentDecline(
 	request: LocalSendRequest,
 ): LocalSendDeclined | null {
 	const route = parseLocalRouteId(request.modelId);
@@ -217,6 +265,23 @@ function declined(
 	// has its own start.
 	if (findPastedSecrets(text).length) return "pasted-secrets";
 	if (isEnvironmentSetupPrompt(text)) return "setup-prompt";
+	if (
+		request.attachments?.length &&
+		!incomingAttachments.safeParse(request.attachments).success
+	)
+		return "attachments-invalid";
+	return null;
+}
+
+/** Whether this send can start on the computer now: the local copy is whole and the server's own build is reproducible from it. */
+function declined(
+	deps: LocalSendDeps,
+	request: LocalSendRequest,
+): LocalSendDeclined | null {
+	const content = contentDecline(request);
+	if (content) return content;
+	const route = parseLocalRouteId(request.modelId);
+	if (!route) return "not-a-local-route";
 	const chat = deps.store.chat(request.chatId);
 	if (!chat) return "no-local-copy";
 	if (chat.incomplete) return "incomplete-copy";
@@ -262,6 +327,31 @@ function identityFor(
 	};
 }
 
+/** The files of a send, written on this computer; the message's own record of them (no bytes). */
+function materializeAttachments(
+	files: readonly IncomingAttachment[],
+	directory: string,
+	randomId: () => string,
+): MessageAttachment[] {
+	return files.map((file) => {
+		const id = randomId();
+		const name = safeAttachmentName(file.name);
+		const bytes = Buffer.from(file.base64, "base64");
+		const folder = path.join(directory, id);
+		fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+		fs.writeFileSync(path.join(folder, name), bytes, { mode: 0o600 });
+		return {
+			id,
+			name,
+			mediaType: declaredMediaType(file.mediaType),
+			size: bytes.byteLength,
+			...(isPastedText({ name, mediaType: file.mediaType })
+				? pastedTextFields(bytes.toString("utf8"))
+				: {}),
+		};
+	});
+}
+
 export async function startLocalSend(
 	deps: LocalSendDeps,
 	request: LocalSendRequest,
@@ -272,7 +362,19 @@ export async function startLocalSend(
 	const messageId = request.messageId ?? (deps.randomId ?? randomUUID)();
 	const leaseId = (deps.randomId ?? randomUUID)();
 	const startedAt = now();
-	const item = queuedUserItem(request.text, messageId);
+	let attachments: MessageAttachment[] | undefined;
+	if (request.attachments?.length) {
+		try {
+			attachments = materializeAttachments(
+				request.attachments,
+				deps.attachmentDirectory ?? AGENT_ATTACHMENT_DIRECTORY,
+				deps.randomId ?? randomUUID,
+			);
+		} catch {
+			return { started: false, reason: "attachments-unwritable" };
+		}
+	}
+	const item = queuedUserItem(request.text, messageId, undefined, attachments);
 	if (!item) return { started: false, reason: "empty" };
 	// The computer's start time is the message's (the server keeps it).
 	const userItem = {
@@ -282,15 +384,44 @@ export async function startLocalSend(
 	const previous = (deps.store.messages(request.chatId) ??
 		[]) as ModelMessage[];
 	// What the server's own send builds: the saved history, then the request
-	// (nextTurnMessages, without attachments: a send with files goes the server's way).
+	// (nextTurnMessages: the text with the note that names the attached files).
 	const messages: ModelMessage[] = [
 		...previous,
-		{ role: "user", content: item.text },
+		{ role: "user", content: withAttachmentNote(item.text, attachments) },
 	];
 	const identity = identityFor(deps, request, leaseId);
 	const session = deps.client.startedSession(identity);
 	session.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
 	session.portCache = deps.portCache?.(request.chatId, true) ?? null;
+
+	// The send is kept (sealed) until the server answers it: the turn runs on
+	// while the server is out of reach, and a restart still registers it.
+	let kept = false;
+	if (deps.outbox) {
+		try {
+			deps.outbox.outboxPut({
+				chatId: request.chatId,
+				turnId: request.clientTurnId,
+				leaseId,
+				messageId,
+				startedAt,
+				text: request.text,
+				modelId: request.modelId,
+				...(request.variant ? { variant: request.variant } : {}),
+			});
+			kept = true;
+		} catch {
+			// Without the keep the send takes the bound below.
+		}
+	}
+	const forget = () => {
+		if (!kept) return;
+		try {
+			deps.outbox?.outboxRemove(request.clientTurnId);
+		} catch {
+			// The next resume finds the entry registered (the turn id makes it harmless).
+		}
+	};
 
 	const wait = deps.wait ?? sleep;
 	let ended = false;
@@ -300,6 +431,7 @@ export async function startLocalSend(
 	);
 	void running.then(() => {
 		ended = true;
+		deps.ended?.(request.chatId, request.clientTurnId);
 	});
 	/**
 	 * The server will not have this turn: stop the local one, wait until it has
@@ -315,15 +447,22 @@ export async function startLocalSend(
 		} catch {
 			// The copy stays; the next full write of the chat replaces it.
 		}
+		forget();
 		deps.refused(refusal);
 	};
 
 	const deadline = now() + (deps.grantWaitMs ?? LOCAL_START_GRANT_WAIT_MS);
 	const retry = deps.retryMs ?? LOCAL_START_RETRY_MS;
-	/** Registers the send; repeats while the server cannot be reached, up to the bound. */
+	const retryMax = deps.retryMaxMs ?? OUTBOX_RETRY_MAX_MS;
+	/**
+	 * Registers the send. Repeats while the server cannot be reached: up to the
+	 * bound without an outbox; with one, for as long as it takes (backing off).
+	 */
 	const register = async () => {
+		let pause = retry;
 		for (;;) {
-			if (ended) return;
+			// A turn that ended before the server answered still registers when it is kept.
+			if (ended && !kept) return;
 			try {
 				const answer = await deps.client.startSend({
 					chatId: request.chatId,
@@ -344,6 +483,7 @@ export async function startLocalSend(
 					});
 				}
 				session.grantArrived(answer.grant);
+				forget();
 				deps.granted?.({
 					chatId: request.chatId,
 					turnId: request.clientTurnId,
@@ -360,7 +500,7 @@ export async function startLocalSend(
 						message: error.message,
 					});
 				}
-				if (now() + retry >= deadline) {
+				if (!kept && now() + retry >= deadline) {
 					return finish({
 						chatId: request.chatId,
 						turnId: request.clientTurnId,
@@ -368,12 +508,72 @@ export async function startLocalSend(
 						message: "ytimesy could not be reached. The message was not sent.",
 					});
 				}
-				await wait(retry);
+				await wait(pause);
+				if (kept) pause = Math.min(pause * 2, retryMax);
 			}
 		}
 	};
 	void register();
 	return { started: true, turnId: request.clientTurnId, messageId };
+}
+
+/**
+ * A restart's look at the outbox: every unregistered send whose turn this
+ * process does not run (`live`) is registered now. An answer that the server
+ * holds it clears the entry (the turn is running there under a lease nobody
+ * renews, so the server's requeue gives the same turn back to this computer,
+ * which writes it again from the same message id); a refusal rolls the local
+ * copy back and says why; an unreachable server leaves the entry for the next
+ * pass. Safe to repeat: the turn id makes a second registration harmless.
+ */
+export async function resumeOutbox(deps: {
+	readonly client: Pick<DeviceEdgeClient, "startSend">;
+	readonly store: Pick<LocalSendStore, "discardTurn">;
+	readonly outbox: LocalOutbox;
+	readonly live: ReadonlySet<string>;
+	readonly refused: (refusal: LocalSendRefusal) => void;
+}) {
+	let registered = 0;
+	let refused = 0;
+	let waiting = 0;
+	for (const entry of deps.outbox.outboxList()) {
+		if (deps.live.has(entry.turnId)) continue;
+		let answer: Awaited<ReturnType<typeof deps.client.startSend>>;
+		try {
+			answer = await deps.client.startSend({
+				chatId: entry.chatId,
+				turnId: entry.turnId,
+				leaseId: entry.leaseId,
+				startedAt: entry.startedAt,
+				messageId: entry.messageId,
+				text: entry.text,
+				modelId: entry.modelId,
+				...(entry.variant ? { variant: entry.variant } : {}),
+			});
+		} catch {
+			waiting++;
+			continue;
+		}
+		if (answer.ok) {
+			deps.outbox.outboxRemove(entry.turnId);
+			registered++;
+			continue;
+		}
+		try {
+			deps.store.discardTurn(entry.chatId, entry.turnId);
+		} catch {
+			// The copy stays; the next full write of the chat replaces it.
+		}
+		deps.outbox.outboxRemove(entry.turnId);
+		refused++;
+		deps.refused({
+			chatId: entry.chatId,
+			turnId: entry.turnId,
+			code: answer.code,
+			message: answer.message,
+		});
+	}
+	return { registered, refused, waiting };
 }
 
 export type { DeviceStartRefusal };
