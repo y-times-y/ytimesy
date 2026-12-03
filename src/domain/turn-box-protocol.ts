@@ -40,21 +40,7 @@ export const TURN_BOX_PATHS = {
 	 */
 	deviceClaim: `${TURN_BOX_API_PREFIX}/device/claim`,
 	deviceRegister: `${TURN_BOX_API_PREFIX}/device/register`,
-	/**
-	 * Held until a turn is queued for this device (or the wait ends): the
-	 * server's push to a computer that only dials out. It claims nothing; the
-	 * answer only tells the computer to claim now (`deviceClaim`, unchanged).
-	 */
-	deviceWait: `${TURN_BOX_API_PREFIX}/device/wait`,
 } as const;
-
-export const deviceWaitRequest = z.object({
-	waitMs: z.number().int().min(0).max(25_000).optional(),
-});
-/** How often a held device wait looks at the device's queue. */
-export const TURN_BOX_DEVICE_RECHECK_MS = 1_000;
-/** The longest a computer asks the edge to hold an empty wait. */
-export const TURN_BOX_DEVICE_WAIT_MS = 20_000;
 
 export const deviceRegisterRequest = z.object({
 	name: z.string().min(1).max(120).optional(),
@@ -63,6 +49,11 @@ export const deviceRegisterRequest = z.object({
 	running: z.number().int().min(0).max(64).default(0),
 	/** What this computer offers (local-capabilities.ts): ids and folder paths, never a key. */
 	capabilities: deviceCapabilitiesSchema.optional(),
+	/** The computer's sealing public key (base64url, 32 bytes): where the transit queue seals to. */
+	publicKey: z
+		.string()
+		.regex(/^[A-Za-z0-9_-]{43}$/)
+		.optional(),
 });
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
