@@ -515,7 +515,7 @@ run)` builds on **[V `device-runner.ts`]**, the harness loop does not change.
 | `deviceProjectSecrets`, `deviceSaveSecret` | **Stay**: project and account secrets are account data the user stored on purpose, not chat content |
 | `deviceModels`, `devicePlacement`, `deviceAdopted` | Stay (no content; `devicePlacement` stops returning `folder`) |
 | `deviceRefusedPush`, `deviceMarkPushRequested`, `pushNotices` | Stay (repo and branch are what a push request is); the branch name is content-ish: use the opaque `ytimesy/local-<8>` branch only [V `localChatBranch`] |
-| `analytics` | Stay with an allow-list (`src/domain/local-chat-analytics.ts` **[V]** already parses events through a schema that drops other properties) |
+| `analytics` | Stay with an allow-list (`src/domain/local-chat-analytics.test.ts` **[V]** pins a schema that drops other properties; the schema module itself was not located) |
 | `userHubNote`, `crewWaiting` | Stay, content-free (topics; waiting state) |
 | `modelConnection`, `codexAuth`, `codexSelection`, `subscriptionAccount`, `harnessVariant`, `pluginSkill*`, `projectYMode`, `importedSessions`, `mcpListing`, `mcpCall` | Unchanged; they do not carry chat text |
 
