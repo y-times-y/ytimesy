@@ -204,6 +204,7 @@ describe("the store", () => {
 			{ version: 1 },
 			{ version: 2 },
 			{ version: 3 },
+			{ version: 4 },
 		]);
 		raw.close();
 	});
@@ -622,5 +623,76 @@ describe("the key and the recovery key", () => {
 			created.recoveryKeyText,
 		);
 		expect(key.equals(created.dataKey)).toBe(true);
+	});
+});
+
+describe("the outgoing sends (outbox and queue)", () => {
+	const entry = (turnId: string, text = "SECRET-OUTBOX-TEXT") => ({
+		chatId: "c1",
+		turnId,
+		leaseId: "lease",
+		messageId: `m-${turnId}`,
+		startedAt: 1000,
+		text,
+		modelId: "local/anthropic/x",
+	});
+
+	it("keeps unregistered sends across a reopen, sealed, and forgets one when removed", () => {
+		const store = ChatStore.open(dir, KEY);
+		store.outboxPut(entry("t1"));
+		store.outboxPut(entry("t2", "second"));
+		store.outboxPut(entry("t1", "replaced"));
+		store.close();
+		const again = ChatStore.open(dir, KEY);
+		expect(again.outboxList().map((e) => [e.turnId, e.text])).toEqual([
+			["t1", "replaced"],
+			["t2", "second"],
+		]);
+		again.outboxRemove("t1");
+		expect(again.outboxList().map((e) => e.turnId)).toEqual(["t2"]);
+		again.close();
+		const bytes = fs.readFileSync(path.join(dir, "chats.db")).toString("latin1");
+		expect(bytes).not.toContain("SECRET-OUTBOX-TEXT");
+	});
+
+	const queued = (messageId: string, text = "later", chatId = "c1") => ({
+		chatId,
+		messageId,
+		clientTurnId: `turn-${messageId}`,
+		text,
+		modelId: "local/anthropic/x",
+		queuedAt: 5,
+	});
+
+	it("queues messages in order per chat, keeps them across a reopen, and never repeats a message id", () => {
+		const store = ChatStore.open(dir, KEY);
+		store.queuePut(queued("a", "SECRET-QUEUED"));
+		store.queuePut(queued("b"));
+		store.queuePut(queued("x", "other", "c2"));
+		store.queuePut(queued("a", "SECRET-QUEUED"));
+		store.close();
+		const again = ChatStore.open(dir, KEY);
+		expect(again.queueList("c1").map((e) => e.messageId)).toEqual(["a", "b"]);
+		expect(again.queueChats().sort()).toEqual(["c1", "c2"]);
+		again.queueRemove("a");
+		expect(again.queueList("c1").map((e) => e.messageId)).toEqual(["b"]);
+		again.close();
+		const bytes = fs.readFileSync(path.join(dir, "chats.db")).toString("latin1");
+		expect(bytes).not.toContain("SECRET-QUEUED");
+	});
+
+	it("keeps attachment bytes sealed on disk and gives them back by hash", () => {
+		const store = ChatStore.open(dir, KEY);
+		const hash = store.putBlob(Buffer.from("ATTACHED-BYTES"), "text/plain");
+		store.queuePut({
+			...queued("a"),
+			attachments: [
+				{ id: "f1", name: "n.txt", mediaType: "text/plain", size: 14, hash },
+			],
+		});
+		const [held] = store.queueList("c1");
+		expect(held?.attachments?.[0]?.hash).toBe(hash);
+		expect(store.blob(hash)?.toString()).toBe("ATTACHED-BYTES");
+		store.close();
 	});
 });

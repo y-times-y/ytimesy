@@ -17,13 +17,14 @@ describe("which sends only the server can do", () => {
 		// The composer sends `alternateContext: false` with every message.
 		expect(serverOnlySendReason({ alternateContext: false })).toBeUndefined();
 		expect(serverOnlySendReason({ attachments: [] })).toBeUndefined();
+		// Files go to the computer with the message (it keeps them and queues in order).
+		expect(serverOnlySendReason({ attachments: [{}] })).toBeUndefined();
 	});
 
 	it("names what needs the server", () => {
 		expect(serverOnlySendReason({ alternateContext: true })).toBe(
 			"alternate-context",
 		);
-		expect(serverOnlySendReason({ attachments: [{}] })).toBe("attachments");
 		expect(serverOnlySendReason({ heldForSetup: true })).toBe("held-for-setup");
 		expect(serverOnlySendReason({ approvesPlan: true })).toBe("approves-plan");
 		expect(serverOnlySendReason({ continueOn: {} })).toBe("continue-on");

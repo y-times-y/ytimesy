@@ -39,6 +39,7 @@ import { runDeviceTurn, startDeviceRunner } from "./device-runner";
 import {
 	type LocalSendDeps,
 	type LocalSendRefusal,
+	resumeOutbox as resumeOutbox_,
 	startLocalSend,
 } from "./local-send";
 import { DeviceEdgeClient } from "./turn-box-client";
@@ -532,6 +533,9 @@ async function scenario(input: {
 			retryMs?: number;
 			now?: () => number;
 			done?: Promise<unknown>[];
+			/** Keep the send in the outbox while the server cannot be reached. */
+			outbox?: boolean;
+			attachmentDirectory?: string;
 		} = {},
 	) => {
 		if (!local?.send) throw new Error("the local store is off");
@@ -539,6 +543,10 @@ async function scenario(input: {
 			{
 				client,
 				store: local.send.store,
+				...(extra.outbox ? { outbox: local.send.outgoing } : {}),
+				...(extra.attachmentDirectory
+					? { attachmentDirectory: extra.attachmentDirectory }
+					: {}),
 				userId: FAKE_TURN.user_id,
 				lastRoute: local.send.lastRoute,
 				portCache: local.send.portCache,
@@ -557,10 +565,24 @@ async function scenario(input: {
 			request,
 		);
 	};
+	const resumeOutbox = (input: {
+		live: ReadonlySet<string>;
+		refused?: (refusal: LocalSendRefusal) => void;
+	}) => {
+		if (!local?.send) throw new Error("the local store is off");
+		return resumeOutbox_({
+			client,
+			store: local.send.store,
+			outbox: local.send.outgoing,
+			live: input.live,
+			refused: input.refused ?? (() => undefined),
+		});
+	};
 	return {
 		net,
 		modelAt,
 		sendLocal,
+		resumeOutbox,
 		store,
 		warnings,
 		edge,
@@ -1500,6 +1522,210 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		await Promise.all(done);
 		expect(store.items(CHAT).length).toBe(before);
 		expect(s.edge.row.id).not.toBe(TURN_2);
+	}, 60_000);
+
+	it("with an outbox the unreachable server does not cancel the turn: it finishes here and registers when the server returns", async () => {
+		const { s, store } = await afterFirstTurn();
+		let reachable = false;
+		const original = s.edge.ops.startDeviceSend as NonNullable<
+			typeof s.edge.ops.startDeviceSend
+		>;
+		s.edge.ops.startDeviceSend = async (...args) => {
+			if (!reachable) throw new Error("offline");
+			return original(...args);
+		};
+		const refused: LocalSendRefusal[] = [];
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(request(), {
+			done,
+			outbox: true,
+			grantWaitMs: 100,
+			retryMs: 10,
+			refused: (refusal) => refused.push(refusal),
+		});
+		// Well past the old bound: the turn is not cancelled and the message is kept.
+		await pause(400);
+		expect(refused).toEqual([]);
+		expect(s.edge.state.started).toEqual([]);
+		expect(store.outboxList()).toEqual([
+			expect.objectContaining({
+				turnId: TURN_2,
+				messageId: MESSAGE_2,
+				text: "and now this",
+			}),
+		]);
+		expect(
+			store
+				.items(CHAT)
+				.some((entry) => (entry.item as { id: string }).id === MESSAGE_2),
+		).toBe(true);
+		reachable = true;
+		await Promise.all(done);
+		expect(s.edge.state.started).toEqual([
+			expect.objectContaining({
+				turnId: TURN_2,
+				messageId: MESSAGE_2,
+				text: "and now this",
+			}),
+		]);
+		expect(s.edge.row).toMatchObject({ id: TURN_2, state: "completed" });
+		expect(store.outboxList()).toEqual([]);
+	}, 60_000);
+
+	it("a definite refusal after the server returns rolls the turn back and clears the outbox", async () => {
+		const { s, store } = await afterFirstTurn();
+		const before = store.items(CHAT).length;
+		let reachable = false;
+		s.edge.ops.startDeviceSend = async () => {
+			if (!reachable) throw new Error("offline");
+			return { ok: false, code: "refused", message: "no" } as never;
+		};
+		const refused: LocalSendRefusal[] = [];
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(request(), {
+			done,
+			outbox: true,
+			retryMs: 10,
+			refused: (refusal) => refused.push(refusal),
+		});
+		await pause(100);
+		reachable = true;
+		for (let wait = 0; wait < 200 && !refused.length; wait++) await pause(20);
+		expect(refused).toEqual([expect.objectContaining({ code: "refused" })]);
+		await Promise.all(done);
+		expect(store.outboxList()).toEqual([]);
+		expect(store.items(CHAT).length).toBe(before);
+	}, 60_000);
+
+	it("registers what a restart left in the outbox and clears it (the server's requeue gives the turn back)", async () => {
+		const { s, store } = await afterFirstTurn();
+		// A turn this process no longer runs: its rows are in the store, its send unregistered.
+		store.receiveTurn({
+			chatId: CHAT,
+			turnId: TURN_2,
+			epoch: "an-older-launch",
+			fromId: MESSAGE_2,
+			items: [
+				{ kind: "userMessage", id: MESSAGE_2, text: "and now this" } as never,
+			],
+			messages: [
+				...store.messages(CHAT).map((entry) => entry.message),
+				{ role: "user", content: "and now this" },
+			],
+			messagesFrom: store.messages(CHAT).length,
+		});
+		store.outboxPut({
+			chatId: CHAT,
+			turnId: TURN_2,
+			leaseId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+			messageId: MESSAGE_2,
+			startedAt: 1_000,
+			text: "and now this",
+			modelId: ROUTE,
+		});
+		const first = await s.resumeOutbox({ live: new Set() });
+		expect(first).toMatchObject({ registered: 1 });
+		expect(s.edge.state.started).toEqual([
+			expect.objectContaining({ turnId: TURN_2, messageId: MESSAGE_2 }),
+		]);
+		expect(store.outboxList()).toEqual([]);
+		// The message stays in the local copy (the server's requeue gives the same
+		// turn back to this computer, which writes it again from the same item id).
+		expect(
+			store
+				.items(CHAT)
+				.filter((entry) => (entry.item as { id: string }).id === MESSAGE_2),
+		).toHaveLength(1);
+		// A turn this process is running is never touched.
+		store.outboxPut({
+			chatId: CHAT,
+			turnId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+			leaseId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+			messageId: "99999999-9999-4999-8999-999999999999",
+			startedAt: 1_000,
+			text: "live",
+			modelId: ROUTE,
+		});
+		expect(
+			await s.resumeOutbox({
+				live: new Set(["eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"]),
+			}),
+		).toMatchObject({ registered: 0 });
+		expect(store.outboxList()).toHaveLength(1);
+	}, 60_000);
+
+	it("keeps the outbox entry when a restart finds the server still unreachable", async () => {
+		const { s, store } = await afterFirstTurn();
+		s.edge.ops.startDeviceSend = async () => {
+			throw new Error("offline");
+		};
+		store.outboxPut({
+			chatId: CHAT,
+			turnId: TURN_2,
+			leaseId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+			messageId: MESSAGE_2,
+			startedAt: 1_000,
+			text: "and now this",
+			modelId: ROUTE,
+		});
+		expect(await s.resumeOutbox({ live: new Set() })).toMatchObject({
+			registered: 0,
+			waiting: 1,
+		});
+		expect(store.outboxList()).toHaveLength(1);
+	}, 60_000);
+
+	it("starts a send with attachments here: the files land on this computer, the model is told, the server gets only the text", async () => {
+		const { s, store } = await afterFirstTurn();
+		const dir = path.join(base, "attachments");
+		const done: Promise<unknown>[] = [];
+		const base64 = Buffer.from("ATTACHED-FILE-BYTES").toString("base64");
+		const answer = await s.sendLocal(
+			{
+				...request("look at this"),
+				attachments: [{ name: "notes.txt", mediaType: "text/plain", base64 }],
+			},
+			{ done, attachmentDirectory: dir },
+		);
+		expect(answer).toMatchObject({ started: true });
+		await Promise.all(done);
+		const [folder] = fs.readdirSync(dir);
+		expect(
+			fs.readFileSync(path.join(dir, folder as string, "notes.txt"), "utf8"),
+		).toBe("ATTACHED-FILE-BYTES");
+		const mine = store
+			.items(CHAT)
+			.map(
+				(entry) =>
+					entry.item as {
+						kind: string;
+						id: string;
+						attachments?: { name: string; size: number }[];
+					},
+			)
+			.find((item) => item.id === MESSAGE_2);
+		expect(mine?.attachments).toEqual([
+			expect.objectContaining({
+				name: "notes.txt",
+				size: 19,
+				mediaType: "text/plain",
+			}),
+		]);
+		const sent = s.edge.row.messages as { role: string; content: unknown }[];
+		expect(
+			sent.some(
+				(m) =>
+					m.role === "user" &&
+					typeof m.content === "string" &&
+					m.content.startsWith("look at this") &&
+					m.content.includes("notes.txt"),
+			),
+		).toBe(true);
+		// The server's registration carries the text only, never the file.
+		expect(JSON.stringify(s.edge.state.started)).not.toContain(base64);
+		expect(s.edge.state.started).toEqual([
+			expect.objectContaining({ messageId: MESSAGE_2, text: "look at this" }),
+		]);
 	}, 60_000);
 
 	it("declines what the computer cannot build the way the server does, so the page sends it the old way", async () => {

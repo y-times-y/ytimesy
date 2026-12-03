@@ -1,4 +1,5 @@
 import { desktopBridge } from "#/domain/desktop-bridge";
+import type { IncomingAttachment } from "#/domain/message-attachment";
 import {
 	getCodexSession,
 	getCodexSessionDelta,
@@ -89,7 +90,7 @@ export function serverOnlySendReason(pending: {
 	environmentSetup?: boolean | undefined;
 	alternateContext?: boolean | undefined;
 }) {
-	if (pending.attachments?.length) return "attachments";
+	// Files go to the computer with the message (it keeps them; local-queue.ts).
 	if (pending.heldForSetup) return "held-for-setup";
 	if (pending.approvesPlan) return "approves-plan";
 	if (pending.continueOn) return "continue-on";
@@ -121,6 +122,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	modelId: string;
 	messageId: string;
 	variant?: string | undefined;
+	attachments?: readonly IncomingAttachment[] | undefined;
 	serverOnly?: string | undefined;
 	viaServer: () => Promise<Server>;
 }) {
@@ -153,13 +155,25 @@ function noteSentViaServer(
 }
 
 /**
- * This computer's titles for its chats (the sidebar shows one where the server
- * holds a neutral label). Null without `ytimesyDesktop.chats`, and until the
- * first read: the first paint is always the server's.
+ * This computer's chats for the sidebar's list, or null without
+ * `ytimesyDesktop.chats` (and until the first read: the first paint is the
+ * server's).
  */
-export async function readLocalChatTitles() {
+export async function readLocalChatEntries() {
 	const local = localSource();
-	return local ? (await local).titles() : null;
+	return local ? (await local).entries() : null;
+}
+
+/** The page saw the server list these chats under the project: the store keeps it. */
+export function noteLocalChatProjects(
+	projectId: string,
+	chatIds: readonly string[],
+) {
+	const local = localSource();
+	if (!local) return;
+	void local.then(async (read) => {
+		for (const chatId of chatIds) await read.noteProject(chatId, projectId);
+	});
 }
 
 /** A turn started on this computer: the local source looks again for the chat. */

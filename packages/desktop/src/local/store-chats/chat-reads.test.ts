@@ -301,6 +301,24 @@ describe("titles and display fields", () => {
 		expect(page.local && page.fields).toEqual({ canSend: true });
 	});
 
+	it("remembers which project a chat is listed under, for the sidebar without the server", () => {
+		seedChat("c1", 1);
+		expect(rememberView(store, { chatId: "c1", projectId: "project-1" })).toBe(
+			true,
+		);
+		const listed = listChats(store);
+		if (!listed.available) throw new Error("expected available");
+		expect(listed.chats[0]).toMatchObject({ projectId: "project-1" });
+		// Remembering a folder later does not forget the project.
+		rememberView(store, { chatId: "c1", folder: "~/code/app" });
+		const again = listChats(store);
+		if (!again.available) throw new Error("expected available");
+		expect(again.chats[0]).toMatchObject({
+			projectId: "project-1",
+			folder: "~/code/app",
+		});
+	});
+
 	it("never writes the title or the display fields in the clear", () => {
 		seedChat("c1", 1);
 		rememberView(store, { chatId: "c1", folder: "FOLDER-SECRET" });

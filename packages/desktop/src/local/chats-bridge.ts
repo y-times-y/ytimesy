@@ -21,6 +21,7 @@ export type ChatsCall = (request: unknown) => Promise<unknown>;
 
 /** Answers for a request the worker cannot take (no worker, no answer, a bad request). */
 function miss(request: ChatsRequest | null) {
+	if (request?.op === "queued") return [];
 	if (request?.op === "list") return { available: false };
 	if (request?.op === "blob") return null;
 	if (request?.op === "remember") return false;

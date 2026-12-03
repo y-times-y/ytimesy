@@ -151,6 +151,7 @@ if (
 		rememberView: (note) =>
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
+		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,

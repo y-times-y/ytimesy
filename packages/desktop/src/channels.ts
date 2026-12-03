@@ -29,6 +29,8 @@ export const CHANNELS = {
 	chatsRememberView: "ytimesy:chats-remember-view",
 	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
 	chatsSend: "ytimesy:chats-send",
+	/** The chat's messages waiting on this computer behind a running turn. */
+	chatsQueued: "ytimesy:chats-queued",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",
