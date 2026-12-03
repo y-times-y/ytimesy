@@ -25,7 +25,12 @@ import {
 	workerBrowserLink,
 } from "../browser/link.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
+import {
+	answerChatsRequest,
+	parseChatsRequest,
+} from "./store-chats/chat-requests.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
+import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
 
 export type RunnerWorkerData = {
@@ -78,6 +83,12 @@ export type RunnerWorkerMessage =
 	  }
 	/** One read served or refused, for the log kept on this computer. */
 	| { readonly type: "read-log"; readonly entry: ReadLogEntry }
+	/** The answer to a page read of the local store (chat-requests.ts). */
+	| {
+			readonly type: "chats-reply";
+			readonly id: number;
+			readonly answer: unknown;
+	  }
 	/** A turn's items as they are made, for the app's own window (before the server has them). */
 	| { readonly type: "turn-progress"; readonly event: LocalProgressEvent }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
@@ -96,6 +107,12 @@ export type RunnerWorkerCommand =
 			readonly allow: boolean;
 	  }
 	| { readonly type: "read-access"; readonly remoteReads: boolean }
+	/** A page read of the local store, forwarded by the main process (chats-bridge.ts). */
+	| {
+			readonly type: "chats-request";
+			readonly id: number;
+			readonly request: unknown;
+	  }
 	| { readonly type: "stop" }
 	| {
 			readonly type: "update";
@@ -168,6 +185,9 @@ function openLocalStore() {
 				store,
 				epoch: config.epoch,
 				verify: config.verify,
+				...(accountIdFromIdentity(data.identity)
+					? { userId: accountIdFromIdentity(data.identity) as string }
+					: {}),
 			}),
 		};
 	} catch (error) {
@@ -211,6 +231,17 @@ const approvals: ReadApprovals = {
 			entry,
 		} satisfies RunnerWorkerMessage),
 };
+/** The event with the store's revision for its chat (only when the store holds the chat). */
+function localRevision<Event extends { readonly sessionId: string }>(
+	event: Event,
+): Event | (Event & { readonly rev: number }) {
+	try {
+		const info = local?.store.chatInfo(event.sessionId);
+		return info ? { ...event, rev: info.itemsRev } : event;
+	} catch {
+		return event;
+	}
+}
 
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
@@ -256,7 +287,9 @@ const runner = startDeviceRunner({
 	onLocalProgress: (event) =>
 		parentPort?.postMessage({
 			type: "turn-progress",
-			event,
+			// The store committed these items before this event (local-turn-session.ts):
+			// `rev` is the chat's revision then, so the page can order it against its reads.
+			event: localRevision(event),
 		} satisfies RunnerWorkerMessage),
 	onState: (state) =>
 		parentPort?.postMessage({
@@ -270,6 +303,38 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "read-approval-answer")
 		approvalWaiting.get(message.id)?.(message.allow);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
+	if (message?.type === "chats-request") {
+		const request = parseChatsRequest(message.request);
+		// A send starts the turn here at once; the answer is only "started".
+		if (request?.op === "send") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			if (!runner.startLocal) return reply({ started: false, reason: "off" });
+			void runner
+				.startLocal({
+					chatId: request.chatId,
+					text: request.text,
+					modelId: request.modelId,
+					...(request.variant ? { variant: request.variant } : {}),
+					clientTurnId: request.clientTurnId,
+					...(request.messageId ? { messageId: request.messageId } : {}),
+				})
+				.then(reply, () => reply({ started: false, reason: "off" }));
+			return;
+		}
+		const answer = request
+			? answerChatsRequest(local?.store ?? null, request)
+			: null;
+		parentPort?.postMessage({
+			type: "chats-reply",
+			id: message.id,
+			answer,
+		} satisfies RunnerWorkerMessage);
+	}
 	if (message?.type === "update") {
 		keys = message.keys;
 		offer = message.capabilities ?? offer;

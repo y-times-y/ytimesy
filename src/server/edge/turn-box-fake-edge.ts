@@ -1,4 +1,5 @@
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
+import { localRevision } from "../../domain/local-route";
 import type { SessionItem } from "../../domain/session-item";
 import {
 	generateTurnBoxKeyPair,
@@ -6,7 +7,11 @@ import {
 	issueTurnBoxIdentity,
 	TurnBoxReplayGuard,
 } from "../../domain/turn-box-grant";
-import type { BoxPortOp } from "../../domain/turn-box-protocol";
+import type {
+	BoxPortOp,
+	DeviceStartRefusal,
+	DeviceStartRequest,
+} from "../../domain/turn-box-protocol";
 import { settledTurnItems } from "../../domain/turn-end";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
@@ -77,6 +82,12 @@ export async function fakeEdge(
 		/** Answer of the one-box-at-a-time restart approval; undefined leaves the field out. */
 		restartApproved: undefined as boolean | undefined,
 		now: 1_000_000,
+		/** A computer's own sends registered (local-first phase 2), in order. */
+		started: [] as DeviceStartRequest[],
+		/** What the next registration answers: ok, or a refusal (code and message). */
+		startVerdict: "ok" as "ok" | { code: DeviceStartRefusal; message: string },
+		/** The saved model messages the server holds for a started turn (its count is answered). */
+		startMessages: [] as unknown[],
 		/** What the last finalize carried (a computer's helper report). */
 		finalized: null as null | { state: string; report?: unknown },
 		/** What the box was sent as history and wrote back (counts, to assert nothing grows with the chat). */
@@ -113,6 +124,35 @@ export async function fakeEdge(
 				return true;
 			}
 			return false;
+		},
+		startDeviceSend: async (userId, deviceId, request) => {
+			calls.push("device-start");
+			state.started.push(request);
+			if (state.startVerdict !== "ok")
+				return { ok: false, ...state.startVerdict };
+			// Like the real registration: the turn is created with the computer's id
+			// and lease, already running; the claim queue never holds it.
+			Object.assign(row, {
+				id: request.turnId,
+				session_id: request.chatId,
+				user_id: userId,
+				lease_id: request.leaseId,
+				state: "running",
+				executor: "device",
+				device_id: deviceId,
+				connection_id: null,
+				connection_revision: localRevision("anthropic"),
+				model_id: request.modelId,
+				messages: state.startMessages,
+				items: [],
+				items_from: request.messageId,
+				cancel_requested: false,
+			});
+			return {
+				ok: true,
+				turn: { ...row },
+				messageCount: state.startMessages.length,
+			};
 		},
 		claimDevice: async (userId, deviceId) => {
 			calls.push("device-claim");

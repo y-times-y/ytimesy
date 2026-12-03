@@ -79,6 +79,7 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { withLocalChatTitles } from "#/domain/local-chat-reads";
 import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
@@ -288,8 +289,6 @@ import { chatSideKeys } from "../sessions/chat-side-queries";
 import {
 	connectCodexSession,
 	getCodexSession,
-	getCodexSessionDelta,
-	getOlderSessionItems,
 	type OpenChatView,
 	pollCodexLogin,
 	releaseQueuedSessionMessage,
@@ -299,6 +298,7 @@ import {
 	updateQueuedSessionMessage,
 } from "../sessions/codex-session.fn";
 import { MODEL_PICKER_ID } from "../sessions/harness-picker";
+import { useLocalChatTitles } from "../sessions/local-titles";
 import {
 	mcpSignInResult,
 	takeMcpSignInReturn,
@@ -318,6 +318,14 @@ import {
 	SideChat,
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
+import {
+	noteLocalTurnStarted,
+	noteSentViaServer,
+	readOlderSessionItems,
+	readSession,
+	readSessionDelta,
+	startSendOnThisComputer,
+} from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
 import { ChatHeaderTitle } from "./chat-header-title";
@@ -736,9 +744,15 @@ export function WorkspaceHome({
 			...chatListRetry,
 		})),
 	});
+	// This computer's own titles (desktop app with the local store): they show
+	// only where the server holds a neutral label, after the server's first paint.
+	const localChatTitles = useLocalChatTitles();
 	const projectChats = (projects.data ?? []).map((project, index) => ({
 		project,
-		chats: projectChatLists[index]?.data ?? [],
+		chats: withLocalChatTitles(
+			projectChatLists[index]?.data ?? [],
+			localChatTitles,
+		),
 	}));
 	// How many chats the user has in all: starter prompts are for a new user only.
 	const allChatListsLoaded =
@@ -1111,7 +1125,7 @@ export function WorkspaceHome({
 	const sessionDeltaReader = useMemo(
 		() =>
 			createSessionDeltaReader({
-				read: (data) => getCodexSessionDelta({ data }),
+				read: (data) => readSessionDelta({ data }),
 			}),
 		[],
 	);
@@ -1486,7 +1500,10 @@ export function WorkspaceHome({
 			repositoryPullRequests[index]?.data !== undefined ||
 			repositoryPullRequests[index]?.isError,
 	);
-	const sidebarChats = (chats.data ?? []).map((chat) => {
+	const sidebarChats = withLocalChatTitles(
+		chats.data ?? [],
+		localChatTitles,
+	).map((chat) => {
 		if (!pullRequestsRead)
 			return { ...chat, pr: savedSidebarPr(savedPullRequests, chat.id) };
 		const mark = sidebarChatPrMarkForWorkspace({
@@ -2401,6 +2418,7 @@ export function WorkspaceHome({
 		return listen((raw) => {
 			const event = parseLocalTurnProgress(raw);
 			if (!event) return;
+			noteLocalTurnStarted(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
 		});
@@ -3409,13 +3427,13 @@ export function WorkspaceHome({
 			olderRead.current = null;
 			setOlderLoading(false);
 		};
-		void getOlderSessionItems({
+		void readOlderSessionItems({
 			data: { projectId, sessionId: chatId, before },
 		})
 			.then(async (page) => {
 				if (epoch !== sessionEpoch.current) return;
 				if (!page.found) {
-					const fresh = await getCodexSession({
+					const fresh = await readSession({
 						data: { projectId, sessionId: chatId, harnessId },
 					});
 					if (epoch !== sessionEpoch.current) return;
@@ -3469,7 +3487,7 @@ export function WorkspaceHome({
 		);
 		if (!listed) return;
 		holdCachedChat(chatId);
-		const read = getCodexSession({
+		const read = readSession({
 			data: {
 				projectId: listed.project.id,
 				sessionId: chatId,
@@ -3669,36 +3687,61 @@ export function WorkspaceHome({
 				);
 			}
 			requested = true;
+			noteSentViaServer(
+				scope.sessionId ?? view.agentSessionId,
+				pending.messageId,
+			);
 			// A send that hangs is reported (and checked for having landed)
 			// instead of leaving the message showing as sent.
-			const next = await withinTimeout(
-				sendTask({
-					data: {
-						...scope,
-						sessionId: scope.sessionId ?? view.agentSessionId ?? undefined,
-						text: pending.text,
-						modelId: resolvedModel,
-						userMessageId: pending.messageId,
-						...(pending.variant ? { variant: pending.variant } : {}),
-						...(pending.speed
-							? { speed: pending.speed, fast: pending.speed === "fast" }
-							: {}),
-						...(pending.alternateContext !== undefined
-							? { alternateContext: pending.alternateContext }
-							: {}),
-						...(pending.approvesPlan ? { approvesPlan: true } : {}),
-						...(pending.continueOn ? { continueOn: pending.continueOn } : {}),
-						...(pending.attachments?.length
-							? { attachments: [...pending.attachments] }
-							: {}),
-						...(pending.baseBranch ? { baseBranch: pending.baseBranch } : {}),
-						...(pending.localPlace ? { localPlace: pending.localPlace } : {}),
-						...(pending.environmentSetup ? { environmentSetup: true } : {}),
-					},
-				}),
-				SEND_TIMEOUT_MS,
-				SEND_TIMEOUT_MESSAGE,
-			);
+			// A chat that runs on this computer starts the turn here at once while
+			// the app registers the send with the server (chats.send); a "no" is the
+			// server send below, with the same message id.
+			const startedHere = await startSendOnThisComputer({
+				chatId: scope.sessionId ?? view.agentSessionId,
+				projectId: scope.projectId,
+				harnessId: scope.harnessId,
+				text: pending.text,
+				modelId: resolvedModel,
+				messageId: pending.messageId,
+				variant: pending.variant,
+				plain:
+					!pending.attachments?.length &&
+					!pending.heldForSetup &&
+					!pending.approvesPlan &&
+					!pending.continueOn &&
+					!pending.environmentSetup &&
+					pending.alternateContext === undefined,
+			});
+			const next =
+				startedHere ??
+				(await withinTimeout(
+					sendTask({
+						data: {
+							...scope,
+							sessionId: scope.sessionId ?? view.agentSessionId ?? undefined,
+							text: pending.text,
+							modelId: resolvedModel,
+							userMessageId: pending.messageId,
+							...(pending.variant ? { variant: pending.variant } : {}),
+							...(pending.speed
+								? { speed: pending.speed, fast: pending.speed === "fast" }
+								: {}),
+							...(pending.alternateContext !== undefined
+								? { alternateContext: pending.alternateContext }
+								: {}),
+							...(pending.approvesPlan ? { approvesPlan: true } : {}),
+							...(pending.continueOn ? { continueOn: pending.continueOn } : {}),
+							...(pending.attachments?.length
+								? { attachments: [...pending.attachments] }
+								: {}),
+							...(pending.baseBranch ? { baseBranch: pending.baseBranch } : {}),
+							...(pending.localPlace ? { localPlace: pending.localPlace } : {}),
+							...(pending.environmentSetup ? { environmentSetup: true } : {}),
+						},
+					}),
+					SEND_TIMEOUT_MS,
+					SEND_TIMEOUT_MESSAGE,
+				));
 			// A reply that holds neither the message nor a running turn means
 			// no turn is behind the "Thinking": report it, never leave it.
 			const outcome = sendReplyOutcome(next, pending.messageId);

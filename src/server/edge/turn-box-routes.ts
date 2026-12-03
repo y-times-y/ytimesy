@@ -32,6 +32,7 @@ import {
 	checkpointRequest,
 	claimRequest,
 	deviceRegisterRequest,
+	deviceStartRequest,
 	finalizeRequest,
 	historyRequest,
 	portRequest,
@@ -51,6 +52,7 @@ import {
 } from "../../domain/turn-box-protocol";
 import { boxTurnUsers, localDeviceUsers } from "../../domain/turn-executor";
 import type { ApiTurn } from "../adapters/api-turns";
+import type { DeviceStartOutcome } from "../services/device-send-start";
 import { deviceCheckFor } from "./turn-box-runner-check";
 import {
 	isTurnBoxVmPath,
@@ -81,6 +83,16 @@ export interface TurnBoxEdgeOps {
 	): Promise<boolean>;
 	/** Claims the oldest queued turn routed to this user's device, or null. */
 	claimDevice(userId: string, deviceId: string): Promise<ApiTurn | null>;
+	/**
+	 * A computer's own send, already started on the computer (local-first
+	 * phase 2): stores the message and creates the turn with the computer's
+	 * id under its lease, or says why not. Absent: the path answers 404.
+	 */
+	startDeviceSend?(
+		userId: string,
+		deviceId: string,
+		request: z.infer<typeof deviceStartRequest>,
+	): Promise<DeviceStartOutcome>;
 	/** Registers/heartbeats the box; false when it has been revoked. */
 	register(
 		boxId: string,
@@ -300,7 +312,8 @@ export async function routeTurnBoxEdge(
 	// claims only that user's turns queued for that device.
 	if (
 		path === TURN_BOX_PATHS.deviceClaim ||
-		path === TURN_BOX_PATHS.deviceRegister
+		path === TURN_BOX_PATHS.deviceRegister ||
+		path === TURN_BOX_PATHS.deviceStart
 	) {
 		if (request.method !== "POST") return new Response(null, { status: 405 });
 		const device = await verifyDeviceIdentity(
@@ -328,6 +341,47 @@ export async function routeTurnBoxEdge(
 				))
 					? json({ ok: true })
 					: refuse("forbidden", 403);
+			}
+			if (path === TURN_BOX_PATHS.deviceStart) {
+				// The turn id is the idempotency key (a repeat finds its turn), so a
+				// replayed request needs no nonce; the device checks are a claim's.
+				const input = deviceStartRequest.safeParse(body ?? {});
+				if (!input.success) return refuse("bad-request", 400);
+				if (!deps.ops.startDeviceSend) return refuse("not-served", 404);
+				if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+					return refuse("forbidden", 403);
+				const outcome = await deps.ops.startDeviceSend(
+					device.userId,
+					device.deviceId,
+					input.data,
+				);
+				if (!outcome.ok)
+					return json({
+						ok: false,
+						code: outcome.code,
+						message: outcome.message,
+					});
+				const turn = outcome.turn;
+				const leaseId = turn.lease_id as string;
+				const grant = await issueTurnBoxGrant(
+					deps.privateKey,
+					{
+						userId: turn.user_id,
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						leaseId,
+						boxId: deviceRunnerId(device.deviceId),
+					},
+					now(),
+				);
+				const verified = await verifyTurnBoxGrant(deps.publicKey, grant, now());
+				return json({
+					ok: true,
+					turn: identityOf(turn, leaseId),
+					grant,
+					grantExpiresAt: verified?.expiresAt ?? now(),
+					messageCount: outcome.messageCount,
+				});
 			}
 			// Single use, like a box's claim.
 			const nonce = request.headers.get("x-ytimesy-nonce") ?? "";

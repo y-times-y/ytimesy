@@ -58,6 +58,7 @@ import {
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { listChatFiles, readChatFile } from "./chat-files.ts";
+import { createChatsCall } from "./chats-bridge.ts";
 import {
 	adoptCodexCliLogin,
 	adoptXaiEnvKey,
@@ -469,6 +470,8 @@ export async function startLocalChats(input: {
 				readCenter.log(message.entry);
 				return;
 			}
+			// A store read's answer: chats-bridge.ts is listening for it.
+			if (message.type === "chats-reply") return;
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
 				input.reportFailure?.();
@@ -556,6 +559,33 @@ export async function startLocalChats(input: {
 			return run(event, value);
 		});
 
+	// The page's reads of the local chat store (phase 2): only with the flag set
+	// (the preload exposes `chats` only then too), and through handle() like every
+	// other bridge call, so only the app's own page is answered.
+	if (env.YTIMESY_LOCAL_FIRST?.trim()) {
+		const chats = createChatsCall(() => worker);
+		const object = (value: unknown) =>
+			value && typeof value === "object" ? value : {};
+		handle(CHANNELS.chatsList, () => chats({ op: "list" }));
+		handle(CHANNELS.chatsPage, (_event, value) =>
+			chats({ ...object(value), op: "page" }),
+		);
+		handle(CHANNELS.chatsSince, (_event, value) =>
+			chats({ ...object(value), op: "since" }),
+		);
+		handle(CHANNELS.chatsDetail, (_event, value) =>
+			chats({ ...object(value), op: "detail" }),
+		);
+		handle(CHANNELS.chatsBlob, (_event, value) =>
+			chats({ op: "blob", hash: value }),
+		);
+		handle(CHANNELS.chatsRememberView, (_event, value) =>
+			chats({ ...object(value), op: "remember" }),
+		);
+		handle(CHANNELS.chatsSend, (_event, value) =>
+			chats({ ...object(value), op: "send" }),
+		);
+	}
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;

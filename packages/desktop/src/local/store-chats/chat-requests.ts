@@ -1,0 +1,217 @@
+/**
+ * The runner worker's answers to the page's store reads (phase 2): checks the
+ * request the main process forwarded, then reads the store (chat-reads.ts).
+ * With no store (flag off, store not open) every read says `off` and the page
+ * reads the server. Never throws: a failed read is `off` too, so a broken
+ * store can only make the page fall back, never fail to open a chat.
+ */
+import type {
+	LocalChatDetail,
+	LocalChatList,
+	LocalChatPage,
+	LocalChatSince,
+} from "../../../../../src/domain/local-chat-reads.ts";
+import {
+	listChats,
+	readDetail,
+	readPage,
+	readSince,
+	rememberView,
+} from "./chat-reads.ts";
+import type { ChatStore } from "./store.ts";
+
+export type ChatsRequest =
+	| { readonly op: "list" }
+	| {
+			readonly op: "page";
+			readonly chatId: string;
+			readonly turns?: number;
+			readonly beforeId?: string;
+	  }
+	| {
+			readonly op: "since";
+			readonly chatId: string;
+			readonly rev: number;
+			readonly count: number;
+	  }
+	| {
+			readonly op: "detail";
+			readonly chatId: string;
+			readonly itemId: string;
+	  }
+	| { readonly op: "blob"; readonly hash: string }
+	| {
+			/** A send to a chat on this computer (phase 2): started here at once, registered with the server in parallel. */
+			readonly op: "send";
+			readonly chatId: string;
+			readonly text: string;
+			readonly modelId: string;
+			readonly variant?: string;
+			readonly clientTurnId: string;
+			readonly messageId?: string;
+	  }
+	| {
+			readonly op: "remember";
+			readonly chatId: string;
+			readonly fields?: Record<string, unknown>;
+			readonly folder?: string;
+			readonly branch?: string;
+	  };
+
+const OFF = { local: false, reason: "off" } as const;
+
+const id = (value: unknown, max = 200) =>
+	typeof value === "string" && value.length > 0 && value.length <= max
+		? value
+		: null;
+const count = (value: unknown, min: number, max: number) =>
+	typeof value === "number" &&
+	Number.isInteger(value) &&
+	value >= min &&
+	value <= max
+		? value
+		: null;
+
+/** A request from the page, checked: null when it is not one of ours. */
+export function parseChatsRequest(value: unknown): ChatsRequest | null {
+	if (!value || typeof value !== "object") return null;
+	const raw = value as Record<string, unknown>;
+	switch (raw.op) {
+		case "list":
+			return { op: "list" };
+		case "page": {
+			const chatId = id(raw.chatId);
+			if (!chatId) return null;
+			const turns =
+				raw.turns === undefined ? undefined : count(raw.turns, 1, 100);
+			if (turns === null) return null;
+			const beforeId =
+				raw.beforeId === undefined ? undefined : id(raw.beforeId, 500);
+			if (beforeId === null) return null;
+			return {
+				op: "page",
+				chatId,
+				...(turns !== undefined ? { turns } : {}),
+				...(beforeId !== undefined ? { beforeId } : {}),
+			};
+		}
+		case "since": {
+			const chatId = id(raw.chatId);
+			const rev = count(raw.rev, 0, Number.MAX_SAFE_INTEGER);
+			const total = count(raw.count, 0, Number.MAX_SAFE_INTEGER);
+			if (!chatId || rev === null || total === null) return null;
+			return { op: "since", chatId, rev, count: total };
+		}
+		case "detail": {
+			const chatId = id(raw.chatId);
+			const itemId = id(raw.itemId, 500);
+			return chatId && itemId ? { op: "detail", chatId, itemId } : null;
+		}
+		case "send": {
+			const uuid =
+				/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+			const chatId = id(raw.chatId);
+			const clientTurnId = id(raw.clientTurnId, 64);
+			const messageId =
+				raw.messageId === undefined ? undefined : id(raw.messageId, 64);
+			if (
+				!chatId ||
+				!uuid.test(chatId) ||
+				!clientTurnId ||
+				!uuid.test(clientTurnId) ||
+				messageId === null ||
+				(messageId !== undefined && !uuid.test(messageId))
+			)
+				return null;
+			const text = typeof raw.text === "string" ? raw.text : "";
+			const modelId = id(raw.modelId, 600);
+			const variant =
+				typeof raw.variant === "string" ? raw.variant.slice(0, 64) : undefined;
+			if (!text.trim() || text.length > 200_000 || !modelId) return null;
+			return {
+				op: "send",
+				chatId,
+				text,
+				modelId,
+				...(variant ? { variant } : {}),
+				clientTurnId,
+				...(messageId ? { messageId } : {}),
+			};
+		}
+		case "blob":
+			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
+				? { op: "blob", hash: raw.hash }
+				: null;
+		case "remember": {
+			const chatId = id(raw.chatId);
+			if (!chatId) return null;
+			const fields =
+				raw.fields &&
+				typeof raw.fields === "object" &&
+				!Array.isArray(raw.fields)
+					? (raw.fields as Record<string, unknown>)
+					: undefined;
+			// Display fields only: bounded, so a page cannot fill the store.
+			if (fields && JSON.stringify(fields).length > 64_000) return null;
+			const folder =
+				typeof raw.folder === "string" ? raw.folder.slice(0, 1000) : undefined;
+			const branch =
+				typeof raw.branch === "string" ? raw.branch.slice(0, 500) : undefined;
+			return {
+				op: "remember",
+				chatId,
+				...(fields ? { fields } : {}),
+				...(folder ? { folder } : {}),
+				...(branch ? { branch } : {}),
+			};
+		}
+		default:
+			return null;
+	}
+}
+
+export function answerChatsRequest(
+	store: ChatStore | null,
+	request: ChatsRequest,
+):
+	| LocalChatList
+	| LocalChatPage
+	| LocalChatSince
+	| LocalChatDetail
+	| Uint8Array
+	| null
+	| boolean {
+	if (!store) {
+		if (request.op === "list") return { available: false };
+		if (request.op === "blob") return null;
+		if (request.op === "remember") return false;
+		return OFF;
+	}
+	try {
+		switch (request.op) {
+			case "list":
+				return listChats(store);
+			case "page":
+				return readPage(store, request);
+			case "since":
+				return readSince(store, request);
+			case "detail":
+				return readDetail(store, request);
+			case "blob": {
+				const bytes = store.blob(request.hash);
+				return bytes ? new Uint8Array(bytes) : null;
+			}
+			case "remember":
+				return rememberView(store, request);
+			default:
+				// Not a store read (a send is the runner's, not the store's).
+				return OFF;
+		}
+	} catch {
+		// The store could not answer (a record failed its tag, the file is busy): the page reads the server.
+		if (request.op === "list") return { available: false };
+		if (request.op === "blob") return null;
+		if (request.op === "remember") return false;
+		return OFF;
+	}
+}

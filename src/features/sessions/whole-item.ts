@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CanvasItem, DynamicToolCallItem } from "#/domain/session-item";
-import { getSessionItemDetail } from "./codex-session.fn";
+import { readSessionItemDetail } from "./session-source";
 
 /** An item a page read cut (pageItemSql): its chat holds the whole. */
 type CutItem = (DynamicToolCallItem | CanvasItem) & {
@@ -40,7 +40,7 @@ export function createWholeItemReader(
 }
 
 const readWholeItem = createWholeItemReader(async (sessionId, itemId) => {
-	const json = await getSessionItemDetail({ data: { sessionId, itemId } });
+	const json = await readSessionItemDetail({ data: { sessionId, itemId } });
 	return json === null ? null : (JSON.parse(json) as unknown);
 });
 

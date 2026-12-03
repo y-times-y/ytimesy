@@ -21,6 +21,10 @@ import {
 	type CommandJournal,
 	memoryCommandJournal,
 } from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
+import {
+	createPortCache,
+	type LocalRoute,
+} from "../../../../../src/server/jobs/local-send.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { compareChat } from "./parity.ts";
@@ -37,6 +41,8 @@ export type LocalHooksOptions = {
 	readonly verify?: boolean;
 	/** Content-free warnings (operation and error class only). */
 	readonly warn?: (line: string) => void;
+	/** The account's user id: with it the hooks also carry what a local send needs (phase 2). */
+	readonly userId?: string;
 };
 
 const OVERRIDDEN = new Set([
@@ -53,9 +59,20 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		options.warn ??
 		((line: string) => console.warn(JSON.stringify({ ytimesy: line })));
 
+	// What each chat's last turn ran on (this launch), and the reads that do not
+	// change between its turns: a local send starts from them (local-send.ts).
+	const routes = new Map<string, LocalRoute>();
+	const portCache = createPortCache();
+
 	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
 		const chatId = inner.turn.session_id;
 		const turnId = inner.turn.id;
+		routes.set(chatId, {
+			modelId: inner.turn.model_id,
+			revision: inner.turn.connection_revision,
+		});
+		// A claimed turn only warms the cache; a send the window started reads it.
+		inner.portCache ??= portCache(chatId, false);
 		let received = false;
 		let lastVersion: string | null = null;
 		let behind = false;
@@ -176,8 +193,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 			items: readonly SessionItem[],
 			messages?: Parameters<TurnBoxTurnSession["finalize"]>[2],
 		) => {
-			// The server settles the items at finalize (turn-end.ts: the end time on
-			// the user message, "Saving changes" removed); the local copy does the same.
+			// The computer settles the items (turn-end.ts: the end time on the user
+			// message, "Saving changes" removed) and its stamp is canonical.
 			const settled = settledTurnItems(items, Date.now());
 			if (
 				local("finalize", () =>
@@ -192,7 +209,9 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				)
 			)
 				caughtUp();
-			return inner.finalize(state, items, messages);
+			// The computer's settled copy (its own stamp) is what the server gets and
+			// keeps: both hold the same completedAt (turn-end.ts is idempotent).
+			return inner.finalize(state, settled, messages);
 		};
 
 		const adapters = () => {
@@ -285,5 +304,27 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		};
 	}
 
-	return { session, journal };
+	const send: LocalTurnHooks["send"] = options.userId
+		? {
+				userId: options.userId,
+				lastRoute: (chatId) => routes.get(chatId),
+				portCache,
+				store: {
+					chat: (chatId) => store.sendState(chatId),
+					messages: (chatId) => {
+						const saved = store.messages(chatId);
+						// Whole from the first message, or the server's own build differs.
+						return saved.every((entry, index) => entry.position === index)
+							? saved.map((entry) => entry.message)
+							: null;
+					},
+					lastTurn: (chatId) => {
+						const state = store.lastTurnState(chatId);
+						return state ? { state } : null;
+					},
+					discardTurn: (chatId, turnId) => store.discardTurn(chatId, turnId),
+				},
+			}
+		: undefined;
+	return { session, journal, ...(send ? { send } : {}) };
 }

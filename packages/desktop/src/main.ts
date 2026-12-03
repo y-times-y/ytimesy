@@ -690,6 +690,9 @@ function createWindow(target = APP_ORIGIN, show = true) {
 			additionalArguments: [
 				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
 				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
+				...(process.env.YTIMESY_LOCAL_FIRST?.trim()
+					? [`--${PRELOAD_ARGUMENT.localFirst}=1`]
+					: []),
 			],
 		},
 	});

@@ -314,6 +314,8 @@ export function launch(input: {
 			env: {
 				...process.env,
 				HOME: input.home,
+				// No window, no dock icon, no focus (dev-hooks.ts; ignored by a packaged app). ADEMARK_SHOW=1 shows it.
+				...(process.env.ADEMARK_SHOW ? {} : { YTIMESY_DEV_HIDE_WINDOW: "1" }),
 				...(input.modelUrl
 					? { YTIMESY_LOCAL_MODEL_BASE_URL: input.modelUrl }
 					: {}),
