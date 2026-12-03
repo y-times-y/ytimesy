@@ -23,6 +23,7 @@ export const Route = createFileRoute("/api/internal/test-session")({
 					apiKey?: unknown;
 					slugs?: unknown;
 					caller?: unknown;
+					count?: unknown;
 				};
 				const token = request.headers
 					.get("authorization")
@@ -34,6 +35,24 @@ export const Route = createFileRoute("/api/internal/test-session")({
 					secureCookie: new URL(config.APP_URL).protocol === "https:",
 				};
 				try {
+					if (
+						body.action === "seed-load-users" ||
+						body.action === "mint-load-sessions"
+					) {
+						const { runLoadAction } = await import(
+							"../../../server/services/test-account-load"
+						);
+						return Response.json(
+							await runLoadAction(database(), settings, token, {
+								action: body.action,
+								caller: body.caller,
+								count: body.count,
+								apiKey:
+									typeof body.apiKey === "string" ? body.apiKey : undefined,
+							}),
+							{ headers: { "Cache-Control": "no-store" } },
+						);
+					}
 					const run =
 						body.action === "reset"
 							? resetTestAccount
