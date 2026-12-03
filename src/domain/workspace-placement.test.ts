@@ -96,6 +96,24 @@ describe("placeWorkspace", () => {
 			}),
 		).toEqual({ provider: "queue", reason: "user-ceiling" });
 	});
+
+	it("takes the ceiling as a setting (a load test runs many machines from one account); the default stays", () => {
+		const forty = WORKSPACE_OVERFLOW.userRunningCeiling;
+		expect(
+			placeWorkspace({
+				...base,
+				userRunningTotal: forty,
+				userRunningCeiling: 150,
+			}).provider,
+		).not.toBe("queue");
+		expect(
+			placeWorkspace({
+				...base,
+				userRunningTotal: 150,
+				userRunningCeiling: 150,
+			}),
+		).toEqual({ provider: "queue", reason: "user-ceiling" });
+	});
 });
 
 describe("placeWorkspace: owner trial (prefer EC2)", () => {

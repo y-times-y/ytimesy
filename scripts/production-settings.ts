@@ -134,6 +134,7 @@ export function productionRuntimeSettings(
 		// host in practice; the daily cap covers a small fleet (3 hosts at $1.008/h is $72 a day).
 		YTIMESY_EC2_SLOTS_PER_HOST: env.YTIMESY_EC2_SLOTS_PER_HOST || "40",
 		YTIMESY_EC2_DAILY_BUDGET_USD: env.YTIMESY_EC2_DAILY_BUDGET_USD || "80",
+		YTIMESY_USER_RUNNING_CEILING: env.YTIMESY_USER_RUNNING_CEILING || "40",
 	};
 }
 

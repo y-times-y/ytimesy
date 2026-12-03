@@ -46,6 +46,8 @@ export type Ec2PlacementSettings = {
 	readonly slotsPerHost: number;
 	/** The day's EC2 spend ceiling; default WORKSPACE_OVERFLOW.ec2DailyBudgetUsd. */
 	readonly dailyBudgetUsd?: number;
+	/** One user's running machines across providers; default WORKSPACE_OVERFLOW.userRunningCeiling. */
+	readonly userRunningCeiling?: number;
 };
 
 type QueueReason = Extract<Placement, { provider: "queue" }>["reason"];
@@ -126,6 +128,9 @@ export async function decideNewMachinePlacement(input: {
 		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
 		userRunningTotal:
 			(fleet?.runningByUser[userId]?.machines ?? 0) + (ec2Running ?? 0),
+		...(ec2.userRunningCeiling
+			? { userRunningCeiling: ec2.userRunningCeiling }
+			: {}),
 		ec2: {
 			enabled: ec2.enabled,
 			userAllowed: ec2.userAllowed,
