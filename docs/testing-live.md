@@ -91,3 +91,23 @@ about 6 CPU-s and 100 requests per open tab per 5 minutes.
 - Web Worker per 10 open tabs per 5 minutes: about 1,110 requests and 61 CPU-seconds (about 74 CPU-s and 1,330 requests per tab-hour). Edge Worker: about 100 requests and 7 CPU-seconds.
 - Workers Paid includes about 1,000 CPU-s and 333,000 requests per day. 100 users at one tab-hour a day use about 7,400 CPU-s (7x over); at four hours, 29x over; overage is about $19 a month at four hours.
 - Known gaps: GPT models, the Claude subscription path and 100 distinct users were not measured (the test account has one API-key model).
+
+## Load users (many users, not one user many times)
+
+A load test from the one test account shares that user's limits (its chat object, usage meter,
+GitHub installation, model plan) and so understates what many users would see. `ytimesy-load-001`
+to `-150` are flagged test accounts for this, made by two more capability-token actions on
+`/api/internal/test-session`:
+
+- `seed-load-users` `{ count, apiKey }`: each gets its own project for the seed repository (ids
+  copied from the test account's, no GitHub call), a ready workspace and an Anthropic API-key model
+  connection made through the normal path with the given key (sealed there, never logged). Repeating
+  it changes nothing that exists.
+- `mint-load-sessions` `{ count }`: a 15-minute session per load user, one call, not counted in the
+  30-per-hour limit. Only users that were seeded and flagged.
+
+`node --import tsx scripts/load-live.ts --users --chats 50 --model "Anthropic:Claude Haiku 5.5"` runs
+one chat per load user. For their workspaces to start on EC2, the EC2 lists must name the family:
+`YTIMESY_EC2_WORKSPACE_USERS` and `YTIMESY_EC2_PREFER_USERS` accept a prefix entry `ytimesy-load-*`
+(a bare `*` still never prefers). Remove that entry after the test.
+

@@ -14,8 +14,37 @@ export const TEST_SESSION_TTL_SECONDS = 15 * 60;
 export const TEST_SESSION_MAX_PER_HOUR = 30;
 export const TEST_SESSION_CALLER_MAX = 120;
 
+/**
+ * The synthetic load users (docs/testing-live.md): flagged test accounts that
+ * stand in for many real users in a load test. Their ids are this prefix and a
+ * number; nothing else may use it.
+ */
+export const LOAD_USER_PREFIX = "ytimesy-load-";
+export const LOAD_USERS_MAX = 150;
+
+export function loadUserId(number: number) {
+	if (!Number.isInteger(number) || number < 1 || number > LOAD_USERS_MAX)
+		throw new Error(`A load user number is 1 to ${LOAD_USERS_MAX}.`);
+	return `${LOAD_USER_PREFIX}${String(number).padStart(3, "0")}`;
+}
+
+export function isLoadUserId(userId: string | null | undefined) {
+	return (
+		typeof userId === "string" &&
+		/^ytimesy-load-\d{3}$/.test(userId) &&
+		Number(userId.slice(LOAD_USER_PREFIX.length)) >= 1 &&
+		Number(userId.slice(LOAD_USER_PREFIX.length)) <= LOAD_USERS_MAX
+	);
+}
+
+/** Mail to the reserved `.test` TLD never leaves; a load user's address is one. */
+export function loadUserEmail(number: number) {
+	return `${loadUserId(number)}@example.test`;
+}
+
+/** The test account or one of its load users: skipped by analytics, treated as linked to GitHub. */
 export function isTestAccountId(userId: string | null | undefined) {
-	return userId === TEST_ACCOUNT_ID;
+	return userId === TEST_ACCOUNT_ID || isLoadUserId(userId);
 }
 
 /** Mail to the reserved `.test` TLD is never sent. */
