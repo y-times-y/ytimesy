@@ -25,6 +25,14 @@ MIGRATION_DATABASE_URL=<production url> pnpm db:migrate --apply --only <file> # 
 
 Apply the first three and `...130000` early (additive). Apply `20261202120000_y_squared_per_computer.sql` IMMEDIATELY BEFORE the deploy: it drops the old one-Y²-per-project index that the live Worker's `ensureYSquaredChat` names in its `on conflict` clause, so creating a project's first Y² fails until the new code is up (projects that already have a Y² are unaffected).
 
+## Production now serves ytimesy.com from the AWS origin (2026-12-03, from the production session)
+
+- The web Worker no longer holds `ytimesy.com`: a CNAME to the origin tunnel does. The deploy detects this from Cloudflare DNS and then: (1) refuses to start unless `YTIMESY_ORIGIN_PUBLISH=1` and AWS credentials (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`) are in the environment; (2) publishes the origin with the same build before the smoke check; (3) rolls the origin back together with the Workers if the smoke check fails.
+- Every deploy still needs `YTIMESY_WORKSPACE_HOST_TUNNELS=true` and a clean detached checkout equal to `origin/main`.
+- **Do not re-add a custom-domain route for `ytimesy.com` to `wrangler.web.jsonc`** (a deploy would take the domain back from the origin). The desktop branch's merge with main keeps main's "No route" comment; keep it so.
+- Desktop code that needs the web app's routes now ships through the origin release, so **the desktop branch must be merged to `main` before the deploy window**.
+- The production session runs the deploy only when the owner gives the go in its own session, and asks to be told before the deploy starts.
+
 ## Settings
 
 - `YTIMESY_LOCAL_DEVICES=<the owner's production user id>` on both Workers (the owner will send the id; do not commit it).
