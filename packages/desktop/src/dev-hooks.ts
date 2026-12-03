@@ -43,6 +43,16 @@ export function devAutoConfirm(input: { packaged: boolean; env: Env }) {
 	return input.env.YTIMESY_DEV_AUTO_CONFIRM === "1";
 }
 
+/**
+ * Answer the local store's first-run recovery-key dialogs from a file (a
+ * driven run has no one to click them): the key is written there and read back
+ * when asked. Never in an installed build.
+ */
+export function devAutoRecoveryFile(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_AUTO_RECOVERY_FILE || undefined;
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**

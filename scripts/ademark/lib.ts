@@ -260,10 +260,19 @@ export async function pageTarget(
 }
 
 // ---- the packaged app ---------------------------------------------------------
-export const APP = join(
-	import.meta.dirname,
-	"../../packages/desktop/release/mac-arm64/ytimesy.app/Contents/MacOS/ytimesy",
-);
+export const APP =
+	process.env.ADEMARK_APP ??
+	join(
+		import.meta.dirname,
+		"../../packages/desktop/release/mac-arm64/ytimesy.app/Contents/MacOS/ytimesy",
+	);
+/**
+ * ADEMARK_APP=<electron binary> with ADEMARK_APP_DIR=<packages/desktop>: run
+ * the unpackaged desktop (development hooks on) instead of the packaged app.
+ */
+const APP_DIR_ARGS = process.env.ADEMARK_APP_DIR
+	? [process.env.ADEMARK_APP_DIR]
+	: [];
 
 /** Every app instance this script started: killed when the script ends, however it ends. */
 const liveApps = new Set<ChildProcess>();
@@ -291,6 +300,7 @@ export function launch(input: {
 	const child = spawn(
 		APP,
 		[
+			...APP_DIR_ARGS,
 			`--app-url=${input.origin}`,
 			`--user-data-dir=${input.profile}`,
 			`--remote-debugging-port=${input.port}`,

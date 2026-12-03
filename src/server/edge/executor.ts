@@ -1,7 +1,6 @@
 /// <reference path="../../../.ytimesy/edge-executor-runtime.d.ts" />
 
 import "./edge-diagnostics";
-import { failureDetail } from "./failure-detail";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -181,6 +180,7 @@ import { SqliteClaudeVmQuiet } from "./claude-vm-quiet-storage";
 import { SqliteConversationSteps } from "./conversation-step-storage";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
+import { failureDetail } from "./failure-detail";
 import { isGitEdgePath, routeGitEdge } from "./git-routes";
 import { executorIngressRoute } from "./ingress-route";
 import { withEdgeModelEndpoints } from "./model-endpoint";

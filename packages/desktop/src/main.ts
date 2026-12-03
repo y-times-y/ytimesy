@@ -372,6 +372,20 @@ function copyDiagnostics() {
 	);
 }
 
+/** Help > Diagnostics > Local store check: counts and OK or mismatch only, never chat content. */
+async function showLocalStoreCheck() {
+	const detail = local
+		? await local.checkLocalStore()
+		: "Local chats are not running.";
+	void dialog.showMessageBox({
+		type: "info",
+		title: "ytimesy",
+		message: "Local store check",
+		detail,
+		buttons: ["OK"],
+	});
+}
+
 async function saveDiagnostics() {
 	const window = current();
 	const options = {
@@ -1116,6 +1130,15 @@ function buildMenu() {
 				{ label: "Diagnostics…", click: () => void showDiagnostics() },
 				{ label: "Copy Diagnostics", click: () => copyDiagnostics() },
 				{ label: "Save Diagnostics…", click: () => void saveDiagnostics() },
+				{
+					label: "Diagnostics",
+					submenu: [
+						{
+							label: "Local store check",
+							click: () => void showLocalStoreCheck(),
+						},
+					],
+				},
 			],
 		},
 	];
@@ -1280,7 +1303,7 @@ function refreshChrome() {
 	if (app.isReady()) buildMenu();
 }
 
-let local: ReturnType<typeof startLocalChats> | null = null;
+let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 
 void app.whenReady().then(async () => {
 	// A monitor unplugged or rescaled: every window stays reachable.
@@ -1328,7 +1351,7 @@ void app.whenReady().then(async () => {
 	browser = builtInBrowser;
 	registerBrowserIpc({ controller: builtInBrowser, fromApp });
 	// Local chats: this computer runs its paired user's local chats.
-	local = startLocalChats({
+	local = await startLocalChats({
 		browser: (message, reply) =>
 			handleWorkerBrowserMessage(builtInBrowser.service, message, reply),
 		userData: app.getPath("userData"),

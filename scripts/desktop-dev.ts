@@ -147,7 +147,15 @@ const app: ChildProcess = spawn(
 	],
 	{
 		stdio: "inherit",
-		env: { ...process.env, YTIMESY_DEV_MOCK_KEYCHAIN: "1" },
+		env: {
+			...process.env,
+			YTIMESY_DEV_MOCK_KEYCHAIN: "1",
+			// The local chat store, written beside the server (docs/design/local-first-chats.md,
+			// phase 1), with the server's copy read back at each step to compare.
+			// Off in production: this is the only place it is on.
+			YTIMESY_LOCAL_FIRST: "*",
+			YTIMESY_LOCAL_FIRST_VERIFY: "1",
+		},
 	},
 );
 app.on("close", async () => {

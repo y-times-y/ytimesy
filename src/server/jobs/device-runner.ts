@@ -25,6 +25,7 @@ import {
 } from "./device-turn-ports";
 import { deviceApiTurnWorkspace, localTurnCommit } from "./device-workspace";
 import { sweepHelperForks } from "./local-helper-forks";
+import type { LocalTurnHooks } from "./local-turn-hooks";
 import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
@@ -102,6 +103,12 @@ export type DeviceRunnerOptions = {
 	 * keeps the record).
 	 */
 	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
+	/**
+	 * The desktop app's local store (docs/design/local-first-chats.md, phase
+	 * 1): each turn is also written there, beside the server. Absent: today's
+	 * behaviour, nothing written.
+	 */
+	readonly local?: LocalTurnHooks;
 };
 
 const DEFAULT_POLL_MS = 3_000;
@@ -176,9 +183,10 @@ function localTurn(session: TurnBoxTurnSession, turn: ApiTurn): ApiTurn {
 }
 
 export async function runDeviceTurn(
-	session: TurnBoxTurnSession,
+	claimed: TurnBoxTurnSession,
 	options: Pick<
 		DeviceRunnerOptions,
+		| "local"
 		| "logins"
 		| "allowed"
 		| "allowDefaultPush"
@@ -190,6 +198,9 @@ export async function runDeviceTurn(
 		| "modelBaseUrl"
 	>,
 ) {
+	// With the local store on, the turn runs on a session that also writes
+	// there (it forwards everything to the server session unchanged).
+	const session = options.local?.session(claimed) ?? claimed;
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
 	if (
 		parseLocalRevision(session.turn.connection_revision)?.provider ===
@@ -246,11 +257,13 @@ export async function runDeviceTurn(
 			...(browserTurn ? { browser: browserTurn } : {}),
 		});
 	const deps = edgeTurnDeps(session, ports, options.run);
-	// Tool calls are journaled here, in memory: a device has no database.
+	// Tool calls are journaled here: in memory, or in the local store when it
+	// is on (an unanswered call after a crash is closed, never replayed).
+	const journal = options.local?.journal?.(session) ?? memoryCommandJournal();
 	try {
 		await session.openSocket();
 		const history = await session.history();
-		return await withCommandJournal(memoryCommandJournal(), () =>
+		return await withCommandJournal(journal, () =>
 			runBoxTurn(
 				machines,
 				localTurn(session, turnFromSession(session, history)),
