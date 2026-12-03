@@ -221,3 +221,15 @@ it("reads the source project with the project table's real columns (its branch c
 	expect(source).toContain("p.branch");
 	expect(source).not.toMatch(/p\.default_branch|p\.private/);
 });
+
+it("makes a load user's workspace ready in the insert itself, so no setup build is ever queued (queueing it first started a real Freestyle build for each of 40 users, about 640 GiB)", () => {
+	const source = readFileSync(
+		"src/server/services/test-account-load.ts",
+		"utf8",
+	);
+	expect(source).not.toContain("insertQueuedWorkspace");
+	expect(source).not.toContain("saveWorkspaceStatus");
+	expect(source).toMatch(
+		/insert into workspace\([^)]*\)\s*values\([^)]*'ready'/s,
+	);
+});
