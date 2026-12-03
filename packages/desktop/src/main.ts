@@ -633,7 +633,7 @@ async function maybeFirstRun(window: BrowserWindow) {
 	setPreferences({ firstRunDone: true });
 }
 
-/** YTIMESY_DEV_HIDE_WINDOW=1 (never in a packaged build): no window is shown and nothing takes focus. */
+/** The hidden-window development hook (dev-hooks.ts; never in a packaged build): no window is shown and nothing takes focus. */
 function hiddenRun() {
 	return devHideWindow({ packaged: app.isPackaged, env: process.env });
 }
