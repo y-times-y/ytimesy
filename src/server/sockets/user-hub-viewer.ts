@@ -55,6 +55,12 @@ export function runHubViewer(
 	random: () => number = Math.random,
 	/** Told once why the socket ended and how long it lived (the log line). */
 	onEnded: (info: HubViewerEnd) => void = () => {},
+	/**
+	 * Asks to be called when the user's hub changes (a Postgres notification on
+	 * the origin), so a change is read at once instead of at the next poll.
+	 * Returns how to stop. The poll still runs: a missed wake costs only time.
+	 */
+	subscribe?: (wake: () => void) => () => void,
 ): Promise<void> {
 	return new Promise<void>((finished) => {
 		const startedAt = Date.now();
@@ -73,10 +79,12 @@ export function runHubViewer(
 				else running.delete(id);
 		};
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let unsubscribe: (() => void) | undefined;
 		const end = (code?: number, reason?: string, detail?: string) => {
 			if (ended) return;
 			ended = true;
 			clearTimeout(timer);
+			unsubscribe?.();
 			if (code !== undefined) socket.close(code, reason);
 			try {
 				onEnded({
@@ -99,6 +107,8 @@ export function runHubViewer(
 		};
 		let polling = false;
 		let ready = false;
+		// A wake that came during a read: read again right after it.
+		let wakeAgain = false;
 		const poll = async () => {
 			const current = await reads.seq();
 			if (ended || current <= seen) return;
@@ -119,9 +129,14 @@ export function runHubViewer(
 			if (Date.now() >= authorizedUntil)
 				return end(LIVE_SOCKET_CLOSE.reauthorize, "reauthorize");
 			polling = true;
+			wakeAgain = false;
 			poll().then(
 				() => {
 					polling = false;
+					if (wakeAgain && !ended && !hidden) {
+						tick();
+						return;
+					}
 					schedule();
 				},
 				(error) => {
@@ -150,6 +165,16 @@ export function runHubViewer(
 			}
 		});
 		socket.onClose(() => end());
+		unsubscribe = subscribe?.(() => {
+			if (ended || hidden || !ready) return;
+			if (polling) {
+				wakeAgain = true;
+				return;
+			}
+			clearTimeout(timer);
+			timer = undefined;
+			tick();
+		});
 		reads
 			.read()
 			.then((whole) => {

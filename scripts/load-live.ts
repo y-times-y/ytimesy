@@ -79,6 +79,8 @@ type Result = {
 	replyMs: number | null;
 	/** From the first key typed (typing time included). */
 	fromFirstKeyMs?: number;
+	enterAt?: string;
+	seenAt?: string;
 	note?: string;
 };
 
@@ -157,6 +159,9 @@ async function one(chat: number): Promise<Result> {
 					ok: true,
 					replyMs: Date.now() - t0,
 					fromFirstKeyMs: Date.now() - typingStart,
+					// Wall-clock stamps, to line a chat up with database and log timestamps.
+					enterAt: new Date(t0).toISOString(),
+					seenAt: new Date().toISOString(),
 				};
 			// Only after this chat's own prompt is on the page: before that, the sidebar's
 			// older failed chats would count as this chat's failure.
