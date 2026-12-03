@@ -5,7 +5,7 @@ For the session that holds the production project secrets (`PRODUCTION_ENV_FILE`
 ## Rules that must hold
 
 - **Never generate a new box key pair.** The pair was rotated on 2026-12-02 (the AWS origin holds the same one). A new pair breaks the running turn boxes. Deploy with `deploy-production-from-secret.ts` so the live pair is forwarded to both Workers.
-- Deploy only from a clean checkout equal to `origin/main`; one deploy at a time; `YTIMESY_GO_LIVE=1` is set by that script.
+- Deploy only from a clean detached checkout equal to `origin/main`; one deploy at a time; `YTIMESY_GO_LIVE=1` is set by that script. Every production deploy must run with `YTIMESY_WORKSPACE_HOST_TUNNELS=true` or the infra plan guard refuses (it would delete the workspace host routes). A deploy resets the per-user machine ceiling to its default (40); the production session raised it to 150 for an AWS-origin rehearsal and wants it reset. The production session asks to be told before the deploy starts (it also has an AWS-origin DNS switch rehearsal it will not start while this deploy is in flight).
 - `YTIMESY_LOCAL_FIRST` stays UNSET in production (the local-first store and its server changes are behind it; phases still in progress).
 - The first-word long poll `POST /box/v1/device/wait` must not be relied on at scale (about 1,050 database queries per second at 1,000 computers); it is acceptable for the owner-only stage. Phase 4 replaces it with a standing connection.
 
@@ -14,7 +14,7 @@ For the session that holds the production project secrets (`PRODUCTION_ENV_FILE`
 1. The desktop branch (`desktop-try`) is pushed and merged to `main` through normal review, with `origin/main` merged in last. Gate on that commit: `YTIMESY_TARGET=cloudflare pnpm build`, `pnpm check:bundle`, `pnpm check:first-paint` (8 ok), targeted tests (known unrelated failures: `environment-settings.test.tsx`, `tool-mapping.test.ts` compacting, many `src/server/adapters` tests on a Mac, the Y² matrix test).
 2. `ls supabase/migrations | cut -c1-14 | sort | uniq -d` prints nothing.
 
-## Migrations (production, owner approved running them in this session)
+## Migrations (production: the OWNER runs them himself in his own terminal; the production session is not allowed to)
 
 Production's pending list at the time of writing (dry run read-only): `20261121200000_local_devices.sql`, `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, `20261202120000_y_squared_per_computer.sql`, `20261202130000_local_device_remote_starts.sql`, plus any later files that land with the branch (check with a dry run).
 
