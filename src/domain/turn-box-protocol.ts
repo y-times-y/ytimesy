@@ -427,6 +427,8 @@ export const Y_SQUARED_PORT_DEPS = [
 	"models",
 	"setModel",
 	"place",
+	"deviceChats",
+	"isYSquared",
 	"threadExtras",
 	"logDecisions",
 ] as const;

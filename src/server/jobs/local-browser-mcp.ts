@@ -32,10 +32,60 @@ function toolList(tools: ToolSet) {
 	}));
 }
 
+/** What a finished tool call looked like, for the chat's items. */
+export type LoopbackToolCall = {
+	readonly id: string;
+	readonly name: string;
+	readonly input: unknown;
+	readonly output: unknown;
+	readonly failed: boolean;
+	/** "start" when the call begins (no output yet), "end" when it settles. */
+	readonly phase: "start" | "end";
+};
+
+type ToolContent = { type: string; [key: string]: unknown };
+
+/** A tool's own model-facing shape (its `toModelOutput`) as MCP content. */
+function modelContent(
+	value: unknown,
+): { content: ToolContent[]; isError?: boolean } | null {
+	const shape = value as { type?: string; value?: unknown } | null;
+	if (!shape || typeof shape !== "object") return null;
+	if (shape.type === "text" || shape.type === "error-text")
+		return {
+			content: [{ type: "text", text: String(shape.value ?? "") }],
+			...(shape.type === "error-text" ? { isError: true } : {}),
+		};
+	if (shape.type === "json" || shape.type === "error-json")
+		return {
+			content: [{ type: "text", text: JSON.stringify(shape.value ?? null) }],
+			...(shape.type === "error-json" ? { isError: true } : {}),
+		};
+	if (shape.type === "content" && Array.isArray(shape.value))
+		return {
+			content: shape.value.flatMap((part): ToolContent[] => {
+				const row = part as {
+					type?: string;
+					text?: string;
+					mediaType?: string;
+					data?: { data?: string } | string;
+				};
+				if (row.type === "text")
+					return [{ type: "text", text: String(row.text ?? "") }];
+				const data = typeof row.data === "string" ? row.data : row.data?.data;
+				if (row.type === "file" && row.mediaType?.startsWith("image/") && data)
+					return [{ type: "image", data, mimeType: row.mediaType }];
+				return [];
+			}),
+		};
+	return null;
+}
+
 async function callTool(
 	tools: ToolSet,
 	name: string,
 	args: unknown,
+	onCall?: (call: LoopbackToolCall) => void,
 ): Promise<{ content: unknown[]; isError?: boolean }> {
 	const definition = tools[name];
 	if (!definition?.execute)
@@ -43,32 +93,47 @@ async function callTool(
 			content: [{ type: "text", text: "Unknown tool." }],
 			isError: true,
 		};
+	const id = `mcp-${randomBytes(6).toString("hex")}`;
+	let input: unknown = args ?? {};
 	try {
 		const parsed = (definition.inputSchema as z.ZodType).parse(args ?? {});
+		input = parsed;
+		onCall?.({
+			id,
+			name,
+			input,
+			output: undefined,
+			failed: false,
+			phase: "start",
+		});
 		const output = await definition.execute(
 			parsed as never,
-			{
-				toolCallId: `mcp-${randomBytes(6).toString("hex")}`,
-				messages: [],
-				context: {},
-			} as never,
+			{ toolCallId: id, messages: [], context: {} } as never,
 		);
 		const value = output as { base64?: unknown };
 		if (name === "browser_screenshot" && typeof value?.base64 === "string")
 			return {
 				content: [{ type: "image", data: value.base64, mimeType: "image/png" }],
 			};
+		onCall?.({ id, name, input, output, failed: false, phase: "end" });
+		const shaped = definition.toModelOutput
+			? modelContent(
+					await definition.toModelOutput({
+						toolCallId: id,
+						input: parsed,
+						output,
+					} as never),
+				)
+			: null;
+		if (shaped) return shaped;
 		return {
 			content: [{ type: "text", text: JSON.stringify(output ?? null) }],
 		};
 	} catch (error) {
+		const message = error instanceof Error ? error.message : "The tool failed.";
+		onCall?.({ id, name, input, output: message, failed: true, phase: "end" });
 		return {
-			content: [
-				{
-					type: "text",
-					text: error instanceof Error ? error.message : "The browser failed.",
-				},
-			],
+			content: [{ type: "text", text: message }],
 			isError: true,
 		};
 	}
@@ -88,13 +153,31 @@ export async function startLocalBrowserMcp(input: {
 	/** Where the config file goes (default: the OS temp folder). */
 	directory?: string;
 }): Promise<LocalBrowserMcp> {
-	const token = randomBytes(24).toString("base64url");
-	const tools = localBrowserTools({
-		browser: input.browser,
-		readOnly: false,
-		signal: input.signal ?? new AbortController().signal,
-		once: (_id, run) => run(),
+	return startLoopbackMcp({
+		tools: localBrowserTools({
+			browser: input.browser,
+			readOnly: false,
+			signal: input.signal ?? new AbortController().signal,
+			once: (_id, run) => run(),
+		}),
+		filePrefix: "ytimesy-browser-mcp",
+		...(input.directory ? { directory: input.directory } : {}),
 	});
+}
+
+/**
+ * The loopback MCP server for one turn over any tool set: the browser's, or
+ * Y²'s on a computer (device-claude-y-squared.ts). `onCall` hears each call
+ * that ran, to show it in the chat.
+ */
+export async function startLoopbackMcp(input: {
+	tools: ToolSet;
+	filePrefix: string;
+	directory?: string;
+	onCall?: (call: LoopbackToolCall) => void;
+}): Promise<LocalBrowserMcp> {
+	const token = randomBytes(24).toString("base64url");
+	const tools = input.tools;
 	const authorized = (request: http.IncomingMessage) => {
 		const host = (request.headers.host ?? "").replace(/:\d+$/, "");
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) return false;
@@ -150,9 +233,12 @@ export async function startLocalBrowserMcp(input: {
 					name?: unknown;
 					arguments?: unknown;
 				};
-				void callTool(tools, String(params.name), params.arguments).then(
-					answer,
-				);
+				void callTool(
+					tools,
+					String(params.name),
+					params.arguments,
+					input.onCall,
+				).then(answer);
 				return;
 			}
 			reply(200, {
@@ -169,7 +255,7 @@ export async function startLocalBrowserMcp(input: {
 	const { port } = server.address() as { port: number };
 	const configFile = path.join(
 		input.directory ?? os.tmpdir(),
-		`ytimesy-browser-mcp-${randomBytes(8).toString("hex")}.json`,
+		`${input.filePrefix}-${randomBytes(8).toString("hex")}.json`,
 	);
 	fs.writeFileSync(
 		configFile,

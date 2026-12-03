@@ -16,6 +16,11 @@ import type { LocalBrowserLink } from "#/domain/local-browser";
 import { isSafeLocalModelId } from "#/domain/local-route";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import {
+	type ClaudeYSquared,
+	ClaudeYSquaredRefused,
+	startClaudeYSquared,
+} from "./device-claude-y-squared";
+import {
 	ensureChatWorktree,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
@@ -230,32 +235,87 @@ export async function runClaudeCodeOnComputer(
 	// The id reaches a command line on this computer: a plain model name only.
 	if (!isSafeLocalModelId(turn.model_id))
 		return fail("That model name is not one Claude Code can be started with.");
-	const { folder } = (await session.port("devicePlacement", {})) as {
-		folder: string | null;
-	};
-	if (!folder || !options.allowed(folder))
-		return fail(
-			"This computer did not pick this chat's folder. Add it in Settings › This computer, then send again.",
-		);
-	const worktree = await ensureChatWorktree(folder, turn.session_id, baseEnv, {
-		allowed: options.allowed,
-		confirmed: await lastMessageConfirmsGitSetup({
-			history: async () => ({ messages }),
-		}),
-	});
-	const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
-	// The agent's pushes to the default branch wait for the user's approval.
-	const env = {
-		...baseEnv,
-		...(await localGitGuard(path.join(home, ".ytimesy", "git-hooks"), baseEnv)),
-		YTIMESY_ALLOW_DEFAULT_PUSH: options.allowDefaultPush?.(folder) ? "1" : "0",
-	};
+	// A computer's Y² (docs/local-execution.md): the same CLI, but with Y²'s
+	// tools and prompt, no repository and none of the CLI's own tools.
+	let dirty = false;
+	let ySquared: ClaudeYSquared | null = null;
+	try {
+		ySquared = await startClaudeYSquared(session, {
+			env: baseEnv,
+			items: () => items,
+			onCall: (call) => {
+				items = applyApiProgress(
+					items,
+					turn.id,
+					call.phase === "start"
+						? {
+								type: "tool-call",
+								id: call.id,
+								name: call.name,
+								input: call.input,
+							}
+						: {
+								type: "tool-result",
+								id: call.id,
+								name: call.name,
+								output: call.output,
+								...(call.failed ? { failed: true } : {}),
+							},
+				);
+				dirty = true;
+			},
+		});
+	} catch (error) {
+		if (error instanceof ClaudeYSquaredRefused) return fail(error.message);
+		throw error;
+	}
+	const closeYSquared = () => void ySquared?.close();
+	let folder: string | null = null;
+	let workingDirectory: string;
+	let worktree: Awaited<ReturnType<typeof ensureChatWorktree>> | undefined;
+	let env: NodeJS.ProcessEnv;
+	if (ySquared) {
+		workingDirectory = ySquared.cwd;
+		env = { ...baseEnv, ...ySquared.env };
+	} else {
+		({ folder } = (await session.port("devicePlacement", {})) as {
+			folder: string | null;
+		});
+		if (!folder || !options.allowed(folder))
+			return fail(
+				"This computer did not pick this chat's folder. Add it in Settings › This computer, then send again.",
+			);
+		worktree = await ensureChatWorktree(folder, turn.session_id, baseEnv, {
+			allowed: options.allowed,
+			confirmed: await lastMessageConfirmsGitSetup({
+				history: async () => ({ messages }),
+			}),
+		});
+		workingDirectory = worktree.directory;
+		const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
+		// The agent's pushes to the default branch wait for the user's approval.
+		env = {
+			...baseEnv,
+			...(await localGitGuard(
+				path.join(home, ".ytimesy", "git-hooks"),
+				baseEnv,
+			)),
+			YTIMESY_ALLOW_DEFAULT_PUSH: options.allowDefaultPush?.(folder)
+				? "1"
+				: "0",
+		};
+	}
 	const resume = readSessionId(baseEnv, turn.session_id);
 	const prompt = claudeCodePrompt(
-		messages as readonly { role: string; content: unknown }[],
+		(ySquared
+			? await ySquared.messages(messages).catch(() => messages)
+			: messages) as readonly { role: string; content: unknown }[],
 		Boolean(resume),
 	);
-	if (!prompt.trim()) return fail("There was no message for Claude Code.");
+	if (!prompt.trim()) {
+		closeYSquared();
+		return fail("There was no message for Claude Code.");
+	}
 
 	const bin = options.bin ?? claudeCodeBinary(baseEnv);
 	const args = [
@@ -266,12 +326,16 @@ export async function runClaudeCodeOnComputer(
 		"--model",
 		turn.model_id,
 		// As the agent's own tools do here: it works in the chat's worktree.
+		// (Y²'s tools are all its own MCP ones: nothing else is on.)
 		"--permission-mode",
 		"bypassPermissions",
 		...(resume ? ["--resume", resume] : []),
+		...(ySquared?.args ?? []),
 	];
 	// The built-in browser, as MCP tools on a loopback server for this turn only.
-	const browserTurn = options.browser?.turn(turn.session_id, turn.id);
+	const browserTurn = ySquared
+		? undefined
+		: options.browser?.turn(turn.session_id, turn.id);
 	let browserServer: LocalBrowserMcp | undefined;
 	if (browserTurn) {
 		try {
@@ -292,6 +356,7 @@ export async function runClaudeCodeOnComputer(
 	const closeBrowser = () => {
 		browserTurn?.end();
 		void browserServer?.close();
+		closeYSquared();
 	};
 	const launch = claudeLaunch(bin, args);
 	if ("error" in launch) {
@@ -299,7 +364,7 @@ export async function runClaudeCodeOnComputer(
 		return fail(launch.error);
 	}
 	const child = spawn(launch.command, launch.args, {
-		cwd: worktree.directory,
+		cwd: workingDirectory,
 		env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
@@ -313,7 +378,6 @@ export async function runClaudeCodeOnComputer(
 	let result: { ok: boolean; text: string } | null = null;
 	let apiError = "";
 	let stderr = "";
-	let dirty = false;
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
@@ -398,21 +462,25 @@ export async function runClaudeCodeOnComputer(
 				`Claude Code stopped (exit ${code}).`,
 		);
 	messages.push({ role: "assistant", content: answer.text });
-	// The turn's work, committed on the chat's branch here, as for any local turn.
-	const committed = await localTurnCommit(baseEnv)(
-		{
-			machines: localWorkspaceMachines({ env: baseEnv }),
-			vm: localWorkspaceId(worktree.directory),
-			cwd: worktree.directory,
-			...(worktree.gitSetupNotice
-				? { gitSetupNotice: worktree.gitSetupNotice }
-				: {}),
-		},
-		(prompt.split("\n").find((line) => line.trim()) ?? "Claude Code").slice(
-			0,
-			72,
-		),
-	).catch(() => undefined);
+	// The turn's work, committed on the chat's branch here, as for any local
+	// turn. Y² has no worktree: it changes nothing.
+	const tree = worktree;
+	const committed = tree
+		? await localTurnCommit(baseEnv)(
+				{
+					machines: localWorkspaceMachines({ env: baseEnv }),
+					vm: localWorkspaceId(tree.directory),
+					cwd: tree.directory,
+					...(tree.gitSetupNotice
+						? { gitSetupNotice: tree.gitSetupNotice }
+						: {}),
+				},
+				(prompt.split("\n").find((line) => line.trim()) ?? "Claude Code").slice(
+					0,
+					72,
+				),
+			).catch(() => undefined)
+		: undefined;
 	if (committed?.notice) {
 		const changesItem = committedChangesItem(turn.id, committed.changes);
 		items = [

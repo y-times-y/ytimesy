@@ -292,6 +292,25 @@ export async function ySquaredPort(
 				? { place: "device", deviceId: place.deviceId }
 				: { place: "cloud" };
 		}
+		case "deviceChats": {
+			// Which of these chats run on this computer: a computer's Y² reads and
+			// manages only those. The computer is Y²'s own, read here.
+			ownUser(args[0]);
+			const ids = args[1];
+			if (
+				!Array.isArray(ids) ||
+				ids.length > 500 ||
+				!ids.every((id) => typeof id === "string" && id.length <= 128)
+			)
+				throw new TurnBoxPortForbidden("y2:deviceChats:ids");
+			if (!computer) return [];
+			return [...(await run.deviceChats(user, computer.deviceId, ids))];
+		}
+		case "isYSquared": {
+			// Whether one chat is a Y² of this project (read from the project's mode).
+			ownUser(args[0]);
+			return isProjectYSquared(mode, text(args[1], dep, 128));
+		}
 		case "models":
 			ownUser(args[0]);
 			ownProject(args[1]);

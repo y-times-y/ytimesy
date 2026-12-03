@@ -873,6 +873,10 @@ export function boxYSquaredToolDeps(
 		},
 		models: (userId, projectId) => dep("models", userId, projectId),
 		placeOf: (userId, sessionId) => dep("place", userId, sessionId),
+		// Which chats are on Y²'s own computer (the edge knows which that is).
+		deviceChats: async (userId, _deviceId, ids) =>
+			new Set(await dep<string[]>("deviceChats", userId, [...ids])),
+		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
 		// A crew answers through the edge; one that is missing there answers null.
 		crew: () => crew,

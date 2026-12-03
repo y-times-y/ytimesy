@@ -174,6 +174,18 @@ thread. Each has its own crew (the cloud one keyed by the project, a
 computer's by its own chat). What is not done is in
 [desktop-known-limitations.md](desktop-known-limitations.md).
 
+**Y² on a Claude Code model.** A computer Y² may run on a `local/claude-code/...`
+model: the user's own `claude` CLI runs the turn (`device-claude-code.ts`), and
+for a Y² it is given Y²'s tools, not a repository. The runner reads whether the
+chat is its project's Y² through the edge, then starts the same per-turn
+loopback MCP server as the built-in browser (random token, loopback Host, a
+private `--mcp-config` file), serving `ySquaredTools` with `onComputer` over the
+box's `ySquared` port: the edge enforces the computer's rules from Y²'s own
+row, as for an API-model Y². Y²'s instructions are the CLI's `--system-prompt`
+with the tool names as `mcp__ytimesy__<name>`; the CLI's own tools are off and
+it runs in an empty folder of its own (no worktree, commit or git guard). Wakes
+are ordinary turns on this path and resume the CLI session.
+
 **Routing.** When a local chat's turn is queued, `executor = 'device'`
 (a new value, migration). Its model route is a revision `local:{provider}`,
 with no `connection_id`: the credentials never reach ytimesy. The Durable

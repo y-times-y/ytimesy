@@ -45,6 +45,13 @@ function world(places: Record<string, Place>, threadModel = LOCAL) {
 			return null;
 		},
 		metadata: async (_user: string, id: string) => chats[id] ?? null,
+		deviceChats: async (_user: string, device: string, ids: string[]) =>
+			new Set(
+				ids.filter((id) => {
+					const place = places[id];
+					return place?.place === "device" && place.deviceId === device;
+				}),
+			),
 		send: record("send", { turnStatus: "running" }),
 		models: record("models", {
 			enabled: true,
@@ -184,5 +191,31 @@ describe("ySquared port: Y² placed on a computer keeps what it sends on that co
 		const send = w.calls.find((c) => c.dep === "send");
 		expect(send?.args[1]).toMatchObject({ machineSize: "large" });
 		expect(send?.args[2]).not.toHaveProperty("localPlace");
+	});
+});
+
+describe("ySquared port: which threads are on the computer", () => {
+	it("answers from Y²'s own computer, never one the box names", async () => {
+		const other: Place = { place: "device", deviceId: "d2", folder: "/x" };
+		const w = world({ [Y2]: here, [THREAD]: here, "other-chat": other });
+		expect(await w.call("deviceChats", ["u1", [THREAD, "other-chat"]])).toEqual(
+			[THREAD],
+		);
+		// A cloud Y² has no computer: nothing is on it.
+		expect(
+			await world({ [Y2]: { place: "cloud" } }).call("deviceChats", [
+				"u1",
+				[THREAD],
+			]),
+		).toEqual([]);
+		await refused(w.call("deviceChats", ["someone-else", [THREAD]]));
+		await refused(w.call("deviceChats", ["u1", "not a list"]));
+	});
+
+	it("says whether a chat is a Y² of the project, from the project's mode", async () => {
+		const w = world({ [Y2]: here });
+		expect(await w.call("isYSquared", ["u1", Y2])).toBe(true);
+		expect(await w.call("isYSquared", ["u1", THREAD])).toBe(false);
+		await refused(w.call("isYSquared", ["someone-else", Y2]));
 	});
 });
