@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+	recallBudgetMs,
+	withRecallBudget,
+} from "../services/memory-recall-budget";
 import type { ModelMessage, ToolSet } from "ai";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
@@ -2507,7 +2511,21 @@ async function runApiTurnAttempt(
 			}).catch(() => messages);
 		// Memory rides on the current request as extra parts, so earlier
 		// messages and the system prompt stay byte-stable for prompt caching.
-		const memory = await memoryLoading;
+		// Recall is fast or it is left out (memory-recall-budget.ts): a first request
+		// that would wait longer than the budget goes out without recalled memory.
+		const recallBudget = recallBudgetMs(
+			process.env.YTIMESY_MEMORY_RECALL_BUDGET_MS,
+		);
+		const recallSkipped = (budgetMs: number) =>
+			console.info("memory.recall_skipped", { budgetMs, turnId: turn.id });
+		const memory =
+			(firstStep
+				? await withRecallBudget(
+						Promise.resolve(memoryLoading),
+						recallBudget,
+						recallSkipped,
+					)
+				: await memoryLoading) ?? null;
 		if (memory && firstStep) {
 			// Recalled paths the checkout no longer has are marked missing. A
 			// first request going out before its workspace (the same condition
@@ -2521,26 +2539,44 @@ async function runApiTurnAttempt(
 					throw new Error("The checkout is not ready yet.");
 				return checkout();
 			};
-			const attached = await timed("turn:memoryAttach", () =>
-				memory.attach(messages, items, memoryCheckout),
+			const attached = await withRecallBudget(
+				timed("turn:memoryAttach", () =>
+					memory.attach(messages, items, memoryCheckout),
+				),
+				recallBudget,
+				recallSkipped,
 			);
 			timing?.mark("memoryAttached");
-			messages = attached.messages;
-			// The chat shows what was recalled; the model sees only the parts above.
-			if (attached.recall) {
-				items = withMemoryRecall(items, attached.recall);
-				progress.offer(items);
+			if (attached) {
+				messages = attached.messages;
+				// The chat shows what was recalled; the model sees only the parts above.
+				if (attached.recall) {
+					items = withMemoryRecall(items, attached.recall);
+					progress.offer(items);
+				}
 			}
 		}
-		const readOnlyMemory = await subagentMemoryLoading;
+		const readOnlyMemory = firstStep
+			? await withRecallBudget(
+					Promise.resolve(subagentMemoryLoading),
+					recallBudget,
+					recallSkipped,
+				)
+			: await subagentMemoryLoading;
 		if (readOnlyMemory && firstStep) {
-			const attached = await timed("turn:memoryAttach", () =>
-				readOnlyMemory.attach(messages, items),
+			const attached = await withRecallBudget(
+				timed("turn:memoryAttach", () =>
+					readOnlyMemory.attach(messages, items),
+				),
+				recallBudget,
+				recallSkipped,
 			);
-			messages = attached.messages;
-			if (attached.recall) {
-				items = withMemoryRecall(items, attached.recall);
-				progress.offer(items);
+			if (attached) {
+				messages = attached.messages;
+				if (attached.recall) {
+					items = withMemoryRecall(items, attached.recall);
+					progress.offer(items);
+				}
 			}
 		}
 		let metricIndex = 0;
