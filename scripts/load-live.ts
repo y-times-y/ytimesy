@@ -33,18 +33,34 @@ if (!token) {
 	process.exit(2);
 }
 
-const minted = await fetch(new URL("/api/internal/test-session", mintBase), {
-	method: "POST",
-	headers: {
-		authorization: `Bearer ${token}`,
-		"content-type": "application/json",
-	},
-	body: JSON.stringify({ action: "mint", caller: "load-live" }),
-});
-if (!minted.ok) throw new Error(`mint refused (${minted.status})`);
-const session = (await minted.json()) as {
-	cookie: { name: string; value: string };
+/**
+ * --users: each chat is its own synthetic load user (ytimesy-load-NNN, made by the
+ * seed-load-users action), so many users load the app, not one user many times.
+ * Without it every chat is the one test account, as before.
+ */
+const perUser = process.argv.includes("--users");
+const mint = async (body: Record<string, unknown>) => {
+	const minted = await fetch(new URL("/api/internal/test-session", mintBase), {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(body),
+	});
+	if (!minted.ok) throw new Error(`mint refused (${minted.status})`);
+	return minted.json();
 };
+type SessionCookie = { cookie: { name: string; value: string } };
+const sessions: SessionCookie[] = perUser
+	? ((await mint({
+			action: "mint-load-sessions",
+			caller: "load-live",
+			count: chats,
+		})) as SessionCookie[])
+	: [(await mint({ action: "mint", caller: "load-live" })) as SessionCookie];
+const sessionFor = (chat: number) =>
+	sessions[perUser ? chat - 1 : 0] as SessionCookie;
 
 const { chromium } = await import("playwright-core");
 const browser = await chromium.launch({
@@ -75,8 +91,8 @@ async function one(chat: number): Promise<Result> {
 		const url = new URL(base);
 		await context.addCookies([
 			{
-				name: session.cookie.name,
-				value: session.cookie.value,
+				name: sessionFor(chat).cookie.name,
+				value: sessionFor(chat).cookie.value,
 				domain: url.hostname,
 				path: "/",
 				httpOnly: true,
@@ -87,7 +103,10 @@ async function one(chat: number): Promise<Result> {
 		const page = await context.newPage();
 		await page.goto(base);
 		await page.waitForTimeout(4000);
-		await page.keyboard.press("Meta+Shift+O");
+		// The new-chat shortcut is Cmd on a Mac and Ctrl elsewhere.
+		await page.keyboard.press(
+			process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O",
+		);
 		await page.waitForTimeout(2500);
 		if (modelPick) {
 			const [rail, ...rest] = modelPick.split(":");
