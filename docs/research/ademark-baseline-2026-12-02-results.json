@@ -1,0 +1,754 @@
+{
+ "cold_start_s": {
+  "runs": [
+   1.3938372919559479,
+   0.661144041955471,
+   0.6815270000100135,
+   0.6359056669473648,
+   0.651257041990757,
+   0.660014082968235,
+   0.6550552920103073
+  ],
+  "n": 7,
+  "median": 0.660014082968235,
+  "min": 0.6359056669473648,
+  "max": 1.3938372919559479,
+  "p95": 1.3938372919559479
+ },
+ "relaunch_s": {
+  "runs": [
+   0.6885045419931412,
+   0.6238779590129853,
+   0.6129173340201378,
+   0.6887754999995231,
+   0.6573768749833107,
+   0.635351292014122,
+   0.6322860830426216
+  ],
+  "n": 7,
+  "median": 0.635351292014122,
+  "min": 0.6129173340201378,
+  "max": 0.6887754999995231,
+  "p95": 0.6887754999995231
+ },
+ "new_thread_ms": {
+  "runs": [
+   33.872749984264374,
+   31.218792021274567,
+   27.660999953746796,
+   41.93995898962021,
+   30.600417017936707,
+   41.829374969005585,
+   37.423958003520966
+  ],
+  "n": 7,
+  "median": 33.872749984264374,
+  "min": 27.660999953746796,
+  "max": 41.93995898962021,
+  "p95": 41.93995898962021
+ },
+ "first_word_ms": {
+  "runs": [
+   3069.199999988079,
+   10151.100000023842,
+   2917.800000011921,
+   10159.90000000596,
+   881.6999999880791,
+   10174.699999988079
+  ],
+  "failedRuns": 1,
+  "n": 6,
+  "median": 6610.1500000059605,
+  "min": 881.6999999880791,
+  "max": 10174.699999988079,
+  "p95": 10174.699999988079,
+  "note": "local route, anthropic key, replay server; send wakes the runner at once"
+ },
+ "long_thread_ms": {
+  "runs": [
+   78.5147500038147,
+   84.99466598033905,
+   80.56174999475479,
+   70.9826250076294,
+   79.60012495517731,
+   107.76520800590515,
+   91.72779101133347
+  ],
+  "n": 7,
+  "median": 80.56174999475479,
+  "min": 70.9826250076294,
+  "max": 107.76520800590515,
+  "p95": 107.76520800590515,
+  "scroll": {
+   "frames": 288,
+   "over33ms": 0,
+   "worstFrameMs": 24.5
+  },
+  "messages": 2000
+ },
+ "typing_lag_long_thread_ms": {
+  "p95": 24,
+  "median": 24,
+  "max": 24,
+  "missed": 0,
+  "keysWithReportedLatency": 60,
+  "n": 60,
+  "note": "Event Timing, real CDP keys; values are upper bounds below 16 ms"
+ },
+ "profile_idle_app": {
+  "metrics": {
+   "Timestamp": 255534.812635,
+   "AudioHandlers": 0,
+   "AudioWorkletProcessors": 0,
+   "Documents": 4,
+   "Frames": 3,
+   "JSEventListeners": 991,
+   "LayoutObjects": 590,
+   "MediaKeySessions": 0,
+   "MediaKeys": 0,
+   "Nodes": 2895,
+   "Resources": 146,
+   "ContextLifecycleStateObservers": 12,
+   "V8PerContextDatas": 2,
+   "WorkerGlobalScopes": 0,
+   "UACSSResources": 0,
+   "RTCPeerConnections": 0,
+   "ResourceFetchers": 4,
+   "AdSubframes": 0,
+   "DetachedScriptStates": 0,
+   "ArrayBufferContents": 58,
+   "LayoutCount": 0,
+   "RecalcStyleCount": 0,
+   "LayoutDuration": 0,
+   "RecalcStyleDuration": 0,
+   "DevToolsCommandDuration": 0.000009,
+   "ScriptDuration": 0,
+   "V8CompileDuration": 0,
+   "TaskDuration": 0.000015,
+   "TaskOtherDuration": 0.000006,
+   "ThreadTime": 0.000071,
+   "ProcessTime": 0.634828,
+   "JSHeapUsedSize": 18999116,
+   "JSHeapTotalSize": 32964608,
+   "FirstMeaningfulPaint": 255531.097145,
+   "DomContentLoaded": 255531.075031,
+   "NavigationStart": 255530.626083
+  },
+  "nav": {
+   "nav": {
+    "name": "http://127.0.0.1:8861/",
+    "entryType": "navigation",
+    "startTime": 0,
+    "duration": 480.7000000178814,
+    "navigationId": 7745,
+    "initiatorType": "navigation",
+    "deliveryType": "",
+    "nextHopProtocol": "http/1.1",
+    "renderBlockingStatus": "non-blocking",
+    "contentType": "text/html",
+    "contentEncoding": "gzip",
+    "workerStart": 0,
+    "workerRouterEvaluationStart": 0,
+    "workerCacheLookupStart": 0,
+    "workerMatchedSourceType": "",
+    "workerFinalSourceType": "",
+    "redirectStart": 0,
+    "redirectEnd": 0,
+    "fetchStart": 0.20000001788139343,
+    "domainLookupStart": 152.09999999403954,
+    "domainLookupEnd": 152.30000001192093,
+    "connectStart": 152.30000001192093,
+    "secureConnectionStart": 0,
+    "connectEnd": 152.7000000178814,
+    "requestStart": 152.90000000596046,
+    "responseStart": 373.7000000178814,
+    "firstInterimResponseStart": 0,
+    "finalResponseHeadersStart": 373.7000000178814,
+    "responseEnd": 378.7000000178814,
+    "transferSize": 20109,
+    "encodedBodySize": 19809,
+    "decodedBodySize": 233076,
+    "responseStatus": 200,
+    "serverTiming": [],
+    "unloadEventStart": 0,
+    "unloadEventEnd": 0,
+    "domInteractive": 448.90000000596046,
+    "domContentLoadedEventStart": 449,
+    "domContentLoadedEventEnd": 449,
+    "domComplete": 480.7000000178814,
+    "loadEventStart": 480.7000000178814,
+    "loadEventEnd": 480.7000000178814,
+    "type": "navigate",
+    "redirectCount": 0,
+    "activationStart": 0,
+    "criticalCHRestart": 0,
+    "notRestoredReasons": null,
+    "confidence": {
+     "randomizedTriggerRate": 0.4994798,
+     "value": "high"
+    }
+   },
+   "paint": [
+    {
+     "name": "first-paint",
+     "entryType": "paint",
+     "startTime": 472,
+     "duration": 0,
+     "navigationId": 7745,
+     "paintTime": 448.09999999403954,
+     "presentationTime": 472
+    },
+    {
+     "name": "first-contentful-paint",
+     "entryType": "paint",
+     "startTime": 472,
+     "duration": 0,
+     "navigationId": 7745,
+     "paintTime": 448.09999999403954,
+     "presentationTime": 472
+    }
+   ],
+   "resources": 140,
+   "transferKB": 296,
+   "decodedKB": 4261,
+   "jsDecodedKB": 3759
+  },
+  "processes": [
+   {
+    "kind": "main",
+    "command": "ytimesy.app/Contents/MacOS/ytimesy --app-url=http://127.0.0.1:8861 --user-data-dir=/private/tmp/claude-501/ademark/profile-run --remote-debugging-port=19400 --u"
+   },
+   {
+    "kind": "gpu",
+    "command": "ytimesy.app/Contents/Frameworks/ytimesy Helper.app/Contents/MacOS/ytimesy Helper --type=gpu-process --gpu-recent-crash-count=0 --user-data-dir=/private/tmp/clau"
+   },
+   {
+    "kind": "utility",
+    "command": "ytimesy.app/Contents/Frameworks/ytimesy Helper.app/Contents/MacOS/ytimesy Helper --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --s"
+   },
+   {
+    "kind": "renderer",
+    "command": "ytimesy.app/Contents/Frameworks/ytimesy Helper (Renderer).app/Contents/MacOS/ytimesy Helper (Renderer) --type=renderer --user-data-dir=/private/tmp/claude-501/a"
+   }
+  ]
+ },
+ "at_rest_mb": {
+  "runs": [
+   460,
+   458,
+   460
+  ],
+  "n": 3,
+  "median": 460,
+  "min": 458,
+  "max": 460,
+  "p95": 460,
+  "byProcessKind": {
+   "main": 141,
+   "gpu": 122,
+   "utility": 12,
+   "renderer": 185
+  },
+  "processes": [
+   {
+    "pid": 38063,
+    "kind": "main",
+    "mb": 141
+   },
+   {
+    "pid": 38196,
+    "kind": "gpu",
+    "mb": 122
+   },
+   {
+    "pid": 38198,
+    "kind": "utility",
+    "mb": 12
+   },
+   {
+    "pid": 38253,
+    "kind": "renderer",
+    "mb": 185
+   }
+  ]
+ },
+ "idle_cpu_pct": {
+  "runs": [
+   0.4493795207920424,
+   0.39932777937671743,
+   0.4492067579517432
+  ],
+  "n": 3,
+  "median": 0.4492067579517432,
+  "min": 0.39932777937671743,
+  "max": 0.4493795207920424,
+  "p95": 0.4493795207920424,
+  "note": "ps cputime delta over 60 s of the live process tree, percent of one core"
+ },
+ "per_thread_mb": {
+  "runs": [
+   3.8,
+   2.933333333333333,
+   0
+  ],
+  "n": 3,
+  "median": 2.933333333333333,
+  "min": 0,
+  "max": 3.8,
+  "p95": 3.8,
+  "note": "footprint(20 visited threads) - footprint(5), / 15"
+ },
+ "footprint_local_runner_on_vs_off": {
+  "on": [
+   {
+    "total": 292,
+    "by": {
+     "main": 144,
+     "gpu": 35,
+     "utility": 12,
+     "renderer": 101
+    }
+   },
+   {
+    "total": 288,
+    "by": {
+     "main": 147,
+     "gpu": 34,
+     "utility": 11,
+     "renderer": 96
+    }
+   }
+  ],
+  "off": [
+   {
+    "total": 280,
+    "by": {
+     "main": 140,
+     "gpu": 34,
+     "utility": 12,
+     "renderer": 94
+    }
+   },
+   {
+    "total": 283,
+    "by": {
+     "main": 139,
+     "gpu": 34,
+     "utility": 12,
+     "renderer": 98
+    }
+   }
+  ]
+ },
+ "tokens_hello_replay": {
+  "requests": [
+   {
+    "bytes": 14530,
+    "systemChars": 4142,
+    "toolsChars": 9681,
+    "toolCount": 7,
+    "toolNames": [
+     "agent",
+     "agent_send",
+     "request_project_secret",
+     "ask_user",
+     "read_thread",
+     "message_thread",
+     "search_tools"
+    ],
+    "messagesChars": 550
+   }
+  ],
+  "note": "chars, not tokens: the replay server cannot count tokens"
+ },
+ "under_load_mb": {
+  "startMb": 305,
+  "peakMb": 989,
+  "endMb": 989,
+  "byProcessKind": {
+   "main": 206,
+   "gpu": 76,
+   "utility": 11,
+   "renderer": 696
+  },
+  "samples": [
+   {
+    "t": 15.720566416978835,
+    "mb": 552,
+    "cpu": 17.238550271043785
+   },
+   {
+    "t": 31.1985648329854,
+    "mb": 618,
+    "cpu": 17.056482580084282
+   },
+   {
+    "t": 55.67927608299255,
+    "mb": 580,
+    "cpu": 23.85551454169004
+   },
+   {
+    "t": 71.61214729195834,
+    "mb": 610,
+    "cpu": 45.8801279553047
+   },
+   {
+    "t": 87.03406087499857,
+    "mb": 618,
+    "cpu": 18.804420814870344
+   },
+   {
+    "t": 102.66737170797586,
+    "mb": 650,
+    "cpu": 17.6546186655473
+   },
+   {
+    "t": 126.92852645796538,
+    "mb": 904,
+    "cpu": 38.62140974211536
+   },
+   {
+    "t": 142.32426512497665,
+    "mb": 921,
+    "cpu": 28.1248331762175
+   },
+   {
+    "t": 157.72434700000287,
+    "mb": 926,
+    "cpu": 15.649242511005179
+   },
+   {
+    "t": 174.16151908296348,
+    "mb": 933,
+    "cpu": 26.403611058846817
+   },
+   {
+    "t": 189.63541766697168,
+    "mb": 989,
+    "cpu": 40.84301534668629
+   }
+  ],
+  "note": "5 local chats streaming ~25 deltas/s each for 3 min; no tool processes (replay server)"
+ },
+ "typing_lag_5_streaming_visible_ms": {
+  "p95": 32,
+  "median": 24,
+  "max": 32,
+  "missed": 0,
+  "keysWithReportedLatency": 60,
+  "n": 60
+ },
+ "typing_lag_5_streaming_newchat_ms": {
+  "p95": 24,
+  "median": 24,
+  "max": 40,
+  "missed": 0,
+  "keysWithReportedLatency": 120,
+  "n": 60
+ },
+ "bare_cli_version_ms": {
+  "runs": [
+   118.51254200935364,
+   123.77595800161362,
+   126.57287502288818,
+   127.59170800447464,
+   162.44600003957748,
+   166.32291704416275,
+   216.2306250333786
+  ],
+  "median": 127.59170800447464
+ },
+ "bare_cli_hello": {
+  "requests": 1,
+  "totalTokens": 20859,
+  "inputIncludingCache": 20813,
+  "output": 46,
+  "perRequest": [
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 0,
+    "cacheCreate": 20811,
+    "output": 46,
+    "tools": 11,
+    "systemChars": 7282,
+    "toolsChars": 44097,
+    "messagesChars": 6939,
+    "bodyBytes": 59137,
+    "status": 200
+   }
+  ],
+  "firstRequestToolNames": [
+   "Agent",
+   "Bash",
+   "Edit",
+   "ListAgents",
+   "Read",
+   "ReportFindings",
+   "ScheduleWakeup",
+   "ToolSearch",
+   "Workflow",
+   "DeferredToolPlaceholder",
+   "Write"
+  ],
+  "timing": {
+   "wallMs": 3090.380249977112,
+   "firstStdoutMs": 1008.6330000162125,
+   "firstAssistantMs": 2324.851958990097,
+   "stderr": "",
+   "ended": "stUSD\":0.167416,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":0,\"cacheCreationEphemeral1hInputTokens\":20811,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"credential_expires_at\":\"2026-12-08T20:25:33.044Z\"}\n"
+  }
+ },
+ "bare_cli_real": {
+  "requests": 3,
+  "totalTokens": 64012,
+  "inputIncludingCache": 63585,
+  "output": 427,
+  "perRequest": [
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 16287,
+    "cacheCreate": 4609,
+    "output": 162,
+    "tools": 11,
+    "systemChars": 7246,
+    "toolsChars": 44097,
+    "messagesChars": 7337,
+    "bodyBytes": 59499,
+    "status": 200
+   },
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 20896,
+    "cacheCreate": 309,
+    "output": 155,
+    "tools": 11,
+    "systemChars": 7246,
+    "toolsChars": 44097,
+    "messagesChars": 8168,
+    "bodyBytes": 60330,
+    "status": 200
+   },
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 21205,
+    "cacheCreate": 273,
+    "output": 110,
+    "tools": 11,
+    "systemChars": 7246,
+    "toolsChars": 44097,
+    "messagesChars": 8878,
+    "bodyBytes": 61040,
+    "status": 200
+   }
+  ],
+  "firstRequestToolNames": [
+   "Agent",
+   "Bash",
+   "Edit",
+   "ListAgents",
+   "Read",
+   "ReportFindings",
+   "ScheduleWakeup",
+   "ToolSearch",
+   "Workflow",
+   "DeferredToolPlaceholder",
+   "Write"
+  ],
+  "timing": {
+   "wallMs": 7680.647125005722,
+   "firstStdoutMs": 703.2655000090599,
+   "firstAssistantMs": 2629.1297500133514,
+   "stderr": "",
+   "ended": "6176960000000001,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":0,\"cacheCreationEphemeral1hInputTokens\":5191,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"credential_expires_at\":\"2026-12-08T20:25:33.044Z\"}\n"
+  }
+ },
+ "bare_cli_hello_user_config": {
+  "requests": 1,
+  "totalTokens": 28604,
+  "inputIncludingCache": 28558,
+  "output": 46,
+  "perRequest": [
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 0,
+    "cacheCreate": 28556,
+    "output": 46,
+    "tools": 12,
+    "systemChars": 7450,
+    "toolsChars": 28946,
+    "messagesChars": 44490,
+    "bodyBytes": 81651,
+    "status": 200
+   }
+  ],
+  "firstRequestToolNames": [
+   "Agent",
+   "Bash",
+   "Edit",
+   "ListAgents",
+   "Read",
+   "ReportFindings",
+   "ScheduleWakeup",
+   "Skill",
+   "ToolSearch",
+   "Workflow",
+   "DeferredToolPlaceholder",
+   "Write"
+  ],
+  "timing": {
+   "wallMs": 4919.4034170508385,
+   "firstStdoutMs": 643.5022500157356,
+   "firstAssistantMs": 3961.8633750081062,
+   "stderr": "",
+   "ended": "937600000000002,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":0,\"cacheCreationEphemeral1hInputTokens\":28556,\"canonicalModel\":\"claude-opus-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"credential_expires_at\":\"2026-12-08T20:25:33.044Z\"}\n"
+  }
+ },
+ "tokens_claude_hello": {
+  "requests": 1,
+  "totalTokens": 21197,
+  "inputIncludingCache": 21149,
+  "output": 48,
+  "perRequest": [
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 16287,
+    "cacheCreate": 4860,
+    "output": 48,
+    "tools": 11,
+    "systemChars": 7265,
+    "toolsChars": 44097,
+    "messagesChars": 7983,
+    "bodyBytes": 60168,
+    "status": 200
+   }
+  ],
+  "firstRequestToolNames": [
+   "Agent",
+   "Bash",
+   "Edit",
+   "ListAgents",
+   "Read",
+   "ReportFindings",
+   "ScheduleWakeup",
+   "ToolSearch",
+   "Workflow",
+   "DeferredToolPlaceholder",
+   "Write"
+  ],
+  "prompt": "hi",
+  "note": "app Claude Code route (claude -p spawned by the app), user CLAUDE.md/hooks/MCP/plugins/skills left out by a wrapper binary (YTIMESY_CLAUDE_BIN), --effort high added by the wrapper, model claude-opus-5-5"
+ },
+ "tokens_claude_real": {
+  "requests": 3,
+  "totalTokens": 64742,
+  "inputIncludingCache": 64331,
+  "output": 411,
+  "perRequest": [
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 16287,
+    "cacheCreate": 4903,
+    "output": 125,
+    "tools": 11,
+    "systemChars": 7264,
+    "toolsChars": 44097,
+    "messagesChars": 8096,
+    "bodyBytes": 60280,
+    "status": 200
+   },
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 21190,
+    "cacheCreate": 255,
+    "output": 143,
+    "tools": 11,
+    "systemChars": 7264,
+    "toolsChars": 44097,
+    "messagesChars": 8814,
+    "bodyBytes": 60998,
+    "status": 200
+   },
+   {
+    "model": "claude-opus-5-5",
+    "input": 2,
+    "cacheRead": 21445,
+    "cacheCreate": 245,
+    "output": 143,
+    "tools": 11,
+    "systemChars": 7264,
+    "toolsChars": 44097,
+    "messagesChars": 9459,
+    "bodyBytes": 61643,
+    "status": 200
+   }
+  ],
+  "firstRequestToolNames": [
+   "Agent",
+   "Bash",
+   "Edit",
+   "ListAgents",
+   "Read",
+   "ReportFindings",
+   "ScheduleWakeup",
+   "ToolSearch",
+   "Workflow",
+   "DeferredToolPlaceholder",
+   "Write"
+  ],
+  "prompt": "The test in this repo fails (npm test). Find the bug in sum.js, fix it, and run the test again to confirm it passes.",
+  "note": "app Claude Code route (claude -p spawned by the app), user CLAUDE.md/hooks/MCP/plugins/skills left out by a wrapper binary (YTIMESY_CLAUDE_BIN), --effort high added by the wrapper, model claude-opus-5-5"
+ },
+ "cold_start_phases": {
+  "rows": [
+   {
+    "spawnToDevtoolsTargetMs": 1705.7124999761581,
+    "spawnToNavigationStartMs": 1792.300048828125,
+    "navStartToServerFirstByteMs": 925.0999999940395,
+    "navStartToFcpMs": 1348,
+    "navStartToDomContentLoadedMs": 1200.5999999940395,
+    "spawnToKeystrokeAcceptedMs": 3010.3018749952316
+   },
+   {
+    "spawnToDevtoolsTargetMs": 419.88512498140335,
+    "spawnToNavigationStartMs": 471,
+    "navStartToServerFirstByteMs": 329.90000000596046,
+    "navStartToFcpMs": 876,
+    "navStartToDomContentLoadedMs": 755,
+    "spawnToKeystrokeAcceptedMs": 1238.2534160017967
+   },
+   {
+    "spawnToDevtoolsTargetMs": 368.40841698646545,
+    "spawnToNavigationStartMs": 421.5,
+    "navStartToServerFirstByteMs": 215,
+    "navStartToFcpMs": 432,
+    "navStartToDomContentLoadedMs": 314.5,
+    "spawnToKeystrokeAcceptedMs": 748.4439170360565
+   },
+   {
+    "spawnToDevtoolsTargetMs": 358.1650419831276,
+    "spawnToNavigationStartMs": 409.300048828125,
+    "navStartToServerFirstByteMs": 200.59999999403954,
+    "navStartToFcpMs": 404,
+    "navStartToDomContentLoadedMs": 291.90000000596046,
+    "spawnToKeystrokeAcceptedMs": 715.8100000023842
+   },
+   {
+    "spawnToDevtoolsTargetMs": 347.9298329949379,
+    "spawnToNavigationStartMs": 386.60009765625,
+    "navStartToServerFirstByteMs": 255.19999998807907,
+    "navStartToFcpMs": 488,
+    "navStartToDomContentLoadedMs": 363.09999999403954,
+    "spawnToKeystrokeAcceptedMs": 765.9415410161018
+   }
+  ],
+  "note": "the page measured is the one loaded last (after any redirect); navStart values are of that navigation"
+ }
+}
