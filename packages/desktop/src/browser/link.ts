@@ -121,6 +121,17 @@ export function handleWorkerBrowserMessage(
 	message: BrowserToMain,
 	reply: (message: BrowserToWorker) => void,
 ) {
+	const text = (value: unknown) =>
+		typeof value === "string" && value.length > 0 && value.length < 200;
+	if (!text(message.chatId) || !text(message.turnId)) {
+		if (message.type === "browser-call")
+			reply({
+				type: "browser-answer",
+				id: message.id,
+				answer: { ok: false, error: "Unknown browser request." },
+			});
+		return;
+	}
 	if (message.type === "browser-turn") {
 		if (message.state === "start")
 			service.beginTurn(message.chatId, message.turnId);

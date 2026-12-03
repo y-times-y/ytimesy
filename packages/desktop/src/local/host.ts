@@ -304,11 +304,12 @@ export function startLocalChats(input: {
 		worker = started;
 		void refreshRepos();
 		started.on("message", (message: RunnerWorkerMessage | BrowserToMain) => {
-			if (worker !== started) return;
+			// A replaced runner still finishes its turns, browser calls included.
 			if (isBrowserToMain(message)) {
 				input.browser?.(message, (answer) => started.postMessage(answer));
 				return;
 			}
+			if (worker !== started) return;
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
 				return;

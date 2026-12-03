@@ -174,6 +174,8 @@ export function createBrowserService(
 				return driver.move(page, call);
 			case "inspect":
 				return driver.inspect(page, call);
+			default:
+				throw new Error("Unknown browser request.");
 		}
 	}
 

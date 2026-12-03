@@ -501,6 +501,37 @@ describe("the runner to main route", () => {
 		);
 	});
 
+	it("answers a malformed request with an error instead of hanging or crashing", async () => {
+		const { service } = wired();
+		const answers: unknown[] = [];
+		handleWorkerBrowserMessage(
+			service,
+			{
+				type: "browser-call",
+				id: 7,
+				chatId: "",
+				turnId: "t",
+				call: { action: "snapshot" },
+			},
+			(reply) => answers.push(reply),
+		);
+		service.beginTurn("c", "t");
+		const unknown = await service.call("c", "t", {
+			action: "teleport",
+		} as never);
+		expect(unknown).toMatchObject({
+			ok: false,
+			error: "Unknown browser request.",
+		});
+		expect(answers).toEqual([
+			{
+				type: "browser-answer",
+				id: 7,
+				answer: { ok: false, error: "Unknown browser request." },
+			},
+		]);
+	});
+
 	it("keeps two chats apart", async () => {
 		const { h, link } = wired();
 		const a = link.turn("chat-a", "ta");
