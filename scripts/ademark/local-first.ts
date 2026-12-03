@@ -11,7 +11,7 @@
 // Needs the stack (stack.ts) and a prepared profile (measure.ts --tests setup)
 // in the same --out, and ADEMARK_APP / ADEMARK_APP_DIR for the unpackaged app.
 // Own ports only (--port, default 48500 and up); it kills only what it started.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -25,6 +25,9 @@ const { values } = parseArgs({
 		runs: { type: "string", default: "2" },
 		port: { type: "string", default: "48500" },
 		offline: { type: "boolean", default: false },
+		// The sends the computer keeps for itself: a message behind a running turn,
+		// a message with a file, and a send while the server is out of reach.
+		extras: { type: "boolean", default: false },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -137,6 +140,177 @@ async function waitIdle(c: Cdp, chatId: string, label: string) {
 	}
 }
 results.idleWaitMs = {};
+
+/** What the scripted model was asked: each request's last user message, in order. */
+function modelAsked(): string[] {
+	return readFileSync(join(out, "model-requests.jsonl"), "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const { body } = JSON.parse(line) as { body: string };
+			try {
+				const messages = (
+					JSON.parse(body) as {
+						messages: { role: string; content: string | { text?: string }[] }[];
+					}
+				).messages;
+				const last = [...messages].reverse().find((m) => m.role === "user");
+				const content = last?.content;
+				return typeof content === "string"
+					? content
+					: (content ?? []).map((b) => b.text ?? "").join("");
+			} catch {
+				return "";
+			}
+		});
+}
+const answersOnPage = (c: Cdp) =>
+	c.eval<number>(
+		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1`,
+		false,
+	);
+async function sendText(c: Cdp, message: string) {
+	await waitFor(c, COMPOSER, 15_000);
+	await c.eval(`${COMPOSER}.focus()`, false);
+	await c.send("Input.insertText", { text: message });
+	await delay(300);
+	await enter(c);
+}
+const edgeStarts = () =>
+	readFileSync(join(out, "edge-log.jsonl"), "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as { at: number; status: number });
+
+/**
+ * The sends the computer keeps for itself, with the page cut off from the server:
+ * (a) a message sent behind a running turn waits on the computer and starts in
+ * order, (b) a message with a file gives the model the file's place on this
+ * computer, and (c) a send while the computer cannot reach the server runs on
+ * and is registered when the server comes back (past the old 30 s bound).
+ */
+async function extras(c: Cdp, chatId: string) {
+	const e: Record<string, unknown> = {};
+	results.extras = e;
+	// (a) queue behind a running turn.
+	await waitIdle(c, chatId, "extras-queue");
+	writeFileSync(join(out, "model-delay-ms"), "4000");
+	const askedBefore = modelAsked().length;
+	const answersA = await answersOnPage(c);
+	await sendText(c, "proof queue one");
+	await delay(1200);
+	await sendText(c, "proof queue two");
+	await delay(1000);
+	e.queueTwoShownWhileOneRuns = await c.eval<boolean>(
+		`document.body.innerText.includes('proof queue two')`,
+		false,
+	);
+	e.queueHeldByComputer = await c.eval<number>(
+		`window.ytimesyDesktop.chats.queued({ chatId: ${JSON.stringify(chatId)} }).then(r => r.length)`,
+	);
+	e.modelRequestsWhileOneRuns = modelAsked().length - askedBefore;
+	e.queueBothAnswered = await waitFor(
+		c,
+		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1 >= ${answersA + 2}`,
+		40_000,
+	);
+	const queueAsked = modelAsked().slice(askedBefore);
+	e.queueOrderAsAsked = queueAsked.map((t) => t.slice(0, 40));
+	e.queueInOrder =
+		queueAsked.findIndex((t) => t.includes("proof queue one")) !== -1 &&
+		queueAsked.findIndex((t) => t.includes("proof queue one")) <
+			queueAsked.findIndex((t) => t.includes("proof queue two"));
+	writeFileSync(join(out, "model-delay-ms"), "0");
+	await waitIdle(c, chatId, "extras-after-queue");
+	e.queueLeftAfter = await c.eval<number>(
+		`window.ytimesyDesktop.chats.queued({ chatId: ${JSON.stringify(chatId)} }).then(r => r.length)`,
+	);
+
+	// (b) a message with a file.
+	const file = join(out, "proof-note.txt");
+	writeFileSync(file, "PROOF-ATTACHMENT-CONTENT\n");
+	const { root } = await c.send<{ root: { nodeId: number } }>(
+		"DOM.getDocument",
+		{},
+	);
+	const input = await c.send<{ nodeId: number }>("DOM.querySelector", {
+		nodeId: root.nodeId,
+		selector: "input[type=file]",
+	});
+	e.fileInputFound = input.nodeId > 0;
+	const startsBefore = edgeStarts().filter((s) => s.status === 200).length;
+	const answersB = await answersOnPage(c);
+	const askedB = modelAsked().length;
+	await c.send("DOM.setFileInputFiles", {
+		nodeId: input.nodeId,
+		files: [file],
+	});
+	await delay(500);
+	await sendText(c, "proof with a file");
+	e.fileSendAnswered = await waitFor(
+		c,
+		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1 > ${answersB}`,
+		20_000,
+	);
+	const fileAsked = modelAsked().slice(askedB).join("\n");
+	e.modelToldTheFile =
+		fileAsked.includes("proof-note.txt") &&
+		fileAsked.includes("The user attached");
+	e.fileTileShown = await c.eval<boolean>(
+		`document.body.innerText.includes('proof-note')`,
+		false,
+	);
+	await delay(1500);
+	e.fileSendRegisteredWithServer =
+		edgeStarts().filter((s) => s.status === 200).length - startsBefore;
+	await waitIdle(c, chatId, "extras-after-file");
+
+	// (c) the server out of reach for this computer: the turn runs on, the send is kept.
+	writeFileSync(join(out, "edge-down"), "1");
+	const answersC = await answersOnPage(c);
+	const downAt = Date.now();
+	const starts200 = edgeStarts().filter((s) => s.status === 200).length;
+	await sendText(c, "proof while the server is out of reach");
+	e.offlineSendAnswered = await waitFor(
+		c,
+		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1 > ${answersC}`,
+		20_000,
+	);
+	// Past the old 30 s bound, with the registration still failing.
+	await delay(Math.max(0, 38_000 - (Date.now() - downAt)));
+	e.offlineAnswerStillShownAfter38s = await c.eval<boolean>(
+		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1 > ${answersC}`,
+		false,
+	);
+	e.offlineMessageStillShownAfter38s = await c.eval<boolean>(
+		`document.body.innerText.includes('proof while the server is out of reach')`,
+		false,
+	);
+	e.offlineRefusedShown = await c.eval<string>(
+		`(document.body.innerText.match(/(could not be reached|was not sent)[^\\n]{0,60}/) || [''])[0]`,
+		false,
+	);
+	e.registrationsFailedWhileDown = edgeStarts().filter(
+		(s) => s.status === 503 && s.at >= downAt,
+	).length;
+	e.registeredWhileDown =
+		edgeStarts().filter((s) => s.status === 200).length - starts200;
+	rmSync(join(out, "edge-down"), { force: true });
+	const upAt = Date.now();
+	for (let i = 0; i < 120; i++) {
+		if (edgeStarts().filter((s) => s.status === 200).length > starts200) break;
+		await delay(500);
+	}
+	e.registeredAfterServerReturnedMs =
+		edgeStarts().filter((s) => s.status === 200 && s.at >= upAt).length > 0
+			? Date.now() - upAt
+			: null;
+	await waitIdle(c, chatId, "extras-after-offline");
+	e.answerStillShownAfterRegistration = await c.eval<boolean>(
+		`document.body.innerText.split(${JSON.stringify(ANSWER)}).length - 1 > ${answersC}`,
+		false,
+	);
+}
 copyProfile(join(out, "profile-base"), join(out, `profile-lf-${values.mode}`));
 const app: Launched = launch({
 	profile: join(out, `profile-lf-${values.mode}`),
@@ -323,6 +497,22 @@ try {
 			})
 			.catch(() => undefined);
 	};
+	// The sidebar's list is the server's too: the page tells the store which project
+	// lists each chat (once it has read the list), so the store's own list can fill
+	// the sidebar when the server's list is out of reach. Wait for that before the cut.
+	if (on) {
+		let noted: unknown = null;
+		for (let i = 0; i < 80; i++) {
+			noted = await c
+				.eval(
+					`window.ytimesyDesktop.chats.list().then(r => (r.chats||[]).filter(x => x.projectId).map(x => x.id))`,
+				)
+				.catch(() => null);
+			if (Array.isArray(noted) && noted.includes(chatId)) break;
+			await delay(500);
+		}
+		results.projectsNotedForChats = Array.isArray(noted) ? noted.length : -1;
+	}
 	await block();
 	results.blockedBy = values.offline
 		? "cdp Fetch.failRequest + offline"
@@ -375,6 +565,24 @@ try {
 		answered.push(`cache ${p.requestId}`),
 	);
 	try {
+		// The sidebar with the server's list cut: this computer's chats are listed
+		// from its own store (titles from the first message), or, without
+		// local-first, not at all. The seeded chats are the server's and cannot show.
+		const rowOf = (id: string) =>
+			`document.querySelector('[data-chat-id="${id}"]')`;
+		results.sidebarRowShownWhileBlocked = await waitFor(
+			c,
+			rowOf(chatId),
+			on ? 15_000 : 4_000,
+		);
+		results.sidebarRowText = await c.eval<string>(
+			`(${rowOf(chatId)}?.textContent || '').trim().slice(0, 60)`,
+			false,
+		);
+		results.sidebarRowsWhileBlocked = await c.eval<number>(
+			`document.querySelectorAll('[data-chat-id]').length`,
+			false,
+		);
 		// The sidebar's list comes from the server (blocked), so the chat is opened
 		// by the router itself, the way a sidebar click does: history + popstate.
 		results.clickedSidebarChat = await c.eval<boolean>(
@@ -441,6 +649,7 @@ try {
 			`(document.body.innerText.match(/(could not|failed|Failed|Retry|offline)[^\\n]{0,80}/) || [''])[0]`,
 			false,
 		);
+		if (on && values.extras) await extras(c, chatId);
 	} catch (error) {
 		// Keep what was seen: a page that cannot load without the server is a result.
 		results.blockedStepError = String(error).slice(0, 300);

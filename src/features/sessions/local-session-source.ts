@@ -429,6 +429,18 @@ export function createLocalSessionSource(options: {
 				return { declined: "send-error" };
 			}
 		},
+		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
+		async entries() {
+			return [...(await chats()).values()];
+		},
+		/** The page saw the server list this chat under a project: kept, so the list works without the server. */
+		async noteProject(chatId: string, projectId: string) {
+			const held = (await chats()).get(chatId);
+			if (!held || held.projectId === projectId) return;
+			await bridge.rememberView({ chatId, projectId }).catch(() => undefined);
+			// What the page holds of the list says it too, until the list is read again.
+			listed?.chats.set(chatId, { ...held, projectId });
+		},
 		/** The sidebar's titles for chats on this computer (the local copy's title, when it has one). */
 		async titles() {
 			const map = await chats();

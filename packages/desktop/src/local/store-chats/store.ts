@@ -22,14 +22,14 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
-import {
-	type SessionItem,
-	sessionTitleFromText,
-} from "../../../../../src/domain/session-item.ts";
 import type {
 	OutboxEntry,
 	QueuedSend,
 } from "../../../../../src/domain/local-outgoing.ts";
+import {
+	type SessionItem,
+	sessionTitleFromText,
+} from "../../../../../src/domain/session-item.ts";
 import { Sealer } from "./crypto.ts";
 
 /** Forward-only. Each runs in one transaction, after a backup copy of an existing database. */
@@ -194,6 +194,8 @@ export type ChatMeta = {
 	readonly fields?: Record<string, unknown>;
 	readonly folder?: string;
 	readonly branch?: string;
+	/** The project the page last saw the chat listed under. */
+	readonly projectId?: string;
 };
 
 export type ChatInfo = {
