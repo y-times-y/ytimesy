@@ -52,7 +52,10 @@ export function ec2TrialUserIds(
 		...new Set(
 			EC2_TRIAL_USER_LISTS.flatMap((name) =>
 				(env[name] ?? "").split(",").map((id) => id.trim()),
-			).filter((id) => id && id !== "*"),
+			).filter(
+				// "*" and the load user family (a prefix no real user id can match) name no one to check.
+				(id) => id && id !== "*" && id !== "ytimesy-load-*",
+			),
 		),
 	];
 }
