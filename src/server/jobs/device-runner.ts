@@ -29,6 +29,7 @@ import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
+	type LocalProgressEvent,
 	type TurnBoxTurnSession,
 } from "./turn-box-client";
 import { TurnDispatcher } from "./turn-dispatcher";
@@ -95,6 +96,12 @@ export type DeviceRunnerOptions = {
 	readonly machines?: WorkspaceMachines;
 	readonly run?: typeof runApiTurn;
 	readonly onState?: (state: DeviceRunnerState) => void;
+	/**
+	 * This computer's turns hand their items to the app's own window as they
+	 * are made, without waiting for the server (the window's copy; the server
+	 * keeps the record).
+	 */
+	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 };
 
 const DEFAULT_POLL_MS = 3_000;
@@ -268,6 +275,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		identity: options.identity,
 		...(options.fetch ? { fetch: options.fetch } : {}),
 		...(options.now ? { now: options.now } : {}),
+		...(options.onLocalProgress
+			? { onLocalProgress: options.onLocalProgress }
+			: {}),
 	});
 	let running = 0;
 	let refused: string | null = null;
@@ -287,18 +297,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		report();
 		return true;
 	};
-	// Hop clocks (epoch ms, numbers only) for the first-word timing line.
+	// Hop clocks (epoch ms, numbers only) for the first-word timing line, kept
+	// per claimed turn (the dispatcher claims again before a turn's run starts).
 	let lastWakeAt = 0;
-	let claimSentAt = 0;
-	let claimedAt = 0;
+	const claimClocks = new Map<string, { sentAt: number; gotAt: number }>();
 	const dispatcher = new TurnDispatcher({
 		concurrency: options.capacity ?? 2,
 		claim: async () => {
 			if (refused || stopped) return null;
 			try {
-				claimSentAt = Date.now();
+				const sentAt = Date.now();
 				const session = await client.claim();
-				claimedAt = Date.now();
+				if (session)
+					claimClocks.set(session.turn.id, { sentAt, gotAt: Date.now() });
 				return session;
 			} catch (error) {
 				if (!refuse(error)) throw error;
@@ -308,11 +319,13 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		run: async (session) => {
 			running++;
 			report();
+			const clocks = claimClocks.get(session.turn.id);
+			claimClocks.delete(session.turn.id);
 			deviceHops({
 				turn: session.turn.id,
 				wakeAt: lastWakeAt,
-				claimSentAt,
-				claimedAt,
+				claimSentAt: clocks?.sentAt ?? 0,
+				claimedAt: clocks?.gotAt ?? 0,
 				runAt: Date.now(),
 			});
 			try {

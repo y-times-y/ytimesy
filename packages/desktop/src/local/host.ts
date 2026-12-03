@@ -314,6 +314,16 @@ export function startLocalChats(input: {
 				input.report("local_turn_failed");
 				return;
 			}
+			if (message.type === "turn-progress") {
+				// Only the app's own windows (the page the user is in), never the
+				// built-in browser or any other contents.
+				for (const window of BrowserWindow.getAllWindows()) {
+					const contents = window.webContents;
+					if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+						contents.send(CHANNELS.localTurnProgress, message.event);
+				}
+				return;
+			}
 			if (message.type === "save-login") {
 				// Only a sign-in provider's login, and only one already signed in.
 				if (

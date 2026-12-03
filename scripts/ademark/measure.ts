@@ -522,6 +522,20 @@ async function firstWord() {
 			at(`sse ${p.eventName} ${String(p.data).length}b`),
 		);
 	}
+	// RTT_MS=80: a simulated round trip to the server on the page's requests
+	// (Chromium's network emulation) and on the computer's edge requests (the
+	// stack's edge-delay-ms file). Loopback otherwise.
+	const rtt = Number(process.env.RTT_MS ?? 0);
+	writeFileSync(join(out, "edge-delay-ms"), String(rtt));
+	if (rtt) {
+		await c.send("Network.enable");
+		await c.send("Network.emulateNetworkConditions", {
+			offline: false,
+			latency: rtt,
+			downloadThroughput: -1,
+			uploadThroughput: -1,
+		});
+	}
 	let failed = 0;
 	for (let i = 0; i < RUNS; i++) {
 		try {
@@ -562,12 +576,14 @@ async function firstWord() {
 		}
 		await delay(1500);
 	}
-	save("first_word_ms", {
+	save(`first_word_ms${rtt ? `_rtt${rtt}` : ""}${process.env.LABEL ? `_${process.env.LABEL}` : ""}`, {
 		runs,
 		failedRuns: failed,
 		...stats(runs),
+		rtt_ms: rtt,
 		note: "local route, anthropic key, replay server; send wakes the runner at once",
 	});
+	writeFileSync(join(out, "edge-delay-ms"), "0");
 	if (hops.length) save("first_word_hops", hops);
 	await quit(app, c);
 }

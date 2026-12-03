@@ -79,6 +79,11 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import {
+	type LocalTurnProgress,
+	mergeLocalTurnItems,
+	parseLocalTurnProgress,
+} from "#/domain/local-progress";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
@@ -2375,6 +2380,40 @@ export function WorkspaceHome({
 	}, [codexLogin.data, activeProjectId, activeSessionId, queryClient]);
 
 	const pageRestores = usePageRestores();
+	// A turn on this computer shows its items as the runner makes them (the
+	// desktop app's own bridge only), ahead of the server's write, push and
+	// read; the server's next snapshot replaces them. The newest event is
+	// kept, so one that arrives before the send's own answer (a turn claimed
+	// at once) is shown as soon as the chat is open and running.
+	const localProgress = useRef<LocalTurnProgress | null>(null);
+	const showLocalProgress = useCallback(() => {
+		const event = localProgress.current;
+		if (!event || event.sessionId !== selectedSessionIdRef.current) return;
+		setSession((current) => {
+			if (current.turnStatus !== "running") return current;
+			const merged = mergeLocalTurnItems(current.items, event.items);
+			return merged ? { ...current, items: [...merged] } : current;
+		});
+	}, []);
+	useEffect(() => {
+		const listen = desktopBridge()?.local?.onTurnProgress;
+		if (!listen) return;
+		return listen((raw) => {
+			const event = parseLocalTurnProgress(raw);
+			if (!event) return;
+			localProgress.current = event;
+			showLocalProgress();
+		});
+	}, [showLocalProgress]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-shown when the open chat, its status or its items change.
+	useEffect(() => {
+		showLocalProgress();
+	}, [
+		activeSessionId,
+		session.turnStatus,
+		session.items.length,
+		showLocalProgress,
+	]);
 	// The live connection (a WebSocket when the server offers it, else the
 	// event stream) reconnects by itself with backoff, without telling the user.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a page back from the back/forward cache reopens the connection.
