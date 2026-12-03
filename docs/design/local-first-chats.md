@@ -13,7 +13,7 @@ query the owner must run.
 
 - **Encryption is in v1 and on by default.** It is not deferred (the draft recommended deferring field encryption to v1.1). Phase 1 grows accordingly; the key comes from the OS keychain, read once per launch and held in memory, so there is no repeated Keychain prompt (the user objected to those earlier). Open sub-question: field-level encryption versus a full-database cipher (native module cost), and how local search works over encrypted content.
 - **A computer that is off: the web and phone do not show its chats at all.** No neutral-label rows for an offline computer; they appear when the computer is on. Consequence to confirm: the 7-day transit queue is mostly unnecessary (a send needs an online computer), so its TTL can be minutes.
-- **Usage telemetry stays** (counts, durations, outcomes, no content). Two things are named differently and must stay apart: analytics telemetry (under the person's analytics choice) and usage accounting for the allowances (whether local turns count is still undecided).
+- **Usage telemetry stays** (counts, durations, outcomes, no content). Two things are named differently and must stay apart: analytics telemetry (under the person's analytics choice) and usage accounting for the allowances. DECIDED: local turns do NOT count against the 5-hour or weekly allowances and are not shown as usage (they use none of our resources); cloud usage still counts, including a chat's cloud turns after Move to cloud. The allowances are infrastructure spend reservations (VM time and model spend), which a computer turn never makes; the usage rollup (`recordTurnUsage`) now skips `executor='device'` turns.
 
 ## Decision this document designs to (not re-argued here)
 
