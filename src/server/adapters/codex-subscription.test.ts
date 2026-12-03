@@ -44,6 +44,45 @@ it("reports bounded catalog HTTP diagnostics without exposing provider bodies", 
 	);
 });
 
+it("repeats a catalog read the provider rate-limited (429) or failed (5xx): a burst of turns must not fail on one rejection", async () => {
+	const ok = () =>
+		new Response(JSON.stringify({ models: [] }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	const fetch = vi
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(
+			new Response("busy", { status: 429, headers: { "retry-after": "0" } }),
+		)
+		.mockResolvedValueOnce(new Response("down", { status: 503 }))
+		.mockResolvedValue(ok());
+	await expect(
+		codexSubscriptionCatalog("metadata-retry-owner"),
+	).resolves.toEqual([]);
+	expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("gives up after three attempts and never repeats a refusal that retrying cannot fix", async () => {
+	const limited = vi
+		.spyOn(globalThis, "fetch")
+		.mockImplementation(
+			async () =>
+				new Response("busy", { status: 429, headers: { "retry-after": "0" } }),
+		);
+	await expect(
+		codexSubscriptionCatalog("metadata-retry-giveup-owner"),
+	).rejects.toThrow("metadata was rejected (HTTP 429)");
+	expect(limited).toHaveBeenCalledTimes(3);
+	limited
+		.mockReset()
+		.mockImplementation(async () => new Response("no", { status: 403 }));
+	await expect(
+		codexSubscriptionCatalog("metadata-retry-403-owner"),
+	).rejects.toThrow("(HTTP 403)");
+	expect(limited).toHaveBeenCalledTimes(1);
+});
+
 it("distinguishes catalog timeout from an inference failure", async () => {
 	vi.spyOn(globalThis, "fetch").mockRejectedValue(
 		new DOMException("private destination", "TimeoutError"),
