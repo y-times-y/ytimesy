@@ -36,7 +36,8 @@ export function nativeDialogSurface(): DialogSurface {
 		readClipboard: () => clipboard.readText(),
 		writeClipboard: (text) => clipboard.writeText(text),
 		clearClipboard: () => clipboard.clear(),
-		writeFile: (target, text) => fs.writeFileSync(target, text, { mode: 0o600 }),
+		writeFile: (target, text) =>
+			fs.writeFileSync(target, text, { mode: 0o600 }),
 		readFile: (target) => fs.readFileSync(target, "utf8"),
 	};
 }

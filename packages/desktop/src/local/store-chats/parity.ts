@@ -137,7 +137,12 @@ export async function checkChat(
 	source: ServerCopy,
 	options: Parameters<typeof compareChat>[3] = {},
 ): Promise<ParityReport> {
-	const report = compareChat(store, chatId, await source.items(chatId), options);
+	const report = compareChat(
+		store,
+		chatId,
+		await source.items(chatId),
+		options,
+	);
 	try {
 		store.recordParity({
 			chatId,

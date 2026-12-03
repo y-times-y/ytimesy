@@ -5,11 +5,15 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
-import { canonicalJson, formatRecoveryKey, parseRecoveryKey } from "./crypto.ts";
+import {
+	canonicalJson,
+	formatRecoveryKey,
+	parseRecoveryKey,
+} from "./crypto.ts";
 import {
 	createKeyring,
-	loadKeyring,
 	type KeyWrap,
+	loadKeyring,
 	markRecoverySaved,
 	unlockWithRecoveryKey,
 } from "./keyring.ts";
@@ -26,7 +30,12 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 const item = (id: string, kind = "agentMessage", text = id) =>
 	({ kind, id, text }) as unknown as SessionItem;
 const tool = (id: string, status: string) =>
-	({ kind: "dynamicToolCall", id, tool: "bash", status }) as unknown as SessionItem;
+	({
+		kind: "dynamicToolCall",
+		id,
+		tool: "bash",
+		status,
+	}) as unknown as SessionItem;
 
 function seed(store: ChatStore, chat = "c1", turn = "t1") {
 	store.receiveTurn({
@@ -73,14 +82,17 @@ describe("the store", () => {
 				item("a2", "agentMessage", "done"),
 			],
 		});
-		expect(store.items("c1").map((row) => (row.item as { id: string }).id)).toEqual(
-			["u1", "a1", "a2"],
-		);
+		expect(
+			store.items("c1").map((row) => (row.item as { id: string }).id),
+		).toEqual(["u1", "a1", "a2"]);
 		expect(store.messages("c1")).toHaveLength(2);
 		expect(store.turns()).toEqual([
 			{ id: "t1", chatId: "c1", state: "completed", runAttempts: 0 },
 		]);
-		expect(store.chats()[0]).toMatchObject({ state: "idle", incomplete: false });
+		expect(store.chats()[0]).toMatchObject({
+			state: "idle",
+			incomplete: false,
+		});
 		expect(store.integrity()).toBe("ok");
 		store.close();
 		// The file (and its WAL) hold no content, but plain ids and kinds.
@@ -157,9 +169,7 @@ describe("the store", () => {
 		seed(store);
 		store.close();
 		const raw = new DatabaseSync(path.join(dir, "chats.db"));
-		raw.exec(
-			"update item set position=5 where chat_id='c1' and position=0",
-		);
+		raw.exec("update item set position=5 where chat_id='c1' and position=0");
 		raw.close();
 		const moved = ChatStore.open(dir, KEY);
 		expect(() => moved.items("c1")).toThrow();
@@ -179,7 +189,9 @@ describe("the store", () => {
 		]);
 		for (const day of [2, 3, 4]) {
 			now = Date.UTC(2026, 11, day);
-			expect(store.backup()).toBe(`chats-202612${String(day).padStart(2, "0")}.db`);
+			expect(store.backup()).toBe(
+				`chats-202612${String(day).padStart(2, "0")}.db`,
+			);
 		}
 		expect(store.backup()).toBeNull();
 		expect(fs.readdirSync(path.join(dir, "backups"))).toEqual([
@@ -188,9 +200,9 @@ describe("the store", () => {
 		]);
 		store.close();
 		const raw = new DatabaseSync(path.join(dir, "chats.db"));
-		expect(
-			raw.prepare("select version from migrations").all(),
-		).toEqual([{ version: 1 }]);
+		expect(raw.prepare("select version from migrations").all()).toEqual([
+			{ version: 1 },
+		]);
 		raw.close();
 	});
 
@@ -200,7 +212,8 @@ describe("the store", () => {
 		store.close();
 		// Damage the file past repair.
 		const file = path.join(dir, "chats.db");
-		for (const suffix of ["-wal", "-shm"]) fs.rmSync(file + suffix, { force: true });
+		for (const suffix of ["-wal", "-shm"])
+			fs.rmSync(file + suffix, { force: true });
 		const bytes = fs.readFileSync(file);
 		for (let i = 4096; i < bytes.length; i += 97) bytes[i] = 0xff;
 		fs.writeFileSync(file, bytes);
@@ -284,10 +297,14 @@ describe("recovery after a crash", () => {
 			interruptedCalls: 1,
 			settledItems: 1,
 		});
-		expect(next.turns()[0]).toMatchObject({ state: "resumable", runAttempts: 1 });
+		expect(next.turns()[0]).toMatchObject({
+			state: "resumable",
+			runAttempts: 1,
+		});
 		expect(next.chats()[0]?.state).toBe("interrupted");
 		expect(
-			(next.items("c1")[1]?.item as unknown as { status: string }).status,
+			(next.items("c1")[1]?.item as unknown as { status: string } | undefined)
+				?.status,
 		).toBe("failed");
 		// Idempotent.
 		expect(next.recoverOrphans("e2").turns).toBe(0);
@@ -321,7 +338,10 @@ describe("the parity checker", () => {
 			compareChat(store, "c1", [{ item: item("old") }, ...server]),
 		).toMatchObject({ ok: true, alignedAt: 1 });
 		expect(
-			compareChat(store, "c1", [server[0] as never, { item: item("a1", "agentMessage", "changed") }]),
+			compareChat(store, "c1", [
+				server[0] as never,
+				{ item: item("a1", "agentMessage", "changed") },
+			]),
 		).toMatchObject({ ok: false, contentMismatches: 1 });
 		expect(compareChat(store, "c1", [server[0] as never])).toMatchObject({
 			ok: false,
@@ -355,10 +375,60 @@ describe("the parity checker", () => {
 		store.close();
 	});
 
+	it("does not count the end time the server stamps at finalize as drift", () => {
+		const store = ChatStore.open(dir, KEY);
+		const started = {
+			kind: "userMessage",
+			id: "u1",
+			text: "hi",
+			timing: { startedAt: 1000 },
+		} as unknown as SessionItem;
+		store.receiveTurn({
+			chatId: "c1",
+			turnId: "t1",
+			epoch: "e",
+			fromId: "u1",
+			items: [started],
+			messages: [],
+			messagesFrom: 0,
+		});
+		store.finalizeTurn({
+			chatId: "c1",
+			turnId: "t1",
+			state: "completed",
+			fromId: "u1",
+			items: [
+				{ ...started, timing: { startedAt: 1000, completedAt: 5000 } } as never,
+			],
+		});
+		const served = (patch: object) => [
+			{
+				item: {
+					...started,
+					timing: { startedAt: 1000, completedAt: 5007 },
+					...patch,
+				},
+			},
+		];
+		// The stored item keeps the stamp (only the comparison leaves it out).
+		expect(
+			(
+				store.items("c1")[0]?.item as unknown as
+					| { timing: { completedAt: number } }
+					| undefined
+			)?.timing.completedAt,
+		).toBe(5000);
+		// The server's own clock stamped another end time.
+		expect(compareChat(store, "c1", served({})).ok).toBe(true);
+		// A different message is still drift.
+		expect(compareChat(store, "c1", served({ text: "other" })).ok).toBe(false);
+		store.close();
+	});
+
 	it("canonical JSON ignores key order and undefined", () => {
-		expect(canonicalJson({ b: 1, a: { d: [2, { y: 1, x: undefined }], c: null } })).toBe(
-			canonicalJson({ a: { c: null, d: [2, { y: 1 }] }, b: 1 }),
-		);
+		expect(
+			canonicalJson({ b: 1, a: { d: [2, { y: 1, x: undefined }], c: null } }),
+		).toBe(canonicalJson({ a: { c: null, d: [2, { y: 1 }] }, b: 1 }));
 	});
 });
 
@@ -368,12 +438,24 @@ describe("the key and the recovery key", () => {
 		wrap: async (data) => {
 			const nonce = crypto.randomBytes(12);
 			const cipher = crypto.createCipheriv("aes-256-gcm", secret, nonce);
-			return Buffer.concat([nonce, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+			return Buffer.concat([
+				nonce,
+				cipher.update(data),
+				cipher.final(),
+				cipher.getAuthTag(),
+			]);
 		},
 		unwrap: async (sealed) => {
-			const decipher = crypto.createDecipheriv("aes-256-gcm", secret, sealed.subarray(0, 12));
+			const decipher = crypto.createDecipheriv(
+				"aes-256-gcm",
+				secret,
+				sealed.subarray(0, 12),
+			);
 			decipher.setAuthTag(sealed.subarray(sealed.length - 16));
-			return Buffer.concat([decipher.update(sealed.subarray(12, sealed.length - 16)), decipher.final()]);
+			return Buffer.concat([
+				decipher.update(sealed.subarray(12, sealed.length - 16)),
+				decipher.final(),
+			]);
 		},
 	});
 
@@ -381,14 +463,21 @@ describe("the key and the recovery key", () => {
 		const secret = crypto.randomBytes(32);
 		expect((await loadKeyring(dir, keychain(secret))).status).toBe("new");
 		const created = await createKeyring(dir, keychain(secret));
-		expect(created.recoveryKeyText).toMatch(/^YTY1-[A-Z2-7]{4}(-[A-Z2-7]{1,4})+$/);
+		expect(created.recoveryKeyText).toMatch(
+			/^YTY1-[A-Z2-7]{4}(-[A-Z2-7]{1,4})+$/,
+		);
 		const opened = await loadKeyring(dir, keychain(secret));
 		expect(opened).toMatchObject({ status: "ready", recoverySaved: false });
-		if (opened.status === "ready") expect(opened.dataKey.equals(created.dataKey)).toBe(true);
+		if (opened.status === "ready")
+			expect(opened.dataKey.equals(created.dataKey)).toBe(true);
 		markRecoverySaved(dir);
-		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({ recoverySaved: true });
+		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({
+			recoverySaved: true,
+		});
 		// The recovery key is never written down.
-		expect(fs.readFileSync(path.join(dir, "keys.json"), "utf8")).not.toContain("YTY1");
+		expect(fs.readFileSync(path.join(dir, "keys.json"), "utf8")).not.toContain(
+			"YTY1",
+		);
 		expect(fs.statSync(path.join(dir, "keys.json")).mode & 0o777).toBe(0o600);
 	});
 
@@ -396,15 +485,29 @@ describe("the key and the recovery key", () => {
 		const created = await createKeyring(dir, keychain(crypto.randomBytes(32)));
 		const reset = keychain(crypto.randomBytes(32));
 		expect((await loadKeyring(dir, reset)).status).toBe("locked");
-		await expect(unlockWithRecoveryKey(dir, reset, "YTY1-AAAA-AAAA")).rejects.toThrow();
+		await expect(
+			unlockWithRecoveryKey(dir, reset, "YTY1-AAAA-AAAA"),
+		).rejects.toThrow();
 		const wrong = formatRecoveryKey(crypto.randomBytes(32));
-		await expect(unlockWithRecoveryKey(dir, reset, wrong)).rejects.toThrow(/not the one/);
+		await expect(unlockWithRecoveryKey(dir, reset, wrong)).rejects.toThrow(
+			/not the one/,
+		);
 		// A one-character typo fails the checksum.
-		const typo = created.recoveryKeyText.slice(0, 10) + (created.recoveryKeyText[10] === "A" ? "B" : "A") + created.recoveryKeyText.slice(11);
+		const typo =
+			created.recoveryKeyText.slice(0, 10) +
+			(created.recoveryKeyText[10] === "A" ? "B" : "A") +
+			created.recoveryKeyText.slice(11);
 		await expect(unlockWithRecoveryKey(dir, reset, typo)).rejects.toThrow();
-		const key = await unlockWithRecoveryKey(dir, reset, created.recoveryKeyText.toLowerCase());
+		const key = await unlockWithRecoveryKey(
+			dir,
+			reset,
+			created.recoveryKeyText.toLowerCase(),
+		);
 		expect(key.equals(created.dataKey)).toBe(true);
-		expect(await loadKeyring(dir, reset)).toMatchObject({ status: "ready", recoverySaved: true });
+		expect(await loadKeyring(dir, reset)).toMatchObject({
+			status: "ready",
+			recoverySaved: true,
+		});
 	});
 
 	it("the recovery key text round-trips", () => {
@@ -423,7 +526,11 @@ describe("the key and the recovery key", () => {
 		};
 		const created = await createKeyring(dir, broken);
 		expect((await loadKeyring(dir, broken)).status).toBe("locked");
-		const key = await unlockWithRecoveryKey(dir, broken, created.recoveryKeyText);
+		const key = await unlockWithRecoveryKey(
+			dir,
+			broken,
+			created.recoveryKeyText,
+		);
 		expect(key.equals(created.dataKey)).toBe(true);
 	});
 });

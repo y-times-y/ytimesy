@@ -40,12 +40,13 @@ const ack = (label: string) =>
 
 if (mode === "loop") {
 	// A continuous writer for random kills.
+	items = [item("u", "userMessage", "go")];
 	store.receiveTurn({
 		chatId: "L",
 		turnId: "t",
 		epoch: "e1",
 		fromId: "u",
-		items: (items = [item("u", "userMessage", "go")]),
+		items: [item("u", "userMessage", "go")],
 		messages: [],
 		messagesFrom: 0,
 	});
@@ -79,19 +80,36 @@ store.claimCall("C", "call-1", "e1");
 ack("tool-start");
 items = [
 	...items,
-	{ kind: "dynamicToolCall", id: "t:call-1", tool: "bash", status: "inProgress" } as unknown as SessionItem,
+	{
+		kind: "dynamicToolCall",
+		id: "t:call-1",
+		tool: "bash",
+		status: "inProgress",
+	} as unknown as SessionItem,
 ];
 store.appendProgress("C", "t", "u", items);
 ack("tool-item");
 store.completeCall("C", { id: "call-1", ok: true, result: "ok" });
 ack("tool-complete");
 items = items.map((entry) =>
-	entry.id === "t:call-1" ? ({ ...entry, status: "completed" } as SessionItem) : entry,
+	entry.id === "t:call-1"
+		? ({ ...entry, status: "completed" } as SessionItem)
+		: entry,
 );
 store.appendProgress("C", "t", "u", items);
 ack("tool-finish");
-const messages = Array.from({ length: 12 }, (_, n) => ({ role: "assistant", content: body(n) }));
-store.checkpoint({ chatId: "C", turnId: "t", fromId: "u", items, messages, messagesFrom: 0 });
+const messages = Array.from({ length: 12 }, (_, n) => ({
+	role: "assistant",
+	content: body(n),
+}));
+store.checkpoint({
+	chatId: "C",
+	turnId: "t",
+	fromId: "u",
+	items,
+	messages,
+	messagesFrom: 0,
+});
 ack("checkpoint");
 for (let n = 12; n < 15; n++) {
 	items = [...items, item(`a${n}`, "agentMessage", body(n))];
@@ -99,6 +117,14 @@ for (let n = 12; n < 15; n++) {
 	ack("progress");
 }
 items = [...items, item("final", "agentMessage", "done")];
-store.finalizeTurn({ chatId: "C", turnId: "t", state: "completed", fromId: "u", items, messages: [...messages, { role: "assistant", content: "done" }], messagesFrom: 0 });
+store.finalizeTurn({
+	chatId: "C",
+	turnId: "t",
+	state: "completed",
+	fromId: "u",
+	items,
+	messages: [...messages, { role: "assistant", content: "done" }],
+	messagesFrom: 0,
+});
 ack("finalize");
 store.close();

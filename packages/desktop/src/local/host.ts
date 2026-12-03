@@ -66,9 +66,14 @@ import {
 	detectLogins,
 } from "./logins.ts";
 import { gitVersion } from "./requirements.ts";
-import { nativeDialogSurface } from "./store-chats/native.ts";
+import { chatWorktreeToReveal } from "./reveal.ts";
+import type {
+	RunnerWorkerCommand,
+	RunnerWorkerData,
+	RunnerWorkerMessage,
+} from "./runner-worker.ts";
 import { recoveryDialogs } from "./store-chats/dialogs.ts";
-import { ChatStore } from "./store-chats/store.ts";
+import { nativeDialogSurface } from "./store-chats/native.ts";
 import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
 import {
 	accountIdFromIdentity,
@@ -77,12 +82,7 @@ import {
 	type RecoveryDialogs,
 	storeDirectory,
 } from "./store-chats/setup.ts";
-import { chatWorktreeToReveal } from "./reveal.ts";
-import type {
-	RunnerWorkerCommand,
-	RunnerWorkerData,
-	RunnerWorkerMessage,
-} from "./runner-worker.ts";
+import { ChatStore } from "./store-chats/store.ts";
 
 /**
  * How long a replaced runner may keep finishing its turns (it exits by itself
@@ -175,7 +175,10 @@ export async function startLocalChats(input: {
 		const auto = devAutoRecoveryFile({ packaged: app.isPackaged, env });
 		if (auto)
 			return {
-				showNewKey: async (key) => (fs.writeFileSync(auto, key), true),
+				showNewKey: async (key) => {
+					fs.writeFileSync(auto, key);
+					return true;
+				},
 				askRecoveryKey: async () => fs.readFileSync(auto, "utf8"),
 			};
 		return recoveryDialogs(nativeDialogSurface());
@@ -449,7 +452,9 @@ export async function startLocalChats(input: {
 					isLocalSignInProvider(message.provider) &&
 					store.keys()[message.provider]
 				)
-					void store.setKey(message.provider, message.login).catch(() => undefined);
+					void store
+						.setKey(message.provider, message.login)
+						.catch(() => undefined);
 				return;
 			}
 			if (message.state.rejected && store.device()) {

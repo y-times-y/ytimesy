@@ -7,6 +7,7 @@ import {
 	TurnBoxReplayGuard,
 } from "../../domain/turn-box-grant";
 import type { BoxPortOp } from "../../domain/turn-box-protocol";
+import { settledTurnItems } from "../../domain/turn-end";
 import type { ApiTurn } from "../adapters/api-turns";
 import {
 	routeTurnBoxEdge,
@@ -231,7 +232,8 @@ export async function fakeEdge(
 			)
 				return null;
 			row.state = row.cancel_requested ? "cancelled" : input.state;
-			row.items = input.items;
+			// Like finalizeApiTurn: the settled turn's messages record when it ended.
+			row.items = settledTurnItems(input.items, Date.now());
 			if (input.messages)
 				row.messages = [
 					...row.messages.slice(0, input.messagesFrom ?? 0),
