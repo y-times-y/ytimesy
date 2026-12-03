@@ -10,6 +10,8 @@
  * the printed start and end times, so Worker CPU and request counts for exactly that
  * window can be read from Cloudflare.
  */
+export {};
+
 const argv = process.argv.slice(2);
 const flag = (name: string, fallback: string) => {
 	const at = argv.indexOf(name);
@@ -53,6 +55,8 @@ type Result = {
 	chat: number;
 	ok: boolean;
 	replyMs: number | null;
+	/** From the first key typed (typing time included). */
+	fromFirstKeyMs?: number;
 	note?: string;
 };
 

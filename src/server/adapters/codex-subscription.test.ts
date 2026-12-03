@@ -20,7 +20,16 @@ import {
 } from "./codex-subscription";
 import { withDatabaseScope } from "./database-scope";
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), connected: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+	auth: vi.fn(),
+	connected: vi.fn(),
+	sharedRead: vi.fn(),
+	sharedWrite: vi.fn(),
+}));
+vi.mock("./codex-catalog-cache", () => ({
+	readSharedCatalog: mocks.sharedRead,
+	writeSharedCatalog: mocks.sharedWrite,
+}));
 vi.mock("../auth/codex-managed-auth", () => ({
 	codexExternalTokens: mocks.auth,
 	hasManagedCodexAuth: mocks.connected,
@@ -32,6 +41,8 @@ beforeEach(() => {
 		chatgptAccountId: `account-${userId}`,
 	}));
 	mocks.connected.mockReset().mockResolvedValue(true);
+	mocks.sharedRead.mockReset().mockResolvedValue(null);
+	mocks.sharedWrite.mockReset().mockResolvedValue(undefined);
 	forgetSubscriptionConnectionsForTests();
 });
 
@@ -81,6 +92,50 @@ it("gives up after three attempts and never repeats a refusal that retrying cann
 		codexSubscriptionCatalog("metadata-retry-403-owner"),
 	).rejects.toThrow("(HTTP 403)");
 	expect(limited).toHaveBeenCalledTimes(1);
+});
+
+const sharedCatalog = {
+	models: [{ slug: "shared-model", display_name: "Shared" }],
+};
+
+it("answers from the shared catalog copy when it is fresh, with no request to the provider: a burst of turns makes one request, not one each", async () => {
+	mocks.sharedRead.mockResolvedValue({
+		catalog: sharedCatalog,
+		fetchedAt: Date.now() - 60_000,
+	});
+	const fetch = vi.spyOn(globalThis, "fetch");
+	const listed = await codexSubscriptionCatalog("shared-fresh-owner");
+	expect(listed.map((row) => row.id)).toEqual(["shared-model"]);
+	expect(fetch).not.toHaveBeenCalled();
+});
+
+it("saves a catalog it just read for every other instance", async () => {
+	vi.spyOn(globalThis, "fetch").mockImplementation(
+		async () =>
+			new Response(JSON.stringify({ models: [{ slug: "live-model" }] }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			}),
+	);
+	await codexSubscriptionCatalog("shared-write-owner");
+	expect(mocks.sharedWrite).toHaveBeenCalledTimes(1);
+	expect(mocks.sharedWrite.mock.calls[0]?.[0]).toBe("shared-write-owner");
+	expect(mocks.sharedWrite.mock.calls[0]?.[1].models[0].slug).toBe(
+		"live-model",
+	);
+});
+
+it("serves a stale shared copy instead of failing the turn when the provider keeps rejecting the read", async () => {
+	mocks.sharedRead.mockResolvedValue({
+		catalog: sharedCatalog,
+		fetchedAt: Date.now() - 3600_000,
+	});
+	vi.spyOn(globalThis, "fetch").mockImplementation(
+		async () =>
+			new Response("busy", { status: 429, headers: { "retry-after": "0" } }),
+	);
+	const listed = await codexSubscriptionCatalog("shared-stale-owner");
+	expect(listed.map((row) => row.id)).toEqual(["shared-model"]);
 });
 
 it("distinguishes catalog timeout from an inference failure", async () => {
