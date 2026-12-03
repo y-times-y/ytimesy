@@ -32,7 +32,7 @@ beforeEach(async () => {
 		"20261121200000_local_devices.sql",
 		"20261130110000_local_device_capabilities.sql",
 		"20261202130000_local_device_remote_starts.sql",
-		"20261202140000_local_first_hub.sql",
+		"20261203020000_local_first_hub.sql",
 	])
 		await db.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
 });
