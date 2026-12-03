@@ -13,10 +13,6 @@ import {
 } from "#/domain/test-account";
 import { listModelConnections } from "../adapters/model-connections";
 import { saveProject } from "../adapters/projects";
-import {
-	insertQueuedWorkspace,
-	saveWorkspaceStatus,
-} from "../adapters/workspaces";
 import { connectApiModels } from "./model-connections";
 import { SEED_MODEL_LABEL, SEED_REPOSITORY } from "./test-account-seed";
 import { type TestAccountDb, TestSessionRefused } from "./test-account";
@@ -103,14 +99,15 @@ function realPorts(db: TestAccountDb): LoadSeedPorts {
 				},
 				source.defaultBranch,
 			),
+		// Ready in the insert itself: a queued row is picked up by the setup build, a
+		// Freestyle machine of 16 GiB per user (40 of them filled the platform's cap).
 		readyWorkspace: async (userId, projectId, templateSnapshotId) => {
-			const workspace = await insertQueuedWorkspace(userId, projectId);
-			await saveWorkspaceStatus(workspace.id, "ready", null);
-			if (templateSnapshotId)
-				await db.query(
-					"update workspace set template_snapshot_id=$1 where id=$2",
-					[templateSnapshotId, workspace.id],
-				);
+			await db.query(
+				`insert into workspace(id,user_id,project_id,status,template_snapshot_id)
+				 values($1,$2,$3,'ready',$4)
+				 on conflict(project_id) do nothing`,
+				[randomUUID(), userId, projectId, templateSnapshotId],
+			);
 		},
 		hasModel: async (userId) => (await listModelConnections(userId)).length > 0,
 		connectModel: async (userId, apiKey) => {
