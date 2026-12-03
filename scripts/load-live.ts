@@ -10,24 +10,30 @@
  * the printed start and end times, so Worker CPU and request counts for exactly that
  * window can be read from Cloudflare.
  */
+export {};
+
 const argv = process.argv.slice(2);
 const flag = (name: string, fallback: string) => {
 	const at = argv.indexOf(name);
 	return at >= 0 && argv[at + 1] ? (argv[at + 1] as string) : fallback;
 };
 const base = flag("--base", "https://ytimesy.com");
+/** Where the session is minted (the app's own host); `--base` is where the chats run (e.g. the AWS origin). */
+const mintBase = flag("--mint-base", base);
 const chats = Number(flag("--chats", "5"));
 const stagger = Number(flag("--stagger", "300"));
 const waitMs = Number(flag("--wait", "180000"));
 /** ms per keystroke; 0 pastes the whole prompt at once (no pre-warm lead time). */
 const typeDelay = Number(flag("--type-delay", "70"));
+/** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
+const modelPick = flag("--model", "");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
 	process.exit(2);
 }
 
-const minted = await fetch(new URL("/api/internal/test-session", base), {
+const minted = await fetch(new URL("/api/internal/test-session", mintBase), {
 	method: "POST",
 	headers: {
 		authorization: `Bearer ${token}`,
@@ -45,12 +51,18 @@ const browser = await chromium.launch({
 	executablePath: process.env.CHROME_PATH || undefined,
 	channel: process.env.CHROME_PATH ? undefined : "chrome",
 	headless: true,
+	// CHROME_ARGS: e.g. --host-resolver-rules="MAP app.example.com 1.2.3.4" for a name this machine cannot resolve yet.
+	args: process.env.CHROME_ARGS
+		? process.env.CHROME_ARGS.split(/\s+(?=--)/)
+		: [],
 });
 
 type Result = {
 	chat: number;
 	ok: boolean;
 	replyMs: number | null;
+	/** From the first key typed (typing time included). */
+	fromFirstKeyMs?: number;
 	note?: string;
 };
 
@@ -77,6 +89,20 @@ async function one(chat: number): Promise<Result> {
 		await page.waitForTimeout(4000);
 		await page.keyboard.press("Meta+Shift+O");
 		await page.waitForTimeout(2500);
+		if (modelPick) {
+			const [rail, ...rest] = modelPick.split(":");
+			const model = rest.join(":");
+			await page.getByLabel("Model", { exact: true }).first().click();
+			await page.waitForTimeout(1000);
+			await page
+				.getByLabel(rail as string, { exact: true })
+				.first()
+				.click();
+			await page.waitForTimeout(1000);
+			if (model) await page.getByText(model, { exact: false }).first().click();
+			await page.waitForTimeout(500);
+			await page.keyboard.press("Escape");
+		}
 		// Typed at human speed: the app prepares the chat's machine when the draft starts.
 		const typingStart = Date.now();
 		await page
@@ -103,9 +129,12 @@ async function one(chat: number): Promise<Result> {
 					replyMs: Date.now() - t0,
 					fromFirstKeyMs: Date.now() - typingStart,
 				};
+			// Only after this chat's own prompt is on the page: before that, the sidebar's
+			// older failed chats would count as this chat's failure.
 			if (
-				/could not|failed|went wrong|API connection changed/i.test(
-					text.slice(sent >= 0 ? sent : 0),
+				sent >= 0 &&
+				/Your last turn failed|went wrong|API connection changed/i.test(
+					text.slice(sent + 1),
 				)
 			)
 				return { chat, ok: false, replyMs: null, note: "error text on page" };

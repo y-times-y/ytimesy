@@ -1,3 +1,4 @@
+import { progressWake } from "./turn-box-progress-wake";
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
 import { turnFailover } from "#/domain/model-failover";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
@@ -118,6 +119,8 @@ export function createTurnBoxEdgeOps(
 		 * that sweep, up to a minute with the chat showing nothing.
 		 */
 		readonly admit?: () => Promise<void>;
+		/** Tells the chat's object a box turn made progress (its open pages show it now); throttled here. */
+		readonly noteProgress?: (turn: ApiTurn) => Promise<unknown>;
 		/** Tells the chat's object a box turn started or settled (its crew and hub notes). */
 		readonly noteChat?: (
 			turn: ApiTurn,
@@ -126,6 +129,7 @@ export function createTurnBoxEdgeOps(
 		) => Promise<unknown>;
 	} = {},
 ): TurnBoxEdgeOps {
+	const wakeViewers = progressWake(options.noteProgress);
 	const noteChat = (
 		turn: ApiTurn,
 		turnStatus: SessionTurnStatus,
@@ -243,10 +247,12 @@ export function createTurnBoxEdgeOps(
 					input.messagesFrom,
 				),
 			),
-		progress: (turn, items) =>
-			scope(async () => {
+		progress: async (turn, items) => {
+			await scope(async () => {
 				await publishApiTurnProgress(boxWriteTurn(turn, items), items);
-			}),
+			});
+			await wakeViewers(turn);
+		},
 		finalize: (turn, input) =>
 			scope(async () => {
 				const saved = await finalizeApiTurn(

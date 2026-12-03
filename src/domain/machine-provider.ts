@@ -49,6 +49,8 @@ export function ec2WorkspacesAllowedFor(
 		readonly YTIMESY_EC2_WORKSPACES?: string;
 		readonly YTIMESY_EC2_WORKSPACE_USERS?: string;
 		readonly YTIMESY_EC2_PREFER_USERS?: string;
+		/** "1": EC2 is where every allowed user's new workspaces start; Freestyle is the fallback. */
+		readonly YTIMESY_EC2_FIRST?: string;
 	},
 	userId: string,
 ) {
@@ -57,8 +59,10 @@ export function ec2WorkspacesAllowedFor(
 	const userAllowed = users.has("*") || users.has(userId);
 	// An owner trial names its users one by one ("*" never means everyone here)
 	// and only counts for a user who is also allowed.
+	const first = /^(1|true)$/i.test(env.YTIMESY_EC2_FIRST?.trim() ?? "");
 	const preferred =
-		userAllowed && ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS).has(userId);
+		userAllowed &&
+		(first || ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS).has(userId));
 	return { enabled, userAllowed, preferred };
 }
 

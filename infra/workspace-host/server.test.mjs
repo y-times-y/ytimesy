@@ -215,9 +215,11 @@ describe("validation", () => {
 		// Slots x 8 GiB + the reserve fit in the host's memory.
 		for (const gib of [16, 31, 32, 62, 64, 128])
 			assert.ok(defaultCapacity(gib * 1024 ** 3) * 8 + 3 <= gib || gib < 11, String(gib));
-		// A workspace larger than a slot is refused.
-		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 16384, diskMiB: 1024 }), { status: 400 });
+		// A workspace's memory is a ceiling (admission follows real memory, density.mjs): the largest machine size (16 GiB) is accepted, more is not.
 		assert.doesNotThrow(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 8192, diskMiB: 1024 }));
+		assert.doesNotThrow(() => parseCreateRequest({ id: "abcd1234", cpu: 8, memoryMiB: 16384, diskMiB: 65536 }));
+		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 16385, diskMiB: 1024 }), { status: 400 });
+		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 255, diskMiB: 1024 }), { status: 400 });
 	});
 });
 

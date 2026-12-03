@@ -4,6 +4,7 @@ import {
 	type PlacementInput,
 	placeWorkspace,
 	WORKSPACE_OVERFLOW,
+	ec2Blocker,
 } from "./workspace-placement";
 
 const ec2Ready = {
@@ -95,6 +96,24 @@ describe("placeWorkspace", () => {
 			}),
 		).toEqual({ provider: "queue", reason: "user-ceiling" });
 	});
+
+	it("takes the ceiling as a setting (a load test runs many machines from one account); the default stays", () => {
+		const forty = WORKSPACE_OVERFLOW.userRunningCeiling;
+		expect(
+			placeWorkspace({
+				...base,
+				userRunningTotal: forty,
+				userRunningCeiling: 150,
+			}).provider,
+		).not.toBe("queue");
+		expect(
+			placeWorkspace({
+				...base,
+				userRunningTotal: 150,
+				userRunningCeiling: 150,
+			}),
+		).toEqual({ provider: "queue", reason: "user-ceiling" });
+	});
 });
 
 describe("placeWorkspace: owner trial (prefer EC2)", () => {
@@ -174,18 +193,27 @@ it("prices and sizes EC2 placement as the host fleet and host agent are built", 
 		"infra/alchemy/src/workspace-host-fleet.ts",
 		"utf8",
 	);
-	const host = readFileSync("infra/workspace-host/workspaces.mjs", "utf8");
 	expect(fleet).toContain(`hourlyUsd: ${WORKSPACE_OVERFLOW.ec2HostHourlyUsd},`);
-	expect(host).toContain(
-		`DEFAULT_WORKSPACE = { cpu: 2, memoryMiB: ${WORKSPACE_OVERFLOW.ec2SlotMemoryMiB} }`,
-	);
-	// The trial host's whole day stays under the daily budget.
-	expect(WORKSPACE_OVERFLOW.ec2HostHourlyUsd * 24).toBeLessThan(
+	expect(fleet).toContain('instanceType: "r6i.2xlarge"');
+	// A few hosts' whole day stays under the daily budget.
+	expect(WORKSPACE_OVERFLOW.ec2HostHourlyUsd * 24 * 3).toBeLessThan(
 		WORKSPACE_OVERFLOW.ec2DailyBudgetUsd,
 	);
-	// m6i.2xlarge: 32 GiB, about 31 seen by Linux, 3 reserved: 3 whole 8 GiB slots.
-	expect(WORKSPACE_OVERFLOW.ec2SlotsPerHost).toBe(
-		Math.floor((31 * 1024 - 3072) / WORKSPACE_OVERFLOW.ec2SlotMemoryMiB),
-	);
-	expect(fleet).toContain('instanceType: "m6i.2xlarge"');
+	// r6i.2xlarge: 64 GiB, about 61 seen by Linux. The slots counted for spend must be what admission
+	// really gives (infra/workspace-host/density.mjs: reserve 4 GiB headroom, 768 MiB per workspace).
+	const admitted = Math.floor((61 * 1024 - 4096) / 768);
+	expect(WORKSPACE_OVERFLOW.ec2SlotsPerHost).toBeLessThanOrEqual(admitted);
+});
+
+describe("the EC2 daily budget is a setting", () => {
+	const ready = { enabled: true, userAllowed: true, healthy: true };
+	it("blocks at the default budget and not at a raised one", () => {
+		expect(ec2Blocker({ ...ready, spentTodayUsd: 85 })).toBe("ec2-over-budget");
+		expect(
+			ec2Blocker({ ...ready, spentTodayUsd: 85, dailyBudgetUsd: 120 }),
+		).toBeNull();
+		expect(
+			ec2Blocker({ ...ready, spentTodayUsd: 121, dailyBudgetUsd: 120 }),
+		).toBe("ec2-over-budget");
+	});
 });

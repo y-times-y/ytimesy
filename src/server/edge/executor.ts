@@ -131,6 +131,7 @@ import { registerMemoryRepos } from "../adapters/memory-repos";
 import { withConversationPublisher } from "../adapters/realtime-delivery";
 import { withTurnHistoryMirror } from "../adapters/turn-history-mirror";
 import { turnStartRequest } from "../adapters/turn-start";
+import { markConversationDelivery } from "../adapters/conversation-delivery";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
 import {
 	executeModelStep,
@@ -469,6 +470,30 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				() => wakeConversationProgress(),
 				null,
 			),
+		).catch(() => {});
+		return true;
+	}
+	/**
+	 * A box turn made progress (written to Postgres by the edge): the open pages hear it now, so the
+	 * answer streams instead of appearing at the end. Nothing happens when no page watches the chat.
+	 */
+	async noteBoxProgress(input: {
+		userId: string;
+		sessionId: string;
+		turnId: string;
+		leaseId: string;
+	}) {
+		if (!this.bindIdentity(input)) return false;
+		// Viewers attach to the realtime service, not to this object's own room (which is empty
+		// for them), so there is no "watched" check: mark the delivery (the items trigger does not
+		// fire for item rows) and relay it, which sends the viewers' sockets the new items.
+		await withDatabaseScope(
+			this.env.HYPERDRIVE.connectionString,
+			async () => {
+				await markConversationDelivery(input.sessionId);
+				await relayConversationDeliveriesOnce(input.sessionId);
+			},
+			null,
 		).catch(() => {});
 		return true;
 	}

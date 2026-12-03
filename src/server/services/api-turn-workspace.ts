@@ -79,6 +79,13 @@ export function deferredApiTurnWorkspace(
 		 * holds, it is the template's commit (the copy keeps that checkout).
 		 */
 		pinNewChatBase?: boolean;
+		/**
+		 * The commit an early first request already decided on (a box's `vm/plan`
+		 * answer): the new chat's checkout lands on exactly it, so a base branch
+		 * that moved in between cannot split the request's hook configuration
+		 * from the checkout.
+		 */
+		knownPinnedBase?: string | null;
 		/** Reports each preparation phase as it is reached (the step's timing line). */
 		onPhase?: (
 			phase:
@@ -100,7 +107,7 @@ export function deferredApiTurnWorkspace(
 	let pinnedBase: Promise<string | null> = Promise.resolve(null);
 	/** Whether the checkout must land on pinnedBase (a new branch), not only holds it. */
 	let pinsCheckout: Promise<boolean> = Promise.resolve(false);
-	let pinnedReads: ReturnType<typeof checkoutGitHubReads> | null = null;
+	let pinnedFile: PinnedBaseFile = async () => null;
 	let plannedDirectory: Promise<string | null> = Promise.resolve(null);
 	const workspace = () => {
 		signal.throwIfAborted();
@@ -140,11 +147,8 @@ export function deferredApiTurnWorkspace(
 		 * the VM is ready; null unless `revision` is that pinned base, or when
 		 * GitHub cannot say. See repositoryFileAtCommit.
 		 */
-		pinnedBaseFile: async (revision: string, path: string) => {
-			const reads = pinnedReads;
-			if (!reads || revision !== (await pinnedBase)) return null;
-			return reads.fileAt(revision, path).catch(() => null);
-		},
+		pinnedBaseFile: (revision: string, path: string) =>
+			pinnedFile(revision, path),
 	});
 	async function reusedOrPrepared(): Promise<AgentToolWorkspace> {
 		const earlier = reuse?.read();
@@ -192,37 +196,15 @@ export function deferredApiTurnWorkspace(
 			!owner.providerRef &&
 			!owner.parentSessionId
 		) {
-			const fresh = earlyCheckout.then((planned) =>
-				Result.isSuccess(planned) ? planned.success : null,
+			const planned = planNewChat(
+				owner,
+				earlyCheckout,
+				options.knownPinnedBase,
 			);
-			const newBranch = fresh.then(
-				(planned) => !!planned && startsNewChatBranch(planned),
-			);
-			pinsCheckout = newBranch.catch(() => false);
-			pinnedBase = fresh
-				.then(async (planned) => {
-					if (!planned) return null;
-					if (await newBranch) {
-						const reads = checkoutGitHubReads(planned);
-						pinnedReads = reads;
-						return reads.baseRevision();
-					}
-					if (!keepsTemplateCheckout(planned)) return null;
-					const commit = await templateCheckoutCommit(
-						owner.userId,
-						owner.id,
-						planned.fullName,
-						planned.workingBranch,
-					);
-					if (commit) pinnedReads = checkoutGitHubReads(planned);
-					return commit;
-				})
-				.catch(() => null);
-			plannedDirectory = fresh
-				.then((planned) =>
-					planned ? projectCheckoutPath(TEMPLATE_HOME, planned.name) : null,
-				)
-				.catch(() => null);
+			pinsCheckout = planned.pinsCheckout;
+			pinnedBase = planned.pinnedBase;
+			plannedDirectory = planned.plannedDirectory;
+			pinnedFile = planned.pinnedBaseFile;
 		}
 		const pinning = pinnedBase;
 		signal.throwIfAborted();
@@ -419,6 +401,71 @@ export function deferredApiTurnWorkspace(
 			pause = Math.min(pause * 2, 2_000);
 		}
 	}
+}
+
+/** A repository file at the pinned base, as repositoryFileAtCommit answers it (null: GitHub could not say). */
+export type PinnedBaseFile = (
+	revision: string,
+	path: string,
+) => Promise<Awaited<
+	ReturnType<ReturnType<typeof checkoutGitHubReads>["fileAt"]>
+> | null>;
+
+/**
+ * What a new chat's first request may know before its VM exists, from the
+ * project's checkout plan alone (database and GitHub reads, no machine): the
+ * commit its checkout will hold (`pinnedBase`), whether the checkout must land
+ * on it (`pinsCheckout`), where the template copy keeps the repository
+ * (`plannedDirectory`) and a file of the repository at that commit. Shared by
+ * the Durable Object's preparation and a turn runner box's `vm/plan`.
+ */
+export function planNewChat(
+	owner: { readonly userId: string; readonly id: string },
+	earlyCheckout: Promise<Result.Result<ProjectCheckout | null, unknown>>,
+	knownPinnedBase?: string | null,
+) {
+	let pinnedReads: ReturnType<typeof checkoutGitHubReads> | null = null;
+	const fresh = earlyCheckout.then((planned) =>
+		Result.isSuccess(planned) ? planned.success : null,
+	);
+	const newBranch = fresh.then(
+		(planned) => !!planned && startsNewChatBranch(planned),
+	);
+	const pinsCheckout = newBranch.catch(() => false);
+	const pinnedBase: Promise<string | null> = fresh
+		.then(async (planned) => {
+			if (!planned) return null;
+			if (await newBranch) {
+				const reads = checkoutGitHubReads(planned);
+				pinnedReads = reads;
+				return knownPinnedBase ?? (await reads.baseRevision());
+			}
+			if (!keepsTemplateCheckout(planned)) return null;
+			const commit = await templateCheckoutCommit(
+				owner.userId,
+				owner.id,
+				planned.fullName,
+				planned.workingBranch,
+			);
+			if (commit) pinnedReads = checkoutGitHubReads(planned);
+			return commit;
+		})
+		.catch(() => null);
+	const plannedDirectory = fresh
+		.then((planned) =>
+			planned ? projectCheckoutPath(TEMPLATE_HOME, planned.name) : null,
+		)
+		.catch(() => null);
+	return {
+		pinsCheckout,
+		pinnedBase,
+		plannedDirectory,
+		pinnedBaseFile: (async (revision: string, path: string) => {
+			const reads = pinnedReads;
+			if (!reads || revision !== (await pinnedBase)) return null;
+			return reads.fileAt(revision, path).catch(() => null);
+		}) as PinnedBaseFile,
+	};
 }
 
 /**

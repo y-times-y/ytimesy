@@ -79,3 +79,30 @@ describe("machine provider", () => {
 		);
 	});
 });
+
+describe("EC2 first: the default for everyone allowed", () => {
+	const base = {
+		YTIMESY_EC2_WORKSPACES: "1",
+		YTIMESY_EC2_WORKSPACE_USERS: "*",
+	};
+	it("prefers EC2 for every allowed user when YTIMESY_EC2_FIRST is on", () => {
+		expect(
+			ec2WorkspacesAllowedFor({ ...base, YTIMESY_EC2_FIRST: "1" }, "anyone"),
+		).toMatchObject({ enabled: true, userAllowed: true, preferred: true });
+	});
+	it("does not prefer EC2 by default for a user outside the prefer list", () => {
+		expect(ec2WorkspacesAllowedFor(base, "anyone").preferred).toBe(false);
+	});
+	it("never prefers EC2 for a user who is not allowed", () => {
+		expect(
+			ec2WorkspacesAllowedFor(
+				{
+					YTIMESY_EC2_WORKSPACES: "1",
+					YTIMESY_EC2_WORKSPACE_USERS: "someone",
+					YTIMESY_EC2_FIRST: "1",
+				},
+				"anyone",
+			),
+		).toMatchObject({ userAllowed: false, preferred: false });
+	});
+});

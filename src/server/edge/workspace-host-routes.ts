@@ -13,6 +13,7 @@ import {
 } from "../../domain/workspace-host-protocol";
 import type {
 	WorkspaceHostClaim,
+	WorkspaceFleetTotals,
 	WorkspaceHostHeartbeat,
 } from "../adapters/workspace-hosts";
 
@@ -26,10 +27,11 @@ export type WorkspaceHostEdgeOps = {
 		instanceId: string,
 		slots: readonly WorkspaceHostSlot[],
 	) => Promise<WorkspaceHostClaim>;
+	/** False: the host lost its slot. True or the fleet's totals: recorded (the totals ride back in the answer). */
 	readonly heartbeat: (
 		hostId: string,
 		heartbeat: WorkspaceHostHeartbeat,
-	) => Promise<boolean>;
+	) => Promise<boolean | WorkspaceFleetTotals>;
 	readonly hostActive: (hostId: string) => Promise<boolean>;
 };
 
@@ -146,8 +148,8 @@ async function heartbeat(
 ) {
 	const parsed = heartbeatBody.safeParse(await readJson(request));
 	if (!parsed.success) return refuse("bad-request", 400);
-	if (!(await deps.ops.heartbeat(grant.hostId, parsed.data)))
-		return refuse("forbidden", 403);
+	const recorded = await deps.ops.heartbeat(grant.hostId, parsed.data);
+	if (!recorded) return refuse("forbidden", 403);
 	const renewal =
 		grant.expiresAt - now < WORKSPACE_HOST_GRANT_REFRESH_MS
 			? {
@@ -158,7 +160,11 @@ async function heartbeat(
 					),
 				}
 			: {};
-	return json({ ok: true, ...renewal });
+	return json({
+		ok: true,
+		...renewal,
+		...(typeof recorded === "object" ? { fleet: recorded } : {}),
+	});
 }
 
 async function bundle(deps: WorkspaceHostEdgeDeps, grant: WorkspaceHostGrant) {

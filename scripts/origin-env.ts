@@ -31,6 +31,13 @@ export const ORIGIN_REQUIRED_VARIABLES = [
 const NOT_FOR_THE_ORIGIN =
 	/^(CLOUDFLARE_(DEPLOY|API)_TOKEN|AWS_[A-Z_]+|SUPABASE_ACCESS_TOKEN|DATABASE_URL|YTIMESY_GO_LIVE)$/;
 
+/**
+ * Settings only a Worker uses: the origin reads Postgres directly (not through
+ * Hyperdrive), runs no Alchemy deploy, and is not where boxes are pointed.
+ */
+const WORKER_ONLY =
+	/^(ALCHEMY_[A-Z_]+|YTIMESY_DATABASE_VIA_HYPERDRIVE|YTIMESY_ORIGIN_URLS)$/;
+
 export const ORIGIN_OVERRIDE_PREFIX = "YTIMESY_ORIGIN_SET_";
 
 /** A production env file value (quoted values keep their escapes) as the plain string. */
@@ -67,10 +74,20 @@ export function originEnvironment(input: {
 	readonly productionEnvFile: string;
 	readonly supabaseCaCertificate: string | undefined;
 	readonly processEnv: Readonly<Record<string, string | undefined>>;
+	/**
+	 * The web Worker's whole runtime as the deploy computed it (its account
+	 * secrets and every setting the deploy adds): the origin serves the same app,
+	 * so it gets the same settings, or the two drift (the origin once lacked 56:
+	 * the user hub, realtime, usage limits, EC2 placement). Plain values.
+	 */
+	readonly runtime?: Readonly<Record<string, string>>;
 }): OriginEnvironment {
 	const variables = new Map<string, string>();
 	for (const [name, raw] of parseProductionEnvSecret(input.productionEnvFile))
 		if (!NOT_FOR_THE_ORIGIN.test(name)) variables.set(name, plainValue(raw));
+	for (const [name, value] of Object.entries(input.runtime ?? {}))
+		if (value && !NOT_FOR_THE_ORIGIN.test(name) && !WORKER_ONLY.test(name))
+			variables.set(name, value);
 	if (input.supabaseCaCertificate)
 		variables.set(
 			"DATABASE_SSL_CA",
