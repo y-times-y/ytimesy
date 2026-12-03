@@ -35,6 +35,21 @@ export function localDevicesEnabledFor(
 	return users.has("*") || users.has(userId);
 }
 
+/**
+ * The users on the local-first rollout (YTIMESY_LOCAL_FIRST, the same flag the
+ * desktop app reads): `*` or comma separated user ids; unset or blank, nobody.
+ * On the server it gates what changes behaviour for chats: live reads from
+ * other devices, the sealed transit queue, the sidebar filter for computers
+ * that are off, and the plain refusal when such a chat is opened.
+ */
+export function localFirstEnabledFor(
+	userId: string,
+	value: string | undefined = process.env.YTIMESY_LOCAL_FIRST,
+) {
+	const users = boxTurnUsers(value);
+	return users.has("*") || users.has(userId);
+}
+
 /** The users whose API turns may run on the turn runner boxes (comma separated ids; "*" is everyone). */
 export function boxTurnUsers(value: string | undefined): ReadonlySet<string> {
 	return new Set(

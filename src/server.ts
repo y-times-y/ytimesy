@@ -7,6 +7,7 @@ import { withWebRequestDevice } from "./server/adapters/caller-device";
 import { registerAuthEmailBinding } from "./server/adapters/email";
 import { registerMemoryRepos } from "./server/adapters/memory-repos";
 import { handleLiveProgressSocket } from "./server/sockets/live-progress-socket";
+import { handleLocalLiveRead } from "./server/sockets/local-live-read";
 import { handleUserHubSocket } from "./server/sockets/user-hub-socket";
 import { handleWorkerSocket } from "./server/sockets/worker-sockets";
 import { proxyAnalytics } from "./server/web/analytics-proxy";
@@ -109,6 +110,7 @@ export default createServerEntry({
 						request,
 						async () =>
 							(await handleDiagnosticsRequest(request, diagnostics)) ??
+							(await handleLocalLiveRead(request)) ??
 							(await handleWorkerSocket(request)) ??
 							(await handleLiveProgressSocket(request)) ??
 							(await handleUserHubSocket(request)) ??
