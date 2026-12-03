@@ -547,6 +547,9 @@ export async function startLocalChats(input: {
 		handle(CHANNELS.chatsRememberView, (_event, value) =>
 			chats({ ...object(value), op: "remember" }),
 		);
+		handle(CHANNELS.chatsSend, (_event, value) =>
+			chats({ ...object(value), op: "send" }),
+		);
 	}
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {

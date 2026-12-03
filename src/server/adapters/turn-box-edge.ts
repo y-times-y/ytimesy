@@ -159,6 +159,32 @@ export function createTurnBoxEdgeOps(
 			scope(() => claimDeviceTurn(userId, deviceId)),
 		deviceHasQueued: (userId, deviceId) =>
 			scope(() => deviceHasQueuedTurn(userId, deviceId)),
+		// A computer's own send (local-first phase 2): the web's send, run as that
+		// computer with the turn it named. Loaded on first use (the send is heavy).
+		...(options.machines
+			? {
+					startDeviceSend: async (
+						userId: string,
+						deviceId: string,
+						request: Parameters<
+							NonNullable<TurnBoxEdgeOps["startDeviceSend"]>
+						>[2],
+					) => {
+						const machines = options.machines as () => WorkspaceMachines;
+						const [{ startDeviceSend }, { liveDeviceStartPorts }] =
+							await Promise.all([
+								import("../services/device-send-start"),
+								import("../services/device-send-start-live"),
+							]);
+						return scope(() =>
+							startDeviceSend(
+								{ userId, deviceId, request },
+								liveDeviceStartPorts(machines),
+							),
+						);
+					},
+				}
+			: {}),
 		register: (boxId, input) =>
 			scope(() => registerTurnRunnerBox({ id: boxId, ...input })),
 		restartApproved: (boxId, latest) =>

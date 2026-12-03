@@ -52,6 +52,7 @@ import { confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
+	devHideWindow,
 	devMockKeychain,
 	devSessionCookie,
 } from "./dev-hooks.ts";
@@ -161,7 +162,14 @@ function openDeepLink(link: string) {
 	} else createWindow(target);
 }
 
+/** A driven development run (dev-hooks.ts): nothing is shown or focused. */
+const HIDE_WINDOWS = devHideWindow({
+	packaged: app.isPackaged,
+	env: process.env,
+});
+
 function focus(window: BrowserWindow) {
+	if (HIDE_WINDOWS) return;
 	if (window.isMinimized()) window.restore();
 	window.show();
 	window.focus();
@@ -690,7 +698,7 @@ function createWindow(target = APP_ORIGIN, show = true) {
 	});
 	if (saved.maximized && !others && show) window.maximize();
 	window.once("ready-to-show", () => {
-		if (show) window.show();
+		if (show && !HIDE_WINDOWS) window.show();
 	});
 	rememberState(window);
 	guardWindowPlacement(window);
@@ -1309,6 +1317,7 @@ function refreshChrome() {
 let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 
 void app.whenReady().then(async () => {
+	if (HIDE_WINDOWS && process.platform === "darwin") app.dock?.hide();
 	// A monitor unplugged or rescaled: every window stays reachable.
 	const recheck = () => {
 		for (const window of BrowserWindow.getAllWindows())
@@ -1366,7 +1375,9 @@ void app.whenReady().then(async () => {
 		reportFailure: (error) =>
 			reporter.record("desktop-runner", {
 				type: "runner-failed",
-				...(error === undefined ? { errorClass: "TurnFailedError" } : { error }),
+				...(error === undefined
+					? { errorClass: "TurnFailedError" }
+					: { error }),
 			}),
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),

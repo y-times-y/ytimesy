@@ -24,6 +24,7 @@ function miss(request: ChatsRequest | null) {
 	if (request?.op === "list") return { available: false };
 	if (request?.op === "blob") return null;
 	if (request?.op === "remember") return false;
+	if (request?.op === "send") return { started: false, reason: "off" };
 	return { local: false, reason: "off" };
 }
 

@@ -172,6 +172,31 @@ export interface DesktopBridge {
 	readonly chats?: LocalChatsReadBridge;
 }
 
+/** What the page hands the app to send (text only; a send with files goes the server's way). */
+export type LocalChatSendInput = {
+	readonly chatId: string;
+	readonly text: string;
+	/** The local route id (`local:<provider>:<model>`). */
+	readonly modelId: string;
+	readonly variant?: string;
+	/** The turn id the page chose (uuid): the relay events and the server's turn use it. */
+	readonly clientTurnId: string;
+	/** The message's id (uuid): its transcript item and the server's idempotency key. */
+	readonly messageId?: string;
+};
+
+export type LocalChatSendAnswer =
+	| {
+			readonly started: true;
+			readonly turnId: string;
+			readonly messageId: string;
+	  }
+	| {
+			readonly started: false;
+			/** `off`: the app has no local store; otherwise why the copy cannot start it. */
+			readonly reason: string;
+	  };
+
 /**
  * A chat's page and deltas from the encrypted store on this computer, in the
  * shapes of the server's reads. Every answer can be `local: false`: read the
@@ -201,6 +226,16 @@ export interface LocalChatsReadBridge {
 	blob(hash: string): Promise<Uint8Array | null>;
 	/** Display fields the page read from the server (view fields, folder, branch), kept beside the local copy. */
 	rememberView(note: LocalViewNote): Promise<void>;
+	/**
+	 * A send to a chat that runs on this computer: the turn starts HERE at once
+	 * (page -> app -> runner) while the same send is registered with the server
+	 * in parallel (phase 2). `started: false` says why not: the page then sends
+	 * the old way (the server's send, with the same message id). When the server
+	 * later refuses the send, `onTurnProgress` delivers an event with `refused`
+	 * (code and message) and `settled: "failed"`; the computer has cancelled the
+	 * turn and removed the message from its copy. Never sent from a web page.
+	 */
+	send(input: LocalChatSendInput): Promise<LocalChatSendAnswer>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

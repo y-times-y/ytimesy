@@ -112,7 +112,9 @@ export const diagnosticEvent = z.strictObject({
 	/** Electron's process type for child-process-gone ("GPU", "Utility"). */
 	processType: z.enum(DIAGNOSTIC_PROCESS_TYPES).optional(),
 	/** A random per-install id (never the account id or the computer's name). */
-	installId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+	installId: z
+		.string()
+		.regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
 	/** Epoch milliseconds. */
 	timestamp: z.number().int().min(0).max(8_640_000_000_000_000),
 	/** How many times this happened since the last report (a count). */
@@ -196,7 +198,13 @@ export function replaceHome(text: string) {
 	return out;
 }
 
-const OWN_MARKERS = ["app.asar/", "app.asar.unpacked/", "/dist/", "/src/", "/assets/"];
+const OWN_MARKERS = [
+	"app.asar/",
+	"app.asar.unpacked/",
+	"/dist/",
+	"/src/",
+	"/assets/",
+];
 
 /**
  * A stack frame's file, reduced to a path inside our bundle, or null when it
@@ -204,7 +212,10 @@ const OWN_MARKERS = ["app.asar/", "app.asar.unpacked/", "/dist/", "/src/", "/ass
  * is not ours).
  */
 export function ownBundleFile(raw: string): string | null {
-	let file = raw.trim().replace(/^file:\/\//, "").replaceAll("\\", "/");
+	let file = raw
+		.trim()
+		.replace(/^file:\/\//, "")
+		.replaceAll("\\", "/");
 	if (/^(?:node|electron|internal)[:/]/.test(file)) return null;
 	const remote = /^https?:\/\/([^/]+)(\/[^?#]*)/.exec(file);
 	if (remote) {
@@ -222,9 +233,10 @@ export function ownBundleFile(raw: string): string | null {
 		if (at < 0 || at < best) continue;
 		best = at;
 		// app.asar/dist/main.cjs -> dist/main.cjs; /dist/main.cjs -> dist/main.cjs.
-		reduced = marker.endsWith("asar/") || marker.includes("unpacked")
-			? file.slice(at + marker.length)
-			: file.slice(at + 1);
+		reduced =
+			marker.endsWith("asar/") || marker.includes("unpacked")
+				? file.slice(at + marker.length)
+				: file.slice(at + 1);
 	}
 	// A Worker's single root file ("/index.js", "file:///edge-executor.js").
 	if (reduced === null && /^\/[A-Za-z0-9_.-]{1,60}\.(?:m?js|cjs)$/.test(file))
@@ -307,7 +319,11 @@ const TYPE_CLASS: Record<DiagnosticEventType, string> = {
 	"runner-failed": "RunnerFailedError",
 };
 
-const OS_FAMILIES = { darwin: "darwin", win32: "win32", linux: "linux" } as const;
+const OS_FAMILIES = {
+	darwin: "darwin",
+	win32: "win32",
+	linux: "linux",
+} as const;
 
 /**
  * Builds an event from raw facts. Only allowlisted fields come out, and an
@@ -319,9 +335,13 @@ export function buildDiagnosticEvent(
 	input: DiagnosticInput,
 ): DiagnosticEvent {
 	const safeToken = (value: unknown, max: number) =>
-		typeof value === "string" && token(max).safeParse(value).success ? value : undefined;
+		typeof value === "string" && token(max).safeParse(value).success
+			? value
+			: undefined;
 	try {
-		const stack = input.stack ?? (input.error instanceof Error ? input.error.stack : undefined);
+		const stack =
+			input.stack ??
+			(input.error instanceof Error ? input.error.stack : undefined);
 		const frames = scrubStack(stack);
 		// Electron stacks begin with "Name: message": the message is never read.
 		const errorClass =
@@ -336,10 +356,15 @@ export function buildDiagnosticEvent(
 			type: input.type,
 			appVersion: safeToken(context.appVersion, 40) ?? "unknown",
 			os: {
-				family: OS_FAMILIES[context.platform as keyof typeof OS_FAMILIES] ?? "other",
-				...(safeToken(context.osVersion, 32) ? { version: safeToken(context.osVersion, 32) } : {}),
+				family:
+					OS_FAMILIES[context.platform as keyof typeof OS_FAMILIES] ?? "other",
+				...(safeToken(context.osVersion, 32)
+					? { version: safeToken(context.osVersion, 32) }
+					: {}),
 			},
-			arch: ["x64", "arm64", "ia32", "arm"].includes(context.arch ?? "") ? context.arch : "other",
+			arch: ["x64", "arm64", "ia32", "arm"].includes(context.arch ?? "")
+				? context.arch
+				: "other",
 			errorClass,
 			frames,
 			installId: context.installId,
@@ -365,7 +390,8 @@ export function buildDiagnosticEvent(
 				: "unknown";
 		}
 		const parsed = diagnosticEvent.safeParse(draft);
-		if (parsed.success && eventBytes(parsed.data) <= DIAGNOSTIC_EVENT_MAX_BYTES) return parsed.data;
+		if (parsed.success && eventBytes(parsed.data) <= DIAGNOSTIC_EVENT_MAX_BYTES)
+			return parsed.data;
 	} catch {
 		// Fall through to the bare event.
 	}
@@ -378,7 +404,8 @@ export function buildDiagnosticEvent(
 		arch: "other",
 		errorClass: "Error",
 		frames: [],
-		installId: diagnosticEvent.shape.installId.safeParse(context.installId).success
+		installId: diagnosticEvent.shape.installId.safeParse(context.installId)
+			.success
 			? context.installId
 			: SERVER_INSTALL_ID,
 		timestamp: Date.now(),
@@ -397,7 +424,9 @@ export function majorVersion(appVersion: string) {
 async function sha256Hex(text: string) {
 	const bytes = new TextEncoder().encode(text);
 	const digest = await crypto.subtle.digest("SHA-256", bytes);
-	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
 }
 
 /**
@@ -408,11 +437,17 @@ async function sha256Hex(text: string) {
 export async function fingerprintOf(event: DiagnosticEvent) {
 	const top = event.frames
 		.slice(0, 3)
-		.map((entry) => (entry.fn ? `${entry.file}:${entry.fn}` : `${entry.file}:${entry.line ?? 0}`));
+		.map((entry) =>
+			entry.fn
+				? `${entry.file}:${entry.fn}`
+				: `${entry.file}:${entry.line ?? 0}`,
+		);
 	const parts = [
 		event.errorClass,
 		...top,
-		...(top.length === 0 ? [event.type, event.reason ?? "", event.processType ?? ""] : []),
+		...(top.length === 0
+			? [event.type, event.reason ?? "", event.processType ?? ""]
+			: []),
 		event.surface,
 		majorVersion(event.appVersion),
 	];
@@ -422,8 +457,13 @@ export async function fingerprintOf(event: DiagnosticEvent) {
 /** Validates an incoming event: the allowlist, the size cap. */
 export function parseDiagnosticEvent(
 	input: unknown,
-): { ok: true; event: DiagnosticEvent } | { ok: false; reason: "too-large" | "invalid" } {
-	if (eventBytes(input) > DIAGNOSTIC_EVENT_MAX_BYTES) return { ok: false, reason: "too-large" };
+):
+	| { ok: true; event: DiagnosticEvent }
+	| { ok: false; reason: "too-large" | "invalid" } {
+	if (eventBytes(input) > DIAGNOSTIC_EVENT_MAX_BYTES)
+		return { ok: false, reason: "too-large" };
 	const parsed = diagnosticEvent.safeParse(input);
-	return parsed.success ? { ok: true, event: parsed.data } : { ok: false, reason: "invalid" };
+	return parsed.success
+		? { ok: true, event: parsed.data }
+		: { ok: false, reason: "invalid" };
 }

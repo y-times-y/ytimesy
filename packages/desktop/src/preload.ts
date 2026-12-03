@@ -150,6 +150,7 @@ if (
 		blob: (hash) => ipcRenderer.invoke(CHANNELS.chatsBlob, hash),
 		rememberView: (note) =>
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
+		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,

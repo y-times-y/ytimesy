@@ -41,6 +41,16 @@ export type ChatsRequest =
 	  }
 	| { readonly op: "blob"; readonly hash: string }
 	| {
+			/** A send to a chat on this computer (phase 2): started here at once, registered with the server in parallel. */
+			readonly op: "send";
+			readonly chatId: string;
+			readonly text: string;
+			readonly modelId: string;
+			readonly variant?: string;
+			readonly clientTurnId: string;
+			readonly messageId?: string;
+	  }
+	| {
 			readonly op: "remember";
 			readonly chatId: string;
 			readonly fields?: Record<string, unknown>;
@@ -96,6 +106,37 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const chatId = id(raw.chatId);
 			const itemId = id(raw.itemId, 500);
 			return chatId && itemId ? { op: "detail", chatId, itemId } : null;
+		}
+		case "send": {
+			const uuid =
+				/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+			const chatId = id(raw.chatId);
+			const clientTurnId = id(raw.clientTurnId, 64);
+			const messageId =
+				raw.messageId === undefined ? undefined : id(raw.messageId, 64);
+			if (
+				!chatId ||
+				!uuid.test(chatId) ||
+				!clientTurnId ||
+				!uuid.test(clientTurnId) ||
+				messageId === null ||
+				(messageId !== undefined && !uuid.test(messageId))
+			)
+				return null;
+			const text = typeof raw.text === "string" ? raw.text : "";
+			const modelId = id(raw.modelId, 600);
+			const variant =
+				typeof raw.variant === "string" ? raw.variant.slice(0, 64) : undefined;
+			if (!text.trim() || text.length > 200_000 || !modelId) return null;
+			return {
+				op: "send",
+				chatId,
+				text,
+				modelId,
+				...(variant ? { variant } : {}),
+				clientTurnId,
+				...(messageId ? { messageId } : {}),
+			};
 		}
 		case "blob":
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
@@ -162,6 +203,9 @@ export function answerChatsRequest(
 			}
 			case "remember":
 				return rememberView(store, request);
+			default:
+				// Not a store read (a send is the runner's, not the store's).
+				return OFF;
 		}
 	} catch {
 		// The store could not answer (a record failed its tag, the file is busy): the page reads the server.

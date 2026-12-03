@@ -583,3 +583,69 @@ still the source of truth, and with the flag off no store file is created.
   (`YTIMESY_TEST_LOCAL_FIRST=1` runs the whole file with it).
 - Not proven: Windows and Linux, power loss (only `kill -9`), and the signed
   build's Keychain behaviour (development uses Chromium's mock keychain).
+
+## Local store (phase 2): the desktop page reads from it
+
+Same flag (`YTIMESY_LOCAL_FIRST`). With it off nothing below exists: the
+preload does not expose `chats`, no channel is registered, and every page read
+is the server function itself.
+
+- **Bridge.** `ytimesyDesktop.chats` (`list`, `page`, `since`, `detail`, `blob`,
+  `rememberView`) answers from the store in the runner worker (the single
+  writer): main forwards a checked request (`chats-bridge.ts`, `chat-requests.ts`),
+  the worker decrypts and replies, the answer is structured-cloned to the page.
+  Only the app's exact origin gets `chats` (the preload's origin check, plus
+  `handle()` on every channel; `chats-exposure.test.ts`). Every answer can be
+  `local: false` (store off, chat not held, copy incomplete): the page then
+  reads the server, so a broken store can only fall back, never fail a chat.
+- **Same semantics as the server's reads.** A page uses the shared domain rules
+  (`transcriptPageBefore`, open page of 4 turns widened once to 10 when short,
+  30-turn older pages) over a window of the newest items, so only what a page
+  shows is decrypted. The item cuts a page read makes in SQL (`pageItemSql`:
+  tool output and input cut to head and tail, canvas html left out) are
+  `src/domain/page-item-diet.ts`; `page-item-diet-parity.test.ts` runs both over
+  the same items on PGlite. A delta is `{token {rev, count}, change {anchorId,
+  tail}}` exactly as `readSessionSince` builds it, from the rows written after
+  the page's `rev`. Whole items (`detail`) and attachments (`blob`) are read by
+  id and hash.
+- **When a chat is read locally.** Only when this computer holds all of it:
+  the copy begins at the chat's first item (`from_start`, set when the first
+  turn it received began the chat: no earlier saved messages and one user
+  message) and no local write failed. A chat that began before the store existed
+  starts mid-way and is read from the server, as before. Store migration 2 adds
+  `from_start`, the sealed title and a sealed `meta` (the server's view fields as
+  last read, folder, branch).
+- **One seam in the page.** `src/features/sessions/session-source.ts` stands
+  where the page called `getCodexSession`, `getCodexSessionDelta`,
+  `getOlderSessionItems` and `getSessionItemDetail` (the delta reader, the older
+  pages, whole items, the read-ahead and reconciliation reads). Without
+  `ytimesyDesktop.chats` each is the server function; with it,
+  `local-session-source.ts` (a lazy chunk, desktop only) reads the store when
+  the list says the chat is whole and falls back to the server on any miss or
+  error. A token from one source is never given to the other: after a switch the
+  next read is a whole one. The components and the delta reader are unchanged.
+- **What the store does not hold, and where it comes from.** The send permission,
+  connection and models are the server's: the page keeps them beside the local
+  copy each time it reads the chat from the server (`rememberView`, sealed), and
+  asks the server once for a chat that has none. A chat whose server fields were
+  never read opens read-only (`canSend` false) until that read lands. Messages
+  waiting behind a running turn live on the server; while the chat runs the page
+  asks the server for them (`getQueuedMessages`), and treats a failure as none.
+  A send that went through the server (not started on this computer) pins the
+  chat to server reads until the local copy holds that message, so a message the
+  server has but the store does not yet is never dropped from the view.
+- **Live updates.** The runner worker's progress event now carries `rev`, the
+  store's revision once those items were committed (the commit comes before the
+  event: `local-turn-session.ts`). The page's existing merge of a running turn's
+  items is unchanged; its next delta read comes from the store with the same
+  token, so a turn streams without a server round trip for the transcript.
+- **Titles.** The store keeps the chat's title (the server's rule: the first
+  line of the first message) and the display folder and branch the page learned.
+  The desktop sidebar shows the local title where the server holds a neutral
+  label (empty, "New session", or "Chat on ..."); a title the server holds wins,
+  because this phase still writes titles to the server. First paint is the
+  server's; the local title swaps in after the first read (no layout shift).
+- **Measured** (`bench` on a 2,001-item, 3.3 MB chat, worker side, decrypt and
+  query only): open page 3.5 ms median (p95 7.5), older page 3.0 ms, delta with
+  nothing changed 4.0 ms, delta over the last turn 6.3 ms, all 2,000 items
+  decrypted 32 ms. The spike's Electron round trip adds about 1 ms.

@@ -22,6 +22,7 @@ const READ_CHANNELS = [
 	"chatsDetail",
 	"chatsBlob",
 	"chatsRememberView",
+	"chatsSend",
 ] as const;
 
 it("exposes `chats` only on the app's origin and only with the flag", () => {

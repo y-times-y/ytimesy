@@ -202,6 +202,7 @@ describe("the store", () => {
 		const raw = new DatabaseSync(path.join(dir, "chats.db"));
 		expect(raw.prepare("select version from migrations").all()).toEqual([
 			{ version: 1 },
+			{ version: 2 },
 		]);
 		raw.close();
 	});
@@ -375,7 +376,7 @@ describe("the parity checker", () => {
 		store.close();
 	});
 
-	it("does not count the end time the server stamps at finalize as drift", () => {
+	it("compares the computer-owned end time (the server keeps it)", () => {
 		const store = ChatStore.open(dir, KEY);
 		const started = {
 			kind: "userMessage",
@@ -410,7 +411,7 @@ describe("the parity checker", () => {
 				},
 			},
 		];
-		// The stored item keeps the stamp (only the comparison leaves it out).
+		// The stored item keeps the computer's stamp.
 		expect(
 			(
 				store.items("c1")[0]?.item as unknown as
@@ -418,8 +419,18 @@ describe("the parity checker", () => {
 					| undefined
 			)?.timing.completedAt,
 		).toBe(5000);
-		// The server's own clock stamped another end time.
-		expect(compareChat(store, "c1", served({})).ok).toBe(true);
+		// The server keeps the computer's stamp: the same value is the same item.
+		const same = [
+			{
+				item: {
+					...started,
+					timing: { startedAt: 1000, completedAt: 5000 },
+				},
+			},
+		];
+		expect(compareChat(store, "c1", same).ok).toBe(true);
+		// A server that stamped its own clock is drift now.
+		expect(compareChat(store, "c1", served({})).ok).toBe(false);
 		// A different message is still drift.
 		expect(compareChat(store, "c1", served({ text: "other" })).ok).toBe(false);
 		store.close();

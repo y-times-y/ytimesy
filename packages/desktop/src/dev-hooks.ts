@@ -35,6 +35,15 @@ export function devMockKeychain(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * Run with no visible window and no dock icon, and never take focus (a
+ * driven run on someone's screen). Never in an installed build.
+ */
+export function devHideWindow(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_HIDE_WINDOW === "1";
+}
+
+/**
  * Answer the native "push / send / pair" confirmations without a dialog (a
  * driven run has no one to click it). Never in an installed build.
  */

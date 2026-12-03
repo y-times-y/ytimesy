@@ -49,14 +49,22 @@ describe("the consent gate", () => {
 	it("makes no network call when sharing is off, and still records the local log", async () => {
 		const { reporter, fetchMock, dir } = setup({ allowed: false });
 		reporter.record("desktop-main", { type: "error", error: failure() });
-		reporter.record("desktop-renderer", { type: "crash", reason: "oom", exitCode: 9 });
+		reporter.record("desktop-renderer", {
+			type: "crash",
+			reason: "oom",
+			exitCode: 9,
+		});
 		await reporter.flush();
 		expect(fetchMock).not.toHaveBeenCalled();
 		expect(reporter.log()).toHaveLength(2);
 		expect(reporter.queued()).toBe(0);
 		expect(fs.existsSync(path.join(dir, "diagnostics-queue.json"))).toBe(false);
 		// The log is on disk and a new run reads it back.
-		expect(JSON.parse(fs.readFileSync(path.join(dir, "diagnostics-log.json"), "utf8"))).toHaveLength(2);
+		expect(
+			JSON.parse(
+				fs.readFileSync(path.join(dir, "diagnostics-log.json"), "utf8"),
+			),
+		).toHaveLength(2);
 	});
 
 	it("posts a scrubbed event, with its token, when sharing is on", async () => {
@@ -64,10 +72,16 @@ describe("the consent gate", () => {
 		reporter.record("desktop-main", { type: "error", error: failure() });
 		await reporter.flush();
 		const [tokenCall, ingestCall] = fetchMock.mock.calls;
-		expect(String(tokenCall?.[0])).toBe("https://ytimesy.test/api/diagnostics/token");
-		expect(String(ingestCall?.[0])).toBe("https://ytimesy.test/api/diagnostics/ingest");
+		expect(String(tokenCall?.[0])).toBe(
+			"https://ytimesy.test/api/diagnostics/token",
+		);
+		expect(String(ingestCall?.[0])).toBe(
+			"https://ytimesy.test/api/diagnostics/ingest",
+		);
 		const init = ingestCall?.[1] as RequestInit;
-		expect((init.headers as Record<string, string>).authorization).toBe("Bearer 2026-12.abc");
+		expect((init.headers as Record<string, string>).authorization).toBe(
+			"Bearer 2026-12.abc",
+		);
 		const body = String(init.body);
 		expect(body).not.toContain("payroll");
 		expect(body).not.toContain("Alice");
@@ -102,7 +116,8 @@ describe("the consent gate", () => {
 					: new Response("{}", { status: 202 });
 			},
 		});
-		for (let i = 0; i < QUEUE_SIZE + 20; i++) reporter.record("desktop-main", { type: "error", error: failure() });
+		for (let i = 0; i < QUEUE_SIZE + 20; i++)
+			reporter.record("desktop-main", { type: "error", error: failure() });
 		await reporter.flush();
 		expect(reporter.queued()).toBe(QUEUE_SIZE);
 		up = true;
@@ -113,7 +128,10 @@ describe("the consent gate", () => {
 	it("drops a batch the server refuses for good instead of looping", async () => {
 		const { reporter } = setup({
 			allowed: true,
-			fetch: async (url) => (String(url).endsWith("/token") ? Response.json({ token: "t.t" }) : new Response("{}", { status: 400 })),
+			fetch: async (url) =>
+				String(url).endsWith("/token")
+					? Response.json({ token: "t.t" })
+					: new Response("{}", { status: 400 }),
 		});
 		reporter.record("desktop-main", { type: "error", error: failure() });
 		await reporter.flush();
@@ -125,7 +143,8 @@ describe("the consent gate", () => {
 		const { reporter, fetchMock } = setup({
 			allowed: true,
 			fetch: async (url) => {
-				if (String(url).endsWith("/token")) return Response.json({ token: `2026-12.${ingests}` });
+				if (String(url).endsWith("/token"))
+					return Response.json({ token: `2026-12.${ingests}` });
 				ingests++;
 				return new Response("{}", { status: ingests === 1 ? 401 : 202 });
 			},
@@ -133,14 +152,17 @@ describe("the consent gate", () => {
 		reporter.record("desktop-main", { type: "error", error: failure() });
 		await reporter.flush();
 		expect(reporter.queued()).toBe(0);
-		expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/token"))).toHaveLength(2);
+		expect(
+			fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/token")),
+		).toHaveLength(2);
 	});
 });
 
 describe("the local log and install id", () => {
 	it("is a ring of the last events", () => {
 		const { reporter } = setup();
-		for (let i = 0; i < RING_SIZE + 5; i++) reporter.record("desktop-runner", { type: "runner-failed" });
+		for (let i = 0; i < RING_SIZE + 5; i++)
+			reporter.record("desktop-runner", { type: "runner-failed" });
 		expect(reporter.log()).toHaveLength(RING_SIZE);
 	});
 
@@ -162,7 +184,8 @@ describe("the local log and install id", () => {
 
 	it("reads the usage choice: only an explicit allow sends", () => {
 		expect(choiceAllowsReports("allowed")).toBe(true);
-		for (const value of ["declined", null, undefined, "", true, "ALLOWED"]) expect(choiceAllowsReports(value)).toBe(false);
+		for (const value of ["declined", null, undefined, "", true, "ALLOWED"])
+			expect(choiceAllowsReports(value)).toBe(false);
 		const dir = temp();
 		expect(readSavedChoice(dir)).toBe(false);
 		saveChoice(dir, true);

@@ -324,6 +324,7 @@ import {
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
+	startSendOnThisComputer,
 } from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
@@ -3692,34 +3693,55 @@ export function WorkspaceHome({
 			);
 			// A send that hangs is reported (and checked for having landed)
 			// instead of leaving the message showing as sent.
-			const next = await withinTimeout(
-				sendTask({
-					data: {
-						...scope,
-						sessionId: scope.sessionId ?? view.agentSessionId ?? undefined,
-						text: pending.text,
-						modelId: resolvedModel,
-						userMessageId: pending.messageId,
-						...(pending.variant ? { variant: pending.variant } : {}),
-						...(pending.speed
-							? { speed: pending.speed, fast: pending.speed === "fast" }
-							: {}),
-						...(pending.alternateContext !== undefined
-							? { alternateContext: pending.alternateContext }
-							: {}),
-						...(pending.approvesPlan ? { approvesPlan: true } : {}),
-						...(pending.continueOn ? { continueOn: pending.continueOn } : {}),
-						...(pending.attachments?.length
-							? { attachments: [...pending.attachments] }
-							: {}),
-						...(pending.baseBranch ? { baseBranch: pending.baseBranch } : {}),
-						...(pending.localPlace ? { localPlace: pending.localPlace } : {}),
-						...(pending.environmentSetup ? { environmentSetup: true } : {}),
-					},
-				}),
-				SEND_TIMEOUT_MS,
-				SEND_TIMEOUT_MESSAGE,
-			);
+			// A chat that runs on this computer starts the turn here at once while
+			// the app registers the send with the server (chats.send); a "no" is the
+			// server send below, with the same message id.
+			const startedHere = await startSendOnThisComputer({
+				chatId: scope.sessionId ?? view.agentSessionId,
+				projectId: scope.projectId,
+				harnessId: scope.harnessId,
+				text: pending.text,
+				modelId: resolvedModel,
+				messageId: pending.messageId,
+				variant: pending.variant,
+				plain:
+					!pending.attachments?.length &&
+					!pending.heldForSetup &&
+					!pending.approvesPlan &&
+					!pending.continueOn &&
+					!pending.environmentSetup &&
+					pending.alternateContext === undefined,
+			});
+			const next =
+				startedHere ??
+				(await withinTimeout(
+					sendTask({
+						data: {
+							...scope,
+							sessionId: scope.sessionId ?? view.agentSessionId ?? undefined,
+							text: pending.text,
+							modelId: resolvedModel,
+							userMessageId: pending.messageId,
+							...(pending.variant ? { variant: pending.variant } : {}),
+							...(pending.speed
+								? { speed: pending.speed, fast: pending.speed === "fast" }
+								: {}),
+							...(pending.alternateContext !== undefined
+								? { alternateContext: pending.alternateContext }
+								: {}),
+							...(pending.approvesPlan ? { approvesPlan: true } : {}),
+							...(pending.continueOn ? { continueOn: pending.continueOn } : {}),
+							...(pending.attachments?.length
+								? { attachments: [...pending.attachments] }
+								: {}),
+							...(pending.baseBranch ? { baseBranch: pending.baseBranch } : {}),
+							...(pending.localPlace ? { localPlace: pending.localPlace } : {}),
+							...(pending.environmentSetup ? { environmentSetup: true } : {}),
+						},
+					}),
+					SEND_TIMEOUT_MS,
+					SEND_TIMEOUT_MESSAGE,
+				));
 			// A reply that holds neither the message nor a running turn means
 			// no turn is behind the "Thinking": report it, never leave it.
 			const outcome = sendReplyOutcome(next, pending.messageId);
