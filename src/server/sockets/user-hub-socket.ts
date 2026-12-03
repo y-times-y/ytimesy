@@ -3,6 +3,7 @@ import { BUILD_ID } from "#/lib/build-id";
 import { socketPair, upgradeResponse } from "#/realtime/socket-upgrade";
 import { startAfterResponse } from "../adapters/after-response";
 import { readHub, readHubSeq } from "../adapters/user-hub-store";
+import { onUserHubWake } from "../adapters/user-hub-wake";
 import { requireUser } from "../auth/auth";
 import { shortAnswerCache } from "../services/short-answer";
 import type { ClientSocket } from "./client-socket";
@@ -33,6 +34,8 @@ export type UserHubSocketDeps = {
 	upgrade(client: unknown): Response;
 	/** Keeps the request (and its database scope) open until `work` settles. */
 	hold(work: Promise<unknown>): void;
+	/** Wakes the user's sockets when their hub changes (the origin's Postgres notification); a Worker has no one to call it. */
+	subscribe(userId: string, wake: () => void): () => void;
 	build: string;
 };
 
@@ -56,6 +59,7 @@ export const userHubSocketDefaults: UserHubSocketDeps = {
 	hold: (work) => {
 		startAfterResponse(() => work);
 	},
+	subscribe: onUserHubWake,
 	build: BUILD_ID,
 };
 
@@ -94,6 +98,7 @@ export async function handleUserHubSocket(
 				undefined,
 				undefined,
 				(end) => console.info("user hub socket ended", { ...end }),
+				(wake) => deps.subscribe(user.id, wake),
 			)
 				.catch(() => {})
 				.finally(() => {

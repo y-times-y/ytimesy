@@ -17,21 +17,29 @@ export function database() {
 }
 
 /** The process-wide pool (DATABASE_URL, DATABASE_POOL_MAX): the Node origin's only pool. */
+/** The connection string and TLS options every process connection uses (the pool, the hub listener). */
+export function processDatabaseConnectionOptions() {
+	const config = databaseConfig();
+	const sslCa = databaseCa(process.env.DATABASE_SSL_CA);
+	let connectionString = config.DATABASE_URL;
+	if (sslCa) {
+		// pg's URL parser overrides explicit TLS options if URL certificate fields remain.
+		const url = new URL(connectionString);
+		for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey"])
+			url.searchParams.delete(key);
+		connectionString = url.href;
+	}
+	return {
+		connectionString,
+		...(sslCa ? { ssl: { ca: sslCa, rejectUnauthorized: true } } : {}),
+	};
+}
+
 export function processDatabasePool() {
 	if (!processDatabase.ytimesyDatabasePool) {
 		const config = databaseConfig();
-		const sslCa = databaseCa(process.env.DATABASE_SSL_CA);
-		let connectionString = config.DATABASE_URL;
-		if (sslCa) {
-			// pg's URL parser overrides explicit TLS options if URL certificate fields remain.
-			const url = new URL(connectionString);
-			for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey"])
-				url.searchParams.delete(key);
-			connectionString = url.href;
-		}
 		const pool = new Pool({
-			connectionString,
-			...(sslCa ? { ssl: { ca: sslCa, rejectUnauthorized: true } } : {}),
+			...processDatabaseConnectionOptions(),
 			max: config.DATABASE_POOL_MAX,
 			application_name: "ytimesy",
 			connectionTimeoutMillis: 10000,
