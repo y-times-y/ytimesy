@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHmac, createPrivateKey } from "node:crypto";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -556,6 +556,19 @@ console.log("Production preflight passed for the web and edge Workers.");
  * --preflight-only); "1" also publishes a release after the Workers deploy.
  */
 function publishOrigin(extraArguments: string[]) {
+	// The origin build overwrites dist/ (the Workers' build output), which the
+	// deploy still reads for its last check: keep a copy and put it back.
+	const keptDist = join(tmpdir(), `ytimesy-dist-${process.pid}`);
+	cpSync("dist", keptDist, { recursive: true });
+	try {
+		publishOriginNow(extraArguments);
+	} finally {
+		rmSync("dist", { recursive: true, force: true });
+		cpSync(keptDist, "dist", { recursive: true });
+		rmSync(keptDist, { recursive: true, force: true });
+	}
+}
+function publishOriginNow(extraArguments: string[]) {
 	const result = spawnSync(
 		process.execPath,
 		["--import", "tsx", "scripts/publish-origin.ts", ...extraArguments],
