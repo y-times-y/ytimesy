@@ -582,9 +582,19 @@ export async function startLocalChats(input: {
 		handle(CHANNELS.chatsRememberView, (_event, value) =>
 			chats({ ...object(value), op: "remember" }),
 		);
-		handle(CHANNELS.chatsSend, (_event, value) =>
-			chats({ ...object(value), op: "send" }),
-		);
+		handle(CHANNELS.chatsSend, async (_event, value) => {
+			const answer = await chats({ ...object(value), op: "send" });
+			// Why a send did not start here (a name from a fixed list, no content).
+			const reason = (answer as { started?: boolean; reason?: unknown } | null)
+				?.started
+				? undefined
+				: (answer as { reason?: unknown } | null)?.reason;
+			if (reason !== undefined)
+				console.info(
+					`[local-send] app declined: ${String(reason).slice(0, 40)}`,
+				);
+			return answer;
+		});
 	}
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {

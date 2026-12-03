@@ -158,7 +158,9 @@ const edgeDeps = {
 	privateKey: keys.privateKey,
 	boxUsers: new Set<string>(),
 	deviceUsers: new Set(["*"]),
-	ops: createTurnBoxEdgeOps((run) => run()),
+	// `machines` serves a computer's own send registration (device/start); a chat on
+	// a computer never touches a cloud workspace, so none exist here.
+	ops: createTurnBoxEdgeOps((run) => run(), { machines: () => ({}) as never }),
 	replay: new TurnBoxReplayGuard(),
 	forwardSocket: async () => new Response(null, { status: 503 }),
 };

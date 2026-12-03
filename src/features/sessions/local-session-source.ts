@@ -4,6 +4,7 @@ import type {
 	LocalChatPage,
 	LocalViewFields,
 } from "#/domain/local-chat-reads";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type {
 	SessionReadDelta,
 	SessionReadFull,
@@ -138,6 +139,16 @@ export function createLocalSessionSource(options: {
 			return false;
 		serverSends.delete(chatId);
 		return true;
+	}
+
+	/** Why `reads` said no, for the decline log (no content: a name only). */
+	async function whyNotRead(chatId: string) {
+		const entry = (await chats()).get(chatId);
+		if (!entry) return "not-held-whole:not-in-list";
+		if (entry.complete !== true) return "not-held-whole:incomplete-copy";
+		return serverSends.has(chatId)
+			? "not-held-whole:server-send-pending"
+			: "not-held-whole:message-missing";
 	}
 
 	/** The next list read sees a chat that just started here. */
@@ -355,8 +366,9 @@ export function createLocalSessionSource(options: {
 		},
 		/**
 		 * `chats.send`: the turn starts on this computer at once (the app registers
-		 * it with the server in parallel). The chat's local view, or null when the
-		 * app declines (the page sends through the server, same message id).
+		 * it with the server in parallel). The chat's local view, or why not (the
+		 * page then sends through the server, same message id): a content-free
+		 * reason that is also logged (see session-source.ts).
 		 */
 		async send(input: {
 			chatId: string;
@@ -366,9 +378,15 @@ export function createLocalSessionSource(options: {
 			modelId: string;
 			messageId: string;
 			variant?: string | undefined;
-		}) {
-			if (!bridge.send || !input.modelId.startsWith("local:")) return null;
-			if (!(await reads(input.chatId))) return null;
+		}): Promise<
+			{ readonly view: PublicCodexSession } | { readonly declined: string }
+		> {
+			if (!bridge.send) return { declined: "no-send-bridge" };
+			// The route id of a chat on a computer is `local/<provider>/<model>`.
+			if (!parseLocalRouteId(input.modelId))
+				return { declined: "not-a-local-route" };
+			if (!(await reads(input.chatId)))
+				return { declined: await whyNotRead(input.chatId) };
 			try {
 				const answer = await bridge.send({
 					chatId: input.chatId,
@@ -378,13 +396,14 @@ export function createLocalSessionSource(options: {
 					clientTurnId: crypto.randomUUID(),
 					messageId: input.messageId,
 				});
-				if (!answer.started) return null;
+				if (!answer.started)
+					return { declined: `app-declined:${answer.reason ?? "unknown"}` };
 				listed = null;
 				const page = await bridge.page({ chatId: input.chatId });
-				if (!page.local) return null;
-				return (await full(input.chatId, page)).view;
+				if (!page.local) return { declined: "started-but-unreadable" };
+				return { view: (await full(input.chatId, page)).view };
 			} catch {
-				return null;
+				return { declined: "send-error" };
 			}
 		},
 		/** The sidebar's titles for chats on this computer (the local copy's title, when it has one). */
