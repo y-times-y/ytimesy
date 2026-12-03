@@ -33,6 +33,7 @@ type PlacementSettings = {
 	readonly YTIMESY_EC2_HOST_HOURLY_USD?: string;
 	readonly YTIMESY_EC2_SLOTS_PER_HOST?: string;
 	readonly YTIMESY_EC2_DAILY_BUDGET_USD?: string;
+	readonly YTIMESY_USER_RUNNING_CEILING?: string;
 	readonly YTIMESY_EC2_FIRST?: string;
 };
 
@@ -117,6 +118,10 @@ export function ec2SessionMachinePlacement(
 		dailyBudgetUsd: positiveNumber(
 			env.YTIMESY_EC2_DAILY_BUDGET_USD,
 			WORKSPACE_OVERFLOW.ec2DailyBudgetUsd,
+		),
+		userRunningCeiling: positiveNumber(
+			env.YTIMESY_USER_RUNNING_CEILING,
+			WORKSPACE_OVERFLOW.userRunningCeiling,
 		),
 	};
 	return (session) =>

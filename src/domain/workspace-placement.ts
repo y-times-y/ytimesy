@@ -44,6 +44,8 @@ export type PlacementInput = {
 	readonly userDecision: "start" | "queue";
 	/** The user's running machines on both providers. */
 	readonly userRunningTotal: number;
+	/** Overrides WORKSPACE_OVERFLOW.userRunningCeiling (YTIMESY_USER_RUNNING_CEILING). */
+	readonly userRunningCeiling?: number;
 	readonly ec2: Ec2State;
 };
 
@@ -120,7 +122,10 @@ function overflowReason(input: PlacementInput): OverflowReason | null {
 }
 
 export function placeWorkspace(input: PlacementInput): Placement {
-	if (input.userRunningTotal >= WORKSPACE_OVERFLOW.userRunningCeiling)
+	if (
+		input.userRunningTotal >=
+		(input.userRunningCeiling ?? WORKSPACE_OVERFLOW.userRunningCeiling)
+	)
 		return { provider: "queue", reason: "user-ceiling" };
 	if (input.ec2.preferred && ec2CanTake(input.ec2))
 		return { provider: "ec2", reason: "owner-trial" };
