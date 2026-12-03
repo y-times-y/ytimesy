@@ -13,6 +13,7 @@ import {
 	app,
 	BrowserWindow,
 	clipboard,
+	crashReporter,
 	dialog,
 	ipcMain,
 	Menu,
@@ -55,6 +56,14 @@ import {
 	devSessionCookie,
 } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
+import {
+	CHOICE_STORAGE_KEY,
+	choiceAllowsReports,
+	createDiagnosticsReporter,
+	logSummary,
+	readSavedChoice,
+	saveChoice,
+} from "./diagnostics-reporter.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
@@ -171,6 +180,105 @@ app.on("open-url", (event, link) => {
 	else pendingLink = link;
 });
 
+// ---- crash and error diagnostics (docs/diagnostics.md) -----------------------
+
+/**
+ * The person's "Share anonymous usage stats" choice, as the app page keeps it
+ * (localStorage). Main cannot read the page's storage before a page loads, so
+ * the last value seen is saved in the data folder; no choice counts as off.
+ */
+let sharingAllowed = readSavedChoice(USER_DATA);
+const reporter = createDiagnosticsReporter({
+	dir: USER_DATA,
+	appVersion: `desktop-${APP_VERSION}`,
+	platform: process.platform,
+	osRelease: os.release(),
+	arch: process.arch,
+	origin: APP_ORIGIN,
+	consent: () => sharingAllowed,
+});
+
+function applyChoice(allowed: boolean) {
+	if (allowed === sharingAllowed) return;
+	sharingAllowed = allowed;
+	saveChoice(USER_DATA, allowed);
+	// Native crash dumps follow the same choice.
+	try {
+		crashReporter.setUploadToServer(allowed);
+	} catch {
+		// The crash reporter is not running (no token yet): nothing to switch.
+	}
+	// Sends what is queued when it is on; drops what is queued when it is off.
+	void reporter.flush();
+}
+
+/** Reads the choice from an app page (our own origin only); runs again every 30 s. */
+async function readChoiceFrom(contents: WebContents) {
+	if (contents.isDestroyed() || appOriginFrom(contents.getURL()) !== APP_ORIGIN)
+		return;
+	try {
+		const value = await contents.executeJavaScript(
+			`(() => { try { return localStorage.getItem(${JSON.stringify(CHOICE_STORAGE_KEY)}); } catch { return null; } })()`,
+		);
+		applyChoice(choiceAllowsReports(value));
+	} catch {
+		// The page is going away: keep the last known choice.
+	}
+}
+
+/** Main-process errors, native child-process exits and the crash reporter's own dumps. */
+function startDiagnostics() {
+	process.on("uncaughtExceptionMonitor", (error) => {
+		reporter.record("desktop-main", { type: "error", error });
+	});
+	process.on("unhandledRejection", (reason) => {
+		console.error("Unhandled rejection in the main process.", reason);
+		reporter.record("desktop-main", { type: "error", error: reason });
+	});
+	app.on("child-process-gone", (_event, details) => {
+		if (details.reason === "clean-exit") return;
+		reporter.record("desktop-main", {
+			type: "child-process-gone",
+			reason: details.reason,
+			exitCode: details.exitCode,
+			processType: details.type,
+		});
+	});
+}
+
+/**
+ * Electron's crash reporter writes native minidumps to the data folder always
+ * (they stay on this computer) and uploads them to our Worker only while the
+ * choice allows it. The upload URL carries the install id and this month's
+ * token; with no token yet (first run, or a new month) one is asked for first,
+ * and only when sharing is on.
+ */
+async function startCrashReporter() {
+	try {
+		let token = reporter.cachedToken();
+		if (!token && sharingAllowed) token = await reporter.token();
+		const query = new URLSearchParams({
+			install: reporter.installId(),
+			v: `desktop-${APP_VERSION}`,
+			surface: "desktop-main",
+			...(token ? { token } : {}),
+		});
+		crashReporter.start({
+			productName: "ytimesy",
+			companyName: "ytimesy",
+			submitURL: `${APP_ORIGIN}/api/diagnostics/minidump?${query}`,
+			uploadToServer: sharingAllowed && token !== null,
+			compress: true,
+			ignoreSystemCrashHandler: false,
+			rateLimit: true,
+			// No extra fields: nothing about the person or the computer rides along.
+			extra: {},
+		});
+	} catch (error) {
+		reporter.record("desktop-main", { type: "error", error });
+	}
+}
+
 // ---- what the app reports ---------------------------------------------------
 
 /**
@@ -196,6 +304,12 @@ function reportAppEvent(name: DesktopEventName) {
 	}
 	recentAppEvents.push(name);
 	if (recentAppEvents.length > 20) recentAppEvents.shift();
+	// A failed update is also a diagnostics event (class and version only).
+	if (name === "update_failed")
+		reporter.record("desktop-main", {
+			type: "update-failed",
+			errorClass: "UpdateFailedError",
+		});
 }
 
 // ---- the window ------------------------------------------------------------
@@ -254,6 +368,44 @@ async function saveDiagnostics() {
 		: dialog.showSaveDialog(options));
 	if (picked.canceled || !picked.filePath) return;
 	fs.writeFileSync(picked.filePath, diagnostics());
+}
+
+/**
+ * Help > Diagnostics: the recent problems this app recorded on this computer
+ * (class, version, time; never content) and a way to save the log to a file
+ * the person picks. The log is written whatever the sharing choice is.
+ */
+async function showDiagnostics() {
+	const window = current();
+	const options = {
+		type: "info" as const,
+		message: "Diagnostics",
+		detail: `${
+			sharingAllowed
+				? "Crash and error reports are shared (anonymous usage stats are on)."
+				: "Crash and error reports stay on this computer (anonymous usage stats are off)."
+		}\n\nRecent problems recorded here:\n${logSummary(reporter.log())}`,
+		buttons: ["Save Log…", "Close"],
+		defaultId: 1,
+		cancelId: 1,
+		noLink: true,
+	};
+	const { response } = await (window
+		? dialog.showMessageBox(window, options)
+		: dialog.showMessageBox(options));
+	if (response !== 0) return;
+	const save = {
+		title: "Save diagnostics log",
+		defaultPath: path.join(
+			app.getPath("downloads"),
+			"ytimesy-diagnostics-log.json",
+		),
+	};
+	const picked = await (window
+		? dialog.showSaveDialog(window, save)
+		: dialog.showSaveDialog(save));
+	if (picked.canceled || !picked.filePath) return;
+	fs.writeFileSync(picked.filePath, reporter.logText());
 }
 
 /** A small system notification from the app itself (not a page's). */
@@ -551,9 +703,20 @@ function createWindow(target = APP_ORIGIN, show = true) {
 	);
 	// A crashed page (out of memory, a renderer bug) comes back on its own;
 	// one that keeps crashing asks first (pageCrashed).
+	// The usage choice is read from the page once it has loaded, and again in
+	// the page's own navigation, so a change in Settings takes effect soon.
+	window.webContents.on("did-finish-load", () => {
+		void readChoiceFrom(window.webContents);
+	});
 	window.webContents.on("render-process-gone", (_event, details) => {
 		if (details.reason === "clean-exit") return;
 		reportAppEvent("page_crashed");
+		reporter.record("desktop-renderer", {
+			type: "crash",
+			reason: details.reason,
+			exitCode: details.exitCode,
+			processType: "renderer",
+		});
 		if (!window.isDestroyed())
 			void pageCrashed(window, details.reason, details.exitCode);
 	});
@@ -935,6 +1098,7 @@ function buildMenu() {
 						),
 				},
 				{ type: "separator" },
+				{ label: "Diagnostics…", click: () => void showDiagnostics() },
 				{ label: "Copy Diagnostics", click: () => copyDiagnostics() },
 				{ label: "Save Diagnostics…", click: () => void saveDiagnostics() },
 			],
@@ -1111,6 +1275,14 @@ void app.whenReady().then(async () => {
 	};
 	screen.on("display-removed", recheck);
 	screen.on("display-metrics-changed", recheck);
+	// Crash and error diagnostics start before any window exists.
+	startDiagnostics();
+	await startCrashReporter();
+	// The usage choice can change in Settings without a page load: look again.
+	setInterval(() => {
+		for (const window of BrowserWindow.getAllWindows())
+			void readChoiceFrom(window.webContents);
+	}, 30_000).unref();
 	// git and gh as the user's terminal finds them (the hand-off pushes with them).
 	fixShellPath();
 	app.userAgentFallback = `${app.userAgentFallback} ${DESKTOP_USER_AGENT_PRODUCT}/${APP_VERSION}`;
@@ -1148,6 +1320,11 @@ void app.whenReady().then(async () => {
 		fromApp,
 		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
 		report: reportAppEvent,
+		reportFailure: (error) =>
+			reporter.record("desktop-runner", {
+				type: "runner-failed",
+				...(error === undefined ? { errorClass: "TurnFailedError" } : { error }),
+			}),
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
