@@ -120,3 +120,12 @@ it("rolls a Worker back only while it still serves the version this deploy made 
 		rollbackDecision({ deployed: ours, previous: [], current: ours }),
 	).toBe("no-previous");
 });
+
+it("keeps the Workers' build output across the origin publish: the origin build overwrites dist/, which the deploy still reads for its last check", () => {
+	const script = readFileSync("scripts/deploy-production.ts", "utf8");
+	const body = script.slice(script.indexOf("function publishOrigin("));
+	const publish = body.slice(0, body.indexOf("\n}\n") + 3);
+	expect(publish).toContain('cpSync("dist"');
+	// Restored even when the publish fails.
+	expect(publish).toMatch(/finally\s*\{[\s\S]*rmSync\("dist"[\s\S]*cpSync\(/);
+});
