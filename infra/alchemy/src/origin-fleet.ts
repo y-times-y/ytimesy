@@ -80,7 +80,11 @@ export const EDGE_ORIGIN_PATH =
  * the web server. Plain HTTP on localhost; Cloudflare terminates TLS and
  * WebSockets pass through.
  */
-export function originIngress(hostname: string = ORIGIN.hostname) {
+export function originIngress(
+	hostname: string = ORIGIN.hostname,
+	/** App hostnames (the rehearsal host, then ytimesy.com): the web server only. */
+	appHostnames: readonly string[] = [],
+) {
 	return [
 		{
 			hostname,
@@ -88,6 +92,13 @@ export function originIngress(hostname: string = ORIGIN.hostname) {
 			service: `http://127.0.0.1:${ORIGIN.edgePort}`,
 		},
 		{ hostname, service: `http://127.0.0.1:${ORIGIN.webPort}` },
+		...appHostnames.map((app) => ({
+			hostname: app,
+			service: `http://127.0.0.1:${ORIGIN.webPort}`,
+		})),
 		{ service: "http_status:404" },
 	];
 }
+
+/** The app hostnames the origin tunnel serves: the rehearsal host first (docs/aws-origin-runbook.md, cutover step 5). */
+export const ORIGIN_APP_HOSTNAMES = ["app-test.ytimesy.com"] as const;
