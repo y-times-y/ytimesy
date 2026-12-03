@@ -171,3 +171,17 @@ it("forgets usage older than last month", async () => {
 	);
 	expect(rows.rows).toEqual([{ period: "2026-11" }]);
 });
+
+it("tells listeners whose hub changed, in the commit of the change (so an open tab reads at once, not at its next poll)", async () => {
+	const heard: string[] = [];
+	const stop = await db.listen("ytimesy_user_hub", (payload) => {
+		heard.push(payload);
+	});
+	await noteHubTurn(user, { sessionId: "a", turnStatus: "running", at: T0 });
+	await vi.waitFor(() => expect(heard).toEqual([user]));
+	// An older change than the stored one changes nothing and tells no one.
+	await noteHubTurn(user, { sessionId: "a", turnStatus: "idle", at: T0 - 5 });
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(heard).toEqual([user]);
+	await stop();
+});
