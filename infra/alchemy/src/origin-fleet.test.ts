@@ -24,6 +24,15 @@ test("the tunnel sends the edge routes to the edge origin and everything else to
 		assert.ok(!edge.test(path), path);
 });
 
+test("an app hostname goes to the web server only (the edge routes stay on the origin hostname)", () => {
+	assert.deepEqual(originIngress("origin.example.test", ["app.example.test"]), [
+		{ hostname: "origin.example.test", path: EDGE_ORIGIN_PATH, service: `http://127.0.0.1:${ORIGIN.edgePort}` },
+		{ hostname: "origin.example.test", service: `http://127.0.0.1:${ORIGIN.webPort}` },
+		{ hostname: "app.example.test", service: `http://127.0.0.1:${ORIGIN.webPort}` },
+		{ service: "http_status:404" },
+	]);
+});
+
 test("every parameter is under one prefix, and the release pointer is separate from the settings", () => {
 	for (const name of Object.values(ORIGIN_PARAMETERS)) assert.ok(name.startsWith(`${ORIGIN.ssmPrefix}/`), name);
 	assert.equal(ORIGIN_PARAMETERS.envPrefix, `${ORIGIN.ssmPrefix}/env/`);
