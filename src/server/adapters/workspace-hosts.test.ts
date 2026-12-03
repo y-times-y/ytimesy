@@ -110,7 +110,7 @@ describe("workspace host slots", () => {
 				freeSlots: 12,
 				version: "workspace-host-v1/1.0.0",
 			}),
-		).toBe(true);
+		).toEqual({ hosts: 1, capacity: 16, freeSlots: 12 });
 		const row = await db.query<{ free_slots: number; version: string }>(
 			"select free_slots, version from workspace_host where id=$1",
 			[a.hostId],
@@ -123,6 +123,28 @@ describe("workspace host slots", () => {
 		expect(await liveWorkspaceHostUrls()).toEqual([
 			"https://host-1.ws.example.test",
 		]);
+	});
+});
+
+describe("the fleet totals a heartbeat answers with", () => {
+	it("sums hosts heard in the last 2 minutes and leaves out a silent one", async () => {
+		const hosts = [];
+		for (const n of [1, 2, 3]) {
+			const claimed = await claimWorkspaceHostSlot(instance(n), slots);
+			if (claimed.kind !== "claimed") throw new Error("not claimed");
+			hosts.push(claimed);
+		}
+		const beat = (id: string, capacity: number, freeSlots: number) =>
+			recordWorkspaceHostHeartbeat(id, {
+				capacity,
+				freeSlots,
+				version: "v",
+			});
+		await beat((hosts[0] as { hostId: string }).hostId, 40, 30);
+		await beat((hosts[1] as { hostId: string }).hostId, 50, 5);
+		await silence((hosts[1] as { hostId: string }).hostId, 150);
+		const third = await beat((hosts[2] as { hostId: string }).hostId, 60, 20);
+		expect(third).toEqual({ hosts: 2, capacity: 100, freeSlots: 50 });
 	});
 });
 

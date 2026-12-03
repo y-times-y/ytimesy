@@ -137,6 +137,14 @@ try {
 		productionEnvFile: process.env.PRODUCTION_ENV_FILE ?? "",
 		supabaseCaCertificate: process.env.SUPABASE_CA_CERT,
 		processEnv: process.env,
+		// The deploy hands over the web Worker's computed runtime (never written to a file).
+		...(process.env.YTIMESY_ORIGIN_RUNTIME_JSON
+			? {
+					runtime: JSON.parse(
+						process.env.YTIMESY_ORIGIN_RUNTIME_JSON,
+					) as Record<string, string>,
+				}
+			: {}),
 	});
 	if (environment.problems.length)
 		throw new Error(

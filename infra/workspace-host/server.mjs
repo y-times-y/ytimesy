@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { verify } from "node:crypto";
 import { runnerPublicKey, runnerSignedMaterial } from "../claude-runner-box/server.mjs";
 import { WebSocket } from "ws";
+import { autoscalingClient, createScaler, instanceRoleCredentials } from "./scaler.mjs";
 import { acceptWebSocket, rejectUpgrade } from "./websocket.mjs";
 import {
 	WorkspaceError,
@@ -301,7 +302,7 @@ export const HEARTBEAT_EVERY_MS = 15_000;
  * (POST /host/v1/heartbeat with the slot grant enrollment gave), and keeps a
  * renewed grant. A 401 or 403 means the host lost its slot: onRejected.
  */
-export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, intervalMs = HEARTBEAT_EVERY_MS, onRejected, log = console, start = true }) {
+export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, intervalMs = HEARTBEAT_EVERY_MS, onRejected, onFleet, log = console, start = true }) {
 	let current = grant;
 	const beat = async () => {
 		try {
@@ -316,6 +317,8 @@ export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, inter
 			if (!response.ok) throw new Error(`edge answered ${response.status}`);
 			const answer = await response.json();
 			if (typeof answer?.grant === "string") current = answer.grant;
+			// The fleet's totals (hosts, capacity, free slots): the scaler's input; it never throws.
+			if (answer?.fleet && onFleet) await onFleet(answer.fleet);
 		} catch (error) {
 			log.warn(JSON.stringify({ level: "warn", message: "Heartbeat failed", error: String(error) }));
 		}
@@ -387,14 +390,38 @@ export function shutdownOnce({ server, workspaces, exit = process.exit, log = co
 	};
 }
 
+/**
+ * The fleet scaler (scaler.mjs) on a host that runs in the fleet's Auto Scaling group (WORKSPACE_HOST_SCALING=off turns it off): it asks for
+ * hosts when the fleet runs low and retires this one when it is empty. Off, or when IMDS does not answer, nothing happens.
+ */
+async function fleetScaler(workspaces) {
+	// The fleet's group is a constant of the fleet (infra/alchemy/src/workspace-host-fleet.ts); off EC2 IMDS does not answer.
+	const group = process.env.WORKSPACE_HOST_ASG ?? "ytimesy-workspace-host";
+	if (process.env.WORKSPACE_HOST_SCALING === "off") return undefined;
+	try {
+		const token = await (await fetch(`${IMDS}/api/token`, { method: "PUT", headers: { "x-aws-ec2-metadata-token-ttl-seconds": "300" }, signal: AbortSignal.timeout(2_000) })).text();
+		const instanceId = (await (await fetch(`${IMDS}/meta-data/instance-id`, { headers: { "x-aws-ec2-metadata-token": token }, signal: AbortSignal.timeout(2_000) })).text()).trim();
+		const aws = autoscalingClient({ group, region: process.env.WORKSPACE_HOST_REGION ?? "us-east-1", credentials: instanceRoleCredentials() });
+		return createScaler({ workspaces, aws, instanceId }).onFleet;
+	} catch (error) {
+		console.warn(JSON.stringify({ level: "warn", message: "Fleet scaling is off (IMDS unavailable)", error: String(error?.message ?? error) }));
+		return undefined;
+	}
+}
+
 async function main() {
 	const publicKey = process.env.WORKSPACE_HOST_PUBLIC_KEY ?? "";
 	if (!publicKey) throw new Error("WORKSPACE_HOST_PUBLIC_KEY is required.");
 	const directory = dirname(fileURLToPath(import.meta.url));
 	const runtime = await detectRuntime(dockerCli);
 	await ensureBaseImage(dockerCli, { directory, baseImage: process.env.WORKSPACE_HOST_IMAGE || "ubuntu:24.04" });
-	const capacity = process.env.WORKSPACE_HOST_CAPACITY ? Number(process.env.WORKSPACE_HOST_CAPACITY) : defaultCapacity(totalmem());
+	// Admission follows the host's real memory and disk (density.mjs); a fixed number only caps memory-resident workspaces.
+	const capacity = process.env.WORKSPACE_HOST_CAPACITY ? Number(process.env.WORKSPACE_HOST_CAPACITY) : undefined;
 	const workspaces = createWorkspaces({ runtime, capacity, diskQuota: process.env.WORKSPACE_HOST_DISK_QUOTA === "1" });
+	// Idle workspaces are stopped (disk kept) so a host carries far more workspaces than it can run at once.
+	setInterval(() => {
+		workspaces.reapIdle().catch((error) => console.error(JSON.stringify({ level: "error", message: "Idle reaper failed", error: String(error?.message ?? error) })));
+	}, Number(process.env.WORKSPACE_HOST_REAP_MS ?? 30_000)).unref();
 	const certificate = process.env.WORKSPACE_HOST_TLS_CERT;
 	const tls = certificate ? { cert: readFileSync(certificate), key: readFileSync(process.env.WORKSPACE_HOST_TLS_KEY ?? "") } : undefined;
 	const server = createWorkspaceHostServer({ publicKey, workspaces, tls });
@@ -414,6 +441,7 @@ async function main() {
 			url: process.env.WORKSPACE_HOST_HEARTBEAT_URL,
 			grant: process.env.WORKSPACE_HOST_GRANT,
 			workspaces,
+			onFleet: await fleetScaler(workspaces),
 			onRejected: (status) => {
 				console.error(JSON.stringify({ level: "error", message: "The edge refused this host's heartbeat; enrolling again", status }));
 				process.exit(1);

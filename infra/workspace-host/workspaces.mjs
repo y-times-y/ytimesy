@@ -5,9 +5,10 @@
 // travel on stdin, so they never appear in a process list or on disk.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statfsSync } from "node:fs";
 import { connect as connectTcpSocket } from "node:net";
 import { posix } from "node:path";
+import { DENSITY, freeSlotsFor, idleToStop, parseCpuPercent, parseMemAvailableMiB } from "./density.mjs";
 import { Duplex } from "node:stream";
 
 export const WORKSPACE_ROOT = "/workspace";
@@ -19,6 +20,8 @@ export const DEFAULT_EXEC_MS = 120_000;
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 /** The default workspace (2 vCPU, 8 GiB) that capacity is counted in. */
 export const DEFAULT_WORKSPACE = { cpu: 2, memoryMiB: 8192 };
+/** The most memory one workspace may be given (the largest machine size): a ceiling, not a reservation. */
+export const MAX_WORKSPACE_MEMORY_MIB = 16_384;
 /** Kept for the host itself: the OS, Docker, the agent, cloudflared and gVisor's per-sandbox overhead. */
 export const HOST_RESERVED_MEMORY_MIB = 3072;
 const CONTAINER_PREFIX = "ytimesy-ws-";
@@ -91,9 +94,9 @@ export function parseCreateRequest(body) {
 	const { id, cpu, memoryMiB, diskMiB, image, checkout } = body ?? {};
 	if (!isWorkspaceId(id)) throw invalid("id must match ^[a-z0-9-]{8,64}$");
 	if (typeof cpu !== "number" || !(cpu > 0 && cpu <= 64)) throw invalid("cpu must be a number in (0, 64]");
-	// One slot is one default workspace's memory: a larger one would overcommit the host.
-	if (!positiveInteger(memoryMiB, DEFAULT_WORKSPACE.memoryMiB) || memoryMiB < 256)
-		throw invalid(`memoryMiB must be an integer in [256, ${DEFAULT_WORKSPACE.memoryMiB}]`);
+	// Memory is a ceiling, not a reservation (admission follows real memory, density.mjs).
+	if (!positiveInteger(memoryMiB, MAX_WORKSPACE_MEMORY_MIB) || memoryMiB < 256)
+		throw invalid(`memoryMiB must be an integer in [256, ${MAX_WORKSPACE_MEMORY_MIB}]`);
 	if (!positiveInteger(diskMiB, 4_194_304)) throw invalid("diskMiB must be a positive integer");
 	if (image !== undefined && !isImage(image)) throw invalid("image is not a valid image reference");
 	if (checkout !== undefined) {
@@ -536,6 +539,29 @@ export const tmpCopyInArgs = (id) => [
 ];
 export const forkCommitArgs = (id, newId, pauseFirst = true) => ["commit", `--pause=${pauseFirst}`, containerName(id), forkImageName(newId)];
 export const listArgs = () => ["ps", "--all", "--filter", `label=${LABEL_ID}`, "--format", `{{.Label "${LABEL_ID}"}}`];
+/** Memory-resident workspaces: running or paused (`docker ps` without --all), unlike listArgs which includes stopped ones. */
+export const residentListArgs = () => ["ps", "--filter", `label=${LABEL_ID}`, "--format", `{{.Label "${LABEL_ID}"}}`];
+export const stopArgs = (id) => ["stop", "--time", "20", containerName(id)];
+export const statsArgs = () => ["stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}}"];
+
+/** Available memory of this host, MiB (null when /proc/meminfo is unreadable). */
+export function readHostMemAvailableMiB(readFile = readFileSync) {
+	try {
+		return parseMemAvailableMiB(readFile("/proc/meminfo", "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+/** Free disk where Docker keeps its data, MiB (null when it cannot be read). */
+export function readHostDiskFreeMiB(stat = statfsSync, path = "/var/lib/docker") {
+	try {
+		const info = stat(path);
+		return Math.floor((Number(info.bavail) * Number(info.bsize)) / (1024 * 1024));
+	} catch {
+		return null;
+	}
+}
 
 /**
  * Runs the docker CLI with an argv array (shell: false). Output beyond
@@ -637,7 +663,16 @@ export function createWorkspaces({
 	capacity,
 	image = BASE_IMAGE_TAG,
 	diskQuota = false,
+	density = DENSITY,
+	memoryAvailableMiB = () => readHostMemAvailableMiB(),
+	diskFreeMiB = () => readHostDiskFreeMiB(),
+	now = Date.now,
 }) {
+	// A fixed `capacity` caps memory-resident workspaces; admission otherwise follows memory and disk.
+	const limits = Number.isFinite(capacity) && capacity > 0 ? { ...density, maxResident: capacity } : density;
+	/** When each workspace was last touched by a call (memory only): idle ones are stopped by reapIdle. */
+	const activity = new Map();
+	const touch = (id) => activity.set(id, now());
 	const creating = new Map();
 	/** Last checkpoint target per workspace, memory only, for the shutdown checkpoint. */
 	const checkpointTargets = new Map();
@@ -680,6 +715,25 @@ export function createWorkspaces({
 		return existing.size;
 	};
 
+	/** Workspaces holding memory (running or paused) plus those being made, other than `except`. */
+	const residentIds = async (except) => {
+		const result = await run("docker ps", residentListArgs(), { timeoutMs: 30_000 });
+		const ids = new Set(result.stdout.toString().split("\n").filter(isWorkspaceId));
+		for (const id of creating.keys()) ids.add(id);
+		ids.delete(except);
+		return ids;
+	};
+
+	/** How many more workspaces this host may admit now, from its real memory and disk. */
+	const freeNow = async (except) =>
+		freeSlotsFor({
+			density: limits,
+			resident: (await residentIds(except)).size,
+			total: await usedSlots(except),
+			memoryAvailableMiB: memoryAvailableMiB(),
+			diskFreeMiB: diskFreeMiB(),
+		});
+
 	/** The workspace running again, whatever state it was left in; 404 when it does not exist. */
 	const ensureRunning = async (id) => {
 		const container = await inspect(id);
@@ -690,7 +744,8 @@ export function createWorkspaces({
 	};
 
 	const claimSlot = async (id) => {
-		if ((await usedSlots(id)) >= capacity) throw new WorkspaceError(503, "host full");
+		if ((await freeNow(id)) < 1) throw new WorkspaceError(503, "host full");
+		touch(id);
 	};
 
 	/** One create (or fork) per id at a time; a second call for the same id waits for the first. */
@@ -708,6 +763,7 @@ export function createWorkspaces({
 	};
 
 	const create = async (spec) => {
+		touch(spec.id);
 		if (await inspect(spec.id)) {
 			await ensureRunning(spec.id);
 			return { id: spec.id, state: "running" };
@@ -732,6 +788,7 @@ export function createWorkspaces({
 	};
 
 	const exec = async (id, request) => {
+		touch(id);
 		await ensureRunning(id);
 		const started = Date.now();
 		const result = await docker(execArgs(id, request), {
@@ -751,6 +808,7 @@ export function createWorkspaces({
 	};
 
 	const read = async (id, { path }) => {
+		touch(id);
 		await ensureRunning(id);
 		const result = await docker(readArgs(id, path), { timeoutMs: 120_000, maxOutput: MAX_FILE_BYTES });
 		if (result.exitCode === 3) return { base64: null };
@@ -760,12 +818,14 @@ export function createWorkspaces({
 	};
 
 	const write = async (id, { path, bytes, mode }) => {
+		touch(id);
 		await ensureRunning(id);
 		await run("write", writeArgs(id, path, mode), { input: bytes, timeoutMs: 120_000 });
 		return { ok: true };
 	};
 
 	const checkpoint = async (id, target) => {
+		touch(id);
 		await ensureRunning(id);
 		checkpointTargets.set(id, target);
 		const result = await docker(checkpointArgs(id, target), {
@@ -778,6 +838,7 @@ export function createWorkspaces({
 	};
 
 	const pause = async (id) => {
+		touch(id);
 		const container = await inspect(id);
 		if (!container) throw new WorkspaceError(404, "workspace not found");
 		if (!container.running) await run("docker start", startArgs(id), { timeoutMs: 60_000 });
@@ -786,6 +847,7 @@ export function createWorkspaces({
 	};
 
 	const resume = async (id) => {
+		touch(id);
 		await ensureRunning(id);
 		return { state: "running" };
 	};
@@ -840,8 +902,49 @@ export function createWorkspaces({
 	};
 
 	const health = async () => {
-		const workspaces = await usedSlots();
-		return { workspaces, capacity, freeSlots: Math.max(0, capacity - workspaces), runtime };
+		const resident = (await residentIds()).size;
+		const total = await usedSlots();
+		const freeSlots = await freeNow();
+		return {
+			workspaces: resident,
+			stopped: Math.max(0, total - resident),
+			capacity: resident + freeSlots,
+			freeSlots,
+			memoryAvailableMiB: memoryAvailableMiB(),
+			runtime,
+		};
+	};
+
+	/**
+	 * Stops the memory-resident workspaces nobody touched for the idle age (sooner under memory
+	 * pressure), never a busy one. A stopped workspace keeps its disk; the next call starts it.
+	 */
+	const reapIdle = async () => {
+		const ids = [...(await residentIds())].filter((id) => !creating.has(id));
+		if (!ids.length) return { stopped: [] };
+		// First seen counts as just touched (an agent restart must not stop everything at once).
+		for (const id of ids) if (!activity.has(id)) touch(id);
+		const cpu = new Map();
+		const stats = await docker(statsArgs(), { timeoutMs: 30_000 });
+		if (stats.exitCode === 0)
+			for (const line of stats.stdout.toString().split("\n")) {
+				const [name, percent] = line.trim().split(/\s+/);
+				if (name?.startsWith(CONTAINER_PREFIX)) cpu.set(name.slice(CONTAINER_PREFIX.length), parseCpuPercent(percent));
+			}
+		for (const [id, percent] of cpu) if (percent >= limits.busyCpuPercent) touch(id);
+		const stop = idleToStop({ density: limits, ids, activity, cpu, now: now(), memoryAvailableMiB: memoryAvailableMiB() });
+		const stopped = [];
+		for (const id of stop) {
+			try {
+				// A paused container is thawed first (docker stop on a frozen one is refused on older engines).
+				await docker(unpauseArgs(id), { timeoutMs: 30_000 });
+				await run("docker stop", stopArgs(id), { timeoutMs: 90_000 });
+				stopped.push(id);
+			} catch {
+				// Left running; the next pass tries again.
+			}
+		}
+		return { stopped };
 	};
 
 	/** Checkpoints every workspace that was given a remote; failures are reported, never thrown. */
@@ -862,6 +965,7 @@ export function createWorkspaces({
 	 * (null when killed). `close` hangs the terminal up inside the container.
 	 */
 	const openPty = async (id, request) => {
+		touch(id);
 		await ensureRunning(id);
 		const child = spawnDocker(ptyArgs(id, request));
 		child.stdin.on("error", () => {});
@@ -914,6 +1018,7 @@ export function createWorkspaces({
 	 * inside it. Never the host's loopback.
 	 */
 	const connectPort = async (id, port) => {
+		touch(id);
 		if (!isProxyPort(port)) throw invalid("port must be 80, 443 or in [1024, 65535]");
 		await ensureRunning(id);
 		const inspected = await run("docker inspect", containerAddressArgs(id), { timeoutMs: 30_000 });
@@ -933,5 +1038,5 @@ export function createWorkspaces({
 		});
 	};
 
-	return { create, exec, read, write, checkpoint, pause, resume, fork, remove, describe, health, checkpointAll, openPty, connectPort };
+	return { create, exec, read, write, checkpoint, pause, resume, fork, remove, describe, health, reapIdle, checkpointAll, openPty, connectPort };
 }

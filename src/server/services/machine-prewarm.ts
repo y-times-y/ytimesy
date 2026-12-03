@@ -1,4 +1,5 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
+import { ec2WorkspacesAllowedFor } from "#/domain/machine-provider";
 import { WorkspaceId } from "#/domain/ids";
 import {
 	agentSessionHasItems,
@@ -25,7 +26,12 @@ import type { WorkspaceMachines } from "./workspace-machines";
 export async function prewarmChatMachine(
 	machines: Pick<WorkspaceMachines, "provisionSession">,
 	input: { userId: string; projectId: string; sessionId: string },
+	env: Parameters<typeof ec2WorkspacesAllowedFor>[0] = process.env,
 ): Promise<"started" | "skipped"> {
+	// A user whose new workspaces start on EC2 gets them from placement at the first turn: a
+	// Freestyle copy made here would pin the chat to Freestyle and hold a 16-32 GiB VM for nothing.
+	const ec2 = ec2WorkspacesAllowedFor(env, input.userId);
+	if (ec2.enabled && ec2.preferred) return "skipped";
 	// Only whether the chat is empty is asked: its transcript is not read.
 	const session = await agentSessionMetadataForOwner(
 		input.userId,

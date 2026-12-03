@@ -50,6 +50,8 @@ export interface TurnBoxHost {
 	admit(scope: TurnBoxScope): Promise<void>;
 	claudePlacement(turn: ApiTurn, candidate: string): Promise<string>;
 	noteChat: NonNullable<EdgeOpsOptions["noteChat"]>;
+	/** Tells the chat's object a box turn made progress, so its open pages show it now (absent: they hear at the turn's end). */
+	noteProgress?: EdgeOpsOptions["noteProgress"];
 	/** Wraps the request in the Codex subscription egress (the Worker's binding); absent: run as is. */
 	withEgress?<T>(run: () => Promise<T>): Promise<T> | T;
 	/** A server socket end and the 101 response that hands its client end to the peer. */
@@ -155,6 +157,7 @@ function turnBoxOps(
 		admit: () => host.admit(scope),
 		noteChat: (turn, turnStatus, items) =>
 			host.noteChat(turn, turnStatus, items),
+		noteProgress: host.noteProgress,
 	});
 }
 

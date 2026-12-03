@@ -8,13 +8,13 @@ export const WORKSPACE_OVERFLOW = {
 	/** Freestyle Hobby runs 40 at once; overflow from 36 so a start is never refused. */
 	freestyleSoftCap: 36,
 	/** A daily ceiling on EC2 workspace spend; past it starts wait, as before. */
-	ec2DailyBudgetUsd: 10,
+	ec2DailyBudgetUsd: 80,
 	/** The trial host: on-demand m6i.2xlarge with its disk (infra/alchemy/src/workspace-host-fleet.ts). */
-	ec2HostHourlyUsd: 0.395,
+	ec2HostHourlyUsd: 0.559,
 	/** Its slots: whole 8 GiB workspaces after a 3 GiB host reserve (defaultCapacity in infra/workspace-host/workspaces.mjs). */
-	ec2SlotsPerHost: 3,
-	/** One slot's memory: a larger machine size never goes to EC2 (the host refuses it). */
-	ec2SlotMemoryMiB: 8192,
+	ec2SlotsPerHost: 40,
+	/** The most memory one EC2 workspace may be given (the largest machine size): a ceiling, not a reservation; admission follows real memory. */
+	ec2SlotMemoryMiB: 16_384,
 	/** One user's machines on both providers together; far above the measured peak of 19. */
 	userRunningCeiling: 40,
 } as const;
@@ -27,6 +27,8 @@ export type Ec2State = {
 	/** A host answered recently. */
 	readonly healthy: boolean;
 	readonly spentTodayUsd: number;
+	/** The day's EC2 spend ceiling (default WORKSPACE_OVERFLOW.ec2DailyBudgetUsd). */
+	readonly dailyBudgetUsd?: number;
 	/**
 	 * An owner trial: this user's new workspaces start on EC2 whenever it can
 	 * take them, not only when Freestyle is full. Freestyle is the fallback.
@@ -42,6 +44,8 @@ export type PlacementInput = {
 	readonly userDecision: "start" | "queue";
 	/** The user's running machines on both providers. */
 	readonly userRunningTotal: number;
+	/** Overrides WORKSPACE_OVERFLOW.userRunningCeiling (YTIMESY_USER_RUNNING_CEILING). */
+	readonly userRunningCeiling?: number;
 	readonly ec2: Ec2State;
 };
 
@@ -92,7 +96,12 @@ export function ec2Blocker(
 	if (!ec2.enabled) return "ec2-off";
 	if (!ec2.userAllowed) return "user-not-in-rollout";
 	if (!ec2.healthy) return "ec2-unhealthy";
-	if (!(ec2.spentTodayUsd < WORKSPACE_OVERFLOW.ec2DailyBudgetUsd))
+	if (
+		!(
+			ec2.spentTodayUsd <
+			(ec2.dailyBudgetUsd ?? WORKSPACE_OVERFLOW.ec2DailyBudgetUsd)
+		)
+	)
 		return "ec2-over-budget";
 	return null;
 }
@@ -113,7 +122,10 @@ function overflowReason(input: PlacementInput): OverflowReason | null {
 }
 
 export function placeWorkspace(input: PlacementInput): Placement {
-	if (input.userRunningTotal >= WORKSPACE_OVERFLOW.userRunningCeiling)
+	if (
+		input.userRunningTotal >=
+		(input.userRunningCeiling ?? WORKSPACE_OVERFLOW.userRunningCeiling)
+	)
 		return { provider: "queue", reason: "user-ceiling" };
 	if (input.ec2.preferred && ec2CanTake(input.ec2))
 		return { provider: "ec2", reason: "owner-trial" };

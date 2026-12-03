@@ -349,3 +349,18 @@ it("keeps boxes on the Worker unless an origin URL is given", () => {
 		}).YTIMESY_ORIGIN_URLS,
 	).toBe("https://origin.ytimesy.com");
 });
+
+it("sizes EC2 placement for packed hosts: many workspaces per host and a daily cap that covers a fleet", () => {
+	const settings = productionRuntimeSettings({});
+	expect(settings.YTIMESY_EC2_SLOTS_PER_HOST).toBe("40");
+	expect(settings.YTIMESY_EC2_DAILY_BUDGET_USD).toBe("80");
+	expect(
+		productionRuntimeSettings({
+			YTIMESY_EC2_SLOTS_PER_HOST: "60",
+			YTIMESY_EC2_DAILY_BUDGET_USD: "120",
+		}),
+	).toMatchObject({
+		YTIMESY_EC2_SLOTS_PER_HOST: "60",
+		YTIMESY_EC2_DAILY_BUDGET_USD: "120",
+	});
+});

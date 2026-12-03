@@ -28,6 +28,7 @@ import {
 	timed,
 } from "../services/step-timing";
 import { promptCacheScopeKey } from "./api-prompt-cache";
+import { readSharedCatalog, writeSharedCatalog } from "./codex-catalog-cache";
 import {
 	CODEX_BACKEND,
 	type CodexSelection,
@@ -129,7 +130,7 @@ export function subscriptionLimits(
 	return { updatedAt: now / 1000, limits: { rateLimitsByLimitId: buckets } };
 }
 
-async function subscriptionRequest(
+async function subscriptionRequestOnce(
 	userId: string,
 	path: string,
 	/** A token read moments ago (sharedSubscriptionConnection); see subscriptionFetch. */
@@ -170,9 +171,15 @@ async function subscriptionRequest(
 	}
 	if (!response.ok) {
 		const challenge = response.headers.get("cf-mitigated") === "challenge";
+		const retryAfter = Number(response.headers.get("retry-after"));
 		await response.body?.cancel().catch(() => {});
-		throw new SubscriptionMetadataFailure(
-			challenge ? "access-challenge" : response.status,
+		throw Object.assign(
+			new SubscriptionMetadataFailure(
+				challenge ? "access-challenge" : response.status,
+			),
+			Number.isFinite(retryAfter) && retryAfter >= 0
+				? { retryAfterMs: retryAfter * 1000 }
+				: {},
 		);
 	}
 	try {
@@ -181,6 +188,42 @@ async function subscriptionRequest(
 		) as unknown;
 	} catch {
 		throw new SubscriptionMetadataFailure("invalid-response");
+	}
+}
+
+/** Attempts per metadata read: a burst of turns can make the provider answer 429 for a moment. */
+const METADATA_ATTEMPTS = 3;
+const METADATA_BACKOFF_MS = 300;
+const METADATA_MAX_WAIT_MS = 2_000;
+
+/**
+ * One metadata read, repeated on a rate limit (429) or a server error (5xx):
+ * waits what Retry-After says (at most 2 s) or a growing, jittered pause.
+ * Any other refusal (403, a challenge, a bad body) is final.
+ */
+async function subscriptionRequest(
+	userId: string,
+	path: string,
+	loaded?: { accessToken: string; chatgptAccountId: string },
+) {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await subscriptionRequestOnce(userId, path, loaded);
+		} catch (error) {
+			const status =
+				error instanceof SubscriptionMetadataFailure
+					? (error as { reason?: unknown }).reason
+					: undefined;
+			const retryable =
+				typeof status === "number" && (status === 429 || status >= 500);
+			if (!retryable || attempt >= METADATA_ATTEMPTS) throw error;
+			const told = (error as { retryAfterMs?: number }).retryAfterMs;
+			const wait = Math.min(
+				told ?? METADATA_BACKOFF_MS * attempt * (1 + Math.random()),
+				METADATA_MAX_WAIT_MS,
+			);
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
 	}
 }
 
@@ -259,13 +302,9 @@ export function forgetSubscriptionConnectionsForTests() {
 	connections.clear();
 }
 
-function loadCatalog(
-	userId: string,
-	previous?: { catalog: Catalog; until: number },
-) {
-	if (catalogs.size >= 1000 && !catalogs.has(userId))
-		catalogs.delete(catalogs.keys().next().value as string);
-	const promise = sharedSubscriptionConnection(userId)
+/** One read of the account's catalog from the provider (retried on a 429 or 5xx), saved as the shared copy. */
+function liveCatalog(userId: string) {
+	return sharedSubscriptionConnection(userId)
 		.promise.catch(() => undefined)
 		.then((connection) =>
 			subscriptionRequest(
@@ -288,8 +327,43 @@ function loadCatalog(
 							`${row.slug}${row.visibility ? `:${row.visibility}` : ""}${row.minimal_client_version ? `@${row.minimal_client_version}` : ""}`,
 					),
 			});
+			// Every other instance and box may use this read instead of asking the provider.
+			void writeSharedCatalog(userId, catalog);
 			return catalog;
 		});
+}
+
+/**
+ * The catalog for an instance with none of its own: the shared copy when it is
+ * under 15 minutes old (another instance's read: a burst of turns makes one
+ * request, not one each), else the provider's; when the provider rejects the
+ * read, an older shared copy (up to 6 hours) stands in instead of failing the
+ * turn. A forced read always asks the provider.
+ */
+function resolveCatalog(userId: string, force: boolean): Promise<Catalog> {
+	if (force) return liveCatalog(userId);
+	return readSharedCatalog(userId).then(async (shared) => {
+		const age = shared
+			? Date.now() - shared.fetchedAt
+			: Number.POSITIVE_INFINITY;
+		if (shared && age < CATALOG_FRESH_MS) return shared.catalog;
+		try {
+			return await liveCatalog(userId);
+		} catch (error) {
+			if (shared && age < CATALOG_STALE_MS) return shared.catalog;
+			throw error;
+		}
+	});
+}
+
+function loadCatalog(
+	userId: string,
+	previous?: { catalog: Catalog; until: number },
+	force = false,
+) {
+	if (catalogs.size >= 1000 && !catalogs.has(userId))
+		catalogs.delete(catalogs.keys().next().value as string);
+	const promise = resolveCatalog(userId, force);
 	const entry: CatalogEntry = {
 		expires: Date.now() + CATALOG_FRESH_MS,
 		promise,
@@ -334,7 +408,7 @@ async function subscriptionCatalog(
 	// A forced read skips the fresh copy and is answered by a new load, unless
 	// one is already running: that one is as fresh as a new one.
 	if (options.force && !(cached?.pending && usableInThisInvocation(cached)))
-		return loadCatalog(userId, cached?.value);
+		return loadCatalog(userId, cached?.value, true);
 	const fresh = !!cached && cached.expires > Date.now();
 	if (cached && fresh && usableInThisInvocation(cached)) return cached.promise;
 	// Past a minute (or while another request refreshes it): answer from the

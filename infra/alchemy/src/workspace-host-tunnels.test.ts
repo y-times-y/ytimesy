@@ -15,8 +15,12 @@ test("one tunnel per host slot, as many as the fleet's maxSize, named per stage"
 		name: "ytimesy-workspace-host-production-1",
 		hostname: "host-1.ws.ytimesy.com",
 	});
-	// The owner trial runs one host, so one slot; each further slot follows the pattern.
-	assert.equal(production.length, 1);
+	// Each further slot follows the pattern.
+	assert.deepEqual(production.at(-1), {
+		slot: WORKSPACE_HOSTS.maxSize,
+		name: `ytimesy-workspace-host-production-${WORKSPACE_HOSTS.maxSize}`,
+		hostname: `host-${WORKSPACE_HOSTS.maxSize}.ws.ytimesy.com`,
+	});
 	const development = workspaceHostTunnelSlots("development");
 	assert.equal(development[0]?.name, "ytimesy-workspace-host-development-1");
 	assert.equal(development[0]?.hostname, "host-1.ws-dev.ytimesy.com");

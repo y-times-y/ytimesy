@@ -38,7 +38,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { defaultSubnetIds } from "./src/default-subnets.ts";
-import { ORIGIN, ORIGIN_PARAMETERS, ORIGIN_REGION, originIngress } from "./src/origin-fleet.ts";
+import { ORIGIN, ORIGIN_APP_HOSTNAMES, ORIGIN_PARAMETERS, ORIGIN_REGION, originIngress } from "./src/origin-fleet.ts";
 import { originUserData } from "./src/origin-user-data.ts";
 import { stackState } from "./src/state.ts";
 
@@ -70,7 +70,7 @@ export default Alchemy.Stack(
 		// are deliberately not here.
 		const tunnel = yield* Cloudflare.Tunnel.Tunnel("OriginTunnel", {
 			name: ORIGIN.tunnelName,
-			ingress: originIngress(),
+			ingress: originIngress(ORIGIN.hostname, ORIGIN_APP_HOSTNAMES),
 		}).pipe(RemovalPolicy.protect());
 		const zone = Cloudflare.Zone.Zone.lookup({ name: "ytimesy.com" });
 		yield* Cloudflare.DNS.Record("OriginRoute", {
@@ -81,6 +81,16 @@ export default Alchemy.Stack(
 			proxied: true,
 			comment: "ytimesy AWS origin",
 		}).pipe(RemovalPolicy.protect());
+		// The rehearsal app hostnames: new names only, never ytimesy.com itself.
+		for (const [index, name] of ORIGIN_APP_HOSTNAMES.entries())
+			yield* Cloudflare.DNS.Record(`AppRoute${index + 1}`, {
+				zoneId: zone.zoneId,
+				name,
+				type: "CNAME",
+				content: Output.interpolate`${tunnel.tunnelId}.cfargotunnel.com`,
+				proxied: true,
+				comment: "ytimesy app rehearsal host (AWS origin)",
+			}).pipe(RemovalPolicy.protect());
 
 		// The connector token, for the instance to read at boot.
 		yield* AWS.SSM.Parameter("OriginTunnelToken", {
