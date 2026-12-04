@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	cpuPercent,
+	cpuSnapshot,
 	poolStats,
 	runtimeStatsTick,
 	SLOW_REQUEST_MS,
@@ -42,6 +44,8 @@ describe("runtime stats", () => {
 			pool: poolStats(pool({ totalCount: 1, idleCount: 1 })),
 			loopP99Ms: 3,
 			loopMaxMs: 9,
+			cpuPct: 10,
+			loopUtilPct: 12,
 		};
 		const log = vi.fn();
 		runtimeStatsTick("web", quiet, 1, log);
@@ -76,5 +80,39 @@ describe("runtime stats", () => {
 			status: 200,
 			ms: SLOW_REQUEST_MS,
 		});
+	});
+});
+
+describe("runtime stats: a busy process says so", () => {
+	it("speaks up when the process uses most of a core or its event loop is mostly busy", () => {
+		const base = {
+			pool: poolStats({
+				totalCount: 1,
+				idleCount: 1,
+				waitingCount: 0,
+				options: { max: 2 },
+			}),
+			loopP99Ms: 3,
+			loopMaxMs: 9,
+		};
+		const log = vi.fn();
+		runtimeStatsTick("web", { ...base, cpuPct: 20, loopUtilPct: 30 }, 1, log);
+		expect(log).not.toHaveBeenCalled();
+		runtimeStatsTick("web", { ...base, cpuPct: 85, loopUtilPct: 30 }, 2, log);
+		runtimeStatsTick("web", { ...base, cpuPct: 20, loopUtilPct: 90 }, 3, log);
+		expect(log).toHaveBeenCalledTimes(2);
+		expect(log.mock.calls[0]?.[1]).toMatchObject({
+			label: "web",
+			cpuPct: 85,
+			loopUtilPct: 30,
+		});
+	});
+
+	it("measures cpu and loop utilization between two ticks", () => {
+		const first = cpuSnapshot(0, { user: 0, system: 0 });
+		// 2 s of wall time, 1.5 s of cpu: 75 percent of one core.
+		const next = cpuSnapshot(2000, { user: 1_000_000, system: 500_000 });
+		expect(cpuPercent(first, next)).toBe(75);
+		expect(cpuPercent(first, first)).toBe(0);
 	});
 });
