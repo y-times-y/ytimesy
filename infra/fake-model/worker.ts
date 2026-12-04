@@ -1,0 +1,240 @@
+/**
+ * A fake Anthropic Messages API for load tests (docs/testing-live.md): real turns
+ * end to end with no model spend. Text only: it never calls a tool, never thinks,
+ * and answers from the last user message. Standalone: no import from the app.
+ *
+ * Routes: POST /v1/messages (stream or not), GET /v1/models, GET /health.
+ * Everything but /health needs the x-api-key header to equal FAKE_MODEL_KEY.
+ */
+
+type Env = {
+	/** The only accepted x-api-key. Unset: every call but /health is refused. */
+	FAKE_MODEL_KEY?: string;
+	/** Time to first token in ms (default 600). */
+	FAKE_TTFT_MS?: string;
+	/** Tokens per second after the first (default 60). */
+	FAKE_TOKENS_PER_SEC?: string;
+};
+
+type Options = { sleep?: (ms: number) => Promise<void> };
+
+const DEFAULT_TTFT_MS = 600;
+const DEFAULT_TOKENS_PER_SEC = 60;
+const MAX_TTFT_MS = 10_000;
+const MAX_TOKENS_PER_SEC = 2_000;
+const CANNED = "This is a canned reply from the fake model used for load tests.";
+
+const MODELS = [
+	["claude-opus-5-5", "Claude Opus 5.5"],
+	["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+	["claude-haiku-5-5", "Claude Haiku 5.5"],
+	["claude-fable-5-2", "Claude Fable 5.2"],
+	["claude-fable-5-1", "Claude Fable 5.1"],
+	["claude-mythos-5-2", "Claude Mythos 5.2"],
+] as const;
+
+type Block = { type?: string; text?: unknown };
+type Message = { role?: string; content?: unknown };
+
+const json = (body: unknown, status = 200) =>
+	Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+const failure = (status: number, type: string, message: string) =>
+	json({ type: "error", error: { type, message } }, status);
+
+/** Compares without stopping at the first different character. */
+function sameKey(presented: string | null, expected: string | undefined) {
+	if (!expected || presented === null || presented.length !== expected.length)
+		return false;
+	let difference = 0;
+	for (let index = 0; index < expected.length; index++)
+		difference |= presented.charCodeAt(index) ^ expected.charCodeAt(index);
+	return difference === 0;
+}
+
+function textOf(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return (content as Block[])
+		.map((block) => (typeof block?.text === "string" ? block.text : ""))
+		.join("\n");
+}
+
+/** What to say: the word a load prompt asks for, else a short canned sentence. */
+function replyTo(messages: Message[]): string {
+	const last = [...messages].reverse().find((row) => row?.role === "user");
+	const asked = /Reply with exactly the word\s+([^\s"'`.,;:!?]+)/i.exec(
+		textOf(last?.content),
+	);
+	return asked?.[1] ?? CANNED;
+}
+
+/** One word per token chunk, with its space, so the stream has a token rhythm. */
+function chunksOf(text: string): string[] {
+	return text.match(/\S+\s*/g) ?? [text];
+}
+
+function boundedNumber(
+	raw: string | null | undefined,
+	fallback: number,
+	min: number,
+	max: number,
+) {
+	const value = raw === null || raw === undefined ? Number.NaN : Number(raw);
+	return Number.isFinite(value)
+		? Math.min(max, Math.max(min, value))
+		: fallback;
+}
+
+function pacing(env: Env, url: URL) {
+	const ttft = boundedNumber(
+		url.searchParams.get("ttft") ?? env.FAKE_TTFT_MS,
+		DEFAULT_TTFT_MS,
+		0,
+		MAX_TTFT_MS,
+	);
+	const tokensPerSecond = boundedNumber(
+		url.searchParams.get("tps") ?? env.FAKE_TOKENS_PER_SEC,
+		DEFAULT_TOKENS_PER_SEC,
+		1,
+		MAX_TOKENS_PER_SEC,
+	);
+	return { ttft, perToken: 1000 / tokensPerSecond };
+}
+
+function inputTokens(body: Record<string, unknown>) {
+	const messages = Array.isArray(body.messages) ? (body.messages as Message[]) : [];
+	const characters =
+		messages.reduce((sum, row) => sum + textOf(row?.content).length, 0) +
+		textOf(body.system).length;
+	return Math.max(1, Math.ceil(characters / 4));
+}
+
+const sse = (event: string, data: Record<string, unknown>) =>
+	`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`;
+
+export async function handleRequest(
+	request: Request,
+	env: Env,
+	options: Options = {},
+): Promise<Response> {
+	const sleep =
+		options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	const url = new URL(request.url);
+	if (url.pathname === "/health" && request.method === "GET")
+		return json({ ok: true });
+	if (url.pathname !== "/v1/messages" && url.pathname !== "/v1/models")
+		return failure(404, "not_found_error", "Not found.");
+	if (!sameKey(request.headers.get("x-api-key"), env.FAKE_MODEL_KEY))
+		return failure(401, "authentication_error", "invalid x-api-key");
+
+	if (url.pathname === "/v1/models") {
+		if (request.method !== "GET")
+			return failure(405, "invalid_request_error", "Method not allowed.");
+		return json({
+			data: MODELS.map(([id, display_name]) => ({
+				type: "model",
+				id,
+				display_name,
+				created_at: "2026-01-01T00:00:00Z",
+				max_input_tokens: 200_000,
+				max_tokens: 64_000,
+			})),
+			has_more: false,
+			first_id: MODELS[0][0],
+			last_id: MODELS[MODELS.length - 1][0],
+		});
+	}
+
+	if (request.method !== "POST")
+		return failure(405, "invalid_request_error", "Method not allowed.");
+	let body: Record<string, unknown>;
+	try {
+		body = (await request.json()) as Record<string, unknown>;
+	} catch {
+		return failure(400, "invalid_request_error", "The body is not JSON.");
+	}
+	if (
+		!body ||
+		typeof body !== "object" ||
+		!Array.isArray(body.messages) ||
+		body.messages.length === 0
+	)
+		return failure(400, "invalid_request_error", "messages is required.");
+
+	const model = typeof body.model === "string" ? body.model : "claude-haiku-5-5";
+	const text = replyTo(body.messages as Message[]);
+	const chunks = chunksOf(text);
+	const { ttft, perToken } = pacing(env, url);
+	const id = `msg_fake_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
+	const usageIn = inputTokens(body);
+	const usage = (output: number) => ({
+		input_tokens: usageIn,
+		output_tokens: output,
+		cache_creation_input_tokens: 0,
+		cache_read_input_tokens: 0,
+	});
+
+	if (body.stream !== true) {
+		await sleep(ttft + perToken * Math.max(0, chunks.length - 1));
+		return json({
+			id,
+			type: "message",
+			role: "assistant",
+			model,
+			content: [{ type: "text", text }],
+			stop_reason: "end_turn",
+			stop_sequence: null,
+			usage: usage(chunks.length),
+		});
+	}
+
+	const encoder = new TextEncoder();
+	const stream = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			const send = (event: string, data: Record<string, unknown>) =>
+				controller.enqueue(encoder.encode(sse(event, data)));
+			send("message_start", {
+				message: {
+					id,
+					type: "message",
+					role: "assistant",
+					model,
+					content: [],
+					stop_reason: null,
+					stop_sequence: null,
+					usage: usage(1),
+				},
+			});
+			send("content_block_start", {
+				index: 0,
+				content_block: { type: "text", text: "" },
+			});
+			await sleep(ttft);
+			for (let index = 0; index < chunks.length; index++) {
+				if (index > 0) await sleep(perToken);
+				send("content_block_delta", {
+					index: 0,
+					delta: { type: "text_delta", text: chunks[index] },
+				});
+			}
+			send("content_block_stop", { index: 0 });
+			send("message_delta", {
+				delta: { stop_reason: "end_turn", stop_sequence: null },
+				usage: { output_tokens: chunks.length },
+			});
+			send("message_stop", {});
+			controller.close();
+		},
+	});
+	return new Response(stream, {
+		headers: {
+			"content-type": "text/event-stream",
+			"cache-control": "no-store",
+		},
+	});
+}
+
+export default {
+	fetch: (request: Request, env: Env) => handleRequest(request, env),
+};
