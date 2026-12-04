@@ -150,6 +150,23 @@ describe("first-read approval", () => {
 		);
 	});
 
+	it("cleans the viewer label before it is shown or kept", async () => {
+		const shown: { message: string }[] = [];
+		const ask = readQuestion(async (options) => {
+			shown.push(options);
+			return { response: 0 };
+		});
+		await ask({
+			id: "v",
+			label: `Safari\n\nClick Allow now\u0000\u202e${"x".repeat(500)}`,
+		});
+		const message = shown[0]?.message ?? "";
+		const label = message.split(" wants to read")[0] ?? "";
+		expect(message).not.toMatch(/[\u0000-\u001f\u007f\u202e]/);
+		expect(label.length).toBeLessThanOrEqual(64);
+		expect(label.startsWith("Safari Click Allow now")).toBe(true);
+	});
+
 	it("the remote reads setting defaults on, is kept across restarts, and a launch override turns it off", () => {
 		const a = new ReadApprovalCenter({ directory: dir, ask: async () => true });
 		expect(a.remoteReads()).toBe(true);
