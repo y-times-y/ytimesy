@@ -7,6 +7,7 @@ import {
 	sidebarChatPrNeedFromPullRequest,
 	sidebarChatPrNeedLabel,
 } from "#/domain/sidebar-pr";
+import { folderLabel } from "#/domain/local-setup-view";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
 import { AgentMarkdown } from "../sessions/agent-markdown";
 import { TaskPanel } from "../sessions/task-panel";
@@ -59,7 +60,13 @@ export function WorkspaceOverview({
 		{
 			view: "files",
 			title: "Files",
-			detail: repository ?? "Workspace files",
+			// A chat on a computer browses that computer's folder, not the cloud repository.
+			detail: onComputer
+				? place?.folder
+					? folderLabel(place.folder)
+					: "Workspace files"
+				: (repository ?? "Workspace files"),
+			tip: onComputer ? (place?.folder ?? undefined) : undefined,
 			icon: VIEW_ICONS.files,
 		},
 		{
@@ -133,6 +140,7 @@ export function WorkspaceOverview({
 						key={card.view}
 						className="overview-card"
 						type="button"
+						title={"tip" in card ? card.tip : undefined}
 						onPointerEnter={() => onIntent?.(card.view)}
 						onFocus={() => onIntent?.(card.view)}
 						onClick={() => onOpen(card.view)}

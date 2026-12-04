@@ -130,3 +130,40 @@ it("a chat in the cloud has no where-it-runs card", () => {
 	);
 	expect(html).not.toContain("where-it-runs");
 });
+
+it("a computer chat's Files card names the computer's folder, full path in the tooltip, never the cloud repository", () => {
+	const html = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			repository: "y-times-y/ytimesy",
+			place: {
+				sessionId: SESSION,
+				computerName: "Het.local",
+				folder: "/private/tmp/run/fx/plain",
+			},
+		}),
+	);
+	expect(html).not.toContain("y-times-y/ytimesy");
+	expect(html).toContain("<small>plain</small>");
+	expect(html).toContain('title="/private/tmp/run/fx/plain"');
+});
+
+it("a computer chat whose folder is not known yet falls back to the plain label, a cloud chat keeps its repository", () => {
+	const unknown = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			repository: "y-times-y/ytimesy",
+			place: { sessionId: SESSION, computerName: null, folder: null },
+		}),
+	);
+	expect(unknown).not.toContain("y-times-y/ytimesy");
+	expect(unknown).toContain("Workspace files");
+	const cloud = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			...onComputerProps,
+			onComputer: false,
+			repository: "y-times-y/ytimesy",
+		}),
+	);
+	expect(cloud).toContain("y-times-y/ytimesy");
+});
