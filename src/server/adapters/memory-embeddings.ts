@@ -75,6 +75,21 @@ function embedder(run: Run): Embed {
 }
 
 /**
+ * The REST credentials for Workers AI, for a host with no binding (the AWS
+ * origin). A token made for Workers AI alone is preferred, so the origin
+ * never needs the account's broader API token. Null when either is missing.
+ */
+export function workersAiRestCredentials(
+	env: Record<string, string | undefined>,
+) {
+	const account = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+	const token = (
+		env.YTIMESY_WORKERS_AI_TOKEN || env.CLOUDFLARE_API_TOKEN
+	)?.trim();
+	return account && token ? { account, token } : null;
+}
+
+/**
  * A model call on the Workers AI binding, or its REST API when an account
  * token is configured (scripts); null when neither is.
  */
@@ -83,9 +98,9 @@ function aiRunner() {
 	if (ai)
 		return (model: string, input: Parameters<AiBinding["run"]>[1]) =>
 			ai.run(model, input);
-	const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-	const token = process.env.CLOUDFLARE_API_TOKEN;
-	if (!account || !token) return null;
+	const credentials = workersAiRestCredentials(process.env);
+	if (!credentials) return null;
+	const { account, token } = credentials;
 	return async (model: string, input: Parameters<AiBinding["run"]>[1]) => {
 		const response = await fetch(
 			`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`,

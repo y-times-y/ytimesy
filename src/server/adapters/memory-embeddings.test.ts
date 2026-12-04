@@ -5,9 +5,11 @@ vi.mock("./memory-settings", () => ({
 	saveMemoryEmbeddings: vi.fn(async () => {}),
 }));
 
-const { cachedLineEmbeddings, resetWarmLineEmbeddings } = await import(
-	"./memory-embeddings"
-);
+const {
+	cachedLineEmbeddings,
+	resetWarmLineEmbeddings,
+	workersAiRestCredentials,
+} = await import("./memory-embeddings");
 
 const embed = {
 	query: async () => [1],
@@ -110,5 +112,35 @@ describe("line vectors", () => {
 		expect(embed.documents.mock.calls).toEqual([[["a", "bb"]], [["ccc"]]]);
 		expect(stats).toMatchObject({ shared: 2, embedded: 1 });
 		release();
+	});
+});
+
+describe("Workers AI over REST (the AWS origin has no binding)", () => {
+	it("takes the dedicated Workers AI token first, then the account API token, and needs an account id", () => {
+		expect(
+			workersAiRestCredentials({
+				CLOUDFLARE_ACCOUNT_ID: "acct",
+				YTIMESY_WORKERS_AI_TOKEN: "ai-token",
+				CLOUDFLARE_API_TOKEN: "other",
+			}),
+		).toEqual({ account: "acct", token: "ai-token" });
+		expect(
+			workersAiRestCredentials({
+				CLOUDFLARE_ACCOUNT_ID: "acct",
+				CLOUDFLARE_API_TOKEN: "other",
+			}),
+		).toEqual({ account: "acct", token: "other" });
+		expect(
+			workersAiRestCredentials({ YTIMESY_WORKERS_AI_TOKEN: "t" }),
+		).toBeNull();
+		expect(
+			workersAiRestCredentials({ CLOUDFLARE_ACCOUNT_ID: "acct" }),
+		).toBeNull();
+		expect(
+			workersAiRestCredentials({
+				CLOUDFLARE_ACCOUNT_ID: " ",
+				YTIMESY_WORKERS_AI_TOKEN: "t",
+			}),
+		).toBeNull();
 	});
 });
