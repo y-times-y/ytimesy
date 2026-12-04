@@ -77,6 +77,12 @@ export type RunnerWorkerData = {
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	| { readonly type: "turn-failed" }
+	/** A damaged store was set aside at open: the main process tells the person once (store-notice.ts). */
+	| {
+			readonly type: "store-set-aside";
+			readonly directory: string;
+			readonly restored: boolean;
+	  }
 	/** A viewer's first read: the main process asks the person here (read-approvals.ts). */
 	| {
 			readonly type: "read-approval";
@@ -170,6 +176,12 @@ function openLocalStore() {
 					restored: Boolean(store.info.restoredFrom),
 				}),
 			);
+		if (store.info.setAside)
+			parentPort?.postMessage({
+				type: "store-set-aside",
+				directory: config.directory,
+				restored: Boolean(store.info.restoredFrom),
+			} satisfies RunnerWorkerMessage);
 		// One backup a day while the app runs.
 		setInterval(
 			() => {
