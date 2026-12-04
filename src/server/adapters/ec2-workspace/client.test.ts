@@ -287,6 +287,32 @@ describe("EC2 workspace client", () => {
 		expect(output.stderr).toContain("truncated");
 	});
 
+	it("says what to do when a command hits the 900 s EC2 limit", async () => {
+		const { fetcher } = fakeFetch({
+			"GET a.test/v1/workspaces/ws-00000007": { state: "running" },
+			"POST a.test/v1/workspaces/ws-00000007/exec": {
+				stdout: "",
+				stderr: "installing",
+				exitCode: null,
+				timedOut: true,
+			},
+		});
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fetcher,
+		});
+		const output = await client.exec(
+			WorkspaceId("ws-00000007"),
+			"pnpm install",
+			2_000_000,
+		);
+		expect(output.exitCode).toBe(124);
+		expect(output.stderr).toContain("installing");
+		expect(output.stderr).toContain("900 s");
+		expect(output.stderr).toMatch(/split|background/i);
+	});
+
 	it("refuses what it does not have with MachineOperationUnavailable", async () => {
 		const client = createEc2WorkspaceMachines({
 			hosts: ["https://a.test"],

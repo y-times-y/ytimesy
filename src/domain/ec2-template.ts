@@ -46,6 +46,19 @@ export function ec2TemplateSnapshotId(name: string) {
 	return `${SNAPSHOT_ID_PREFIX}${name}`;
 }
 
+/**
+ * Whether a recorded snapshot id names an EC2 template image. Such an id is
+ * not a Freestyle snapshot: every Freestyle boundary must check this first.
+ */
+export function isEc2TemplateRef(snapshotId: string | null | undefined) {
+	return Boolean(snapshotId?.startsWith(SNAPSHOT_ID_PREFIX));
+}
+
+/** The id when it is a Freestyle snapshot; null for no id or an EC2 template ref. */
+export function freestyleSnapshotId(snapshotId: string | null | undefined) {
+	return snapshotId && !isEc2TemplateRef(snapshotId) ? snapshotId : null;
+}
+
 export function ec2TemplateFromSnapshotId(
 	snapshotId: string | null | undefined,
 ) {

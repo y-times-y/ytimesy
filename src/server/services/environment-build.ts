@@ -62,7 +62,10 @@ import { projectForOwner } from "../adapters/projects";
 import { guestNodePath } from "../adapters/repository-setup";
 import { ResumeLater } from "../adapters/resumable-commands";
 import { noteUserHub } from "../adapters/user-hub-notes";
-import { ec2TemplateFromSnapshotId } from "#/domain/ec2-template";
+import {
+	ec2TemplateFromSnapshotId,
+	freestyleSnapshotId,
+} from "#/domain/ec2-template";
 import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import {
 	recordWorkspaceEvent,
@@ -220,13 +223,16 @@ export async function resolveEnvironmentBuildInput(
 		[workspaceId],
 	);
 	const prior = previous.rows[0];
+	// An EC2 template ref is no Freestyle snapshot: asking Freestyle about it
+	// would fail, and an incremental base needs a Freestyle snapshot anyway.
+	const reusableSnapshotId = freestyleSnapshotId(workspace.templateSnapshotId);
 	const templateUsable =
 		!force &&
-		Boolean(workspace.templateSnapshotId) &&
+		Boolean(reusableSnapshotId) &&
 		Boolean(prior) &&
 		Boolean(
-			workspace.templateSnapshotId &&
-				(await runtime.snapshotExists?.(workspace.templateSnapshotId)),
+			reusableSnapshotId &&
+				(await runtime.snapshotExists?.(reusableSnapshotId)),
 		);
 	if (templateUsable && prior?.input_hash === inputHash) return null;
 	// The same inputs already failed to rebuild: the hourly refresh does not
@@ -234,13 +240,13 @@ export async function resolveEnvironmentBuildInput(
 	if (templateUsable && (await lastBuildFailedFor(workspaceId, inputHash)))
 		return null;
 	const incremental =
-		templateUsable && prior && workspace.templateSnapshotId
+		templateUsable && prior && reusableSnapshotId
 			? incrementalBase(
 					prior,
 					repositories,
 					baseSnapshotId,
 					secretRevision,
-					workspace.templateSnapshotId,
+					reusableSnapshotId,
 				)
 			: null;
 	return {
@@ -515,7 +521,8 @@ export async function prepareEnvironmentRepositories(
 	);
 	const home = homeResult.stdout.trim() || "/home/ubuntu";
 	const prepared: PreparedRepository[] = [];
-	for (const repo of input.repositories) {
+	for (const listed of input.repositories) {
+		let repo = listed;
 		const id = String(repo.repositoryId);
 		await updateInitialBuildStatus(input.workspaceId, "cloning");
 		await event(`Preparing ${repo.fullName}.`);
@@ -534,6 +541,15 @@ export async function prepareEnvironmentRepositories(
 				);
 				if (head.exitCode !== 0)
 					throw new Error(`The ${repo.fullName} checkout is missing.`);
+				// The clone is at the branch tip, which may be past the commit this
+				// build resolved: put it on that commit, or record the tip it is at.
+				const built = await pinClonedCheckout(host, clonedAt, repo.commit);
+				if (built !== repo.commit) {
+					await event(
+						`${repo.fullName}: the resolved commit is not in the clone; built at the branch tip.`,
+					);
+					repo = { ...repo, commit: built };
+				}
 			} else {
 				reused = previousCommit
 					? await fastForwardTemplateCheckout(host, {
@@ -1377,6 +1393,33 @@ export function dependencyInputsChanged(
 			(installCommand.length > 0 && installCommand.includes(file))
 		);
 	});
+}
+
+/**
+ * Puts a fresh clone (an EC2 build workspace, fetched in full at the branch
+ * tip) on `commit` when it holds that commit and is elsewhere. Returns the
+ * commit the checkout is at afterwards, which is not `commit` only when the
+ * clone lacks it (a rewritten branch).
+ */
+async function pinClonedCheckout(
+	host: {
+		exec: (
+			command: string,
+			timeoutMs: number,
+		) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+	},
+	directory: string,
+	commit: string,
+) {
+	const git = `git -C ${quote(directory)}`;
+	const head = (await host.exec(`${git} rev-parse HEAD`, 15_000)).stdout.trim();
+	if (head === commit || !/^[0-9a-f]{40,64}$/.test(commit)) return head;
+	const moved = await host.exec(
+		`${git} cat-file -e ${commit}^{commit} && ${git} reset -q --hard ${commit}`,
+		60_000,
+	);
+	if (moved.exitCode !== 0) return head;
+	return (await host.exec(`${git} rev-parse HEAD`, 15_000)).stdout.trim();
 }
 
 /**
