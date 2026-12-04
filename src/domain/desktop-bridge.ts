@@ -183,6 +183,12 @@ export type LocalChatSendInput = {
 	readonly clientTurnId: string;
 	/** The message's id (uuid): its transcript item and the server's idempotency key. */
 	readonly messageId?: string;
+	/**
+	 * The first message of a new chat on this computer (local-first phase 3):
+	 * the project and the folder's path. The app opens the chat's metadata row
+	 * on the server with an opaque folder id, never the path.
+	 */
+	readonly newChat?: { readonly projectId: string; readonly folder: string };
 	/** Files attached to the message: they become files on this computer, never sent to the server. */
 	readonly attachments?: readonly {
 		readonly name: string;

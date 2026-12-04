@@ -1,11 +1,17 @@
 import { Effect } from "effect";
+import { localFirstEnabledFor } from "#/domain/turn-executor";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { readDeviceStartTurn } from "../adapters/api-turns";
 import { withCallerDevice } from "../adapters/caller-device";
+import {
+	openContentFreeChat,
+	registerContentFreeTurn,
+} from "../adapters/content-free-turns";
 import { isCanaryChat } from "../adapters/canary-chat";
 import { withDeviceStart } from "../adapters/device-start-scope";
 import { chatPlacement } from "../adapters/local-devices";
 import { consumeUserAction } from "../adapters/user-action-rate";
+import { workspaceForProject } from "../adapters/workspaces";
 import type { DeviceStartPorts } from "./device-send-start";
 import { saveSecretsPastedInMessage } from "./project-secrets";
 import { sendComposerMessage } from "./queued-user-messages";
@@ -38,11 +44,37 @@ export function liveDeviceStartPorts(
 			};
 		},
 		rate: (userId) => consumeUserAction(userId, "chat-send"),
+		contentFree: {
+			enabled: (userId) => localFirstEnabledFor(userId),
+			openChat: async ({ userId, deviceId, projectId, chatId, folderId }) => {
+				const workspace = await workspaceForProject(userId, projectId);
+				if (!workspace) throw new Error("That project is not available.");
+				await openContentFreeChat({
+					userId,
+					projectId,
+					workspaceId: workspace.id,
+					deviceId,
+					folderId,
+					chatId,
+				});
+			},
+			register: ({ userId, deviceId, request }) =>
+				registerContentFreeTurn({
+					userId,
+					deviceId,
+					chatId: request.chatId,
+					turnId: request.turnId,
+					leaseId: request.leaseId,
+					routeId: request.modelId,
+					messageId: request.messageId,
+					...(request.variant ? { variant: request.variant } : {}),
+				}),
+		},
 		send: async ({ userId, deviceId, projectId, request, start }) => {
 			const text = await saveSecretsPastedInMessage({
 				userId,
 				projectId,
-				text: request.text,
+				text: request.text ?? "",
 			});
 			await withCallerDevice(deviceId, () =>
 				withDeviceStart(start, () =>

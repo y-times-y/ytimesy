@@ -49,21 +49,41 @@ export const TURN_BOX_PATHS = {
 	deviceStart: `${TURN_BOX_API_PREFIX}/device/start`,
 } as const;
 
-export const deviceStartRequest = z.object({
-	chatId: z.uuid(),
-	/** Chosen by the computer; the turn row is created with it (exactly once by this id). */
-	turnId: z.uuid(),
-	/** The turn's lease, chosen with the id so the turn's identity is whole before the server answers. */
-	leaseId: z.uuid(),
-	/** When the computer started the turn (ms): the stored message keeps this start time, so both copies agree. */
-	startedAt: z.number().int().positive(),
-	/** The message's id (the send's idempotency key and its transcript item's id). */
-	messageId: z.uuid(),
-	text: z.string().min(1).max(200_000),
-	/** The local route id (`local:<provider>:<model>`). */
-	modelId: z.string().min(1).max(600),
-	variant: z.string().max(64).optional(),
-});
+export const deviceStartRequest = z
+	.object({
+		chatId: z.uuid(),
+		/** Chosen by the computer; the turn row is created with it (exactly once by this id). */
+		turnId: z.uuid(),
+		/** The turn's lease, chosen with the id so the turn's identity is whole before the server answers. */
+		leaseId: z.uuid(),
+		/** When the computer started the turn (ms): the stored message keeps this start time, so both copies agree. */
+		startedAt: z.number().int().positive(),
+		/** The message's id (the send's idempotency key and its transcript item's id). */
+		messageId: z.uuid(),
+		/** Absent on a content-free registration (`contentFree`): the message stays on the computer. */
+		text: z.string().min(1).max(200_000).optional(),
+		/** The local route id (`local:<provider>:<model>`). */
+		modelId: z.string().min(1).max(600),
+		variant: z.string().max(64).optional(),
+		/**
+		 * Local-first phase 3: the chat's content lives only on the computer. The
+		 * server stores the turn's state and nothing else (no text, no items, no
+		 * messages), and answers `contentHome: "device"` so the computer sends no
+		 * checkpoint, progress or content afterwards.
+		 */
+		contentFree: z.literal(true).optional(),
+		/** A new chat the computer opens with its first message: the server makes a metadata row for it (content-free only). */
+		newChat: z
+			.object({
+				projectId: z.uuid(),
+				/** An opaque folder id (`folder:<hex>`), never a path or a name. */
+				folderId: z.string().regex(/^folder:[0-9a-f]{24}$/),
+			})
+			.optional(),
+	})
+	.refine((request) => request.contentFree === true || Boolean(request.text), {
+		message: "A registration carries the message or says it is content-free.",
+	});
 export type DeviceStartRequest = z.infer<typeof deviceStartRequest>;
 
 /** Why the server did not start the turn: the computer cancels its own and shows the message. */
@@ -73,6 +93,8 @@ export const DEVICE_START_REFUSALS = [
 	"queued",
 	"duplicate",
 	"refused",
+	/** A content-free registration for a chat whose content is stored in the account (it keeps the old send). */
+	"account-chat",
 ] as const;
 export type DeviceStartRefusal = (typeof DEVICE_START_REFUSALS)[number];
 

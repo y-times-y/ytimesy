@@ -97,3 +97,70 @@ describe("the edge's registration of a computer's own send", () => {
 		expect((await post(none, BODY)).status).toBe(404);
 	});
 });
+
+describe("a content-free registration at the edge (local-first phase 3)", () => {
+	const FREE = (() => {
+		const { text: _text, ...rest } = BODY;
+		return { ...rest, contentFree: true, modelId: "local/codex/gpt-5" };
+	})();
+	const send = (
+		edge: Awaited<ReturnType<typeof fakeEdge>>,
+		grant: string,
+		path: string,
+		body: unknown,
+	) =>
+		edge.fetchEdge(
+			new Request(`https://edge.test${path}`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${grant}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify(body),
+			}),
+		);
+
+	it("answers contentHome and accepts state-only writes (no items) for that turn", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const answer = (await (await post(edge, FREE)).json()) as {
+			ok: boolean;
+			grant: string;
+			contentHome?: string;
+		};
+		expect(answer).toMatchObject({ ok: true, contentHome: "device" });
+		const empty = { from: "-", items: [] };
+		expect(
+			(
+				await send(edge, answer.grant, TURN_BOX_PATHS.checkpoint, {
+					...empty,
+					messages: [],
+				})
+			).status,
+		).toBe(200);
+		expect(
+			(await send(edge, answer.grant, TURN_BOX_PATHS.progress, empty)).status,
+		).toBe(200);
+		expect(
+			(
+				await send(edge, answer.grant, TURN_BOX_PATHS.finalize, {
+					...empty,
+					state: "completed",
+				})
+			).status,
+		).toBe(200);
+		expect(edge.state.written.every((write) => write.items === 0)).toBe(true);
+	});
+
+	it("an ordinary turn still refuses a write that carries no items", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const answer = (await (await post(edge, BODY)).json()) as { grant: string };
+		expect(
+			(
+				await send(edge, answer.grant, TURN_BOX_PATHS.progress, {
+					from: "-",
+					items: [],
+				})
+			).status,
+		).toBe(400);
+	});
+});

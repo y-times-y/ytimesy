@@ -77,6 +77,8 @@ export type DeviceRunnerOptions = {
 	readonly logins: DeviceModelLogins;
 	/** Only folders the user picked in this app may be worked in. */
 	readonly allowed: (folder: string) => boolean;
+	/** Turns a folder id the server holds (`folder:...`) into this computer's path; null: not one of ours. */
+	readonly resolveFolder?: (folder: string) => string | null;
 	/**
 	 * Folders where the user turned the default-branch push guard off in the
 	 * app. Everything else keeps the guard; the edge's word counts for nothing.
@@ -225,6 +227,7 @@ export async function runDeviceTurn(
 		| "local"
 		| "logins"
 		| "allowed"
+		| "resolveFolder"
 		| "allowDefaultPush"
 		| "fetch"
 		| "env"
@@ -236,6 +239,7 @@ export async function runDeviceTurn(
 ) {
 	// With the local store on, the turn runs on a session that also writes
 	// there (it forwards everything to the server session unchanged).
+	claimed.folderResolver = options.resolveFolder ?? null;
 	const session = options.local?.session(claimed) ?? claimed;
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
 	if (
@@ -591,6 +595,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							userId: ownSend.userId,
 							lastRoute: ownSend.lastRoute,
 							portCache: ownSend.portCache,
+							...(ownSend.contentFree
+								? { contentFree: ownSend.contentFree }
+								: {}),
 							run: async (session) => {
 								running++;
 								report();
@@ -644,7 +651,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const timers = [
 		...(localQueue
 			? [
-					setInterval(() => void localQueue.pump().catch(() => undefined), 2_000),
+					setInterval(
+						() => void localQueue.pump().catch(() => undefined),
+						2_000,
+					),
 					setInterval(resumeSends, 15_000),
 				]
 			: []),
@@ -679,7 +689,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					// Behind a running turn (or waiting messages) it is queued here, in order.
 					return localQueue.submit(request);
 				}
-			: undefined,		/** Claims at once (a send from this app), instead of at the next poll. */
+			: undefined /** Claims at once (a send from this app), instead of at the next poll. */,
 		wake: () => {
 			lastWakeAt = Date.now();
 			dispatcher.wake();

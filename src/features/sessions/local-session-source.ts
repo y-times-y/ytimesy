@@ -391,6 +391,8 @@ export function createLocalSessionSource(options: {
 			messageId: string;
 			variant?: string | undefined;
 			attachments?: LocalChatSendInput["attachments"];
+			/** The first message of a new chat on this computer (local-first phase 3). */
+			newChat?: LocalChatSendInput["newChat"];
 		}): Promise<
 			{ readonly view: PublicCodexSession } | { readonly declined: string }
 		> {
@@ -398,11 +400,12 @@ export function createLocalSessionSource(options: {
 			// The route id of a chat on a computer is `local/<provider>/<model>`.
 			if (!parseLocalRouteId(input.modelId))
 				return { declined: "not-a-local-route" };
-			if (!(await reads(input.chatId)))
+			if (!input.newChat && !(await reads(input.chatId)))
 				return { declined: await whyNotRead(input.chatId) };
 			try {
 				const answer = await bridge.send({
 					chatId: input.chatId,
+					...(input.newChat ? { newChat: input.newChat } : {}),
 					text: input.text,
 					modelId: input.modelId,
 					...(input.variant ? { variant: input.variant } : {}),

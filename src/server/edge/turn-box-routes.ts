@@ -381,6 +381,7 @@ export async function routeTurnBoxEdge(
 					grant,
 					grantExpiresAt: verified?.expiresAt ?? now(),
 					messageCount: outcome.messageCount,
+					...(outcome.contentHome ? { contentHome: outcome.contentHome } : {}),
 				});
 			}
 			// Single use, like a box's claim.
@@ -922,9 +923,13 @@ export async function routeTurnBoxEdge(
 			data.from === turn.items_from &&
 			data.items[0]?.id === data.from;
 		try {
+			// A chat whose content stays on its computer (local-first phase 3): its
+			// writes are state only; a body that carries items is read for its shape
+			// and never stored (the ops write the lease and the state).
+			const contentFree = turn.content_home === "device";
 			if (path === TURN_BOX_PATHS.checkpoint) {
 				const input = checkpointRequest.safeParse(body);
-				if (!input.success || !ownItems(input.data))
+				if (!input.success || (!contentFree && !ownItems(input.data)))
 					return refuse("bad-request", 400);
 				await deps.ops.checkpoint(turn, input.data);
 				// A checkpoint is proof of life: it renews the lease too (one more
@@ -935,13 +940,13 @@ export async function routeTurnBoxEdge(
 			}
 			if (path === TURN_BOX_PATHS.progress) {
 				const input = progressRequest.safeParse(body);
-				if (!input.success || !ownItems(input.data))
+				if (!input.success || (!contentFree && !ownItems(input.data)))
 					return refuse("bad-request", 400);
 				await deps.ops.progress(turn, input.data.items);
 				return json({ ok: true });
 			}
 			const input = finalizeRequest.safeParse(body);
-			if (!input.success || !ownItems(input.data))
+			if (!input.success || (!contentFree && !ownItems(input.data)))
 				return refuse("bad-request", 400);
 			const state = await deps.ops.finalize(turn, input.data);
 			if (state !== null) await releaseTurnBoxVmIdentity(deps.vm, turn);
