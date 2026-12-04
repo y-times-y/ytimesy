@@ -150,6 +150,18 @@ export async function decideNewMachinePlacement(input: {
 	});
 }
 
+/**
+ * Where a project's setup build runs: EC2 when a new chat of this user would
+ * be placed there (same rule, same budget and health reads), else Freestyle as
+ * before. A queued answer is Freestyle too: builds never wait on placement.
+ */
+export async function decideEnvironmentBuildProvider(
+	input: Parameters<typeof decideNewMachinePlacement>[0],
+): Promise<"ec2" | "freestyle"> {
+	const placement = await decideNewMachinePlacement(input);
+	return placement.provider === "ec2" ? "ec2" : "freestyle";
+}
+
 export type NewSessionMachine = {
 	readonly id: string;
 	readonly userId: string;

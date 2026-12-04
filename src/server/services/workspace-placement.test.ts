@@ -8,6 +8,7 @@ import {
 	WORKSPACES_BUSY_MESSAGE,
 } from "../adapters/freestyle/storage-guard";
 import {
+	decideEnvironmentBuildProvider,
 	decideNewMachinePlacement,
 	ec2CheckoutOf,
 	type PlacementReads,
@@ -523,5 +524,42 @@ describe("placeNewSessionMachine", () => {
 			await placeNewSessionMachine(session, { ...run.value, template });
 			expect(template).not.toHaveBeenCalled();
 		});
+	});
+});
+
+describe("decideEnvironmentBuildProvider", () => {
+	const choose = (
+		overrides: Partial<PlacementReads> = {},
+		ec2: Partial<typeof ec2On> = {},
+	) =>
+		decideEnvironmentBuildProvider({
+			userId: "user",
+			ec2: { ...ec2On, ...ec2 },
+			reads: reads(overrides),
+			now: NOW,
+		});
+
+	it("builds on EC2 where a chat would be placed there, else on Freestyle", async () => {
+		expect(await choose({}, { preferred: true })).toBe("ec2");
+		expect(await choose()).toBe("freestyle");
+		expect(await choose({}, { enabled: false, preferred: true })).toBe(
+			"freestyle",
+		);
+		expect(
+			await choose({ ec2HostHealth: async () => [] }, { preferred: true }),
+		).toBe("freestyle");
+	});
+
+	it("never queues a build: a busy platform still builds on Freestyle as before", async () => {
+		expect(
+			await choose({
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 39,
+					runningByUser: {},
+				}),
+				ec2HostHealth: async () => [],
+			}),
+		).toBe("freestyle");
 	});
 });
