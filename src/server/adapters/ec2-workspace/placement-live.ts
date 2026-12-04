@@ -9,6 +9,7 @@ import {
 	type PlacementReads,
 	placeNewSessionMachine,
 } from "#/server/services/workspace-placement";
+import { startAfterResponse } from "../after-response";
 import { saveAgentSessionEc2Machine } from "../agent-sessions";
 import { database } from "../database";
 import {
@@ -35,6 +36,7 @@ type PlacementSettings = {
 	readonly YTIMESY_EC2_DAILY_BUDGET_USD?: string;
 	readonly YTIMESY_USER_RUNNING_CEILING?: string;
 	readonly YTIMESY_EC2_FIRST?: string;
+	readonly YTIMESY_EC2_BUILDS?: string;
 };
 
 const DEFAULT_HOST_HOURLY_USD = WORKSPACE_OVERFLOW.ec2HostHourlyUsd;
@@ -81,6 +83,32 @@ export async function ec2TemplateOfProject(userId: string, projectId: string) {
 		[userId, projectId],
 	);
 	return result.rows[0]?.ec2_template ?? null;
+}
+
+/**
+ * Rebuilds a project's template (an old one still serves chats meanwhile).
+ * At most one rebuild per workspace every 6 hours, and only where setup
+ * builds run on EC2 (YTIMESY_EC2_BUILDS), so a Freestyle build is not wasted.
+ */
+export async function refreshStaleTemplate(
+	userId: string,
+	projectId: string,
+	env: { readonly YTIMESY_EC2_BUILDS?: string } = process.env,
+) {
+	if (!["1", "true"].includes((env.YTIMESY_EC2_BUILDS ?? "").trim())) return;
+	const result = await database().query<{ id: string }>(
+		`/* refreshStaleTemplate */ select w.id from workspace w
+		 where w.user_id=$1 and w.project_id=$2 and w.status='ready'
+		 and not exists (select 1 from environment_build b
+		   where b.workspace_id=w.id and b.created_at > now() - interval '6 hours')`,
+		[userId, projectId],
+	);
+	const workspaceId = result.rows[0]?.id;
+	if (!workspaceId) return;
+	const workspaces = await import("#/server/services/workspaces");
+	await Effect.runPromise(
+		workspaces.rebuildProjectWorkspace(userId, workspaceId),
+	);
 }
 
 let placementClient: { key: string; client: Ec2WorkspaceMachines } | undefined;
@@ -153,6 +181,14 @@ export function ec2SessionMachinePlacement(
 			ec2,
 			template: ({ userId, projectId }) =>
 				ec2TemplateOfProject(userId, projectId),
+			refreshTemplate: async ({ userId, projectId }) => {
+				if (
+					!startAfterResponse(() =>
+						refreshStaleTemplate(userId, projectId, env),
+					)
+				)
+					await refreshStaleTemplate(userId, projectId, env);
+			},
 			checkout: async ({ userId, projectId, id }) => {
 				const checkout = await Effect.runPromise(
 					loadTenantProjectCheckout({ userId, projectId, sessionId: id }),

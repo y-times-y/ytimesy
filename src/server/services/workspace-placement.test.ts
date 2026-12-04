@@ -518,6 +518,61 @@ describe("placeNewSessionMachine", () => {
 			warn.mockRestore();
 		});
 
+		it("starts from an old template and asks for a refresh, never failing the chat", async () => {
+			const old = ec2TemplateName("project", new Date("2026-11-01T00:00:00Z"));
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			const refresh = vi.fn(async () => {
+				throw new Error("queue down");
+			});
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			expect(
+				await placeNewSessionMachine(session, {
+					...run.value,
+					template: async () => old,
+					refreshTemplate: refresh,
+					now: () => new Date("2026-12-03T00:00:00Z"),
+				}),
+			).not.toBeNull();
+			expect(run.created[0]).toMatchObject({ template: old });
+			expect(refresh).toHaveBeenCalledTimes(1);
+			warn.mockRestore();
+		});
+
+		it("asks for no refresh while the template is fresh", async () => {
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			const refresh = vi.fn(async () => {});
+			await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => mine,
+				refreshTemplate: refresh,
+				now: () => new Date("2026-12-04T00:00:00Z"),
+			});
+			expect(refresh).not.toHaveBeenCalled();
+		});
+
+		it("retries on the base image with a normal checkout when the template cannot start", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const requests: Array<Record<string, unknown>> = [];
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			const placed = await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => mine,
+				ec2: {
+					createWorkspace: async (request) => {
+						requests.push(request);
+						if (request.template) throw new Error("No such image");
+						return WorkspaceId(request.id);
+					},
+				},
+			});
+			expect(placed).not.toBeNull();
+			expect(requests).toHaveLength(2);
+			expect(requests[0]).toHaveProperty("template", mine);
+			expect(requests[1]).not.toHaveProperty("template");
+			expect(requests[1]).toHaveProperty("checkout");
+			warn.mockRestore();
+		});
+
 		it("does not look up a template for a chat that stays on Freestyle", async () => {
 			const run = deps({ provider: "freestyle", reason: "ec2-off" });
 			const template = vi.fn(async () => mine);
