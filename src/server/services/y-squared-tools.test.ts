@@ -7,7 +7,8 @@ import { ySquaredTools } from "./y-squared-tools";
 
 // Which chats are local for privacy: a test sets `local.ids`.
 const local = vi.hoisted(() => ({ ids: new Set<string>() }));
-vi.mock("../adapters/local-devices", () => ({
+vi.mock("../adapters/local-devices", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../adapters/local-devices")>()),
 	localChatIds: async (_user: string, ids: readonly string[]) =>
 		new Set(ids.filter((id) => local.ids.has(id))),
 }));

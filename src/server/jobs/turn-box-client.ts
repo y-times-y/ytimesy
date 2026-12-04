@@ -2,12 +2,12 @@ import { gzipSync } from "node:zlib";
 import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
-import { LatestCoalescer } from "#/domain/latest-coalescer";
 import {
+	DEVICE_HUB_KEY_PATH,
 	DEVICE_INBOX_ACK_PATH,
 	DEVICE_INBOX_PATH,
-	DEVICE_HUB_KEY_PATH,
 } from "#/domain/device-hub-protocol";
+import { LatestCoalescer } from "#/domain/latest-coalescer";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import type { TurnFailoverColumn } from "#/domain/model-failover";
 import type { SessionItem } from "#/domain/session-item";
@@ -1163,8 +1163,14 @@ export class TurnBoxTurnSession {
 			throw new TurnPortUnavailable(op);
 		}
 		if (response.status === 403) {
-			await response.body?.cancel().catch(() => undefined);
-			throw new TurnBoxPortForbidden(op);
+			// The edge names the check that refused (an op name, never a value).
+			const body = (await response.json().catch(() => null)) as {
+				check?: unknown;
+			} | null;
+			throw new TurnBoxPortForbidden(
+				op,
+				typeof body?.check === "string" ? body.check.slice(0, 120) : undefined,
+			);
 		}
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => undefined);

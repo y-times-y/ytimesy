@@ -51,6 +51,21 @@ const record = (value: unknown, op: string) => {
 	return value as Record<string, unknown>;
 };
 
+/** Stands in for the cloud machines where there are none: using one says so. */
+const NO_CLOUD_MACHINES = new Proxy(
+	{},
+	{
+		get: (_target, property) =>
+			property === "then"
+				? undefined
+				: () => {
+						throw new Error(
+							`A thread on a computer has no cloud machine (${String(property)}).`,
+						);
+					},
+	},
+) as WorkspaceMachines;
+
 export async function ySquaredPort(
 	turn: ApiTurn,
 	dep: YSquaredPortDep,
@@ -123,8 +138,11 @@ export async function ySquaredPort(
 		return chat;
 	};
 	const machines = () => {
-		if (!deps.machines) throw new TurnBoxPortForbidden(`y2:${dep}:machines`);
-		return deps.machines();
+		if (deps.machines) return deps.machines();
+		// A computer's Y² sends to threads on its computer, which touch no cloud
+		// machine: an edge without any (the development one) still serves it.
+		if (computer) return NO_CLOUD_MACHINES;
+		throw new TurnBoxPortForbidden(`y2:${dep}:machines`);
 	};
 	// A computer's Y² has its own crew, keyed by its chat id; the cloud Y²'s is the project's.
 	const crew = () => run.crew(computer ? self.id : project);
