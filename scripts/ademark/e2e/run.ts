@@ -19,7 +19,8 @@ const pid = execFileSync(
 const command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
 	encoding: "utf8",
 });
-if (!/ytimesy|Electron|Google Chrome/.test(command)) throw new Error("not our app");
+if (!/ytimesy|Electron|Google Chrome/.test(command))
+	throw new Error("not our app");
 const list = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as {
 	type: string;
 	url: string;
@@ -29,7 +30,9 @@ const pages = list.filter(
 	(x) => x.type === "page" && !x.url.startsWith("devtools"),
 );
 const t =
-	pages.find((x) => x.url.startsWith(process.env.APP_ORIGIN ?? "http://127.0.0.1:8")) ?? pages[0];
+	pages.find((x) =>
+		x.url.startsWith(process.env.APP_ORIGIN ?? "http://127.0.0.1:8"),
+	) ?? pages[0];
 if (!t) throw new Error(`no page: ${JSON.stringify(list.map((x) => x.url))}`);
 const c = await Cdp.connect(t.webSocketDebuggerUrl);
 const expr = rest.join(" ");
