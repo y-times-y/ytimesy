@@ -16,14 +16,29 @@ For the session that holds the production project secrets (`PRODUCTION_ENV_FILE`
 
 ## Migrations (production: the OWNER runs them himself in his own terminal; the production session is not allowed to)
 
-Production's pending list at the time of writing (dry run read-only): `20261121200000_local_devices.sql`, `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, `20261202120000_y_squared_per_computer.sql`, `20261202130000_local_device_remote_starts.sql`, `20261203020000_local_first_hub.sql` and `20261203030000_content_home.sql` (adds `content_home` and triggers that refuse content writes for a device chat; additive, inert while `YTIMESY_LOCAL_FIRST` is unset; apply with the others). The first (inbox table, `local_device.public_key`, `remote_reads`, `hub_connected`: additive), plus any later files that land with the branch (check with a dry run).
-
 ```sh
-MIGRATION_DATABASE_URL=<production url> pnpm db:migrate                       # dry run
-MIGRATION_DATABASE_URL=<production url> pnpm db:migrate --apply --only <file> # one at a time
+MIGRATION_DATABASE_URL=<production url> pnpm db:migrate                       # dry run: lists "not recorded"
+MIGRATION_DATABASE_URL=<production url> pnpm db:migrate --apply --only <file> # one file at a time, in the order below
 ```
 
-Apply the first three and `...130000` early (additive). Apply `20261202120000_y_squared_per_computer.sql` IMMEDIATELY BEFORE the deploy: it drops the old one-Y²-per-project index that the live Worker's `ensureYSquaredChat` names in its `on conflict` clause, so creating a project's first Y² fails until the new code is up (projects that already have a Y² are unaffected).
+`db:migrate` runs each file in its own transaction. A file whose first line is `-- migrate:no-transaction` runs outside one, statement by statement (only `20261121200200_local_devices_queue_index.sql`, because `CREATE INDEX CONCURRENTLY` cannot run in a transaction). Every transactional file starts with `set local lock_timeout = '5s'` and a `statement_timeout`: if a table is busy the file fails and rolls back whole; nothing changed, just run it again.
+
+Production's pending list (dry run, read-only), with what each file locks:
+
+| # | When | File | Locks to expect |
+|---|------|------|-----------------|
+| 1 | Early, days before | `20261121200000_local_devices.sql` | Metadata only: new `local_device` table, new `agent_session`/`api_turn` columns (constant default, no scan), checks added NOT VALID. Brief ACCESS EXCLUSIVE on `agent_session` and `api_turn` (milliseconds, 5 s cap). |
+| 2 | Early | `20261121200100_local_devices_validate.sql` | VALIDATE of the three checks: scans `agent_session` and `api_turn` under SHARE UPDATE EXCLUSIVE. Reads and writes continue; only other DDL and vacuum wait. |
+| 3 | Early | `20261121200200_local_devices_queue_index.sql` | `CREATE INDEX CONCURRENTLY` on `api_turn`: no write block. Re-run is safe (it drops a leftover INVALID index first). Check `select indexrelid::regclass from pg_index where not indisvalid` is empty after. |
+| 4 | Early | `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, then `20261201090100_chat_device_adopt_branch_validate.sql` | One `agent_session` column (metadata only), then a VALIDATE (SHARE UPDATE EXCLUSIVE). |
+| 5 | Early | `20261202130000_local_device_remote_starts.sql`, `20261203020000_local_first_hub.sql` | `local_device` (new, tiny) and a new table. Existing paired computers get remote_starts off. |
+| 6 | Before the Worker deploy (days ok) | `20261203030000_content_home.sql`, then `20261203030100_content_home_validate.sql` | MUST be applied before the new code: `api-turns.ts` selects `content_home` on every turn, so the old schema would fail every turn. Metadata-only columns, then the triggers (brief ACCESS EXCLUSIVE on six hot tables to attach them, 5 s cap), then a non-blocking VALIDATE. Inert while `YTIMESY_LOCAL_FIRST` is unset. Trigger cost: see below. |
+| 7 | IMMEDIATELY before the deploy | `20261202120000_y_squared_per_computer.sql` | Drops the old one-Y²-per-project index and builds the two new unique indexes in one transaction on `agent_session` (a table of chats; a scan of its partial predicate, well under a second). Until the new code is live the old Worker's `ensureYSquaredChat` (`on conflict (user_id, project_id) where chat_role='y2' ...`) fails when a project has no Y² yet (projects with a Y² are unaffected). |
+
+Order rule: files 1 to 6 are additive and backward compatible with the live Worker; apply them in this order and check the dry run lists nothing else you did not expect. File 7 goes last, then deploy at once. Apply 6 before 7 (file names sort the other way). Re-running a main file re-adds its checks NOT VALID, so run its `_validate` file again after. All are safe to re-run after a failure (`if not exists` / `drop ... if exists`), except that a `no-transaction` file stops at the failing statement and stays unrecorded until it succeeds.
+
+Content-home triggers (file 6): the triggers run for every user's writes, flag on or off, so they are built to cost almost nothing. `agent_session` and `api_turn` use a row trigger with `WHEN (new.content_home = 'device')`, so account chats never call the function. `agent_session_item`, `agent_task_command_receipt`, `agent_peer_inbox` and `api_turn_message` use statement triggers with a transition table: one indexed join to the chat row per statement instead of a plpgsql call plus lookup per row. Measured on the rehearsal Postgres (17), 100k tiny rows, median of 3: item insert 128 ms with no triggers, 710 ms with the first version, 138 ms now (+8%); item update 285 / 950 / 330 ms; turn and chat insert and update: no measurable difference now (the first version cost +35%). Real rows are larger, so the relative cost is smaller.
+
 
 ## Production now serves ytimesy.com from the AWS origin (2026-12-03, from the production session)
 
