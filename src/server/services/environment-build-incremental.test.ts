@@ -199,3 +199,78 @@ it("reuses dependencies when the saved setup is the template's", async () => {
 	);
 	expect(install).not.toHaveBeenCalled();
 });
+
+/** An EC2 build workspace: cloned when made, at the branch tip (`tip`). */
+function clonedRuntime(tip: string, hasCommit: boolean) {
+	const commands: string[] = [];
+	let head = tip;
+	const exec = vi.fn(async (_vm: string, argv: string[]) => {
+		const command = argv.at(-1) ?? "";
+		commands.push(command);
+		const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
+		if (command.includes("cat-file -e"))
+			return hasCommit ? ok() : { exitCode: 1, stdout: "", stderr: "" };
+		if (command.includes("reset -q --hard")) {
+			head = to;
+			return ok();
+		}
+		if (command.includes("rev-parse")) return ok(head);
+		if (command.startsWith("ls -1")) return ok("README.md");
+		if (command.startsWith("printf")) return ok("/home/ubuntu");
+		return ok();
+	});
+	return {
+		commands,
+		runtime: {
+			exec,
+			writeTextFile: async () => {},
+		} as unknown as WorkspaceRuntime,
+	};
+}
+
+const fresh = { ...input, incremental: null };
+
+it("puts an EC2 build's checkout on the resolved commit when the branch moved on", async () => {
+	const vm = clonedRuntime("d".repeat(40), true);
+	const [repo] = await prepareEnvironmentRepositories(
+		fresh,
+		"vm",
+		vm.runtime,
+		undefined,
+		"/home/ubuntu/web",
+	);
+	expect(
+		vm.commands.some((command) => command.includes(`reset -q --hard ${to}`)),
+	).toBe(true);
+	expect(repo?.commit).toBe(to);
+});
+
+it("leaves an EC2 build at the branch tip, and records it, when the resolved commit is not in the clone", async () => {
+	const tip = "d".repeat(40);
+	const vm = clonedRuntime(tip, false);
+	const [repo] = await prepareEnvironmentRepositories(
+		fresh,
+		"vm",
+		vm.runtime,
+		undefined,
+		"/home/ubuntu/web",
+	);
+	expect(vm.commands.some((command) => command.includes("reset -q"))).toBe(
+		false,
+	);
+	expect(repo?.commit).toBe(tip);
+});
+
+it("does not touch an EC2 checkout already at the resolved commit", async () => {
+	const vm = clonedRuntime(to, true);
+	await prepareEnvironmentRepositories(
+		fresh,
+		"vm",
+		vm.runtime,
+		undefined,
+		"/home/ubuntu/web",
+	);
+	expect(vm.commands.some((command) => command.includes("reset -q"))).toBe(
+		false,
+	);
+});
