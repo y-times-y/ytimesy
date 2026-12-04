@@ -250,6 +250,15 @@ export type Ec2WorkspaceMachines = WorkspaceMachines &
 		readonly removeTemplate: (name: string) => Promise<{ removedOn: string[] }>;
 	};
 
+/** What a command that ran out of time on an EC2 host tells its reader. */
+function timedOutNote(limitMs: number, requestedMs: number | undefined) {
+	const seconds = Math.round(limitMs / 1000);
+	const capped = (requestedMs ?? 0) >= MAX_EXEC_MS;
+	return capped
+		? `[The command was stopped after ${seconds} s: an EC2 workspace ends any one command at ${MAX_EXEC_MS / 1000} s and cannot resume it. Split it into shorter commands, or start it in the background (nohup ... &) and poll its log.]`
+		: `[The command was stopped after ${seconds} s, its time limit. Run it again with a longer limit, or start it in the background and poll its log.]`;
+}
+
 export function createEc2WorkspaceMachines(
 	config: Ec2WorkspaceHostConfig,
 ): Ec2WorkspaceMachines {
@@ -635,11 +644,15 @@ export function createEc2WorkspaceMachines(
 			{ command, timeoutMs: limit, ...(env ? { env } : {}) },
 			limit + 30_000,
 		);
+		const notes = [
+			output.truncated ? "[output truncated at 8 MiB per stream]" : null,
+			output.timedOut ? timedOutNote(limit, timeoutMs) : null,
+		].filter(Boolean);
 		return {
 			exitCode: output.exitCode ?? (output.timedOut ? TIMED_OUT_EXIT : 1),
 			stdout: output.stdout,
-			stderr: output.truncated
-				? `${output.stderr}\n[output truncated at 8 MiB per stream]`
+			stderr: notes.length
+				? `${output.stderr}\n${notes.join("\n")}`
 				: output.stderr,
 		};
 	}

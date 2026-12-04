@@ -3,6 +3,8 @@ import {
 	ec2TemplateFromSnapshotId,
 	ec2TemplateName,
 	ec2TemplateSnapshotId,
+	freestyleSnapshotId,
+	isEc2TemplateRef,
 	isEc2TemplateOfProject,
 	TEMPLATE_STALE_AFTER_MS,
 	templateIsStale,
@@ -68,5 +70,23 @@ describe("templateIsStale", () => {
 			),
 		).toBe(true);
 		expect(templateIsStale(null, now)).toBe(true);
+	});
+});
+
+describe("isEc2TemplateRef", () => {
+	it("is true only for an id a build recorded for an EC2 template", () => {
+		expect(isEc2TemplateRef(ec2TemplateSnapshotId("pabc-1234"))).toBe(true);
+		expect(isEc2TemplateRef("snap-1")).toBe(false);
+		expect(isEc2TemplateRef("")).toBe(false);
+		expect(isEc2TemplateRef(null)).toBe(false);
+		expect(isEc2TemplateRef(undefined)).toBe(false);
+	});
+});
+
+describe("freestyleSnapshotId", () => {
+	it("keeps a Freestyle snapshot id and drops an EC2 template ref", () => {
+		expect(freestyleSnapshotId("snap-1")).toBe("snap-1");
+		expect(freestyleSnapshotId(ec2TemplateSnapshotId("pabc-1234"))).toBeNull();
+		expect(freestyleSnapshotId(null)).toBeNull();
 	});
 });
