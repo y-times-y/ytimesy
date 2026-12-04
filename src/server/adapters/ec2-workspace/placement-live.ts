@@ -73,6 +73,16 @@ async function ec2SlotHoursToday() {
 	return Number(result.rows[0]?.hours ?? 0);
 }
 
+/** The user's own project's template name; only this user's workspace row for this project is read. */
+export async function ec2TemplateOfProject(userId: string, projectId: string) {
+	const result = await database().query<{ ec2_template: string | null }>(
+		`/* ec2TemplateOfProject */ select ec2_template from workspace
+		 where user_id=$1 and project_id=$2 and status='ready'`,
+		[userId, projectId],
+	);
+	return result.rows[0]?.ec2_template ?? null;
+}
+
 let placementClient: { key: string; client: Ec2WorkspaceMachines } | undefined;
 /** One client per isolate and configuration, so its 10 s health cache is shared. */
 export function placementEc2Client(config: {
@@ -133,6 +143,8 @@ export function ec2SessionMachinePlacement(
 					reads,
 				}),
 			ec2,
+			template: ({ userId, projectId }) =>
+				ec2TemplateOfProject(userId, projectId),
 			checkout: async ({ userId, projectId, id }) => {
 				const checkout = await Effect.runPromise(
 					loadTenantProjectCheckout({ userId, projectId, sessionId: id }),

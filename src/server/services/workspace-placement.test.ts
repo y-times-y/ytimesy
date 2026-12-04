@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ec2TemplateName } from "#/domain/ec2-template";
 import { WorkspaceId } from "#/domain/ids";
 import type { Placement } from "#/domain/workspace-placement";
 import {
@@ -474,5 +475,53 @@ describe("placeNewSessionMachine", () => {
 		).toBeNull();
 		expect(run.created).toEqual([]);
 		warn.mockRestore();
+	});
+
+	describe("project templates", () => {
+		const mine = ec2TemplateName("project", new Date("2026-12-03T10:00:00Z"));
+		const theirs = ec2TemplateName("other", new Date("2026-12-03T10:00:00Z"));
+
+		it("starts from the project's template when one exists", async () => {
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => mine,
+			});
+			expect(run.created[0]).toMatchObject({ template: mine });
+		});
+
+		it("asks for no template when none exists or the lookup fails", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			for (const template of [
+				async () => null,
+				async () => {
+					throw new Error("database down");
+				},
+			]) {
+				const run = deps({ provider: "ec2", reason: "owner-trial" });
+				await placeNewSessionMachine(session, { ...run.value, template });
+				expect(run.created[0]).not.toHaveProperty("template");
+				expect(run.saved).toHaveLength(1);
+			}
+			warn.mockRestore();
+		});
+
+		it("never asks for a template that belongs to another project", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => theirs,
+			});
+			expect(run.created[0]).not.toHaveProperty("template");
+			warn.mockRestore();
+		});
+
+		it("does not look up a template for a chat that stays on Freestyle", async () => {
+			const run = deps({ provider: "freestyle", reason: "ec2-off" });
+			const template = vi.fn(async () => mine);
+			await placeNewSessionMachine(session, { ...run.value, template });
+			expect(template).not.toHaveBeenCalled();
+		});
 	});
 });
