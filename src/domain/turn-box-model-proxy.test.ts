@@ -129,6 +129,31 @@ describe("turn box model proxy", () => {
 		expect(TURN_BOX_MODEL_ORIGINS.size).toBe(4);
 	});
 
+	it("reaches one extra origin only when the authorization carries exactly that permitted origin", async () => {
+		const fake = "https://fake.example.workers.dev";
+		const allowed = await setup(
+			ok({
+				provider: "anthropic",
+				baseUrl: `${fake}/v1`,
+				permittedOrigin: fake,
+			}),
+		);
+		expect((await allowed.run()).status).not.toBe(403);
+		expect(allowed.upstream).toHaveBeenCalled();
+		// The same host without the permission, or with a different permitted origin, is refused.
+		for (const over of [
+			{ baseUrl: `${fake}/v1` },
+			{ baseUrl: `${fake}/v1`, permittedOrigin: "https://other.example" },
+			{ baseUrl: "https://evil.example/v1", permittedOrigin: fake },
+		]) {
+			const { run, upstream } = await setup(
+				ok({ provider: "anthropic", ...over }),
+			);
+			expect((await run()).status).toBe(403);
+			expect(upstream).not.toHaveBeenCalled();
+		}
+	});
+
 	it("refuses non-API-key connections and refused authorizations", async () => {
 		for (const kind of ["subscription", "codex", "claude"]) {
 			const { run, upstream } = await setup(ok({ connectionKind: kind }));
