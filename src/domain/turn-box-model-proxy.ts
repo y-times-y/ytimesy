@@ -282,6 +282,8 @@ export async function proxyTurnBoxModel(
 		log("Turn box model proxy refused an upstream redirect.", {});
 		return new Response(null, { status: 502 });
 	}
+	if (response.status >= 400)
+		await logUpstreamError(response, authorization, log);
 	const forwarded = new Headers({ "cache-control": "no-store" });
 	for (const [name, value] of response.headers) {
 		const lower = name.toLowerCase();
@@ -406,5 +408,33 @@ async function proxySubscription(
 	return new Response(response.body, {
 		status: response.status,
 		headers: forwarded,
+	});
+}
+
+/**
+ * An upstream 4xx or 5xx says what answered (status, server, ray id, a short
+ * body head) so a refusal from a CDN is told apart from the provider's own
+ * error. The body head never carries the key. The box still gets the full body.
+ */
+async function logUpstreamError(
+	response: Response,
+	authorization: { readonly provider: ModelProvider; readonly apiKey: string },
+	log: (message: string, detail: Record<string, unknown>) => void,
+) {
+	let bodyHead = "";
+	try {
+		bodyHead = (await response.clone().text())
+			.slice(0, 160)
+			.split(authorization.apiKey)
+			.join("[redacted]");
+	} catch {
+		// The body is optional detail.
+	}
+	log("Turn box model proxy upstream error.", {
+		provider: authorization.provider,
+		status: response.status,
+		server: response.headers.get("server"),
+		cfRay: response.headers.get("cf-ray"),
+		bodyHead,
 	});
 }
