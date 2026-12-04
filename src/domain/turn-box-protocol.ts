@@ -569,6 +569,12 @@ export const boxPortArgs = {
 	 */
 	devicePlacement: z.object({}),
 	/**
+	 * The signed-in user's connected GitHub identity, name and email only (never
+	 * a token), for the author of the commits a computer makes in its chat's
+	 * worktree. Null when GitHub did not identify them. Device turns only.
+	 */
+	deviceCommitAuthor: z.object({}),
+	/**
 	 * The computer made the worktree of a chat that came from the cloud
 	 * (adoptCloudBranch): the edge stops telling it to fetch the branch.
 	 */

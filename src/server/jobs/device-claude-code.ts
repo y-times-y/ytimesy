@@ -24,6 +24,7 @@ import {
 	ensureChatWorktree,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
+	portCommitAuthor,
 } from "./device-workspace";
 import {
 	type LocalBrowserMcp,
@@ -290,6 +291,7 @@ export async function runClaudeCodeOnComputer(
 			confirmed: await lastMessageConfirmsGitSetup({
 				history: async () => ({ messages }),
 			}),
+			commitAuthor: portCommitAuthor(session),
 		});
 		workingDirectory = worktree.directory;
 		const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
@@ -466,7 +468,7 @@ export async function runClaudeCodeOnComputer(
 	// turn. Y² has no worktree: it changes nothing.
 	const tree = worktree;
 	const committed = tree
-		? await localTurnCommit(baseEnv)(
+		? await localTurnCommit(baseEnv, portCommitAuthor(session))(
 				{
 					machines: localWorkspaceMachines({ env: baseEnv }),
 					vm: localWorkspaceId(tree.directory),

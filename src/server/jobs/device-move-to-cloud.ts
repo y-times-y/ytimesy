@@ -23,6 +23,7 @@ import {
 	folderRepository,
 	git,
 	localTurnCommit,
+	portCommitAuthor,
 	remoteForRepository,
 } from "./device-workspace";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -323,7 +324,7 @@ export function deviceMoveToCloud(input: {
 			copyWithoutFollowing(from, to);
 			copied++;
 		}
-		await localTurnCommit(env)(
+		await localTurnCommit(env, portCommitAuthor(session))(
 			{ cwd: directory } as never,
 			"Work from this computer before moving to the cloud",
 		).catch(() => undefined);

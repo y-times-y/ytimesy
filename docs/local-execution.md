@@ -245,9 +245,8 @@ are cloud-only.
 
 **A folder that is not a git repository.** The runner sets git up itself on
 the first send (`setUpGit` in `device-workspace.ts`): `git init` and one first
-commit of what `.gitignore` allows (never `node_modules` or `.git`), with the
-user's own git identity or a fallback for that commit only (no config is
-written). The chat gets one notice naming only the folder's name. It refuses
+commit of what `.gitignore` allows (never `node_modules` or `.git`), attributed
+like every local commit (see "Commit attribution"; no config is written). The chat gets one notice naming only the folder's name. It refuses
 the home folder, the file system root and folders the user did not pick, and
 leaves a folder inside another repository to the "pick the top folder" error.
 A large folder (over 2000 files, a file over 50 MB, or over 500 MB, counting
@@ -268,6 +267,26 @@ tests (`YTIMESY_TMUX_RELAY=1`).
 **Turn commit.** As in the cloud, each completed turn is committed on the
 chat's branch, in the worktree. It is pushed only when the user asks, or when
 the chat moves to the cloud.
+
+**Commit attribution.** Every commit the runner makes on this computer (the
+turn's commit, git setup's first commit, the work committed before a move to
+the cloud) follows the cloud's rule (`src/domain/managed-git-bot.ts`, shared
+with `managed-git-identity.ts`):
+
+- *Author*: the user's connected GitHub identity when the server has one (the
+  `deviceCommitAuthor` port: name and email only, never a token, device turns
+  only), so GitHub counts the commit as their contribution; else the identity
+  of this computer's own git (`GIT_AUTHOR_*`, then `user.name` and
+  `user.email`); else the bot, `ytimesy-agent[bot]`.
+- *Committer*: always the bot.
+- *Trailer*: `Co-authored-by: ytimesy-agent[bot] <...>` is always in the
+  message, once (a message that already has it is not given it twice).
+
+It is all per command (`GIT_AUTHOR_*` and `GIT_COMMITTER_*` in that command's
+environment, the trailer in the message). This is the user's own repository:
+no hook is installed, no config (the repository's or the global one) is
+written, and no earlier commit is rewritten. A commit made before this change
+keeps the old fallback author.
 
 **Move to the cloud.** Push the worktree's branch with the user's git, set
 `execution_place = 'cloud'`. The next turn runs on a VM that checks out that

@@ -5,6 +5,12 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { localChatBranch } from "../../domain/local-route";
+import {
+	localCommitIdentity,
+	parseCommitAuthor,
+	withManagedTrailer,
+} from "../../domain/managed-git-bot";
+import type { PublicationAuthor } from "../../domain/publication";
 import type { FileChangeEntry } from "../../domain/session-item";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
@@ -62,7 +68,20 @@ export type GitSetupOptions = {
 	readonly allowed: (folder: string) => boolean;
 	/** The user re-sent with GIT_SETUP_CONFIRMATION after a large-folder refusal. */
 	readonly confirmed: boolean;
+	/** The user's connected GitHub identity, when the server has one (the first commit's author). */
+	readonly commitAuthor?: LocalCommitAuthor;
 };
+
+/** The connected GitHub identity the server delivers over the turn's port (name and email only). */
+export function portCommitAuthor(session: {
+	port(op: "deviceCommitAuthor", args: Record<string, never>): Promise<unknown>;
+}): LocalCommitAuthor {
+	return async () =>
+		parseCommitAuthor(
+			((await session.port("deviceCommitAuthor", {})) as { author?: unknown })
+				?.author,
+		);
+}
 
 /** The message that lets a large folder be set up (compared trimmed, any case, ignoring a final full stop). */
 export const GIT_SETUP_CONFIRMATION = "confirm git setup";
@@ -170,19 +189,12 @@ async function setUpGit(
 				);
 		}
 		await git(folder, ["add", "-A", "--", ".", ...NO_NODE_MODULES], env);
-		await git(
+		await attributedCommit(
 			folder,
-			[
-				...(await missingIdentity(folder, env)),
-				"-c",
-				"commit.gpgsign=false",
-				"commit",
-				"--quiet",
-				"--allow-empty",
-				"-m",
-				"Initial commit (set up by ytimesy)",
-			],
 			env,
+			options.commitAuthor,
+			"Initial commit (set up by ytimesy)",
+			["--allow-empty"],
 		);
 	} catch (error) {
 		undo();
@@ -288,31 +300,66 @@ export async function ensureChatWorktree(
 }
 
 /**
- * Who a chat's commit is by when git on this computer has no name or email
- * (common on a fresh machine): the person's own identity whenever git has
- * one, otherwise this, so the work is still committed. Only the missing parts
- * are filled in.
+ * Who a commit on this computer is by (the same rule as the cloud's,
+ * src/domain/managed-git-bot.ts): the author is the user's connected GitHub
+ * identity when the server delivered one (name and email only, so the
+ * contribution counts), else the identity of this computer's own git, else
+ * the bot; the committer is the bot; the bot's Co-authored-by trailer is
+ * always in the message. Everything is per command (environment and the
+ * message): no hook is installed and no config is written.
  */
-export const LOCAL_COMMIT_FALLBACK = {
-	name: "ytimesy",
-	email: "ytimesy@users.noreply.ytimesy.com",
-} as const;
+export type LocalCommitAuthor = () => Promise<PublicationAuthor | null>;
 
-async function missingIdentity(cwd: string, env?: NodeJS.ProcessEnv) {
+async function attributedCommit(
+	cwd: string,
+	env: NodeJS.ProcessEnv | undefined,
+	connected: LocalCommitAuthor | undefined,
+	message: string,
+	extra: readonly string[] = [],
+) {
+	const base = env ?? process.env;
 	const read = (key: string) =>
 		git(cwd, ["config", "--get", key], env).catch(() => "");
-	const [name, email] = await Promise.all([
+	const [name, email, delivered] = await Promise.all([
 		read("user.name"),
 		read("user.email"),
+		connected ? connected().catch(() => null) : null,
 	]);
-	return [
-		...(name ? [] : ["-c", `user.name=${LOCAL_COMMIT_FALLBACK.name}`]),
-		...(email ? [] : ["-c", `user.email=${LOCAL_COMMIT_FALLBACK.email}`]),
-	];
+	// Git's own order: the environment's author, then its config.
+	const configured = parseCommitAuthor({
+		name: base.GIT_AUTHOR_NAME || name,
+		email: base.GIT_AUTHOR_EMAIL || email,
+	});
+	const { author, committer } = localCommitIdentity({
+		connected: parseCommitAuthor(delivered),
+		configured,
+	});
+	await git(
+		cwd,
+		[
+			"-c",
+			"commit.gpgsign=false",
+			"commit",
+			"--quiet",
+			...extra,
+			"-m",
+			withManagedTrailer(message),
+		],
+		{
+			...base,
+			GIT_AUTHOR_NAME: author.name,
+			GIT_AUTHOR_EMAIL: author.email,
+			GIT_COMMITTER_NAME: committer.name,
+			GIT_COMMITTER_EMAIL: committer.email,
+		},
+	);
 }
 
 /** Commits what the turn left in the worktree on the chat's branch (not pushed). */
-export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
+export function localTurnCommit(
+	env?: NodeJS.ProcessEnv,
+	author?: LocalCommitAuthor,
+): LocalCommit {
 	return async (workspace, message) => {
 		const cwd = workspace.cwd;
 		// Set up git in this turn: said once, before what the turn committed.
@@ -328,17 +375,7 @@ export function localTurnCommit(env?: NodeJS.ProcessEnv): LocalCommit {
 			() => "",
 		);
 		try {
-			await git(
-				cwd,
-				[
-					...(await missingIdentity(cwd, env)),
-					"commit",
-					"--quiet",
-					"-m",
-					message.slice(0, 200),
-				],
-				env,
-			);
+			await attributedCommit(cwd, env, author, message.slice(0, 200));
 		} catch (error) {
 			const detail = (error as { stderr?: string }).stderr?.trim();
 			return {
@@ -621,6 +658,7 @@ export function deviceApiTurnWorkspace(input: {
 				worktree = await ensureChatWorktree(folder, owner.id, input.env, {
 					allowed: input.allowed,
 					confirmed: await lastMessageConfirmsGitSetup(input.session),
+					commitAuthor: portCommitAuthor(input.session),
 				});
 			return {
 				machines,

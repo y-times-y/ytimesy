@@ -152,6 +152,8 @@ function turn(
 }
 
 const refusedOps = ["devicePlacement", "devicePlacement"];
+// The chat's work is committed (asking for the user's identity) before the push.
+const committedOps = [...refusedOps, "deviceCommitAuthor"];
 const branches = (bare: string, env: NodeJS.ProcessEnv) =>
 	execFileSync("git", ["branch", "--list"], {
 		cwd: bare,
@@ -298,6 +300,7 @@ it("moves after the user's answer and the dialog: history gap, approved file, wo
 	expect(ops).toEqual([
 		"devicePlacement",
 		"devicePlacement",
+		"deviceCommitAuthor",
 		"deviceMoveState",
 		"deviceMoveHistory",
 		"deviceMoveCommit",
@@ -421,7 +424,7 @@ it("leaves the chat on the computer when the push fails", async () => {
 		turn(session, "u2", env).move({ planId: plan.planId, turnId: "turn-2" }),
 	).rejects.toThrow(/push/i);
 	// The server is never touched: no state read, no history, no commit, no abort.
-	expect(calls.map((call) => call.op)).toEqual(refusedOps);
+	expect(calls.map((call) => call.op)).toEqual(committedOps);
 	expect(marked).not.toHaveBeenCalled();
 });
 
@@ -447,6 +450,7 @@ it("a content-free chat (local-first on) moves: history writes first, then the c
 	expect(calls.map((call) => call.op)).toEqual([
 		"devicePlacement",
 		"devicePlacement",
+		"deviceCommitAuthor",
 		"deviceMoveState",
 		"deviceMoveHistory",
 		"deviceMoveCommit",

@@ -8,6 +8,7 @@ import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import { subscriptionRefusalOf } from "#/domain/turn-box-subscription";
 import { hasManagedCodexAuth } from "../auth/codex-managed-auth";
 import { ensureConversationCodePoint } from "../services/conversation-recovery";
+import { managedGitAuthorForUser } from "../services/managed-git-author";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import {
 	loadAgentProjectSecrets,
@@ -175,6 +176,10 @@ async function handle(
 				throw new TurnBoxPortForbidden(call.op);
 			const device = await localDeviceOffer(user, turn.device_id);
 			return { models: localSubagentModels(device?.capabilities ?? null) };
+		}
+		case "deviceCommitAuthor": {
+			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
+			return { author: await managedGitAuthorForUser(user) };
 		}
 		case "deviceAdopted": {
 			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);
