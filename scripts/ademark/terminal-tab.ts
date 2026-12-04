@@ -89,7 +89,13 @@ async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
 }
 async function press(
 	c: Cdp,
-	o: { key: string; code: string; vk: number; modifiers?: number; text?: string },
+	o: {
+		key: string;
+		code: string;
+		vk: number;
+		modifiers?: number;
+		text?: string;
+	},
 ) {
 	await c.send("Input.dispatchKeyEvent", {
 		type: o.text ? "keyDown" : "rawKeyDown",
@@ -113,11 +119,11 @@ async function typeLine(c: Cdp, line: string) {
 		if (!/[a-z0-9 ]/i.test(ch)) await c.send("Input.insertText", { text: ch });
 		else
 			await press(c, {
-			key: ch,
-			code: ch === " " ? "Space" : `Key${ch.toUpperCase()}`,
-			vk: ch.toUpperCase().charCodeAt(0),
-			text: ch,
-		});
+				key: ch,
+				code: ch === " " ? "Space" : `Key${ch.toUpperCase()}`,
+				vk: ch.toUpperCase().charCodeAt(0),
+				text: ch,
+			});
 	await press(c, { key: "Enter", code: "Enter", vk: 13, text: "\r" });
 }
 const enter = async (c: Cdp) => {
@@ -196,7 +202,9 @@ const start = () => {
 /** Shell processes the app has now (the terminal's children). */
 const shellsOf = (pid: number) =>
 	tree(pid).filter(
-		(p) => p.pid !== pid && /\b(zsh|bash|fish|sh)\b/.test(p.command.split(" ")[0] ?? ""),
+		(p) =>
+			p.pid !== pid &&
+			/\b(zsh|bash|fish|sh)\b/.test(p.command.split(" ")[0] ?? ""),
 	);
 const grepTree = (dir: string, needle: string) => {
 	const hits: string[] = [];
@@ -359,7 +367,11 @@ try {
 	);
 	results.screenAfterPwd = await c.eval<string>(SCREEN, false);
 	await typeLine(c, "echo PROOF-$((40+2))");
-	results.echoShown = await waitFor(c, `${SCREEN}.includes('PROOF-42')`, 15_000);
+	results.echoShown = await waitFor(
+		c,
+		`${SCREEN}.includes('PROOF-42')`,
+		15_000,
+	);
 	await typeLine(c, "echo LEAK-[$YTIMESY_PROOF_LEAK]");
 	await delay(600);
 	results.appVariablesNotInShell = await c.eval<boolean>(
@@ -398,7 +410,11 @@ try {
 		source: `(() => { window.__tabs = []; const read = () => { const t = [...document.querySelectorAll('.inspector-tabs .inspector-side-tab, .inspector-tabs > button')].map(e => e.textContent.trim() + ':' + getComputedStyle(e).display).join('|'); if (t && window.__tabs[window.__tabs.length-1] !== t) window.__tabs.push(t); }; const tick = () => { read(); if (performance.now() < 6000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })();`,
 	});
 	await c.send("Page.reload");
-	await waitFor(c, `document.querySelector('.terminal-inspector .xterm')`, 40_000);
+	await waitFor(
+		c,
+		`document.querySelector('.terminal-inspector .xterm')`,
+		40_000,
+	);
 	await delay(2500);
 	const seen = await c.eval<string[]>(`window.__tabs`, false);
 	results.tabStripStates = seen;
@@ -424,7 +440,11 @@ try {
 
 	// 9. Reopen: a fresh shell; then quit with it open: no shell is left behind.
 	await press(c, { key: "`", code: "Backquote", vk: 192, modifiers: 2 });
-	await waitFor(c, `document.querySelector('.terminal-inspector .xterm')`, 30_000);
+	await waitFor(
+		c,
+		`document.querySelector('.terminal-inspector .xterm')`,
+		30_000,
+	);
 	await delay(2000);
 	const pidsBeforeQuit = shellsOf(app.pid).map((p) => p.pid);
 	results.shellsBeforeQuit = pidsBeforeQuit.length;

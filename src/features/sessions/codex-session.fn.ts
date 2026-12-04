@@ -40,6 +40,7 @@ import {
 import { isCanaryChat } from "#/server/adapters/canary-chat";
 import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
+import { chatLivesOnComputerForBrowser } from "#/server/adapters/local-chat-visibility";
 import { listProjects } from "#/server/adapters/projects";
 import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
@@ -151,6 +152,17 @@ function optionalSessionInput(
 	};
 }
 
+/** The view, marked when a browser reads a chat that lives on a computer (the page then reads it live). */
+async function markedForBrowser(
+	userId: string,
+	view: PublicCodexSession,
+): Promise<PublicCodexSession> {
+	return view.agentSessionId &&
+		(await chatLivesOnComputerForBrowser(userId, view.agentSessionId))
+		? { ...view, contentHome: "device" }
+		: view;
+}
+
 export const getCodexSession = createServerFn({ method: "GET" })
 	.validator(
 		(
@@ -185,9 +197,12 @@ export const getCodexSession = createServerFn({ method: "GET" })
 					)
 				: null;
 			if (!landed) return emptyHarnessSession();
-			return publicSessionView({ ...scope, sessionId: landed });
+			return markedForBrowser(
+				scope.userId,
+				await publicSessionView({ ...scope, sessionId: landed }),
+			);
 		}
-		return publicSessionView(scope);
+		return markedForBrowser(scope.userId, await publicSessionView(scope));
 	});
 
 /**
@@ -235,9 +250,11 @@ export const getCodexSessionDelta = createServerFn({ method: "GET" })
 					token: null,
 					queuedCount: 0,
 				};
-			return data.since
-				? readSessionSince(scope, data.since, data.fields)
-				: readSessionFull(scope);
+			if (data.since) return readSessionSince(scope, data.since, data.fields);
+			const full = await readSessionFull(scope);
+			return full.mode === "full"
+				? { ...full, view: await markedForBrowser(scope.userId, full.view) }
+				: full;
 		},
 	);
 

@@ -282,6 +282,21 @@ describe("the sealed inbox", () => {
 			.join("");
 		expect(onDisk).not.toContain("SECRET-PHONE-TEXT");
 	});
+	it("lists messages in the order they arrived, whatever their ids", () => {
+		const store = ChatStore.open(dir, KEY);
+		for (const id of ["zz", "aa", "mm"])
+			store.storeInboxMessage({
+				chatId: "c1",
+				messageId: id,
+				plaintext: bytes(id),
+			});
+		expect(store.inboxMessages().map((m) => m.messageId)).toEqual([
+			"zz",
+			"aa",
+			"mm",
+		]);
+		store.close();
+	});
 	it("removes a message once it is taken", () => {
 		const store = ChatStore.open(dir, KEY);
 		store.storeInboxMessage({
@@ -651,7 +666,9 @@ describe("the outgoing sends (outbox and queue)", () => {
 		again.outboxRemove("t1");
 		expect(again.outboxList().map((e) => e.turnId)).toEqual(["t2"]);
 		again.close();
-		const bytes = fs.readFileSync(path.join(dir, "chats.db")).toString("latin1");
+		const bytes = fs
+			.readFileSync(path.join(dir, "chats.db"))
+			.toString("latin1");
 		expect(bytes).not.toContain("SECRET-OUTBOX-TEXT");
 	});
 
@@ -677,7 +694,9 @@ describe("the outgoing sends (outbox and queue)", () => {
 		again.queueRemove("a");
 		expect(again.queueList("c1").map((e) => e.messageId)).toEqual(["b"]);
 		again.close();
-		const bytes = fs.readFileSync(path.join(dir, "chats.db")).toString("latin1");
+		const bytes = fs
+			.readFileSync(path.join(dir, "chats.db"))
+			.toString("latin1");
 		expect(bytes).not.toContain("SECRET-QUEUED");
 	});
 

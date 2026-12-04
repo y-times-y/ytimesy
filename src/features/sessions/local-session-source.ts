@@ -394,7 +394,10 @@ export function createLocalSessionSource(options: {
 			/** The first message of a new chat on this computer (local-first phase 3). */
 			newChat?: LocalChatSendInput["newChat"];
 		}): Promise<
-			{ readonly view: PublicCodexSession } | { readonly declined: string }
+			| { readonly view: PublicCodexSession }
+			| { readonly declined: string }
+			// The bridge refused with a line the page shows as it is (a browser's send to a computer).
+			| { readonly refused: string }
 		> {
 			if (!bridge.send) return { declined: "no-send-bridge" };
 			// The route id of a chat on a computer is `local/<provider>/<model>`.
@@ -428,7 +431,9 @@ export function createLocalSessionSource(options: {
 				const page = await bridge.page({ chatId: input.chatId });
 				if (!page.local) return { declined: "started-but-unreadable" };
 				return { view: (await full(input.chatId, page)).view };
-			} catch {
+			} catch (error) {
+				if (error instanceof Error && "refusal" in error)
+					return { refused: error.message };
 				return { declined: "send-error" };
 			}
 		},
@@ -462,3 +467,7 @@ function pickViewFields(fields: LocalViewFields | null): SessionViewFields {
 }
 
 export type LocalSessionSource = ReturnType<typeof createLocalSessionSource>;
+
+// A browser's source for a chat that lives on a computer (web-live-source.ts):
+// the same chunk as this file, so the page entry holds one dynamic import for both.
+export { createWebLive } from "./web-live-source";

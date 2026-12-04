@@ -14,6 +14,8 @@ import type { ChatStore } from "./store.ts";
 export function storeInboxHook(
 	store: ChatStore,
 	keys: () => readonly SealingKey[],
+	/** Called once a message is durable (or was already): the runner starts what waits. */
+	onStored?: () => void,
 ): NonNullable<DeviceHubOptions["inbox"]> {
 	return {
 		keys,
@@ -30,6 +32,7 @@ export function storeInboxHook(
 						bytes: message.plaintext.byteLength,
 					}),
 				);
+			onStored?.();
 		},
 	};
 }

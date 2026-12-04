@@ -27,59 +27,93 @@ let source: Promise<
 	import("./local-session-source").LocalSessionSource
 > | null = null;
 
+const serverReads = () => ({
+	delta: (data: Input<"delta">) => getCodexSessionDelta({ data } as never),
+	session: (data: Input<"session">) => getCodexSession({ data } as never),
+	older: (data: Input<"older">) => getOlderSessionItems({ data } as never),
+	detail: (data: Input<"detail">) => getSessionItemDetail({ data } as never),
+	queued: (sessionId: string) => getQueuedMessages({ data: { sessionId } }),
+});
+
+/** One dynamic import for both sources (a second call site costs the entry its own preload list). */
+const lazyModule = () => import("./local-session-source");
+
 function localSource() {
 	const bridge = desktopBridge()?.chats;
 	if (!bridge) return null;
-	source ??= import("./local-session-source").then((module) =>
+	source ??= lazyModule().then((module) =>
 		module.createLocalSessionSource({
 			bridge,
-			server: {
-				delta: (data) => getCodexSessionDelta({ data } as never),
-				session: (data) => getCodexSession({ data } as never),
-				older: (data) => getOlderSessionItems({ data } as never),
-				detail: (data) => getSessionItemDetail({ data } as never),
-				queued: (sessionId) => getQueuedMessages({ data: { sessionId } }),
-			},
+			server: serverReads() as never,
 		}),
 	);
 	return source;
 }
 
-export function readSessionDelta(options: {
-	data: Input<"delta">;
-}): Promise<Output<"delta">> {
-	const local = localSource();
-	return local
-		? local.then((read) => read.delta(options.data))
-		: (getCodexSessionDelta(options as never) as Promise<Output<"delta">>);
+/**
+ * A browser or phone reading a chat that lives on a computer (the server's
+ * view says so: `contentHome`). Those chats are read live from the computer
+ * and written as sealed messages (web-live-source.ts, loaded then and only
+ * then). Not in the desktop app, which reads its own copy.
+ */
+const onComputer = new Set<string>();
+let webSource: Promise<
+	Awaited<ReturnType<typeof import("./local-session-source").createWebLive>>
+> | null = null;
+function liveSource() {
+	webSource ??= lazyModule().then((module) =>
+		module.createWebLive(serverReads() as never),
+	);
+	return webSource;
+}
+type ReadKind = "delta" | "session" | "older" | "detail";
+/**
+ * One read: this computer's store (desktop), the live source (a browser, for a
+ * chat the server said lives on a computer), or the server. The server's first
+ * whole view of such a chat carries `contentHome`: the chat is then read live.
+ */
+function read<K extends ReadKind>(
+	kind: K,
+	data: Input<K>,
+	server: () => Promise<Output<K>>,
+): Promise<Output<K>> {
+	type Reader = Record<ReadKind, (input: unknown) => Promise<Output<K>>>;
+	const local = localSource() as Promise<Reader> | null;
+	if (local) return local.then((reader) => reader[kind](data));
+	const live = liveSource as unknown as () => Promise<
+		Reader & { note(chat: string, view: unknown): void }
+	>;
+	const id = (data as { sessionId?: string }).sessionId;
+	if (id && onComputer.has(id)) return live().then((web) => web[kind](data));
+	return server().then((result) => {
+		// A whole delta holds the view; a session read is the view.
+		const marked = ((result as { view?: unknown }).view ?? result) as {
+			agentSessionId?: string;
+			contentHome?: string;
+		};
+		if (marked.contentHome !== "device" || !marked.agentSessionId)
+			return result;
+		const chat = marked.agentSessionId;
+		onComputer.add(chat);
+		return live().then((web) => {
+			web.note(chat, marked);
+			return web[kind](data);
+		});
+	});
 }
 
-export function readSession(options: {
-	data: Input<"session">;
-}): Promise<Output<"session">> {
-	const local = localSource();
-	return local
-		? local.then((read) => read.session(options.data))
-		: (getCodexSession(options as never) as Promise<Output<"session">>);
-}
-
-export function readOlderSessionItems(options: {
-	data: Input<"older">;
-}): Promise<Output<"older">> {
-	const local = localSource();
-	return local
-		? local.then((read) => read.older(options.data))
-		: (getOlderSessionItems(options as never) as Promise<Output<"older">>);
-}
-
-export function readSessionItemDetail(options: {
-	data: Input<"detail">;
-}): Promise<Output<"detail">> {
-	const local = localSource();
-	return local
-		? local.then((read) => read.detail(options.data))
-		: (getSessionItemDetail(options as never) as Promise<Output<"detail">>);
-}
+const reader =
+	<K extends ReadKind>(kind: K, server: (options: never) => unknown) =>
+	(options: { data: Input<K> }) =>
+		read(kind, options.data, () => server(options as never) as never);
+export const readSessionDelta = reader("delta", (o) => getCodexSessionDelta(o));
+export const readSession = reader("session", (o) => getCodexSession(o));
+export const readOlderSessionItems = reader("older", (o) =>
+	getOlderSessionItems(o),
+);
+export const readSessionItemDetail = reader("detail", (o) =>
+	getSessionItemDetail(o),
+);
 
 /** What only the server can do in a send (a name for the decline log), or undefined for a plain one. */
 export function serverOnlySendReason(pending: {
@@ -133,7 +167,10 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	viaServer: () => Promise<Server>;
 }) {
 	const { viaServer, serverOnly, newChat, ...send } = input;
-	const local = localSource();
+	// A browser's send to a chat that lives on a computer goes sealed through the live source.
+	const local = onComputer.has(send.chatId as string)
+		? liveSource()
+		: localSource();
 	let declined: string | null = null;
 	if (!local) declined = null;
 	else if (!send.chatId && !newChat) declined = "no-chat";
@@ -145,6 +182,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 			...(newChat ? { newChat } : {}),
 		});
 		if ("view" in answer) return answer.view;
+		if ("refused" in answer) throw new Error(answer.refused);
 		declined = answer.declined;
 	}
 	if (declined) console.info(`[local-send] declined: ${declined}`);

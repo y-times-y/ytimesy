@@ -1,6 +1,7 @@
 import { HUB_ONLINE_WINDOW_MS } from "#/domain/device-hub-protocol";
 import { localFirstEnabledFor } from "#/domain/turn-executor";
 import { callerDeviceId } from "./caller-device";
+import { database } from "./database";
 import {
 	chatPlacement,
 	DEVICE_ONLINE_MS,
@@ -50,4 +51,22 @@ export async function assertChatReadableNow(userId: string, sessionId: string) {
 		? await deviceForLiveRead(userId, placed.deviceId)
 		: null;
 	if (!device?.online) throw new ComputerOffError();
+}
+
+/**
+ * True when a browser or phone (not the desktop app) reads a chat whose
+ * content lives on its computer: the page then reads it live from there
+ * (src/features/sessions/web-live-source.ts). One indexed read, made only for
+ * those readers under the flag.
+ */
+export async function chatLivesOnComputerForBrowser(
+	userId: string,
+	sessionId: string,
+) {
+	if (!(await hidesOfflineComputers(userId))) return false;
+	const result = await database().query(
+		"select 1 from agent_session where id=$1 and user_id=$2 and content_home='device'",
+		[sessionId, userId],
+	);
+	return (result.rowCount ?? 0) > 0;
 }

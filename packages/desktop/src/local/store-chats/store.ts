@@ -212,6 +212,8 @@ export type ChatMeta = {
 	readonly projectId?: string;
 	/** The chat moved to the cloud: this copy is a snapshot and the server holds the chat now. */
 	readonly movedToCloud?: boolean;
+	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
+	readonly route?: { readonly modelId: string; readonly revision: string };
 };
 
 export type ChatInfo = {
@@ -1323,7 +1325,7 @@ export class ChatStore {
 		plaintext: Uint8Array;
 	}[] {
 		const rows = this.prepare(
-			"select message_id, chat_id, received_at, body from inbox order by received_at, message_id",
+			"select message_id, chat_id, received_at, body from inbox order by rowid",
 		).all() as {
 			message_id: string;
 			chat_id: string;

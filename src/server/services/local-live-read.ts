@@ -8,6 +8,7 @@ import {
 	readOp,
 } from "#/domain/device-hub-protocol";
 import { sealedContext, sealToPublicKey } from "#/domain/sealed-box";
+import { sealedMessage } from "#/domain/sealed-message";
 import { issueReadRequest } from "#/domain/turn-box-grant";
 import { localFirstEnabledFor } from "#/domain/turn-executor";
 import { notifyDeviceHub } from "../adapters/device-hub-notify";
@@ -37,6 +38,10 @@ const PLAIN: Record<string, string> = {
 	"not-local": "This chat does not live on a computer.",
 	unavailable: "Reading chats on your computer is not available yet.",
 	"rate-limited": "Too many reads. Try again in a moment.",
+	"starts-off": "Messages from other devices are off on this computer.",
+	"no-key": "This computer is not ready yet.",
+	busy: "Too many messages are waiting.",
+	"too-large": "That message is too long.",
 };
 
 const json = (error: string, status: number, extra: object = {}) =>
@@ -196,9 +201,12 @@ export const SEND_MAX_PLAINTEXT_BYTES = 200 * 1024;
 /**
  * A message from another device to a computer's chat, through the sealed
  * transit queue: sealed to the computer's public key, stored until the
- * computer takes it (minutes), and pushed over its standing socket. A send
- * needs an online computer (owner decision), and the computer's "other
- * devices may start chats here" setting, as a remote start does.
+ * computer takes it (10 minutes at most), and pushed over its standing
+ * socket. The computer's "other devices may start chats here" setting gates
+ * it, as it gates every remote start (docs/local-execution.md, "Remote
+ * starts"). A computer that is off still takes the message into the queue,
+ * where it waits sealed (the answer says `offline: true`); one that never
+ * published a key cannot be sent to.
  */
 export async function sendToLocalChat(
 	input: {
@@ -218,18 +226,13 @@ export async function sendToLocalChat(
 	if (!placed.deviceId) return json("computer-gone", 404);
 	const device = await deps.device(input.userId, placed.deviceId);
 	if (!device) return json("computer-gone", 404);
-	if (!device.online) return json("computer-off", 409);
 	if (!(await deps.remoteStarts(input.userId, placed.deviceId)))
-		return json("starts-off", 403, {
-			message:
-				"Other devices may not send to this computer. Turn that on in ytimesy there.",
-		});
-	if (!device.publicKey)
-		return json("no-key", 409, {
-			message:
-				"This computer has not published its key yet. Open ytimesy there.",
-		});
-	const plaintext = new TextEncoder().encode(JSON.stringify(input.payload));
+		return json("starts-off", 403);
+	if (!device.publicKey) return json("no-key", 409);
+	// Only what the computer can start is queued: text, a local route, a variant.
+	const message = sealedMessage.safeParse(input.payload);
+	if (!message.success) return json("bad-request", 400);
+	const plaintext = new TextEncoder().encode(JSON.stringify(message.data));
 	if (plaintext.length > SEND_MAX_PLAINTEXT_BYTES)
 		return json("too-large", 413);
 	const sealed = await sealToPublicKey(
@@ -245,14 +248,11 @@ export async function sendToLocalChat(
 		sealed,
 		recipientKey: device.publicKey,
 	});
-	if (queued === "full")
-		return json("busy", 429, {
-			message: "Too many messages are waiting for this computer.",
-		});
+	if (queued === "full") return json("busy", 429);
 	if (queued === "too-large") return json("too-large", 413);
-	await deps.push(placed.deviceId, "inbox");
+	if (device.online) await deps.push(placed.deviceId, "inbox");
 	return Response.json(
-		{ status: queued },
+		{ status: queued, ...(device.online ? {} : { offline: true }) },
 		{
 			status: queued === "queued" ? 202 : 200,
 			headers: { "cache-control": "no-store" },

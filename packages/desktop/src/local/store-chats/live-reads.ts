@@ -10,6 +10,7 @@
  * cached: the plaintext lives only in the answer in flight.
  */
 
+import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import {
 	latestTranscriptPage,
@@ -68,7 +69,8 @@ export function storeLiveReadHandler(
 					.map((entry) => ({
 						position: entry.position,
 						rev: entry.rev,
-						item: entry.item,
+						// As a page carries an item: a tool's whole output is one `detail` read away.
+						item: pageItem(entry.item, chatId),
 					})),
 				hasOlderItems: page.hasOlderItems,
 				itemsRev: itemsRev(chatId),
