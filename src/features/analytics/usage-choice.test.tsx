@@ -19,7 +19,10 @@ it("is drawn on the server, hidden outside the desktop app by its class", () => 
 	// usage-choice.css: shown only under <html data-desktop>, so no jump.
 	expect(html).toContain('class="usage-choice');
 	expect(html).toContain("Share anonymous usage stats");
-	expect(html).toContain("Never your code or files.");
+	expect(html).toContain("Counts and crash reports.");
+	// Not a promise a crash dump cannot keep: it is a memory snapshot.
+	expect(html).not.toContain("Never your code");
+	expect(html).toContain("memory snapshot");
 	expect(html).not.toContain("replay");
 });
 
