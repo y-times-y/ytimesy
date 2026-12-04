@@ -534,8 +534,6 @@ await writeFile(
 		threads,
 		long,
 		requestLog,
-		// The throwaway database of this stack (the rehearsal container): what the no-content proof reads.
-		databaseUrl,
 		pid: process.pid,
 		workerPid: worker.pid,
 	}),
