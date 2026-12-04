@@ -7,14 +7,71 @@ import {
 	byteAccountingEnabled,
 } from "./database-byte-accounting";
 import { scopedDatabase } from "./database-scope";
+import {
+	guardedStatement,
+	invalidateRequestMemo,
+	requestMemoActive,
+} from "./request-memo";
 
 const processDatabase = globalThis as typeof globalThis & {
 	ytimesyDatabasePool?: Pool;
 };
 export function database() {
-	const scoped = scopedDatabase();
-	if (scoped) return scoped;
-	return processDatabasePool();
+	const pool = scopedDatabase() ?? processDatabasePool();
+	return requestMemoActive() ? guardedDatabase(pool) : pool;
+}
+
+const guards = new WeakMap<Pool, Pool>();
+type Call = (...args: unknown[]) => unknown;
+
+/**
+ * The pool, for a request that memoizes reads (request-memo.ts): a statement
+ * that may write empties the memo before it runs, and a checked-out client (a
+ * transaction) empties it when taken and again when released, so a memoized
+ * read never outlives a write made through this pool in the same request.
+ */
+function guardedDatabase(pool: Pool): Pool {
+	let guarded = guards.get(pool);
+	if (!guarded) {
+		guarded = new Proxy(pool, {
+			get(target, property) {
+				const value = Reflect.get(target, property, target);
+				if (typeof value !== "function") return value;
+				if (property === "query")
+					return (...args: unknown[]) =>
+						guardedStatement(args[0], () =>
+							(value as Call).apply(target, args),
+						);
+				if (property === "connect")
+					return (...args: unknown[]) => {
+						invalidateRequestMemo();
+						const taken = (value as Call).apply(target, args);
+						return taken instanceof Promise ? taken.then(guardedClient) : taken;
+					};
+				return (value as Call).bind(target);
+			},
+		});
+		guards.set(pool, guarded);
+	}
+	return guarded;
+}
+
+function guardedClient<T extends object>(client: T): T {
+	return new Proxy(client, {
+		get(target, property) {
+			const value = Reflect.get(target, property, target);
+			if (typeof value !== "function") return value;
+			if (property === "release")
+				return (...args: unknown[]) => {
+					invalidateRequestMemo();
+					return (value as Call).apply(target, args);
+				};
+			if (property === "query")
+				return (...args: unknown[]) =>
+					guardedStatement(args[0], () => (value as Call).apply(target, args));
+			return (value as Call).bind(target);
+		},
+	});
 }
 
 /** The process-wide pool (DATABASE_URL, DATABASE_POOL_MAX): the Node origin's only pool. */

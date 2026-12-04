@@ -101,10 +101,16 @@ export async function enableNeverChosenProjects(
 	db: Queryable,
 	userId: string,
 ): Promise<string[]> {
+	const where = `p.user_id=$1 and ${NEVER_SET} and not ${CHOSE_OFF} and not ${USER_TURNED_OFF}`;
+	// Nearly every load finds nothing to turn on: a read says so without a
+	// write (no row lock, no WAL) on the one round trip the update cost.
+	const { rows: waiting } = await db.query(
+		`select p.id from project p where ${where} limit 1`,
+		[userId],
+	);
+	if (waiting.length === 0) return [];
 	const { rows } = await db.query(
-		`update project p set y_enabled=true
-		 where p.user_id=$1 and ${NEVER_SET} and not ${CHOSE_OFF} and not ${USER_TURNED_OFF}
-		 returning p.id`,
+		`update project p set y_enabled=true where ${where} returning p.id`,
 		[userId],
 	);
 	return rows.map((row) => String(row.id));
