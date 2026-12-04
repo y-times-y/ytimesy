@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { MANAGED_GIT_BOT } from "#/domain/managed-git-bot";
 import {
 	deviceApiTurnWorkspace,
 	ensureChatWorktree,
-	LOCAL_COMMIT_FALLBACK,
 	localTurnCommit,
 } from "./device-workspace";
 
@@ -73,7 +73,7 @@ it("uses a fallback identity for that repository only, never global config", asy
 	const { folder, env, git } = plainFolder("");
 	await ensureChatWorktree(folder, SESSION, env, allowAll);
 	expect(git(folder, "log", "-1", "--format=%an <%ae>")).toBe(
-		`${LOCAL_COMMIT_FALLBACK.name} <${LOCAL_COMMIT_FALLBACK.email}>`,
+		`${MANAGED_GIT_BOT.name} <${MANAGED_GIT_BOT.email}>`,
 	);
 	expect(fs.readFileSync(path.join(base, "gitconfig"), "utf8")).toBe("");
 	expect(

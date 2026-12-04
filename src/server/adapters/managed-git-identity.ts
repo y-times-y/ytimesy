@@ -1,16 +1,8 @@
+import { MANAGED_GIT_BOT, MANAGED_GIT_TRAILER } from "#/domain/managed-git-bot";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
-import {
-	commitCoAuthorTrailer,
-	type PublicationAuthor,
-} from "#/domain/publication";
+import type { PublicationAuthor } from "#/domain/publication";
 
-// Verified against c5620054 in the product repository's history.
-export const MANAGED_GIT_BOT = {
-	name: "ytimesy-agent[bot]",
-	email: "328807657+ytimesy-agent[bot]@users.noreply.github.com",
-} as const;
-
-export const MANAGED_GIT_TRAILER = commitCoAuthorTrailer(MANAGED_GIT_BOT);
+export { MANAGED_GIT_BOT, MANAGED_GIT_TRAILER };
 export const MANAGED_PUSH_METADATA_FORMAT =
 	"%an <%ae>%x09%cn <%ce>%n%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x0a)";
 export const MANAGED_PUSH_REFUSED =

@@ -51,7 +51,8 @@ Open it (first run: right-click, Open). Sign in with GitHub or Google in the bro
 4. In a non-git folder: the agent sets up git and says so in one line.
 5. Y² (computer) answers; a cloud Y² appears only once the project has a cloud thread.
 6. Remote starts are off by default (they gate NEW chats from other devices). With them off, a web follow-up into a chat that already lives on this computer is accepted, and a new chat from the web is refused. Enable them in Settings, start a new chat from the web, then disable.
-7. Move to cloud on a chat whose repo has a GitHub remote.
+7. Check a local commit's attribution: `git log -1 --format='%an <%ae> | %cn <%ce>%n%b'` in the worktree shows you (your connected GitHub identity, else your git config) as author, `ytimesy-agent[bot]` as committer and one `Co-authored-by: ytimesy-agent[bot]` line; your repository's `.git/config` and hooks are unchanged.
+8. Move to cloud on a chat whose repo has a GitHub remote.
 
 ## Later (not needed for stage 0)
 

@@ -33,7 +33,11 @@ import {
 	deviceTurnPorts,
 	LocalLoginMissing,
 } from "./device-turn-ports";
-import { deviceApiTurnWorkspace, localTurnCommit } from "./device-workspace";
+import {
+	deviceApiTurnWorkspace,
+	localTurnCommit,
+	portCommitAuthor,
+} from "./device-workspace";
 import { sweepHelperForks } from "./local-helper-forks";
 import { createLocalQueue } from "./local-queue";
 import {
@@ -276,7 +280,7 @@ export async function runDeviceTurn(
 					? { allowDefaultPush: options.allowDefaultPush }
 					: {}),
 			}),
-			commit: localTurnCommit(options.env),
+			commit: localTurnCommit(options.env, portCommitAuthor(session)),
 			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 			...(options.env ? { env: options.env } : {}),

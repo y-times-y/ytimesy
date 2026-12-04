@@ -1,4 +1,7 @@
-import { progressWake } from "./turn-box-progress-wake";
+import {
+	DEVICE_CONTENT_PORTS,
+	deviceContentPortAnswer,
+} from "#/domain/device-content-ports";
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
 import { turnFailover } from "#/domain/model-failover";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
@@ -40,10 +43,6 @@ import {
 	finalizeContentFreeTurn,
 	touchContentFreeTurn,
 } from "./content-free-turns";
-import {
-	DEVICE_CONTENT_PORTS,
-	deviceContentPortAnswer,
-} from "#/domain/device-content-ports";
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
@@ -52,6 +51,7 @@ import {
 	afterDeviceTurnSettled,
 } from "./turn-box-edge-work";
 import { turnBoxPort } from "./turn-box-port-handlers";
+import { progressWake } from "./turn-box-progress-wake";
 import {
 	registerTurnRunnerBox,
 	turnRunnerBoxActive,
@@ -107,6 +107,7 @@ export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"deviceProjectSecrets",
 	"deviceSaveSecret",
 	"deviceAdopted",
+	"deviceCommitAuthor",
 	"deviceModels",
 	"deviceRefusedPush",
 	"deviceMarkPushRequested",

@@ -3,12 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { MANAGED_GIT_BOT } from "#/domain/managed-git-bot";
 import {
 	adoptCloudBranch,
 	deviceApiTurnWorkspace,
 	ensureChatWorktree,
 	folderRepository,
-	LOCAL_COMMIT_FALLBACK,
 	localTurnCommit,
 	pushApprovedLocally,
 	pushChatBranch,
@@ -63,7 +63,7 @@ it("commits on a computer whose git has no name or email", async () => {
 	const result = await localTurnCommit(env)({ cwd } as never, "Add hello.txt");
 	expect(result?.notice).toContain("Committed on main");
 	expect(git("log", "-1", "--format=%an <%ae>")).toBe(
-		`${LOCAL_COMMIT_FALLBACK.name} <${LOCAL_COMMIT_FALLBACK.email}>`,
+		`${MANAGED_GIT_BOT.name} <${MANAGED_GIT_BOT.email}>`,
 	);
 	expect(git("show", "--name-only", "--format=")).toBe("hello.txt");
 });
