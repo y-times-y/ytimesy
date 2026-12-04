@@ -45,7 +45,7 @@ export function devHideWindow(input: { packaged: boolean; env: Env }) {
 }
 
 /**
- * Answer the native "push / send / pair" confirmations without a dialog (a
+ * Answer the native "push / send / pair / move to the cloud" confirmations without a dialog (a
  * driven run has no one to click it). Never in an installed build.
  */
 export function devAutoConfirm(input: { packaged: boolean; env: Env }) {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isInternalChildTaskMessage } from "./child-task-activity";
 import { parseProjectSecretName } from "./project-secret";
 
 /**
@@ -33,11 +34,13 @@ export type MoveRepository =
 	| { readonly kind: "project"; readonly name: string }
 	| { readonly kind: "new"; readonly suggestedName: string };
 
-/** What a plan found, kept on the computer until the user has answered. */
+/** What a plan found, kept in the runner's memory (never in a file) until the user has answered. */
 export type MovePlan = {
 	readonly planId: string;
 	/** The turn that made the plan: the move must come in a later one. */
 	readonly turnId: string;
+	/** The first item of the plan's turn: the approving message must come after it. */
+	readonly startItemId: string | null;
 	readonly branch: string;
 	readonly head: string;
 	readonly repository: MoveRepository;
@@ -52,7 +55,7 @@ export type MovePlan = {
 	readonly historyItems: number;
 };
 
-export type MovePlanView = Omit<MovePlan, "turnId" | "head">;
+export type MovePlanView = Omit<MovePlan, "turnId" | "head" | "startItemId">;
 
 /** Why a move is refused, or null. The user's reply is the approval: a later turn. */
 export function approvalError(
@@ -75,6 +78,38 @@ export function approvalError(
 	const names = new Set(plan.secrets);
 	for (const name of request.secrets ?? [])
 		if (!names.has(name)) return `${name} is not in the plan.`;
+	return null;
+}
+
+/**
+ * Whether the turn that asks to move was started by the user's own message
+ * after the plan's turn. `items` is the chat in order; a helper's report, a
+ * wake-up, a notice or an agent message never counts, whatever it says.
+ */
+export function userApprovalError(
+	items: readonly {
+		readonly id?: unknown;
+		readonly kind?: unknown;
+		readonly text?: unknown;
+	}[],
+	planStartItemId: string | null,
+	currentStartItemId: string | undefined,
+): string | null {
+	const cannot =
+		"I cannot see the message that started this turn, so the user's answer cannot be checked. Plan again and ask in the chat.";
+	if (!currentStartItemId || !planStartItemId) return cannot;
+	const current = items.findIndex((item) => item.id === currentStartItemId);
+	const planned = items.findIndex((item) => item.id === planStartItemId);
+	if (current === -1 || planned === -1) return cannot;
+	const start = items[current];
+	if (
+		start?.kind !== "userMessage" ||
+		typeof start.text !== "string" ||
+		isInternalChildTaskMessage(start.text)
+	)
+		return "This turn was not started by the user's own message (a helper, a wake-up or a queued note does not count). Ask the user in the chat and wait for their reply.";
+	if (current <= planned)
+		return "The user's reply must come after the plan. Show the plan, ask, and move in a later turn.";
 	return null;
 }
 
@@ -114,4 +149,4 @@ export function newRepositoryName(folder: string): string {
 }
 
 export const MOVE_REQUESTED_NOTE =
-	"The plan is saved. Tell the user in plain words what will be sent (the branch, the files, the secret names, how many messages go to the server), say the chat keeps its id and history, and ask whether to go ahead. Then stop. Move only after they reply yes.";
+	"The plan is saved. Tell the user in plain words what will be sent (the branch, the files, the secret names, how many messages go to the server), say the chat keeps its id and history, and ask whether to go ahead. Then stop. Move only after they reply yes in their own message. Even then their computer shows its own confirmation listing exactly what goes; if they decline there, nothing is sent.";

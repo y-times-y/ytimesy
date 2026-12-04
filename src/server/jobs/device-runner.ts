@@ -26,6 +26,7 @@ import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
 import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
+import type { MoveSummary } from "./device-move-to-cloud";
 import {
 	type DeviceModelLogins,
 	deviceSecretMemory,
@@ -115,6 +116,8 @@ export type DeviceRunnerOptions = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	readonly browser?: LocalBrowserLink;
+	/** The desktop app's native "move this chat to the cloud?" dialog (the person alone can answer it). */
+	readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
 	/** Tests: shared machines and model loop. */
 	readonly machines?: WorkspaceMachines;
 	readonly run?: typeof runApiTurn;
@@ -234,6 +237,7 @@ export async function runDeviceTurn(
 		| "env"
 		| "machines"
 		| "browser"
+		| "confirmMove"
 		| "run"
 		| "modelBaseUrl"
 	>,
@@ -274,6 +278,7 @@ export async function runDeviceTurn(
 			}),
 			commit: localTurnCommit(options.env),
 			...(options.local?.history ? { history: options.local.history } : {}),
+			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 			...(options.env ? { env: options.env } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),

@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { readEnvFiles } from "../../../packages/ytimesy-cli/src/env-file";
 import { createPrivateRepository } from "../../../packages/ytimesy-cli/src/github-cli";
-import { filterUntrackedFiles } from "../../../packages/ytimesy-cli/src/untracked";
+import {
+	checkUntrackedFile,
+	filterUntrackedFiles,
+} from "../../../packages/ytimesy-cli/src/untracked";
 import {
 	approvalError,
 	type MovePlan,
@@ -12,6 +15,7 @@ import {
 	newRepositoryName,
 	secretNamesOf,
 	splitSecretNames,
+	userApprovalError,
 } from "../../domain/move-to-cloud";
 import type { MoveToCloudPorts } from "../services/move-to-cloud-tool";
 import {
@@ -49,6 +53,8 @@ export type CreatedRepository = {
 
 type MoveSession = Pick<TurnBoxTurnSession, "port" | "itemsFrom"> & {
 	readonly turn: { readonly session_id: string };
+	/** The chat's items from the server, when no local store holds them. */
+	readonly history?: () => Promise<{ readonly items?: readonly unknown[] }>;
 };
 
 /** Items per history upload and the most bytes one upload carries. */
@@ -58,24 +64,48 @@ const LISTED_FILES = 200;
 
 class MoveRefused extends Error {}
 
-/** The repository's git directory, where the plan waits (never in the worktree's files). */
-async function planFile(
-	top: string,
-	sessionId: string,
-	env?: NodeJS.ProcessEnv,
-) {
-	const gitDir = path.resolve(
-		top,
-		await git(top, ["rev-parse", "--git-common-dir"], env),
-	);
-	return path.join(gitDir, `ytimesy-move-plan-${sessionId.slice(0, 8)}.json`);
+/**
+ * Plans wait here, in this process's memory, keyed by chat. Never in a file:
+ * the agent's own shell can write any file in the repository, and a plan it
+ * wrote itself would approve whatever it listed. A restart drops them (the
+ * agent plans again).
+ */
+const PLAN_TTL_MS = 60 * 60_000;
+const plans = new Map<string, { plan: MovePlan; at: number }>();
+function waitingPlan(chatId: string): MovePlan | null {
+	const held = plans.get(chatId);
+	if (!held) return null;
+	if (Date.now() - held.at > PLAN_TTL_MS) {
+		plans.delete(chatId);
+		return null;
+	}
+	return held.plan;
 }
 
-function readPlan(file: string): MovePlan | null {
+/** Forgets every waiting plan (tests). */
+export function clearMovePlans() {
+	plans.clear();
+}
+
+/** What the computer's native dialog shows; the move then does exactly this. */
+export type MoveSummary = {
+	readonly branch: string;
+	readonly repository: string;
+	readonly newRepository: boolean;
+	readonly files: readonly string[];
+	readonly secrets: readonly string[];
+	readonly historyItems: number;
+};
+
+/** Copies a regular file's bytes without ever following a link at the end of the path. */
+function copyWithoutFollowing(from: string, to: string) {
+	const fd = fs.openSync(from, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
 	try {
-		return JSON.parse(fs.readFileSync(file, "utf8")) as MovePlan;
-	} catch {
-		return null;
+		if (!fs.fstatSync(fd).isFile())
+			throw new MoveRefused("Not a regular file.");
+		fs.writeFileSync(to, fs.readFileSync(fd), { flag: "wx" });
+	} finally {
+		fs.closeSync(fd);
 	}
 }
 
@@ -97,6 +127,11 @@ export function deviceMoveToCloud(input: {
 	readonly session: MoveSession;
 	readonly history?: MoveHistorySource;
 	readonly env?: NodeJS.ProcessEnv;
+	/**
+	 * The native confirmation on this computer (the desktop app's main process;
+	 * the person alone can click it). Absent: nothing can be moved from here.
+	 */
+	readonly confirm?: (summary: MoveSummary) => Promise<boolean>;
 	/** Makes a private repository on the user's own GitHub login (the `gh` CLI). */
 	readonly createRepository?: (
 		name: string,
@@ -195,6 +230,7 @@ export function deviceMoveToCloud(input: {
 		const saved: MovePlan = {
 			planId: randomUUID(),
 			turnId,
+			startItemId: session.itemsFrom ?? null,
 			branch,
 			head,
 			repository,
@@ -206,22 +242,65 @@ export function deviceMoveToCloud(input: {
 			secretsRefused: refused,
 			historyItems: settledItems().length,
 		};
-		fs.writeFileSync(
-			await planFile(top, sessionId, env),
-			JSON.stringify(saved),
-		);
-		const { turnId: _turn, head: _head, ...view } = saved;
+		plans.set(sessionId, { plan: saved, at: Date.now() });
+		const { turnId: _turn, head: _head, startItemId: _start, ...view } = saved;
 		return view satisfies MovePlanView;
 	};
 
 	const move: MoveToCloudPorts["move"] = async (request) => {
 		const { top, directory, branch } = await folderOf();
-		const file = await planFile(top, sessionId, env);
-		const saved = readPlan(file);
+		const saved = waitingPlan(sessionId);
 		const refusal = approvalError(saved, request);
 		if (refusal || !saved) throw new MoveRefused(refusal ?? "Plan first.");
 		const files = request.includeFiles ?? [];
 		const secretNames = request.secrets ?? [];
+
+		// The approving turn must have been started by the user's own message
+		// after the plan, read from the chat's record (the agent cannot write it).
+		const record =
+			input.history?.items(sessionId).map((entry) => entry.item) ??
+			(await session.history?.().catch(() => undefined))?.items ??
+			[];
+		const notUser = userApprovalError(
+			record as never,
+			saved.startItemId,
+			session.itemsFrom,
+		);
+		if (notUser) throw new MoveRefused(notUser);
+
+		// What is sent is read again now: a file swapped for a link since the plan, or
+		// one that stopped passing the checks, is refused before anything is shown.
+		for (const relative of files) {
+			const verdict = checkUntrackedFile(top, relative);
+			if (!verdict.include)
+				throw new MoveRefused(`${relative} cannot be sent: ${verdict.reason}.`);
+		}
+
+		// The native confirmation, on this computer, listing exactly what follows.
+		if (!input.confirm)
+			throw new MoveRefused(
+				"A move can only be confirmed in the ytimesy desktop app, on the computer the chat runs on. Nothing was sent.",
+			);
+		const repositoryName =
+			saved.repository.kind === "project"
+				? saved.repository.name
+				: (request.repositoryName ?? saved.repository.suggestedName);
+		const confirmed = await input
+			.confirm({
+				branch,
+				repository: repositoryName,
+				newRepository: saved.repository.kind === "new",
+				files: [...files],
+				secrets: [...secretNames],
+				historyItems: settledItems().length,
+			})
+			.catch(() => false);
+		if (!confirmed) {
+			plans.delete(sessionId);
+			throw new MoveRefused(
+				"The user declined on their computer. Nothing was sent. Do not ask again unless they ask you to.",
+			);
+		}
 
 		// 1. The history the server lacks (idempotent: a retry sends nothing twice).
 		const historyItems = await uploadHistory();
@@ -233,7 +312,7 @@ export function deviceMoveToCloud(input: {
 			const to = path.join(directory, relative);
 			if (fs.existsSync(to) || !fs.existsSync(from)) continue;
 			fs.mkdirSync(path.dirname(to), { recursive: true });
-			fs.copyFileSync(from, to);
+			copyWithoutFollowing(from, to);
 			copied++;
 		}
 		await localTurnCommit(env)(
@@ -256,7 +335,7 @@ export function deviceMoveToCloud(input: {
 					);
 				await git(top, ["push", "--quiet", remote, `${branch}:${branch}`], env);
 			} else {
-				const name = request.repositoryName ?? saved.repository.suggestedName;
+				const name = repositoryName;
 				const created = await createRepository(name, env).catch((error) => {
 					throw new MoveRefused(failureText(error));
 				});
@@ -300,7 +379,7 @@ export function deviceMoveToCloud(input: {
 					`The server did not take the chat: ${failureText(error)}. The branch is pushed; the chat stays on this computer.`,
 				);
 			});
-		fs.rmSync(file, { force: true });
+		plans.delete(sessionId);
 		try {
 			input.history?.markMoved?.(sessionId);
 		} catch {

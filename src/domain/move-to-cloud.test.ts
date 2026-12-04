@@ -7,11 +7,13 @@ import {
 	newRepositoryName,
 	secretNamesOf,
 	splitSecretNames,
+	userApprovalError,
 } from "./move-to-cloud";
 
 const plan: MovePlan = {
 	planId: "plan-1",
 	turnId: "turn-1",
+	startItemId: "u1",
 	branch: "ytimesy/abcd1234",
 	head: "a".repeat(40),
 	repository: { kind: "new", suggestedName: "my-app" },
@@ -85,6 +87,37 @@ describe("approval", () => {
 				secrets: ["AWS_SECRET"],
 			}),
 		).toMatch(/not in the plan/i);
+	});
+});
+
+describe("the user's own message is the approval", () => {
+	const items = [
+		{ id: "u1", kind: "userMessage", text: "move this chat" },
+		{ id: "a1", kind: "agentMessage", text: "Shall I?" },
+		{ id: "u2", kind: "userMessage", text: "yes" },
+		{
+			id: "w1",
+			kind: "userMessage",
+			text: "Something changed in this project's threads.\n\nhelper done",
+		},
+		{ id: "n1", kind: "notice", wake: true, message: "" },
+		{ id: "u3", kind: "userMessage", text: "later question" },
+	];
+	it("accepts a user message that starts a later turn", () => {
+		expect(userApprovalError(items, "u1", "u2")).toBeNull();
+		expect(userApprovalError(items, "u1", "u3")).toBeNull();
+	});
+	it("refuses a helper's wake message, a notice or any non-user start", () => {
+		expect(userApprovalError(items, "u1", "w1")).toMatch(/user's own/i);
+		expect(userApprovalError(items, "u1", "n1")).toMatch(/user's own/i);
+		expect(userApprovalError(items, "u1", "a1")).toMatch(/user's own/i);
+	});
+	it("refuses the plan's own start, an earlier message and unknown ids", () => {
+		expect(userApprovalError(items, "u1", "u1")).toMatch(/after/i);
+		expect(userApprovalError(items, "u2", "u1")).toMatch(/after/i);
+		expect(userApprovalError(items, "u1", "nope")).toMatch(/cannot see/i);
+		expect(userApprovalError(items, "u1", undefined)).toMatch(/cannot see/i);
+		expect(userApprovalError(items, "gone", "u2")).toMatch(/cannot see/i);
 	});
 });
 

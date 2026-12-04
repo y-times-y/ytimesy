@@ -15,6 +15,7 @@ import type {
 	ReadApprovals,
 	ReadLogEntry,
 } from "../../../../src/server/jobs/device-live-reads.ts";
+import type { MoveSummary } from "../../../../src/server/jobs/device-move-to-cloud.ts";
 import {
 	type DeviceRunnerState,
 	startDeviceRunner,
@@ -89,6 +90,12 @@ export type RunnerWorkerMessage =
 			readonly id: string;
 			readonly viewer: { readonly id: string; readonly label: string };
 	  }
+	/** A chat's move to the cloud: the main process asks the person in a native dialog. */
+	| {
+			readonly type: "move-confirm";
+			readonly id: string;
+			readonly summary: MoveSummary;
+	  }
 	/** One read served or refused, for the log kept on this computer. */
 	| { readonly type: "read-log"; readonly entry: ReadLogEntry }
 	/** The answer to a page read of the local store (chat-requests.ts). */
@@ -111,6 +118,11 @@ export type RunnerWorkerCommand =
 	| { readonly type: "wake" }
 	| {
 			readonly type: "read-approval-answer";
+			readonly id: string;
+			readonly allow: boolean;
+	  }
+	| {
+			readonly type: "move-confirm-answer";
 			readonly id: string;
 			readonly allow: boolean;
 	  }
@@ -247,6 +259,26 @@ const approvals: ReadApprovals = {
 			entry,
 		} satisfies RunnerWorkerMessage),
 };
+/** Moves to the cloud are confirmed in the main process (a native dialog); no answer is a no. */
+const moveWaiting = new Map<string, (allow: boolean) => void>();
+const confirmMove = (summary: MoveSummary) =>
+	new Promise<boolean>((resolve) => {
+		const id = crypto.randomUUID();
+		const timer = setTimeout(() => {
+			moveWaiting.delete(id);
+			resolve(false);
+		}, 10 * 60_000);
+		moveWaiting.set(id, (allow) => {
+			clearTimeout(timer);
+			moveWaiting.delete(id);
+			resolve(allow);
+		});
+		parentPort?.postMessage({
+			type: "move-confirm",
+			id,
+			summary,
+		} satisfies RunnerWorkerMessage);
+	});
 /** The event with the store's revision for its chat (only when the store holds the chat). */
 function localRevision<Event extends { readonly sessionId: string }>(
 	event: Event,
@@ -278,6 +310,7 @@ const runner = startDeviceRunner({
 		},
 	},
 	browser,
+	confirmMove,
 	allowed: (folder) => folders.has(path.resolve(folder)),
 	// The server holds an opaque id for a folder (local-first phase 3), made here.
 	resolveFolder: (folder) =>
@@ -376,6 +409,8 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();
 	if (message?.type === "read-approval-answer")
 		approvalWaiting.get(message.id)?.(message.allow);
+	if (message?.type === "move-confirm-answer")
+		moveWaiting.get(message.id)?.(message.allow === true);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
 	if (message?.type === "chats-request") {
 		const request = parseChatsRequest(message.request);
