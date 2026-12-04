@@ -62,7 +62,10 @@ import { projectForOwner } from "../adapters/projects";
 import { guestNodePath } from "../adapters/repository-setup";
 import { ResumeLater } from "../adapters/resumable-commands";
 import { noteUserHub } from "../adapters/user-hub-notes";
-import { ec2TemplateFromSnapshotId } from "#/domain/ec2-template";
+import {
+	ec2TemplateFromSnapshotId,
+	freestyleSnapshotId,
+} from "#/domain/ec2-template";
 import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import {
 	recordWorkspaceEvent,
@@ -220,13 +223,16 @@ export async function resolveEnvironmentBuildInput(
 		[workspaceId],
 	);
 	const prior = previous.rows[0];
+	// An EC2 template ref is no Freestyle snapshot: asking Freestyle about it
+	// would fail, and an incremental base needs a Freestyle snapshot anyway.
+	const reusableSnapshotId = freestyleSnapshotId(workspace.templateSnapshotId);
 	const templateUsable =
 		!force &&
-		Boolean(workspace.templateSnapshotId) &&
+		Boolean(reusableSnapshotId) &&
 		Boolean(prior) &&
 		Boolean(
-			workspace.templateSnapshotId &&
-				(await runtime.snapshotExists?.(workspace.templateSnapshotId)),
+			reusableSnapshotId &&
+				(await runtime.snapshotExists?.(reusableSnapshotId)),
 		);
 	if (templateUsable && prior?.input_hash === inputHash) return null;
 	// The same inputs already failed to rebuild: the hourly refresh does not
@@ -234,13 +240,13 @@ export async function resolveEnvironmentBuildInput(
 	if (templateUsable && (await lastBuildFailedFor(workspaceId, inputHash)))
 		return null;
 	const incremental =
-		templateUsable && prior && workspace.templateSnapshotId
+		templateUsable && prior && reusableSnapshotId
 			? incrementalBase(
 					prior,
 					repositories,
 					baseSnapshotId,
 					secretRevision,
-					workspace.templateSnapshotId,
+					reusableSnapshotId,
 				)
 			: null;
 	return {

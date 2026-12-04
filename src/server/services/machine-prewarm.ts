@@ -1,4 +1,5 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
+import { freestyleSnapshotId } from "#/domain/ec2-template";
 import { ec2WorkspacesAllowedFor } from "#/domain/machine-provider";
 import { WorkspaceId } from "#/domain/ids";
 import {
@@ -52,7 +53,8 @@ export async function prewarmChatMachine(
 		// Y² never gets a machine (it reads only the database).
 		isActiveYSquaredChat(input.userId, input.projectId, session),
 	]);
-	const snapshotId = workspace?.templateSnapshotId;
+	// An EC2 template ref is not a Freestyle snapshot: the chat boots fresh at its first turn.
+	const snapshotId = freestyleSnapshotId(workspace?.templateSnapshotId);
 	if (!snapshotId || ySquared) return "skipped";
 	if (!(await claimMachinePrewarm(input.userId, input.sessionId)))
 		return "skipped";
