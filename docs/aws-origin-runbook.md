@@ -192,6 +192,18 @@ Each step is separate and reversible. Stop at any step.
 6. Cron (optional, later): set `YTIMESY_ORIGIN_CRON=1` through
    `YTIMESY_ORIGIN_SET_YTIMESY_ORIGIN_CRON` and publish with `--env-only`.
 
+## Several web processes per instance (`YTIMESY_WEB_PROCESSES`)
+
+One Node process uses one core (about 3 signed-in page loads per second), and Cloudflare keeps a client on one connector, so a burst can pin one instance's web process while the others idle. `YTIMESY_WEB_PROCESSES=N` (1 to 16, unset = 1 = the old single process) runs `ytimesy-origin-web` as a Node cluster: the primary forks N workers that share `:3000` (the primary accepts connections and hands them to workers round robin; WebSocket upgrades and streams run inside the worker that got the connection).
+
+- Set it like any origin setting: project secret `YTIMESY_ORIGIN_SET_YTIMESY_WEB_PROCESSES=4`, then `publish-origin.ts --env-only`. The unit reads it from `/run/ytimesy-origin.env`; nothing is hardcoded. The instance type is changed separately (N should not exceed the vCPUs: c7g.large has 2, so use 2 there, 4 after moving to a 4-vCPU type). The edge unit ignores it.
+- Memory: `NODE_OPTIONS=--max-old-space-size=1536` applies to each worker, so N workers can use N x 1.5 GB at worst; check the instance has room.
+- Drain: SIGTERM (systemd signals the whole group; the primary also signals each worker) makes every worker stop accepting, turn `/healthz` to 503, finish requests for `YTIMESY_SHUTDOWN_GRACE_MS` (10 s), then exit; the primary exits 0 when all are gone and kills stragglers 5 s after the grace.
+- A worker that dies is restarted in its slot after 0.5, 1, 2, then 5 s. More than 10 deaths in 60 s makes the primary exit 1 (systemd then restarts the unit every 3 s; a release that never turns healthy is rolled back by the update script).
+- Hub wakes: the primary alone holds the user hub's LISTEN connection and relays each notification to every worker over IPC; the 3 s / 15 s poll covers a worker restart or a listener reconnect.
+- The cron election runs in worker slot 0 only. Per-worker lines in the log carry `label: index.mjs#wN` and `pid`.
+- Database connections (Supabase session pooler: 45): per instance `N x DATABASE_POOL_MAX` (web) `+ DATABASE_POOL_MAX` (the edge process uses the same variable) `+ 1` (hub listener). At startup the primary warns when that times `YTIMESY_ORIGIN_INSTANCES` (default 2) exceeds `YTIMESY_DB_CONNECTION_BUDGET` (default 40). Recommended for 4 workers on 2 instances: `DATABASE_POOL_MAX=3` gives 16 per instance, 32 in all. (4 workers at pool 5 would be 26 per instance, 52: over the limit.) A rolling replacement that briefly runs a third instance adds 16.
+
 ## The app host on the origin (cutover done 2026-12-03)
 
 `ytimesy.com` is a proxied CNAME to the origin tunnel; the web Worker keeps no route and stays deployed.
