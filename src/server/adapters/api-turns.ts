@@ -25,6 +25,7 @@ import {
 	turnFailover,
 } from "#/domain/model-failover";
 import {
+	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
 	remoteStartAllowed,
@@ -436,6 +437,7 @@ export async function enqueueApiTurn(input: {
 				content_home: "account" | "device" | null;
 				chat_role: string | null;
 				parent_on_device: boolean;
+				forked_here: boolean;
 			}>(
 				`with connection as (${
 					subscription
@@ -450,7 +452,9 @@ export async function enqueueApiTurn(input: {
 			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id,content_home from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
 			 chat.execution_place,chat.device_id,chat.content_home,chat.chat_role,
-			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
+			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,
+			 exists(select 1 from agent_task_command_receipt fo where fo.parent_session_id=chat.id and fo.request_id='${FORK_ORIGIN_REQUEST_ID}') as forked_here,
+			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
 			 from (select 1) one left join chat on true`,
@@ -511,6 +515,7 @@ export async function enqueueApiTurn(input: {
 								chatDeviceId: checked.device_id,
 								chatRole: checked.chat_role,
 								parentSessionId: checked.parent_session_id,
+								forkedHere: checked.forked_here,
 							},
 							onComputer.deviceId,
 						),

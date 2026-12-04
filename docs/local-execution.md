@@ -114,7 +114,10 @@ Enforced on the server (`src/domain/remote-starts.ts`):
   already lives on that computer. Strictly: the chat row already exists, is
   the user's, has `execution_place='device'` and `device_id` equal to that
   computer, is a top-level chat (no `parent_session_id`: not a fork, side chat
-  or helper) and is not a Super agent (`chat_role` is not `y2`)
+  or helper), is not a fork (a fork carries a `fork-origin` receipt row written
+  with its chat; forking a chat on a computer from any other device is itself
+  refused while the setting is off, in `planConversationFork`; no migration)
+  and is not a Super agent (`chat_role` is not `y2`)
   (`isExistingChatOnDevice`, `remoteStartAllowed({existingChat})`). The row is
   read, with the chat locked, at `enqueueApiTurn`; `assertRemoteStartForChat`
   and `sendToLocalChat` (`starts-off` refusal) ask `chatIsExistingOnDevice`

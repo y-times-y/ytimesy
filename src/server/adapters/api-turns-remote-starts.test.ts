@@ -55,6 +55,8 @@ function chatOnComputer(options: {
 	/** A Super agent (Y2) or a thread of another chat: never an existing-chat follow-up. */
 	chatRole?: string | null;
 	parentSessionId?: string | null;
+	/** A fork made on the computer: no parent, but a fork-origin marker. */
+	forkedHere?: boolean;
 }) {
 	mocks.query.mockImplementation(async (sql: string) => {
 		if (sql.startsWith("with connection as"))
@@ -70,6 +72,7 @@ function chatOnComputer(options: {
 						chat_role: options.chatRole ?? null,
 						parent_session_id: options.parentSessionId ?? null,
 						parent_on_device: false,
+						forked_here: options.forkedHere ?? false,
 						y_squared: false,
 					},
 				],
@@ -117,6 +120,24 @@ it("refuses a browser's turn into a fork or thread (it has a parent) there", asy
 		withCallerDevice(null, () => enqueueApiTurn(input)),
 	).rejects.toThrow(REMOTE_STARTS_REFUSAL);
 	expect(inserted()).toBe(false);
+});
+
+it("refuses a browser's send into a fork made on the computer (no parent row, but a fork) while remote starts are off", async () => {
+	chatOnComputer({ remoteStarts: false, forkedHere: true });
+	await expect(
+		withCallerDevice(null, () => enqueueApiTurn(input)),
+	).rejects.toThrow(REMOTE_STARTS_REFUSAL);
+	expect(inserted()).toBe(false);
+});
+
+it("still queues a send into that fork from the computer itself, or with remote starts on", async () => {
+	chatOnComputer({ remoteStarts: false, forkedHere: true });
+	await withCallerDevice(DEVICE, () => enqueueApiTurn(input));
+	expect(inserted()).toBe(true);
+	mocks.query.mockReset();
+	chatOnComputer({ remoteStarts: true, forkedHere: true });
+	await withCallerDevice(null, () => enqueueApiTurn(input));
+	expect(inserted()).toBe(true);
 });
 
 it("refuses another computer's app too", async () => {
