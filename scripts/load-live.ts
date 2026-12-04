@@ -29,6 +29,8 @@ const typeDelay = Number(flag("--type-delay", "70"));
 const noSend = process.argv.includes("--no-send");
 const browseLoads = Number(flag("--browse-loads", "4"));
 const browseGap = Number(flag("--browse-gap", "15000"));
+/** --trace-requests: with --no-send, print which requests each load makes (path with ids collapsed), to find repeated calls. */
+const traceRequests = process.argv.includes("--trace-requests");
 /** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
 const modelPick = flag("--model", "");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
@@ -95,8 +97,30 @@ async function browse(
 	chat: number,
 ): Promise<Result> {
 	const loadsMs: (number | null)[] = [];
+	const seen = new Map<string, number>();
+	if (traceRequests)
+		page.on("request", (request) => {
+			const url = new URL(request.url());
+			if (url.origin !== new URL(base).origin) return;
+			const key = `${request.method()} ${url.pathname.replace(/[0-9a-f]{16,}/g, "<id>")}`;
+			seen.set(key, (seen.get(key) ?? 0) + 1);
+		});
+	const staticCache = new Map<string, number>();
+	if (traceRequests)
+		page.on("response", (response) => {
+			const url = new URL(response.url());
+			if (url.origin !== new URL(base).origin) return;
+			if (!/\.(js|css|woff2?|png|svg|ico|webp)$/.test(url.pathname)) return;
+			const headers = response.headers();
+			const key = `${response.status()} cf=${headers["cf-cache-status"] ?? "none"} cache-control=${(headers["cache-control"] ?? "none").slice(0, 40)}`;
+			staticCache.set(key, (staticCache.get(key) ?? 0) + 1);
+		});
 	for (let load = 0; load < browseLoads; load++) {
 		if (load > 0) await page.waitForTimeout(browseGap);
+		if (traceRequests) {
+			seen.clear();
+			staticCache.clear();
+		}
 		const started = Date.now();
 		try {
 			await page.goto(base, { timeout: 60_000 });
@@ -116,6 +140,20 @@ async function browse(
 				.first()
 				.waitFor({ state: "visible", timeout: 60_000 });
 			loadsMs.push(Date.now() - started);
+			if (traceRequests) {
+				await page.waitForTimeout(1500);
+				const rows = [...seen].sort((a, b) => b[1] - a[1]);
+				console.log(
+					`load ${load + 1}: ${rows.reduce((sum, [, n]) => sum + n, 0)} requests to the app: ${rows
+						.filter(([key]) => !/\.(js|css|woff2?|png|svg|ico)$/.test(key))
+						.slice(0, 14)
+						.map(([key, n]) => `${n}x ${key}`)
+						.join(" | ")}`,
+				);
+				console.log(
+					`  static files this load: ${[...staticCache].map(([key, n]) => `${n}x ${key}`).join(" | ") || "none seen"}`,
+				);
+			}
 		} catch {
 			loadsMs.push(null);
 		}
