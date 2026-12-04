@@ -16,8 +16,10 @@ import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -87,6 +89,12 @@ writeFileSync(
 	join(repo, "key.txt"),
 	"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
 );
+// A link to a file outside the repository (a key in the home folder): never sent.
+writeFileSync(
+	join(home, "outside-secret.txt"),
+	"outside bytes, no key pattern\n",
+);
+symlinkSync(join(home, "outside-secret.txt"), join(repo, "notes"));
 writeFileSync(
 	join(repo, ".env"),
 	`TOKEN=${SECRET_VALUE}\nOTHER_KEY=other-value-1234\n`,
@@ -352,6 +360,10 @@ try {
 	results.nothingPushedAfterPlan = !bareBranches().some((b) =>
 		b.startsWith("ytimesy/"),
 	);
+	// The plan lives in the runner's memory: no file the agent's shell could write.
+	results.noPlanFileOnDisk = !readdirSync(join(repo, ".git")).some((name) =>
+		name.includes("move-plan"),
+	);
 	results.noMoveButtonOrDialog = await c.eval<boolean>(
 		`![...document.querySelectorAll('button, [role=dialog]')].some(e => /move to cloud/i.test(e.textContent||''))`,
 		false,
@@ -388,6 +400,7 @@ try {
 		results.approvedFileSent = files.includes("seed.csv");
 		results.refusedFilesNotSent =
 			!files.includes("key.txt") && !files.includes(".env");
+		results.symlinkNotSent = !files.includes("notes");
 	}
 	const secrets = (
 		await db.query(
