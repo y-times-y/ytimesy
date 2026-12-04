@@ -120,3 +120,82 @@ describe("a project whose template is gone", () => {
 		expect(rebuilds).toBe(0);
 	});
 });
+
+describe("a project whose only template is on EC2", () => {
+	const ec2Only = "ec2-template:pabcdef0123456789abcd-abc123";
+
+	function freestyle() {
+		const provisioned: string[] = [];
+		const ensured: string[] = [];
+		return {
+			provisioned,
+			ensured,
+			api: {
+				snapshotEnvironment: async () => "snap-new",
+				provisionSession: async (_slug: string, snapshotId: string) => {
+					provisioned.push(snapshotId);
+					return WorkspaceId("agent-vm");
+				},
+				ensureRunning: async (id: string) => {
+					ensured.push(id);
+					return WorkspaceId(id);
+				},
+				exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+				writeTextFile: async () => undefined,
+			},
+		};
+	}
+
+	it("boots a fresh machine and never hands the EC2 ref to Freestyle", async () => {
+		const machines = freestyle();
+		const saved: string[] = [];
+		let fresh = 0;
+		const result = await executeSessionMachinePlan({
+			...base,
+			machines: machines.api,
+			templateSnapshotId: ec2Only,
+			// The EC2 build workspace id; it is not a Freestyle VM.
+			templateProviderRef: "ytimesy-build-0123456789",
+			saveTemplateSnapshot: async (id) => {
+				saved.push(id);
+			},
+			freshBoot: {
+				snapshotId: async () => "tools-image",
+				record: async () => {
+					fresh += 1;
+				},
+			},
+		});
+		expect(result.planKind).toBe("boot-fresh");
+		expect(machines.provisioned).toEqual(["tools-image"]);
+		expect(machines.ensured).toEqual([]);
+		expect(saved).toEqual([]);
+		expect(fresh).toBe(1);
+	});
+
+	it("also boots fresh when the chat's lost machine is replaced", async () => {
+		const machines = freestyle();
+		const result = await executeSessionMachinePlan({
+			...base,
+			sessionProviderRef: "gone-vm",
+			machines: {
+				...machines.api,
+				ensureRunning: async () => {
+					throw new Error("VM gone-vm not found (404 NOT_FOUND)");
+				},
+			},
+			templateSnapshotId: ec2Only,
+			templateProviderRef: "ytimesy-build-0123456789",
+			replaceMissingReadOnly: true,
+			restoreMissingWorkspace: async () => {
+				throw new Error("No checkpoint exists for the lost workspace.");
+			},
+			freshBoot: {
+				snapshotId: async () => "tools-image",
+				record: async () => {},
+			},
+		}).catch((cause) => cause);
+		expect(machines.provisioned).not.toContain(ec2Only);
+		expect(result).not.toBeInstanceOf(Error);
+	});
+});

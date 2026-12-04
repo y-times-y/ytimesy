@@ -150,3 +150,15 @@ it("still copies a Freestyle machine when EC2 is off or the user is not preferre
 		}),
 	).toBe("started");
 });
+
+it("copies nothing for a project whose only template is on EC2", async () => {
+	mocks.workspace.mockResolvedValueOnce({
+		templateSnapshotId: "ec2-template:pabcdef0123456789abcd-abc123",
+	});
+	const provisionSession = vi.fn();
+	expect(await prewarmChatMachine({ provisionSession } as never, input)).toBe(
+		"skipped",
+	);
+	expect(provisionSession).not.toHaveBeenCalled();
+	expect(mocks.claim).not.toHaveBeenCalled();
+});
