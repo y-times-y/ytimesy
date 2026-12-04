@@ -268,6 +268,7 @@ export async function runDeviceTurn(
 					: {}),
 			}),
 			commit: localTurnCommit(options.env),
+			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.env ? { env: options.env } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
@@ -644,7 +645,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const timers = [
 		...(localQueue
 			? [
-					setInterval(() => void localQueue.pump().catch(() => undefined), 2_000),
+					setInterval(
+						() => void localQueue.pump().catch(() => undefined),
+						2_000,
+					),
 					setInterval(resumeSends, 15_000),
 				]
 			: []),
@@ -679,7 +683,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					// Behind a running turn (or waiting messages) it is queued here, in order.
 					return localQueue.submit(request);
 				}
-			: undefined,		/** Claims at once (a send from this app), instead of at the next poll. */
+			: undefined /** Claims at once (a send from this app), instead of at the next poll. */,
 		wake: () => {
 			lastWakeAt = Date.now();
 			dispatcher.wake();

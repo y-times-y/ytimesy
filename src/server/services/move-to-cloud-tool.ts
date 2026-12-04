@@ -1,0 +1,65 @@
+import { type ToolSet, tool } from "ai";
+import {
+	MOVE_REQUESTED_NOTE,
+	MOVE_TO_CLOUD_TOOL,
+	type MovePlanView,
+	type MoveToCloudInput,
+	moveToCloudInput,
+} from "#/domain/move-to-cloud";
+
+/** What moving the chat does on this computer; the device side implements it. */
+export type MoveToCloudPorts = {
+	/** Looks at the workspace and saves a plan under `turnId`; nothing is sent. */
+	plan(turnId: string): Promise<MovePlanView>;
+	/** Sends and flips the chat's place. Throws a message the agent can act on. */
+	move(
+		request: Omit<MoveToCloudInput, "action"> & { turnId: string },
+	): Promise<{
+		readonly moved: true;
+		readonly branch: string;
+		readonly historyItems: number;
+		readonly files: number;
+		readonly secrets: number;
+		readonly secretsFailed?: readonly string[];
+	}>;
+};
+
+/**
+ * Moves this chat from the computer to the cloud when the user asks for it in
+ * the chat. Two calls: `plan` (nothing leaves the computer), then, after the
+ * user answered in the chat, `move`. The tool refuses a move in the turn of
+ * its plan, so the user's reply is a precondition the model cannot skip.
+ */
+export function moveToCloudTools(input: {
+	turnId: string;
+	ports: MoveToCloudPorts;
+}): ToolSet {
+	return {
+		[MOVE_TO_CLOUD_TOOL]: tool({
+			description:
+				"Move this chat from the user's computer to ytimesy's cloud when they ask for it. The chat keeps its id, history and project. Step 1, action plan: nothing is sent; it returns the branch and repository, the untracked files that may go, the secret NAMES (never values) and how many messages would reach the server. Show that to the user in plain words and ask whether to go ahead, which files and secrets to include, and a repository name when the folder has none (it is created private on their GitHub login). Then end your turn. Step 2, in a later turn after they answered, action move with the planId and only what they approved. After a move, tell them the chat now runs in the cloud and they may need to pick a cloud model for the next message. Never move without the user's yes in the chat.",
+			inputSchema: moveToCloudInput,
+			execute: async ({ action, ...rest }) => {
+				try {
+					if (action === "plan") {
+						const plan = await input.ports.plan(input.turnId);
+						return { ok: true, ...plan, note: MOVE_REQUESTED_NOTE };
+					}
+					if (!rest.planId)
+						return { ok: false, error: "A move needs the planId of the plan." };
+					const moved = await input.ports.move({
+						...rest,
+						turnId: input.turnId,
+					});
+					return { ok: true, ...moved };
+				} catch (error) {
+					return {
+						ok: false,
+						error:
+							error instanceof Error ? error.message : "The move did not work.",
+					};
+				}
+			},
+		}),
+	};
+}

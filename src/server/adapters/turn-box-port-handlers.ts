@@ -1,5 +1,7 @@
 import { WorkspaceId } from "#/domain/ids";
+import { localChatBranch } from "#/domain/local-route";
 import { sessionReceivesProjectSecrets } from "#/domain/project-secret";
+import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
 import type { BoxPortArgs, BoxPortOp } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
@@ -31,6 +33,11 @@ import {
 import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
+import {
+	deviceChatItemIds,
+	placeChatInCloudFromOwnTurn,
+	restoreDeviceChatItems,
+} from "./device-move";
 import { gitPushRequests } from "./git-push-requests";
 import {
 	chatPlacement,
@@ -223,6 +230,68 @@ async function handle(
 						projectId: owner.projectId,
 						...secret,
 					});
+		}
+		case "deviceMoveState":
+		case "deviceMoveHistory":
+		case "deviceMoveCommit": {
+			// move_to_cloud: only the computer running this chat, for this chat.
+			if (turn.executor !== "device" || !turn.device_id)
+				throw new TurnBoxPortForbidden(call.op);
+			const placement = await chatPlacement(user, session);
+			if (
+				placement?.place !== "device" ||
+				placement.deviceId !== turn.device_id
+			)
+				throw new TurnBoxPortForbidden(call.op);
+			if (call.op === "deviceMoveState")
+				return { ids: await deviceChatItemIds(user, session) };
+			if (call.op === "deviceMoveHistory")
+				return {
+					written: await restoreDeviceChatItems(
+						user,
+						session,
+						call.args.from,
+						sessionItemsFromUnknown(call.args.items),
+					),
+				};
+			if (call.args.branch !== localChatBranch(session))
+				throw new TurnBoxPortForbidden(call.op);
+			const owner = await agentSessionMetadataForOwner(user, session);
+			if (!owner || owner.parentSessionId)
+				throw new TurnBoxPortForbidden(call.op);
+			let projectId: string | null = null;
+			if (call.args.repository) {
+				const { createImportProject } = await import(
+					"../services/local-import"
+				);
+				try {
+					projectId = (
+						await createImportProject({ userId: user } as never, {
+							folder: "/",
+							repository: call.args.repository,
+						})
+					).projectId;
+				} catch (error) {
+					// The import code throws a Response with the person's message.
+					throw new Error(
+						error instanceof Response
+							? await error.text()
+							: "ytimesy could not make a project of that repository.",
+					);
+				}
+			} else if (!owner.projectId)
+				throw new Error(
+					"This chat has no project: the move needs a repository.",
+				);
+			const placed = await placeChatInCloudFromOwnTurn({
+				userId: user,
+				sessionId: session,
+				deviceId: turn.device_id,
+				branch: call.args.branch,
+				projectId,
+			});
+			if (!placed) throw new TurnBoxPortForbidden(call.op);
+			return { placed: true };
 		}
 		case "importedSessions":
 			await ownProject(turn, call.args.projectId, call.op);

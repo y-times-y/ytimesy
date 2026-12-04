@@ -13,7 +13,7 @@ import type { SessionItem, SessionTurnStatus } from "./session-item";
  */
 export type LocalChatMiss = {
 	readonly local: false;
-	readonly reason: "off" | "absent" | "incomplete";
+	readonly reason: "off" | "absent" | "incomplete" | "moved";
 };
 
 /** The display fields the page last read from the server, kept beside the local copy. */

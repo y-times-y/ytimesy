@@ -46,10 +46,16 @@ const FIRST_WINDOW = 120;
 
 const MISS_ABSENT: LocalChatMiss = { local: false, reason: "absent" };
 const MISS_INCOMPLETE: LocalChatMiss = { local: false, reason: "incomplete" };
+const MISS_MOVED: LocalChatMiss = { local: false, reason: "moved" };
 
 /** Whether the page may read this chat from the store. */
 export function isComplete(info: ChatInfo) {
-	return info.fromStart && !info.incomplete;
+	return info.fromStart && !info.incomplete && !info.meta?.movedToCloud;
+}
+
+/** Why a chat is not read here: moved to the cloud, or not held whole. */
+function missFor(info: ChatInfo): LocalChatMiss {
+	return info.meta?.movedToCloud ? MISS_MOVED : MISS_INCOMPLETE;
 }
 
 /** The chat row's status as the page's `turnStatus` (agent_session.turn_status). */
@@ -124,7 +130,7 @@ export function readPage(
 ): LocalChatPage {
 	const info = store.chatInfo(input.chatId);
 	if (!info) return MISS_ABSENT;
-	if (!isComplete(info)) return MISS_INCOMPLETE;
+	if (!isComplete(info)) return missFor(info);
 	// The token first: the page is then at least as new as the token.
 	const token = { rev: info.itemsRev, count: info.itemCount };
 	let end = info.itemCount;
@@ -188,7 +194,7 @@ export function readSince(
 ): LocalChatSince {
 	const info = store.chatInfo(input.chatId);
 	if (!info) return MISS_ABSENT;
-	if (!isComplete(info)) return MISS_INCOMPLETE;
+	if (!isComplete(info)) return missFor(info);
 	const token = { rev: info.itemsRev, count: info.itemCount };
 	const base = {
 		local: true as const,
@@ -241,7 +247,7 @@ export function readDetail(
 ): LocalChatDetail {
 	const info = store.chatInfo(input.chatId);
 	if (!info) return MISS_ABSENT;
-	if (!isComplete(info)) return MISS_INCOMPLETE;
+	if (!isComplete(info)) return missFor(info);
 	const item = store.itemDetail(input.chatId, input.itemId);
 	return {
 		local: true,

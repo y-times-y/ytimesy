@@ -15,6 +15,10 @@ import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { forkWriterWorkspace } from "../services/subagent-writer";
 import { deviceCodexAccess } from "./device-codex";
+import {
+	deviceMoveToCloud,
+	type MoveHistorySource,
+} from "./device-move-to-cloud";
 import { withLocalParentVms } from "./device-workspace";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
 import { noteHelperForkReported } from "./local-helper-forks";
@@ -158,6 +162,8 @@ export async function deviceTurnPorts(
 		readonly secrets?: DeviceSecretMemory;
 		/** This computer's environment (where the helper-fork registry is). */
 		readonly env?: NodeJS.ProcessEnv;
+		/** The local store's history, for move_to_cloud (absent: the server already holds it). */
+		readonly history?: MoveHistorySource;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -223,6 +229,12 @@ export async function deviceTurnPorts(
 		loadModelConnection: (async (_userId: string, id: string) =>
 			connection(id)) as unknown as TurnPorts["loadModelConnection"],
 		variantOverride: DEVICE_VARIANT,
+		// The user can ask the agent to move this chat to the cloud.
+		moveToCloud: deviceMoveToCloud({
+			session,
+			...(input.history ? { history: input.history } : {}),
+			...(input.env ? { env: input.env } : {}),
+		}),
 		// Y² placed on this computer: what it starts and messages stays here.
 		ySquaredComputer: true,
 		hiddenTools: DEVICE_HIDDEN_TOOLS,

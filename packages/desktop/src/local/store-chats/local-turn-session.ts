@@ -328,5 +328,13 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				},
 			}
 		: undefined;
-	return { session, journal, ...(send ? { send } : {}) };
+	// move_to_cloud reads a chat's history from here, for this chat only.
+	const history = {
+		items: (chatId: string) =>
+			store.items(chatId).map(({ position, item }) => ({ position, item })),
+		// After the move this copy is a snapshot: reads go to the server.
+		markMoved: (chatId: string) =>
+			store.setChatMeta(chatId, { movedToCloud: true }),
+	};
+	return { session, journal, history, ...(send ? { send } : {}) };
 }

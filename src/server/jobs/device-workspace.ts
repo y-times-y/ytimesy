@@ -33,7 +33,7 @@ export class LocalFolderRefused extends DeviceWorkspaceFailure {
 	}
 }
 
-async function git(
+export async function git(
 	cwd: string,
 	args: readonly string[],
 	env?: NodeJS.ProcessEnv,

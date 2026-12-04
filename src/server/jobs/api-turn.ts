@@ -97,6 +97,7 @@ import {
 } from "#/domain/model-failover-reason";
 import { modelBilling } from "#/domain/model-pricing";
 import { modelStepLimit } from "#/domain/model-workflow";
+import { MOVE_TO_CLOUD_TOOL } from "#/domain/move-to-cloud";
 import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
 import {
 	agentSecretsEnvFile,
@@ -283,6 +284,7 @@ import {
 } from "../services/model-agent-loop";
 import { planModelFailover } from "../services/model-failover";
 import { modelRequestRecorder } from "../services/model-request-recorder";
+import { moveToCloudTools } from "../services/move-to-cloud-tool";
 import { planTool } from "../services/plan-tool";
 import { pluginSkillTools } from "../services/plugin-skill-tools";
 import {
@@ -2336,6 +2338,10 @@ async function runApiTurnAttempt(
 							}),
 							async () => (await workspace()).cwd,
 						)
+					: {},
+			moveToCloud:
+				rootChat && ports.moveToCloud
+					? moveToCloudTools({ turnId: turn.id, ports: ports.moveToCloud })
 					: {},
 		});
 		// Harness variant plan (on in the product): the root builder's
@@ -4651,6 +4657,8 @@ function turnTools(input: {
 	saveSecret: ToolSet;
 	/** describe_secret, in a person's root chats in a project that receives secrets. */
 	describeSecret: ToolSet;
+	/** move_to_cloud, in a root chat on a computer. */
+	moveToCloud: ToolSet;
 	/** canvas, in a person's root chats. */
 	canvas: ToolSet;
 }) {
@@ -4682,6 +4690,7 @@ function turnTools(input: {
 					...input.pushApproval,
 					...input.saveSecret,
 					...input.describeSecret,
+					...input.moveToCloud,
 				},
 				redact,
 			),
@@ -4716,6 +4725,7 @@ function inLeanToolOrder(
 		REQUEST_PROJECT_SECRET_TOOL,
 		ASK_USER_TOOL,
 		REQUEST_PUSH_APPROVAL_TOOL,
+		MOVE_TO_CLOUD_TOOL,
 	].filter((name) => name in tools);
 	const names = [
 		...new Set([

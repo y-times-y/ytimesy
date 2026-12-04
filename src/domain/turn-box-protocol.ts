@@ -507,6 +507,22 @@ export const boxPortArgs = {
 		kind: portText,
 		value: z.string().min(1).max(65_536),
 	}),
+	/**
+	 * move_to_cloud (docs/design/local-first-chats.md, phase 5), from the
+	 * computer running the chat, for this chat only: the item ids the server
+	 * holds, the items it lacks (written from a position, never past the
+	 * range), and the move itself (project, branch, the chat's new place).
+	 */
+	deviceMoveState: z.object({}),
+	deviceMoveHistory: z.object({
+		from: z.number().int().min(0),
+		items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
+	}),
+	deviceMoveCommit: z.object({
+		branch: portText,
+		/** A repository the move created (owner/name): its project is made and linked. */
+		repository: portText.optional(),
+	}),
 	/** The highest revision of a canvas title in the turn's own chat. */
 	/** The connection WITHOUT its sealed credential. */
 	modelConnection: z.object({ id: portKey }),

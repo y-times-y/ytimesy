@@ -943,6 +943,59 @@ describe("a local chat's turn on this computer", () => {
 		).toBe(before);
 	}, 60_000);
 
+	it("offers move_to_cloud, plans from the real worktree, and refuses to move in the plan's own turn (the user's reply is the approval)", async () => {
+		const remote = path.join(base, "remote.git");
+		git(base, "init", "--quiet", "--bare", remote);
+		git(repo, "remote", "add", "origin", "https://github.com/acme/app.git");
+		git(
+			repo,
+			"config",
+			`url.${remote}.insteadOf`,
+			"https://github.com/acme/app.git",
+		);
+		git(repo, "push", "--quiet", "origin", "main");
+		fs.writeFileSync(path.join(repo, ".env"), "TOKEN=abcdef123456\n");
+		const s = await scenario({
+			model: [
+				{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+				{ tool: "move_to_cloud", input: { action: "plan" } },
+				{ tool: "move_to_cloud", input: { action: "move", planId: "guess" } },
+				{ text: "Here is what I would send. Shall I go ahead?" },
+			],
+		});
+		const moves: unknown[] = [];
+		(s.edge.state.ports as Record<string, unknown>).deviceMoveCommit = async (
+			args: unknown,
+		) => {
+			moves.push(args);
+			return { placed: true };
+		};
+		expect(await s.run()).toBe("completed");
+		expect(s.offeredTools[0]).toContain("move_to_cloud");
+		const messages = JSON.stringify(s.edge.row.messages);
+		// The plan named the secret, never its value.
+		expect(messages).toContain("TOKEN");
+		expect(messages).not.toContain("abcdef123456");
+		// The move in the same turn was refused, and nothing left the computer.
+		expect(messages).toMatch(/not answered|different plan/);
+		expect(moves).toEqual([]);
+		expect(git(remote, "branch", "--list")).not.toContain("ytimesy/");
+	}, 60_000);
+
+	it("keeps move_to_cloud for Y (a project with Y on): Y has no file or shell tools but can move its own chat", async () => {
+		const s = await scenario({ model: [{ text: "Hello." }] });
+		(s.edge.state.ports as Record<string, unknown>).projectYMode =
+			async () => ({
+				enabled: true,
+				ySquaredId: null,
+				computers: [],
+			});
+		expect(await s.run()).toBe("completed");
+		expect(s.offeredTools[0]).toContain("move_to_cloud");
+		expect(s.offeredTools[0]).toContain("agent");
+		expect(s.offeredTools[0]).not.toContain("bash");
+	}, 60_000);
+
 	it("runs a writer helper of a local chat in its fork, and hands its work to the lead", async () => {
 		const { forkWriterWorkspace } = await import("../services/subagent-writer");
 		const { ensureChatWorktree } = await import("./device-workspace");

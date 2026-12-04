@@ -186,6 +186,28 @@ describe("local page reads", () => {
 	});
 });
 
+describe("a chat moved to the cloud", () => {
+	it("is read from the server from then on: the local copy is a snapshot, not the chat", () => {
+		seedChat("c1", 2);
+		expect(readPage(store, { chatId: "c1" }).local).toBe(true);
+		expect(listChats(store).chats[0]?.complete).toBe(true);
+		store.setChatMeta("c1", { movedToCloud: true });
+		expect(readPage(store, { chatId: "c1" })).toEqual({
+			local: false,
+			reason: "moved",
+		});
+		expect(readSince(store, { chatId: "c1", rev: 0, count: 0 })).toEqual({
+			local: false,
+			reason: "moved",
+		});
+		expect(readDetail(store, { chatId: "c1", itemId: "t1" })).toEqual({
+			local: false,
+			reason: "moved",
+		});
+		expect(listChats(store).chats[0]?.complete).toBe(false);
+	});
+});
+
 describe("local delta reads", () => {
 	it("tells nothing changed, then the tail from the first change, and builds the same view", () => {
 		seedChat("c1", 3);
