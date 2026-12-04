@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { CURRENT_LEGAL_VERSIONS } from "#/domain/legal-acceptance";
+import { publicModelEndpoint } from "#/domain/model-connection";
 import {
 	LOAD_USERS_MAX,
 	loadUserEmail,
@@ -13,6 +14,7 @@ import {
 } from "#/domain/test-account";
 import { listModelConnections } from "../adapters/model-connections";
 import { saveProject } from "../adapters/projects";
+import { connectAnthropicEndpoint } from "./load-model-connection";
 import { connectApiModels } from "./model-connections";
 import { SEED_MODEL_LABEL, SEED_REPOSITORY } from "./test-account-seed";
 import { type TestAccountDb, TestSessionRefused } from "./test-account";
@@ -48,7 +50,13 @@ export type LoadSeedPorts = {
 		templateSnapshotId: string | null,
 	): Promise<void>;
 	hasModel(userId: string): Promise<boolean>;
-	connectModel(userId: string, apiKey: string): Promise<void>;
+	/** The user's first model connection's base URL, or null when it has none. */
+	modelBaseUrl(userId: string): Promise<string | null>;
+	/**
+	 * Connects the user's model. With `baseUrl` the connection points there
+	 * (and an existing one is re-pointed in place); without it, the provider's own.
+	 */
+	connectModel(userId: string, apiKey: string, baseUrl?: string): Promise<void>;
 };
 
 function realPorts(db: TestAccountDb): LoadSeedPorts {
@@ -110,7 +118,18 @@ function realPorts(db: TestAccountDb): LoadSeedPorts {
 			);
 		},
 		hasModel: async (userId) => (await listModelConnections(userId)).length > 0,
-		connectModel: async (userId, apiKey) => {
+		modelBaseUrl: async (userId) =>
+			(await listModelConnections(userId))[0]?.baseUrl ?? null,
+		connectModel: async (userId, apiKey, baseUrl) => {
+			if (baseUrl) {
+				await connectAnthropicEndpoint(userId, {
+					label: SEED_MODEL_LABEL,
+					apiKey,
+					baseUrl,
+					id: (await listModelConnections(userId))[0]?.id,
+				});
+				return;
+			}
 			await Effect.runPromise(
 				connectApiModels(userId, {
 					provider: "anthropic",
@@ -174,18 +193,39 @@ async function existingLoadUser(db: TestAccountDb, number: number) {
 }
 
 /**
+ * An endpoint for load users' connections: https, public, no credentials, query,
+ * fragment or port (the connection's own rule). It is the Anthropic API's base,
+ * so it ends in /v1. Anything else is a refusal the route answers as a 400.
+ */
+function checkedBaseUrl(value: unknown): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	try {
+		if (typeof value !== "string") throw new Error("not a string");
+		return publicModelEndpoint(value);
+	} catch {
+		throw new TestSessionRefused("invalid-base-url");
+	}
+}
+
+/**
  * Makes `count` load users for a load test: each a flagged test account with
  * its own project for the seed repository (ids copied from the test account's),
  * a ready workspace and a model connection made with the given API key through
  * the normal connection path (the key is sealed there and never logged).
  * Repeating it changes nothing that exists.
+ *
+ * With `baseUrl` (the fake model Worker, infra/fake-model) the connection points
+ * there instead of Anthropic, and a user already connected somewhere else is
+ * re-pointed in place with the same key; users already at that URL are left
+ * alone. Without it nothing about an existing connection changes.
  */
 export async function seedLoadUsers(
 	db: TestAccountDb,
-	input: { count: unknown; apiKey: string },
+	input: { count: unknown; apiKey: string; baseUrl?: unknown },
 	ports: LoadSeedPorts = realPorts(db),
 ) {
 	const count = checkedCount(input.count);
+	const baseUrl = checkedBaseUrl(input.baseUrl);
 	const source = await ports.sourceProject();
 	if (!source) throw new Error("The test account has no source project.");
 	let projectsCreated = 0;
@@ -197,8 +237,12 @@ export async function seedLoadUsers(
 			await ports.readyWorkspace(userId, project.id, source.templateSnapshotId);
 			projectsCreated++;
 		}
-		if (!(await ports.hasModel(userId))) {
-			await ports.connectModel(userId, input.apiKey);
+		const connected = await ports.hasModel(userId);
+		if (
+			!connected ||
+			(baseUrl !== undefined && (await ports.modelBaseUrl(userId)) !== baseUrl)
+		) {
+			await ports.connectModel(userId, input.apiKey, baseUrl);
 			modelsConnected++;
 		}
 	}
@@ -208,6 +252,7 @@ export async function seedLoadUsers(
 			count,
 			projectsCreated,
 			modelsConnected,
+			customEndpoint: baseUrl !== undefined,
 		}),
 	);
 	return { users: count, projectsCreated, modelsConnected };
@@ -276,6 +321,7 @@ export async function runLoadAction(
 		caller: unknown;
 		count: unknown;
 		apiKey?: string;
+		baseUrl?: unknown;
 	},
 	ports?: LoadSeedPorts,
 ) {
@@ -289,5 +335,9 @@ export async function runLoadAction(
 	if (input.action === "mint-load-sessions")
 		return mintLoadSessions(db, settings, presentedToken, input);
 	if (!input.apiKey) throw new Error("apiKey is required to seed load users.");
-	return seedLoadUsers(db, { count: input.count, apiKey: input.apiKey }, ports);
+	return seedLoadUsers(
+		db,
+		{ count: input.count, apiKey: input.apiKey, baseUrl: input.baseUrl },
+		ports,
+	);
 }

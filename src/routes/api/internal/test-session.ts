@@ -21,6 +21,7 @@ export const Route = createFileRoute("/api/internal/test-session")({
 				const body = (await request.json().catch(() => ({}))) as {
 					action?: string;
 					apiKey?: unknown;
+					baseUrl?: unknown;
 					slugs?: unknown;
 					caller?: unknown;
 					count?: unknown;
@@ -49,6 +50,7 @@ export const Route = createFileRoute("/api/internal/test-session")({
 								count: body.count,
 								apiKey:
 									typeof body.apiKey === "string" ? body.apiKey : undefined,
+								baseUrl: body.baseUrl,
 							}),
 							{ headers: { "Cache-Control": "no-store" } },
 						);
