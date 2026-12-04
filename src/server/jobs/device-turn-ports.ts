@@ -18,6 +18,7 @@ import { deviceCodexAccess } from "./device-codex";
 import {
 	deviceMoveToCloud,
 	type MoveHistorySource,
+	type MoveSummary,
 } from "./device-move-to-cloud";
 import { withLocalParentVms } from "./device-workspace";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
@@ -164,6 +165,8 @@ export async function deviceTurnPorts(
 		readonly env?: NodeJS.ProcessEnv;
 		/** The local store's history, for move_to_cloud (absent: the server already holds it). */
 		readonly history?: MoveHistorySource;
+		/** The native "move this chat?" question (desktop app only); absent: no move. */
+		readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -233,6 +236,7 @@ export async function deviceTurnPorts(
 		moveToCloud: deviceMoveToCloud({
 			session,
 			...(input.history ? { history: input.history } : {}),
+			...(input.confirmMove ? { confirm: input.confirmMove } : {}),
 			...(input.env ? { env: input.env } : {}),
 		}),
 		// Y² placed on this computer: what it starts and messages stays here.

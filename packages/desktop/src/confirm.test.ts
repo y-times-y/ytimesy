@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, it, vi } from "vitest";
 import {
 	confirmHandoff,
+	confirmMove,
 	confirmPair,
 	confirmPush,
 	type MessageBox,
@@ -95,4 +96,63 @@ it("puts every bridge call that moves data or code behind the confirmation", () 
 	expect(read("local/host.ts")).toMatch(/confirmPush\(/);
 	expect(read("local/host.ts")).toMatch(/confirmPair\(/);
 	expect(read("main.ts")).toMatch(/confirmHandoff\(/);
+});
+
+const move = {
+	branch: "ytimesy/abcd1234",
+	repository: "acme/app",
+	newRepository: false,
+	files: ["seed.csv", "data/a.txt"],
+	secrets: ["TOKEN", "API_URL"],
+	historyItems: 12,
+};
+
+it("lists what a move to the cloud sends, names only, and defaults to Cancel", async () => {
+	const show = answer(1);
+	expect(await confirmMove({ show, autoAccept: false, request: move })).toBe(
+		true,
+	);
+	const options = show.mock.calls[0]?.[0];
+	const text = `${options?.message} ${options?.detail}`;
+	for (const part of [
+		"acme/app",
+		"ytimesy/abcd1234",
+		"seed.csv",
+		"data/a.txt",
+		"TOKEN",
+		"API_URL",
+		"12",
+	])
+		expect(text).toContain(part);
+	expect(options?.buttons).toEqual(["Cancel", "Move"]);
+	expect(options?.defaultId).toBe(0);
+	expect(options?.cancelId).toBe(0);
+});
+
+it("denies a move when the person cancels, closes the dialog or the dialog fails to answer a yes", async () => {
+	for (const response of [0, -1, 2])
+		expect(
+			await confirmMove({
+				show: answer(response),
+				autoAccept: false,
+				request: move,
+			}),
+		).toBe(false);
+});
+
+it("says a new repository is new and caps a long file list", async () => {
+	const show = answer(0);
+	await confirmMove({
+		show,
+		autoAccept: false,
+		request: {
+			...move,
+			newRepository: true,
+			files: Array.from({ length: 80 }, (_, i) => `f${i}.txt`),
+		},
+	});
+	const text = String(show.mock.calls[0]?.[0].detail);
+	expect(text).toContain("New private repository");
+	expect(text).toContain("and 55 more");
+	expect(text).not.toContain("f79.txt");
 });
