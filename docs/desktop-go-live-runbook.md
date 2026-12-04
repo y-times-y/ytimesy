@@ -50,7 +50,7 @@ Open it (first run: right-click, Open). Sign in with GitHub or Google in the bro
 3. New chat on This computer: a file is written in a separate worktree, committed on `ytimesy/local-...`, the reply shows.
 4. In a non-git folder: the agent sets up git and says so in one line.
 5. Y² (computer) answers; a cloud Y² appears only once the project has a cloud thread.
-6. Remote starts are off by default; enable them in Settings, start a chat from the web, then disable.
+6. Remote starts are off by default (they gate NEW chats from other devices). With them off, a web follow-up into a chat that already lives on this computer is accepted, and a new chat from the web is refused. Enable them in Settings, start a new chat from the web, then disable.
 7. Move to cloud on a chat whose repo has a GitHub remote.
 
 ## Later (not needed for stage 0)

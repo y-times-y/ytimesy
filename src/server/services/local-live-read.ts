@@ -15,6 +15,7 @@ import { notifyDeviceHub } from "../adapters/device-hub-notify";
 import { executorFetch } from "../adapters/executor-fetch";
 import { enqueueInbox } from "../adapters/local-chat-inbox";
 import {
+	chatIsExistingOnDevice,
 	chatPlacement,
 	deviceForLiveRead,
 	deviceRemoteStarts,
@@ -38,7 +39,7 @@ const PLAIN: Record<string, string> = {
 	"not-local": "This chat does not live on a computer.",
 	unavailable: "Reading chats on your computer is not available yet.",
 	"rate-limited": "Too many reads. Try again in a moment.",
-	"starts-off": "Messages from other devices are off on this computer.",
+	"starts-off": "New chats from other devices are off on this computer.",
 	"no-key": "This computer is not ready yet.",
 	busy: "Too many messages are waiting.",
 	"too-large": "That message is too long.",
@@ -186,12 +187,14 @@ export async function liveRead(
 
 export type SendDeps = LiveReadDeps & {
 	readonly remoteStarts: typeof deviceRemoteStarts;
+	readonly existingChat: typeof chatIsExistingOnDevice;
 	readonly enqueue: typeof enqueueInbox;
 	readonly push: typeof notifyDeviceHub;
 };
 export const sendDefaults: SendDeps = {
 	...liveReadDefaults,
 	remoteStarts: deviceRemoteStarts,
+	existingChat: chatIsExistingOnDevice,
 	enqueue: enqueueInbox,
 	push: notifyDeviceHub,
 };
@@ -226,7 +229,14 @@ export async function sendToLocalChat(
 	if (!placed.deviceId) return json("computer-gone", 404);
 	const device = await deps.device(input.userId, placed.deviceId);
 	if (!device) return json("computer-gone", 404);
-	if (!(await deps.remoteStarts(input.userId, placed.deviceId)))
+	// The setting gates starting NEW chats here. A message into a chat that
+	// already lives on this computer (a top-level chat placed on this very
+	// device) is a follow-up and passes while it is off. A send never creates
+	// a chat or changes its computer or folder (remote-starts.ts).
+	if (
+		!(await deps.remoteStarts(input.userId, placed.deviceId)) &&
+		!(await deps.existingChat(input.userId, input.sessionId, placed.deviceId))
+	)
 		return json("starts-off", 403);
 	if (!device.publicKey) return json("no-key", 409);
 	// Only what the computer can start is queued: text, a local route, a variant.

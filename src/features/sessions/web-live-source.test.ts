@@ -270,7 +270,7 @@ describe("sending to a computer's chat", () => {
 		await w.source.session({ sessionId: CHAT });
 		const answer = await send(w);
 		expect(answer).toEqual({
-			refused: "Messages from other devices are off on this computer.",
+			refused: "New chats from other devices are off on this computer.",
 		});
 		expect(w.sent).toEqual([]);
 	});

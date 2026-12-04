@@ -83,7 +83,9 @@ did before.
 chats on this computer. `local_device.remote_starts` (default false; migration
 `20261202130000_local_device_remote_starts.sql`) is the setting "Let my other
 devices start chats here" in Settings > This computer. Off: only the desktop
-app on that same computer starts chats there; the composer's *Where it runs*
+app on that same computer starts NEW chats there (your other devices can still
+send follow-up messages into chats that already live on it, see *Existing
+chats* below); the composer's *Where it runs*
 lists that computer disabled ("Remote off", with a tooltip) in any other client.
 Enforced on the server (`src/domain/remote-starts.ts`):
 
@@ -107,6 +109,22 @@ Enforced on the server (`src/domain/remote-starts.ts`):
   delivery of a message the chat's queue already held (`withQueuedDelivery`;
   its arrival was checked). A cloud Super agent has no way to start or place a
   chat on a computer.
+- *Existing chats* (owner decision 2026-12-03): with the setting off, the
+  owner's other devices may still send follow-up messages into a chat that
+  already lives on that computer. Strictly: the chat row already exists, is
+  the user's, has `execution_place='device'` and `device_id` equal to that
+  computer, is a top-level chat (no `parent_session_id`: not a fork, side chat
+  or helper) and is not a Super agent (`chat_role` is not `y2`)
+  (`isExistingChatOnDevice`, `remoteStartAllowed({existingChat})`). The row is
+  read, with the chat locked, at `enqueueApiTurn`; `assertRemoteStartForChat`
+  and `sendToLocalChat` (`starts-off` refusal) ask `chatIsExistingOnDevice`
+  only when the setting would refuse. A send never creates a chat or changes
+  its computer, folder or placement; a new chat, a move to the computer, a
+  fork or side chat and a Y2 placed there stay refused (`assertLocalPlaceAllowed`,
+  `moveChatToComputer`, `moveYSquaredToComputer`). Everything else about a
+  remote turn is unchanged (owner-authenticated, signed, hub path, content stays
+  on the computer, read approval). A revoked or other user's computer never
+  matches, and a forged `x-ytimesy-device` only makes the caller "a browser".
 - *Turning it on* is accepted only from the app on that same computer
   (`setRemoteStarts` checks the caller's identity), so a stolen web session
   cannot grant itself the right. Turning it off works from anywhere.
@@ -784,7 +802,7 @@ Not proven: Windows and Linux, a signed build, a real Cloudflare account, object
 
 Behind `YTIMESY_LOCAL_FIRST`. A browser or phone can read a chat that lives on a computer and write to it, only through the computer.
 
-- **Send.** The page (`session-source.ts`) learns from the server's first view that a chat lives on a computer (`contentHome: "device"`, set only for a browser or phone, one indexed read). From then on that chat's reads and sends go through `web-live-source.ts`, loaded lazily: it is the desktop's data source over two endpoints. A send posts `{v:1, text, modelId, variant}` to `/api/local-live/send`, which seals it to the computer's key (`sendToLocalChat`). The server keeps the sealed row at most 10 minutes. `remote_starts` gates every such send, follow-ups included (the same rule as `enqueueApiTurn`: the setting is off by default; the doc has no exemption for follow-ups, so there is none). A refusal reaches the page as one short line ("Messages from other devices are off on this computer."). A computer that is off still takes the message into the queue; the page shows a toast "This computer is offline" with "Your message waits up to 10 minutes", and the message is shown as waiting. The page drops a waiting message after the same 10 minutes.
+- **Send.** The page (`session-source.ts`) learns from the server's first view that a chat lives on a computer (`contentHome: "device"`, set only for a browser or phone, one indexed read). From then on that chat's reads and sends go through `web-live-source.ts`, loaded lazily: it is the desktop's data source over two endpoints. A send posts `{v:1, text, modelId, variant}` to `/api/local-live/send`, which seals it to the computer's key (`sendToLocalChat`). The server keeps the sealed row at most 10 minutes. `remote_starts` gates starting NEW chats, not follow-ups: a send into a chat that already lives on that computer (see *Existing chats* above) passes while the setting is off, as it does at `enqueueApiTurn`. A refusal reaches the page as one short line ("New chats from other devices are off on this computer."). A computer that is off still takes the message into the queue; the page shows a toast "This computer is offline" with "Your message waits up to 10 minutes", and the message is shown as waiting. The page drops a waiting message after the same 10 minutes.
 - **Computer.** The runner pulls the sealed row, stores it in the local store's inbox, then acknowledges (unchanged). New: `device-inbox-turns.ts` turns each stored message, in arrival order (the inbox lists by row id), into the same `startLocal` call a send from the app's window makes: the chat's sealed queue behind a running turn, otherwise a started turn that registers content-free with the server. A message leaves the inbox once it is a started turn or sits in the chat's queue; one already held by the chat (an item or a queued message with that id) is dropped, so a redelivery starts nothing. A message that can no longer start (route changed, bad payload) is dropped with a content-free reason and a visible refusal on the computer. The route a chat's last turn ran on is now kept in the store (`ChatMeta.route`), so a message that arrives after an app restart can continue the chat (before, `route-changed` declined it).
 - **Read back.** The web source reads `page` live through `/api/local-live/read` (first read from a browser is approved on the computer), maps it into the server's view shape, and polls: a delta is not told over this road, each poll reads the page again (`subscribe` is not used). The chat shows only while the computer is online (the server fails closed otherwise). The computer cuts items as a page carries them (`pageItem`); web does not filter internal child-task messages.
 - **move_to_cloud from the web.** The tool is part of any turn of a root chat on a computer, whatever started it; a message that arrives this way starts an ordinary local turn, so the tool is there (proof below calls its `plan` from a web message). The approval rule (a later turn must carry the user's yes) is unchanged.

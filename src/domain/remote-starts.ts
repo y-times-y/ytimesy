@@ -20,10 +20,12 @@
  *    and is checked (new chat, move to this computer, Y² to this computer);
  *  - the delivery of a message the chat already held in its queue (the
  *    request that queued it was checked when it arrived).
+ *  - a follow-up message into a chat that already lives on this computer
+ *    (`existingChat`): the setting gates NEW chats only.
  * A cloud Super agent has no way to start or place a chat on a computer.
  */
 export const REMOTE_STARTS_REFUSAL =
-	"This computer does not accept chats from your other devices. Turn on Let my other devices start chats here, in ytimesy on that computer (Settings > This computer).";
+	"This computer does not accept new chats from your other devices. Turn on Let my other devices start chats here, in ytimesy on that computer (Settings > This computer).";
 
 export type RemoteStartFacts = {
 	/** The computer the turn is queued for. */
@@ -38,14 +40,50 @@ export type RemoteStartFacts = {
 	readonly callerDeviceId: string | null | undefined;
 	/** A message the chat's own queue already held. */
 	readonly queuedDelivery?: boolean;
+	/**
+	 * The message continues a chat that already lives on this computer
+	 * (`isExistingChatOnDevice`). The setting gates starting NEW chats here;
+	 * the owner's other devices may still write into an existing one.
+	 */
+	readonly existingChat?: boolean;
 };
 
+export type ChatRowFacts = {
+	/** The chat row exists and belongs to the signed-in user. */
+	readonly found: boolean;
+	readonly executionPlace: string | null | undefined;
+	readonly chatDeviceId: string | null | undefined;
+	readonly chatRole: string | null | undefined;
+	readonly parentSessionId: string | null | undefined;
+};
+
+/**
+ * Strict: the row already exists, runs on THIS computer, and is a top-level
+ * chat. A helper, side chat, fork or other thread (it has a parent) and a
+ * Super agent (Y², role "y2") are never "existing chats" for this rule: they
+ * are started by something else, which is itself checked. A send never
+ * creates a chat or changes its computer or folder.
+ */
+export function isExistingChatOnDevice(
+	row: ChatRowFacts,
+	deviceId: string,
+): boolean {
+	return (
+		row.found &&
+		row.executionPlace === "device" &&
+		row.chatDeviceId === deviceId &&
+		!row.parentSessionId &&
+		row.chatRole !== "y2"
+	);
+}
+
 export function remoteStartAllowed(facts: RemoteStartFacts): boolean {
-	if (facts.remoteStarts || facts.queuedDelivery) return true;
+	if (facts.remoteStarts || facts.queuedDelivery || facts.existingChat)
+		return true;
 	if (facts.callerDeviceId === undefined) return true;
 	return facts.callerDeviceId === facts.deviceId;
 }
 
 /** The tooltip on a computer other clients cannot pick. */
 export const REMOTE_STARTS_OFF_TOOLTIP =
-	"Off on that computer. Turn on Let my other devices start chats here in ytimesy on it.";
+	"New chats are off on that computer. Turn on Let my other devices start chats here in ytimesy on it.";

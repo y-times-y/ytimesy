@@ -15,8 +15,8 @@ import {
 	isClaudeCodeRevision,
 } from "#/domain/claude-code-route";
 import { CLAUDE_TURN_LEASE_SECONDS } from "#/domain/claude-parked-turn";
-import { CONVERSATION_FORK_REQUEST_ID } from "#/domain/conversation-fork";
 import { DEVICE_CONTENT_HOME_REFUSAL } from "#/domain/content-home";
+import { CONVERSATION_FORK_REQUEST_ID } from "#/domain/conversation-fork";
 import { jsonbText } from "#/domain/jsonb";
 import { isLocalRevision } from "#/domain/local-route";
 import {
@@ -25,6 +25,7 @@ import {
 	turnFailover,
 } from "#/domain/model-failover";
 import {
+	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
 	remoteStartAllowed,
 } from "#/domain/remote-starts";
@@ -56,7 +57,6 @@ import {
 } from "../services/turn-analytics";
 import { ADVISORY_LOCKS } from "./advisory-locks";
 import { startAfterResponse } from "./after-response";
-import { notifyDeviceHub } from "./device-hub-notify";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
 import { dispatchBackgroundJob } from "./background-job-dispatch";
@@ -70,6 +70,7 @@ import {
 } from "./conversation-recovery";
 import { database } from "./database";
 import { harnessVariantForUser } from "./dev-eval-users";
+import { notifyDeviceHub } from "./device-hub-notify";
 import { currentDeviceStart } from "./device-start-scope";
 import {
 	CONNECT_RETRY_DELAYS_MS,
@@ -432,6 +433,8 @@ export async function enqueueApiTurn(input: {
 				y_squared: boolean;
 				execution_place: "cloud" | "device" | null;
 				device_id: string | null;
+				content_home: "account" | "device" | null;
+				chat_role: string | null;
 				parent_on_device: boolean;
 			}>(
 				`with connection as (${
@@ -446,7 +449,7 @@ export async function enqueueApiTurn(input: {
 				}),
 			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id,content_home from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
-			 chat.execution_place,chat.device_id,chat.content_home,
+			 chat.execution_place,chat.device_id,chat.content_home,chat.chat_role,
 			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
@@ -499,6 +502,18 @@ export async function enqueueApiTurn(input: {
 						deviceId: onComputer.deviceId,
 						callerDeviceId: await callerDeviceId(input.userId),
 						queuedDelivery: inQueuedDelivery(),
+						// A follow-up into a chat that already lives on this computer
+						// (the locked row): only NEW chats need the setting.
+						existingChat: isExistingChatOnDevice(
+							{
+								found: Boolean(checked.found),
+								executionPlace: checked.execution_place,
+								chatDeviceId: checked.device_id,
+								chatRole: checked.chat_role,
+								parentSessionId: checked.parent_session_id,
+							},
+							onComputer.deviceId,
+						),
 					};
 					// The setting is read only when the other facts do not allow it.
 					if (!remoteStartAllowed({ ...facts, remoteStarts: false })) {

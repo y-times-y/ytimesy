@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { sameRepository } from "#/domain/chat-place-toggle";
 import { neutralChatLabel } from "#/domain/content-home";
+import { HUB_ONLINE_WINDOW_MS } from "#/domain/device-hub-protocol";
 import {
 	type DeviceCapabilities,
 	localPlaceAllowed,
 	parseDeviceCapabilities,
 } from "#/domain/local-capabilities";
-import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
-import { HUB_ONLINE_WINDOW_MS } from "#/domain/device-hub-protocol";
+import {
+	isExistingChatOnDevice,
+	REMOTE_STARTS_REFUSAL,
+} from "#/domain/remote-starts";
 import { callerDeviceId } from "./caller-device";
 import { database } from "./database";
 import { withdrawTrainingForChat } from "./training-consent";
@@ -488,6 +491,37 @@ export async function chatPlacement(userId: string, sessionId: string) {
 				folder: row.device_folder,
 			}
 		: { place: "cloud" as const };
+}
+
+/**
+ * Whether this chat already lives on this computer as a top-level chat, so a
+ * message into it is a follow-up and not a new chat (remote-starts.ts).
+ */
+export async function chatIsExistingOnDevice(
+	userId: string,
+	sessionId: string,
+	deviceId: string,
+) {
+	const result = await database().query<{
+		execution_place: string;
+		device_id: string | null;
+		chat_role: string | null;
+		parent_session_id: string | null;
+	}>(
+		"select execution_place,device_id::text as device_id,chat_role,parent_session_id::text as parent_session_id from agent_session where id=$1 and user_id=$2",
+		[sessionId, userId],
+	);
+	const row = result.rows[0];
+	return isExistingChatOnDevice(
+		{
+			found: Boolean(row),
+			executionPlace: row?.execution_place,
+			chatDeviceId: row?.device_id,
+			chatRole: row?.chat_role,
+			parentSessionId: row?.parent_session_id,
+		},
+		deviceId,
+	);
 }
 
 /** Why a cloud chat could not move to a computer; the message is shown to the person. */
