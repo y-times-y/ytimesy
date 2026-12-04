@@ -194,6 +194,41 @@ describe("a local chat's model access on the ChatGPT plan", () => {
 		).rejects.toThrow("no longer available on your current Codex plan");
 	});
 
+	it("reads the real catalog, which is hundreds of kilobytes (each model carries its instructions)", async () => {
+		const big = {
+			models: catalog.models.map((row) => ({
+				...row,
+				base_instructions: "x".repeat(150_000),
+			})),
+		};
+		const fetched = (async () =>
+			new Response(JSON.stringify(big))) as unknown as typeof fetch;
+		const access = deviceCodexAccess({
+			login: login(),
+			save: async () => {},
+			userId: "u1",
+			now: () => NOW,
+			fetch: fetched,
+		});
+		const selection = await access.codexSelection?.({
+			modelId: "gpt-6.1-sol",
+			fast: false,
+			alternateContext: false,
+			cacheScopeId: "chat-1",
+		});
+		expect(selection?.selected.slug).toBe("gpt-6.1-sol");
+		expect(
+			await codexPlanModels(
+				login(
+					Date.now() + 3_600_000,
+					fakeChatgptToken({ exp: Date.now() + 3_600_000 }),
+				),
+				async () => {},
+				fetched,
+			),
+		).toHaveLength(2);
+	});
+
 	it("lists the plan's models for the picker as the cloud does: visible, in order", async () => {
 		expect(
 			await codexPlanModels(
