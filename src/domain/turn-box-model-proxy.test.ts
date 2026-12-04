@@ -383,3 +383,69 @@ describe("turn box model proxy, subscription routes", () => {
 		expect(other.headers.get(SUBSCRIPTION_ERROR_HEADER)).toBeNull();
 	});
 });
+
+describe("turn box model proxy: an upstream error says what answered", () => {
+	it("logs the status, the server and a short body head of an upstream 4xx or 5xx, never a key", async () => {
+		const keys = await generateTurnBoxKeyPair();
+		const grant = await issueTurnBoxGrant(keys.privateKey, scope);
+		const logged: { message: string; detail: Record<string, unknown> }[] = [];
+		const upstream = vi.fn(
+			async () =>
+				new Response("error code: 1010 sk-real-key", {
+					status: 403,
+					headers: { server: "cloudflare", "cf-ray": "abc123-IAD" },
+				}),
+		);
+		const response = await proxyTurnBoxModel(
+			new Request("https://edge.test/box/v1/model/chat/completions", {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${grant}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ model: "m" }),
+			}),
+			{
+				publicKey: keys.publicKey,
+				authorize: async () => ok(),
+				upstream: upstream as unknown as typeof fetch,
+				log: (message, detail) => logged.push({ message, detail }),
+			},
+		);
+		expect(response.status).toBe(403);
+		// The box still gets the full upstream body.
+		expect(await response.text()).toContain("error code: 1010");
+		const entry = logged.find((row) => row.message.includes("upstream error"));
+		expect(entry?.detail).toMatchObject({
+			status: 403,
+			server: "cloudflare",
+			cfRay: "abc123-IAD",
+		});
+		expect(String(entry?.detail.bodyHead)).toContain("error code: 1010");
+		expect(JSON.stringify(entry)).not.toContain("sk-real-key");
+	});
+
+	it("logs nothing extra for a successful upstream", async () => {
+		const keys = await generateTurnBoxKeyPair();
+		const grant = await issueTurnBoxGrant(keys.privateKey, scope);
+		const logged: string[] = [];
+		await proxyTurnBoxModel(
+			new Request("https://edge.test/box/v1/model/chat/completions", {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${grant}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ model: "m" }),
+			}),
+			{
+				publicKey: keys.publicKey,
+				authorize: async () => ok(),
+				upstream: (async () =>
+					new Response("{}", { status: 200 })) as unknown as typeof fetch,
+				log: (message) => logged.push(message),
+			},
+		);
+		expect(logged).toEqual([]);
+	});
+});
