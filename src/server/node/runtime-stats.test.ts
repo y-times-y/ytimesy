@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	runtimeLabel,
 	cpuPercent,
 	cpuSnapshot,
 	poolStats,
@@ -106,6 +107,12 @@ describe("runtime stats: a busy process says so", () => {
 			cpuPct: 85,
 			loopUtilPct: 30,
 		});
+	});
+
+	it("labels a worker's stats with its slot so lines say which process spoke", () => {
+		expect(runtimeLabel("/opt/x/index.mjs")).toBe("index.mjs");
+		expect(runtimeLabel("/opt/x/index.mjs", "")).toBe("index.mjs");
+		expect(runtimeLabel("/opt/x/index.mjs", "2")).toBe("index.mjs#w2");
 	});
 
 	it("measures cpu and loop utilization between two ticks", () => {

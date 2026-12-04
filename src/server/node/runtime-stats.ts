@@ -77,7 +77,13 @@ export function runtimeStatsTick(
 		sample.loopUtilPct >= BUSY_PERCENT ||
 		tick % HEARTBEAT_EVERY_TICKS === 0;
 	if (!interesting) return;
-	log("runtime stats", { label, ...pool, ...sample, pool: undefined });
+	log("runtime stats", {
+		label,
+		pid: process.pid,
+		...pool,
+		...sample,
+		pool: undefined,
+	});
 }
 
 export function slowRequest(
@@ -89,13 +95,19 @@ export function slowRequest(
 	return ms >= SLOW_REQUEST_MS ? { method, path, status, ms } : null;
 }
 
+/** The stats label: the entry's name, plus the worker slot when several web processes share a port. */
+export function runtimeLabel(entry: string | undefined, worker?: string) {
+	const name = basename(entry ?? "node");
+	return worker === undefined || worker === "" ? name : `${name}#w${worker}`;
+}
+
 let started = false;
 
 /** Starts the five-second sampler for this process once; its timer never keeps the process alive. */
 export function startRuntimeStats(pool: PoolLike) {
 	if (started) return;
 	started = true;
-	const label = basename(process.argv[1] ?? "node");
+	const label = runtimeLabel(process.argv[1], process.env.YTIMESY_WEB_WORKER);
 	const loop = monitorEventLoopDelay({ resolution: 10 });
 	loop.enable();
 	let tick = 0;
