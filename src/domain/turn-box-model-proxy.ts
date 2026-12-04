@@ -66,6 +66,8 @@ export type TurnBoxModelAuthorization =
 			readonly provider: ModelProvider;
 			readonly baseUrl: string;
 			readonly apiKey: string;
+			/** One extra origin this grant may reach (load tests only: load-model-origin.ts). */
+			readonly permittedOrigin?: string;
 	  }
 	/** The lease is gone, or the turn has no API-key connection. */
 	| { readonly kind: "refused"; readonly status: 401 | 403 | 429 };
@@ -223,7 +225,10 @@ export async function proxyTurnBoxModel(
 		await drop();
 		return refusal(403, "That model endpoint is not allowed.");
 	}
-	if (!TURN_BOX_MODEL_ORIGINS.has(origin)) {
+	if (
+		!TURN_BOX_MODEL_ORIGINS.has(origin) &&
+		authorization.permittedOrigin !== origin
+	) {
 		log("Turn box model proxy refused an origin.", {
 			provider: authorization.provider,
 		});
