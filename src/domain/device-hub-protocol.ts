@@ -55,8 +55,17 @@ export const HUB_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 /** Per computer: live requests at once, and requests per minute. */
 export const HUB_MAX_CONCURRENT_READS = 8;
 export const HUB_MAX_READS_PER_MINUTE = 120;
-/** Per computer: new connections per 10 minutes (a flapping client is refused, not served). */
+/**
+ * Per computer: new connections per 10 minutes when no live connection is
+ * replaced (a flapping client is refused, not served), and connections that
+ * replace a live one (a laptop waking up, a second window). Refused attempts
+ * are never counted, and once a bound is hit one connection is still let in
+ * per HUB_RECONNECT_FLOOR_MS, so the real app is never locked out for the
+ * whole window.
+ */
 export const HUB_MAX_CONNECTS_PER_10_MIN = 30;
+export const HUB_MAX_REPLACES_PER_10_MIN = 120;
+export const HUB_RECONNECT_FLOOR_MS = 30_000;
 /** Per user at the web Worker (best effort per isolate): live reads per minute. */
 export const HUB_USER_READS_PER_MINUTE = 240;
 /** From the request to the first frame ("your computer is slow to answer"), and between frames. */

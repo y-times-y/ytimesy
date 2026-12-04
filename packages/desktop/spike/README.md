@@ -17,7 +17,7 @@ ELECTRON_NODE="ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/Electron.app/Co
 
 ```bash
 cd packages/desktop
-# fixtures for the asar test
+# fixtures for the asar test (generated here, not committed)
 ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/Electron.app/Contents/MacOS/Electron -e \
   'const {DatabaseSync}=require("node:sqlite");for(const n of ["fixture.db","fixture-unpacked.db"]){const d=new DatabaseSync("spike/app/"+n);d.exec("create table if not exists t(a); insert into t values(1),(2),(3)");d.close()}'
 # build (asar on, unsigned; output spike/out, ignored by git)

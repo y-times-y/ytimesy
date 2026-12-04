@@ -11,9 +11,11 @@ import {
 	HUB_MAX_CONNECTS_PER_10_MIN,
 	HUB_MAX_MESSAGE_BYTES,
 	HUB_MAX_READS_PER_MINUTE,
+	HUB_MAX_REPLACES_PER_10_MIN,
 	HUB_MAX_RESPONSE_BYTES,
 	HUB_PING_MS,
 	HUB_PRESENCE_MS,
+	HUB_RECONNECT_FLOOR_MS,
 	type ReadError,
 	readArgs,
 } from "../../../domain/device-hub-protocol";
@@ -104,6 +106,8 @@ export abstract class DeviceHubObject<
 		maxResponseBytes: HUB_MAX_RESPONSE_BYTES,
 		offlineGraceMs: HUB_OFFLINE_GRACE_MS,
 		presenceWriteMs: HUB_PRESENCE_MS - 15_000,
+		/** Once a connection bound is hit, one more is still let in this often. */
+		reconnectFloorMs: HUB_RECONNECT_FLOOR_MS,
 	};
 	/** Counters tests read (what the hub did, not what it was told). */
 	protected stats = { messages: 0, dbPresent: 0, dbOffline: 0 };
@@ -157,13 +161,26 @@ export abstract class DeviceHubObject<
 		const deviceId = request.headers.get("x-hub-device");
 		if (!userId || !deviceId) return new Response(null, { status: 400 });
 		const now = this.now();
-		const recent = (this.ctx.storage.kv.get<number[]>("connects") ?? []).filter(
+		// Two bounds, so a flapping laptop (or whoever holds the identity) cannot
+		// shut the real app out: a connection that replaces a live one has its own,
+		// higher bound; plain reconnects have the first. Refused attempts are never
+		// recorded, and past a bound one connection per floor is still let in.
+		const replacing = this.sockets().length > 0;
+		const key = replacing ? "replaces" : "connects";
+		const limit = replacing
+			? HUB_MAX_REPLACES_PER_10_MIN
+			: HUB_MAX_CONNECTS_PER_10_MIN;
+		const recent = (this.ctx.storage.kv.get<number[]>(key) ?? []).filter(
 			(at) => now - at < 10 * 60_000,
 		);
-		if (recent.length >= HUB_MAX_CONNECTS_PER_10_MIN)
-			return new Response(null, { status: 429 });
+		if (recent.length >= limit) {
+			const last = this.ctx.storage.kv.get<number>("lastConnect") ?? 0;
+			if (now - last < this.timing.reconnectFloorMs)
+				return new Response(null, { status: 429 });
+		}
 		recent.push(now);
-		this.ctx.storage.kv.put("connects", recent);
+		this.ctx.storage.kv.put(key, recent);
+		this.ctx.storage.kv.put("lastConnect", now);
 		// One connection per computer: the new one replaces the old. The old
 		// one's requests fail with its own close (its connection id is not current).
 		for (const old of this.sockets()) {

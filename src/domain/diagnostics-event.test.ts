@@ -23,7 +23,7 @@ const context = {
 /** Strings that look like what must never leave the computer. */
 const SECRETS = [
 	"please refactor my_secret_project payroll.xlsx for Alice Johnson",
-	"/Users/hetpatel/Documents/private-novel/chapter1.md",
+	"/Users/alice/Documents/private-novel/chapter1.md",
 	"C:\\Users\\Alice Johnson\\Desktop\\taxes-2026.pdf",
 	"https://example.com/callback?code=abc123&access_token=sk-live-9f8e7d",
 	"https://user:hunter2@internal.example.com/db",
@@ -61,7 +61,7 @@ describe("the scrubber", () => {
 				.split(/[\s/\\?&=:@]+/)
 				.filter((part) => part.length > 5))
 				expect(text).not.toContain(piece);
-			expect(text).not.toContain("hetpatel");
+			expect(text).not.toContain("alice");
 			expect(text).not.toContain("Users");
 			expect(text).not.toContain("node_modules");
 			expect(parseDiagnosticEvent(event).ok).toBe(true);

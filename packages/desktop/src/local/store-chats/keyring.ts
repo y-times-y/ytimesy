@@ -33,20 +33,78 @@ type KeyFile = {
 const CHECK_TEXT = "ytimesy-key-check";
 const KEY_FILE = "keys.json";
 
-function read(dir: string): KeyFile | null {
+const BACKUP_FILE = "keys.json.bak";
+
+function parse(file: string): KeyFile | "missing" | "unreadable" {
+	let text: string;
 	try {
-		const value = JSON.parse(fs.readFileSync(path.join(dir, KEY_FILE), "utf8"));
-		return value?.version === 1 ? (value as KeyFile) : null;
+		text = fs.readFileSync(file, "utf8");
+	} catch (error) {
+		return (error as NodeJS.ErrnoException)?.code === "ENOENT"
+			? "missing"
+			: "unreadable";
+	}
+	try {
+		const value = JSON.parse(text);
+		return value?.version === 1 ? (value as KeyFile) : "unreadable";
 	} catch {
-		return null;
+		return "unreadable";
+	}
+}
+/** The key file, or its copy when the file itself is gone or damaged (and why neither is usable). */
+function readFile(
+	dir: string,
+): { file: KeyFile; fromCopy: boolean } | "missing" | "unreadable" {
+	const main = parse(path.join(dir, KEY_FILE));
+	if (typeof main === "object") return { file: main, fromCopy: false };
+	const copy = parse(path.join(dir, BACKUP_FILE));
+	if (typeof copy === "object") return { file: copy, fromCopy: true };
+	return main === "unreadable" || copy === "unreadable"
+		? "unreadable"
+		: "missing";
+}
+function read(dir: string): KeyFile | null {
+	const found = readFile(dir);
+	return typeof found === "object" ? found.file : null;
+}
+/** Whole file on disk before the name changes, and the directory entry after: a crash leaves the old file or the new one, never nothing. */
+function writeDurably(target: string, text: string) {
+	const temporary = `${target}.${process.pid}.tmp`;
+	const fd = fs.openSync(temporary, "w", 0o600);
+	try {
+		fs.writeSync(fd, text);
+		fs.fsyncSync(fd);
+	} finally {
+		fs.closeSync(fd);
+	}
+	fs.renameSync(temporary, target);
+	let dirFd: number | undefined;
+	try {
+		dirFd = fs.openSync(path.dirname(target), "r");
+		fs.fsyncSync(dirFd);
+	} catch {
+		// Windows cannot open a directory: the rename is as durable as it gets.
+	} finally {
+		if (dirFd !== undefined) fs.closeSync(dirFd);
 	}
 }
 function write(dir: string, file: KeyFile) {
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const target = path.join(dir, KEY_FILE);
-	const temporary = `${target}.${process.pid}.tmp`;
-	fs.writeFileSync(temporary, JSON.stringify(file), { mode: 0o600 });
-	fs.renameSync(temporary, target);
+	const text = JSON.stringify(file);
+	writeDurably(path.join(dir, KEY_FILE), text);
+	// A second copy: a damaged or deleted keys.json is not the end of the history.
+	writeDurably(path.join(dir, BACKUP_FILE), text);
+}
+/** Is there already history here that a new key would lock away for good? */
+function hasStoreData(dir: string) {
+	if (fs.existsSync(path.join(dir, "chats.db"))) return true;
+	try {
+		return fs
+			.readdirSync(path.join(dir, "backups"))
+			.some((name) => /^chats-\d{8}\.db$/.test(name));
+	} catch {
+		return false;
+	}
 }
 const verified = (key: Buffer, file: KeyFile) => {
 	try {
@@ -72,14 +130,28 @@ export type KeyringState =
 			readonly recoverySaved: boolean;
 	  }
 	/** The keychain item is missing or was reset: only the recovery key opens the store. */
-	| { readonly status: "locked" };
+	| { readonly status: "locked" }
+	/** Chats exist here but keys.json (and its copy) is gone or damaged: a new key would lock them away, so none is made. */
+	| { readonly status: "lost"; readonly reason: "missing" | "unreadable" };
 
 export async function loadKeyring(
 	dir: string,
 	keychain: KeyWrap,
 ): Promise<KeyringState> {
-	const file = read(dir);
-	if (!file) return { status: "new" };
+	const found = readFile(dir);
+	if (typeof found === "string")
+		return hasStoreData(dir)
+			? { status: "lost", reason: found }
+			: { status: "new" };
+	const { file } = found;
+	// keys.json came back from its copy: put it back in place.
+	if (found.fromCopy) {
+		try {
+			write(dir, file);
+		} catch {
+			// The copy still works; the next write tries again.
+		}
+	}
 	if (file.keychain) {
 		try {
 			const key = await keychain.unwrap(Buffer.from(file.keychain, "base64"));
@@ -141,6 +213,7 @@ export function replaceRecoveryKey(dir: string, dataKey: Buffer) {
 /** Forgets a key nobody confirmed saving (the person declined to): the next launch starts over. */
 export function discardKeyring(dir: string) {
 	fs.rmSync(path.join(dir, KEY_FILE), { force: true });
+	fs.rmSync(path.join(dir, BACKUP_FILE), { force: true });
 }
 
 /** The person confirmed they saved the recovery key. */

@@ -33,6 +33,7 @@ export class TestHub extends DeviceHubObject<Env> {
 				maxResponseBytes: 64 * 1024 * 1024,
 				offlineGraceMs: 400,
 				presenceWriteMs: 700,
+				reconnectFloorMs: 400,
 			};
 	}
 	protected ops(): DeviceHubOps {

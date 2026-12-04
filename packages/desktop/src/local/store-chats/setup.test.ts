@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DialogSurface, recoveryDialogs } from "./dialogs.ts";
 import type { KeyWrap } from "./keyring.ts";
-import { loadKeyring } from "./keyring.ts";
+import { createKeyring, loadKeyring } from "./keyring.ts";
 import {
 	accountIdFromIdentity,
 	localFirstEnabled,
@@ -209,6 +209,135 @@ describe("the first-run recovery key flow", () => {
 		});
 		expect(result).toBeNull();
 		expect(fs.readFileSync(path.join(dir, "keys.json"), "utf8")).toBe(before);
+	});
+});
+
+describe("a lost key file never starts a new key over existing chats", () => {
+	const make = async (secret: Buffer) => {
+		await openStoreKey({
+			directory: dir,
+			keychain: keychain(secret),
+			dialogs: {
+				showNewKey: async () => true,
+				askRecoveryKey: async () => null,
+			},
+		});
+		fs.writeFileSync(path.join(dir, "chats.db"), "sealed-rows");
+	};
+	const refusing = (seen: string[]): RecoveryDialogs => ({
+		showNewKey: async () => {
+			seen.push("new-key");
+			return true;
+		},
+		askRecoveryKey: async () => null,
+		showKeyLost: async (why) => {
+			seen.push(why);
+		},
+	});
+
+	it("a deleted keys.json beside chats.db: no new key, a notice, the data untouched", async () => {
+		const secret = crypto.randomBytes(32);
+		await make(secret);
+		fs.rmSync(path.join(dir, "keys.json"));
+		fs.rmSync(path.join(dir, "keys.json.bak"), { force: true });
+		const seen: string[] = [];
+		expect(
+			await openStoreKey({
+				directory: dir,
+				keychain: keychain(secret),
+				dialogs: refusing(seen),
+			}),
+		).toBeNull();
+		expect(seen).toEqual(["missing"]);
+		expect(fs.existsSync(path.join(dir, "keys.json"))).toBe(false);
+		expect(fs.readFileSync(path.join(dir, "chats.db"), "utf8")).toBe(
+			"sealed-rows",
+		);
+	});
+
+	it("an unparsable keys.json is treated the same, and is not overwritten", async () => {
+		const secret = crypto.randomBytes(32);
+		await make(secret);
+		fs.rmSync(path.join(dir, "keys.json.bak"), { force: true });
+		fs.writeFileSync(path.join(dir, "keys.json"), "{ not json");
+		const seen: string[] = [];
+		expect(
+			await openStoreKey({
+				directory: dir,
+				keychain: keychain(secret),
+				dialogs: refusing(seen),
+			}),
+		).toBeNull();
+		expect(seen).toEqual(["unreadable"]);
+		expect(fs.readFileSync(path.join(dir, "keys.json"), "utf8")).toBe(
+			"{ not json",
+		);
+	});
+
+	it("a damaged keys.json is restored from its copy and the store opens", async () => {
+		const secret = crypto.randomBytes(32);
+		await make(secret);
+		fs.writeFileSync(path.join(dir, "keys.json"), "");
+		const seen: string[] = [];
+		const key = await openStoreKey({
+			directory: dir,
+			keychain: keychain(secret),
+			dialogs: refusing(seen),
+		});
+		expect(key?.length).toBe(32);
+		expect(seen).toEqual([]);
+		expect(await loadKeyring(dir, keychain(secret))).toMatchObject({
+			status: "ready",
+		});
+	});
+
+	it("only chat backups left counts as existing data", async () => {
+		fs.mkdirSync(path.join(dir, "backups"));
+		fs.writeFileSync(path.join(dir, "backups", "chats-20261201.db"), "x");
+		const seen: string[] = [];
+		expect(
+			await openStoreKey({
+				directory: dir,
+				keychain: keychain(crypto.randomBytes(32)),
+				dialogs: refusing(seen),
+			}),
+		).toBeNull();
+		expect(seen).toEqual(["missing"]);
+	});
+
+	it("with no chats at all a new key is still made", async () => {
+		const seen: string[] = [];
+		const key = await openStoreKey({
+			directory: dir,
+			keychain: keychain(crypto.randomBytes(32)),
+			dialogs: refusing(seen),
+		});
+		expect(key?.length).toBe(32);
+		expect(seen).toEqual(["new-key"]);
+	});
+});
+
+describe("the key file is written durably", () => {
+	it("fsyncs the file before the rename and the directory after", async () => {
+		const calls: string[] = [];
+		const realFsync = fs.fsyncSync;
+		const realRename = fs.renameSync;
+		const spyFsync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			calls.push("fsync");
+			return realFsync(fd);
+		});
+		const spyRename = vi.spyOn(fs, "renameSync").mockImplementation((a, b) => {
+			calls.push("rename");
+			return realRename(a, b);
+		});
+		try {
+			await createKeyring(dir, keychain(crypto.randomBytes(32)));
+		} finally {
+			spyFsync.mockRestore();
+			spyRename.mockRestore();
+		}
+		expect(calls.indexOf("fsync")).toBeLessThan(calls.indexOf("rename"));
+		expect(calls.lastIndexOf("fsync")).toBeGreaterThan(calls.indexOf("rename"));
 	});
 });
 

@@ -75,8 +75,11 @@ export function UsageChoice(props: {
 				<label htmlFor="usage-choice" className="font-medium text-foreground">
 					Share anonymous usage stats
 				</label>
-				<span className="text-muted-foreground">
-					Counts and crashes only. Never your code or files.
+				<span
+					className="text-muted-foreground"
+					title="Event names and counts, and error reports without messages or paths. A crash report can include a memory snapshot of the app, which may contain chat text. Crash reports are kept 30 days and sent only when this is on."
+				>
+					Counts and crash reports.
 				</span>
 			</div>
 			<Switch

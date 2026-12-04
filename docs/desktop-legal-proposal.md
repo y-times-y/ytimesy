@@ -95,7 +95,9 @@ signed-in users are asked to accept again.
 
 > **In the desktop app.** The app never records sessions. It asks one privacy
 > question the first time you use it, "Share anonymous usage stats", which
-> covers counts and crashes, never code, files, folder names, prompts or keys.
+> covers counts and crash reports. Events and error reports carry no code,
+> files, folder names, prompts or keys. A native crash report is a memory
+> snapshot of the app and can contain chat text; it is kept 30 days.
 > The app has no separate cookie banner. The app's own events (that it opened,
 > was offline, a window crashed, an update was ready, the local runner started
 > or refused) are sent only if you say yes, together with the app version and

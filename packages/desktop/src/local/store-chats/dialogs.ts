@@ -108,6 +108,14 @@ export function recoveryDialogs(surface: DialogSurface): RecoveryDialogs {
 			}
 		},
 
+		async showKeyLost(reason) {
+			await surface.message({
+				message: "Your local chats cannot be opened",
+				detail: `The key file for the chats on this computer is ${reason === "missing" ? "missing" : "damaged"}, so they stay closed and untouched. Restore the "keys.json" file (or "keys.json.bak") from a backup into the chats folder, then restart ytimesy. Nothing was deleted, and no new key was made.`,
+				buttons: ["OK"],
+			});
+		},
+
 		async askRecoveryKey(problem) {
 			for (;;) {
 				const choice = await surface.message({
