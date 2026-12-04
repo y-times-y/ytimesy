@@ -99,10 +99,12 @@ GitHub installation, model plan) and so understates what many users would see. `
 to `-150` are flagged test accounts for this, made by two more capability-token actions on
 `/api/internal/test-session`:
 
-- `seed-load-users` `{ count, apiKey }`: each gets its own project for the seed repository (ids
+- `seed-load-users` `{ count, apiKey, baseUrl? }`: each gets its own project for the seed repository (ids
   copied from the test account's, no GitHub call), a ready workspace and an Anthropic API-key model
   connection made through the normal path with the given key (sealed there, never logged). Repeating
-  it changes nothing that exists.
+  it changes nothing that exists. With `baseUrl` (https, public host, no credentials, query, fragment
+  or port; ends in `/v1`) the connection points there instead of Anthropic, see "Fake model" below.
+  A bad `baseUrl` answers 400 `invalid-base-url` before anything is created.
 - `mint-load-sessions` `{ count }`: a 15-minute session per load user, one call, not counted in the
   30-per-hour limit. Only users that were seeded and flagged.
 
@@ -111,3 +113,47 @@ one chat per load user. For their workspaces to start on EC2, the EC2 lists must
 `YTIMESY_EC2_WORKSPACE_USERS` and `YTIMESY_EC2_PREFER_USERS` accept a prefix entry `ytimesy-load-*`
 (a bare `*` still never prefers). Remove that entry after the test.
 
+
+### Fake model (load tests with no model spend)
+
+A standalone Worker in `infra/fake-model/` answers the Anthropic Messages API, so load users run real
+turns (queue, box, chat object, streaming, usage writes) without a token of cost. It must be a public
+HTTPS endpoint, because the model endpoint guard (`model-endpoint.ts`) only connects to public
+addresses; the guard is not changed.
+
+Deploy it (nothing here touches the app or production):
+
+```sh
+npx wrangler deploy --config infra/fake-model/wrangler.jsonc
+openssl rand -hex 24   # the key; keep it, it is shown once
+npx wrangler secret put FAKE_MODEL_KEY --config infra/fake-model/wrangler.jsonc   # paste the key
+curl https://ytimesy-fake-model.<account>.workers.dev/health
+```
+
+Until the secret is set every call but `/health` answers 401. `FAKE_TTFT_MS` (default 600) and
+`FAKE_TOKENS_PER_SEC` (default 60) are plain vars in `wrangler.jsonc`; a direct call can override them with
+`?ttft=` and `?tps=` (capped at 10 s and 2,000 tokens/s), but a connection URL cannot carry a query, so
+the app uses the vars.
+
+Seed load users against it, the key being the same `FAKE_MODEL_KEY` and the base URL ending in `/v1`:
+
+```sh
+curl -s https://ytimesy.com/api/internal/test-session \
+  -H "Authorization: Bearer $YTIMESY_TEST_SESSION_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"action\":\"seed-load-users\",\"caller\":\"load\",\"count\":150,\"apiKey\":\"$FAKE_MODEL_KEY\",\"baseUrl\":\"https://ytimesy-fake-model.<account>.workers.dev/v1\"}"
+```
+
+New users get a connection at the fake. A load user already connected (to Anthropic, or to another fake
+URL) is re-pointed in place with the new key (same connection id, so its chats keep their model);
+one already at that URL is left alone. The response counts re-pointed users in `modelsConnected`.
+Without `baseUrl` the action behaves as before and leaves existing connections as they are, so to go
+back to the real API, delete the load users' connections first or connect them with the real key.
+The connection keeps the Anthropic provider, so the picker offers the same Claude models; because the
+host is not api.anthropic.com the app skips the adaptive-thinking and thinking-binding options and the
+model-metadata read, as it does for any non-official host.
+
+It does not emulate: tool calls (it only ever answers text, so a turn that needs the bash tool never
+runs one; the load prompt "Reply with exactly the word X" needs none), thinking blocks, real latency
+variance or rate limits (fixed time to first token, then a steady rate), long outputs (a reply is the
+asked word or one short sentence), prompt caching, context limits or token counts beyond a rough
+characters-over-four estimate, and compaction.

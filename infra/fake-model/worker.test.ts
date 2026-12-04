@@ -1,0 +1,302 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { generateText, streamText } from "ai";
+import { describe, expect, it } from "vitest";
+import worker, { handleRequest } from "./worker";
+
+const env = { FAKE_MODEL_KEY: "fake-key-for-tests" };
+const noSleep = async () => {};
+
+function call(
+	path: string,
+	init: RequestInit & { key?: string | null } = {},
+	vars: Record<string, string> = {},
+) {
+	const { key = env.FAKE_MODEL_KEY, ...rest } = init;
+	return handleRequest(
+		new Request(`https://fake.test${path}`, {
+			...rest,
+			headers: {
+				"content-type": "application/json",
+				...(key ? { "x-api-key": key } : {}),
+				...(rest.headers as Record<string, string> | undefined),
+			},
+		}),
+		{ ...env, ...vars },
+		{ sleep: noSleep },
+	);
+}
+
+const message = (text: string, extra: Record<string, unknown> = {}) =>
+	JSON.stringify({
+		model: "claude-haiku-5-5",
+		max_tokens: 1024,
+		messages: [{ role: "user", content: text }],
+		...extra,
+	});
+
+describe("fake model worker", () => {
+	it("answers /health without a key and reveals nothing", async () => {
+		const response = await call("/health", { key: null });
+		expect(response.status).toBe(200);
+		expect(await response.text()).not.toContain(env.FAKE_MODEL_KEY);
+	});
+
+	it("is closed without the exact key, and fails closed when no key is configured", async () => {
+		for (const key of [null, "wrong", `${env.FAKE_MODEL_KEY}x`]) {
+			const response = await call("/v1/messages", {
+				method: "POST",
+				key,
+				body: message("hi"),
+			});
+			expect(response.status).toBe(401);
+			expect(await response.text()).not.toContain(env.FAKE_MODEL_KEY);
+		}
+		const open = await handleRequest(
+			new Request("https://fake.test/v1/messages", {
+				method: "POST",
+				headers: { "x-api-key": "" },
+				body: message("hi"),
+			}),
+			{},
+			{ sleep: noSleep },
+		);
+		expect(open.status).toBe(401);
+		const models = await call("/v1/models", { key: "wrong" });
+		expect(models.status).toBe(401);
+	});
+
+	it("lists the models our catalog offers", async () => {
+		const response = await call("/v1/models");
+		const body = (await response.json()) as {
+			data: { id: string }[];
+			has_more: boolean;
+		};
+		expect(body.has_more).toBe(false);
+		const ids = body.data.map((row) => row.id);
+		expect(ids).toContain("claude-haiku-5-5");
+		expect(ids).toContain("claude-sonnet-5-5");
+	});
+
+	it("replies exactly the word asked for, in a non-streaming body with usage", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: message("Reply with exactly the word zebra42 and nothing else."),
+		});
+		const body = (await response.json()) as {
+			type: string;
+			role: string;
+			model: string;
+			content: { type: string; text: string }[];
+			stop_reason: string;
+			usage: { input_tokens: number; output_tokens: number };
+		};
+		expect(body.type).toBe("message");
+		expect(body.role).toBe("assistant");
+		expect(body.model).toBe("claude-haiku-5-5");
+		expect(body.content).toEqual([{ type: "text", text: "zebra42" }]);
+		expect(body.stop_reason).toBe("end_turn");
+		expect(body.usage.input_tokens).toBeGreaterThan(0);
+		expect(body.usage.output_tokens).toBeGreaterThan(0);
+	});
+
+	it("answers a short canned sentence otherwise, and reads the last user message of block content", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: JSON.stringify({
+				model: "claude-haiku-5-5",
+				max_tokens: 10,
+				messages: [
+					{
+						role: "user",
+						content: "Reply with exactly the word old and nothing else.",
+					},
+					{ role: "assistant", content: "old" },
+					{ role: "user", content: [{ type: "text", text: "what is up" }] },
+				],
+			}),
+		});
+		const text = ((await response.json()) as { content: { text: string }[] })
+			.content[0].text;
+		expect(text).not.toBe("old");
+		expect(text.length).toBeGreaterThan(5);
+		expect(text.length).toBeLessThan(200);
+	});
+
+	it("ignores params it does not know (thinking, tools, metadata, cache_control, betas)", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			headers: { "anthropic-beta": "thinking-binding-controls-2026-08-01" },
+			body: message("Reply with exactly the word ok and nothing else.", {
+				thinking: { type: "adaptive", blockBinding: {} },
+				tools: [{ name: "bash", input_schema: { type: "object" } }],
+				tool_choice: { type: "auto" },
+				metadata: { user_id: "x" },
+				system: [
+					{ type: "text", text: "s", cache_control: { type: "ephemeral" } },
+				],
+				temperature: 0.2,
+			}),
+		});
+		expect(response.status).toBe(200);
+	});
+
+	it("rejects a body that is not a messages request with an Anthropic-shaped error", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: "not json",
+		});
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			type: "error",
+			error: { type: "invalid_request_error" },
+		});
+		const empty = await call("/v1/messages", { method: "POST", body: "{}" });
+		expect(empty.status).toBe(400);
+	});
+
+	it("streams the event sequence Anthropic's API does", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: message("Reply with exactly the word pong and nothing else.", {
+				stream: true,
+			}),
+		});
+		expect(response.headers.get("content-type")).toContain("text/event-stream");
+		const raw = await response.text();
+		const events = raw
+			.split("\n\n")
+			.filter(Boolean)
+			.map((block) => {
+				const [eventLine, dataLine] = block.split("\n");
+				return {
+					event: eventLine.replace("event: ", ""),
+					data: JSON.parse(dataLine.replace("data: ", "")),
+				};
+			});
+		const names = events.map((row) => row.event);
+		expect(names[0]).toBe("message_start");
+		expect(names).toContain("content_block_start");
+		expect(names).toContain("content_block_delta");
+		expect(names.slice(-3)).toEqual([
+			"content_block_stop",
+			"message_delta",
+			"message_stop",
+		]);
+		for (const row of events) expect(row.data.type).toBe(row.event);
+		const text = events
+			.filter((row) => row.event === "content_block_delta")
+			.map((row) => row.data.delta.text)
+			.join("");
+		expect(text).toBe("pong");
+		const delta = events.find((row) => row.event === "message_delta");
+		expect(delta?.data.delta.stop_reason).toBe("end_turn");
+		expect(delta?.data.usage.output_tokens).toBeGreaterThan(0);
+	});
+
+	it("emulates latency: time to first token, then the token rate (env, with a query override)", async () => {
+		const waits: number[] = [];
+		const run = async (path: string, vars: Record<string, string> = {}) => {
+			waits.length = 0;
+			const response = await handleRequest(
+				new Request(`https://fake.test${path}`, {
+					method: "POST",
+					headers: { "x-api-key": env.FAKE_MODEL_KEY },
+					body: message("Tell me something.", { stream: true }),
+				}),
+				{ ...env, ...vars },
+				{ sleep: async (ms) => void waits.push(ms) },
+			);
+			await response.text();
+			return [...waits];
+		};
+		const byDefault = await run("/v1/messages");
+		expect(byDefault[0]).toBe(600);
+		expect(byDefault.length).toBeGreaterThan(2);
+		// After the first token each token waits 1000 / 60 ms.
+		expect(byDefault.slice(1).every((ms) => Math.abs(ms - 1000 / 60) < 1)).toBe(
+			true,
+		);
+		expect((await run("/v1/messages", { FAKE_TTFT_MS: "250" }))[0]).toBe(250);
+		expect((await run("/v1/messages?ttft=40&tps=1000"))[0]).toBe(40);
+		// A query cannot ask for an absurd wait.
+		expect((await run("/v1/messages?ttft=99999999"))[0]).toBeLessThanOrEqual(
+			10_000,
+		);
+		// The non-streaming body waits for the whole reply once.
+		waits.length = 0;
+		await handleRequest(
+			new Request("https://fake.test/v1/messages", {
+				method: "POST",
+				headers: { "x-api-key": env.FAKE_MODEL_KEY },
+				body: message("Tell me something."),
+			}),
+			env,
+			{ sleep: async (ms) => void waits.push(ms) },
+		);
+		expect(waits).toHaveLength(1);
+		expect(waits[0]).toBeGreaterThanOrEqual(600);
+	});
+
+	it("answers other paths 404 and the wrong method 405", async () => {
+		expect((await call("/nope")).status).toBe(404);
+		expect((await call("/v1/messages", { method: "GET" })).status).toBe(405);
+	});
+
+	it("exports a Worker fetch handler", async () => {
+		const response = await worker.fetch(
+			new Request("https://fake.test/health"),
+			env,
+		);
+		expect(response.status).toBe(200);
+	});
+});
+
+/** The same client code our turns use: the AI SDK's Anthropic provider, pointed at the fake's /v1. */
+describe("through the AI SDK Anthropic client", () => {
+	const viaFake = ((input: RequestInfo | URL, init?: RequestInit) =>
+		handleRequest(new Request(input, init), env, {
+			sleep: noSleep,
+		})) as typeof fetch;
+	const provider = createAnthropic({
+		apiKey: env.FAKE_MODEL_KEY,
+		baseURL: "https://fake.test/v1",
+		fetch: viaFake,
+	});
+
+	it("streamText reads the stream: text, finish reason and usage", async () => {
+		const result = streamText({
+			model: provider("claude-haiku-5-5"),
+			prompt: "Reply with exactly the word zebra and nothing else.",
+			providerOptions: { anthropic: { thinking: { type: "adaptive" } } },
+		});
+		expect(await result.text).toBe("zebra");
+		expect(await result.finishReason).toBe("stop");
+		const usage = await result.usage;
+		expect(usage.inputTokens).toBeGreaterThan(0);
+		expect(usage.outputTokens).toBeGreaterThan(0);
+	});
+
+	it("generateText reads the JSON body", async () => {
+		const result = await generateText({
+			model: provider("claude-sonnet-5-5"),
+			prompt: "Reply with exactly the word kiwi and nothing else.",
+		});
+		expect(result.text).toBe("kiwi");
+		expect(result.finishReason).toBe("stop");
+	});
+
+	it("is refused with a wrong key, as the API does", async () => {
+		const wrong = createAnthropic({
+			apiKey: "wrong-key-1234",
+			baseURL: "https://fake.test/v1",
+			fetch: viaFake,
+		});
+		await expect(
+			generateText({
+				model: wrong("claude-haiku-5-5"),
+				prompt: "hi",
+				maxRetries: 0,
+			}),
+		).rejects.toThrow();
+	});
+});
