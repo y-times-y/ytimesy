@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { slowRequest } from "./runtime-stats";
 import { stat } from "node:fs/promises";
 import {
 	createServer,
@@ -92,7 +93,16 @@ export function createOriginHttpServer(options: OriginHttpOptions) {
 		if ((req.method === "GET" || req.method === "HEAD") && options.publicDir) {
 			if (await serveStatic(options.publicDir, url.pathname, req, res)) return;
 		}
+		const startedAt = performance.now();
 		const response = await options.app.fetch(toRequest(req, url, res));
+		// How long the app took to start answering (a stream may run on after this).
+		const slow = slowRequest(
+			req.method ?? "GET",
+			url.pathname,
+			response.status,
+			Math.round(performance.now() - startedAt),
+		);
+		if (slow) console.warn("slow request", slow);
 		await writeResponse(res, response, req.method === "HEAD");
 	}
 
