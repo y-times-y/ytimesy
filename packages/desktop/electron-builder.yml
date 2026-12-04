@@ -17,6 +17,16 @@ protocols:
   - name: ytimesy
     schemes: [ytimesy]
 asar: true
+# The Terminal tab's pty (node-pty, native): its binaries cannot run from inside
+# the asar. npm's prebuilds (macOS and Windows, both CPUs, N-API) are used as
+# they are: a rebuild would make the two macOS slices differ and break the
+# universal merge, and cannot build an arm64 Windows binary on an x64 runner.
+# Linux's binary is compiled at install (pnpm-workspace.yaml allows its script).
+asarUnpack:
+  - "node_modules/node-pty/**"
+npmRebuild: false
+# Sets the executable bit npm's package lacks on node-pty's spawn-helper (macOS).
+afterPack: after-pack.cjs
 electronFuses:
   runAsNode: false
   enableCookieEncryption: true

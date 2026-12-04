@@ -29,7 +29,8 @@ await Promise.all([
 		...common,
 		entryPoints: [here("./src/main.ts")],
 		outfile: here("./dist/main.cjs"),
-		external: ["electron"],
+		// node-pty is native: loaded from node_modules (app.asar.unpacked once packaged).
+		external: ["electron", "node-pty"],
 	}),
 	build({
 		...common,

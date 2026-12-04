@@ -894,5 +894,11 @@ export async function startLocalChats(input: {
 	});
 
 	startRunner();
-	return { stop: stopRunner, state, checkLocalStore };
+	return {
+		stop: stopRunner,
+		state,
+		checkLocalStore,
+		/** Whether this computer's person picked the folder (the Terminal tab's shell starts under it). */
+		allowsFolder: (folder: string) => store.allows(folder),
+	};
 }

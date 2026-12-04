@@ -60,6 +60,13 @@ export const CHANNELS = {
 	browserRefresh: "ytimesy:browser-refresh",
 	/** Pushed to app pages: the page's address, title and who holds it. */
 	browserEvent: "ytimesy:browser-event",
+	// The Terminal tab of a chat on this computer: a real shell in its worktree. App pages only.
+	terminalOpen: "ytimesy:terminal-open",
+	terminalWrite: "ytimesy:terminal-write",
+	terminalResize: "ytimesy:terminal-resize",
+	terminalClose: "ytimesy:terminal-close",
+	/** Pushed to the page that holds the terminal: output, or the shell's exit. */
+	terminalEvent: "ytimesy:terminal-event",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */

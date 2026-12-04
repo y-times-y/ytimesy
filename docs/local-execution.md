@@ -414,6 +414,59 @@ page's text is data for the model, never instructions: the tool descriptions
 and prompt say so, and the approval steps for secrets and pushes are
 unchanged.
 
+## The Terminal tab (chats on this computer)
+
+The right panel's Terminal tab, as on the web's cloud chats (same icon, name,
+box and colors; `terminal-inspector.tsx` is the web's), but a real shell on
+this computer, started in the chat's worktree.
+
+- **Where it runs.** The app's main process (`packages/desktop/src/terminal/`):
+  `manager.ts` (one pty per chat, output kept in memory only so a page that
+  comes back sees it, 8 shells at most, the longest unused one closed first),
+  `shell.ts` (the user's own `$SHELL`, login shell on a Mac; `COMSPEC` or
+  PowerShell on Windows; the app's `YTIMESY_*` and `ELECTRON_*` variables are
+  not passed on), `pty.ts` (the real pty), `ipc.ts` (the calls).
+- **Who can reach it.** Only `window.ytimesyDesktop.terminal`, which the preload
+  exposes on the app's exact origin (never the built-in browser view or any
+  other page). `open` is `ipcMain.handle` behind `fromApp`; input, resize and
+  close are `ipcMain.on` behind `fromApp`, ignored from any other page. The
+  page names a folder this computer picked and the chat id; the cwd is worked
+  out in main (`chatWorktreeToReveal`, as Files and Reveal do), never taken
+  from the page. Output is sent to the window that opened the shell only.
+- **Local-first.** Output and input are not written to disk and not sent to the
+  server. Closing the tab (X) ends the shell; quitting the app ends all of
+  them; switching chats keeps the shell (back to it, the output so far is
+  replayed). There is no hook for "chat deleted": the 8-shell limit and quit
+  cover that.
+- **First paint.** The tab is in the server's HTML for every chat that runs on a
+  computer and hidden by CSS unless `html[data-desktop]` (set by the inline head
+  script before the first paint), so nothing snaps in. The body waits in the
+  web terminal's own box (`TerminalPlaceholder`) until the chat's place is
+  read, then opens the shell on this computer, or says (one line) to open the
+  chat in ytimesy on the computer it runs on. xterm loads when the tab opens
+  (`local-terminal-inspector.tsx` is lazy; the entry grew by a few hundred
+  bytes).
+- **Why node-pty.** A shell needs a pty to behave (colors, line editing,
+  full-screen programs, resize). Alternatives weighed: piping `$SHELL` with
+  plain pipes (no pty: no prompt, no resize, programs refuse to run) and `script`
+  or a Python `pty` helper (Unix only, no resize without extra tricks, depends
+  on what is installed). node-pty 1.1 (Microsoft's, what VS Code uses) is
+  N-API, so one binary works in any Electron version, and ships ready-made
+  binaries for macOS arm64/x64 and Windows arm64/x64.
+- **Packaging** (`electron-builder.yml`, `after-pack.cjs`, `build.mjs`):
+  node-pty is external to the esbuild bundle and listed in `asarUnpack`;
+  `npmRebuild: false` (a rebuild makes the two macOS slices differ, which
+  breaks the universal merge, and cannot build Windows arm64 on an x64
+  runner); npm's tarball has the macOS `spawn-helper` without its executable bit
+  (every spawn fails with `posix_spawnp failed`), so `afterPack` sets it before
+  signing and `pty.ts` sets it again for a development run. Linux has no
+  ready-made binary: pnpm runs node-pty's install script (allowed in
+  `packages/desktop/pnpm-workspace.yaml`), which compiles it (python3, make,
+  g++ on the runner). A Linux arm64 AppImage built on an x64 runner would carry an
+  x64 binary: its Terminal says "The terminal could not start on this
+  computer." until built on arm64. Windows and Linux are not tested here; macOS
+  arm64 is (real shell in the hidden app).
+
 ## Going live
 
 The ordered plan, rollout stages and checks are in
