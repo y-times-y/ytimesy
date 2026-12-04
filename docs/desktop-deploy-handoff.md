@@ -16,7 +16,7 @@ For the session that holds the production project secrets (`PRODUCTION_ENV_FILE`
 
 ## Migrations (production: the OWNER runs them himself in his own terminal; the production session is not allowed to)
 
-Production's pending list at the time of writing (dry run read-only): `20261121200000_local_devices.sql`, `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, `20261202120000_y_squared_per_computer.sql`, `20261202130000_local_device_remote_starts.sql`, `20261203020000_local_first_hub.sql` (inbox table, `local_device.public_key`, `remote_reads`, `hub_connected`: additive), plus any later files that land with the branch (check with a dry run).
+Production's pending list at the time of writing (dry run read-only): `20261121200000_local_devices.sql`, `20261130110000_local_device_capabilities.sql`, `20261201090000_chat_device_adopt_branch.sql`, `20261202120000_y_squared_per_computer.sql`, `20261202130000_local_device_remote_starts.sql`, `20261203020000_local_first_hub.sql` and `20261203030000_content_home.sql` (adds `content_home` and triggers that refuse content writes for a device chat; additive, inert while `YTIMESY_LOCAL_FIRST` is unset; apply with the others). The first (inbox table, `local_device.public_key`, `remote_reads`, `hub_connected`: additive), plus any later files that land with the branch (check with a dry run).
 
 ```sh
 MIGRATION_DATABASE_URL=<production url> pnpm db:migrate                       # dry run
