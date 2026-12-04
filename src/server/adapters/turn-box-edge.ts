@@ -40,6 +40,10 @@ import {
 	finalizeContentFreeTurn,
 	touchContentFreeTurn,
 } from "./content-free-turns";
+import {
+	DEVICE_CONTENT_PORTS,
+	deviceContentPortAnswer,
+} from "#/domain/device-content-ports";
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
@@ -107,6 +111,8 @@ export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"deviceRefusedPush",
 	"deviceMarkPushRequested",
 ]);
+
+export { DEVICE_CONTENT_PORTS };
 
 export function createTurnBoxEdgeOps(
 	scope: <T>(run: () => Promise<T>) => Promise<T>,
@@ -352,18 +358,20 @@ export function createTurnBoxEdgeOps(
 			}),
 		authorizeModel: (grant) => scope(() => authorizeTurnBoxModel(grant, scope)),
 		port: (turn, op, args) =>
-			// A device has no cloud machine: the ports that act on one are its own.
-			(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
-			(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
-				? Promise.reject(new TurnBoxPortForbidden("machine"))
-				: scope(() =>
-						turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
-							machines: options.machines,
-							...(options.claudePlacement
-								? { claudePlacement: options.claudePlacement }
-								: {}),
-						}),
-					),
+			turn.content_home === "device" && DEVICE_CONTENT_PORTS.has(op)
+				? Promise.resolve(deviceContentPortAnswer(op, args))
+				: // A device has no cloud machine: the ports that act on one are its own.
+					(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
+						(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
+					? Promise.reject(new TurnBoxPortForbidden("machine"))
+					: scope(() =>
+							turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
+								machines: options.machines,
+								...(options.claudePlacement
+									? { claudePlacement: options.claudePlacement }
+									: {}),
+							}),
+						),
 	};
 }
 

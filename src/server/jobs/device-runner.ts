@@ -20,6 +20,7 @@ import {
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
 import type { WorkspaceMachines } from "../services/workspace-machines";
+import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
@@ -276,6 +277,15 @@ export async function runDeviceTurn(
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 		});
+		// A computer's Y² reads its threads from this computer's store (phase 3).
+		if (options.local?.threads && ports.ySquaredToolDeps)
+			ports = {
+				...ports,
+				ySquaredToolDeps: withLocalThreads(
+					ports.ySquaredToolDeps,
+					options.local.threads,
+				),
+			};
 	} catch (error) {
 		await failBeforeStart(
 			session,

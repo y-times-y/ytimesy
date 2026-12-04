@@ -29,8 +29,8 @@ beforeEach(async () => {
 	db = new PGlite();
 	holder.db = db;
 	await db.exec(`create table public.auth_user(id text primary key);
-	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
-	create table public.api_turn(id uuid primary key,session_id uuid,user_id text,state text,
+	create table public.agent_session(content_home text not null default 'account', id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
+	create table public.api_turn(content_home text not null default 'account', id uuid primary key,session_id uuid,user_id text,state text,
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
 	 run_attempts integer not null default 0,created_at timestamptz default now(),updated_at timestamptz,

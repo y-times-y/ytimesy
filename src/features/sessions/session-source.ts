@@ -142,7 +142,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 		const answer = await (await local).send({
 			...send,
 			chatId: send.chatId ?? crypto.randomUUID(),
-			...(!send.chatId && newChat ? { newChat } : {}),
+			...(newChat ? { newChat } : {}),
 		});
 		if ("view" in answer) return answer.view;
 		declined = answer.declined;
