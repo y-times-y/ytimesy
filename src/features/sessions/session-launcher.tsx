@@ -69,6 +69,7 @@ import {
 	listedModelDisplayName,
 } from "#/domain/listed-model";
 import {
+	choiceForChat,
 	composerComputers,
 	unlessStalePairing,
 	whereItRunsView,
@@ -608,9 +609,7 @@ export function SessionLauncher({
 					: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
 	const target = localChatsOff
 		? undefined
-		: computers.find(
-				(computer) => computer.id === targetId && !computer.disabled,
-			);
+		: choiceForChat(computers, targetId, newChat);
 	const chatModelPlaces = composerModelPlaces({
 		localReady: Boolean(target),
 		listedModelId: session.listedModelId || null,

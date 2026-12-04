@@ -219,6 +219,25 @@ export function computerChoices(
 }
 
 /**
+ * The computer a composer sends to: a new chat needs a computer that can be
+ * picked; a follow-up into a chat already on it stays on that computer's
+ * models while it is closed to remote starts (the setting gates new chats
+ * only, domain/remote-starts.ts) or offline (the server then says so:
+ * "<name> is offline. Open ytimesy there"), not on the cloud picker.
+ */
+export function choiceForChat(
+	choices: readonly ComputerChoice[],
+	deviceId: string | null,
+	newChat: boolean,
+): ComputerChoice | undefined {
+	return choices.find(
+		(choice) =>
+			choice.id === deviceId &&
+			(!choice.disabled || (!newChat && choice.models.length > 0)),
+	);
+}
+
+/**
  * The same, with this computer read from the app itself (its keys and folders
  * now, not as its last heartbeat said). It is usable with a key before it has a
  * folder: the folder chip adds one.
