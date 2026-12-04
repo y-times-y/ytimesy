@@ -7,6 +7,7 @@ export default defineConfig({
 			"scripts/loadtest/**/*.test.ts",
 			"src/**/*.test.{ts,tsx}",
 			"packages/*/src/**/*.test.ts",
+			"infra/fake-model/**/*.test.ts",
 		],
 		environment: "node",
 	},
