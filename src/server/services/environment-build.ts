@@ -62,6 +62,7 @@ import { projectForOwner } from "../adapters/projects";
 import { guestNodePath } from "../adapters/repository-setup";
 import { ResumeLater } from "../adapters/resumable-commands";
 import { noteUserHub } from "../adapters/user-hub-notes";
+import { ec2TemplateFromSnapshotId } from "#/domain/ec2-template";
 import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import {
 	recordWorkspaceEvent,
@@ -492,6 +493,8 @@ export async function prepareEnvironmentRepositories(
 	vm: string,
 	runtime: WorkspaceRuntime = workspaceRuntimeFromEnv(),
 	steps: EnvironmentBuildSteps = noBuildSteps,
+	/** A machine that cloned the repository when it was made (an EC2 build workspace): its checkout directory. */
+	clonedAt?: string,
 ): Promise<PreparedRepository[]> {
 	const event = (message: string) =>
 		recordWorkspaceEvent(input.userId, input.workspaceId, message);
@@ -523,36 +526,46 @@ export async function prepareEnvironmentRepositories(
 		let reused: { changedFiles: string[] | null } | null = null;
 		let directory: string;
 		try {
-			reused = previousCommit
-				? await fastForwardTemplateCheckout(host, {
-						userId: input.userId,
-						projectId: input.projectId,
-						owner,
-						name,
-						branch: repo.branch,
-						installationId: repo.installationId,
-						directory: projectCheckoutPath(home, name),
-						from: previousCommit,
-						to: repo.commit,
-					})
-				: null;
-			if (previousCommit && !reused)
-				await event(
-					`${repo.fullName} could not be fast-forwarded; preparing it from a fresh clone.`,
+			if (clonedAt) {
+				directory = clonedAt;
+				const head = await host.exec(
+					`git -C ${quote(clonedAt)} rev-parse --verify HEAD`,
+					30_000,
 				);
-			directory = await prepareProjectCheckout({
-				userId: input.userId,
-				projectId: input.projectId,
-				host,
-				owner,
-				name,
-				branch: repo.branch,
-				workingBranch: repo.branch,
-				installationId: repo.installationId,
-				home,
-				install: false,
-				commit: repo.commit,
-			});
+				if (head.exitCode !== 0)
+					throw new Error(`The ${repo.fullName} checkout is missing.`);
+			} else {
+				reused = previousCommit
+					? await fastForwardTemplateCheckout(host, {
+							userId: input.userId,
+							projectId: input.projectId,
+							owner,
+							name,
+							branch: repo.branch,
+							installationId: repo.installationId,
+							directory: projectCheckoutPath(home, name),
+							from: previousCommit,
+							to: repo.commit,
+						})
+					: null;
+				if (previousCommit && !reused)
+					await event(
+						`${repo.fullName} could not be fast-forwarded; preparing it from a fresh clone.`,
+					);
+				directory = await prepareProjectCheckout({
+					userId: input.userId,
+					projectId: input.projectId,
+					host,
+					owner,
+					name,
+					branch: repo.branch,
+					workingBranch: repo.branch,
+					installationId: repo.installationId,
+					home,
+					install: false,
+					commit: repo.commit,
+				});
+			}
 		} catch (cause) {
 			if (!(cause instanceof ResumeLater))
 				await steps.finish(cloneStep, "failed");
@@ -1088,6 +1101,14 @@ export async function activateEnvironmentBuild(
 		storageMiB: size ? machineSize(size).storage : undefined,
 		desktop: true,
 	});
+	// An EC2 build's snapshot id names a template image. A project that
+	// already has a Freestyle snapshot keeps it (Freestyle chats still start
+	// from it); the image is recorded on its own columns below.
+	const ec2Template = ec2TemplateFromSnapshotId(snapshotId);
+	const recordedSnapshotId = ec2Template
+		? ((await workspaceById(input.workspaceId))?.templateSnapshotId ??
+			snapshotId)
+		: snapshotId;
 	const result = await database().query(
 		`with activated as (
       update workspace set provider_ref=$2,template_snapshot_id=$3,status='ready',error_message=null,
@@ -1097,7 +1118,7 @@ export async function activateEnvironmentBuild(
 		[
 			input.workspaceId,
 			vm,
-			snapshotId,
+			recordedSnapshotId,
 			id,
 			ENVIRONMENT_BUILD_RECOVERY_SECONDS,
 			JSON.stringify(setup),
@@ -1106,6 +1127,11 @@ export async function activateEnvironmentBuild(
 	);
 	if (!result.rows.length)
 		throw new Error("Environment build is no longer active.");
+	if (ec2Template)
+		await database().query(
+			"update workspace set ec2_template=$2, ec2_template_built_at=now() where id=$1",
+			[input.workspaceId, ec2Template],
+		);
 	await steps.finish("ready", "done");
 	void captureServerAnalytics(
 		input.userId,

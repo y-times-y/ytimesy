@@ -96,15 +96,8 @@ export function placementEc2Client(config: {
 	return placementClient.client;
 }
 
-/**
- * The turn path's placement of a new chat machine, or undefined when this
- * deployment has no EC2 hosts and signing key configured (nothing changes).
- * Placement itself is off unless YTIMESY_EC2_WORKSPACES is on and the user is
- * in YTIMESY_EC2_WORKSPACE_USERS; off, it reads nothing and answers Freestyle.
- */
-export function ec2SessionMachinePlacement(
-	env: PlacementSettings = process.env,
-): NewSessionMachinePlacement | undefined {
+/** The clients, reads and settings placement uses, or undefined with no EC2 hosts configured. */
+export function ec2PlacementContext(env: PlacementSettings = process.env) {
 	const config = ec2WorkspaceHostConfig(env);
 	if (!config) return undefined;
 	const ec2 = placementEc2Client(config);
@@ -134,6 +127,21 @@ export function ec2SessionMachinePlacement(
 			WORKSPACE_OVERFLOW.userRunningCeiling,
 		),
 	};
+	return { ec2, reads, settings };
+}
+
+/**
+ * The turn path's placement of a new chat machine, or undefined when this
+ * deployment has no EC2 hosts and signing key configured (nothing changes).
+ * Placement itself is off unless YTIMESY_EC2_WORKSPACES is on and the user is
+ * in YTIMESY_EC2_WORKSPACE_USERS; off, it reads nothing and answers Freestyle.
+ */
+export function ec2SessionMachinePlacement(
+	env: PlacementSettings = process.env,
+): NewSessionMachinePlacement | undefined {
+	const context = ec2PlacementContext(env);
+	if (!context) return undefined;
+	const { ec2, reads, settings } = context;
 	return (session) =>
 		placeNewSessionMachine(session, {
 			decide: (userId) =>
