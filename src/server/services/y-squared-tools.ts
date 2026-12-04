@@ -28,6 +28,7 @@ import { harnessForModelId } from "#/domain/model-harness";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import type { SessionItem } from "#/domain/session-item";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
+import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import {
 	archiveSummaryLine,
 	decideSettledThread,
@@ -577,7 +578,18 @@ export function ySquaredTools(input: {
 			? "Not done: that thread is not on one of this computer's models."
 			: null;
 	};
+	/** A refusal by the edge says why in the result, instead of failing the tool call. */
+	const refusalAsFailure = (
+		sending: ReturnType<Deps["send"]>,
+	): ReturnType<Deps["send"]> =>
+		sending.catch((error: unknown) => {
+			if (error instanceof TurnBoxPortForbidden)
+				return { turnStatus: "failed", failed: error.message };
+			throw error;
+		});
 	const noThread = "No such thread in this project.";
+	const SIZE_IGNORED =
+		" The machine size does not apply to a thread on this computer and was ignored.";
 	const noMachines = "Threads cannot be run here.";
 	const noCanvas = (thread: string, title: string) =>
 		`"${thread}" has no canvas titled "${title}" (or its document is no longer stored). Call \`thread\` to see its canvases.`;
@@ -1105,14 +1117,16 @@ export function ySquaredTools(input: {
 				model: requested,
 				reasoning,
 				speed,
-				machine,
+				machine: requestedMachine,
 			}) => {
 				if (!input.machines || !input.modelId || !input.harnessId)
 					return noMachines;
+				// A machine size belongs to cloud threads: a thread on this computer
+				// has none, so it is dropped (and the result says so) rather than refused.
+				const machine = computer ? undefined : requestedMachine;
+				const sizeIgnored = computer && requestedMachine ? SIZE_IGNORED : "";
 				// On a computer: a local model only (Y²'s own unless another of the
 				// computer's is named), on that computer, never a cloud thread.
-				if (computer && machine)
-					return "Not started: a machine size belongs to cloud threads; a thread on this computer has none.";
 				if (
 					computer &&
 					requested === undefined &&
@@ -1134,43 +1148,46 @@ export function ySquaredTools(input: {
 					return `Not started: at most ${Y_SQUARED_MAX_STARTS_PER_TURN} threads may be started in one turn. Tell the person what is left to start.`;
 				starts++;
 				await markSent(null);
-				const sent = await deps.send(
-					input.machines,
-					{
-						userId: input.userId,
-						projectId: input.projectId,
-						harnessId: computer
-							? "api"
-							: chosen
-								? chosen.model.harness
-								: input.harnessId,
-						createNew: true,
-						// Its machine from the first start; omitted: the project's size.
-						...(machine ? { machineSize: machine } : {}),
-					},
-					{
-						// The first line names the chat (sessionTitleFromText).
-						text: `${title}\n\n${brief}`,
-						...(chosen
-							? modelSettings(chosen.model, { reasoning, speed })
-							: { modelId: input.modelId }),
-						idempotencyKey: sendKey(
-							chosen ? "start-model" : "start",
+				const sent = await refusalAsFailure(
+					deps.send(
+						input.machines,
+						{
+							userId: input.userId,
+							projectId: input.projectId,
+							harnessId: computer
+								? "api"
+								: chosen
+									? chosen.model.harness
+									: input.harnessId,
+							createNew: true,
+							// Its machine from the first start; omitted: the project's size.
+							...(machine ? { machineSize: machine } : {}),
+						},
+						{
+							// The first line names the chat (sessionTitleFromText).
+							text: `${title}\n\n${brief}`,
 							...(chosen
-								? [
-										JSON.stringify([
-											chosen.model.id,
-											canonicalReasoning(chosen.model, reasoning ?? "") ?? null,
-											speed?.trim().toLowerCase() ?? null,
-										]),
-									]
-								: []),
-							title,
-							brief,
-							...(attachments ?? []),
-						),
-						...(forward.files ? { attachments: forward.files } : {}),
-					},
+								? modelSettings(chosen.model, { reasoning, speed })
+								: { modelId: input.modelId }),
+							idempotencyKey: sendKey(
+								chosen ? "start-model" : "start",
+								...(chosen
+									? [
+											JSON.stringify([
+												chosen.model.id,
+												canonicalReasoning(chosen.model, reasoning ?? "") ??
+													null,
+												speed?.trim().toLowerCase() ?? null,
+											]),
+										]
+									: []),
+								title,
+								brief,
+								...(attachments ?? []),
+							),
+							...(forward.files ? { attachments: forward.files } : {}),
+						},
+					),
 				);
 				if (sent.failed) return `Not started: ${sent.failed}`;
 				// Its id, so Y² can open, message or link the thread at once.
@@ -1180,8 +1197,8 @@ export function ySquaredTools(input: {
 					: "";
 				const sized = machine ? ` with a ${machine} machine` : "";
 				return sent.turnStatus === "running"
-					? `Started ${named}${on}${sized}. You wake when it finishes or needs the person.`
-					: `Queued ${named}${on}${sized} behind the budget/concurrency limit; it starts by itself when there is room. You wake when it finishes or needs the person.`;
+					? `Started ${named}${on}${sized}.${sizeIgnored} You wake when it finishes or needs the person.`
+					: `Queued ${named}${on}${sized} behind the budget/concurrency limit; it starts by itself when there is room.${sizeIgnored} You wake when it finishes or needs the person.`;
 			},
 		}),
 		[Y_SQUARED_MESSAGE_THREAD_TOOL]: tool({
@@ -1194,9 +1211,11 @@ export function ySquaredTools(input: {
 				attachments,
 				addsNewInformation,
 				reason,
-				machine,
+				machine: requestedMachine,
 			}) => {
 				if (!input.machines || !input.modelId) return noMachines;
+				// No machine size for a thread on this computer (see start_thread).
+				const machine = computer ? undefined : requestedMachine;
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
 				const refusedHere = await computerRefusal(chat);

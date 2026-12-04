@@ -165,7 +165,11 @@ const edgeDeps = {
 	deviceUsers: new Set(["*"]),
 	// `machines` serves a computer's own send registration (device/start); a chat on
 	// a computer never touches a cloud workspace, so none exist here.
-	ops: createTurnBoxEdgeOps((run) => run(), { machines: () => ({}) as never }),
+	// ADEMARK_NO_EDGE_MACHINES=1: an edge with none, as the development one
+	// (scripts/desktop-dev.ts) is.
+	ops: process.env.ADEMARK_NO_EDGE_MACHINES
+		? createTurnBoxEdgeOps((run) => run())
+		: createTurnBoxEdgeOps((run) => run(), { machines: () => ({}) as never }),
 	replay: new TurnBoxReplayGuard(),
 	forwardSocket: async () => new Response(null, { status: 503 }),
 };

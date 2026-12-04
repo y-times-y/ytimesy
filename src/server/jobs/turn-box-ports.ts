@@ -839,8 +839,16 @@ export function boxMachineGit(
 export function boxYSquaredToolDeps(
 	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
 ): Partial<YSquaredToolDeps> {
+	// A refusal names the operation (ySquared.send) and the edge's check.
 	const dep = <T>(name: YSquaredPortDep, ...args: unknown[]) =>
-		call<T>("ySquared", { dep: name, args });
+		call<T>("ySquared", { dep: name, args }).catch((error: unknown) => {
+			if (error instanceof TurnBoxPortForbidden)
+				throw new TurnBoxPortForbidden(
+					`ySquared.${name}`,
+					error.check ?? (error.op.startsWith("y2:") ? error.op : undefined),
+				);
+			throw error;
+		});
 	const crew: YSquaredCrewClient = {
 		list: () => dep("crewList"),
 		thread: (sessionId) => dep("crewThread", sessionId),

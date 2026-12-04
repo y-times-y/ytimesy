@@ -823,8 +823,40 @@ export const portResponse = z.object({
 
 /** A port call reached outside the grant's own turn, chat or project (answered 403). */
 export class TurnBoxPortForbidden extends Error {
-	constructor(readonly op: string) {
-		super(`${op} is outside this turn's scope.`);
+	/**
+	 * `op` is the port (or the check that threw, on the edge); `check` is the
+	 * edge's own check when the box learns of the refusal over the wire, so
+	 * the message says why, not only which port.
+	 */
+	constructor(
+		readonly op: string,
+		readonly check?: string,
+	) {
+		const code = check ?? op;
+		const why = TURN_BOX_REFUSAL_REASONS[code];
+		super(
+			`${op} is outside this turn's scope${code !== op ? ` (${code})` : ""}${
+				why ? `: ${why}` : ""
+			}.`,
+		);
 		this.name = "TurnBoxPortForbidden";
 	}
 }
+
+/** What a refusing check means, in a clause (the model reads it, so it can act). */
+const TURN_BOX_REFUSAL_REASONS: Readonly<Record<string, string>> = {
+	"y2:session": "this chat is not a Y² that belongs to a project",
+	"y2:not-y2": "this chat is not one of the project's Y²s",
+	"y2:send:cloud-model":
+		"a thread from a computer's Y² runs on one of that computer's own models, not a cloud model",
+	"y2:send:folder":
+		"this computer's Y² has no folder to start threads in; open a folder for it in the app",
+	"y2:send:machines": "this edge has no cloud machines to send from",
+	"y2:stop:machines": "this edge has no cloud machines to stop from",
+	"y2:send:attachments": "an attachment was not in the expected shape",
+	"y2:send:model": "no model was named for the thread",
+	"y2:send:key": "the send had no idempotency key",
+	"y2:send:text": "the message was empty or too long",
+	"y2:send:computer":
+		"the thread is not on this Y²'s own computer, on a local model",
+};

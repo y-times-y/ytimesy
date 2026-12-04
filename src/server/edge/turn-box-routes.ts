@@ -279,7 +279,9 @@ const refuse = (
 		| "unavailable"
 		| "not-served",
 	status: number,
-) => json({ error }, status);
+	/** Which check refused (an op name, never a value). */
+	check?: string,
+) => json(check ? { error, check } : { error }, status);
 
 /** Largest clock difference accepted on a claim (replay window). */
 const CLAIM_SKEW_MS = 60_000;
@@ -842,7 +844,7 @@ export async function routeTurnBoxEdge(
 							.join(" | ")
 							.slice(0, 400),
 					});
-					return refuse("forbidden", 403);
+					return refuse("forbidden", 403, error.op.slice(0, 120));
 				}
 				if (error instanceof Error && /lease was lost/i.test(error.message))
 					return json({ ok: false, reason: "lease-lost" }, 409);

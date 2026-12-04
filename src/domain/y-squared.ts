@@ -182,7 +182,7 @@ export const threadMachineField = z
 	.enum(["small", "medium", "large"])
 	.optional()
 	.describe(
-		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium.",
+		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium. Cloud threads only: ignored for a thread on a computer.",
 	);
 
 export const startThreadInput = z.object({
