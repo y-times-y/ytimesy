@@ -150,3 +150,36 @@ it("refuses a computer's named turn for anything but its own chat's device turn"
 	).rejects.toThrow();
 	expect(insertCall()).toBeUndefined();
 });
+
+it("refuses a send that would store a message of a chat whose content stays on its computer, before any write (local-first phase 3)", async () => {
+	mocks.query.mockImplementation(async (sql: string) => {
+		if (sql.startsWith("with connection as"))
+			return {
+				rows: [
+					{
+						connected: true,
+						found: true,
+						turn_status: "idle",
+						existing: false,
+						execution_place: "device",
+						device_id: DEVICE,
+						content_home: "device",
+						parent_on_device: false,
+						y_squared: false,
+					},
+				],
+			};
+		return { rows: [] };
+	});
+	await expect(
+		withCallerDevice(DEVICE, () =>
+			enqueueApiTurn({ ...input, idempotencyKey: MESSAGE }),
+		),
+	).rejects.toThrow("This chat's messages stay on its computer.");
+	expect(insertCall()).toBeUndefined();
+	expect(
+		mocks.query.mock.calls.some(([sql]) =>
+			String(sql).includes("agent_session_append_rows"),
+		),
+	).toBe(false);
+});

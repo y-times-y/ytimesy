@@ -39,7 +39,7 @@ beforeEach(async () => {
 	db = new PGlite();
 	holder.db = db;
 	await db.exec(`create table public.auth_user(id text primary key);
-	create table public.agent_session(id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
+	create table public.agent_session(content_home text not null default 'account',title text,id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
 	create table public.api_turn(id uuid primary key,session_id uuid,user_id text,state text,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),created_at timestamptz default now());
 	insert into auth_user values ('alice'),('bob');
@@ -461,5 +461,40 @@ describe("a computer that is off shows nothing (behind the flag)", () => {
 		} finally {
 			off();
 		}
+	});
+});
+
+describe("the web and phone list of a computer's chats (local-first phase 3)", () => {
+	const label = async (id: string) =>
+		(
+			await db.query<{ title: string }>(
+				"select title from agent_session where id=$1",
+				[id],
+			)
+		).rows[0]?.title;
+
+	it("a rename of the computer refreshes the neutral label of its content-free chats and leaves others alone", async () => {
+		const other = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,project_id,execution_place,device_id,device_folder,content_home,title) values($1,'alice','p1','device',$2,'/a','account','My own title')",
+			[other, device],
+		);
+		await db.query(
+			"update agent_session set content_home='device',title='Chat on Mac' where id=$1",
+			[chat],
+		);
+		await devices.touchLocalDevice("alice", device, {
+			running: 0,
+			name: "Mac",
+		});
+		expect(await label(chat)).toBe("Chat on Mac");
+		await devices.touchLocalDevice("alice", device, {
+			running: 0,
+			name: "Studio",
+		});
+		expect(await label(chat)).toBe("Chat on Studio");
+		expect(await label(other)).toBe("My own title");
+		// Another user's chat is never touched by this computer's rename.
+		expect(await label(bobsChat)).not.toBe("Chat on Studio");
 	});
 });

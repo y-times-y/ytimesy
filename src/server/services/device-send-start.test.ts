@@ -237,8 +237,8 @@ describe("a content-free registration (local-first phase 3)", () => {
 		contentFree: true,
 	};
 	/** Ports whose contentFree register creates the turn row, like registerContentFreeTurn. */
-	function freePorts(enabled = true) {
-		const base = ports();
+	function freePorts(enabled = true, chat?: null) {
+		const base = ports(chat === null ? { chat: null } : {});
 		const calls: string[] = [];
 		const value: DeviceStartPorts = {
 			...base.value,
@@ -268,8 +268,8 @@ describe("a content-free registration (local-first phase 3)", () => {
 		expect(p.base.calls).not.toContain("send");
 	});
 
-	it("opens the metadata row for a new chat with the opaque folder, then registers", async () => {
-		const p = freePorts();
+	it("opens the metadata row for a chat that does not exist yet, with the opaque folder, then registers", async () => {
+		const p = freePorts(true, null);
 		await startDeviceSend(
 			{
 				userId: USER,
@@ -288,6 +288,25 @@ describe("a content-free registration (local-first phase 3)", () => {
 			"open:folder:0123456789abcdef01234567",
 			"register",
 		]);
+	});
+
+	it("registers a chat the app opened ahead (it exists): no new row, the registration places it", async () => {
+		const p = freePorts();
+		await startDeviceSend(
+			{
+				userId: USER,
+				deviceId: DEVICE,
+				request: {
+					...free,
+					newChat: {
+						projectId: "66666666-6666-4666-8666-666666666666",
+						folderId: "folder:0123456789abcdef01234567",
+					},
+				},
+			},
+			p.value,
+		);
+		expect(p.calls).toEqual(["register"]);
 	});
 
 	it("is refused for a user not on the rollout, with no database write", async () => {

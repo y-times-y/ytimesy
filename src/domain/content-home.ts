@@ -33,3 +33,7 @@ export function isOpaqueFolderId(value: string | null | undefined) {
 
 /** The placeholder a content-free registration carries where the message would be: the server never sees the text. */
 export const CONTENT_FREE_TEXT = "(message kept on this computer)";
+
+/** Why a send that would store the message on the server is refused for a chat whose content stays on its computer. */
+export const DEVICE_CONTENT_HOME_REFUSAL =
+	"This chat's messages stay on its computer. Send from that computer.";

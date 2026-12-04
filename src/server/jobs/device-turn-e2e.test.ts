@@ -1857,6 +1857,7 @@ describe("a chat whose content stays on this computer (local-first phase 3)", ()
 		// finalize with no items.
 		expect(s.edge.calls).not.toContain("checkpoint");
 		expect(s.edge.calls).not.toContain("progress");
+		expect(s.edge.calls).not.toContain("history");
 		expect(s.edge.state.written).toEqual([{ path: "finalize", items: 0 }]);
 		expect(s.edge.row).toMatchObject({ id: TURN, state: "completed" });
 		expect(JSON.stringify(s.edge.row.items)).not.toContain(SECRET);

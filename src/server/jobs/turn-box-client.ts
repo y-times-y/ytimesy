@@ -1559,6 +1559,9 @@ export class TurnBoxTurnSession {
 			return this.historyCache;
 		}
 		// Before the grant the turn's history is the one the computer built.
+		// A chat whose content stays on this computer has no history on the
+		// server: the computer's own copy (seeded, then each checkpoint) is it.
+		if (this.contentFree && this.historyCache) return this.historyCache;
 		if (this.grantGate && !this.granted && this.historyCache)
 			return this.historyCache;
 		const response = await this.post(TURN_BOX_PATHS.history, {

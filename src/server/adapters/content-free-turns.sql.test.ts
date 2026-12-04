@@ -45,7 +45,7 @@ beforeEach(async () => {
 	 create table agent_session(id uuid primary key,user_id text not null,project_id uuid,workspace_id uuid,harness text,title text not null default 'New session',
 	  briefing text,items jsonb not null default '[]',status text,execution_place text not null default 'cloud',device_id uuid,device_folder text,
 	  turn_status text default 'idle',task_state text,task_prompt text,task_summary text,selected_branch text,base_branch text,working_branch text,
-	  parent_session_id uuid,listed_model_id text,machine_provider text,updated_at timestamptz default now());
+	  parent_session_id uuid,chat_role text,listed_model_id text,machine_provider text,updated_at timestamptz default now());
 	 create table agent_session_item(session_id uuid,position int,item jsonb);
 	 create table agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb);
 	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb);
@@ -132,6 +132,53 @@ describe("a chat whose content stays on the computer", () => {
 		).toBe(0);
 	});
 
+	it("places a chat the app opened ahead of its first message (cloud, empty) on the computer, in the opaque folder", async () => {
+		await db.query(
+			"insert into agent_session(id,user_id,title) values($1,$2,'New session')",
+			[chat, user],
+		);
+		const turnId = randomUUID();
+		const placed = await free.registerContentFreeTurn({
+			userId: user,
+			deviceId: device,
+			chatId: chat,
+			turnId,
+			leaseId: randomUUID(),
+			routeId: route,
+			messageId: randomUUID(),
+			placeFolderId: "folder:0123456789abcdef01234567",
+		});
+		expect(placed).toEqual({ ok: true, turnId });
+		expect(
+			await row(
+				"select execution_place,device_id::text,device_folder,content_home,title from agent_session",
+			),
+		).toEqual({
+			execution_place: "device",
+			device_id: device,
+			device_folder: "folder:0123456789abcdef01234567",
+			content_home: "device",
+			title: "Chat on Het Mac",
+		});
+		// Without a folder to place it in, a cloud chat is not taken.
+		const other = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,title) values($1,$2,'New session')",
+			[other, user],
+		);
+		expect(
+			await free.registerContentFreeTurn({
+				userId: user,
+				deviceId: device,
+				chatId: other,
+				turnId: randomUUID(),
+				leaseId: randomUUID(),
+				routeId: route,
+				messageId: randomUUID(),
+			}),
+		).toMatchObject({ ok: false, code: "not-here" });
+	});
+
 	it("settles with the state only, and a stop that raced completion wins", async () => {
 		await free.openContentFreeChat({
 			userId: user,
@@ -172,6 +219,27 @@ describe("a chat whose content stays on the computer", () => {
 				"completed",
 			),
 		).toBeNull();
+	});
+
+	it("keeps a Y² chat and a helper on the account path", async () => {
+		const base = { userId: user, deviceId: device, routeId: route };
+		for (const column of ["chat_role", "parent_session_id"]) {
+			const special = randomUUID();
+			await db.query(
+				`insert into agent_session(id,user_id,title,execution_place,device_id,device_folder,${column})
+				 values($1,$2,'Y²','device',$3,'folder:0123456789abcdef01234567',${column === "chat_role" ? "'y2'" : "gen_random_uuid()"})`,
+				[special, user, device],
+			);
+			expect(
+				await free.registerContentFreeTurn({
+					...base,
+					chatId: special,
+					turnId: randomUUID(),
+					leaseId: randomUUID(),
+					messageId: randomUUID(),
+				}),
+			).toMatchObject({ ok: false, code: "account-chat" });
+		}
 	});
 
 	it("refuses a second turn while one runs, a chat in another place, and a chat that holds content", async () => {

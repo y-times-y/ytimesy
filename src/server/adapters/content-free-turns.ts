@@ -99,6 +99,11 @@ export async function registerContentFreeTurn(input: {
 	readonly routeId: string;
 	readonly messageId: string;
 	readonly variant?: string;
+	/**
+	 * The first message of a chat the app opened ahead of it (a cloud-placed,
+	 * empty chat): place it on this computer, in this opaque folder.
+	 */
+	readonly placeFolderId?: string;
 }): Promise<ContentFreeOutcome> {
 	const route = parseLocalRouteId(input.routeId);
 	if (!route)
@@ -117,8 +122,10 @@ export async function registerContentFreeTurn(input: {
 				content_home: string;
 				turn_status: string;
 				empty: boolean;
+				special: boolean;
 			}>(
 				`select s.execution_place,s.device_id,s.content_home,s.turn_status,
+				 (s.chat_role is not null or s.parent_session_id is not null) as special,
 				 (s.items='[]'::jsonb and not exists(select 1 from agent_session_item e where e.session_id=s.id)
 				  and not exists(select 1 from api_turn t where t.session_id=s.id)
 				  and not exists(select 1 from agent_peer_inbox q where q.recipient_id=s.id and q.queued_send is not null)) as empty
@@ -134,9 +141,24 @@ export async function registerContentFreeTurn(input: {
 				message: "This chat is not available.",
 			};
 		}
+		// A Y² chat and a helper keep the account path: their tools and reports
+		// are server-side (the content ports are not served for a device chat).
+		if (chat.special) {
+			await client.query("rollback");
+			return {
+				ok: false,
+				code: "account-chat",
+				message: "This chat is stored in your account.",
+			};
+		}
+		const placing =
+			chat.execution_place === "cloud" &&
+			chat.empty &&
+			chat.turn_status !== "running" &&
+			input.placeFolderId !== undefined;
 		if (
-			chat.execution_place !== "device" ||
-			chat.device_id !== input.deviceId
+			!placing &&
+			(chat.execution_place !== "device" || chat.device_id !== input.deviceId)
 		) {
 			await client.query("rollback");
 			return {
@@ -165,12 +187,16 @@ export async function registerContentFreeTurn(input: {
 		const effort = apiReasoningEffort(input.variant);
 		await client.query(
 			`update agent_session set content_home='device',harness='api',listed_model_id=$3,
-			 title=$4,turn_status='running',updated_at=now() where id=$1 and user_id=$2`,
+			 title=$4,turn_status='running',
+			 execution_place='device',device_id=$5,device_folder=coalesce($6,device_folder),updated_at=now()
+			 where id=$1 and user_id=$2`,
 			[
 				input.chatId,
 				input.userId,
 				input.routeId,
 				neutralChatLabel(await deviceName(input.userId, input.deviceId)),
+				input.deviceId,
+				placing ? input.placeFolderId : null,
 			],
 		);
 		await client.query(

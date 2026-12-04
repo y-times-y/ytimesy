@@ -212,7 +212,10 @@ async function startContentFree(
 		};
 	try {
 		await ports.rate(userId);
-		if (request.newChat)
+		// A new chat's first message: the chat the app opened ahead of it is placed
+		// on this computer by the registration; one that does not exist yet (the
+		// computer made its id) gets its metadata row here.
+		if (request.newChat && !(await ports.chat(userId, request.chatId)))
 			await free.openChat({
 				userId,
 				deviceId,

@@ -1,3 +1,7 @@
+import {
+	DEVICE_CONTENT_PORTS,
+	deviceContentPortAnswer,
+} from "#/domain/device-content-ports";
 import { ApiTurnCancelled } from "../../domain/api-turn-failure";
 import { localRevision } from "../../domain/local-route";
 import type { SessionItem } from "../../domain/session-item";
@@ -286,6 +290,9 @@ export async function fakeEdge(
 		port: async (turn, op, args) => {
 			calls.push(`port:${op}`);
 			fence(turn);
+			// Like the real edge for a chat whose content stays on its computer.
+			if (row.content_home === "device" && DEVICE_CONTENT_PORTS.has(op))
+				return deviceContentPortAnswer(op, args);
 			const handler = state.ports[op];
 			if (!handler) return { served: false };
 			return { served: true, result: await handler(args as never, turn) };

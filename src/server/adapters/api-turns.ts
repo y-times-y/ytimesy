@@ -16,6 +16,7 @@ import {
 } from "#/domain/claude-code-route";
 import { CLAUDE_TURN_LEASE_SECONDS } from "#/domain/claude-parked-turn";
 import { CONVERSATION_FORK_REQUEST_ID } from "#/domain/conversation-fork";
+import { DEVICE_CONTENT_HOME_REFUSAL } from "#/domain/content-home";
 import { jsonbText } from "#/domain/jsonb";
 import { isLocalRevision } from "#/domain/local-route";
 import {
@@ -443,9 +444,9 @@ export async function enqueueApiTurn(input: {
 									"select 1"
 								: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
 				}),
-			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id from agent_session where id=$1 and user_id=$2 for update)
+			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id,content_home from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
-			 chat.execution_place,chat.device_id,
+			 chat.execution_place,chat.device_id,chat.content_home,
 			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
@@ -471,6 +472,11 @@ export async function enqueueApiTurn(input: {
 				client.release();
 				return;
 			}
+			// A chat whose content stays on its computer (local-first phase 3) takes no
+			// message through here: this path stores the message and the turn's
+			// history on the server. Its computer starts its own turns.
+			if (checked.found && checked.content_home === "device")
+				throw new Error(DEVICE_CONTENT_HOME_REFUSAL);
 			// A local chat runs only on its computer, and only local models run there.
 			if (checked.found) {
 				// A helper or side chat of a chat on a computer never runs in the
@@ -2002,6 +2008,8 @@ export async function reassignStrandedBoxTurns() {
 // (asleep, offline); it is never handed to anyone else.
 const REQUEUE_STALE_BOX_TURNS_SQL = `update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
 		 where state='running' and executor in ('node','device') and not cancel_requested
+		 -- A chat whose content stays on its computer (local-first phase 3) has no progress here to resume from: the computer reconciles when it is back.
+		 and content_home <> 'device'
 		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`;
 
 /** A stopped turn whose executor died settles as stopped (see settleStoppedAbandonedTurns). */
@@ -2020,7 +2028,8 @@ const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
-	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
+	 -- The error item is the chat's content: a chat whose content stays on its computer gets only the state, and the computer writes its own error item when it is back (local-first phase 3).
+	 items=case when s.content_home='device' then s.items else ${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')) end,
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 

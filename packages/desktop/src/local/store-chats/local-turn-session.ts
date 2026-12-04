@@ -30,6 +30,7 @@ import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-h
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
+import { storeThreadSource } from "./y-squared-source.ts";
 
 export type LocalHooksOptions = {
 	readonly store: ChatStore;
@@ -339,5 +340,10 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				},
 			}
 		: undefined;
-	return { session, journal, ...(send ? { send } : {}) };
+	return {
+		session,
+		journal,
+		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
+		...(send ? { send } : {}),
+	};
 }

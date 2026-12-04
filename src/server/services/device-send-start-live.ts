@@ -68,6 +68,9 @@ export function liveDeviceStartPorts(
 					routeId: request.modelId,
 					messageId: request.messageId,
 					...(request.variant ? { variant: request.variant } : {}),
+					...(request.newChat
+						? { placeFolderId: request.newChat.folderId }
+						: {}),
 				}),
 		},
 		send: async ({ userId, deviceId, projectId, request, start }) => {
