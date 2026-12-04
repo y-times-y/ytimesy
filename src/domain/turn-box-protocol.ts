@@ -540,6 +540,8 @@ export const boxPortArgs = {
 		from: z.number().int().min(0),
 		items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
 	}),
+	/** A move that failed after history was written: the chat goes back to its computer, content-free. */
+	deviceMoveAbort: z.object({}),
 	deviceMoveCommit: z.object({
 		branch: portText,
 		/** A repository the move created (owner/name): its project is made and linked. */

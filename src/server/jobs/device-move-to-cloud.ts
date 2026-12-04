@@ -30,9 +30,12 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 /**
  * Moving a local chat to the cloud, the computer's half (docs/design/
  * local-first-chats.md, phase 5; the agent calls it through move_to_cloud).
- * Order, so nothing is ever the only copy in flight: the chat's history the
- * server lacks, the approved files and the chat's work committed and pushed
- * with the user's own git, and only then the server flips the chat's place;
+ * Order, so nothing is ever the only copy in flight: the approved files and
+ * the chat's work committed and pushed with the user's own git (a failed push
+ * touches nothing on the server), then the chat's history the server lacks
+ * (for a content-free chat its first write makes the content the account's in
+ * the same transaction; a later failure puts the chat back on this computer,
+ * content-free), and only then the server flips the chat's place;
  * secrets follow by name, read from the user's files here and sent straight
  * to the project, never shown to the model.
  */
@@ -177,12 +180,20 @@ export function deviceMoveToCloud(input: {
 	};
 
 	/** Sends the settled items the server lacks, in order; returns how many. */
-	const uploadHistory = async () => {
+	const uploadHistory = async (onState: (contentFree: boolean) => void) => {
 		const items = settledItems();
 		if (!items.length) return 0;
-		const { ids } = (await session.port("deviceMoveState", {})) as {
+		const { ids, contentHome } = (await session.port(
+			"deviceMoveState",
+			{},
+		)) as {
 			ids: (string | null)[] | null;
+			contentHome?: string;
 		};
+		// A content-free chat (local-first on) has no item on the server and
+		// refuses any: its first history write makes the content the account's,
+		// in the same transaction; a failed move puts that back.
+		onState(contentHome === "device");
 		const have = ids ?? [];
 		const firstMissing = items.findIndex(
 			(entry, index) => have[index] !== (entry.item as { id?: string }).id,
@@ -302,10 +313,7 @@ export function deviceMoveToCloud(input: {
 			);
 		}
 
-		// 1. The history the server lacks (idempotent: a retry sends nothing twice).
-		const historyItems = await uploadHistory();
-
-		// 2. The approved files from the user's folder, then the chat's work.
+		// 1. The approved files from the user's folder, then the chat's work.
 		let copied = 0;
 		for (const relative of files) {
 			const from = path.join(top, relative);
@@ -320,7 +328,8 @@ export function deviceMoveToCloud(input: {
 			"Work from this computer before moving to the cloud",
 		).catch(() => undefined);
 
-		// 3. The repository and the push, with the user's own git.
+		// 2. The repository and the push, with the user's own git. Before the
+		// server is touched: a failed push leaves the chat exactly as it was.
 		let repositoryLink: string | undefined;
 		try {
 			if (saved.repository.kind === "project") {
@@ -368,17 +377,28 @@ export function deviceMoveToCloud(input: {
 			);
 		}
 
-		// 4. The server flips the chat's place (project linked, same id and history).
-		await session
-			.port("deviceMoveCommit", {
+		// 3. The history the server lacks (idempotent: a retry sends nothing
+		// twice), then the server flips the chat's place (project linked, same
+		// id and history). A chat that was content-free on the server becomes the
+		// account's with its first history write (one transaction); if anything
+		// after that fails, the chat is put back on its computer, content-free.
+		let contentFree = false;
+		let historyItems = 0;
+		try {
+			historyItems = await uploadHistory((free) => {
+				contentFree = free;
+			});
+			await session.port("deviceMoveCommit", {
 				branch,
 				...(repositoryLink ? { repository: repositoryLink } : {}),
-			})
-			.catch((error) => {
-				throw new MoveRefused(
-					`The server did not take the chat: ${failureText(error)}. The branch is pushed; the chat stays on this computer.`,
-				);
 			});
+		} catch (error) {
+			if (contentFree)
+				await session.port("deviceMoveAbort", {}).catch(() => undefined);
+			throw new MoveRefused(
+				`The server did not take the chat: ${failureText(error)}. The branch is pushed; the chat stays on this computer.`,
+			);
+		}
 		plans.delete(sessionId);
 		try {
 			input.history?.markMoved?.(sessionId);
