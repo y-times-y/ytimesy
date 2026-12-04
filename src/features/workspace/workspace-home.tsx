@@ -1352,6 +1352,8 @@ export function WorkspaceHome({
 		selectedSessionId ?? null,
 		chatOnComputer,
 	);
+	// The chat's place once read stays (the model id the page holds can read blank between refreshes): the panel's Terminal and Files keep to this computer.
+	const computerChat = chatOnComputer || chatPlacement.data?.place === "device";
 	const chatComputers = useComputers(chatOnComputer && inspectorOpen);
 	const thisComputer = useLocalChats();
 	const chatPlace = useMemo((): ChatPlace | undefined => {
@@ -1398,7 +1400,7 @@ export function WorkspaceHome({
 		const placed =
 			chatPlacement.data?.place === "device" ? chatPlacement.data : null;
 		if (
-			!chatOnComputer ||
+			!computerChat ||
 			!selectedSessionId ||
 			!placed?.folder ||
 			!placed.deviceId ||
@@ -1409,7 +1411,7 @@ export function WorkspaceHome({
 			return undefined;
 		return { folder: placed.folder, sessionId: selectedSessionId };
 	}, [
-		chatOnComputer,
+		computerChat,
 		selectedSessionId,
 		chatPlacement.data,
 		thisComputer?.deviceId,
@@ -5041,11 +5043,13 @@ export function WorkspaceHome({
 									<div className="inspector-frame">
 										<WorkspaceInspector
 											local={localFiles}
+											localPending={
+												computerChat &&
+												(chatPlacement.isPending ||
+													(desktopBridge() !== null && thisComputer === null))
+											}
 											onOpenView={openInspector}
-											onComputer={Boolean(
-												session.listedModelId &&
-													parseLocalRouteId(session.listedModelId),
-											)}
+											onComputer={computerChat}
 											overviewIcon={
 												ySquaredOpen ? <YSquaredMark size={16} /> : undefined
 											}

@@ -15,6 +15,7 @@ import {
 } from "#/features/analytics/web-vitals";
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { RetryButton } from "./retry-button";
+import { TERMINAL_OPTIONS } from "./terminal-options";
 
 export function TerminalInspector({
 	projectId,
@@ -69,16 +70,8 @@ export function TerminalInspector({
 			await import("@xterm/xterm/css/xterm.css");
 			if (closed) return;
 			const term = new Terminal({
-				convertEol: true,
-				cursorBlink: true,
-				fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-				fontSize: 13,
-				theme: {
-					background: "#111111",
-					foreground: "#e8e8e8",
-					cursor: "#eeeeee",
-					selectionBackground: "#3d3d3d",
-				},
+				...TERMINAL_OPTIONS,
+				theme: { ...TERMINAL_OPTIONS.theme },
 			});
 			const fit = new FitAddon();
 			term.loadAddon(fit);
