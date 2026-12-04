@@ -8,6 +8,7 @@ import {
 import { isClaudeCodeRevision } from "../../domain/claude-code-route";
 import { turnFailover } from "../../domain/model-failover";
 import type { SessionItem } from "../../domain/session-item";
+import { waitForTurnQueued } from "./turn-queue-signal";
 import {
 	issueTurnBoxGrant,
 	issueTurnBoxIdentity,
@@ -417,7 +418,11 @@ export async function routeTurnBoxEdge(
 				(input.data.waitMs ?? 0) / TURN_BOX_CLAIM_RECHECK_MS,
 			);
 			for (let wait = 0; !turn && wait < waits; wait++) {
-				await (deps.sleep ?? sleepFor)(TURN_BOX_CLAIM_RECHECK_MS);
+				// Woken at once by a turn queued in this process (turn-queue-signal.ts).
+				await (
+					deps.sleep ??
+					((ms) => waitForTurnQueued(ms, request.signal ?? undefined))
+				)(TURN_BOX_CLAIM_RECHECK_MS);
 				if (request.signal?.aborted) break;
 				turn = await deps.ops.claim(input.data.perUserLimit);
 			}
@@ -846,9 +851,6 @@ async function readJson(request: Request): Promise<unknown> {
 		return error instanceof SyntaxError ? null : undefined;
 	}
 }
-
-const sleepFor = (ms: number) =>
-	new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The published program's version, read at most once a minute per isolate (plain data, no I/O kept). */
 let latestBox: { version: string | null; at: number } | null = null;
