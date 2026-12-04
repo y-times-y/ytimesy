@@ -76,8 +76,15 @@ function post(
 	});
 }
 
-const json = async (response: Response) =>
-	JSON.parse(await readBoundedRequestBody(response, 64 * 1024));
+const json = async (response: Response, maximumBytes = 64 * 1024) =>
+	JSON.parse(await readBoundedRequestBody(response, maximumBytes));
+
+/**
+ * ChatGPT's model catalog carries every model's instructions: about 650 KB
+ * for one plan, far past a sign-in answer's 64 KB. 8 MB still bounds a bad
+ * answer.
+ */
+const CATALOG_MAX_BYTES = 8 * 1024 * 1024;
 
 /** ChatGPT's account id rides in the token claims, as the Codex CLI reads it. */
 function chatgptAccountId(...jwts: readonly string[]) {
@@ -276,7 +283,7 @@ export function deviceCodexAccess(input: {
 					throw new Error(
 						`ChatGPT's model list failed (${response.status}); sign in to ChatGPT again in Settings › This computer if it persists.`,
 					);
-				return catalogSchema.parse(await json(response));
+				return catalogSchema.parse(await json(response, CATALOG_MAX_BYTES));
 			})
 			.catch((error: unknown) => {
 				catalog = undefined;
@@ -331,7 +338,7 @@ export async function codexPlanModels(
 	);
 	if (!response.ok)
 		throw new Error(`ChatGPT's model list failed (${response.status}).`);
-	const catalog = catalogSchema.parse(await json(response));
+	const catalog = catalogSchema.parse(await json(response, CATALOG_MAX_BYTES));
 	return catalog.models
 		.filter((row) => row.visibility !== "hide" && !isRetiredModel(row.slug))
 		.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))

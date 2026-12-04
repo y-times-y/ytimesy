@@ -32,6 +32,7 @@ import { freshDatabase } from "../rehearsal/db";
 import { applyRehearsalEnvironment } from "../rehearsal/env";
 
 const { values } = parseArgs({
+	allowNegative: true,
 	options: {
 		out: { type: "string" },
 		port: { type: "string", default: "8861" },
