@@ -66,3 +66,12 @@ it("a missing row (a new chat), a cloud chat, another computer's chat, a Super a
 		isExistingChatOnDevice({ ...chat, parentSessionId: "parent" }, "d1"),
 	).toBe(false);
 });
+
+it("a fork made on the computer is not an existing chat even though it has no parent", () => {
+	expect(isExistingChatOnDevice({ ...chat, forkedHere: true }, "d1")).toBe(
+		false,
+	);
+	expect(isExistingChatOnDevice({ ...chat, forkedHere: false }, "d1")).toBe(
+		true,
+	);
+});

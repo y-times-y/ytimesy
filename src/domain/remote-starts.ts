@@ -55,7 +55,20 @@ export type ChatRowFacts = {
 	readonly chatDeviceId: string | null | undefined;
 	readonly chatRole: string | null | undefined;
 	readonly parentSessionId: string | null | undefined;
+	/**
+	 * The chat is a fork (it carries the fork-origin marker, `FORK_ORIGIN_REQUEST_ID`).
+	 * A fork has no parent row, so this is what keeps it from counting as an
+	 * existing chat: a fork is a new chat, and its placement is checked when
+	 * it is made.
+	 */
+	readonly forkedHere?: boolean | null;
 };
+
+/**
+ * Receipt row (agent_task_command_receipt) written in the same transaction
+ * as a fork's chat row. It needs no migration and no column.
+ */
+export const FORK_ORIGIN_REQUEST_ID = "fork-origin";
 
 /**
  * Strict: the row already exists, runs on THIS computer, and is a top-level
@@ -73,6 +86,7 @@ export function isExistingChatOnDevice(
 		row.executionPlace === "device" &&
 		row.chatDeviceId === deviceId &&
 		!row.parentSessionId &&
+		!row.forkedHere &&
 		row.chatRole !== "y2"
 	);
 }

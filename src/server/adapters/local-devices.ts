@@ -8,6 +8,7 @@ import {
 	parseDeviceCapabilities,
 } from "#/domain/local-capabilities";
 import {
+	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
 } from "#/domain/remote-starts";
@@ -507,9 +508,10 @@ export async function chatIsExistingOnDevice(
 		device_id: string | null;
 		chat_role: string | null;
 		parent_session_id: string | null;
+		forked_here: boolean;
 	}>(
-		"select execution_place,device_id::text as device_id,chat_role,parent_session_id::text as parent_session_id from agent_session where id=$1 and user_id=$2",
-		[sessionId, userId],
+		"select execution_place,device_id::text as device_id,chat_role,parent_session_id::text as parent_session_id,exists(select 1 from agent_task_command_receipt r where r.parent_session_id=agent_session.id and r.request_id=$3) as forked_here from agent_session where id=$1 and user_id=$2",
+		[sessionId, userId, FORK_ORIGIN_REQUEST_ID],
 	);
 	const row = result.rows[0];
 	return isExistingChatOnDevice(
@@ -519,6 +521,7 @@ export async function chatIsExistingOnDevice(
 			chatDeviceId: row?.device_id,
 			chatRole: row?.chat_role,
 			parentSessionId: row?.parent_session_id,
+			forkedHere: row?.forked_here,
 		},
 		deviceId,
 	);
