@@ -134,11 +134,6 @@ export type ComputerChoice = {
 	/** This is the computer the app runs on. */
 	readonly here: boolean;
 	readonly disabled: boolean;
-	/**
-	 * Closed to NEW chats from this client only (remote starts off) while
-	 * online and set up: a chat already there still takes follow-ups.
-	 */
-	readonly startsBlocked?: boolean;
 	/** Why it cannot be picked, in a word or two. */
 	readonly note?: "offline" | "not set up" | "remote starts off";
 	readonly folders: DeviceCapabilities["folders"];
@@ -209,7 +204,6 @@ export function computerChoices(
 				online: device.online,
 				here,
 				disabled: !device.online || !ready || blocked,
-				...(blocked && device.online && ready ? { startsBlocked: true } : {}),
 				...(!device.online
 					? { note: "offline" as const }
 					: blocked
@@ -226,9 +220,10 @@ export function computerChoices(
 
 /**
  * The computer a composer sends to: a new chat needs a computer that can be
- * picked; a follow-up into a chat already on it also works while the computer
- * is closed to remote starts (the setting gates new chats only,
- * domain/remote-starts.ts).
+ * picked; a follow-up into a chat already on it stays on that computer's
+ * models while it is closed to remote starts (the setting gates new chats
+ * only, domain/remote-starts.ts) or offline (the server then says so:
+ * "<name> is offline. Open ytimesy there"), not on the cloud picker.
  */
 export function choiceForChat(
 	choices: readonly ComputerChoice[],
@@ -238,7 +233,7 @@ export function choiceForChat(
 	return choices.find(
 		(choice) =>
 			choice.id === deviceId &&
-			(!choice.disabled || (!newChat && choice.startsBlocked === true)),
+			(!choice.disabled || (!newChat && choice.models.length > 0)),
 	);
 }
 

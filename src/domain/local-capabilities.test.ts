@@ -155,14 +155,10 @@ describe("computer choices for the composer", () => {
 		expect(choiceForChat(choices, "1", true)).toBeUndefined();
 		// ... but a follow-up into a chat already there is allowed (the server allows it too).
 		expect(choiceForChat(choices, "1", false)?.id).toBe("1");
-		// Offline or not set up is still unusable for either.
-		expect(
-			choiceForChat(
-				computerChoices([{ ...devices[0], online: false }], null),
-				"1",
-				false,
-			),
-		).toBeUndefined();
+		// Offline: a follow-up stays on the computer (the server says it is offline); a new chat cannot pick it.
+		const offline = computerChoices([{ ...devices[0], online: false }], null);
+		expect(choiceForChat(offline, "1", false)?.id).toBe("1");
+		expect(choiceForChat(offline, "1", true)).toBeUndefined();
 	});
 	it("gives a choosable computer its folders and models", () => {
 		const first = computerChoices(devices, null)[0];
