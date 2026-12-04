@@ -25,6 +25,14 @@ export function ec2TemplateName(projectId: string, builtAt: Date) {
 	return `${PREFIX}${projectKey(projectId)}-${stamp}`;
 }
 
+/** When a template was built (its name's stamp), or null for a name that is not a project template. */
+export function ec2TemplateBuiltAt(name: string) {
+	const match = /^p[0-9a-f]{20}-([0-9a-z]{1,10})$/.exec(name);
+	if (!match?.[1]) return null;
+	const seconds = Number.parseInt(match[1], 36);
+	return Number.isFinite(seconds) ? new Date(seconds * 1000) : null;
+}
+
 /** Whether `name` was made for exactly this project. */
 export function isEc2TemplateOfProject(name: string, projectId: string) {
 	return (
