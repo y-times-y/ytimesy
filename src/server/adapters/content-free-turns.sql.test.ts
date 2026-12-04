@@ -402,4 +402,114 @@ describe("the migration refuses content for a device chat", () => {
 		);
 		await db.query("insert into agent_session_item values($1,0,'{}')", [old]);
 	});
+
+	it("refuses a bulk statement that holds one device-chat row among account rows, and writes none of them", async () => {
+		const old = randomUUID();
+		await db.query("insert into agent_session(id,user_id) values($1,$2)", [
+			old,
+			user,
+		]);
+		await refused(
+			"insert into agent_session_item select $1::uuid, g, '{}'::jsonb from generate_series(0,4) g union all select $2::uuid, 0, '{}'::jsonb",
+			[old, chat],
+		);
+		expect(
+			(await row("select count(*)::int as n from agent_session_item")).n,
+		).toBe(0);
+		await refused(
+			"insert into agent_task_command_receipt select $1::uuid,'a'||g,'done','{}'::jsonb from generate_series(0,2) g union all select $2::uuid,'b','done','{}'::jsonb",
+			[old, chat],
+		);
+		expect(
+			(await row("select count(*)::int as n from agent_task_command_receipt"))
+				.n,
+		).toBe(0);
+	});
+
+	it("refuses an update that makes a stored row a device chat's content, and an upsert onto one", async () => {
+		const old = randomUUID();
+		await db.query("insert into agent_session(id,user_id) values($1,$2)", [
+			old,
+			user,
+		]);
+		await db.query("insert into agent_session_item values($1,0,'{}')", [old]);
+		await refused("update agent_session_item set session_id=$1", [chat]);
+		await refused(
+			"insert into agent_session_item values($1,0,'{}') on conflict do nothing",
+			[chat],
+		);
+		await refused(
+			"insert into agent_peer_inbox values('q',$1,'m','{}') on conflict (id) do update set queued_send=excluded.queued_send",
+			[chat],
+		);
+	});
+
+	it("lets every account chat write all of these, in bulk and singly", async () => {
+		const old = randomUUID();
+		await db.query("insert into agent_session(id,user_id) values($1,$2)", [
+			old,
+			user,
+		]);
+		await db.query(
+			"insert into agent_session_item select $1::uuid, g, '{}'::jsonb from generate_series(0,99) g",
+			[old],
+		);
+		await db.query("update agent_session_item set item='{\"a\":1}'");
+		await db.query(
+			"insert into agent_task_command_receipt values($1,'r','done','{}')",
+			[old],
+		);
+		await db.query("insert into agent_peer_inbox values('i',$1,'m','{}')", [
+			old,
+		]);
+		const turnId = randomUUID();
+		await db.query(
+			"insert into api_turn(id,session_id,user_id,state,messages) values($1,$2,$3,'queued','[{\"role\":\"user\"}]')",
+			[turnId, old, user],
+		);
+		await db.query("insert into api_turn_message values($1,0,'{}')", [turnId]);
+		await db.query(
+			"update api_turn set items='[{\"id\":\"x\"}]'::jsonb where id=$1",
+			[turnId],
+		);
+	});
+
+	it("the migration can run again, and its validation file validates the checks it added NOT VALID", async () => {
+		const sql = fs.readFileSync(
+			"supabase/migrations/20261203030000_content_home.sql",
+			"utf8",
+		);
+		await db.exec(sql);
+		await refused("insert into agent_session_item values($1,0,'{}')", [chat]);
+		const unvalidated = async () =>
+			(
+				await db.query<{ conname: string }>(
+					"select conname from pg_constraint where conname like '%content_home_check' and not convalidated order by 1",
+				)
+			).rows.map((r) => r.conname);
+		expect(await unvalidated()).toEqual([
+			"agent_session_content_home_check",
+			"api_turn_content_home_check",
+		]);
+		await db.exec(
+			fs.readFileSync(
+				"supabase/migrations/20261203030100_content_home_validate.sql",
+				"utf8",
+			),
+		);
+		expect(await unvalidated()).toEqual([]);
+		// still enforced after validation
+		await expect(
+			db.query("update agent_session set content_home='cloud' where id=$1", [
+				chat,
+			]),
+		).rejects.toThrow(/content_home_check/);
+		expect(
+			(
+				await db.query(
+					"select 1 from pg_proc where proname = 'refuse_device_content'",
+				)
+			).rows,
+		).toEqual([]);
+	});
 });
