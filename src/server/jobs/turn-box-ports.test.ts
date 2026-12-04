@@ -319,6 +319,10 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						// The local git guard's push requests: device-turn-e2e.test.ts.
 						"deviceRefusedPush",
 						"deviceMarkPushRequested",
+						// move_to_cloud's history, push and flip: device-move-to-cloud.test.ts.
+						"deviceMoveState",
+						"deviceMoveHistory",
+						"deviceMoveCommit",
 						// Helper operations: turn-box-subagent-port.test.ts and box-turn-e2e.test.ts.
 						"subagent",
 						// MCP: turn-box-mcp-port.test.ts and box-turn-e2e.test.ts.

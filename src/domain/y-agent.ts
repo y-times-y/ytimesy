@@ -1,3 +1,4 @@
+import { MOVE_TO_CLOUD_TOOL } from "./move-to-cloud";
 import { REFERENCE_WRITING_RULE } from "./reference-writing";
 import { AGENT_SEND_TOOL, AGENT_TOOL } from "./subagent";
 import { ASK_USER_TOOL } from "./user-question";
@@ -13,12 +14,17 @@ import { ASK_USER_TOOL } from "./user-question";
  * one node every message reaches never blocks on work.
  */
 
-/** Tools Y keeps by name; everything else (files, shell, run_code, web) is dropped. */
+/**
+ * Tools Y keeps by name; everything else (files, shell, run_code, web) is
+ * dropped. move_to_cloud only exists in a chat on a computer: it changes where
+ * the chat runs, not the code, so Y answers the user's request to move itself.
+ */
 export const Y_TOOLS: ReadonlySet<string> = new Set([
 	AGENT_TOOL,
 	AGENT_SEND_TOOL,
 	ASK_USER_TOOL,
 	"request_project_secret",
+	MOVE_TO_CLOUD_TOOL,
 ]);
 
 /** The `agent` tool as Y reads it: builders' patches are applied for it, never by it. */

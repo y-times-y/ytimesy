@@ -191,6 +191,11 @@ export interface TurnPorts {
 	 */
 	readonly variantOverride?: Partial<HarnessVariant>;
 	readonly hiddenTools?: readonly string[];
+	/**
+	 * Only a computer's turn has it: moving this chat to the cloud
+	 * (move_to_cloud, services/move-to-cloud-tool.ts), done by the device.
+	 */
+	readonly moveToCloud?: import("../services/move-to-cloud-tool").MoveToCloudPorts;
 
 	// Services whose work is database or vault backed plus the workspace.
 	readonly gitPushRequests: typeof gitPushRequests;

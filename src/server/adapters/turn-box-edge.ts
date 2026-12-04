@@ -102,6 +102,9 @@ export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"deviceModels",
 	"deviceRefusedPush",
 	"deviceMarkPushRequested",
+	"deviceMoveState",
+	"deviceMoveHistory",
+	"deviceMoveCommit",
 ]);
 
 export function createTurnBoxEdgeOps(

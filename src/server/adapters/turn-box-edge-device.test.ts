@@ -21,7 +21,14 @@ const turn = (executor: string) =>
 it("keeps a local chat's secrets to the computer running it", async () => {
 	const scope = vi.fn();
 	const ops = createTurnBoxEdgeOps(scope as never);
-	for (const op of ["deviceProjectSecrets", "deviceSaveSecret"] as const)
+	// move_to_cloud's ports (history, push result, the flip) are the computer's alone.
+	for (const op of [
+		"deviceProjectSecrets",
+		"deviceSaveSecret",
+		"deviceMoveState",
+		"deviceMoveHistory",
+		"deviceMoveCommit",
+	] as const)
 		await expect(
 			ops.port(turn("node"), op, {} as never),
 		).rejects.toBeInstanceOf(TurnBoxPortForbidden);

@@ -178,8 +178,8 @@ async function readBody(request: IncomingMessage) {
 // edge: the milliseconds in <out>/edge-delay-ms (read per request, so a test
 // can change it without a restart; absent or 0: none).
 const delayFile = join(out, "edge-delay-ms");
-const edgeLog = join(out, "edge-requests.jsonl");
-writeFileSync(edgeLog, "");
+const edgeRequestsLog = join(out, "edge-requests.jsonl");
+writeFileSync(edgeRequestsLog, "");
 const edgeDelay = () => {
 	try {
 		return Number(readFileSync(delayFile, "utf8")) || 0;
@@ -204,7 +204,7 @@ const edgeServer = createHttpServer(async (request, response) => {
 		// time after it; no content).
 		response.once("finish", () =>
 			appendFileSync(
-				edgeLog,
+				edgeRequestsLog,
 				`${JSON.stringify({
 					at: arrivedAt,
 					path: (request.url ?? "").slice(0, 60),
@@ -306,6 +306,89 @@ function firstUserText(body: string) {
 		return "";
 	}
 }
+/**
+ * A scripted conversation (the move-to-cloud proof): <out>/model-script.json
+ * maps a needle to steps. The newest plain user message that contains a needle
+ * picks the script; the step is the number of tool calls the model already made
+ * since that message. A step is { text } or { tool, input }; "$PLAN_ID" in an
+ * input is the last plan id any tool result in the history carried.
+ */
+type ScriptStep = { text: string } | { tool: string; input: unknown };
+function scriptedStep(body: string): ScriptStep | null {
+	let script: Record<string, ScriptStep[]>;
+	try {
+		script = JSON.parse(readFileSync(join(out, "model-script.json"), "utf8"));
+	} catch {
+		return null;
+	}
+	type Block = { type?: string; text?: string };
+	let messages: { role: string; content: string | Block[] }[];
+	try {
+		messages = (JSON.parse(body) as { messages: typeof messages }).messages;
+	} catch {
+		return null;
+	}
+	const plain = (m: { content: string | Block[] }) =>
+		typeof m.content === "string"
+			? m.content
+			: m.content
+					.filter((b) => b.type === "text")
+					.map((b) => b.text ?? "")
+					.join("");
+	let last = -1;
+	messages.forEach((m, i) => {
+		if (m.role === "user" && plain(m).trim()) last = i;
+	});
+	if (last === -1) return null;
+	const text = plain(messages[last] as { content: string | Block[] });
+	const needle = Object.keys(script).find((key) => text.includes(key));
+	if (!needle) return null;
+	const used = messages
+		.slice(last + 1)
+		.filter((m) => m.role === "assistant" && typeof m.content !== "string")
+		.flatMap((m) => m.content as Block[])
+		.filter((b) => b.type === "tool_use").length;
+	const steps = script[needle] as ScriptStep[];
+	const step = steps[Math.min(used, steps.length - 1)] as ScriptStep;
+	const ids = [...body.matchAll(/planId\\*"\s*:\s*\\*"([0-9a-f-]{36})/g)];
+	const planId = ids.at(-1)?.[1] ?? "no-plan-id";
+	return JSON.parse(JSON.stringify(step).replaceAll("$PLAN_ID", planId));
+}
+const toolUse = (id: string, step: { tool: string; input: unknown }) =>
+	sse("message_start", {
+		message: {
+			id,
+			type: "message",
+			role: "assistant",
+			model: MODEL,
+			content: [],
+			stop_reason: null,
+			stop_sequence: null,
+			usage: { input_tokens: 5, output_tokens: 1 },
+		},
+	}) +
+	sse("content_block_start", {
+		index: 0,
+		content_block: {
+			type: "tool_use",
+			id: `toolu_${id}`,
+			name: step.tool,
+			input: {},
+		},
+	}) +
+	sse("content_block_delta", {
+		index: 0,
+		delta: {
+			type: "input_json_delta",
+			partial_json: JSON.stringify(step.input),
+		},
+	}) +
+	sse("content_block_stop", { index: 0 }) +
+	sse("message_delta", {
+		delta: { stop_reason: "tool_use", stop_sequence: null },
+		usage: { output_tokens: 3 },
+	}) +
+	sse("message_stop", {});
 let calls = 0;
 const modelServer = createHttpServer(async (request, response) => {
 	const body = (await readBody(request)).toString("utf8");
@@ -345,6 +428,14 @@ const modelServer = createHttpServer(async (request, response) => {
 			if (hold > 0) await delay(hold);
 		} catch {
 			// no knob: the answer arrives at once
+		}
+		const step = scriptedStep(body);
+		if (step) {
+			return response.end(
+				"tool" in step
+					? toolUse(`msg_${calls}`, step)
+					: head(`msg_${calls}`) + delta(step.text) + tail,
+			);
 		}
 		// Replay: the answer arrives at once.
 		return response.end(
@@ -432,6 +523,7 @@ await writeFile(
 		origin,
 		cookie,
 		modelUrl,
+		databaseUrl,
 		threads,
 		long,
 		requestLog,

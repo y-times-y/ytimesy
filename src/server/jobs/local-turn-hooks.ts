@@ -14,6 +14,14 @@ export type LocalTurnHooks = {
 	/** Where this turn's tool calls are journaled (kept across a crash). */
 	journal?(session: TurnBoxTurnSession): CommandJournal | undefined;
 	/**
+	 * A chat's history on this computer, read only by move_to_cloud when the
+	 * user moves that chat to the cloud (docs/design/local-first-chats.md, phase 5).
+	 */
+	readonly history?: {
+		items(chatId: string): { position: number; item: unknown }[];
+		markMoved?(chatId: string): void;
+	};
+	/**
 	 * What a send from the app's own window needs to start a turn here at once
 	 * (phase 2, local-send.ts): the local copy's reads, the route each chat last
 	 * ran on, and the cache of reads that do not change between turns.

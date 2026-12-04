@@ -1,0 +1,344 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { readEnvFiles } from "../../../packages/ytimesy-cli/src/env-file";
+import { createPrivateRepository } from "../../../packages/ytimesy-cli/src/github-cli";
+import { filterUntrackedFiles } from "../../../packages/ytimesy-cli/src/untracked";
+import {
+	approvalError,
+	type MovePlan,
+	type MovePlanView,
+	type MoveRepository,
+	newRepositoryName,
+	secretNamesOf,
+	splitSecretNames,
+} from "../../domain/move-to-cloud";
+import type { MoveToCloudPorts } from "../services/move-to-cloud-tool";
+import {
+	chatWorktreePlace,
+	folderRepository,
+	git,
+	localTurnCommit,
+	remoteForRepository,
+} from "./device-workspace";
+import type { TurnBoxTurnSession } from "./turn-box-client";
+
+/**
+ * Moving a local chat to the cloud, the computer's half (docs/design/
+ * local-first-chats.md, phase 5; the agent calls it through move_to_cloud).
+ * Order, so nothing is ever the only copy in flight: the chat's history the
+ * server lacks, the approved files and the chat's work committed and pushed
+ * with the user's own git, and only then the server flips the chat's place;
+ * secrets follow by name, read from the user's files here and sent straight
+ * to the project, never shown to the model.
+ */
+
+/** What the local store holds of a chat: its items in order. */
+export type MoveHistorySource = {
+	items(chatId: string): { position: number; item: unknown }[];
+	/** The chat is in the cloud now: this computer's copy becomes a snapshot. */
+	markMoved?(chatId: string): void;
+};
+
+export type CreatedRepository = {
+	readonly fullName: string;
+	readonly defaultBranch: string;
+	readonly cloneUrl: string;
+	readonly sshUrl: string;
+};
+
+type MoveSession = Pick<TurnBoxTurnSession, "port" | "itemsFrom"> & {
+	readonly turn: { readonly session_id: string };
+};
+
+/** Items per history upload and the most bytes one upload carries. */
+const CHUNK_ITEMS = 100;
+const CHUNK_BYTES = 1_500_000;
+const LISTED_FILES = 200;
+
+class MoveRefused extends Error {}
+
+/** The repository's git directory, where the plan waits (never in the worktree's files). */
+async function planFile(
+	top: string,
+	sessionId: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const gitDir = path.resolve(
+		top,
+		await git(top, ["rev-parse", "--git-common-dir"], env),
+	);
+	return path.join(gitDir, `ytimesy-move-plan-${sessionId.slice(0, 8)}.json`);
+}
+
+function readPlan(file: string): MovePlan | null {
+	try {
+		return JSON.parse(fs.readFileSync(file, "utf8")) as MovePlan;
+	} catch {
+		return null;
+	}
+}
+
+function failureText(error: unknown) {
+	const detail = (error as { stderr?: string }).stderr?.trim();
+	return detail ? (detail.split("\n").at(-1) ?? "") : (error as Error).message;
+}
+
+async function untrackedFiles(top: string, env?: NodeJS.ProcessEnv) {
+	const listed = await git(
+		top,
+		["ls-files", "--others", "--exclude-standard", "-z"],
+		env,
+	).catch(() => "");
+	return listed.split("\0").filter(Boolean);
+}
+
+export function deviceMoveToCloud(input: {
+	readonly session: MoveSession;
+	readonly history?: MoveHistorySource;
+	readonly env?: NodeJS.ProcessEnv;
+	/** Makes a private repository on the user's own GitHub login (the `gh` CLI). */
+	readonly createRepository?: (
+		name: string,
+		env?: NodeJS.ProcessEnv,
+	) => Promise<CreatedRepository>;
+}): MoveToCloudPorts {
+	const { session, env } = input;
+	const sessionId = session.turn.session_id;
+	const createRepository =
+		input.createRepository ??
+		(async (name: string, environment?: NodeJS.ProcessEnv) =>
+			createPrivateRepository(name, (environment ?? process.env) as never));
+
+	const folderOf = async () => {
+		const placement = (await session.port("devicePlacement", {})) as {
+			folder: string | null;
+		};
+		if (!placement.folder || !fs.existsSync(placement.folder))
+			throw new MoveRefused("This chat's folder is not on this computer.");
+		const top = path.resolve(
+			await git(placement.folder, ["rev-parse", "--show-toplevel"], env).catch(
+				() => {
+					throw new MoveRefused(
+						"This folder is not a git repository yet. Send a message here first and ytimesy sets one up.",
+					);
+				},
+			),
+		);
+		const place = chatWorktreePlace(top, sessionId);
+		if (!fs.existsSync(path.join(place.directory, ".git")))
+			throw new MoveRefused("This chat has no work on this computer yet.");
+		return { top, ...place };
+	};
+
+	/** The chat's settled items (before the running turn's own), from the local store. */
+	const settledItems = () => {
+		const all = input.history?.items(sessionId) ?? [];
+		const from = session.itemsFrom;
+		const stop = from
+			? all.findIndex((entry) => (entry.item as { id?: string }).id === from)
+			: -1;
+		return stop === -1 ? all : all.slice(0, stop);
+	};
+
+	/** Sends the settled items the server lacks, in order; returns how many. */
+	const uploadHistory = async () => {
+		const items = settledItems();
+		if (!items.length) return 0;
+		const { ids } = (await session.port("deviceMoveState", {})) as {
+			ids: (string | null)[] | null;
+		};
+		const have = ids ?? [];
+		const firstMissing = items.findIndex(
+			(entry, index) => have[index] !== (entry.item as { id?: string }).id,
+		);
+		if (firstMissing === -1) return 0;
+		let sent = 0;
+		let chunk: Record<string, unknown>[] = [];
+		let bytes = 0;
+		let from = firstMissing;
+		const flush = async () => {
+			if (!chunk.length) return;
+			await session.port("deviceMoveHistory", { from, items: chunk });
+			sent += chunk.length;
+			from += chunk.length;
+			chunk = [];
+			bytes = 0;
+		};
+		for (const entry of items.slice(firstMissing)) {
+			const size = JSON.stringify(entry.item).length;
+			if (
+				chunk.length >= CHUNK_ITEMS ||
+				(chunk.length && bytes + size > CHUNK_BYTES)
+			)
+				await flush();
+			chunk.push(entry.item as Record<string, unknown>);
+			bytes += size;
+		}
+		await flush();
+		return sent;
+	};
+
+	const plan: MoveToCloudPorts["plan"] = async (turnId) => {
+		const { top, directory, branch } = await folderOf();
+		const head = await git(directory, ["rev-parse", "HEAD"], env);
+		const remoteName = await folderRepository(top, env);
+		const repository: MoveRepository = remoteName
+			? { kind: "project", name: remoteName }
+			: { kind: "new", suggestedName: newRepositoryName(path.basename(top)) };
+		const { included, skipped } = filterUntrackedFiles(
+			top,
+			await untrackedFiles(top, env),
+		);
+		const names = secretNamesOf(readEnvFiles(top));
+		const { accepted, refused } = splitSecretNames(names);
+		const saved: MovePlan = {
+			planId: randomUUID(),
+			turnId,
+			branch,
+			head,
+			repository,
+			send: included.map((file) => file.path).slice(0, LISTED_FILES),
+			skipped: skipped
+				.map((file) => ({ path: file.path, reason: file.reason }))
+				.slice(0, LISTED_FILES),
+			secrets: accepted,
+			secretsRefused: refused,
+			historyItems: settledItems().length,
+		};
+		fs.writeFileSync(
+			await planFile(top, sessionId, env),
+			JSON.stringify(saved),
+		);
+		const { turnId: _turn, head: _head, ...view } = saved;
+		return view satisfies MovePlanView;
+	};
+
+	const move: MoveToCloudPorts["move"] = async (request) => {
+		const { top, directory, branch } = await folderOf();
+		const file = await planFile(top, sessionId, env);
+		const saved = readPlan(file);
+		const refusal = approvalError(saved, request);
+		if (refusal || !saved) throw new MoveRefused(refusal ?? "Plan first.");
+		const files = request.includeFiles ?? [];
+		const secretNames = request.secrets ?? [];
+
+		// 1. The history the server lacks (idempotent: a retry sends nothing twice).
+		const historyItems = await uploadHistory();
+
+		// 2. The approved files from the user's folder, then the chat's work.
+		let copied = 0;
+		for (const relative of files) {
+			const from = path.join(top, relative);
+			const to = path.join(directory, relative);
+			if (fs.existsSync(to) || !fs.existsSync(from)) continue;
+			fs.mkdirSync(path.dirname(to), { recursive: true });
+			fs.copyFileSync(from, to);
+			copied++;
+		}
+		await localTurnCommit(env)(
+			{ cwd: directory } as never,
+			"Work from this computer before moving to the cloud",
+		).catch(() => undefined);
+
+		// 3. The repository and the push, with the user's own git.
+		let repositoryLink: string | undefined;
+		try {
+			if (saved.repository.kind === "project") {
+				const remote = await remoteForRepository(
+					top,
+					saved.repository.name,
+					env,
+				);
+				if (!remote)
+					throw new MoveRefused(
+						`No remote on this computer points at ${saved.repository.name}.`,
+					);
+				await git(top, ["push", "--quiet", remote, `${branch}:${branch}`], env);
+			} else {
+				const name = request.repositoryName ?? saved.repository.suggestedName;
+				const created = await createRepository(name, env).catch((error) => {
+					throw new MoveRefused(failureText(error));
+				});
+				repositoryLink = created.fullName;
+				const pushed = async (url: string) => {
+					await git(
+						top,
+						[
+							"push",
+							"--quiet",
+							url,
+							`HEAD:refs/heads/${created.defaultBranch}`,
+						],
+						env,
+					);
+					await git(top, ["push", "--quiet", url, `${branch}:${branch}`], env);
+					return url;
+				};
+				const url = await pushed(created.cloneUrl).catch(() =>
+					pushed(created.sshUrl),
+				);
+				const remotes = (await git(top, ["remote"], env)).split("\n");
+				if (!remotes.includes("origin"))
+					await git(top, ["remote", "add", "origin", url], env);
+			}
+		} catch (error) {
+			if (error instanceof MoveRefused) throw error;
+			throw new MoveRefused(
+				`The push did not work: ${failureText(error)}. The chat stays on this computer.`,
+			);
+		}
+
+		// 4. The server flips the chat's place (project linked, same id and history).
+		await session
+			.port("deviceMoveCommit", {
+				branch,
+				...(repositoryLink ? { repository: repositoryLink } : {}),
+			})
+			.catch((error) => {
+				throw new MoveRefused(
+					`The server did not take the chat: ${failureText(error)}. The branch is pushed; the chat stays on this computer.`,
+				);
+			});
+		fs.rmSync(file, { force: true });
+		try {
+			input.history?.markMoved?.(sessionId);
+		} catch {
+			// The local copy keeps reading as before; the server holds the chat.
+		}
+
+		// 5. Secrets by name: values come from the user's files here, never to the model.
+		const values = new Map(readEnvFiles(top).map((v) => [v.name, v.value]));
+		const failed: string[] = [];
+		let saved_ = 0;
+		for (const name of secretNames) {
+			const value = values.get(name);
+			if (!value) {
+				failed.push(name);
+				continue;
+			}
+			try {
+				await session.port("deviceSaveSecret", {
+					scope: "project",
+					name,
+					// Runtime secrets are redacted by value: too short a value is plain config.
+					kind: value.length >= 6 ? "runtime" : "environment",
+					value,
+				});
+				saved_++;
+			} catch {
+				failed.push(name);
+			}
+		}
+		return {
+			moved: true as const,
+			branch,
+			historyItems,
+			files: copied,
+			secrets: saved_,
+			...(failed.length ? { secretsFailed: failed } : {}),
+		};
+	};
+
+	return { plan, move };
+}

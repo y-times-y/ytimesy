@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import {
+	approvalError,
+	MOVE_TO_CLOUD_TOOL,
+	type MovePlan,
+	moveToCloudInput,
+	newRepositoryName,
+	secretNamesOf,
+	splitSecretNames,
+} from "./move-to-cloud";
+
+const plan: MovePlan = {
+	planId: "plan-1",
+	turnId: "turn-1",
+	branch: "ytimesy/abcd1234",
+	head: "a".repeat(40),
+	repository: { kind: "new", suggestedName: "my-app" },
+	send: ["data/seed.csv"],
+	skipped: [{ path: ".env", reason: "secret-like name" }],
+	secrets: ["API_URL", "TOKEN"],
+	secretsRefused: [],
+	historyItems: 12,
+};
+
+describe("move_to_cloud input", () => {
+	it("is named move_to_cloud", () => {
+		expect(MOVE_TO_CLOUD_TOOL).toBe("move_to_cloud");
+	});
+	it("takes a plan or a move and nothing else", () => {
+		expect(moveToCloudInput.safeParse({ action: "plan" }).success).toBe(true);
+		expect(
+			moveToCloudInput.safeParse({ action: "move", planId: "p" }).success,
+		).toBe(true);
+		expect(moveToCloudInput.safeParse({ action: "delete" }).success).toBe(
+			false,
+		);
+	});
+});
+
+describe("approval", () => {
+	it("refuses a move in the same turn as its plan: the user has not answered", () => {
+		expect(approvalError(plan, { planId: "plan-1", turnId: "turn-1" })).toMatch(
+			/not answered/i,
+		);
+	});
+	it("refuses without a plan, or another plan", () => {
+		expect(approvalError(null, { planId: "plan-1", turnId: "t2" })).toMatch(
+			/plan first/i,
+		);
+		expect(approvalError(plan, { planId: "other", turnId: "t2" })).toMatch(
+			/different plan/i,
+		);
+	});
+	it("accepts a later turn with the plan's id", () => {
+		expect(approvalError(plan, { planId: "plan-1", turnId: "t2" })).toBeNull();
+	});
+	it("accepts only files the plan listed", () => {
+		expect(
+			approvalError(plan, {
+				planId: "plan-1",
+				turnId: "t2",
+				includeFiles: ["data/seed.csv"],
+			}),
+		).toBeNull();
+		expect(
+			approvalError(plan, {
+				planId: "plan-1",
+				turnId: "t2",
+				includeFiles: ["../secrets.txt"],
+			}),
+		).toMatch(/not in the plan/i);
+	});
+	it("accepts only secret names the plan listed", () => {
+		expect(
+			approvalError(plan, {
+				planId: "plan-1",
+				turnId: "t2",
+				secrets: ["TOKEN"],
+			}),
+		).toBeNull();
+		expect(
+			approvalError(plan, {
+				planId: "plan-1",
+				turnId: "t2",
+				secrets: ["AWS_SECRET"],
+			}),
+		).toMatch(/not in the plan/i);
+	});
+});
+
+describe("secrets by name", () => {
+	it("lists names without values, sorted, once", () => {
+		expect(
+			secretNamesOf([
+				{ name: "TOKEN", value: "x" },
+				{ name: "API_URL", value: "y" },
+				{ name: "TOKEN", value: "z" },
+			]),
+		).toEqual(["API_URL", "TOKEN"]);
+	});
+	it("separates names a project can hold from names it cannot", () => {
+		expect(splitSecretNames(["TOKEN", "path", "HOME", "API_URL"])).toEqual({
+			accepted: ["API_URL", "TOKEN"],
+			refused: ["HOME", "path"],
+		});
+	});
+});
+
+describe("a new repository's name", () => {
+	it("is made of the folder's name", () => {
+		expect(newRepositoryName("My App (copy)")).toBe("my-app-copy");
+		expect(newRepositoryName("...")).toBe("ytimesy-project");
+		expect(newRepositoryName("a".repeat(120))).toHaveLength(100);
+	});
+});

@@ -210,6 +210,8 @@ export type ChatMeta = {
 	readonly branch?: string;
 	/** The project the page last saw the chat listed under. */
 	readonly projectId?: string;
+	/** The chat moved to the cloud: this copy is a snapshot and the server holds the chat now. */
+	readonly movedToCloud?: boolean;
 };
 
 export type ChatInfo = {
