@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readLines } from "../../../domain/device-hub-protocol";
+import {
+	HUB_MAX_CONNECTS_PER_10_MIN,
+	HUB_MAX_REPLACES_PER_10_MIN,
+	readLines,
+} from "../../../domain/device-hub-protocol";
 import {
 	CHAT,
 	DEVICE,
@@ -162,6 +166,44 @@ describe("connection and presence", () => {
 		expect((await second.waitForFrame("wake")).why).toBe("turn");
 		expect(first.frames.some((f) => f.t === "wake")).toBe(false);
 	});
+
+	it("a newer connection from the same computer always replaces the old one, and replacements do not use up the reconnect limit", async () => {
+		const id = "44444444-4444-4444-8444-444444444444";
+		let previous = await harness.connectDevice({ deviceId: id });
+		expect(previous.opened.ok).toBe(true);
+		previous.hello();
+		// More than the plain reconnect limit, each one replacing the last.
+		for (let i = 0; i < HUB_MAX_CONNECTS_PER_10_MIN + 10; i++) {
+			const next = await harness.connectDevice({ deviceId: id });
+			expect(next.opened).toEqual({ ok: true });
+			next.hello();
+			expect((await previous.waitForClose()).code).toBe(4000);
+			previous = next;
+		}
+		previous.close();
+	}, 60_000);
+
+	it("a flapping or hostile client cannot lock the real computer out: refused attempts are not counted and the door reopens after a short floor", async () => {
+		const id = "55555555-5555-4555-8555-555555555555";
+		let live = await harness.connectDevice({ deviceId: id });
+		let refused = 0;
+		for (let i = 0; i < HUB_MAX_REPLACES_PER_10_MIN + 6; i++) {
+			const next = await harness.connectDevice({ deviceId: id });
+			if (next.opened.ok) live = next;
+			else {
+				expect(next.opened.status).toBe(429);
+				refused++;
+			}
+		}
+		// The global abuse bound still holds...
+		expect(refused).toBeGreaterThanOrEqual(3);
+		// ...but the real app is back in after the (shortened) floor, not 10 minutes.
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		const real = await harness.connectDevice({ deviceId: id });
+		expect(real.opened).toEqual({ ok: true });
+		real.close();
+		live.close();
+	}, 90_000);
 
 	it("marks a computer offline after the grace period, but not for a quick reconnect", async () => {
 		await reset();
