@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+	poolStats,
+	runtimeStatsTick,
+	SLOW_REQUEST_MS,
+	slowRequest,
+} from "./runtime-stats";
+
+const pool = (
+	over: Partial<{
+		totalCount: number;
+		idleCount: number;
+		waitingCount: number;
+		max: number;
+	}> = {},
+) => ({
+	totalCount: 2,
+	idleCount: 0,
+	waitingCount: 0,
+	options: { max: 2 },
+	...over,
+});
+
+describe("runtime stats", () => {
+	it("reports what a pool is using and who is waiting for it", () => {
+		expect(
+			poolStats(pool({ totalCount: 2, idleCount: 0, waitingCount: 7 })),
+		).toEqual({
+			max: 2,
+			total: 2,
+			idle: 0,
+			inUse: 2,
+			waiting: 7,
+		});
+		expect(
+			poolStats(pool({ totalCount: 3, idleCount: 3, max: 6 } as never)).inUse,
+		).toBe(0);
+	});
+
+	it("speaks up when callers wait, the pool is full, or the event loop lags, and otherwise only now and then", () => {
+		const quiet = {
+			pool: poolStats(pool({ totalCount: 1, idleCount: 1 })),
+			loopP99Ms: 3,
+			loopMaxMs: 9,
+		};
+		const log = vi.fn();
+		runtimeStatsTick("web", quiet, 1, log);
+		expect(log).not.toHaveBeenCalled();
+		// A heartbeat every 12th tick so a silent process is still visibly alive.
+		runtimeStatsTick("web", quiet, 12, log);
+		expect(log).toHaveBeenCalledTimes(1);
+		const waiting = { ...quiet, pool: poolStats(pool({ waitingCount: 4 })) };
+		runtimeStatsTick("web", waiting, 2, log);
+		const full = {
+			...quiet,
+			pool: poolStats(pool({ totalCount: 2, idleCount: 0 })),
+		};
+		runtimeStatsTick("edge", full, 3, log);
+		const lag = { ...quiet, loopP99Ms: 250 };
+		runtimeStatsTick("web", lag, 4, log);
+		expect(log).toHaveBeenCalledTimes(4);
+		expect(log.mock.calls[1]?.[0]).toBe("runtime stats");
+		expect(log.mock.calls[1]?.[1]).toMatchObject({
+			label: "web",
+			waiting: 4,
+			max: 2,
+			loopP99Ms: 3,
+		});
+	});
+
+	it("flags only a response that took long to start, with the path but never the query", () => {
+		expect(slowRequest("GET", "/api/x", 200, SLOW_REQUEST_MS - 1)).toBeNull();
+		expect(slowRequest("GET", "/api/x", 200, SLOW_REQUEST_MS)).toEqual({
+			method: "GET",
+			path: "/api/x",
+			status: 200,
+			ms: SLOW_REQUEST_MS,
+		});
+	});
+});

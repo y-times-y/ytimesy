@@ -1,4 +1,5 @@
 import { databaseCa } from "./database-ca";
+import { startRuntimeStats } from "../node/runtime-stats";
 import { Pool } from "pg";
 import { databaseConfig } from "../config";
 import {
@@ -54,6 +55,7 @@ export function processDatabasePool() {
 			);
 		});
 		if (byteAccountingEnabled()) accountQueryBytes(pool);
+		startRuntimeStats(pool);
 		processDatabase.ytimesyDatabasePool = pool;
 	}
 	return processDatabase.ytimesyDatabasePool;
