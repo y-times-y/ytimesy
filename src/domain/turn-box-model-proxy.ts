@@ -212,6 +212,9 @@ export async function proxyTurnBoxModel(
 			drop,
 		});
 	if (authorization.connectionKind !== "key") {
+		log("Turn box model proxy refused a connection kind.", {
+			kind: authorization.connectionKind,
+		});
 		await drop();
 		return refusal(403, "Only API-key connections run on a turn box.");
 	}
