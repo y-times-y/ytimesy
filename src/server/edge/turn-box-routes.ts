@@ -506,7 +506,10 @@ export async function routeTurnBoxEdge(
 			authorize: async (verified) =>
 				(await deps.ops.boxActive(verified.boxId))
 					? deps.ops.authorizeModel(verified)
-					: { kind: "refused", status: 403 },
+					: (log("Turn box model authorization refused.", {
+							reason: "box-inactive",
+						}),
+						{ kind: "refused", status: 403 }),
 		});
 	}
 	if (!grant) {
