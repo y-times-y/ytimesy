@@ -692,7 +692,7 @@ if (values.ui) {
 		providers: ["claude-code"],
 		claudeCode: "2.1.321 (Claude Code)",
 		folders: [
-			"/Users/het/Documents/Projects/client-work/2026/very-long-folder-name-for-the-marketing-site-redesign",
+			"/Users/alex/Documents/Projects/client-work/2026/very-long-folder-name-for-the-marketing-site-redesign",
 			"/Users/me/code/api",
 		],
 	});
@@ -749,7 +749,7 @@ if (values.ui) {
 	).rows[0]?.userId;
 	const longName = "Het's MacBook Pro with a very long computer name (work)";
 	const longPath =
-		"/Users/het/Documents/Projects/client-work/2026/very-long-folder-name-for-the-marketing-site-redesign";
+		"/Users/alex/Documents/Projects/client-work/2026/very-long-folder-name-for-the-marketing-site-redesign";
 	if (owner)
 		await database().query(
 			`insert into local_device(id,user_id,name,platform,last_seen_at,capabilities) values
