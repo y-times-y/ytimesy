@@ -159,7 +159,7 @@ export class ReadApprovalCenter {
 		const now = this.now();
 		if (allowed) {
 			this.saved.approved[viewer.id] = {
-				label: viewer.label.slice(0, 64),
+				label: cleanViewerLabel(viewer.label),
 				until: now + APPROVAL_DAYS * DAY_MS,
 			};
 			delete this.saved.denied[viewer.id];
@@ -212,6 +212,15 @@ export class ReadApprovalCenter {
 	}
 }
 
+/** A label from a User-Agent is untrusted: no control or direction characters, one line, short. */
+export function cleanViewerLabel(label: string) {
+	return label
+		.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 64);
+}
+
 /** The first-read question as a native message box: "Deny" is the default and the escape. */
 export function readQuestion(
 	show: (options: {
@@ -229,7 +238,7 @@ export function readQuestion(
 		const { response } = await show({
 			type: "question",
 			title: "Read your chats?",
-			message: `${viewer.label || "A browser"} wants to read your chats on this computer.`,
+			message: `${cleanViewerLabel(viewer.label) || "A browser"} wants to read your chats on this computer.`,
 			detail: `If you allow it, this signed-in browser can read your chats here while this computer is on, for ${APPROVAL_DAYS} days. If you did not just open ytimesy there, choose Deny.`,
 			buttons: ["Deny", `Allow for ${APPROVAL_DAYS} days`],
 			defaultId: 0,
