@@ -112,6 +112,7 @@ export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"deviceMarkPushRequested",
 	"deviceMoveState",
 	"deviceMoveHistory",
+	"deviceMoveAbort",
 	"deviceMoveCommit",
 ]);
 

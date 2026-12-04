@@ -34,7 +34,8 @@ import { archiveModelContext } from "./context-archives";
 import { conversationPointCodeRef } from "./conversation-recovery";
 import { harnessVariantForUser, isDevEvalUser } from "./dev-eval-users";
 import {
-	deviceChatItemIds,
+	abortDeviceChatMove,
+	deviceChatMoveState,
 	placeChatInCloudFromOwnTurn,
 	restoreDeviceChatItems,
 } from "./device-move";
@@ -233,6 +234,7 @@ async function handle(
 		}
 		case "deviceMoveState":
 		case "deviceMoveHistory":
+		case "deviceMoveAbort":
 		case "deviceMoveCommit": {
 			// move_to_cloud: only the computer running this chat, for this chat.
 			if (turn.executor !== "device" || !turn.device_id)
@@ -244,7 +246,14 @@ async function handle(
 			)
 				throw new TurnBoxPortForbidden(call.op);
 			if (call.op === "deviceMoveState")
-				return { ids: await deviceChatItemIds(user, session) };
+				return (
+					(await deviceChatMoveState(user, session)) ?? {
+						ids: null,
+						contentHome: "account",
+					}
+				);
+			if (call.op === "deviceMoveAbort")
+				return { restored: await abortDeviceChatMove(user, session) };
 			if (call.op === "deviceMoveHistory")
 				return {
 					written: await restoreDeviceChatItems(

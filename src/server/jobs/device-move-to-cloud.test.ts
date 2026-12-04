@@ -88,6 +88,9 @@ function fakeSession(input: {
 	folder: string;
 	serverIds: (string | null)[];
 	commitFails?: boolean;
+	historyFails?: boolean;
+	/** 'device': the server holds none of the chat's content (local-first on). */
+	contentHome?: "device" | "account";
 	itemsFrom?: string;
 }) {
 	const calls: { op: string; args: unknown }[] = [];
@@ -97,7 +100,14 @@ function fakeSession(input: {
 		port: vi.fn(async (op: string, args: unknown) => {
 			calls.push({ op, args });
 			if (op === "devicePlacement") return { folder: input.folder };
-			if (op === "deviceMoveState") return { ids: input.serverIds };
+			if (op === "deviceMoveState")
+				return {
+					ids: input.serverIds,
+					contentHome: input.contentHome ?? "account",
+				};
+			if (op === "deviceMoveAbort") return { restored: true };
+			if (op === "deviceMoveHistory" && input.historyFails)
+				throw new Error("device chat content is not stored here");
 			if (op === "deviceMoveHistory")
 				return { written: (args as { items: unknown[] }).items.length };
 			if (op === "deviceMoveCommit") {
@@ -410,8 +420,74 @@ it("leaves the chat on the computer when the push fails", async () => {
 	await expect(
 		turn(session, "u2", env).move({ planId: plan.planId, turnId: "turn-2" }),
 	).rejects.toThrow(/push/i);
-	expect(calls.map((call) => call.op)).not.toContain("deviceMoveCommit");
+	// The server is never touched: no state read, no history, no commit, no abort.
+	expect(calls.map((call) => call.op)).toEqual(refusedOps);
 	expect(marked).not.toHaveBeenCalled();
+});
+
+async function approvedMove(input: {
+	commitFails?: boolean;
+	historyFails?: boolean;
+	contentHome?: "device" | "account";
+}) {
+	const { folder, env } = await computer();
+	const fake = fakeSession({ folder, serverIds: [], ...input });
+	const plan = await turn(fake.session, "u1", env).plan("turn-1");
+	const result = turn(fake.session, "u2", env).move({
+		planId: plan.planId,
+		turnId: "turn-2",
+		secrets: ["TOKEN"],
+	});
+	return { ...fake, result };
+}
+
+it("a content-free chat (local-first on) moves: history writes first, then the commit, no abort", async () => {
+	const { calls, result } = await approvedMove({ contentHome: "device" });
+	await expect(result).resolves.toMatchObject({ moved: true, secrets: 1 });
+	expect(calls.map((call) => call.op)).toEqual([
+		"devicePlacement",
+		"devicePlacement",
+		"deviceMoveState",
+		"deviceMoveHistory",
+		"deviceMoveCommit",
+		"deviceSaveSecret",
+	]);
+});
+
+it("a failed history write puts a content-free chat back: abort, no commit, no secrets, local copy untouched", async () => {
+	const { calls, result } = await approvedMove({
+		contentHome: "device",
+		historyFails: true,
+	});
+	await expect(result).rejects.toThrow(/stays on this computer/i);
+	const ops = calls.map((call) => call.op);
+	expect(ops).toContain("deviceMoveAbort");
+	expect(ops).not.toContain("deviceMoveCommit");
+	expect(ops).not.toContain("deviceSaveSecret");
+	expect(marked).not.toHaveBeenCalled();
+});
+
+it("a failed commit after the history put a content-free chat back, secrets unsent", async () => {
+	const { calls, result } = await approvedMove({
+		contentHome: "device",
+		commitFails: true,
+	});
+	await expect(result).rejects.toThrow(/stays on this computer/i);
+	const ops = calls.map((call) => call.op);
+	expect(ops.indexOf("deviceMoveAbort")).toBeGreaterThan(
+		ops.indexOf("deviceMoveCommit"),
+	);
+	expect(ops).not.toContain("deviceSaveSecret");
+	expect(marked).not.toHaveBeenCalled();
+});
+
+it("a chat whose content was already the account's is never aborted (its items were there before the move)", async () => {
+	const { calls, result } = await approvedMove({
+		contentHome: "account",
+		commitFails: true,
+	});
+	await expect(result).rejects.toThrow(/stays on this computer/i);
+	expect(calls.map((call) => call.op)).not.toContain("deviceMoveAbort");
 });
 
 it("reports secrets that did not save after the flip, without failing the move", async () => {
@@ -419,7 +495,8 @@ it("reports secrets that did not save after the flip, without failing the move",
 	const { session } = fakeSession({ folder, serverIds: [] });
 	session.port.mockImplementation(async (op: string, args: unknown) => {
 		if (op === "devicePlacement") return { folder };
-		if (op === "deviceMoveState") return { ids: [] };
+		if (op === "deviceMoveState")
+			return { ids: [], contentHome: "account" as const };
 		if (op === "deviceMoveHistory") return { written: 1 };
 		if (op === "deviceMoveCommit") return { placed: true };
 		if (op === "deviceSaveSecret")

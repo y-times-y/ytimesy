@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -9,7 +10,18 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
  * from the computer's own running turn.
  */
 const holder = vi.hoisted(() => ({ db: null as unknown }));
-vi.mock("./database", () => ({ database: () => holder.db }));
+vi.mock("./database", () => ({
+	database: () => {
+		const run = (sql: string, values?: unknown[]) =>
+			(holder.db as PGlite)
+				.query(sql, values)
+				.then((r) => ({ ...r, rowCount: r.affectedRows ?? r.rows.length }));
+		return {
+			query: run,
+			connect: async () => ({ query: run, release: () => {} }),
+		};
+	},
+}));
 
 const move = await import("./device-move");
 
@@ -32,19 +44,32 @@ const agent = (id: string, text: string) => ({
 beforeEach(async () => {
 	db = new PGlite();
 	holder.db = db;
+	// The real migration's triggers, on the columns they read.
 	await db.exec(`
 	create table agent_session(id uuid primary key,user_id text,project_id text,
+	 title text not null default 'New session',briefing text,items jsonb not null default '[]',
+	 task_prompt text,task_summary text,selected_branch text,base_branch text,working_branch text,
 	 execution_place text not null default 'cloud',device_id uuid,device_folder text,device_adopt_branch text,
-	 turn_status text,updated_at timestamptz,selected_branch text,working_branch text,
-	 chat_role text,items_rev bigint not null default 0);
+	 turn_status text,updated_at timestamptz,chat_role text,items_rev bigint not null default 0);
 	create table agent_session_item(session_id uuid not null references agent_session(id) on delete cascade,
 	 position integer not null,kind text,item_id text,starts_turn boolean not null,item jsonb not null,
 	 rev bigint not null default 0,primary key(session_id,position));
+	create table agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb);
+	create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb);
+	create table api_turn(id uuid primary key,session_id uuid not null,user_id text not null,
+	 messages jsonb not null default '[]',items jsonb not null default '[]');
+	create table api_turn_message(turn_id uuid references api_turn(id),position int,message jsonb);
 	create function agent_session_item_starts_turn(it jsonb) returns boolean language sql immutable as $$
 	 select coalesce(it->>'kind'='userMessage',false) $$;`);
+	await db.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261203030000_content_home.sql",
+			"utf8",
+		),
+	);
 	const device = randomUUID();
 	await db.query(
-		"insert into agent_session(id,user_id,project_id,execution_place,device_id,device_folder,turn_status) values($1,'alice','p1','device',$2,'/work/app','running'),($3,'bob','p2','device',$2,'/x','idle')",
+		"insert into agent_session(id,user_id,project_id,title,execution_place,device_id,device_folder,turn_status,content_home) values($1,'alice','p1','Chat on Mac','device',$2,'folder:abc','running','device'),($3,'bob','p2','Chat on Mac','device',$2,'folder:def','idle','device')",
 		[chat, device, other],
 	);
 	await db.query("update agent_session set device_id=$2 where id=$1", [
@@ -62,8 +87,11 @@ it("lists the item ids the server holds, in order, for the owner only", async ()
 		user("u1", "hi"),
 		agent("a1", "hello"),
 	]);
-	expect(await move.deviceChatItemIds("alice", chat)).toEqual(["u1", "a1"]);
-	expect(await move.deviceChatItemIds("bob", chat)).toBeNull();
+	expect(await move.deviceChatMoveState("alice", chat)).toEqual({
+		ids: ["u1", "a1"],
+		contentHome: "account",
+	});
+	expect(await move.deviceChatMoveState("bob", chat)).toBeNull();
 });
 
 it("fills in missing items and leaves rows after the range alone", async () => {
@@ -171,4 +199,145 @@ it("links a new project and refuses another computer or a chat already in the cl
 			projectId: null,
 		}),
 	).toBe(false);
+});
+
+const state = async (id: string) =>
+	(
+		await db.query<{
+			execution_place: string;
+			content_home: string;
+			device_id: string | null;
+			device_folder: string | null;
+			items_rev: string;
+			items: number;
+		}>(
+			`select execution_place,content_home,device_id,device_folder,items_rev::text,
+			 (select count(*)::int from agent_session_item i where i.session_id=s.id) as items
+			 from agent_session s where id=$1`,
+			[id],
+		)
+	).rows[0];
+
+it("a content-free chat refuses item writes until the move makes its content the account's", async () => {
+	// The migration's trigger: a device chat's items are refused, a raw insert too.
+	await expect(
+		db.query(
+			"insert into agent_session_item(session_id,position,item_id,starts_turn,item) values($1,0,'x',true,'{}')",
+			[chat],
+		),
+	).rejects.toThrow("device chat content is not stored here");
+	expect(await move.deviceChatMoveState("alice", chat)).toEqual({
+		ids: [],
+		contentHome: "device",
+	});
+	// The move's own write: content home and items in one transaction.
+	expect(
+		await move.restoreDeviceChatItems("alice", chat, 0, [
+			user("u1", "hi"),
+			agent("a1", "hello"),
+		]),
+	).toBe(2);
+	expect(await state(chat)).toMatchObject({
+		execution_place: "device",
+		content_home: "account",
+		items: 2,
+	});
+	// Still on the computer until the commit; then cloud, account, no computer.
+	expect(
+		await move.placeChatInCloudFromOwnTurn({
+			userId: "alice",
+			sessionId: chat,
+			deviceId: deviceId(),
+			branch: "ytimesy/x",
+			projectId: null,
+		}),
+	).toBe(true);
+	expect(await state(chat)).toMatchObject({
+		execution_place: "cloud",
+		content_home: "account",
+		device_id: null,
+		device_folder: null,
+		items: 2,
+	});
+});
+
+it("writes the items of this chat only: another device chat stays content-free and empty", async () => {
+	await move.restoreDeviceChatItems("alice", chat, 0, [user("u1", "hi")]);
+	expect(await state(other)).toMatchObject({
+		content_home: "device",
+		items: 0,
+	});
+	// Bob's chat still refuses content, and alice's call cannot write into it.
+	expect(
+		await move.restoreDeviceChatItems("alice", other, 0, [user("u9", "no")]),
+	).toBeNull();
+	await expect(
+		db.query(
+			"insert into agent_session_item(session_id,position,item_id,starts_turn,item) values($1,0,'x',true,'{}')",
+			[other],
+		),
+	).rejects.toThrow("device chat content is not stored here");
+});
+
+it("a failed item write rolls back: no item, the chat still content-free on its computer", async () => {
+	// A malformed item (an array has no kind) is accepted by SQL, so force the
+	// failure with a statement the engine rejects: a position that overflows.
+	await expect(
+		move.restoreDeviceChatItems("alice", chat, 2_147_483_647, [
+			user("u1", "a"),
+			user("u2", "b"),
+		]),
+	).rejects.toThrow();
+	expect(await state(chat)).toMatchObject({
+		execution_place: "device",
+		content_home: "device",
+		device_folder: "folder:abc",
+		items: 0,
+		items_rev: "0",
+	});
+});
+
+it("aborting a half-moved chat deletes its items and makes it content-free again", async () => {
+	await move.restoreDeviceChatItems("alice", chat, 0, [
+		user("u1", "hi"),
+		agent("a1", "hello"),
+	]);
+	expect(await move.abortDeviceChatMove("bob", chat)).toBe(false);
+	expect(await state(chat)).toMatchObject({ items: 2 });
+	expect(await move.abortDeviceChatMove("alice", chat)).toBe(true);
+	expect(await state(chat)).toMatchObject({
+		execution_place: "device",
+		content_home: "device",
+		device_id: deviceId(),
+		device_folder: "folder:abc",
+		items: 0,
+		items_rev: "0",
+	});
+	// Content-free again: the trigger refuses once more, and a retry works.
+	await expect(
+		db.query(
+			"insert into agent_session_item(session_id,position,item_id,starts_turn,item) values($1,0,'x',true,'{}')",
+			[chat],
+		),
+	).rejects.toThrow("device chat content is not stored here");
+	expect(
+		await move.restoreDeviceChatItems("alice", chat, 0, [user("u1", "hi")]),
+	).toBe(1);
+});
+
+it("never aborts a chat already in the cloud", async () => {
+	await move.restoreDeviceChatItems("alice", chat, 0, [user("u1", "hi")]);
+	await move.placeChatInCloudFromOwnTurn({
+		userId: "alice",
+		sessionId: chat,
+		deviceId: deviceId(),
+		branch: "b",
+		projectId: null,
+	});
+	expect(await move.abortDeviceChatMove("alice", chat)).toBe(false);
+	expect(await state(chat)).toMatchObject({
+		execution_place: "cloud",
+		content_home: "account",
+		items: 1,
+	});
 });

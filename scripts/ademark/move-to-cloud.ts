@@ -4,6 +4,8 @@
 //   2. the user asks in the chat to move it; the model calls move_to_cloud
 //      (plan) and asks in the chat; nothing has left the computer;
 //   3. the user answers in the chat; the model calls move_to_cloud (move);
+//      (the server's local-first flag is ON: the chat is content-free there,
+//      content_home='device', and refuses any item until the move);
 //   4. the SAME chat id is in the cloud with its history, on the project's
 //      branch pushed to the remote, the approved file and secret sent, the
 //      refused ones not, and this computer's copy is a snapshot.
@@ -230,7 +232,7 @@ await db.connect();
 const chatRow = async (id: string) =>
 	(
 		await db.query(
-			`select execution_place, device_id::text, project_id::text, working_branch, selected_branch, turn_status,
+			`select execution_place, content_home, device_id::text, device_folder, project_id::text, working_branch, selected_branch, turn_status,
 			 (select count(*)::int from agent_session_item i where i.session_id=s.id) as items
 			 from agent_session s where id=$1`,
 			[id],
@@ -343,6 +345,18 @@ try {
 	await waitIdle(c, chatId);
 	const before = await chatRow(chatId);
 	results.beforeMove = before;
+	results.serverFlagOnChatContentFree =
+		before?.content_home === "device" && before?.items === 0;
+	const othersBefore = (
+		await db.query(
+			`select count(*)::int as n from agent_session_item where session_id<>$1`,
+			[chatId],
+		)
+	).rows[0]?.n;
+	const otherDeviceChats = await db.query(
+		`select id from agent_session where content_home='device' and id<>$1`,
+		[chatId],
+	);
 	// Something the agent did, so the chat's branch has work in it.
 	// (The scripted model only talks; the worktree holds the chat's branch.)
 
@@ -387,6 +401,34 @@ try {
 	results.placedInCloud =
 		after?.execution_place === "cloud" && after?.device_id === null;
 	results.sameProject = after?.project_id === before?.project_id;
+	results.contentNowTheAccounts =
+		after?.content_home === "account" && after?.device_folder === null;
+	results.historyOnServer = after?.items > 0;
+	results.otherChatsItemsUntouched =
+		(
+			await db.query(
+				`select count(*)::int as n from agent_session_item where session_id<>$1`,
+				[chatId],
+			)
+		).rows[0]?.n === othersBefore;
+	results.otherDeviceChatsStillContentFree =
+		(
+			await db.query(
+				`select count(*)::int as n from agent_session where content_home='device' and id<>$1`,
+				[chatId],
+			)
+		).rows[0]?.n === otherDeviceChats.rowCount;
+	// The page's placement toggle shows the new place without a reload.
+	await waitFor(
+		c,
+		`document.querySelector('[data-kind=chat-place] [role=radio][data-active=true]')?.textContent?.includes('Cloud')`,
+		20_000,
+	);
+	results.toggleAfterMove = await c.eval<string>(
+		`document.querySelector('[data-kind=chat-place] [role=radio][data-active=true]')?.textContent ?? 'none'`,
+		false,
+	);
+	await shot(c, "2b-toggle-after-move");
 	const branches = bareBranches();
 	results.branchesOnRemote = branches;
 	const chatBranch = `ytimesy/local-${chatId.slice(0, 8)}`;
@@ -425,8 +467,14 @@ try {
 	await c.send("Page.navigate", { url: `${stack.origin}/thread/${chatId}` });
 	results.historyAfterMove = await waitFor(
 		c,
-		`document.body.innerText.includes(${JSON.stringify(ANSWER)}) && document.body.innerText.includes(${JSON.stringify(MOVED)})`,
+		`document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
 		40_000,
+	);
+	// The turn that called the move settles content-free (its own items were
+	// never on the server): its closing text lives on the computer only.
+	results.movedTurnTextOnServer = await c.eval<boolean>(
+		`document.body.innerText.includes(${JSON.stringify(MOVED)})`,
+		false,
 	);
 	await delay(1000);
 	await shot(c, "3-chat-after-move");

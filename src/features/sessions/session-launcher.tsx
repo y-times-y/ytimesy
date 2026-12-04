@@ -1047,6 +1047,23 @@ export function SessionLauncher({
 		);
 	}, [items, heldMessageId]);
 	const turnStatus = session.turnStatus;
+	// The agent can move this chat to the cloud mid-turn (move_to_cloud): the
+	// place read would stay 'This computer' for its 30 s staleness, so a
+	// finished move_to_cloud call reads the place again at once.
+	const movesDone = items.filter(
+		(item) =>
+			item.kind === "dynamicToolCall" &&
+			item.tool === "move_to_cloud" &&
+			item.status === "completed",
+	).length;
+	const movesSeen = useRef(movesDone);
+	useEffect(() => {
+		if (movesDone > movesSeen.current && session.agentSessionId)
+			void queryClient.invalidateQueries({
+				queryKey: chatPlacementKey(session.agentSessionId),
+			});
+		movesSeen.current = movesDone;
+	}, [movesDone, session.agentSessionId, queryClient]);
 	// Goal mode (the model started it): the composer says so while it runs.
 	const goal = activeGoal(items, turnStatus);
 	// The turn answered and only commits its changes: Send (which waits for
