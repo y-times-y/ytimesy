@@ -60,6 +60,11 @@ export type RecoveryDialogs = {
 	showNewKey(recoveryKey: string): Promise<boolean>;
 	/** Asks for the recovery key (a keychain that was reset). Null: not now. `problem` names why the last try failed. */
 	askRecoveryKey(problem?: string): Promise<string | null>;
+	/**
+	 * Chats are here but the key file is gone or damaged, so nothing can open
+	 * them and no new key is made over them. Tells the person; nothing is deleted.
+	 */
+	showKeyLost?(reason: "missing" | "unreadable"): Promise<void>;
 };
 
 /**
@@ -75,6 +80,10 @@ export async function openStoreKey(input: {
 }): Promise<Buffer | null> {
 	const { directory, keychain, dialogs } = input;
 	const state = await loadKeyring(directory, keychain);
+	if (state.status === "lost") {
+		await dialogs.showKeyLost?.(state.reason).catch(() => undefined);
+		return null;
+	}
 	if (state.status === "new") {
 		const created = await createKeyring(directory, keychain);
 		if (!(await dialogs.showNewKey(created.recoveryKeyText))) {

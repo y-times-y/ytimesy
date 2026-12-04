@@ -77,8 +77,9 @@ the crashed process's memory, **so it can contain text that was in memory, chat
 content included.** It cannot be scrubbed. That is why it is behind the same
 choice as everything else, kept for 30 days only (R2 lifecycle rule), and
 readable only with the account's own Cloudflare credentials (there is no route
-that serves a dump). Decide knowingly whether the first-run choice should name
-this ("counts and crashes" is the current wording). The desktop uploads dumps
+that serves a dump). The first-run choice names this: the visible line is "Counts and
+crash reports." and its tooltip says a crash report can include a memory
+snapshot with chat text (`usage-choice.tsx`). The desktop uploads dumps
 only while sharing is on; with it off, nothing is uploaded and no dump is kept
 by the upload path. The crash reporter adds no extra parameters.
 

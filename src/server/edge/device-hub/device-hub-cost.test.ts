@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
 	HUB_MAX_CONNECTS_PER_10_MIN,
+	HUB_MAX_REPLACES_PER_10_MIN,
 	HUB_PING_MS,
 	HUB_PRESENCE_MS,
 } from "../../../domain/device-hub-protocol";
@@ -129,7 +130,7 @@ describe("limits", () => {
 		let refused = 0;
 		for (
 			let attempt = 0;
-			attempt < HUB_MAX_CONNECTS_PER_10_MIN + 4;
+			attempt < HUB_MAX_CONNECTS_PER_10_MIN + HUB_MAX_REPLACES_PER_10_MIN + 4;
 			attempt++
 		) {
 			const d = await harness.connectDevice({ deviceId: flapper });

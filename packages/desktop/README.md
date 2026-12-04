@@ -99,8 +99,9 @@ keyring; without a Linux keyring the app says so).
   and name are stored with the chat and your computer. They are never
   analytics content, never training data, and nothing records the page while
   one is open.
-- **Anonymous usage stats** (counts and crashes, never code, files, paths,
-  prompts or keys) follow the one choice you make in the app's privacy step.
+- **Anonymous usage stats** (counts and crash reports: events and error
+  reports carry no code, files, paths, prompts or keys; a native crash report
+  is a memory snapshot and can contain chat text) follow the one choice you make in the app's privacy step.
 - **No session replay in the app.** The desktop app never records sessions.
 - **Help › Copy Diagnostics** copies versions and states only; you paste it
   yourself, nothing is sent.

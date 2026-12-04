@@ -28,8 +28,15 @@ const EDGE_PORT = 3100;
 const origin = `http://127.0.0.1:${WEB_PORT}`;
 const root = resolve(import.meta.dirname, "..");
 
+// Fails closed: the production project ref is not kept in this public repo, so
+// it comes from YTIMESY_PRODUCTION_DATABASE_REF (the ref in its pooler username).
+const productionRef = process.env.YTIMESY_PRODUCTION_DATABASE_REF ?? "";
+if (!productionRef)
+	throw new Error(
+		"Set YTIMESY_PRODUCTION_DATABASE_REF so this can refuse the production database.",
+	);
 const database = new URL(process.env.DATABASE_URL ?? "").username;
-if (!database || database.includes("vpxypoluphsggiqbfhse"))
+if (!database || database.includes(productionRef))
 	throw new Error("This runs on the development database only.");
 
 // The same keys every run: a paired computer stays paired.
