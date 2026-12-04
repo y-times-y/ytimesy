@@ -16,7 +16,13 @@ import type { ApiTurn } from "../adapters/api-turns";
  * out again: exactly once by the shared id.
  */
 export type DeviceStartOutcome =
-	| { readonly ok: true; readonly turn: ApiTurn; readonly messageCount: number }
+	| {
+			readonly ok: true;
+			readonly turn: ApiTurn;
+			readonly messageCount: number;
+			/** `device`: the server stored no content for this chat (local-first phase 3). */
+			readonly contentHome?: "device";
+	  }
 	| {
 			readonly ok: false;
 			readonly code: DeviceStartRefusal;
@@ -47,6 +53,35 @@ export type DeviceStartPorts = {
 	} | null>;
 	/** The per-user send rate limit the web send consumes. */
 	rate(userId: string): Promise<void>;
+	/**
+	 * Local-first phase 3 (YTIMESY_LOCAL_FIRST): a chat whose content stays on
+	 * the computer. Absent: content-free registrations are refused.
+	 */
+	readonly contentFree?: {
+		/** Whether the user is on the rollout. */
+		enabled(userId: string): boolean;
+		/** A new chat for the computer's first message: a metadata row placed on it. */
+		openChat(input: {
+			readonly userId: string;
+			readonly deviceId: string;
+			readonly projectId: string;
+			readonly chatId: string;
+			readonly folderId: string;
+		}): Promise<void>;
+		/** The turn's state row and nothing else. */
+		register(input: {
+			readonly userId: string;
+			readonly deviceId: string;
+			readonly request: DeviceStartRequest;
+		}): Promise<
+			| { readonly ok: true }
+			| {
+					readonly ok: false;
+					readonly code: DeviceStartRefusal;
+					readonly message: string;
+			  }
+		>;
+	};
 	/** The web's send, run as this computer with the turn named. Resolves when the send committed. */
 	send(input: {
 		readonly userId: string;
@@ -87,6 +122,7 @@ export async function startDeviceSend(
 				ok: true,
 				turn: existing.turn,
 				messageCount: existing.messageCount,
+				...(request.contentFree ? { contentHome: "device" as const } : {}),
 			};
 		return {
 			ok: false,
@@ -94,6 +130,9 @@ export async function startDeviceSend(
 			message: "This message was already sent.",
 		};
 	}
+	if (request.contentFree) return startContentFree(input, ports);
+	if (!request.text)
+		return { ok: false, code: "refused", message: "The message is missing." };
 	const chat = await ports.chat(userId, request.chatId);
 	if (!chat)
 		return {
@@ -146,4 +185,61 @@ export async function startDeviceSend(
 			message: "A turn is already running in this chat.",
 		};
 	return { ok: true, turn: created.turn, messageCount: created.messageCount };
+}
+
+/**
+ * A content-free registration (local-first phase 3): the server opens the
+ * chat's metadata row when the computer names a new chat, then records the
+ * turn's state. It never receives the message and stores no content.
+ */
+async function startContentFree(
+	input: {
+		readonly userId: string;
+		readonly deviceId: string;
+		readonly request: DeviceStartRequest;
+	},
+	ports: DeviceStartPorts,
+): Promise<DeviceStartOutcome> {
+	const { userId, deviceId, request } = input;
+	const free = ports.contentFree;
+	// Not on the rollout (or an older server): the chat's content stays in the
+	// account, and the computer registers the send with its text as before.
+	if (!free?.enabled(userId))
+		return {
+			ok: false,
+			code: "account-chat",
+			message: "Local-first chats are not enabled for your account yet.",
+		};
+	try {
+		await ports.rate(userId);
+		if (request.newChat)
+			await free.openChat({
+				userId,
+				deviceId,
+				projectId: request.newChat.projectId,
+				chatId: request.chatId,
+				folderId: request.newChat.folderId,
+			});
+		const registered = await free.register({ userId, deviceId, request });
+		if (!registered.ok) return registered;
+	} catch (error) {
+		return {
+			ok: false,
+			code: "refused",
+			message: error instanceof Error ? error.message : "The send failed.",
+		};
+	}
+	const created = await ports.readTurn(userId, request.turnId);
+	if (!created || created.deviceId !== deviceId)
+		return {
+			ok: false,
+			code: "refused",
+			message: "The turn could not be registered.",
+		};
+	return {
+		ok: true,
+		turn: created.turn,
+		messageCount: 0,
+		contentHome: "device",
+	};
 }

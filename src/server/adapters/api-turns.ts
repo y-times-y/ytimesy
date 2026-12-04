@@ -123,6 +123,8 @@ export type ApiTurn = {
 	executor?: string;
 	/** A local chat's device (docs/local-execution.md). */
 	device_id?: string | null;
+	/** `device`: the chat's content lives on its computer; the server holds no items or messages for it (local-first phase 3). */
+	content_home?: "account" | "device";
 	/**
 	 * A box claim's size of the history it did not read (messages plus items as
 	 * JSON text, counted in the database): the row's content stays in Postgres.
@@ -928,7 +930,7 @@ export async function previousTurnMessages(
  */
 const CLAIM_IDENTITY_COLUMNS =
 	// executor and device_id: a computer's port calls (devicePlacement) check them.
-	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,executor,device_id,'[]'::jsonb as messages,'[]'::jsonb as items";
+	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,executor,device_id,content_home,'[]'::jsonb as messages,'[]'::jsonb as items";
 
 /**
  * What a turn runner box's claim returns: the turn's identity and its history
@@ -943,7 +945,7 @@ const CLAIM_IDENTITY_COLUMNS =
  * turn's first item and `items_whole` marks a row that still holds the whole
  * transcript as an array (the claim hands that one to the chat's object).
  */
-const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
+const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,content_home,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
  case when starts_with(connection_revision,'${CLAUDE_CODE_REVISION_PREFIX}') then 0 else octet_length(api_turn_effective_messages(api_turn)::text) end as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms`;
 
 export async function claimApiTurn(

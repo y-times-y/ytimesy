@@ -34,6 +34,10 @@ export type OutboxEntry = {
 	/** The local route id. */
 	readonly modelId: string;
 	readonly variant?: string;
+	/** Registered without the text (local-first phase 3): the chat's content stays on this computer. */
+	readonly contentFree?: boolean;
+	/** A new chat this send opens: the project and the folder's opaque id. */
+	readonly newChat?: { readonly projectId: string; readonly folderId: string };
 };
 
 export type QueuedSend = {

@@ -225,3 +225,99 @@ describe("a computer's own send registered with the server", () => {
 		).toMatchObject({ ok: false, code: "duplicate" });
 	});
 });
+
+describe("a content-free registration (local-first phase 3)", () => {
+	const free: DeviceStartRequest = {
+		chatId: CHAT,
+		turnId: TURN,
+		leaseId: LEASE,
+		startedAt: 1_700_000_000_000,
+		messageId: "55555555-5555-4555-8555-555555555555",
+		modelId: "local/codex/gpt-5",
+		contentFree: true,
+	};
+	/** Ports whose contentFree register creates the turn row, like registerContentFreeTurn. */
+	function freePorts(enabled = true) {
+		const base = ports();
+		const calls: string[] = [];
+		const value: DeviceStartPorts = {
+			...base.value,
+			contentFree: {
+				enabled: () => enabled,
+				openChat: async (input) => {
+					calls.push(`open:${input.folderId}`);
+				},
+				register: async ({ request: sent }) => {
+					calls.push("register");
+					base.rows.set(sent.turnId, { turn: running(), deviceId: DEVICE });
+					return { ok: true };
+				},
+			},
+		};
+		return { value, calls, base };
+	}
+
+	it("never stores or sends the message: no send, no text reaches a port", async () => {
+		const p = freePorts();
+		const outcome = await startDeviceSend(
+			{ userId: USER, deviceId: DEVICE, request: free },
+			p.value,
+		);
+		expect(outcome).toMatchObject({ ok: true, contentHome: "device" });
+		expect(p.calls).toEqual(["register"]);
+		expect(p.base.calls).not.toContain("send");
+	});
+
+	it("opens the metadata row for a new chat with the opaque folder, then registers", async () => {
+		const p = freePorts();
+		await startDeviceSend(
+			{
+				userId: USER,
+				deviceId: DEVICE,
+				request: {
+					...free,
+					newChat: {
+						projectId: "66666666-6666-4666-8666-666666666666",
+						folderId: "folder:0123456789abcdef01234567",
+					},
+				},
+			},
+			p.value,
+		);
+		expect(p.calls).toEqual([
+			"open:folder:0123456789abcdef01234567",
+			"register",
+		]);
+	});
+
+	it("is refused for a user not on the rollout, with no database write", async () => {
+		const p = freePorts(false);
+		const outcome = await startDeviceSend(
+			{ userId: USER, deviceId: DEVICE, request: free },
+			p.value,
+		);
+		expect(outcome).toMatchObject({ ok: false, code: "account-chat" });
+		expect(p.calls).toEqual([]);
+	});
+
+	it("a repeat finds its turn and keeps the content-free answer", async () => {
+		const p = freePorts();
+		await startDeviceSend(
+			{ userId: USER, deviceId: DEVICE, request: free },
+			p.value,
+		);
+		const again = await startDeviceSend(
+			{ userId: USER, deviceId: DEVICE, request: free },
+			p.value,
+		);
+		expect(again).toMatchObject({ ok: true, contentHome: "device" });
+		expect(p.calls).toEqual(["register"]);
+	});
+
+	it("a message with no text that is not content-free is refused by the protocol", async () => {
+		const { deviceStartRequest } = await import("#/domain/turn-box-protocol");
+		const { contentFree: _drop, ...plain } = free;
+		expect(deviceStartRequest.safeParse(plain).success).toBe(false);
+		expect(deviceStartRequest.safeParse(free).success).toBe(true);
+	});
+});

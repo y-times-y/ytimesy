@@ -260,6 +260,8 @@ async function scenario(input: {
 	browser?: LocalBrowserLink;
 	/** The local store beside the server (phase 1); default: on when YTIMESY_TEST_LOCAL_FIRST=1. */
 	localStore?: boolean;
+	/** Phase 3: sends are registered without their text and the server stores no content. */
+	contentFree?: boolean;
 	/** What the edge answers for the chat's project secrets. */
 	secrets?: {
 		secrets: { name: string; kind: string; value: string }[];
@@ -499,6 +501,7 @@ async function scenario(input: {
 				epoch: "test-launch",
 				userId: FAKE_TURN.user_id,
 				verify: true,
+				...(input.contentFree ? { contentFree: true } : {}),
 				warn: (line) => warnings.push(line),
 			})
 		: null;
@@ -550,6 +553,9 @@ async function scenario(input: {
 				userId: FAKE_TURN.user_id,
 				lastRoute: local.send.lastRoute,
 				portCache: local.send.portCache,
+				...(local.send.contentFree
+					? { contentFree: local.send.contentFree }
+					: {}),
 				run: (session) => {
 					const ended = runDeviceTurn(session, turnOptions());
 					extra.done?.push(ended.catch(() => undefined));
@@ -1802,4 +1808,116 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		expect(slow.after - loop.after).toBeLessThan(60);
 		expect(slow.after).toBeLessThan(slow.before);
 	}, 120_000);
+});
+
+describe("a chat whose content stays on this computer (local-first phase 3)", () => {
+	const CHAT = FAKE_TURN.session_id;
+	const TURN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+	const MESSAGE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+	const PROJECT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+	const ROUTE = localRouteId("anthropic", MODEL);
+	const SECRET = "CANARY-PROMPT-do-not-leak-7731";
+	const pause = (ms: number) =>
+		new Promise((resolve) => setTimeout(resolve, ms));
+	const newChatRequest = () => ({
+		chatId: CHAT,
+		text: SECRET,
+		modelId: ROUTE,
+		clientTurnId: TURN,
+		messageId: MESSAGE,
+		newChat: { projectId: PROJECT, folder: repo },
+	});
+
+	it("opens a new chat: the server hears only ids, an opaque folder and the state; the computer keeps everything", async () => {
+		const s = await scenario({
+			localStore: true,
+			contentFree: true,
+			owner: { listedModelId: ROUTE },
+			model: [{ text: "Hello from the model." }],
+		});
+		const done: Promise<unknown>[] = [];
+		const result = await s.sendLocal(newChatRequest(), { done });
+		expect(result).toMatchObject({ started: true, turnId: TURN });
+		await Promise.all(done);
+
+		// The registration carried no text and no path.
+		const [registered] = s.edge.state.started;
+		expect(registered).toMatchObject({
+			turnId: TURN,
+			chatId: CHAT,
+			contentFree: true,
+			newChat: { projectId: PROJECT },
+		});
+		expect(registered).not.toHaveProperty("text");
+		expect(registered?.newChat?.folderId).toMatch(/^folder:[0-9a-f]{24}$/);
+		expect(JSON.stringify(registered)).not.toContain(SECRET);
+		expect(JSON.stringify(registered)).not.toContain(repo);
+
+		// The server's writes were state only: no checkpoint, no progress, a
+		// finalize with no items.
+		expect(s.edge.calls).not.toContain("checkpoint");
+		expect(s.edge.calls).not.toContain("progress");
+		expect(s.edge.state.written).toEqual([{ path: "finalize", items: 0 }]);
+		expect(s.edge.row).toMatchObject({ id: TURN, state: "completed" });
+		expect(JSON.stringify(s.edge.row.items)).not.toContain(SECRET);
+		expect(JSON.stringify(s.edge.row.messages)).not.toContain(SECRET);
+
+		// The model got the message, and the local store holds the chat.
+		expect(s.modelCalls()).toBe(1);
+		const store = s.store as ChatStore;
+		const items = store
+			.items(CHAT)
+			.map((entry) => entry.item as { text?: string });
+		expect(items.some((item) => item.text === SECRET)).toBe(true);
+		expect(items.some((item) => item.text === "Hello from the model.")).toBe(
+			true,
+		);
+	}, 60_000);
+
+	it("a chat the server says is stored in its account keeps the send with its text", async () => {
+		const s = await scenario({
+			localStore: true,
+			contentFree: true,
+			owner: { listedModelId: ROUTE },
+			model: [{ text: "Fine." }],
+		});
+		const original = s.edge.ops.startDeviceSend as NonNullable<
+			typeof s.edge.ops.startDeviceSend
+		>;
+		s.edge.ops.startDeviceSend = async (user, device, request) =>
+			request.contentFree
+				? {
+						ok: false,
+						code: "account-chat",
+						message: "This chat is stored in your account.",
+					}
+				: original(user, device, request);
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(newChatRequest(), { done });
+		await Promise.all(done);
+		expect(s.edge.state.started).toEqual([
+			expect.objectContaining({ turnId: TURN, text: SECRET }),
+		]);
+		expect(s.edge.state.started[0]).not.toHaveProperty("contentFree");
+	}, 60_000);
+
+	it("a refusal cancels the turn and rolls the local copy back (the server never opened the chat)", async () => {
+		const s = await scenario({
+			localStore: true,
+			contentFree: true,
+			owner: { listedModelId: ROUTE },
+			model: [{ text: "Never shown." }],
+		});
+		s.edge.state.startVerdict = { code: "not-here", message: "No." };
+		const refused: LocalSendRefusal[] = [];
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(newChatRequest(), {
+			done,
+			refused: (refusal) => refused.push(refusal),
+		});
+		for (let wait = 0; wait < 100 && !refused.length; wait++) await pause(20);
+		await Promise.all(done);
+		expect(refused).toEqual([expect.objectContaining({ code: "not-here" })]);
+		expect((s.store as ChatStore).items(CHAT)).toEqual([]);
+	}, 60_000);
 });

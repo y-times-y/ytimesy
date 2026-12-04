@@ -94,6 +94,12 @@ export type LocalSendRequest = {
 	 * files on this computer; the server's registration carries the text only.
 	 */
 	readonly attachments?: readonly IncomingAttachment[];
+	/**
+	 * The first message of a chat the server does not know as one with a local
+	 * copy: the computer opens the chat's metadata row with its project and the
+	 * folder (a path on this computer; the server only ever gets an opaque id).
+	 */
+	readonly newChat?: { readonly projectId: string; readonly folder: string };
 };
 
 export type LocalSendResult =
@@ -160,6 +166,13 @@ export type LocalSendDeps = {
 	/** The registration's longest wait between two tries (default 10 s). */
 	readonly retryMaxMs?: number;
 	readonly userId: string;
+	/**
+	 * Local-first phase 3 (YTIMESY_LOCAL_FIRST): a chat's content stays on this
+	 * computer. A send is registered without its text; a chat stored in the
+	 * account (the server says so) keeps the registration with the text. The
+	 * function makes the folder's opaque id from a path.
+	 */
+	readonly contentFree?: { readonly folderId: (path: string) => string };
 	/** Runs the started session (runDeviceTurn): resolves when the turn ends. */
 	readonly run: (session: TurnBoxTurnSession) => Promise<unknown>;
 	/** What the chat's last turn ran on, from this launch (undefined: unknown, the send goes the server's way). */
@@ -247,6 +260,42 @@ export function createPortCache(now: () => number = Date.now) {
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
+/** What the server is told of a send: the whole message, or (content-free) only that it happened. */
+function registrationOf(
+	entry: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly leaseId: string;
+		readonly startedAt: number;
+		readonly messageId: string;
+		readonly text: string;
+		readonly modelId: string;
+		readonly variant?: string;
+		readonly newChat?: {
+			readonly projectId: string;
+			readonly folderId: string;
+		};
+	},
+	contentFree: boolean,
+) {
+	const common = {
+		chatId: entry.chatId,
+		turnId: entry.turnId,
+		leaseId: entry.leaseId,
+		startedAt: entry.startedAt,
+		messageId: entry.messageId,
+		modelId: entry.modelId,
+		...(entry.variant ? { variant: entry.variant } : {}),
+	};
+	return contentFree
+		? {
+				...common,
+				contentFree: true as const,
+				...(entry.newChat ? { newChat: entry.newChat } : {}),
+			}
+		: { ...common, text: entry.text };
+}
+
 /**
  * What in the request itself the computer cannot do the way the server does
  * (not the chat's state): the page sends such a message the server's way, even
@@ -283,6 +332,8 @@ function declined(
 	const route = parseLocalRouteId(request.modelId);
 	if (!route) return "not-a-local-route";
 	const chat = deps.store.chat(request.chatId);
+	// The first message of a new chat on this computer has no local copy yet.
+	if (!chat && request.newChat && deps.contentFree) return null;
 	if (!chat) return "no-local-copy";
 	if (chat.incomplete) return "incomplete-copy";
 	if (chat.state !== "idle") return "turn-running";
@@ -389,6 +440,13 @@ export async function startLocalSend(
 		...previous,
 		{ role: "user", content: withAttachmentNote(item.text, attachments) },
 	];
+	const newChat =
+		deps.contentFree && request.newChat
+			? {
+					projectId: request.newChat.projectId,
+					folderId: deps.contentFree.folderId(request.newChat.folder),
+				}
+			: undefined;
 	const identity = identityFor(deps, request, leaseId);
 	const session = deps.client.startedSession(identity);
 	session.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
@@ -408,6 +466,8 @@ export async function startLocalSend(
 				text: request.text,
 				modelId: request.modelId,
 				...(request.variant ? { variant: request.variant } : {}),
+				...(deps.contentFree ? { contentFree: true } : {}),
+				...(newChat ? { newChat } : {}),
 			});
 			kept = true;
 		} catch {
@@ -459,12 +519,13 @@ export async function startLocalSend(
 	 * bound without an outbox; with one, for as long as it takes (backing off).
 	 */
 	const register = async () => {
+		let free = Boolean(deps.contentFree);
 		let pause = retry;
 		for (;;) {
 			// A turn that ended before the server answered still registers when it is kept.
 			if (ended && !kept) return;
 			try {
-				const answer = await deps.client.startSend({
+				const entry = {
 					chatId: request.chatId,
 					turnId: request.clientTurnId,
 					leaseId,
@@ -473,7 +534,14 @@ export async function startLocalSend(
 					text: request.text,
 					modelId: request.modelId,
 					...(request.variant ? { variant: request.variant } : {}),
-				});
+					...(newChat ? { newChat } : {}),
+				};
+				let answer = await deps.client.startSend(registrationOf(entry, free));
+				// A chat stored in the account keeps the registration with the text.
+				if (!answer.ok && answer.code === "account-chat" && free) {
+					free = false;
+					answer = await deps.client.startSend(registrationOf(entry, false));
+				}
 				if (!answer.ok) {
 					return finish({
 						chatId: request.chatId,
@@ -482,7 +550,7 @@ export async function startLocalSend(
 						message: answer.message,
 					});
 				}
-				session.grantArrived(answer.grant);
+				session.grantArrived(answer.grant, answer.contentHome);
 				forget();
 				deps.granted?.({
 					chatId: request.chatId,
@@ -540,16 +608,11 @@ export async function resumeOutbox(deps: {
 		if (deps.live.has(entry.turnId)) continue;
 		let answer: Awaited<ReturnType<typeof deps.client.startSend>>;
 		try {
-			answer = await deps.client.startSend({
-				chatId: entry.chatId,
-				turnId: entry.turnId,
-				leaseId: entry.leaseId,
-				startedAt: entry.startedAt,
-				messageId: entry.messageId,
-				text: entry.text,
-				modelId: entry.modelId,
-				...(entry.variant ? { variant: entry.variant } : {}),
-			});
+			answer = await deps.client.startSend(
+				registrationOf(entry, entry.contentFree === true),
+			);
+			if (!answer.ok && answer.code === "account-chat" && entry.contentFree)
+				answer = await deps.client.startSend(registrationOf(entry, false));
 		} catch {
 			waiting++;
 			continue;

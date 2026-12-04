@@ -147,11 +147,13 @@ export async function fakeEdge(
 				items: [],
 				items_from: request.messageId,
 				cancel_requested: false,
+				content_home: request.contentFree ? "device" : "account",
 			});
 			return {
 				ok: true,
 				turn: { ...row },
 				messageCount: state.startMessages.length,
+				...(request.contentFree ? { contentHome: "device" as const } : {}),
 			};
 		},
 		claimDevice: async (userId, deviceId) => {

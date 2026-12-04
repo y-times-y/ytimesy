@@ -252,6 +252,10 @@ export async function answerTurnBoxSocketMessage(
 			? { reply: [{ t: "cancel" }], close: false }
 			: { reply: [{ t: "ack", seq, ok: true }], close: false };
 	}
+	// A chat whose content stays on its computer (local-first phase 3): progress
+	// is never stored here, whatever a client sends.
+	if (turn.content_home === "device")
+		return { reply: [{ t: "ack", seq, ok: true }], close: false };
 	// The turn's own items from the item its row names (turn-box-routes.ts
 	// `ownItems`): anything else would replace the chat with a slice.
 	if (

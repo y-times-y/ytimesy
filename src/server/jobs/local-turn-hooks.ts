@@ -27,5 +27,10 @@ export type LocalTurnHooks = {
 		readonly chatState: (chatId: string) => string | null;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
+		/**
+		 * Local-first phase 3: chats' content stays on this computer. The folder
+		 * id is made with a key that never leaves it. Absent: sends carry text.
+		 */
+		readonly contentFree?: { readonly folderId: (path: string) => string };
 	};
 };

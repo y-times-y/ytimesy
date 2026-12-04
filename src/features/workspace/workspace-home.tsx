@@ -3729,6 +3729,16 @@ export function WorkspaceHome({
 				variant: pending.variant,
 				attachments: pending.attachments,
 				serverOnly: serverOnlySendReason(pending),
+				...(!(scope.sessionId ?? view.agentSessionId) &&
+				pending.localPlace &&
+				scope.projectId
+					? {
+							newChat: {
+								projectId: scope.projectId,
+								folder: pending.localPlace.folder,
+							},
+						}
+					: {}),
 				viaServer: () =>
 					withinTimeout(
 						sendTask({

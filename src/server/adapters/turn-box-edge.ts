@@ -36,6 +36,10 @@ import {
 import { reserveApiTokens } from "./api-usage-budget";
 import { CODEX_BACKEND } from "./codex-subscription-runtime";
 import { subscriptionFetch } from "./codex-subscription-transport";
+import {
+	finalizeContentFreeTurn,
+	touchContentFreeTurn,
+} from "./content-free-turns";
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
@@ -262,15 +266,21 @@ export function createTurnBoxEdgeOps(
 		renew: (turn) => scope(() => renewApiTurn(turn)),
 		checkpoint: (turn, input) =>
 			scope(() =>
-				checkpointApiTurn(
-					boxWriteTurn(turn, input.items),
-					input.messages,
-					input.items,
-					input.failover,
-					input.messagesFrom,
-				),
+				turn.content_home === "device"
+					? touchContentFreeTurn(turn)
+					: checkpointApiTurn(
+							boxWriteTurn(turn, input.items),
+							input.messages,
+							input.items,
+							input.failover,
+							input.messagesFrom,
+						),
 			),
 		progress: async (turn, items) => {
+			if (turn.content_home === "device") {
+				await scope(() => touchContentFreeTurn(turn));
+				return;
+			}
 			await scope(async () => {
 				await publishApiTurnProgress(boxWriteTurn(turn, items), items);
 			});
@@ -278,6 +288,13 @@ export function createTurnBoxEdgeOps(
 		},
 		finalize: (turn, input) =>
 			scope(async () => {
+				if (turn.content_home === "device") {
+					// State only: no items, messages or report are stored, and the
+					// computer files its own helper reports and starts its own queue.
+					const settled = await finalizeContentFreeTurn(turn, input.state);
+					if (settled) await noteChat(turn, settledHubTurnStatus(settled), []);
+					return settled;
+				}
 				const saved = await finalizeApiTurn(
 					boxWriteTurn(turn, input.items),
 					input.state,
