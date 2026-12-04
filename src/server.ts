@@ -13,6 +13,7 @@ import {
 	serveLiveEc2Preview,
 } from "./server/web/ec2-preview";
 import type { WebWorkerEnvironment } from "./server/web/environment";
+import { withRequestMemo } from "./server/adapters/request-memo";
 import { withWebRequestScope } from "./server/web/request-scope";
 import { limitRequestBody } from "./server/web/request-size";
 import { withSecurityHeaders } from "./server/web/security-headers";
@@ -53,7 +54,10 @@ async function monitored(
 
 /** Pages answer with Link headers that Cloudflare turns into 103 Early Hints. */
 function renderPage(request: Request) {
-	return handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS });
+	// One request's repeated reads share one query (request-memo.ts).
+	return withRequestMemo(() =>
+		handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+	);
 }
 
 export default createServerEntry({

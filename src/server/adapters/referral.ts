@@ -364,82 +364,83 @@ export async function referralSummary(
 	now = new Date(),
 ): Promise<ReferralSummary> {
 	const db = database();
-	const [enabled, code] = await Promise.all([
-		referralEnabled(),
-		ensureReferralCode(userId),
-	]);
 	const since = new Date(now.getTime() - REFERRER_PERIOD_DAYS * DAY_MS);
-	const [counts, period, ready, own, prompt, turns, rewarded] =
-		await Promise.all([
-			db.query<{ joined: string; qualified: string }>(
-				`select count(*) filter (where status<>'blocked') as joined,
-			 count(*) filter (where status in ('pending','granted')) as qualified
-			 from referral where referrer_user_id=$1`,
+	// One statement for the account's numbers (nine round trips a page load
+	// before); the prompt state stays apart because its failure must not block.
+	const [facts, prompt] = await Promise.all([
+		db.query<{
+			enabled: boolean | null;
+			code: string | null;
+			joined: string;
+			qualified: string;
+			period: Date[];
+			ready: string;
+			own: boolean;
+			turns: string;
+			rewarded: boolean;
+		}>(
+			`select
+			 (select enabled from referral_config where singleton) as enabled,
+			 (select code from referral_code where user_id=$1) as code,
+			 (select count(*) filter (where status<>'blocked') from referral where referrer_user_id=$1) as joined,
+			 (select count(*) filter (where status in ('pending','granted')) from referral where referrer_user_id=$1) as qualified,
+			 array(select granted_at from referral_reward where user_id=$1 and role='referrer' and granted_at>$2 order by granted_at) as period,
+			 (select count(*) from referral_reward where user_id=$1 and redeemed_at is null) as ready,
+			 exists(select 1 from referral where referred_user_id=$1) as own,
+			 (select count(*) from usage_turn_counted where user_id=$1) as turns,
+			 exists(select 1 from referral_reward where user_id=$1 and role='referred') as rewarded`,
+			[userId, since],
+		),
+		db
+			.query<{
+				warmup_shown_at: Date | null;
+				last_window_key: string | null;
+				dismissed_at: Date | null;
+			}>(
+				"select warmup_shown_at,last_window_key,dismissed_at from referral_prompt where user_id=$1",
 				[userId],
-			),
-			db.query<{ granted_at: Date }>(
-				"select granted_at from referral_reward where user_id=$1 and role='referrer' and granted_at>$2 order by granted_at",
-				[userId, since],
-			),
-			db.query<{ count: string }>(
-				"select count(*) from referral_reward where user_id=$1 and redeemed_at is null",
-				[userId],
-			),
-			db.query("select 1 from referral where referred_user_id=$1 limit 1", [
-				userId,
-			]),
-			db
-				.query<{
-					warmup_shown_at: Date | null;
-					last_window_key: string | null;
-					dismissed_at: Date | null;
-				}>(
-					"select warmup_shown_at,last_window_key,dismissed_at from referral_prompt where user_id=$1",
-					[userId],
-				)
-				// Bookkeeping never blocks: without it the invitation stays away.
-				.catch((error) => {
-					console.error("Could not read the referral prompt state.", error);
-					const now = new Date();
-					return {
-						rows: [
-							{
-								warmup_shown_at: now,
-								last_window_key: null,
-								dismissed_at: now,
-							},
-						],
-					};
-				}),
-			db.query<{ count: string }>(
-				"select count(*) from usage_turn_counted where user_id=$1",
-				[userId],
-			),
-			db.query(
-				"select 1 from referral_reward where user_id=$1 and role='referred' limit 1",
-				[userId],
-			),
-		]);
+			)
+			// Bookkeeping never blocks: without it the invitation stays away.
+			.catch((error) => {
+				console.error("Could not read the referral prompt state.", error);
+				const now = new Date();
+				return {
+					rows: [
+						{
+							warmup_shown_at: now,
+							last_window_key: null,
+							dismissed_at: now,
+						},
+					],
+				};
+			}),
+	]);
+	const fact = facts.rows[0];
+	const enabled =
+		process.env.YTIMESY_REFERRAL_DISABLED === "1"
+			? false
+			: fact.enabled !== false;
+	// A first visit creates the code (a second statement, once per account).
+	const code = fact.code ?? (await ensureReferralCode(userId));
 	const shown = prompt.rows[0];
-	const used = period.rows.length;
+	const used = fact.period.length;
 	return {
 		enabled,
 		code,
-		joined: Number(counts.rows[0].joined),
-		qualified: Number(counts.rows[0].qualified),
+		joined: Number(fact.joined),
+		qualified: Number(fact.qualified),
 		rewardsInPeriod: used,
 		rewardsCap: REFERRER_REWARDS_PER_PERIOD,
 		nextAvailableAt:
 			used >= REFERRER_REWARDS_PER_PERIOD
 				? new Date(
-						new Date(period.rows[0].granted_at).getTime() +
-							REFERRER_PERIOD_DAYS * DAY_MS,
+						new Date(fact.period[0]).getTime() + REFERRER_PERIOD_DAYS * DAY_MS,
 					).toISOString()
 				: null,
-		readyResets: Number(ready.rows[0].count),
-		referredByCode: own.rows.length > 0,
-		rewardedAsReferred: rewarded.rows.length > 0,
-		completedTurns: Number(turns.rows[0].count),
+		readyResets: Number(fact.ready),
+		referredByCode: fact.own,
+		rewardedAsReferred: fact.rewarded,
+		completedTurns: Number(fact.turns),
 		warmupShownAt: shown?.warmup_shown_at?.toISOString() ?? null,
 		lastWindowKey: shown?.last_window_key ?? null,
 		dismissedAt: shown?.dismissed_at?.toISOString() ?? null,

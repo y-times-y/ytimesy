@@ -1,3 +1,4 @@
+import { requestMemo } from "./request-memo";
 import { createHash, randomUUID } from "node:crypto";
 import type { ApiTokenUsage } from "#/domain/api-token-usage";
 import { jsonbText } from "#/domain/jsonb";
@@ -26,7 +27,13 @@ function defaultMemoryMode(): MemoryMode {
 		: "spec";
 }
 
-export async function memorySettings(userId: string): Promise<MemorySettings> {
+export function memorySettings(userId: string): Promise<MemorySettings> {
+	return requestMemo(`memory-settings:${userId}`, () =>
+		readMemorySettings(userId),
+	);
+}
+
+async function readMemorySettings(userId: string): Promise<MemorySettings> {
 	const fallback = defaultMemoryMode();
 	if (fallback === "off")
 		return { mode: "off", repo: null, dreamedThrough: null };
