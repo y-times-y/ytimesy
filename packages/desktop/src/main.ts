@@ -1390,6 +1390,11 @@ void app.whenReady().then(async () => {
 					? { errorClass: "TurnFailedError" }
 					: { error }),
 			}),
+		reportStoreReset: (restored) =>
+			reporter.record("desktop-runner", {
+				type: "runner-failed",
+				errorClass: restored ? "StoreRestoredError" : "StoreResetError",
+			}),
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),

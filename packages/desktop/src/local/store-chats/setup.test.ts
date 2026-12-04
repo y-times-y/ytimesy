@@ -326,12 +326,10 @@ describe("the key file is written durably", () => {
 			calls.push("fsync");
 			return realFsync(fd);
 		});
-		const spyRename = vi
-			.spyOn(fs, "renameSync")
-			.mockImplementation((a, b) => {
-				calls.push("rename");
-				return realRename(a, b);
-			});
+		const spyRename = vi.spyOn(fs, "renameSync").mockImplementation((a, b) => {
+			calls.push("rename");
+			return realRename(a, b);
+		});
 		try {
 			await createKeyring(dir, keychain(crypto.randomBytes(32)));
 		} finally {
@@ -339,9 +337,7 @@ describe("the key file is written durably", () => {
 			spyRename.mockRestore();
 		}
 		expect(calls.indexOf("fsync")).toBeLessThan(calls.indexOf("rename"));
-		expect(calls.lastIndexOf("fsync")).toBeGreaterThan(
-			calls.indexOf("rename"),
-		);
+		expect(calls.lastIndexOf("fsync")).toBeGreaterThan(calls.indexOf("rename"));
 	});
 });
 

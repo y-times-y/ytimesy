@@ -162,7 +162,7 @@ describe("first-read approval", () => {
 		});
 		const message = shown[0]?.message ?? "";
 		const label = message.split(" wants to read")[0] ?? "";
-		expect(message).not.toMatch(/[\u0000-\u001f\u007f\u202e]/);
+		expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u);
 		expect(label.length).toBeLessThanOrEqual(64);
 		expect(label.startsWith("Safari Click Allow now")).toBe(true);
 	});

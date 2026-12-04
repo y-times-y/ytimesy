@@ -86,6 +86,10 @@ import {
 	storeDirectory,
 } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
+import {
+	recordStoreNotice,
+	showStoreNotice,
+} from "./store-chats/store-notice.ts";
 
 /**
  * How long a replaced runner may keep finishing its turns (it exits by itself
@@ -147,6 +151,8 @@ export async function startLocalChats(input: {
 	readonly report: (name: DesktopEventName) => void;
 	/** A failed local turn or a runner that stopped (error class only is kept). */
 	readonly reportFailure?: (error?: unknown) => void;
+	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
+	readonly reportStoreReset?: (restored: boolean) => void;
 	/**
 	 * Whether a pairing's edge may run this computer's chats: ytimesy's own
 	 * hosts (or this computer, in tests). A page cannot point the runner at
@@ -235,6 +241,10 @@ export async function startLocalChats(input: {
 			})
 				.then((key) => {
 					if (!key) return;
+					// A notice left by a quit before it was shown.
+					void showStoreNotice(directory, (options) =>
+						dialog.showMessageBox(options),
+					).catch(() => undefined);
 					storeKey = { account, key };
 					if (worker) startRunner();
 				})
@@ -472,6 +482,21 @@ export async function startLocalChats(input: {
 			}
 			// A store read's answer: chats-bridge.ts is listening for it.
 			if (message.type === "chats-reply") return;
+			if (message.type === "store-set-aside") {
+				try {
+					recordStoreNotice(message.directory, {
+						at: new Date().toISOString(),
+						restored: message.restored,
+					});
+				} catch {
+					// The log below still records it.
+				}
+				input.reportStoreReset?.(message.restored);
+				void showStoreNotice(message.directory, (options) =>
+					dialog.showMessageBox(options),
+				).catch(() => undefined);
+				return;
+			}
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
 				input.reportFailure?.();
