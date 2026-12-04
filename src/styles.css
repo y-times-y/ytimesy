@@ -1078,6 +1078,12 @@ button:enabled:active {
 	overflow: auto;
 	padding: clamp(12px, 3%, 28px);
 }
+/* One column: the where-it-runs card, Subagents, Todos and the cards share edges. */
+.workspace-overview > :where(.task-panel, .overview-section) {
+	width: 100%;
+	max-width: 540px;
+	margin-inline: auto;
+}
 .workspace-overview > .task-panel {
 	height: auto;
 	padding: 0;
@@ -1147,7 +1153,7 @@ button:enabled:active {
 	gap: 14px;
 	width: 100%;
 	max-width: 540px;
-	margin: 0 auto;
+	margin: 0 auto 20px;
 	padding: 14px 16px;
 	color: #dedede;
 	background: #ffffff04;
@@ -2343,6 +2349,14 @@ html:not([data-desktop]) .inspector-tab-desktop-only {
 .inspector-new-tab:hover,
 .inspector-collapse:hover {
 	color: #f0f0f0;
+}
+/* The strip scrolls (overflow clips an outer ring): keyboard focus draws inside the button, and a mouse click leaves none. */
+.inspector-tabs button:focus-visible {
+	outline: 2px solid #bcbcbc;
+	outline-offset: -2px;
+}
+.inspector-tabs button:focus:not(:focus-visible) {
+	outline: none;
 }
 
 @media (min-width: 1700px) {
