@@ -1,3 +1,4 @@
+import { requestMemo } from "./request-memo";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import { jsonbText } from "#/domain/jsonb";
 import { MESSAGE_ATTACHMENT_LIMITS } from "#/domain/message-attachment";
@@ -114,15 +115,17 @@ export async function queueUserMessageWhileRunning(
 }
 
 /** The chat's waiting messages, oldest first, for its public timeline. */
-export async function queuedUserMessageItems(
+export function queuedUserMessageItems(
 	sessionId: string,
 ): Promise<UserMessageItem[]> {
-	const result = await database().query<{ item: UserMessageItem }>(
-		`select ${queuedTimelineItemSql} as item from agent_peer_inbox q
+	return requestMemo(`queued-user-messages:${sessionId}`, async () => {
+		const result = await database().query<{ item: UserMessageItem }>(
+			`select ${queuedTimelineItemSql} as item from agent_peer_inbox q
 		 where q.recipient_id=$1 and not q.accepted and q.queued_send is not null order by q.created_at,q.id`,
-		[sessionId],
-	);
-	return result.rows.map((row) => row.item);
+			[sessionId],
+		);
+		return result.rows.map((row) => row.item);
+	});
 }
 
 /** Only a message no step has taken yet can be removed. */

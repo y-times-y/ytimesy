@@ -1,3 +1,4 @@
+import { requestMemo } from "../adapters/request-memo";
 import { CodexReconnectRequired } from "#/domain/api-turn-failure";
 import { database } from "../adapters/database";
 import { codexCredentialUserId } from "../adapters/dev-eval-users";
@@ -78,12 +79,14 @@ export function codexAccessTokenExpiresAt(auth: ManagedCodexAuth): number {
 	throw new Error("Codex access token is invalid; reconnect Codex.");
 }
 
-export async function hasManagedCodexAuth(userId: string): Promise<boolean> {
-	const result = await database().query(
-		"select 1 from agent_account where user_id=$1 and provider='codex' and status='connected' and encrypted_codex_auth is not null",
-		[userId],
-	);
-	return (result.rowCount ?? 0) > 0;
+export function hasManagedCodexAuth(userId: string): Promise<boolean> {
+	return requestMemo(`codex-managed-auth:${userId}`, async () => {
+		const result = await database().query(
+			"select 1 from agent_account where user_id=$1 and provider='codex' and status='connected' and encrypted_codex_auth is not null",
+			[userId],
+		);
+		return (result.rowCount ?? 0) > 0;
+	});
 }
 
 function externalTokens(auth: ManagedCodexAuth): CodexExternalTokens {

@@ -1,3 +1,4 @@
+import { requestMemo } from "./request-memo";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type {
@@ -426,7 +427,16 @@ export async function listSidebarAgentSessions(
  * Session metadata without its chat history, for callers that already hold the
  * items (the turn executor has the turn's copy); avoids reading the history back.
  */
-export async function agentSessionMetadataForOwner(
+export function agentSessionMetadataForOwner(
+	userId: string,
+	sessionId: string,
+): Promise<Omit<AgentSessionRecord, "items"> | null> {
+	return requestMemo(`agent-session-metadata:${userId}:${sessionId}`, () =>
+		readAgentSessionMetadata(userId, sessionId),
+	);
+}
+
+async function readAgentSessionMetadata(
 	userId: string,
 	sessionId: string,
 ): Promise<Omit<AgentSessionRecord, "items"> | null> {
@@ -491,7 +501,18 @@ export async function openPageForOwner(
 	return read;
 }
 
-async function readPageOnce(
+function readPageOnce(
+	userId: string,
+	sessionId: string,
+	page: { readonly turns: number; readonly beforeId?: string },
+) {
+	return requestMemo(
+		`agent-session-page:${userId}:${sessionId}:${page.turns}:${page.beforeId ?? ""}`,
+		() => readPage(userId, sessionId, page),
+	);
+}
+
+async function readPage(
 	userId: string,
 	sessionId: string,
 	page: { readonly turns: number; readonly beforeId?: string },
