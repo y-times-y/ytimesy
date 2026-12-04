@@ -7,9 +7,12 @@ import {
 	checkpointApiTurn,
 	claimApiTurn,
 	enqueueApiTurn,
+	forgetLeaseWrite,
+	LEASE_WRITE_EVERY_MS,
 	inheritedSubscriptionSettings,
 	noteBudgetHeldTurn,
 	previousTurnMessages,
+	publishApiTurnProgress,
 	renewApiTurn,
 } from "./api-turns";
 
@@ -43,6 +46,7 @@ beforeEach(() => {
 	mocks.capture.mockReset();
 	mocks.query.mockReset();
 	mocks.release.mockReset();
+	forgetLeaseWrite({ id: "turn", lease_id: "lease" });
 });
 const input = {
 	userId: "owner",
@@ -502,4 +506,74 @@ it("a budget notice that matched no row (turn started, notice present) reports n
 			"m",
 		),
 	).toBe(false);
+});
+
+describe("the turn heartbeat", () => {
+	const turn = { id: "turn", lease_id: "lease", session_id: "chat" } as ApiTurn;
+	const row = { rows: [{ id: "turn" }], rowCount: 1 };
+	afterEach(() => vi.useRealTimers());
+
+	it("writes the lease at most once per window and only reads in between", async () => {
+		vi.useFakeTimers();
+		mocks.query.mockResolvedValue(row);
+		expect(await renewApiTurn(turn)).toBe(true);
+		expect(mocks.query.mock.calls[0][0]).toContain("set heartbeat_at=now()");
+		// Every tick of the second after it checks without writing.
+		for (let tick = 0; tick < 4; tick++) {
+			vi.advanceTimersByTime(1_000);
+			expect(await renewApiTurn(turn)).toBe(true);
+		}
+		expect(mocks.query).toHaveBeenCalledTimes(5);
+		for (const call of mocks.query.mock.calls.slice(1)) {
+			expect(call[0]).not.toContain("update api_turn");
+			expect(call[0]).toContain("cancel_requested");
+			expect(call[0]).toContain("else interval '45 seconds' end");
+		}
+		vi.advanceTimersByTime(LEASE_WRITE_EVERY_MS);
+		await renewApiTurn(turn);
+		expect(mocks.query.mock.calls[5][0]).toContain("set heartbeat_at=now()");
+	});
+
+	it("falls back to the write form when the read finds nothing, so a refusal is as before", async () => {
+		vi.useFakeTimers();
+		mocks.query.mockResolvedValueOnce(row);
+		await renewApiTurn(turn);
+		vi.advanceTimersByTime(1_000);
+		// Cancelled, stale or past its deadline: the read is empty, the write decides.
+		mocks.query
+			.mockResolvedValueOnce({ rows: [], rowCount: 0 })
+			.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+		expect(await renewApiTurn(turn)).toBe(false);
+		expect(mocks.query).toHaveBeenCalledTimes(3);
+		expect(mocks.query.mock.calls[2][0]).toContain("expired as (update");
+		// A refused turn is forgotten: its next renewal writes.
+		mocks.query.mockResolvedValueOnce(row);
+		await renewApiTurn(turn);
+		expect(mocks.query.mock.calls[3][0]).toContain("expired as (update");
+	});
+
+	it("writes again on the next tick when a write failed (no recorded renewal)", async () => {
+		mocks.query.mockRejectedValueOnce(new Error("boom"));
+		await expect(renewApiTurn(turn)).rejects.toThrow("boom");
+		mocks.query.mockResolvedValueOnce(row);
+		await renewApiTurn(turn);
+		expect(mocks.query.mock.calls[1][0]).toContain("expired as (update");
+	});
+
+	it("counts a progress write, which renews the lease in its own statement", async () => {
+		mocks.query.mockResolvedValue({
+			rows: [{ version: "v", previous: "p", items_rev: "1" }],
+			rowCount: 1,
+		});
+		await publishApiTurnProgress(
+			{ id: "turn", lease_id: "lease", items: [] } as unknown as ApiTurn,
+			[],
+		);
+		expect(mocks.query.mock.calls[0][0]).toContain("heartbeat_at=now()");
+		mocks.query.mockClear();
+		mocks.query.mockResolvedValue(row);
+		await renewApiTurn(turn);
+		expect(mocks.query).toHaveBeenCalledOnce();
+		expect(mocks.query.mock.calls[0][0]).not.toContain("update api_turn");
+	});
 });
