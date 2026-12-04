@@ -25,6 +25,10 @@ const stagger = Number(flag("--stagger", "300"));
 const waitMs = Number(flag("--wait", "180000"));
 /** ms per keystroke; 0 pastes the whole prompt at once (no pre-warm lead time). */
 const typeDelay = Number(flag("--type-delay", "70"));
+/** --no-send: each user only loads the signed-in app (and reloads it) like someone browsing; no chat is sent. */
+const noSend = process.argv.includes("--no-send");
+const browseLoads = Number(flag("--browse-loads", "4"));
+const browseGap = Number(flag("--browse-gap", "15000"));
 /** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
 const modelPick = flag("--model", "");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
@@ -82,7 +86,48 @@ type Result = {
 	enterAt?: string;
 	seenAt?: string;
 	note?: string;
+	/** --no-send: milliseconds from navigation to the composer being visible, per load (null: it did not appear). */
+	loadsMs?: (number | null)[];
 };
+
+async function browse(
+	page: import("playwright-core").Page,
+	chat: number,
+): Promise<Result> {
+	const loadsMs: (number | null)[] = [];
+	for (let load = 0; load < browseLoads; load++) {
+		if (load > 0) await page.waitForTimeout(browseGap);
+		const started = Date.now();
+		try {
+			await page.goto(base, { timeout: 60_000 });
+			if (load === 0) {
+				// A first visit (every load user) asks for a privacy choice and cookie consent.
+				await page
+					.getByRole("button", { name: "Continue" })
+					.click({ timeout: 3000 })
+					.catch(() => {});
+				await page
+					.getByRole("button", { name: "Reject all" })
+					.click({ timeout: 1500 })
+					.catch(() => {});
+			}
+			await page
+				.getByLabel("Task description")
+				.first()
+				.waitFor({ state: "visible", timeout: 60_000 });
+			loadsMs.push(Date.now() - started);
+		} catch {
+			loadsMs.push(null);
+		}
+	}
+	const good = loadsMs.filter((ms): ms is number => ms !== null);
+	return {
+		chat,
+		ok: good.length === loadsMs.length,
+		replyMs: good.length ? Math.max(...good) : null,
+		loadsMs,
+	};
+}
 
 async function one(chat: number): Promise<Result> {
 	const word = `ping${chat}x${Math.random().toString(36).slice(2, 6)}`;
@@ -103,6 +148,7 @@ async function one(chat: number): Promise<Result> {
 			},
 		]);
 		const page = await context.newPage();
+		if (noSend) return await browse(page, chat);
 		await page.goto(base);
 		await page.waitForTimeout(4000);
 		// A first visit (every load user) asks for a privacy choice and cookie consent.
@@ -209,6 +255,35 @@ const results = await Promise.all(
 );
 const ended = new Date();
 await browser.close();
+if (noSend) {
+	const all = results.flatMap((r) => r.loadsMs ?? []);
+	const good = all
+		.filter((ms): ms is number => ms !== null)
+		.sort((a, b) => a - b);
+	const at = (q: number) =>
+		good.length
+			? (good[
+					Math.min(good.length - 1, Math.floor(q * good.length))
+				] as number) / 1000
+			: null;
+	console.log(
+		JSON.stringify({
+			mode: "page loads only",
+			window: { start: started.toISOString(), end: ended.toISOString() },
+			users: chats,
+			loads: all.length,
+			failedLoads: all.length - good.length,
+			usersWithAFailedLoad: results.filter((r) => !r.ok).length,
+			loadSeconds: {
+				p50: at(0.5),
+				p90: at(0.9),
+				p99: at(0.99),
+				max: good.length ? (good[good.length - 1] as number) / 1000 : null,
+			},
+		}),
+	);
+	process.exit(all.length === good.length ? 0 : 1);
+}
 const times = results
 	.filter((r) => r.ok)
 	.map((r) => r.replyMs as number)
