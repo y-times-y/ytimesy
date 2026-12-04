@@ -20,6 +20,7 @@ import {
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
 import type { WorkspaceMachines } from "../services/workspace-machines";
+import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
@@ -77,6 +78,8 @@ export type DeviceRunnerOptions = {
 	readonly logins: DeviceModelLogins;
 	/** Only folders the user picked in this app may be worked in. */
 	readonly allowed: (folder: string) => boolean;
+	/** Turns a folder id the server holds (`folder:...`) into this computer's path; null: not one of ours. */
+	readonly resolveFolder?: (folder: string) => string | null;
 	/**
 	 * Folders where the user turned the default-branch push guard off in the
 	 * app. Everything else keeps the guard; the edge's word counts for nothing.
@@ -225,6 +228,7 @@ export async function runDeviceTurn(
 		| "local"
 		| "logins"
 		| "allowed"
+		| "resolveFolder"
 		| "allowDefaultPush"
 		| "fetch"
 		| "env"
@@ -236,6 +240,7 @@ export async function runDeviceTurn(
 ) {
 	// With the local store on, the turn runs on a session that also writes
 	// there (it forwards everything to the server session unchanged).
+	claimed.folderResolver = options.resolveFolder ?? null;
 	const session = options.local?.session(claimed) ?? claimed;
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
 	if (
@@ -273,6 +278,15 @@ export async function runDeviceTurn(
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 		});
+		// A computer's Y² reads its threads from this computer's store (phase 3).
+		if (options.local?.threads && ports.ySquaredToolDeps)
+			ports = {
+				...ports,
+				ySquaredToolDeps: withLocalThreads(
+					ports.ySquaredToolDeps,
+					options.local.threads,
+				),
+			};
 	} catch (error) {
 		await failBeforeStart(
 			session,
@@ -592,6 +606,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							userId: ownSend.userId,
 							lastRoute: ownSend.lastRoute,
 							portCache: ownSend.portCache,
+							...(ownSend.contentFree
+								? { contentFree: ownSend.contentFree }
+								: {}),
 							run: async (session) => {
 								running++;
 								report();

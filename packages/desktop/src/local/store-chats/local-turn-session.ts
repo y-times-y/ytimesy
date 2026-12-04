@@ -14,6 +14,7 @@
  * and clears the mark.
  */
 
+import nodePath from "node:path";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
@@ -29,6 +30,7 @@ import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-h
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
+import { storeThreadSource } from "./y-squared-source.ts";
 
 export type LocalHooksOptions = {
 	readonly store: ChatStore;
@@ -43,6 +45,8 @@ export type LocalHooksOptions = {
 	readonly warn?: (line: string) => void;
 	/** The account's user id: with it the hooks also carry what a local send needs (phase 2). */
 	readonly userId?: string;
+	/** Phase 3: sends are registered without their text; chats keep their content on this computer. */
+	readonly contentFree?: boolean;
 };
 
 const OVERRIDDEN = new Set([
@@ -309,6 +313,14 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				userId: options.userId,
 				lastRoute: (chatId) => routes.get(chatId),
 				portCache,
+				...(options.contentFree
+					? {
+							contentFree: {
+								folderId: (folder: string) =>
+									store.folderId(nodePath.resolve(folder)),
+							},
+						}
+					: {}),
 				outgoing: store,
 				chatState: (chatId) => store.sendState(chatId)?.state ?? null,
 				store: {
@@ -336,5 +348,11 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		markMoved: (chatId: string) =>
 			store.setChatMeta(chatId, { movedToCloud: true }),
 	};
-	return { session, journal, history, ...(send ? { send } : {}) };
+	return {
+		session,
+		journal,
+		history,
+		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
+		...(send ? { send } : {}),
+	};
 }

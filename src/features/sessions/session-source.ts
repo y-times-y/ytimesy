@@ -124,18 +124,25 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	variant?: string | undefined;
 	attachments?: readonly IncomingAttachment[] | undefined;
 	serverOnly?: string | undefined;
+	/**
+	 * The first message of a new chat on this computer (local-first phase 3): the
+	 * app makes the chat and keeps its content here; the server gets a metadata
+	 * row with an opaque folder id.
+	 */
+	newChat?: { projectId: string; folder: string } | undefined;
 	viaServer: () => Promise<Server>;
 }) {
-	const { viaServer, serverOnly, ...send } = input;
+	const { viaServer, serverOnly, newChat, ...send } = input;
 	const local = localSource();
 	let declined: string | null = null;
 	if (!local) declined = null;
-	else if (!send.chatId) declined = "no-chat";
+	else if (!send.chatId && !newChat) declined = "no-chat";
 	else if (serverOnly) declined = `page-server-only:${serverOnly}`;
 	else {
 		const answer = await (await local).send({
 			...send,
-			chatId: send.chatId,
+			chatId: send.chatId ?? crypto.randomUUID(),
+			...(newChat ? { newChat } : {}),
 		});
 		if ("view" in answer) return answer.view;
 		declined = answer.declined;

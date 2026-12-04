@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sameRepository } from "#/domain/chat-place-toggle";
+import { neutralChatLabel } from "#/domain/content-home";
 import {
 	type DeviceCapabilities,
 	localPlaceAllowed,
@@ -214,12 +215,16 @@ export async function touchLocalDevice(
 		readonly viaHub?: boolean;
 	},
 ) {
-	const result = await database().query(
+	const result = await database().query<{
+		name: string;
+		old_name: string;
+	}>(
 		`update local_device set last_seen_at=now(),running=$3,
 		 name=coalesce($4,name),platform=coalesce($5,platform),version=coalesce($6,version),
 		 capabilities=coalesce($7::jsonb,capabilities),
 		 public_key=coalesce($8,public_key),hub_connected=$9
-		 where id=$1 and user_id=$2 and revoked_at is null`,
+		 where id=$1 and user_id=$2 and revoked_at is null
+		 returning name,(select l.name from local_device l where l.id=$1) as old_name`,
 		[
 			deviceId,
 			userId,
@@ -232,7 +237,27 @@ export async function touchLocalDevice(
 			input.viaHub === true,
 		],
 	);
+	const renamed = result.rows?.[0];
+	// The neutral label of a chat whose content stays on this computer is its
+	// name (local-first phase 3): a rename refreshes the labels.
+	if (renamed && renamed.name !== renamed.old_name)
+		await relabelDeviceChats(userId, deviceId, renamed.name).catch(() =>
+			console.warn("A computer's chat labels were not refreshed."),
+		);
 	return (result.rowCount ?? 0) > 0;
+}
+
+/** Sets the neutral label ("Chat on <name>") of every chat on this computer whose content stays there. */
+export async function relabelDeviceChats(
+	userId: string,
+	deviceId: string,
+	name: string,
+) {
+	await database().query(
+		`update agent_session set title=$3,updated_at=now()
+		 where user_id=$1 and device_id=$2 and content_home='device' and title <> $3`,
+		[userId, deviceId, neutralChatLabel(name)],
+	);
 }
 
 /**
@@ -559,9 +584,7 @@ export async function moveChatToDevice(input: {
 			"no_device",
 			"That computer is not paired with your account.",
 		);
-	if (
-		!deviceSeenRecently(device.last_seen_at, input.now, device.hub_connected)
-	)
+	if (!deviceSeenRecently(device.last_seen_at, input.now, device.hub_connected))
 		throw new MoveToDeviceRefused(
 			"offline",
 			`${device.name} is offline. Open ytimesy there, or pick another computer.`,

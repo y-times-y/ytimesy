@@ -36,6 +36,14 @@ import {
 import { reserveApiTokens } from "./api-usage-budget";
 import { CODEX_BACKEND } from "./codex-subscription-runtime";
 import { subscriptionFetch } from "./codex-subscription-transport";
+import {
+	finalizeContentFreeTurn,
+	touchContentFreeTurn,
+} from "./content-free-turns";
+import {
+	DEVICE_CONTENT_PORTS,
+	deviceContentPortAnswer,
+} from "#/domain/device-content-ports";
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
@@ -106,6 +114,8 @@ export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"deviceMoveHistory",
 	"deviceMoveCommit",
 ]);
+
+export { DEVICE_CONTENT_PORTS };
 
 export function createTurnBoxEdgeOps(
 	scope: <T>(run: () => Promise<T>) => Promise<T>,
@@ -265,15 +275,21 @@ export function createTurnBoxEdgeOps(
 		renew: (turn) => scope(() => renewApiTurn(turn)),
 		checkpoint: (turn, input) =>
 			scope(() =>
-				checkpointApiTurn(
-					boxWriteTurn(turn, input.items),
-					input.messages,
-					input.items,
-					input.failover,
-					input.messagesFrom,
-				),
+				turn.content_home === "device"
+					? touchContentFreeTurn(turn)
+					: checkpointApiTurn(
+							boxWriteTurn(turn, input.items),
+							input.messages,
+							input.items,
+							input.failover,
+							input.messagesFrom,
+						),
 			),
 		progress: async (turn, items) => {
+			if (turn.content_home === "device") {
+				await scope(() => touchContentFreeTurn(turn));
+				return;
+			}
 			await scope(async () => {
 				await publishApiTurnProgress(boxWriteTurn(turn, items), items);
 			});
@@ -281,6 +297,13 @@ export function createTurnBoxEdgeOps(
 		},
 		finalize: (turn, input) =>
 			scope(async () => {
+				if (turn.content_home === "device") {
+					// State only: no items, messages or report are stored, and the
+					// computer files its own helper reports and starts its own queue.
+					const settled = await finalizeContentFreeTurn(turn, input.state);
+					if (settled) await noteChat(turn, settledHubTurnStatus(settled), []);
+					return settled;
+				}
 				const saved = await finalizeApiTurn(
 					boxWriteTurn(turn, input.items),
 					input.state,
@@ -338,18 +361,20 @@ export function createTurnBoxEdgeOps(
 			}),
 		authorizeModel: (grant) => scope(() => authorizeTurnBoxModel(grant, scope)),
 		port: (turn, op, args) =>
-			// A device has no cloud machine: the ports that act on one are its own.
-			(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
-			(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
-				? Promise.reject(new TurnBoxPortForbidden("machine"))
-				: scope(() =>
-						turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
-							machines: options.machines,
-							...(options.claudePlacement
-								? { claudePlacement: options.claudePlacement }
-								: {}),
-						}),
-					),
+			turn.content_home === "device" && DEVICE_CONTENT_PORTS.has(op)
+				? Promise.resolve(deviceContentPortAnswer(op, args))
+				: // A device has no cloud machine: the ports that act on one are its own.
+					(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
+						(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
+					? Promise.reject(new TurnBoxPortForbidden("machine"))
+					: scope(() =>
+							turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
+								machines: options.machines,
+								...(options.claudePlacement
+									? { claudePlacement: options.claudePlacement }
+									: {}),
+							}),
+						),
 	};
 }
 

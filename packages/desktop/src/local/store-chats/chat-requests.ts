@@ -54,6 +54,11 @@ export type ChatsRequest =
 			readonly variant?: string;
 			readonly clientTurnId: string;
 			readonly messageId?: string;
+			/** The first message of a new chat here (phase 3): its project and folder path. */
+			readonly newChat?: {
+				readonly projectId: string;
+				readonly folder: string;
+			};
 			/** Files attached to the message (they become files on this computer). */
 			readonly attachments?: readonly IncomingAttachment[];
 	  }
@@ -141,6 +146,14 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const variant =
 				typeof raw.variant === "string" ? raw.variant.slice(0, 64) : undefined;
 			if (!text.trim() || text.length > 200_000 || !modelId) return null;
+			let newChat: { projectId: string; folder: string } | undefined;
+			if (raw.newChat !== undefined) {
+				const open = raw.newChat as { projectId?: unknown; folder?: unknown };
+				const projectId = id(open?.projectId, 64);
+				const folder = id(open?.folder, 1024);
+				if (!projectId || !uuid.test(projectId) || !folder) return null;
+				newChat = { projectId, folder };
+			}
 			let attachments: IncomingAttachment[] | undefined;
 			if (raw.attachments !== undefined) {
 				const parsed = incomingAttachments.safeParse(raw.attachments);
@@ -155,6 +168,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				...(variant ? { variant } : {}),
 				clientTurnId,
 				...(messageId ? { messageId } : {}),
+				...(newChat ? { newChat } : {}),
 				...(attachments ? { attachments } : {}),
 			};
 		}
