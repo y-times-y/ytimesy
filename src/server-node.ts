@@ -2,6 +2,8 @@ import cluster from "node:cluster";
 import webEntry from "./server";
 import { Client } from "pg";
 import { processDatabaseConnectionOptions } from "./server/adapters/database";
+import { listenForQueuedTurns } from "./server/adapters/turn-queue-wake";
+import { signalTurnQueued } from "./server/edge/turn-queue-signal";
 import { wakeUserHub } from "./server/adapters/user-hub-wake";
 import { startOrigin } from "./server/node/origin";
 import { startUserHubListener } from "./server/node/user-hub-listener";
@@ -100,17 +102,27 @@ async function startSingle(
 	hubOn: boolean,
 ) {
 	const origin = await startOrigin({ env, webFetch: webFetch() });
+	// A box's waiting claim answers the moment a turn is queued (a Postgres
+	// notification from the api_turn insert) instead of at its next 2 s look.
+	// One more session connection, only where boxes run and one process serves.
+	const stopClaimWake =
+		env.YTIMESY_BOX_TURN_USERS?.trim() && env.DATABASE_URL
+			? listenForQueuedTurns(signalTurnQueued)
+			: null;
 	// A tab's hub socket hears a turn's change at once (a Postgres notification
 	// wakes it) instead of at its next 3 s poll. Only where the hub is on.
-	if (!hubOn) return origin;
-	const listener = startUserHubListener({
-		connect: () => new Client(processDatabaseConnectionOptions()),
-		onWake: wakeUserHub,
-	});
+	const listener = hubOn
+		? startUserHubListener({
+				connect: () => new Client(processDatabaseConnectionOptions()),
+				onWake: wakeUserHub,
+			})
+		: null;
+	if (!listener && !stopClaimWake) return origin;
 	return {
 		...origin,
 		async close() {
-			await listener.stop();
+			await listener?.stop();
+			await stopClaimWake?.();
 			await origin.close();
 		},
 	};
