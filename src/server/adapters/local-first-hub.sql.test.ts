@@ -464,6 +464,51 @@ describe("a computer that is off shows nothing (behind the flag)", () => {
 	});
 });
 
+describe("a browser is told a chat lives on a computer", () => {
+	it("only for a browser or phone, only with the flag, only for a chat whose content is on the computer", async () => {
+		await db.query(
+			"update agent_session set content_home='device' where id=$1",
+			[chat],
+		);
+		const cloud = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,project_id) values($1,'alice','p1')",
+			[cloud],
+		);
+		const before = process.env.YTIMESY_LOCAL_FIRST;
+		process.env.YTIMESY_LOCAL_FIRST = "*";
+		try {
+			await withCallerDevice(null, async () => {
+				expect(
+					await visibility.chatLivesOnComputerForBrowser("alice", chat),
+				).toBe(true);
+				expect(
+					await visibility.chatLivesOnComputerForBrowser("alice", cloud),
+				).toBe(false);
+				// Another user's chat is not theirs to learn about.
+				expect(
+					await visibility.chatLivesOnComputerForBrowser("alice", bobsChat),
+				).toBe(false);
+			});
+			// The desktop app reads its own copy: not told.
+			await withCallerDevice(device, async () => {
+				expect(
+					await visibility.chatLivesOnComputerForBrowser("alice", chat),
+				).toBe(false);
+			});
+			delete process.env.YTIMESY_LOCAL_FIRST;
+			await withCallerDevice(null, async () => {
+				expect(
+					await visibility.chatLivesOnComputerForBrowser("alice", chat),
+				).toBe(false);
+			});
+		} finally {
+			if (before === undefined) delete process.env.YTIMESY_LOCAL_FIRST;
+			else process.env.YTIMESY_LOCAL_FIRST = before;
+		}
+	});
+});
+
 describe("the web and phone list of a computer's chats (local-first phase 3)", () => {
 	const label = async (id: string) =>
 		(

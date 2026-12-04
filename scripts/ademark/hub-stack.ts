@@ -23,6 +23,7 @@ import {
 	type HubHarness,
 	startHubHarness,
 } from "../../src/server/edge/device-hub/test-harness";
+import { fakeEdge } from "../../src/server/edge/turn-box-fake-edge";
 
 const HUB_PATHS = new Set([
 	DEVICE_HUB_CONNECT_PATH,
@@ -41,11 +42,23 @@ export type HubStack = {
 	webUrl: string;
 	/** Every request that reached the stand-in (not the hub), in order. */
 	calls: EdgeCall[];
+	/**
+	 * With `turns`: the real device API routes over an in-memory turn table
+	 * (the test double the runner tests use), signing with the hub's keys, so a
+	 * computer's own turn registers, runs and finishes against this stack.
+	 */
+	fake?: Awaited<ReturnType<typeof fakeEdge>>;
 	stop(): Promise<void>;
 };
 
 export async function startHubStack(
-	input: { edgePort: number; webPort: number; fast?: boolean } = {
+	input: {
+		edgePort: number;
+		webPort: number;
+		fast?: boolean;
+		/** The one computer the device API knows (the proof's own). */
+		turns?: { deviceId: string };
+	} = {
 		edgePort: 8761,
 		webPort: 8762,
 	},
@@ -53,6 +66,84 @@ export async function startHubStack(
 	const harness = await startHubHarness({ fast: input.fast ?? false });
 	const hub = new URL(harness.url);
 	const calls: EdgeCall[] = [];
+	const fake = input.turns
+		? await fakeEdge({
+				keys: harness.keys,
+				deviceId: input.turns.deviceId,
+				deviceUsers: "*",
+			})
+		: undefined;
+	// The identities the harness signs carry the real clock.
+	if (fake) {
+		(fake.deps as { now: () => number }).now = () => Date.now();
+		// The reads a computer's turn makes of the server, answered as a plain
+		// account would (src/server/jobs/device-turn-e2e.test.ts has the same list).
+		let folderId: string | null = null;
+		const ports = fake.state.ports as Record<string, unknown>;
+		const owner = () => ({
+			id: fake.row.session_id,
+			userId: fake.row.user_id,
+			projectId: "p1",
+			workspaceId: "w1",
+			harness: "api",
+			providerRef: null,
+			parentSessionId: null,
+			title: "Chat on this computer",
+			briefing: null,
+			items: [],
+			listedModelId: null,
+			turnStatus: "running",
+			status: "ready",
+			taskPrompt: null,
+			taskState: null,
+			taskPlacement: null,
+			taskAccess: null,
+			taskSummary: null,
+			taskReviewState: null,
+			taskBranch: null,
+			createdAt: "",
+			updatedAt: "",
+		});
+		const answers: Record<string, () => unknown> = {
+			importedSessions: () => [],
+			lifecycleContinuations: () => [],
+			pluginSkillIndex: () => [],
+			isDevEvalUser: () => false,
+			peerInboxRead: () => [],
+			coordinateTurn: () => true,
+			projectSecretNames: () => ({ names: [] }),
+			sessionMetadata: owner,
+			devicePlacement: () => ({ folder: folderId }),
+			canvasRevision: () => 2,
+			deviceProjectSecrets: () => ({ secrets: [], names: [] }),
+			deviceMarkPushRequested: () => true,
+			sessionAncestors: () => [],
+			projectYMode: () => null,
+			conversationPointCodeRef: () => null,
+			verificationBaseline: () => null,
+			preparedCheckoutDirectory: () => null,
+			projectDerivedValue: () => null,
+			sessionDerivedValue: () => null,
+			pluginSkillBody: () => null,
+			harnessVariant: () => null,
+			savePreparedCheckoutDirectory: () => null,
+			saveSessionDerivedValue: () => null,
+			archiveContext: () => null,
+			releaseHeldTaskEvents: () => null,
+			analytics: () => null,
+			userHubNote: () => null,
+			crewWaiting: () => null,
+			memory: () => null,
+		};
+		for (const [op, answer] of Object.entries(answers))
+			ports[op] = async () => {
+				const last = fake.state.started.at(-1) as
+					| { newChat?: { folderId?: string } }
+					| undefined;
+				folderId = last?.newChat?.folderId ?? folderId;
+				return answer();
+			};
+	}
 
 	const edge = http.createServer((request, response) => {
 		const path = new URL(request.url ?? "/", "http://x").pathname;
@@ -78,6 +169,31 @@ export async function startHubStack(
 			return;
 		}
 		calls.push({ at: performance.now(), method: request.method ?? "", path });
+		if (fake) {
+			const chunks: Buffer[] = [];
+			request.on("data", (chunk) => chunks.push(chunk as Buffer));
+			request.on("end", async () => {
+				const headers = new Headers();
+				for (const [name, value] of Object.entries(request.headers))
+					if (typeof value === "string") headers.set(name, value);
+				const method = request.method ?? "GET";
+				const answer = await fake.fetchEdge(
+					new Request(`http://edge${request.url}`, {
+						method,
+						headers,
+						...(method === "GET" || method === "HEAD"
+							? {}
+							: { body: Buffer.concat(chunks) }),
+					}),
+				);
+				response.writeHead(
+					answer.status,
+					Object.fromEntries(answer.headers.entries()),
+				);
+				response.end(Buffer.from(await answer.arrayBuffer()));
+			});
+			return;
+		}
 		request.resume();
 		request.on("end", () => {
 			if (path === "/box/v1/device/claim") {
@@ -124,6 +240,7 @@ export async function startHubStack(
 		edgeUrl: `http://127.0.0.1:${input.edgePort}`,
 		webUrl: `http://127.0.0.1:${input.webPort}`,
 		calls,
+		...(fake ? { fake } : {}),
 		async stop() {
 			edge.closeAllConnections();
 			web.closeAllConnections();

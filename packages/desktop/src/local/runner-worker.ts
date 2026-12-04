@@ -10,6 +10,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
+import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
 	ReadLogEntry,
@@ -246,6 +247,9 @@ function localRevision<Event extends { readonly sessionId: string }>(
 	}
 }
 
+/** Starts what the sealed inbox holds (set once the runner exists; the hook below runs after it). */
+let drainInbox: () => void = () => undefined;
+
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
 	edgeUrl: data.edgeUrl,
@@ -299,6 +303,7 @@ const runner = startDeviceRunner({
 								inbox: storeInboxHook(
 									local.store,
 									() => data.sealingKeys ?? [],
+									() => drainInbox(),
 								),
 							}
 						: {}),
@@ -317,6 +322,43 @@ const runner = startDeviceRunner({
 			state,
 		} satisfies RunnerWorkerMessage),
 });
+
+// A message another of the person's devices sent (stored in the inbox, sealed
+// under the store's key) becomes a started turn through the same queue and
+// local start as a send from this app's window (device-inbox-turns.ts).
+if (local && runner.startLocal) {
+	const startLocal = runner.startLocal;
+	const inboxTurns = createInboxTurns({
+		list: () => local.store.inboxMessages(),
+		remove: (messageId) => local.store.removeInboxMessage(messageId),
+		holds: (chatId, messageId) =>
+			local.store.positionOfItem(chatId, messageId) !== null ||
+			local.store
+				.queueList(chatId)
+				.some((queued) => queued.messageId === messageId),
+		submit: (request) => startLocal(request),
+		refused: ({ chatId, reason }) => {
+			console.log(JSON.stringify({ ytimesy: "local-inbox-refused", reason }));
+			parentPort?.postMessage({
+				type: "turn-progress",
+				event: {
+					sessionId: chatId,
+					turnId: crypto.randomUUID(),
+					items: [],
+					settled: "failed",
+					refused: {
+						code: "refused",
+						message: "A message from another device could not start here.",
+					},
+				},
+			} satisfies RunnerWorkerMessage);
+		},
+	});
+	drainInbox = () => void inboxTurns.drain().catch(() => undefined);
+	// A restart's leftovers start now; the interval is the safety net behind the store hook.
+	drainInbox();
+	setInterval(() => drainInbox(), 2_000).unref();
+}
 
 parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "wake") runner.wake();

@@ -1,0 +1,301 @@
+import { describe, expect, it } from "vitest";
+import { INBOX_TTL_MS } from "#/domain/device-hub-protocol";
+import { sendReplyOutcome } from "#/domain/harness-access";
+import {
+	createWebLiveSource,
+	SEALED_MESSAGE_TTL_MS,
+	WebLiveRefused,
+} from "./web-live-source";
+
+/**
+ * A browser or phone reading and writing a chat that lives on a computer
+ * (web-live-source.ts), over a fake of the Worker's two endpoints.
+ */
+const CHAT = "22222222-2222-4222-8222-222222222222";
+const ROUTE = "local/anthropic/claude-x";
+
+const lines = (...parts: object[]) =>
+	new Response(parts.map((part) => `${JSON.stringify(part)}\n`).join(""), {
+		headers: { "content-type": "application/x-ndjson" },
+	});
+const failure = (error: string, status: number, extra: object = {}) =>
+	Response.json({ error, ...extra }, { status });
+
+type Computer = {
+	items: { position: number; rev: number; item: unknown }[];
+	state: string;
+	online: boolean;
+	starts: boolean;
+};
+
+function world(initial: Partial<Computer> = {}) {
+	const computer: Computer = {
+		items: [],
+		state: "idle",
+		online: true,
+		starts: true,
+		...initial,
+	};
+	const sent: { messageId: string; payload: Record<string, unknown> }[] = [];
+	const reads: { op: string; args: unknown }[] = [];
+	const notices: string[] = [];
+	const fakeFetch = (async (url: string, init: RequestInit) => {
+		const body = JSON.parse(String(init.body));
+		if (url.endsWith("/read")) {
+			reads.push({ op: body.op, args: body.args });
+			if (!computer.online) return failure("computer-off", 404);
+			if (body.op === "page")
+				return lines(
+					{
+						t: "result",
+						data: {
+							items: computer.items,
+							hasOlderItems: false,
+							itemsRev: computer.items.length,
+							state: computer.state,
+						},
+					},
+					{ t: "end" },
+				);
+			if (body.op === "detail") {
+				const found = computer.items.find(
+					(row) => (row.item as { id: string }).id === body.args.itemId,
+				);
+				return found
+					? lines({ t: "result", data: found }, { t: "end" })
+					: lines({ t: "error", code: "not-found" });
+			}
+		}
+		if (url.endsWith("/send")) {
+			if (!computer.starts) return failure("starts-off", 403);
+			sent.push({ messageId: body.messageId, payload: body.payload });
+			return Response.json(
+				{ status: "queued", ...(computer.online ? {} : { offline: true }) },
+				{ status: 202 },
+			);
+		}
+		return failure("unavailable", 503);
+	}) as typeof fetch;
+	let clock = 1_000;
+	const server = {
+		delta: async () => {
+			throw new Error("the server is not asked for a computer's content");
+		},
+		session: async () => {
+			throw new Error("the server is not asked for a computer's content");
+		},
+		older: async () => ({ items: [], hasOlderItems: false, found: false }),
+		detail: async () => null,
+		queued: async () => [],
+	};
+	const live = createWebLiveSource({
+		server: server as never,
+		options: {
+			fetch: fakeFetch,
+			now: () => clock,
+			notify: (event) => notices.push(event),
+		},
+	});
+	live.live.note(CHAT, {
+		agentSessionId: CHAT,
+		connection: { status: "connected" },
+		models: [],
+		listedModelId: ROUTE,
+		canSend: true,
+		snapshotAvailable: false,
+		workspaceId: null,
+		blockedListedModelIds: [],
+	});
+	return {
+		...live,
+		computer,
+		sent,
+		reads,
+		notices,
+		advance: (ms: number) => {
+			clock += ms;
+		},
+	};
+}
+
+const user = (id: string, text: string) => ({
+	position: 0,
+	rev: 1,
+	item: { kind: "userMessage", id, text },
+});
+const agent = (id: string, text: string, position: number) => ({
+	position,
+	rev: position + 1,
+	item: { kind: "agentMessage", id, text, phase: "final_answer" },
+});
+
+describe("reading a computer's chat live", () => {
+	it("shows the computer's page in the server's view shape, with the display fields the server gave", async () => {
+		const w = world({
+			items: [user("u1", "question"), agent("a1", "answer", 1)],
+		});
+		const view = await w.source.session({ sessionId: CHAT });
+		expect(view.items.map((item) => item.id)).toEqual(["u1", "a1"]);
+		expect(view.turnStatus).toBe("completed");
+		expect(view.connection).toEqual({ status: "connected" });
+		expect(view.canSend).toBe(true);
+	});
+
+	it("reads the whole page again for a delta, and shows a running turn as it is", async () => {
+		const w = world({ items: [user("u1", "q")], state: "running" });
+		const first = await w.source.delta({ sessionId: CHAT });
+		expect(first.mode).toBe("full");
+		w.computer.items.push(agent("a1", "partial", 1));
+		const next = await w.source.delta({
+			sessionId: CHAT,
+			since: (first as { token: { rev: number; count: number } })
+				.token as never,
+		});
+		expect(next.mode).toBe("full");
+		expect(
+			(next as unknown as { view: { turnStatus: string; items: unknown[] } })
+				.view,
+		).toMatchObject({ turnStatus: "running" });
+		expect(
+			(next as unknown as { view: { items: unknown[] } }).view.items.length,
+		).toBe(2);
+	});
+
+	it("fails closed while the computer is off: no cached content is shown", async () => {
+		const w = world({ items: [user("u1", "q")] });
+		await w.source.session({ sessionId: CHAT });
+		w.computer.online = false;
+		await expect(w.live.bridge.page({ chatId: CHAT })).rejects.toMatchObject({
+			code: "computer-off",
+			message: "Your computer is off. Turn it on to read this chat.",
+		});
+	});
+
+	it("reads an item whole", async () => {
+		const w = world({ items: [user("u1", "q")] });
+		expect(await w.source.detail({ sessionId: CHAT, itemId: "u1" })).toContain(
+			'"id":"u1"',
+		);
+		expect(await w.source.detail({ sessionId: CHAT, itemId: "nope" })).toBe(
+			null,
+		);
+	});
+});
+
+describe("sending to a computer's chat", () => {
+	const send = (w: ReturnType<typeof world>, id = "msg-0001", text = "hello") =>
+		w.source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text,
+			modelId: ROUTE,
+			messageId: id,
+		});
+
+	it("seals the message with its route, shows it waiting, and the page counts it as sent", async () => {
+		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
+		await w.source.session({ sessionId: CHAT });
+		const answer = await send(w);
+		expect(w.sent).toEqual([
+			{
+				messageId: "msg-0001",
+				payload: { v: 1, text: "hello", modelId: ROUTE },
+			},
+		]);
+		expect("view" in answer).toBe(true);
+		const view = (
+			answer as unknown as {
+				view: { items: { id: string; queued?: boolean }[] };
+			}
+		).view;
+		expect(view.items.at(-1)).toMatchObject({ id: "msg-0001", queued: true });
+		expect(sendReplyOutcome(view as never, "msg-0001")).toEqual({
+			kind: "sent",
+		});
+	});
+
+	it("keeps the order of several sends and drops each once the computer's copy holds it", async () => {
+		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
+		await w.source.session({ sessionId: CHAT });
+		await send(w, "msg-0001", "first");
+		await send(w, "msg-0002", "second");
+		let view = await w.source.session({ sessionId: CHAT });
+		expect(view.items.slice(-2).map((item) => item.id)).toEqual([
+			"msg-0001",
+			"msg-0002",
+		]);
+		// The computer started the first.
+		w.computer.items.push({
+			position: 2,
+			rev: 3,
+			item: { kind: "userMessage", id: "msg-0001", text: "first" },
+		});
+		view = await w.source.session({ sessionId: CHAT });
+		expect(
+			view.items
+				.slice(-2)
+				.map((item) => [item.id, (item as { queued?: boolean }).queued]),
+		).toEqual([
+			["msg-0001", undefined],
+			["msg-0002", true],
+		]);
+	});
+
+	it("when the computer is off the message waits, the page says so once, and the chat stays shown", async () => {
+		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
+		await w.source.session({ sessionId: CHAT });
+		w.computer.online = false;
+		const answer = await send(w);
+		expect(w.notices).toEqual(["offline"]);
+		const view = (
+			answer as unknown as {
+				view: { items: { id: string; queued?: boolean }[] };
+			}
+		).view;
+		expect(view.items.map((item) => item.id)).toEqual(["u1", "a1", "msg-0001"]);
+		expect(view.items.at(-1)?.queued).toBe(true);
+	});
+
+	it("forgets a message the computer never took after the 10 minutes the server keeps it", async () => {
+		const w = world({ items: [user("u1", "q")] });
+		await w.source.session({ sessionId: CHAT });
+		await send(w);
+		w.advance(10 * 60_000 + 1);
+		const view = await w.source.session({ sessionId: CHAT });
+		expect(view.items.map((item) => item.id)).toEqual(["u1"]);
+	});
+
+	it("shows the plain refusal when the computer takes no messages from other devices", async () => {
+		const w = world({ items: [user("u1", "q")], starts: false });
+		await w.source.session({ sessionId: CHAT });
+		const answer = await send(w);
+		expect(answer).toEqual({
+			refused: "Messages from other devices are off on this computer.",
+		});
+		expect(w.sent).toEqual([]);
+	});
+
+	it("a refusal is an error the page shows as it is", () => {
+		const refusal = new WebLiveRefused("busy");
+		expect(refusal.message).toBe("Too many messages are waiting.");
+		expect("refusal" in refusal).toBe(true);
+	});
+
+	it("does not take a send that is not on a computer route", async () => {
+		const w = world({ items: [user("u1", "q")] });
+		await w.source.session({ sessionId: CHAT });
+		const answer = await w.source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "x",
+			modelId: "gpt-6.1-sol",
+			messageId: "msg-0009",
+		});
+		expect(answer).toEqual({ declined: "not-a-local-route" });
+		expect(w.sent).toEqual([]);
+	});
+});
+
+it("keeps a sent message as long as the server keeps it", () => {
+	expect(SEALED_MESSAGE_TTL_MS).toBe(INBOX_TTL_MS);
+});

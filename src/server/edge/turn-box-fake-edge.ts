@@ -54,11 +54,16 @@ export async function fakeEdge(
 		revoked?: boolean;
 		/** YTIMESY_LOCAL_DEVICES (none by default). */
 		deviceUsers?: string;
+		/** Keys to sign and verify with (a stack that shares them with another edge). */
+		keys?: Awaited<ReturnType<typeof generateTurnBoxKeyPair>>;
+		/** The one computer this edge knows (default FAKE_DEVICE). */
+		deviceId?: string;
 		bundle?: TurnBoxEdgeDeps["bundle"];
 		enroll?: TurnBoxEdgeDeps["enroll"];
 	} = {},
 ) {
-	const keys = await generateTurnBoxKeyPair();
+	const keys = options.keys ?? (await generateTurnBoxKeyPair());
+	const ownDevice = options.deviceId ?? FAKE_DEVICE;
 	const row: FakeRow = {
 		...FAKE_TURN,
 		connection_id: "conn-1",
@@ -119,7 +124,7 @@ export async function fakeEdge(
 		deviceActive: async (userId, deviceId) =>
 			!state.deviceRevoked &&
 			userId === FAKE_TURN.user_id &&
-			deviceId === FAKE_DEVICE,
+			deviceId === ownDevice,
 		registerDevice: async (userId, deviceId, input) => {
 			calls.push("device-register");
 			if (await ops.deviceActive(userId, deviceId)) {
@@ -331,7 +336,7 @@ export async function fakeEdge(
 	);
 	const deviceIdentity = await issueDeviceIdentity(
 		keys.privateKey,
-		{ userId: FAKE_TURN.user_id, deviceId: FAKE_DEVICE },
+		{ userId: FAKE_TURN.user_id, deviceId: ownDevice },
 		state.now,
 	);
 	/** A fetch against the real routes, as a box would call the edge. */

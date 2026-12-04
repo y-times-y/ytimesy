@@ -1,0 +1,375 @@
+import type {
+	LocalChatSendAnswer,
+	LocalChatsReadBridge,
+} from "#/domain/desktop-bridge";
+import type {
+	LocalChatListEntry,
+	LocalChatPage,
+	LocalViewFields,
+	LocalViewNote,
+} from "#/domain/local-chat-reads";
+import type { SessionReadToken } from "#/domain/session-delta";
+import type {
+	SessionItem,
+	SessionTurnStatus,
+	UserMessageItem,
+} from "#/domain/session-item";
+import {
+	createLocalSessionSource,
+	type ServerReads,
+} from "./local-session-source";
+
+/**
+ * How a browser or phone reads and writes a chat that lives on a computer
+ * (docs/design/local-first-chats.md 3.5 and 3.6), loaded only for such a chat
+ * (session-source.ts). It is the desktop's data source
+ * (local-session-source.ts) over a bridge made of two endpoints of the web
+ * Worker, so the page's data layer is the same:
+ *
+ * - reads go to `/api/local-live/read` (signed, relayed through the hub to the
+ *   computer, which asks the person the first time this browser reads);
+ * - a send goes to `/api/local-live/send`: sealed to the computer's key, kept
+ *   by the server for 10 minutes at most, started by the computer as a turn.
+ *   Until the computer's own copy of the chat holds the message, the page
+ *   shows it as waiting.
+ *
+ * Nothing is kept beyond this page's memory: a closed tab forgets the chat.
+ */
+
+/**
+ * How long the server keeps a sealed message (SEALED_MESSAGE_TTL_MS in
+ * domain/device-hub-protocol.ts, not imported: that module carries the hub's
+ * schemas, which this lazy chunk does not need; a test keeps them equal).
+ */
+export const SEALED_MESSAGE_TTL_MS = 10 * 60_000;
+
+/** The relayed read's lines (newline-delimited JSON; it always ends with an end or error line). */
+type ReadLine = { t: string; data?: unknown; code?: string };
+async function* readLines(body: ReadableStream<Uint8Array>) {
+	const decoder = new TextDecoder();
+	const reader = body.getReader();
+	let buffered = "";
+	for (;;) {
+		const { done, value } = await reader.read().catch(() => ({
+			done: true as const,
+			value: undefined,
+		}));
+		if (value) buffered += decoder.decode(value, { stream: true });
+		for (
+			let at = buffered.indexOf("\n");
+			at >= 0;
+			at = buffered.indexOf("\n")
+		) {
+			const line = buffered.slice(0, at);
+			buffered = buffered.slice(at + 1);
+			if (!line) continue;
+			const parsed = JSON.parse(line) as ReadLine;
+			yield parsed;
+			if (parsed.t === "end" || parsed.t === "error") return;
+		}
+		if (done) return;
+	}
+}
+
+export const LIVE_READ_URL = "/api/local-live/read";
+export const LIVE_SEND_URL = "/api/local-live/send";
+
+/** Short lines for the page. The longer reason is a tooltip or nothing. */
+export const WEB_LIVE_MESSAGES: Record<string, string> = {
+	"computer-off": "Your computer is off. Turn it on to read this chat.",
+	"computer-gone": "This computer is no longer paired.",
+	"starts-off": "Messages from other devices are off on this computer.",
+	"no-key": "This computer is not ready yet.",
+	busy: "Too many messages are waiting.",
+	"rate-limited": "Too many requests. Try again in a moment.",
+	"bad-request": "That message could not be sent.",
+	unavailable: "Chats on your computer are not available yet.",
+};
+
+/** A refusal with a message the page shows as it is. */
+export class WebLiveRefused extends Error {
+	readonly refusal = true;
+	constructor(
+		readonly code: string,
+		message?: string,
+	) {
+		super(message ?? WEB_LIVE_MESSAGES[code] ?? "It did not work. Try again.");
+	}
+}
+
+type Pending = {
+	readonly id: string;
+	readonly text: string;
+	readonly at: number;
+};
+
+type PageData = {
+	items?: { position: number; rev: number; item: unknown }[];
+	hasOlderItems?: boolean;
+	itemsRev?: number;
+	state?: string;
+	restart?: boolean;
+};
+
+export type WebLiveOptions = {
+	readonly fetch?: typeof fetch;
+	readonly now?: () => number;
+	/** The computer was off when a message was sent: it waits sealed. */
+	readonly notify?: (event: "offline") => void;
+};
+
+function turnStatusOf(
+	state: string | undefined,
+	items: number,
+): SessionTurnStatus {
+	if (state === "running" || state === "interrupted") return "running";
+	if (state === "failed") return "failed";
+	return items > 0 ? "completed" : "idle";
+}
+
+export function createWebLiveBridge(options: WebLiveOptions = {}) {
+	const fetcher = options.fetch ?? ((...args) => fetch(...args));
+	const now = options.now ?? Date.now;
+	/** Chats of a computer this page has been told about, with the display fields of the server's last read. */
+	const known = new Map<string, { fields: LocalViewFields | null }>();
+	/** Messages sent and not yet in the computer's copy of the chat, oldest first. */
+	const pending = new Map<string, Pending[]>();
+	/** The last page read of each chat (this page's memory only), shown while a sent message waits for an off computer. */
+	const lastPage = new Map<string, Extract<LocalChatPage, { local: true }>>();
+
+	async function read(
+		chatId: string,
+		op: string,
+		args: object,
+	): Promise<unknown> {
+		const response = await fetcher(LIVE_READ_URL, {
+			method: "POST",
+			credentials: "same-origin",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: chatId, op, args }),
+		});
+		if (response.status !== 200 || !response.body) {
+			const body = (await response.json().catch(() => ({}))) as {
+				error?: string;
+			};
+			await response.body?.cancel().catch(() => undefined);
+			throw new WebLiveRefused(body.error ?? "unavailable");
+		}
+		let data: unknown;
+		for await (const line of readLines(
+			response.body,
+		) as AsyncIterable<ReadLine>) {
+			if (line.t === "result") data = line.data;
+			if (line.t === "error")
+				throw new WebLiveRefused(
+					(line as { code?: string }).code ?? "unavailable",
+				);
+		}
+		return data;
+	}
+
+	function settle(chatId: string, held: ReadonlySet<string>) {
+		const waiting = pending.get(chatId);
+		if (!waiting) return;
+		const left = waiting.filter(
+			(entry) =>
+				!held.has(entry.id) && now() - entry.at < SEALED_MESSAGE_TTL_MS,
+		);
+		if (left.length) pending.set(chatId, left);
+		else pending.delete(chatId);
+	}
+
+	const bridge: LocalChatsReadBridge = {
+		async list() {
+			const chats: LocalChatListEntry[] = [...known.keys()].map((id) => ({
+				id,
+				title: null,
+				state: "idle",
+				updatedAt: now(),
+				itemsRev: 0,
+				complete: true,
+			}));
+			return { available: true as const, chats };
+		},
+		async page(input) {
+			let data: PageData | undefined;
+			try {
+				data = (await read(input.chatId, "page", {
+					...(input.turns ? { turns: input.turns } : {}),
+					...(input.beforeId ? { beforeId: input.beforeId } : {}),
+				})) as PageData | undefined;
+			} catch (error) {
+				// A computer that went off after a send: the page as it was, with the
+				// message shown waiting. Anything else is the caller's to handle.
+				const shown = lastPage.get(input.chatId);
+				if (
+					shown &&
+					pending.has(input.chatId) &&
+					error instanceof WebLiveRefused &&
+					error.code === "computer-off"
+				)
+					return shown;
+				if (error instanceof WebLiveRefused && error.code === "not-local")
+					known.delete(input.chatId);
+				throw error;
+			}
+			const rows = data?.items ?? [];
+			const fields = known.get(input.chatId)?.fields ?? null;
+			const token: SessionReadToken = {
+				rev: data?.itemsRev ?? 0,
+				count: rows.reduce((top, row) => Math.max(top, row.position + 1), 0),
+			};
+			const page: Extract<LocalChatPage, { local: true }> = {
+				local: true,
+				chatId: input.chatId,
+				// The computer cut the items as a page carries them (page-item-diet.ts).
+				items: data?.restart ? [] : rows.map((row) => row.item as SessionItem),
+				hasOlderItems: data?.hasOlderItems === true,
+				pageFound: !data?.restart,
+				token,
+				turnStatus: turnStatusOf(data?.state, rows.length),
+				fields,
+			};
+			if (!input.beforeId) {
+				settle(
+					input.chatId,
+					new Set(page.items.map((item) => String(item.id))),
+				);
+				lastPage.set(input.chatId, page);
+			}
+			return page;
+		},
+		async since(input) {
+			// A delta is not told over this road: the page reads the chat again.
+			return {
+				local: true as const,
+				token: { rev: input.rev, count: input.count },
+				turnStatus: "running" as const,
+				change: undefined,
+				fields: null,
+			};
+		},
+		async detail(input) {
+			try {
+				const found = (await read(input.chatId, "detail", {
+					itemId: input.itemId,
+				})) as { item?: unknown } | undefined;
+				return {
+					local: true as const,
+					json: found?.item === undefined ? null : JSON.stringify(found.item),
+				};
+			} catch (error) {
+				if (error instanceof WebLiveRefused && error.code === "not-found")
+					return { local: true as const, json: null };
+				throw error;
+			}
+		},
+		async blob() {
+			return null;
+		},
+		async rememberView(note: LocalViewNote) {
+			const held = known.get(note.chatId);
+			if (held && note.fields) held.fields = { ...held.fields, ...note.fields };
+		},
+		async queued(input) {
+			const waiting = pending.get(input.chatId) ?? [];
+			return waiting.map(
+				(entry) =>
+					({
+						kind: "userMessage",
+						id: entry.id,
+						text: entry.text.trim(),
+					}) as UserMessageItem,
+			);
+		},
+		async send(input): Promise<LocalChatSendAnswer> {
+			const response = await fetcher(LIVE_SEND_URL, {
+				method: "POST",
+				credentials: "same-origin",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					sessionId: input.chatId,
+					messageId: input.messageId,
+					payload: {
+						v: 1,
+						text: input.text,
+						modelId: input.modelId,
+						...(input.variant ? { variant: input.variant } : {}),
+					},
+				}),
+			});
+			const body = (await response.json().catch(() => ({}))) as {
+				error?: string;
+				offline?: boolean;
+			};
+			if (response.status !== 200 && response.status !== 202)
+				throw new WebLiveRefused(body.error ?? "unavailable");
+			const id = input.messageId ?? crypto.randomUUID();
+			const waiting = pending.get(input.chatId) ?? [];
+			if (!waiting.some((entry) => entry.id === id))
+				pending.set(input.chatId, [
+					...waiting,
+					{ id, text: input.text, at: now() },
+				]);
+			if (body.offline) options.notify?.("offline");
+			return {
+				started: false,
+				queued: true,
+				position: pending.get(input.chatId)?.length ?? 1,
+			};
+		},
+	};
+
+	return {
+		bridge,
+		/** The page learned from the server that this chat lives on a computer, with the view it read. */
+		note(chatId: string, view: Record<string, unknown>) {
+			const fields: Record<string, unknown> = {};
+			for (const key of [
+				"snapshotAvailable",
+				"connection",
+				"models",
+				"blockedListedModelIds",
+				"canSend",
+				"sendBlockers",
+				"workspaceId",
+				"listedModelId",
+				"usage",
+			])
+				if (view[key] !== undefined) fields[key] = view[key];
+			known.set(chatId, { fields });
+		},
+		has: (chatId: string) => known.has(chatId),
+	};
+}
+
+/** The browser's source for chats on a computer: the desktop source over the live endpoints. */
+export function createWebLiveSource(input: {
+	readonly server: ServerReads;
+	readonly options?: WebLiveOptions;
+}) {
+	const live = createWebLiveBridge({
+		...input.options,
+		notify:
+			input.options?.notify ??
+			(() =>
+				void import("sonner").then(({ toast }) =>
+					toast("This computer is offline", {
+						description: "Your message waits up to 10 minutes.",
+					}),
+				)),
+	});
+	return {
+		live,
+		source: createLocalSessionSource({
+			bridge: live.bridge,
+			server: input.server,
+		}),
+	};
+}
+
+/** What the page uses: the source, with `note` (the page learned the chat lives on a computer). */
+export function createWebLive(server: ServerReads) {
+	const { source, live } = createWebLiveSource({ server });
+	return Object.assign(source, { note: live.note });
+}

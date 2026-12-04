@@ -127,8 +127,17 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 					messages: result.messages,
 					messagesFrom: inner.messagesFrom,
 				};
-				if (!received) store.receiveTurn({ ...input, epoch });
-				else store.checkpoint(input);
+				if (!received) {
+					store.receiveTurn({ ...input, epoch });
+					// What the chat runs on outlives this launch: a message another device
+					// sends after a restart continues it (a send needs the same route).
+					store.setChatMeta(chatId, {
+						route: {
+							modelId: inner.turn.model_id,
+							revision: inner.turn.connection_revision,
+						},
+					});
+				} else store.checkpoint(input);
 			});
 			if (wrote) {
 				received = true;
@@ -311,7 +320,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 	const send: LocalTurnHooks["send"] = options.userId
 		? {
 				userId: options.userId,
-				lastRoute: (chatId) => routes.get(chatId),
+				lastRoute: (chatId) =>
+					routes.get(chatId) ?? store.chatInfo(chatId)?.meta?.route,
 				portCache,
 				...(options.contentFree
 					? {

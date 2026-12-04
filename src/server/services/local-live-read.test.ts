@@ -232,12 +232,14 @@ describe("sealed sends", () => {
 			return true;
 		},
 	});
-	const send = (
-		payload: unknown = { text: "hello" },
-		message = "message-0001",
-	) =>
+	const message = (text: string) => ({
+		v: 1,
+		text,
+		modelId: "local:anthropic:claude-x",
+	});
+	const send = (payload: unknown = message("hello"), id = "message-0001") =>
 		sendToLocalChat(
-			{ userId: USER, sessionId: CHAT, messageId: message, payload },
+			{ userId: USER, sessionId: CHAT, messageId: id, payload },
 			sendDeps(),
 		);
 	beforeEach(() => {
@@ -247,9 +249,7 @@ describe("sealed sends", () => {
 		full = false;
 	});
 
-	it("needs an online computer that published a key and allows starts, and has a size limit", async () => {
-		world.device = { remoteReads: true, online: false, publicKey: null };
-		expect((await send()).status).toBe(409);
+	it("needs a computer that published a key and allows starts, and takes only a message", async () => {
 		world.device = { remoteReads: true, online: true, publicKey: null };
 		const noKey = await send();
 		expect(noKey.status).toBe(409);
@@ -261,10 +261,16 @@ describe("sealed sends", () => {
 			publicKey: key.publicKey,
 		};
 		starts = false;
-		expect((await send()).status).toBe(403);
+		const refused = await send();
+		expect(refused.status).toBe(403);
+		expect((await refused.json()).message).toBe(
+			"Messages from other devices are off on this computer.",
+		);
 		starts = true;
-		expect((await send({ text: "x".repeat(300_000) })).status).toBe(413);
-		expect((await send({ x: 1 }, "x")).status).toBe(400);
+		expect((await send(message("x".repeat(300_000)))).status).toBe(400);
+		expect((await send({ x: 1 })).status).toBe(400);
+		expect((await send({ text: "no route" })).status).toBe(400);
+		expect((await send(message("a"), "x")).status).toBe(400);
 		full = true;
 		expect((await send()).status).toBe(429);
 		expect(queued).toEqual([]);
@@ -277,8 +283,9 @@ describe("sealed sends", () => {
 			online: true,
 			publicKey: key.publicKey,
 		};
-		const response = await send({ text: "from my phone" });
+		const response = await send(message("from my phone"));
 		expect(response.status).toBe(202);
+		expect(await response.json()).toEqual({ status: "queued" });
 		expect(pushed).toEqual([`${DEVICE}:inbox`]);
 		const row = queued[0];
 		expect(row).toMatchObject({
@@ -296,9 +303,9 @@ describe("sealed sends", () => {
 			row?.sealed ?? new Uint8Array(),
 			sealedContext(DEVICE, CHAT, "message-0001"),
 		);
-		expect(JSON.parse(new TextDecoder().decode(opened))).toEqual({
-			text: "from my phone",
-		});
+		expect(JSON.parse(new TextDecoder().decode(opened))).toEqual(
+			message("from my phone"),
+		);
 		const other = await generateSealingKey();
 		await expect(
 			openSealed(
@@ -307,6 +314,66 @@ describe("sealed sends", () => {
 				sealedContext(DEVICE, CHAT, "message-0001"),
 			),
 		).rejects.toThrow();
+	});
+});
+
+describe("a computer that is off", () => {
+	it("takes the message into the sealed queue to wait, says so, and pushes nobody", async () => {
+		const queued: Parameters<SendDeps["enqueue"]>[0][] = [];
+		const pushed: string[] = [];
+		const key = await generateSealingKey();
+		world.device = {
+			remoteReads: true,
+			online: false,
+			publicKey: key.publicKey,
+		};
+		const response = await sendToLocalChat(
+			{
+				userId: USER,
+				sessionId: CHAT,
+				messageId: "message-0002",
+				payload: { v: 1, text: "wait for me", modelId: "local:anthropic:x" },
+			},
+			{
+				...deps(),
+				remoteStarts: async () => true,
+				enqueue: async (input) => {
+					queued.push(input);
+					return "queued";
+				},
+				push: async (deviceId) => {
+					pushed.push(deviceId);
+					return true;
+				},
+			},
+		);
+		expect(response.status).toBe(202);
+		expect(await response.json()).toEqual({ status: "queued", offline: true });
+		expect(queued.length).toBe(1);
+		expect(pushed).toEqual([]);
+	});
+	it("still refuses when the computer does not take other devices' messages", async () => {
+		const key = await generateSealingKey();
+		world.device = {
+			remoteReads: true,
+			online: false,
+			publicKey: key.publicKey,
+		};
+		const response = await sendToLocalChat(
+			{
+				userId: USER,
+				sessionId: CHAT,
+				messageId: "message-0003",
+				payload: { v: 1, text: "x", modelId: "local:anthropic:x" },
+			},
+			{
+				...deps(),
+				remoteStarts: async () => false,
+				enqueue: async () => "queued",
+				push: async () => true,
+			},
+		);
+		expect(response.status).toBe(403);
 	});
 });
 
