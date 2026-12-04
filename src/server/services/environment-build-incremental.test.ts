@@ -208,9 +208,9 @@ function clonedRuntime(tip: string, hasCommit: boolean) {
 		const command = argv.at(-1) ?? "";
 		commands.push(command);
 		const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
-		if (command.includes("cat-file -e"))
-			return hasCommit ? ok() : { exitCode: 1, stdout: "", stderr: "" };
-		if (command.includes("reset -q --hard")) {
+		// Pinning is one command: the commit must be there, then the reset.
+		if (command.includes("cat-file -e")) {
+			if (!hasCommit) return { exitCode: 1, stdout: "", stderr: "" };
 			head = to;
 			return ok();
 		}
@@ -254,9 +254,6 @@ it("leaves an EC2 build at the branch tip, and records it, when the resolved com
 		vm.runtime,
 		undefined,
 		"/home/ubuntu/web",
-	);
-	expect(vm.commands.some((command) => command.includes("reset -q"))).toBe(
-		false,
 	);
 	expect(repo?.commit).toBe(tip);
 });
