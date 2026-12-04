@@ -1,5 +1,9 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
-import { isEc2TemplateOfProject } from "#/domain/ec2-template";
+import {
+	ec2TemplateBuiltAt,
+	isEc2TemplateOfProject,
+	templateIsStale,
+} from "#/domain/ec2-template";
 import type { WorkspaceId } from "#/domain/ids";
 import type { MachineSizeId } from "#/domain/machine-size";
 import { storageLevel } from "#/domain/storage-retention";
@@ -196,6 +200,12 @@ export type SessionMachinePlacementDeps = {
 	 * is ignored, so one project's files never start another's chat.
 	 */
 	readonly template?: (session: NewSessionMachine) => Promise<string | null>;
+	/**
+	 * Asked (not waited for) when the chat starts from an old template: rebuild
+	 * the project's template. Its failure never touches the chat.
+	 */
+	readonly refreshTemplate?: (session: NewSessionMachine) => Promise<void>;
+	readonly now?: () => Date;
 	readonly log?: (line: string) => void;
 };
 
@@ -263,12 +273,42 @@ export async function placeNewSessionMachine(
 	try {
 		const checkout = await deps.checkout(session);
 		const template = await templateFor(session, deps.template);
-		providerRef = await deps.ec2.createWorkspace({
-			id: agentSessionMachineSlug(session.id),
-			...ec2WorkspaceResources(session.machineSize),
-			...(checkout ? { checkout } : {}),
-			...(template ? { template } : {}),
-		});
+		const create = (withTemplate: boolean) =>
+			deps.ec2.createWorkspace({
+				id: agentSessionMachineSlug(session.id),
+				...ec2WorkspaceResources(session.machineSize),
+				...(checkout ? { checkout } : {}),
+				...(withTemplate && template ? { template } : {}),
+			});
+		if (
+			template &&
+			deps.refreshTemplate &&
+			templateIsStale(
+				ec2TemplateBuiltAt(template),
+				(deps.now ?? (() => new Date()))(),
+			)
+		)
+			void deps.refreshTemplate(session).catch((error: unknown) => {
+				console.warn("The stale template could not be refreshed.", {
+					session: session.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+		try {
+			providerRef = await create(true);
+		} catch (error) {
+			if (!template) throw error;
+			// A template that cannot start the chat (image gone, host trouble):
+			// the base image and a normal checkout, never a failed chat.
+			console.warn(
+				"The template could not start the chat; using the base image.",
+				{
+					session: session.id,
+					error: error instanceof Error ? error.message : String(error),
+				},
+			);
+			providerRef = await create(false);
+		}
 	} catch (error) {
 		console.warn("The EC2 workspace could not be made; using Freestyle.", {
 			session: session.id,
