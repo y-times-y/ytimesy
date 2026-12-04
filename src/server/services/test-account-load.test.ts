@@ -51,6 +51,9 @@ function fakeDb(opts: { flagged?: (id: string) => boolean } = {}) {
 function fakePorts() {
 	const projects = new Map<string, string>();
 	const connected = new Set<string>();
+	/** Each connected user's endpoint; null is the provider's own. */
+	const endpoints = new Map<string, string | null>();
+	const connects: { userId: string; baseUrl: string | undefined }[] = [];
 	const ready: string[] = [];
 	const ports: LoadSeedPorts = {
 		sourceProject: async () => ({
@@ -70,11 +73,14 @@ function fakePorts() {
 			ready.push(userId);
 		},
 		hasModel: async (userId) => connected.has(userId),
-		connectModel: async (userId) => {
+		modelBaseUrl: async (userId) => endpoints.get(userId) ?? null,
+		connectModel: async (userId, _apiKey, baseUrl) => {
 			connected.add(userId);
+			endpoints.set(userId, baseUrl ?? null);
+			connects.push({ userId, baseUrl });
 		},
 	};
-	return { ports, projects, connected, ready };
+	return { ports, projects, connected, ready, endpoints, connects };
 }
 
 describe("seedLoadUsers", () => {
@@ -116,6 +122,73 @@ describe("seedLoadUsers", () => {
 				{ ...ports, sourceProject: async () => null },
 			),
 		).rejects.toThrow("source project");
+	});
+});
+
+describe("seedLoadUsers with a base URL", () => {
+	const fake = "https://ytimesy-fake-model.example.workers.dev/v1";
+
+	it("connects every new user to that endpoint, and does nothing different without one", async () => {
+		const { db } = fakeDb();
+		const { ports, connects } = fakePorts();
+		const seeded = await seedLoadUsers(
+			db,
+			{ count: 2, apiKey: "k", baseUrl: `${fake}/` },
+			ports,
+		);
+		expect(seeded).toEqual({
+			users: 2,
+			projectsCreated: 2,
+			modelsConnected: 2,
+		});
+		expect(connects.map((row) => row.baseUrl)).toEqual([fake, fake]);
+		const plain = fakePorts();
+		await seedLoadUsers(db, { count: 1, apiKey: "k" }, plain.ports);
+		expect(plain.connects).toEqual([
+			{ userId: "ytimesy-load-001", baseUrl: undefined },
+		]);
+	});
+
+	it("is idempotent: the same endpoint again changes nothing; another endpoint re-points an existing connection once", async () => {
+		const { db } = fakeDb();
+		const { ports, connects, endpoints } = fakePorts();
+		// Seeded earlier against the real provider.
+		await seedLoadUsers(db, { count: 2, apiKey: "k" }, ports);
+		expect(connects).toHaveLength(2);
+		const input = { count: 2, apiKey: "k", baseUrl: fake };
+		expect(await seedLoadUsers(db, input, ports)).toEqual({
+			users: 2,
+			projectsCreated: 0,
+			modelsConnected: 2,
+		});
+		expect([...endpoints.values()]).toEqual([fake, fake]);
+		expect(await seedLoadUsers(db, input, ports)).toEqual({
+			users: 2,
+			projectsCreated: 0,
+			modelsConnected: 0,
+		});
+		// Without a base URL an existing connection is left as it is, even a fake one.
+		await seedLoadUsers(db, { count: 2, apiKey: "k" }, ports);
+		expect([...endpoints.values()]).toEqual([fake, fake]);
+	});
+
+	it("refuses an endpoint that is not a public https URL without credentials, before it creates anything", async () => {
+		const { db, users } = fakeDb();
+		const { ports, connects } = fakePorts();
+		for (const baseUrl of [
+			"http://fake.example.com/v1",
+			"https://user:pass@fake.example.com/v1",
+			"https://fake.example.com/v1?key=1",
+			"https://fake.example.com:8443/v1",
+			"https://fake.example.com/v1#x",
+			"not a url",
+			"",
+		])
+			await expect(
+				seedLoadUsers(db, { count: 1, apiKey: "k", baseUrl }, ports),
+			).rejects.toThrow(/base.?url/i);
+		expect(users.size).toBe(0);
+		expect(connects).toHaveLength(0);
 	});
 });
 
@@ -210,6 +283,66 @@ describe("runLoadAction", () => {
 				fakePorts().ports,
 			),
 		).rejects.toThrow("apiKey");
+	});
+});
+
+describe("runLoadAction with a base URL", () => {
+	const input = {
+		action: "seed-load-users",
+		caller: "load",
+		count: 1,
+		apiKey: "k",
+	} as const;
+
+	it("passes a valid endpoint to the seed", async () => {
+		const { db } = fakeDb();
+		const { ports, connects } = fakePorts();
+		await runLoadAction(
+			db,
+			settings,
+			token,
+			{ ...input, baseUrl: "https://fake.example.com/v1" },
+			ports,
+		);
+		expect(connects[0]?.baseUrl).toBe("https://fake.example.com/v1");
+	});
+
+	it("answers a bad endpoint as a refusal the route turns into a 400, never a 500", async () => {
+		const { db } = fakeDb();
+		for (const baseUrl of ["http://fake.example.com/v1", 5, {}, ""]) {
+			const failure = await runLoadAction(
+				db,
+				settings,
+				token,
+				{ ...input, baseUrl },
+				fakePorts().ports,
+			).catch((error) => error);
+			expect(failure).toBeInstanceOf(TestSessionRefused);
+			expect(failure.reason).toBe("invalid-base-url");
+		}
+		// Absent or null is the default: the provider's own endpoint.
+		for (const baseUrl of [undefined, null]) {
+			const { ports, connects } = fakePorts();
+			await runLoadAction(db, settings, token, { ...input, baseUrl }, ports);
+			expect(connects[0]?.baseUrl).toBeUndefined();
+		}
+	});
+
+	it("is only reachable through the capability token, and the route forwards the field", async () => {
+		await expect(
+			runLoadAction(
+				fakeDb().db,
+				settings,
+				"wrong",
+				{ ...input, baseUrl: "https://fake.example.com/v1" },
+				fakePorts().ports,
+			),
+		).rejects.toBeInstanceOf(TestSessionRefused);
+		const route = readFileSync(
+			"src/routes/api/internal/test-session.ts",
+			"utf8",
+		);
+		expect(route).toContain("baseUrl: body.baseUrl");
 	});
 });
 
