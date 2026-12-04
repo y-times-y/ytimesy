@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	capabilitiesFromState,
+	choiceForChat,
 	composerComputers,
 	computerChoices,
 	isStalePairing,
@@ -146,6 +147,18 @@ describe("computer choices for the composer", () => {
 		).toMatchObject({ disabled: true, note: "remote starts off" });
 		// An older server that does not say is not a refusal.
 		expect(computerChoices(devices, null)[0]?.disabled).toBe(false);
+	});
+	it("still lets an existing chat on a computer that is closed to remote starts take a follow-up", () => {
+		const closed = [{ ...devices[0], remoteStarts: false }];
+		const choices = computerChoices(closed, null);
+		// Closed to new chats ...
+		expect(choiceForChat(choices, "1", true)).toBeUndefined();
+		// ... but a follow-up into a chat already there is allowed (the server allows it too).
+		expect(choiceForChat(choices, "1", false)?.id).toBe("1");
+		// Offline: a follow-up stays on the computer (the server says it is offline); a new chat cannot pick it.
+		const offline = computerChoices([{ ...devices[0], online: false }], null);
+		expect(choiceForChat(offline, "1", false)?.id).toBe("1");
+		expect(choiceForChat(offline, "1", true)).toBeUndefined();
 	});
 	it("gives a choosable computer its folders and models", () => {
 		const first = computerChoices(devices, null)[0];
