@@ -36,6 +36,9 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	"TURN_BOX_EDGE_PUBLIC_KEY",
 	"YTIMESY_BOX_TURN_USERS",
 	"TURN_BOX_AWS_ACCOUNT_ID",
+	// Load tests: the one extra model origin a flagged load user's turn may reach
+	// (load-model-origin.ts). It must be on the edge Worker, which serves the box model proxy.
+	"YTIMESY_LOAD_MODEL_ORIGIN",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */
