@@ -1,3 +1,4 @@
+import { requestMemo } from "./request-memo";
 import type { ClaudeCodeGrant } from "#/domain/claude-code-grant";
 import {
 	CLAUDE_CODE_TURN_REQUEST_CAP,
@@ -119,7 +120,15 @@ export async function disconnectClaudeSubscription(userId: string) {
 	]);
 }
 
-export async function claudeSubscriptionStatus(
+export function claudeSubscriptionStatus(
+	userId: string,
+): Promise<ClaudeSubscriptionStatus> {
+	return requestMemo(`claude-subscription-status:${userId}`, () =>
+		readClaudeSubscriptionStatus(userId),
+	);
+}
+
+async function readClaudeSubscriptionStatus(
 	userId: string,
 ): Promise<ClaudeSubscriptionStatus> {
 	const row = (

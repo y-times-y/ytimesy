@@ -1,5 +1,6 @@
 import { isTestAccountId, TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { database } from "../adapters/database";
+import { requestMemo } from "../adapters/request-memo";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
 
 /** The only repository the synthetic account may read (docs/testing-live.md). */
@@ -17,18 +18,19 @@ type Deps = {
 };
 
 const defaults: Deps = {
-	lookup: async () => {
-		const row = (
-			await database().query<{ id: string }>(
-				"select installation_id::text as id from project where full_name=$1 and user_id<>$2 order by created_at limit 1",
-				[
-					`${TEST_ACCOUNT_REPOSITORY.owner}/${TEST_ACCOUNT_REPOSITORY.name}`,
-					TEST_ACCOUNT_ID,
-				],
-			)
-		).rows[0];
-		return row ? Number(row.id) : null;
-	},
+	lookup: () =>
+		requestMemo("test-account-seed-installation", async () => {
+			const row = (
+				await database().query<{ id: string }>(
+					"select installation_id::text as id from project where full_name=$1 and user_id<>$2 order by created_at limit 1",
+					[
+						`${TEST_ACCOUNT_REPOSITORY.owner}/${TEST_ACCOUNT_REPOSITORY.name}`,
+						TEST_ACCOUNT_ID,
+					],
+				)
+			).rows[0];
+			return row ? Number(row.id) : null;
+		}),
 	mint: githubInstallationAccessToken,
 };
 
