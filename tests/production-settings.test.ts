@@ -357,3 +357,16 @@ it("lets the EC2 lists name the load user family by prefix, and only that family
 		assertEc2TrialUsersExist(lists("owner,ghost"), existing),
 	).toThrow("1 user id");
 });
+
+it("forwards the load-test model origin to the edge Worker only when the deploy has it", () => {
+	// The edge Worker serves the turn boxes' model proxy (edge.ytimesy.com); the origin's
+	// own override never reaches it, so a load user's fake model was refused there.
+	expect(
+		productionRuntimeSettings({}).YTIMESY_LOAD_MODEL_ORIGIN,
+	).toBeUndefined();
+	expect(
+		productionRuntimeSettings({
+			YTIMESY_LOAD_MODEL_ORIGIN: "https://fake.example.workers.dev",
+		}).YTIMESY_LOAD_MODEL_ORIGIN,
+	).toBe("https://fake.example.workers.dev");
+});
