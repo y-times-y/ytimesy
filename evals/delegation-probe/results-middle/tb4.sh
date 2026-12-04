@@ -1,7 +1,7 @@
 #!/bin/zsh
 # usage: tb4.sh <round> <task>...   real runs stopped after 10 requests; helpers=write, middle rule
 R=$1; shift
-S=/private/tmp/claude-501/-Users-hetpatel-Documents-ChatGPT-cloud/9b852ab4-1c67-4bf3-8800-e4d8d401cdab/scratchpad/middle
+S="${TB4_STATE:-${TMPDIR:-/tmp}/tb4-middle}"
 cd /path/to/cloud-middle
 D=$S/tb4/$R; mkdir -p $D
 source $S/env.sh

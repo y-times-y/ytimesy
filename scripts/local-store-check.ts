@@ -38,7 +38,13 @@ if (!values.dir || !values["recovery-file"])
 	throw new Error("--dir <account directory> and --recovery-file are required");
 const url = process.env.DATABASE_URL ?? "";
 if (!url) throw new Error("DATABASE_URL is required (a development database).");
-if (url.includes("vpxypoluphsggiqbfhse"))
+// Fails closed: the production project ref is not kept in this public repo.
+const productionRef = process.env.YTIMESY_PRODUCTION_DATABASE_REF ?? "";
+if (!productionRef)
+	throw new Error(
+		"Set YTIMESY_PRODUCTION_DATABASE_REF so this can refuse the production database.",
+	);
+if (url.includes(productionRef))
 	throw new Error("This runs on a development or rehearsal database only.");
 
 // The data key from the recovery key (keys.json holds it wrapped under that key).
