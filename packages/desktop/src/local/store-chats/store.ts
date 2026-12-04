@@ -981,6 +981,15 @@ export class ChatStore {
 
 	// ---- sends the server does not hold yet -----------------------------------------
 
+	/**
+	 * What the server is told of a folder instead of its path: `folder:` and 96
+	 * bits of a keyed hash made with a key that never leaves this computer, so
+	 * the server can neither read nor guess the path (local-first phase 3).
+	 */
+	folderId(path: string) {
+		return `folder:${this.sealer.hash({ folder: path }).toString("hex").slice(0, 24)}`;
+	}
+
 	/** Keeps a started send whose registration is unanswered (replaces the same turn). Durable. */
 	outboxPut(entry: OutboxEntry) {
 		this.write("outbox-put", true, () => {

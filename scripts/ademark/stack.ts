@@ -38,6 +38,8 @@ const { values } = parseArgs({
 		dist: { type: "string", default: "dist" },
 		threads: { type: "string", default: "25" },
 		long: { type: "string", default: "2000" },
+		// The server side of local-first (YTIMESY_LOCAL_FIRST): chats on a computer keep their content there.
+		"local-first": { type: "boolean", default: true },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -139,6 +141,7 @@ Object.assign(process.env, {
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
 	YTIMESY_LOCAL_DEVICES: "*",
+	...(values["local-first"] ? { YTIMESY_LOCAL_FIRST: "*" } : {}),
 	FREESTYLE_API_KEY: "ademark-unused",
 	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
 	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,
@@ -531,6 +534,8 @@ await writeFile(
 		threads,
 		long,
 		requestLog,
+		// The throwaway database of this stack (the rehearsal container): what the no-content proof reads.
+		databaseUrl,
 		pid: process.pid,
 		workerPid: worker.pid,
 	}),

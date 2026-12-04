@@ -1,4 +1,5 @@
 import type { OutgoingStore } from "../../domain/local-outgoing";
+import type { LocalThreadSource } from "../services/y-squared-local-deps";
 import type { CommandJournal } from "../adapters/agent-task-command-receipts";
 import type { LocalRoute, LocalSendStore, PortCacheLike } from "./local-send";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -11,6 +12,12 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 export type LocalTurnHooks = {
 	/** The claimed session, wrapped so every write also lands in the local store. Same surface. */
 	session(session: TurnBoxTurnSession): TurnBoxTurnSession;
+	/**
+	 * Local-first phase 3: this computer's threads, read in full from its store.
+	 * A computer's Y² reads them here instead of from the server's rows (the
+	 * server holds only a neutral label and a state for such a chat).
+	 */
+	threads?: LocalThreadSource;
 	/** Where this turn's tool calls are journaled (kept across a crash). */
 	journal?(session: TurnBoxTurnSession): CommandJournal | undefined;
 	/**
@@ -35,5 +42,10 @@ export type LocalTurnHooks = {
 		readonly chatState: (chatId: string) => string | null;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
+		/**
+		 * Local-first phase 3: chats' content stays on this computer. The folder
+		 * id is made with a key that never leaves it. Absent: sends carry text.
+		 */
+		readonly contentFree?: { readonly folderId: (path: string) => string };
 	};
 };

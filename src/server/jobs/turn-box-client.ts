@@ -644,6 +644,7 @@ export class DeviceEdgeClient {
 					grant: string;
 					turn: unknown;
 					messageCount?: number;
+					contentHome?: string;
 			  };
 		if (!body.ok) return body;
 		return {
@@ -651,6 +652,9 @@ export class DeviceEdgeClient {
 			grant: body.grant,
 			turn: turnIdentity.parse(body.turn),
 			messageCount: Number(body.messageCount ?? 0),
+			...(body.contentHome === "device"
+				? { contentHome: "device" as const }
+				: {}),
 		};
 	}
 
@@ -709,6 +713,8 @@ export type DeviceStartAnswer =
 			readonly turn: TurnBoxTurnIdentity;
 			/** The saved model messages the server holds for the turn: compared with the computer's own. */
 			readonly messageCount: number;
+			/** `device`: the server stores no content for this chat (local-first phase 3). */
+			readonly contentHome?: "device";
 	  }
 	| {
 			readonly ok: false;
@@ -793,6 +799,18 @@ export class TurnBoxTurnSession {
 	private granted = false;
 	private grantRefusedAt = false;
 	/**
+	 * The server stores no content for this chat (local-first phase 3, the
+	 * registration's `contentHome: "device"`): progress and checkpoints stay on
+	 * the computer, and only the lease and the final state reach the server.
+	 */
+	private contentFree = false;
+	/**
+	 * A chat's folder is an opaque id on the server (local-first phase 3); the
+	 * placement the server answers is turned back into this computer's path
+	 * here, where the id was made. Null: the answer is used as it is.
+	 */
+	folderResolver: ((folder: string) => string | null) | null = null;
+	/**
 	 * A computer's own send serves a few reads that do not change from what the
 	 * chat's last turn asked (local-first phase 2), so they do not wait for the
 	 * grant. Set by the send; null on every other turn.
@@ -856,11 +874,22 @@ export class TurnBoxTurnSession {
 	}
 
 	/** The server's answer: the grant that lets the waiting calls through. */
-	grantArrived(grant: string) {
+	grantArrived(grant: string, contentHome?: "device") {
 		this.grantToken = grant;
 		this.grantIssuedAt = this.clock();
 		this.granted = true;
+		if (contentHome === "device") this.contentFree = true;
 		this.grantGate?.open();
+	}
+
+	/** Whether the server stores no content for this turn's chat (known once the grant arrived). */
+	get contentStaysHere() {
+		return this.contentFree;
+	}
+
+	/** Waits for the server's answer to a send started ahead of it; refused: the turn is cancelled. */
+	private async grantAnswered() {
+		if (this.grantGate) await this.grantGate.wait;
 	}
 
 	/** The server refused (or never answered): the waiting calls fail with `error`. */
@@ -1176,9 +1205,20 @@ export class TurnBoxTurnSession {
 			await response.body?.cancel().catch(() => undefined);
 			throw new TurnPortFailed(op, response.status);
 		}
-		const result = portResponse.parse(await response.json()).result;
+		let result = portResponse.parse(await response.json()).result;
+		if (op === "devicePlacement" && this.folderResolver)
+			result = this.withResolvedFolder(result);
 		this.portCache?.set(op, args, result);
 		return result;
+	}
+
+	private withResolvedFolder(placement: unknown) {
+		const value = placement as { folder?: string | null } | null;
+		if (!value || typeof value.folder !== "string") return placement;
+		return {
+			...value,
+			folder: this.folderResolver?.(value.folder) ?? value.folder,
+		};
 	}
 
 	/**
@@ -1247,6 +1287,10 @@ export class TurnBoxTurnSession {
 	}
 
 	private async sendProgress(items: readonly SessionItem[]) {
+		// A chat whose content stays here: the server hears nothing of the
+		// items (its viewers read the computer), only the lease renewals.
+		await this.grantAnswered();
+		if (this.contentFree) return;
 		const own = this.turnItems(items);
 		if (this.socket) {
 			this.socket.send(
@@ -1289,6 +1333,20 @@ export class TurnBoxTurnSession {
 		this.progressSender.discard();
 		this.localSender?.discard();
 		this.tapLocal(items);
+		await this.grantAnswered();
+		if (this.contentFree) {
+			// Nothing is stored on the server; the lease is renewed by the
+			// heartbeat and a stop is learned from it.
+			if (failover !== undefined) this.turn = { ...this.turn, failover };
+			// The computer's own copy is the history: a later read never asks the server.
+			this.historyCache = {
+				version: "local-checkpoint",
+				messages: [...messages],
+				items: [...items],
+			};
+			this.saved = { messages: [...messages], items: [...items] };
+			return;
+		}
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
 			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
@@ -1469,16 +1527,24 @@ export class TurnBoxTurnSession {
 		this.localSender?.close();
 		this.tapLocal(items, state);
 		this.finished = true;
-		const response = await this.post(TURN_BOX_PATHS.finalize, {
-			state,
-			...this.turnItems(items),
-			messages,
-			...(messages && this.messagesOffset
-				? { messagesFrom: this.messagesOffset }
-				: {}),
-			...(this.publishAfterFinalize ? { publish: true } : {}),
-			...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
-		});
+		await this.grantAnswered();
+		// State only for a chat whose content stays here: no items, messages or
+		// report leave the computer.
+		const response = await this.post(
+			TURN_BOX_PATHS.finalize,
+			this.contentFree
+				? { state, from: "-", items: [] }
+				: {
+						state,
+						...this.turnItems(items),
+						messages,
+						...(messages && this.messagesOffset
+							? { messagesFrom: this.messagesOffset }
+							: {}),
+						...(this.publishAfterFinalize ? { publish: true } : {}),
+						...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
+					},
+		);
 		if (!response.ok)
 			throw new Error(`Turn box finalize failed (${response.status}).`);
 		const body = (await response.json()) as { state?: typeof state };
@@ -1499,6 +1565,9 @@ export class TurnBoxTurnSession {
 			return this.historyCache;
 		}
 		// Before the grant the turn's history is the one the computer built.
+		// A chat whose content stays on this computer has no history on the
+		// server: the computer's own copy (seeded, then each checkpoint) is it.
+		if (this.contentFree && this.historyCache) return this.historyCache;
 		if (this.grantGate && !this.granted && this.historyCache)
 			return this.historyCache;
 		const response = await this.post(TURN_BOX_PATHS.history, {

@@ -186,6 +186,8 @@ function openLocalStore() {
 				store,
 				epoch: config.epoch,
 				verify: config.verify,
+				// The store is only open with YTIMESY_LOCAL_FIRST: chats' content stays here.
+				contentFree: true,
 				...(accountIdFromIdentity(data.identity)
 					? { userId: accountIdFromIdentity(data.identity) as string }
 					: {}),
@@ -261,6 +263,13 @@ const runner = startDeviceRunner({
 	},
 	browser,
 	allowed: (folder) => folders.has(path.resolve(folder)),
+	// The server holds an opaque id for a folder (local-first phase 3), made here.
+	resolveFolder: (folder) =>
+		local
+			? ([...folders].find(
+					(picked) => local.store.folderId(picked) === folder,
+				) ?? null)
+			: null,
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
 	capabilities: () => offer ?? { providers: [], folders: [] },
 	name: data.name,
@@ -333,6 +342,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					...(request.variant ? { variant: request.variant } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
+					...(request.newChat ? { newChat: request.newChat } : {}),
 					...(request.attachments ? { attachments: request.attachments } : {}),
 				})
 				.then(reply, () => reply({ started: false, reason: "off" }));
