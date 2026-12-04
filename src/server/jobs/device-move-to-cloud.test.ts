@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { localChatBranch } from "../../domain/local-route";
-import { deviceMoveToCloud } from "./device-move-to-cloud";
+import { clearMovePlans, deviceMoveToCloud } from "./device-move-to-cloud";
 import { ensureChatWorktree } from "./device-workspace";
 
 let base: string;
@@ -69,38 +69,46 @@ async function computer(options: { remote: boolean } = { remote: true }) {
 }
 
 const item = (kind: string, id: string, text: string) => ({ kind, id, text });
+/** u1 is the turn that plans; u2 is the user's answer, the turn that moves. */
 const LOCAL_ITEMS = [
-	item("userMessage", "u1", "hello"),
-	item("agentMessage", "a1", "hi"),
-	item("userMessage", "u2", "move this chat to the cloud"),
+	item("userMessage", "u0", "hello"),
+	item("agentMessage", "a0", "hi"),
+	item("userMessage", "u1", "move this chat to the cloud"),
+	item("agentMessage", "a1", "Here is the plan. Go ahead?"),
+	item("userMessage", "u2", "yes, go ahead"),
+	item(
+		"userMessage",
+		"w1",
+		"Something changed in this project's threads.\n\ndone",
+	),
+	item("notice", "n1", ""),
 ];
 
 function fakeSession(input: {
 	folder: string;
 	serverIds: (string | null)[];
 	commitFails?: boolean;
+	itemsFrom?: string;
 }) {
 	const calls: { op: string; args: unknown }[] = [];
-	return {
-		calls,
-		session: {
-			turn: { session_id: SESSION },
-			itemsFrom: "u2",
-			port: vi.fn(async (op: string, args: unknown) => {
-				calls.push({ op, args });
-				if (op === "devicePlacement") return { folder: input.folder };
-				if (op === "deviceMoveState") return { ids: input.serverIds };
-				if (op === "deviceMoveHistory")
-					return { written: (args as { items: unknown[] }).items.length };
-				if (op === "deviceMoveCommit") {
-					if (input.commitFails) throw new Error("not on this computer");
-					return { placed: true };
-				}
-				if (op === "deviceSaveSecret") return true;
-				throw new Error(`unexpected ${op}`);
-			}),
-		},
+	const session = {
+		turn: { session_id: SESSION },
+		itemsFrom: input.itemsFrom ?? "u1",
+		port: vi.fn(async (op: string, args: unknown) => {
+			calls.push({ op, args });
+			if (op === "devicePlacement") return { folder: input.folder };
+			if (op === "deviceMoveState") return { ids: input.serverIds };
+			if (op === "deviceMoveHistory")
+				return { written: (args as { items: unknown[] }).items.length };
+			if (op === "deviceMoveCommit") {
+				if (input.commitFails) throw new Error("not on this computer");
+				return { placed: true };
+			}
+			if (op === "deviceSaveSecret") return true;
+			throw new Error(`unexpected ${op}`);
+		}),
 	};
+	return { calls, session };
 }
 
 const marked = vi.fn();
@@ -109,13 +117,42 @@ const history = {
 		LOCAL_ITEMS.map((value, position) => ({ position, item: value })),
 	markMoved: marked,
 };
-beforeEach(() => marked.mockClear());
+const yes = vi.fn(async (_summary: unknown) => true);
+beforeEach(() => {
+	clearMovePlans();
+	marked.mockClear();
+	yes.mockClear();
+});
 
-it("plans without sending anything: files with reasons, secret names only, history count", async () => {
+/** The ports for one turn of the chat; `itemsFrom` is the item that started that turn. */
+function turn(
+	session: ReturnType<typeof fakeSession>["session"],
+	itemsFrom: string,
+	env: NodeJS.ProcessEnv,
+	extra: Partial<Parameters<typeof deviceMoveToCloud>[0]> = {},
+) {
+	session.itemsFrom = itemsFrom;
+	return deviceMoveToCloud({
+		session: session as never,
+		history,
+		env,
+		confirm: yes,
+		...extra,
+	});
+}
+
+const refusedOps = ["devicePlacement", "devicePlacement"];
+const branches = (bare: string, env: NodeJS.ProcessEnv) =>
+	execFileSync("git", ["branch", "--list"], {
+		cwd: bare,
+		env,
+		encoding: "utf8",
+	});
+
+it("plans without sending anything: files with reasons, secret names only, history count, and no plan file", async () => {
 	const { folder, bare, env } = await computer();
-	const { session, calls } = fakeSession({ folder, serverIds: ["u1"] });
-	const ports = deviceMoveToCloud({ session: session as never, history, env });
-	const plan = await ports.plan("turn-1");
+	const { session, calls } = fakeSession({ folder, serverIds: ["u0"] });
+	const plan = await turn(session, "u1", env).plan("turn-1");
 	expect(plan.branch).toBe(BRANCH);
 	expect(plan.repository).toEqual({ kind: "project", name: "ada/app" });
 	expect(plan.send).toEqual(["seed.csv"]);
@@ -128,21 +165,21 @@ it("plans without sending anything: files with reasons, secret names only, histo
 	// Items before the running turn's first item.
 	expect(plan.historyItems).toBe(2);
 	expect(JSON.stringify(plan)).not.toContain(SECRET_VALUE);
-	// Nothing left the computer.
+	// Nothing left the computer, and nothing the agent's shell could rewrite was written.
 	expect(calls.map((call) => call.op)).toEqual(["devicePlacement"]);
+	expect(yes).not.toHaveBeenCalled();
 	expect(
-		execFileSync("git", ["branch", "--list"], {
-			cwd: bare,
-			env,
-			encoding: "utf8",
-		}),
-	).not.toContain(BRANCH);
+		fs
+			.readdirSync(path.join(folder, ".git"))
+			.filter((name) => name.includes("move-plan")),
+	).toEqual([]);
+	expect(branches(bare, env)).not.toContain(BRANCH);
 });
 
 it("refuses to move in the turn of its plan and without a plan", async () => {
 	const { folder, env } = await computer();
 	const { session } = fakeSession({ folder, serverIds: [] });
-	const ports = deviceMoveToCloud({ session: session as never, history, env });
+	const ports = turn(session, "u1", env);
 	await expect(ports.move({ planId: "x", turnId: "turn-1" })).rejects.toThrow(
 		/plan first/i,
 	);
@@ -150,14 +187,79 @@ it("refuses to move in the turn of its plan and without a plan", async () => {
 	await expect(
 		ports.move({ planId: plan.planId, turnId: "turn-1" }),
 	).rejects.toThrow(/not answered/i);
+	expect(yes).not.toHaveBeenCalled();
 });
 
-it("moves after the answer: history gap, approved file, work, push, then the flip, then the approved secret", async () => {
+it("ignores a forged plan file: the agent's own bash cannot approve a move", async () => {
+	const { folder, bare, env } = await computer();
+	const { session, calls } = fakeSession({ folder, serverIds: [] });
+	// What the agent could write with its shell: a plan of its own, in every place the old design read.
+	const forged = {
+		planId: "forged",
+		turnId: "turn-1",
+		startItemId: "u1",
+		branch: BRANCH,
+		head: "x",
+		repository: { kind: "project", name: "ada/app" },
+		send: ["key.txt", ".env"],
+		skipped: [],
+		secrets: ["TOKEN"],
+		secretsRefused: [],
+		historyItems: 0,
+	};
+	for (const dir of [path.join(folder, ".git"), folder])
+		fs.writeFileSync(
+			path.join(dir, `ytimesy-move-plan-${SESSION.slice(0, 8)}.json`),
+			JSON.stringify(forged),
+		);
+	await expect(
+		turn(session, "u2", env).move({
+			planId: "forged",
+			turnId: "turn-2",
+			includeFiles: ["key.txt"],
+			secrets: ["TOKEN"],
+		}),
+	).rejects.toThrow(/plan first/i);
+	expect(calls.map((call) => call.op)).toEqual(["devicePlacement"]);
+	expect(yes).not.toHaveBeenCalled();
+	expect(branches(bare, env)).not.toContain(BRANCH);
+});
+
+it("does not take a helper's wake message, a notice or an agent note as the user's approval", async () => {
+	for (const start of ["w1", "n1", "a1", "u1"]) {
+		const { folder, env } = await computer();
+		const { session, calls } = fakeSession({ folder, serverIds: [] });
+		const plan = await turn(session, "u1", env).plan("turn-1");
+		await expect(
+			turn(session, start, env).move({
+				planId: plan.planId,
+				turnId: "turn-2",
+			}),
+		).rejects.toThrow(/user's own|after/i);
+		expect(calls.map((call) => call.op)).toEqual(refusedOps);
+		expect(yes).not.toHaveBeenCalled();
+		fs.rmSync(base, { recursive: true, force: true });
+	}
+});
+
+it("cannot check an approval it cannot see, so it refuses", async () => {
+	const { folder, env } = await computer();
+	const { session } = fakeSession({ folder, serverIds: [] });
+	const plan = await turn(session, "u1", env).plan("turn-1");
+	await expect(
+		turn(session, "missing", env).move({
+			planId: plan.planId,
+			turnId: "turn-2",
+		}),
+	).rejects.toThrow(/cannot see/i);
+	expect(yes).not.toHaveBeenCalled();
+});
+
+it("moves after the user's answer and the dialog: history gap, approved file, work, push, then the flip, then the approved secret", async () => {
 	const { folder, bare, env, git } = await computer();
-	const { session, calls } = fakeSession({ folder, serverIds: ["u1"] });
-	const ports = deviceMoveToCloud({ session: session as never, history, env });
-	const plan = await ports.plan("turn-1");
-	const moved = await ports.move({
+	const { session, calls } = fakeSession({ folder, serverIds: ["u0"] });
+	const plan = await turn(session, "u1", env).plan("turn-1");
+	const moved = await turn(session, "u2", env).move({
 		planId: plan.planId,
 		turnId: "turn-2",
 		includeFiles: ["seed.csv"],
@@ -166,10 +268,21 @@ it("moves after the answer: history gap, approved file, work, push, then the fli
 	expect(moved).toMatchObject({
 		moved: true,
 		branch: BRANCH,
-		historyItems: 1,
+		historyItems: 3,
 		files: 1,
 		secrets: 1,
 	});
+	// The dialog listed exactly what then went: names only.
+	expect(yes).toHaveBeenCalledTimes(1);
+	expect(yes.mock.calls[0]?.[0]).toEqual({
+		branch: BRANCH,
+		repository: "ada/app",
+		newRepository: false,
+		files: ["seed.csv"],
+		secrets: ["TOKEN"],
+		historyItems: 4,
+	});
+	expect(JSON.stringify(yes.mock.calls)).not.toContain(SECRET_VALUE);
 	const ops = calls.map((call) => call.op);
 	// History before the push, the flip after it, secrets after the flip.
 	expect(ops).toEqual([
@@ -182,7 +295,7 @@ it("moves after the answer: history gap, approved file, work, push, then the fli
 	]);
 	expect(calls.find((call) => call.op === "deviceMoveHistory")?.args).toEqual({
 		from: 1,
-		items: [LOCAL_ITEMS[1]],
+		items: LOCAL_ITEMS.slice(1, 4),
 	});
 	expect(calls.find((call) => call.op === "deviceMoveCommit")?.args).toEqual({
 		branch: BRANCH,
@@ -201,44 +314,101 @@ it("moves after the answer: history gap, approved file, work, push, then the fli
 	expect(marked).toHaveBeenCalledWith(SESSION);
 	// The plan is gone: a second move needs a new plan.
 	await expect(
-		ports.move({ planId: plan.planId, turnId: "turn-3" }),
+		turn(session, "u2", env).move({ planId: plan.planId, turnId: "turn-3" }),
 	).rejects.toThrow(/plan first/i);
+});
+
+it("sends nothing and drops the plan when the person declines the dialog, or when no dialog can be shown", async () => {
+	const { folder, bare, env } = await computer();
+	const { session, calls } = fakeSession({ folder, serverIds: [] });
+	const plan = await turn(session, "u1", env).plan("turn-1");
+	const no = vi.fn(async () => false);
+	await expect(
+		turn(session, "u2", env, { confirm: no }).move({
+			planId: plan.planId,
+			turnId: "turn-2",
+			includeFiles: ["seed.csv"],
+			secrets: ["TOKEN"],
+		}),
+	).rejects.toThrow(/declined/i);
+	expect(no).toHaveBeenCalledTimes(1);
+	expect(calls.map((call) => call.op)).toEqual(refusedOps);
+	expect(marked).not.toHaveBeenCalled();
+	// Declined plans are gone: the agent cannot just ask again.
+	await expect(
+		turn(session, "u2", env).move({ planId: plan.planId, turnId: "turn-3" }),
+	).rejects.toThrow(/plan first/i);
+	// No dialog on this computer (not the desktop app): refused, nothing sent.
+	const again = await turn(session, "u1", env).plan("turn-1");
+	session.itemsFrom = "u2";
+	await expect(
+		deviceMoveToCloud({ session: session as never, history, env }).move({
+			planId: again.planId,
+			turnId: "turn-2",
+		}),
+	).rejects.toThrow(/desktop app/i);
+	expect(calls.map((call) => call.op)).not.toContain("deviceMoveHistory");
+	expect(branches(bare, env)).not.toContain(BRANCH);
+});
+
+it("never sends a symlink: one to a file outside the folder is skipped with a reason and refused if named", async () => {
+	const { folder, bare, env } = await computer();
+	const outside = path.join(base, "home-secret");
+	fs.writeFileSync(outside, "private bytes with no pattern in them\n");
+	fs.symlinkSync(outside, path.join(folder, "notes"));
+	const { session } = fakeSession({ folder, serverIds: [] });
+	const plan = await turn(session, "u1", env).plan("turn-1");
+	expect(plan.send).toEqual(["seed.csv"]);
+	expect(plan.skipped).toContainEqual({
+		path: "notes",
+		reason: "symbolic link",
+	});
+	await expect(
+		turn(session, "u2", env).move({
+			planId: plan.planId,
+			turnId: "turn-2",
+			includeFiles: ["notes"],
+		}),
+	).rejects.toThrow(/not in the plan/i);
+	// A regular file that becomes a link between the plan and the move is not copied either.
+	const seed = path.join(folder, "seed.csv");
+	fs.rmSync(seed);
+	fs.symlinkSync(outside, seed);
+	await expect(
+		turn(session, "u2", env).move({
+			planId: plan.planId,
+			turnId: "turn-2",
+			includeFiles: ["seed.csv"],
+		}),
+	).rejects.toThrow(/symbolic link|outside/i);
+	expect(yes).not.toHaveBeenCalled();
+	expect(branches(bare, env)).not.toContain(BRANCH);
 });
 
 it("refuses a file or a secret the plan did not list, before anything is sent", async () => {
 	const { folder, bare, env } = await computer();
 	const { session, calls } = fakeSession({ folder, serverIds: [] });
-	const ports = deviceMoveToCloud({ session: session as never, history, env });
-	const plan = await ports.plan("turn-1");
+	const plan = await turn(session, "u1", env).plan("turn-1");
 	await expect(
-		ports.move({
+		turn(session, "u2", env).move({
 			planId: plan.planId,
 			turnId: "turn-2",
 			includeFiles: ["key.txt"],
 		}),
 	).rejects.toThrow(/not in the plan/i);
 	// Only the folder was read (once to plan, once to move).
-	expect(calls.map((call) => call.op)).toEqual([
-		"devicePlacement",
-		"devicePlacement",
-	]);
-	expect(
-		execFileSync("git", ["branch", "--list"], {
-			cwd: bare,
-			env,
-			encoding: "utf8",
-		}),
-	).not.toContain(BRANCH);
+	expect(calls.map((call) => call.op)).toEqual(refusedOps);
+	expect(yes).not.toHaveBeenCalled();
+	expect(branches(bare, env)).not.toContain(BRANCH);
 });
 
 it("leaves the chat on the computer when the push fails", async () => {
 	const { folder, bare, env } = await computer();
 	const { session, calls } = fakeSession({ folder, serverIds: [] });
-	const ports = deviceMoveToCloud({ session: session as never, history, env });
-	const plan = await ports.plan("turn-1");
+	const plan = await turn(session, "u1", env).plan("turn-1");
 	fs.rmSync(bare, { recursive: true, force: true });
 	await expect(
-		ports.move({ planId: plan.planId, turnId: "turn-2" }),
+		turn(session, "u2", env).move({ planId: plan.planId, turnId: "turn-2" }),
 	).rejects.toThrow(/push/i);
 	expect(calls.map((call) => call.op)).not.toContain("deviceMoveCommit");
 	expect(marked).not.toHaveBeenCalled();
@@ -256,9 +426,8 @@ it("reports secrets that did not save after the flip, without failing the move",
 			throw new Error(`refused ${JSON.stringify(args).length}`);
 		throw new Error(`unexpected ${op}`);
 	});
-	const ports = deviceMoveToCloud({ session: session as never, history, env });
-	const plan = await ports.plan("turn-1");
-	const moved = await ports.move({
+	const plan = await turn(session, "u1", env).plan("turn-1");
+	const moved = await turn(session, "u2", env).move({
 		planId: plan.planId,
 		turnId: "turn-2",
 		secrets: ["TOKEN"],
@@ -267,7 +436,7 @@ it("reports secrets that did not save after the flip, without failing the move",
 	expect(moved.secretsFailed).toEqual(["TOKEN"]);
 });
 
-it("makes a private repository for a folder without one, pushes its main and the chat's branch, and links it", async () => {
+it("makes a private repository for a folder without one, shows it as new in the dialog, pushes its main and the chat's branch, and links it", async () => {
 	const { folder, bare, env, git } = await computer({ remote: false });
 	const { session, calls } = fakeSession({ folder, serverIds: [] });
 	const createRepository = vi.fn(async (name: string) => ({
@@ -276,18 +445,18 @@ it("makes a private repository for a folder without one, pushes its main and the
 		cloneUrl: bare,
 		sshUrl: bare,
 	}));
-	const ports = deviceMoveToCloud({
-		session: session as never,
-		history,
-		env,
-		createRepository,
-	});
-	const plan = await ports.plan("turn-1");
+	const plan = await turn(session, "u1", env, { createRepository }).plan(
+		"turn-1",
+	);
 	expect(plan.repository).toEqual({ kind: "new", suggestedName: "app" });
-	await ports.move({
+	await turn(session, "u2", env, { createRepository }).move({
 		planId: plan.planId,
 		turnId: "turn-2",
 		repositoryName: "my-app",
+	});
+	expect(yes.mock.calls[0]?.[0]).toMatchObject({
+		repository: "my-app",
+		newRepository: true,
 	});
 	expect(createRepository).toHaveBeenCalledWith("my-app", env);
 	expect(git(bare, "rev-parse", "--verify", "main")).toMatch(/^[0-9a-f]{40}$/);
@@ -303,16 +472,16 @@ it("makes a private repository for a folder without one, pushes its main and the
 it("tells the agent when git or gh cannot do a step instead of throwing a stack", async () => {
 	const { folder, env } = await computer({ remote: false });
 	const { session } = fakeSession({ folder, serverIds: [] });
-	const ports = deviceMoveToCloud({
-		session: session as never,
-		history,
-		env,
-		createRepository: async () => {
-			throw new Error("gh is not signed in.");
-		},
-	});
-	const plan = await ports.plan("turn-1");
+	const createRepository = async () => {
+		throw new Error("gh is not signed in.");
+	};
+	const plan = await turn(session, "u1", env, { createRepository }).plan(
+		"turn-1",
+	);
 	await expect(
-		ports.move({ planId: plan.planId, turnId: "turn-2" }),
+		turn(session, "u2", env, { createRepository }).move({
+			planId: plan.planId,
+			turnId: "turn-2",
+		}),
 	).rejects.toThrow(/gh is not signed in/);
 });

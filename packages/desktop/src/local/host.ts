@@ -50,7 +50,7 @@ import {
 	isBrowserToMain,
 } from "../browser/link.ts";
 import { CHANNELS } from "../channels.ts";
-import { confirmPair, confirmPush } from "../confirm.ts";
+import { confirmMove, confirmPair, confirmPush } from "../confirm.ts";
 import {
 	devAddFolder,
 	devAutoConfirm,
@@ -462,6 +462,36 @@ export async function startLocalChats(input: {
 							type: "read-approval-answer",
 							id: message.id,
 							allow: decision === "allow",
+						} satisfies RunnerWorkerCommand),
+					);
+				return;
+			}
+			if (message.type === "move-confirm") {
+				const summary = message.summary;
+				void confirmMove({
+					autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+					show: ((options) => dialog.showMessageBox(options)) as Parameters<
+						typeof confirmMove
+					>[0]["show"],
+					request: {
+						branch: String(summary?.branch ?? ""),
+						repository: String(summary?.repository ?? ""),
+						newRepository: summary?.newRepository === true,
+						files: Array.isArray(summary?.files)
+							? summary.files.map(String)
+							: [],
+						secrets: Array.isArray(summary?.secrets)
+							? summary.secrets.map(String)
+							: [],
+						historyItems: Number(summary?.historyItems) || 0,
+					},
+				})
+					.catch(() => false)
+					.then((allow) =>
+						started.postMessage({
+							type: "move-confirm-answer",
+							id: message.id,
+							allow,
 						} satisfies RunnerWorkerCommand),
 					);
 				return;

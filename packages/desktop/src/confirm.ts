@@ -83,6 +83,52 @@ export function confirmHandoff(
 	});
 }
 
+/** What a move to the cloud will do, as the dialog lists it (names only, never values). */
+export type MoveSummary = {
+	readonly branch: string;
+	readonly repository: string;
+	/** A new private repository on the person's GitHub login, not an existing one. */
+	readonly newRepository: boolean;
+	readonly files: readonly string[];
+	readonly secrets: readonly string[];
+	readonly historyItems: number;
+};
+
+const SHOWN_FILES = 25;
+const clip = (text: unknown, max: number) =>
+	String(text)
+		.replace(/[\r\n]+/g, " ")
+		.slice(0, max);
+
+/**
+ * The native question before a chat moves to the cloud: the person's own
+ * "yes" in the chat is not enough, because the agent (or text it read) can
+ * write one. Lists the repository, branch, files and secret NAMES; Cancel is
+ * the default; the move runs only what this showed.
+ */
+export function confirmMove(input: Base & { request: MoveSummary }) {
+	const { request } = input;
+	const files = request.files.slice(0, SHOWN_FILES).map((f) => clip(f, 200));
+	const more = request.files.length - files.length;
+	const lines = [
+		`${request.newRepository ? "New private repository" : "Repository"}: ${clip(request.repository, 200)}`,
+		`Branch: ${clip(request.branch, 200)}`,
+		`Chat history: ${request.historyItems} messages go to ytimesy`,
+		files.length
+			? `Files (${request.files.length}): ${files.join(", ")}${more > 0 ? `, and ${more} more` : ""}`
+			: "Files: none",
+		request.secrets.length
+			? `Secrets sent to the project (names only): ${request.secrets.map((n) => clip(n, 100)).join(", ")}`
+			: "Secrets: none",
+	];
+	return ask(input, {
+		title: "Move this chat to the cloud?",
+		message: "Move this chat to the cloud?",
+		detail: lines.join("\n"),
+		yes: "Move",
+	});
+}
+
 export function confirmPair(input: Base & { edge: string }) {
 	let host = input.edge;
 	try {
