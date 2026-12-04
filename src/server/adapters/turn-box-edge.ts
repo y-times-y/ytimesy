@@ -1,4 +1,5 @@
 import { progressWake } from "./turn-box-progress-wake";
+import { permittedLoadModelOrigin } from "#/domain/load-model-origin";
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
 import { turnFailover } from "#/domain/model-failover";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
@@ -351,5 +352,15 @@ export async function authorizeTurnBoxModel(
 		provider: connection.provider,
 		baseUrl: connection.baseUrl,
 		apiKey: await connectionApiKey(grant.userId, connection),
+		...extraOrigin(
+			permittedLoadModelOrigin(
+				grant.userId,
+				connection.baseUrl,
+				process.env.YTIMESY_LOAD_MODEL_ORIGIN,
+			),
+		),
 	};
 }
+
+const extraOrigin = (origin: string | undefined) =>
+	origin ? { permittedOrigin: origin } : {};
