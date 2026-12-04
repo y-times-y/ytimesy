@@ -218,10 +218,12 @@ describe("sealed sends", () => {
 	const queued: Parameters<SendDeps["enqueue"]>[0][] = [];
 	const pushed: string[] = [];
 	let starts = true;
+	let existing = false;
 	let full = false;
 	const sendDeps = (): SendDeps => ({
 		...deps(),
 		remoteStarts: async () => starts,
+		existingChat: async () => existing,
 		enqueue: async (input) => {
 			if (full) return "full";
 			queued.push(input);
@@ -246,6 +248,7 @@ describe("sealed sends", () => {
 		queued.length = 0;
 		pushed.length = 0;
 		starts = true;
+		existing = false;
 		full = false;
 	});
 
@@ -264,8 +267,14 @@ describe("sealed sends", () => {
 		const refused = await send();
 		expect(refused.status).toBe(403);
 		expect((await refused.json()).message).toBe(
-			"Messages from other devices are off on this computer.",
+			"New chats from other devices are off on this computer.",
 		);
+		// Off, but the chat already lives on this computer: a follow-up passes.
+		existing = true;
+		expect((await send()).status).toBe(202);
+		expect(queued.length).toBe(1);
+		queued.length = 0;
+		existing = false;
 		starts = true;
 		expect((await send(message("x".repeat(300_000)))).status).toBe(400);
 		expect((await send({ x: 1 })).status).toBe(400);
@@ -337,6 +346,7 @@ describe("a computer that is off", () => {
 			{
 				...deps(),
 				remoteStarts: async () => true,
+				existingChat: async () => true,
 				enqueue: async (input) => {
 					queued.push(input);
 					return "queued";
@@ -369,11 +379,65 @@ describe("a computer that is off", () => {
 			{
 				...deps(),
 				remoteStarts: async () => false,
+				existingChat: async () => false,
 				enqueue: async () => "queued",
 				push: async () => true,
 			},
 		);
 		expect(response.status).toBe(403);
+	});
+	it("with the setting off, asks only about this chat on this computer, and a send queues nothing for a refused one", async () => {
+		const key = await generateSealingKey();
+		world.device = {
+			remoteReads: true,
+			online: true,
+			publicKey: key.publicKey,
+		};
+		const asked: string[] = [];
+		const response = await sendToLocalChat(
+			{
+				userId: USER,
+				sessionId: CHAT,
+				messageId: "message-0004",
+				payload: { v: 1, text: "fork", modelId: "local:anthropic:x" },
+			},
+			{
+				...deps(),
+				remoteStarts: async () => false,
+				enqueue: async () => "queued",
+				push: async () => true,
+				existingChat: async (user, chat, device) => {
+					asked.push(`${user}:${chat}:${device}`);
+					return false;
+				},
+			},
+		);
+		expect(response.status).toBe(403);
+		expect(asked).toEqual([`${USER}:${CHAT}:${DEVICE}`]);
+	});
+	it("refuses another user's chat and a revoked computer before the setting matters", async () => {
+		const open = {
+			...deps(),
+			remoteStarts: async () => false,
+			existingChat: async () => true,
+			enqueue: async () => "queued" as const,
+			push: async () => true,
+		};
+		const go = () =>
+			sendToLocalChat(
+				{
+					userId: USER,
+					sessionId: CHAT,
+					messageId: "message-0005",
+					payload: { v: 1, text: "x", modelId: "local:anthropic:x" },
+				},
+				open,
+			);
+		world.device = null;
+		expect((await go()).status).toBe(404);
+		world.device = { remoteReads: true, online: true, publicKey: null };
+		world.place = null;
+		expect((await go()).status).toBe(404);
 	});
 });
 

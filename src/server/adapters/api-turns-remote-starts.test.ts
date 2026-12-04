@@ -50,7 +50,12 @@ const input = {
 };
 
 /** The chat is on a computer; `remoteStarts` is that computer's setting. */
-function chatOnComputer(options: { remoteStarts: boolean }) {
+function chatOnComputer(options: {
+	remoteStarts: boolean;
+	/** A Super agent (Y2) or a thread of another chat: never an existing-chat follow-up. */
+	chatRole?: string | null;
+	parentSessionId?: string | null;
+}) {
 	mocks.query.mockImplementation(async (sql: string) => {
 		if (sql.startsWith("with connection as"))
 			return {
@@ -62,6 +67,8 @@ function chatOnComputer(options: { remoteStarts: boolean }) {
 						existing: false,
 						execution_place: "device",
 						device_id: DEVICE,
+						chat_role: options.chatRole ?? null,
+						parent_session_id: options.parentSessionId ?? null,
 						parent_on_device: false,
 						y_squared: false,
 					},
@@ -83,8 +90,20 @@ beforeEach(() => {
 	mocks.release.mockReset();
 });
 
-it("refuses a browser's turn for a computer that does not accept remote starts", async () => {
+it("allows a browser's follow-up into a chat already on the computer while remote starts are off", async () => {
 	chatOnComputer({ remoteStarts: false });
+	await withCallerDevice(null, () => enqueueApiTurn(input));
+	expect(inserted()).toBe(true);
+	mocks.query.mockReset();
+	chatOnComputer({ remoteStarts: false });
+	await withCallerDevice("22222222-2222-4222-8222-222222222222", () =>
+		enqueueApiTurn(input),
+	);
+	expect(inserted()).toBe(true);
+});
+
+it("refuses a browser's turn into a Super agent (Y2) thread on a computer that does not accept remote starts", async () => {
+	chatOnComputer({ remoteStarts: false, chatRole: "y2" });
 	await expect(
 		withCallerDevice(null, () => enqueueApiTurn(input)),
 	).rejects.toThrow(REMOTE_STARTS_REFUSAL);
@@ -92,8 +111,16 @@ it("refuses a browser's turn for a computer that does not accept remote starts",
 	expect(mocks.query).toHaveBeenCalledWith("rollback");
 });
 
+it("refuses a browser's turn into a fork or thread (it has a parent) there", async () => {
+	chatOnComputer({ remoteStarts: false, parentSessionId: "parent-chat" });
+	await expect(
+		withCallerDevice(null, () => enqueueApiTurn(input)),
+	).rejects.toThrow(REMOTE_STARTS_REFUSAL);
+	expect(inserted()).toBe(false);
+});
+
 it("refuses another computer's app too", async () => {
-	chatOnComputer({ remoteStarts: false });
+	chatOnComputer({ remoteStarts: false, chatRole: "y2" });
 	await expect(
 		withCallerDevice("22222222-2222-4222-8222-222222222222", () =>
 			enqueueApiTurn(input),
@@ -114,7 +141,7 @@ it("queues a browser's turn once the computer accepts remote starts", async () =
 });
 
 it("treats a web request with a device header it cannot verify as a browser", async () => {
-	chatOnComputer({ remoteStarts: false });
+	chatOnComputer({ remoteStarts: false, chatRole: "y2" });
 	await expect(
 		withWebRequestDevice(new Headers({ "x-ytimesy-device": "ytdi1.a.b" }), () =>
 			enqueueApiTurn(input),

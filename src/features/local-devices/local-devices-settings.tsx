@@ -127,7 +127,7 @@ function PairedComputers({
 										title={
 											device.remoteStarts
 												? "Your other devices can start chats here. They can run code on this computer."
-												: "Only the app on this computer starts chats here. Turn it on in ytimesy on that computer."
+												: "Only the app on this computer starts new chats here. Your devices can still message chats already here. Turn it on in ytimesy on that computer."
 										}
 									>
 										{device.remoteStarts

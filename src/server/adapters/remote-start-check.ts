@@ -3,7 +3,11 @@ import {
 	remoteStartAllowed,
 } from "#/domain/remote-starts";
 import { callerDeviceId } from "./caller-device";
-import { chatPlacement, deviceRemoteStarts } from "./local-devices";
+import {
+	chatIsExistingOnDevice,
+	chatPlacement,
+	deviceRemoteStarts,
+} from "./local-devices";
 
 /**
  * Moving a chat (or the Super agent) to a computer from a request is a remote
@@ -39,12 +43,23 @@ export async function assertRemoteStartForChat(
 	const place = await chatPlacement(userId, sessionId);
 	if (place?.place !== "device" || !place.deviceId) return;
 	const remoteStarts = await deviceRemoteStarts(userId, place.deviceId);
+	if (remoteStarts === null) return;
+	const facts = {
+		deviceId: place.deviceId,
+		remoteStarts,
+		callerDeviceId: caller,
+	};
+	if (remoteStartAllowed(facts)) return;
+	// Only a refusal pays for the row check: a follow-up into an existing chat
+	// on this computer is allowed while the setting is off.
 	if (
-		remoteStarts !== null &&
 		!remoteStartAllowed({
-			deviceId: place.deviceId,
-			remoteStarts,
-			callerDeviceId: caller,
+			...facts,
+			existingChat: await chatIsExistingOnDevice(
+				userId,
+				sessionId,
+				place.deviceId,
+			),
 		})
 	)
 		throw new Error(REMOTE_STARTS_REFUSAL);

@@ -30,7 +30,7 @@ import { DEVICES_KEY } from "./use-computers";
 
 /** The switch's tooltip: what it allows, and where it can be turned on. */
 const REMOTE_STARTS_TOOLTIP =
-	"Lets the web app, your phone and your other computers start chats here. They can run code on this computer, in the folders you picked. Off: only this app starts chats here. It can be turned on only in the app on this computer.";
+	"Lets the web app, your phone and your other computers start new chats here. They can run code on this computer, in the folders you picked. Off: they can still message chats already here; only this app starts new ones. It can be turned on only in the app on this computer.";
 
 const KEY_LABEL: Record<string, string> = {
 	anthropic: "Anthropic",
@@ -243,7 +243,7 @@ function ComputerSection({
 									className="settings-row-meta"
 									title={REMOTE_STARTS_TOOLTIP}
 								>
-									Web, phone and other computers.
+									New chats from other devices.
 								</span>
 							</div>
 							<div className="settings-row-actions">

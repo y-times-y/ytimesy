@@ -78,7 +78,7 @@ export const LIVE_SEND_URL = "/api/local-live/send";
 export const WEB_LIVE_MESSAGES: Record<string, string> = {
 	"computer-off": "Your computer is off. Turn it on to read this chat.",
 	"computer-gone": "This computer is no longer paired.",
-	"starts-off": "Messages from other devices are off on this computer.",
+	"starts-off": "New chats from other devices are off on this computer.",
 	"no-key": "This computer is not ready yet.",
 	busy: "Too many messages are waiting.",
 	"rate-limited": "Too many requests. Try again in a moment.",
