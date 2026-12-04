@@ -1,4 +1,5 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
+import { isEc2TemplateOfProject } from "#/domain/ec2-template";
 import type { WorkspaceId } from "#/domain/ids";
 import type { MachineSizeId } from "#/domain/machine-size";
 import { storageLevel } from "#/domain/storage-retention";
@@ -177,8 +178,42 @@ export type SessionMachinePlacementDeps = {
 		sessionId: string,
 		providerRef: string,
 	) => Promise<void>;
+	/**
+	 * The name of the chat's project's template image, or null. Looked up for
+	 * this user's own project only; a name not derived from the chat's project
+	 * is ignored, so one project's files never start another's chat.
+	 */
+	readonly template?: (session: NewSessionMachine) => Promise<string | null>;
 	readonly log?: (line: string) => void;
 };
+
+/** A template for this chat, or null: any failure or foreign name means the base image and a normal checkout. */
+async function templateFor(
+	session: NewSessionMachine,
+	lookup: SessionMachinePlacementDeps["template"],
+) {
+	if (!lookup) return null;
+	try {
+		const name = await lookup(session);
+		if (!name) return null;
+		if (!isEc2TemplateOfProject(name, session.projectId)) {
+			console.warn("A template of another project was refused.", {
+				session: session.id,
+			});
+			return null;
+		}
+		return name;
+	} catch (error) {
+		console.warn(
+			"The project's template could not be read; using the base image.",
+			{
+				session: session.id,
+				error: error instanceof Error ? error.message : String(error),
+			},
+		);
+		return null;
+	}
+}
 
 /**
  * Logs one machine.placement line, then: Freestyle → null (the caller copies
@@ -215,10 +250,12 @@ export async function placeNewSessionMachine(
 	let providerRef: WorkspaceId;
 	try {
 		const checkout = await deps.checkout(session);
+		const template = await templateFor(session, deps.template);
 		providerRef = await deps.ec2.createWorkspace({
 			id: agentSessionMachineSlug(session.id),
 			...ec2WorkspaceResources(session.machineSize),
 			...(checkout ? { checkout } : {}),
+			...(template ? { template } : {}),
 		});
 	} catch (error) {
 		console.warn("The EC2 workspace could not be made; using Freestyle.", {
