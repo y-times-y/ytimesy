@@ -142,6 +142,24 @@ if (
 			};
 		},
 	};
+	const terminal: NonNullable<DesktopBridge["terminal"]> = {
+		open: (input) => ipcRenderer.invoke(CHANNELS.terminalOpen, input),
+		write: (sessionId, data) =>
+			ipcRenderer.send(CHANNELS.terminalWrite, { sessionId, data }),
+		resize: (sessionId, cols, rows) =>
+			ipcRenderer.send(CHANNELS.terminalResize, { sessionId, cols, rows }),
+		close: (sessionId) =>
+			ipcRenderer.send(CHANNELS.terminalClose, { sessionId }),
+		onEvent: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.terminalEvent, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.terminalEvent, forward);
+			};
+		},
+	};
 	const chats: NonNullable<DesktopBridge["chats"]> = {
 		list: () => ipcRenderer.invoke(CHANNELS.chatsList),
 		page: (input) => ipcRenderer.invoke(CHANNELS.chatsPage, input),
@@ -157,6 +175,7 @@ if (
 		...bridge,
 		local,
 		browser,
+		terminal,
 		...(localFirst ? { chats } : {}),
 	});
 }

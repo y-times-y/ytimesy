@@ -165,6 +165,8 @@ export interface DesktopBridge {
 	readonly local?: LocalChatsBridge;
 	/** The built-in browser panel for local chats (docs/local-execution.md); absent in older apps. */
 	readonly browser?: BrowserPanelBridge;
+	/** The Terminal tab of a chat on this computer: a real shell in its worktree; absent in older apps. */
+	readonly terminal?: TerminalPanelBridge;
 	/**
 	 * Reads of the local chat store on this computer (docs/design/local-first-chats.md,
 	 * phase 2). Absent unless the app runs with YTIMESY_LOCAL_FIRST, and in older apps.
@@ -302,6 +304,36 @@ export interface BrowserPanelBridge {
 	/** Asks for the current state of a chat's page (answered as an event). */
 	refresh(chatId: string): void;
 	onEvent(listener: (event: BrowserPanelEvent) => void): () => void;
+}
+
+/** What the Terminal tab is told about a chat's shell; pushed by the app to the page that opened it. */
+export type TerminalPanelEvent =
+	| { readonly chatId: string; readonly kind: "data"; readonly data: string }
+	| {
+			readonly chatId: string;
+			readonly kind: "exit";
+			readonly code: number | null;
+	  };
+
+/**
+ * A real shell (a pty) per chat on this computer, started in the chat's
+ * worktree. The page names a folder this computer picked and the chat; the
+ * app works out the path. Output stays in the app's memory and on the page:
+ * it is not saved and not sent to the server.
+ */
+export interface TerminalPanelBridge {
+	/** Starts the chat's shell or attaches to the one it has; `replay` is its output so far. */
+	open(input: {
+		folder: string;
+		sessionId: string;
+		cols: number;
+		rows: number;
+	}): Promise<{ replay: string }>;
+	write(sessionId: string, data: string): void;
+	resize(sessionId: string, cols: number, rows: number): void;
+	/** The tab closed: the shell goes. */
+	close(sessionId: string): void;
+	onEvent(listener: (event: TerminalPanelEvent) => void): () => void;
 }
 
 /** What the page gets from pairing (pairLocalDeviceFn) and hands to the app as is. */

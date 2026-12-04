@@ -3,6 +3,7 @@ import { DropdownMenu } from "radix-ui";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { CanvasThread } from "#/domain/canvas";
+import { localTerminalTabHiddenOnWeb } from "#/domain/local-terminal";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
 import { CanvasInspector } from "../canvas/canvas-inspector";
@@ -11,6 +12,7 @@ import { DesktopInspector } from "./desktop-inspector";
 import { DiffInspector } from "./diff-inspector";
 import { FilesInspector } from "./files-inspector";
 import type { LocalChatFiles } from "./local-chat-files";
+import ComputerTerminal from "./local-terminal-inspector";
 import type { PullRequestSummary } from "./pull-request-detail-query";
 import type { PullRequestRepository } from "./pull-request-inspector";
 import type { PullRequestChat } from "./pull-request-marks";
@@ -142,11 +144,14 @@ export function WorkspaceInspector({
 	onCanvasCompose,
 	onComputer = false,
 	local,
+	localPending = false,
 	onOpenView,
 }: {
+	/** Where the chat runs, or which computer this is, is still being read. */
+	localPending?: boolean;
 	/** Opens the panel on a view (the agent started using the browser). */
 	onOpenView?: (view: ToolsView) => void;
-	/** The chat runs on a computer: its cloud machine views (desktop, terminal) are not offered. */
+	/** The chat runs on a computer: its cloud desktop is not offered; its Terminal is a shell on that computer (the app only). */
 	onComputer?: boolean;
 	/** Set when this window is the computer the chat runs on: Files reads its worktree here. */
 	local?: LocalChatFiles;
@@ -208,7 +213,7 @@ export function WorkspaceInspector({
 	const browserOffered = Boolean(local && sessionId);
 	const offered = (Object.keys(views) as ToolsView[]).filter(
 		(view) =>
-			(!onComputer || (view !== "desktop" && view !== "terminal")) &&
+			(!onComputer || view !== "desktop") &&
 			(view !== "browser" || browserOffered),
 	);
 	return (
@@ -233,7 +238,11 @@ export function WorkspaceInspector({
 						.filter((view) => offered.includes(view))
 						.map((view) => (
 							<div
-								className="inspector-side-tab"
+								className={
+									onComputer && view === "terminal"
+										? `inspector-side-tab ${localTerminalTabHiddenOnWeb}`
+										: "inspector-side-tab"
+								}
 								key={view}
 								data-active={activeView === view}
 							>
@@ -258,6 +267,9 @@ export function WorkspaceInspector({
 										// A closed browser tab frees its page (a hidden one stays).
 										if (view === "browser" && sessionId)
 											window.ytimesyDesktop?.browser?.close(sessionId);
+										// A closed terminal ends its shell (a hidden one keeps running).
+										if (view === "terminal" && onComputer && sessionId)
+											window.ytimesyDesktop?.terminal?.close(sessionId);
 										if (activeView === view) onActiveViewChange("overview");
 									}}
 								>
@@ -286,32 +298,40 @@ export function WorkspaceInspector({
 								sideOffset={6}
 								align="start"
 							>
-								{offered.map((view) => {
-									const Icon = views[view].icon;
-									const active = activeView === view;
-									return (
-										<DropdownMenu.Item
-											key={view}
-											data-selected={active || undefined}
-											onFocus={() => onViewIntent?.(view)}
-											onSelect={() => onActiveViewChange(view)}
-										>
-											<Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-											<span className="menu-row-label">
-												{views[view].label}
-											</span>
-											<span className="menu-row-check">
-												{active ? (
-													<Check
-														size={14}
-														strokeWidth={1.5}
-														aria-hidden="true"
-													/>
-												) : null}
-											</span>
-										</DropdownMenu.Item>
-									);
-								})}
+								{offered
+									// A computer's terminal is the desktop app's (its menu opens after hydration).
+									.filter(
+										(view) =>
+											view !== "terminal" ||
+											!onComputer ||
+											Boolean(window.ytimesyDesktop?.terminal),
+									)
+									.map((view) => {
+										const Icon = views[view].icon;
+										const active = activeView === view;
+										return (
+											<DropdownMenu.Item
+												key={view}
+												data-selected={active || undefined}
+												onFocus={() => onViewIntent?.(view)}
+												onSelect={() => onActiveViewChange(view)}
+											>
+												<Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+												<span className="menu-row-label">
+													{views[view].label}
+												</span>
+												<span className="menu-row-check">
+													{active ? (
+														<Check
+															size={14}
+															strokeWidth={1.5}
+															aria-hidden="true"
+														/>
+													) : null}
+												</span>
+											</DropdownMenu.Item>
+										);
+									})}
 							</DropdownMenu.Content>
 						</DropdownMenu.Portal>
 					</DropdownMenu.Root>
@@ -410,6 +430,8 @@ export function WorkspaceInspector({
 					onStart={onStartDesktop}
 					active
 				/>
+			) : activeView === "terminal" && onComputer ? (
+				<ComputerTerminal local={local} pending={localPending} />
 			) : activeView === "terminal" ? (
 				<TerminalInspector
 					key={`${projectId ?? ""}:${sessionId ?? ""}`}
