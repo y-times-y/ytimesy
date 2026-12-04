@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ec2TemplateName } from "#/domain/ec2-template";
 import { WorkspaceId } from "#/domain/ids";
 import type { Placement } from "#/domain/workspace-placement";
 import {
@@ -7,6 +8,7 @@ import {
 	WORKSPACES_BUSY_MESSAGE,
 } from "../adapters/freestyle/storage-guard";
 import {
+	decideEnvironmentBuildProvider,
 	decideNewMachinePlacement,
 	ec2CheckoutOf,
 	type PlacementReads,
@@ -474,5 +476,145 @@ describe("placeNewSessionMachine", () => {
 		).toBeNull();
 		expect(run.created).toEqual([]);
 		warn.mockRestore();
+	});
+
+	describe("project templates", () => {
+		const mine = ec2TemplateName("project", new Date("2026-12-03T10:00:00Z"));
+		const theirs = ec2TemplateName("other", new Date("2026-12-03T10:00:00Z"));
+
+		it("starts from the project's template when one exists", async () => {
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => mine,
+			});
+			expect(run.created[0]).toMatchObject({ template: mine });
+		});
+
+		it("asks for no template when none exists or the lookup fails", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			for (const template of [
+				async () => null,
+				async () => {
+					throw new Error("database down");
+				},
+			]) {
+				const run = deps({ provider: "ec2", reason: "owner-trial" });
+				await placeNewSessionMachine(session, { ...run.value, template });
+				expect(run.created[0]).not.toHaveProperty("template");
+				expect(run.saved).toHaveLength(1);
+			}
+			warn.mockRestore();
+		});
+
+		it("never asks for a template that belongs to another project", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => theirs,
+			});
+			expect(run.created[0]).not.toHaveProperty("template");
+			warn.mockRestore();
+		});
+
+		it("starts from an old template and asks for a refresh, never failing the chat", async () => {
+			const old = ec2TemplateName("project", new Date("2026-11-01T00:00:00Z"));
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			const refresh = vi.fn(async () => {
+				throw new Error("queue down");
+			});
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			expect(
+				await placeNewSessionMachine(session, {
+					...run.value,
+					template: async () => old,
+					refreshTemplate: refresh,
+					now: () => new Date("2026-12-03T00:00:00Z"),
+				}),
+			).not.toBeNull();
+			expect(run.created[0]).toMatchObject({ template: old });
+			expect(refresh).toHaveBeenCalledTimes(1);
+			warn.mockRestore();
+		});
+
+		it("asks for no refresh while the template is fresh", async () => {
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			const refresh = vi.fn(async () => {});
+			await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => mine,
+				refreshTemplate: refresh,
+				now: () => new Date("2026-12-04T00:00:00Z"),
+			});
+			expect(refresh).not.toHaveBeenCalled();
+		});
+
+		it("retries on the base image with a normal checkout when the template cannot start", async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const requests: Array<Record<string, unknown>> = [];
+			const run = deps({ provider: "ec2", reason: "owner-trial" });
+			const placed = await placeNewSessionMachine(session, {
+				...run.value,
+				template: async () => mine,
+				ec2: {
+					createWorkspace: async (request) => {
+						requests.push(request);
+						if (request.template) throw new Error("No such image");
+						return WorkspaceId(request.id);
+					},
+				},
+			});
+			expect(placed).not.toBeNull();
+			expect(requests).toHaveLength(2);
+			expect(requests[0]).toHaveProperty("template", mine);
+			expect(requests[1]).not.toHaveProperty("template");
+			expect(requests[1]).toHaveProperty("checkout");
+			warn.mockRestore();
+		});
+
+		it("does not look up a template for a chat that stays on Freestyle", async () => {
+			const run = deps({ provider: "freestyle", reason: "ec2-off" });
+			const template = vi.fn(async () => mine);
+			await placeNewSessionMachine(session, { ...run.value, template });
+			expect(template).not.toHaveBeenCalled();
+		});
+	});
+});
+
+describe("decideEnvironmentBuildProvider", () => {
+	const choose = (
+		overrides: Partial<PlacementReads> = {},
+		ec2: Partial<typeof ec2On> = {},
+	) =>
+		decideEnvironmentBuildProvider({
+			userId: "user",
+			ec2: { ...ec2On, ...ec2 },
+			reads: reads(overrides),
+			now: NOW,
+		});
+
+	it("builds on EC2 where a chat would be placed there, else on Freestyle", async () => {
+		expect(await choose({}, { preferred: true })).toBe("ec2");
+		expect(await choose()).toBe("freestyle");
+		expect(await choose({}, { enabled: false, preferred: true })).toBe(
+			"freestyle",
+		);
+		expect(
+			await choose({ ec2HostHealth: async () => [] }, { preferred: true }),
+		).toBe("freestyle");
+	});
+
+	it("never queues a build: a busy platform still builds on Freestyle as before", async () => {
+		expect(
+			await choose({
+				running: async () => ({
+					at: FRESH,
+					platformRunning: 39,
+					runningByUser: {},
+				}),
+				ec2HostHealth: async () => [],
+			}),
+		).toBe("freestyle");
 	});
 });

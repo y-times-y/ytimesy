@@ -221,6 +221,13 @@ export type Ec2WorkspaceMachines = WorkspaceMachines &
 		readonly createWorkspace: (
 			request: Ec2WorkspaceCreate,
 		) => Promise<WorkspaceId>;
+		/** A command with environment values the host hands the process on stdin (never in argv). */
+		readonly execWithEnv: (
+			id: WorkspaceId,
+			command: string,
+			timeoutMs: number | undefined,
+			env: Record<string, string>,
+		) => Promise<CommandOutput>;
 		readonly describe: (id: string) => Promise<{
 			id: string;
 			state: "running" | "paused" | "missing";
@@ -607,6 +614,36 @@ export function createEc2WorkspaceMachines(
 		};
 	};
 
+	async function execIn(
+		workspaceId: WorkspaceId,
+		command: string,
+		timeoutMs?: number,
+		env?: Record<string, string>,
+	): Promise<CommandOutput> {
+		const limit = Math.min(timeoutMs ?? DEFAULT_CALL_MS, MAX_EXEC_MS);
+		const output = await onHost<{
+			stdout: string;
+			stderr: string;
+			exitCode: number | null;
+			timedOut: boolean;
+			truncated?: boolean;
+		}>(
+			workspaceId,
+			"exec",
+			"POST",
+			"/exec",
+			{ command, timeoutMs: limit, ...(env ? { env } : {}) },
+			limit + 30_000,
+		);
+		return {
+			exitCode: output.exitCode ?? (output.timedOut ? TIMED_OUT_EXIT : 1),
+			stdout: output.stdout,
+			stderr: output.truncated
+				? `${output.stderr}\n[output truncated at 8 MiB per stream]`
+				: output.stderr,
+		};
+	}
+
 	return {
 		createWorkspace,
 		describe: (id) => onHost(id, "describe", "GET", ""),
@@ -647,30 +684,10 @@ export function createEc2WorkspaceMachines(
 			health = undefined;
 			return { removedOn: removedOn.sort() };
 		},
-		exec: async (workspaceId, command, timeoutMs): Promise<CommandOutput> => {
-			const limit = Math.min(timeoutMs ?? DEFAULT_CALL_MS, MAX_EXEC_MS);
-			const output = await onHost<{
-				stdout: string;
-				stderr: string;
-				exitCode: number | null;
-				timedOut: boolean;
-				truncated?: boolean;
-			}>(
-				workspaceId,
-				"exec",
-				"POST",
-				"/exec",
-				{ command, timeoutMs: limit },
-				limit + 30_000,
-			);
-			return {
-				exitCode: output.exitCode ?? (output.timedOut ? TIMED_OUT_EXIT : 1),
-				stdout: output.stdout,
-				stderr: output.truncated
-					? `${output.stderr}\n[output truncated at 8 MiB per stream]`
-					: output.stderr,
-			};
-		},
+		exec: (workspaceId, command, timeoutMs) =>
+			execIn(workspaceId, command, timeoutMs),
+		execWithEnv: (workspaceId, command, timeoutMs, env) =>
+			execIn(workspaceId, command, timeoutMs, env),
 		writeTextFile: async (workspaceId, path, contents) => {
 			await onHost(workspaceId, "write", "POST", "/write", {
 				path,
