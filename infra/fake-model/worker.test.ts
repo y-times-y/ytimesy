@@ -300,3 +300,20 @@ describe("through the AI SDK Anthropic client", () => {
 		).rejects.toThrow();
 	});
 });
+
+describe("responses stay uncompressed", () => {
+	// Cloudflare's edge compresses with zstd; the origin's Node cannot decode it
+	// (zlib.createZstdDecompress is missing) and the web process dies on the error.
+	it("tells the edge not to transform any response", async () => {
+		const responses = [
+			await call("/health", { key: null }),
+			await call("/v1/models"),
+			await call("/v1/messages", { method: "POST", body: message("hi") }),
+			await call("/v1/messages", { method: "POST", body: message("hi", { stream: true }) }),
+			await call("/v1/messages", { method: "POST", body: "{}", key: "wrong" }),
+		];
+		for (const response of responses)
+			expect(response.headers.get("cache-control")).toContain("no-transform");
+	});
+});
+

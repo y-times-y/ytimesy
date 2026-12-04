@@ -37,7 +37,7 @@ type Block = { type?: string; text?: unknown };
 type Message = { role?: string; content?: unknown };
 
 const json = (body: unknown, status = 200) =>
-	Response.json(body, { status, headers: { "cache-control": "no-store" } });
+	Response.json(body, { status, headers: { "cache-control": "no-store, no-transform" } });
 
 const failure = (status: number, type: string, message: string) =>
 	json({ type: "error", error: { type, message } }, status);
@@ -230,7 +230,7 @@ export async function handleRequest(
 	return new Response(stream, {
 		headers: {
 			"content-type": "text/event-stream",
-			"cache-control": "no-store",
+			"cache-control": "no-store, no-transform",
 		},
 	});
 }
