@@ -1,7 +1,7 @@
 // Unit tests: signatures, validation and the docker command lines (docker mocked).
 // Run: node --test infra/workspace-host/server.test.mjs
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -426,6 +426,31 @@ describe("docker command lines", () => {
 				env: { PATH: process.env.PATH, HOME: home },
 			});
 			assert.deepEqual(git("config", "--global", "--get-all", "safe.directory").split("\n"), [workspace]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves the clone token nowhere in the checkout or the agent's git config, so a template image never holds it", () => {
+		const root = mkdtempSync(join(tmpdir(), "host-token-"));
+		try {
+			const origin = join(root, "origin");
+			const home = join(root, "home");
+			const workspace = join(root, "workspace");
+			const env = { PATH: process.env.PATH, HOME: home };
+			const git = (...args) => execFileSync("git", args, { encoding: "utf8", env }).trim();
+			for (const dir of [home, workspace]) execFileSync("mkdir", ["-p", dir]);
+			git("init", "-q", "-b", "main", origin);
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+			const token = "ghs_templatesecret";
+			const input = envOnStdin(gitTokenEnv(token));
+			// A first clone, then the delta fetch a chat starting from the image does.
+			for (let run = 0; run < 2; run++)
+				execFileSync("bash", ["-c", checkoutScript(workspace), "s", `file://${origin}`, "main", ""], { input, env });
+			const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+			// grep exits 1 when nothing matches, which is the pass.
+			const found = spawnSync("grep", ["-rlaF", "-e", token, "-e", basic, workspace, home], { env, encoding: "utf8" });
+			assert.equal(found.status, 1, `token found in: ${found.stdout}`);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
