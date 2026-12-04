@@ -2297,6 +2297,10 @@ a.session-title-meta:focus-visible {
 .diff-file[data-selected="true"] {
 	border-color: rgba(255, 255, 255, 0.2);
 }
+/* A chat on a computer has a Terminal tab only in the desktop app (html[data-desktop], set before the first paint). */
+html:not([data-desktop]) .inspector-tab-desktop-only {
+	display: none;
+}
 .inspector-side-tab {
 	display: flex;
 	align-items: center;

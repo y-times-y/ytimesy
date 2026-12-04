@@ -67,6 +67,7 @@ import {
 	saveChoice,
 } from "./diagnostics-reporter.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
+import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import {
@@ -82,6 +83,13 @@ import {
 	writePreferences,
 } from "./preferences.ts";
 import { fixShellPath } from "./shell-path.ts";
+import { registerTerminalIpc } from "./terminal/ipc.ts";
+import {
+	createTerminalManager,
+	type TerminalManager,
+} from "./terminal/manager.ts";
+import { nodePtySpawn } from "./terminal/pty.ts";
+import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
 import {
 	failingVersion,
@@ -1201,6 +1209,7 @@ app.on("before-quit", (event) => {
 		}
 	}
 	quitting = true;
+	terminals?.closeAll();
 	local?.stop();
 });
 
@@ -1315,6 +1324,8 @@ function refreshChrome() {
 }
 
 let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
+/** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
+let terminals: TerminalManager | null = null;
 
 void app.whenReady().then(async () => {
 	if (hiddenRun()) app.dock?.hide();
@@ -1382,6 +1393,32 @@ void app.whenReady().then(async () => {
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
+	});
+	// The Terminal tab: a real shell per chat, in the chat's worktree on this
+	// computer. Its output goes only to the window that opened it.
+	const shells = createTerminalManager({
+		spawn: (file, args, options) => {
+			const spawn = nodePtySpawn();
+			if (!spawn) throw new Error("node-pty has no binary for this computer.");
+			return spawn(file, args, options);
+		},
+		shell: () => terminalShell(process.platform, process.env),
+		push: (owner, event) => {
+			const contents = owner as WebContents;
+			if (!contents.isDestroyed()) contents.send(CHANNELS.terminalEvent, event);
+		},
+	});
+	terminals = shells;
+	registerTerminalIpc({
+		ipc: ipcMain,
+		manager: shells,
+		fromApp,
+		resolveCwd: (folder, sessionId) =>
+			chatWorktreeToReveal(
+				folder,
+				sessionId,
+				(picked) => local?.allowsFolder(picked) ?? false,
+			),
 	});
 	if (
 		updatesEnabled({
