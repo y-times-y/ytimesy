@@ -14,6 +14,7 @@ export type LocalCardAction =
 	| "sign-out"
 	| "use-codex-cli"
 	| "use-env-key"
+	| "use-grok-cli"
 	| "add-key";
 
 export type LocalSetupCard = {
@@ -47,9 +48,9 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 				: "sign-in";
 
 	const grokEnv = !has("xai") && logins?.xaiEnvKey === true;
-	const grokCliFound = Boolean(
-		logins?.grokCli.version || logins?.grokCli.login,
-	);
+	const grokUse = !has("xai") && !grokEnv && logins?.grokCli.login === true;
+	const grokCliUnusable =
+		!has("xai") && !grokEnv && !grokUse && logins?.grokCli.unusable === true;
 
 	return [
 		{
@@ -70,14 +71,13 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 		{
 			key: "grok",
 			title: "Grok",
-			line: "Runs here with your xAI key",
+			line: "Runs here with your Grok login or xAI key",
 			done: has("xai"),
-			action: grokEnv ? "use-env-key" : "add-key",
-			use: grokEnv ? "xai-env" : undefined,
-			note:
-				!has("xai") && !grokEnv && grokCliFound
-					? "A Grok login was found but cannot be reused. Add an xAI key."
-					: undefined,
+			action: grokUse ? "use-grok-cli" : grokEnv ? "use-env-key" : "add-key",
+			use: grokUse ? "grok-cli" : grokEnv ? "xai-env" : undefined,
+			note: grokCliUnusable
+				? "The Grok CLI has no sign-in to reuse. Run grok login, or add an xAI key."
+				: undefined,
 		},
 		{
 			key: "api-key",

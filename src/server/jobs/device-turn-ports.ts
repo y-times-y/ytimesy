@@ -21,6 +21,7 @@ import {
 	type MoveSummary,
 } from "./device-move-to-cloud";
 import { withLocalParentVms } from "./device-workspace";
+import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
 import { noteHelperForkReported } from "./local-helper-forks";
 import { localWorkspaceDirectory } from "./local-workspace-machines";
@@ -209,6 +210,16 @@ export async function deviceTurnPorts(
 					...(input.fetch ? { fetch: input.fetch } : {}),
 				})
 			: null;
+	// Grok with the user's xAI sign-in (the Grok CLI's login, device-xai.ts):
+	// the key's value is the login, and requests carry its refreshed token.
+	const xaiLogin = route.provider === "xai" ? parseXaiLogin(apiKey) : null;
+	const xaiFetch = xaiLogin
+		? deviceXaiFetch({
+				login: xaiLogin,
+				save: async (login) => input.logins.saveLogin?.("xai", login),
+				...(input.fetch ? { transport: input.fetch } : {}),
+			})
+		: null;
 	const ports: TurnPorts = {
 		...box,
 		modelAccess: codexAccess ?? {
@@ -217,8 +228,8 @@ export async function deviceTurnPorts(
 			baseUrl:
 				input.modelBaseUrl?.[route.provider] ??
 				localConnection(route.provider).baseUrl,
-			apiKey,
-			fetch: input.fetch ?? globalThis.fetch,
+			apiKey: xaiLogin?.accessToken ?? apiKey,
+			fetch: xaiFetch ?? input.fetch ?? globalThis.fetch,
 		},
 		...(codexAccess
 			? {

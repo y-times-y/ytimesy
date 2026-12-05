@@ -62,6 +62,7 @@ import { listChatFiles, readChatFile } from "./chat-files.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import {
 	adoptCodexCliLogin,
+	adoptGrokCliLogin,
 	adoptXaiEnvKey,
 	type DetectedLogins,
 	detectedProviders,
@@ -546,9 +547,10 @@ export async function startLocalChats(input: {
 			}
 			if (message.type === "save-login") {
 				// Only a sign-in provider's login, and only one already signed in.
+				const held = store.keys()[message.provider];
 				if (
-					isLocalSignInProvider(message.provider) &&
-					store.keys()[message.provider]
+					(isLocalSignInProvider(message.provider) && held) ||
+					(message.provider === "xai" && held?.startsWith("{"))
 				)
 					void store
 						.setKey(message.provider, message.login)
@@ -941,6 +943,12 @@ export async function startLocalChats(input: {
 			);
 			updateRunner();
 			await refreshCodexModels();
+		} else if (source === "grok-cli") {
+			await store.setKey(
+				"xai",
+				await adoptGrokCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
+			);
+			updateRunner();
 		} else if (source === "xai-env") {
 			await store.setKey("xai", adoptXaiEnvKey(env));
 			updateRunner();

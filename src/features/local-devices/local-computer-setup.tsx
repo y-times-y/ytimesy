@@ -380,6 +380,12 @@ function cardMeta(card: LocalSetupCard): { meta: string; title?: string } {
 			meta: "Signed in with the Codex CLI here",
 			title: "Signed in with the Codex CLI on this computer.",
 		};
+	if (card.action === "use-grok-cli")
+		return {
+			meta: "Signed in with the Grok CLI here",
+			title:
+				"Uses the Grok sign-in on this computer. It stays in the keychain.",
+		};
 	if (card.action === "use-env-key")
 		return {
 			meta: "An xAI key is set here",
@@ -494,6 +500,7 @@ function ModelCard({
 			);
 			break;
 		case "use-codex-cli":
+		case "use-grok-cli":
 		case "use-env-key":
 			actions = button(
 				act.isPending ? "Using…" : "Use it",
