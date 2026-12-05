@@ -317,3 +317,87 @@ describe("responses stay uncompressed", () => {
 	});
 });
 
+
+describe("a prompt that asks for work", () => {
+	const shell = {
+		name: "bash",
+		description: "Run a command",
+		input_schema: {
+			type: "object",
+			properties: { timeoutMs: { type: "number" }, command: { type: "string" } },
+			required: ["command"],
+		},
+	};
+
+	it("calls the shell tool once with a sleep of that length", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: message("Do some work [work 45]", { tools: [shell] }),
+		});
+		const body = (await response.json()) as {
+			stop_reason: string;
+			content: { type: string; name?: string; input?: Record<string, unknown> }[];
+		};
+		expect(body.stop_reason).toBe("tool_use");
+		const use = body.content.find((block) => block.type === "tool_use");
+		expect(use?.name).toBe("bash");
+		expect(String(use?.input?.command)).toMatch(/sleep 45/);
+	});
+
+	it("streams the tool call too", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: message("[work 5]", { tools: [shell], stream: true }),
+		});
+		const text = await response.text();
+		expect(text).toContain('"type":"tool_use"');
+		expect(text).toContain("input_json_delta");
+		expect(text).toContain('"stop_reason":"tool_use"');
+	});
+
+	it("answers in text once the tool result is back", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: JSON.stringify({
+				model: "claude-haiku-5-5",
+				max_tokens: 1024,
+				tools: [shell],
+				messages: [
+					{ role: "user", content: "[work 5]" },
+					{ role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "bash", input: { command: "sleep 5" } }] },
+					{ role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] },
+				],
+			}),
+		});
+		const body = (await response.json()) as { stop_reason: string };
+		expect(body.stop_reason).toBe("end_turn");
+	});
+
+	it("still answers with the word the first prompt asked for, after the tool result", async () => {
+		const response = await call("/v1/messages", {
+			method: "POST",
+			body: JSON.stringify({
+				model: "claude-haiku-5-5",
+				max_tokens: 1024,
+				tools: [shell],
+				messages: [
+					{ role: "user", content: "Reply with exactly the word zebra7 and nothing else. [work 5]" },
+					{ role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "bash", input: { command: "sleep 5" } }] },
+					{ role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] },
+				],
+			}),
+		});
+		const body = (await response.json()) as { content: { text?: string }[] };
+		expect(body.content[0]?.text).toBe("zebra7");
+	});
+
+	it("stays text only without the marker or without a shell tool", async () => {
+		for (const init of [
+			{ body: message("hello", { tools: [shell] }) },
+			{ body: message("[work 5]", { tools: [{ name: "read", input_schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } }] }) },
+		]) {
+			const response = await call("/v1/messages", { method: "POST", ...init });
+			expect(((await response.json()) as { stop_reason: string }).stop_reason).toBe("end_turn");
+		}
+	});
+});
