@@ -82,6 +82,29 @@ describe("the edge's turn port handlers", () => {
 		expect(mocks.noteCrewWaiting).toHaveBeenCalledTimes(1);
 	});
 
+	it("commits nothing for a chat with no machine, and still refuses a chat that is not the turn's", async () => {
+		const machines = vi.fn();
+		mocks.agentSessionMetadataForOwner.mockResolvedValue({
+			id: turn.session_id,
+			projectId: "p1",
+			providerRef: null,
+		});
+		const done = await turnBoxPort(turn, "commitTurn", { items: [] }, {
+			machines,
+		} as never);
+		expect(done).toEqual({ served: true, result: null });
+		expect(machines).not.toHaveBeenCalled();
+		// Another user's chat (no metadata for this owner) is still refused.
+		mocks.agentSessionMetadataForOwner.mockResolvedValue(undefined);
+		await expect(
+			turnBoxPort(turn, "commitTurn", { items: [] }, { machines } as never),
+		).rejects.toBeInstanceOf(TurnBoxPortForbidden);
+		// No edge machines configured is still refused.
+		await expect(
+			turnBoxPort(turn, "commitTurn", { items: [] }),
+		).rejects.toBeInstanceOf(TurnBoxPortForbidden);
+	});
+
 	it("takes the user and chat from the turn row, never from the call", async () => {
 		mocks.readSessionDerivedValue.mockResolvedValue({ v: 1 });
 		const done = await turnBoxPort(turn, "sessionDerivedValue", { key: "k" });
