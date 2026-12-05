@@ -362,7 +362,7 @@ export function localModelOptions(
 			const modelId = decodeURIComponent(
 				route.id.slice(`api/${localConnectionId(provider)}/`.length),
 			);
-			// "Claude Opus 5.5", not "... · Claude Code on this computer": the
+			// "Claude Opus 5.5", not "... · Your Claude Code login": the
 			// picker's heading and the chat's strip already say where it runs.
 			return {
 				...route,

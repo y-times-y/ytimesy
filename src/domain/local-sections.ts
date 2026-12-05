@@ -120,7 +120,7 @@ export function localSections(
 			plan: null,
 			line: served?.via
 				? `Using your ${localKeyName(served.via)} key`
-				: "Needs a key on this computer",
+				: "Needs a key",
 			locked: !served,
 			rows,
 		};
