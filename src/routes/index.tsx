@@ -2,7 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, Suspense, use } from "react";
 import setiFont from "../assets/fonts/seti.woff?url";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
-import { DesktopWelcome } from "../features/auth/desktop-welcome";
+import {
+	DesktopWelcome,
+	loadSignInScreen,
+} from "../features/auth/desktop-welcome";
 import { IdentityGateCore } from "../features/auth/identity-gate-core";
 import {
 	SITE_JSON_LD,
@@ -40,6 +43,9 @@ export const Route = createFileRoute("/")({
 		const bootstrap = await getWorkspaceBootstrap({
 			data: { chatId: link.chat, projectId: link.project },
 		});
+		// The desktop's signed-out page is the sign-in card: its code is in
+		// hand before the page renders (and before React hydrates it).
+		if (bootstrap.desktop && !bootstrap.signedIn) await loadSignInScreen();
 		// Navigating here in the browser: the page shows with its chat open,
 		// not first without it. Only the server's page streams it in.
 		if (

@@ -2,6 +2,7 @@ import { type AuthView, getProviderId } from "@better-auth-ui/core";
 import { useAuth } from "@better-auth-ui/react";
 import { useMemo } from "react";
 
+import { useDesktopSignInState } from "#/features/auth/desktop-social-sign-in";
 import { cn } from "#/lib/utils.ts";
 import { ProviderButton } from "./provider-button";
 
@@ -23,6 +24,7 @@ export function ProviderButtons({
 	view = "signIn",
 }: ProviderButtonsProps) {
 	const { socialProviders } = useAuth();
+	const { failed } = useDesktopSignInState();
 
 	const resolvedSocialLayout = useMemo(() => {
 		if (socialLayout === "auto") {
@@ -60,6 +62,14 @@ export function ProviderButtons({
 					className={cn(resolvedSocialLayout === "horizontal" && "flex-1")}
 				/>
 			))}
+			{failed ? (
+				<p
+					role="alert"
+					className="w-full basis-full text-center text-sm text-destructive"
+				>
+					Couldn't open your browser. Try again, or use email.
+				</p>
+			) : null}
 		</div>
 	);
 }
