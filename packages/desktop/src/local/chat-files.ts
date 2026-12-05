@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parseGitDiffChanges } from "../../../../src/domain/git-diff.ts";
+import type { FileChangeEntry } from "../../../../src/domain/session-item.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 
 export const MAX_CHAT_FILES = 20_000;
@@ -11,7 +14,7 @@ const SKIPPED_SEGMENTS = new Set([".git", "node_modules"]);
 
 export type ChatFileListing = { paths: string[]; truncated: boolean };
 export type ChatFileRead =
-	| { text: string; truncated: boolean }
+	| { text: string; truncated: boolean; version: string }
 	| { binary: true }
 	| { tooLarge: true };
 
@@ -92,6 +95,34 @@ export async function listChatFiles(
 		: { paths, truncated: false };
 }
 
+/**
+ * What the chat's worktree has changed since its last commit (a saved edit,
+ * an agent's work not yet committed), one entry per file with its patch: the
+ * Diffs tab shows these beside the turns' committed changes. Read-only git.
+ */
+export async function readChatChanges(
+	folder: unknown,
+	sessionId: unknown,
+	allows: (folder: string) => boolean,
+	env?: NodeJS.ProcessEnv,
+): Promise<FileChangeEntry[]> {
+	const directory = await chatWorktreeToReveal(folder, sessionId, allows, env);
+	try {
+		const output = await new Promise<string>((resolve, reject) => {
+			execFile(
+				"git",
+				["diff", "HEAD", "-M", "--no-color", "--no-ext-diff", "--"],
+				{ cwd: directory, env: env ?? process.env, maxBuffer: 8 * 1024 * 1024 },
+				(error, stdout) => (error ? reject(error) : resolve(stdout)),
+			);
+		});
+		return parseGitDiffChanges(output);
+	} catch {
+		// No commit yet, or a diff too large to hold: Diffs shows the turns' own.
+		return [];
+	}
+}
+
 function exists(file: string) {
 	try {
 		fs.lstatSync(file);
@@ -130,5 +161,126 @@ export async function readChatFile(
 		throw new Error("Could not read that file.");
 	}
 	if (bytes.includes(0)) return { binary: true };
-	return { text: bytes.toString("utf8"), truncated: false };
+	return {
+		text: bytes.toString("utf8"),
+		truncated: false,
+		version: versionOf(bytes),
+	};
+}
+
+/** A file's version: the hash of its bytes, so a save can tell the file moved since it was read. */
+function versionOf(bytes: Buffer | string) {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** What the page's save says about the file it started from. */
+export type ChatFileSaveBase = { version: string } | { overwrite: true };
+export type ChatFileWrite =
+	| { saved: true; version: string }
+	/** The file changed on disk since the page read it; nothing was written. */
+	| { conflict: true; version: string };
+
+function saveBase(value: unknown): ChatFileSaveBase {
+	if (value && typeof value === "object") {
+		const { version, overwrite } = value as Record<string, unknown>;
+		if (overwrite === true && version === undefined) return { overwrite: true };
+		if (typeof version === "string" && /^[0-9a-f]{64}$/.test(version))
+			return { version };
+	}
+	throw new Error("Invalid save.");
+}
+
+/** CRLF when most of the file's line breaks are; the page's editor always hands back LF. */
+function withFileLineEndings(text: string, original: string) {
+	const crlf = (original.match(/\r\n/g) ?? []).length;
+	const lf = (original.match(/\n/g) ?? []).length - crlf;
+	return crlf > lf ? text.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n") : text;
+}
+
+/**
+ * Saves the user's edit of one existing text file in a chat's worktree. The
+ * page names a folder, the chat and a repo-relative path; the directory is
+ * worked out here, and anything outside it, inside `.git`, behind a link, not
+ * text or over the cap is refused. The write is a temp file in the same
+ * folder renamed over the file (a reader never sees half a file), with the
+ * file's mode and line endings. It never commits. A file that changed on disk
+ * since the page read it (the running agent wrote it) is not overwritten
+ * unless the page says so: the answer is `conflict`.
+ */
+export async function writeChatFile(
+	folder: unknown,
+	sessionId: unknown,
+	relativePath: unknown,
+	text: unknown,
+	base: unknown,
+	allows: (folder: string) => boolean,
+	env?: NodeJS.ProcessEnv,
+	maxBytes = MAX_CHAT_FILE_BYTES,
+): Promise<ChatFileWrite> {
+	const directory = await chatWorktreeToReveal(folder, sessionId, allows, env);
+	const relative = cleanRelative(relativePath);
+	if (relative.split(/[\\/]/).some((s) => s.toLowerCase() === ".git"))
+		throw new Error("Invalid path.");
+	const expected = saveBase(base);
+	if (typeof text !== "string") throw new Error("Invalid save.");
+	const lexical = path.resolve(directory, relative);
+	if (!lexical.startsWith(directory + path.sep))
+		throw new Error("Invalid path.");
+	if (!exists(lexical)) throw new Error("Could not read that file.");
+	// Every step on the way is a plain folder or file: no link anywhere.
+	const real = realInside(directory, relative);
+	if (!real || real !== path.join(fs.realpathSync(directory), relative))
+		throw new Error("Invalid path.");
+	if (text.includes("\0")) throw new Error("This file isn't text.");
+	if (Buffer.byteLength(text) > maxBytes)
+		throw new Error("This file is too large to save here.");
+	let before: fs.Stats;
+	let original: Buffer;
+	try {
+		before = fs.lstatSync(real);
+		if (!before.isFile()) throw new Error("not a file");
+	} catch {
+		throw new Error("Could not read that file.");
+	}
+	if (before.size > maxBytes)
+		throw new Error("This file is too large to save here.");
+	try {
+		original = fs.readFileSync(real);
+	} catch {
+		throw new Error("Could not read that file.");
+	}
+	if (original.includes(0)) throw new Error("This file isn't text.");
+	const current = versionOf(original);
+	if ("version" in expected && expected.version !== current)
+		return { conflict: true, version: current };
+	const output = Buffer.from(
+		withFileLineEndings(text, original.toString("utf8")),
+	);
+	const temporary = path.join(
+		path.dirname(real),
+		`.${path.basename(real)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
+	);
+	try {
+		const fd = fs.openSync(temporary, "wx", before.mode & 0o7777);
+		try {
+			fs.writeSync(fd, output);
+			fs.fchmodSync(fd, before.mode & 0o7777);
+			fs.fsyncSync(fd);
+		} finally {
+			fs.closeSync(fd);
+		}
+		// The agent may have written between the read and now: look once more.
+		if ("version" in expected) {
+			const latest = versionOf(fs.readFileSync(real));
+			if (latest !== current) {
+				fs.rmSync(temporary, { force: true });
+				return { conflict: true, version: latest };
+			}
+		}
+		fs.renameSync(temporary, real);
+	} catch {
+		fs.rmSync(temporary, { force: true });
+		throw new Error("Could not save that file.");
+	}
+	return { saved: true, version: versionOf(output) };
 }

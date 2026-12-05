@@ -1,15 +1,22 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { listChatFiles, readChatFile } from "./chat-files.ts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	listChatFiles,
+	readChatChanges,
+	readChatFile,
+	writeChatFile,
+} from "./chat-files.ts";
 
 const SESSION = "abcdef12-0000-4000-8000-000000000000";
 let base: string;
 let repo: string;
 let worktree: string;
 const allows = (folder: string) => folder === repo;
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", args, { cwd, stdio: "pipe" });
 
@@ -68,6 +75,7 @@ it("reads a text file", async () => {
 	expect(await readChatFile(repo, SESSION, "src/b.ts", allows)).toEqual({
 		text: "export const b = 1;\n",
 		truncated: false,
+		version: sha("export const b = 1;\n"),
 	});
 });
 
@@ -143,5 +151,257 @@ it("follows a symlink that stays inside the worktree", async () => {
 	expect(await readChatFile(repo, SESSION, "alias.txt", allows)).toEqual({
 		text: "a\n",
 		truncated: false,
+		version: sha("a\n"),
+	});
+});
+
+describe("writeChatFile", () => {
+	const write = (
+		relative: unknown,
+		text: unknown,
+		base: unknown = { version: sha("a\n") },
+		maxBytes?: number,
+	) =>
+		writeChatFile(
+			repo,
+			SESSION,
+			relative,
+			text,
+			base,
+			allows,
+			undefined,
+			maxBytes,
+		);
+	const onDisk = (name: string) =>
+		fs.readFileSync(path.join(worktree, name), "utf8");
+
+	it("saves text and answers with the new version", async () => {
+		expect(await write("a.txt", "changed\n")).toEqual({
+			saved: true,
+			version: sha("changed\n"),
+		});
+		expect(onDisk("a.txt")).toBe("changed\n");
+		// The next read sees the same version the write answered with.
+		const read = await readChatFile(repo, SESSION, "a.txt", allows);
+		expect("version" in read && read.version).toBe(sha("changed\n"));
+	});
+
+	it("leaves no temp file, and keeps the file mode", async () => {
+		fs.chmodSync(path.join(worktree, "a.txt"), 0o755);
+		await write("a.txt", "x\n");
+		expect(fs.statSync(path.join(worktree, "a.txt")).mode & 0o777).toBe(0o755);
+		expect(
+			fs.readdirSync(worktree).filter((name) => name.includes(".tmp")),
+		).toEqual([]);
+	});
+
+	it("keeps CRLF line endings the file had", async () => {
+		fs.writeFileSync(path.join(worktree, "w.txt"), "one\r\ntwo\r\n");
+		await write("w.txt", "one\nTWO\nthree\n", {
+			version: sha("one\r\ntwo\r\n"),
+		});
+		expect(onDisk("w.txt")).toBe("one\r\nTWO\r\nthree\r\n");
+		// An LF file stays LF.
+		await write("a.txt", "x\ny\n");
+		expect(onDisk("a.txt")).toBe("x\ny\n");
+	});
+
+	it("does not change the file when the page's version is old, and says what is there", async () => {
+		fs.writeFileSync(path.join(worktree, "a.txt"), "agent wrote this\n");
+		expect(await write("a.txt", "mine\n")).toEqual({
+			conflict: true,
+			version: sha("agent wrote this\n"),
+		});
+		expect(onDisk("a.txt")).toBe("agent wrote this\n");
+	});
+
+	it("overwrites a changed file only when told to", async () => {
+		fs.writeFileSync(path.join(worktree, "a.txt"), "agent wrote this\n");
+		expect(await write("a.txt", "mine\n", { overwrite: true })).toEqual({
+			saved: true,
+			version: sha("mine\n"),
+		});
+		expect(onDisk("a.txt")).toBe("mine\n");
+	});
+
+	it("refuses a save with no usable base", async () => {
+		for (const bad of [null, {}, { version: 5 }, "x", { overwrite: 1 }])
+			await expect(write("a.txt", "x\n", bad)).rejects.toThrow("Invalid save");
+		await expect(
+			writeChatFile(repo, SESSION, "a.txt", "x\n", undefined, allows),
+		).rejects.toThrow("Invalid save");
+		expect(onDisk("a.txt")).toBe("a\n");
+	});
+
+	it("refuses binary text and files, and text over the cap", async () => {
+		await expect(write("a.txt", "a\0b")).rejects.toThrow("isn't text");
+		fs.writeFileSync(path.join(worktree, "bin.dat"), Buffer.from([1, 0, 2]));
+		await expect(write("bin.dat", "x", { overwrite: true })).rejects.toThrow(
+			"isn't text",
+		);
+		await expect(
+			write("a.txt", "x".repeat(2000), undefined, 1000),
+		).rejects.toThrow("too large");
+		await expect(write("a.txt", 5)).rejects.toThrow("Invalid save");
+		expect(onDisk("a.txt")).toBe("a\n");
+	});
+
+	it("refuses an existing file that is over the cap, so a truncated view never overwrites it", async () => {
+		fs.writeFileSync(path.join(worktree, "big.txt"), "x".repeat(2000));
+		await expect(
+			write("big.txt", "x", { overwrite: true }, 1000),
+		).rejects.toThrow("too large");
+		expect(onDisk("big.txt")).toBe("x".repeat(2000));
+	});
+
+	it("refuses traversal, absolute paths and a folder not picked", async () => {
+		fs.writeFileSync(path.join(base, "secret.txt"), "s");
+		for (const bad of [
+			"../secret.txt",
+			"src/../../secret.txt",
+			path.join(worktree, "a.txt"),
+			"/etc/hosts",
+			"a\0.txt",
+			"",
+			5,
+		])
+			await expect(write(bad, "x")).rejects.toThrow("Invalid path");
+		expect(fs.readFileSync(path.join(base, "secret.txt"), "utf8")).toBe("s");
+		await expect(
+			writeChatFile(
+				repo,
+				SESSION,
+				"a.txt",
+				"x",
+				{ overwrite: true },
+				() => false,
+			),
+		).rejects.toThrow("did not pick");
+		await expect(
+			writeChatFile(repo, "nope", "a.txt", "x", { overwrite: true }, allows),
+		).rejects.toThrow("Invalid chat");
+	});
+
+	it("never writes through a symlink, to a file or into a linked folder", async () => {
+		fs.writeFileSync(path.join(base, "secret.txt"), "s");
+		fs.symlinkSync(
+			path.join(base, "secret.txt"),
+			path.join(worktree, "link.txt"),
+		);
+		fs.symlinkSync(base, path.join(worktree, "linkdir"));
+		fs.symlinkSync(
+			path.join(worktree, "a.txt"),
+			path.join(worktree, "inner.txt"),
+		);
+		for (const bad of ["link.txt", "linkdir/secret.txt", "inner.txt"])
+			await expect(write(bad, "x", { overwrite: true })).rejects.toThrow(
+				/Invalid path|link/,
+			);
+		expect(fs.readFileSync(path.join(base, "secret.txt"), "utf8")).toBe("s");
+		expect(onDisk("a.txt")).toBe("a\n");
+		expect(
+			fs.lstatSync(path.join(worktree, "inner.txt")).isSymbolicLink(),
+		).toBe(true);
+	});
+
+	it("never writes into .git, however it is spelled or reached", async () => {
+		const gitFile = path.join(worktree, ".git");
+		const before = fs.readFileSync(gitFile, "utf8");
+		fs.symlinkSync(
+			path.join(repo, ".git", "worktrees"),
+			path.join(worktree, "g"),
+		);
+		for (const bad of [".git", ".GIT", ".git/config", "g/x", "src/.git/x"])
+			await expect(write(bad, "x", { overwrite: true })).rejects.toThrow();
+		expect(fs.readFileSync(gitFile, "utf8")).toBe(before);
+	});
+
+	it("does not create files: a missing one is refused", async () => {
+		await expect(write("new.txt", "x", { overwrite: true })).rejects.toThrow(
+			"Could not",
+		);
+		expect(fs.existsSync(path.join(worktree, "new.txt"))).toBe(false);
+	});
+
+	it("is atomic: a failed write leaves the old file whole and no temp behind", async () => {
+		// A read-only folder makes the temp file impossible to create.
+		fs.mkdirSync(path.join(worktree, "ro"));
+		fs.writeFileSync(path.join(worktree, "ro", "f.txt"), "old\n");
+		fs.chmodSync(path.join(worktree, "ro"), 0o555);
+		try {
+			await expect(
+				write("ro/f.txt", "new\n", { overwrite: true }),
+			).rejects.toThrow("Could not save");
+		} finally {
+			fs.chmodSync(path.join(worktree, "ro"), 0o755);
+		}
+		expect(onDisk("ro/f.txt")).toBe("old\n");
+		expect(fs.readdirSync(path.join(worktree, "ro"))).toEqual(["f.txt"]);
+	});
+
+	it("shows as a plain working-tree change in git, nothing committed", async () => {
+		const head = git(worktree, "rev-parse", "HEAD").toString();
+		await write("README.md", "# new\n", {
+			version: sha("# hi\n"),
+		});
+		expect(git(worktree, "status", "--porcelain").toString().trim()).toMatch(
+			/M README.md/,
+		);
+		expect(git(worktree, "rev-parse", "HEAD").toString()).toBe(head);
+	});
+});
+
+describe("readChatChanges", () => {
+	it("is empty for a clean worktree", async () => {
+		expect(await readChatChanges(repo, SESSION, allows)).toEqual([]);
+	});
+
+	it("lists a saved edit as a working-tree change with its patch", async () => {
+		await writeChatFile(
+			repo,
+			SESSION,
+			"README.md",
+			"# hi\nmore\n",
+			{ overwrite: true },
+			allows,
+		);
+		const changes = await readChatChanges(repo, SESSION, allows);
+		expect(changes).toHaveLength(1);
+		expect(changes[0]).toMatchObject({
+			path: "README.md",
+			change: "update",
+			additions: 1,
+			deletions: 0,
+		});
+		expect(changes[0]?.preview).toContain("+more");
+	});
+
+	it("shows a deletion, and nothing once it is committed", async () => {
+		fs.rmSync(path.join(worktree, "README.md"));
+		const changes = await readChatChanges(repo, SESSION, allows);
+		expect(changes.map((c) => [c.path, c.change])).toEqual([
+			["README.md", "delete"],
+		]);
+		git(worktree, "add", "-A");
+		git(
+			worktree,
+			"-c",
+			"user.email=t@e.com",
+			"-c",
+			"user.name=t",
+			"commit",
+			"-qm",
+			"x",
+		);
+		expect(await readChatChanges(repo, SESSION, allows)).toEqual([]);
+	});
+
+	it("refuses a folder not picked and a bad chat id", async () => {
+		await expect(readChatChanges(repo, SESSION, () => false)).rejects.toThrow(
+			"did not pick",
+		);
+		await expect(readChatChanges(repo, "../x", allows)).rejects.toThrow(
+			"Invalid chat",
+		);
 	});
 });

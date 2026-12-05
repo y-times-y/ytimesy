@@ -97,6 +97,16 @@ if (
 				sessionId,
 				relativePath,
 			}),
+		writeChatFile: (folder, sessionId, relativePath, text, base) =>
+			ipcRenderer.invoke(CHANNELS.localWriteChatFile, {
+				folder,
+				sessionId,
+				relativePath,
+				text,
+				base,
+			}),
+		readChatChanges: (folder, sessionId) =>
+			ipcRenderer.invoke(CHANNELS.localReadChatChanges, { folder, sessionId }),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
 		onTurnProgress: (listener) => {
