@@ -5,7 +5,12 @@ import { noteUserHub } from "./user-hub-notes";
 
 export function modelConcurrencyLimits() {
 	const worker = Number(process.env.YTIMESY_MODEL_CONCURRENCY ?? "4");
-	const perUser = Number(process.env.YTIMESY_USER_TURN_CONCURRENCY ?? "32");
+	// One owner decision for every user (docs/limits.md); the old setting name still works.
+	const perUser = Number(
+		process.env.YTIMESY_USER_RUNNING_TURNS ??
+			process.env.YTIMESY_USER_TURN_CONCURRENCY ??
+			"25",
+	);
 	// Each edge chat runs in its own Durable Object, so the fleet is not one worker's slots.
 	const fleet = Number(process.env.YTIMESY_FLEET_TURN_CONCURRENCY ?? "256");
 	if (!Number.isInteger(worker) || worker < 2 || worker > 32)

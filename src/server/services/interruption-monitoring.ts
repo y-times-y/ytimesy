@@ -313,6 +313,6 @@ export async function userUsageDigestLines(): Promise<string[]> {
 	return [
 		"",
 		"Machine usage per user (hashed):",
-		...users.map(([user, line]) => userUsageLine(user, line, users.length)),
+		...users.map(([user, line]) => userUsageLine(user, line)),
 	];
 }

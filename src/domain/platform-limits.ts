@@ -2,7 +2,8 @@
  * Every per-user and platform machine limit, in one place (Freestyle Hobby:
  * 40 running, 200 saved, 3,125 GiB). Change a number here, not at its use.
  * Proposed 2026-11-29 from a week of production data (heavy user: median 2,
- * p95 5, max 19 concurrent machines with a turn running).
+ * p95 5, max 19 concurrent machines with a turn running). Per-user limits are
+ * the same for everyone; over a limit work waits in line, it does not fail.
  */
 export const PLATFORM_LIMITS = {
 	/** Disk of a new machine, MiB; existing 32 GiB machines cannot shrink, only be replaced. */
@@ -13,20 +14,22 @@ export const PLATFORM_LIMITS = {
 	diskGiB: 3_125,
 	/** Running slots kept for builds, the canary and retention. */
 	platformReserve: 4,
-	/** Running machines per user, forks included. */
-	userRunningBase: 4,
-	userRunningBurst: 12,
+	/**
+	 * Running machines per user, forks included: one flat number for everyone,
+	 * whatever the platform load. Over it a start waits in line (never fails).
+	 */
 	userRunningHard: 20,
 	/** Running vCPU and memory per user (a large machine weighs more than a small one). */
 	userRunningVcpuHard: 48,
 	userRunningMemoryGiBHard: 96,
-	/** Burst to 12 only while the platform runs fewer than this. */
-	burstPlatformCeiling: 32,
-	/** The last 8 machines (12 to 20) only while the platform runs fewer than this. */
-	hardPlatformCeiling: 24,
 	/** Saved machines shared by all users (disk and slots, with room for templates). */
 	savedPool: 190,
-	savedPerUserMax: 40,
+	/**
+	 * A generous fixed ceiling per user. It does not shrink as users join: the
+	 * pool is held by least recently used eviction (storage 90 percent or the
+	 * saved pool), not by dividing it among users.
+	 */
+	savedPerUserMax: 100,
 	/** Writer forks. */
 	forksAtOnce: 4,
 	forksPerTurn: 8,
@@ -73,19 +76,11 @@ export const PLATFORM_LIMITS = {
 	startRetryWatchedChat: { baseSeconds: 3, capSeconds: 20 },
 	startRetryChat: { baseSeconds: 5, capSeconds: 60 },
 	startRetryWriterFork: { baseSeconds: 10, capSeconds: 90 },
-	/** A user running more than userRunningBase machines waits this much longer. */
+	/** A user at the running limit (userRunningHard) waits this much longer. */
 	startRetryBusyUserFactor: 1.5,
 } as const;
 
 const GIB_PER_MACHINE = PLATFORM_LIMITS.defaultDiskMib / 1024;
-
-/** Saved machines each user may keep, by active users: 40 at 1 to 4, 19 at 10, 6 at 30. */
-export function savedMachineCap(activeUsers: number) {
-	return Math.min(
-		PLATFORM_LIMITS.savedPerUserMax,
-		Math.floor(PLATFORM_LIMITS.savedPool / Math.max(1, activeUsers)),
-	);
-}
 
 /** Whether one more machine may start for a user now; "queue" is the calm 'Starting your workspace…'. */
 export function runningDecision(input: {
@@ -111,13 +106,9 @@ export function runningDecision(input: {
 			return "queue";
 	}
 	if (userRunning >= limits.userRunningHard) return "queue";
-	if (userRunning < limits.userRunningBase)
-		return platformRunning < limits.platformRunningCap - limits.platformReserve
-			? "start"
-			: "queue";
-	if (userRunning < limits.userRunningBurst)
-		return platformRunning < limits.burstPlatformCeiling ? "start" : "queue";
-	return platformRunning < limits.hardPlatformCeiling ? "start" : "queue";
+	return platformRunning < limits.platformRunningCap - limits.platformReserve
+		? "start"
+		: "queue";
 }
 
 /** A writer fork: start it, wait in the calm queue, or use a reader on the parent's machine. */
@@ -137,7 +128,7 @@ export type SavedMachine = {
 	readonly lastActiveHoursAgo: number;
 };
 
-/** Which machines to delete so a user is back at the cap: the oldest settled, pushed ones first. */
+/** Which machines to delete so a user is back at the ceiling (PLATFORM_LIMITS.savedPerUserMax): the oldest settled, pushed ones first. */
 export function machinesOverSavedCap(
 	machines: readonly SavedMachine[],
 	cap: number,
@@ -151,14 +142,15 @@ export function machinesOverSavedCap(
 		.map((machine) => machine.id);
 }
 
-/** Worst-case storage when every user sits at the saved cap, on Hobby. */
+/** Worst-case storage when users sit at the per-user ceiling, held by the saved pool (eviction), on Hobby. */
 export function storageEstimate(activeUsers: number) {
-	const savedPerUser = savedMachineCap(activeUsers);
-	const machines = activeUsers * savedPerUser;
+	const machines = Math.min(
+		activeUsers * PLATFORM_LIMITS.savedPerUserMax,
+		PLATFORM_LIMITS.savedPool,
+	);
 	const gib = machines * GIB_PER_MACHINE;
 	return {
 		activeUsers,
-		savedPerUser,
 		machines,
 		gib,
 		fitsDisk: gib <= PLATFORM_LIMITS.diskGiB,
@@ -177,7 +169,6 @@ export function userUsageLine(
 		memoryGiB?: number;
 		sizes?: Record<string, number>;
 	},
-	activeUsers = 1,
 ) {
 	const resources =
 		usage.vcpu === undefined
@@ -188,5 +179,5 @@ export function userUsageLine(
 				.map(([name, n]) => `${name} ${n}`)
 				.join(" ")}`
 		: "";
-	return `user ${user}: running ${usage.running} (cap ${PLATFORM_LIMITS.userRunningHard})${resources}${sizes}, saved ${usage.saved} (cap ${savedMachineCap(activeUsers)} at ${activeUsers} active user${activeUsers === 1 ? "" : "s"}), ${usage.gib} GiB`;
+	return `user ${user}: running ${usage.running} (cap ${PLATFORM_LIMITS.userRunningHard})${resources}${sizes}, saved ${usage.saved} (cap ${PLATFORM_LIMITS.savedPerUserMax}), ${usage.gib} GiB`;
 }

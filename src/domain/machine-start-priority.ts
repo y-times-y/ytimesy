@@ -42,6 +42,6 @@ export function machineStartRetryDelayMs(input: {
 	);
 	const busyUser =
 		input.userRunning !== null &&
-		input.userRunning > PLATFORM_LIMITS.userRunningBase;
+		input.userRunning >= PLATFORM_LIMITS.userRunningHard;
 	return busyUser ? delay * PLATFORM_LIMITS.startRetryBusyUserFactor : delay;
 }
