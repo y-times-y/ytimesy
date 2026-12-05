@@ -84,6 +84,7 @@ import {
 	withLocalChats,
 	withLocalChatTitles,
 } from "#/domain/local-chat-reads";
+import { withWorktreeChanges } from "#/domain/local-file-edit";
 import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
@@ -363,7 +364,7 @@ import {
 	sidebarRevalidateInterval,
 } from "./live-freshness";
 import { openLiveProgress } from "./live-progress-connection";
-import type { LocalChatFiles } from "./local-chat-files";
+import { type LocalChatFiles, localChangesQuery } from "./local-chat-files";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
 import {
 	DEFAULT_MEMORY_VIEW,
@@ -1519,9 +1520,34 @@ export function WorkspaceHome({
 		)
 			void refetchChanges();
 	}, [session.turnStatus, refetchChanges]);
-	const fileChanges = chatOnComputer
-		? fileChangesFromSessionItems(session.items)
-		: (gitChanges.data ?? fileChangesFromSessionItems(session.items));
+	// A chat on this computer: the turns' changes plus what the worktree has
+	// changed since its last commit (a file saved in Files), read here.
+	const worktreeChanges = useQuery({
+		...localChangesQuery(localFiles ?? { folder: "", sessionId: "" }),
+		enabled: Boolean(localFiles) && inspectorOpen,
+		refetchOnWindowFocus: true,
+	});
+	const refetchWorktreeChanges = worktreeChanges.refetch;
+	const worktreeTurnStatus = useRef(session.turnStatus);
+	useEffect(() => {
+		const was = worktreeTurnStatus.current;
+		worktreeTurnStatus.current = session.turnStatus;
+		// A finished turn commits what is in the worktree: its own entry replaces ours.
+		if (
+			localFiles &&
+			inspectorOpen &&
+			isTurnRunning(was) &&
+			!isTurnRunning(session.turnStatus)
+		)
+			void refetchWorktreeChanges();
+	}, [session.turnStatus, localFiles, inspectorOpen, refetchWorktreeChanges]);
+	const fileChanges =
+		chatOnComputer || localFiles
+			? withWorktreeChanges(
+					fileChangesFromSessionItems(session.items),
+					localFiles ? worktreeChanges.data : undefined,
+				)
+			: (gitChanges.data ?? fileChangesFromSessionItems(session.items));
 	const canvases = useMemo(() => chatCanvases(session.items), [session.items]);
 	// A card's Open: one function for the whole chat, so memoized cards keep it.
 	const openCanvas = useStableCallback((focus: CanvasFocus) => {

@@ -2157,6 +2157,21 @@ a.session-title-meta:focus-visible {
 .file-editor-save:disabled {
 	opacity: 0.55;
 }
+.file-editor-conflict {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	color: #f2c36b;
+	font-size: 12px;
+}
+.file-editor-conflict > span {
+	flex: 1;
+}
+.file-editor-conflict .file-editor-save {
+	margin-left: 0;
+}
 .file-editor-error {
 	margin: 0;
 	padding: 6px 10px;

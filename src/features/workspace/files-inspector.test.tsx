@@ -60,3 +60,52 @@ it("a local chat shows its worktree as the tree, and never touches the cloud", (
 it("an empty worktree shows the normal empty state", () => {
 	expect(render([])).toContain("No files in this checkout.");
 });
+
+const { FileSourcePreview } = await import("./files-inspector");
+
+function preview(
+	props: Partial<Parameters<typeof FileSourcePreview>[0]> = {},
+) {
+	return renderToStaticMarkup(
+		<QueryClientProvider client={new QueryClient()}>
+			<FileSourcePreview
+				path="src/a.ts"
+				text="old"
+				pending={false}
+				onRetry={() => undefined}
+				onDraftChange={() => undefined}
+				local={local}
+				diskVersion="v1"
+				startedVersion="v1"
+				{...props}
+			/>
+		</QueryClientProvider>,
+	);
+}
+
+it("a local file with unsaved edits offers Save, and no cloud call is made", () => {
+	const html = preview({ draft: "new" });
+	expect(html).toContain("Save");
+	expect(html).toContain('data-dirty="true"');
+	expect(html).not.toContain("Changed on disk");
+	for (const fn of Object.values(cloud)) expect(fn).not.toHaveBeenCalled();
+});
+
+it("a local file nobody edited has no Save", () => {
+	expect(preview()).not.toContain("file-editor-save");
+});
+
+it("a file the agent changed under an unsaved edit asks: keep mine or reload", () => {
+	const html = preview({ draft: "new", diskVersion: "v2" });
+	expect(html).toContain("Changed on disk.");
+	expect(html).toContain("Keep mine");
+	expect(html).toContain("Reload");
+	// The plain Save is replaced by the choice.
+	expect(html).not.toMatch(/>Save[^<]*</);
+});
+
+it("an unchanged file under an edit is not a conflict", () => {
+	expect(preview({ draft: "new", diskVersion: "v1" })).not.toContain(
+		"Changed on disk",
+	);
+});
