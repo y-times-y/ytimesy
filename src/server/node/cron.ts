@@ -3,10 +3,14 @@ import { database } from "../adapters/database";
 
 const MINUTE_MS = 60_000;
 
-/** A uuid that is the same on every node for one minute bucket. */
-export function cronTickId(minute: number) {
+/**
+ * A uuid that is the same on every node for one minute bucket. A named tick
+ * (the EC2 host scaling pass) has its own row, so it never competes with the
+ * origin's main cron for a minute; the default name is the original id.
+ */
+export function cronTickId(minute: number, name = "cron-tick") {
 	const hex = createHash("sha256")
-		.update(`ytimesy-cron-tick:${minute}`)
+		.update(`ytimesy-${name}:${minute}`)
 		.digest("hex");
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
@@ -20,12 +24,16 @@ export function cronTickId(minute: number) {
  * (src/server/adapters/background-job-store.ts), no advisory lock, so it
  * works through Supabase's transaction pooler.
  */
-export async function claimCronTick(minute: number, now = new Date()) {
+export async function claimCronTick(
+	minute: number,
+	now = new Date(),
+	name = "cron-tick",
+) {
 	const result = await database().query(
 		`insert into background_job (id, kind, payload, state, run_at, created_at, updated_at)
 		 values ($1, 'cron-tick', $2::jsonb, 'done', $3, $3, $3)
 		 on conflict (id) do nothing`,
-		[cronTickId(minute), JSON.stringify({ minute }), now],
+		[cronTickId(minute, name), JSON.stringify({ minute, name }), now],
 	);
 	return result.rowCount === 1;
 }
