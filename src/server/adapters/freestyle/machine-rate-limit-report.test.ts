@@ -70,3 +70,22 @@ it("an unnamed 429 no longer claims to be the account resource limit", async () 
 	expect(sent.text).toContain("did not name the limit");
 	expect(sent.text).not.toContain("account resource limit");
 });
+
+it("puts the provider's own reason in the cause, so an unclassified hit still says what it was", async () => {
+	const record = vi.fn(async () => "recorded" as const);
+	await reportMachineRateLimit(
+		{
+			...hit,
+			attempt: 1,
+			limit: "unspecified",
+			reason: "LIMIT_EXCEEDED: Account resource limit exceeded",
+		},
+		{ record, alert: async () => "sent" as const },
+	);
+	expect(record).toHaveBeenCalledWith(
+		expect.objectContaining({
+			cause:
+				"provisionSession attempt 1 (unspecified: LIMIT_EXCEEDED: Account resource limit exceeded)",
+		}),
+	);
+});
