@@ -189,18 +189,22 @@ describe("scale to zero", () => {
 		const fresh = harness({ lowSince: null, running: 10 });
 		await fresh.pass();
 		expect(fresh.setLowSince).toHaveBeenCalledWith(NOW);
-		const risen = harness({ running: 25 });
+		const risen = harness({ running: 25, burst: { placementsInWindow: 0 } });
 		await risen.pass();
 		expect(risen.setLowSince).toHaveBeenCalledWith(null);
 		expect(risen.setDesired).not.toHaveBeenCalled();
 	});
 
 	it("holds while an owner-trial user is active", async () => {
-		const h = harness({ ownerActive: true });
+		const h = harness({
+			ownerActive: true,
+			burst: { placementsInWindow: 0 },
+		});
 		expect(await h.pass()).toBe("held");
 		expect(h.setDesired).not.toHaveBeenCalled();
 		expect(decisions(h.lines)[0]).toMatchObject({
-			reason: "owner-trial-active",
+			reason: "burst-no-demand",
+			underlying: "owner-trial-active",
 		});
 	});
 
@@ -358,13 +362,13 @@ describe("burst scale-out", () => {
 		});
 	});
 
-	it("reads nothing below the wake mark or with the group at 0", async () => {
-		const quiet = harness({ running: 20, lowSince: null });
-		await quiet.pass();
-		expect(quiet.burstRead).not.toHaveBeenCalled();
+	it("reads nothing with the group at 0, and reads whenever a host is up whatever Freestyle's running count", async () => {
 		const asleep = harness({ desired: 0, running: 20, lowSince: null });
 		await asleep.pass();
 		expect(asleep.burstRead).not.toHaveBeenCalled();
+		const quiet = harness({ running: 20, lowSince: null });
+		await quiet.pass();
+		expect(quiet.burstRead).toHaveBeenCalledTimes(1);
 	});
 
 	it("holds with the reason when covered, over budget or at the maximum", async () => {
