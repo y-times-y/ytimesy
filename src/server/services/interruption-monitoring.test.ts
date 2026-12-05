@@ -21,11 +21,40 @@ it("alerts the owner once per hour key for a user-visible interruption", async (
 	const alert = vi.fn(async () => "sent" as const);
 	await reportInterruption(
 		{ kind: "turn-abandoned", turnId: "t", userVisible: true },
-		{ record: async () => "recorded", alert, now },
+		{
+			record: async () => "recorded",
+			alert,
+			now,
+			userOfTurn: async () => "real-user",
+		},
 	);
 	expect(alert).toHaveBeenCalledWith(
 		expect.objectContaining({ kind: "interruption", key: "2026-11-24T07" }),
 	);
+});
+
+it("records but does not email an interruption a synthetic load user saw, and still emails when the user cannot be looked up", async () => {
+	// 2026-12-05: my own load-test cleanup abandoned a turn of ytimesy-load-823 and it emailed the owner.
+	const record = vi.fn(async () => "recorded" as const);
+	const alert = vi.fn(async () => "sent" as const);
+	await reportInterruption(
+		{ kind: "turn-abandoned", turnId: "t", userVisible: true },
+		{ record, alert, now, userOfTurn: async () => "ytimesy-load-823" },
+	);
+	expect(record).toHaveBeenCalledTimes(1);
+	expect(alert).not.toHaveBeenCalled();
+	await reportInterruption(
+		{ kind: "turn-abandoned", turnId: "t", userVisible: true },
+		{
+			record,
+			alert,
+			now,
+			userOfTurn: async () => {
+				throw new Error("db down");
+			},
+		},
+	);
+	expect(alert).toHaveBeenCalledTimes(1);
 });
 
 it("does not alert for hidden, limited, and survives failures", async () => {

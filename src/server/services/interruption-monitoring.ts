@@ -17,6 +17,7 @@ import {
 import { alertHour } from "#/domain/owner-alerts";
 import { userUsageLine } from "#/domain/platform-limits";
 import type { SessionItem } from "#/domain/session-item";
+import { isLoadUserId } from "#/domain/test-account";
 import { trafficAlertKey, trafficAlerts } from "#/domain/traffic-alerts";
 import { database } from "../adapters/database";
 import {
@@ -48,12 +49,22 @@ export async function reportInterruption(
 		record?: typeof recordInterruption;
 		alert?: typeof alertOwner;
 		now?: Date;
+		/** The user a turn belongs to (default: the api_turn row). */
+		userOfTurn?: (turnId: string) => Promise<string | null>;
 	} = {},
 ): Promise<void> {
 	try {
 		const outcome = await (deps.record ?? recordInterruption)(event);
 		// "limited": an earlier row for this turn stands and alerted already.
 		if (!event.userVisible || outcome === "limited") return;
+		// A synthetic load user's interruption is recorded above but never emailed: an email means a person had a problem.
+		// A lookup that fails is not a reason to stay quiet.
+		if (event.turnId) {
+			const user = await (deps.userOfTurn ?? userOfTurn)(event.turnId).catch(
+				() => null,
+			);
+			if (isLoadUserId(user)) return;
+		}
 		await (deps.alert ?? alertOwner)({
 			kind: "interruption",
 			key: alertHour(deps.now),
@@ -63,6 +74,14 @@ export async function reportInterruption(
 	} catch {
 		console.warn("Interruption report failed.", { kind: event.kind });
 	}
+}
+
+async function userOfTurn(turnId: string) {
+	const result = await database().query<{ user_id: string }>(
+		`/* interruptionTurnUser */ select user_id from api_turn where id::text=$1`,
+		[turnId],
+	);
+	return result.rows[0]?.user_id ?? null;
 }
 
 /** UTC hour the daily digest goes out (the first tick of it). */
