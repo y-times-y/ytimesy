@@ -125,6 +125,35 @@ async function unsavedChats(limit: number): Promise<UnsavedEc2Chat[]> {
 	}));
 }
 
+/**
+ * What the burst rule decides on: the sum over the hosts that answered, or null
+ * (unknown) when none did. A reading nobody could take is not an empty fleet:
+ * on 2026-12-05 the AWS origin could not reach any host (TLS handshake failure
+ * on the two level host names), read 0 free slots, and ordered a host on every
+ * burst until the group sat at its maximum of 8.
+ */
+export function fleetFromHealth(
+	hosts:
+		| readonly {
+				readonly host?: string;
+				readonly health: {
+					readonly capacity: number;
+					readonly freeSlots: number;
+				} | null;
+		  }[]
+		| null,
+): { hosts: number; capacity: number; freeSlots: number } | null {
+	const answering = (hosts ?? []).flatMap((host) =>
+		host.health ? [host.health] : [],
+	);
+	if (answering.length === 0) return null;
+	return {
+		hosts: answering.length,
+		capacity: answering.reduce((n, h) => n + h.capacity, 0),
+		freeSlots: answering.reduce((n, h) => n + h.freeSlots, 0),
+	};
+}
+
 /** EC2 chats created within the window: the placements a burst is made of (children included, they take slots too). */
 export const RECENT_EC2_PLACEMENTS_SQL = `/* hostScaling.recentPlacements */ select count(*)::int n from agent_session
 		 where machine_provider='ec2' and provider_ref is not null
@@ -189,17 +218,8 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 				recentEc2Placements(windowMs).catch(() => null),
 				reads.ec2SlotHoursToday().catch(() => null),
 			]);
-			const answering = (hosts ?? []).flatMap((host) =>
-				host.health ? [host.health] : [],
-			);
 			return {
-				fleet: hosts
-					? {
-							hosts: answering.length,
-							capacity: answering.reduce((n, h) => n + h.capacity, 0),
-							freeSlots: answering.reduce((n, h) => n + h.freeSlots, 0),
-						}
-					: null,
+				fleet: fleetFromHealth(hosts),
 				placementsInWindow: placements,
 				// Unknown spend counts as over budget, as placement does.
 				spentTodayUsd:
