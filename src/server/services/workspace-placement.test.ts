@@ -61,7 +61,7 @@ const ec2On = {
 
 function decide(
 	overrides: Partial<PlacementReads> = {},
-	ec2: Partial<typeof ec2On> = {},
+	ec2: Partial<typeof ec2On> & { freestyleDailyAllowanceUsd?: number } = {},
 ) {
 	return decideNewMachinePlacement({
 		userId: "user",
@@ -77,6 +77,34 @@ describe("decideNewMachinePlacement", () => {
 			provider: "freestyle",
 			reason: "freestyle-has-room",
 		});
+	});
+
+	it("sends a new workspace to EC2 once today's Freestyle spend reaches the allowance, and not before", async () => {
+		const allowance = { freestyleDailyAllowanceUsd: 93 };
+		expect(
+			await decide({ freestyleSpentTodayUsd: async () => 92.99 }, allowance),
+		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
+		expect(
+			await decide({ freestyleSpentTodayUsd: async () => 93 }, allowance),
+		).toEqual({ provider: "ec2", reason: "freestyle-allowance" });
+		// No allowance set: today's spend is never asked.
+		const asked = vi.fn(async () => 1000);
+		expect(await decide({ freestyleSpentTodayUsd: asked })).toEqual({
+			provider: "freestyle",
+			reason: "freestyle-has-room",
+		});
+		expect(asked).not.toHaveBeenCalled();
+		// An unreadable spend is unknown: Freestyle, as with every other missing reading.
+		expect(
+			await decide(
+				{
+					freestyleSpentTodayUsd: async () => {
+						throw new Error("db timeout");
+					},
+				},
+				allowance,
+			),
+		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
 	});
 
 	it("starts an owner-trial user's new workspace on EC2 with Freestyle idle, and falls back when EC2 is down", async () => {
