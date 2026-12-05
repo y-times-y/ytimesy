@@ -25,6 +25,7 @@ export const Route = createFileRoute("/api/internal/test-session")({
 					slugs?: unknown;
 					caller?: unknown;
 					count?: unknown;
+					from?: unknown;
 				};
 				const token = request.headers
 					.get("authorization")
@@ -48,6 +49,7 @@ export const Route = createFileRoute("/api/internal/test-session")({
 								action: body.action,
 								caller: body.caller,
 								count: body.count,
+								from: body.from,
 								apiKey:
 									typeof body.apiKey === "string" ? body.apiKey : undefined,
 								baseUrl: body.baseUrl,
