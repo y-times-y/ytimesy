@@ -1,7 +1,9 @@
 /**
  * A fake Anthropic Messages API for load tests (docs/testing-live.md): real turns
- * end to end with no model spend. Text only: it never calls a tool, never thinks,
- * and answers from the last user message. Standalone: no import from the app.
+ * end to end with no model spend. It never thinks and answers from the last user
+ * message. The one tool call it makes: a prompt with `[work N]` and a shell tool on
+ * offer gets one call that sleeps N seconds, then a text answer, so a load chat uses
+ * its workspace for a chosen time. Standalone: no import from the app.
  *
  * Routes: POST /v1/messages (stream or not), GET /v1/models, GET /health.
  * Everything but /health needs the x-api-key header to equal FAKE_MODEL_KEY.
@@ -60,9 +62,37 @@ function textOf(content: unknown): string {
 		.join("\n");
 }
 
+/** The shell tool on offer and the field its command goes in, read from the tool's own schema. */
+function shellTool(body: Record<string, unknown>) {
+	const tools = Array.isArray(body.tools) ? (body.tools as Record<string, unknown>[]) : [];
+	for (const tool of tools) {
+		if (typeof tool?.name !== "string" || !/^(bash|shell|zsh|command|exec)$/i.test(tool.name))
+			continue;
+		const schema = tool.input_schema as { properties?: Record<string, { type?: string }>; required?: string[] } | undefined;
+		const field =
+			(schema?.required ?? []).find((name) => schema?.properties?.[name]?.type === "string") ??
+			(schema?.properties?.command ? "command" : null);
+		if (field) return { name: tool.name, field };
+	}
+	return null;
+}
+
+/** [work N] in the last user text (a tool result is not user text): seconds to sleep, capped at 900. */
+function workSeconds(messages: Message[]) {
+	const last = messages[messages.length - 1];
+	if (last?.role !== "user") return null;
+	if (Array.isArray(last?.content) && (last.content as Block[]).some((block) => block?.type === "tool_result"))
+		return null;
+	const asked = /\[work (\d{1,4})\]/.exec(textOf(last?.content));
+	return asked ? Math.min(900, Number(asked[1])) : null;
+}
+
 /** What to say: the word a load prompt asks for, else a short canned sentence. */
 function replyTo(messages: Message[]): string {
-	const last = [...messages].reverse().find((row) => row?.role === "user");
+	// The last user message that has text: after a tool call the newest one is only the tool result.
+	const last = [...messages]
+		.reverse()
+		.find((row) => row?.role === "user" && textOf(row.content).trim() !== "");
 	const asked = /Reply with exactly the word\s+([^\s"'`.,;:!?]+)/i.exec(
 		textOf(last?.content),
 	);
@@ -174,6 +204,46 @@ export async function handleRequest(
 		cache_creation_input_tokens: 0,
 		cache_read_input_tokens: 0,
 	});
+
+	const work = workSeconds(body.messages as Message[]);
+	const shell = work === null ? null : shellTool(body);
+	if (work !== null && shell) {
+		const toolId = `toolu_fake_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
+		const input = { [shell.field]: `sleep ${work}; echo done` };
+		if (body.stream !== true) {
+			await sleep(ttft);
+			return json({
+				id,
+				type: "message",
+				role: "assistant",
+				model,
+				content: [{ type: "tool_use", id: toolId, name: shell.name, input }],
+				stop_reason: "tool_use",
+				stop_sequence: null,
+				usage: usage(8),
+			});
+		}
+		const encoder = new TextEncoder();
+		return new Response(
+			new ReadableStream<Uint8Array>({
+				async start(controller) {
+					const send = (event: string, data: Record<string, unknown>) =>
+						controller.enqueue(encoder.encode(sse(event, data)));
+					send("message_start", {
+						message: { id, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: usage(1) },
+					});
+					await sleep(ttft);
+					send("content_block_start", { index: 0, content_block: { type: "tool_use", id: toolId, name: shell.name, input: {} } });
+					send("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } });
+					send("content_block_stop", { index: 0 });
+					send("message_delta", { delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 8 } });
+					send("message_stop", {});
+					controller.close();
+				},
+			}),
+			{ headers: { "content-type": "text/event-stream", "cache-control": "no-store, no-transform" } },
+		);
+	}
 
 	if (body.stream !== true) {
 		await sleep(ttft + perToken * Math.max(0, chunks.length - 1));
