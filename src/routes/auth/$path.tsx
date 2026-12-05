@@ -2,6 +2,7 @@ import { viewPaths } from "@better-auth-ui/core";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { Auth } from "#/components/auth/auth";
+import { BinaryRain } from "#/components/brand/binary/binary-rain";
 import { authCallbackErrorMessage } from "#/domain/auth-callback";
 import { emailViewUnavailableMessage } from "#/domain/auth-email-views";
 import { isAuthEntryView } from "#/domain/auth-entry-views";
@@ -64,6 +65,7 @@ function AuthPage() {
 		emailOnlyPaths.has(path) && identity.data?.emailDelivery !== true;
 	return (
 		<OnboardingShell>
+			<BinaryRain />
 			<div className="auth-page">
 				{message ? <p role="alert">{message}</p> : null}
 				{identity.isPending ? (
