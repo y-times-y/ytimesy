@@ -65,3 +65,20 @@ export const PRODUCT_DELEGATION_EXAMPLES = `${PRODUCT_READER_EXAMPLE} Example: "
 /** The `agent` tool's declaration: what it is and when to reach for it (token-cheap; the system prompt has the detail). */
 export const AGENT_TOOL_DESCRIPTION =
 	"Start a subagent in the background; it sees only your brief (never this conversation), works within its own budget and reports back as a message while you keep working. Use it for research, exploration, review and large reads (researcher/reviewer: share your VM read-only, start at once, use freely; one per file, area or question, together in one step) and for independent edits that can be built apart (writer: gets a fork of your VM, uncommitted work included, and returns a patch and git ref to review and apply; one per part, together). Do a small lookup or one quick edit yourself. Returns its id and budget.";
+
+/**
+ * The person said not to delegate: "do not delegate", "no subagents", "do it
+ * yourself". A plain, general request, read from their own latest message;
+ * the agent tools are then not offered, so the answer does not depend on the
+ * model following the words. Talk about subagents or helpers as a topic of
+ * the work ("add a subagent panel") is not a request.
+ */
+const NO_DELEGATION = [
+	/\b(?:do not|don'?t|never|no need to|without)\s+(?:\w+\s+){0,2}?(?:delegat\w*|(?:start|spawn|launch|use|using|call|run|create)\s+(?:\w+\s+){0,2}?(?:sub-?agents?|helpers?|writers?|builders?|agents?))\b/i,
+	/\bno\s+(?:sub-?agents?|helpers?|delegation)\b/i,
+	/\b(?:do|handle|build|write|finish)\s+(?:it|this|that|the work|everything)\s+(?:yourself|on your own|by yourself)\b/i,
+];
+
+export function userForbidsDelegation(text: string) {
+	return NO_DELEGATION.some((pattern) => pattern.test(text));
+}

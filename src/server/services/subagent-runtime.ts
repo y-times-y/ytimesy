@@ -58,6 +58,7 @@ import {
 	budgetUsageTokens,
 	sessionTokenUsage,
 } from "#/domain/subagent-usage";
+import { appliedWriterPatchBlock } from "#/domain/writer-integration";
 import { appliedBuilderPatchBlock } from "#/domain/y-agent";
 import {
 	type AgentSessionRecord,
@@ -234,6 +235,14 @@ export async function subagentReport(input: {
 	 */
 	readonly applyToThread?: boolean;
 	/**
+	 * A chat on a computer: a writer directly under the chat's own agent has
+	 * its patch applied to that agent's checkout by the runtime, so its work
+	 * is in the chat's worktree for the agent's turn commit (the agent
+	 * integrates nothing by hand). A patch that does not apply changes
+	 * nothing and is reported with how to resolve it.
+	 */
+	readonly applyToLead?: boolean;
+	/**
 	 * Stops the round's classifier early. Not the finished turn's own signal:
 	 * the report is written after the turn ended, when that signal is spent.
 	 */
@@ -376,7 +385,10 @@ export async function subagentReport(input: {
 			})),
 		);
 		const threadRoot =
-			input.applyToThread && parent && !parent.parentSessionId && !sidekick;
+			(input.applyToThread || input.applyToLead) &&
+			parent &&
+			!parent.parentSessionId &&
+			!sidekick;
 		const applied =
 			threadRoot && patch && parent?.providerRef
 				? await (input.deps?.applyPatch ?? applyWriterPatchToParent)({
@@ -390,14 +402,25 @@ export async function subagentReport(input: {
 				: null;
 		parts.push(
 			applied && patch
-				? appliedBuilderPatchBlock({
-						label,
-						files: patch.files.length,
-						added: patch.added,
-						removed: patch.removed,
-						path: patch.path,
-						...(applied.applied ? {} : { failure: applied.reason }),
-					})
+				? input.applyToThread
+					? appliedBuilderPatchBlock({
+							label,
+							files: patch.files.length,
+							added: patch.added,
+							removed: patch.removed,
+							path: patch.path,
+							...(applied.applied ? {} : { failure: applied.reason }),
+						})
+					: appliedWriterPatchBlock({
+							label,
+							files: patch.files.length,
+							added: patch.added,
+							removed: patch.removed,
+							path: patch.path,
+							base: patch.base,
+							ref: patch.ref,
+							...(applied.applied ? {} : { failure: applied.reason }),
+						})
 				: writerPatchBlock(
 						patch,
 						patch ? overlappingWriters(patch.files, siblingFiles) : [],
