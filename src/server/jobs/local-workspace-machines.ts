@@ -248,6 +248,8 @@ export function runLocalCommand(
 		readonly timeoutMs: number;
 		readonly env?: NodeJS.ProcessEnv;
 		readonly cwd?: string;
+		/** Ends the command and what it started (a terminal the agent killed). */
+		readonly signal?: AbortSignal;
 	},
 ): Promise<CommandOutput> {
 	return new Promise((resolve) => {
@@ -275,6 +277,9 @@ export function runLocalCommand(
 			timedOut = true;
 			kill(child);
 		}, options.timeoutMs);
+		options.signal?.addEventListener("abort", () => kill(child), {
+			once: true,
+		});
 		const finish = (exitCode: number, extra = "") => {
 			clearTimeout(timer);
 			resolve({
