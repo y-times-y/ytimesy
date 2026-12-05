@@ -13,6 +13,13 @@ export type WorkspaceHostTunnelSlot = {
 	readonly hostname: string;
 };
 
+/**
+ * The part after "host-<n>-": one level below the zone, which Cloudflare's free
+ * Universal certificate covers. The first names (host-1.ws.ytimesy.com) were two
+ * levels down: clients outside Cloudflare (the AWS origin) failed the TLS
+ * handshake, read no host health, and the scaler held on host-unreachable with
+ * 8 hosts running.
+ */
 const DOMAIN: Record<InfraStage, string> = {
 	production: "ws.ytimesy.com",
 	development: "ws-dev.ytimesy.com",
@@ -22,7 +29,7 @@ export function workspaceHostTunnelSlots(stage: InfraStage): WorkspaceHostTunnel
 	return Array.from({ length: WORKSPACE_HOSTS.maxSize }, (_, at) => ({
 		slot: at + 1,
 		name: `ytimesy-workspace-host-${stage}-${at + 1}`,
-		hostname: `host-${at + 1}.${DOMAIN[stage]}`,
+		hostname: `host-${at + 1}-${DOMAIN[stage]}`,
 	}));
 }
 
