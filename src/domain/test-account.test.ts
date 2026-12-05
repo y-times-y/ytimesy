@@ -33,14 +33,14 @@ it("uses the plain cookie name over http", () => {
 
 it("names load users by a fixed prefix and a number, and treats them as test accounts", () => {
 	expect(loadUserId(1)).toBe("ytimesy-load-001");
-	expect(loadUserId(700)).toBe("ytimesy-load-700");
+	expect(loadUserId(800)).toBe("ytimesy-load-800");
 	expect(() => loadUserId(0)).toThrow();
-	expect(() => loadUserId(701)).toThrow();
+	expect(() => loadUserId(801)).toThrow();
 	expect(() => loadUserId(1.5)).toThrow();
 	expect(isLoadUserId("ytimesy-load-042")).toBe(true);
 	for (const id of [
 		"ytimesy-load-000",
-		"ytimesy-load-701",
+		"ytimesy-load-801",
 		"ytimesy-load-1",
 		"ytimesy-load-0001",
 		"ytimesy-loader-001",
