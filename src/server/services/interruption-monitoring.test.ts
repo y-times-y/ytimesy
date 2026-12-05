@@ -105,7 +105,7 @@ it("runs the digest only in its hour and the canary only when configured", async
 		},
 		{ digest, step, watch },
 	);
-	expect(watch).toHaveBeenLastCalledWith(now, true);
+	expect(watch).toHaveBeenLastCalledWith(now, true, expect.anything());
 	expect(digest).toHaveBeenCalledTimes(1);
 	expect(step).toHaveBeenCalledTimes(1);
 	// A throwing step never fails the tick.
@@ -277,4 +277,26 @@ it("emails the owner when the canary stopped running, once an hour", async () =>
 		alert: quiet,
 	});
 	expect(quiet).not.toHaveBeenCalled();
+});
+
+it("never emails about a canary that is switched off, however recently it ran", async () => {
+	const { watchCanary } = await import("./interruption-monitoring");
+	const alert = vi.fn(async () => "sent" as const);
+	for (const minutes of [100, 24 * 60, 10 * 24 * 60])
+		await watchCanary(now, false, {
+			lastRunAt: async () => new Date(now.getTime() - minutes * 60_000),
+			alert,
+		});
+	expect(alert).not.toHaveBeenCalled();
+});
+
+it("does not email about old runs right after the canary is switched back on", async () => {
+	const { watchCanary } = await import("./interruption-monitoring");
+	const alert = vi.fn(async () => "sent" as const);
+	await watchCanary(now, true, {
+		lastRunAt: async () => new Date(now.getTime() - 3 * 24 * 60 * 60_000),
+		configuredSince: new Date(now.getTime() - 10 * 60_000),
+		alert,
+	});
+	expect(alert).not.toHaveBeenCalled();
 });

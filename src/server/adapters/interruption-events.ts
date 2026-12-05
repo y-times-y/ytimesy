@@ -196,8 +196,9 @@ export async function canaryConfigRow() {
 		userId: string;
 		projectId: string;
 		modelId: string;
+		since: Date;
 	}>(
-		`select user_id as "userId", project_id as "projectId", model_id as "modelId" from canary_config where singleton`,
+		`select user_id as "userId", project_id as "projectId", model_id as "modelId", updated_at as since from canary_config where singleton`,
 	);
 	return result.rows[0] ?? null;
 }
