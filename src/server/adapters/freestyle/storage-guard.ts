@@ -14,8 +14,11 @@ const FRESH_MS = FLEET_OBSERVATION_FRESH_MS;
 export type FleetStorageObservation = { at: Date; fraction: number };
 
 export type FleetRunningObservation = {
+	/** When the whole observation (storage, per-user usage) was taken. */
 	at: Date;
 	platformRunning: number;
+	/** When platformRunning was counted: the light fleet-count job's time when newer than at. */
+	platformRunningAt?: Date;
 	runningByUser: Record<
 		string,
 		{ machines: number; vcpu: number; memoryGiB: number }
@@ -131,14 +134,33 @@ export async function latestRunningObservation(): Promise<FleetRunningObservatio
 			string,
 			{ machines: number; vcpu: number; memoryGiB: number }
 		> | null;
+		light: string | null;
+		light_at: Date | null;
 	}>(
-		"select observed_at at, projection->>'activeVms' running, projection->'runningByUser' by_user from infrastructure_fleet_observation where singleton",
+		"select observed_at at, projection->>'activeVms' running, projection->'runningByUser' by_user, projection->>'runningCount' light, (projection->>'runningCountAt')::timestamptz light_at from infrastructure_fleet_observation where singleton",
 	);
 	const row = result.rows[0];
 	if (!row || row.running === null || !row.by_user) return null;
 	return {
 		at: row.at,
-		platformRunning: Number(row.running),
+		...freshestCount(row),
 		runningByUser: row.by_user,
 	};
+}
+
+/**
+ * The newer of the full observation's count and the light fleet-count job's.
+ * A full observation replaces the whole projection, so the light fields only
+ * survive when the light job ran after it.
+ */
+export function freshestCount(row: {
+	at: Date;
+	running: string | null;
+	light?: string | null;
+	light_at?: Date | null;
+}): { platformRunning: number; platformRunningAt: Date } {
+	const light = row.light == null ? Number.NaN : Number(row.light);
+	if (row.light_at && Number.isFinite(light) && row.light_at > row.at)
+		return { platformRunning: light, platformRunningAt: row.light_at };
+	return { platformRunning: Number(row.running), platformRunningAt: row.at };
 }
