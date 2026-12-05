@@ -7018,6 +7018,36 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
 	-webkit-app-region: drag;
 }
+/* The window's top bar drags as a whole (empty space, title, tab strip), on
+   both sidebar states; every control inside stays clickable. The workspace
+   body is no-drag and that is inherited, so the bar sets drag itself and its
+   controls set no-drag again. */
+html[data-desktop-platform="darwin"] .workspace-body .session-title-row,
+html[data-desktop-platform="darwin"] .workspace-body .inspector-toolbar,
+html[data-desktop-platform="darwin"] .workspace-body .inspector-tabs {
+	-webkit-app-region: drag;
+}
+html[data-desktop-platform="darwin"]
+	.workspace-body
+	:is(.session-title-row, .inspector-toolbar, .inspector-tabs)
+	:is(
+		button,
+		a,
+		input,
+		textarea,
+		select,
+		summary,
+		[role="button"],
+		[role="tab"],
+		[role="menuitem"],
+		[contenteditable="true"]
+	) {
+	-webkit-app-region: no-drag;
+}
+/* Menus and dialogs that open over the bar must not pass drags through. */
+html[data-desktop-platform="darwin"] :is([role="menu"], [role="listbox"], [role="dialog"]) {
+	-webkit-app-region: no-drag;
+}
 /* The desktop app's logo is not a link. */
 html[data-desktop] a.brand {
 	cursor: default;
