@@ -762,12 +762,12 @@ describe("Freestyle placement reservations", () => {
 });
 
 describe("capacity overflow in a burst", () => {
-	/** A full observation of 100 machines at 60 percent, a minute old. */
+	/** A full observation at 60 percent of the disk, a minute old (80 machines now, 100 when the disk was last read). */
 	const observed = {
 		running: async () => ({
 			at: new Date(NOW.getTime() - 60_000),
 			platformRunning: 10,
-			totalMachines: 100,
+			totalMachines: 80,
 			runningByUser: {},
 		}),
 		storage: async () => ({
@@ -807,18 +807,18 @@ describe("capacity overflow in a burst", () => {
 		});
 	});
 
-	it("sends new workspaces to EC2 once reserved placements bring the total to 150", async () => {
+	it("sends new workspaces to EC2 once reserved placements bring the total to 120", async () => {
 		const placement = await decide({
 			running: async () => ({
 				at: new Date(NOW.getTime() - 60_000),
 				platformRunning: 10,
-				totalMachines: 140,
+				totalMachines: 110,
 				runningByUser: {},
 			}),
 			storage: async () => ({
 				at: new Date(NOW.getTime() - 60_000),
 				fraction: 0.1,
-				vmCount: 140,
+				vmCount: 110,
 			}),
 			reserveFreestyle: async () => 11,
 			releaseFreestyle: async () => {},
@@ -834,13 +834,13 @@ describe("capacity overflow in a burst", () => {
 			running: async () => ({
 				at: new Date(NOW.getTime() - 240_000),
 				platformRunning: 10,
-				totalMachines: 140,
+				totalMachines: 118,
 				runningByUser: {},
 			}),
-			// 100 machines at 60 percent when observed, 40 made since: 60% + 20.5% is over 70.
+			// 100 machines at 65 percent when observed, 18 made since: 65% + 9.2% is over 70.
 			storage: async () => ({
 				at: new Date(NOW.getTime() - 240_000),
-				fraction: 0.6,
+				fraction: 0.65,
 				vmCount: 100,
 			}),
 		});
