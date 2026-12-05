@@ -33,7 +33,10 @@ import {
 	observeFleetRunningCount,
 } from "../adapters/freestyle/fleet-costs";
 import { sweepOrphanVms } from "../adapters/freestyle/orphan-vm-sweep";
-import { runStorageRetention } from "../adapters/freestyle/storage-retention";
+import {
+	runStorageEvictionDeleteOnly,
+	runStorageRetention,
+} from "../adapters/freestyle/storage-retention";
 import { releaseReplacedTemplateSnapshots } from "../adapters/freestyle/template-snapshot-release";
 import { reconcileInfrastructureVms } from "../adapters/freestyle/usage-admission";
 import { settleRetainedWorkspaces } from "../adapters/freestyle/workspace-retention";
@@ -90,6 +93,7 @@ import {
 	captureSessionCheckpoint,
 	pausingAgainAfterCapture,
 	runSessionCheckpoints,
+	runSessionCheckpointWaves,
 } from "./session-checkpoint";
 import { recoverStaleQueuedWorkspaces } from "./stale-workspace-queue";
 import { teardownSubagentForks } from "./subagent-runtime";
@@ -105,11 +109,14 @@ import type { WorkspaceMachines } from "./workspace-machines";
 async function captureCheckpoints(
 	machines: WorkspaceMachines,
 	sessions: readonly { user_id: string; id: string }[],
+	/** The eviction pass: waves up to the fleet-wide cap, not the backstop's 2 per tick. */
+	waves = false,
 ) {
 	const inWorker = process.env.YTIMESY_CHECKPOINT_IN_WORKER !== "false";
+	const runner = waves ? runSessionCheckpointWaves : runSessionCheckpoints;
 	const rest = inWorker
 		? (
-				await runSessionCheckpoints(sessions, {
+				await runner(sessions, {
 					claim: (sessionId, leaseId) =>
 						claimSessionCheckpointRun(
 							sessionId,
@@ -234,12 +241,17 @@ export async function deliverBackgroundJob(
 					break;
 				case "fleet-count":
 					// Light and every minute: the count placement reads (see observeFleetRunningCount).
-					await observeFleetRunningCount(
-						new Freestyle({
+					{
+						const client = new Freestyle({
 							apiKey: Effect.runSync(readFreestyleApiKey()),
 							fetch: boundedFreestyleFetch(),
-						}),
-					);
+						});
+						await observeFleetRunningCount(client);
+						// Delete-only eviction every minute: a burst fills the disk and the
+						// 200 machine cap faster than the 5-minute pass clears it. Captures
+						// (which wake machines) stay on the 5-minute pass. Never throws.
+						await runStorageEvictionDeleteOnly(client);
+					}
 					break;
 				case "infrastructure": {
 					const client = new Freestyle({
@@ -261,7 +273,7 @@ export async function deliverBackgroundJob(
 								runStorageRetention(
 									client,
 									checkpointStorageConfigured()
-										? (sessions) => captureCheckpoints(machines, sessions)
+										? (sessions) => captureCheckpoints(machines, sessions, true)
 										: undefined,
 								),
 						},

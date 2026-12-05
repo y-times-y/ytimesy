@@ -15,6 +15,7 @@ import {
 } from "../adapters/agent-sessions";
 import { ec2SessionMachinePlacement } from "../adapters/ec2-workspace/placement-live";
 import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
+import { evictFreestyleForRoom } from "../adapters/freestyle/storage-retention";
 import { templateCheckoutCommit } from "../adapters/prepared-checkout";
 import {
 	bindAgentSessionMachine,
@@ -220,6 +221,7 @@ export function deferredApiTurnWorkspace(
 					sessionId: owner.id,
 					harness: owner.harness,
 					placeNewMachine: ec2SessionMachinePlacement(),
+					evictForRoom: evictFreestyleForRoom,
 				});
 		const bound = await turnSpan("ws:bind", () => binding);
 		options.onPhase?.("workspaceBound");

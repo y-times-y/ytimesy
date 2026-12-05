@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sweepStorage } from "./storage-retention";
+import { sweepEvictionDeleteOnly, sweepStorage } from "./storage-retention";
 
 const DAY = 86_400_000;
 const now = new Date("2026-11-26T12:00:00Z");
@@ -133,7 +133,7 @@ describe("saved-machine cap", () => {
 });
 
 describe("least recently used eviction near the caps", () => {
-	/** 88 x 32 GiB = 90.1% of 3,125 GiB: 5 must go to be under 85%. */
+	/** 88 x 32 GiB = 90.1% of 3,125 GiB: far over 70%, and 30 must go to be under 60%, more than the 8 candidates. */
 	const nearFull = () => [
 		...Array.from({ length: 80 }, (_, i) => vm(`vm-f${i}`, "paused", 0.01)),
 		...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => vm(`vm-${n}`, "paused", n)),
@@ -159,9 +159,12 @@ describe("least recently used eviction near the caps", () => {
 			"vm-6",
 			"vm-5",
 			"vm-4",
+			"vm-3",
+			"vm-2",
+			"vm-1",
 		]);
 		expect(d.markBuildReleased).not.toHaveBeenCalled();
-		expect(result.deletedLeastRecentlyUsed).toBe(5);
+		expect(result.deletedLeastRecentlyUsed).toBe(8);
 	});
 
 	it("queues a capture for a candidate without a current checkpoint instead of deleting it", async () => {
@@ -193,7 +196,7 @@ describe("least recently used eviction near the caps", () => {
 	});
 
 	it("measures after the earlier steps, so machines they deleted count as freed", async () => {
-		// 89 machines; the idle sweep deletes one old one, leaving 88: still 5 to go.
+		// 89 machines; the idle sweep deletes one old one, leaving 88: still far over 70%.
 		const vms = [...nearFull(), vm("vm-idle", "paused", 30)];
 		const d = deps({
 			listVms: vi.fn(async () => vms),
@@ -207,7 +210,7 @@ describe("least recently used eviction near the caps", () => {
 		});
 		const result = await sweepStorage(d);
 		expect(result.deletedIdle).toBe(1);
-		expect(result.deletedLeastRecentlyUsed).toBe(5);
+		expect(result.deletedLeastRecentlyUsed).toBe(8);
 	});
 
 	it("a failing candidate query, delete or capture never stops the other steps or fails the job", async () => {
@@ -247,9 +250,70 @@ describe("least recently used eviction near the caps", () => {
 		});
 		const second = await sweepStorage(failingCapture);
 		// vm-7's delete failed: retried next run, the rest still went.
-		expect(second.deletedLeastRecentlyUsed).toBe(3);
+		expect(second.deletedLeastRecentlyUsed).toBe(6);
 		expect(second.checkpointsRequested).toBe(0);
 		expect(failingCapture.alert).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+});
+
+describe("delete-only eviction (the minute pass)", () => {
+	const many = (n: number) =>
+		Array.from({ length: n }, (_, i) => vm(`vm-${i}`, "paused", i + 1));
+
+	it("deletes checkpointed candidates, never captures, never touches an uncheckpointed or running machine", async () => {
+		const captureCheckpoints = vi.fn(async () => undefined);
+		const vms = [...many(69), vm("vm-run", "running", 900)];
+		const destroyVm = vi.fn(async (_id: string) => undefined);
+		const d = deps({
+			destroyVm,
+			listVms: vi.fn(async () => vms),
+			evictionCandidates: vi.fn(async () => [
+				{ vmId: "vm-run", checkpointed: true as const },
+				{
+					vmId: "vm-68",
+					checkpointed: false as const,
+					sessionsToCapture: [{ user_id: "u1", id: "s68" }],
+				},
+				{ vmId: "vm-67", checkpointed: true as const },
+				{ vmId: "vm-66", checkpointed: true as const },
+			]),
+			captureCheckpoints,
+		});
+		const result = await sweepEvictionDeleteOnly(d);
+		expect(destroyVm.mock.calls.map(([id]) => id)).toEqual(["vm-67", "vm-66"]);
+		expect(captureCheckpoints).not.toHaveBeenCalled();
+		expect(result.deleted).toBe(2);
+	});
+
+	it("asks the database nothing while storage and the saved count are fine", async () => {
+		const evictionCandidates = vi.fn(async () => []);
+		const result = await sweepEvictionDeleteOnly(
+			deps({ evictionCandidates, listVms: vi.fn(async () => many(10)) }),
+		);
+		expect(evictionCandidates).not.toHaveBeenCalled();
+		expect(result.deleted).toBe(0);
+	});
+
+	it("deletes at most 40 in one pass, and a failure never throws", async () => {
+		const vms = many(200);
+		const d = deps({
+			listVms: vi.fn(async () => vms),
+			evictionCandidates: vi.fn(async () =>
+				vms.map((v) => ({ vmId: v.id, checkpointed: true as const })),
+			),
+		});
+		expect((await sweepEvictionDeleteOnly(d)).deleted).toBe(40);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		await expect(
+			sweepEvictionDeleteOnly(
+				deps({
+					listVms: vi.fn(async () => {
+						throw new Error("provider down");
+					}),
+				}),
+			),
+		).resolves.toEqual({ deleted: 0 });
 		warn.mockRestore();
 	});
 });
