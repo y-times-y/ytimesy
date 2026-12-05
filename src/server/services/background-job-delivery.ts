@@ -286,8 +286,8 @@ export async function deliverBackgroundJob(
 							run: () => releaseReplacedTemplateSnapshots(client),
 						},
 						{ name: "fleet-budget", run: () => alertFleetBudget() },
-						// Machines no row owns (a failed turn's leftovers). Off unless
-						// YTIMESY_ORPHAN_VM_SWEEP=on; deletes at most 10 per pass.
+						// Machines no row owns (a failed turn's leftovers). On unless
+						// YTIMESY_ORPHAN_VM_SWEEP=off; deletes at most 10 per pass.
 						{
 							name: "orphan-vm-sweep",
 							run: async () => {
