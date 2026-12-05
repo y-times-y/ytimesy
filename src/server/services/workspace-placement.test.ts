@@ -42,7 +42,7 @@ function reads(overrides: Partial<PlacementReads> = {}): PlacementReads {
 			platformRunning: 10,
 			runningByUser: { user: { machines: 1, vcpu: 2, memoryGiB: 4 } },
 		}),
-		storage: async () => ({ at: FRESH, fraction: 0.5 }),
+		storage: async () => ({ at: FRESH, fraction: 0.3 }),
 		ec2RunningOfUser: async () => 0,
 		ec2SlotHoursToday: async () => 0,
 		ec2HostHealth: async () => healthyHost,
@@ -766,13 +766,13 @@ describe("capacity overflow in a burst", () => {
 	const observed = {
 		running: async () => ({
 			at: new Date(NOW.getTime() - 60_000),
-			platformRunning: 10,
-			totalMachines: 80,
+			platformRunning: 0,
+			totalMachines: 60,
 			runningByUser: {},
 		}),
 		storage: async () => ({
 			at: new Date(NOW.getTime() - 60_000),
-			fraction: 0.6,
+			fraction: 0.4,
 			vmCount: 100,
 		}),
 	};
@@ -786,10 +786,10 @@ describe("capacity overflow in a burst", () => {
 		};
 	}
 
-	it("sends a 60 placement burst to EC2 once reserved machines pass 70 percent", async () => {
+	it("sends a 60 placement burst to EC2 once reserved machines pass 55 percent", async () => {
 		const c = counter();
 		const placements = [];
-		// 60 percent is 1875 GiB; 70 percent is 2187.5 GiB: the 20th placement crosses it.
+		// 40 percent is 1250 GiB; 55 percent is 1718.75 GiB: the 31st placement crosses it (each placement counts one default disk).
 		for (let i = 0; i < 60; i++)
 			placements.push(
 				await decide({
@@ -799,26 +799,26 @@ describe("capacity overflow in a burst", () => {
 				}),
 			);
 		const onFreestyle = placements.filter((p) => p.provider === "freestyle");
-		expect(onFreestyle).toHaveLength(20);
-		expect(placements.slice(20).every((p) => p.provider === "ec2")).toBe(true);
-		expect(placements[20]).toEqual({
+		expect(onFreestyle).toHaveLength(30);
+		expect(placements.slice(30).every((p) => p.provider === "ec2")).toBe(true);
+		expect(placements[30]).toEqual({
 			provider: "ec2",
 			reason: "freestyle-storage-high",
 		});
 	});
 
-	it("sends new workspaces to EC2 once reserved placements bring the total to 120", async () => {
+	it("sends new workspaces to EC2 once reserved placements bring the total to 100", async () => {
 		const placement = await decide({
 			running: async () => ({
 				at: new Date(NOW.getTime() - 60_000),
 				platformRunning: 10,
-				totalMachines: 110,
+				totalMachines: 90,
 				runningByUser: {},
 			}),
 			storage: async () => ({
 				at: new Date(NOW.getTime() - 60_000),
 				fraction: 0.1,
-				vmCount: 110,
+				vmCount: 90,
 			}),
 			reserveFreestyle: async () => 11,
 			releaseFreestyle: async () => {},
@@ -834,14 +834,14 @@ describe("capacity overflow in a burst", () => {
 			running: async () => ({
 				at: new Date(NOW.getTime() - 240_000),
 				platformRunning: 10,
-				totalMachines: 118,
+				totalMachines: 98,
 				runningByUser: {},
 			}),
-			// 100 machines at 65 percent when observed, 18 made since: 65% + 9.2% is over 70.
+			// 80 machines at 50 percent when observed, 18 made since: 50% + 9.2% is over 55.
 			storage: async () => ({
 				at: new Date(NOW.getTime() - 240_000),
-				fraction: 0.65,
-				vmCount: 100,
+				fraction: 0.5,
+				vmCount: 80,
 			}),
 		});
 		expect(placement).toEqual({
@@ -934,10 +934,10 @@ describe("predictFreestyleSkipped", () => {
 
 	it("says yes at the estimated storage overflow line", async () => {
 		expect(
-			await predict({ storage: async () => ({ at: FRESH, fraction: 0.55 }) }),
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.45 }) }),
 		).toBe(true);
 		expect(
-			await predict({ storage: async () => ({ at: FRESH, fraction: 0.54 }) }),
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.44 }) }),
 		).toBe(false);
 	});
 
@@ -948,10 +948,10 @@ describe("predictFreestyleSkipped", () => {
 	});
 
 	it("says yes at the total machine overflow line", async () => {
-		expect(await predict({ running: running({ totalMachines: 100 }) })).toBe(
+		expect(await predict({ running: running({ totalMachines: 80 }) })).toBe(
 			true,
 		);
-		expect(await predict({ running: running({ totalMachines: 99 }) })).toBe(
+		expect(await predict({ running: running({ totalMachines: 79 }) })).toBe(
 			false,
 		);
 	});
