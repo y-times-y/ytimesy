@@ -27,7 +27,10 @@ import {
 } from "../adapters/email";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import { boundedFreestyleFetch } from "../adapters/freestyle/bounded-fetch";
-import { observeFleetCosts } from "../adapters/freestyle/fleet-costs";
+import {
+	observeFleetCosts,
+	observeFleetRunningCount,
+} from "../adapters/freestyle/fleet-costs";
 import { runStorageRetention } from "../adapters/freestyle/storage-retention";
 import { releaseReplacedTemplateSnapshots } from "../adapters/freestyle/template-snapshot-release";
 import { reconcileInfrastructureVms } from "../adapters/freestyle/usage-admission";
@@ -227,6 +230,15 @@ export async function deliverBackgroundJob(
 								repairModel: null,
 							});
 						}
+					break;
+				case "fleet-count":
+					// Light and every minute: the count placement reads (see observeFleetRunningCount).
+					await observeFleetRunningCount(
+						new Freestyle({
+							apiKey: Effect.runSync(readFreestyleApiKey()),
+							fetch: boundedFreestyleFetch(),
+						}),
+					);
 					break;
 				case "infrastructure": {
 					const client = new Freestyle({
