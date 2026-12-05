@@ -174,6 +174,78 @@ describe("decideNewMachinePlacement", () => {
 		).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
 	});
 
+	describe("count age near the cap", () => {
+		const at = (secondsAgo: number) =>
+			new Date(NOW.getTime() - secondsAgo * 1000);
+		const counted = (platformRunning: number, secondsAgo: number) => ({
+			running: async () => ({
+				at: FRESH,
+				platformRunning,
+				platformRunningAt: at(secondsAgo),
+				runningByUser: {},
+			}),
+		});
+		const place = (
+			count: number,
+			secondsAgo: number,
+			log: (line: string) => void = () => {},
+		) =>
+			decideNewMachinePlacement({
+				userId: "user",
+				ec2: ec2On,
+				reads: reads(counted(count, secondsAgo)),
+				now: NOW,
+				log,
+			});
+
+		it("trusts a fresh count, even at 35", async () => {
+			const log = vi.fn();
+			expect(await place(35, 20, log)).toMatchObject({ provider: "freestyle" });
+			expect(log).not.toHaveBeenCalled();
+		});
+
+		it("treats a stale count at or above 30 as at the soft cap, and logs one line", async () => {
+			const log = vi.fn();
+			expect(await place(31, 120, log)).toMatchObject({ provider: "ec2" });
+			expect(log).toHaveBeenCalledTimes(1);
+			expect(JSON.parse(log.mock.calls[0][0])).toEqual({
+				event: "machine.placement.stale-count",
+				count: 31,
+				ageSeconds: 120,
+				usedAs: 36,
+			});
+		});
+
+		it("leaves Freestyle alone when a stale count is far from the cap", async () => {
+			const log = vi.fn();
+			expect(await place(12, 300, log)).toMatchObject({
+				provider: "freestyle",
+				reason: "freestyle-has-room",
+			});
+			expect(log).not.toHaveBeenCalled();
+		});
+
+		it("keeps the 30-minute rule: a very old reading is unknown, Freestyle", async () => {
+			expect(
+				await decide({
+					running: async () => ({
+						at: STALE,
+						platformRunning: 39,
+						platformRunningAt: STALE,
+						runningByUser: {},
+					}),
+				}),
+			).toEqual({ provider: "freestyle", reason: "freestyle-has-room" });
+		});
+
+		it("keeps Freestyle with no reading at all", async () => {
+			expect(await decide({ running: async () => null })).toEqual({
+				provider: "freestyle",
+				reason: "freestyle-has-room",
+			});
+		});
+	});
+
 	it("counts every failed read as unknown and never throws", async () => {
 		const fail = async () => {
 			throw new Error("database down");
