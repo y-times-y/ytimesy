@@ -528,8 +528,10 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 				const models = view.models.length
 					? undefined
 					: await agentModelCatalog(user.id, harnessId).catch(() => undefined);
+				// A chat on a computer is marked, as getCodexSession marks it, so the
+				// browser reads it live once it has loaded (needsLiveRead).
 				return {
-					...view,
+					...(await markedForBrowser(user.id, view)),
 					side: models?.length
 						? { ...sideData, catalog: { harnessId, models } }
 						: sideData,

@@ -327,6 +327,7 @@ import {
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
+	needsLiveRead,
 	noteLocalTurnStarted,
 	readLocalChatEntries,
 	readOlderSessionItems,
@@ -1218,6 +1219,29 @@ export function WorkspaceHome({
 		},
 		[queryClient, selectedProject?.id, chatCache],
 	);
+	// A browser given a chat on a computer already open (a link, a reload): the
+	// server's render holds no content for it and nothing reads it again, so read
+	// it live once now (the click path does this through the same readSession).
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once, for the chat the server opened.
+	useEffect(() => {
+		if (!openAtLoad || !initialChats || !needsLiveRead(openAtLoad.view)) return;
+		const chatId = openAtLoad.id;
+		void readSession({
+			data: {
+				projectId: initialChats.projectId,
+				sessionId: chatId,
+				harnessId: listedChatHarnessId(initialChats.chats, chatId, harnessId),
+			},
+		})
+			.then((view) => {
+				if (view.agentSessionId !== chatId) return;
+				rememberSessionView(view);
+				setSession((current) =>
+					current.agentSessionId === chatId ? view : current,
+				);
+			})
+			.catch(() => undefined);
+	}, []);
 	const liveProgress = useRef<LiveProgressMark>(null);
 	/** The chat whose progress stream is open now (its view is then read rarely). */
 	const progressStreamOpen = useRef<string | null>(null);

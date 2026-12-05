@@ -43,6 +43,8 @@ export const DEVICE_DISCARDED_PORTS: ReadonlySet<BoxPortOp> =
 		"saveSessionDerivedValue",
 		"savePreparedCheckoutDirectory",
 		"conversationPointCodeRef",
+		// The canvas tool reads the saved revision as `?? 0` and also numbers from the chat's own items, which are on the computer.
+		"canvasRevision",
 		"archiveContext",
 		"cloudProjectReport",
 		"saveTaskResult",
