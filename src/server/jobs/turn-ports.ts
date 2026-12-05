@@ -192,6 +192,12 @@ export interface TurnPorts {
 	readonly variantOverride?: Partial<HarnessVariant>;
 	readonly hiddenTools?: readonly string[];
 	/**
+	 * Only a computer's turn has it: whether the server keeps no content for
+	 * this chat (the turn starts ahead of the server's answer, so before it arrives this is the send's own expectation). The edge serves no helper
+	 * port for such a chat, so the turn offers no agent tools.
+	 */
+	readonly contentStaysHere?: () => boolean;
+	/**
 	 * Only a computer's turn has it: moving this chat to the cloud
 	 * (move_to_cloud, services/move-to-cloud-tool.ts), done by the device.
 	 */

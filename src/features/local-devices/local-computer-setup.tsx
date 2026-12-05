@@ -8,6 +8,7 @@ import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import {
 	LOCAL_CHAT_WARNING,
 	LOCAL_CHAT_WARNING_TOOLTIP,
+	localHistoryCopy,
 } from "#/domain/local-copy";
 import {
 	CLAUDE_CODE_INSTALL_URL,
@@ -83,11 +84,15 @@ function Head({
 export function LocalComputerSetup({
 	state,
 	device,
+	contentHome,
 }: {
 	state: LocalChatsState;
 	device?: ThisComputerListing | undefined;
+	/** Where new chats keep their history; unset until the computer listing has answered (no claim before then). */
+	contentHome?: "account" | "device";
 }) {
 	const blocker = localStartBlocker(state);
+	const history = contentHome ? localHistoryCopy(contentHome) : null;
 	const off = state.paired ? undefined : "";
 	return (
 		<div className="local-setup" data-kind="local-setup">
@@ -123,12 +128,18 @@ export function LocalComputerSetup({
 				<p
 					className="local-quiet"
 					title={
-						blocker && state.paired ? undefined : LOCAL_CHAT_WARNING_TOOLTIP
+						blocker && state.paired
+							? undefined
+							: history
+								? `${LOCAL_CHAT_WARNING_TOOLTIP} ${history.detail}`
+								: LOCAL_CHAT_WARNING_TOOLTIP
 					}
 				>
 					{blocker && state.paired
 						? blocker
-						: `${LOCAL_CHAT_WARNING} Your history stays in your account.`}
+						: history
+							? `${LOCAL_CHAT_WARNING} ${history.line}`
+							: LOCAL_CHAT_WARNING}
 				</p>
 			</div>
 		</div>

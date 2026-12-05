@@ -18,10 +18,18 @@ const base: LocalChatsState = {
 };
 const device = { id: "d1", name: "My Mac", remoteStarts: false };
 
-function render(state: LocalChatsState, listed: typeof device | null = device) {
+function render(
+	state: LocalChatsState,
+	listed: typeof device | null = device,
+	contentHome?: "device" | "account",
+) {
 	return renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
-			<LocalComputerSetup state={state} device={listed ?? undefined} />
+			<LocalComputerSetup
+				state={state}
+				device={listed ?? undefined}
+				{...(contentHome ? { contentHome } : {})}
+			/>
 		</QueryClientProvider>,
 	);
 }
@@ -112,4 +120,18 @@ it("offers Turn on only after the person turned the computer off", () => {
 	expect(html).toContain(">Turn on<");
 	expect(html).toContain("removed from your account");
 	expect(html).not.toContain("Let my other devices start chats here");
+});
+
+it("says where the history lives per mode, and nothing about it until the mode is known (no snap)", () => {
+	expect(render(base, device, "account")).toContain(
+		"Your history stays in your account.",
+	);
+	const local = render(base, device, "device");
+	expect(local).toContain("New chats here are saved on this computer.");
+	expect(local).not.toContain("stays in your account");
+	// Unknown mode (the listing has not arrived): the warning alone, no history claim either way.
+	const unknown = render(base);
+	expect(unknown).toContain("Local chats can run commands");
+	expect(unknown).not.toContain("history");
+	expect(unknown).not.toContain("saved on this computer");
 });

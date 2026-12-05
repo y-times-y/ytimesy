@@ -804,6 +804,7 @@ export class TurnBoxTurnSession {
 	 * the computer, and only the lease and the final state reach the server.
 	 */
 	private contentFree = false;
+	private contentFreeExpected = false;
 	/**
 	 * A chat's folder is an opaque id on the server (local-first phase 3); the
 	 * placement the server answers is turned back into this computer's path
@@ -885,6 +886,21 @@ export class TurnBoxTurnSession {
 	/** Whether the server stores no content for this turn's chat (known once the grant arrived). */
 	get contentStaysHere() {
 		return this.contentFree;
+	}
+
+	/**
+	 * Whether the server keeps no content for this chat, without waiting for its
+	 * answer: the answer once given, else what the send expects (a computer with
+	 * local-first on registers content-free; the server may still say the chat
+	 * is stored in the account, which only costs that turn its helpers).
+	 */
+	contentStaysHereNow() {
+		return this.granted ? this.contentFree : this.contentFreeExpected;
+	}
+
+	/** The send registers without content (local-send.ts): the turn runs as such until the server answers. */
+	expectContentFree() {
+		this.contentFreeExpected = true;
 	}
 
 	/** Waits for the server's answer to a send started ahead of it; refused: the turn is cancelled. */
