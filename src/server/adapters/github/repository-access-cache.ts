@@ -21,7 +21,7 @@ type AccessKey = {
  * only reaches repositories the user and the installation can both access.
  * Callers that change a repository (merge, ready) should not use this cache.
  */
-export function repositoryAccessCache({
+export function repositoryAccessCache<T = RepositoryChoice>({
 	ttlMs = REPOSITORY_ACCESS_TTL_MS,
 	maxEntries = MAX_ENTRIES,
 	now = Date.now,
@@ -32,13 +32,13 @@ export function repositoryAccessCache({
 } = {}) {
 	const entries = new Map<
 		string,
-		{ readonly access: Promise<RepositoryChoice>; readonly expiresAt: number }
+		{ readonly access: Promise<T>; readonly expiresAt: number }
 	>();
 	const keyOf = (key: AccessKey) =>
 		`${key.userId}:${key.installationId}:${key.repositoryId}`;
 	return {
 		/** The cached access, else the check's answer (shared by concurrent callers). */
-		access(key: AccessKey, check: () => Promise<RepositoryChoice>) {
+		access(key: AccessKey, check: () => Promise<T>) {
 			const id = keyOf(key);
 			const cached = entries.get(id);
 			if (cached && cached.expiresAt > now()) return cached.access;
