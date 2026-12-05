@@ -3,6 +3,7 @@ import { DropdownMenu } from "radix-ui";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { CanvasThread } from "#/domain/canvas";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import { localTerminalTabHiddenOnWeb } from "#/domain/local-terminal";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
@@ -266,10 +267,10 @@ export function WorkspaceInspector({
 										);
 										// A closed browser tab frees its page (a hidden one stays).
 										if (view === "browser" && sessionId)
-											window.ytimesyDesktop?.browser?.close(sessionId);
+											desktopBridge()?.browser?.close(sessionId);
 										// A closed terminal ends its shell (a hidden one keeps running).
 										if (view === "terminal" && onComputer && sessionId)
-											window.ytimesyDesktop?.terminal?.close(sessionId);
+											desktopBridge()?.terminal?.close(sessionId);
 										if (activeView === view) onActiveViewChange("overview");
 									}}
 								>
@@ -304,7 +305,7 @@ export function WorkspaceInspector({
 										(view) =>
 											view !== "terminal" ||
 											!onComputer ||
-											Boolean(window.ytimesyDesktop?.terminal),
+											Boolean(desktopBridge()?.terminal),
 									)
 									.map((view) => {
 										const Icon = views[view].icon;
