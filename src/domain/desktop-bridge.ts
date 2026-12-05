@@ -477,7 +477,12 @@ export interface LocalChatsBridge {
 		guard: boolean,
 	): Promise<LocalChatsState>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
-	addFolder(): Promise<{ folder: string | null; state: LocalChatsState }>;
+	addFolder(): Promise<{
+		folder: string | null;
+		state: LocalChatsState;
+		/** Set when the app cannot open the folder yet (the macOS privacy prompt): a short line and its tooltip. */
+		access?: { message: string; detail: string } | null;
+	}>;
 	removeFolder(folder: string): Promise<LocalChatsState>;
 	/** Claims now (after a send from this computer), not at the next poll. */
 	wake(): void;

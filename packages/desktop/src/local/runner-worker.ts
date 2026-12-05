@@ -7,6 +7,7 @@
  */
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
+import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
@@ -20,6 +21,7 @@ import {
 	type DeviceRunnerState,
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
+import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
 import {
 	type BrowserToMain,
@@ -77,7 +79,8 @@ export type RunnerWorkerData = {
 
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
-	| { readonly type: "turn-failed" }
+	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
+	| { readonly type: "turn-failed"; readonly errorClass?: string }
 	/** A damaged store was set aside at open: the main process tells the person once (store-notice.ts). */
 	| {
 			readonly type: "store-set-aside";
@@ -150,6 +153,18 @@ let unguarded = new Set(
 	(data.unguardedFolders ?? []).map((folder) => path.resolve(folder)),
 );
 let failures = 0;
+// A turn that ends in an error here is recorded in the app's local
+// diagnostics log by class (RangeError, say), so the cause is known on this
+// computer even when the chat only shows a short line.
+let reportedFailures = 0;
+setLocalFailureSink((error) => {
+	reportedFailures++;
+	if (reportedFailures > 50) return;
+	parentPort?.postMessage({
+		type: "turn-failed",
+		errorClass: errorClassOf(error),
+	} satisfies RunnerWorkerMessage);
+});
 let remoteReads = data.remoteReads !== false;
 
 /** The built-in browser lives in the main process; the agent's browser tools reach it by messages. */

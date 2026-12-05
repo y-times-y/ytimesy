@@ -11,6 +11,11 @@ import {
 	usageCapFailureMessage,
 } from "./failure-message";
 import {
+	FOLDER_ACCESS_DETAIL,
+	FOLDER_ACCESS_ERROR,
+	FOLDER_ACCESS_MESSAGE,
+} from "./folder-access";
+import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
 } from "./project-secret";
@@ -967,6 +972,9 @@ export function visibleErrorMessage(item: {
 		return projectSecretsUserMessage(/\btimeout\b/.test(cause));
 	if (cause === `Error: ${Y_SQUARED_NO_WORKSPACE}`)
 		return Y_SQUARED_NO_WORKSPACE_MESSAGE;
+	// A turn stored before the reason was worded keeps the old headline.
+	if (/^RangeError: Request payload too large/i.test(cause))
+		return REQUEST_TOO_LARGE_MESSAGE;
 	if (/^Error: The runner box answered \d{3}\.$/.test(cause))
 		return "The Claude runner could not be reached. This is infrastructure, not a model provider error. Your work is saved; retry the turn.";
 	return item.message;
@@ -1112,7 +1120,54 @@ export function apiModelFailureMessage(error: unknown): string {
 		// step read as "the provider didn't say why" (2026-11-30).
 		if (error.name === "Ec2WorkspaceHostError") return EC2_HOST_FAILURE;
 	}
+	if (requestPayloadTooLarge(error)) return REQUEST_TOO_LARGE_MESSAGE;
 	return UNKNOWN_MODEL_FAILURE;
+}
+
+/**
+ * A request body over a size bound (bounded-request-body.ts throws a
+ * RangeError "Request payload too large."): looked for through the error and
+ * its inner causes, since the model call wraps what it was given.
+ */
+function requestPayloadTooLarge(error: unknown) {
+	let current: unknown = error;
+	for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+		if (
+			current instanceof RangeError &&
+			/payload too large/i.test(current.message)
+		)
+			return true;
+		current =
+			(current as { providerError?: unknown }).providerError ??
+			(current as { lastError?: unknown }).lastError ??
+			current.cause;
+	}
+	return false;
+}
+
+const REQUEST_TOO_LARGE_MESSAGE =
+	"This request was too large to send. Start a new chat with a summary of this one.";
+
+/**
+ * A short tooltip for an error item: the error class a turn recorded, or the
+ * way out for a blocked folder. Never the error's text (it may hold content).
+ */
+export function visibleErrorDetail(item: {
+	readonly message: string;
+	readonly cause?: string;
+}): string | undefined {
+	const cause = item.cause ?? "";
+	if (
+		cause.startsWith(`${FOLDER_ACCESS_ERROR}`) ||
+		item.message === FOLDER_ACCESS_MESSAGE
+	)
+		return FOLDER_ACCESS_DETAIL;
+	if (/^RangeError: Request payload too large/i.test(cause))
+		return "RangeError: the request body went over its size limit. Nothing was lost; your work is saved.";
+	const name = /^((?:[A-Z][A-Za-z0-9]{0,38})?(?:Error|Exception))\b/.exec(
+		cause,
+	)?.[1];
+	return name ? `Reason: ${name}` : undefined;
 }
 
 const EC2_HOST_FAILURE =

@@ -43,6 +43,7 @@ import {
 	pushApprovedLocally,
 	pushChatBranch,
 } from "../../../../src/server/jobs/device-workspace.ts";
+import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import {
 	type BrowserToMain,
@@ -150,7 +151,8 @@ export async function startLocalChats(input: {
 	readonly isAppUrl: (url: string) => boolean;
 	readonly report: (name: DesktopEventName) => void;
 	/** A failed local turn or a runner that stopped (error class only is kept). */
-	readonly reportFailure?: (error?: unknown) => void;
+	/** A local turn or the runner failed: the error object, or only its class name (from the runner's worker). */
+	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
 	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
 	readonly reportStoreReset?: (restored: boolean) => void;
 	/**
@@ -529,7 +531,7 @@ export async function startLocalChats(input: {
 			}
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
-				input.reportFailure?.();
+				input.reportFailure?.(undefined, message.errorClass);
 				return;
 			}
 			if (message.type === "turn-progress") {
@@ -721,7 +723,11 @@ export async function startLocalChats(input: {
 		if (devFolder) {
 			const folder = store.addFolder(devFolder);
 			updateRunner();
-			return { folder, state: state() };
+			return {
+				folder,
+				state: state(),
+				access: await folderAccessNotice(folder),
+			};
 		}
 		const picked = await (window
 			? dialog.showOpenDialog(window, {
@@ -733,7 +739,8 @@ export async function startLocalChats(input: {
 		if (!chosen) return { folder: null, state: state() };
 		const folder = store.addFolder(chosen);
 		updateRunner();
-		return { folder, state: state() };
+		// The dialog normally grants access; this says so when it did not.
+		return { folder, state: state(), access: await folderAccessNotice(folder) };
 	});
 	handle(CHANNELS.localRemoveFolder, (_event, value) => {
 		if (typeof value !== "string") throw new Error("Invalid folder.");

@@ -21,7 +21,9 @@ import {
 	startClaudeYSquared,
 } from "./device-claude-y-squared";
 import {
+	assertFolderAccess,
 	ensureChatWorktree,
+	FolderAccessBlocked,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 	portCommitAuthor,
@@ -286,6 +288,12 @@ export async function runClaudeCodeOnComputer(
 			return fail(
 				"This computer did not pick this chat's folder. Add it in Settings › This computer, then send again.",
 			);
+		try {
+			await assertFolderAccess(folder);
+		} catch (error) {
+			if (error instanceof FolderAccessBlocked) return fail(error.message);
+			throw error;
+		}
 		worktree = await ensureChatWorktree(folder, turn.session_id, baseEnv, {
 			allowed: options.allowed,
 			confirmed: await lastMessageConfirmsGitSetup({

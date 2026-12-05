@@ -146,6 +146,9 @@ function gitIn(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv) {
 		env: env ?? process.env,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
+		// Never wait on a stalled folder (a permission prompt) for a turn start.
+		timeout: 30_000,
+		killSignal: "SIGKILL",
 	}).trim();
 }
 

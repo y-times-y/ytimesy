@@ -1383,11 +1383,11 @@ void app.whenReady().then(async () => {
 		fromApp,
 		isAppUrl: (url) => appOriginFrom(url) === APP_ORIGIN,
 		report: reportAppEvent,
-		reportFailure: (error) =>
+		reportFailure: (error, errorClass) =>
 			reporter.record("desktop-runner", {
 				type: "runner-failed",
 				...(error === undefined
-					? { errorClass: "TurnFailedError" }
+					? { errorClass: errorClass ?? "TurnFailedError" }
 					: { error }),
 			}),
 		reportStoreReset: (restored) =>

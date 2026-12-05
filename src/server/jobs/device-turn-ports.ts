@@ -97,7 +97,7 @@ async function takeRefusedPush(cwd: string | undefined) {
 		execFile(
 			"git",
 			["rev-parse", "--absolute-git-dir"],
-			{ cwd },
+			{ cwd, timeout: 30_000, killSignal: "SIGKILL" },
 			(error, out) => resolve(error ? "" : out.trim()),
 		),
 	);
