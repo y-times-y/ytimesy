@@ -57,6 +57,8 @@ const pickWork = () =>
 		? (workPool[Math.floor(Math.random() * workPool.length)] as number)
 		: 0;
 const totalChats = chats * perUserChats;
+/** --user-offset N: use load users N+1 to N+chats (fresh ones; the first N are skipped). */
+const userOffset = Number(flag("--user-offset", "0"));
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
@@ -83,11 +85,13 @@ const mint = async (body: Record<string, unknown>) => {
 };
 type SessionCookie = { cookie: { name: string; value: string } };
 const sessions: SessionCookie[] = perUser
-	? ((await mint({
-			action: "mint-load-sessions",
-			caller: "load-live",
-			count: chats,
-		})) as SessionCookie[])
+	? (
+			(await mint({
+				action: "mint-load-sessions",
+				caller: "load-live",
+				count: userOffset + chats,
+			})) as SessionCookie[]
+		).slice(userOffset)
 	: [(await mint({ action: "mint", caller: "load-live" })) as SessionCookie];
 const sessionFor = (chat: number) =>
 	sessions[perUser ? chat - 1 : 0] as SessionCookie;
