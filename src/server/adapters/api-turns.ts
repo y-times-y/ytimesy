@@ -1710,7 +1710,12 @@ export const ABANDONED_TURN_MESSAGE =
  * message. Fenced by the lease, so only the attempt that owns the turn (or a
  * settled one, a no-op) can do it. Returns whether a running turn was failed.
  */
-export async function abandonApiTurn(turnId: string, leaseId: string) {
+export async function abandonApiTurn(
+	turnId: string,
+	leaseId: string,
+	/** Shown instead of the generic one when the turn only waited (our own hold). */
+	message: string = ABANDONED_TURN_MESSAGE,
+) {
 	const result = await database().query<SettledTurnRow>(
 		`with saved as (
 	 update api_turn set state='failed',updated_at=now()
@@ -1720,7 +1725,7 @@ export async function abandonApiTurn(turnId: string, leaseId: string) {
 	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
-		[turnId, leaseId, ABANDONED_TURN_MESSAGE],
+		[turnId, leaseId, message],
 	);
 	captureSettledTurns(result.rows ?? []);
 	await reportSettledInterruptions(result.rows ?? [], "executor-stopped");

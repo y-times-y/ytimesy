@@ -2,7 +2,7 @@ import type { Freestyle } from "freestyle";
 import type { OwnerAlert } from "#/domain/owner-alerts";
 import {
 	machinesOverSavedCap,
-	savedMachineCap,
+	PLATFORM_LIMITS,
 } from "#/domain/platform-limits";
 import {
 	type CheckpointSession,
@@ -212,8 +212,8 @@ export async function markBuildMachineReleased(vmId: string) {
 }
 
 /**
- * Machines beyond each active user's saved cap (the cap shrinks as active users
- * grow): their oldest settled chat machines whose work is safe (archived, or a
+ * Machines beyond each user's fixed saved ceiling (PLATFORM_LIMITS.savedPerUserMax;
+ * pressure is left to least recently used eviction): their oldest settled chat machines whose work is safe (archived, or a
  * checkpoint newer than the chat's last change on this very machine). Never a
  * running or queued turn, a canary, a template or a build VM.
  */
@@ -223,14 +223,12 @@ export async function overSavedCapMachineIds() {
 		provider_ref: string;
 		hours: string;
 		safe: boolean;
-		active_users: string;
 	}>(
 		`select s.user_id, s.provider_ref,
 		   extract(epoch from now() - max(s.updated_at)) / 3600 hours,
 		   bool_and(${NOT_CANARY_CHAT} and ${CHAT_SETTLED}
 		     and s.parent_session_id is null
-		     and ${CHAT_WORK_SAFE}) safe,
-		   (select count(distinct user_id) from agent_session where updated_at > now() - interval '7 days') active_users
+		     and ${CHAT_WORK_SAFE}) safe
 		 from agent_session s
 		 where s.provider_ref like 'vm-%'
 		   and ${NOT_TEMPLATE_BUILD_OR_RETAINED}
@@ -239,8 +237,7 @@ export async function overSavedCapMachineIds() {
 	const byUser = new Map<string, typeof result.rows>();
 	for (const row of result.rows)
 		byUser.set(row.user_id, [...(byUser.get(row.user_id) ?? []), row]);
-	const activeUsers = Number(result.rows[0]?.active_users ?? 1);
-	const cap = savedMachineCap(activeUsers);
+	const cap = PLATFORM_LIMITS.savedPerUserMax;
 	return [...byUser.values()].flatMap((rows) =>
 		machinesOverSavedCap(
 			rows.map((row) => ({

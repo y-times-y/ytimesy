@@ -44,8 +44,9 @@ to `full` (an EC2 container has only open internet). The decision is in
    healthy, and less than $10 has been spent today. Otherwise it behaves as
    before: a running cap goes to Freestyle, and storage or user limits queue.
 
-A base user is held back from 36 platform machines (cap 40 less a reserve of
-4), so at the soft cap the logged reason is usually `user-burst`.
+Every user is held back from 36 platform machines (cap 40 less a reserve of
+4) and at 20 of their own, so at the soft cap the logged reason is usually
+`user-burst`.
 
 **Outcomes**
 

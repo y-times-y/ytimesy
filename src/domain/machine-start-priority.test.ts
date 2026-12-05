@@ -42,8 +42,8 @@ describe("retry delay of a refused machine start (no queue: the right chat goes 
 		).toEqual(fork);
 	});
 
-	it("makes a user running more than the base wait half as long again", () => {
-		const base = PLATFORM_LIMITS.userRunningBase;
+	it("makes a user at the running limit wait half as long again", () => {
+		const base = PLATFORM_LIMITS.userRunningHard - 1;
 		const at = (userRunning: number | null) =>
 			machineStartRetryDelayMs({
 				attempt: 1,
