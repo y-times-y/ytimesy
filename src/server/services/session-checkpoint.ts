@@ -315,6 +315,8 @@ type CheckpointRunDeps = {
 export async function runSessionCheckpoints(
 	sessions: readonly { user_id: string; id: string }[],
 	deps: CheckpointRunDeps,
+	/** A wave of the eviction pass starts as many as the fleet-wide cap allows. */
+	limits: { starts?: number; candidates?: number } = {},
 ): Promise<{
 	started: number;
 	unavailable: { user_id: string; id: string }[];
@@ -322,8 +324,12 @@ export async function runSessionCheckpoints(
 	const limitMs = deps.limitMs ?? CHECKPOINT_RUN_LIMIT_MS;
 	const runs: Promise<void>[] = [];
 	const unavailable: { user_id: string; id: string }[] = [];
-	for (const session of sessions.slice(0, CHECKPOINT_CANDIDATES_PER_TICK)) {
-		if (runs.length >= CHECKPOINT_STARTS_PER_TICK) break;
+	const starts = limits.starts ?? CHECKPOINT_STARTS_PER_TICK;
+	for (const session of sessions.slice(
+		0,
+		limits.candidates ?? CHECKPOINT_CANDIDATES_PER_TICK,
+	)) {
+		if (runs.length >= starts) break;
 		const leaseId = randomUUID();
 		const claim = await deps.claim(session.id, leaseId);
 		if (claim.kind === "unavailable") {
@@ -367,4 +373,39 @@ export async function runSessionCheckpoints(
 	}
 	await Promise.all(runs);
 	return { started: runs.length, unavailable };
+}
+
+/** Time after which the eviction pass starts no new wave of captures. */
+export const CHECKPOINT_WAVES_BUDGET_MS = 6 * 60_000;
+
+/**
+ * The eviction pass's captures: waves of CHECKPOINT_MAX_ACTIVE_RUNS at a time
+ * (the fleet-wide cap), each wave awaited, so about 10 machines are handled
+ * in one pass instead of the per-minute backstop's 2. No new wave starts once
+ * the budget is spent; the sessions left are found again next pass. Returns
+ * the sessions the lease table could not take, for the caller's fallback.
+ */
+export async function runSessionCheckpointWaves(
+	sessions: readonly { user_id: string; id: string }[],
+	deps: CheckpointRunDeps,
+	options: { budgetMs?: number } = {},
+) {
+	const budgetMs = options.budgetMs ?? CHECKPOINT_WAVES_BUDGET_MS;
+	const startedAt = Date.now();
+	const unavailable: { user_id: string; id: string }[] = [];
+	let started = 0;
+	for (let at = 0; at < sessions.length; at += CHECKPOINT_MAX_ACTIVE_RUNS) {
+		if (Date.now() - startedAt >= budgetMs) break;
+		const wave = await runSessionCheckpoints(
+			sessions.slice(at, at + CHECKPOINT_MAX_ACTIVE_RUNS),
+			deps,
+			{
+				starts: CHECKPOINT_MAX_ACTIVE_RUNS,
+				candidates: CHECKPOINT_MAX_ACTIVE_RUNS,
+			},
+		);
+		started += wave.started;
+		unavailable.push(...wave.unavailable);
+	}
+	return { started, unavailable };
 }
