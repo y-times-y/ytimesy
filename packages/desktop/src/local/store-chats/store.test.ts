@@ -336,46 +336,89 @@ describe("the tool journal", () => {
 });
 
 describe("recovery after a crash", () => {
-	it("marks an orphaned turn resumable and settles its in-progress tool items", () => {
+	const userItem = () =>
+		({
+			...item("u1", "userMessage", "SECRET-PROMPT"),
+			timing: { startedAt: 1000 },
+		}) as unknown as SessionItem;
+	function crashedTurn() {
 		const store = ChatStore.open(dir, KEY);
 		store.receiveTurn({
 			chatId: "c1",
 			turnId: "t1",
 			epoch: "e1",
 			fromId: "u1",
-			items: [item("u1", "userMessage")],
+			items: [userItem()],
 			messages: [],
 			messagesFrom: 0,
 		});
 		store.appendProgress("c1", "t1", "u1", [
-			item("u1", "userMessage"),
+			userItem(),
+			item("a1", "agentMessage", "partial answer"),
 			tool("t1:call", "inProgress"),
 		]);
 		store.claimCall("c1", "call", "e1");
 		store.close();
+	}
+
+	it("settles an orphaned turn as interrupted: not running, partial answer kept, tool items failed, a stopped notice closes it", () => {
+		crashedTurn();
 		const next = ChatStore.open(dir, KEY);
 		// The same launch (epoch) is not an orphan.
 		expect(next.recoverOrphans("e1")).toEqual({
 			turns: 0,
 			interruptedCalls: 0,
 			settledItems: 0,
+			settled: [],
 		});
 		expect(next.recoverOrphans("e2")).toEqual({
 			turns: 1,
 			interruptedCalls: 1,
 			settledItems: 1,
+			settled: [{ chatId: "c1", turnId: "t1" }],
 		});
 		expect(next.turns()[0]).toMatchObject({
-			state: "resumable",
+			state: "interrupted",
 			runAttempts: 1,
 		});
-		expect(next.chats()[0]?.state).toBe("interrupted");
-		expect(
-			(next.items("c1")[1]?.item as unknown as { status: string } | undefined)
-				?.status,
-		).toBe("failed");
-		// Idempotent.
+		// Nothing waits on this chat: a queued message starts.
+		expect(next.chats()[0]?.state).toBe("idle");
+		const items = next.items("c1").map((row) => row.item) as unknown as {
+			id: string;
+			kind: string;
+			status?: string;
+			stopped?: boolean;
+			text?: string;
+			timing?: { completedAt?: number };
+		}[];
+		expect(items.map((entry) => entry.id)).toEqual([
+			"u1",
+			"a1",
+			"t1:call",
+			"t1:interrupted",
+		]);
+		expect(items[1]?.text).toBe("partial answer");
+		expect(items[2]?.status).toBe("failed");
+		expect(items[3]).toMatchObject({ kind: "notice", stopped: true });
+		// The turn's clock stops.
+		expect(items[0]?.timing?.completedAt).toBeGreaterThanOrEqual(1000);
+		// Idempotent: no second notice.
 		expect(next.recoverOrphans("e2").turns).toBe(0);
+		expect(next.items("c1")).toHaveLength(4);
+		next.close();
+	});
+
+	it("settles what an earlier build left: a resumable turn and a chat marked interrupted", () => {
+		crashedTurn();
+		const raw = new DatabaseSync(path.join(dir, "chats.db"));
+		raw.exec(
+			"update turn set state='resumable'; update chat set state='interrupted'",
+		);
+		raw.close();
+		const next = ChatStore.open(dir, KEY);
+		expect(next.recoverOrphans("e2").turns).toBe(1);
+		expect(next.turns()[0]?.state).toBe("interrupted");
+		expect(next.chats()[0]?.state).toBe("idle");
 		next.close();
 	});
 });

@@ -34,9 +34,24 @@ export type LocalChatListEntry = {
 	readonly complete: boolean;
 };
 
+/** Whether this computer holds the whole chat (the list says so): its page is read from here, not rendered by the server. */
+export function localChatHeldWhole(
+	entries: readonly LocalChatListEntry[] | null | undefined,
+	chatId: string,
+) {
+	return Boolean(
+		entries?.some((entry) => entry.id === chatId && entry.complete),
+	);
+}
+
 export type LocalChatList =
 	| { readonly available: false }
-	| { readonly available: true; readonly chats: readonly LocalChatListEntry[] };
+	| {
+			readonly available: true;
+			readonly chats: readonly LocalChatListEntry[];
+			/** The server's opaque folder id of each folder this computer allows, to its path (resolved here, never sent). */
+			readonly folders?: Readonly<Record<string, string>>;
+	  };
 
 export type LocalChatPage =
 	| LocalChatMiss
@@ -145,7 +160,7 @@ export function withLocalChats<
 				id: entry.id,
 				title: entry.title?.trim() || "New chat",
 				turnStatus:
-					entry.state === "running" || entry.state === "interrupted"
+					entry.state === "running"
 						? "running"
 						: entry.state === "failed"
 							? "failed"

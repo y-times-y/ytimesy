@@ -14,6 +14,7 @@ import {
 	childTaskPublicItems,
 	isInternalChildTaskMessage,
 } from "../../../../../src/domain/child-task-activity.ts";
+import { isOpaqueFolderId } from "../../../../../src/domain/content-home.ts";
 import type {
 	LocalChatDetail,
 	LocalChatList,
@@ -60,8 +61,8 @@ function missFor(info: ChatInfo): LocalChatMiss {
 
 /** The chat row's status as the page's `turnStatus` (agent_session.turn_status). */
 export function turnStatusOf(info: ChatInfo): SessionTurnStatus {
-	if (info.state === "running" || info.state === "interrupted")
-		return "running";
+	// `interrupted` is what an earlier build left after a crash: nothing runs.
+	if (info.state === "running") return "running";
 	if (info.state === "failed") return "failed";
 	return info.itemCount > 0 ? "completed" : "idle";
 }
@@ -74,9 +75,20 @@ function stringField(value: unknown) {
 	return typeof value === "string" ? value : undefined;
 }
 
-export function listChats(store: ChatStore): LocalChatList {
+/**
+ * `folders`: the folders this computer allows. The server holds an opaque id
+ * for each chat's folder, never the path; the list gives the page the ids it
+ * can resolve here, so a chat shows its folder's name.
+ */
+export function listChats(
+	store: ChatStore,
+	folders?: readonly string[],
+): LocalChatList {
+	const known: Record<string, string> = {};
+	for (const folder of folders ?? []) known[store.folderId(folder)] = folder;
 	return {
 		available: true,
+		...(folders ? { folders: known } : {}),
 		chats: store.chatInfos().map((info) => ({
 			id: info.id,
 			title: info.title,
@@ -259,7 +271,9 @@ export function readDetail(
 export function rememberView(store: ChatStore, note: LocalViewNote) {
 	const info = store.chatInfo(note.chatId);
 	if (!info) return false;
-	const folder = stringField(note.folder);
+	// The server's opaque folder id is not a folder: the real one stays.
+	const reported = stringField(note.folder);
+	const folder = isOpaqueFolderId(reported) ? undefined : reported;
 	const branch = stringField(note.branch);
 	const projectId = stringField(note.projectId);
 	store.setChatMeta(note.chatId, {
