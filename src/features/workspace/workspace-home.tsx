@@ -3190,6 +3190,9 @@ export function WorkspaceHome({
 
 	function openAddProject() {
 		setSettingsOpen(false);
+		// Leave the Memory, Pull requests or Issues page: it would stay on screen
+		// behind the project picker (startNewChat closes it the same way).
+		closeFullPages();
 		bumpSessionEpoch();
 		selectedSessionIdRef.current = undefined;
 		setSelectedSessionId(undefined);
