@@ -238,6 +238,12 @@ export interface TurnPorts {
 	 */
 	readonly reportBeforeFinalize?: boolean;
 	/**
+	 * Set on a computer: a writer helper's patch is applied to its lead's
+	 * checkout (the chat's worktree) when it reports, and the lead's turn
+	 * commits what a helper brought even when the lead changed nothing itself.
+	 */
+	readonly integrateHelperPatches?: boolean;
+	/**
 	 * Set on a box: the turn's MCP tools, listed and called by the edge
 	 * (turn-box-mcp-port.ts), so no server credential reaches the box. Unset
 	 * in the Durable Object, which connects to the servers itself.

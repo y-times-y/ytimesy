@@ -47,6 +47,7 @@ import {
 	TURN_COORDINATION_RENEW_EVERY_MS,
 	type TurnControl,
 } from "#/domain/conversation-turn-control";
+import { userForbidsDelegation } from "#/domain/delegation-policy";
 import { isDevelopmentEnvironment } from "#/domain/development-environment";
 import { SETUP_CAUGHT_UP_NOTICE } from "#/domain/fresh-machine-setup";
 import { fusionPairFor } from "#/domain/fusion-pairs";
@@ -2119,10 +2120,18 @@ async function runApiTurnAttempt(
 			("read_command" in surfaceTools ? "read_command" : "continue_command");
 		// The builder and subagents above the deepest level may delegate; a
 		// checker reviews the deliverable itself, on the smallest surface.
+		// The person's own "do not delegate" is honored by not offering the
+		// tools (Y and lead mode fusion exist to delegate, so they are exempt).
+		const delegationRefused =
+			!owner.agentRole &&
+			variant.y !== "on" &&
+			variant.lead !== "fusion" &&
+			userForbidsDelegation(latestUserRequestText(items));
 		const delegates =
 			subagentsOn &&
 			!!surface.lean &&
 			!isSideChat(owner) &&
+			!delegationRefused &&
 			(owner.agentRole
 				? owner.agentRole !== "checker" &&
 					// A sidekick does the work itself (lead mode fusion).
@@ -3614,7 +3623,16 @@ async function runApiTurnAttempt(
 		// Y changes no files itself, but builders' patches were applied to its
 		// checkout since its last commit (src/domain/y-agent.ts): it commits
 		// whatever is there; an empty commit is skipped.
-		const commits = !owner.agentRole && (changedWorkspace || yAgent);
+		// A computer's lead that started helpers commits too: a writer's patch
+		// was applied to its checkout by the runtime, whether or not the lead
+		// changed a file itself (an empty commit is skipped).
+		const startedHelpers =
+			!!ports.integrateHelperPatches &&
+			items.some(
+				(item) => item.kind === "dynamicToolCall" && item.tool === AGENT_TOOL,
+			);
+		const commits =
+			!owner.agentRole && (changedWorkspace || yAgent || startedHelpers);
 		failureStage = commits ? "commit" : "saving";
 		// The answer is done: the chat shows "Saving changes…" (the composer
 		// offers Send, which waits for the commit, instead of Stop).
@@ -3772,6 +3790,7 @@ async function runApiTurnAttempt(
 				roleModels: fusionRoleModels,
 				thinLead: fusionThinLead,
 				applyToThread: yVariant,
+				applyToLead: !!ports.integrateHelperPatches,
 				...(evaluation || reportDeps
 					? {
 							deps: {
@@ -4430,6 +4449,7 @@ async function runApiTurnAttempt(
 						roleModels: fusionRoleModels,
 						thinLead: fusionThinLead,
 						applyToThread: yVariant,
+						applyToLead: !!ports.integrateHelperPatches,
 						...(reportDeps ? { deps: reportDeps } : {}),
 						text: [
 							failureMessage,

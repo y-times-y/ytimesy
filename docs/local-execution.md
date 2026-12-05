@@ -151,7 +151,22 @@ computer's port calls end with its turn, so a helper's report (with its
 patch and ref already in the lead's repository) is made before finalize and
 sent with it; the edge files it and wakes the lead (`afterDeviceTurnSettled`,
 which also releases a lead's held reports and starts the chat's next queued
-message). The cloud never acts on a `local-dir:` workspace: its machines
+message). A finished writer's work is brought into the chat's own checkout by the
+runtime, as the cloud's Y thread does (`applyToLead` in `subagentReport`,
+`TurnPorts.integrateHelperPatches`): its patch is applied (staged) to the
+lead's worktree on this computer when the writer reports, so the lead
+integrates nothing by hand. The report tells the lead so; a patch that does
+not apply (the lead changed the same lines meanwhile) changes nothing and is
+reported with the patch, ref and `git add -A && git apply -3 <patch>` to
+resolve. The lead's turn commit (`localTurnCommit`) takes it onto the chat's
+branch, also in a woken turn where the lead changed no file itself (a lead
+that started helpers always commits; an empty commit is skipped), so the Diffs
+panel shows it. The `agent` result says "running: not finished"; the lead is
+woken by the report. When the person's latest message says not to delegate
+("do not delegate", "no subagents", "do it yourself": `userForbidsDelegation`),
+the agent tools are not offered that turn.
+
+The cloud never acts on a `local-dir:` workspace: its machines
 refuse one (deleting is a no-op), and the fork sweep skips them. The
 computer cleans up instead (`local-helper-forks.ts`): a writer's worktree is
 removed `HELPER_FORK_RELEASE_MINUTES` after its report reached the lead, while

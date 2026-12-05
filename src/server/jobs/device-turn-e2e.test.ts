@@ -239,6 +239,10 @@ afterEach(() => {
 
 async function scenario(input: {
 	model: ModelStep[];
+	/** The person's message (default: "add a file"). */
+	prompt?: string;
+	/** Items before the person's message, as an earlier turn left them. */
+	history?: unknown[];
 	key?: string | null;
 	allowed?: (folder: string) => boolean;
 	env?: Record<string, string>;
@@ -277,10 +281,13 @@ async function scenario(input: {
 		connection_id: null,
 		connection_revision: localRevision(input.provider ?? "anthropic"),
 		model_id: input.modelId ?? MODEL,
-		messages: [{ role: "user", content: "add a file" }],
+		messages: [{ role: "user", content: input.prompt ?? "add a file" }],
 		// The turn's own items start with the item its row names.
 		items_from: "m1",
-		items: [{ kind: "userMessage", id: "m1", text: "add a file" } as never],
+		items: [
+			...((input.history ?? []) as never[]),
+			{ kind: "userMessage", id: "m1", text: input.prompt ?? "add a file" },
+		] as never,
 	};
 	edge.row.state = "completed";
 	edge.deviceQueue.push(queued);
@@ -1068,15 +1075,29 @@ describe("a local chat's turn on this computer", () => {
 		expect(subagentCalls).toEqual(
 			expect.arrayContaining(["helperStep", "ancestors", "tree", "mergeFork"]),
 		);
-		// The helper worked in its own fork, which saw the lead's work so far;
-		// the lead's checkout is untouched until it applies the patch.
+		// The helper worked in its own fork, which saw the lead's work so far.
 		expect(
 			fs.readFileSync(
 				path.join(localWorkspaceDirectory(fork.vm) ?? "", "parser.txt"),
 				"utf8",
 			),
 		).toBe("parsed\n");
-		expect(fs.existsSync(path.join(lead.directory, "parser.txt"))).toBe(false);
+		// Its work was applied to the lead's checkout, staged for the lead's
+		// own turn commit; the lead's own work (wip.txt) is untouched.
+		expect(
+			fs.readFileSync(path.join(lead.directory, "parser.txt"), "utf8"),
+		).toBe("parsed\n");
+		expect(
+			execFileSync("git", ["status", "--porcelain"], {
+				cwd: lead.directory,
+				env,
+				encoding: "utf8",
+			})
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => line.slice(3))
+				.sort(),
+		).toEqual(["parser.txt", "wip.txt"]);
 		// Its patch was handed to the lead's checkout and recorded.
 		const record = merged[0] as {
 			patch: { files: string[]; path: string; ref: string } | null;
@@ -1098,6 +1119,9 @@ describe("a local chat's turn on this computer", () => {
 		};
 		expect(finalized.report?.eventType).toBe("completed");
 		expect(finalized.report?.summary).toContain("parser.txt");
+		expect(finalized.report?.summary).toContain(
+			"were applied to your checkout",
+		);
 		// This computer will remove the fork's worktree after the grace period
 		// (its branch, with the writer's commits, stays).
 		const { helperForkRegistry } = await import("./local-helper-forks");
@@ -1115,6 +1139,64 @@ describe("a local chat's turn on this computer", () => {
 				branch: "ytimesy/local-ytimesy-ag-writer1",
 			}),
 		]);
+	}, 60_000);
+
+	it("does not offer the agent tools when the person says not to delegate", async () => {
+		const s = await scenario({
+			prompt: "Add hello.txt yourself. Do not delegate.",
+			model: [
+				{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+				{ text: "Added hello.txt." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.offeredTools[0]).toContain("bash");
+		expect(s.offeredTools[0]).not.toContain("agent");
+		expect(s.offeredTools[0]).not.toContain("agent_send");
+	}, 60_000);
+
+	it("commits what a writer's patch brought when the lead's woken turn changed nothing itself", async () => {
+		const { ensureChatWorktree } = await import("./device-workspace");
+		const env = {
+			...process.env,
+			GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+			GIT_CONFIG_NOSYSTEM: "1",
+		};
+		const lead = await ensureChatWorktree(repo, FAKE_TURN.session_id, env);
+		// The runtime applied the writer's file (staged) after the lead's first turn ended.
+		fs.writeFileSync(path.join(lead.directory, "parser.txt"), "parsed\n");
+		git(lead.directory, "add", "-A");
+		const branch = `ytimesy/local-${FAKE_TURN.session_id.slice(0, 8)}`;
+		const before = git(repo, "rev-parse", branch);
+		const s = await scenario({
+			history: [
+				{
+					kind: "dynamicToolCall",
+					id: "c1",
+					tool: "agent",
+					input: "{}",
+					output: "{}",
+					status: "completed",
+				},
+			],
+			model: [{ text: "The parser is written: parser.txt." }],
+		});
+		expect(await s.run()).toBe("completed");
+		// The lead ran no tool of its own, yet the branch holds the writer's file.
+		expect(git(repo, "rev-parse", branch)).not.toBe(before);
+		expect(git(repo, "show", "--name-only", "--format=", branch)).toContain(
+			"parser.txt",
+		);
+		expect(git(lead.directory, "status", "--porcelain")).toBe("");
+		const saved = s.edge.row.items as unknown as {
+			id: string;
+			changes?: { path: string }[];
+		}[];
+		expect(
+			saved
+				.find((item) => item.id.endsWith(":changes"))
+				?.changes?.map((c) => c.path),
+		).toEqual(["parser.txt"]);
 	}, 60_000);
 
 	it("lets a local chat start a writer helper: its fork is a worktree on this computer", async () => {
