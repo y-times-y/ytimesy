@@ -6,6 +6,7 @@ import { database } from "../adapters/database";
 import { authorizedRepository, githubClient } from "../adapters/github";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
 import { githubAccessToken } from "../auth/github-connection";
+import { gitRepositoryAccess } from "./git-repository-access";
 import { timed } from "../services/step-timing";
 
 /** Re-check current owner and GitHub access on every operation, including after disconnect. */
@@ -114,10 +115,19 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 	if (!repository) return null;
 	const userToken = await userTokenRead;
 	await timed("git:authorizedRepository", () =>
-		authorizedRepository(
-			userToken,
-			grant.installationId,
-			repository.repositoryId,
+		gitRepositoryAccess(
+			{
+				access: grant.access,
+				userId: grant.userId,
+				installationId: grant.installationId,
+				repositoryId: repository.repositoryId,
+			},
+			() =>
+				authorizedRepository(
+					userToken,
+					grant.installationId,
+					repository.repositoryId,
+				),
 		),
 	).catch(() => {
 		throw new GitProxyFailure("repository-access");
