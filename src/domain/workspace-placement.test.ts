@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+	ec2Blocker,
 	ec2DailySpendUsd,
+	estimateFreestyleLoad,
 	type PlacementInput,
 	placeWorkspace,
-	WORKSPACE_OVERFLOW,
-	ec2Blocker,
 	runningCountForPlacement,
+	WORKSPACE_OVERFLOW,
 } from "./workspace-placement";
 
 describe("runningCountForPlacement", () => {
@@ -265,5 +266,97 @@ describe("the EC2 daily budget is a setting", () => {
 		expect(
 			ec2Blocker({ ...ready, spentTodayUsd: 121, dailyBudgetUsd: 120 }),
 		).toBe("ec2-over-budget");
+	});
+});
+
+describe("capacity overflow (storage 70 percent, 150 machines)", () => {
+	it("overflows at 70 percent of the disk, not at 69", () => {
+		expect(placeWorkspace({ ...base, storageFraction: 0.69 })).toEqual({
+			provider: "freestyle",
+			reason: "freestyle-has-room",
+		});
+		expect(placeWorkspace({ ...base, storageFraction: 0.7 })).toEqual({
+			provider: "ec2",
+			reason: "freestyle-storage-high",
+		});
+	});
+
+	it("overflows at 150 machines in total, not at 149", () => {
+		expect(placeWorkspace({ ...base, totalMachines: 149 }).provider).toBe(
+			"freestyle",
+		);
+		expect(placeWorkspace({ ...base, totalMachines: 150 })).toEqual({
+			provider: "ec2",
+			reason: "freestyle-machines",
+		});
+	});
+
+	it("keeps serving from Freestyle when EC2 cannot take it", () => {
+		for (const ec2 of [
+			{ ...ec2Ready, enabled: false },
+			{ ...ec2Ready, healthy: false },
+			{ ...ec2Ready, spentTodayUsd: 999 },
+		]) {
+			expect(placeWorkspace({ ...base, ec2, storageFraction: 0.8 })).toEqual({
+				provider: "freestyle",
+				reason: "ec2-unavailable",
+			});
+			expect(placeWorkspace({ ...base, ec2, totalMachines: 190 })).toEqual({
+				provider: "freestyle",
+				reason: "ec2-unavailable",
+			});
+		}
+	});
+
+	it("still queues at the 95 percent full level when EC2 cannot take it", () => {
+		expect(
+			placeWorkspace({
+				...base,
+				storage: "full",
+				storageFraction: 0.96,
+				ec2: { ...ec2Ready, healthy: false },
+			}),
+		).toEqual({ provider: "queue", reason: "freestyle-storage" });
+	});
+});
+
+describe("estimateFreestyleLoad", () => {
+	it("adds 16 GiB and one machine per reserved placement", () => {
+		const load = estimateFreestyleLoad({
+			storageFraction: 0.5,
+			observedMachines: 100,
+			totalMachines: 100,
+			reserved: 10,
+		});
+		expect(load.totalMachines).toBe(110);
+		expect(load.storageFraction).toBeCloseTo(0.5 + (10 * 16) / 3125, 10);
+	});
+	it("counts machines made since the full observation, but never fewer", () => {
+		expect(
+			estimateFreestyleLoad({
+				storageFraction: 0.5,
+				observedMachines: 100,
+				totalMachines: 120,
+				reserved: 0,
+			}).storageFraction,
+		).toBeCloseTo(0.5 + (20 * 16) / 3125, 10);
+		expect(
+			estimateFreestyleLoad({
+				storageFraction: 0.5,
+				observedMachines: 100,
+				totalMachines: 80,
+				reserved: 0,
+			}).storageFraction,
+		).toBe(0.5);
+	});
+	it("keeps unknown readings unknown", () => {
+		expect(
+			estimateFreestyleLoad({
+				storageFraction: null,
+				observedMachines: null,
+				totalMachines: null,
+				reserved: 5,
+			}),
+		).toEqual({ storageFraction: null, totalMachines: null });
 	});
 });
