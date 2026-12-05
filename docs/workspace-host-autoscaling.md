@@ -110,3 +110,21 @@ about $408/month. Each extra host adds the same while it exists. Min 0 means an 
   pre-initialized instances would cut the wait; not added here, it changes the launch template and needs a deploy).
 - If the last host retires or fails, no host is left to scale out. With `YTIMESY_EC2_HOST_SCALING=on` the origin wakes a group at 0 (above); with it off, nothing does.
 - Heartbeats stale for 2 minutes drop a host out of the totals, which can trigger a needless scale-out.
+
+## Placement reservations and the Freestyle cap
+
+Freestyle runs 40 machines at once; placement overflows to EC2 from 36. The running count is refreshed about
+once a minute, so a burst (production 2026-12-05: 10 users x 57 chats in 2.5 minutes) used to place dozens of
+chats on Freestyle before the count moved, and Freestyle answered 429 LIMIT_EXCEEDED about 500 times.
+
+- Each placement that stays on Freestyle is recorded in `freestyle_placement_reservation` (one row: the
+  observation it read, a counter, a touch time). One upsert both takes the number and counts, so concurrent
+  placements get different numbers (works through the transaction pooler). Placement uses observed count +
+  reservations made since that observation (this placement's own is not counted against itself). A newer
+  observation restarts the counter; a row untouched for 5 minutes is ignored. A placement that goes to EC2 or the
+  queue gives its reservation back. A failed reservation read places as before. Counting is conservative: a
+  reservation made just before an observation may also be in it, so the count can be briefly high.
+- When Freestyle still refuses a new chat's create at its running cap (429 LIMIT_EXCEEDED), `provisionSession`
+  gives up at once (after one make-room pass freed nothing) instead of retrying the full account, and
+  `bindAgentSessionMachine` places the chat again with Freestyle counted full: EC2 when it can take it, otherwise
+  the refusal surfaces as the calm queued message, as before. Only chats with a placement function (EC2 configured) do this.

@@ -39,6 +39,14 @@ export type PlacementReads = {
 	readonly ec2RunningOfUser: (userId: string) => Promise<number>;
 	/** Slot-hours of EC2 workspaces alive today (an approximation, see placement-live.ts). */
 	readonly ec2SlotHoursToday: () => Promise<number>;
+	/**
+	 * Records one Freestyle placement and answers how many were recorded since
+	 * the observation at `observedAt` (this one included), atomically: each
+	 * concurrent caller gets a different number. Without it, nothing is counted.
+	 */
+	readonly reserveFreestyle?: (observedAt: Date) => Promise<number>;
+	/** Gives a reservation back when the decision was not Freestyle after all. */
+	readonly releaseFreestyle?: (observedAt: Date) => Promise<void>;
 	readonly ec2HostHealth: () => Promise<
 		readonly { host: string; health: Ec2WorkspaceHealth | null }[]
 	>;
@@ -114,6 +122,8 @@ export async function decideNewMachinePlacement(input: {
 	readonly ec2: Ec2PlacementSettings;
 	readonly reads: PlacementReads;
 	readonly now?: Date;
+	/** Freestyle just refused a machine at its running cap: treat it as full. */
+	readonly freestyleFull?: boolean;
 	/** One JSON line per placement that used a count older than the guard's bound near the cap. */
 	readonly log?: (line: string) => void;
 }): Promise<Placement> {
@@ -131,10 +141,27 @@ export async function decideNewMachinePlacement(input: {
 	]);
 	const fleet = freshOrNull(running, now);
 	let platformRunning: number | null = null;
+	let reservedAt: Date | null = null;
 	if (fleet) {
-		const ageMs =
-			now.getTime() - (fleet.platformRunningAt ?? fleet.at).getTime();
-		const counted = runningCountForPlacement(fleet.platformRunning, ageMs);
+		const observedAt = fleet.platformRunningAt ?? fleet.at;
+		const ageMs = now.getTime() - observedAt.getTime();
+		let reserved = 0;
+		if (reads.reserveFreestyle && !input.freestyleFull) {
+			try {
+				// This placement's own reservation is not counted against itself.
+				reserved = Math.max(0, (await reads.reserveFreestyle(observedAt)) - 1);
+				reservedAt = observedAt;
+			} catch (error) {
+				console.warn("Freestyle reservation failed; placing without it.", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+		const counted = runningCountForPlacement(
+			fleet.platformRunning,
+			ageMs,
+			reserved,
+		);
 		platformRunning = counted.platformRunning;
 		if (counted.staleNearCap)
 			(input.log ?? console.log)(
@@ -146,7 +173,12 @@ export async function decideNewMachinePlacement(input: {
 				}),
 			);
 	}
-	return placeWorkspace({
+	if (input.freestyleFull)
+		platformRunning = Math.max(
+			platformRunning ?? 0,
+			WORKSPACE_OVERFLOW.freestyleSoftCap,
+		);
+	const placement = placeWorkspace({
 		platformRunning,
 		storage: placementStorage(freshOrNull(storage, now)),
 		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
@@ -171,6 +203,10 @@ export async function decideNewMachinePlacement(input: {
 						}),
 		},
 	});
+	// Only a placement that stays on Freestyle keeps its reservation.
+	if (reservedAt && placement.provider !== "freestyle")
+		await reads.releaseFreestyle?.(reservedAt).catch(() => undefined);
+	return placement;
 }
 
 /**
@@ -190,6 +226,8 @@ export type NewSessionMachine = {
 	readonly userId: string;
 	readonly projectId: string;
 	readonly machineSize?: MachineSizeId;
+	/** Freestyle refused this chat's machine at its running cap: place it elsewhere. */
+	readonly avoidFreestyle?: boolean;
 };
 
 /** Places a chat that has no machine yet; null leaves it to today's Freestyle copy. */
@@ -198,7 +236,10 @@ export type NewSessionMachinePlacement = (
 ) => Promise<{ readonly providerRef: string } | null>;
 
 export type SessionMachinePlacementDeps = {
-	readonly decide: (userId: string) => Promise<Placement>;
+	readonly decide: (
+		userId: string,
+		avoidFreestyle?: boolean,
+	) => Promise<Placement>;
 	readonly ec2: {
 		readonly createWorkspace: (
 			request: Ec2WorkspaceCreate,
@@ -269,7 +310,7 @@ export async function placeNewSessionMachine(
 	session: NewSessionMachine,
 	deps: SessionMachinePlacementDeps,
 ) {
-	const decided = await deps.decide(session.userId);
+	const decided = await deps.decide(session.userId, session.avoidFreestyle);
 	// A machine size larger than one EC2 slot stays on Freestyle, at its size.
 	const placement: Placement =
 		decided.provider === "ec2" &&
