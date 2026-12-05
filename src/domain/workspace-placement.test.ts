@@ -291,6 +291,23 @@ describe("capacity overflow (storage 55 percent, 100 machines)", () => {
 		});
 	});
 
+	it("overflows to EC2 once today's Freestyle allowance is spent, and stays on Freestyle when EC2 cannot take it", () => {
+		expect(placeWorkspace({ ...base, freestyleAllowanceSpent: false })).toEqual(
+			{ provider: "freestyle", reason: "freestyle-has-room" },
+		);
+		expect(placeWorkspace({ ...base, freestyleAllowanceSpent: true })).toEqual({
+			provider: "ec2",
+			reason: "freestyle-allowance",
+		});
+		expect(
+			placeWorkspace({
+				...base,
+				freestyleAllowanceSpent: true,
+				ec2: { ...ec2Ready, enabled: false },
+			}),
+		).toEqual({ provider: "freestyle", reason: "ec2-unavailable" });
+	});
+
 	it("keeps serving from Freestyle when EC2 cannot take it", () => {
 		for (const ec2 of [
 			{ ...ec2Ready, enabled: false },
