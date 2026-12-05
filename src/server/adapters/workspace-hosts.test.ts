@@ -99,6 +99,19 @@ describe("workspace host slots", () => {
 		expect(await workspaceHostActive(claimed.hostId)).toBe(false);
 	});
 
+	it("a heartbeat carries the slot's current hostname, so a host enrolled under an old name is reached at the new one", async () => {
+		const a = await claimWorkspaceHostSlot(instance(1), slots);
+		if (a.kind !== "claimed") throw new Error("not claimed");
+		await recordWorkspaceHostHeartbeat(
+			a.hostId,
+			{ capacity: 16, freeSlots: 16, version: "workspace-host-v1/1.0.0" },
+			"host-1-ws.example.test",
+		);
+		expect(await liveWorkspaceHostUrls()).toEqual([
+			"https://host-1-ws.example.test",
+		]);
+	});
+
 	it("records heartbeats and lists only hosts seen in the last 2 minutes", async () => {
 		const a = await claimWorkspaceHostSlot(instance(1), slots);
 		const b = await claimWorkspaceHostSlot(instance(2), slots);
