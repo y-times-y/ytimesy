@@ -40,6 +40,23 @@ Owner alerts only send in production (`YTIMESY_ENVIRONMENT=production`) or with 
 
 `wrangler.edge-executor.jsonc` already runs a cron every minute; its `infrastructure` maintenance job runs every 5 minutes. A step `interruption-monitoring` was added to that job (`background-job-delivery.ts`). Each tick it only compares the clock: the digest runs at 07:00-07:04 UTC (the `owner_alert` row for the day is the claim, so it sends once), the canary step runs when configured. The step catches its own errors, so it never fails the job.
 
+## Alerts from real traffic (no synthetic calls)
+
+Every 5 minutes the same `interruption-monitoring` step runs one read-only aggregate over the last 15 minutes of real users' turns (`runTrafficAlerts`, `src/server/services/interruption-monitoring.ts`; pure rules in `src/domain/traffic-alerts.ts`; SQL in `src/server/adapters/traffic-snapshot.ts`). No model call, no VM, no cost beyond one indexed query. "Real" excludes the test account, `ytimesy-load-NNN` users, canary chats (`chat_role = 'canary'`) and child (subagent) chats (`parent_session_id` set).
+
+| kind | fires when |
+|---|---|
+| `traffic-failure-rate` | at least 30% of finished turns failed, with at least 8 finished (completed + failed; cancelled is ignored) |
+| `traffic-provider-failure` | one model family (the model id's first word or maker: gpt, claude, gemini, ...) has at least 50% failed with at least 5 finished; every such family is named in the one alert. This catches a provider outage with no probe |
+| `traffic-queue-wait` | p90 queue wait at least 60 s with at least 8 turns in the window |
+| `traffic-stuck` | any turn queued, or running with no heartbeat, for 10 minutes or more |
+
+Quiet hours: below the minimums (8 finished, 5 per provider, 8 turns) nothing is sent, so a night with a few turns never alerts. The stuck check needs no minimum. The email carries counts and percentages only, never user ids or chat text.
+
+Cooldown: the owner alert key is the 6 hour UTC bucket (00, 06, 12, 18), so at most one email per kind per bucket (two could land minutes apart across a bucket boundary). They share the `abandoned-turns` row kind with a `traffic-...:` key prefix, so no migration.
+
+Limits: queue wait is not stored per turn (only at claim time, in memory), so a turn that has started counts 0 and only turns still queued count their age; the p90 is a lower bound and fires once at least 10% of window turns wait 60 s or more. A turn that takes longer than 15 minutes to finish is counted by its creation time, so it enters the failure rate only if it was created in the window.
+
 ## Synthetic canary
 
 Inert until configured. It needs, set as edge-executor Worker secrets/vars (the same place as `YTIMESY_CODEX_EGRESS_PROBE_USER_ID`):
@@ -69,7 +86,7 @@ Limits of the design: latency is checked at 5-minute tick granularity (a pass is
 
 ## Tests
 
-`pnpm exec vitest run src/server/adapters/canary-chat.sql.test.ts src/domain/interruption-report.test.ts src/domain/canary-timeline.test.ts src/server/adapters/interruption-events.test.ts src/server/services/interruption-monitoring.test.ts`
+`pnpm exec vitest run src/server/adapters/canary-chat.sql.test.ts src/domain/interruption-report.test.ts src/domain/canary-timeline.test.ts src/server/adapters/interruption-events.test.ts src/server/services/interruption-monitoring.test.ts src/domain/traffic-alerts.test.ts src/server/adapters/traffic-snapshot.test.ts`
 
 ## Why the canary is still off (2026-11-25)
 
