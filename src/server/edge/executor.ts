@@ -2290,6 +2290,7 @@ const CRON_EVERY_MINUTES: Readonly<Record<string, number>> = {
 	refresh: 360,
 	"evidence-expiry": 360,
 	"archive-expiry": 360,
+	"template-gc": 360,
 };
 
 const edgeExecutorWorker = {
@@ -2402,6 +2403,14 @@ const edgeExecutorWorker = {
 					id: backgroundJobId(`cron:${minute}:archive-expiry`),
 					kind: "maintenance",
 					action: "archive-expiry",
+				}),
+			);
+		if (minute % 360 === 50)
+			jobs.push(
+				backgroundJob.parse({
+					id: backgroundJobId(`cron:${minute}:template-gc`),
+					kind: "maintenance",
+					action: "template-gc",
 				}),
 			);
 		// Every 6 hours, not hourly: each refresh boots a VM per ready workspace

@@ -1,4 +1,9 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
+import {
+	ec2TemplateBuiltAt,
+	isEc2TemplateOfProject,
+	templateIsStale,
+} from "#/domain/ec2-template";
 import type { WorkspaceId } from "#/domain/ids";
 import type { MachineSizeId } from "#/domain/machine-size";
 import { storageLevel } from "#/domain/storage-retention";
@@ -149,6 +154,18 @@ export async function decideNewMachinePlacement(input: {
 	});
 }
 
+/**
+ * Where a project's setup build runs: EC2 when a new chat of this user would
+ * be placed there (same rule, same budget and health reads), else Freestyle as
+ * before. A queued answer is Freestyle too: builds never wait on placement.
+ */
+export async function decideEnvironmentBuildProvider(
+	input: Parameters<typeof decideNewMachinePlacement>[0],
+): Promise<"ec2" | "freestyle"> {
+	const placement = await decideNewMachinePlacement(input);
+	return placement.provider === "ec2" ? "ec2" : "freestyle";
+}
+
 export type NewSessionMachine = {
 	readonly id: string;
 	readonly userId: string;
@@ -177,8 +194,48 @@ export type SessionMachinePlacementDeps = {
 		sessionId: string,
 		providerRef: string,
 	) => Promise<void>;
+	/**
+	 * The name of the chat's project's template image, or null. Looked up for
+	 * this user's own project only; a name not derived from the chat's project
+	 * is ignored, so one project's files never start another's chat.
+	 */
+	readonly template?: (session: NewSessionMachine) => Promise<string | null>;
+	/**
+	 * Asked (not waited for) when the chat starts from an old template: rebuild
+	 * the project's template. Its failure never touches the chat.
+	 */
+	readonly refreshTemplate?: (session: NewSessionMachine) => Promise<void>;
+	readonly now?: () => Date;
 	readonly log?: (line: string) => void;
 };
+
+/** A template for this chat, or null: any failure or foreign name means the base image and a normal checkout. */
+async function templateFor(
+	session: NewSessionMachine,
+	lookup: SessionMachinePlacementDeps["template"],
+) {
+	if (!lookup) return null;
+	try {
+		const name = await lookup(session);
+		if (!name) return null;
+		if (!isEc2TemplateOfProject(name, session.projectId)) {
+			console.warn("A template of another project was refused.", {
+				session: session.id,
+			});
+			return null;
+		}
+		return name;
+	} catch (error) {
+		console.warn(
+			"The project's template could not be read; using the base image.",
+			{
+				session: session.id,
+				error: error instanceof Error ? error.message : String(error),
+			},
+		);
+		return null;
+	}
+}
 
 /**
  * Logs one machine.placement line, then: Freestyle → null (the caller copies
@@ -215,11 +272,43 @@ export async function placeNewSessionMachine(
 	let providerRef: WorkspaceId;
 	try {
 		const checkout = await deps.checkout(session);
-		providerRef = await deps.ec2.createWorkspace({
-			id: agentSessionMachineSlug(session.id),
-			...ec2WorkspaceResources(session.machineSize),
-			...(checkout ? { checkout } : {}),
-		});
+		const template = await templateFor(session, deps.template);
+		const create = (withTemplate: boolean) =>
+			deps.ec2.createWorkspace({
+				id: agentSessionMachineSlug(session.id),
+				...ec2WorkspaceResources(session.machineSize),
+				...(checkout ? { checkout } : {}),
+				...(withTemplate && template ? { template } : {}),
+			});
+		if (
+			template &&
+			deps.refreshTemplate &&
+			templateIsStale(
+				ec2TemplateBuiltAt(template),
+				(deps.now ?? (() => new Date()))(),
+			)
+		)
+			void deps.refreshTemplate(session).catch((error: unknown) => {
+				console.warn("The stale template could not be refreshed.", {
+					session: session.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+		try {
+			providerRef = await create(true);
+		} catch (error) {
+			if (!template) throw error;
+			// A template that cannot start the chat (image gone, host trouble):
+			// the base image and a normal checkout, never a failed chat.
+			console.warn(
+				"The template could not start the chat; using the base image.",
+				{
+					session: session.id,
+					error: error instanceof Error ? error.message : String(error),
+				},
+			);
+			providerRef = await create(false);
+		}
 	} catch (error) {
 		console.warn("The EC2 workspace could not be made; using Freestyle.", {
 			session: session.id,

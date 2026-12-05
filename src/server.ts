@@ -18,6 +18,7 @@ import {
 	serveLiveEc2Preview,
 } from "./server/web/ec2-preview";
 import type { WebWorkerEnvironment } from "./server/web/environment";
+import { withRequestMemo } from "./server/adapters/request-memo";
 import { withWebRequestScope } from "./server/web/request-scope";
 import { limitRequestBody } from "./server/web/request-size";
 import { withSecurityHeaders } from "./server/web/security-headers";
@@ -60,8 +61,11 @@ async function monitored(
 function renderPage(request: Request) {
 	// Which computer's app (if any) sent it: read where a turn is queued for
 	// a computer ("Let my other devices start chats here", remote-starts.ts).
+	// One request's repeated reads share one query (request-memo.ts).
 	return withWebRequestDevice(request.headers, () =>
-		handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+		withRequestMemo(() =>
+			handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+		),
 	);
 }
 

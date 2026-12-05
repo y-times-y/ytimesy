@@ -44,6 +44,23 @@ export function ec2WorkspaceUsers(
  * and userAllowed in workspace-placement.ts). Off unless YTIMESY_EC2_WORKSPACES
  * is "1" or "true". Machines already on EC2 keep being served either way.
  */
+/**
+ * Whether a user is named in a list: by exact id, or by a prefix entry that
+ * ends in "*" (a family such as "ytimesy-load-*", the synthetic load users). A
+ * bare "*" is not a prefix here: it means everyone only where a caller says so.
+ */
+function userListed(users: ReadonlySet<string>, userId: string) {
+	if (users.has(userId)) return true;
+	for (const entry of users)
+		if (
+			entry.length > 1 &&
+			entry.endsWith("*") &&
+			userId.startsWith(entry.slice(0, -1))
+		)
+			return true;
+	return false;
+}
+
 export function ec2WorkspacesAllowedFor(
 	env: {
 		readonly YTIMESY_EC2_WORKSPACES?: string;
@@ -56,13 +73,14 @@ export function ec2WorkspacesAllowedFor(
 ) {
 	const enabled = /^(1|true)$/i.test(env.YTIMESY_EC2_WORKSPACES?.trim() ?? "");
 	const users = ec2WorkspaceUsers(env.YTIMESY_EC2_WORKSPACE_USERS);
-	const userAllowed = users.has("*") || users.has(userId);
+	const userAllowed = users.has("*") || userListed(users, userId);
 	// An owner trial names its users one by one ("*" never means everyone here)
 	// and only counts for a user who is also allowed.
 	const first = /^(1|true)$/i.test(env.YTIMESY_EC2_FIRST?.trim() ?? "");
 	const preferred =
 		userAllowed &&
-		(first || ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS).has(userId));
+		(first ||
+			userListed(ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS), userId));
 	return { enabled, userAllowed, preferred };
 }
 

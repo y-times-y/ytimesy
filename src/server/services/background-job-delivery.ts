@@ -33,6 +33,7 @@ import { releaseReplacedTemplateSnapshots } from "../adapters/freestyle/template
 import { reconcileInfrastructureVms } from "../adapters/freestyle/usage-admission";
 import { settleRetainedWorkspaces } from "../adapters/freestyle/workspace-retention";
 import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
+import { sweepEc2TemplatesLive } from "../adapters/ec2-workspace/template-sweep-live";
 import { memoryReposAvailable } from "../adapters/memory-repos";
 import { memoryDreamCandidates } from "../adapters/memory-settings";
 import { settleReferrals } from "../adapters/referral";
@@ -307,6 +308,10 @@ export async function deliverBackgroundJob(
 					// archived chats whose workspace is checkpointed.
 					await releaseArchivedMachines(machines);
 					await purgeExpiredArchives(machines);
+					break;
+				case "template-gc":
+					// EC2 template images no project needs (disks are finite).
+					await sweepEc2TemplatesLive();
 					break;
 			}
 			break;

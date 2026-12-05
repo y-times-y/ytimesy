@@ -2,6 +2,8 @@ import {
 	DEVICE_CONTENT_PORTS,
 	deviceContentPortAnswer,
 } from "#/domain/device-content-ports";
+import { progressWake } from "./turn-box-progress-wake";
+import { permittedLoadModelOrigin } from "#/domain/load-model-origin";
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
 import { turnFailover } from "#/domain/model-failover";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
@@ -405,7 +407,7 @@ export async function authorizeTurnBoxModel(
 			[grant.turnId, grant.leaseId, grant.userId, grant.sessionId],
 		)
 	).rows[0];
-	if (!turnRow) return { kind: "refused", status: 401 };
+	if (!turnRow) return refusedModel("no-running-turn", 401);
 	// After a failover the turn runs on its fallback route (the box saved it
 	// with its checkpoint), as in the Durable Object. Always one of this
 	// user's own connections: loadModelConnection is scoped to the user.
@@ -419,7 +421,7 @@ export async function authorizeTurnBoxModel(
 	if (!row.connection_id) {
 		// The ChatGPT Codex plan: no connection row, a revision that says so.
 		if (!subscriptionTurnSettings(row.connection_revision))
-			return { kind: "refused", status: 403 };
+			return refusedModel("no-connection-or-subscription", 403);
 		return {
 			kind: "ok",
 			connectionKind: "subscription",
@@ -436,7 +438,7 @@ export async function authorizeTurnBoxModel(
 		};
 	}
 	const connection = await loadModelConnection(grant.userId, row.connection_id);
-	if (!connection) return { kind: "refused", status: 403 };
+	if (!connection) return refusedModel("connection-not-found", 403);
 	if (connection.subscription) {
 		// SuperGrok: the OAuth bearer replaces the placeholder key, refreshed
 		// once on a 401, exactly as the Durable Object's fetch does.
@@ -444,7 +446,7 @@ export async function authorizeTurnBoxModel(
 			connection.subscription.provider !== "xai" ||
 			!isXaiDirectEndpoint(connection.baseUrl)
 		)
-			return { kind: "refused", status: 403 };
+			return refusedModel("xai-subscription-endpoint", 403);
 		const send = xaiSubscriptionFetch(grant.userId, connection.id, fetch);
 		return {
 			kind: "ok",
@@ -460,5 +462,21 @@ export async function authorizeTurnBoxModel(
 		provider: connection.provider,
 		baseUrl: connection.baseUrl,
 		apiKey: await connectionApiKey(grant.userId, connection),
+		...extraOrigin(
+			permittedLoadModelOrigin(
+				grant.userId,
+				connection.baseUrl,
+				process.env.YTIMESY_LOAD_MODEL_ORIGIN,
+			),
+		),
 	};
 }
+
+const extraOrigin = (origin: string | undefined) =>
+	origin ? { permittedOrigin: origin } : {};
+
+/** A refused model authorization says why in the log (never a key, grant or body). */
+const refusedModel = (reason: string, status: 401 | 403 | 429) => {
+	console.warn("Turn box model authorization refused.", { reason, status });
+	return { kind: "refused", status } as const;
+};

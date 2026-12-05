@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+	recallBudgetMs,
+	withRecallBudget,
+} from "../services/memory-recall-budget";
 import type { ModelMessage, ToolSet } from "ai";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
@@ -355,6 +359,7 @@ import { ySquaredTools } from "../services/y-squared-tools";
 import { yTools } from "../services/y-tools";
 import { noteLocalTurnFailure } from "./local-failure-sink";
 import type { TurnPorts } from "./turn-ports";
+import { startSetupReads } from "./turn-setup-reads";
 
 /**
  * Takes the chat's coordination lock for a turn, however stale the room's
@@ -1245,6 +1250,22 @@ async function runApiTurnAttempt(
 		// machine (a thinking pause may hold it), so it is not woken early.
 		if (!step || step.index === 1) ports.warmWorkspace?.(owner);
 		sideConversation = isSideChat(owner);
+		// The plugin skill index and Y mode need only the owner: read them now,
+		// beside the reads below, awaited where used (same turn memo key).
+		const early = startSetupReads({
+			plugins: () =>
+				timed("turn:plugins", () =>
+					turnMemo(`${turn.id}:plugins`, () =>
+						enabledPluginSkillIndex(owner.userId, owner.projectId ?? null),
+					),
+				),
+			projectY: () =>
+				owner.projectId
+					? projectYMode(owner.userId, owner.projectId).catch(() => null)
+					: Promise.resolve(null),
+		});
+		const loadingPlugins = early.plugins;
+		const loadingProjectY = early.projectY;
 		// While Main's turn runs, a side turn reads the shared checkout but
 		// cannot write it, so it can never undo or break Main's work.
 		const sideReadOnly =
@@ -1302,9 +1323,7 @@ async function runApiTurnAttempt(
 		// A project with Y on (project.y_enabled) makes its chats Y and its
 		// pinned Y² chat Y² (src/domain/y-agent.ts, src/domain/y-squared.ts).
 		// A failed read keeps the turn as it was.
-		const projectY = owner.projectId
-			? await projectYMode(owner.userId, owner.projectId).catch(() => null)
-			: null;
+		const projectY = await loadingProjectY;
 		const loadedVariant = await loadingVariant;
 		const variant: HarnessVariant = projectY?.enabled
 			? { ...loadedVariant, y: "on" }
@@ -1335,6 +1354,52 @@ async function runApiTurnAttempt(
 					)
 				).length
 			: 0;
+		// Started before the route and account checks below (they wait on
+		// the connection and the provider), so the memory read overlaps them.
+		// The root chat is the builder itself; writer subagents build too.
+		// Y² reads only the database (y-squared-tools.ts): no checkout to write.
+		const writable = writesOwnCheckout(owner) && !sideReadOnly && !ySquared;
+		// Cross-chat memory (Agent Memory Repo) for the root builder, never
+		// benchmarks. Loaded alongside the rest of the setup; never fails a turn.
+		memoryLoading =
+			writable && !owner.parentSessionId && !evaluation
+				? timed("turn:memory", () =>
+						turnMemo(`${turn.id}:memory`, () =>
+							turnMemory(
+								{
+									id: owner.id,
+									userId: owner.userId,
+									projectId: owner.projectId ?? null,
+								},
+								{
+									wording: variant.memoryWording,
+									writer: variant.memoryWriter,
+								},
+							),
+						),
+					).catch(() => null)
+				: Promise.resolve(null);
+		// Its subagents read the same project's memory, never write it: no
+		// save hook, no ~/memory clone; they get read-only search and read
+		// tools over the memory snapshot and its index. Same
+		// exclusions as the root chat's.
+		const childRole = owner.parentSessionId ? owner.agentRole : null;
+		const subagentMemoryLoading =
+			childRole && !evaluation
+				? timed("turn:memory", () =>
+						turnMemo(`${turn.id}:subagent-memory`, () =>
+							subagentMemory(
+								{
+									id: owner.id,
+									userId: owner.userId,
+									projectId: owner.projectId ?? null,
+									role: childRole,
+								},
+								{ wording: variant.memoryWording },
+							),
+						),
+					).catch(() => null)
+				: Promise.resolve(null);
 		const apiSettings: ApiTurnSettings = subscription
 			? {}
 			: (route.settings ?? {});
@@ -1367,6 +1432,9 @@ async function runApiTurnAttempt(
 				reader: isReaderRole(owner.agentRole) || sideReadOnly,
 				ySquared: Boolean(ySquared),
 			};
+			// The token's status is a separate read: it overlaps the runner choice.
+			const checkingClaudeStatus = claudeSubscriptionStatus(turn.user_id);
+			checkingClaudeStatus.catch(() => {});
 			// On a box the edge chooses (and pins) the runner and signs for it.
 			const candidate = claudeBox
 				? await claudeBox.runner(runnerFacts)
@@ -1400,7 +1468,7 @@ async function runApiTurnAttempt(
 					releaseBoxTools(),
 				]).then(() => undefined);
 			// A refused or removed token is a route failure: the turn fails over.
-			const status = await claudeSubscriptionStatus(turn.user_id);
+			const status = await checkingClaudeStatus;
 			if (status.status === "disconnected" || status.status === "refused") {
 				failureStage = "model";
 				failoverScope = {
@@ -1446,50 +1514,6 @@ async function runApiTurnAttempt(
 			runtime: owner.harness === "codex" ? "codex" : "api",
 			role: analyticsAgentRole(owner),
 		};
-		// The root chat is the builder itself; writer subagents build too.
-		// Y² reads only the database (y-squared-tools.ts): no checkout to write.
-		const writable = writesOwnCheckout(owner) && !sideReadOnly && !ySquared;
-		// Cross-chat memory (Agent Memory Repo) for the root builder, never
-		// benchmarks. Loaded alongside the rest of the setup; never fails a turn.
-		memoryLoading =
-			writable && !owner.parentSessionId && !evaluation
-				? timed("turn:memory", () =>
-						turnMemo(`${turn.id}:memory`, () =>
-							turnMemory(
-								{
-									id: owner.id,
-									userId: owner.userId,
-									projectId: owner.projectId ?? null,
-								},
-								{
-									wording: variant.memoryWording,
-									writer: variant.memoryWriter,
-								},
-							),
-						),
-					).catch(() => null)
-				: Promise.resolve(null);
-		// Its subagents read the same project's memory, never write it: no
-		// save hook, no ~/memory clone; they get read-only search and read
-		// tools over the memory snapshot and its index. Same
-		// exclusions as the root chat's.
-		const childRole = owner.parentSessionId ? owner.agentRole : null;
-		const subagentMemoryLoading =
-			childRole && !evaluation
-				? timed("turn:memory", () =>
-						turnMemo(`${turn.id}:subagent-memory`, () =>
-							subagentMemory(
-								{
-									id: owner.id,
-									userId: owner.userId,
-									projectId: owner.projectId ?? null,
-									role: childRole,
-								},
-								{ wording: variant.memoryWording },
-							),
-						),
-					).catch(() => null)
-				: Promise.resolve(null);
 		// Turn-fixed configuration is loaded by the turn's first durable step and
 		// reused by later steps in the same isolate (see turn-memo). It may change
 		// between turns; within one, keeping it fixed also keeps the tools and the
@@ -2095,11 +2119,6 @@ async function runApiTurnAttempt(
 						},
 					),
 		);
-		const loadingPlugins = timed("turn:plugins", () =>
-			turnMemo(`${turn.id}:plugins`, () =>
-				enabledPluginSkillIndex(owner.userId, owner.projectId ?? null),
-			),
-		);
 		// Independent loads run together; connected MCP clients are always
 		// registered for closing, and failures surface in their original order.
 		const [published, connected, loaded] = await Promise.allSettled([
@@ -2559,7 +2578,21 @@ async function runApiTurnAttempt(
 			}).catch(() => messages);
 		// Memory rides on the current request as extra parts, so earlier
 		// messages and the system prompt stay byte-stable for prompt caching.
-		const memory = await memoryLoading;
+		// Recall is fast or it is left out (memory-recall-budget.ts): a first request
+		// that would wait longer than the budget goes out without recalled memory.
+		const recallBudget = recallBudgetMs(
+			process.env.YTIMESY_MEMORY_RECALL_BUDGET_MS,
+		);
+		const recallSkipped = (budgetMs: number) =>
+			console.info("memory.recall_skipped", { budgetMs, turnId: turn.id });
+		const memory =
+			(firstStep
+				? await withRecallBudget(
+						Promise.resolve(memoryLoading),
+						recallBudget,
+						recallSkipped,
+					)
+				: await memoryLoading) ?? null;
 		if (memory && firstStep) {
 			// Recalled paths the checkout no longer has are marked missing. A
 			// first request going out before its workspace (the same condition
@@ -2573,26 +2606,44 @@ async function runApiTurnAttempt(
 					throw new Error("The checkout is not ready yet.");
 				return checkout();
 			};
-			const attached = await timed("turn:memoryAttach", () =>
-				memory.attach(messages, items, memoryCheckout),
+			const attached = await withRecallBudget(
+				timed("turn:memoryAttach", () =>
+					memory.attach(messages, items, memoryCheckout),
+				),
+				recallBudget,
+				recallSkipped,
 			);
 			timing?.mark("memoryAttached");
-			messages = attached.messages;
-			// The chat shows what was recalled; the model sees only the parts above.
-			if (attached.recall) {
-				items = withMemoryRecall(items, attached.recall);
-				progress.offer(items);
+			if (attached) {
+				messages = attached.messages;
+				// The chat shows what was recalled; the model sees only the parts above.
+				if (attached.recall) {
+					items = withMemoryRecall(items, attached.recall);
+					progress.offer(items);
+				}
 			}
 		}
-		const readOnlyMemory = await subagentMemoryLoading;
+		const readOnlyMemory = firstStep
+			? await withRecallBudget(
+					Promise.resolve(subagentMemoryLoading),
+					recallBudget,
+					recallSkipped,
+				)
+			: await subagentMemoryLoading;
 		if (readOnlyMemory && firstStep) {
-			const attached = await timed("turn:memoryAttach", () =>
-				readOnlyMemory.attach(messages, items),
+			const attached = await withRecallBudget(
+				timed("turn:memoryAttach", () =>
+					readOnlyMemory.attach(messages, items),
+				),
+				recallBudget,
+				recallSkipped,
 			);
-			messages = attached.messages;
-			if (attached.recall) {
-				items = withMemoryRecall(items, attached.recall);
-				progress.offer(items);
+			if (attached) {
+				messages = attached.messages;
+				if (attached.recall) {
+					items = withMemoryRecall(items, attached.recall);
+					progress.offer(items);
+				}
 			}
 		}
 		let metricIndex = 0;

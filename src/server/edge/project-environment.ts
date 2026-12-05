@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { HOST_CLONED_CHECKOUT_PATH } from "#/domain/project-checkout";
 import { redactSecrets } from "#/domain/redact-secrets";
 import { hubTopic } from "#/domain/user-hub";
 import {
@@ -8,6 +9,10 @@ import {
 	environmentWorkflowRequest,
 } from "../../domain/environment-workflow";
 import { backgroundJobId } from "../adapters/background-job-dispatch";
+import {
+	buildsOnEc2,
+	ec2EnvironmentBuildRuntime,
+} from "../adapters/ec2-workspace/environment-live";
 import { withCodexSubscriptionEgress } from "../adapters/codex-subscription-transport";
 import { withDatabaseScope } from "../adapters/database-scope";
 import { databaseBuildSteps } from "../adapters/environment-build-steps";
@@ -262,6 +267,22 @@ export class ProjectEnvironment extends DurableObject<EdgeExecutorEnvironment> {
 			},
 		);
 		if (!input) return { outcome: "unchanged" };
+		// Decided once per request (stored), so a resumed build stays where it began.
+		const onEc2 = await recorded("build-provider", "replay", () =>
+			buildsOnEc2(input),
+		);
+		const machines = onEc2
+			? this.journaled(
+					await withDatabaseScope(
+						this.env.HYPERDRIVE.connectionString,
+						() => ec2EnvironmentBuildRuntime(input),
+						null,
+					),
+					request.requestId,
+					journal,
+					deadline,
+				)
+			: runtime;
 		const buildId = await recorded("claim-build", "once", () =>
 			claimEnvironmentBuild(input, runtime),
 		);
@@ -269,7 +290,7 @@ export class ProjectEnvironment extends DurableObject<EdgeExecutorEnvironment> {
 		// exit code and output tail); a replayed cleanup after a restart has none.
 		const cleanup = (cause?: unknown) =>
 			recorded("finish-and-pause", "cleanup", () =>
-				finishEnvironmentBuild(input, buildId, runtime, cause).then(() => ({
+				finishEnvironmentBuild(input, buildId, machines, cause).then(() => ({
 					cleaned: true,
 				})),
 			);
@@ -280,7 +301,7 @@ export class ProjectEnvironment extends DurableObject<EdgeExecutorEnvironment> {
 		try {
 			// Provisioning is idempotent: the VM is found again by its build slug.
 			const vm = await recorded("provision", "replay", () =>
-				provisionEnvironmentBuild(input, buildId, runtime),
+				provisionEnvironmentBuild(input, buildId, machines),
 			);
 			const repositories: PreparedRepository[] = [];
 			for (const [index, repository] of input.repositories.entries()) {
@@ -291,18 +312,20 @@ export class ProjectEnvironment extends DurableObject<EdgeExecutorEnvironment> {
 						prepareEnvironmentRepositories(
 							{ ...input, repositories: [repository] },
 							vm,
-							runtime,
+							machines,
 							steps,
+							// An EC2 build workspace cloned the repository when it was made.
+							onEc2 ? HOST_CLONED_CHECKOUT_PATH : undefined,
 						),
 				);
 				repositories.push(...prepared);
 			}
 			assertDistinctEnvironmentServicePorts(repositories);
 			const verified = await recorded("verify", "replay", () =>
-				verifyEnvironmentRepositories(input, vm, repositories, runtime, steps),
+				verifyEnvironmentRepositories(input, vm, repositories, machines, steps),
 			);
 			snapshotId = await recorded("activate-snapshot", "once", () =>
-				activateEnvironmentBuild(input, buildId, vm, verified, runtime),
+				activateEnvironmentBuild(input, buildId, vm, verified, machines),
 			);
 		} catch (error) {
 			// Still running on the VM: keep the build VM as it is and continue later.

@@ -1,7 +1,7 @@
 // Unit tests: signatures, validation and the docker command lines (docker mocked).
 // Run: node --test infra/workspace-host/server.test.mjs
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -32,6 +32,11 @@ import {
 	parseWriteRequest,
 	pauseArgs,
 	workspacePath,
+	templateCommitArgs,
+	templateImageName,
+	templateListArgs,
+	templateRemoveArgs,
+	parseSnapshotRequest,
 } from "./workspaces.mjs";
 
 const keyPair = () => {
@@ -82,7 +87,7 @@ describe("signature checks", () => {
 		withServer(edge.publicKey, async (base) => {
 			const health = await call(base, "GET", "/health", signedHeaders(edge.privateKey, "GET", "/health", ""));
 			assert.equal(health.status, 200);
-			assert.deepEqual(health.json, { ok: true, version: "workspace-host-v1/1.1.0", workspaces: 0, capacity: 4, freeSlots: 4, runtime: "runc" });
+			assert.deepEqual(health.json, { ok: true, version: "workspace-host-v1/1.2.0", workspaces: 0, capacity: 4, freeSlots: 4, runtime: "runc" });
 			const created = await call(base, "POST", "/v1/workspaces", signedHeaders(edge.privateKey, "POST", "/v1/workspaces", body), body);
 			assert.equal(created.status, 201);
 			assert.deepEqual(created.json, { id: "abcd1234", state: "running" });
@@ -220,6 +225,48 @@ describe("validation", () => {
 		assert.doesNotThrow(() => parseCreateRequest({ id: "abcd1234", cpu: 8, memoryMiB: 16384, diskMiB: 65536 }));
 		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 16385, diskMiB: 1024 }), { status: 400 });
 		assert.throws(() => parseCreateRequest({ id: "abcd1234", cpu: 4, memoryMiB: 255, diskMiB: 1024 }), { status: 400 });
+	});
+});
+
+describe("templates: a built workspace kept as an image that chats start from", () => {
+	it("names the image, and commits, lists and removes it with plain docker commands", () => {
+		assert.equal(templateImageName("tpl-abcd1234"), "ytimesy-template:tpl-abcd1234");
+		assert.deepEqual(templateCommitArgs("abcd1234", "tpl-efgh5678"), ["commit", "--pause=true", "ytimesy-ws-abcd1234", "ytimesy-template:tpl-efgh5678"]);
+		assert.equal(templateCommitArgs("abcd1234", "tpl-efgh5678", false)[1], "--pause=false");
+		assert.deepEqual(templateListArgs().slice(0, 4), ["image", "ls", "--filter", "reference=ytimesy-template:*"]);
+		assert.deepEqual(templateRemoveArgs("tpl-efgh5678"), ["image", "rm", "--", "ytimesy-template:tpl-efgh5678"]);
+	});
+
+	it("checks a snapshot request: a template name shaped like a workspace id, nothing else", () => {
+		assert.deepEqual(parseSnapshotRequest({ name: "tpl-abcd1234" }), { name: "tpl-abcd1234" });
+		for (const name of [undefined, "", "short", "Has-Capitals1", "has_underscore1", "../../etc/passwd", "a".repeat(65), "tpl abcd1234"])
+			assert.throws(() => parseSnapshotRequest({ name }), { status: 400 }, String(name));
+	});
+
+	it("snapshots a workspace to its template image, and answers 404 for one that is not there", async () => {
+		const { docker, calls } = fakeDocker([
+			[is("container", "inspect", "--", "ytimesy-ws-abcd1234"), () => inspected("running")],
+			[is("container", "inspect", "--", "ytimesy-ws-nothere1"), () => missing],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 2 });
+		assert.deepEqual(await workspaces.snapshot("abcd1234", { name: "tpl-efgh5678" }), { name: "tpl-efgh5678", image: "ytimesy-template:tpl-efgh5678" });
+		const commit = calls.find((call) => call.args[0] === "commit");
+		assert.deepEqual(commit.args, ["commit", "--pause=true", "ytimesy-ws-abcd1234", "ytimesy-template:tpl-efgh5678"]);
+		await assert.rejects(() => workspaces.snapshot("nothere1", { name: "tpl-efgh5678" }), { status: 404 });
+	});
+
+	it("lists the templates this host holds, removes one idempotently, and reports them in health", async () => {
+		const { docker, calls } = fakeDocker([
+			[is("image", "ls"), () => ({ stdout: "tpl-abcd1234\t2.1GB\t2026-12-03 06:00:00 +0000 UTC\ntpl-efgh5678\t900MB\t2026-12-03 06:10:00 +0000 UTC\n" })],
+			[is("image", "rm"), (args) => (args.at(-1).endsWith("tpl-gone1234") ? { exitCode: 1, stderr: "Error: No such image: ytimesy-template:tpl-gone1234" } : {})],
+			[is("ps"), () => ({ stdout: "" })],
+		]);
+		const workspaces = createWorkspaces({ docker, runtime: "runc", capacity: 2, memoryAvailableMiB: () => 4096, diskFreeMiB: () => 400000 });
+		assert.deepEqual((await workspaces.templates()).map((template) => template.name), ["tpl-abcd1234", "tpl-efgh5678"]);
+		assert.deepEqual(await workspaces.removeTemplate("tpl-abcd1234"), { removed: true });
+		assert.deepEqual(await workspaces.removeTemplate("tpl-gone1234"), { removed: false });
+		assert.ok(calls.some((call) => call.args[0] === "image" && call.args[1] === "rm"));
+		assert.deepEqual((await workspaces.health()).templates, ["tpl-abcd1234", "tpl-efgh5678"]);
 	});
 });
 
@@ -379,6 +426,31 @@ describe("docker command lines", () => {
 				env: { PATH: process.env.PATH, HOME: home },
 			});
 			assert.deepEqual(git("config", "--global", "--get-all", "safe.directory").split("\n"), [workspace]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves the clone token nowhere in the checkout or the agent's git config, so a template image never holds it", () => {
+		const root = mkdtempSync(join(tmpdir(), "host-token-"));
+		try {
+			const origin = join(root, "origin");
+			const home = join(root, "home");
+			const workspace = join(root, "workspace");
+			const env = { PATH: process.env.PATH, HOME: home };
+			const git = (...args) => execFileSync("git", args, { encoding: "utf8", env }).trim();
+			for (const dir of [home, workspace]) execFileSync("mkdir", ["-p", dir]);
+			git("init", "-q", "-b", "main", origin);
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+			const token = "ghs_templatesecret";
+			const input = envOnStdin(gitTokenEnv(token));
+			// A first clone, then the delta fetch a chat starting from the image does.
+			for (let run = 0; run < 2; run++)
+				execFileSync("bash", ["-c", checkoutScript(workspace), "s", `file://${origin}`, "main", ""], { input, env });
+			const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+			// grep exits 1 when nothing matches, which is the pass.
+			const found = spawnSync("grep", ["-rlaF", "-e", token, "-e", basic, workspace, home], { env, encoding: "utf8" });
+			assert.equal(found.status, 1, `token found in: ${found.stdout}`);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

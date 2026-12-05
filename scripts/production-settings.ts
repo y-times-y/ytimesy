@@ -36,6 +36,9 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	"TURN_BOX_EDGE_PUBLIC_KEY",
 	"YTIMESY_BOX_TURN_USERS",
 	"TURN_BOX_AWS_ACCOUNT_ID",
+	// Load tests: the one extra model origin a flagged load user's turn may reach
+	// (load-model-origin.ts). It must be on the edge Worker, which serves the box model proxy.
+	"YTIMESY_LOAD_MODEL_ORIGIN",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */
@@ -52,7 +55,10 @@ export function ec2TrialUserIds(
 		...new Set(
 			EC2_TRIAL_USER_LISTS.flatMap((name) =>
 				(env[name] ?? "").split(",").map((id) => id.trim()),
-			).filter((id) => id && id !== "*"),
+			).filter(
+				// "*" and the load user family (a prefix no real user id can match) name no one to check.
+				(id) => id && id !== "*" && id !== "ytimesy-load-*",
+			),
 		),
 	];
 }

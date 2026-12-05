@@ -1,0 +1,12 @@
+{
+	// A fake Anthropic Messages API for load tests (docs/testing-live.md). Standalone.
+	// Secret (never in this file): FAKE_MODEL_KEY, set with `wrangler secret put`.
+	"name": "ytimesy-fake-model",
+	"main": "worker.ts",
+	"compatibility_date": "2026-11-01",
+	"workers_dev": true,
+	"vars": {
+		"FAKE_TTFT_MS": "600",
+		"FAKE_TOKENS_PER_SEC": "60"
+	}
+}

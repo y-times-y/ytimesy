@@ -7,6 +7,7 @@ import {
 	verifyTurnBoxIdentity,
 } from "../../domain/turn-box-grant";
 import {
+	TURN_BOX_CLAIM_RECHECK_MS,
 	TURN_BOX_HANDOFF_HISTORY_BYTES,
 	TURN_BOX_MAX_HISTORY_BYTES,
 	TURN_BOX_PATHS,
@@ -22,6 +23,7 @@ import {
 	turnBoxEdgeConfig,
 } from "./turn-box-routes";
 import { answerTurnBoxSocketMessage } from "./turn-box-socket";
+import { signalTurnQueued } from "./turn-queue-signal";
 
 describe("runner identity renewal", () => {
 	it("returns a non-cacheable replacement for the same box only when requested", async () => {
@@ -513,13 +515,36 @@ describe("turn box edge: claim and identity", () => {
 		expect(found.status).toBe(200);
 		expect((await asBody(found)).turn?.id).toBe(FAKE_TURN.id);
 		expect(pauses).toBe(3);
-		// Nothing queued: it looks every 2 s for the 20 s, then answers 204.
+		// Nothing queued: it looks every recheck interval for the 20 s, then answers 204.
 		pauses = 0;
 		(edge.deps as { sleep?: unknown }).sleep = async () => {
 			pauses += 1;
 		};
 		expect((await longPoll(edge, "2222222222222222")).status).toBe(204);
-		expect(pauses).toBe(10);
+		expect(pauses).toBe(Math.floor(20_000 / TURN_BOX_CLAIM_RECHECK_MS));
+	});
+
+	it("a long-polled claim answers when a turn is queued in this process, not at its next look", async () => {
+		const edge = await fakeEdge();
+		// The fake edge's instant sleep is removed: the route's own wait runs.
+		(edge.deps as { sleep?: unknown }).sleep = undefined;
+		const started = Date.now();
+		setTimeout(() => {
+			edge.queue.push({ ...edge.row });
+			signalTurnQueued();
+		}, 30);
+		const found = await edge.fetchEdge("https://edge.test/box/v1/claim", {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${edge.identity}`,
+				"x-ytimesy-nonce": "5555555555555555",
+				"x-ytimesy-ts": String(edge.state.now),
+			},
+			body: JSON.stringify({ waitMs: 20_000 }),
+		});
+		expect(found.status).toBe(200);
+		expect((await asBody(found)).turn?.id).toBe(FAKE_TURN.id);
+		expect(Date.now() - started).toBeLessThan(1_000);
 	});
 
 	it("refuses a forged identity, a stale timestamp and a revoked box", async () => {
