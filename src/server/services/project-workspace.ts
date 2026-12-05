@@ -30,11 +30,11 @@ import {
 	reuseHostClonedCheckoutCommand,
 	reusePreparedCheckoutCommand,
 } from "#/server/adapters/freestyle/clone-project";
+import { repositoryFileAtCommit } from "#/server/adapters/github";
 import {
-	authorizedRepository,
-	repositoryBranchSha,
-	repositoryFileAtCommit,
-} from "#/server/adapters/github";
+	cachedBranchSha,
+	cachedDefaultBranch,
+} from "#/server/adapters/github/cached-reads";
 import { receiveBrokeredRepository } from "#/server/adapters/github/git-broker";
 import { githubInstallationAccessToken } from "#/server/adapters/github/installation-token";
 import { managedGitSetupCommand } from "#/server/adapters/managed-git-identity";
@@ -319,11 +319,14 @@ export function checkoutGitHubReads(
 		 * (pinnedRevision), it is also the chat's baseline.
 		 */
 		baseRevision: async (): Promise<string | null> => {
-			const sha = await repositoryBranchSha(
-				await readToken(),
-				checkout.fullName,
-				checkout.branch,
-			);
+			// Kept 20 s across isolates: a burst of new chats pins one tip.
+			const sha = await cachedBranchSha({
+				scope: "installation",
+				installationId: Number(checkout.installationId),
+				fullName: checkout.fullName,
+				branch: checkout.branch,
+				token: readToken,
+			});
 			return sha && /^[a-f0-9]{40,64}$/.test(sha) ? sha : null;
 		},
 		/** A file of the checkout's repository at a commit; see repositoryFileAtCommit. */
@@ -360,13 +363,13 @@ async function checkoutForProject(
 
 async function projectDefaultBranch(userId: string, project: Project) {
 	try {
-		const token = await githubAccessToken(userId);
-		const repository = await authorizedRepository(
-			token,
-			project.installationId,
-			project.repositoryId,
-		);
-		return repository.defaultBranch;
+		// Kept 60 s across isolates; a hit mints no token and asks GitHub nothing.
+		return await cachedDefaultBranch({
+			userId,
+			installationId: project.installationId,
+			repositoryId: project.repositoryId,
+			token: () => githubAccessToken(userId),
+		});
 	} catch {
 		return project.branch;
 	}
