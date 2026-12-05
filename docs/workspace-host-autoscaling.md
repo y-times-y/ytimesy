@@ -46,7 +46,12 @@ same SigV4 client the hosts use (`infra/workspace-host/scaler.mjs`). Decisions a
   out, target and vendor are not excluded (they can hold hand-written files). The Freestyle checkpoint export
   (`src/server/adapters/checkpoints/guest.ts`) uses the same list. A checkpoint's 20 MB limit counts git history (packed
   plus loose objects, times 4/3 for base64), which cannot be excluded.
-  A chat whose workspace the host no longer has holds nothing to lose and counts as saved. The next turn of a chat whose
+  A chat whose workspace the host no longer has holds nothing to lose and counts as saved. This is decided in
+  `src/server/adapters/ec2-workspace/host-scaling-checkpoint.ts`: a host answering `missing`, or a 404 (no host has the id)
+  while every host answers its health check, marks the chat saved (`ec2_wip_saved_at` = now, no new column) and logs one
+  counts-only line (`ec2.wip_workspace_gone`). A 404 while any host is silent, or no host is listed, proves nothing (the
+  client's lookup reads a silent host as "not there") and counts as a failed save. A workspace that is there but cannot be
+  pushed stays failed and keeps the host up. The next turn of a chat whose
   workspace is gone takes the existing lost-workspace path (`recreateLostEc2Workspace`: recreate from the repository plus the
   saved tree, or move to Freestyle).
 - Why app-driven, not the host's own retire rule: that rule needs a host with no workspace, running or stopped, for 20
