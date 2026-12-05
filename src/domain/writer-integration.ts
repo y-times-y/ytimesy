@@ -21,6 +21,10 @@ export const WRITER_PATCH_INTEGRATION = `Integrate a writer's part by reviewing 
  * builder's turn commit takes it. When the patch did not apply (the builder
  * changed the same lines meanwhile) nothing changed; the builder resolves it.
  */
+/** What the report says of a patch the runtime applied to the lead's checkout (also how a woken turn knows to commit it). */
+export const WRITER_PATCH_APPLIED =
+	"were applied to your checkout, staged and uncommitted";
+
 export function appliedWriterPatchBlock(input: {
 	readonly label: string;
 	readonly files: number;
@@ -37,5 +41,5 @@ export function appliedWriterPatchBlock(input: {
 			`Patch: ${input.path}   Ref: ${input.ref}   Base: ${input.base}`,
 			`Review with \`git diff ${input.base} ${input.ref}\`, then resolve it: \`${WRITER_PATCH_APPLY(input.path)}\` and fix the conflicts, or make the change yourself. Do not report the work done until it is in your checkout.`,
 		].join("\n");
-	return `Writer ${input.label}'s changes (${input.files} file${input.files === 1 ? "" : "s"}, +${input.added} −${input.removed}) were applied to your checkout, staged and uncommitted: do not apply the patch again. Check them (\`git diff --staged\`), run the checks, and they are committed with your turn.`;
+	return `Writer ${input.label}'s changes (${input.files} file${input.files === 1 ? "" : "s"}, +${input.added} −${input.removed}) ${WRITER_PATCH_APPLIED}: do not apply the patch again. Check them (\`git diff --staged\`), run the checks, and they are committed with your turn.`;
 }

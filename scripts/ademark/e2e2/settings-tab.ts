@@ -1,6 +1,6 @@
 // Second end-to-end pass: Settings > This computer in the desktop app (profile made by setup-app.ts or a proof's own).
 //   node --import tsx scripts/ademark/e2e2/settings-tab.ts --out <stack out> --work <profile dir parent> [--port 49600]
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -45,10 +45,19 @@ try {
 		`[...document.querySelectorAll('[role=tab],[role=tablist] button,nav button,nav a')].map(e => e.textContent.trim()).filter(Boolean).slice(0, 40)`,
 	);
 	results.clicked = await c.eval<boolean>(
-		`(() => { const b=[...document.querySelectorAll('button,a,[role=tab]')].find(e=>/^This computer$/.test((e.textContent||'').trim())); if(!b) return false; b.click(); return true })()`,
+		`(() => { const b=[...document.querySelectorAll('button,a,[role=tab]')].filter(e=>/^This computer$/.test((e.textContent||'').trim())).pop(); if(!b) return false; b.click(); return true })()`,
 		false,
 	);
-	await delay(2500);
+	await waitFor(c, `document.querySelector('[data-kind=local-setup]')`, 20_000);
+	await delay(1500);
+	const { data } = await c.send<{ data: string }>("Page.captureScreenshot", {
+		format: "png",
+	});
+	writeFileSync(join(work, "settings-tab.png"), Buffer.from(data, "base64"));
+	results.footer = await c.eval<string | null>(
+		`(() => { const p = document.querySelector('.local-footer p'); return p ? p.innerText + ' | title=' + p.title : null })()`,
+		false,
+	);
 	results.setupText = await c.eval<string | null>(
 		`document.querySelector('[data-kind=local-setup]')?.innerText?.slice(0, 1200) ?? null`,
 	);

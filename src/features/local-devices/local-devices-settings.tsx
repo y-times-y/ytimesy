@@ -51,7 +51,7 @@ export function LocalDevicesSettings() {
 					<header className="settings-section-head">
 						<div>
 							<h3>This computer</h3>
-							<p title="The model is reached from this computer with your own key, in a folder you pick. Your chats and history stay in your account.">
+							<p title="The model is reached from this computer with your own key, in a folder you pick.">
 								Run chats on your computer, in your own folders.
 							</p>
 						</div>
@@ -64,6 +64,15 @@ export function LocalDevicesSettings() {
 					device={devices.data?.devices.find(
 						(device) => device.id === shown.deviceId,
 					)}
+					{...(devices.data?.enabled
+						? {
+								// New chats are content-free only when the app and the server both have local-first on.
+								contentHome:
+									devices.data.localFirst && bridge?.chats
+										? ("device" as const)
+										: ("account" as const),
+							}
+						: {})}
 				/>
 			) : null}
 			{devices.data?.enabled && devices.data.devices.length > 0 ? (

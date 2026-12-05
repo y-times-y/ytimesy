@@ -1188,6 +1188,13 @@ describe("a local chat's turn on this computer", () => {
 			"parser.txt",
 		);
 		expect(git(lead.directory, "status", "--porcelain")).toBe("");
+		// The computer's own git identity authors it; the bot commits it, once in the message.
+		expect(git(repo, "log", "-1", "--format=%an <%ae>|%cn", branch)).toBe(
+			"Test <test@example.com>|ytimesy-agent[bot]",
+		);
+		expect(
+			git(repo, "log", "-1", "--format=%B", branch).match(/Co-authored-by/g),
+		).toHaveLength(1);
 		const saved = s.edge.row.items as unknown as {
 			id: string;
 			changes?: { path: string }[];
@@ -1197,6 +1204,41 @@ describe("a local chat's turn on this computer", () => {
 				.find((item) => item.id.endsWith(":changes"))
 				?.changes?.map((c) => c.path),
 		).toEqual(["parser.txt"]);
+	}, 60_000);
+
+	it("commits what a writer's patch brought when the woken turn's own items name only the report (the helper call is in the chat's earlier turn)", async () => {
+		const { ensureChatWorktree } = await import("./device-workspace");
+		const { appliedWriterPatchBlock } = await import(
+			"#/domain/writer-integration"
+		);
+		const env = {
+			...process.env,
+			GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+			GIT_CONFIG_NOSYSTEM: "1",
+		};
+		const lead = await ensureChatWorktree(repo, FAKE_TURN.session_id, env);
+		fs.writeFileSync(path.join(lead.directory, "parser.txt"), "parsed\n");
+		git(lead.directory, "add", "-A");
+		const branch = `ytimesy/local-${FAKE_TURN.session_id.slice(0, 8)}`;
+		const before = git(repo, "rev-parse", branch);
+		const s = await scenario({
+			prompt: appliedWriterPatchBlock({
+				label: "w1",
+				files: 1,
+				added: 1,
+				removed: 0,
+				path: "/tmp/p.patch",
+				base: "abc",
+				ref: "refs/ytimesy/agents/w1",
+			}),
+			model: [{ text: "The parser is in." }],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(git(repo, "rev-parse", branch)).not.toBe(before);
+		expect(git(repo, "show", "--name-only", "--format=", branch)).toContain(
+			"parser.txt",
+		);
+		expect(git(lead.directory, "status", "--porcelain")).toBe("");
 	}, 60_000);
 
 	it("lets a local chat start a writer helper: its fork is a worktree on this computer", async () => {
@@ -2008,6 +2050,21 @@ describe("a chat whose content stays on this computer (local-first phase 3)", ()
 		expect(items.some((item) => item.text === "Hello from the model.")).toBe(
 			true,
 		);
+	}, 60_000);
+
+	it("does not offer the agent tools in a chat whose content stays on this computer (the edge serves no helper port there)", async () => {
+		const s = await scenario({
+			localStore: true,
+			contentFree: true,
+			owner: { listedModelId: ROUTE },
+			model: [{ text: "Done." }],
+		});
+		const done: Promise<unknown>[] = [];
+		await s.sendLocal(newChatRequest(), { done });
+		await Promise.all(done);
+		expect(s.offeredTools[0]).toContain("bash");
+		expect(s.offeredTools[0]).not.toContain("agent");
+		expect(s.offeredTools[0]).not.toContain("agent_send");
 	}, 60_000);
 
 	it("a chat the server says is stored in its account keeps the send with its text", async () => {
