@@ -21,6 +21,7 @@ import {
 	sessionsAwaitingCheckpoint,
 } from "../adapters/checkpoints/records";
 import { checkpointStorageConfigured } from "../adapters/checkpoints/storage";
+import { sweepEc2TemplatesLive } from "../adapters/ec2-workspace/template-sweep-live";
 import {
 	authEmailDeliveryConfigured,
 	deliverAuthEmails,
@@ -31,12 +32,12 @@ import {
 	observeFleetCosts,
 	observeFleetRunningCount,
 } from "../adapters/freestyle/fleet-costs";
+import { sweepOrphanVms } from "../adapters/freestyle/orphan-vm-sweep";
 import { runStorageRetention } from "../adapters/freestyle/storage-retention";
 import { releaseReplacedTemplateSnapshots } from "../adapters/freestyle/template-snapshot-release";
 import { reconcileInfrastructureVms } from "../adapters/freestyle/usage-admission";
 import { settleRetainedWorkspaces } from "../adapters/freestyle/workspace-retention";
 import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
-import { sweepEc2TemplatesLive } from "../adapters/ec2-workspace/template-sweep-live";
 import { memoryReposAvailable } from "../adapters/memory-repos";
 import { memoryDreamCandidates } from "../adapters/memory-settings";
 import { settleReferrals } from "../adapters/referral";
@@ -273,6 +274,14 @@ export async function deliverBackgroundJob(
 							run: () => releaseReplacedTemplateSnapshots(client),
 						},
 						{ name: "fleet-budget", run: () => alertFleetBudget() },
+						// Machines no row owns (a failed turn's leftovers). Off unless
+						// YTIMESY_ORPHAN_VM_SWEEP=on; deletes at most 10 per pass.
+						{
+							name: "orphan-vm-sweep",
+							run: async () => {
+								await sweepOrphanVms(client);
+							},
+						},
 						// Referral rewards: qualify, then decide the ones whose delay
 						// has passed. Counts are logged for the operator's monitoring.
 						{

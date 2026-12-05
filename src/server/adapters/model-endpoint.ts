@@ -8,12 +8,12 @@ type ModelEndpointTransport = {
 	close: () => Promise<void>;
 };
 const endpointFactory = new AsyncLocalStorage<
-	(baseUrl: string) => ModelEndpointTransport
+	(baseUrl: string, userId?: string) => ModelEndpointTransport
 >();
 
 /** Request-local capability: the edge adapter never falls back to a Node socket. */
 export function withModelEndpointFactory<T>(
-	factory: (baseUrl: string) => ModelEndpointTransport,
+	factory: (baseUrl: string, userId?: string) => ModelEndpointTransport,
 	run: () => T,
 ): T {
 	return endpointFactory.run(factory, run);
@@ -28,9 +28,9 @@ export function isPublicModelAddress(address: string): boolean {
 }
 
 /** Validate at socket connection time, not just when saving: DNS can change after validation. */
-export function modelEndpointTransport(baseUrl: string) {
+export function modelEndpointTransport(baseUrl: string, userId?: string) {
 	const scoped = endpointFactory.getStore();
-	if (scoped) return scoped(baseUrl);
+	if (scoped) return scoped(baseUrl, userId);
 	const allowed = new URL(publicModelEndpoint(baseUrl));
 	const dispatcher = new Agent({
 		// Bound the wait for a response to start and silence between streamed

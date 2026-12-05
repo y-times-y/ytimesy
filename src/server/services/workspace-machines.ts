@@ -144,6 +144,10 @@ export interface WorkspaceMachines {
 		slug: string,
 		snapshotId: string,
 		machineSize?: MachineSizeId,
+		options?: {
+			/** The caller can place the chat elsewhere: a create refused at the provider's running cap fails at once. */
+			readonly giveUpAtRunningCap?: boolean;
+		},
 	) => Promise<WorkspaceId>;
 	/**
 	 * Forks a running VM (memory and disk) into a new VM with this slug, for
