@@ -53,7 +53,7 @@ export function WorkspaceOverview({
 	const cards = [
 		{
 			view: "diff",
-			title: "Diffs",
+			title: "Diff",
 			detail: `${changes.length} ${changes.length === 1 ? "file" : "files"} changed`,
 			icon: VIEW_ICONS.diff,
 		},
@@ -85,14 +85,15 @@ export function WorkspaceOverview({
 		{
 			view: "terminal",
 			title: "Terminal",
-			detail: "Workspace shell",
+			// A chat on a computer opens a shell in its own folder.
+			detail: onComputer ? "Shell in this folder" : "Workspace shell",
 			icon: VIEW_ICONS.terminal,
 		},
 	] as const;
+	// A chat on a computer has no cloud desktop; its Terminal is the desktop app's
+	// (the same tab rule: hidden unless html[data-desktop]).
 	const shownCards = onComputer
-		? cards.filter(
-				(card) => card.view !== "desktop" && card.view !== "terminal",
-			)
+		? cards.filter((card) => card.view !== "desktop")
 		: cards;
 	return (
 		<section className="workspace-overview" aria-label="Overview">
@@ -138,7 +139,11 @@ export function WorkspaceOverview({
 				{shownCards.map((card) => (
 					<button
 						key={card.view}
-						className="overview-card"
+						className={
+							onComputer && card.view === "terminal"
+								? "overview-card inspector-tab-desktop-only"
+								: "overview-card"
+						}
 						type="button"
 						title={"tip" in card ? card.tip : undefined}
 						onPointerEnter={() => onIntent?.(card.view)}
