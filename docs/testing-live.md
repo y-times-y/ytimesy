@@ -96,7 +96,7 @@ about 6 CPU-s and 100 requests per open tab per 5 minutes.
 
 A load test from the one test account shares that user's limits (its chat object, usage meter,
 GitHub installation, model plan) and so understates what many users would see. `ytimesy-load-001`
-to `-150` are flagged test accounts for this, made by two more capability-token actions on
+to `-300` are flagged test accounts for this, made by two more capability-token actions on
 `/api/internal/test-session`:
 
 - `seed-load-users` `{ count, apiKey, baseUrl? }`: each gets its own project for the seed repository (ids
