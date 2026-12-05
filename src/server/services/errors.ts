@@ -6,6 +6,17 @@ export class MissingFreestyleApiKey extends Data.TaggedError(
 	readonly message: string;
 }> {}
 
+/**
+ * A chat's machine was deleted right after it was made because the chat had
+ * been placed on another provider meanwhile. Not a failure to retry.
+ */
+export class MachineChatMovedError extends Data.TaggedError(
+	"MachineChatMovedError",
+)<{
+	readonly slug: string;
+	readonly message: string;
+}> {}
+
 export class MissingGitHubAppCredentials extends Data.TaggedError(
 	"MissingGitHubAppCredentials",
 )<{
