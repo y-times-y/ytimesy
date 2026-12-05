@@ -23,6 +23,7 @@ import {
 	screen,
 	session,
 	shell,
+	systemPreferences,
 	Tray,
 	type WebContents,
 } from "electron";
@@ -104,6 +105,7 @@ import {
 	updateMenuLabel,
 	updatesEnabled,
 } from "./updates.ts";
+import { createWindowDrag } from "./window-drag.ts";
 import {
 	fitToWorkArea,
 	keepOnScreen,
@@ -864,6 +866,46 @@ function fromApp(event: {
 		throw new Error("Not available on this page.");
 }
 
+/** macOS: the page's empty top bar moves and zooms the window (no CSS drag region). */
+function registerWindowDrag() {
+	if (process.platform !== "darwin") return;
+	const drag = createWindowDrag({
+		cursor: () => screen.getCursorScreenPoint(),
+		doubleClickAction: () => {
+			try {
+				return (
+					systemPreferences.getUserDefault(
+						"AppleActionOnDoubleClick",
+						"string",
+					) || undefined
+				);
+			} catch {
+				return undefined;
+			}
+		},
+	});
+	const windowOf = (event: Parameters<typeof fromApp>[0]) => {
+		try {
+			fromApp(event);
+		} catch {
+			return null;
+		}
+		return BrowserWindow.fromWebContents(event.sender);
+	};
+	ipcMain.on(CHANNELS.windowDragStart, (event) => {
+		const window = windowOf(event);
+		if (window) drag.start(window);
+	});
+	ipcMain.on(CHANNELS.windowDragEnd, (event) => {
+		const window = windowOf(event);
+		if (window) drag.end(window);
+	});
+	ipcMain.on(CHANNELS.windowZoom, (event) => {
+		const window = windowOf(event);
+		if (window) drag.doubleClick(window);
+	});
+}
+
 function runWorker(job: WorkerJob, onProgress?: (line: string) => void) {
 	return new Promise<unknown>((resolve, reject) => {
 		const worker = new Worker(path.join(__dirname, "local-worker.cjs"), {
@@ -1362,6 +1404,7 @@ void app.whenReady().then(async () => {
 		(_contents, permission, origin) => allowPermission(permission, origin),
 	);
 	registerBridge();
+	registerWindowDrag();
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
 		appOrigin: APP_ORIGIN,

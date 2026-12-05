@@ -161,6 +161,10 @@ export interface DesktopBridge {
 	signIn?(provider: DesktopSignInProvider): Promise<void>;
 	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
 	focusWindow?(): void;
+	/** macOS: the empty top bar moves the window (no CSS drag region); absent elsewhere and in older apps. */
+	startWindowDrag?(): void;
+	endWindowDrag?(): void;
+	zoomWindow?(): void;
 	/** Local chats on this computer (docs/local-execution.md); absent in older apps. */
 	readonly local?: LocalChatsBridge;
 	/** The built-in browser panel for local chats (docs/local-execution.md); absent in older apps. */

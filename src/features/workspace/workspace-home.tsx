@@ -602,6 +602,20 @@ export function WorkspaceHome({
 		return () => observer.disconnect();
 	}, []);
 	const singlePane = layoutCompact || inspectorCompact || inspectorExpanded;
+	// macOS desktop: the empty top bar moves the window (loaded after hydration).
+	useEffect(() => {
+		const bridge = desktopBridge();
+		if (!bridge?.startWindowDrag) return;
+		let stop: (() => void) | undefined;
+		let cancelled = false;
+		void import("#/features/app/window-drag").then(({ installWindowDrag }) => {
+			if (!cancelled) stop = installWindowDrag(document, bridge);
+		});
+		return () => {
+			cancelled = true;
+			stop?.();
+		};
+	}, []);
 	const queryClient = useQueryClient();
 	/** Chats opened before, kept in the browser; never part of the server's page. */
 	const chatCache = useMemo(
