@@ -252,6 +252,22 @@ fi`;
 
 const CHECKOUT_SCRIPT = checkoutScript(WORKSPACE_ROOT);
 
+/**
+ * Folders that package managers, bundlers and tools rebuild from the
+ * repository (dependencies, build caches, virtualenvs). Untracked ones that no
+ * .gitignore covers are left out of a saved work tree (a repository without a
+ * .gitignore would otherwise push all of node_modules and fail or crawl).
+ * Only untracked files are ever left out: tracked files, and every other
+ * untracked file, are saved. Deliberately not here: dist, build, out, target,
+ * vendor, which can hold hand-written files.
+ */
+export const REGENERABLE_FOLDERS = [
+	"node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache",
+	".cache", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache",
+	".tox", ".gradle", ".pnpm-store", ".npm",
+];
+const REGENERABLE_PATTERN = `(^|/)(${REGENERABLE_FOLDERS.map((name) => name.replace(/\./g, "\\.")).join("|")})/`;
+
 // A scratch index seeded from the user's index: the user's branch, HEAD and
 // index stay as they were, and only the pushed ref learns the new commit.
 export function checkpointScript(root) {
@@ -275,7 +291,13 @@ push() {
 	echo "$git_dir/objects" > "$scratch/push.git/objects/info/alternates"
 	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git --git-dir="$scratch/push.git" push -q "$remote" "+$1:$ref"
 }
-git add -A
+# Tracked changes and deletions, then every untracked file except the
+# regenerable folders' (REGENERABLE_FOLDERS): same as add -A otherwise.
+git add -u
+git ls-files -z --others --exclude-standard | { grep -zvE '${REGENERABLE_PATTERN}' || true; } > "$scratch/untracked"
+if [ -s "$scratch/untracked" ]; then
+	GIT_LITERAL_PATHSPECS=1 git add --pathspec-from-file="$scratch/untracked" --pathspec-file-nul
+fi
 tree=$(git write-tree)
 if [ -n "$head" ] && [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then
 	# A clean tree may still hold commits no remote has: those are saved as they are.

@@ -1,6 +1,33 @@
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import type { GitTransferHost } from "../github/git-broker";
 
+/**
+ * Folders rebuilt from the repository (dependencies, build caches,
+ * virtualenvs). Untracked files in them that no .gitignore covers are left out
+ * of the export; tracked files and all other untracked files are kept. Same
+ * list as the EC2 host's work-in-progress save (REGENERABLE_FOLDERS in
+ * infra/workspace-host/workspaces.mjs). dist, build, out, target and vendor
+ * are deliberately not here: they can hold hand-written files.
+ */
+export const REGENERABLE_FOLDERS = [
+	"node_modules",
+	".next",
+	".nuxt",
+	".svelte-kit",
+	".turbo",
+	".parcel-cache",
+	".cache",
+	"__pycache__",
+	".venv",
+	"venv",
+	".pytest_cache",
+	".mypy_cache",
+	".tox",
+	".gradle",
+	".pnpm-store",
+	".npm",
+] as const;
+
 /** Export only Git work and per-chat native state, never auth files or dependencies. */
 function exportCheckpointScript(
 	repositories: readonly string[],
@@ -8,6 +35,7 @@ function exportCheckpointScript(
 	output: string,
 ) {
 	return `python3 -c ${quote(`import pathlib,subprocess,json,base64,sqlite3,tempfile,os
+regen=set(json.loads(${JSON.stringify(JSON.stringify(REGENERABLE_FOLDERS))}))
 repos=json.loads(${JSON.stringify(JSON.stringify(repositories))})
 root=${nativeRoot === null ? "None" : JSON.stringify(nativeRoot)}
 def git(path,*args):
@@ -30,6 +58,7 @@ for path in repos:
   files={}
   for name in git(path,'ls-files','--others','--exclude-standard','-z').decode().split('\\0'):
    if not name: continue
+   if regen.intersection(name.split('/')[:-1]): continue
    file=pathlib.Path(path)/name
    if file.is_symlink(): raise RuntimeError('Untracked symlink must be tracked before checkpointing')
    files[name]=enc(file.read_bytes())

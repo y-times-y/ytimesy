@@ -15,6 +15,7 @@ import {
 	instanceRoleCredentials,
 } from "../../../../infra/workspace-host/scaler.mjs";
 import { database } from "../database";
+import { alertOwner } from "../owner-alerts";
 import { latestRunningObservation } from "../freestyle/storage-guard";
 import { ec2PlacementContext } from "./placement-live";
 import {
@@ -204,6 +205,7 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 				hostHourlyUsd: settings.hostHourlyUsd,
 			};
 		},
+		alert: (alert) => alertOwner(alert),
 		checkpoint: async (chat) => {
 			if (!placement || !workInProgress) return "failed";
 			try {

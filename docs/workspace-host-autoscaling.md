@@ -35,6 +35,17 @@ same SigV4 client the hosts use (`infra/workspace-host/scaler.mjs`). Decisions a
   any chat on that machine (`agent_session.ec2_wip_saved_at` >= max `updated_at` of the machine's chats; set by the turn-end
   save and by this check, from the time the push began). Unsaved chats are pushed first (12 a minute, 3 at a time), the host
   stays up that minute, and the next minute checks again. A failed push, or a chat with no repository, keeps the host up.
+  A failed push never lets the host scale down (its disk may hold the only copy of the work). Instead, once scale-down has
+  been due for 2 hours and a save still fails (or a chat has no repository), the owner gets one email per UTC day
+  (`host-scale-down-blocked`, in `src/domain/owner-alerts.ts`) with the count only, never a chat, user or project. The host
+  scales down by itself once those chats save or are deleted.
+- What the work-in-progress save leaves out: untracked files inside regenerable folders (`REGENERABLE_FOLDERS` in
+  `infra/workspace-host/workspaces.mjs`: node_modules, .next, .nuxt, .svelte-kit, .turbo, .parcel-cache, .cache,
+  __pycache__, .venv, venv, .pytest_cache, .mypy_cache, .tox, .gradle, .pnpm-store, .npm), at any depth, and only when no
+  .gitignore already covers them. Tracked files, all changes to them and every other untracked file are saved. dist, build,
+  out, target and vendor are not excluded (they can hold hand-written files). The Freestyle checkpoint export
+  (`src/server/adapters/checkpoints/guest.ts`) uses the same list. A checkpoint's 20 MB limit counts git history (packed
+  plus loose objects, times 4/3 for base64), which cannot be excluded.
   A chat whose workspace the host no longer has holds nothing to lose and counts as saved. The next turn of a chat whose
   workspace is gone takes the existing lost-workspace path (`recreateLostEc2Workspace`: recreate from the repository plus the
   saved tree, or move to Freestyle).
