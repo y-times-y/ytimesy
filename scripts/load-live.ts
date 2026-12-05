@@ -93,13 +93,12 @@ const mint = async (body: Record<string, unknown>) => {
 };
 type SessionCookie = { cookie: { name: string; value: string } };
 const sessions: SessionCookie[] = perUser
-	? (
-			(await mint({
-				action: "mint-load-sessions",
-				caller: "load-live",
-				count: userOffset + chats,
-			})) as SessionCookie[]
-		).slice(userOffset)
+	? ((await mint({
+			action: "mint-load-sessions",
+			caller: "load-live",
+			count: chats,
+			from: userOffset,
+		})) as SessionCookie[])
 	: [(await mint({ action: "mint", caller: "load-live" })) as SessionCookie];
 const sessionFor = (chat: number) =>
 	sessions[perUser ? chat - 1 : 0] as SessionCookie;

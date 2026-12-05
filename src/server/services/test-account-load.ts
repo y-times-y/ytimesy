@@ -141,6 +141,18 @@ function realPorts(db: TestAccountDb): LoadSeedPorts {
 	};
 }
 
+/** Where a mint starts: users `from + 1` and up (default 0, every user from the first). A 400 user run mints only its own 100, not 441 sessions. */
+function checkedFrom(from: unknown) {
+	if (from === undefined) return 0;
+	if (
+		!Number.isInteger(from) ||
+		(from as number) < 0 ||
+		(from as number) >= LOAD_USERS_MAX
+	)
+		throw new Error(`from is 0 to ${LOAD_USERS_MAX - 1}.`);
+	return from as number;
+}
+
 function checkedCount(count: unknown) {
 	if (
 		!Number.isInteger(count) ||
@@ -267,7 +279,7 @@ export async function mintLoadSessions(
 	db: TestAccountDb,
 	settings: Settings,
 	presentedToken: string | undefined,
-	input: { count: unknown; caller: unknown },
+	input: { count: unknown; caller: unknown; from?: unknown },
 ) {
 	const caller = normalizeCaller(input.caller);
 	const refusal = mintRefusal({
@@ -278,13 +290,14 @@ export async function mintLoadSessions(
 	});
 	if (refusal) throw new TestSessionRefused(refusal);
 	const count = checkedCount(input.count);
+	const first = checkedFrom(input.from);
 	const now = (settings.now ?? (() => new Date()))();
 	const expiresAt = new Date(now.getTime() + TEST_SESSION_TTL_SECONDS * 1000);
 	const minted: {
 		userId: string;
 		cookie: { name: string; value: string };
 	}[] = [];
-	for (let number = 1; number <= count; number++) {
+	for (let number = first + 1; number <= first + count; number++) {
 		const userId = await existingLoadUser(db, number);
 		const token = randomBytes(24).toString("base64url");
 		await db.query(
@@ -320,6 +333,7 @@ export async function runLoadAction(
 		action: "seed-load-users" | "mint-load-sessions";
 		caller: unknown;
 		count: unknown;
+		from?: unknown;
 		apiKey?: string;
 		baseUrl?: unknown;
 	},

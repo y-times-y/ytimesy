@@ -226,6 +226,34 @@ describe("mintLoadSessions", () => {
 		expect(sessions).toHaveLength(0);
 	});
 
+	it("mints just a range when asked: users from+1 to from+count, not every user from 1", async () => {
+		const seeded = fakeDb();
+		await seedLoadUsers(
+			seeded.db,
+			{ count: 5, apiKey: "k" },
+			fakePorts().ports,
+		);
+		const minted = await mintLoadSessions(seeded.db, settings, token, {
+			count: 2,
+			from: 3,
+			caller: "load",
+		});
+		expect(minted.map((row) => row.userId)).toEqual([
+			"ytimesy-load-004",
+			"ytimesy-load-005",
+		]);
+		expect(seeded.sessions).toHaveLength(2);
+		// A range past the last user, a negative or fractional start are refused.
+		for (const from of [-1, 1.5, LOAD_USERS_MAX, "3"])
+			await expect(
+				mintLoadSessions(seeded.db, settings, token, {
+					count: 1,
+					from,
+					caller: "load",
+				}),
+			).rejects.toThrow();
+	});
+
 	it("refuses a count outside 1 to the maximum and a user that was never seeded", async () => {
 		const { db } = fakeDb();
 		await expect(
