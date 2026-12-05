@@ -60,11 +60,24 @@ const onComputer = new Set<string>();
 let webSource: Promise<
 	Awaited<ReturnType<typeof import("./local-session-source").createWebLive>>
 > | null = null;
+let webLoaded: { busy(chatId: string): boolean } | null = null;
 function liveSource() {
-	webSource ??= lazyModule().then((module) =>
-		module.createWebLive(serverReads() as never),
-	);
+	webSource ??= lazyModule()
+		.then((module) => module.createWebLive(serverReads() as never))
+		.then((web) => {
+			webLoaded = web;
+			return web;
+		});
 	return webSource;
+}
+/**
+ * Whether this page should keep reading a chat that lives on a computer: a
+ * message it sent has not reached the computer yet, or a turn runs there. False
+ * for any other chat and before the live source is loaded (no module is
+ * loaded to answer).
+ */
+export function liveChatBusy(chatId: string | null | undefined) {
+	return Boolean(chatId && onComputer.has(chatId) && webLoaded?.busy(chatId));
 }
 /**
  * True for the view of a chat the server rendered open that lives on a

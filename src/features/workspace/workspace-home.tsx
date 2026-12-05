@@ -327,6 +327,7 @@ import {
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
+	liveChatBusy,
 	needsLiveRead,
 	noteLocalTurnStarted,
 	readLocalChatEntries,
@@ -2197,6 +2198,8 @@ export function WorkspaceHome({
 					!!activeSessionId && progressStreamOpen.current === activeSessionId,
 				pollMs: RUNNING_TURN_POLL_MS,
 				awaitingHeldDelivery,
+				// A chat on a computer: read often while a message waits or its turn runs.
+				liveBusy: liveChatBusy(activeSessionId),
 			}),
 		// A hidden tab does not poll (each read is the whole transcript); coming
 		// back to the tab reads once.
@@ -2675,7 +2678,8 @@ export function WorkspaceHome({
 	useEffect(
 		() =>
 			userHubStore.watch((change) => {
-				if (openChatReadOn(change)) refetchOpenSession.current();
+				if (openChatReadOn(change, selectedSessionIdRef.current))
+					refetchOpenSession.current();
 			}),
 		[],
 	);

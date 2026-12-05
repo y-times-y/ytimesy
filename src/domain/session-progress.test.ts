@@ -8,6 +8,7 @@ import { SessionItemId } from "./ids";
 import type { SessionItem } from "./session-item";
 import {
 	HELD_DELIVERY_POLL_MS,
+	LIVE_COMPUTER_POLL_MS,
 	LIVE_STREAM_RECONCILE_MS,
 	progressIsFresh,
 	progressMatchesTurn,
@@ -142,6 +143,28 @@ describe("sessionReadInterval", () => {
 				awaitingHeldDelivery: true,
 			}),
 		).toBe(LIVE_STREAM_RECONCILE_MS);
+	});
+
+	it("reads a chat on a computer every second and a half while a message or turn is live there, whatever a stream says, and never idle", () => {
+		for (const streamOpen of [true, false])
+			for (const polling of [true, false])
+				expect(
+					sessionReadInterval({
+						polling,
+						streamOpen,
+						pollMs: 2_000,
+						liveBusy: true,
+					}),
+				).toBe(LIVE_COMPUTER_POLL_MS);
+		expect(LIVE_COMPUTER_POLL_MS).toBeLessThanOrEqual(2_000);
+		expect(
+			sessionReadInterval({
+				polling: false,
+				streamOpen: false,
+				pollMs: 2_000,
+				liveBusy: false,
+			}),
+		).toBe(false);
 	});
 
 	it("re-reads a streaming chat at most every 5 minutes (Worker request budget)", () => {
