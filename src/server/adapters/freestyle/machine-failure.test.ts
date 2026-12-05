@@ -2,6 +2,7 @@ import { FreestyleApiError } from "freestyle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import {
+	freestyleRunningCapRefusal,
 	machineBudgetSpent,
 	machineFailureDetail,
 	machineFailureKind,
@@ -536,5 +537,77 @@ describe("making room at the provider's running cap (40 running)", () => {
 		]) {
 			expect(evidence(other)).toBeNull();
 		}
+	});
+});
+
+describe("a create refused at the running cap", () => {
+	it("is recognised, also once wrapped with its detail", () => {
+		expect(freestyleRunningCapRefusal(limit())).toBe(true);
+		expect(
+			freestyleRunningCapRefusal({
+				message: "provision failed",
+				detail: machineFailureDetail(limit()),
+			}),
+		).toBe(true);
+		expect(
+			freestyleRunningCapRefusal(api(429, "RATE_LIMITED", "slow down")),
+		).toBe(false);
+		expect(
+			freestyleRunningCapRefusal(
+				api(
+					429,
+					"TOO_MANY_REQUESTS",
+					"server is at capacity; try again shortly",
+				),
+			),
+		).toBe(false);
+		expect(freestyleRunningCapRefusal(new Error("fetch failed"))).toBe(false);
+	});
+
+	it("is thrown at once, not retried, when the caller has somewhere else to go", async () => {
+		let calls = 0;
+		await expect(
+			resumableMachineStart(
+				async () => {
+					calls++;
+					throw limit();
+				},
+				{ operation: "provisionSession", slug: "s" },
+				[1, 1, 1],
+				async () => {},
+				undefined,
+				async () => 0,
+				{ giveUpAtRunningCap: true },
+			),
+		).rejects.toBeDefined();
+		expect(calls).toBe(1);
+	});
+
+	it("still retries after making room, and without the option as before", async () => {
+		let calls = 0;
+		await resumableMachineStart(
+			async () => {
+				if (++calls < 3) throw limit();
+				return "vm";
+			},
+			{ operation: "provisionSession", slug: "s" },
+			[1, 1, 1],
+			async () => {},
+			undefined,
+			async () => 1,
+			{ giveUpAtRunningCap: true },
+		);
+		expect(calls).toBe(3);
+		calls = 0;
+		await resumableMachineStart(
+			async () => {
+				if (++calls < 3) throw limit();
+				return "vm";
+			},
+			{ operation: "provisionSession", slug: "s" },
+			[1, 1, 1],
+			async () => {},
+		);
+		expect(calls).toBe(3);
 	});
 });

@@ -690,3 +690,98 @@ describe("decideEnvironmentBuildProvider", () => {
 		).toBe("freestyle");
 	});
 });
+
+describe("Freestyle placement reservations", () => {
+	/** An atomic counter like the database row: each reserve returns its own position. */
+	function counter() {
+		let reserved = 0;
+		return {
+			reserve: async () => ++reserved,
+			release: async () => {
+				reserved -= 1;
+			},
+			held: () => reserved,
+		};
+	}
+	const at35 = {
+		running: async () => ({
+			at: new Date(NOW.getTime() - 20_000),
+			platformRunning: 35,
+			runningByUser: {},
+		}),
+	};
+
+	it("lets at most one of many concurrent placements at count 35 stay on Freestyle", async () => {
+		const c = counter();
+		const placements = await Promise.all(
+			Array.from({ length: 30 }, () =>
+				decide({
+					...at35,
+					reserveFreestyle: c.reserve,
+					releaseFreestyle: c.release,
+				}),
+			),
+		);
+		expect(placements.filter((p) => p.provider === "freestyle")).toHaveLength(
+			1,
+		);
+		expect(placements.filter((p) => p.provider === "ec2")).toHaveLength(29);
+		// Only the placement that stayed on Freestyle keeps its reservation.
+		expect(c.held()).toBe(1);
+	});
+
+	it("counts earlier reservations against the observed count", async () => {
+		const placement = await decide({
+			...at35,
+			reserveFreestyle: async () => 3,
+			releaseFreestyle: async () => {},
+		});
+		expect(placement.provider).toBe("ec2");
+	});
+
+	it("places on Freestyle as before when the reservation cannot be made", async () => {
+		const placement = await decide({
+			reserveFreestyle: async () => {
+				throw new Error("db down");
+			},
+		});
+		expect(placement.provider).toBe("freestyle");
+	});
+
+	it("treats a Freestyle that just refused a create as full, so EC2 takes the chat", async () => {
+		const placement = await decideNewMachinePlacement({
+			userId: "user",
+			ec2: ec2On,
+			reads: reads(),
+			now: NOW,
+			freestyleFull: true,
+		});
+		expect(placement).toEqual({ provider: "ec2", reason: "freestyle-running" });
+	});
+});
+
+describe("Freestyle 429 fallback", () => {
+	const session = { id: "s1", userId: "user", projectId: "p" };
+	const deps = (
+		decide: (u: string, avoid?: boolean) => Promise<Placement>,
+	) => ({
+		decide,
+		ec2: { createWorkspace: async () => WorkspaceId("ec2-1") },
+		checkout: async () => null,
+		saveEc2Machine: async () => {},
+		log: () => {},
+	});
+
+	it("asks for a placement that avoids Freestyle and starts the chat on EC2", async () => {
+		const seen: (boolean | undefined)[] = [];
+		const placed = await placeNewSessionMachine(
+			{ ...session, avoidFreestyle: true },
+			deps(async (_user, avoid) => {
+				seen.push(avoid);
+				return { provider: "ec2", reason: "freestyle-running" };
+			}),
+		);
+		expect(seen).toEqual([true]);
+		expect(placed).toEqual({ providerRef: "ec2-1" });
+	});
+});

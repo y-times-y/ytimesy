@@ -30,6 +30,33 @@ describe("runningCountForPlacement", () => {
 	});
 });
 
+describe("runningCountForPlacement with reservations", () => {
+	it("adds the placements made since the observation to the observed count", () => {
+		expect(runningCountForPlacement(30, 10_000, 4).platformRunning).toBe(34);
+	});
+	it("adds them to a stale count after the near-cap raise too", () => {
+		expect(runningCountForPlacement(30, 120_000, 5).platformRunning).toBe(41);
+	});
+	it("crosses the soft cap exactly at the boundary", () => {
+		const place = (reserved: number) =>
+			placeWorkspace({
+				platformRunning: runningCountForPlacement(35, 0, reserved)
+					.platformRunning,
+				storage: "ok",
+				userDecision: "start",
+				userRunningTotal: 0,
+				ec2: {
+					enabled: true,
+					userAllowed: true,
+					healthy: true,
+					spentTodayUsd: 0,
+				},
+			}).provider;
+		expect(place(0)).toBe("freestyle");
+		expect(place(1)).toBe("ec2");
+	});
+});
+
 const ec2Ready = {
 	enabled: true,
 	userAllowed: true,

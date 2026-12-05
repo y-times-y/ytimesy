@@ -15,6 +15,8 @@ import { database } from "../database";
 import {
 	latestRunningObservation,
 	latestStorageObservation,
+	releaseFreestylePlacement,
+	reserveFreestylePlacement,
 } from "../freestyle/storage-guard";
 import { githubInstallationAccessToken } from "../github/installation-token";
 import {
@@ -131,6 +133,8 @@ export function ec2PlacementContext(env: PlacementSettings = process.env) {
 	const ec2 = placementEc2Client(config);
 	const reads: PlacementReads = {
 		running: latestRunningObservation,
+		reserveFreestyle: reserveFreestylePlacement,
+		releaseFreestyle: releaseFreestylePlacement,
 		storage: latestStorageObservation,
 		ec2RunningOfUser,
 		ec2SlotHoursToday,
@@ -172,9 +176,10 @@ export function ec2SessionMachinePlacement(
 	const { ec2, reads, settings } = context;
 	return (session) =>
 		placeNewSessionMachine(session, {
-			decide: (userId) =>
+			decide: (userId, avoidFreestyle) =>
 				decideNewMachinePlacement({
 					userId,
+					...(avoidFreestyle ? { freestyleFull: true } : {}),
 					ec2: { ...settings, ...ec2WorkspacesAllowedFor(env, userId) },
 					reads,
 				}),
