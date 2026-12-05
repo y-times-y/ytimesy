@@ -265,6 +265,8 @@ async function handle(
 			return null;
 		}
 		case "commitTurn": {
+			// A chat that never got a machine has nothing to commit.
+			if (!(await ownMetadata(turn)).providerRef) return null;
 			const { owner, machines } = await ownVm(turn, deps);
 			const committed = await commitSessionTurn(
 				{ ...owner, items: [] },

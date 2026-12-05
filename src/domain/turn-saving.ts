@@ -28,6 +28,8 @@ import { Y_SQUARED_SCHEDULE_TOOL } from "./y-squared-proactive";
 const READ_ONLY_TOOLS = new Set<string>([
 	...leanToolNames(["read", "glob", "grep", "image"]),
 	CANVAS_TOOL,
+	// Tool discovery only lists tool declarations; it touches no machine.
+	"search_tools",
 	// Y²'s tools never touch a workspace (src/domain/y-squared.ts): they read
 	// the crew and start, message or stop other chats. Y² has no machine, so
 	// counting the write tools here would make its turn wait for a checkout
