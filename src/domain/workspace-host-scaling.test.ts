@@ -262,17 +262,19 @@ describe("burst scale-out", () => {
 		...over,
 	});
 
-	it("is only wanted at the wake mark with a host up and fresh count", () => {
+	it("is wanted whenever a host is up, whatever Freestyle's running count reads: a burst fills it with paused machines", () => {
+		// 2026-12-05 (stages O and P): 62 chats overflowed to EC2 in 5 minutes with Freestyle at 8 to 29 running, below the
+		// wake mark, so the rule said "not wanted", the one host filled, and no host was ever ordered.
 		expect(burstWanted(burst())).toBe(true);
 		expect(
-			burstWanted(burst({ running: { at: NOW - MIN, platformRunning: 27 } })),
-		).toBe(false);
+			burstWanted(burst({ running: { at: NOW - MIN, platformRunning: 5 } })),
+		).toBe(true);
 		expect(
 			burstWanted(
 				burst({ running: { at: NOW - 20 * MIN, platformRunning: 36 } }),
 			),
-		).toBe(false);
-		expect(burstWanted(burst({ running: null }))).toBe(false);
+		).toBe(true);
+		expect(burstWanted(burst({ running: null }))).toBe(true);
 		expect(
 			burstWanted(burst({ group: { desired: 0, inService: 0, max: 8 } })),
 		).toBe(false);

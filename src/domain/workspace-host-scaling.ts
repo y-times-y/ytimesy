@@ -257,17 +257,17 @@ export type BurstDecision =
 	  };
 
 /**
- * Whether the burst rule applies at all (so the live adapter reads the
- * placements, hosts and spend only then): Freestyle at the wake mark with a
- * fresh count, and a host already up (a group at 0 is the wake rule's).
+ * Whether demand-based scale-out is on and a host is up (a group at 0 is the wake rule's). Freestyle's running
+ * count is not asked: a burst fills Freestyle with paused machines, not running ones, so gating on the running
+ * mark meant a burst that overflowed 62 chats to EC2 in 5 minutes never ordered a host (2026-12-05). The demand
+ * itself (placements, free slots, budget) is decideBurstScaleOut's.
  */
 export function burstWanted(
-	input: Pick<BurstInput, "now" | "config" | "running" | "group">,
+	input: Pick<BurstInput, "config" | "group"> &
+		Partial<Pick<BurstInput, "now" | "running">>,
 ): boolean {
-	const { config, group, running, now } = input;
-	if (!config.enabled || !group || group.desired < 1) return false;
-	if (!running || now - running.at > config.observationFreshMs) return false;
-	return running.platformRunning >= config.wakeAt;
+	const { config, group } = input;
+	return Boolean(config.enabled && group && group.desired >= 1);
 }
 
 /**
