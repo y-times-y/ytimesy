@@ -144,3 +144,37 @@ chats on Freestyle before the count moved, and Freestyle answered 429 LIMIT_EXCE
   gives up at once (after one make-room pass freed nothing) instead of retrying the full account, and
   `bindAgentSessionMachine` places the chat again with Freestyle counted full: EC2 when it can take it, otherwise
   the refusal surfaces as the calm queued message, as before. Only chats with a placement function (EC2 configured) do this.
+
+## Host repository cache (2026-12-05)
+
+Load test: 30 users x about 20 chats on one repository cloned it about 600 times in minutes; 38 of 81 EC2 placements
+failed with `Workspace Git proxy transfer failed` (GitHub throttling). Each host now keeps a bare mirror per repository
+(`infra/workspace-host/repo-cache.mjs`) and a new workspace takes its branch from it.
+
+- Where: `/var/lib/workspace-host/repo-cache/r-<lowercased host and full name, anything but a-z0-9.- as _hex>.git`,
+  outside every workspace. Env: `WORKSPACE_HOST_REPO_CACHE=off` (kill switch), `WORKSPACE_HOST_REPO_CACHE_DIR`,
+  `WORKSPACE_HOST_REPO_CACHE_GIB` (total cap, default 20). The per-repository limit is 2 GiB (`REPO_CACHE.maxRepoBytes`):
+  a mirror that grows past it is deleted and the repository is not cached for an hour.
+- Access proof: the mirror is used only after the request's own token passes an authenticated
+  `git ls-remote <url> refs/heads/<ref>` (30 s timeout) that returns the branch. Failed, denied, timed out or empty
+  means no access: nothing is served and the existing direct clone runs (and fails as before). A pass is reused for 20 s
+  only for the same (repository, sha256 of token, branch); one ls-remote in flight per such key. A request without a token
+  never uses the cache.
+- Tip equal to the mirror's branch: hit, no GitHub request beyond the ls-remote. Tip moved or branch missing: one
+  `git fetch <url> +refs/heads/<ref>:refs/heads/<ref>` under a per-repository lock (concurrent creates wait, then hit).
+  First use of a repository: miss (populates the mirror, same GitHub cost as one clone, once).
+- Delivery: the mirror is `docker cp`'d into the workspace at `/tmp/ytimesy-mirror` (under the same lock, so it never
+  overlaps a fetch), the checkout script fetches the branch from it into `refs/remotes/origin/<ref>` and sets `origin`
+  to the plain URL as before, then the host removes the copy. If that local fetch fails the script runs `git fetch origin`
+  as before. `wipRef` still comes from origin; `refs/ytimesy/base`, upstream, bot identity and safe.directory are unchanged.
+  Difference: only the requested branch is fetched into `refs/remotes/origin` (other branches arrive on the agent's next `git fetch`).
+- Token: reaches git only as per-command `http.extraHeader` env. The mirror has no remote and no URL in its config;
+  tests scan every file and name in the cache and the logs for the token.
+- Eviction: after each use, if mirrors total over the cap, least recently used (`ytimesy-last-used` mtime) are deleted,
+  never one in use.
+- Failure: any error (no git on the host, ls-remote, fetch, disk, copy) falls back to the direct clone; the cache never fails a workspace.
+- Metrics: one JSON line per create, `message: "repo-cache"`, with `outcome` (`hit`, `refreshed`, `miss`, `fallback`),
+  `githubRequestsAvoided` (a direct clone counts as 2 requests; hit with a fresh proof avoids 2, hit with an ls-remote
+  avoids 1, refreshed and miss avoid 0) and running `totals` since the agent started.
+- Rollout: needs a new host bundle (`scripts/publish-workspace-host.ts`) and `git` on the host (added to `user-data.sh`;
+  without it every create falls back, so older hosts are safe).
