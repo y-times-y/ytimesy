@@ -31,6 +31,10 @@ const browseLoads = Number(flag("--browse-loads", "4"));
 const browseGap = Number(flag("--browse-gap", "15000"));
 /** --trace-requests: with --no-send, print which requests each load makes (path with ids collapsed), to find repeated calls. */
 const traceRequests = process.argv.includes("--trace-requests");
+/** --followups N: after the first reply, send N more messages in the same chat and time each reply. */
+const followups = Number(flag("--followups", "0"));
+/** How often the page text is read while waiting for a reply (the reply time is accurate to this). */
+const pollMs = Number(flag("--poll-ms", "1000"));
 /** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
 const modelPick = flag("--model", "");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
@@ -87,6 +91,8 @@ type Result = {
 	fromFirstKeyMs?: number;
 	enterAt?: string;
 	seenAt?: string;
+	/** --followups: the reply time of each follow-up message in the same chat. */
+	followUpMs?: (number | null)[];
 	note?: string;
 	/** --no-send: milliseconds from navigation to the composer being visible, per load (null: it did not appear). */
 	loadsMs?: (number | null)[];
@@ -233,12 +239,12 @@ async function one(chat: number): Promise<Result> {
 		await page.keyboard.press("Enter");
 		const deadline = t0 + waitMs;
 		while (Date.now() < deadline) {
-			await page.waitForTimeout(1000);
+			await page.waitForTimeout(pollMs);
 			const text = await page.locator("body").innerText();
 			const sent = text.indexOf(`exactly the word ${word}`);
 			// Only the assistant's reply is the word alone on a line (the title and the prompt are sentences).
-			if (text.split("\n").some((line) => line.trim() === word))
-				return {
+			if (text.split("\n").some((line) => line.trim() === word)) {
+				const first = {
 					chat,
 					ok: true,
 					replyMs: Date.now() - t0,
@@ -247,6 +253,53 @@ async function one(chat: number): Promise<Result> {
 					enterAt: new Date(t0).toISOString(),
 					seenAt: new Date().toISOString(),
 				};
+				if (followups <= 0) return first;
+				const followUpMs: (number | null)[] = [];
+				for (let k = 1; k <= followups; k++) {
+					await page.waitForTimeout(2500);
+					const next = `${word}f${k}`;
+					const box = page.getByLabel("Task description").first();
+					await box.click();
+					await box.pressSequentially(
+						`Reply with exactly the word ${next} and nothing else.`,
+						{ delay: 0 },
+					);
+					const sentAt = Date.now();
+					await page.keyboard.press("Enter");
+					let seen: number | null = null;
+					while (Date.now() < sentAt + waitMs) {
+						await page.waitForTimeout(pollMs);
+						const body = await page.locator("body").innerText();
+						if (body.split("\n").some((line) => line.trim() === next)) {
+							seen = Date.now() - sentAt;
+							break;
+						}
+					}
+					followUpMs.push(seen);
+					if (seen === null) {
+						const labels = await page
+							.locator('textarea, [contenteditable="true"], [role="textbox"]')
+							.evaluateAll((els) =>
+								els.map((e) => e.getAttribute("aria-label") ?? e.tagName),
+							)
+							.catch(() => []);
+						const tail = (
+							await page
+								.locator("body")
+								.innerText()
+								.catch(() => "")
+						)
+							.replace(/\s+/g, " ")
+							.slice(-260);
+						return {
+							...first,
+							followUpMs,
+							note: `follow-up ${k} got no reply; composers: ${JSON.stringify(labels)}; page tail: ${tail}`,
+						};
+					}
+				}
+				return { ...first, followUpMs };
+			}
 			// Only after this chat's own prompt is on the page: before that, the sidebar's
 			// older failed chats would count as this chat's failure.
 			if (
