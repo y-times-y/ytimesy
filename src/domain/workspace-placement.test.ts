@@ -269,7 +269,7 @@ describe("the EC2 daily budget is a setting", () => {
 	});
 });
 
-describe("capacity overflow (storage 70 percent, 150 machines)", () => {
+describe("capacity overflow (storage 70 percent, 120 machines)", () => {
 	it("overflows at 70 percent of the disk, not at 69", () => {
 		expect(placeWorkspace({ ...base, storageFraction: 0.69 })).toEqual({
 			provider: "freestyle",
@@ -281,11 +281,11 @@ describe("capacity overflow (storage 70 percent, 150 machines)", () => {
 		});
 	});
 
-	it("overflows at 150 machines in total, not at 149", () => {
-		expect(placeWorkspace({ ...base, totalMachines: 149 }).provider).toBe(
+	it("overflows at 120 machines in total, not at 119", () => {
+		expect(placeWorkspace({ ...base, totalMachines: 119 }).provider).toBe(
 			"freestyle",
 		);
-		expect(placeWorkspace({ ...base, totalMachines: 150 })).toEqual({
+		expect(placeWorkspace({ ...base, totalMachines: 120 })).toEqual({
 			provider: "ec2",
 			reason: "freestyle-machines",
 		});
