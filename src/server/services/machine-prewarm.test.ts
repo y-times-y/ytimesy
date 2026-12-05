@@ -63,6 +63,42 @@ it("never copies a machine for a Y project's Y² chat", async () => {
 	expect(mocks.claim).not.toHaveBeenCalled();
 });
 
+it("skips the Freestyle copy when placement would not choose Freestyle, and marks the receipt swept", async () => {
+	const provisionSession = vi.fn(async () => "vm-1");
+	const predict = vi.fn(async () => true);
+	expect(
+		await prewarmChatMachine(
+			{ provisionSession } as never,
+			input,
+			process.env,
+			predict,
+		),
+	).toBe("skipped");
+	expect(predict).toHaveBeenCalledWith("owner", "large");
+	expect(provisionSession).not.toHaveBeenCalled();
+	expect(mocks.finish).toHaveBeenCalledWith(chat.id, { swept: true });
+});
+
+it("copies as before when the prediction says no or fails", async () => {
+	for (const predict of [
+		async () => false,
+		async () => {
+			throw new Error("observation missing");
+		},
+	]) {
+		const provisionSession = vi.fn(async () => "vm-1");
+		expect(
+			await prewarmChatMachine(
+				{ provisionSession } as never,
+				input,
+				process.env,
+				predict,
+			),
+		).toBe("started");
+		expect(provisionSession).toHaveBeenCalledTimes(1);
+	}
+});
+
 it("copies an empty chat's machine by its slug and records the copy", async () => {
 	const provisionSession = vi.fn(async () => "vm-1");
 	expect(await prewarmChatMachine({ provisionSession } as never, input)).toBe(
