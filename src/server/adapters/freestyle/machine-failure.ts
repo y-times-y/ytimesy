@@ -302,6 +302,8 @@ export type MachineRateLimitHit = {
 	readonly retryAfterMs?: number;
 	/** Which provider limit answered, read from the error text (see rateLimitClass). */
 	readonly limit?: RateLimitClass;
+	/** The provider's own code and message (see rateLimitReason), so an unclassified hit still says what it was. */
+	readonly reason?: string;
 };
 
 export type RateLimitClass =
@@ -310,6 +312,25 @@ export type RateLimitClass =
 	| "compute-allowance"
 	| "provider-capacity"
 	| "unspecified";
+
+/**
+ * The provider's own code and message from a failure's detail, without the route or any ids:
+ * "FreestyleApiError 429 LIMIT_EXCEEDED /v5/vms: Account resource limit exceeded" reads
+ * "LIMIT_EXCEEDED: Account resource limit exceeded". Other text is its first 80 characters with long ids hidden.
+ * It labels interruption rows (2026-12-05: 1,296 hits were all "unspecified" with no way to tell the cause).
+ */
+export function rateLimitReason(detail: string): string {
+	const parsed =
+		/FreestyleApiError\s+\d{3}\s+([A-Z][A-Z0-9_]+)\s+\S+:\s*(.+)$/s.exec(
+			detail,
+		);
+	const text = parsed ? `${parsed[1]}: ${parsed[2]}` : detail;
+	return text
+		.replace(/\s+/g, " ")
+		.replace(/[0-9a-f-]{16,}/gi, "<id>")
+		.trim()
+		.slice(0, 100);
+}
 
 /**
  * Which Freestyle account limit a 429 LIMIT_EXCEEDED was (docs/limits.md 2a):
@@ -535,6 +556,7 @@ export async function resumableMachineStart<T>(
 						attempt: attempt + 1,
 						retryAfterMs: retryAfter,
 						limit,
+						reason: rateLimitReason(machineFailureDetail(error)),
 					});
 				} catch {
 					// Bookkeeping never blocks the start.

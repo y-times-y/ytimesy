@@ -56,7 +56,7 @@ export function reportMachineRateLimit(
 						? "machine.provider_capacity"
 						: "machine.rate_limited",
 				sessionId: hit.slug,
-				cause: `${hit.operation} attempt ${hit.attempt}${hit.limit ? ` (${hit.limit})` : ""}`,
+				cause: `${hit.operation} attempt ${hit.attempt}${hit.limit ? ` (${hit.limit}${hit.reason ? `: ${hit.reason}` : ""})` : ""}`,
 				recovered: true,
 				userVisible: false,
 			});
