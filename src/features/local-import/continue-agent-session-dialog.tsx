@@ -4,6 +4,11 @@ import { Dialog } from "radix-ui";
 import { useState } from "react";
 import type { AgentSessionRow } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import {
+	LOCAL_STORAGE_OFF_LINE,
+	LOCAL_STORAGE_OFF_WHY,
+	localFirstActive,
+} from "#/domain/local-first-active";
 import { AgentSessionList } from "./agent-session-list";
 import "./agent-session-list.css";
 
@@ -29,9 +34,10 @@ export function ContinueAgentSessionDialog({
 	readonly children?: React.ReactNode;
 }) {
 	const [query, setQuery] = useState("");
+	const active = localFirstActive(desktopBridge());
 	const sessions = useQuery({
 		queryKey: ["agent-sessions"],
-		enabled: open,
+		enabled: open && active,
 		staleTime: 20_000,
 		gcTime: 60_000,
 		retry: false,
@@ -68,7 +74,15 @@ export function ContinueAgentSessionDialog({
 							<X size={14} aria-hidden="true" />
 						</Dialog.Close>
 					</div>
-					{children ?? (
+					{!active ? (
+						<p
+							className="agent-session-dialog-status"
+							title={LOCAL_STORAGE_OFF_WHY}
+						>
+							{LOCAL_STORAGE_OFF_LINE}
+						</p>
+					) : (
+						children ?? (
 						<>
 							<input
 								className="agent-session-dialog-search"
@@ -96,6 +110,7 @@ export function ContinueAgentSessionDialog({
 								)}
 							</div>
 						</>
+						)
 					)}
 				</Dialog.Content>
 			</Dialog.Portal>

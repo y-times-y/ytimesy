@@ -73,6 +73,7 @@ import {
 	parseAgentSessionsRequest,
 } from "./agent-sessions.ts";
 import { discoverInWorker } from "./agent-sessions-run.ts";
+import { localFirstActive } from "./local-first-active.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
@@ -696,9 +697,13 @@ export async function startLocalChats(input: {
 				tool,
 			}),
 	});
-	handle(CHANNELS.localAgentSessions, (_event, value) =>
-		agentSessions.list(parseAgentSessionsRequest(value)),
-	);
+	handle(CHANNELS.localAgentSessions, (_event, value) => {
+		// Sessions are continued only with local storage on: their history is
+		// never written to the server.
+		if (!localFirstActive(env))
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.list(parseAgentSessionsRequest(value));
+	});
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;
