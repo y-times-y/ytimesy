@@ -214,6 +214,8 @@ export function IssueList({
 	);
 	const failed = lists.filter((list) => list.error);
 	const pending = lists.some((list) => list.isPending);
+	// Every read failed (GitHub not connected): no count and no New issue above the error.
+	const unreadable = failed.length > 0 && failed.length === lists.length;
 	const filters: { id: Filter; label: string }[] = [
 		{ id: "open", label: "Open" },
 		{ id: "closed", label: "Closed" },
@@ -232,21 +234,25 @@ export function IssueList({
 							onClick={() => onFilter(item.id)}
 						>
 							{item.label}
-							{filter === item.id && !pending ? <span>{total}</span> : null}
+							{filter === item.id && !pending && !unreadable ? (
+								<span>{total}</span>
+							) : null}
 						</button>
 					))}
 				</div>
 				<span className="pr-head-spacer" />
 				{toolbar}
-				<button
-					type="button"
-					className="pr-button"
-					data-variant="primary"
-					onClick={onNew}
-				>
-					<Plus size={14} aria-hidden="true" />
-					New issue
-				</button>
+				{unreadable ? null : (
+					<button
+						type="button"
+						className="pr-button"
+						data-variant="primary"
+						onClick={onNew}
+					>
+						<Plus size={14} aria-hidden="true" />
+						New issue
+					</button>
+				)}
 			</header>
 			<label className="gh-search">
 				<Search size={14} aria-hidden="true" />
