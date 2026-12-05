@@ -34,6 +34,15 @@ export const PLATFORM_LIMITS = {
 	/** Running vCPU and memory per user (a large machine weighs more than a small one). */
 	userRunningVcpuHard: 48,
 	userRunningMemoryGiBHard: 96,
+	/**
+	 * A new chat's prewarm copy stops earlier than placement overflows to EC2. The fleet count a prewarm reads is up
+	 * to a minute old and a burst fills Freestyle (0 to 40 running) inside one, so a copy made at "plenty of room"
+	 * was often for a chat that placement then sent to EC2 (2026-12-05: up to 68 orphan copies in one run, storage to
+	 * 99 percent). A skipped prewarm only costs a few seconds on a first tool call.
+	 */
+	prewarmSkipRunning: 16,
+	prewarmSkipMachines: 100,
+	prewarmSkipStorageFraction: 0.55,
 	/** Saved machines shared by all users (disk and slots, with room for templates). */
 	savedPool: 190,
 	/**
