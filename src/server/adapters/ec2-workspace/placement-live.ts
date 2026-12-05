@@ -39,6 +39,7 @@ type PlacementSettings = {
 	readonly YTIMESY_EC2_HOST_HOURLY_USD?: string;
 	readonly YTIMESY_EC2_SLOTS_PER_HOST?: string;
 	readonly YTIMESY_EC2_DAILY_BUDGET_USD?: string;
+	readonly YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD?: string;
 	readonly YTIMESY_USER_RUNNING_CEILING?: string;
 	readonly YTIMESY_EC2_FIRST?: string;
 	readonly YTIMESY_EC2_BUILDS?: string;
@@ -78,6 +79,19 @@ async function ec2SlotHoursToday() {
 		 and updated_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`,
 	);
 	return Number(result.rows[0]?.hours ?? 0);
+}
+
+/**
+ * Today's (UTC) metered Freestyle machine spend in dollars, every user: settled reservations at what they consumed,
+ * open ones (machines still running) at the amount held. Asked only when YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD is set.
+ */
+async function freestyleSpentTodayUsd() {
+	const result = await database().query<{ usd: number }>(
+		`/* freestyleSpentTodayUsd */ select coalesce(sum(coalesce(consumed_micro_usd, reserved_micro_usd)), 0)::float8 / 1e6 usd
+		 from infrastructure_usage_reservation
+		 where created_at >= date_trunc('day', now() at time zone 'utc') at time zone 'utc'`,
+	);
+	return Number(result.rows[0]?.usd ?? 0);
 }
 
 /** The user's own project's template name; only this user's workspace row for this project is read. */
@@ -141,10 +155,15 @@ export function ec2PlacementContext(env: PlacementSettings = process.env) {
 		storage: latestStorageObservation,
 		ec2RunningOfUser,
 		ec2SlotHoursToday,
+		freestyleSpentTodayUsd,
 		// The client caches health for 10 s: an answer at most that old.
 		ec2HostHealth: ec2.health,
 	};
+	const allowance = Number(env.YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD);
 	const settings = {
+		...(Number.isFinite(allowance) && allowance > 0
+			? { freestyleDailyAllowanceUsd: allowance }
+			: {}),
 		hostHourlyUsd: positiveNumber(
 			env.YTIMESY_EC2_HOST_HOURLY_USD,
 			DEFAULT_HOST_HOURLY_USD,
