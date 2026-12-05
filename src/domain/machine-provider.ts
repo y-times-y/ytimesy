@@ -49,7 +49,7 @@ export function ec2WorkspaceUsers(
  * ends in "*" (a family such as "ytimesy-load-*", the synthetic load users). A
  * bare "*" is not a prefix here: it means everyone only where a caller says so.
  */
-function userListed(users: ReadonlySet<string>, userId: string) {
+export function userListed(users: ReadonlySet<string>, userId: string) {
 	if (users.has(userId)) return true;
 	for (const entry of users)
 		if (
