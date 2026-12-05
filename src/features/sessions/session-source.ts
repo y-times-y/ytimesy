@@ -66,6 +66,23 @@ function liveSource() {
 	);
 	return webSource;
 }
+/**
+ * True for the view of a chat the server rendered open that lives on a
+ * computer, seen by a browser (the desktop reads its own store). The server's
+ * first render holds no content for it and nothing reads it again, so the page
+ * reads it once through `readSession`, which then takes the live road.
+ */
+export function needsLiveRead(view: {
+	agentSessionId?: string | null;
+	contentHome?: string;
+}) {
+	return (
+		view.contentHome === "device" &&
+		Boolean(view.agentSessionId) &&
+		!desktopBridge()?.chats
+	);
+}
+
 type ReadKind = "delta" | "session" | "older" | "detail";
 /**
  * One read: this computer's store (desktop), the live source (a browser, for a
