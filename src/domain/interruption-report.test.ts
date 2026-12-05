@@ -133,26 +133,65 @@ describe("canary watchdog", () => {
 			canaryWatchdogProblem({ configured: true, lastRunAt: ago(35), now }),
 		).toBeNull();
 	});
-	it("names a canary that has not run for 90 minutes, and one that lost its configuration", async () => {
+	it("names a configured canary that ran and then went silent for 90 minutes", async () => {
 		const { canaryWatchdogProblem } = await import("./interruption-report");
 		expect(
 			canaryWatchdogProblem({ configured: true, lastRunAt: ago(91), now }),
 		).toMatch(/90 minutes/);
-		expect(
-			canaryWatchdogProblem({ configured: false, lastRunAt: ago(40), now }),
-		).toMatch(/not configured/);
 	});
-	it("stays silent for a canary that was never set up", async () => {
+	it("stays silent for a canary that was never configured", async () => {
 		const { canaryWatchdogProblem } = await import("./interruption-report");
 		expect(
 			canaryWatchdogProblem({ configured: false, lastRunAt: null, now }),
 		).toBeNull();
+	});
+	it("stays silent for a canary configured but not run yet", async () => {
+		const { canaryWatchdogProblem } = await import("./interruption-report");
+		expect(
+			canaryWatchdogProblem({ configured: true, lastRunAt: null, now }),
+		).toBeNull();
+	});
+	it("stays silent once the canary is switched off, even right after it ran", async () => {
+		const { canaryWatchdogProblem } = await import("./interruption-report");
+		for (const minutes of [40, 24 * 60, 5 * 24 * 60])
+			expect(
+				canaryWatchdogProblem({
+					configured: false,
+					lastRunAt: ago(minutes),
+					now,
+				}),
+			).toBeNull();
+	});
+	it("counts silence from when the canary was configured again, not from its old runs", async () => {
+		const { canaryWatchdogProblem } = await import("./interruption-report");
+		// Last ran 3 days ago, switched back on 10 minutes ago: not silent yet.
 		expect(
 			canaryWatchdogProblem({
-				configured: false,
-				lastRunAt: ago(24 * 60),
+				configured: true,
+				lastRunAt: ago(3 * 24 * 60),
+				configuredSince: ago(10),
 				now,
 			}),
 		).toBeNull();
+		// Switched on 2 hours ago and still no run: stale.
+		expect(
+			canaryWatchdogProblem({
+				configured: true,
+				lastRunAt: ago(3 * 24 * 60),
+				configuredSince: ago(120),
+				now,
+			}),
+		).toMatch(/90 minutes/);
+	});
+	it("leaves the digest's canary line out when the canary did not run", async () => {
+		const { interruptionDigestText } = await import("./interruption-report");
+		const off = interruptionDigestText([], "2026-11-25", {
+			runs: 0,
+			failures: 0,
+		});
+		expect(off).not.toMatch(/Canary/);
+		expect(
+			interruptionDigestText([], "2026-11-25", { runs: 48, failures: 1 }),
+		).toMatch(/Canary: 48 runs, 1 failed/);
 	});
 });

@@ -119,6 +119,8 @@ export type CanaryConfig = {
 	readonly userId: string;
 	readonly projectId: string;
 	readonly modelId: string;
+	/** When the operator's row was last written (the environment has no such time). */
+	readonly since?: Date;
 };
 
 export function canaryConfig(
@@ -211,11 +213,14 @@ export async function watchCanary(
 	deps: {
 		lastRunAt?: typeof canaryLastRunAt;
 		alert?: typeof alertOwner;
+		/** When the canary was configured, if known (CanaryConfig.since). */
+		configuredSince?: Date | null;
 	} = {},
 ) {
 	try {
 		const problem = canaryWatchdogProblem({
 			configured,
+			configuredSince: deps.configuredSince,
 			lastRunAt: await (deps.lastRunAt ?? canaryLastRunAt)(),
 			now,
 		});
@@ -281,7 +286,9 @@ export async function runInterruptionMonitoring(
 				message: error instanceof Error ? error.message.slice(0, 200) : "",
 			}),
 		);
-	await (deps.watch ?? watchCanary)(now, canary !== null);
+	await (deps.watch ?? watchCanary)(now, canary !== null, {
+		configuredSince: canary?.config.since,
+	});
 	if (canary)
 		await (deps.step ?? runCanaryStep)(now, canary).catch((error: unknown) =>
 			console.warn("Canary step failed.", {
