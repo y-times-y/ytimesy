@@ -136,6 +136,8 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 	const pending = new Map<string, Pending[]>();
 	/** The last page read of each chat (this page's memory only), shown while a sent message waits for an off computer. */
 	const lastPage = new Map<string, Extract<LocalChatPage, { local: true }>>();
+	/** Chats whose last successful read said a turn runs (a failed read forgets it: no polling an unreachable computer). */
+	const running = new Set<string>();
 
 	async function read(
 		chatId: string,
@@ -199,6 +201,7 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 					...(input.beforeId ? { beforeId: input.beforeId } : {}),
 				})) as PageData | undefined;
 			} catch (error) {
+				running.delete(input.chatId);
 				// A computer that went off after a send: the page as it was, with the
 				// message shown waiting. Anything else is the caller's to handle.
 				const shown = lastPage.get(input.chatId);
@@ -231,6 +234,8 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 				fields,
 			};
 			if (!input.beforeId) {
+				if (page.turnStatus === "running") running.add(input.chatId);
+				else running.delete(input.chatId);
 				settle(
 					input.chatId,
 					new Set(page.items.map((item) => String(item.id))),
@@ -340,6 +345,18 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			known.set(chatId, { fields });
 		},
 		has: (chatId: string) => known.has(chatId),
+		/**
+		 * Something is happening on the computer that this page should keep reading:
+		 * a message it sent has not reached the computer's copy of the chat yet (for
+		 * at most the time the server keeps it), or the computer's last page said a
+		 * turn runs. False when idle: the page then reads only when told or shown.
+		 */
+		busy(chatId: string) {
+			const waiting = pending.get(chatId);
+			if (waiting?.some((entry) => now() - entry.at < SEALED_MESSAGE_TTL_MS))
+				return true;
+			return running.has(chatId);
+		},
 	};
 }
 
@@ -371,5 +388,5 @@ export function createWebLiveSource(input: {
 /** What the page uses: the source, with `note` (the page learned the chat lives on a computer). */
 export function createWebLive(server: ServerReads) {
 	const { source, live } = createWebLiveSource({ server });
-	return Object.assign(source, { note: live.note });
+	return Object.assign(source, { note: live.note, busy: live.busy });
 }

@@ -1,4 +1,5 @@
 import { localFirstEnabledFor } from "../../../domain/turn-executor";
+import { hubTopic, userHubEnabledFor } from "../../../domain/user-hub";
 import { withDatabaseScope } from "../../adapters/database-scope";
 import { ackInbox, listInbox } from "../../adapters/local-chat-inbox";
 import {
@@ -6,6 +7,7 @@ import {
 	markDeviceOffline,
 	touchLocalDevice,
 } from "../../adapters/local-devices";
+import { noteHubSignals } from "../../adapters/user-hub-store";
 import type { EdgeExecutorEnvironment } from "../environment";
 import { turnBoxEdgeConfig } from "../turn-box-routes";
 import { DeviceHubObject, type DeviceHubOps } from "./device-hub-object";
@@ -36,6 +38,11 @@ function databaseHubOps(env: EdgeExecutorEnvironment): DeviceHubOps {
 			),
 		offline: (userId, deviceId) =>
 			scope(() => markDeviceOffline(userId, deviceId)),
+		changed: async (userId, chatId) => {
+			if (!userHubEnabledFor(process.env.YTIMESY_USER_HUB_USERS, userId))
+				return;
+			await scope(() => noteHubSignals(userId, [hubTopic.local(chatId)]));
+		},
 	};
 }
 

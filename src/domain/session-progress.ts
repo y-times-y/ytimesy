@@ -121,6 +121,8 @@ export const LIVE_STREAM_RECONCILE_MS = 5 * 60_000;
  * an idle chat has no stream or poll that would show it.
  */
 export const HELD_DELIVERY_POLL_MS = 1_500;
+/** How often a chat on a computer is read live while something is happening there (see sessionReadInterval). */
+export const LIVE_COMPUTER_POLL_MS = 1_500;
 /**
  * How long the open chat looks for that turn. The minute's sweep sends a
  * held message whose release was lost, so this covers a couple of sweeps.
@@ -139,7 +141,14 @@ export function sessionReadInterval(input: {
 	readonly pollMs: number;
 	/** The environment is ready and the chat's held message has not shown as sent yet. */
 	readonly awaitingHeldDelivery?: boolean;
+	/**
+	 * A chat on a computer, read live from a browser, with a message waiting for
+	 * the computer or a turn running there: no server stream carries its
+	 * progress, so it is read this often until it is idle.
+	 */
+	readonly liveBusy?: boolean;
 }): number | false {
+	if (input.liveBusy) return LIVE_COMPUTER_POLL_MS;
 	if (!input.polling)
 		return input.awaitingHeldDelivery ? HELD_DELIVERY_POLL_MS : false;
 	return input.streamOpen ? LIVE_STREAM_RECONCILE_MS : input.pollMs;

@@ -46,6 +46,9 @@ export class TestHub extends DeviceHubObject<Env> {
 			offline: async (userId, deviceId) => {
 				await call(env, "offline", { userId, deviceId });
 			},
+			changed: async (userId, chatId) => {
+				await call(env, "changed", { userId, chatId });
+			},
 		};
 	}
 }

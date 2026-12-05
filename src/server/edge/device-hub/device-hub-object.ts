@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
 	type DeviceToHub,
 	deviceToHub,
+	HUB_CHANGED_MIN_GAP_MS,
 	HUB_CLOSE,
 	HUB_CREDIT_WINDOW,
 	HUB_FIRST_BYTE_MS,
@@ -57,6 +58,8 @@ export type DeviceHubOps = {
 	): Promise<boolean>;
 	/** The computer is gone (no socket for the grace period). */
 	offline(userId: string, deviceId: string): Promise<void>;
+	/** A chat on this computer changed: the user's open pages are told (no content, the chat id only). */
+	changed?(userId: string, chatId: string): Promise<void>;
 };
 
 /** How long a closed socket may stay closed before the database says offline. */
@@ -231,6 +234,7 @@ export abstract class DeviceHubObject<
 		if (!attached) return this.drop(socket, HUB_CLOSE.badFrame, "no identity");
 		if (frame.t === "hello" || frame.t === "presence")
 			return this.presence(socket, attached, frame);
+		if (frame.t === "changed") return this.changed(attached, frame.chatId);
 		const pending = this.pending.get(frame.reqId);
 		// A frame for a request this connection does not own (or one already
 		// finished) is ignored, never trusted.
@@ -245,6 +249,21 @@ export abstract class DeviceHubObject<
 		try {
 			socket.close(code, reason);
 		} catch {}
+	}
+
+	/** A computer's "chat changed" notice, passed on at most once per chat per gap; never a read of the database. */
+	private readonly noticed = new Map<string, number>();
+	private async changed(attached: Attachment, chatId: string) {
+		const now = this.now();
+		const last = this.noticed.get(chatId) ?? 0;
+		if (now - last < HUB_CHANGED_MIN_GAP_MS) return;
+		if (this.noticed.size > 200) this.noticed.clear();
+		this.noticed.set(chatId, now);
+		try {
+			await this.ops().changed?.(attached.userId, chatId);
+		} catch {
+			// A notice lost: the page's own short poll covers a running chat.
+		}
 	}
 
 	private async presence(
@@ -265,22 +284,29 @@ export abstract class DeviceHubObject<
 			(caps !== "" && caps !== written?.caps) ||
 			(key !== "" && key !== written?.key);
 		const due = !written || now - written.at >= this.timing.presenceWriteMs;
+		const offering = {
+			running: frame.running,
+			...(frame.t === "hello" && frame.name ? { name: frame.name } : {}),
+			...(frame.t === "hello" && frame.platform
+				? { platform: frame.platform }
+				: {}),
+			...(frame.t === "hello" && frame.version
+				? { version: frame.version }
+				: {}),
+			...(frame.capabilities ? { capabilities: frame.capabilities } : {}),
+			...(frame.publicKey ? { publicKey: frame.publicKey } : {}),
+		};
+		// Kept so a late "offline" write that lost a race with a newer connection can be repaired.
+		this.ctx.storage.kv.put("offering", offering);
 		if (!changed && !due) return;
 		this.stats.dbPresent++;
 		let active = false;
 		try {
-			active = await this.ops().present(attached.userId, attached.deviceId, {
-				running: frame.running,
-				...(frame.t === "hello" && frame.name ? { name: frame.name } : {}),
-				...(frame.t === "hello" && frame.platform
-					? { platform: frame.platform }
-					: {}),
-				...(frame.t === "hello" && frame.version
-					? { version: frame.version }
-					: {}),
-				...(frame.capabilities ? { capabilities: frame.capabilities } : {}),
-				...(frame.publicKey ? { publicKey: frame.publicKey } : {}),
-			});
+			active = await this.ops().present(
+				attached.userId,
+				attached.deviceId,
+				offering,
+			);
 		} catch {
 			// The database is unreachable: keep the socket (pushes still work) and
 			// try the write again at the next presence.
@@ -338,11 +364,37 @@ export abstract class DeviceHubObject<
 		try {
 			await this.ops().offline(identity.u, identity.d);
 			this.ctx.storage.kv.put("dbOnline", false);
+			// The computer came back while this write was on its way (its hello saw
+			// "online" and wrote nothing): the stale write must not stand. Say online again.
+			if (this.current()) await this.repairPresence(identity);
 		} catch {
 			await this.ctx.storage.setAlarm(
 				this.now() + this.timing.offlineGraceMs * 2,
 			);
 		}
+	}
+
+	private async repairPresence(identity: { u: string; d: string }) {
+		const offering =
+			this.ctx.storage.kv.get<Parameters<DeviceHubOps["present"]>[2]>(
+				"offering",
+			);
+		if (!offering) return;
+		this.stats.dbPresent++;
+		const active = await this.ops().present(identity.u, identity.d, offering);
+		if (!active) {
+			for (const socket of this.sockets())
+				this.drop(socket, HUB_CLOSE.revoked, "revoked");
+			return;
+		}
+		this.ctx.storage.kv.put("dbOnline", true);
+		const written = this.ctx.storage.kv.get<Written>("written");
+		this.ctx.storage.kv.put("written", {
+			at: this.now(),
+			caps: written?.caps ?? "",
+			key: written?.key ?? "",
+			name: written?.name ?? "",
+		} satisfies Written);
 	}
 
 	// ---- push ---------------------------------------------------------------------------------

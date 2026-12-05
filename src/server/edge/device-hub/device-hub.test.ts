@@ -555,3 +555,90 @@ describe("a live read", () => {
 		expect(CHAT).toBeTruthy();
 	}, 40_000);
 });
+
+describe("the chat-changed notice", () => {
+	it("passes a computer's notice on once per chat per gap, with the chat id only, and keeps the socket", async () => {
+		await reset();
+		harness.state.changed.length = 0;
+		const d = await device();
+		d.hello();
+		await d.waitFor(() => harness.state.presence.length === 1);
+		d.send({ t: "changed", chatId: CHAT, n: 1 });
+		d.send({ t: "changed", chatId: CHAT, n: 2 });
+		d.send({ t: "changed", chatId: other.replace(/3/g, "4"), n: 1 });
+		await d.waitFor(() => harness.state.changed.length >= 2);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(harness.state.changed).toEqual([
+			{ userId: USER, chatId: CHAT },
+			{ userId: USER, chatId: other.replace(/3/g, "4") },
+		]);
+		// A bad notice (not a chat id) is a bad frame, never trusted.
+		d.send({ t: "changed", chatId: "not-a-chat", n: 1 });
+		expect((await d.waitForClose()).code).toBe(4010);
+	});
+});
+
+describe("a stale close never clears a newer connection", () => {
+	it("a computer that came back while the offline write was in flight is written online again, last", async () => {
+		const log: string[] = [];
+		let offlineStarted = false;
+		const slow = await startHubHarness({
+			fast: true,
+			ops: async (op) => {
+				if (op === "present") log.push("present");
+				if (op === "offline") {
+					offlineStarted = true;
+					log.push("offline-start");
+					await new Promise((resolve) => setTimeout(resolve, 900));
+					log.push("offline-done");
+				}
+				return undefined;
+			},
+		});
+		try {
+			const first = await slow.connectDevice();
+			first.hello();
+			await first.waitFor(() => log.includes("present"));
+			first.vanish();
+			// The grace period passes and the offline write starts (and is slow).
+			await first.waitFor(() => offlineStarted, 4_000);
+			const second = await slow.connectDevice();
+			second.hello();
+			await second.waitFor(() => log.includes("offline-done"), 4_000);
+			await new Promise((resolve) => setTimeout(resolve, 600));
+			// Whatever order the writes landed in, the database's last word is online.
+			const last = log.filter((entry) => entry !== "offline-start").at(-1);
+			expect(last).toBe("present");
+			expect((await slow.hubState()).dbOnline).toBe(true);
+			expect((await slow.hubState()).online).toBe(true);
+			second.close();
+		} finally {
+			await slow.dispose();
+		}
+	}, 60_000);
+
+	it("a replaced socket's late close does not start an offline write", async () => {
+		const log: string[] = [];
+		const quick = await startHubHarness({
+			fast: true,
+			ops: async (op) => {
+				log.push(op);
+				return undefined;
+			},
+		});
+		try {
+			const first = await quick.connectDevice();
+			first.hello();
+			await first.waitFor(() => log.includes("present"));
+			const second = await quick.connectDevice();
+			second.hello();
+			expect((await first.waitForClose()).code).toBe(4000);
+			await new Promise((resolve) => setTimeout(resolve, 1_200));
+			expect(log.includes("offline")).toBe(false);
+			expect((await quick.hubState()).dbOnline).toBe(true);
+			second.close();
+		} finally {
+			await quick.dispose();
+		}
+	}, 60_000);
+});

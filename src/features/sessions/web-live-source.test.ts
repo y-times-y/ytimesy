@@ -214,6 +214,26 @@ describe("sending to a computer's chat", () => {
 		});
 	});
 
+	it("is busy while a sent message waits or the computer's turn runs, and idle (no polling) otherwise", async () => {
+		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
+		expect(w.live.busy(CHAT)).toBe(false);
+		await w.source.session({ sessionId: CHAT });
+		expect(w.live.busy(CHAT)).toBe(false);
+		await send(w);
+		// The message waits for the computer.
+		expect(w.live.busy(CHAT)).toBe(true);
+		// The computer took it and its turn runs.
+		w.computer.items.push(user("msg-0001", "hello"));
+		w.computer.state = "running";
+		await w.source.session({ sessionId: CHAT });
+		expect(w.live.busy(CHAT)).toBe(true);
+		// The answer is in and the turn is over: nothing left to watch.
+		w.computer.items.push(agent("a2", "reply", 3));
+		w.computer.state = "idle";
+		await w.source.session({ sessionId: CHAT });
+		expect(w.live.busy(CHAT)).toBe(false);
+	});
+
 	it("keeps the order of several sends and drops each once the computer's copy holds it", async () => {
 		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
 		await w.source.session({ sessionId: CHAT });
