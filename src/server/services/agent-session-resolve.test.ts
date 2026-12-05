@@ -352,6 +352,70 @@ it("falls back to EC2 when Freestyle refuses the create at its running cap", asy
 	);
 });
 
+it("on an account-full refusal, runs an eviction pass and retries the create on Freestyle once before overflowing to EC2", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	const provisionSession = vi
+		.fn()
+		.mockRejectedValueOnce(capRefusal())
+		.mockResolvedValueOnce("vm-after-eviction");
+	const placeNewMachine = vi.fn(async () => null);
+	const evictForRoom = vi.fn(async () => 12);
+	const bound = await bindAgentSessionMachine(
+		{
+			provisionSession,
+			exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+			writeTextFile: async () => {},
+		} as never,
+		{
+			userId: "owner",
+			projectId: "project",
+			harness: "api",
+			sessionId: "chat",
+			placeNewMachine,
+			evictForRoom,
+		},
+	);
+	expect(evictForRoom).toHaveBeenCalledOnce();
+	expect(provisionSession).toHaveBeenCalledTimes(2);
+	expect(bound.providerRef).toBe("vm-after-eviction");
+	expect(placeNewMachine).toHaveBeenCalledTimes(1);
+});
+
+it("overflows to EC2 as before when the eviction pass freed nothing, or failed", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	for (const evictForRoom of [
+		vi.fn(async () => 0),
+		vi.fn(async () => {
+			throw new Error("db down");
+		}),
+	]) {
+		const provisionSession = vi.fn(async (..._args: unknown[]) => {
+			throw capRefusal();
+		});
+		const placeNewMachine = vi
+			.fn()
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({ providerRef: "ytimesy-ag-ec2" });
+		const bound = await bindAgentSessionMachine(
+			{
+				provisionSession,
+				exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+				writeTextFile: async () => {},
+			} as never,
+			{
+				userId: "owner",
+				projectId: "project",
+				harness: "api",
+				sessionId: "chat",
+				placeNewMachine,
+				evictForRoom,
+			},
+		);
+		expect(bound.providerRef).toBe("ytimesy-ag-ec2");
+		expect(provisionSession).toHaveBeenCalledOnce();
+	}
+});
+
 it("surfaces the refusal when EC2 cannot take the chat either", async () => {
 	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
 	const placeNewMachine = vi.fn(async () => null);

@@ -100,8 +100,8 @@ across users.
 - **Cold (saved):** a thread nobody is using has no machine. Its state is its
   git branch, plus a hidden work-in-progress ref for uncommitted files, plus
   the project template. It reopens on either provider. Freestyle keeps only
-  recently used machines (least recently used first out, under 2,400 GB and
-  150 machines), so the user never sees the 200 or 3,125 GB caps. Reopening an
+  recently used machines (least recently used first out, from 70 percent of
+  the disk or 140 machines down to 60 percent and 120; docs/workspace-retention.md), so the user never sees the 200 or 3,125 GB caps. Reopening an
   old thread takes about 20-60 s, shown as "Restoring workspace…".
 
 ### The machine-provider interface

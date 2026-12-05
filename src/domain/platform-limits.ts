@@ -48,16 +48,33 @@ export const PLATFORM_LIMITS = {
 	 */
 	pauseAtTurnEnd: true,
 	/**
-	 * Least recently used eviction (storage retention): at this share of the
-	 * disk, or at the saved pool, the oldest paused, checkpointed chat machines
-	 * go until under the lower share and this many under the saved pool.
-	 * Between the alert at 90% and the 95% refusal, so users rarely see it.
+	 * Least recently used eviction (storage retention). The account's hard caps
+	 * never reset: 200 machines in all and 3,125 GiB of disk. A burst (10 users
+	 * x 57 chats in 2.5 minutes, 2026-12-05) made about 130 machines of 16 GiB
+	 * and took storage from 20 to 75 percent in two minutes, and 100 power users
+	 * make about 2,000 chats a day. Eviction therefore starts early, so the
+	 * burst lands on free room, and clears a lot per pass. The oldest paused,
+	 * checkpointed chat machines go until under the lower share and the lower
+	 * count. Stays under the 90 percent alert and the 95 percent refusal, so
+	 * users rarely see it, and far under the 200 machine cap (savedPool 190).
 	 */
-	lruEvictAtStorageFraction: 0.9,
-	lruEvictToStorageFraction: 0.85,
-	lruEvictSavedMargin: 10,
-	/** Machines one eviction run wakes to checkpoint (as many as a checkpoint tick starts). */
-	lruEvictCapturesPerRun: 2,
+	lruEvictAtStorageFraction: 0.7,
+	lruEvictToStorageFraction: 0.6,
+	/** Saved machines that start eviction (140 x 16 GiB is 72 percent of the disk, the same point), and the count it clears down to. */
+	lruEvictAtSavedMachines: 140,
+	lruEvictToSavedMachines: 120,
+	/**
+	 * Machines one eviction run wakes to checkpoint: about 10 a pass, 5 minutes
+	 * apart, is about 2,900 a day, above the 2,000 chats a day of 100 power
+	 * users. (Each capture holds a machine awake; waves of 3 at a time.)
+	 */
+	lruEvictCapturesPerRun: 10,
+	/**
+	 * Machines one run deletes, so a pass stays short and one provider outage
+	 * or bad candidate list cannot empty the fleet. The delete-only pass runs
+	 * every minute, so this is 40 a minute at most.
+	 */
+	lruEvictDeletesPerRun: 40,
 	/**
 	 * When the provider refuses a start at its running cap, pause at most this
 	 * many running chat machines with no turn (the thinking pause's guards

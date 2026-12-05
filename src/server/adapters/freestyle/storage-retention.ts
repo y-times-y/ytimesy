@@ -1,4 +1,5 @@
-import type { Freestyle } from "freestyle";
+import { Effect } from "effect";
+import { Freestyle } from "freestyle";
 import type { OwnerAlert } from "#/domain/owner-alerts";
 import {
 	machinesOverSavedCap,
@@ -18,6 +19,9 @@ import {
 import { NOT_CANARY_CHAT } from "../canary-chat";
 import { database } from "../database";
 import { alertOwner } from "../owner-alerts";
+import { readFreestyleApiKey } from "./api-key";
+import { boundedFreestyleFetch } from "./bounded-fetch";
+import { makeRoomAtMostEvery } from "./machine-failure";
 
 const HOUR_MS = 3_600_000;
 
@@ -158,6 +162,56 @@ export async function sweepStorage(deps: SweepDeps) {
 	return result;
 }
 
+/**
+ * The minute pass: only the cheap trigger check and the deletes of machines
+ * whose every chat already has a checkpoint taken on that machine. It never
+ * captures (a capture wakes a machine; that stays on the 5-minute pass), and
+ * it asks the database only once storage or the saved count passes the
+ * threshold. Never throws.
+ */
+export async function sweepEvictionDeleteOnly(
+	deps: Pick<
+		SweepDeps,
+		| "quotaGiB"
+		| "listVms"
+		| "snapshotCount"
+		| "evictionCandidates"
+		| "destroyVm"
+	>,
+) {
+	let deleted = 0;
+	try {
+		const vms = await deps.listVms();
+		const fleet = {
+			vms,
+			snapshotCount: await deps.snapshotCount(),
+			quotaGiB: deps.quotaGiB,
+		};
+		if (!deps.evictionCandidates || !needsLeastRecentlyUsedEviction(fleet))
+			return { deleted };
+		const plan = leastRecentlyUsedEviction({
+			...fleet,
+			candidates: await deps.evictionCandidates(),
+			deleteOnly: true,
+		});
+		for (const id of plan.evict) {
+			// The provider's own state must agree: never a running machine.
+			if (vms.find((vm) => vm.id === id)?.state !== "paused") continue;
+			try {
+				await deps.destroyVm(id);
+				deleted += 1;
+			} catch {
+				console.warn(
+					"Storage eviction could not delete a machine; retried next run.",
+				);
+			}
+		}
+	} catch {
+		console.warn("Storage eviction (delete-only) failed.");
+	}
+	return { deleted };
+}
+
 /** SQL over agent_session `s`: no running or queued turn. */
 const CHAT_SETTLED =
 	"s.turn_status not in ('running','queued') and s.status not in ('running','queued')";
@@ -296,12 +350,8 @@ export function storageQuotaGiB(
 	return value > 0 ? value : FREESTYLE_STORAGE_QUOTA_GIB;
 }
 
-export async function runStorageRetention(
-	client: Freestyle,
-	captureCheckpoints?: SweepDeps["captureCheckpoints"],
-) {
-	return sweepStorage({
-		now: new Date(),
+function freestyleFleetReads(client: Freestyle) {
+	return {
 		quotaGiB: storageQuotaGiB(),
 		listVms: async () => {
 			const vms: SweepVm[] = [];
@@ -315,17 +365,56 @@ export async function runStorageRetention(
 		},
 		snapshotCount: async () =>
 			(await client.vms.snapshots.list({ limit: 1 })).totalCount,
+		destroyVm: (id: string) =>
+			client.vms
+				.ref(id)
+				.delete()
+				.then(() => undefined),
+	};
+}
+
+/** The minute pass and the at-capacity pass (see sweepEvictionDeleteOnly). */
+export function runStorageEvictionDeleteOnly(client: Freestyle) {
+	return sweepEvictionDeleteOnly({
+		...freestyleFleetReads(client),
+		evictionCandidates: leastRecentlyUsedEvictionCandidates,
+	});
+}
+
+export async function runStorageRetention(
+	client: Freestyle,
+	captureCheckpoints?: SweepDeps["captureCheckpoints"],
+) {
+	return sweepStorage({
+		now: new Date(),
+		...freestyleFleetReads(client),
 		idleChatMachines: () => idleChatMachineIds(),
 		staleBuildMachines: staleBuildMachineIds,
 		overSavedCapMachines: overSavedCapMachineIds,
 		evictionCandidates: leastRecentlyUsedEvictionCandidates,
 		captureCheckpoints,
-		destroyVm: (id) =>
-			client.vms
-				.ref(id)
-				.delete()
-				.then(() => undefined),
 		markBuildReleased: markBuildMachineReleased,
 		alert: (alert) => alertOwner(alert),
+	});
+}
+
+const evictionForRoomAtMostEvery = makeRoomAtMostEvery(
+	PLATFORM_LIMITS.makeRoomIntervalSeconds * 1_000,
+);
+
+/**
+ * An immediate delete-only eviction pass for a create Freestyle refused as
+ * account full (the refusal cannot tell the running, total-machine and disk
+ * caps apart). At most one per isolate per makeRoomIntervalSeconds, the same
+ * gate as make-room; resolves to how many machines it deleted (0 when the
+ * gate is closed or storage and the saved count are under the thresholds).
+ */
+export function evictFreestyleForRoom(): Promise<number> {
+	return evictionForRoomAtMostEvery(async () => {
+		const client = new Freestyle({
+			apiKey: Effect.runSync(readFreestyleApiKey()),
+			fetch: boundedFreestyleFetch(),
+		});
+		return (await runStorageEvictionDeleteOnly(client)).deleted;
 	});
 }

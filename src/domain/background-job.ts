@@ -162,7 +162,10 @@ export function interruptedJobDecision(
 /**
  * Maintenance that runs on every minute tick. "fleet-count" refreshes only
  * the running-machine count placement reads (3 light Freestyle lists, one
- * small database write); the heavy "infrastructure" job stays on 5 minutes.
+ * small database write) and then the delete-only storage eviction (a cheap
+ * threshold check, deletes only machines already checkpointed); the heavy
+ * "infrastructure" job, which also wakes machines to capture checkpoints,
+ * stays on 5 minutes.
  */
 export const EVERY_MINUTE_MAINTENANCE = [
 	"reconcile",
