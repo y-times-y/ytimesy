@@ -55,6 +55,15 @@ describe("turnMayHaveChangedWorkspace", () => {
 		).toBe(false);
 	});
 
+	it("is false for tool discovery (search_tools), which touches no machine", () => {
+		expect(
+			turnMayHaveChangedWorkspace(
+				[user, toolCall("turn:a", "search_tools"), answer],
+				"turn",
+			),
+		).toBe(false);
+	});
+
 	it("is true for any other tool call, command, file change or MCP call of this turn", () => {
 		for (const item of [
 			toolCall("turn:step-1:a", "bash"),

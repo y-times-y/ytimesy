@@ -1,8 +1,4 @@
 import { createHash } from "node:crypto";
-import {
-	recallBudgetMs,
-	withRecallBudget,
-} from "../services/memory-recall-budget";
 import type { ModelMessage, ToolSet } from "ai";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
@@ -204,6 +200,7 @@ import {
 	builderToolSurface,
 	leanSurfaceToolNames,
 } from "../services/builder-shell-surface";
+import { canaryTextOnlyTurn } from "../services/canary-text-only";
 import { canvasTools } from "../services/canvas-tool";
 import { checkerPairGate } from "../services/checker-pair-gate";
 import {
@@ -273,6 +270,10 @@ import {
 import { turnOAuthProvider } from "../services/mcp-oauth";
 import { mcpToolSurface } from "../services/mcp-tool-surface";
 import { connectMcpTools } from "../services/mcp-tools";
+import {
+	recallBudgetMs,
+	withRecallBudget,
+} from "../services/memory-recall-budget";
 import {
 	materializeMessageAttachments,
 	sessionAttachments,
@@ -1307,6 +1308,10 @@ async function runApiTurnAttempt(
 			!owner.parentSessionId &&
 			!!projectY?.ySquaredId &&
 			owner.id === projectY.ySquaredId;
+		// The synthetic canary's chat with YTIMESY_CANARY_TEXT_ONLY=on: text
+		// only, no tools. Like Y², it never prepares or wakes a machine.
+		const canaryTextOnly = await canaryTextOnlyTurn(owner, process.env);
+		const noWorkspace = ySquared || canaryTextOnly;
 		if (owner.agentRole && !sideConversation) subagentSession = owner;
 		// Builder subagents (harness variant subagents=on): the agent tools
 		// and per-level budgets. Children carry the role.
@@ -1333,7 +1338,7 @@ async function runApiTurnAttempt(
 		// the connection and the provider), so the memory read overlaps them.
 		// The root chat is the builder itself; writer subagents build too.
 		// Y² reads only the database (y-squared-tools.ts): no checkout to write.
-		const writable = writesOwnCheckout(owner) && !sideReadOnly && !ySquared;
+		const writable = writesOwnCheckout(owner) && !sideReadOnly && !noWorkspace;
 		// Cross-chat memory (Agent Memory Repo) for the root builder, never
 		// benchmarks. Loaded alongside the rest of the setup; never fails a turn.
 		memoryLoading =
@@ -1550,7 +1555,7 @@ async function runApiTurnAttempt(
 		if (earlyIneligible) timing?.early(false, earlyIneligible);
 		// Y² has no machine: a path that still asks for one fails instead of
 		// copying or waking a VM.
-		const prepareWorkspace = ySquared
+		const prepareWorkspace = noWorkspace
 			? refusedApiTurnWorkspace(Y_SQUARED_NO_WORKSPACE)
 			: deferredApiTurnWorkspace(
 					turnMachines,
@@ -1912,7 +1917,7 @@ async function runApiTurnAttempt(
 			// Builders get repository instructions as messages, like AGENTS.md in Codex.
 			instructionMessages: {
 				turnStart: () =>
-					!ySquared &&
+					!noWorkspace &&
 					(step
 						? step.index === 1
 							? !earlyPromptCheck
@@ -2005,7 +2010,7 @@ async function runApiTurnAttempt(
 		const promptSubmitKnown =
 			firstStep && reportedDirectory ? hooks.promptSubmitConfigured() : null;
 		const leanWorkingDirectory =
-			surface.lean && !ySquared
+			surface.lean && !noWorkspace
 				? (reportedDirectory ??
 					(await turnMemo(
 						leanDirectoryKey,
@@ -2035,11 +2040,11 @@ async function runApiTurnAttempt(
 		// rotates their record.
 		const connecting = timed("turn:mcp", async () =>
 			// On a box the edge lists and calls them (no credential on the box).
-			ports.mcpTools && !ySquared
+			ports.mcpTools && !noWorkspace
 				? ports.mcpTools(abort.signal)
 				: connectMcpTools(
 						await Promise.all(
-							(ySquared
+							(noWorkspace
 								? []
 								: await turnMemo(
 										`${turn.id}:mcp-servers`,
@@ -2195,7 +2200,7 @@ async function runApiTurnAttempt(
 			(variant.codeMode !== "off" || claudeCode) &&
 			!thinLead &&
 			!yAgent &&
-			!ySquared
+			!noWorkspace
 				? variant.codeMode !== "off"
 					? variant.codeMode
 					: "on"
@@ -2330,7 +2335,7 @@ async function runApiTurnAttempt(
 		// of its own (no TodoWrite), so this one feeds the chat's checklist.
 		const planning: ToolSet =
 			!yAgent &&
-			!ySquared &&
+			!noWorkspace &&
 			variant.plan === "on" &&
 			((!owner.parentSessionId && !owner.agentRole) || isSideChat(owner))
 				? planTool({
@@ -2410,8 +2415,8 @@ async function runApiTurnAttempt(
 		// A root thread may read its project's other threads (read-only; appended
 		// so earlier requests' tool lists stay a cached prefix).
 		const peerProject = owner.projectId;
-		const baseTools: ToolSet =
-			ySquared || owner.parentSessionId || !peerProject
+		const configuredTools: ToolSet =
+			noWorkspace || owner.parentSessionId || !peerProject
 				? leadTools
 				: {
 						...leadTools,
@@ -2437,6 +2442,8 @@ async function runApiTurnAttempt(
 							startedByPeer: () => startedByPeerMessage(items),
 						}),
 					};
+		// The canary's text-only turn has no tools at all.
+		const baseTools: ToolSet = canaryTextOnly ? {} : configuredTools;
 		// Deferred (deferred-tools.ts): in code mode primary the MCP search and
 		// call tools (run_code only). agent, agent_send and
 		// request_project_secret are ordinary tools. Additions append, so
@@ -2792,7 +2799,7 @@ async function runApiTurnAttempt(
 				);
 				// A lean surface has no archive tools: it searches a file instead.
 				// Y² has no VM to hold the history file.
-				const file = ySquared
+				const file = noWorkspace
 					? undefined
 					: await surface.lean?.saveHistory(reference, history);
 				return file ? { file } : reference;
@@ -2845,7 +2852,7 @@ async function runApiTurnAttempt(
 			},
 			isUserRequest: (message) => isUserRequestMessage(items, message),
 			// Y² has no checkout to describe in a compaction.
-			compactionSnapshot: ySquared
+			compactionSnapshot: noWorkspace
 				? undefined
 				: compactionStateSnapshot({
 						workspace,
@@ -2858,14 +2865,14 @@ async function runApiTurnAttempt(
 						runningIds: () => pendingAgentCommandIds(items),
 					}),
 			restoreInstructions: async (history) => {
-				if (!ySquared)
+				if (!noWorkspace)
 					history = await repositoryContext.restoreInstructions(history);
 				await hooks.postCompact(history);
 				return hooks.drain(history);
 			},
 			afterTools: async (history) =>
 				hooks.drain(
-					ySquared ? history : await repositoryContext.afterTools(history),
+					noWorkspace ? history : await repositoryContext.afterTools(history),
 				),
 			prepareMessages: async (history) => {
 				// Each model call starts with no tool run yet: Send may cut it.
@@ -2898,9 +2905,9 @@ async function runApiTurnAttempt(
 					});
 				// Y² has no checkout to read evidence from and runs no
 				// command, so none of the workspace reads below apply to it.
-				if (!ySquared) history = await repositoryContext.prepare(history);
+				if (!noWorkspace) history = await repositoryContext.prepare(history);
 				history = hooks.drain(history);
-				if (!ySquared)
+				if (!noWorkspace)
 					history = await withBackgroundCommandContext({
 						workspace,
 						sessionId: owner.id,
@@ -2915,7 +2922,7 @@ async function runApiTurnAttempt(
 						},
 					});
 				// Background commands that exited since the last step: their cards and notices.
-				const background = ySquared
+				const background = noWorkspace
 					? null
 					: await withBackgroundCommandNotices({
 							workspace,
@@ -2975,7 +2982,7 @@ async function runApiTurnAttempt(
 				// Y² has no machine to install into.
 				if (
 					setupCatchUpReady &&
-					!ySquared &&
+					!noWorkspace &&
 					owner.projectId &&
 					!owner.parentSessionId
 				) {
@@ -3253,7 +3260,7 @@ async function runApiTurnAttempt(
 				const offerBoxTools = Boolean(
 					claudeRunner &&
 						!ports.claudeBox &&
-						!ySquared &&
+						!noWorkspace &&
 						surface.lean &&
 						!reader &&
 						claudeBoxToolsEnabled(process.env) &&
@@ -3267,7 +3274,7 @@ async function runApiTurnAttempt(
 				// without box tools. On the chat's VM, `claude` itself (and its
 				// model stream) runs there; box tools exec on it unseen here.
 				const bridgedPause =
-					claudeRunner && !offerBoxTools && !ySquared
+					claudeRunner && !offerBoxTools && !noWorkspace
 						? thinkingPause
 						: undefined;
 				const claudeToolTime =
@@ -3303,7 +3310,7 @@ async function runApiTurnAttempt(
 									machines: unscopedMachines,
 								}),
 						// The Claude Code prompt has no builder instructions: it gets the names line.
-						...(receivesSecrets && !ySquared
+						...(receivesSecrets && !noWorkspace
 							? { secretsLine: secretsContextLine(projectSecrets?.names) }
 							: {}),
 						userId: owner.userId,
@@ -3329,7 +3336,9 @@ async function runApiTurnAttempt(
 							? {
 									runner: {
 										box: claudeRunner,
-										workspaceTools: ySquared ? [] : Object.keys(surfaceTools),
+										workspaceTools: noWorkspace
+											? []
+											: Object.keys(surfaceTools),
 										...(offerBoxTools && surface.lean
 											? {
 													boxTools: {
@@ -3423,7 +3432,8 @@ async function runApiTurnAttempt(
 		// prepared (its tools would have waited for it, and the metadata guard).
 		// Y² has no workspace: whatever it ran, nothing there changed or commits.
 		const answerOnly = () =>
-			ySquared || (!claudeCode && !turnMayHaveChangedWorkspace(items, turn.id));
+			noWorkspace ||
+			(!claudeCode && !turnMayHaveChangedWorkspace(items, turn.id));
 		// An early first request: the step ends only once its checkout is
 		// ready (a workspace failure fails the turn as before, and the turn's
 		// code point exists) and the UserPromptSubmit check passed. Feedback
@@ -3490,7 +3500,7 @@ async function runApiTurnAttempt(
 		// prepared to read them (an earlier turn's dev server, say).
 		// Y² ran no command and has no machine to read them from.
 		const background =
-			!ySquared && (checkoutReady || !answerOnly())
+			!noWorkspace && (checkoutReady || !answerOnly())
 				? await withBackgroundCommandNotices({
 						workspace,
 						sessionId: owner.id,
@@ -3502,7 +3512,7 @@ async function runApiTurnAttempt(
 		if (background?.changed) items = background.items;
 		// No background command of this chat runs any more: its VM gets the
 		// short idle timeout back unless another chat's command runs on it.
-		if (!ySquared && (checkoutReady || !answerOnly()))
+		if (!noWorkspace && (checkoutReady || !answerOnly()))
 			await settleIdleTimeoutAfterTurn({ workspace, items });
 		// A push card answered during the last step still gets its notice.
 		const pushResults = await withPushResultNotices({
@@ -3514,7 +3524,7 @@ async function runApiTurnAttempt(
 		if (pushResults) items = pushResults.items;
 		// A model stop is not proof that detached verification finished. Re-observe at the publication boundary.
 		const historyBeforeCompletion = messages;
-		const finalHistory = ySquared
+		const finalHistory = noWorkspace
 			? messages
 			: await withBackgroundCommandContext({
 					workspace,
@@ -3865,7 +3875,7 @@ async function runApiTurnAttempt(
 		// pause (a shared one is its parent's, whose turn runs).
 		if (
 			execution?.vm &&
-			!ySquared &&
+			!noWorkspace &&
 			!owner.parentSessionId &&
 			!ports.machinePauseAtSettle
 		)
