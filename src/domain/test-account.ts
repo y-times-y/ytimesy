@@ -20,7 +20,7 @@ export const TEST_SESSION_CALLER_MAX = 120;
  * number; nothing else may use it.
  */
 export const LOAD_USER_PREFIX = "ytimesy-load-";
-export const LOAD_USERS_MAX = 300;
+export const LOAD_USERS_MAX = 400;
 
 export function loadUserId(number: number) {
 	if (!Number.isInteger(number) || number < 1 || number > LOAD_USERS_MAX)
