@@ -4,6 +4,7 @@ import type { MachineSizeId } from "#/domain/machine-size";
 import { posixShellQuoted } from "#/domain/posix-command";
 import { loadTenantProjectCheckout } from "#/server/services/project-workspace";
 import { ec2CheckoutOf } from "#/server/services/workspace-placement";
+import { database } from "../database";
 import { githubInstallationAccessToken } from "../github/installation-token";
 import { type Ec2WorkspaceMachines, ec2WorkspaceResources } from "./client";
 import { ec2WorkspaceHostConfig } from "./live";
@@ -51,7 +52,25 @@ type Deps = {
 		token: string,
 	) => Promise<Uint8Array | null>;
 	readonly log?: (line: string) => void;
+	/**
+	 * Records that the chat's work tree was pushed (the save began at
+	 * `startedAt`): host scaling sets the group to 0 only for saved chats.
+	 * A failure here is logged and never fails the save.
+	 */
+	readonly saved?: (sessionId: string, startedAt: Date) => Promise<void>;
 };
+
+/** The ledger write behind host scaling's check: a write after `startedAt` is not covered by the save. */
+export async function markEc2WorkInProgressSaved(
+	sessionId: string,
+	startedAt: Date,
+) {
+	await database().query(
+		`/* markEc2WorkInProgressSaved */ update agent_session set ec2_wip_saved_at=$2
+		 where id=$1 and (ec2_wip_saved_at is null or ec2_wip_saved_at < $2)`,
+		[sessionId, startedAt],
+	);
+}
 
 /**
  * Pushes the chat's work tree to its work-in-progress ref, at the end of
@@ -66,6 +85,7 @@ export async function saveEc2WorkInProgress(
 	try {
 		const repository = await deps.repository(session, "write");
 		if (!repository) return "no-repository";
+		const startedAt = new Date();
 		const result = await deps.ec2.checkpoint(
 			session.providerRef as WorkspaceId,
 			{
@@ -76,6 +96,12 @@ export async function saveEc2WorkInProgress(
 			},
 		);
 		const outcome = result.pushed ? "saved" : "unchanged";
+		await deps.saved?.(session.id, startedAt).catch((error: unknown) =>
+			console.warn("The work-in-progress ledger write failed.", {
+				session: session.id,
+				error: error instanceof Error ? error.message : String(error),
+			}),
+		);
 		(deps.log ?? console.log)(
 			JSON.stringify({
 				event: "ec2.wip_saved",
@@ -142,6 +168,7 @@ export function liveEc2WorkInProgress(
 	if (!config) return null;
 	return {
 		ec2: placementEc2Client(config),
+		saved: markEc2WorkInProgressSaved,
 		repository: async ({ userId, projectId, id }, contents) => {
 			const checkout = await Effect.runPromise(
 				loadTenantProjectCheckout({ userId, projectId, sessionId: id }),

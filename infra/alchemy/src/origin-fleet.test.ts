@@ -53,3 +53,12 @@ test("every parameter is under one prefix, and the release pointer is separate f
 	assert.ok(!ORIGIN_PARAMETERS.tunnelToken.startsWith(ORIGIN_PARAMETERS.envPrefix));
 	assert.equal(ORIGIN.hostname, "origin.ytimesy.com");
 });
+
+test("the origin may wake or retire the workspace host group by desired capacity and nothing else in Auto Scaling", async () => {
+	const { originHostScalingPolicy } = await import("./origin-fleet.ts");
+	const policy = originHostScalingPolicy("ytimesy-workspace-host");
+	const actions = policy.Statement.flatMap((statement) => [...statement.Action]);
+	assert.deepEqual(actions.sort(), ["autoscaling:DescribeAutoScalingGroups", "autoscaling:SetDesiredCapacity"]);
+	const write = policy.Statement.find((statement) => statement.Action.includes("autoscaling:SetDesiredCapacity"));
+	assert.match(write?.Resource ?? "", /autoScalingGroupName\/ytimesy-workspace-host$/);
+});
