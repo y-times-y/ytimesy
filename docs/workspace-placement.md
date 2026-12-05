@@ -160,3 +160,11 @@ never blocks work. The list takes explicit user ids only (`*` is ignored), and
 an id counts only when it is also in `YTIMESY_EC2_WORKSPACE_USERS`. Chats that
 already have a machine stay where they are until they end. Back to Freestyle in
 one step: unset `YTIMESY_EC2_PREFER_USERS` (or `YTIMESY_EC2_WORKSPACES`).
+
+## Prewarm prediction (skip the Freestyle copy when EC2 will take the chat)
+
+A new chat's machine copy starts at chat creation, seconds before the first turn is placed. In a burst the first turn went to EC2 while the copy was still being made, leaving a 16 GiB Freestyle orphan (measured 2026-12-05: 75 of 91 orphans at one minute). `prewarmChatMachine` now asks `predictFreestyleSkipped` (src/server/services/workspace-placement.ts) before it copies.
+
+- It is read-only: it reads the same fleet observation, storage observation, EC2 spend and host health as `decideNewMachinePlacement` (`ec2PlacementContext` reads) and the same limits, and feeds the same unchanged `placeWorkspace`. It answers true only when that result is EC2 (any overflow condition holds: running at the soft cap, estimated storage at `storageOverflowFraction`, total machines at `machineOverflowFrom`, the user at the queue decision, storage full; and EC2 is on, allowed, healthy and under budget).
+- It never reserves a Freestyle slot, never creates anything, and never throws. A missing, failed or stale (over `FLEET_OBSERVATION_FRESH_MS`) observation is unknown, which gives no overflow evidence, so the answer is false and the chat is prewarmed as before. A chat whose machine size does not fit one EC2 slot is also prewarmed (placement keeps it on Freestyle).
+- On true the copy is skipped and the chat's prewarm receipt is marked swept, so nothing waits for it. The first turn still runs `decideNewMachinePlacement` on its own; the prediction never changes that decision. A wrong guess means a slightly slower first start (predicted EC2, placed Freestyle) or a copy the post-create check and the orphan sweep delete (predicted Freestyle, placed EC2).
