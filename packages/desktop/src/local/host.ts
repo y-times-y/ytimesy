@@ -20,11 +20,6 @@ import {
 	session,
 	shell,
 } from "electron";
-import {
-	ACP_AGENTS,
-	ACP_PROVIDERS,
-	type AcpProvider,
-} from "../../../../src/domain/acp-agents.ts";
 import type { DesktopEventName } from "../../../../src/domain/analytics.ts";
 import type {
 	DevicePairing,
@@ -36,10 +31,6 @@ import {
 	isLocalProvider,
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
-import {
-	acpAgentFound,
-	probeAcpAgent,
-} from "../../../../src/server/jobs/device-acp.ts";
 import { claudeCodeInstalled } from "../../../../src/server/jobs/device-claude-code.ts";
 import {
 	codexPlanModels,
@@ -304,13 +295,6 @@ export async function startLocalChats(input: {
 	let codexSignIn: LocalChatsState["codexSignIn"];
 	/** The Claude Code CLI on this computer (its version), once looked for. */
 	let claudeCode: string | null = null;
-	/**
-	 * ACP agent CLIs (Antigravity, Grok Build) found on PATH, and whether each
-	 * said it is signed in (null: not asked yet). Nothing about a login is read.
-	 */
-	const acp: Partial<
-		Record<AcpProvider, { found: boolean; signedIn: boolean | null }>
-	> = {};
 	/** The Codex and Grok CLIs and an xAI key found here (presence only). */
 	let logins: DetectedLogins | undefined;
 	/** Git (its version) and, on Windows, Git Bash, once looked for. */
@@ -322,14 +306,10 @@ export async function startLocalChats(input: {
 			...saved,
 			...(!saved.paired && unpairedNote ? { message: unpairedNote } : {}),
 			// Claude Code is offered when its CLI is here: it signs in by itself.
-			providers: [
-				...saved.providers,
-				...(claudeCode ? (["claude-code"] as const) : []),
-				// An agent CLI is offered when it is here: it signs in by itself.
-				...ACP_PROVIDERS.filter((provider) => acp[provider]?.found),
-			],
+			providers: claudeCode
+				? [...saved.providers, "claude-code"]
+				: saved.providers,
 			claudeCode,
-			...(Object.keys(acp).length ? { acp } : {}),
 			...(logins
 				? {
 						logins,
@@ -343,31 +323,12 @@ export async function startLocalChats(input: {
 		};
 	};
 	/** What local chats need here: looked for at start and on "Check again". */
-	const lookForRequirements = async (options: { probe?: boolean } = {}) => {
+	const lookForRequirements = async () => {
 		[claudeCode, git, logins] = await Promise.all([
 			claudeCodeInstalled({ env }),
 			gitVersion(env),
 			detectLogins({ env }),
 		]);
-		// Agents are found by looking along PATH, never by starting them. Asking
-		// one for its models starts it, so that only follows the person's own
-		// "Check" (never at launch).
-		for (const provider of ACP_PROVIDERS)
-			acp[provider] = {
-				found: acpAgentFound(ACP_AGENTS[provider], env) !== null,
-				signedIn: acp[provider]?.signedIn ?? null,
-			};
-		if (options.probe)
-			await Promise.all(
-				ACP_PROVIDERS.filter((provider) => acp[provider]?.found).map(
-					async (provider) => {
-						const probe = await probeAcpAgent(ACP_AGENTS[provider], { env });
-						acp[provider] = { found: true, signedIn: probe.signedIn };
-						if (probe.models.length)
-							store.setPlanModels(provider, [...probe.models]);
-					},
-				),
-			);
 		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
 		// Claude Code found (or gone) changes what the web list may offer.
 		if (worker) updateRunner();
@@ -969,9 +930,7 @@ export async function startLocalChats(input: {
 		return codexState();
 	});
 	void refreshCodexModels();
-	handle(CHANNELS.localCheckClaudeCode, () =>
-		lookForRequirements({ probe: true }),
-	);
+	handle(CHANNELS.localCheckClaudeCode, () => lookForRequirements());
 	// "Use it" on a login found here: read now, kept in the keychain, never sent.
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
 		const { source } = (value ?? {}) as { source?: unknown };

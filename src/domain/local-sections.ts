@@ -14,7 +14,7 @@ import {
 	localProviderLabel,
 	localRouteId,
 } from "./local-route";
-import { localSourceLine, localSourceName } from "./local-sources";
+import { localSourceLine } from "./local-sources";
 
 /** The key that serves a maker's own models directly (not OpenRouter's). */
 const DIRECT_PROVIDER: Readonly<Record<string, LocalProvider>> = {
@@ -24,12 +24,7 @@ const DIRECT_PROVIDER: Readonly<Record<string, LocalProvider>> = {
 	"x-ai": "xai",
 };
 
-const PLAN_ORDER: readonly LocalProvider[] = [
-	"claude-code",
-	"codex",
-	"acp-antigravity",
-	"acp-grok",
-];
+const PLAN_ORDER: readonly LocalProvider[] = ["claude-code", "codex"];
 
 /** What a model of the computer is, as the picker is given it. */
 export type LocalSectionModel = {
@@ -78,7 +73,7 @@ export function localSections(
 		(provider): LocalSection => ({
 			id: provider,
 			kind: "plan",
-			name: localSourceName(provider),
+			name: provider === "codex" ? "Codex" : "Claude Code",
 			plan: provider,
 			line: localSourceLine(provider),
 			locked: false,

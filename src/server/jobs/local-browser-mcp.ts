@@ -144,9 +144,6 @@ export type LocalBrowserMcp = {
 	readonly configFile: string;
 	/** The tool names as Claude Code calls them. */
 	readonly toolNames: readonly string[];
-	/** The loopback endpoint and its turn token, for a stdio bridge (ACP agents start MCP servers as programs). */
-	readonly url: string;
-	readonly token: string;
 	close(): Promise<void>;
 };
 
@@ -275,8 +272,6 @@ export async function startLoopbackMcp(input: {
 	);
 	return {
 		configFile,
-		url: `http://127.0.0.1:${port}/mcp`,
-		token,
 		toolNames: Object.keys(tools).map(
 			(name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`,
 		),

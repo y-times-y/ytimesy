@@ -1,7 +1,7 @@
 import "./local-devices.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { CircleAlert, Folder, Laptop, Orbit, Plus } from "lucide-react";
+import { CircleAlert, Folder, Laptop, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
@@ -307,7 +307,6 @@ function ModelRow({
 	meta,
 	metaTitle,
 	badge,
-	badgeLabel = "Connected",
 	actions,
 	notes,
 }: {
@@ -316,7 +315,6 @@ function ModelRow({
 	meta: string;
 	metaTitle?: string;
 	badge: boolean;
-	badgeLabel?: string;
 	actions: ReactNode;
 	notes?: ReactNode;
 }) {
@@ -334,7 +332,7 @@ function ModelRow({
 			<div className="settings-row-actions">
 				{badge ? (
 					<span className="settings-badge" data-tone="ok">
-						{badgeLabel}
+						Connected
 					</span>
 				) : null}
 				{actions}
@@ -393,16 +391,6 @@ function cardMeta(card: LocalSetupCard): { meta: string; title?: string } {
 			meta: "An xAI key is set here",
 			title: "An xAI key is set on this computer.",
 		};
-	if (card.action === "install-agent")
-		return {
-			meta: "Not found on this computer",
-			title: `${card.title} was not found. Install it, then check again.`,
-		};
-	if (card.key === "acp-antigravity" || card.key === "acp-grok")
-		return {
-			meta: card.line,
-			title: `Runs your own ${card.title} here, signed in as you. ytimesy never reads its login. Your chat goes to its provider, as it does when you use it yourself.`,
-		};
 	return { meta: card.line };
 }
 
@@ -410,10 +398,7 @@ function CardMark({ card }: { card: LocalSetupCard }) {
 	if (card.key === "claude-code")
 		return <SubscriptionMark brand="claude" size={18} />;
 	if (card.key === "codex") return <SubscriptionMark brand="codex" size={18} />;
-	if (card.key === "grok" || card.key === "acp-grok")
-		return <SubscriptionMark brand="grok" size={18} />;
-	if (card.key === "acp-antigravity")
-		return <Orbit size={16} strokeWidth={1.7} aria-hidden="true" />;
+	if (card.key === "grok") return <SubscriptionMark brand="grok" size={18} />;
 	return <ModelProviderLogo provider="openai" size={16} />;
 }
 
@@ -455,7 +440,6 @@ function ModelCard({
 			{act.error.message}
 		</p>
 	) : null;
-	const isAgent = card.key === "acp-antigravity" || card.key === "acp-grok";
 	let actions: ReactNode = null;
 	let notes: ReactNode = error;
 	switch (card.action) {
@@ -469,32 +453,14 @@ function ModelCard({
 				</>
 			);
 			break;
-		case "install-agent":
-			actions = (
-				<>
-					{card.installUrl
-						? button("How to install", () => open(card.installUrl as string))
-						: null}
-					{local?.checkClaudeCode ? (
-						<RecheckButton checking={checking} setChecking={setChecking} />
-					) : null}
-				</>
-			);
-			break;
 		case "check":
 			actions = local?.checkClaudeCode ? (
 				<RecheckButton
 					checking={checking}
 					setChecking={setChecking}
-					label={isAgent ? "Check" : "Check again"}
+					label="Check again"
 				/>
 			) : null;
-			notes = (
-				<>
-					{card.note ? <p className="settings-row-note">{card.note}</p> : null}
-					{error}
-				</>
-			);
 			break;
 		case "sign-in":
 			actions = button(
@@ -577,7 +543,6 @@ function ModelCard({
 			meta={meta}
 			metaTitle={title}
 			badge={card.done}
-			badgeLabel={isAgent ? "Found" : "Connected"}
 			actions={actions}
 			notes={notes}
 		/>

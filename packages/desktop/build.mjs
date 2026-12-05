@@ -56,11 +56,6 @@ await Promise.all([
 copyFileSync(here("./src/offline.html"), here("./dist/offline.html"));
 copyFileSync(here("./src/sign-in-wait.html"), here("./dist/sign-in-wait.html"));
 copyFileSync(here("./src/loading.html"), here("./dist/loading.html"));
-// The stdio pipe from an ACP agent's MCP client to the app's loopback MCP.
-copyFileSync(
-	here("../../src/server/jobs/acp-mcp-bridge.mjs"),
-	here("./dist/acp-mcp-bridge.mjs"),
-);
 // The app icon, from the brand's opaque 512 px mark (public/brand/README.md).
 mkdirSync(here("./.build"), { recursive: true });
 copyFileSync(
