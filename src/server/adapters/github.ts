@@ -26,6 +26,7 @@ import { pullRequestChecksSummary } from "../../domain/sidebar-chat-status";
 import { serverConfig } from "../config";
 import { timedFetch } from "../services/step-timing";
 import { conditionalFetch } from "./github/conditional-fetch";
+import { githubRestBudget } from "./github/rest-budget";
 
 const tokenResponse = z.object({
 	access_token: z.string().min(1),
@@ -44,10 +45,13 @@ const githubFetch = timedFetch(
 	conditionalFetch((input, init) => fetch(input, init)),
 );
 export function githubClient(token: string) {
-	return new Octokit({
+	const octokit = new Octokit({
 		auth: token,
 		request: { timeout: 15000, fetch: githubFetch },
 	});
+	// Counts calls and the lowest remaining budget (one counts-only log line a minute).
+	githubRestBudget.attach(octokit);
+	return octokit;
 }
 export async function exchangeGithubToken(
 	parameters: Record<string, string>,
