@@ -229,7 +229,10 @@ import {
 	startInteraction,
 } from "#/features/analytics/web-vitals";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
-import { useChatPlacement } from "#/features/local-devices/local-chat-place";
+import {
+	chatPlacementKey,
+	useChatPlacement,
+} from "#/features/local-devices/local-chat-place";
 import { useComputers } from "#/features/local-devices/use-computers";
 import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
@@ -3891,6 +3894,14 @@ export function WorkspaceHome({
 				return;
 			}
 			applySessionView(epoch, next);
+			// A new chat that started on a computer: its place is the computer from now
+			// on (the draft's cached cloud place would show Cloud as active for 30 s).
+			if (pending.localPlace && next.agentSessionId)
+				queryClient.setQueryData(chatPlacementKey(next.agentSessionId), {
+					place: "device" as const,
+					deviceId: pending.localPlace.deviceId,
+					folder: pending.localPlace.folder,
+				});
 			pending.settle("sent");
 			// A local chat runs on this computer: claim it now, not at the next poll.
 			if (parseLocalRouteId(resolvedModel)) desktopBridge()?.local?.wake();
