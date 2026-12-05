@@ -3,6 +3,7 @@ import {
 	instanceRoleCredentials,
 } from "../../../../infra/workspace-host/scaler.mjs";
 import { ec2WorkspaceUsers, userListed } from "#/domain/machine-provider";
+import { LOAD_USER_PREFIX, TEST_ACCOUNT_ID } from "#/domain/test-account";
 import {
 	type HostScalingEnv,
 	hostScalingConfig,
@@ -80,6 +81,20 @@ async function runningTurns() {
 }
 
 /**
+ * The root chats on EC2 whose last saved work tree is older than the latest
+ * write of any chat on the same machine. The test account and the load users
+ * are left out: they hold no work worth keeping, and their read-only GitHub
+ * token could never save, which would keep the host up forever.
+ */
+export const UNSAVED_EC2_CHATS_SQL = `/* hostScaling.unsaved */ select r.id, r.user_id, r.project_id, r.provider_ref
+		 from agent_session r
+		 where r.machine_provider='ec2' and r.provider_ref is not null and r.parent_session_id is null
+		   and r.user_id <> '${TEST_ACCOUNT_ID}' and r.user_id not like '${LOAD_USER_PREFIX}%'
+		   and (r.ec2_wip_saved_at is null or r.ec2_wip_saved_at <
+		     (select max(c.updated_at) from agent_session c where c.provider_ref=r.provider_ref))
+		 order by r.updated_at desc limit $1`;
+
+/**
  * Root chats on EC2 whose last saved work tree is older than the latest
  * write of any chat on the same machine (children write too, and only a
  * root's turn end saves). Never saved counts as unsaved.
@@ -90,15 +105,7 @@ async function unsavedChats(limit: number): Promise<UnsavedEc2Chat[]> {
 		user_id: string;
 		project_id: string;
 		provider_ref: string;
-	}>(
-		`/* hostScaling.unsaved */ select r.id, r.user_id, r.project_id, r.provider_ref
-		 from agent_session r
-		 where r.machine_provider='ec2' and r.provider_ref is not null and r.parent_session_id is null
-		   and (r.ec2_wip_saved_at is null or r.ec2_wip_saved_at <
-		     (select max(c.updated_at) from agent_session c where c.provider_ref=r.provider_ref))
-		 order by r.updated_at desc limit $1`,
-		[limit],
-	);
+	}>(UNSAVED_EC2_CHATS_SQL, [limit]);
 	return result.rows.map((row) => ({
 		id: row.id,
 		userId: row.user_id,
