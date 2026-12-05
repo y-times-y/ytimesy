@@ -1,0 +1,187 @@
+import {
+	autoscalingClient,
+	instanceRoleCredentials,
+} from "../../../../infra/workspace-host/scaler.mjs";
+import { ec2WorkspaceUsers, userListed } from "#/domain/machine-provider";
+import { LOAD_USER_PREFIX, TEST_ACCOUNT_ID } from "#/domain/test-account";
+import {
+	type HostScalingEnv,
+	hostScalingConfig,
+} from "#/domain/workspace-host-scaling";
+import {
+	createWorkspaceHostScaler,
+	type HostScalingState,
+	type UnsavedEc2Chat,
+} from "#/server/services/workspace-host-scaling";
+import { database } from "../database";
+import { latestRunningObservation } from "../freestyle/storage-guard";
+import { ec2PlacementContext } from "./placement-live";
+import {
+	liveEc2WorkInProgress,
+	markEc2WorkInProgressSaved,
+	saveEc2WorkInProgress,
+} from "./work-in-progress";
+
+type Settings = HostScalingEnv &
+	NonNullable<Parameters<typeof ec2PlacementContext>[0]>;
+
+const epoch = (value: Date | null) => (value ? value.getTime() : null);
+
+/** The shared scaling state: one row, read and claimed by whichever origin node holds the minute. */
+export const hostScalingState = {
+	async read(): Promise<HostScalingState> {
+		const result = await database().query<{
+			low_since: Date | null;
+			last_wake_at: Date | null;
+			last_scale_down_at: Date | null;
+		}>(
+			`/* hostScalingState.read */ select low_since, last_wake_at, last_scale_down_at
+			 from workspace_host_scaling where singleton`,
+		);
+		const row = result.rows[0];
+		return {
+			lowSince: epoch(row?.low_since ?? null),
+			lastWakeAt: epoch(row?.last_wake_at ?? null),
+			lastScaleDownAt: epoch(row?.last_scale_down_at ?? null),
+		};
+	},
+	async setLowSince(at: number | null) {
+		await database().query(
+			`/* hostScalingState.setLowSince */ insert into workspace_host_scaling(singleton, low_since)
+			 values (true, $1) on conflict (singleton) do update set low_since=excluded.low_since, updated_at=now()`,
+			[at === null ? null : new Date(at)],
+		);
+	},
+	/** One SetDesiredCapacity per window across wake and scale-down, whichever node asks first. */
+	async claim(kind: "wake" | "scale-down", minGapMs: number) {
+		const column = kind === "wake" ? "last_wake_at" : "last_scale_down_at";
+		const result = await database().query(
+			`/* hostScalingState.claim */ insert into workspace_host_scaling(singleton, ${column})
+			 values (true, now())
+			 on conflict (singleton) do update set ${column}=now(), updated_at=now()
+			 where coalesce(workspace_host_scaling.last_wake_at, '-infinity') < now() - make_interval(secs => $1)
+			   and coalesce(workspace_host_scaling.last_scale_down_at, '-infinity') < now() - make_interval(secs => $1)
+			 returning 1`,
+			[minGapMs / 1000],
+		);
+		return result.rows.length > 0;
+	},
+};
+
+/**
+ * EC2 chats with a turn running. Children count: a subagent's turn runs
+ * commands on its parent's machine.
+ */
+async function runningTurns() {
+	const result = await database().query<{ n: number }>(
+		`/* hostScaling.runningTurns */ select count(*)::int n from agent_session
+		 where machine_provider='ec2' and provider_ref is not null and turn_status='running'`,
+	);
+	return result.rows[0]?.n ?? 0;
+}
+
+/**
+ * The root chats on EC2 whose last saved work tree is older than the latest
+ * write of any chat on the same machine. The test account and the load users
+ * are left out: they hold no work worth keeping, and their read-only GitHub
+ * token could never save, which would keep the host up forever.
+ */
+export const UNSAVED_EC2_CHATS_SQL = `/* hostScaling.unsaved */ select r.id, r.user_id, r.project_id, r.provider_ref
+		 from agent_session r
+		 where r.machine_provider='ec2' and r.provider_ref is not null and r.parent_session_id is null
+		   and r.user_id <> '${TEST_ACCOUNT_ID}' and r.user_id not like '${LOAD_USER_PREFIX}%'
+		   and (r.ec2_wip_saved_at is null or r.ec2_wip_saved_at <
+		     (select max(c.updated_at) from agent_session c where c.provider_ref=r.provider_ref))
+		 order by r.updated_at desc limit $1`;
+
+/**
+ * Root chats on EC2 whose last saved work tree is older than the latest
+ * write of any chat on the same machine (children write too, and only a
+ * root's turn end saves). Never saved counts as unsaved.
+ */
+async function unsavedChats(limit: number): Promise<UnsavedEc2Chat[]> {
+	const result = await database().query<{
+		id: string;
+		user_id: string;
+		project_id: string;
+		provider_ref: string;
+	}>(UNSAVED_EC2_CHATS_SQL, [limit]);
+	return result.rows.map((row) => ({
+		id: row.id,
+		userId: row.user_id,
+		projectId: row.project_id,
+		providerRef: row.provider_ref,
+	}));
+}
+
+/** Whether a user named in YTIMESY_EC2_PREFER_USERS has a chat running or written to within the window. */
+async function ownerTrialActive(
+	env: Settings,
+	withinMs: number,
+): Promise<boolean> {
+	const named = ec2WorkspaceUsers(env.YTIMESY_EC2_PREFER_USERS);
+	if (named.size === 0) return false;
+	const result = await database().query<{ user_id: string }>(
+		`/* hostScaling.ownerActive */ select distinct user_id from agent_session
+		 where turn_status='running' or updated_at > now() - make_interval(secs => $1)`,
+		[withinMs / 1000],
+	);
+	return result.rows.some((row) => userListed(named, row.user_id));
+}
+
+/**
+ * The origin's host scaling pass, or null when it is switched off
+ * (YTIMESY_EC2_HOST_SCALING is not "on"): then nothing is built or read.
+ * AWS calls use the origin's instance role (ytimesy-origin), which needs
+ * Describe and SetDesiredCapacity on the workspace host group
+ * (infra/alchemy/origin.run.ts).
+ */
+export function liveWorkspaceHostScaler(env: Settings = process.env) {
+	const config = hostScalingConfig(env);
+	if (!config.enabled) return null;
+	const placement = ec2PlacementContext(env);
+	const workInProgress = liveEc2WorkInProgress(env);
+	const aws = autoscalingClient({
+		group: config.group,
+		region: config.region,
+		credentials: instanceRoleCredentials(),
+	});
+	const ec2Enabled = /^(1|true)$/i.test(
+		env.YTIMESY_EC2_WORKSPACES?.trim() ?? "",
+	);
+	return createWorkspaceHostScaler({
+		config,
+		ec2Configured: ec2Enabled && !!placement && !!workInProgress,
+		readRunning: latestRunningObservation,
+		aws,
+		state: hostScalingState,
+		ownerActive: (withinMs) => ownerTrialActive(env, withinMs),
+		chats: { runningTurns, unsaved: unsavedChats },
+		checkpoint: async (chat) => {
+			if (!placement || !workInProgress) return "failed";
+			try {
+				// A workspace the host no longer has holds nothing to lose.
+				const state = await placement.ec2.describe(chat.providerRef);
+				if (state.state === "missing") {
+					await markEc2WorkInProgressSaved(chat.id, new Date());
+					return "unchanged";
+				}
+			} catch {
+				return "failed";
+			}
+			return saveEc2WorkInProgress({ ...chat }, workInProgress);
+		},
+		hosts: async () => {
+			if (!placement) return { reachable: 0, unreachable: 0, resident: 0 };
+			const hosts = await placement.ec2.health();
+			return {
+				reachable: hosts.filter((host) => host.health).length,
+				unreachable: hosts.filter((host) => !host.health).length,
+				resident: hosts.reduce(
+					(total, host) => total + (host.health?.workspaces ?? 0),
+					0,
+				),
+			};
+		},
+	});
+}
