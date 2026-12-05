@@ -77,14 +77,39 @@ function shellTool(body: Record<string, unknown>) {
 	return null;
 }
 
-/** [work N] in the last user text (a tool result is not user text): seconds to sleep, capped at 900. */
+/** [work N] in any user text of the conversation (tool results carry none): seconds to sleep, capped at 900. */
 function workSeconds(messages: Message[]) {
-	const last = messages[messages.length - 1];
-	if (last?.role !== "user") return null;
-	if (Array.isArray(last?.content) && (last.content as Block[]).some((block) => block?.type === "tool_result"))
-		return null;
-	const asked = /\[work (\d{1,4})\]/.exec(textOf(last?.content));
-	return asked ? Math.min(900, Number(asked[1])) : null;
+	for (const row of messages) {
+		if (row?.role !== "user") continue;
+		const asked = /\[work (\d{1,4})\]/.exec(textOf(row.content));
+		if (asked) return Math.min(900, Number(asked[1]));
+	}
+	return null;
+}
+
+/** Names of the tools the conversation already called. */
+function calledTools(messages: Message[]) {
+	const names = new Set<string>();
+	for (const row of messages)
+		if (row?.role === "assistant" && Array.isArray(row.content))
+			for (const block of row.content as Block[])
+				if (block?.type === "tool_use" && typeof (block as { name?: unknown }).name === "string")
+					names.add((block as { name: string }).name);
+	return names;
+}
+
+/** The tool a chat offers to find other tools (workspace tools are not offered up front), and its text field. */
+function searchTool(body: Record<string, unknown>) {
+	const tools = Array.isArray(body.tools) ? (body.tools as Record<string, unknown>[]) : [];
+	for (const tool of tools) {
+		if (tool?.name !== "search_tools") continue;
+		const schema = tool.input_schema as { properties?: Record<string, { type?: string }>; required?: string[] } | undefined;
+		const field =
+			(schema?.required ?? []).find((name) => schema?.properties?.[name]?.type === "string") ??
+			Object.keys(schema?.properties ?? {}).find((name) => schema?.properties?.[name]?.type === "string");
+		if (field) return { name: "search_tools", field };
+	}
+	return null;
 }
 
 /** What to say: the word a load prompt asks for, else a short canned sentence. */
@@ -192,6 +217,14 @@ export async function handleRequest(
 	)
 		return failure(400, "invalid_request_error", "messages is required.");
 
+	// Which tools the app offers this turn (names only), for reading load-test traces.
+	console.log(
+		JSON.stringify({
+			fakeModel: "request",
+			tools: (Array.isArray(body.tools) ? (body.tools as { name?: unknown }[]) : []).map((tool) => String(tool?.name)),
+			last: (body.messages as Message[]).slice(-1)[0]?.role,
+		}),
+	);
 	const model = typeof body.model === "string" ? body.model : "claude-haiku-5-5";
 	const text = replyTo(body.messages as Message[]);
 	const chunks = chunksOf(text);
@@ -205,11 +238,25 @@ export async function handleRequest(
 		cache_read_input_tokens: 0,
 	});
 
-	const work = workSeconds(body.messages as Message[]);
-	const shell = work === null ? null : shellTool(body);
+	const messagesIn = body.messages as Message[];
+	const work = workSeconds(messagesIn);
+	const called = calledTools(messagesIn);
+	const shellOffered = work === null ? null : shellTool(body);
+	// Shell on offer and not used yet: run it. Not on offer: look for it once. Otherwise answer.
+	const shell =
+		work === null
+			? null
+			: shellOffered && !called.has(shellOffered.name)
+				? { ...shellOffered, command: `sleep ${work}; echo done` }
+				: !shellOffered && !called.has("search_tools")
+					? (() => {
+							const found = searchTool(body);
+							return found ? { ...found, command: "bash shell command run" } : null;
+						})()
+					: null;
 	if (work !== null && shell) {
 		const toolId = `toolu_fake_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
-		const input = { [shell.field]: `sleep ${work}; echo done` };
+		const input = { [shell.field]: shell.command };
 		if (body.stream !== true) {
 			await sleep(ttft);
 			return json({
