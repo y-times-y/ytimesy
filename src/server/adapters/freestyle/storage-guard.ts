@@ -7,6 +7,18 @@ import { database } from "../database";
 export const STORAGE_FULL_MESSAGE =
 	"Workspace storage is nearly full; your chat is queued and starts when space frees up.";
 
+/**
+ * Whether a failure is the storage guard's refusal of a new machine at the disk's full line. Works on a wrapped
+ * error too (its `detail` carries the original message). Such a chat has no machine yet and may start on EC2.
+ */
+export function freestyleStorageRefusal(error: unknown): boolean {
+	const text =
+		error && typeof error === "object"
+			? `${(error as { message?: unknown }).message ?? ""} ${(error as { detail?: unknown }).detail ?? ""}`
+			: String(error ?? "");
+	return text.includes(STORAGE_FULL_MESSAGE);
+}
+
 /** Observations older than this are ignored: a stale reading must never hold users back. */
 export const FLEET_OBSERVATION_FRESH_MS = 30 * 60_000;
 const FRESH_MS = FLEET_OBSERVATION_FRESH_MS;

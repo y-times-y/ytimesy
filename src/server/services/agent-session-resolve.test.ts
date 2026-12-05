@@ -1,3 +1,4 @@
+import { STORAGE_FULL_MESSAGE } from "../adapters/freestyle/storage-guard";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -297,6 +298,31 @@ it("copies onto Freestyle as before when placement leaves it there", async () =>
 	});
 	expect(bound.providerRef).toBe("vm-new");
 	expect(machines.provisionSession).toHaveBeenCalledOnce();
+});
+
+it("moves a new chat to EC2 when Freestyle refuses its machine because the disk is nearly full", async () => {
+	// 2026-12-05 (stage T): 38 chats placed on Freestyle before the disk filled were refused at 95 percent and failed
+	// instead of starting on EC2.
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	const provisionSession = vi.fn(async () => {
+		throw new Error(STORAGE_FULL_MESSAGE);
+	});
+	const placeNewMachine = vi
+		.fn()
+		.mockResolvedValueOnce(null)
+		.mockResolvedValueOnce({ providerRef: "ytimesy-ag-ec2" });
+	const bound = await bindAgentSessionMachine({ provisionSession } as never, {
+		userId: "owner",
+		projectId: "project",
+		harness: "api",
+		sessionId: "chat",
+		placeNewMachine,
+	});
+	expect(bound.providerRef).toBe("ytimesy-ag-ec2");
+	expect(bound.session.machineProvider).toBe("ec2");
+	expect(placeNewMachine).toHaveBeenLastCalledWith(
+		expect.objectContaining({ avoidFreestyle: true }),
+	);
 });
 
 it("deletes the machine copied ahead for a chat that placement then put on EC2", async () => {
