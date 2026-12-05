@@ -4,6 +4,7 @@ import { BUILD_ID } from "#/lib/build-id";
 import { withAfterResponse } from "../adapters/after-response";
 import { deleteExpiredJobs } from "../adapters/background-job-store";
 import { closeDatabase } from "../adapters/database";
+import { liveWorkspaceHostScaler } from "../adapters/ec2-workspace/host-scaling-live";
 import { registerMemoryRepos } from "../adapters/memory-repos";
 import { artifactsOverShim } from "./artifacts-shim";
 import { startMinuteCron } from "./cron";
@@ -82,16 +83,31 @@ export async function startOrigin(options: {
 	});
 	const address = await http.listen(settings.PORT, settings.HOST);
 
+	// EC2 workspace hosts on demand: off unless YTIMESY_EC2_HOST_SCALING=on (null here). The pass never
+	// throws and runs beside the edge tick, so neither waits for or fails the other.
+	let hostScaling: ReturnType<typeof liveWorkspaceHostScaler> = null;
+	try {
+		if (settings.YTIMESY_ORIGIN_CRON) hostScaling = liveWorkspaceHostScaler();
+	} catch (error) {
+		console.warn("EC2 host scaling is off: it could not start.", {
+			error: String(error),
+		});
+	}
 	const cron =
 		settings.YTIMESY_ORIGIN_CRON && shim
 			? startMinuteCron({
 					run: async (minute) => {
-						await shim.call({
-							class: "cron",
-							id: "minute",
-							method: "tick",
-							body: { minute, scheduledTime: minute * 60_000 },
-						});
+						const scaling = hostScaling?.();
+						try {
+							await shim.call({
+								class: "cron",
+								id: "minute",
+								method: "tick",
+								body: { minute, scheduledTime: minute * 60_000 },
+							});
+						} finally {
+							await scaling;
+						}
 					},
 					hourly: async () => {
 						await deleteExpiredJobs();
