@@ -1,74 +1,35 @@
-import { useState } from "react";
-import { Wordmark } from "#/components/brand/wordmark";
-import { Button } from "#/components/ui/button";
-import type { DesktopBridge } from "#/domain/desktop-bridge";
-import type { DesktopSignInProvider } from "#/domain/desktop-sign-in";
-import {
-	fallbackIdentityOptions,
-	useIdentityOptions,
-} from "./identity-options";
-import { OnboardingShell } from "./onboarding-shell";
+import { use } from "react";
 
-const PROVIDERS: readonly { id: DesktopSignInProvider; label: string }[] = [
-	{ id: "github", label: "Continue with GitHub" },
-	{ id: "google", label: "Continue with Google" },
-];
+type SignInScreenModule = typeof import("./sign-in-screen");
+
+let screen: Promise<SignInScreenModule> | null = null;
+
+/**
+ * The sign-in card's code (the form, GitHub and Google buttons) is not part
+ * of the workspace page's first load: signed-in users never need it. The
+ * desktop's signed-out page loads it before it renders on the server (the
+ * route's loader) and before React hydrates it (hydration-ready.ts), and
+ * marks the promise settled so `use` reads it without suspending: the card is
+ * in the first paint, and hydration finds the same markup.
+ */
+export function loadSignInScreen() {
+	if (!screen) {
+		const loading = import("./sign-in-screen");
+		screen = loading;
+		void loading.then((module) =>
+			Object.assign(loading, { status: "fulfilled", value: module }),
+		);
+	}
+	return screen;
+}
 
 /**
  * What the desktop app shows signed out, in place of the website's front
- * page: the browser does the sign-in (passkeys, password manager), then
- * sends the person back here.
+ * page: the same sign-in card as the web (sign-in-screen.tsx). GitHub and
+ * Google open the person's own browser and send them back
+ * (desktop-social-sign-in.ts); email and password stay in the window.
  */
 export function DesktopWelcome() {
-	// Only the sign-in methods the server has set up.
-	const enabled = (useIdentityOptions().data ?? fallbackIdentityOptions)
-		.socialProviders;
-	const [starting, setStarting] = useState<DesktopSignInProvider | null>(null);
-	const [failed, setFailed] = useState(false);
-	const bridge: DesktopBridge | undefined =
-		typeof window === "undefined"
-			? undefined
-			: (window as { ytimesyDesktop?: DesktopBridge }).ytimesyDesktop;
-	const start = (provider: DesktopSignInProvider) => {
-		setStarting(provider);
-		setFailed(false);
-		// An older app has no bridge call: the web sign-in page still works.
-		if (bridge?.signIn)
-			void bridge.signIn(provider).catch(() => {
-				setStarting(null);
-				setFailed(true);
-			});
-		else window.location.assign("/auth/sign-in");
-	};
-	return (
-		<OnboardingShell>
-			<div className="desktop-welcome">
-				<Wordmark size={34} />
-				<h1>Sign in to ytimesy</h1>
-				<div className="desktop-welcome-actions">
-					{PROVIDERS.filter(({ id }) => enabled.includes(id)).map(
-						({ id, label }) => (
-							<Button
-								key={id}
-								size="lg"
-								variant={id === "github" ? "default" : "outline"}
-								disabled={starting !== null}
-								onClick={() => start(id)}
-							>
-								{starting === id ? "Opening your browser" : label}
-							</Button>
-						),
-					)}
-				</div>
-				{failed ? (
-					<p role="alert" className="desktop-welcome-error">
-						Couldn't open your browser. Try again, or use email.
-					</p>
-				) : null}
-				<a className="desktop-welcome-email" href="/auth/sign-in">
-					Use email instead
-				</a>
-			</div>
-		</OnboardingShell>
-	);
+	const { SignInScreen } = use(loadSignInScreen());
+	return <SignInScreen />;
 }

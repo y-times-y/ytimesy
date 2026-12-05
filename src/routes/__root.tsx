@@ -16,6 +16,8 @@ import { PrivacyRegionProvider } from "../features/app/privacy-region";
 import { readPrivacyRegionFn } from "../features/app/privacy-region.fn";
 import { SPECULATION_RULES } from "../features/app/speculation-rules";
 import { AuthProviders } from "../features/auth/auth-providers";
+import { IDENTITY_OPTIONS_KEY } from "../features/auth/identity-options";
+import { readIdentityOptionsFn } from "../features/auth/identity-options.fn";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
 import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
@@ -27,7 +29,13 @@ export const Route = createRootRoute({
 	errorComponent: AppError,
 	// The visitor's region, read once with the server's page: the EU/UK
 	// defaults (no replay, training off) are right from the first paint.
-	loader: () => readPrivacyRegionFn(),
+	loader: async () => {
+		const [region, identity] = await Promise.all([
+			readPrivacyRegionFn(),
+			readIdentityOptionsFn(),
+		]);
+		return { ...region, identity };
+	},
 	staleTime: Number.POSITIVE_INFINITY,
 	shouldReload: false,
 	head: () => ({
@@ -86,19 +94,24 @@ export const Route = createRootRoute({
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
-	const [queryClient] = useState(
-		() =>
-			new QueryClient({
-				defaultOptions: {
-					queries: {
-						staleTime: 15000,
-						retry: false,
-						// While the user hub pushes changes, focus re-reads nothing.
-						refetchOnWindowFocus: refetchOnFocusUnlessPushed,
-					},
+	const region = Route.useLoaderData();
+	const identity = region?.identity ?? null;
+	const [queryClient] = useState(() => {
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: {
+					staleTime: 15000,
+					retry: false,
+					// While the user hub pushes changes, focus re-reads nothing.
+					refetchOnWindowFocus: refetchOnFocusUnlessPushed,
 				},
-			}),
-	);
+			},
+		});
+		// The sign-in card's providers come with the page, on the server and
+		// in the first client render alike: no button pops in afterwards.
+		if (identity) client.setQueryData(IDENTITY_OPTIONS_KEY, identity);
+		return client;
+	});
 	useEffect(() => followOtherTabSaves(queryClient), [queryClient]);
 	// Any successful read shows the connection works (and is the moment to try
 	// the live socket again): the "Reconnecting…" notice never outlives it.
@@ -110,7 +123,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			}),
 		[queryClient],
 	);
-	const region = Route.useLoaderData();
 	const strictRegion = region?.strict ?? false;
 	const analyticsOptIn = region?.analyticsOptIn ?? strictRegion;
 	const replayConsent = region?.replayConsent ?? false;
