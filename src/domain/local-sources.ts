@@ -10,9 +10,9 @@ import { type LocalProvider, localProviderLabel } from "./local-route";
 export function localSourceLine(provider: LocalProvider): string {
 	switch (provider) {
 		case "claude-code":
-			return "Claude Code on this computer";
+			return "Your Claude Code login";
 		case "codex":
-			return "ChatGPT plan on this computer";
+			return "Your ChatGPT plan";
 		default:
 			return `Your ${localProviderLabel(provider).replace(/\s*\(.*\)$/, "")} key`;
 	}

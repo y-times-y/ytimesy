@@ -3,8 +3,8 @@ import { groupLocalModels, localSourceLine } from "./local-sources";
 
 describe("local model sources", () => {
 	it("names the login each model comes from", () => {
-		expect(localSourceLine("claude-code")).toBe("Claude Code on this computer");
-		expect(localSourceLine("codex")).toBe("ChatGPT plan on this computer");
+		expect(localSourceLine("claude-code")).toBe("Your Claude Code login");
+		expect(localSourceLine("codex")).toBe("Your ChatGPT plan");
 		expect(localSourceLine("anthropic")).toBe("Your Anthropic key");
 		expect(localSourceLine("xai")).toBe("Your xAI key");
 		expect(localSourceLine("openrouter")).toBe("Your OpenRouter key");
@@ -26,7 +26,7 @@ describe("local model sources", () => {
 			"xai",
 		]);
 		expect(groups[0]).toMatchObject({
-			source: "Claude Code on this computer",
+			source: "Your Claude Code login",
 		});
 		expect(groups[0]?.models.map((model) => model.id)).toEqual(["c1", "c2"]);
 	});
