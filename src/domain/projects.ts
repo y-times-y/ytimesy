@@ -54,6 +54,11 @@ export interface Project {
 	 * chat list says so.
 	 */
 	readonly ySquaredIds?: readonly string[] | null;
+	/**
+	 * A folder on the user's computer (desktop app), not a GitHub repository:
+	 * its opaque handle (never the path). Absent on a repository project.
+	 */
+	readonly localFolderId?: string | null;
 	id: string;
 	name?: string;
 	repositories?: ProjectRepository[];
@@ -64,6 +69,7 @@ export interface Project {
 }
 
 export function repositoriesForProject(project: Project): ProjectRepository[] {
+	if (project.localFolderId) return [];
 	return project.repositories?.length
 		? project.repositories
 		: [

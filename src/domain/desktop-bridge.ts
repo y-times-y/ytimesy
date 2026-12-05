@@ -17,6 +17,7 @@ import type {
 	CliUpdateResult,
 } from "./cli-tools";
 import type { DesktopSignInProvider } from "./desktop-sign-in";
+import type { AppUpdateView } from "./desktop-update";
 import type {
 	LocalChatDetail,
 	LocalChatList,
@@ -182,6 +183,18 @@ export interface DesktopBridge {
 	 * phase 2). Absent unless the app runs with YTIMESY_LOCAL_FIRST, and in older apps.
 	 */
 	readonly chats?: LocalChatsReadBridge;
+	/** The app's own updater (restart to update); absent in older apps. */
+	readonly updates?: AppUpdatesBridge;
+}
+
+/** The desktop app's updater, as the page sees it. */
+export interface AppUpdatesBridge {
+	state(): Promise<AppUpdateView>;
+	onState(listener: (state: AppUpdateView) => void): () => void;
+	/** Installs the downloaded version and restarts. */
+	install(): void;
+	/** Looks for an update now. */
+	check(): void;
 }
 
 /** What the page hands the app to send (text only; a send with files goes the server's way). */
