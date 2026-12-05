@@ -588,19 +588,26 @@ export function WorkspaceHome({
 	const compact = useCompactLayout(firstPaint.choices.compact);
 	// The server lays out a desktop; until hydrated, CSS media queries do the phone layout.
 	const layoutCompact = firstPaint.hydrated && compact;
-	const workspaceMainRef = useRef<HTMLElement>(null);
+	const workspaceMainRef = useRef<HTMLElement | null>(null);
+	// The main area as an element in state, so the width watch follows it if the
+	// element is ever replaced: an observer left on a dropped element kept the
+	// right panel stuck full width (single pane) on a wide window.
+	const [workspaceMain, setWorkspaceMain] = useState<HTMLElement | null>(null);
+	const setWorkspaceMainElement = useCallback((element: HTMLElement | null) => {
+		workspaceMainRef.current = element;
+		setWorkspaceMain(element);
+	}, []);
 	const [inspectorCompact, setInspectorCompact] = useState(false);
 	const [inspectorExpanded, setInspectorExpanded] = useState(false);
 	useEffect(() => {
-		const main = workspaceMainRef.current;
-		if (!main) return;
+		if (!workspaceMain) return;
 		const observer = new ResizeObserver(([entry]) => {
 			if (entry)
 				setInspectorCompact(workspaceNeedsSinglePane(entry.contentRect.width));
 		});
-		observer.observe(main);
+		observer.observe(workspaceMain);
 		return () => observer.disconnect();
-	}, []);
+	}, [workspaceMain]);
 	const singlePane = layoutCompact || inspectorCompact || inspectorExpanded;
 	// macOS desktop: the empty top bar moves the window (loaded after hydration).
 	useEffect(() => {
@@ -4581,7 +4588,7 @@ export function WorkspaceHome({
 						/>
 						<ChatRefreshingContext.Provider value={refreshingChat}>
 							<main
-								ref={workspaceMainRef}
+								ref={setWorkspaceMainElement}
 								className="workspace-main"
 								data-memory-page={memoryPageOpen ? "true" : undefined}
 								data-work-page={workPage ? "true" : undefined}
