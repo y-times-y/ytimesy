@@ -330,6 +330,7 @@ it("sends nothing in quiet hours and survives a failing query", async () => {
 			alert,
 		}),
 	).resolves.toBeUndefined();
+});
 
 it("never emails about a canary that is switched off, however recently it ran", async () => {
 	const { watchCanary } = await import("./interruption-monitoring");
