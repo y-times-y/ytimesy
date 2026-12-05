@@ -84,7 +84,7 @@ describe("localSetupCards", () => {
 		});
 	});
 
-	it("Grok: add key, use an environment key, or say a CLI login cannot be reused", () => {
+	it("Grok: add key, use an environment key, use the CLI sign-in, or say it has none", () => {
 		expect(card(base, "grok")?.action).toBe("add-key");
 		expect(
 			card({ ...base, logins: { ...none, xaiEnvKey: true } }, "grok")?.action,
@@ -93,8 +93,40 @@ describe("localSetupCards", () => {
 			{ ...base, logins: { ...none, grokCli: { version: "1", login: true } } },
 			"grok",
 		);
-		expect(cli?.action).toBe("add-key");
-		expect(cli?.note).toMatch(/cannot be reused/);
+		expect(cli).toMatchObject({ action: "use-grok-cli", use: "grok-cli" });
+		expect(cli?.note).toBeUndefined();
+		const unusable = card(
+			{
+				...base,
+				logins: {
+					...none,
+					grokCli: { version: "1", login: false, unusable: true },
+				},
+			},
+			"grok",
+		);
+		expect(unusable?.action).toBe("add-key");
+		expect(unusable?.note).toMatch(/grok login/);
+		// A CLI with no login file says nothing; a key already saved ends the offer.
+		expect(
+			card(
+				{
+					...base,
+					logins: { ...none, grokCli: { version: "1", login: false } },
+				},
+				"grok",
+			)?.note,
+		).toBeUndefined();
+		expect(
+			card(
+				{
+					...base,
+					providers: ["xai"],
+					logins: { ...none, grokCli: { version: "1", login: true } },
+				},
+				"grok",
+			),
+		).toMatchObject({ done: true, action: "add-key", use: undefined });
 		expect(card({ ...base, providers: ["xai"] }, "grok")?.done).toBe(true);
 	});
 

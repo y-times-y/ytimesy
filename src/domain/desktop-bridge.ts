@@ -353,7 +353,7 @@ export type DevicePairing = {
 
 /** This computer's side of local chats, as the page shows it (never a key or an identity). */
 /** A login found on this computer that "Use it" can take into the keychain. */
-export type LocalLoginSource = "codex-cli" | "xai-env";
+export type LocalLoginSource = "codex-cli" | "xai-env" | "grok-cli";
 
 export type LocalChatsState = {
 	readonly paired: boolean;
@@ -388,7 +388,10 @@ export type LocalChatsState = {
 		};
 		readonly grokCli: {
 			readonly version: string | null;
+			/** A Grok CLI sign-in we can use. */
 			readonly login: boolean;
+			/** A Grok CLI login file we cannot use. Absent in older apps. */
+			readonly unusable?: boolean;
 		};
 		readonly xaiEnvKey: boolean;
 	};

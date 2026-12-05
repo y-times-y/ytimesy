@@ -215,7 +215,11 @@ export class LocalChatsStore {
 		// A plan's sign-in (tokens) is longer than any API key.
 		if (
 			trimmed &&
-			trimmed.length > (isLocalSignInProvider(provider) ? 32_000 : 500)
+			trimmed.length >
+				(isLocalSignInProvider(provider) ||
+				(provider === "xai" && trimmed.startsWith("{"))
+					? 32_000
+					: 500)
 		)
 			throw new Error("That key is too long.");
 		if (trimmed) {
