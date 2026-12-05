@@ -7027,9 +7027,9 @@ html[data-desktop-platform="darwin"] .workspace-body .inspector-toolbar,
 html[data-desktop-platform="darwin"] .workspace-body .inspector-tabs {
 	-webkit-app-region: drag;
 }
+/* Every control, wherever it sits: the sidebar and panel toggles are not
+   children of the bar, and a control over a drag region would lose its clicks. */
 html[data-desktop-platform="darwin"]
-	.workspace-body
-	:is(.session-title-row, .inspector-toolbar, .inspector-tabs)
 	:is(
 		button,
 		a,
@@ -7037,10 +7037,16 @@ html[data-desktop-platform="darwin"]
 		textarea,
 		select,
 		summary,
+		label,
 		[role="button"],
 		[role="tab"],
 		[role="menuitem"],
-		[contenteditable="true"]
+		[role="switch"],
+		[role="checkbox"],
+		[contenteditable="true"],
+		.left-sidebar-toggle,
+		.workspace-sidebar-toggle,
+		.panel-toggle
 	) {
 	-webkit-app-region: no-drag;
 }
