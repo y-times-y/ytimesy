@@ -1,0 +1,131 @@
+import { LOCAL_AGENT_NAMES, type LocalAgent } from "./local-import-view";
+
+/**
+ * One coding-agent session on this computer, as the desktop's "Continue a
+ * session" list shows it. The title is content: it goes only to the app's own
+ * page, never to the ytimesy server.
+ */
+export type AgentSessionRow = {
+	readonly agent: LocalAgent;
+	/** Opaque (a hash the app keeps the real reference for): no path or store id. */
+	readonly id: string;
+	readonly title: string | null;
+	/** The folder the work was in: its Git work tree root, or the folder itself. */
+	readonly folder: string;
+	/** The folder as shown (`~/code/app`). */
+	readonly display: string;
+	readonly branch: string | null;
+	readonly messages: number;
+	/** Milliseconds since the epoch. */
+	readonly updatedAt: number;
+};
+
+export type AgentSessionsProblem = {
+	readonly agent: LocalAgent;
+	/** One short line. */
+	readonly message: string;
+};
+
+export type AgentSessionsAnswer = {
+	readonly sessions: readonly AgentSessionRow[];
+	/** Per agent, never fatal. */
+	readonly problems: readonly AgentSessionsProblem[];
+	/** Sessions left out because the agent does not record a folder. */
+	readonly withoutFolder: number;
+	/** The list was cut at its bound; the rest are older. */
+	readonly truncated: boolean;
+};
+
+export type AgentSessionsRequest = {
+	/** Matches the title, folder, branch and agent name; empty: all. */
+	readonly query?: string;
+	/** Reads the machine again instead of the brief cache. */
+	readonly refresh?: boolean;
+};
+
+/** The newest sessions the list holds. */
+export const AGENT_SESSIONS_LISTED = 300;
+
+/** Where each agent keeps its sessions, for the empty line's tooltip. */
+export const AGENT_SESSION_PLACES: Readonly<Record<LocalAgent, string>> = {
+	claude: "~/.claude/projects",
+	codex: "~/.codex/sessions",
+	opencode: "~/.local/share/opencode/opencode.db",
+	pi: "~/.pi/agent/sessions",
+	grok: "~/.grok/sessions",
+	gemini: "~/.gemini/tmp",
+	cursor: "~/.cursor/chats and the Cursor app's data",
+};
+
+export function noSessionsLine(agent: LocalAgent) {
+	return `No ${LOCAL_AGENT_NAMES[agent]} sessions found`;
+}
+
+export type AgentSessionFolderGroup = {
+	readonly folder: string;
+	readonly display: string;
+	readonly current: boolean;
+	readonly sessions: readonly AgentSessionRow[];
+	readonly latestAt: number;
+};
+
+/** Sessions grouped by folder: the current folder first, then the most recently active. */
+export function groupSessionsByFolder(
+	sessions: readonly AgentSessionRow[],
+	currentFolder?: string | null,
+): AgentSessionFolderGroup[] {
+	const groups = new Map<string, AgentSessionRow[]>();
+	for (const session of sessions) {
+		const list = groups.get(session.folder);
+		if (list) list.push(session);
+		else groups.set(session.folder, [session]);
+	}
+	return [...groups.entries()]
+		.map(([folder, rows]) => {
+			const sorted = [...rows].sort((a, b) => b.updatedAt - a.updatedAt);
+			return {
+				folder,
+				display: sorted[0]?.display ?? folder,
+				current: folder === currentFolder,
+				sessions: sorted,
+				latestAt: sorted[0]?.updatedAt ?? 0,
+			};
+		})
+		.sort((a, b) =>
+			a.current !== b.current
+				? a.current
+					? -1
+					: 1
+				: b.latestAt - a.latestAt || a.folder.localeCompare(b.folder),
+		);
+}
+
+/** Whether a row matches a search text (every word must appear). */
+export function sessionMatches(row: AgentSessionRow, query: string) {
+	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+	if (words.length === 0) return true;
+	const haystack = [
+		row.title ?? "",
+		row.folder,
+		row.display,
+		row.branch ?? "",
+		LOCAL_AGENT_NAMES[row.agent],
+	]
+		.join("\n")
+		.toLowerCase();
+	return words.every((word) => haystack.includes(word));
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago", else the date. */
+export function sessionAge(updatedAt: number, now: number) {
+	const seconds = Math.max(0, Math.round((now - updatedAt) / 1000));
+	if (seconds < 60) return "just now";
+	if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+	if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
+	if (seconds < 30 * 86_400) return `${Math.floor(seconds / 86_400)} d ago`;
+	return new Date(updatedAt).toLocaleDateString("en-US", {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+	});
+}
