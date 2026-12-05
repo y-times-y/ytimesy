@@ -124,3 +124,46 @@ async function usageByUser(vms: readonly FleetVm[]) {
 		return {};
 	}
 }
+
+const ACTIVE_STATES = ["starting", "running", "pausing"] as const;
+
+/**
+ * Counts starting, running and pausing machines with one filtered list per
+ * state (3 Freestyle calls; each state's list is far under the 100 page).
+ * Counts every machine on the account, as the full observation's activeVms
+ * does. Throws on a full page rather than undercount.
+ */
+export async function countActiveVms(client: Freestyle) {
+	let total = 0;
+	for (const state of ACTIVE_STATES) {
+		const page = await client.vms.list({ state, limit: 100 });
+		if (page.vms.length >= 100)
+			throw new Error("Active machine count could not be completed.");
+		total += page.vms.length;
+	}
+	return total;
+}
+
+/**
+ * Refreshes only the running-machine count, every minute (observeFleetCosts
+ * stays on 5 minutes). It merges two keys into the existing observation and
+ * leaves observed_at alone, so the storage fraction and per-user usage never
+ * look fresher than they are. With no observation row yet it writes nothing
+ * (the full pass creates it). The count is a fresh read each time, never an
+ * increment, so it cannot drift or go negative.
+ */
+export async function observeFleetRunningCount(
+	client: Freestyle,
+	write: (count: number) => Promise<void> = writeRunningCount,
+) {
+	const count = await countActiveVms(client);
+	await write(count);
+	return count;
+}
+
+async function writeRunningCount(count: number) {
+	await database().query(
+		"update infrastructure_fleet_observation set projection = projection || jsonb_build_object('runningCount', $1::int, 'runningCountAt', now()) where singleton",
+		[count],
+	);
+}

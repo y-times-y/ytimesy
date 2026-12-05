@@ -12,6 +12,7 @@ import {
 	type Placement,
 	type PlacementInput,
 	placeWorkspace,
+	runningCountForPlacement,
 	WORKSPACE_OVERFLOW,
 } from "#/domain/workspace-placement";
 import {
@@ -113,6 +114,8 @@ export async function decideNewMachinePlacement(input: {
 	readonly ec2: Ec2PlacementSettings;
 	readonly reads: PlacementReads;
 	readonly now?: Date;
+	/** One JSON line per placement that used a count older than the guard's bound near the cap. */
+	readonly log?: (line: string) => void;
 }): Promise<Placement> {
 	const { userId, ec2, reads } = input;
 	if (!ec2.enabled) return { provider: "freestyle", reason: "ec2-off" };
@@ -127,8 +130,24 @@ export async function decideNewMachinePlacement(input: {
 		unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
 	]);
 	const fleet = freshOrNull(running, now);
+	let platformRunning: number | null = null;
+	if (fleet) {
+		const ageMs =
+			now.getTime() - (fleet.platformRunningAt ?? fleet.at).getTime();
+		const counted = runningCountForPlacement(fleet.platformRunning, ageMs);
+		platformRunning = counted.platformRunning;
+		if (counted.staleNearCap)
+			(input.log ?? console.log)(
+				JSON.stringify({
+					event: "machine.placement.stale-count",
+					count: fleet.platformRunning,
+					ageSeconds: Math.round(ageMs / 1000),
+					usedAs: counted.platformRunning,
+				}),
+			);
+	}
 	return placeWorkspace({
-		platformRunning: fleet?.platformRunning ?? null,
+		platformRunning,
 		storage: placementStorage(freshOrNull(storage, now)),
 		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
 		userRunningTotal:
