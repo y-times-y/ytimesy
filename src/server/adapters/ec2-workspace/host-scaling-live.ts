@@ -17,6 +17,7 @@ import {
 import { database } from "../database";
 import { alertOwner } from "../owner-alerts";
 import { latestRunningObservation } from "../freestyle/storage-guard";
+import { checkpointForScaleDown } from "./host-scaling-checkpoint";
 import { ec2PlacementContext } from "./placement-live";
 import {
 	liveEc2WorkInProgress,
@@ -208,17 +209,12 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 		alert: (alert) => alertOwner(alert),
 		checkpoint: async (chat) => {
 			if (!placement || !workInProgress) return "failed";
-			try {
-				// A workspace the host no longer has holds nothing to lose.
-				const state = await placement.ec2.describe(chat.providerRef);
-				if (state.state === "missing") {
-					await markEc2WorkInProgressSaved(chat.id, new Date());
-					return "unchanged";
-				}
-			} catch {
-				return "failed";
-			}
-			return saveEc2WorkInProgress({ ...chat }, workInProgress);
+			return checkpointForScaleDown(chat, {
+				describe: (id) => placement.ec2.describe(id),
+				health: () => placement.ec2.health(),
+				markSaved: markEc2WorkInProgressSaved,
+				save: () => saveEc2WorkInProgress({ ...chat }, workInProgress),
+			});
 		},
 		hosts: async () => {
 			if (!placement) return { reachable: 0, unreachable: 0, resident: 0 };
