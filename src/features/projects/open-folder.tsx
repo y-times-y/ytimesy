@@ -43,8 +43,13 @@ export function useOpenFolder(
 			if (!picked?.folder) return null;
 			const map = readFolderProjects();
 			const known = projectForFolder(map, picked.folder);
+			// The page may not hold the list (the add-project page): the cache has it.
+			const list =
+				projects.length > 0
+					? projects
+					: (queryClient.getQueryData<readonly Project[]>(["projects"]) ?? []);
 			const existing = known
-				? projects.find((project) => project.id === known)
+				? list.find((project) => project.id === known)
 				: undefined;
 			if (existing) return existing;
 			const project = (await addFolderProject({
