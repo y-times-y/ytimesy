@@ -215,7 +215,10 @@ export async function touchLocalDevice(
 		readonly capabilities?: DeviceCapabilities;
 		/** Its sealing public key (base64url); absent: the published one stays. */
 		readonly publicKey?: string;
-		/** The hub holds its socket (the hub's own write); a plain heartbeat means it does not. */
+		/**
+		 * The hub holds its socket (the hub's own write). A plain heartbeat leaves the mark alone: it
+		 * races the hub's write when the app starts, and only the hub (markDeviceOffline) clears it.
+		 */
 		readonly viaHub?: boolean;
 	},
 ) {
@@ -226,7 +229,7 @@ export async function touchLocalDevice(
 		`update local_device set last_seen_at=now(),running=$3,
 		 name=coalesce($4,name),platform=coalesce($5,platform),version=coalesce($6,version),
 		 capabilities=coalesce($7::jsonb,capabilities),
-		 public_key=coalesce($8,public_key),hub_connected=$9
+		 public_key=coalesce($8,public_key),hub_connected=coalesce($9,hub_connected)
 		 where id=$1 and user_id=$2 and revoked_at is null
 		 returning name,(select l.name from local_device l where l.id=$1) as old_name`,
 		[
@@ -238,7 +241,7 @@ export async function touchLocalDevice(
 			input.version?.slice(0, 64) ?? null,
 			input.capabilities ? JSON.stringify(input.capabilities) : null,
 			input.publicKey ?? null,
-			input.viaHub === true,
+			input.viaHub === true ? true : null,
 		],
 	);
 	const renamed = result.rows?.[0];

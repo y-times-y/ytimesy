@@ -38,6 +38,7 @@ import {
 	localTurnCommit,
 	portCommitAuthor,
 } from "./device-workspace";
+import { createChangeNotice } from "./local-change-notice";
 import { sweepHelperForks } from "./local-helper-forks";
 import { createLocalQueue } from "./local-queue";
 import {
@@ -344,14 +345,25 @@ export async function runDeviceTurn(
 }
 
 export function startDeviceRunner(options: DeviceRunnerOptions) {
+	// A chat of this computer changed: the hub is told (a chat id and a counter,
+	// no content) so a browser that has it open reads it live now.
+	let tellHub: (chatId: string, n: number) => boolean = () => false;
+	const notice = options.hub
+		? createChangeNotice({ send: (chatId, n) => tellHub(chatId, n) })
+		: null;
+	const onLocalProgress =
+		options.onLocalProgress || notice
+			? (event: LocalProgressEvent) => {
+					options.onLocalProgress?.(event);
+					notice?.changed(event.sessionId);
+				}
+			: undefined;
 	const client = new DeviceEdgeClient({
 		edgeUrl: options.edgeUrl,
 		identity: options.identity,
 		...(options.fetch ? { fetch: options.fetch } : {}),
 		...(options.now ? { now: options.now } : {}),
-		...(options.onLocalProgress
-			? { onLocalProgress: options.onLocalProgress }
-			: {}),
+		...(onLocalProgress ? { onLocalProgress } : {}),
 	});
 	let running = 0;
 	let refused: string | null = null;
@@ -562,6 +574,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				},
 			})
 		: null;
+	tellHub = (chatId, n) => hub?.send({ t: "changed", chatId, n }) ?? false;
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;
 	const pollDelay = () => {
 		if (hubUp) return HUB_SAFETY_POLL_MS;
@@ -596,7 +609,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		code: string;
 		message: string;
 	}) =>
-		options.onLocalProgress?.({
+		onLocalProgress?.({
 			sessionId: refusal.chatId,
 			turnId: refusal.turnId,
 			items: [],
@@ -733,6 +746,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		async stop() {
 			stopped = true;
 			clearTimeout(pollTimer);
+			notice?.stop();
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
 			await dispatcher.drain();

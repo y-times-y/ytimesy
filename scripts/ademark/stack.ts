@@ -20,8 +20,8 @@ import {
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import {
 	createServer as createHttpServer,
-	type IncomingMessage,
 	request as httpRequest,
+	type IncomingMessage,
 } from "node:http";
 import { connect as netConnect } from "node:net";
 import { tmpdir } from "node:os";
@@ -187,6 +187,14 @@ const hubOps = async (
 		await markDeviceOffline(userId, deviceId);
 		return {};
 	}
+	if (op === "changed") {
+		const { noteHubSignals } = await import(
+			"../../src/server/adapters/user-hub-store"
+		);
+		const { hubTopic } = await import("../../src/domain/user-hub");
+		await noteHubSignals(userId, [hubTopic.local(String(input.chatId))]);
+		return {};
+	}
 	if (op === "inbox-list") return { rows: await listInbox(userId, deviceId) };
 	if (op === "inbox-ack")
 		return {
@@ -208,6 +216,7 @@ Object.assign(process.env, {
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
 	YTIMESY_LOCAL_DEVICES: "*",
+	YTIMESY_USER_HUB_USERS: "*",
 	...(values["local-first"] ? { YTIMESY_LOCAL_FIRST: "*" } : {}),
 	FREESTYLE_API_KEY: "ademark-unused",
 	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
@@ -269,7 +278,10 @@ const edgeLog = join(out, "edge-log.jsonl");
 writeFileSync(edgeLog, "");
 const edgeServer = createHttpServer(async (request, response) => {
 	const arrivedAt = Date.now();
-	if (hubHarness && isDeviceHubPath(new URL(request.url ?? "/", "http://x").pathname)) {
+	if (
+		hubHarness &&
+		isDeviceHubPath(new URL(request.url ?? "/", "http://x").pathname)
+	) {
 		const hub = new URL(hubHarness.url);
 		const upstream = httpRequest(
 			{
@@ -712,7 +724,11 @@ if (values.wake) {
 		AGENT_PEER_MESSAGE_QUEUE,
 		{ localConcurrency: 1, pollingIntervalSeconds: 1 },
 		async ([job]: { data: never; id: string }[]) => {
-			await deliverAgentPeerMessage(machines, job?.data as never, job?.id as string);
+			await deliverAgentPeerMessage(
+				machines,
+				job?.data as never,
+				job?.id as string,
+			);
 		},
 	);
 	await queue.work(
