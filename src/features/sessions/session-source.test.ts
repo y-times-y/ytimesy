@@ -220,3 +220,19 @@ describe("a send from the desktop on this computer", () => {
 		expect(info).not.toHaveBeenCalled();
 	});
 });
+
+describe("a browser that is given a chat on a computer already open", () => {
+	// The server renders the open chat and nothing reads it again: its view is
+	// the content-free one, so the page has to ask for the computer's copy itself.
+	it("must read it live once, and only a browser (the desktop reads its own store)", async () => {
+		const source = await import("./session-source");
+		const onComputer = { agentSessionId: CHAT, contentHome: "device" } as never;
+		expect(source.needsLiveRead(onComputer)).toBe(true);
+		expect(source.needsLiveRead({ agentSessionId: CHAT } as never)).toBe(false);
+		expect(source.needsLiveRead({ contentHome: "device" } as never)).toBe(
+			false,
+		);
+		bridge.current = {};
+		expect(source.needsLiveRead(onComputer)).toBe(false);
+	});
+});

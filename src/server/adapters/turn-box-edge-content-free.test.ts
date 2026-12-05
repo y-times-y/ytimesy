@@ -116,6 +116,16 @@ describe("a turn of a chat whose content stays on its computer", () => {
 		expect(calls).toEqual([]);
 	});
 
+	it("answers the canvas revision read with nothing, so the canvas tool works in such a chat (it numbers from the computer's own items; a 501 made every canvas call fail with TurnPortUnavailable)", async () => {
+		const edge = ops();
+		expect(
+			await edge.port(turn("device"), "canvasRevision", {
+				title: "Plan",
+			} as never),
+		).toEqual({ served: true, result: null });
+		expect(calls).toEqual([]);
+	});
+
 	it("still serves the content-free ports (models, placement, secrets)", async () => {
 		const edge = ops();
 		for (const op of ["devicePlacement", "deviceModels", "analytics"] as const)

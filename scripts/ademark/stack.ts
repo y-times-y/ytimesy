@@ -21,12 +21,15 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import {
 	createServer as createHttpServer,
 	type IncomingMessage,
+	request as httpRequest,
 } from "node:http";
+import { connect as netConnect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { gunzipSync } from "node:zlib";
+import { isDeviceHubPath } from "../../src/domain/device-hub-protocol";
 import { generateTurnBoxKeyPair } from "../../src/domain/turn-box-grant";
 import { freshDatabase } from "../rehearsal/db";
 import { applyRehearsalEnvironment } from "../rehearsal/env";
@@ -41,6 +44,12 @@ const { values } = parseArgs({
 		long: { type: "string", default: "2000" },
 		// The server side of local-first (YTIMESY_LOCAL_FIRST): chats on a computer keep their content there.
 		"local-first": { type: "boolean", default: true },
+		// The REAL DeviceHub (wrangler dev --local) behind the edge URL, with the rehearsal database as its ops: the web Worker's signed reads/notifications and the computer's socket and inbox all go through it.
+		hub: { type: "boolean", default: false },
+		// The edge's once-a-minute lease sweep (production runs it from cron): every 10 s here, so a killed app's turn is requeued or failed as in production.
+		sweep: { type: "boolean", default: false },
+		// In-process stand-in for the edge's background jobs (a finished helper wakes its lead): the helper-event and peer-message queues, worked here (production: the edge executor via YTIMESY_BACKGROUND_WORKFLOW_URL).
+		wake: { type: "boolean", default: false },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -137,8 +146,65 @@ const work = await mkdtemp(join(tmpdir(), "ademark-stack-"));
 const databaseUrl = await freshDatabase(root, `ademark_${port}`);
 const before = { ...process.env };
 applyRehearsalEnvironment(databaseUrl);
-const keys = await generateTurnBoxKeyPair();
+const { startHubHarness } = await import(
+	"../../src/server/edge/device-hub/test-harness"
+);
+const hubOps = async (
+	op: string,
+	input: Record<string, unknown>,
+): Promise<Record<string, unknown> | undefined> => {
+	const { localDeviceActive, markDeviceOffline, touchLocalDevice } =
+		await import("../../src/server/adapters/local-devices");
+	const { ackInbox, listInbox } = await import(
+		"../../src/server/adapters/local-chat-inbox"
+	);
+	const userId = String(input.userId);
+	const deviceId = String(input.deviceId);
+	if (op === "active")
+		return { active: await localDeviceActive(userId, deviceId) };
+	if (op === "present") {
+		const i = input as {
+			running: number;
+			name?: string;
+			platform?: string;
+			version?: string;
+			capabilities?: unknown;
+			publicKey?: string;
+		};
+		return {
+			active: await touchLocalDevice(userId, deviceId, {
+				running: i.running,
+				...(i.name ? { name: i.name } : {}),
+				...(i.platform ? { platform: i.platform } : {}),
+				...(i.version ? { version: i.version } : {}),
+				...(i.capabilities ? { capabilities: i.capabilities as never } : {}),
+				...(i.publicKey ? { publicKey: i.publicKey } : {}),
+				viaHub: true,
+			}),
+		};
+	}
+	if (op === "offline") {
+		await markDeviceOffline(userId, deviceId);
+		return {};
+	}
+	if (op === "inbox-list") return { rows: await listInbox(userId, deviceId) };
+	if (op === "inbox-ack")
+		return {
+			n: await ackInbox(userId, deviceId, input.ids as string[]),
+		};
+	return undefined;
+};
+const hubHarness = values.hub
+	? await startHubHarness({ ops: hubOps })
+	: undefined;
+const keys = hubHarness?.keys ?? (await generateTurnBoxKeyPair());
 Object.assign(process.env, {
+	...(hubHarness
+		? {
+				YTIMESY_REALTIME_URL: `http://127.0.0.1:${port + 100}`,
+				YTIMESY_REALTIME_SECRET: hubHarness.secret,
+			}
+		: {}),
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
 	YTIMESY_LOCAL_DEVICES: "*",
@@ -203,6 +269,32 @@ const edgeLog = join(out, "edge-log.jsonl");
 writeFileSync(edgeLog, "");
 const edgeServer = createHttpServer(async (request, response) => {
 	const arrivedAt = Date.now();
+	if (hubHarness && isDeviceHubPath(new URL(request.url ?? "/", "http://x").pathname)) {
+		const hub = new URL(hubHarness.url);
+		const upstream = httpRequest(
+			{
+				host: hub.hostname,
+				port: hub.port,
+				method: request.method,
+				path: request.url,
+				headers: request.headers,
+			},
+			(answer) => {
+				appendFileSync(
+					join(out, "edge-hub.jsonl"),
+					`${JSON.stringify({ at: Date.now(), method: request.method, path: request.url, status: answer.statusCode })}\n`,
+				);
+				response.writeHead(answer.statusCode ?? 502, answer.headers);
+				answer.pipe(response);
+			},
+		);
+		upstream.on("error", () => {
+			response.writeHead(502);
+			response.end();
+		});
+		request.pipe(upstream);
+		return;
+	}
 	try {
 		const raw = await readBody(request);
 		const lag = edgeDelay();
@@ -262,6 +354,24 @@ const edgeServer = createHttpServer(async (request, response) => {
 		response.end(String(error));
 	}
 });
+if (hubHarness)
+	edgeServer.on("upgrade", (request, socket, head) => {
+		const hub = new URL(hubHarness.url);
+		const upstream = netConnect(Number(hub.port), hub.hostname, () => {
+			upstream.write(
+				`${request.method} ${request.url} HTTP/1.1\r\n${Object.entries(
+					request.headers,
+				)
+					.map(([name, value]) => `${name}: ${value}`)
+					.join("\r\n")}\r\n\r\n`,
+			);
+			if (head.length) upstream.write(head);
+			socket.pipe(upstream);
+			upstream.pipe(socket);
+		});
+		upstream.on("error", () => socket.destroy());
+		socket.on("error", () => upstream.destroy());
+	});
 await new Promise<void>((done) =>
 	edgeServer.listen(edgePort, "127.0.0.1", done),
 );
@@ -463,7 +573,28 @@ const built = JSON.parse(
 );
 for (const key of ["services", "vpc_networks", "artifacts", "send_email"])
 	delete built[key];
-const config = join(dist, "server", "wrangler.ademark.json");
+// With the hub: the web Worker's EXECUTOR service binding (every call it makes to the edge:
+// the hub's signed reads and pushes) is a local proxy Worker that fetches the absolute URL
+// it is given, i.e. this stack's edge.
+const proxyConfig = join(work, "executor-proxy.json");
+if (hubHarness) {
+	await writeFile(
+		join(work, "executor-proxy.mjs"),
+		"export default { fetch: (request) => fetch(request) };\n",
+	);
+	await writeFile(
+		proxyConfig,
+		JSON.stringify({
+			name: "ytimesy-edge-executor-development",
+			main: "executor-proxy.mjs",
+			compatibility_date: "2026-10-08",
+		}),
+	);
+	built.services = [
+		{ binding: "EXECUTOR", service: "ytimesy-edge-executor-development" },
+	];
+}
+const config = join(dist, "server", `wrangler.ademark-${port}.json`);
 await writeFile(config, JSON.stringify(built));
 const envFile = join(work, "worker.env");
 await writeFile(
@@ -479,6 +610,7 @@ const worker: ChildProcess = spawn(
 		"--local",
 		"-c",
 		config,
+		...(hubHarness ? ["-c", proxyConfig] : []),
 		"--env-file",
 		envFile,
 		"--port",
@@ -502,9 +634,11 @@ const worker: ChildProcess = spawn(
 let log = "";
 worker.stdout?.on("data", (c) => {
 	log += c;
+	appendFileSync(join(out, "worker.log"), c);
 });
 worker.stderr?.on("data", (c) => {
 	log += c;
+	appendFileSync(join(out, "worker.log"), c);
 });
 let up = false;
 for (let attempt = 0; attempt < 120 && worker.exitCode === null; attempt++) {
@@ -536,12 +670,64 @@ await writeFile(
 		long,
 		requestLog,
 		pid: process.pid,
+		hubUrl: hubHarness?.url,
+		hubSecret: hubHarness?.secret,
 		workerPid: worker.pid,
 	}),
 );
+if (values.sweep) {
+	const { expireApiTurnLeases } = await import(
+		"../../src/server/adapters/api-turns"
+	);
+	setInterval(() => void expireApiTurnLeases().catch(() => undefined), 10_000);
+}
+if (values.wake) {
+	// This process has no edge to admit jobs to: they go through the database queue and are worked here.
+	delete process.env.YTIMESY_BACKGROUND_WORKFLOW_URL;
+	const { jobQueue, AGENT_PEER_MESSAGE_QUEUE, AGENT_TASK_EVENT_QUEUE } =
+		await import("../../src/server/jobs/queue");
+	const { deliverAgentPeerMessage } = await import(
+		"../../src/server/services/agent-peer-messaging"
+	);
+	const { deliverAgentTaskEvents } = await import(
+		"../../src/server/services/agent-task-event-delivery"
+	);
+	const { Effect } = await import("effect");
+	const { readFreestyleApiKey } = await import(
+		"../../src/server/adapters/freestyle/api-key"
+	);
+	const { createFreestyleWorkspaceMachines } = await import(
+		"../../src/server/adapters/freestyle/workspace-machines"
+	);
+	const { withEc2Workspaces } = await import(
+		"../../src/server/adapters/ec2-workspace/live"
+	);
+	const machines = withEc2Workspaces(
+		createFreestyleWorkspaceMachines(
+			await Effect.runPromise(readFreestyleApiKey()),
+		),
+	);
+	const queue = await jobQueue("worker");
+	await queue.work(
+		AGENT_PEER_MESSAGE_QUEUE,
+		{ localConcurrency: 1, pollingIntervalSeconds: 1 },
+		async ([job]: { data: never; id: string }[]) => {
+			await deliverAgentPeerMessage(machines, job?.data as never, job?.id as string);
+		},
+	);
+	await queue.work(
+		AGENT_TASK_EVENT_QUEUE,
+		{ localConcurrency: 2, pollingIntervalSeconds: 1 },
+		async ([job]: { data: { eventId?: string | null } }[]) => {
+			await deliverAgentTaskEvents(machines, job?.data.eventId ?? undefined);
+		},
+	);
+	console.log("WAKE workers on");
+}
 console.log(`READY ${origin}`);
 const stop = () => {
 	worker.kill();
+	void hubHarness?.dispose();
 	edgeServer.close();
 	modelServer.close();
 	process.exit(0);

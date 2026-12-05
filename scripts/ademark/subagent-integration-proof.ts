@@ -37,6 +37,8 @@ const { values } = parseArgs({
 		// Turns project Y off in the stack's database (a builder lead).
 		"no-y": { type: "boolean", default: false },
 		"delegate-refused": { type: "boolean", default: false },
+		identity: { type: "boolean", default: false },
+		"local-first": { type: "boolean", default: false },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -81,7 +83,13 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(repo, { recursive: true });
 mkdirSync(home, { recursive: true });
 mkdirSync(shots, { recursive: true });
-writeFileSync(join(home, ".gitconfig"), "");
+writeFileSync(
+	join(home, ".gitconfig"),
+	// --identity: the computer's own version control has an identity (the commit is then by it, the bot is the committer).
+	values.identity
+		? "[user]\n\tname = E2E User\n\temail = e2e-user@example.com\n"
+		: "",
+);
 git(repo, "init", "--quiet", "-b", "main");
 writeFileSync(join(repo, "README.md"), "# proof app\n");
 git(repo, "add", ".");
@@ -205,6 +213,9 @@ const start = () => {
 		extraEnv: {
 			// As the development app runs: no local-first store (helpers keep
 			// their text on the server; the stack runs with --no-local-first).
+			// --local-first: the app (and the stack, started without --no-local-first) run
+			// with the flag on: the chat is content-free on the server.
+			...(values["local-first"] ? { YTIMESY_LOCAL_FIRST: "*" } : {}),
 			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
 			YTIMESY_DEV_HIDE_WINDOW: "1",

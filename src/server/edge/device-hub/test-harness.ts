@@ -58,8 +58,21 @@ export type OpsState = {
 	acked: string[];
 };
 
-export async function startHubHarness(options: { fast?: boolean } = {}) {
-	const keys = await generateTurnBoxKeyPair();
+export type HubOpsOverride = (
+	op: string,
+	input: Record<string, unknown>,
+) => Promise<Record<string, unknown> | undefined>;
+
+export async function startHubHarness(
+	options: {
+		fast?: boolean;
+		/** A real stand-in for the database (the end-to-end stack): answers an op itself, or returns undefined for the counting default. */
+		ops?: HubOpsOverride;
+		/** The edge key pair the hub trusts (default: a fresh one). */
+		keys?: Awaited<ReturnType<typeof generateTurnBoxKeyPair>>;
+	} = {},
+) {
+	const keys = options.keys ?? (await generateTurnBoxKeyPair());
 	const secret = "s".repeat(40);
 	const state: OpsState = {
 		calls: {},
@@ -74,10 +87,17 @@ export async function startHubHarness(options: { fast?: boolean } = {}) {
 		request.on("data", (chunk) => {
 			body += chunk;
 		});
-		request.on("end", () => {
+		request.on("end", async () => {
 			const op = (request.url ?? "").slice(1);
 			const input = body ? JSON.parse(body) : {};
 			state.calls[op] = (state.calls[op] ?? 0) + 1;
+			if (options.ops) {
+				const answered = await options.ops(op, input).catch(() => undefined);
+				if (answered !== undefined) {
+					response.setHeader("content-type", "application/json");
+					return response.end(JSON.stringify(answered));
+				}
+			}
 			let result: unknown = {};
 			if (op === "active")
 				result = { active: !state.revoked.has(input.deviceId) };
