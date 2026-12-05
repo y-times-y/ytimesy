@@ -282,8 +282,8 @@ guard refuses that plan, and the turn boxes stay as they are.
 - **Tunnels (Cloudflare stack, off by default).** With
   `YTIMESY_WORKSPACE_HOST_TUNNELS=true`, `cloudflare.run.ts` adds 10
   Tunnels `ytimesy-workspace-host-<stage>-<n>` (one per slot, the fleet's
-  `maxSize`), each with ingress `host-<n>.ws.ytimesy.com` (development:
-  `host-<n>.ws-dev.ytimesy.com`) to `https://localhost:8443` with
+  `maxSize`), each with ingress `host-<n>-ws.ytimesy.com` (development:
+  `host-<n>-ws-dev.ytimesy.com`) to `https://localhost:8443` with
   `noTLSVerify` (the agent's self-signed certificate; the edge signs every
   request and the agent checks it), a proxied CNAME to
   `<tunnel id>.cfargotunnel.com` for each, and an account API token with
@@ -294,10 +294,7 @@ guard refuses that plan, and the turn boxes stay as they are.
   pre-built) does not have, so the stack makes the same scoped token
   itself. All of these are `RemovalPolicy.protect()`. Without the switch the
   edge answers 404 on `/host/v1`.
-- **Open before switching on.** `host-<n>.ws.ytimesy.com` is two levels
-  below the zone, which Cloudflare's free Universal SSL certificate does
-  not cover: it needs an Advanced Certificate (or Total TLS) for
-  `*.ws.ytimesy.com` and `*.ws-dev.ytimesy.com`. Creating an account API
+- **Names are one level below the zone.** The first names, `host-<n>.ws.ytimesy.com`, were two levels down, which the free Universal certificate does not cover: the AWS origin failed the TLS handshake on all of them (2026-12-05). Creating an account API
   token needs `API Tokens Write` on the deploy token. Run the
   `workspace_host` migration before the edge serves `/host/v1`.
 
