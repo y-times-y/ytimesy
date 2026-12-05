@@ -50,6 +50,9 @@ const git = (cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv) =>
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
 		windowsHide: true,
+		// Never wait on a stalled folder (a permission prompt) for a turn start.
+		timeout: 30_000,
+		killSignal: "SIGKILL",
 	}).trim();
 
 /** Only a helper's worktree, beside the repository, is ever removed or added back. */

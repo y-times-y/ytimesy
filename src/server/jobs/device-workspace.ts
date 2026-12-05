@@ -2,8 +2,12 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import {
+	FOLDER_ACCESS_ERROR,
+	FOLDER_ACCESS_MESSAGE,
+	type FolderAccess,
+} from "../../domain/folder-access";
 import { localChatBranch } from "../../domain/local-route";
 import {
 	localCommitIdentity,
@@ -16,14 +20,13 @@ import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { LocalCommit } from "./device-turn-ports";
+import { checkFolderAccess } from "./folder-access";
 import { takeHelperFork } from "./local-helper-forks";
 import {
 	localWorkspaceDirectory,
 	localWorkspaceId,
 } from "./local-workspace-machines";
 import type { TurnBoxTurnSession } from "./turn-box-client";
-
-const run = promisify(execFile);
 
 /**
  * A local chat's workspace (docs/local-execution.md): a git worktree of the
@@ -39,18 +42,104 @@ export class LocalFolderRefused extends DeviceWorkspaceFailure {
 	}
 }
 
+/** A git call that did not answer within its bound (a folder waiting on an OS permission prompt, say). */
+export class GitTimedOut extends Error {
+	constructor(readonly args: readonly string[]) {
+		super(`git ${args[0] ?? ""} did not answer in time`);
+		this.name = "GitTimedOut";
+	}
+}
+
+/** A project folder the OS has not let this app open (yet): shown as a short, actionable line. */
+export class FolderAccessBlocked extends LocalFolderRefused {
+	constructor(cause?: unknown) {
+		super(FOLDER_ACCESS_MESSAGE);
+		this.name = FOLDER_ACCESS_ERROR;
+		if (cause !== undefined) this.cause = cause;
+	}
+}
+
+/** Local git calls that only read or write the folder: they answer in well under this. */
+export const GIT_TIMEOUT_MS = 30_000;
+/** Network calls (fetch, push, ls-remote, clone) may take longer. */
+export const GIT_NETWORK_TIMEOUT_MS = 120_000;
+const NETWORK_GIT = new Set(["fetch", "push", "ls-remote", "clone", "pull"]);
+
+function gitTimeoutMs(args: readonly string[], env: NodeJS.ProcessEnv) {
+	const override = Number(env.YTIMESY_GIT_TIMEOUT_MS);
+	if (Number.isFinite(override) && override > 0) return override;
+	return NETWORK_GIT.has(args[0] ?? "")
+		? GIT_NETWORK_TIMEOUT_MS
+		: GIT_TIMEOUT_MS;
+}
+
+/**
+ * Runs git in a folder with a bound. A process stuck in the kernel (a folder
+ * behind the macOS privacy prompt hangs getcwd) may never close, so the bound
+ * rejects on its own timer and kills the child, rather than waiting for it.
+ */
 export async function git(
 	cwd: string,
 	args: readonly string[],
 	env?: NodeJS.ProcessEnv,
 ) {
-	const { stdout } = await run("git", [...args], {
-		cwd,
-		env: env ?? process.env,
-		maxBuffer: 16 * 1024 * 1024,
-		windowsHide: true,
+	const environment = env ?? process.env;
+	const timeoutMs = gitTimeoutMs(args, environment);
+	return new Promise<string>((resolve, reject) => {
+		let settled = false;
+		const finish = (action: () => void) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			action();
+		};
+		const child = execFile(
+			"git",
+			[...args],
+			{
+				cwd,
+				env: environment,
+				maxBuffer: 16 * 1024 * 1024,
+				windowsHide: true,
+			},
+			(error, stdout, stderr) => {
+				// As util.promisify(execFile) rejects: the output rides on the error.
+				if (error)
+					finish(() =>
+						reject(
+							Object.assign(error, {
+								stdout: String(stdout),
+								stderr: String(stderr),
+							}),
+						),
+					);
+				else finish(() => resolve(String(stdout).trim()));
+			},
+		);
+		const timer = setTimeout(() => {
+			finish(() => reject(new GitTimedOut(args)));
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Already gone.
+			}
+		}, timeoutMs);
+		timer.unref?.();
 	});
-	return stdout.trim();
+}
+
+/**
+ * Before a turn touches a project folder: opens it within a bound, so a folder
+ * waiting on the OS permission prompt is named at once instead of stalling the
+ * turn. A folder that is gone is left to the workspace's own message.
+ */
+export async function assertFolderAccess(
+	folder: string,
+	check: (folder: string) => Promise<FolderAccess> = checkFolderAccess,
+) {
+	const access = await check(folder);
+	if (!access.ok && access.reason !== "missing")
+		throw new FolderAccessBlocked(`folder check: ${access.reason}`);
 }
 
 export type ChatWorktree = {
@@ -247,7 +336,10 @@ export async function ensureChatWorktree(
 		repository = path.resolve(
 			await git(folder, ["rev-parse", "--show-toplevel"], env),
 		);
-	} catch {
+	} catch (error) {
+		// A git that never answered is a folder the OS has not opened to this
+		// app; never "not a repository" (which would try git init there).
+		if (error instanceof GitTimedOut) throw new FolderAccessBlocked(error);
 		if (!setup)
 			throw new LocalFolderRefused(
 				`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
@@ -620,6 +712,8 @@ export function deviceApiTurnWorkspace(input: {
 	 * compromised edge must not be able to switch the guard off.
 	 */
 	readonly allowDefaultPush?: (folder: string) => boolean;
+	/** The bounded folder check before the turn (tests replace it). */
+	readonly folderAccess?: (folder: string) => Promise<FolderAccess>;
 }): typeof deferredApiTurnWorkspace {
 	return (machines: WorkspaceMachines, owner, signal) => {
 		let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -634,6 +728,7 @@ export function deviceApiTurnWorkspace(input: {
 				throw new LocalFolderRefused(
 					"This computer did not pick this chat's folder. Start local chats from the desktop app on this computer.",
 				);
+			await assertFolderAccess(folder, input.folderAccess);
 			input.variables?.set(
 				"YTIMESY_ALLOW_DEFAULT_PUSH",
 				input.allowDefaultPush?.(folder) ? "1" : "0",

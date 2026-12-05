@@ -3,12 +3,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { FOLDER_ACCESS_MESSAGE } from "#/domain/folder-access";
 import { MANAGED_GIT_BOT } from "#/domain/managed-git-bot";
 import {
 	adoptCloudBranch,
+	assertFolderAccess,
 	deviceApiTurnWorkspace,
 	ensureChatWorktree,
+	FolderAccessBlocked,
 	folderRepository,
+	GitTimedOut,
+	git,
 	localTurnCommit,
 	pushApprovedLocally,
 	pushChatBranch,
@@ -498,4 +503,77 @@ it("a chat that came from the cloud gets its worktree from the cloud's branch on
 		"from the cloud\n",
 	);
 	expect(calls).toEqual(["devicePlacement", "deviceAdopted"]);
+});
+
+/** A `git` that never answers, as one stuck behind the macOS Documents prompt. */
+function stalledGit() {
+	const bin = path.join(base, "stalled-bin");
+	fs.mkdirSync(bin, { recursive: true });
+	fs.writeFileSync(path.join(bin, "git"), "#!/bin/sh\nsleep 30\n", {
+		mode: 0o755,
+	});
+	return {
+		...process.env,
+		PATH: `${bin}:${process.env.PATH}`,
+		YTIMESY_GIT_TIMEOUT_MS: "300",
+	};
+}
+
+it("a git call that never answers ends within its bound", async () => {
+	const { cwd } = computer("");
+	const started = Date.now();
+	await expect(git(cwd, ["status"], stalledGit())).rejects.toBeInstanceOf(
+		GitTimedOut,
+	);
+	expect(Date.now() - started).toBeLessThan(5_000);
+});
+
+it("a folder whose git stalls says the folder needs access, and sets nothing up", async () => {
+	const { cwd } = computer("");
+	const env = stalledGit();
+	const started = Date.now();
+	const failure = await ensureChatWorktree(cwd, "abcd1234-0000", env, {
+		allowed: () => true,
+		confirmed: true,
+	}).catch((error) => error);
+	expect(failure).toBeInstanceOf(FolderAccessBlocked);
+	expect(failure.message).toBe(FOLDER_ACCESS_MESSAGE);
+	expect(Date.now() - started).toBeLessThan(5_000);
+});
+
+it("a turn's workspace stops at a blocked folder before any git runs, and works again once it opens", async () => {
+	const { cwd, env } = computer("");
+	let open = false;
+	const workspace = () =>
+		deviceApiTurnWorkspace({
+			session: { port: async () => ({ folder: cwd }) } as never,
+			allowed: () => true,
+			env: { ...env, PATH: "/nonexistent" },
+			folderAccess: async () =>
+				open ? { ok: true } : { ok: false, reason: "timeout" },
+		})(
+			{} as never,
+			{ id: "eeeeee12-0000-4000-8000-0000000000ee" } as never,
+			new AbortController().signal,
+		)();
+	await expect(workspace()).rejects.toBeInstanceOf(FolderAccessBlocked);
+	// The retry path: the same send, once the person has allowed the folder.
+	open = true;
+	await expect(workspace()).rejects.not.toBeInstanceOf(FolderAccessBlocked);
+});
+
+it("the folder check before a turn refuses a blocked folder and passes an open one", async () => {
+	await expect(
+		assertFolderAccess("/x", async () => ({ ok: false, reason: "timeout" })),
+	).rejects.toBeInstanceOf(FolderAccessBlocked);
+	await expect(
+		assertFolderAccess("/x", async () => ({ ok: false, reason: "denied" })),
+	).rejects.toBeInstanceOf(FolderAccessBlocked);
+	await expect(
+		assertFolderAccess("/x", async () => ({ ok: true })),
+	).resolves.toBeUndefined();
+	// A folder that is simply gone keeps its own message from the workspace.
+	await expect(
+		assertFolderAccess("/x", async () => ({ ok: false, reason: "missing" })),
+	).resolves.toBeUndefined();
 });

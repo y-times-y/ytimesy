@@ -82,6 +82,30 @@ it("takes a turn the server never held out of the chat: items, messages, row, an
 	expect(store.lastTurnState("c1")).toBe("completed");
 });
 
+it("a refused first send leaves no empty chat behind, and a chat with earlier turns stays", () => {
+	// A new chat whose first send the server refused: nothing of it remains.
+	turn("t1", "u1", [user("u1")], [{ role: "user", content: "1" }]);
+	expect(store.chats().map((chat) => chat.id)).toEqual(["c1"]);
+	store.discardTurn("c1", "t1");
+	expect(store.chats()).toEqual([]);
+	expect(store.items("c1")).toEqual([]);
+	expect(store.sendState("c1")).toBeNull();
+	// The same chat id sends again (the retry): it starts clean.
+	turn("t2", "u2", [user("u2")], [{ role: "user", content: "again" }]);
+	expect(store.chats().map((chat) => chat.id)).toEqual(["c1"]);
+	store.finalizeTurn({
+		chatId: "c1",
+		turnId: "t2",
+		state: "completed",
+		fromId: "u2",
+		items: [user("u2"), answer("a2")],
+	});
+	// A refused follow-up in a chat that already has a turn keeps the chat.
+	turn("t3", "u3", [user("u3")], [{ role: "user", content: "3" }]);
+	store.discardTurn("c1", "t3");
+	expect(store.chats().map((chat) => chat.id)).toEqual(["c1"]);
+});
+
 it("knows nothing about a chat it never held", () => {
 	expect(store.sendState("nope")).toBeNull();
 	expect(store.lastTurnState("nope")).toBeNull();

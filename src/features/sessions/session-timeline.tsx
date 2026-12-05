@@ -31,7 +31,10 @@ import {
 	LEAD_ROW_ID,
 	steeringSender,
 } from "#/domain/agent-panel";
-import { visibleErrorMessage } from "#/domain/api-turn-failure";
+import {
+	visibleErrorDetail,
+	visibleErrorMessage,
+} from "#/domain/api-turn-failure";
 import {
 	type BackgroundCommandRecord,
 	backgroundCommandStateText,
@@ -1728,7 +1731,10 @@ function SessionItemView({
 				<div className="session-activity" data-kind="error" role="alert">
 					<p>
 						<ActivityIcon glyph="error" />
-						<span className="session-activity-title">
+						<span
+							className="session-activity-title"
+							title={visibleErrorDetail(item)}
+						>
 							{visibleErrorMessage(item)}
 						</span>
 					</p>

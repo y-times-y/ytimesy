@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { CircleAlert, Folder, Laptop, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { toast } from "sonner";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import {
 	LOCAL_CHAT_WARNING,
@@ -661,7 +662,8 @@ function ProjectsSection({
 }) {
 	const adding = useMutation({
 		mutationFn: async () => {
-			await desktopBridge()?.local?.addFolder();
+			const picked = await desktopBridge()?.local?.addFolder();
+			if (picked?.access) toast.error(picked.access.message);
 		},
 	});
 	const removing = useMutation({

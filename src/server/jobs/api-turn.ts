@@ -352,6 +352,7 @@ import {
 import { ySquaredPromptMessages } from "../services/y-squared-text-attachments";
 import { ySquaredTools } from "../services/y-squared-tools";
 import { yTools } from "../services/y-tools";
+import { noteLocalTurnFailure } from "./local-failure-sink";
 import type { TurnPorts } from "./turn-ports";
 
 /**
@@ -4096,6 +4097,8 @@ async function runApiTurnAttempt(
 		// and kept on the turn's error item, so the owner can see why it failed.
 		// The user-facing message stays the fixed wording.
 		const turnCause = failureCause(coordinationFailure ?? error);
+		if (!abort.signal.aborted || heartbeatFailed || progressFailed)
+			noteLocalTurnFailure(coordinationFailure ?? error);
 		if (!abort.signal.aborted || heartbeatFailed || progressFailed)
 			console.warn("API turn failed", {
 				stage: coordinationFailure ? "coordination" : failureStage,

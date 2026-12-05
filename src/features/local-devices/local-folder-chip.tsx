@@ -1,5 +1,6 @@
 import "./local-devices.css";
 import { Folder } from "lucide-react";
+import { toast } from "sonner";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { desktopBridge } from "#/domain/desktop-bridge";
 
@@ -33,6 +34,7 @@ export function LocalFolderChip({
 		if (!local) return;
 		const picked = await local.addFolder().catch(() => null);
 		if (picked?.folder) onFolderChange(picked.folder);
+		if (picked?.access) toast.error(picked.access.message);
 	}
 	return (
 		<div className="local-folder-chip" data-kind="local-folder">

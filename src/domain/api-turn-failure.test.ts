@@ -10,6 +10,7 @@ import {
 	CodexReconnectRequired,
 	ContextWindowExhausted,
 	contextOverflow,
+	DeviceWorkspaceFailure,
 	failureCause,
 	HarnessRuntimeFailure,
 	MachineUsageLimitReached,
@@ -17,6 +18,7 @@ import {
 	SubscriptionMetadataFailure,
 	TURN_NOT_STARTED,
 	TURN_NOT_STARTED_MESSAGE,
+	visibleErrorDetail,
 	visibleErrorMessage,
 	Y_SQUARED_NO_WORKSPACE,
 } from "./api-turn-failure";
@@ -26,6 +28,11 @@ import {
 	failureMessage,
 	USER_USAGE_CAP_MESSAGE,
 } from "./failure-message";
+import {
+	FOLDER_ACCESS_DETAIL,
+	FOLDER_ACCESS_ERROR,
+	FOLDER_ACCESS_MESSAGE,
+} from "./folder-access";
 import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
@@ -160,6 +167,59 @@ it("classifies lazy secret preparation failures across stages and wrappers witho
 			cause: "Error: sk-live-secret-value",
 		}),
 	).toContain("provider didn't say why");
+});
+
+it("names a request that went over its size limit instead of saying the provider did not say why", () => {
+	const tooLarge = new RangeError("Request payload too large.");
+	for (const error of [
+		tooLarge,
+		new Error("wrapped", { cause: tooLarge }),
+		new SafeApiModelFailure(tooLarge),
+	]) {
+		const message = apiTurnFailureMessage("model", error);
+		expect(message).toContain("too large to send");
+		expect(message).not.toContain("didn't say why");
+	}
+	// A turn stored before the wording keeps the old headline; the recorded
+	// cause turns it into the honest one, and the tooltip says the class.
+	const stored = {
+		message:
+			"The model request failed and the provider didn't say why. Retry, or pick another model. Your work is saved.",
+		cause: "RangeError: Request payload too large.",
+	};
+	expect(visibleErrorMessage(stored)).toContain("too large to send");
+	expect(visibleErrorDetail(stored)).toContain("RangeError");
+	// Other errors keep the old headline, with only the class (never the text) as detail.
+	const other = {
+		message: stored.message,
+		cause: "TypeError: secret sk-live-123 in text",
+	};
+	expect(visibleErrorMessage(other)).toContain("didn't say why");
+	expect(visibleErrorDetail(other)).toBe("Reason: TypeError");
+	expect(visibleErrorDetail({ message: "x", cause: "Error: boom" })).toBe(
+		"Reason: Error",
+	);
+	expect(visibleErrorDetail({ message: "x" })).toBeUndefined();
+});
+
+it("shows a blocked folder as a short line with its way out in the tooltip", () => {
+	const failure = Object.assign(
+		new DeviceWorkspaceFailure(FOLDER_ACCESS_MESSAGE),
+		{
+			name: FOLDER_ACCESS_ERROR,
+		},
+	);
+	expect(apiTurnFailureMessage("workspace", failure)).toBe(
+		FOLDER_ACCESS_MESSAGE,
+	);
+	expect(failureCause(failure)).toMatch(/^FolderAccessBlocked/);
+	expect(
+		visibleErrorDetail({
+			message: FOLDER_ACCESS_MESSAGE,
+			cause: failureCause(failure) ?? undefined,
+		}),
+	).toBe(FOLDER_ACCESS_DETAIL);
+	expect(FOLDER_ACCESS_MESSAGE.length).toBeLessThan(140);
 });
 
 function providerFailure(statusCode: number, data?: unknown) {

@@ -787,9 +787,29 @@ export class ChatStore {
 				turnId,
 			);
 			this.prepare("delete from turn where id=?").run(turnId);
-			this.prepare(
-				"update chat set state='idle', items_rev=items_rev+1 where id=?",
-			).run(chatId);
+			// A new chat whose first send was refused has nothing left: it goes
+			// too, so a failed send never leaves an empty chat in the list.
+			const left = this.prepare(
+				"select (select count(*) from turn where chat_id=?) turns, (select count(*) from item where chat_id=?) items, (select count(*) from message where chat_id=?) messages",
+			).get(chatId, chatId, chatId) as {
+				turns: number;
+				items: number;
+				messages: number;
+			};
+			if (left.turns + left.items + left.messages === 0) {
+				for (const table of [
+					"tool_journal",
+					"canvas",
+					"parity",
+					"chat",
+				] as const)
+					this.prepare(
+						`delete from ${table} where ${table === "chat" ? "id" : "chat_id"}=?`,
+					).run(chatId);
+			} else
+				this.prepare(
+					"update chat set state='idle', items_rev=items_rev+1 where id=?",
+				).run(chatId);
 			this.itemHashes.delete(chatId);
 			this.messageHashes.delete(chatId);
 			this.refs.delete(chatId);
