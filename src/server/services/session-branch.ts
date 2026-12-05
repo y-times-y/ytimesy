@@ -19,10 +19,11 @@ import {
 	sessionHoldsUserMessage,
 } from "#/server/adapters/agent-sessions";
 import { markEnvironmentSetupChat } from "#/server/adapters/environment-setup-chats";
+import { repositoryBranchSha } from "#/server/adapters/github";
 import {
-	authorizedRepository,
-	repositoryBranchSha,
-} from "#/server/adapters/github";
+	cachedAuthorizedRepository,
+	cachedBranchSha,
+} from "#/server/adapters/github/cached-reads";
 import { projectForOwner } from "#/server/adapters/projects";
 import { isActiveYSquaredChat } from "#/server/adapters/y-mode";
 import {
@@ -89,24 +90,36 @@ export async function commitChatBranchForSubmission(input: {
 			)
 		: await sessionHoldsUserMessage(input.userId, session.id);
 	if (hasConversation && !session.selectedBranch) return session;
-	const token = await githubAccessToken(input.userId).catch(
-		async (cause: unknown) => {
-			// Said as the composer says it (send-blocked.ts), not as the repository picker does.
-			if (!(await githubConnectionExists(input.userId).catch(() => true)))
-				throw new Error(GITHUB_SEND_BLOCK_MESSAGE);
-			throw cause;
-		},
-	);
-	const repository = await authorizedRepository(
+	// Minted only when a read misses the cache (a hit costs GitHub nothing).
+	let tokenRead: Promise<string> | undefined;
+	const token = () => {
+		tokenRead ??= githubAccessToken(input.userId).catch(
+			async (cause: unknown) => {
+				// Said as the composer says it (send-blocked.ts), not as the repository picker does.
+				if (!(await githubConnectionExists(input.userId).catch(() => true)))
+					throw new Error(GITHUB_SEND_BLOCK_MESSAGE);
+				throw cause;
+			},
+		);
+		return tokenRead;
+	};
+	const repository = await cachedAuthorizedRepository({
+		userId: input.userId,
+		installationId: project.installationId,
+		repositoryId: project.repositoryId,
 		token,
-		project.installationId,
-		project.repositoryId,
-	);
+	});
 	// The branch the person picked for a new chat is its base: its own branch
 	// starts there, its checkout fetches it and its pull requests target it.
 	const chosen = hasConversation
 		? undefined
-		: await existingBaseBranch(input.baseBranch, token, repository.fullName);
+		: await existingBaseBranch(
+				input.baseBranch,
+				token,
+				repository.fullName,
+				input.userId,
+				project.installationId,
+			);
 	const selected =
 		chosen ?? session.selectedBranch ?? projectBaseBranch(project, repository);
 	const branch = hasConversation
@@ -116,7 +129,7 @@ export async function commitChatBranchForSubmission(input: {
 				projectId: input.projectId,
 				sessionId: session.id,
 				title: input.environmentSetup ? ENVIRONMENT_SETUP_TITLE : input.text,
-				token,
+				token: await token(),
 				fullName: repository.fullName,
 			});
 	return saveSessionWorkingBranch(input.userId, session.id, branch, selected);
@@ -139,14 +152,24 @@ export function projectBaseBranch(
  */
 async function existingBaseBranch(
 	branch: string | undefined,
-	token: string,
+	token: () => Promise<string>,
 	fullName: string,
+	userId: string,
+	installationId: number,
 ) {
 	const name = branch?.trim();
 	if (!name) return undefined;
 	if (!isValidBranchName(name) || isGeneratedSessionBranch(name))
 		throw new Error("Choose a repository branch to start from.");
-	if (!(await repositoryBranchSha(token, fullName, name)))
+	if (
+		!(await cachedBranchSha({
+			scope: `user:${userId}`,
+			installationId,
+			fullName,
+			branch: name,
+			token,
+		}))
+	)
 		throw new Error(`${name} is no longer on GitHub. Choose another branch.`);
 	return name;
 }
