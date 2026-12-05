@@ -53,6 +53,13 @@ if (
 		},
 		signIn: (provider) => ipcRenderer.invoke(CHANNELS.signIn, provider),
 		focusWindow: () => ipcRenderer.send(CHANNELS.focusWindow),
+		...(process.platform === "darwin"
+			? {
+					startWindowDrag: () => ipcRenderer.send(CHANNELS.windowDragStart),
+					endWindowDrag: () => ipcRenderer.send(CHANNELS.windowDragEnd),
+					zoomWindow: () => ipcRenderer.send(CHANNELS.windowZoom),
+				}
+			: {}),
 		onAppEvent: (listener) => {
 			const forward = (_event: unknown, name: unknown) => {
 				if (typeof name === "string") listener(name as never);

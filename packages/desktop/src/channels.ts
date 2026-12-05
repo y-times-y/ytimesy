@@ -46,6 +46,11 @@ export const CHANNELS = {
 	localUseLogin: "ytimesy:local-use-login",
 	/** A page's notification was clicked: bring its window back (even from the tray). */
 	focusWindow: "ytimesy:focus-window",
+	/** macOS: a press on the empty top bar starts moving the window until the page ends it. */
+	windowDragStart: "ytimesy:window-drag-start",
+	windowDragEnd: "ytimesy:window-drag-end",
+	/** macOS: a double-click on the empty top bar zooms the window like a title bar. */
+	windowZoom: "ytimesy:window-zoom",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
 	// The built-in browser panel (docs/local-execution.md). App pages only.
