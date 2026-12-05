@@ -7,7 +7,7 @@ import { closeDatabase } from "../adapters/database";
 import { liveWorkspaceHostScaler } from "../adapters/ec2-workspace/host-scaling-live";
 import { registerMemoryRepos } from "../adapters/memory-repos";
 import { artifactsOverShim } from "./artifacts-shim";
-import { startMinuteCron } from "./cron";
+import { claimCronTick, startMinuteCron } from "./cron";
 import { createOriginShimClient, type OriginShimClient } from "./do-client";
 import { createOriginHttpServer } from "./http-server";
 import { createTaskRunner } from "./tasks";
@@ -87,7 +87,7 @@ export async function startOrigin(options: {
 	// throws and runs beside the edge tick, so neither waits for or fails the other.
 	let hostScaling: ReturnType<typeof liveWorkspaceHostScaler> = null;
 	try {
-		if (settings.YTIMESY_ORIGIN_CRON) hostScaling = liveWorkspaceHostScaler();
+		hostScaling = liveWorkspaceHostScaler();
 	} catch (error) {
 		console.warn("EC2 host scaling is off: it could not start.", {
 			error: String(error),
@@ -115,6 +115,19 @@ export async function startOrigin(options: {
 				})
 			: null;
 
+	// When the origin does not run the Worker's cron (YTIMESY_ORIGIN_CRON off, as in
+	// production), the scaling pass has its own leader-locked minute timer: one node a
+	// minute wins its own claim row. With the origin cron on, the pass rides that tick.
+	const scalingCron =
+		hostScaling && !settings.YTIMESY_ORIGIN_CRON
+			? startMinuteCron({
+					run: async () => {
+						await hostScaling?.();
+					},
+					claim: (minute) => claimCronTick(minute, new Date(), "host-scaling"),
+				})
+			: null;
+
 	let closing: Promise<void> | null = null;
 	return {
 		port: address.port,
@@ -123,6 +136,7 @@ export async function startOrigin(options: {
 				const grace = settings.YTIMESY_SHUTDOWN_GRACE_MS;
 				await http.close(grace);
 				await cron?.stop();
+				await scalingCron?.stop();
 				const left = await runner.drain(grace);
 				if (left) console.warn("Shutdown left background tasks.", { left });
 				await closeDatabase();
