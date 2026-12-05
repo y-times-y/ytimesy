@@ -53,8 +53,8 @@ function fakeOps(overrides: Partial<WorkspaceHostEdgeOps> = {}) {
 			slot: 2,
 			hostname: "host-2.ws.example.test",
 		}),
-		heartbeat: async (id, input) => {
-			heartbeats.push({ id, ...input });
+		heartbeat: async (id, input, hostname) => {
+			heartbeats.push({ id, ...input, hostname });
 			return id === hostId;
 		},
 		hostActive: async (id) => id === hostId,
@@ -201,7 +201,14 @@ describe("POST /host/v1/heartbeat", () => {
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ ok: true });
 		expect(heartbeats).toEqual([
-			{ id: hostId, capacity: 16, freeSlots: 9, version: "v1" },
+			{
+				id: hostId,
+				capacity: 16,
+				freeSlots: 9,
+				version: "v1",
+				// The slot's current name rides along, so a host enrolled under an older name is reached at the new one.
+				hostname: "host-2.ws.example.test",
+			},
 		]);
 	});
 
