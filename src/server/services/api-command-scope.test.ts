@@ -6,7 +6,11 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
-import { scopedShellCommand, stopApiTurnCommands } from "./api-command-scope";
+import {
+	scopedShellCommand,
+	stopApiCommand,
+	stopApiTurnCommands,
+} from "./api-command-scope";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 const run = promisify(execFile);
@@ -116,6 +120,71 @@ it.runIf(process.platform === "linux")(
 			await stopApiTurnCommands(workspace, turnId);
 			await command;
 			await rm(cwd, { recursive: true, force: true });
+			await rm(`/tmp/ytimesy-api-command-scopes/${turnId}`, {
+				recursive: true,
+				force: true,
+			});
+		}
+	},
+	10_000,
+);
+
+it.runIf(process.platform === "linux")(
+	"runs commands again in a later step after an earlier step stopped the turn",
+	async () => {
+		// Production 2026-11-30: after a deploy or a lapsed heartbeat stopped a
+		// step, every command of the turn's next steps exited 130 with no output.
+		const turnId = crypto.randomUUID();
+		const workspace = {
+			vm: WorkspaceId("fixture"),
+			cwd: "/tmp",
+			machines: {
+				exec: async (_vm: string, command: string) => {
+					try {
+						const value = await run("bash", ["-lc", command]);
+						return { exitCode: 0, stdout: value.stdout, stderr: value.stderr };
+					} catch (error) {
+						const value = error as {
+							code: number;
+							stdout: string;
+							stderr: string;
+						};
+						return {
+							exitCode: value.code,
+							stdout: value.stdout,
+							stderr: value.stderr,
+						};
+					}
+				},
+			} as unknown as WorkspaceMachines,
+		};
+		const echo = (commandId?: string, reopen?: boolean) =>
+			workspace.machines.exec(
+				workspace.vm,
+				scopedShellCommand({
+					turnId,
+					cwd: "/tmp",
+					command: "echo ok",
+					seconds: 5,
+					commandId,
+					reopen,
+				}),
+				10_000,
+			);
+		try {
+			await stopApiTurnCommands(workspace, turnId);
+			expect(await echo()).toMatchObject({ exitCode: 130, stdout: "" });
+			const stoppedOne = crypto.randomUUID();
+			await stopApiCommand(workspace, turnId, stoppedOne);
+			// The next step's first command lifts the turn-wide stop.
+			expect(await echo(undefined, true)).toMatchObject({
+				exitCode: 0,
+				stdout: "ok\n",
+			});
+			expect(await echo()).toMatchObject({ exitCode: 0, stdout: "ok\n" });
+			// One command's own stop still holds.
+			expect((await echo(stoppedOne, true)).exitCode).toBe(130);
+		} finally {
 			await rm(`/tmp/ytimesy-api-command-scopes/${turnId}`, {
 				recursive: true,
 				force: true,
