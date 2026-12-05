@@ -4,6 +4,7 @@ import {
 	CHECKPOINT_MAX_ACTIVE_RUNS,
 	CHECKPOINT_STARTS_PER_TICK,
 	runSessionCheckpoints,
+	runSessionCheckpointWaves,
 } from "./session-checkpoint";
 
 const sessions = ["a", "b", "c", "d", "e"].map((id) => ({
@@ -145,4 +146,55 @@ it("starts captures in the order given, so storage eviction's oldest machines ar
 	expect(started).toEqual(
 		["oldest", "older"].slice(0, CHECKPOINT_STARTS_PER_TICK),
 	);
+});
+
+it("eviction captures run in waves of the fleet-wide limit until every session is handled", async () => {
+	const table = leases();
+	const many = Array.from({ length: 10 }, (_, i) => ({
+		user_id: "u1",
+		id: `s${i}`,
+	}));
+	const done: string[] = [];
+	let peak = 0;
+	let active = 0;
+	const run = runSessionCheckpointWaves(many, {
+		...table,
+		capture: async (_user, sessionId) => {
+			active += 1;
+			peak = Math.max(peak, active);
+			await new Promise((resolve) => setTimeout(resolve, 1_000));
+			active -= 1;
+			done.push(sessionId);
+		},
+		recordFailure: async () => {},
+	});
+	await vi.advanceTimersByTimeAsync(60_000);
+	await run;
+	expect([...done].sort()).toEqual(many.map((s) => s.id).sort());
+	expect(peak).toBe(CHECKPOINT_MAX_ACTIVE_RUNS);
+});
+
+it("eviction waves stop starting new waves past the time budget", async () => {
+	const table = leases();
+	const many = Array.from({ length: 10 }, (_, i) => ({
+		user_id: "u1",
+		id: `s${i}`,
+	}));
+	const started: string[] = [];
+	const run = runSessionCheckpointWaves(
+		many,
+		{
+			...table,
+			capture: async (_user, sessionId) => {
+				started.push(sessionId);
+				await new Promise((resolve) => setTimeout(resolve, 100_000));
+			},
+			recordFailure: async () => {},
+		},
+		{ budgetMs: 150_000 },
+	);
+	await vi.advanceTimersByTimeAsync(1_000_000);
+	await run;
+	// Wave 1 (3) at 0 s, wave 2 (3) at 100 s; at 200 s the budget is spent.
+	expect(started).toHaveLength(6);
 });

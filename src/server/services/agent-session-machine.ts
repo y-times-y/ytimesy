@@ -382,6 +382,14 @@ export async function bindAgentSessionMachine(
 		 * chat that has a machine keeps its provider.
 		 */
 		readonly placeNewMachine?: NewSessionMachinePlacement;
+		/**
+		 * Frees machines when Freestyle refuses a fresh chat's create as account
+		 * full (an eviction pass, delete only); resolves to how many it deleted.
+		 * The refusal does not say whether the running, total-machine or disk cap
+		 * answered, so any account-limit refusal runs it; with nothing freed (or
+		 * a failure) the chat overflows to EC2 as before. Left out, nothing runs.
+		 */
+		readonly evictForRoom?: () => Promise<number>;
 	},
 ) {
 	// The project's network policy is read beside the machine's binding.
@@ -614,11 +622,14 @@ export async function bindAgentSessionMachine(
 			record: () => markFreshChatMachine(session.id),
 		},
 	};
-	let executed: Awaited<ReturnType<typeof executeSessionMachinePlan>>;
+	let executed:
+		| Awaited<ReturnType<typeof executeSessionMachinePlan>>
+		| undefined;
+	const runPlan = () =>
+		turnSpan("bind:machine", () => executeSessionMachinePlan(plan));
+	let refusal: unknown;
 	try {
-		executed = await turnSpan("bind:machine", () =>
-			executeSessionMachinePlan(plan),
-		);
+		executed = await runPlan();
 	} catch (error) {
 		if (
 			!mayOverflowToEc2 ||
@@ -626,6 +637,24 @@ export async function bindAgentSessionMachine(
 			!freestyleRunningCapRefusal(error)
 		)
 			throw error;
+		refusal = error;
+		// Account full: clear checkpointed old chat machines now and try the
+		// create once more before spending an EC2 machine.
+		const freed = input.evictForRoom
+			? await input.evictForRoom().catch(() => 0)
+			: 0;
+		if (freed > 0) {
+			try {
+				executed = await runPlan();
+			} catch (retry) {
+				if (!freestyleRunningCapRefusal(retry)) throw retry;
+				refusal = retry;
+			}
+		}
+	}
+	if (!executed) {
+		const error = refusal;
+		if (!placeNewMachine) throw error;
 		console.warn("Freestyle is at its running cap; placing the chat on EC2.", {
 			session: selectedSession.id,
 		});

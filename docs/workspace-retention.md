@@ -32,7 +32,7 @@ Default disk 16 GiB (new machines only: a copy cannot shrink, so existing
 (updated 2026-12-05: the 4 / 12 / 20 tiers are gone), plus the platform cap
 less 4 reserved slots. Saved machines: no per-user quota that shrinks as users
 join; a fixed ceiling of 100 per user, and pressure is handled by the global
-least recently used eviction (storage 90 percent or the saved pool of 190).
+least recently used eviction (starts at storage 70 percent or 140 saved machines, see "Decision 2026-12-05: early, fast eviction"; the saved pool of 190 is the sizing ceiling).
 Over a running limit a chat waits in line (up to 15 minutes), it does not fail. Forks: 4 at once, 8 per turn. Idle pause 60 s (chats), 30 s (forks;
 not wired yet). A settled thread's machine goes after 24 h once safe; a fork
 right after a complete export; a failed, never-exported fork after 24 h; never a
@@ -58,6 +58,61 @@ watched chat every 3 s doubling to 20 s, an unwatched chat or background work
 as before (5 s to 60 s), a writer's fork 10 s to 90 s, each x1.5 for a user
 running more than 4; the 15-minute window is unchanged. Any failure to make
 room or to learn who waits falls back to the old backoff.
+
+## Decision 2026-12-05: early, fast eviction
+
+Freestyle's hard caps never reset: 200 machines in all, 3,125 GiB of disk (40
+running). A load test (10 users x 57 chats in 2.5 minutes) made about 130
+machines of 16 GiB and took storage from 20 to 75 percent in two minutes; 100
+power users make about 2,000 chats a day. The old trigger (90 percent storage
+or 190 saved machines, 2 captures per 5-minute pass, about 576 a day) left no
+headroom. Numbers live in `PLATFORM_LIMITS` (`src/domain/platform-limits.ts`):
+
+| Setting | Old | Now |
+| --- | --- | --- |
+| Start at storage | 90 percent | 70 percent (`lruEvictAtStorageFraction`) |
+| Start at saved machines | 190 | 140 (`lruEvictAtSavedMachines`) |
+| Clear down to storage | 85 percent | 60 percent (`lruEvictToStorageFraction`) |
+| Clear down to saved machines | 180 | 120 (`lruEvictToSavedMachines`) |
+| Machines woken to capture per pass | 2 | 10 (`lruEvictCapturesPerRun`) |
+| Machines deleted per pass | unlimited | 40 (`lruEvictDeletesPerRun`) |
+
+Safety rules are unchanged: only paused machines (the provider's state must
+agree), every chat on the machine settled and not a canary, root chats only, no
+template, build or retention machine, and a machine is deleted only when every
+chat on it has a checkpoint taken on that same machine
+(`CHECKPOINT_ON_THIS_MACHINE`); anything else is captured first, never
+deleted. A pass never deletes running work.
+
+Cadence:
+
+- The 5-minute `infrastructure` job (`runStorageRetention`) does the full
+  pass: deletes, plus waking up to 10 machines to capture. Captures run in
+  waves of 3 (the fleet-wide capture cap, `CHECKPOINT_MAX_ACTIVE_RUNS`), no new
+  wave after 6 minutes (`runSessionCheckpointWaves`); the rest is found again
+  next pass.
+- The minute `fleet-count` job also runs `runStorageEvictionDeleteOnly`: a
+  cheap trigger check (the VM and snapshot lists) and, only when storage or the
+  saved count is past the threshold, the delete-only part for machines already
+  checkpointed. It never wakes a machine.
+- A fresh chat's create that Freestyle refuses with 429 LIMIT_EXCEEDED runs
+  `evictFreestyleForRoom` (delete-only, at most once per 20 s per isolate) and
+  retries the create once on Freestyle before overflowing to EC2. The refusal
+  text does not say which cap answered (running 40, total 200 or disk): the
+  provider-named running-cap text and the unnamed "Account resource limit
+  exceeded" are the only classes we can tell, so any account-limit refusal runs
+  the pass; it deletes nothing when under both thresholds.
+
+When a chat's state is checkpointed: there is no capture at the end of a turn
+itself. A turn ending sets the chat's `turn_status` to completed or failed and
+bumps `updated_at`; the per-minute `checkpoints` job
+(`sessionsAwaitingCheckpoint`, up to 2 starts per tick, at most 3 running
+fleet-wide) then captures chats whose checkpoint is missing or older than
+`updated_at`, so a checkpoint usually lands within a minute or a few of the
+turn end (more under a burst). A failed capture, such as `CheckpointTooLarge`,
+is logged as "Session checkpoint failed" and backs the session off
+(`session_checkpoint_failure`); that machine is then neither deleted nor
+retried until the backoff ends.
 
 ## Decision 2026-11-26: scheduled storage retention and a creation guard
 
