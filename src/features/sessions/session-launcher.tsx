@@ -1972,7 +1972,13 @@ export function SessionLauncher({
 					<ProjectContext
 						projects={projects}
 						selectedProject={selectedProject}
-						onSelectProject={onSelectProject}
+						onSelectProject={(id) => {
+							onSelectProject(id);
+							// A repository picked on a computer draft runs in the cloud.
+							const picked = projects.find((project) => project.id === id);
+							if (localModelChosen && picked && !picked.localFolderId)
+								chooseWhere(WHERE_CLOUD);
+						}}
 						projectLocked={followUpLayout}
 						onSetUpEnvironment={onSetUpEnvironment}
 						repairModel={
