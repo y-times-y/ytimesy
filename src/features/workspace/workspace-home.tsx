@@ -4768,7 +4768,12 @@ export function WorkspaceHome({
 											data-layout={followUpLayout ? "chat" : "empty"}
 										>
 											{followUpLayout || !noProjects ? null : (
-												<FirstProjectHeading />
+												<FirstProjectHeading
+													projects={projects.data ?? []}
+													onOpenedFolder={(project) =>
+														selectProject(project.id)
+													}
+												/>
 											)}
 											<SessionLauncher
 												onOpenSettings={(section) => {

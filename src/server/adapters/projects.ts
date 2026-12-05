@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type {
 	Project,
 	ProjectRepository,
@@ -7,7 +7,7 @@ import type {
 import { database } from "./database";
 import { noteProjectsChanged } from "./list-change-notes";
 
-const projectColumns = `p.id,p.name,p.repository_id::float8 as "repositoryId",p.installation_id::float8 as "installationId",p.full_name as "fullName",p.branch,p.machine_size as "machineSize",p.y_enabled as "yEnabled",
+const projectColumns = `p.id,p.name,coalesce(p.repository_id,0)::float8 as "repositoryId",coalesce(p.installation_id,0)::float8 as "installationId",p.full_name as "fullName",p.branch,p.machine_size as "machineSize",p.y_enabled as "yEnabled",case when p.kind='folder' then p.local_folder_id end as "localFolderId",
   (select json_agg(json_build_object('repositoryId',r.repository_id::float8,'installationId',r.installation_id::float8,'fullName',r.full_name,'branch',r.branch) order by r.position)
    from project_repository r where r.project_id=p.id) as repositories`;
 export async function listProjects(userId: string): Promise<Project[]> {
@@ -37,8 +37,11 @@ export async function projectForOwner(
 }
 
 function projectFromRow(row: Project): Project {
-	if (row.name) return row;
-	const { name: _name, repositories: _repositories, ...legacy } = row;
+	// A repository project has no folder id: the field is absent, as before.
+	const { localFolderId, ...rest } = row;
+	const shaped = localFolderId ? row : (rest as Project);
+	if (shaped.name) return shaped;
+	const { name: _name, repositories: _repositories, ...legacy } = shaped;
 	return legacy;
 }
 
@@ -148,6 +151,34 @@ export async function projectForRepository(
 	);
 	return result.rows[0] ?? null;
 }
+/**
+ * A folder on the user's computer as a project: no repository, no workspace,
+ * no Y². `localFolderId` is a random opaque handle; the path stays on the
+ * computer. The page keeps the folder-to-project
+ * mapping. Migration 20261205000000.
+ */
+export async function saveFolderProject(
+	userId: string,
+	name: string,
+): Promise<Project> {
+	const id = randomUUID();
+	await database().query(
+		`insert into project(id,user_id,full_name,branch,name,kind,local_folder_id,repository_set_key,y_enabled)
+		 values($1,$2,$3,'',$3,'folder',$4,$5,false)`,
+		[
+			id,
+			userId,
+			name,
+			`folder:${randomBytes(12).toString("hex")}`,
+			`folder:${id}`,
+		],
+	);
+	const project = await projectForOwner(userId, id);
+	if (!project) throw new Error("Project could not be saved.");
+	noteProjectsChanged(userId);
+	return project;
+}
+
 /**
  * Connects a repository as a project. A repository the person removed before
  * (an archived project) is restored, chats and all: saving it again returns the

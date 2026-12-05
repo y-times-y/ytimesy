@@ -10,8 +10,8 @@
  * field added later is optional.
  */
 import type { DesktopEventName } from "./analytics";
-import type { AppUpdateView } from "./desktop-update";
 import type { DesktopSignInProvider } from "./desktop-sign-in";
+import type { AppUpdateView } from "./desktop-update";
 import type {
 	LocalChatDetail,
 	LocalChatList,
