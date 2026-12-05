@@ -1,5 +1,8 @@
 import {
+	burstWanted,
+	decideBurstScaleOut,
 	decideHostScaling,
+	HOST_SCALING,
 	type HostScalingConfig,
 	nextLowSince,
 } from "#/domain/workspace-host-scaling";
@@ -28,7 +31,12 @@ export type HostScalingDeps = {
 		platformRunning: number;
 	} | null>;
 	readonly aws: {
-		describeGroup(): Promise<{ desired: number; inService: number } | null>;
+		describeGroup(): Promise<{
+			desired: number;
+			inService: number;
+			/** The group's maximum; absent means no room is assumed. */
+			max?: number;
+		} | null>;
 		setDesired(desired: number): Promise<unknown>;
 	};
 	readonly state: {
@@ -37,6 +45,18 @@ export type HostScalingDeps = {
 		/** Takes the one allowed SetDesiredCapacity of this window; false when another was made inside it. */
 		claim(kind: "wake" | "scale-down", minGapMs: number): Promise<boolean>;
 	};
+	/**
+	 * The demand behind a burst (read only when the burst rule applies): the
+	 * fleet's free slots, EC2 chats created in the last `windowMs`, and the
+	 * day's EC2 spend and budget. Null when it could not be read.
+	 */
+	readonly burst?: (windowMs: number) => Promise<{
+		fleet: { freeSlots: number; capacity: number; hosts: number } | null;
+		placementsInWindow: number | null;
+		spentTodayUsd: number;
+		dailyBudgetUsd: number;
+		hostHourlyUsd: number;
+	} | null>;
 	/** An owner-trial user has a chat running or written to within the window. */
 	readonly ownerActive: (withinMs: number) => Promise<boolean>;
 	readonly chats: {
@@ -61,12 +81,15 @@ export type HostScalingDeps = {
 /** How many saves one pass makes, in parallel; a stopped workspace is started to be saved. */
 export const CHECKPOINTS_PER_PASS = 12;
 const CHECKPOINT_PARALLEL = 3;
+/** A burst order is repeated at most this often (HOST_SCALING.burstGapMinutes). */
+const BURST_GAP_MS = HOST_SCALING.burstGapMinutes * 60_000;
 /** The same hold or skip is logged again after this long. */
 const REPEAT_LOG_MS = 15 * 60_000;
 
 export type HostScalingOutcome =
 	| "woke"
 	| "scaled-to-zero"
+	| "scaled-out"
 	| "held"
 	| "skipped"
 	| "failed";
@@ -148,6 +171,21 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				desired: group?.desired ?? null,
 			};
 
+			if (
+				decision.action === "hold" &&
+				deps.burst &&
+				group &&
+				burstWanted({ now: t, config, running, group: { ...group, max: 0 } })
+			)
+				return await burstScaleOut(
+					t,
+					running,
+					group,
+					state,
+					detail,
+					decision.reason,
+				);
+
 			if (decision.action === "skip" || decision.action === "hold") {
 				log(decision.action, decision.reason, detail, true);
 				return decision.action === "skip" ? "skipped" : "held";
@@ -169,6 +207,63 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 			return "failed";
 		}
 	};
+
+	/**
+	 * Proactive scale-out: more hosts at once when recent EC2 placements will
+	 * outrun the free slots before a new host can boot. The decision is
+	 * decideBurstScaleOut; this reads its inputs and makes the call. It shares
+	 * the wake's claim row with a one-minute gap, so a scale-down never follows
+	 * within the usual gap and two nodes never order together.
+	 */
+	async function burstScaleOut(
+		t: number,
+		running: { at: number; platformRunning: number } | null,
+		group: { desired: number; inService: number; max?: number },
+		state: HostScalingState,
+		detail: Record<string, unknown>,
+		underlying: string,
+	): Promise<HostScalingOutcome> {
+		const { config } = deps;
+		const read = await deps.burst?.(config.burstWindowMinutes * 60_000);
+		const decision = decideBurstScaleOut({
+			now: t,
+			config,
+			running,
+			group: {
+				desired: group.desired,
+				inService: group.inService,
+				max: group.max ?? group.desired,
+			},
+			fleet: read?.fleet ?? null,
+			placementsInWindow: read?.placementsInWindow ?? null,
+			spentTodayUsd: read?.spentTodayUsd ?? Number.POSITIVE_INFINITY,
+			dailyBudgetUsd: read?.dailyBudgetUsd ?? 0,
+			hostHourlyUsd: read?.hostHourlyUsd ?? 0,
+			lastActionAt:
+				Math.max(state.lastWakeAt ?? 0, state.lastScaleDownAt ?? 0) || null,
+		});
+		const { action, reason, ...rest } = decision;
+		if (action !== "scale-out") {
+			log(action, reason, { ...detail, ...rest, underlying }, true);
+			return action === "skip" ? "skipped" : "held";
+		}
+		const burst = decision as Extract<typeof decision, { action: "scale-out" }>;
+		if (!(await deps.state.claim("wake", BURST_GAP_MS))) {
+			log("skip", "rate-limited", detail, true);
+			return "skipped";
+		}
+		await deps.aws.setDesired(burst.to);
+		log("scale-out", burst.reason, {
+			...detail,
+			from: group.desired,
+			to: burst.to,
+			add: burst.add,
+			perMinute: burst.perMinute,
+			needed: burst.needed,
+			available: burst.available,
+		});
+		return "scaled-out";
+	}
 
 	async function scaleDown(
 		detail: Record<string, unknown>,

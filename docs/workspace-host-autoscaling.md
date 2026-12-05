@@ -53,6 +53,42 @@ same SigV4 client the hosts use (`infra/workspace-host/scaler.mjs`). Decisions a
 Cost with this on: about $0 while Freestyle stays under the wake mark (min 0, no host), and about $0.56/h, $13.4/day per host
 while up (a wake keeps it at least the 30-minute grace plus the checks, about $0.30 minimum per wake).
 
+## Burst scale-out: ordering hosts from demand, not free slots
+
+Added 2026-12-05 (branch `fix-host-scale-out`). Production load test 2026-12-05: in 3 minutes about 60 chats landed on EC2
+(Freestyle was full), the group stayed at 1 host (82 slots) and never scaled out.
+
+How fast scale-out reacted before:
+- The host scaler runs on each heartbeat answer (every 15 s, `HEARTBEAT_EVERY_MS`), but the totals only count hosts heard in the
+  last 2 minutes, and it acts only when fleet free slots are below max(16, 20% of capacity); with one 82-slot host that is
+  below 17 free, i.e. after 65 or more of the 82 slots are taken.
+- It then adds one host (two under 6 free) and does nothing more while desired is above in-service (a host is starting). A new
+  host takes about 4 minutes from the call to its first heartbeat (the code comment in `workspace-host-scaling.ts` said 1.5
+  minutes; the observed figure is minutes; `YTIMESY_EC2_BOOT_MINUTES` sets the planning value, default 4).
+- Worst case from the first overflow placement to a second host taking chats: about 15 s (poll) + 4 min boot, and by then the
+  rate of 20 placements a minute has filled 80 slots. The step is +1 or +2 hosts per boot, so a burst needing 3 hosts takes up
+  to two boots (8 minutes). The origin wake only ever goes 0 to 1.
+
+The rule (pure: `decideBurstScaleOut` in `src/domain/workspace-host-scaling.ts`; the adapter only gathers inputs): when
+Freestyle's running count is at or above the wake mark and the group already has a host (desired at least 1), compare
+- demand: EC2 chats created in the last `YTIMESY_EC2_BURST_WINDOW_MINUTES` (default 3) divided by the window, times
+  `YTIMESY_EC2_BOOT_MINUTES` (default 4), plus 16 slots kept free;
+- supply: free slots of hosts that answered, plus slots of hosts already starting (desired minus in service, at the observed
+  slots per host, 40 when unknown).
+A shortfall orders all hosts it needs in one `SetDesiredCapacity`, bounded by the group max and by the day's EC2 budget (each
+ordered host must fit one host-hour of the remaining `YTIMESY_EC2_DAILY_BUDGET_USD`, using placement's spend estimate; an unknown
+spend orders nothing). Example: 60 placements in 3 minutes is 20 a minute, 80 slots over a boot plus 16 is 96 needed against 22
+free, so one more host; 120 in 3 minutes orders two at once.
+
+It repeats at most once a minute (shared claim row with wake and scale-down, one-minute gap); hosts already starting count as
+supply, so repeats do not over-order. Scale-down is untouched: it still needs the count below the low mark for the grace
+period, no turn running, every chat saved, and no resident workspace. Off with the rest of the feature
+(`YTIMESY_EC2_HOST_SCALING` not `on`). Needs no new permission (same Describe and SetDesiredCapacity).
+
+`ec2.host_scaling` decisions added: `scale-out` / `placement-burst` (with `from`, `to`, `add`, `perMinute`, `needed`,
+`available`); holds `burst-covered`, `burst-at-max`, `burst-over-budget`, `burst-demand-unknown` (with the numbers and the
+`underlying` hold reason); skip `rate-limited`.
+
 ## Knobs
 
 Thresholds are constants in `SCALER` (`scaler.mjs`), changed by code, not env. Env on the host:
@@ -69,7 +105,7 @@ about $408/month. Each extra host adds the same while it exists. Min 0 means an 
 - No scale-in protection: a host with workspaces is protected only because only an empty host retires itself.
   Manually lowering desired capacity, or any other ASG scale-in, can pick a loaded host.
 - No draining: a host can retire just as the edge places a workspace on it (race between the 20-minute empty
-  check and placement). A create that fails for lack of slots does not trigger a scale-out; only free-slot totals do.
+  check and placement). A create that fails for lack of slots does not trigger a scale-out; only free-slot totals and the burst rule above do.
 - Scale-out takes a host boot (minutes); creates in that window see no room. No warm pool exists (stopped,
   pre-initialized instances would cut the wait; not added here, it changes the launch template and needs a deploy).
 - If the last host retires or fails, no host is left to scale out. With `YTIMESY_EC2_HOST_SCALING=on` the origin wakes a group at 0 (above); with it off, nothing does.

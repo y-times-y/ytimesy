@@ -1,18 +1,19 @@
-import {
-	autoscalingClient,
-	instanceRoleCredentials,
-} from "../../../../infra/workspace-host/scaler.mjs";
 import { ec2WorkspaceUsers, userListed } from "#/domain/machine-provider";
 import { LOAD_USER_PREFIX, TEST_ACCOUNT_ID } from "#/domain/test-account";
 import {
 	type HostScalingEnv,
 	hostScalingConfig,
 } from "#/domain/workspace-host-scaling";
+import { ec2DailySpendUsd } from "#/domain/workspace-placement";
 import {
 	createWorkspaceHostScaler,
 	type HostScalingState,
 	type UnsavedEc2Chat,
 } from "#/server/services/workspace-host-scaling";
+import {
+	autoscalingClient,
+	instanceRoleCredentials,
+} from "../../../../infra/workspace-host/scaler.mjs";
 import { database } from "../database";
 import { latestRunningObservation } from "../freestyle/storage-guard";
 import { ec2PlacementContext } from "./placement-live";
@@ -114,6 +115,19 @@ async function unsavedChats(limit: number): Promise<UnsavedEc2Chat[]> {
 	}));
 }
 
+/** EC2 chats created within the window: the placements a burst is made of (children included, they take slots too). */
+export const RECENT_EC2_PLACEMENTS_SQL = `/* hostScaling.recentPlacements */ select count(*)::int n from agent_session
+		 where machine_provider='ec2' and provider_ref is not null
+		   and created_at > now() - make_interval(secs => $1)`;
+
+async function recentEc2Placements(windowMs: number) {
+	const result = await database().query<{ n: number }>(
+		RECENT_EC2_PLACEMENTS_SQL,
+		[windowMs / 1000],
+	);
+	return result.rows[0]?.n ?? 0;
+}
+
 /** Whether a user named in YTIMESY_EC2_PREFER_USERS has a chat running or written to within the window. */
 async function ownerTrialActive(
 	env: Settings,
@@ -157,6 +171,39 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 		state: hostScalingState,
 		ownerActive: (withinMs) => ownerTrialActive(env, withinMs),
 		chats: { runningTurns, unsaved: unsavedChats },
+		burst: async (windowMs) => {
+			if (!placement) return null;
+			const { ec2, reads, settings } = placement;
+			const [hosts, placements, slotHours] = await Promise.all([
+				ec2.health().catch(() => null),
+				recentEc2Placements(windowMs).catch(() => null),
+				reads.ec2SlotHoursToday().catch(() => null),
+			]);
+			const answering = (hosts ?? []).flatMap((host) =>
+				host.health ? [host.health] : [],
+			);
+			return {
+				fleet: hosts
+					? {
+							hosts: answering.length,
+							capacity: answering.reduce((n, h) => n + h.capacity, 0),
+							freeSlots: answering.reduce((n, h) => n + h.freeSlots, 0),
+						}
+					: null,
+				placementsInWindow: placements,
+				// Unknown spend counts as over budget, as placement does.
+				spentTodayUsd:
+					slotHours === null
+						? Number.POSITIVE_INFINITY
+						: ec2DailySpendUsd({
+								slotHours,
+								hostHourlyUsd: settings.hostHourlyUsd,
+								slotsPerHost: settings.slotsPerHost,
+							}),
+				dailyBudgetUsd: settings.dailyBudgetUsd,
+				hostHourlyUsd: settings.hostHourlyUsd,
+			};
+		},
 		checkpoint: async (chat) => {
 			if (!placement || !workInProgress) return "failed";
 			try {

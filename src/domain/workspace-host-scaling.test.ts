@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+	type BurstInput,
+	burstWanted,
+	decideBurstScaleOut,
 	decideHostScaling,
 	hostScalingConfig,
 	nextLowSince,
@@ -241,5 +244,158 @@ describe("the kill switch and missing pieces", () => {
 		expect(decideHostScaling(input({ group: null })).reason).toBe(
 			"group-unreadable",
 		);
+	});
+});
+
+describe("burst scale-out", () => {
+	const burst = (over: Partial<BurstInput> = {}): BurstInput => ({
+		now: NOW,
+		config,
+		running: { at: NOW - MIN, platformRunning: 36 },
+		group: { desired: 1, inService: 1, max: 8 },
+		fleet: { freeSlots: 22, capacity: 82, hosts: 1 },
+		placementsInWindow: 60,
+		spentTodayUsd: 5,
+		dailyBudgetUsd: 80,
+		hostHourlyUsd: 0.56,
+		lastActionAt: null,
+		...over,
+	});
+
+	it("is only wanted at the wake mark with a host up and fresh count", () => {
+		expect(burstWanted(burst())).toBe(true);
+		expect(
+			burstWanted(burst({ running: { at: NOW - MIN, platformRunning: 27 } })),
+		).toBe(false);
+		expect(
+			burstWanted(
+				burst({ running: { at: NOW - 20 * MIN, platformRunning: 36 } }),
+			),
+		).toBe(false);
+		expect(burstWanted(burst({ running: null }))).toBe(false);
+		expect(
+			burstWanted(burst({ group: { desired: 0, inService: 0, max: 8 } })),
+		).toBe(false);
+		expect(burstWanted(burst({ group: null }))).toBe(false);
+		expect(burstWanted(burst({ config: { ...config, enabled: false } }))).toBe(
+			false,
+		);
+	});
+
+	it("orders enough hosts at once: 60 placements in 3 minutes, 4 minute boot", () => {
+		// 20 a minute x 4 minutes = 80, plus the 16 slot floor = 96, minus 22 free = 74: one more host of 82.
+		expect(decideBurstScaleOut(burst())).toMatchObject({
+			action: "scale-out",
+			reason: "placement-burst",
+			to: 2,
+			add: 1,
+			perMinute: 20,
+			needed: 96,
+			available: 22,
+		});
+		// 120 in 3 minutes: 160 + 16 - 22 = 154, two more hosts, in one call.
+		expect(
+			decideBurstScaleOut(burst({ placementsInWindow: 120 })),
+		).toMatchObject({
+			action: "scale-out",
+			to: 3,
+			add: 2,
+		});
+	});
+
+	it("counts hosts already starting as capacity", () => {
+		const starting = burst({ group: { desired: 2, inService: 1, max: 8 } });
+		expect(decideBurstScaleOut(starting)).toMatchObject({
+			action: "hold",
+			reason: "burst-covered",
+		});
+		expect(
+			decideBurstScaleOut({ ...starting, placementsInWindow: 120 }),
+		).toMatchObject({ action: "scale-out", to: 3, add: 1 });
+	});
+
+	it("holds when the free slots absorb the demand", () => {
+		expect(
+			decideBurstScaleOut(
+				burst({ fleet: { freeSlots: 150, capacity: 164, hosts: 2 } }),
+			),
+		).toMatchObject({ action: "hold", reason: "burst-covered" });
+		expect(decideBurstScaleOut(burst({ placementsInWindow: 0 }))).toMatchObject(
+			{
+				action: "hold",
+				reason: "burst-covered",
+			},
+		);
+	});
+
+	it("is bounded by the group maximum", () => {
+		expect(
+			decideBurstScaleOut(
+				burst({
+					placementsInWindow: 600,
+					group: { desired: 7, inService: 7, max: 8 },
+				}),
+			),
+		).toMatchObject({ action: "scale-out", to: 8, add: 1 });
+		expect(
+			decideBurstScaleOut(
+				burst({
+					placementsInWindow: 600,
+					group: { desired: 8, inService: 8, max: 8 },
+				}),
+			),
+		).toMatchObject({ action: "hold", reason: "burst-at-max" });
+	});
+
+	it("is bounded by the daily budget, one host-hour each", () => {
+		// 1.12 left buys two host-hours of 0.56.
+		expect(
+			decideBurstScaleOut(
+				burst({ placementsInWindow: 600, spentTodayUsd: 80 - 1.2 }),
+			),
+		).toMatchObject({ action: "scale-out", to: 3, add: 2 });
+		expect(
+			decideBurstScaleOut(burst({ spentTodayUsd: 80 - 0.3 })),
+		).toMatchObject({ action: "hold", reason: "burst-over-budget" });
+		expect(
+			decideBurstScaleOut(burst({ spentTodayUsd: Number.POSITIVE_INFINITY })),
+		).toMatchObject({ action: "hold", reason: "burst-over-budget" });
+	});
+
+	it("waits a minute between orders", () => {
+		expect(
+			decideBurstScaleOut(burst({ lastActionAt: NOW - 30_000 })),
+		).toMatchObject({
+			action: "skip",
+			reason: "rate-limited",
+		});
+		expect(
+			decideBurstScaleOut(burst({ lastActionAt: NOW - 61_000 })),
+		).toMatchObject({
+			action: "scale-out",
+		});
+	});
+
+	it("holds when the fleet or placements could not be read", () => {
+		expect(decideBurstScaleOut(burst({ fleet: null }))).toMatchObject({
+			action: "hold",
+			reason: "burst-demand-unknown",
+		});
+		expect(
+			decideBurstScaleOut(burst({ placementsInWindow: null })),
+		).toMatchObject({
+			action: "hold",
+			reason: "burst-demand-unknown",
+		});
+	});
+
+	it("reads its settings from the environment", () => {
+		const tuned = hostScalingConfig({
+			YTIMESY_EC2_HOST_SCALING: "on",
+			YTIMESY_EC2_BOOT_MINUTES: "6",
+			YTIMESY_EC2_BURST_WINDOW_MINUTES: "2",
+		});
+		expect(tuned).toMatchObject({ bootMinutes: 6, burstWindowMinutes: 2 });
+		expect(config).toMatchObject({ bootMinutes: 4, burstWindowMinutes: 3 });
 	});
 });
