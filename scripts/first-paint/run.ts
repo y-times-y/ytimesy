@@ -35,6 +35,10 @@ const { values } = parseArgs({
 		runs: { type: "string", default: "2" },
 		/** A directory for each scenario's final screenshot. */
 		shots: { type: "string" },
+		/** The throwaway database's name: use your own to run beside another run. */
+		database: { type: "string", default: "first_paint" },
+		/** Only the scenarios whose name matches this pattern. */
+		only: { type: "string" },
 	},
 });
 const root = resolve(import.meta.dirname, "../..");
@@ -293,7 +297,7 @@ async function measure(
 
 const work = await mkdtemp(join(tmpdir(), "ytimesy-first-paint-"));
 if (values.shots) await mkdir(values.shots, { recursive: true });
-const databaseName = "first_paint";
+const databaseName = values.database as string;
 const databaseUrl = await freshDatabase(root, databaseName);
 const before = { ...process.env };
 applyRehearsalEnvironment(databaseUrl);
@@ -322,6 +326,12 @@ try {
 	};
 	const pages = [
 		{ name: "landing", path: "/", signedIn: false, expect: "Start building" },
+		{
+			name: "signin",
+			path: "/auth/sign-in",
+			signedIn: false,
+			expect: "Sign in",
+		},
 		{ name: "home", path: "/", signedIn: true, expect: "Short chat" },
 		{
 			name: "chat-rich",
@@ -336,13 +346,26 @@ try {
 			expect: "New session",
 		},
 	];
-	const scenarios: Scenario[] = pages.flatMap((page) =>
-		Object.entries(viewports).map(([size, viewport]) => ({
-			...page,
-			name: `${page.name}-${size}`,
-			viewport,
-		})),
-	);
+	const only = values.only ? new RegExp(values.only) : undefined;
+	const scenarios: Scenario[] = pages
+		.flatMap((page) =>
+			Object.entries(viewports).map(([size, viewport]) => ({
+				...page,
+				name: `${page.name}-${size}`,
+				viewport,
+			})),
+		)
+		// A short laptop window: the sign-in card sits near the fold.
+		.concat([
+			{
+				name: "signin-900x700",
+				path: "/auth/sign-in",
+				signedIn: false,
+				expect: "Sign in",
+				viewport: { width: 900, height: 700 },
+			},
+		])
+		.filter((scenario) => !only || only.test(scenario.name));
 	const budget = JSON.parse(await readFile(budgetFile, "utf8")) as Budget;
 	const measured: Record<string, Measure> = {};
 	for (const scenario of scenarios) {
