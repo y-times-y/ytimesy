@@ -53,7 +53,8 @@ export function ProjectContext({
 			// No project yet: the picker's pill sits alone, centered over the composer.
 			data-empty={(!selectedProject && projects.length === 0) || undefined}
 		>
-			{projectLocked || onComputer ? null : (
+			{/* A computer draft hides the picker, except while New project asks for it. */}
+			{projectLocked || (onComputer && !projectPickerOpen) ? null : (
 				<ProjectPicker
 					projects={projects}
 					selectedProject={selectedProject}
