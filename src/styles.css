@@ -6978,6 +6978,10 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
 	.session-title-row {
 	padding-left: 124px;
 }
+html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
+	.workspace-body {
+	-webkit-app-region: no-drag;
+}
 /* With the chat pane collapsed (a narrow window) the right panel's tabs are
    the leftmost thing: start them after the traffic lights and the toggle. */
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
@@ -7034,51 +7038,11 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
 	-webkit-app-region: drag;
 }
-/* The window's top bar drags as a whole (empty space, title, tab strip) on
-   both sidebar states. Chromium builds drag regions in document order: a
-   drag element that comes AFTER a control and overlaps it re-covers the control
-   and swallows its clicks. So the drag area is one strip that comes FIRST in
-   the page (the main area's ::before), and every control after it carves
-   itself out below. */
-html[data-desktop-platform="darwin"] .workspace-main::before {
-	content: "";
-	position: absolute;
-	inset: 0 0 auto 0;
-	height: 44px;
-	pointer-events: none;
-	-webkit-app-region: drag;
-}
+/* The window's top bar is not selectable text (dragging it must not highlight). */
 html[data-desktop-platform="darwin"] .session-title-row,
 html[data-desktop-platform="darwin"] .inspector-toolbar {
 	user-select: none;
 	-webkit-user-select: none;
-}
-/* Every control, wherever it sits: the sidebar and panel toggles are not
-   children of the bar, and a control over a drag region would lose its clicks. */
-html[data-desktop-platform="darwin"]
-	:is(
-		button,
-		a,
-		input,
-		textarea,
-		select,
-		summary,
-		label,
-		[role="button"],
-		[role="tab"],
-		[role="menuitem"],
-		[role="switch"],
-		[role="checkbox"],
-		[contenteditable="true"],
-		.left-sidebar-toggle,
-		.workspace-sidebar-toggle,
-		.panel-toggle
-	) {
-	-webkit-app-region: no-drag;
-}
-/* Menus and dialogs that open over the bar must not pass drags through. */
-html[data-desktop-platform="darwin"] :is([role="menu"], [role="listbox"], [role="dialog"]) {
-	-webkit-app-region: no-drag;
 }
 /* The desktop app's logo is not a link. */
 html[data-desktop] a.brand {
