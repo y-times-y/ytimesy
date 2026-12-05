@@ -12,6 +12,7 @@ Cloudflare Tunnel connection and needs no inbound port; without it the
 security group is created with no ingress rules.
 """
 import argparse
+import gzip
 import re
 import subprocess
 from pathlib import Path
@@ -61,7 +62,8 @@ image = sorted(
     key=lambda item: item["CreationDate"])[-1]["ImageId"]
 run = ec2.run_instances(
     ImageId=image, InstanceType=args.instance_type, MinCount=1, MaxCount=1,
-    SecurityGroupIds=[group], UserData=script,
+    # EC2 caps the base64 user data at 25,600 bytes; cloud-init unpacks gzip itself.
+    SecurityGroupIds=[group], UserData=gzip.compress(script.encode()),
     MetadataOptions={"HttpTokens": "required", "HttpEndpoint": "enabled"},
     BlockDeviceMappings=[{"DeviceName": "/dev/sda1", "Ebs": {
         "VolumeSize": args.size_gb, "VolumeType": "gp3", "DeleteOnTermination": True}}],
