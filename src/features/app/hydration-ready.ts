@@ -1,4 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
+import { loadSignInScreen } from "../auth/desktop-welcome";
 import { LIVE_MARKDOWN, markdownRenderer } from "../sessions/agent-markdown";
 
 /**
@@ -23,7 +24,15 @@ export async function readyToHydrate(router: AnyRouter): Promise<void> {
 			(value): value is Promise<unknown> => value instanceof Promise,
 		),
 	);
+	// The desktop's signed-out page is the sign-in card, a separate chunk.
+	const signInCard = router.state.matches.some((match) => {
+		const data = match.loaderData as
+			| { desktop?: boolean; signedIn?: boolean }
+			| undefined;
+		return data?.desktop === true && data.signedIn === false;
+	});
 	await Promise.all([
+		signInCard ? loadSignInScreen() : null,
 		...streamed.map(settledForUse),
 		document.querySelector(LIVE_MARKDOWN) ? markdownRenderer() : null,
 	]);

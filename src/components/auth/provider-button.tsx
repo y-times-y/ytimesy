@@ -20,7 +20,12 @@ import type { ComponentProps } from "react";
 
 import { Button } from "#/components/ui/button.tsx";
 import { Spinner } from "#/components/ui/spinner.tsx";
+import { isDesktopSignInProvider } from "#/domain/desktop-sign-in";
 import { safeReturnTo, withReturnTo } from "#/domain/return-to";
+import {
+	startDesktopSocialSignIn,
+	useDesktopSignInState,
+} from "#/features/auth/desktop-social-sign-in";
 import { cn } from "#/lib/utils.ts";
 import { LastUsedBadge } from "./last-login-method/last-used-badge";
 
@@ -75,9 +80,18 @@ export function ProviderButton({
 	const signUpMutating = useIsMutating({
 		mutationKey: authMutationKeys.signUp.all,
 	});
-	const isPending = signInMutating + signUpMutating > 0;
+	// In the desktop app the person's own browser signs in (the bridge call).
+	const desktopSignIn = useDesktopSignInState();
+	const startingInBrowser = desktopSignIn.starting === providerId;
+	const isPending =
+		signInMutating + signUpMutating > 0 || desktopSignIn.starting !== null;
 
 	const handleSignIn = () => {
+		if (
+			isDesktopSignInProvider(providerId) &&
+			startDesktopSocialSignIn(providerId)
+		)
+			return;
 		if (socialSignInMode === "popup") {
 			signInPopup(
 				{
@@ -107,16 +121,22 @@ export function ProviderButton({
 			className={cn("relative overflow-visible", className)}
 			{...props}
 		>
-			{signInSocialPending || signInPopupPending ? <Spinner /> : providerIcon}
+			{signInSocialPending || signInPopupPending || startingInBrowser ? (
+				<Spinner />
+			) : (
+				providerIcon
+			)}
 
-			{display === "full"
-				? localization.auth.continueWith.replace(
-						"{{provider}}",
-						getProviderName(provider),
-					)
-				: display === "name"
-					? getProviderName(provider)
-					: null}
+			{startingInBrowser
+				? "Opening your browser"
+				: display === "full"
+					? localization.auth.continueWith.replace(
+							"{{provider}}",
+							getProviderName(provider),
+						)
+					: display === "name"
+						? getProviderName(provider)
+						: null}
 
 			{display === "icon" && (
 				<span className="sr-only">{getProviderName(provider)}</span>

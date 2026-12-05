@@ -1,6 +1,6 @@
-import { Auth } from "#/components/auth/auth";
 import { IdentityGateCore } from "./identity-gate-core";
 import { OnboardingShell } from "./onboarding-shell";
+import { SignInScreen } from "./sign-in-screen";
 
 export function IdentityGate({
 	children,
@@ -16,13 +16,7 @@ export function IdentityGate({
 		<IdentityGateCore
 			initialSignedIn={initialSignedIn}
 			pending={signedOut ?? <OnboardingShell>{null}</OnboardingShell>}
-			signedOut={
-				signedOut ?? (
-					<OnboardingShell>
-						<Auth view="signIn" />
-					</OnboardingShell>
-				)
-			}
+			signedOut={signedOut ?? <SignInScreen />}
 		>
 			{children}
 		</IdentityGateCore>

@@ -194,6 +194,8 @@ type Scenario = {
 	signedIn: boolean;
 	/** Text the page shows once rendered: proves it is the page meant. */
 	expect: string;
+	/** The desktop app's user agent: the server then renders its signed-out screen. */
+	userAgent?: string;
 	viewport: { width: number; height: number };
 };
 
@@ -210,6 +212,7 @@ async function measure(
 		const context = await browser.newContext({
 			viewport: scenario.viewport,
 			deviceScaleFactor: 1,
+			...(scenario.userAgent ? { userAgent: scenario.userAgent } : {}),
 		});
 		if (scenario.signedIn)
 			await context.addCookies([
@@ -322,6 +325,21 @@ try {
 	};
 	const pages = [
 		{ name: "landing", path: "/", signedIn: false, expect: "Start building" },
+		// The sign-in card: the web page and the desktop app's signed-out
+		// screen (the same card) show their providers from the first paint.
+		{
+			name: "signin-web",
+			path: "/auth/sign-in",
+			signedIn: false,
+			expect: "Continue with GitHub",
+		},
+		{
+			name: "signin-desktop",
+			path: "/",
+			signedIn: false,
+			expect: "Continue with GitHub",
+			userAgent: "Mozilla/5.0 Chrome/140 ytimesy-desktop/9.9.9",
+		},
 		{ name: "home", path: "/", signedIn: true, expect: "Short chat" },
 		{
 			name: "chat-rich",
