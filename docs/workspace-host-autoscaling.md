@@ -16,6 +16,43 @@ the knobs, the cost, and the gaps that remain.
 - Why host-side: only a host knows whether it holds workspaces (stopped ones keep their disk), and the host role
   (`infra/alchemy/aws-hosts.run.ts`) already limits calls to this group. No app job, no AWS credentials in the app.
 
+## Off by default: the host runs only when Freestyle needs it
+
+Added 2026-12-04 (branch `ec2-off-by-default`). Off until `YTIMESY_EC2_HOST_SCALING=on` on the origin; unset or `off` keeps
+the group as it is (the kill switch). Runs in the origin's minute cron (`src/server/node/origin.ts`, the node that wins
+the tick), in `src/server/services/workspace-host-scaling.ts`, with the origin's instance role (`ytimesy-origin`) and the
+same SigV4 client the hosts use (`infra/workspace-host/scaler.mjs`). Decisions are pure (`src/domain/workspace-host-scaling.ts`).
+
+- Wake: Freestyle running count (the `infrastructure` observation, fresh within 15 minutes) at or above `YTIMESY_EC2_WAKE_AT`
+  (default 28, soft cap 36) and the group's desired is 0: `SetDesiredCapacity` 1. Never above 1; the host scales itself out
+  after that. An owner-trial user (`YTIMESY_EC2_PREFER_USERS`) with a running chat or a write in the last 30 minutes, or
+  `YTIMESY_EC2_FIRST=1`, also wakes it and keeps it up.
+- Scale to zero: count below `YTIMESY_EC2_LOW_BELOW` (default 20) for `YTIMESY_EC2_SCALE_DOWN_GRACE_MINUTES` (default 30), then
+  all of: no EC2 chat with a turn running; every root EC2 chat saved (below); every host answers and holds no running
+  workspace (the idle reaper stops untouched ones after 10 minutes; a running command keeps its workspace busy). The checks
+  run again right before the call. Then `SetDesiredCapacity` 0.
+- Safely recoverable means: the chat's work tree was pushed to its hidden `refs/ytimesy/wip/<chat>` ref after the last write of
+  any chat on that machine (`agent_session.ec2_wip_saved_at` >= max `updated_at` of the machine's chats; set by the turn-end
+  save and by this check, from the time the push began). Unsaved chats are pushed first (12 a minute, 3 at a time), the host
+  stays up that minute, and the next minute checks again. A failed push, or a chat with no repository, keeps the host up.
+  A chat whose workspace the host no longer has holds nothing to lose and counts as saved. The next turn of a chat whose
+  workspace is gone takes the existing lost-workspace path (`recreateLostEc2Workspace`: recreate from the repository plus the
+  saved tree, or move to Freestyle).
+- Why app-driven, not the host's own retire rule: that rule needs a host with no workspace, running or stopped, for 20
+  minutes, and nothing deletes stopped workspaces (their disk stays), so it is never reached while chats exist. Deleting them
+  would need the same save check anyway; the app already knows turns, chats and saves, so it asks for 0 directly. The ASG
+  terminates the instance and the host's shutdown runs its own `checkpointAll` as a second net.
+- Rate limit: at most one wake or scale-down per `YTIMESY_EC2_SCALE_MIN_GAP_MINUTES` (default 5), shared across origin nodes
+  through `workspace_host_scaling`. One JSON log line per decision (`event: "ec2.host_scaling"`: wake, scale-to-zero, hold, skip,
+  failed); an unchanged hold or skip repeats at most every 15 minutes.
+- Apply, in order: (1) migration `20261204010000_workspace_host_scaling.sql`; (2) deploy the code (nothing changes yet);
+  (3) IAM: `infra/alchemy/origin.run.ts` adds inline policy `origin-workspace-host-scaling` (Describe, and SetDesiredCapacity on
+  this group only) to `ytimesy-origin`; (4) set `YTIMESY_EC2_HOST_SCALING=on` in `/ytimesy/origin/env/` and roll the origin.
+  Turn it off by removing the variable.
+
+Cost with this on: about $0 while Freestyle stays under the wake mark (min 0, no host), and about $0.56/h, $13.4/day per host
+while up (a wake keeps it at least the 30-minute grace plus the checks, about $0.30 minimum per wake).
+
 ## Knobs
 
 Thresholds are constants in `SCALER` (`scaler.mjs`), changed by code, not env. Env on the host:
@@ -35,5 +72,5 @@ about $408/month. Each extra host adds the same while it exists. Min 0 means an 
   check and placement). A create that fails for lack of slots does not trigger a scale-out; only free-slot totals do.
 - Scale-out takes a host boot (minutes); creates in that window see no room. No warm pool exists (stopped,
   pre-initialized instances would cut the wait; not added here, it changes the launch template and needs a deploy).
-- If the last host retires or fails, no host is left to scale out: nothing wakes a fleet at 0 (min 0).
+- If the last host retires or fails, no host is left to scale out. With `YTIMESY_EC2_HOST_SCALING=on` the origin wakes a group at 0 (above); with it off, nothing does.
 - Heartbeats stale for 2 minutes drop a host out of the totals, which can trigger a needless scale-out.

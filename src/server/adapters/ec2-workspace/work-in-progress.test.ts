@@ -179,3 +179,34 @@ describe("restoreEc2WorkInProgressOnFreestyle", () => {
 		).toBe(false);
 	});
 });
+
+describe("the saved ledger host scaling reads", () => {
+	it("is written after a save or an unchanged tree, with the time the save began", async () => {
+		const { deps: d } = deps();
+		const saved = vi.fn(async (_id: string, _startedAt: Date) => {});
+		const before = Date.now();
+		await saveEc2WorkInProgress(session, { ...d, saved });
+		expect(saved).toHaveBeenCalledTimes(1);
+		expect(saved.mock.calls[0]?.[0]).toBe(session.id);
+		expect(saved.mock.calls[0]?.[1].getTime()).toBeGreaterThanOrEqual(before);
+		d.ec2.checkpoint.mockResolvedValueOnce({ commit: null, pushed: false });
+		await saveEc2WorkInProgress(session, { ...d, saved });
+		expect(saved).toHaveBeenCalledTimes(2);
+	});
+
+	it("is not written when the push fails, and a failing write never fails the save", async () => {
+		const { deps: d } = deps();
+		const saved = vi.fn(async (_id: string, _startedAt: Date) => {});
+		d.ec2.checkpoint.mockRejectedValueOnce(new Error("host gone"));
+		expect(await saveEc2WorkInProgress(session, { ...d, saved })).toBe(
+			"failed",
+		);
+		expect(saved).not.toHaveBeenCalled();
+		const broken = vi.fn(async (_id: string, _startedAt: Date) => {
+			throw new Error("column missing");
+		});
+		expect(await saveEc2WorkInProgress(session, { ...d, saved: broken })).toBe(
+			"saved",
+		);
+	});
+});

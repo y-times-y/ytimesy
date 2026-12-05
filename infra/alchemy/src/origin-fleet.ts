@@ -59,6 +59,25 @@ export const ORIGIN = {
 	keepReleases: 3,
 } as const;
 
+/**
+ * The origin wakes and retires the workspace host group on demand (src/server/services/workspace-host-scaling.ts).
+ * Its role may describe groups (Describe has no resource-level permissions) and set the desired capacity of
+ * that one group; it may not terminate instances, change min/max, or touch any other group.
+ */
+export function originHostScalingPolicy(group: string) {
+	return {
+		Version: "2012-10-17",
+		Statement: [
+			{ Effect: "Allow", Action: ["autoscaling:DescribeAutoScalingGroups"], Resource: "*" },
+			{
+				Effect: "Allow",
+				Action: ["autoscaling:SetDesiredCapacity"],
+				Resource: `arn:aws:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/${group}`,
+			},
+		],
+	} as const;
+}
+
 /** SSM parameter names, one place so the stack, the policy, the script and the tests agree. */
 export const ORIGIN_PARAMETERS = {
 	tunnelToken: `${ORIGIN.ssmPrefix}/tunnel-token`,
