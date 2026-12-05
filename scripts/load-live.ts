@@ -59,6 +59,14 @@ const pickWork = () =>
 const totalChats = chats * perUserChats;
 /** --user-offset N: use load users N+1 to N+chats (fresh ones; the first N are skipped). */
 const userOffset = Number(flag("--user-offset", "0"));
+/**
+ * --burst K: each user's one page fires K chats back to back (a new chat, type, Enter, then --burst-gap ms),
+ * without waiting for replies, and keeps the page open --burst-hold ms; results are read from the database.
+ * This is how one person has dozens of chats awake and tens of turns running at once.
+ */
+const burstChats = Number(flag("--burst", "0"));
+const burstGap = Number(flag("--burst-gap", "2500"));
+const burstHold = Number(flag("--burst-hold", "60000"));
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
@@ -362,7 +370,105 @@ async function one(
 	}
 }
 
+async function burst(
+	user: number,
+): Promise<{ user: number; sent: number; note?: string }> {
+	const context = await browser.newContext({
+		viewport: { width: 1440, height: 900 },
+	});
+	let sent = 0;
+	try {
+		const url = new URL(base);
+		await context.addCookies([
+			{
+				name: sessionFor(user).cookie.name,
+				value: sessionFor(user).cookie.value,
+				domain: url.hostname,
+				path: "/",
+				httpOnly: true,
+				secure: url.protocol === "https:",
+				sameSite: "Lax",
+			},
+		]);
+		const page = await context.newPage();
+		await page.goto(base);
+		await page.waitForTimeout(4000);
+		await page
+			.getByRole("button", { name: "Continue" })
+			.click({ timeout: 3000 })
+			.catch(() => {});
+		await page
+			.getByRole("button", { name: "Reject all" })
+			.click({ timeout: 1500 })
+			.catch(() => {});
+		await page.waitForTimeout(500);
+		for (let k = 0; k < burstChats; k++) {
+			await page.keyboard.press(
+				process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O",
+			);
+			await page.waitForTimeout(1500);
+			if (modelPick && k === 0) {
+				const [rail, ...rest] = modelPick.split(":");
+				await page.getByLabel("Model", { exact: true }).first().click();
+				await page.waitForTimeout(800);
+				await page
+					.getByLabel(rail as string, { exact: true })
+					.first()
+					.click();
+				await page.waitForTimeout(800);
+				if (rest.length)
+					await page
+						.getByText(rest.join(":"), { exact: false })
+						.first()
+						.click();
+				await page.waitForTimeout(400);
+				await page.keyboard.press("Escape");
+			}
+			const word = `burst${user}x${k}x${Math.random().toString(36).slice(2, 5)}`;
+			const box = page.getByLabel("Task description").first();
+			await box.click({ timeout: 8000 });
+			await box.pressSequentially(
+				`Reply with exactly the word ${word} and nothing else. [work ${pickWork()}]`,
+				{ delay: 0 },
+			);
+			await page.keyboard.press("Enter");
+			sent++;
+			await page.waitForTimeout(burstGap);
+		}
+		await page.waitForTimeout(burstHold);
+		return { user, sent };
+	} catch (error) {
+		return { user, sent, note: String(error).slice(0, 140) };
+	} finally {
+		await context.close();
+	}
+}
+
 const started = new Date();
+if (burstChats > 0) {
+	console.log(
+		`burst start ${started.toISOString()} users ${chats} chats each ${burstChats}`,
+	);
+	const bursts = await Promise.all(
+		Array.from({ length: chats }, async (_, i) => {
+			await new Promise((r) => setTimeout(r, i * stagger));
+			const result = await burst(i + 1);
+			console.log(JSON.stringify(result));
+			return result;
+		}),
+	);
+	await browser.close();
+	console.log(
+		JSON.stringify({
+			burst: true,
+			window: { start: started.toISOString(), end: new Date().toISOString() },
+			users: chats,
+			sent: bursts.reduce((sum, r) => sum + r.sent, 0),
+			usersWithProblems: bursts.filter((r) => r.note).length,
+		}),
+	);
+	process.exit(0);
+}
 console.log(
 	`window start ${started.toISOString()} users ${chats} chats ${totalChats}`,
 );
