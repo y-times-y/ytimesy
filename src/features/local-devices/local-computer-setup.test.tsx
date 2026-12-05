@@ -51,9 +51,10 @@ it("shows the switch on when the computer accepts remote starts", () => {
 	);
 });
 
-it("keeps Turn off as an advanced option", () => {
+it("keeps Turn off last, in a row that says what it switches", () => {
 	const html = render(base);
-	const advanced = html.indexOf("Advanced");
+	expect(html).not.toContain("Advanced");
+	const advanced = html.indexOf("Chats on this computer");
 	expect(advanced).toBeGreaterThan(-1);
 	expect(html.indexOf(">Turn off<")).toBeGreaterThan(advanced);
 });
