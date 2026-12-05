@@ -137,12 +137,21 @@ export type WorkspaceFleetTotals = {
 export async function recordWorkspaceHostHeartbeat(
 	hostId: string,
 	heartbeat: WorkspaceHostHeartbeat,
+	/** The slot's current hostname: a host enrolled under an older name is reached at the new one. */
+	hostname?: string,
 ): Promise<false | WorkspaceFleetTotals> {
 	const result = await database().query(
 		`/* workspaceHostHeartbeat */ update workspace_host
-		 set last_seen_at=now(), capacity=$2, free_slots=$3, version=$4
+		 set last_seen_at=now(), capacity=$2, free_slots=$3, version=$4,
+		     hostname=coalesce($5, hostname)
 		 where id=$1 and ${LIVE} returning 1`,
-		[hostId, heartbeat.capacity, heartbeat.freeSlots, heartbeat.version],
+		[
+			hostId,
+			heartbeat.capacity,
+			heartbeat.freeSlots,
+			heartbeat.version,
+			hostname ?? null,
+		],
 	);
 	if (result.rows.length === 0) return false;
 	const totals = await database().query<{
