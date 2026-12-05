@@ -185,3 +185,19 @@ it("draws the repository picker as the one call to action before the first proje
 	expect(withProject).not.toContain("data-empty");
 	expect(withProject).not.toContain("Add repository");
 });
+
+it("keeps the project picker out of a computer draft until Add project asks for it", () => {
+	const draft = (open: boolean) =>
+		render(
+			<ProjectContext
+				projects={[project]}
+				selectedProject={project}
+				onSelectProject={() => {}}
+				projectPickerOpen={open}
+				onComputer
+			/>,
+		);
+	expect(draft(false)).not.toContain('aria-label="Project"');
+	// New project on a remembered computer still shows the add-project step.
+	expect(draft(true)).toContain('aria-label="Project"');
+});
