@@ -1,5 +1,6 @@
 import { UnsupportedEdgeModelEndpoint } from "../../domain/api-turn-failure";
 import { DIRECT_MODEL_ENDPOINTS } from "../../domain/browse-models";
+import { permittedLoadModelOrigin } from "../../domain/load-model-origin";
 import {
 	MODEL_PROVIDERS,
 	publicModelEndpoint,
@@ -17,9 +18,16 @@ const officialEndpoints = new Set([
 export function edgeModelEndpointTransport(
 	baseUrl: string,
 	transport: typeof globalThis.fetch = globalThis.fetch.bind(globalThis),
+	userId?: string,
+	loadModelOrigin: string | undefined = process.env.YTIMESY_LOAD_MODEL_ORIGIN,
 ) {
 	const endpoint = publicModelEndpoint(baseUrl);
-	if (!officialEndpoints.has(endpoint))
+	// Load tests: a flagged load user may reach the one fake model origin the
+	// deploy names (load-model-origin.ts), the same exception turn boxes get.
+	const loadOrigin = userId
+		? permittedLoadModelOrigin(userId, endpoint, loadModelOrigin)
+		: undefined;
+	if (!officialEndpoints.has(endpoint) && !loadOrigin)
 		throw new UnsupportedEdgeModelEndpoint();
 	const allowed = new URL(endpoint);
 	const apiPath = allowed.pathname.replace(/\/+$/, "");
@@ -64,5 +72,8 @@ export function edgeModelEndpointTransport(
 }
 
 export function withEdgeModelEndpoints<T>(run: () => T): T {
-	return withModelEndpointFactory(edgeModelEndpointTransport, run);
+	return withModelEndpointFactory(
+		(baseUrl, userId) => edgeModelEndpointTransport(baseUrl, undefined, userId),
+		run,
+	);
 }
