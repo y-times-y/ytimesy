@@ -285,6 +285,10 @@ export function decideBurstScaleOut(input: BurstInput): BurstDecision {
 		return { action: "hold", reason: "burst-not-wanted" };
 	if (!fleet || input.placementsInWindow === null)
 		return { action: "hold", reason: "burst-demand-unknown" };
+	// No chat was placed on EC2 in the window: a burst is made of placements, so there is none to cover. The
+	// free-slot floor alone must never order a host (2026-12-05: it ordered one a minute while nothing ran).
+	if (input.placementsInWindow === 0)
+		return { action: "hold", reason: "burst-no-demand" };
 	const slotsPerHost =
 		fleet.hosts > 0 && fleet.capacity > 0
 			? Math.max(1, Math.round(fleet.capacity / fleet.hosts))
