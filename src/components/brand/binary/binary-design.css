@@ -1,0 +1,107 @@
+/*
+ * The binary design: 1 and 0 characters in the brand's own tints.
+ * Palette, all from public/brand/mark-light.svg (the facet fills) and the
+ * app's dark tokens (src/styles.css :root):
+ *   facet face    #F2F2F0   facet lower left  #A7A7A5   facet lower right #D0D0CE
+ *   facet upper   #BCBCBA   facet highlight   #FFFFFF   accent (sparing)  #3b82f6
+ * Motion is CSS transform and opacity only; no script runs it.
+ */
+
+/* ---- The rain: behind the web sign-in card (/auth/$path), nowhere else ---- */
+.binary-rain {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+	-webkit-user-select: none;
+	contain: strict;
+	font:
+		13px / 18px ui-monospace,
+		"SF Mono",
+		Menlo,
+		Consolas,
+		monospace;
+	animation: binary-rain-in 1.2s ease-out both;
+}
+/* The card keeps its quiet: the middle is dimmed, the edges fade out. */
+.binary-rain::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background:
+		radial-gradient(
+			ellipse 38% 44% at 50% 46%,
+			rgb(5 5 5 / 0.94) 0,
+			rgb(5 5 5 / 0.7) 55%,
+			transparent 100%
+		),
+		linear-gradient(#050505, transparent 14%, transparent 80%, #050505);
+}
+.binary-rain-col {
+	position: absolute;
+	top: 0;
+	margin: 0;
+	white-space: pre;
+	/* One line per step, so the page redraws a column only when it moves a line (a smooth scroll redrew all 30 columns every frame). */
+	animation: binary-rain-fall steps(72) infinite;
+}
+/* A layer carries many columns with ONE animation: a column inside it does not animate. Its height is the two halves, 144 lines of 18px. */
+.binary-rain-layer {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 2592px;
+	animation: binary-rain-fall steps(72) infinite;
+}
+.binary-rain-layer > .binary-rain-col {
+	animation: none;
+}
+.binary-rain-col[data-reverse],
+.binary-rain-layer[data-reverse] {
+	animation-direction: reverse;
+}
+.binary-rain-col[data-tint="0"] {
+	color: rgb(167 167 165 / 0.1);
+}
+.binary-rain-col[data-tint="1"] {
+	color: rgb(188 188 186 / 0.13);
+}
+.binary-rain-col[data-tint="2"] {
+	color: rgb(208 208 206 / 0.17);
+}
+.binary-rain-col i {
+	font-style: normal;
+}
+.binary-rain-col i[data-mark="lit"] {
+	color: rgb(255 255 255 / 0.4);
+	/* A soft white glow, as the Y mark has: never a coloured one. */
+	text-shadow: 0 0 6px rgb(255 255 255 / 0.28);
+}
+.binary-rain-col i[data-mark="accent"] {
+	color: rgb(59 130 246 / 0.5);
+}
+@keyframes binary-rain-fall {
+	to {
+		transform: translateY(-50%);
+	}
+}
+@keyframes binary-rain-in {
+	from {
+		opacity: 0;
+	}
+}
+/* Nothing runs while the window is hidden. */
+html[data-binary-paused] .binary-rain-col,
+html[data-binary-paused] .binary-rain-layer {
+	animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+	.binary-rain,
+	.binary-rain-col,
+	.binary-rain-layer {
+		animation: none;
+	}
+}
