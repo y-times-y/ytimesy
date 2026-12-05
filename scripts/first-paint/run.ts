@@ -29,6 +29,7 @@ const { values } = parseArgs({
 	options: {
 		dist: { type: "string", default: "dist" },
 		port: { type: "string", default: "8798" },
+		database: { type: "string" },
 		update: { type: "boolean", default: false },
 		chrome: { type: "string" },
 		/** Runs per scenario; the lowest CLS counts (a regression shifts every run). */
@@ -296,7 +297,8 @@ async function measure(
 
 const work = await mkdtemp(join(tmpdir(), "ytimesy-first-paint-"));
 if (values.shots) await mkdir(values.shots, { recursive: true });
-const databaseName = "first_paint";
+// Concurrent runs (several sessions share one database server) must not share a database.
+const databaseName = values.database ?? "first_paint";
 const databaseUrl = await freshDatabase(root, databaseName);
 const before = { ...process.env };
 applyRehearsalEnvironment(databaseUrl);
