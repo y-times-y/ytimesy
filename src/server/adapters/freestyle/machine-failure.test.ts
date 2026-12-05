@@ -13,6 +13,7 @@ import {
 	resumableMachineStart,
 	runningCapEvidence,
 	spentBudgetEvidence,
+	rateLimitReason,
 } from "./machine-failure";
 import { isPlatformRestart } from "./provider-retry";
 
@@ -609,5 +610,27 @@ describe("a create refused at the running cap", () => {
 			async () => {},
 		);
 		expect(calls).toBe(3);
+	});
+});
+
+describe("rateLimitReason", () => {
+	it("keeps the provider's code and message and drops the route and ids", () => {
+		expect(
+			rateLimitReason(
+				"FreestyleApiError 429 LIMIT_EXCEEDED /v5/vms: Account resource limit exceeded",
+			),
+		).toBe("LIMIT_EXCEEDED: Account resource limit exceeded");
+		expect(
+			rateLimitReason(
+				"FreestyleApiError 429 TOO_MANY_REQUESTS /v5/vms/vm-123abc/start: server is at capacity; try again shortly",
+			),
+		).toBe("TOO_MANY_REQUESTS: server is at capacity; try again shortly");
+	});
+
+	it("falls back to the first words of any other text, short and without long ids", () => {
+		const text = rateLimitReason(
+			`${"x".repeat(200)} 0123456789abcdef0123456789abcdef`,
+		);
+		expect(text.length).toBeLessThanOrEqual(100);
 	});
 });
