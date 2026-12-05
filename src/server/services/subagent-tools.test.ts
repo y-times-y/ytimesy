@@ -216,6 +216,8 @@ describe("agent tool", () => {
 			vm: "fork",
 			model: "anthropic/claude-sonnet-5.5",
 			budget: { steps: 150, minutes: 30, tokens: 2_000_000 },
+			// Starting is not finishing: the lead is told the work is not done.
+			status: expect.stringContaining("not finished"),
 		});
 		expect(deps.openTask).toHaveBeenCalledWith(
 			expect.objectContaining({
