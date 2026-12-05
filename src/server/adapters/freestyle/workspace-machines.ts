@@ -561,7 +561,7 @@ export function createFreestyleWorkspaceMachines(
 			}
 		},
 
-		async provisionSession(slug, snapshotId, sizeId) {
+		async provisionSession(slug, snapshotId, sizeId, options) {
 			const requested = machineSize(sizeId);
 			const requestedResources = {
 				cpu: requested.cpu,
@@ -718,6 +718,7 @@ export function createFreestyleWorkspaceMachines(
 					undefined,
 					reportMachineRateLimit,
 					makeRoom,
+					{ giveUpAtRunningCap: options?.giveUpAtRunningCap === true },
 				);
 			} catch (cause) {
 				throw new WorkspaceProvisionError({
