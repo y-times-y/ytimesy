@@ -28,16 +28,18 @@ small and medium need the templates rebuilt on a medium base.
 
 Default disk 16 GiB (new machines only: a copy cannot shrink, so existing
 32 GiB machines are replaced, not resized; templates must be rebuilt from the
-16 GiB base to deliver it). Running machines per user, forks included: base 4,
-burst to 12 while the platform runs under 32, hard cap 20 (only under 24);
-4 platform slots reserved. Saved machines per user: `floor(190 / active users)`
-up to 40. Forks: 4 at once, 8 per turn. Idle pause 60 s (chats), 30 s (forks;
+16 GiB base to deliver it). Running machines per user, forks included: a flat 20 for everyone
+(updated 2026-12-05: the 4 / 12 / 20 tiers are gone), plus the platform cap
+less 4 reserved slots. Saved machines: no per-user quota that shrinks as users
+join; a fixed ceiling of 100 per user, and pressure is handled by the global
+least recently used eviction (storage 90 percent or the saved pool of 190).
+Over a running limit a chat waits in line (up to 15 minutes), it does not fail. Forks: 4 at once, 8 per turn. Idle pause 60 s (chats), 30 s (forks;
 not wired yet). A settled thread's machine goes after 24 h once safe; a fork
 right after a complete export; a failed, never-exported fork after 24 h; never a
 fork whose export failed. At a limit the chat shows the calm "Starting your
-workspace…" status (retried, never an error). Worst-case storage on Hobby at
-every user at the cap: 1 user 640 GiB, 10 users 3,040, 30 users 2,880, 100 users
-1,600 (1 saved machine each: Pro is needed at that size).
+workspace…" status (retried with the start backoff; after 15 minutes it fails
+with the same short busy message). Worst-case storage on Hobby: 1 user 1,600
+GiB, 2 or more users 3,040 (the pool of 190, held by eviction).
 
 At the provider's running cap a start makes room instead of only waiting
 (`src/server/adapters/freestyle/make-room.ts`). It does so on a 429 that

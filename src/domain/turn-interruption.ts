@@ -65,9 +65,25 @@ const MACHINE_REFUSAL_THAT_PASSES =
 const MACHINE_START_THAT_PASSES =
 	/started but is not answering|did not become running|stopped before it became running|earlier start of this machine was still finishing|another operation is updating this machine|did not finish resizing|sizing did not complete|workspace environment is being rebuilt|INFRASTRUCTURE_OVERLOADED|start capacity queue|server is at capacity/i;
 
+/**
+ * Our own holds (storage nearly full, the user's machines at their limit)
+ * are thrown as plain errors, not machine errors, so they are recognised by
+ * their fixed wording at any depth of the cause chain.
+ */
+const OUR_OWN_HOLD =
+	/workspace storage is nearly full; your chat is queued|your workspaces are busy; your chat is queued/i;
+
+/** The short message of our own hold found in an error or its causes, or null. */
+export function ownHoldMessage(cause: unknown, depth = 0): string | null {
+	if (depth > 4 || !(cause instanceof Error)) return null;
+	if (OUR_OWN_HOLD.test(cause.message)) return cause.message;
+	return ownHoldMessage(cause.cause, depth + 1);
+}
+
 export function isMachineRefusalThatPasses(cause: unknown, depth = 0): boolean {
 	if (depth === 0 && machineFailureRetryable(cause)) return true;
 	if (depth > 4 || !(cause instanceof Error)) return false;
+	if (OUR_OWN_HOLD.test(cause.message)) return true;
 	const tag = (cause as { _tag?: unknown })._tag;
 	if (
 		cause.name === "WorkspaceProvisionError" ||

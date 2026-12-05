@@ -9,6 +9,7 @@ import {
 	shouldRetryStep,
 	stepRetryDelayMs,
 	TRANSIENT_RETRY_WINDOW_MS,
+	ownHoldMessage,
 } from "./turn-interruption";
 
 describe("machine start trouble is absorbed", () => {
@@ -189,6 +190,32 @@ describe("machine refusals that pass with time", () => {
 			),
 		).toBe(false);
 	});
+});
+
+describe("our own busy and storage holds wait, whatever wraps them", () => {
+	const busy =
+		"Your workspaces are busy; your chat is queued and starts when one frees up.";
+	const full =
+		"Workspace storage is nearly full; your chat is queued and starts when space frees up.";
+	it.each([busy, full])(
+		"a plain error (not a machine error): %s",
+		(message) => {
+			expect(isTransientInfrastructureFailure(new Error(message))).toBe(true);
+			expect(
+				isTransientInfrastructureFailure(
+					new Error("Step failed", { cause: new Error(message) }),
+				),
+			).toBe(true);
+		},
+	);
+});
+
+it("names our own hold's short message so a turn that waited out its window fails with it", () => {
+	const busy =
+		"Your workspaces are busy; your chat is queued and starts when one frees up.";
+	expect(ownHoldMessage(new Error("x", { cause: new Error(busy) }))).toBe(busy);
+	expect(ownHoldMessage(new Error("Workspace Git checkout failed"))).toBeNull();
+	expect(ownHoldMessage("not an error")).toBeNull();
 });
 
 it("retries a local Git step that failed on the machine, never a GitHub fetch refusal", () => {
