@@ -601,7 +601,7 @@ export function createFreestyleWorkspaceMachines(
 						freestyle,
 						slug,
 						snapshotId,
-						async (cap) => {
+						async (cap, record) => {
 							const created = await freestyle.vms.create({
 								...productCreateVmFields({ slug, snapshotId }),
 								metadata: {
@@ -612,7 +612,13 @@ export function createFreestyleWorkspaceMachines(
 									? {}
 									: { maxRunTotalSeconds: cap, automaticRestart: false }),
 							});
+							// A machine that fails after this point is deleted, never left
+							// without an owner (a failed or cancelled turn used to leak it).
+							const discard = async () => {
+								await created.vm.delete().catch(() => undefined);
+							};
 							try {
+								await record?.(created.vmId);
 								// The running read already carries the copy's resources.
 								const current = (
 									await waitUntilVmRunning(created.vm, "Agent session VM")
@@ -646,7 +652,7 @@ export function createFreestyleWorkspaceMachines(
 									});
 							} catch (error) {
 								// This copy has not been handed to a chat or executed any user work.
-								await created.vm.delete().catch(() => undefined);
+								await discard();
 								if (
 									!(error instanceof FreestyleApiError && error.status >= 500)
 								)
@@ -671,11 +677,31 @@ export function createFreestyleWorkspaceMachines(
 										? {}
 										: { maxRunTotalSeconds: cap, automaticRestart: false }),
 								});
-								await waitUntilGuestReady(fallback.vm, "Agent session VM");
+								try {
+									await record?.(fallback.vmId);
+									await waitUntilGuestReady(fallback.vm, "Agent session VM");
+								} catch (failure) {
+									await fallback.vm.delete().catch(() => undefined);
+									throw failure;
+								}
 								return fallback.vmId;
 							}
 							// After any resize: the copy's first command must find a guest that answers.
-							await waitUntilGuestAnswers(created.vm, "Agent session VM");
+							try {
+								await waitUntilGuestAnswers(created.vm, "Agent session VM");
+							} catch (failure) {
+								// A guest that is only slow stays for the next attempt, which
+								// finds it by slug (and its id is already recorded); any other
+								// failure would leave a machine nothing owns.
+								if (
+									!(
+										failure instanceof WorkspaceProvisionError &&
+										failure.providerWorkspaceId === created.vmId
+									)
+								)
+									await discard();
+								throw failure;
+							}
 							return created.vmId;
 						},
 						300,
