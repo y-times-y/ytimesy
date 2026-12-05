@@ -45,6 +45,18 @@ it("shows the training switch on by default, with the policy link and where to c
 	expect(onDismiss).not.toHaveBeenCalled();
 });
 
+it("starts the switch off in the desktop app: nothing is shared before an explicit yes", () => {
+	vi.stubGlobal("window", { ytimesyDesktop: { version: 1 } });
+	try {
+		const html = renderToStaticMarkup(
+			<TrainingConsentCard onContinue={vi.fn()} onDismiss={vi.fn()} />,
+		);
+		expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
 it("shows the switch as the user set it", () => {
 	const html = renderToStaticMarkup(
 		<TrainingChoice enabled={false} onChange={() => undefined} />,

@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import {
 	type ConsentTier,
 	consentTier,
@@ -57,7 +58,12 @@ export function useConsentTier(): ConsentTier {
 	return consentTier(region);
 }
 
-/** "Help improve ytimesy" on the first-time cards: on, except in the EU/UK. */
+/**
+ * "Help improve ytimesy" on the first-time cards: on, except in the EU/UK
+ * and in the desktop app, where it is an opt-in (off until the person turns
+ * it on). The cards mount after the session loads (never in the server's
+ * render), and the app's bridge exists before the page runs.
+ */
 export function useTrainingChoiceDefault() {
-	return !useStrictPrivacyRegion();
+	return !useStrictPrivacyRegion() && desktopBridge() === null;
 }
