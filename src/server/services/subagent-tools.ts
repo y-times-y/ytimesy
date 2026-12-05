@@ -625,6 +625,13 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				model: model.label,
 				budget: publicBudget(budget, model.listedModelId),
 				...(notice ? { modelNotice: notice } : {}),
+				// Starting is not finishing: until its report arrives the work is not done.
+				...(!budget.sidekick && !input.wait
+					? {
+							status:
+								"running: not finished. Its report arrives as a message that wakes you; until then say what you started, never that the work is done.",
+						}
+					: {}),
 				...(budget.sidekick
 					? {
 							sidekick: `Your persistent writer for this chat: up to ${budget.sidekick.maxRounds} rounds per user request, steps and minutes per round. It works in your checkout; while it works your edits and commands are refused, so tell the user where things stand and end your turn. Its report wakes you; review its changes in place. Then send feedback or the next brief with ${AGENT_SEND_TOOL} (also on the user's later messages); it keeps its context.`,

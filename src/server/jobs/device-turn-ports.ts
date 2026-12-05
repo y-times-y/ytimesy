@@ -258,6 +258,8 @@ export async function deviceTurnPorts(
 		subscriptionAccounts: undefined,
 		// A helper's report goes with finalize: the edge files it after.
 		reportBeforeFinalize: true,
+		// A writer's work reaches the chat's own worktree, then its branch.
+		integrateHelperPatches: true,
 		saveAgentTaskResultAndEvent: async (task) => {
 			const summary = task.summary.trim();
 			if (summary)
