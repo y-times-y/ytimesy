@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	roomFetch: vi.fn(),
 }));
 vi.mock("cloudflare:workers", () => ({
+	env: {},
 	WorkflowEntrypoint: class {},
 	DurableObject: class {
 		constructor(

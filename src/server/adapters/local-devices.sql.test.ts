@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The local-chat SQL on a real Postgres engine (PGlite): the migration as
@@ -20,6 +20,7 @@ const { claimDeviceTurn, requeueInterruptedBoxTurns } = await import(
 	"./api-turns"
 );
 const devices = await import("./local-devices");
+const remoteStarts = await import("#/domain/remote-starts");
 const { trainingEligibleAtTurnStart } = await import("./training-consent");
 
 let db: PGlite;
@@ -29,7 +30,7 @@ beforeEach(async () => {
 	db = new PGlite();
 	holder.db = db;
 	await db.exec(`create table public.auth_user(id text primary key);
-	create table public.agent_session(content_home text not null default 'account', id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid);
+	create table public.agent_session(content_home text not null default 'account', id uuid primary key,user_id text,project_id text,turn_status text,updated_at timestamptz,selected_branch text,working_branch text,parent_session_id uuid,chat_role text);
 	create table public.api_turn(content_home text not null default 'account', id uuid primary key,session_id uuid,user_id text,state text,
 	 lease_id uuid,heartbeat_at timestamptz,cancel_requested boolean default false,
 	 executor text not null default 'node' check (executor in ('node','durable-object')),
@@ -38,7 +39,7 @@ beforeEach(async () => {
 	 connection_id uuid,model_id text,settings jsonb not null default '{}',failover jsonb,
 	 items jsonb not null default '[]',messages jsonb not null default '[]');
 	create function public.api_turn_effective_messages(t public.api_turn) returns jsonb language sql as $$ select t.messages $$;
-	create table public.agent_task_command_receipt(parent_session_id uuid,request_id text);
+	create table public.agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb,completed_at timestamptz,primary key(parent_session_id,request_id));
 	insert into auth_user values ('alice'),('bob');
 	create role anon; create role authenticated;`);
 	await db.exec(
@@ -747,4 +748,79 @@ it("a new chat for a computer from another device needs its remote starts on", a
 	await expect(attempt(undefined)).resolves.toBeUndefined();
 	await devices.setDeviceRemoteStarts("alice", laptop, true);
 	await expect(attempt(null)).resolves.toBeUndefined();
+});
+
+describe("whether a chat is an existing chat on a computer (the fork-origin marker)", () => {
+	const { FORK_ORIGIN_REQUEST_ID } = remoteStarts;
+	/** The marker as conversation-recovery.ts writes it, in the fork's own transaction. */
+	const markFork = (id: string) =>
+		db.query(
+			`insert into agent_task_command_receipt(parent_session_id,request_id,status,response,completed_at)
+			 values($1,$2,'done','{}'::jsonb,now())`,
+			[id, FORK_ORIGIN_REQUEST_ID],
+		);
+	const existing = (deviceId: string, user = "alice", id = chat) =>
+		devices.chatIsExistingOnDevice(user, id, deviceId);
+	async function onLaptop() {
+		const laptop = await devices.createLocalDevice({
+			userId: "alice",
+			name: "Laptop",
+		});
+		await devices.placeChatOnDevice({
+			userId: "alice",
+			sessionId: chat,
+			deviceId: laptop,
+			folder: "/Users/alice/code/app",
+		});
+		return laptop;
+	}
+
+	it("is true for a top-level chat on that computer when no fork marker is present", async () => {
+		const laptop = await onLaptop();
+		expect(await existing(laptop)).toBe(true);
+		const { rows } = await db.query<{ n: number }>(
+			"select count(*)::int as n from agent_task_command_receipt where parent_session_id=$1 and request_id=$2",
+			[chat, FORK_ORIGIN_REQUEST_ID],
+		);
+		expect(rows[0]?.n).toBe(0);
+	});
+
+	it("is false for a fork, because its marker is present, though it sits on the computer", async () => {
+		const laptop = await onLaptop();
+		await markFork(chat);
+		expect(await existing(laptop)).toBe(false);
+		// Another request id on the same chat is not the fork marker.
+		await db.query("delete from agent_task_command_receipt");
+		await db.query(
+			"insert into agent_task_command_receipt(parent_session_id,request_id,status,response,completed_at) values($1,'other','done','{}',now())",
+			[chat],
+		);
+		expect(await existing(laptop)).toBe(true);
+	});
+
+	it("is false for a cloud chat, another computer, another user, a missing chat, a child chat and a Y2", async () => {
+		const laptop = await onLaptop();
+		expect(await existing(laptop, "bob")).toBe(false);
+		expect(await existing(laptop, "alice", randomUUID())).toBe(false);
+		const desktop = await devices.createLocalDevice({
+			userId: "alice",
+			name: "Desktop",
+		});
+		expect(await existing(desktop)).toBe(false);
+		await db.query(
+			"update agent_session set parent_session_id=$2 where id=$1",
+			[chat, randomUUID()],
+		);
+		expect(await existing(laptop)).toBe(false);
+		await db.query(
+			"update agent_session set parent_session_id=null,chat_role='y2' where id=$1",
+			[chat],
+		);
+		expect(await existing(laptop)).toBe(false);
+		await db.query(
+			"update agent_session set chat_role=null,execution_place='cloud',device_id=null where id=$1",
+			[chat],
+		);
+		expect(await existing(laptop)).toBe(false);
+	});
 });
