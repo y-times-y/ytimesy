@@ -153,7 +153,7 @@ async function prepareApiModel<T>(
 	// A box has no transport of its own: its requests go to the edge's proxy.
 	const transport = boxAccess
 		? null
-		: modelEndpointTransport(connection.baseUrl);
+		: modelEndpointTransport(connection.baseUrl, input.userId);
 	try {
 		onStage("credential");
 		const access = boxAccess
