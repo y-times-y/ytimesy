@@ -74,7 +74,7 @@ export function needsLeastRecentlyUsedEviction(fleet: FleetStorage) {
 	return (
 		storageUsage(fleet.vms, fleet.snapshotCount, fleet.quotaGiB).fraction >=
 			PLATFORM_LIMITS.lruEvictAtStorageFraction ||
-		fleet.vms.length >= PLATFORM_LIMITS.savedPool
+		fleet.vms.length >= PLATFORM_LIMITS.lruEvictAtSavedMachines
 	);
 }
 
@@ -82,14 +82,20 @@ export function needsLeastRecentlyUsedEviction(fleet: FleetStorage) {
  * Which machines to delete and which chats to checkpoint first, least
  * recently used first (provider network activity; unknown counts as oldest),
  * from the provider's paused machines the database named. Starts at
- * lruEvictAtStorageFraction or the saved pool and stops once under
- * lruEvictToStorageFraction and lruEvictSavedMargin under the pool. A capture
- * counts toward that target: its machine goes on a later run, so a newer
- * machine is not deleted in its place. Past lruEvictCapturesPerRun captures,
- * uncheckpointed machines are passed over for the next checkpointed ones.
+ * lruEvictAtStorageFraction or lruEvictAtSavedMachines and stops once under
+ * lruEvictToStorageFraction and lruEvictToSavedMachines. A capture counts
+ * toward that target: its machine goes on a later run, so a newer machine is
+ * not deleted in its place. Past lruEvictCapturesPerRun captures,
+ * uncheckpointed machines are passed over for the next checkpointed ones;
+ * past lruEvictDeletesPerRun deletes the run only keeps capturing. Only a
+ * candidate marked checkpointed is ever named in `evict`. `deleteOnly` (the
+ * minute pass) names no captures, since a capture wakes a machine.
  */
 export function leastRecentlyUsedEviction(
-	input: FleetStorage & { readonly candidates: readonly EvictionCandidate[] },
+	input: FleetStorage & {
+		readonly candidates: readonly EvictionCandidate[];
+		readonly deleteOnly?: boolean;
+	},
 ) {
 	const limits = PLATFORM_LIMITS;
 	const plan = { evict: [] as string[], capture: [] as CheckpointSession[] };
@@ -108,13 +114,16 @@ export function leastRecentlyUsedEviction(
 	for (const vm of oldestFirst) {
 		if (
 			fraction < limits.lruEvictToStorageFraction &&
-			saved < limits.savedPool - limits.lruEvictSavedMargin
+			saved < limits.lruEvictToSavedMachines
 		)
 			break;
 		const candidate = byId.get(vm.id);
 		if (!candidate) continue;
-		if (candidate.checkpointed) plan.evict.push(vm.id);
-		else if (
+		if (candidate.checkpointed) {
+			if (plan.evict.length >= limits.lruEvictDeletesPerRun) continue;
+			plan.evict.push(vm.id);
+		} else if (
+			!input.deleteOnly &&
 			candidate.sessionsToCapture.length &&
 			machinesToCapture < limits.lruEvictCapturesPerRun
 		) {
