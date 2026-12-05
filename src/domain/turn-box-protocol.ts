@@ -128,8 +128,13 @@ export const claimRequest = z.object({
 	 */
 	waitMs: z.number().int().min(0).max(25_000).optional(),
 });
-/** How often a long-polled claim looks at the queue again. */
-export const TURN_BOX_CLAIM_RECHECK_MS = 2_000;
+/**
+ * How often a long-polled claim looks at the queue again. A box keeps one poll
+ * at a time (turn-dispatcher.ts), so this costs about 1000 / this queries a
+ * second per box, and a new turn waits about half of it before a box sees it.
+ * At 2 s the measured pickup was 1.8 to 3.3 s; 250 ms is about 4 queries a second per box.
+ */
+export const TURN_BOX_CLAIM_RECHECK_MS = 250;
 /** The longest a box asks the edge to hold an empty claim. */
 export const TURN_BOX_CLAIM_WAIT_MS = 20_000;
 export const claimResponse = z.object({
