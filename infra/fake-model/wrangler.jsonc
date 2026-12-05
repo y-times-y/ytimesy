@@ -5,6 +5,7 @@
 	"main": "worker.ts",
 	"compatibility_date": "2026-11-01",
 	"workers_dev": true,
+	"observability": { "enabled": true },
 	"vars": {
 		"FAKE_TTFT_MS": "600",
 		"FAKE_TOKENS_PER_SEC": "60"
