@@ -113,11 +113,17 @@ it("records the new machine's id as soon as it exists, before the create finishe
 });
 
 const CHAT_SLUG = "ytimesy-ag-1111111122223333";
-const chatExists = (present: boolean | undefined) => {
+const chatExists = (
+	present: boolean | undefined,
+	elsewhere?: boolean,
+	fail = false,
+) => {
 	const previous = mocks.query.getMockImplementation();
 	mocks.query.mockImplementation(async (sql: string, args?: unknown[]) => {
-		if (sql.includes("chatOfSlugIsGone"))
-			return { rows: present === undefined ? [] : [{ present }] };
+		if (sql.includes("chatOfSlugVerdict")) {
+			if (fail) throw new Error("database unavailable");
+			return { rows: present === undefined ? [] : [{ present, elsewhere }] };
+		}
 		return previous ? previous(sql, args) : { rows: [] };
 	});
 };
@@ -145,4 +151,51 @@ it("keeps a new copy whose chat still exists, or whose chat cannot be read", asy
 		"sh-template",
 	);
 	expect(provider.remove).not.toHaveBeenCalled();
+});
+
+it("deletes a new copy whose chat was placed on EC2 while the copy was being made, without retrying", async () => {
+	chatExists(true, true);
+	await expect(
+		createFreestyleWorkspaceMachines("test").provisionSession(
+			CHAT_SLUG,
+			"sh-template",
+		),
+	).rejects.toMatchObject({ _tag: "MachineChatMovedError" });
+	expect(provider.remove).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a new copy whose chat is still on Freestyle", async () => {
+	chatExists(true, false);
+	await createFreestyleWorkspaceMachines("test").provisionSession(
+		CHAT_SLUG,
+		"sh-template",
+	);
+	expect(provider.remove).not.toHaveBeenCalled();
+});
+
+it("keeps a new copy when the chat cannot be read because of a database error", async () => {
+	chatExists(true, true, true);
+	await createFreestyleWorkspaceMachines("test").provisionSession(
+		CHAT_SLUG,
+		"sh-template",
+	);
+	expect(provider.remove).not.toHaveBeenCalled();
+});
+
+it("asks whether the chat names the new machine, so a chat's own machine is never deleted", async () => {
+	let asked: unknown[] | undefined;
+	const previous = mocks.query.getMockImplementation();
+	mocks.query.mockImplementation(async (sql: string, args?: unknown[]) => {
+		if (sql.includes("chatOfSlugVerdict")) {
+			asked = args;
+			expect(sql).toContain("provider_ref is distinct from $2");
+			return { rows: [{ present: true, elsewhere: false }] };
+		}
+		return previous ? previous(sql, args) : { rows: [] };
+	});
+	await createFreestyleWorkspaceMachines("test").provisionSession(
+		CHAT_SLUG,
+		"sh-template",
+	);
+	expect(asked).toEqual([CHAT_SLUG, "vm-copy"]);
 });

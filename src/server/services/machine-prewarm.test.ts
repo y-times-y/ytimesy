@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { MachineChatMovedError } from "./errors";
 import { prewarmChatMachine, sweepUnusedChatMachines } from "./machine-prewarm";
 
 const mocks = vi.hoisted(() => ({
@@ -161,4 +162,18 @@ it("copies nothing for a project whose only template is on EC2", async () => {
 	);
 	expect(provisionSession).not.toHaveBeenCalled();
 	expect(mocks.claim).not.toHaveBeenCalled();
+});
+
+it("marks the receipt swept, not failed, when the chat went to EC2 while the copy was made", async () => {
+	const provisionSession = vi.fn(async () => {
+		throw new MachineChatMovedError({
+			slug: "ytimesy-ag-1111111111114111",
+			message: "moved",
+		});
+	});
+	expect(await prewarmChatMachine({ provisionSession } as never, input)).toBe(
+		"started",
+	);
+	expect(mocks.finish).toHaveBeenCalledTimes(1);
+	expect(mocks.finish).toHaveBeenCalledWith(chat.id, { swept: true });
 });
