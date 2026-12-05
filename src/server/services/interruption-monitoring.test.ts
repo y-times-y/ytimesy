@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import type { OwnerAlert } from "#/domain/owner-alerts";
 
 vi.mock("../adapters/interruption-events", () => ({}));
 vi.mock("../adapters/owner-alerts", () => ({ alertOwner: async () => "sent" }));
@@ -10,6 +11,7 @@ import {
 	reportInterruption,
 	runCanaryStep,
 	runInterruptionMonitoring,
+	runTrafficAlerts,
 	sendInterruptionDigest,
 } from "./interruption-monitoring";
 
@@ -86,13 +88,16 @@ it("runs the digest only in its hour and the canary only when configured", async
 	const digest = vi.fn(async () => {});
 	const step = vi.fn(async () => "idle" as const);
 	const watch = vi.fn(async () => {});
+	const traffic = vi.fn(async () => {});
 	await runInterruptionMonitoring(new Date("2026-11-24T12:00:00Z"), null, {
+		traffic,
 		digest,
 		step,
 		watch,
 	});
 	expect(digest).not.toHaveBeenCalled();
 	expect(step).not.toHaveBeenCalled();
+	expect(traffic).toHaveBeenCalledTimes(1);
 	await runInterruptionMonitoring(
 		now,
 		{
@@ -103,9 +108,9 @@ it("runs the digest only in its hour and the canary only when configured", async
 			})!,
 			send: async () => "s",
 		},
-		{ digest, step, watch },
+		{ digest, step, watch, traffic },
 	);
-	expect(watch).toHaveBeenLastCalledWith(now, true);
+	expect(watch).toHaveBeenLastCalledWith(now, true, expect.anything());
 	expect(digest).toHaveBeenCalledTimes(1);
 	expect(step).toHaveBeenCalledTimes(1);
 	// A throwing step never fails the tick.
@@ -119,6 +124,7 @@ it("runs the digest only in its hour and the canary only when configured", async
 			{
 				digest,
 				watch,
+				traffic,
 				step: async () => {
 					throw new Error("x");
 				},
@@ -277,4 +283,73 @@ it("emails the owner when the canary stopped running, once an hour", async () =>
 		alert: quiet,
 	});
 	expect(quiet).not.toHaveBeenCalled();
+});
+
+const trouble = {
+	turns: 12,
+	finished: 10,
+	failed: 6,
+	p90QueueWaitSeconds: 0,
+	stuck: 1,
+	families: [{ family: "claude", finished: 6, failed: 6 }],
+};
+
+it("emails one alert per kind with a 6 hour key, counts only", async () => {
+	const alert = vi.fn(async (_alert: OwnerAlert) => "sent" as const);
+	await runTrafficAlerts(new Date("2026-12-04T07:20:00Z"), {
+		snapshot: async () => trouble,
+		alert,
+	});
+	const kinds = alert.mock.calls.map(([sent]) => sent.kind);
+	expect(kinds).toEqual([
+		"traffic-failure-rate",
+		"traffic-provider-failure",
+		"traffic-stuck",
+	]);
+	for (const [sent] of alert.mock.calls) expect(sent.key).toBe("2026-12-04T06");
+});
+
+it("sends nothing in quiet hours and survives a failing query", async () => {
+	const alert = vi.fn(async (_alert: OwnerAlert) => "sent" as const);
+	await runTrafficAlerts(now, {
+		snapshot: async () => ({
+			...trouble,
+			turns: 3,
+			finished: 3,
+			failed: 3,
+			stuck: 0,
+			families: [],
+		}),
+		alert,
+	});
+	await expect(
+		runTrafficAlerts(now, {
+			snapshot: async () => {
+				throw new Error("db down");
+			},
+			alert,
+		}),
+	).resolves.toBeUndefined();
+});
+
+it("never emails about a canary that is switched off, however recently it ran", async () => {
+	const { watchCanary } = await import("./interruption-monitoring");
+	const alert = vi.fn(async () => "sent" as const);
+	for (const minutes of [100, 24 * 60, 10 * 24 * 60])
+		await watchCanary(now, false, {
+			lastRunAt: async () => new Date(now.getTime() - minutes * 60_000),
+			alert,
+		});
+	expect(alert).not.toHaveBeenCalled();
+});
+
+it("does not email about old runs right after the canary is switched back on", async () => {
+	const { watchCanary } = await import("./interruption-monitoring");
+	const alert = vi.fn(async () => "sent" as const);
+	await watchCanary(now, true, {
+		lastRunAt: async () => new Date(now.getTime() - 3 * 24 * 60 * 60_000),
+		configuredSince: new Date(now.getTime() - 10 * 60_000),
+		alert,
+	});
+	expect(alert).not.toHaveBeenCalled();
 });
