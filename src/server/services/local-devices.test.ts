@@ -68,6 +68,11 @@ describe("the list of computers", () => {
 		];
 		const view = await localDevicesView("alice", NOW);
 		expect(view.enabled).toBe(true);
+		// The rollout flag of content-free chats, for Settings' copy.
+		expect(view.enabled && view.localFirst).toBe(false);
+		vi.stubEnv("YTIMESY_LOCAL_FIRST", "alice");
+		const on = await localDevicesView("alice", NOW);
+		expect(on.enabled && on.localFirst).toBe(true);
 		expect(view.devices.map((d) => [d.id, d.online, d.capabilities])).toEqual([
 			["d1", true, caps],
 			["d2", false, null],

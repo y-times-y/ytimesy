@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { COMPUTER_WORKSPACE_PREFIX } from "#/domain/computer-workspace";
 import type { WorkspaceId } from "#/domain/ids";
+import { MANAGED_GIT_BOT } from "#/domain/managed-git-bot";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import {
 	excludedFilesNote,
@@ -29,6 +31,20 @@ import type { WorkspaceMachines } from "./workspace-machines";
 const MAX_BUNDLE_BASE64 = 24_000_000;
 
 /**
+ * A commit on the user's own computer, by the attribution rule: the author is
+ * the computer's git identity (else the bot), the committer is the bot. Set
+ * per command in the environment: no configuration is written. The caller adds
+ * the Co-authored-by trailer, once.
+ */
+const LOCAL_COMMIT = [
+	`GIT_AUTHOR_NAME="\${GIT_AUTHOR_NAME:-$(git config user.name || echo ${quote(MANAGED_GIT_BOT.name)})}"`,
+	`GIT_AUTHOR_EMAIL="\${GIT_AUTHOR_EMAIL:-$(git config user.email || echo ${quote(MANAGED_GIT_BOT.email)})}"`,
+	`GIT_COMMITTER_NAME=${quote(MANAGED_GIT_BOT.name)}`,
+	`GIT_COMMITTER_EMAIL=${quote(MANAGED_GIT_BOT.email)}`,
+	"git -c commit.gpgsign=false commit",
+].join(" ");
+
+/**
  * Run in the fresh fork: commit what the parent had (uncommitted work
  * included). The fork is a copy of the parent's disk, so it already carries
  * the parent's managed identity (the user as author, the hooks that check
@@ -37,14 +53,22 @@ const MAX_BUNDLE_BASE64 = 24_000_000;
  * managed hooks (legacy) is set up; the parent's own Git configuration is
  * never touched.
  */
-export function forkBaseScript(cwd: string) {
+export function forkBaseScript(cwd: string, options?: { local?: boolean }) {
+	const local = options?.local === true;
 	return [
 		"set -e",
 		`cd ${quote(cwd)}`,
-		`case "$(git config --local core.hooksPath)" in */ytimesy-hooks) ;; *) ${managedGitSetupCommand(cwd)} ;; esac`,
+		// On the user's computer the fork shares the user's repository
+		// configuration: never write it (the bot's identity and hooks would land
+		// in the user's repository, and the chat's own commit would be the bot's).
+		...(local
+			? []
+			: [
+					`case "$(git config --local core.hooksPath)" in */ytimesy-hooks) ;; *) ${managedGitSetupCommand(cwd)} ;; esac`,
+				]),
 		"parent_head=$(git rev-parse HEAD)",
 		"git add -A",
-		`git commit -q --allow-empty -m "ytimesy fork base" --trailer ${quote(MANAGED_GIT_TRAILER)}`,
+		`${local ? LOCAL_COMMIT : "git commit"} -q --allow-empty -m "ytimesy fork base" --trailer ${quote(MANAGED_GIT_TRAILER)}`,
 		'echo "$parent_head $(git rev-parse HEAD)"',
 	].join("\n");
 }
@@ -124,6 +148,8 @@ export function writerExportScript(input: {
 	readonly outDir: string;
 	/** A pathspec file of added files to keep out of the commit (they stay on disk). */
 	readonly excludeFile?: string;
+	/** The fork is a worktree on the user's computer: commit by the local attribution rule. */
+	readonly local?: boolean;
 }) {
 	const out = quote(input.outDir);
 	return [
@@ -136,7 +162,7 @@ export function writerExportScript(input: {
 					`rm -f ${quote(input.excludeFile)}`,
 				]
 			: []),
-		`if ! git diff --cached --quiet; then git commit -q -m ${quote(`wip (ytimesy agent ${input.label})`)} --trailer ${quote(MANAGED_GIT_TRAILER)}; fi`,
+		`if ! git diff --cached --quiet; then ${input.local ? LOCAL_COMMIT : "git commit"} -q -m ${quote(`wip (ytimesy agent ${input.label})`)} --trailer ${quote(MANAGED_GIT_TRAILER)}; fi`,
 		`rm -rf ${out} && mkdir -p ${out}`,
 		`git diff --binary ${input.base} HEAD > ${out}/patch`,
 		`git diff --numstat ${input.base} HEAD > ${out}/numstat`,
@@ -246,7 +272,9 @@ export async function forkWriterWorkspace(input: {
 	);
 	const result = await input.machines.exec(
 		forked.vm,
-		forkBaseScript(cwd),
+		forkBaseScript(cwd, {
+			local: String(input.parentVm).startsWith(COMPUTER_WORKSPACE_PREFIX),
+		}),
 		60_000,
 	);
 	if (result.exitCode !== 0)
@@ -368,6 +396,7 @@ export async function transferWriterPatch(input: {
 			parentHead: input.parentHead,
 			outDir,
 			excludeFile,
+			local: String(forkVm).startsWith(COMPUTER_WORKSPACE_PREFIX),
 		}),
 		120_000,
 	);

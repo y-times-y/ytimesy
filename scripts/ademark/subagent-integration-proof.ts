@@ -37,6 +37,7 @@ const { values } = parseArgs({
 		// Turns project Y off in the stack's database (a builder lead).
 		"no-y": { type: "boolean", default: false },
 		"delegate-refused": { type: "boolean", default: false },
+		"content-free-lead": { type: "boolean", default: false },
 		identity: { type: "boolean", default: false },
 		"local-first": { type: "boolean", default: false },
 	},
@@ -56,9 +57,13 @@ const repo = join(work, "code", "app");
 const profile = join(work, "profile");
 const shots = join(work, "shots");
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"], textarea[placeholder^="Message"], textarea')`;
-const LEAD = values["delegate-refused"]
-	? "LEADTASK Add notes.txt yourself. Do not delegate."
-	: "LEADTASK Add parser.txt with the word parsed.";
+// --content-free-lead: a plain task (no "do not delegate"): with --local-first the agent tools must be absent by themselves.
+const plain = values["delegate-refused"] || values["content-free-lead"];
+const LEAD = values["content-free-lead"]
+	? "LEADTASK Add notes.txt."
+	: values["delegate-refused"]
+		? "LEADTASK Add notes.txt yourself. Do not delegate."
+		: "LEADTASK Add parser.txt with the word parsed.";
 const WRITER_BRIEF = "WRITERBRIEF create parser.txt containing the word parsed";
 const DONE = "The parser is in: parser.txt.";
 
@@ -107,7 +112,7 @@ writeFileSync(
 			},
 			{ text: "Wrote parser.txt." },
 		],
-		LEADTASK: values["delegate-refused"]
+		LEADTASK: plain
 			? [
 					{
 						tool: "bash",
@@ -303,7 +308,7 @@ try {
 		}
 		return null;
 	};
-	const refused = values["delegate-refused"];
+	const refused = plain;
 	if (refused) {
 		results.finalAnswerShown = await waitFor(
 			c,
@@ -313,7 +318,19 @@ try {
 	} else {
 		results.writerReport = await writerReport();
 	}
-	await delay(4000);
+	// The woken lead commits the writer's file with its turn: wait for that commit.
+	for (let i = 0; i < 180; i++) {
+		const names = git(repo, "branch", "--list", "ytimesy/local-*")
+			.split("\n")
+			.map((line) => line.replace(/^[*+ ]+/, "").trim())
+			.filter((name) => name && !name.includes("-ag-"));
+		const tip = names[0]
+			? git(repo, "show", "--name-only", "--format=", names[0])
+			: "";
+		if (tip.includes(refused ? "notes.txt" : "parser.txt")) break;
+		await delay(500);
+	}
+	await delay(2000);
 	await shot(c, "1-final");
 	const branches = git(repo, "branch", "--list", "ytimesy/local-*")
 		.split("\n")
@@ -332,6 +349,15 @@ try {
 	const file = refused ? "notes.txt" : "parser.txt";
 	results.chatBranchFiles = chatBranch
 		? git(repo, "show", "--name-only", "--format=", chatBranch)
+		: "";
+	results.chatBranchTip = chatBranch
+		? git(
+				repo,
+				"log",
+				"-1",
+				"--format=author=%an <%ae> committer=%cn <%ce> trailers=%(trailers:key=Co-authored-by,valueonly,separator=;)",
+				chatBranch,
+			)
 		: "";
 	results.chatBranchCommitted = results.chatBranchFiles === file;
 	results.worktreeStatus = existsSync(worktree)

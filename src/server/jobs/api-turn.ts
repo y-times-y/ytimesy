@@ -1,8 +1,4 @@
 import { createHash } from "node:crypto";
-import {
-	recallBudgetMs,
-	withRecallBudget,
-} from "../services/memory-recall-budget";
 import type { ModelMessage, ToolSet } from "ai";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
 import { applyPlanUpdate } from "#/domain/agent-todos";
@@ -163,6 +159,7 @@ import {
 } from "#/domain/turn-saving";
 import { hubTopic } from "#/domain/user-hub";
 import { ASK_USER_TOOL } from "#/domain/user-question";
+import { WRITER_PATCH_APPLIED } from "#/domain/writer-integration";
 import { ySquaredInstructions } from "#/domain/y-squared";
 import { apiReasoningEffort } from "#/server/adapters/api-reasoning-effort";
 import {
@@ -279,6 +276,10 @@ import {
 import { turnOAuthProvider } from "../services/mcp-oauth";
 import { mcpToolSurface } from "../services/mcp-tool-surface";
 import { connectMcpTools } from "../services/mcp-tools";
+import {
+	recallBudgetMs,
+	withRecallBudget,
+} from "../services/memory-recall-budget";
 import {
 	materializeMessageAttachments,
 	sessionAttachments,
@@ -1336,12 +1337,17 @@ async function runApiTurnAttempt(
 		// Builder subagents (harness variant subagents=on): the agent tools
 		// and per-level budgets. Children carry the role.
 		// Lead mode fusion implies them: the lead delegates to its sidekick.
+		// A chat whose content stays on its computer has no helper store: the
+		// edge serves no helper port for it (device-content-ports.ts), so the
+		// agent tools are not offered at all.
+		const contentStaysHere = ports.contentStaysHere?.() ?? false;
 		const subagentsOn =
-			variant.subagents !== "off" ||
-			variant.lead === "fusion" ||
-			// Y only delegates (src/domain/y-agent.ts).
-			variant.y === "on" ||
-			!!owner.agentRole;
+			!contentStaysHere &&
+			(variant.subagents !== "off" ||
+				variant.lead === "fusion" ||
+				// Y only delegates (src/domain/y-agent.ts).
+				variant.y === "on" ||
+				!!owner.agentRole);
 		if (variant.lead === "fusion" && !owner.parentSessionId)
 			fusionLead = { userId: owner.userId, id: owner.id };
 		fusionRoleModels = variant.roleModels;
@@ -2866,7 +2872,7 @@ async function runApiTurnAttempt(
 					lead: variant.lead,
 					leadTools: thinLead ? "thin" : "full",
 					rigor: variant.rigor === "on",
-					forceDelegation: variant.subagents === "force",
+					forceDelegation: variant.subagents === "force" && delegates,
 					y: yAgent,
 					ySquared,
 					fusionPair:
@@ -3677,11 +3683,18 @@ async function runApiTurnAttempt(
 		// A computer's lead that started helpers commits too: a writer's patch
 		// was applied to its checkout by the runtime, whether or not the lead
 		// changed a file itself (an empty commit is skipped).
+		// A woken turn's own items start at the helper's report, and the call that
+		// started the helper is in an earlier turn: the report is the last thing
+		// the model was told.
+		const lastToldText = JSON.stringify(
+			messages.findLast((message) => message.role === "user")?.content ?? "",
+		);
 		const startedHelpers =
 			!!ports.integrateHelperPatches &&
-			items.some(
+			(items.some(
 				(item) => item.kind === "dynamicToolCall" && item.tool === AGENT_TOOL,
-			);
+			) ||
+				lastToldText.includes(WRITER_PATCH_APPLIED));
 		const commits =
 			!owner.agentRole && (changedWorkspace || yAgent || startedHelpers);
 		failureStage = commits ? "commit" : "saving";

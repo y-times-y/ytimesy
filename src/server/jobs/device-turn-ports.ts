@@ -242,6 +242,7 @@ export async function deviceTurnPorts(
 		// Y² placed on this computer: what it starts and messages stays here.
 		ySquaredComputer: true,
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
+		contentStaysHere: () => session.contentStaysHereNow(),
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,
 		// What a box does through the edge and a computer does itself, or not

@@ -5,7 +5,10 @@ import {
 	issueDeviceIdentity,
 	verifyDeviceIdentity,
 } from "#/domain/turn-box-grant";
-import { localDevicesEnabledFor } from "#/domain/turn-executor";
+import {
+	localDevicesEnabledFor,
+	localFirstEnabledFor,
+} from "#/domain/turn-executor";
 import { callerDeviceId } from "../adapters/caller-device";
 import { revokeDeviceHub } from "../adapters/device-hub-notify";
 import {
@@ -134,11 +137,17 @@ export async function localDevicesView(userId: string, now = Date.now()) {
 	const devices = await listLocalDevices(userId);
 	return {
 		enabled: true as const,
+		/** The content-free chat rollout (YTIMESY_LOCAL_FIRST): the copy in Settings says where history lives. */
+		localFirst: localFirstEnabledFor(userId),
 		devices: devices.map((device) => ({
 			id: device.id,
 			name: device.name,
 			platform: device.platform,
-			online: deviceSeenRecently(device.last_seen_at, now, device.hub_connected),
+			online: deviceSeenRecently(
+				device.last_seen_at,
+				now,
+				device.hub_connected,
+			),
 			running: device.running,
 			/** What it offers (ids and folder paths); null until its app reports. */
 			capabilities: device.capabilities,

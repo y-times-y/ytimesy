@@ -474,6 +474,7 @@ export async function startLocalSend(
 	const session = deps.client.startedSession(identity);
 	session.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
 	session.portCache = deps.portCache?.(request.chatId, true) ?? null;
+	if (deps.contentFree) session.expectContentFree();
 
 	// The send is kept (sealed) until the server answers it: the turn runs on
 	// while the server is out of reach, and a restart still registers it.
