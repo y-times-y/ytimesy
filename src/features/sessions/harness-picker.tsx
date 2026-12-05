@@ -5,7 +5,6 @@ import {
 	KeyRound,
 	Laptop,
 	LockKeyhole,
-	Orbit,
 	RefreshCw,
 	Search,
 	Star,
@@ -49,7 +48,6 @@ import { ClaudeMark } from "./claude-mark";
 import { getClaudeSubscription } from "./claude-subscription.fn";
 import { codexCatalogKey } from "./codex-catalog-store";
 import { CodexMark } from "./codex-mark";
-import { GrokMark } from "./grok-mark";
 import {
 	type ComposerSpeed,
 	resolveReasoningLevel,
@@ -1062,10 +1060,6 @@ function LocalSourceMark({
 		return <SubscriptionMark brand="claude" size={size} />;
 	if (provider === "codex")
 		return <SubscriptionMark brand="codex" size={size} />;
-	if (provider === "acp-grok")
-		return <SubscriptionMark brand="grok" size={size} />;
-	if (provider === "acp-antigravity")
-		return <Orbit size={size} strokeWidth={1.7} aria-hidden="true" />;
 	return <ModelProviderLogo provider={localSourceLogo(provider)} size={size} />;
 }
 
@@ -1082,9 +1076,6 @@ function LocalRowMark({
 }) {
 	if (provider === "claude-code") return <ClaudeMark size={size} />;
 	if (provider === "codex") return <CodexMark size={size} />;
-	if (provider === "acp-grok") return <GrokMark size={size} />;
-	if (provider === "acp-antigravity")
-		return <Orbit size={size} strokeWidth={1.7} aria-hidden="true" />;
 	return <ModelProviderLogo provider={localSourceLogo(provider)} size={size} />;
 }
 

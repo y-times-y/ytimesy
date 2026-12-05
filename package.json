@@ -30,7 +30,6 @@
 		"check:first-paint": "node --import tsx scripts/first-paint/run.ts"
 	},
 	"dependencies": {
-		"@agentclientprotocol/sdk": "2.12.1",
 		"@ai-sdk/anthropic": "4.0.65",
 		"@ai-sdk/deepseek": "3.0.58",
 		"@ai-sdk/google": "4.0.82",

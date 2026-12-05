@@ -2,16 +2,9 @@
  * Settings › This computer: one list row per way to run chats here, each with one state and one action.
  * Pure, so the card states and the footer are tested without a screen.
  */
-import { ACP_AGENTS, type AcpProvider } from "./acp-agents";
 import type { LocalChatsState, LocalLoginSource } from "./desktop-bridge";
 
-export type LocalCardKey =
-	| "claude-code"
-	| "codex"
-	| "grok"
-	| "acp-antigravity"
-	| "acp-grok"
-	| "api-key";
+export type LocalCardKey = "claude-code" | "codex" | "grok" | "api-key";
 
 export type LocalCardAction =
 	| "install"
@@ -22,7 +15,6 @@ export type LocalCardAction =
 	| "use-codex-cli"
 	| "use-env-key"
 	| "use-grok-cli"
-	| "install-agent"
 	| "add-key";
 
 export type LocalSetupCard = {
@@ -36,8 +28,6 @@ export type LocalSetupCard = {
 	readonly use?: LocalLoginSource;
 	/** One plain extra line (a login that was found but cannot be used). */
 	readonly note?: string;
-	/** Where to get an agent CLI that was not found. */
-	readonly installUrl?: string;
 };
 
 const API_KEY_PROVIDERS = ["openai", "anthropic", "google", "openrouter"];
@@ -89,25 +79,6 @@ export function localSetupCards(state: LocalChatsState): LocalSetupCard[] {
 				? "The Grok CLI has no sign-in to reuse. Run grok login, or add an xAI key."
 				: undefined,
 		},
-		...(Object.keys(ACP_AGENTS) as AcpProvider[]).map(
-			(provider): LocalSetupCard => {
-				const agent = ACP_AGENTS[provider];
-				const found = state.acp?.[provider]?.found === true;
-				return {
-					key: provider,
-					title: agent.name,
-					line: "Runs here with its own login",
-					done: found,
-					action: found ? "check" : "install-agent",
-					installUrl: agent.installUrl,
-					...(found && state.acp?.[provider]?.signedIn === false
-						? {
-								note: `Not signed in. Run ${agent.signInCommand} in a terminal.`,
-							}
-						: {}),
-				};
-			},
-		),
 		{
 			key: "api-key",
 			title: "API keys",
