@@ -140,7 +140,7 @@ it("reserves before create, reuses uncertain admission and rejects ownerless VMs
 		"freestyle/ubuntu-sm",
 		create,
 	);
-	expect(create).toHaveBeenCalledWith(300);
+	expect(create).toHaveBeenCalledWith(300, expect.any(Function));
 	expect((await userInfrastructureUsage("alice")).reservedMicroUsd).toBe(13224);
 	await expect(
 		admitVmCreate(
@@ -176,7 +176,7 @@ it("sizes the shared tools image as the base image, with no source VM to read", 
 		"sh-tools",
 		create,
 	);
-	expect(create).toHaveBeenCalledWith(300);
+	expect(create).toHaveBeenCalledWith(300, expect.any(Function));
 	expect((await userInfrastructureUsage("alice")).reservedMicroUsd).toBe(13224);
 	await expect(
 		admitVmCreate(
@@ -398,7 +398,7 @@ it("resolves setup ownership through the workspace and funds long preparation wi
 		3600,
 	);
 	// Usage windows gate starting work, not its size: the full hour is held.
-	expect(create).toHaveBeenCalledWith(3600);
+	expect(create).toHaveBeenCalledWith(3600, expect.any(Function));
 	expect((await userInfrastructureUsage("alice")).reservedMicroUsd).toBe(
 		Math.ceil((3660 * 132_240) / 3600),
 	);
