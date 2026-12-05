@@ -41,3 +41,9 @@ Reading it:
 - Query counters are cumulative since the last `pg_stat_statements` reset, so a WARN means "heavy so far". To measure a change, note the numbers, wait a day, and compare.
 - A high `rows` count on a query that reads `transcript` or other jsonb columns is the egress suspect; match it with `db.large_result` lines.
 - Many dead tuples on a table that is rewritten often (chat transcripts) means vacuum is behind or the rewrite rate is too high.
+
+## NUL characters in parameters
+
+Postgres rejects the NUL character in `jsonb` (`22P05 unsupported Unicode escape sequence`, from the JSON escape `\u0000`) and in `text` (`22021`). Binary command output, file reads and pasted text can carry one. `database()` (the process pool, the Worker's Hyperdrive scope and the transaction clients from `connect()`) passes every statement's parameters through `src/server/adapters/database-nul-guard.ts`: a raw NUL becomes U+FFFD; JSON object or array text and plain object or array parameters are re-serialized with `jsonbText` only when they contain the `\u0000` escape and a NUL really results; text that is not JSON is never altered.
+
+When a parameter was changed the guard logs one line, at most once a minute per statement label per process: `{"event":"db.nul_sanitized","statement":"<leading /* label */ comment, else the first 40 characters of the SQL without digits and quoted text>","params":<n>}`. Counts only, never values. Search the logs for `db.nul_sanitized` to find the writers that carry NULs; give a hot statement a leading `/* label */` comment to name it. Not covered: connections opened outside `database()` (the hub and turn-wake LISTEN clients, which only listen, and one-off scripts), and callback-form `pool.connect(cb)`.

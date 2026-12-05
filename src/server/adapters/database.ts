@@ -6,6 +6,7 @@ import {
 	accountQueryBytes,
 	byteAccountingEnabled,
 } from "./database-byte-accounting";
+import { nulSafeDatabase } from "./database-nul-guard";
 import { scopedDatabase } from "./database-scope";
 import {
 	guardedStatement,
@@ -17,7 +18,8 @@ const processDatabase = globalThis as typeof globalThis & {
 	ytimesyDatabasePool?: Pool;
 };
 export function database() {
-	const pool = scopedDatabase() ?? processDatabasePool();
+	// Every statement's parameters are made NUL-safe (jsonb rejects \u0000).
+	const pool = nulSafeDatabase(scopedDatabase() ?? processDatabasePool());
 	return requestMemoActive() ? guardedDatabase(pool) : pool;
 }
 
