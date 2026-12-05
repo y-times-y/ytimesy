@@ -1,4 +1,3 @@
-import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
@@ -10,6 +9,7 @@ import {
 	requireUserAction,
 	userActionLimitsEnabled,
 } from "../src/server/adapters/user-action-rate";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 vi.mock("../src/server/adapters/database", () => ({
@@ -21,8 +21,7 @@ vi.mock("../src/server/adapters/database", () => ({
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	for (const file of (await readdir("supabase/migrations")).sort())
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await applyAllMigrations(db);
 	await db.exec(
 		`insert into auth_user(id,name,email,"emailVerified") values('alice','Alice','alice@example.test',true),('bob','Bob','bob@example.test',true)`,
 	);
