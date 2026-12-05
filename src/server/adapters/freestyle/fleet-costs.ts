@@ -154,16 +154,34 @@ export async function countActiveVms(client: Freestyle) {
  */
 export async function observeFleetRunningCount(
 	client: Freestyle,
-	write: (count: number) => Promise<void> = writeRunningCount,
+	write: (
+		count: number,
+		totalCount?: number,
+	) => Promise<void> = writeRunningCount,
 ) {
 	const count = await countActiveVms(client);
-	await write(count);
+	const total = await countAllVms(client);
+	await write(count, total);
 	return count;
 }
 
-async function writeRunningCount(count: number) {
+/**
+ * Every machine on the account, running or paused: one list of one machine,
+ * for its totalCount. Placement overflows to EC2 near the 200 machine cap. A
+ * failed read gives undefined, so the running count still lands.
+ */
+export async function countAllVms(client: Freestyle) {
+	try {
+		const page = await client.vms.list({ limit: 1 });
+		return Number.isSafeInteger(page.totalCount) ? page.totalCount : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function writeRunningCount(count: number, totalCount?: number) {
 	await database().query(
-		"update infrastructure_fleet_observation set projection = projection || jsonb_build_object('runningCount', $1::int, 'runningCountAt', now()) where singleton",
-		[count],
+		"update infrastructure_fleet_observation set projection = projection || jsonb_build_object('runningCount', $1::int, 'runningCountAt', now()) || case when $2::int is null then '{}'::jsonb else jsonb_build_object('totalCount', $2::int) end where singleton",
+		[count, totalCount ?? null],
 	);
 }

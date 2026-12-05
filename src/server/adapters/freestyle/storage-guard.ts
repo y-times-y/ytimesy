@@ -11,7 +11,12 @@ export const STORAGE_FULL_MESSAGE =
 export const FLEET_OBSERVATION_FRESH_MS = 30 * 60_000;
 const FRESH_MS = FLEET_OBSERVATION_FRESH_MS;
 
-export type FleetStorageObservation = { at: Date; fraction: number };
+export type FleetStorageObservation = {
+	at: Date;
+	fraction: number;
+	/** Machines on the account when the fraction was measured (vmCount), when known. */
+	vmCount?: number;
+};
 
 export type FleetRunningObservation = {
 	/** When the whole observation (storage, per-user usage) was taken. */
@@ -19,6 +24,8 @@ export type FleetRunningObservation = {
 	platformRunning: number;
 	/** When platformRunning was counted: the light fleet-count job's time when newer than at. */
 	platformRunningAt?: Date;
+	/** Machines in total (running plus paused): the minute count's when newer, else the full observation's. */
+	totalMachines?: number;
 	runningByUser: Record<
 		string,
 		{ machines: number; vcpu: number; memoryGiB: number }
@@ -53,12 +60,21 @@ export async function assertStorageHasRoom(
 }
 
 export async function latestStorageObservation() {
-	const result = await database().query<{ at: Date; fraction: string | null }>(
-		"select observed_at at, projection->>'storageFraction' fraction from infrastructure_fleet_observation where singleton",
+	const result = await database().query<{
+		at: Date;
+		fraction: string | null;
+		vm_count: string | null;
+	}>(
+		"select observed_at at, projection->>'storageFraction' fraction, projection->>'vmCount' vm_count from infrastructure_fleet_observation where singleton",
 	);
 	const row = result.rows[0];
 	if (!row || row.fraction === null) return null;
-	return { at: row.at, fraction: Number(row.fraction) };
+	const vmCount = row.vm_count === null ? Number.NaN : Number(row.vm_count);
+	return {
+		at: row.at,
+		fraction: Number(row.fraction),
+		...(Number.isFinite(vmCount) ? { vmCount } : {}),
+	};
 }
 
 /** The size a new machine is assumed to be when the request does not say (the default size). */
@@ -136,14 +152,17 @@ export async function latestRunningObservation(): Promise<FleetRunningObservatio
 		> | null;
 		light: string | null;
 		light_at: Date | null;
+		vm_count: string | null;
+		light_total: string | null;
 	}>(
-		"select observed_at at, projection->>'activeVms' running, projection->'runningByUser' by_user, projection->>'runningCount' light, (projection->>'runningCountAt')::timestamptz light_at from infrastructure_fleet_observation where singleton",
+		"select observed_at at, projection->>'activeVms' running, projection->'runningByUser' by_user, projection->>'runningCount' light, (projection->>'runningCountAt')::timestamptz light_at, projection->>'vmCount' vm_count, projection->>'totalCount' light_total from infrastructure_fleet_observation where singleton",
 	);
 	const row = result.rows[0];
 	if (!row || row.running === null || !row.by_user) return null;
 	return {
 		at: row.at,
 		...freshestCount(row),
+		...freshestTotal(row),
 		runningByUser: row.by_user,
 	};
 }
@@ -163,6 +182,24 @@ export function freshestCount(row: {
 	if (row.light_at && Number.isFinite(light) && row.light_at > row.at)
 		return { platformRunning: light, platformRunningAt: row.light_at };
 	return { platformRunning: Number(row.running), platformRunningAt: row.at };
+}
+
+/**
+ * Total machines (running plus paused): the light job's total when it ran
+ * after the full observation, else the full observation's vmCount. Absent
+ * when neither is known (an observation from before the count existed).
+ */
+export function freshestTotal(row: {
+	at: Date;
+	vm_count?: string | null;
+	light_total?: string | null;
+	light_at?: Date | null;
+}): { totalMachines?: number } {
+	const light = row.light_total == null ? Number.NaN : Number(row.light_total);
+	if (row.light_at && Number.isFinite(light) && row.light_at > row.at)
+		return { totalMachines: light };
+	const full = row.vm_count == null ? Number.NaN : Number(row.vm_count);
+	return Number.isFinite(full) ? { totalMachines: full } : {};
 }
 
 /**
