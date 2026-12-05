@@ -282,6 +282,20 @@ describe("burst scale-out", () => {
 		);
 	});
 
+	it("orders nothing when no chat was placed on EC2 recently, whatever the free slots read", () => {
+		// 2026-12-05: with no placements and 0 free slots read, the 16 slot floor alone ordered a host every minute.
+		for (const freeSlots of [0, 5, 22]) {
+			expect(
+				decideBurstScaleOut(
+					burst({
+						placementsInWindow: 0,
+						fleet: { hosts: 4, freeSlots, capacity: 328 },
+					}),
+				),
+			).toMatchObject({ action: "hold", reason: "burst-no-demand" });
+		}
+	});
+
 	it("orders enough hosts at once: 60 placements in 3 minutes, 4 minute boot", () => {
 		// 20 a minute x 4 minutes = 80, plus the 16 slot floor = 96, minus 22 free = 74: one more host of 82.
 		expect(decideBurstScaleOut(burst())).toMatchObject({
@@ -320,10 +334,11 @@ describe("burst scale-out", () => {
 				burst({ fleet: { freeSlots: 150, capacity: 164, hosts: 2 } }),
 			),
 		).toMatchObject({ action: "hold", reason: "burst-covered" });
+		// No placements at all is its own reason now: nothing to cover.
 		expect(decideBurstScaleOut(burst({ placementsInWindow: 0 }))).toMatchObject(
 			{
 				action: "hold",
-				reason: "burst-covered",
+				reason: "burst-no-demand",
 			},
 		);
 	});
