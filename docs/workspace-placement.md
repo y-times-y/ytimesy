@@ -37,12 +37,36 @@ to `full` (an EC2 container has only open internet). The decision is in
 1. If the user has 40 or more machines on both providers together, the chat
    queues.
 2. Otherwise it overflows to EC2 when any of these holds:
-   - Freestyle storage is full;
+   - Freestyle storage is full (95 percent, as observed);
    - the user is at their Freestyle running limit;
-   - 36 or more Freestyle machines are running.
+   - 36 or more Freestyle machines are running;
+   - Freestyle holds 150 or more machines in total, running plus paused
+     (`PLATFORM_LIMITS.machineOverflowFrom`; the cap is 200);
+   - estimated Freestyle storage is 70 percent or more
+     (`PLATFORM_LIMITS.storageOverflowFraction`; the cap is 3,125 GiB).
 3. It goes to EC2 only if EC2 is enabled, the user is allowed, a host is
    healthy, and less than $10 has been spent today. Otherwise it behaves as
-   before: a running cap goes to Freestyle, and storage or user limits queue.
+   before: Freestyle serves a running, total-machine or 70 percent overflow
+   (reason `ec2-unavailable`), and 95 percent storage or user limits queue.
+
+**Capacity overflow.** A burst of 10 users made about 120 machines of 16 GiB
+and took storage from 20 to 75 percent in 2 minutes; eviction needs a saved
+checkpoint first, so it cannot keep up. Placement therefore overflows early
+and counts its own placements:
+
+- The total machine count (`totalCount`) is written by the minute
+  `fleet-count` job with a one-machine list, next to the running count. The
+  full 5 minute observation has `vmCount` and `storageFraction`.
+- The estimate (`estimateFreestyleLoad`) is the observed storage fraction
+  plus 16 GiB (`defaultDiskMib`) for each machine made since that
+  observation (the minute total over the full observation's `vmCount`) and
+  for each Freestyle placement reserved since the minute count
+  (`freestyle_placement_reservation`). The total adds the reserved count.
+  So 60 placements in one minute cannot all see storage ok: with storage at
+  60 percent, the 21st goes to EC2.
+- Only the 95 percent refusal uses the observed fraction, never the
+  estimate, so an estimate never queues a user.
+- Logged reasons: `freestyle-storage-high` and `freestyle-machines`.
 
 Every user is held back from 36 platform machines (cap 40 less a reserve of
 4) and at 20 of their own, so at the soft cap the logged reason is usually

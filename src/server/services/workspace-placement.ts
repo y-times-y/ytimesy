@@ -9,6 +9,7 @@ import type { MachineSizeId } from "#/domain/machine-size";
 import { storageLevel } from "#/domain/storage-retention";
 import {
 	ec2DailySpendUsd,
+	estimateFreestyleLoad,
 	type Placement,
 	type PlacementInput,
 	placeWorkspace,
@@ -142,6 +143,7 @@ export async function decideNewMachinePlacement(input: {
 	const fleet = freshOrNull(running, now);
 	let platformRunning: number | null = null;
 	let reservedAt: Date | null = null;
+	let reservedBefore = 0;
 	if (fleet) {
 		const observedAt = fleet.platformRunningAt ?? fleet.at;
 		const ageMs = now.getTime() - observedAt.getTime();
@@ -157,6 +159,7 @@ export async function decideNewMachinePlacement(input: {
 				});
 			}
 		}
+		reservedBefore = reserved;
 		const counted = runningCountForPlacement(
 			fleet.platformRunning,
 			ageMs,
@@ -178,9 +181,20 @@ export async function decideNewMachinePlacement(input: {
 			platformRunning ?? 0,
 			WORKSPACE_OVERFLOW.freestyleSoftCap,
 		);
+	const freshStorage = freshOrNull(storage, now);
+	// The "full" refusal stays on the observed fraction; the overflow lines use
+	// the estimate with this burst's placements added.
+	const load = estimateFreestyleLoad({
+		storageFraction: freshStorage?.fraction ?? null,
+		observedMachines: freshStorage?.vmCount ?? null,
+		totalMachines: fleet?.totalMachines ?? null,
+		reserved: reservedBefore,
+	});
 	const placement = placeWorkspace({
 		platformRunning,
-		storage: placementStorage(freshOrNull(storage, now)),
+		storage: placementStorage(freshStorage),
+		storageFraction: load.storageFraction,
+		totalMachines: load.totalMachines,
 		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
 		userRunningTotal:
 			(fleet?.runningByUser[userId]?.machines ?? 0) + (ec2Running ?? 0),
