@@ -371,11 +371,12 @@ async function one(
 
 async function burst(
 	user: number,
-): Promise<{ user: number; sent: number; note?: string }> {
+): Promise<{ user: number; sent: number; note?: string; page?: string }> {
 	const context = await browser.newContext({
 		viewport: { width: 1440, height: 900 },
 	});
 	let sent = 0;
+	let seen: import("playwright-core").Page | undefined;
 	try {
 		const url = new URL(base);
 		await context.addCookies([
@@ -437,7 +438,14 @@ async function burst(
 		await page.waitForTimeout(burstHold);
 		return { user, sent };
 	} catch (error) {
-		return { user, sent, note: String(error).slice(0, 140) };
+		const page = seen
+			? await seen
+					.locator("body")
+					.innerText({ timeout: 3000 })
+					.then((text) => text.replace(/\s+/g, " ").slice(0, 220))
+					.catch(() => "")
+			: "";
+		return { user, sent, note: String(error).slice(0, 100), page };
 	} finally {
 		await context.close();
 	}
