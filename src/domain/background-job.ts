@@ -15,6 +15,7 @@ export const backgroundJob = z.discriminatedUnion("kind", [
 				"checkpoints",
 				"refresh",
 				"infrastructure",
+				"fleet-count",
 				"memory-dreams",
 				"evidence-expiry",
 				"archive-expiry",
@@ -157,3 +158,16 @@ export function interruptedJobDecision(
 		? "replay"
 		: "fail";
 }
+
+/**
+ * Maintenance that runs on every minute tick. "fleet-count" refreshes only
+ * the running-machine count placement reads (3 light Freestyle lists, one
+ * small database write); the heavy "infrastructure" job stays on 5 minutes.
+ */
+export const EVERY_MINUTE_MAINTENANCE = [
+	"reconcile",
+	"supervise",
+	"delivery",
+	"checkpoints",
+	"fleet-count",
+] as const;
