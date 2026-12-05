@@ -68,6 +68,11 @@ import {
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
+import {
+	createAgentSessionService,
+	parseAgentSessionsRequest,
+} from "./agent-sessions.ts";
+import { discoverInWorker } from "./agent-sessions-run.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
@@ -674,6 +679,26 @@ export async function startLocalChats(input: {
 			return answer;
 		});
 	}
+	// "Continue a session": the coding agents' sessions on this computer, listed
+	// read only in worker threads with a time budget. The answer carries titles
+	// (content) and goes only to the page that asked; nothing here reaches the
+	// server. A fixture home is honoured in development only.
+	const sessionsHome =
+		!app.isPackaged && env.YTIMESY_AGENT_SESSIONS_HOME?.trim()
+			? env.YTIMESY_AGENT_SESSIONS_HOME.trim()
+			: os.homedir();
+	const agentSessions = createAgentSessionService({
+		home: sessionsHome,
+		discover: (tool) =>
+			discoverInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				tool,
+			}),
+	});
+	handle(CHANNELS.localAgentSessions, (_event, value) =>
+		agentSessions.list(parseAgentSessionsRequest(value)),
+	);
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;

@@ -111,6 +111,10 @@ if (
 				};
 			},
 		},
+		agentSessions: {
+			list: (request) =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessions, request),
+		},
 		setDefaultPushGuard: (folder, guard) =>
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),
 		pushChatBranch: (input) =>

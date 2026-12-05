@@ -11,6 +11,10 @@
  */
 import type { DesktopEventName } from "./analytics";
 import type {
+	AgentSessionsAnswer,
+	AgentSessionsRequest,
+} from "./agent-sessions-view";
+import type {
 	CliId,
 	CliToolsState,
 	CliUpdateProgress,
@@ -511,6 +515,14 @@ export interface LocalChatsBridge {
 	 * keychain. Never sent anywhere. Absent in older apps.
 	 */
 	useLogin?(source: LocalLoginSource): Promise<LocalChatsState>;
+	/**
+	 * The coding agents' sessions on this computer ("Continue a session"),
+	 * read only. Titles are content: the answer goes to this page only. Absent
+	 * in older apps.
+	 */
+	agentSessions?: {
+		list(request?: AgentSessionsRequest): Promise<AgentSessionsAnswer>;
+	};
 	/**
 	 * Turns the default-branch push guard on (true, the default) or off
 	 * (false) for a picked folder; kept in the app's own store. Absent in
