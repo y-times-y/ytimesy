@@ -188,8 +188,23 @@ if (
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 	};
+	const updates: NonNullable<DesktopBridge["updates"]> = {
+		state: () => ipcRenderer.invoke(CHANNELS.updateState),
+		onState: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.updateEvent, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.updateEvent, forward);
+			};
+		},
+		install: () => ipcRenderer.send(CHANNELS.updateInstall),
+		check: () => ipcRenderer.send(CHANNELS.updateCheck),
+	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,
+		updates,
 		local,
 		browser,
 		terminal,
