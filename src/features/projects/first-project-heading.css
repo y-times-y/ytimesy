@@ -27,6 +27,25 @@
 	font-weight: 600;
 	letter-spacing: -0.025em;
 }
+/* One line per app: the web's, or the desktop's with its folder button. */
+.first-project-desktop {
+	display: none;
+}
+html[data-desktop] .first-project-desktop {
+	display: block;
+}
+html[data-desktop] .first-project-web {
+	display: none;
+}
+.first-project-heading .open-folder-slot {
+	display: none;
+}
+html[data-desktop] .first-project-heading .open-folder-slot {
+	display: flex;
+	justify-content: center;
+	min-height: 38px;
+	margin-top: -6px;
+}
 /* Phones center the empty composer in the space left; the heading travels
    with it instead of staying at the top. */
 @media (max-width: 600px), (max-width: 900px) and (max-height: 500px) {
