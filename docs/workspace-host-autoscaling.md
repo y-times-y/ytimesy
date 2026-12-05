@@ -102,7 +102,7 @@ period, no turn running, every chat saved, and no resident workspace. Off with t
 (`YTIMESY_EC2_HOST_SCALING` not `on`). Needs no new permission (same Describe and SetDesiredCapacity).
 
 `ec2.host_scaling` decisions added: `scale-out` / `placement-burst` (with `from`, `to`, `add`, `perMinute`, `needed`,
-`available`); holds `burst-covered`, `burst-at-max`, `burst-over-budget`, `burst-demand-unknown` (with the numbers and the
+`available`); holds `burst-covered`, `burst-at-max`, `burst-over-budget`, `burst-demand-unknown`, `burst-no-demand` (no EC2 placements in the window: nothing to cover, so the free-slot floor never orders a host by itself) (with the numbers and the
 `underlying` hold reason); skip `rate-limited`.
 
 ## Knobs
