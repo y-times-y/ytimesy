@@ -18,7 +18,7 @@ STATE_DIR=/var/lib/workspace-host
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl docker.io iptables
+apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl docker.io iptables git
 
 # gVisor from its apt repository.
 curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
