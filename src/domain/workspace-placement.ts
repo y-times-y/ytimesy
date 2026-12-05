@@ -4,6 +4,8 @@
  * (docs/workspace-capacity-design.md). Pure: callers pass the last fleet
  * observation and the EC2 fleet state.
  */
+import { PLATFORM_LIMITS } from "./platform-limits";
+
 export const WORKSPACE_OVERFLOW = {
 	/** Freestyle Hobby runs 40 at once; overflow from 36 so a start is never refused. */
 	freestyleSoftCap: 36,
@@ -40,6 +42,18 @@ export type PlacementInput = {
 	/** Freestyle machines running now; null when the reading is missing or stale. */
 	readonly platformRunning: number | null;
 	readonly storage: "ok" | "high" | "full" | null;
+	/**
+	 * Freestyle disk use as a fraction of the quota, with this burst's placements
+	 * added (estimateFreestyleLoad); null when unknown. At or above
+	 * PLATFORM_LIMITS.storageOverflowFraction new workspaces overflow to EC2.
+	 */
+	readonly storageFraction?: number | null;
+	/**
+	 * Freestyle machines in total (running plus paused), with this burst's
+	 * placements added; null when unknown. At or above
+	 * PLATFORM_LIMITS.machineOverflowFrom new workspaces overflow to EC2.
+	 */
+	readonly totalMachines?: number | null;
 	/** The per-user decision from platform-limits.ts. */
 	readonly userDecision: "start" | "queue";
 	/** The user's running machines on both providers. */
@@ -59,7 +73,8 @@ export type PlacementInput = {
  * - ec2-over-budget: today's EC2 spend reached the budget, or is unknown;
  * - freestyle-has-room: EC2 could take it, but Freestyle has room and the
  *   user is not in an owner trial;
- * - ec2-unavailable: Freestyle is near its cap and EC2 cannot take it;
+ * - ec2-unavailable: Freestyle is near its cap (running, estimated storage or
+ *   total machines) and EC2 cannot take it;
  * - machine-size-over-ec2-slot: the chat's machine size needs more memory
  *   than one EC2 slot holds.
  */
@@ -86,6 +101,8 @@ export type Placement =
 type OverflowReason =
 	| "freestyle-running"
 	| "freestyle-storage"
+	| "freestyle-storage-high"
+	| "freestyle-machines"
 	| "user-burst"
 	| "owner-trial";
 
@@ -118,7 +135,52 @@ function overflowReason(input: PlacementInput): OverflowReason | null {
 		input.platformRunning >= WORKSPACE_OVERFLOW.freestyleSoftCap
 	)
 		return "freestyle-running";
+	if (
+		input.totalMachines != null &&
+		input.totalMachines >= PLATFORM_LIMITS.machineOverflowFrom
+	)
+		return "freestyle-machines";
+	if (
+		input.storageFraction != null &&
+		input.storageFraction >= PLATFORM_LIMITS.storageOverflowFraction
+	)
+		return "freestyle-storage-high";
 	return null;
+}
+
+/**
+ * Freestyle's storage and machine count as placement should see them now: the
+ * last observation plus what was placed since. Each placement adds one
+ * machine of the default disk (PLATFORM_LIMITS.defaultDiskMib) until the next
+ * observation, so a burst cannot all see "storage ok". Machines already made
+ * since the full observation (the minute count's total over the full
+ * observation's) count too, never negatively (a delete is not credited, to
+ * stay safe). Unknown stays unknown. Pure.
+ */
+export function estimateFreestyleLoad(input: {
+	readonly storageFraction: number | null;
+	/** The machine count the storage fraction was measured at. */
+	readonly observedMachines: number | null;
+	/** The freshest total machine count. */
+	readonly totalMachines: number | null;
+	/** Freestyle placements recorded since that count. */
+	readonly reserved: number;
+}) {
+	const reserved = Math.max(0, input.reserved);
+	const sinceStorage =
+		input.totalMachines !== null && input.observedMachines !== null
+			? Math.max(0, input.totalMachines - input.observedMachines)
+			: 0;
+	const gibEach = PLATFORM_LIMITS.defaultDiskMib / 1024;
+	return {
+		storageFraction:
+			input.storageFraction === null
+				? null
+				: input.storageFraction +
+					((sinceStorage + reserved) * gibEach) / PLATFORM_LIMITS.diskGiB,
+		totalMachines:
+			input.totalMachines === null ? null : input.totalMachines + reserved,
+	};
 }
 
 export function placeWorkspace(input: PlacementInput): Placement {
@@ -140,7 +202,11 @@ export function placeWorkspace(input: PlacementInput): Placement {
 	if (ec2CanTake(input.ec2)) return { provider: "ec2", reason };
 	// Without EC2, behave as before: Freestyle still has 4 slots above the soft
 	// cap (and retries its own 429), the storage and user guards keep their queue.
-	if (reason === "freestyle-running")
+	if (
+		reason === "freestyle-running" ||
+		reason === "freestyle-machines" ||
+		reason === "freestyle-storage-high"
+	)
 		return { provider: "freestyle", reason: "ec2-unavailable" };
 	return { provider: "queue", reason };
 }

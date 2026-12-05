@@ -28,18 +28,17 @@ function fleet(vms: ReturnType<typeof chat>[]) {
 }
 
 describe("orphan machine sweep", () => {
-	it("is off unless YTIMESY_ORPHAN_VM_SWEEP is on, and then touches nothing", async () => {
-		expect(orphanVmSweepEnabled({} as NodeJS.ProcessEnv)).toBe(false);
-		expect(
-			orphanVmSweepEnabled({ YTIMESY_ORPHAN_VM_SWEEP: "true" } as never),
-		).toBe(false);
+	it("is on unless YTIMESY_ORPHAN_VM_SWEEP is off, and then touches nothing", async () => {
+		const OFF = { YTIMESY_ORPHAN_VM_SWEEP: "off" } as NodeJS.ProcessEnv;
+		expect(orphanVmSweepEnabled({} as NodeJS.ProcessEnv)).toBe(true);
+		expect(orphanVmSweepEnabled(OFF)).toBe(false);
 		expect(orphanVmSweepEnabled(ON)).toBe(true);
 		const { client, remove } = fleet([chat("vm-1")]);
 		const hasOwner = vi.fn(async () => false);
 		const counts = await sweepOrphanVms(client, {
 			now: NOW,
 			hasOwner,
-			env: {} as NodeJS.ProcessEnv,
+			env: OFF,
 		});
 		expect(counts.deleted).toBe(0);
 		expect(hasOwner).not.toHaveBeenCalled();

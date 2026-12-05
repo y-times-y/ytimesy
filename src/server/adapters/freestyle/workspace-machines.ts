@@ -78,6 +78,7 @@ import {
 	rememberRunningGuest,
 } from "./recent-guest-state";
 import { SCRUB_VM_TOKENS, scrubAgentSecrets } from "./scrub-agent-secrets";
+import { chatOfSlugIsGone } from "./slug-chat-exists";
 import { prepareTemplateSnapshot } from "./template-snapshot";
 import {
 	admitVmCreate,
@@ -595,6 +596,15 @@ export function createFreestyleWorkspaceMachines(
 				});
 				return created;
 			};
+			// A chat deleted while its copy was being made (a few seconds to a
+			// minute) is gone before anything can record the machine to it.
+			const discardIfChatGone = async (vm: { delete: () => Promise<unknown> }) => {
+				if (!(await chatOfSlugIsGone(slug))) return;
+				await vm.delete().catch(() => undefined);
+				throw new Error(
+					"This chat was deleted while its machine was being made.",
+				);
+			};
 			const createCopy = async () =>
 				WorkspaceId(
 					await admitVmCreate(
@@ -684,6 +694,7 @@ export function createFreestyleWorkspaceMachines(
 									await fallback.vm.delete().catch(() => undefined);
 									throw failure;
 								}
+								await discardIfChatGone(fallback.vm);
 								return fallback.vmId;
 							}
 							// After any resize: the copy's first command must find a guest that answers.
@@ -702,6 +713,7 @@ export function createFreestyleWorkspaceMachines(
 									await discard();
 								throw failure;
 							}
+							await discardIfChatGone(created.vm);
 							return created.vmId;
 						},
 						300,
