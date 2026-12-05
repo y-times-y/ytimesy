@@ -34,6 +34,11 @@ function harness(
 		claim?: boolean;
 		describe?: () => Promise<{ desired: number; inService: number } | null>;
 		checkpoint?: HostScalingDeps["checkpoint"];
+		burst?: Partial<
+			NonNullable<Awaited<ReturnType<NonNullable<HostScalingDeps["burst"]>>>>
+		> | null;
+		burstRead?: () => never;
+		max?: number;
 	} = {},
 ) {
 	const turns = [...(over.turns ?? [0])];
@@ -43,6 +48,18 @@ function harness(
 	const setLowSince = vi.fn(async (_at: number | null) => {});
 	const claim = vi.fn(async () => over.claim ?? true);
 	const checkpoint = vi.fn(over.checkpoint ?? (async () => "saved" as const));
+	const burstRead = vi.fn(async () =>
+		over.burst === null
+			? null
+			: {
+					fleet: { freeSlots: 22, capacity: 82, hosts: 1 },
+					placementsInWindow: 60,
+					spentTodayUsd: 5,
+					dailyBudgetUsd: 80,
+					hostHourlyUsd: 0.56,
+					...over.burst,
+				},
+	);
 	const deps: HostScalingDeps = {
 		config: hostScalingConfig({
 			YTIMESY_EC2_HOST_SCALING: over.enabled === false ? "off" : "on",
@@ -59,6 +76,7 @@ function harness(
 				(async () => ({
 					desired: over.desired ?? 1,
 					inService: over.desired ?? 1,
+					max: over.max ?? 8,
 				})),
 			setDesired,
 		},
@@ -86,6 +104,7 @@ function harness(
 			unreachable: over.unreachable ?? 0,
 			resident: over.resident ?? 0,
 		}),
+		burst: burstRead,
 		log: (line) => lines.push(line),
 	};
 	return {
@@ -94,6 +113,7 @@ function harness(
 		setLowSince,
 		claim,
 		checkpoint,
+		burstRead,
 		lines,
 	};
 }
@@ -123,7 +143,13 @@ describe("wake", () => {
 	});
 
 	it("does nothing to a group that is already up", async () => {
-		const h = harness({ desired: 1, running: 40, lowSince: null });
+		// No recent placements: the burst rule has nothing to add.
+		const h = harness({
+			desired: 1,
+			running: 40,
+			lowSince: null,
+			burst: { placementsInWindow: 0 },
+		});
 		await h.pass();
 		expect(h.setDesired).not.toHaveBeenCalled();
 	});
@@ -250,5 +276,84 @@ describe("scale to zero", () => {
 		await h.pass();
 		await h.pass();
 		expect(h.lines).toHaveLength(1);
+	});
+});
+
+describe("burst scale-out", () => {
+	it("orders the hosts a burst needs in one call and logs why", async () => {
+		const h = harness({ running: 36, lowSince: null });
+		expect(await h.pass()).toBe("scaled-out");
+		expect(h.setDesired).toHaveBeenCalledExactlyOnceWith(2);
+		expect(h.claim).toHaveBeenCalledWith("wake", MIN);
+		expect(JSON.parse(h.lines.at(-1) as string)).toMatchObject({
+			event: "ec2.host_scaling",
+			decision: "scale-out",
+			reason: "placement-burst",
+			from: 1,
+			to: 2,
+			add: 1,
+			perMinute: 20,
+			needed: 96,
+			available: 22,
+			freestyleRunning: 36,
+		});
+	});
+
+	it("reads nothing below the wake mark or with the group at 0", async () => {
+		const quiet = harness({ running: 20, lowSince: null });
+		await quiet.pass();
+		expect(quiet.burstRead).not.toHaveBeenCalled();
+		const asleep = harness({ desired: 0, running: 20, lowSince: null });
+		await asleep.pass();
+		expect(asleep.burstRead).not.toHaveBeenCalled();
+	});
+
+	it("holds with the reason when covered, over budget or at the maximum", async () => {
+		const covered = harness({
+			running: 36,
+			lowSince: null,
+			burst: { placementsInWindow: 3 },
+		});
+		expect(await covered.pass()).toBe("held");
+		expect(decisions(covered.lines)[0]).toMatchObject({
+			reason: "burst-covered",
+		});
+		const broke = harness({
+			running: 36,
+			lowSince: null,
+			burst: { spentTodayUsd: 80 },
+		});
+		await broke.pass();
+		expect(decisions(broke.lines)[0]).toMatchObject({
+			reason: "burst-over-budget",
+		});
+		const full = harness({ running: 36, lowSince: null, max: 1 });
+		await full.pass();
+		expect(decisions(full.lines)[0]).toMatchObject({ reason: "burst-at-max" });
+		for (const h of [covered, broke, full])
+			expect(h.setDesired).not.toHaveBeenCalled();
+	});
+
+	it("does not order when another node just did", async () => {
+		const h = harness({ running: 36, lowSince: null, claim: false });
+		expect(await h.pass()).toBe("skipped");
+		expect(h.setDesired).not.toHaveBeenCalled();
+	});
+
+	it("holds when the demand could not be read, and never throws", async () => {
+		const h = harness({ running: 36, lowSince: null, burst: null });
+		expect(await h.pass()).toBe("held");
+		expect(decisions(h.lines)[0]).toMatchObject({
+			reason: "burst-demand-unknown",
+		});
+		expect(h.setDesired).not.toHaveBeenCalled();
+	});
+
+	it("leaves scale-down alone: a quiet fleet still checkpoints first", async () => {
+		const h = harness({ running: 5, unsaved: [[chat(1)]] });
+		expect(await h.pass()).toBe("held");
+		expect(h.burstRead).not.toHaveBeenCalled();
+		expect(h.checkpoint).toHaveBeenCalled();
+		expect(h.setDesired).not.toHaveBeenCalled();
 	});
 });
