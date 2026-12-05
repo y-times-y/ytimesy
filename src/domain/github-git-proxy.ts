@@ -92,6 +92,8 @@ export class GitProxyFailure extends Error {
 			| "repository-access"
 			| "installation-token"
 			| "grant-claim",
+		/** Set when GitHub rate limited the check: the client should retry after this many seconds. */
+		readonly retryAfterSeconds: number | null = null,
 	) {
 		super("Git proxy authorization failed.");
 	}
@@ -748,6 +750,13 @@ export async function proxyGithubGit(
 		console.warn("Git proxy operation failed.", {
 			stage: cause instanceof GitProxyFailure ? cause.stage : "transport",
 		});
+		// GitHub's rate limit is not an access problem. Git 2.41+ retries a 429
+		// with retry-after by itself; anything else stays a plain 503.
+		if (cause instanceof GitProxyFailure && cause.retryAfterSeconds !== null)
+			return new Response(null, {
+				status: 429,
+				headers: { "retry-after": String(cause.retryAfterSeconds) },
+			});
 		return new Response(null, { status: 503 });
 	}
 }
