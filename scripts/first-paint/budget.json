@@ -32,6 +32,18 @@
 		"chat-empty-phone": {
 			"cls": 0.0001,
 			"hydrationWarnings": 0
+		},
+		"signin-desktop": {
+			"cls": 0,
+			"hydrationWarnings": 0
+		},
+		"signin-phone": {
+			"cls": 0,
+			"hydrationWarnings": 0
+		},
+		"signin-900x700": {
+			"cls": 0,
+			"hydrationWarnings": 0
 		}
 	}
 }
