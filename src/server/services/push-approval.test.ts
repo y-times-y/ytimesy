@@ -30,6 +30,7 @@ const placed = vi.hoisted(() => ({
 	},
 }));
 vi.mock("../adapters/local-devices", () => ({
+	DEVICE_ONLINE_MS: 60_000,
 	chatPlacement: async () => placed.value,
 }));
 

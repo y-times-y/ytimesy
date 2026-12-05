@@ -1,9 +1,9 @@
-import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { insertAgentSession } from "../src/server/adapters/agent-sessions";
 import { listProjects, saveProject } from "../src/server/adapters/projects";
 import { removeProjectMachine } from "../src/server/services/projects";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 const storage = vi.hoisted(() => ({
@@ -58,8 +58,7 @@ vi.mock("../src/server/config", () => {
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	for (const file of (await readdir("supabase/migrations")).sort())
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await applyAllMigrations(db);
 	await db.exec(
 		`insert into auth_user(id,name,email,"emailVerified") values('alice','Alice','alice@example.test',true),('bob','Bob','bob@example.test',true)`,
 	);

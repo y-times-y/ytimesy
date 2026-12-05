@@ -1,8 +1,8 @@
-import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { accountDeletionConfirmed } from "../src/domain/account-deletion";
 import { deleteAccount } from "../src/server/services/account-deletion";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 const storage = vi.hoisted(() => ({
@@ -74,8 +74,7 @@ const reservation = "00000000-0000-4000-8000-000000000004";
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	for (const file of (await readdir("supabase/migrations")).sort())
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await applyAllMigrations(db);
 });
 afterAll(() => db.close());
 beforeEach(async () => {
