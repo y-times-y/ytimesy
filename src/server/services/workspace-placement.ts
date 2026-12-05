@@ -112,6 +112,84 @@ async function unknownOnFailure<T>(name: string, read: () => Promise<T>) {
 	}
 }
 
+function ec2StateOf(
+	ec2: Ec2PlacementSettings,
+	health: Awaited<ReturnType<PlacementReads["ec2HostHealth"]>> | null,
+	slotHours: number | null,
+): PlacementInput["ec2"] {
+	return {
+		enabled: ec2.enabled,
+		userAllowed: ec2.userAllowed,
+		preferred: ec2.preferred ?? false,
+		dailyBudgetUsd: ec2.dailyBudgetUsd,
+		healthy: health !== null && roomiestHost(health) !== null,
+		spentTodayUsd:
+			slotHours === null
+				? Number.POSITIVE_INFINITY
+				: ec2DailySpendUsd({
+						slotHours,
+						hostHourlyUsd: ec2.hostHourlyUsd,
+						slotsPerHost: ec2.slotsPerHost,
+					}),
+	};
+}
+
+/**
+ * Read-only guess, used only by a new chat's prewarm, that placement at the
+ * first turn would NOT choose Freestyle: it reads the same observations and
+ * limits as decideNewMachinePlacement and feeds the same placeWorkspace, but
+ * reserves nothing, creates nothing and never throws. True only when EC2
+ * would take the chat. A missing, failed or stale observation counts as
+ * unknown (no overflow evidence), so the answer is false and the chat is
+ * prewarmed as before. A wrong answer costs a slower first start or a copy
+ * the sweep deletes; the first turn decides again on its own.
+ */
+export async function predictFreestyleSkipped(input: {
+	readonly userId: string;
+	readonly ec2: Ec2PlacementSettings;
+	readonly reads: PlacementReads;
+	readonly now?: Date;
+}): Promise<boolean> {
+	const { userId, ec2, reads } = input;
+	if (!ec2.enabled || !ec2.userAllowed) return false;
+	const now = input.now ?? new Date();
+	const [running, storage, ec2Running, slotHours, health] = await Promise.all([
+		unknownOnFailure("running", reads.running),
+		unknownOnFailure("storage", reads.storage),
+		unknownOnFailure("ec2RunningOfUser", () => reads.ec2RunningOfUser(userId)),
+		unknownOnFailure("ec2SlotHoursToday", reads.ec2SlotHoursToday),
+		unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
+	]);
+	const fleet = freshOrNull(running, now);
+	const freshStorage = freshOrNull(storage, now);
+	let platformRunning: number | null = null;
+	if (fleet)
+		platformRunning = runningCountForPlacement(
+			fleet.platformRunning,
+			now.getTime() - (fleet.platformRunningAt ?? fleet.at).getTime(),
+		).platformRunning;
+	const load = estimateFreestyleLoad({
+		storageFraction: freshStorage?.fraction ?? null,
+		observedMachines: freshStorage?.vmCount ?? null,
+		totalMachines: fleet?.totalMachines ?? null,
+		reserved: 0,
+	});
+	const placement = placeWorkspace({
+		platformRunning,
+		storage: placementStorage(freshStorage),
+		storageFraction: load.storageFraction,
+		totalMachines: load.totalMachines,
+		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
+		userRunningTotal:
+			(fleet?.runningByUser[userId]?.machines ?? 0) + (ec2Running ?? 0),
+		...(ec2.userRunningCeiling
+			? { userRunningCeiling: ec2.userRunningCeiling }
+			: {}),
+		ec2: ec2StateOf(ec2, health, slotHours),
+	});
+	return placement.provider === "ec2";
+}
+
 /**
  * Where a new chat machine of this user starts. With EC2 off (or the user not
  * in the rollout) nothing is read and the answer is plain Freestyle, so the
@@ -201,21 +279,7 @@ export async function decideNewMachinePlacement(input: {
 		...(ec2.userRunningCeiling
 			? { userRunningCeiling: ec2.userRunningCeiling }
 			: {}),
-		ec2: {
-			enabled: ec2.enabled,
-			userAllowed: ec2.userAllowed,
-			preferred: ec2.preferred ?? false,
-			dailyBudgetUsd: ec2.dailyBudgetUsd,
-			healthy: health !== null && roomiestHost(health) !== null,
-			spentTodayUsd:
-				slotHours === null
-					? Number.POSITIVE_INFINITY
-					: ec2DailySpendUsd({
-							slotHours,
-							hostHourlyUsd: ec2.hostHourlyUsd,
-							slotsPerHost: ec2.slotsPerHost,
-						}),
-		},
+		ec2: ec2StateOf(ec2, health, slotHours),
 	});
 	// Only a placement that stays on Freestyle keeps its reservation.
 	if (reservedAt && placement.provider !== "freestyle")

@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { ec2WorkspacesAllowedFor } from "#/domain/machine-provider";
+import type { MachineSizeId } from "#/domain/machine-size";
 import { WORKSPACE_OVERFLOW } from "#/domain/workspace-placement";
 import { loadTenantProjectCheckout } from "#/server/services/project-workspace";
 import {
@@ -8,6 +9,7 @@ import {
 	type NewSessionMachinePlacement,
 	type PlacementReads,
 	placeNewSessionMachine,
+	predictFreestyleSkipped,
 } from "#/server/services/workspace-placement";
 import { startAfterResponse } from "../after-response";
 import { saveAgentSessionEc2Machine } from "../agent-sessions";
@@ -22,6 +24,7 @@ import { githubInstallationAccessToken } from "../github/installation-token";
 import {
 	createEc2WorkspaceMachines,
 	type Ec2WorkspaceMachines,
+	ec2WorkspaceResources,
 } from "./client";
 import { ec2WorkspaceHostConfig } from "./live";
 
@@ -213,4 +216,28 @@ export function ec2SessionMachinePlacement(
 					);
 			},
 		});
+}
+
+/**
+ * For a new chat's prewarm: true when placement at the first turn would put
+ * the chat on EC2 (read-only, no reservation). False without EC2 hosts, when
+ * the chat's machine size does not fit one EC2 slot (it stays on Freestyle),
+ * or when any read fails.
+ */
+export async function predictFreestyleSkippedFor(
+	userId: string,
+	size?: MachineSizeId,
+	env: PlacementSettings = process.env,
+) {
+	const context = ec2PlacementContext(env);
+	if (!context) return false;
+	if (
+		ec2WorkspaceResources(size).memoryMiB > WORKSPACE_OVERFLOW.ec2SlotMemoryMiB
+	)
+		return false;
+	return predictFreestyleSkipped({
+		userId,
+		ec2: { ...context.settings, ...ec2WorkspacesAllowedFor(env, userId) },
+		reads: context.reads,
+	});
 }

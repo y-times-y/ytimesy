@@ -1,12 +1,19 @@
 import type { Freestyle } from "freestyle";
 import { database } from "../database";
 import { WORKSPACE_METADATA_PURPOSE } from "./product-vm";
+import { chatOfSlugVerdict } from "./slug-chat-exists";
 import { sessionSlugMatch, uuidSlugMatch } from "./slug-sql";
 
 /** A machine younger than this may belong to a create that is still landing. */
 export const ORPHAN_MIN_AGE_MS = 20 * 60_000;
 /** The most machines one pass deletes; the rest wait for the next pass. */
-export const ORPHAN_DELETE_CAP = 10;
+export const ORPHAN_DELETE_CAP = 40;
+/**
+ * A copy whose chat already shows another provider (an EC2 placement that
+ * was saved on the chat after the copy began) can never be adopted, so it
+ * waits only this long instead of ORPHAN_MIN_AGE_MS.
+ */
+export const ORPHAN_ELSEWHERE_MIN_AGE_MS = 8 * 60_000;
 
 /** How long a chat that has no machine recorded yet may still adopt a machine by its slug. */
 export const ORPHAN_ADOPTION_WINDOW_HOURS = 24;
@@ -52,6 +59,28 @@ export async function vmHasOwner(vm: { id: string; slug?: string | null }) {
 	return result.rows[0]?.owned !== false;
 }
 
+/**
+ * True when a row names this very machine (a chat's or workspace's
+ * provider_ref, a build, a retention hold). Unlike vmHasOwner it ignores the
+ * adoption-by-slug clauses, which a chat that left for EC2 can never use.
+ */
+export async function vmIsNamedByRow(vm: { id: string }) {
+	const result = await database().query<{ named: boolean }>(
+		`select (
+		   exists(select 1 from agent_session where provider_ref=$1)
+		   or exists(select 1 from workspace where provider_ref=$1)
+		   or exists(select 1 from environment_build where provider_ref=$1)
+		   or exists(select 1 from workspace_retention where vm_id=$1)
+		 ) as named`,
+		[vm.id],
+	);
+	return result.rows[0]?.named !== false;
+}
+
+async function chatIsElsewhere(vm: { id: string; slug?: string | null }) {
+	return (await chatOfSlugVerdict(vm.slug ?? "", vm.id)) === "elsewhere";
+}
+
 async function listAllVms(client: Freestyle) {
 	const vms: ListedVm[] = [];
 	for (let offset = 0; offset < 10_000; offset += 100) {
@@ -75,6 +104,10 @@ export async function sweepOrphanVms(
 	options: {
 		now?: number;
 		hasOwner?: (vm: { id: string; slug?: string | null }) => Promise<boolean>;
+		/** The machine's chat shows another provider (default: chatOfSlugVerdict). */
+		elsewhere?: (vm: { id: string; slug?: string | null }) => Promise<boolean>;
+		/** A row names the machine itself (default: vmIsNamedByRow). */
+		namedByRow?: (vm: { id: string }) => Promise<boolean>;
 		env?: NodeJS.ProcessEnv;
 	} = {},
 ) {
@@ -82,19 +115,31 @@ export async function sweepOrphanVms(
 	if (!orphanVmSweepEnabled(options.env)) return counts;
 	const now = options.now ?? Date.now();
 	const hasOwner = options.hasOwner ?? vmHasOwner;
+	const elsewhere = options.elsewhere ?? chatIsElsewhere;
+	const namedByRow = options.namedByRow ?? vmIsNamedByRow;
 	const vms = await listAllVms(client);
 	counts.listed = vms.length;
 	const candidates = vms.filter((vm) => {
 		if (vm.metadata?.purpose !== WORKSPACE_METADATA_PURPOSE) return false;
 		const created = Date.parse(vm.createdAt ?? "");
-		return Number.isFinite(created) && now - created >= ORPHAN_MIN_AGE_MS;
+		return (
+			Number.isFinite(created) && now - created >= ORPHAN_ELSEWHERE_MIN_AGE_MS
+		);
 	});
 	counts.candidates = candidates.length;
 	for (const vm of candidates) {
 		if (counts.deleted >= ORPHAN_DELETE_CAP) break;
 		try {
-			// Checked again now: a row may have appeared since the first look.
-			if (await hasOwner(vm)) {
+			const young = now - Date.parse(vm.createdAt ?? "") < ORPHAN_MIN_AGE_MS;
+			// Between 8 and 20 minutes only a copy whose chat went elsewhere goes,
+			// and only when no row names it; both asked again right now.
+			if (young) {
+				if (!(await elsewhere(vm)) || (await namedByRow(vm))) {
+					counts.skipped += 1;
+					continue;
+				}
+			} else if (await hasOwner(vm)) {
+				// Checked again now: a row may have appeared since the first look.
 				counts.skipped += 1;
 				continue;
 			}

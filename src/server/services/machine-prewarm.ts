@@ -1,7 +1,8 @@
 import { agentSessionMachineSlug } from "#/domain/agent-session";
 import { freestyleSnapshotId } from "#/domain/ec2-template";
-import { ec2WorkspacesAllowedFor } from "#/domain/machine-provider";
 import { WorkspaceId } from "#/domain/ids";
+import { ec2WorkspacesAllowedFor } from "#/domain/machine-provider";
+import type { MachineSizeId } from "#/domain/machine-size";
 import {
 	agentSessionHasItems,
 	agentSessionMetadataForOwner,
@@ -17,6 +18,29 @@ import { isActiveYSquaredChat } from "../adapters/y-mode";
 import { MachineChatMovedError } from "./errors";
 import type { WorkspaceMachines } from "./workspace-machines";
 
+async function predictedToSkipFreestyle(
+	predict: (
+		userId: string,
+		size: MachineSizeId | undefined,
+	) => Promise<boolean>,
+	userId: string,
+	size: MachineSizeId | undefined,
+) {
+	try {
+		return (await predict(userId, size)) === true;
+	} catch {
+		return false;
+	}
+}
+
+async function predictFreestyleSkippedLive(
+	userId: string,
+	size: MachineSizeId | undefined,
+) {
+	const live = await import("../adapters/ec2-workspace/placement-live");
+	return live.predictFreestyleSkippedFor(userId, size);
+}
+
 /**
  * Copies an empty new chat's machine from its project template while its
  * first message is typed, so the first turn finds it by its slug instead of
@@ -29,6 +53,14 @@ export async function prewarmChatMachine(
 	machines: Pick<WorkspaceMachines, "provisionSession">,
 	input: { userId: string; projectId: string; sessionId: string },
 	env: Parameters<typeof ec2WorkspacesAllowedFor>[0] = process.env,
+	/**
+	 * True when placement at the first turn would not choose Freestyle (so the
+	 * copy would be an orphan). Read-only; any failure means "prewarm as today".
+	 */
+	predictSkipped: (
+		userId: string,
+		size: MachineSizeId | undefined,
+	) => Promise<boolean> = predictFreestyleSkippedLive,
 ): Promise<"started" | "skipped"> {
 	// A user whose new workspaces start on EC2 gets them from placement at the first turn: a
 	// Freestyle copy made here would pin the chat to Freestyle and hold a 16-32 GiB VM for nothing.
@@ -59,6 +91,13 @@ export async function prewarmChatMachine(
 	if (!snapshotId || ySquared) return "skipped";
 	if (!(await claimMachinePrewarm(input.userId, input.sessionId)))
 		return "skipped";
+	// The first turn would place this chat on EC2 (Freestyle full or this user
+	// queued): a copy now would be an orphan holding a 16 GiB disk. Marked
+	// swept so nothing waits for it; the first turn decides again on its own.
+	if (await predictedToSkipFreestyle(predictSkipped, input.userId, size)) {
+		await finishMachinePrewarm(input.sessionId, { swept: true });
+		return "skipped";
+	}
 	try {
 		const vmId = await machines.provisionSession(
 			agentSessionMachineSlug(input.sessionId),

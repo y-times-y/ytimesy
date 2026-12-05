@@ -14,6 +14,7 @@ import {
 	type PlacementReads,
 	placementQueueMessage,
 	placeNewSessionMachine,
+	predictFreestyleSkipped,
 } from "./workspace-placement";
 
 const NOW = new Date("2026-11-29T12:00:00Z");
@@ -890,5 +891,139 @@ describe("Freestyle 429 fallback", () => {
 		);
 		expect(seen).toEqual([true]);
 		expect(placed).toEqual({ providerRef: "ec2-1" });
+	});
+});
+
+describe("predictFreestyleSkipped", () => {
+	const predict = (
+		overrides: Partial<PlacementReads> = {},
+		ec2: Partial<typeof ec2On> = {},
+	) =>
+		predictFreestyleSkipped({
+			userId: "user",
+			ec2: { ...ec2On, ...ec2 },
+			reads: reads(overrides),
+			now: NOW,
+		});
+	const running =
+		(over: Record<string, unknown> = {}) =>
+		async () => ({
+			at: FRESH,
+			platformRunning: 10,
+			runningByUser: { user: { machines: 1, vcpu: 2, memoryGiB: 4 } },
+			...over,
+		});
+
+	it("says no while Freestyle has room", async () => {
+		expect(await predict()).toBe(false);
+	});
+
+	it("says yes at the running soft cap when EC2 can take it", async () => {
+		expect(await predict({ running: running({ platformRunning: 36 }) })).toBe(
+			true,
+		);
+		expect(await predict({ running: running({ platformRunning: 20 }) })).toBe(
+			false,
+		);
+	});
+
+	it("says yes at the estimated storage overflow line", async () => {
+		expect(
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.7 }) }),
+		).toBe(true);
+		expect(
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.69 }) }),
+		).toBe(false);
+	});
+
+	it("says yes when storage is full", async () => {
+		expect(
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.99 }) }),
+		).toBe(true);
+	});
+
+	it("says yes at the total machine overflow line", async () => {
+		expect(await predict({ running: running({ totalMachines: 150 }) })).toBe(
+			true,
+		);
+		expect(await predict({ running: running({ totalMachines: 149 }) })).toBe(
+			false,
+		);
+	});
+
+	it("says yes when the user is at the per-user queue decision", async () => {
+		expect(
+			await predict({
+				running: running({
+					runningByUser: { user: { machines: 30, vcpu: 60, memoryGiB: 200 } },
+				}),
+			}),
+		).toBe(true);
+	});
+
+	it("says no when EC2 cannot take it", async () => {
+		const full = { running: running({ platformRunning: 36 }) };
+		expect(await predict(full, { enabled: false })).toBe(false);
+		expect(await predict(full, { userAllowed: false })).toBe(false);
+		expect(await predict({ ...full, ec2HostHealth: async () => [] })).toBe(
+			false,
+		);
+		expect(await predict({ ...full, ec2SlotHoursToday: async () => 1e9 })).toBe(
+			false,
+		);
+		expect(
+			await predict({
+				...full,
+				ec2HostHealth: async () => {
+					throw new Error("down");
+				},
+			}),
+		).toBe(false);
+	});
+
+	it("says no with a missing, failed or stale observation", async () => {
+		expect(
+			await predict({ running: async () => null, storage: async () => null }),
+		).toBe(false);
+		expect(
+			await predict({
+				running: async () => {
+					throw new Error("db");
+				},
+				storage: async () => {
+					throw new Error("db");
+				},
+			}),
+		).toBe(false);
+		expect(
+			await predict({
+				running: running({
+					at: STALE,
+					platformRunning: 40,
+					totalMachines: 400,
+				}),
+				storage: async () => ({ at: STALE, fraction: 0.95 }),
+			}),
+		).toBe(false);
+	});
+
+	it("reserves nothing and creates nothing", async () => {
+		const reserveFreestyle = vi.fn(async () => 1);
+		const releaseFreestyle = vi.fn(async () => undefined);
+		await predict({
+			running: running({ platformRunning: 36 }),
+			reserveFreestyle,
+			releaseFreestyle,
+		});
+		expect(reserveFreestyle).not.toHaveBeenCalled();
+		expect(releaseFreestyle).not.toHaveBeenCalled();
+	});
+
+	it("agrees with decideNewMachinePlacement on the same reads", async () => {
+		for (const platformRunning of [10, 36, 40]) {
+			const r = { running: running({ platformRunning }) };
+			const placed = await decide(r);
+			expect(await predict(r)).toBe(placed.provider === "ec2");
+		}
 	});
 });

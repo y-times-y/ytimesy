@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	ORPHAN_DELETE_CAP,
+	ORPHAN_ELSEWHERE_MIN_AGE_MS,
 	ORPHAN_MIN_AGE_MS,
 	orphanVmSweepEnabled,
 	sweepOrphanVms,
@@ -72,6 +73,7 @@ describe("orphan machine sweep", () => {
 		await sweepOrphanVms(client, {
 			now: NOW,
 			hasOwner: async () => false,
+			elsewhere: async () => false,
 			env: ON,
 		});
 		expect(remove).not.toHaveBeenCalled();
@@ -128,5 +130,105 @@ describe("orphan machine sweep", () => {
 			env: ON,
 		});
 		expect(remove).not.toHaveBeenCalled();
+	});
+
+	it("deletes at most 40 per pass", async () => {
+		expect(ORPHAN_DELETE_CAP).toBe(40);
+		const many = Array.from({ length: 55 }, (_, i) => chat(`vm-${i}`));
+		const { client, remove } = fleet(many);
+		const counts = await sweepOrphanVms(client, {
+			now: NOW,
+			hasOwner: async () => false,
+			env: ON,
+		});
+		expect(remove).toHaveBeenCalledTimes(40);
+		expect(counts.deleted).toBe(40);
+	});
+
+	describe("a copy whose chat went to another provider", () => {
+		const ageMs = ORPHAN_ELSEWHERE_MIN_AGE_MS + 60_000;
+		const mid = new Date(NOW - ageMs).toISOString();
+
+		it("is 8 minutes, shorter than the 20 of every other kind", () => {
+			expect(ORPHAN_ELSEWHERE_MIN_AGE_MS).toBe(8 * 60_000);
+			expect(ORPHAN_MIN_AGE_MS).toBe(20 * 60_000);
+		});
+
+		it("is deleted at 8 minutes when its chat shows another provider and no row names it", async () => {
+			const { client, ref } = fleet([chat("vm-ec2", mid)]);
+			const hasOwner = vi.fn(async () => true);
+			const counts = await sweepOrphanVms(client, {
+				now: NOW,
+				hasOwner,
+				elsewhere: async () => true,
+				namedByRow: async () => false,
+				env: ON,
+			});
+			expect(counts.deleted).toBe(1);
+			expect(ref).toHaveBeenCalledWith("vm-ec2");
+		});
+
+		it("is kept at 8 minutes when its chat is still on Freestyle, is gone, or the check is unsure", async () => {
+			const { client, remove } = fleet([chat("vm-fs", mid)]);
+			await sweepOrphanVms(client, {
+				now: NOW,
+				hasOwner: async () => false,
+				elsewhere: async () => false,
+				namedByRow: async () => false,
+				env: ON,
+			});
+			await sweepOrphanVms(client, {
+				now: NOW,
+				hasOwner: async () => false,
+				elsewhere: async () => {
+					throw new Error("database down");
+				},
+				namedByRow: async () => false,
+				env: ON,
+			});
+			expect(remove).not.toHaveBeenCalled();
+		});
+
+		it("is kept when a row names the machine", async () => {
+			const { client, remove } = fleet([chat("vm-named", mid)]);
+			await sweepOrphanVms(client, {
+				now: NOW,
+				hasOwner: async () => false,
+				elsewhere: async () => true,
+				namedByRow: async () => true,
+				env: ON,
+			});
+			expect(remove).not.toHaveBeenCalled();
+		});
+
+		it("is kept under 8 minutes even when elsewhere", async () => {
+			const fresh = new Date(
+				NOW - ORPHAN_ELSEWHERE_MIN_AGE_MS + 60_000,
+			).toISOString();
+			const { client, remove } = fleet([chat("vm-fresh", fresh)]);
+			const elsewhere = vi.fn(async () => true);
+			await sweepOrphanVms(client, {
+				now: NOW,
+				hasOwner: async () => false,
+				elsewhere,
+				namedByRow: async () => false,
+				env: ON,
+			});
+			expect(remove).not.toHaveBeenCalled();
+			expect(elsewhere).not.toHaveBeenCalled();
+		});
+
+		it("keeps the 20 minute rule and its ownership check for an old machine", async () => {
+			const { client, remove } = fleet([chat("vm-old")]);
+			const elsewhere = vi.fn(async () => true);
+			await sweepOrphanVms(client, {
+				now: NOW,
+				hasOwner: async () => true,
+				elsewhere,
+				namedByRow: async () => false,
+				env: ON,
+			});
+			expect(remove).not.toHaveBeenCalled();
+		});
 	});
 });
