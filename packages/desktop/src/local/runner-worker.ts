@@ -22,6 +22,7 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
+import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
 import {
 	type BrowserToMain,
@@ -189,7 +190,11 @@ function openLocalStore() {
 			config.directory,
 			Buffer.from(config.keyHex, "hex"),
 		);
-		const recovered = store.recoverOrphans(config.epoch);
+		const { settled, ...recovered } = store.recoverOrphans(config.epoch);
+		// The server still holds each as running: it is settled there once the
+		// runner is up (local-settle.ts), however long the server takes to answer.
+		for (const turn of settled)
+			keepForSettling(store, turn, { contentFree: true });
 		if (recovered.turns)
 			console.log(
 				JSON.stringify({ ytimesy: "local-store-recovered", ...recovered }),
@@ -453,7 +458,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 			return;
 		}
 		const answer = request
-			? answerChatsRequest(local?.store ?? null, request)
+			? answerChatsRequest(local?.store ?? null, request, [...folders])
 			: null;
 		parentPort?.postMessage({
 			type: "chats-reply",

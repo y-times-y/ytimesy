@@ -247,6 +247,9 @@ export type CommandReceipt =
 	| { readonly kind: "processing" }
 	| { readonly kind: "done"; readonly response: AgentTaskToolResponse };
 
+/** The quiet line that closes a turn the app was killed in (shown like "Stopped"). */
+const INTERRUPTED_NOTICE =
+	"Interrupted when ytimesy closed. Send a message to continue.";
 const INTERRUPTED_ERROR =
 	"This computer restarted while the command ran. It was not run again; ask for it again if it is still needed.";
 
@@ -1237,15 +1240,20 @@ export class ChatStore {
 
 	/**
 	 * After a crash: a turn left running by another run of the app (a different
-	 * epoch) is marked `resumable` (the server's own takeover re-runs it; nothing
-	 * here replays), its unanswered tool calls are closed as interrupted, and its
-	 * tool items still showing "in progress" are settled as failed. Content-free
-	 * counts.
+	 * epoch) is settled as interrupted, the way a turn the person stopped is: its
+	 * unanswered tool calls are closed as interrupted, its tool items still
+	 * showing "in progress" are settled as failed, the person's message stops its
+	 * clock, and a quiet "stopped" notice closes the turn. The message and any
+	 * partial answer stay. The chat is idle again (a message sent next starts,
+	 * waiting ones run); nothing here replays the turn. Turns and chats an
+	 * earlier build left as `resumable` / `interrupted` are settled the same way.
+	 * `settled` names each turn for the server's side (the runner tells it).
+	 * Content-free counts.
 	 */
 	recoverOrphans(epoch: string) {
 		return this.write("recover", true, () => {
 			const turns = this.prepare(
-				"select id, chat_id, first_item_id from turn where state='running' and owner_epoch<>?",
+				"select id, chat_id, first_item_id from turn where state in ('running','resumable') and owner_epoch<>?",
 			).all(epoch) as {
 				id: string;
 				chat_id: string;
@@ -1253,12 +1261,13 @@ export class ChatStore {
 			}[];
 			let interruptedCalls = 0;
 			let settledItems = 0;
+			const settled: { chatId: string; turnId: string }[] = [];
 			for (const turn of turns) {
 				this.prepare(
-					"update turn set state='resumable', run_attempts=run_attempts+1 where id=?",
-				).run(turn.id);
+					"update turn set state='interrupted', ended_at=?, run_attempts=run_attempts+1 where id=?",
+				).run(this.now(), turn.id);
 				this.prepare(
-					"update chat set state='interrupted' where id=? and state='running'",
+					"update chat set state='idle' where id=? and state in ('running','interrupted')",
 				).run(turn.chat_id);
 				const open = this.prepare(
 					"select request_id from tool_journal where chat_id=? and status='processing' and owner_epoch<>?",
@@ -1281,36 +1290,56 @@ export class ChatStore {
 				const tail = this.prepare(
 					"select position, body from item where chat_id=? and position>=? order by position",
 				).all(turn.chat_id, from) as { position: number; body: Uint8Array }[];
-				let changed = false;
-				for (const row of tail) {
-					const aad = `item|${turn.chat_id}|${row.position}`;
-					const item = JSON.parse(this.sealer.open(row.body, aad)) as Record<
-						string,
-						unknown
-					>;
-					if (item.status !== "inProgress") continue;
-					const next = { ...item, status: "failed" };
-					this.prepare(
-						"update item set hash=?, view_hash=?, body=?, rev=(select items_rev+1 from chat where id=?) where chat_id=? and position=?",
-					).run(
-						this.sealer.hash(next),
-						this.sealer.hash(comparable(next)),
-						this.sealer.seal(JSON.stringify(next), aad),
-						turn.chat_id,
-						turn.chat_id,
-						row.position,
-					);
-					settledItems++;
-					changed = true;
-				}
-				if (changed)
-					this.prepare("update chat set items_rev=items_rev+1 where id=?").run(
-						turn.chat_id,
-					);
+				const items = tail.map(
+					(row) =>
+						JSON.parse(
+							this.sealer.open(
+								row.body,
+								`item|${turn.chat_id}|${row.position}`,
+							),
+						) as Record<string, unknown>,
+				);
+				const noticeId = `${turn.id}:interrupted`;
+				const now = this.now();
+				let userAt = -1;
+				items.forEach((item, index) => {
+					if (item.status === "inProgress") {
+						items[index] = { ...item, status: "failed" };
+						settledItems++;
+					}
+					if (item.kind === "userMessage" && !item.queued) userAt = index;
+				});
+				// The person's message stops its clock (the "Worked for" line).
+				const timing = (items[userAt] as { timing?: Record<string, number> })
+					?.timing;
+				if (userAt >= 0 && timing && timing.completedAt === undefined)
+					items[userAt] = {
+						...items[userAt],
+						timing: {
+							...timing,
+							completedAt: Math.max(timing.startedAt ?? now, now),
+						},
+					};
+				if (!items.some((item) => item.id === noticeId))
+					items.push({
+						kind: "notice",
+						id: noticeId,
+						message: INTERRUPTED_NOTICE,
+						stopped: true,
+					});
+				this.apply(turn.chat_id, turn.id, {
+					fromId: String(items[0]?.id ?? turn.first_item_id ?? ""),
+					items: items as unknown as SessionItem[],
+				});
+				settled.push({ chatId: turn.chat_id, turnId: turn.id });
 				this.itemHashes.delete(turn.chat_id);
 				this.refs.delete(turn.chat_id);
 			}
-			return { turns: turns.length, interruptedCalls, settledItems };
+			// A chat an earlier build marked interrupted whose turn is gone or settled.
+			this.prepare(
+				"update chat set state='idle' where state='interrupted'",
+			).run();
+			return { turns: turns.length, interruptedCalls, settledItems, settled };
 		});
 	}
 

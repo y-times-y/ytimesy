@@ -38,6 +38,13 @@ export type OutboxEntry = {
 	readonly contentFree?: boolean;
 	/** A new chat this send opens: the project and the folder's opaque id. */
 	readonly newChat?: { readonly projectId: string; readonly folderId: string };
+	/**
+	 * The app was killed in this turn: after the server has it, the turn is
+	 * finalized there as cancelled (local-settle.ts).
+	 */
+	readonly interrupted?: true;
+	/** The server holds the turn already (it had its grant): only settling is left. */
+	readonly registered?: true;
 };
 
 export type QueuedSend = {

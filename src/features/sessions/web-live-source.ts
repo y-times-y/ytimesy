@@ -122,7 +122,7 @@ function turnStatusOf(
 	state: string | undefined,
 	items: number,
 ): SessionTurnStatus {
-	if (state === "running" || state === "interrupted") return "running";
+	if (state === "running") return "running";
 	if (state === "failed") return "failed";
 	return items > 0 ? "completed" : "idle";
 }

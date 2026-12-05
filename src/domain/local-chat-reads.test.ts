@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
 	isNeutralChatTitle,
 	type LocalChatListEntry,
+	localChatHeldWhole,
 	withLocalChats,
 	withLocalChatTitles,
 } from "./local-chat-reads";
@@ -84,4 +85,19 @@ it("returns the same list when nothing changes", () => {
 	expect(withLocalChatTitles(chats, null)).toBe(chats);
 	expect(withLocalChatTitles(chats, new Map())).toBe(chats);
 	expect(withLocalChatTitles(chats, new Map([["b", "x"]]))).toBe(chats);
+});
+
+it("says a chat is held here only when the list has it whole", () => {
+	const entry = (id: string, complete: boolean): LocalChatListEntry => ({
+		id,
+		title: null,
+		state: "idle",
+		updatedAt: 1,
+		itemsRev: 1,
+		complete,
+	});
+	expect(localChatHeldWhole([entry("a", true)], "a")).toBe(true);
+	expect(localChatHeldWhole([entry("a", false)], "a")).toBe(false);
+	expect(localChatHeldWhole([entry("a", true)], "b")).toBe(false);
+	expect(localChatHeldWhole(null, "a")).toBe(false);
 });

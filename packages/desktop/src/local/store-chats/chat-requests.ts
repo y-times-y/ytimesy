@@ -242,6 +242,8 @@ function queuedItems(store: ChatStore, chatId: string): UserMessageItem[] {
 export function answerChatsRequest(
 	store: ChatStore | null,
 	request: ChatsRequest,
+	/** The folders this computer allows (the list resolves the server's opaque ids with them). */
+	folders?: readonly string[],
 ):
 	| LocalChatList
 	| LocalChatPage
@@ -261,7 +263,7 @@ export function answerChatsRequest(
 	try {
 		switch (request.op) {
 			case "list":
-				return listChats(store);
+				return listChats(store, folders);
 			case "page":
 				return readPage(store, request);
 			case "since":
