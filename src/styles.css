@@ -941,6 +941,11 @@ button:enabled:active {
 	width: calc(var(--y2m) * 40 / 32);
 	line-height: 0;
 }
+/* A decorative mark: dragging across it must not highlight its "2". */
+.y2-mark {
+	user-select: none;
+	-webkit-user-select: none;
+}
 .y2-mark-glyph {
 	display: block;
 	width: 100%;
@@ -7026,6 +7031,8 @@ html[data-desktop-platform="darwin"] .workspace-body .session-title-row,
 html[data-desktop-platform="darwin"] .workspace-body .inspector-toolbar,
 html[data-desktop-platform="darwin"] .workspace-body .inspector-tabs {
 	-webkit-app-region: drag;
+	user-select: none;
+	-webkit-user-select: none;
 }
 /* Every control, wherever it sits: the sidebar and panel toggles are not
    children of the bar, and a control over a drag region would lose its clicks. */
