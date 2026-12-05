@@ -4,10 +4,13 @@
  * never be steered by an environment variable: main.ts and local/host.ts read
  * none of the YTIMESY_DEV_* names themselves (dev-hooks.test.ts checks).
  */
+import fs from "node:fs";
+import path from "node:path";
 import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "../../../src/domain/local-route.ts";
+import type { RecoveryDialogs } from "./local/store-chats/setup.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -88,4 +91,39 @@ export function localModelBaseUrl(env: Env) {
 	return Object.fromEntries(
 		LOCAL_PROVIDERS.map((provider) => [provider, url.toString()]),
 	) as Partial<Record<LocalProvider, string>>;
+}
+
+/**
+ * A development run (mock keychain: keys are not OS-protected anyway) saves the
+ * local store's recovery key itself, to a 0600 file in the store's directory,
+ * instead of asking at every launch the person did not confirm. The store's
+ * key is confirmed saved at once and the dialog never comes back. A locked
+ * store opens from that file when it has the key, else the real dialog asks.
+ * Never in an installed build: `fallback` is returned as is.
+ */
+export function devRecoveryDialogs(
+	input: { packaged: boolean; env: Env; directory: string },
+	fallback: RecoveryDialogs,
+): RecoveryDialogs {
+	if (!devMockKeychain(input)) return fallback;
+	const file = path.join(input.directory, "dev-recovery-key.txt");
+	return {
+		showNewKey: async (key) => {
+			fs.mkdirSync(input.directory, { recursive: true, mode: 0o700 });
+			fs.writeFileSync(file, `${key}\n`, { mode: 0o600 });
+			fs.chmodSync(file, 0o600);
+			return true;
+		},
+		askRecoveryKey: async (problem) => {
+			if (!problem) {
+				try {
+					return fs.readFileSync(file, "utf8");
+				} catch {
+					// No saved key here: ask the person.
+				}
+			}
+			return fallback.askRecoveryKey(problem);
+		},
+		...(fallback.showKeyLost ? { showKeyLost: fallback.showKeyLost } : {}),
+	};
 }

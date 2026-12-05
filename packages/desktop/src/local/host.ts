@@ -56,6 +56,7 @@ import {
 	devAddFolder,
 	devAutoConfirm,
 	devAutoRecoveryFile,
+	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
@@ -199,7 +200,7 @@ export async function startLocalChats(input: {
 	 */
 	let storeKey: { account: string; key: Buffer } | null = null;
 	const storeKeyTried = new Set<string>();
-	const storeDialogs = (): RecoveryDialogs => {
+	const storeDialogs = (directory: string): RecoveryDialogs => {
 		const auto = devAutoRecoveryFile({ packaged: app.isPackaged, env });
 		if (auto)
 			return {
@@ -209,7 +210,10 @@ export async function startLocalChats(input: {
 				},
 				askRecoveryKey: async () => fs.readFileSync(auto, "utf8"),
 			};
-		return recoveryDialogs(nativeDialogSurface());
+		return devRecoveryDialogs(
+			{ packaged: app.isPackaged, env, directory },
+			recoveryDialogs(nativeDialogSurface()),
+		);
 	};
 	const keychainWrap = {
 		wrap: async (data: Buffer) =>
@@ -240,7 +244,7 @@ export async function startLocalChats(input: {
 			void openStoreKey({
 				directory,
 				keychain: keychainWrap,
-				dialogs: storeDialogs(),
+				dialogs: storeDialogs(directory),
 			})
 				.then((key) => {
 					if (!key) return;
