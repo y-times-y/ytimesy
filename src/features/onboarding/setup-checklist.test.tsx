@@ -181,7 +181,10 @@ it("folds into one line that says what is left and can be opened again", () => {
 		<SetupChecklistBar progress={progress} onShow={() => {}} />,
 	);
 	expect(html).toContain("Finish setup");
-	expect(html).toContain("1 of 2 done");
+	// Names the step that is left, so the count is never a second step nobody can see.
+	expect(html).toContain("Choose a model");
+	expect(html).toContain("Step 2 of 2");
+	expect(html).not.toContain("done");
 	expect(html).toContain('aria-label="Show the setup steps"');
 	expect(html).toContain('aria-valuenow="1"');
 });

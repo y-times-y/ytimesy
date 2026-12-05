@@ -417,7 +417,9 @@ export function SetupChecklistBar({
 		>
 			<span className="font-medium">Finish setup</span>
 			<span className="text-muted-foreground">
-				{progress.settled} of {progress.total} done
+				{progress.current && progress.current !== "sessions"
+					? `Step ${progress.settled + 1} of ${progress.total}: ${COPY[progress.current].title}`
+					: `${progress.settled} of ${progress.total} done`}
 			</span>
 			<span
 				role="progressbar"
