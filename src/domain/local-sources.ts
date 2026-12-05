@@ -13,6 +13,10 @@ export function localSourceLine(provider: LocalProvider): string {
 			return "Claude Code on this computer";
 		case "codex":
 			return "ChatGPT plan on this computer";
+		case "acp-antigravity":
+			return "Antigravity on this computer";
+		case "acp-grok":
+			return "Grok Build on this computer";
 		default:
 			return `Your ${localProviderLabel(provider).replace(/\s*\(.*\)$/, "")} key`;
 	}
@@ -25,6 +29,10 @@ export function localSourceName(provider: LocalProvider): string {
 			return "Claude Code";
 		case "codex":
 			return "Codex";
+		case "acp-antigravity":
+			return "Antigravity";
+		case "acp-grok":
+			return "Grok Build";
 		case "xai":
 			return "Grok";
 		case "anthropic":
@@ -40,7 +48,12 @@ export function localSourceName(provider: LocalProvider): string {
 
 /** Plan-backed logins (no price, included in the plan) against pasted keys. */
 export function localSourceIsPlan(provider: LocalProvider): boolean {
-	return provider === "claude-code" || provider === "codex";
+	return (
+		provider === "claude-code" ||
+		provider === "codex" ||
+		provider === "acp-antigravity" ||
+		provider === "acp-grok"
+	);
 }
 
 /** The key ModelProviderLogo knows this source by. */
@@ -52,6 +65,8 @@ export function localSourceLogo(provider: LocalProvider): string {
 const GROUP_ORDER: readonly LocalProvider[] = [
 	"claude-code",
 	"codex",
+	"acp-antigravity",
+	"acp-grok",
 	"anthropic",
 	"openai",
 	"google",
