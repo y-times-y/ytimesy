@@ -17,6 +17,7 @@ import {
 import { alertHour } from "#/domain/owner-alerts";
 import { userUsageLine } from "#/domain/platform-limits";
 import type { SessionItem } from "#/domain/session-item";
+import { trafficAlertKey, trafficAlerts } from "#/domain/traffic-alerts";
 import { database } from "../adapters/database";
 import {
 	canaryCountsSince,
@@ -32,6 +33,7 @@ import {
 	turnsCreatedOnDay,
 } from "../adapters/interruption-events";
 import { alertOwner } from "../adapters/owner-alerts";
+import { trafficSnapshot } from "../adapters/traffic-snapshot";
 
 /**
  * The one entry point for code that notices an interruption of a chat turn
@@ -230,6 +232,34 @@ export async function watchCanary(
 }
 
 /**
+ * Alerts from real traffic, every tick: one aggregate query over the last 15
+ * minutes, then at most one email per alert kind per 6 UTC hours (the key is
+ * the 6 hour bucket). No synthetic calls. Never throws.
+ */
+export async function runTrafficAlerts(
+	now: Date,
+	deps: {
+		snapshot?: typeof trafficSnapshot;
+		alert?: typeof alertOwner;
+	} = {},
+) {
+	try {
+		const found = trafficAlerts(await (deps.snapshot ?? trafficSnapshot)());
+		const key = trafficAlertKey(now);
+		for (const alert of found)
+			await (deps.alert ?? alertOwner)({
+				...alert,
+				text: `${alert.text} Further alerts of this kind in the same 6 hours are not emailed.`,
+				key,
+			});
+	} catch (error) {
+		console.warn("Traffic alerts failed.", {
+			message: error instanceof Error ? error.message.slice(0, 200) : "",
+		});
+	}
+}
+
+/**
  * Called from the existing every-5-minutes maintenance tick (no Worker cron
  * of its own): the digest once a day at DIGEST_HOUR_UTC, the canary when
  * configured. Failures are logged and never fail the tick.
@@ -241,8 +271,10 @@ export async function runInterruptionMonitoring(
 		digest?: typeof sendInterruptionDigest;
 		step?: typeof runCanaryStep;
 		watch?: typeof watchCanary;
+		traffic?: typeof runTrafficAlerts;
 	} = {},
 ) {
+	await (deps.traffic ?? runTrafficAlerts)(now);
 	if (now.getUTCHours() === DIGEST_HOUR_UTC && now.getUTCMinutes() < 5)
 		await (deps.digest ?? sendInterruptionDigest)(now).catch((error: unknown) =>
 			console.warn("Interruption digest failed.", {
