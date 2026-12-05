@@ -20,7 +20,16 @@ export async function chatWorktreeToReveal(
 	if (!SESSION_ID.test(sessionId)) throw new Error("Invalid chat.");
 	if (!allows(folder))
 		throw new Error("This computer did not pick that folder.");
-	const directory = await chatWorktreeDirectory(folder, sessionId, env);
+	let directory: string;
+	try {
+		directory = await chatWorktreeDirectory(folder, sessionId, env);
+	} catch (error) {
+		// A folder that is not a git repository yet (git is set up on the first
+		// send) has no chat worktree either: the same plain answer, not git's text.
+		if (/not a git repository/i.test(String((error as Error)?.message)))
+			throw new Error("This chat has no folder on this computer yet.");
+		throw error;
+	}
 	if (!fs.existsSync(directory))
 		throw new Error("This chat has no folder on this computer yet.");
 	return directory;

@@ -60,9 +60,30 @@ it("an empty worktree lists nothing, and a chat without one is refused", async (
 		fs.rmSync(path.join(worktree, file), { recursive: true });
 	expect((await listChatFiles(repo, SESSION, allows)).paths).toEqual([]);
 	fs.rmSync(worktree, { recursive: true, force: true });
-	await expect(listChatFiles(repo, SESSION, allows)).rejects.toThrow(
+	// No worktree yet is an ordinary state, not an error: nothing to list.
+	expect(await listChatFiles(repo, SESSION, allows)).toEqual({
+		paths: [],
+		truncated: false,
+	});
+	expect(await readChatChanges(repo, SESSION, allows)).toEqual([]);
+	await expect(readChatFile(repo, SESSION, "a.txt", allows)).rejects.toThrow(
 		"no folder",
 	);
+});
+
+it("a folder that is not a git repository (git is set up on the first send) lists nothing and has no changes", async () => {
+	const plain = path.join(base, "plain");
+	fs.mkdirSync(plain);
+	fs.writeFileSync(path.join(plain, "note.txt"), "hi\n");
+	const allowsPlain = (folder: string) => folder === plain;
+	expect(await listChatFiles(plain, SESSION, allowsPlain)).toEqual({
+		paths: [],
+		truncated: false,
+	});
+	expect(await readChatChanges(plain, SESSION, allowsPlain)).toEqual([]);
+	await expect(
+		readChatFile(plain, SESSION, "note.txt", allowsPlain),
+	).rejects.toThrow("no folder");
 });
 
 it("caps the listing and says so", async () => {
