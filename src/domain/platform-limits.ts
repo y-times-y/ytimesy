@@ -17,13 +17,13 @@ export const PLATFORM_LIMITS = {
 	 * 10 users made about 120 machines of 16 GiB and took storage from 20 to
 	 * 75 percent in 2 minutes; eviction needs a saved checkpoint first, so it
 	 * cannot clear that in time, and 100 users would pass 95 percent and the
-	 * 200 machine cap. So placement overflows at 70 percent of the disk or 150
-	 * machines (running plus paused), and counts each Freestyle placement as
+	 * 200 machine cap. So placement overflows at 70 percent of the disk or 120
+	 * machines (running plus paused; 150 let a burst reach 176 in the minute before the next count, 2026-12-05), and counts each Freestyle placement as
 	 * one machine of defaultDiskMib until the next observation. The 95 percent
 	 * refusal (storage-retention.ts) stays.
 	 */
 	storageOverflowFraction: 0.7,
-	machineOverflowFrom: 150,
+	machineOverflowFrom: 120,
 	/** Running slots kept for builds, the canary and retention. */
 	platformReserve: 4,
 	/**
