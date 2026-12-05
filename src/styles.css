@@ -6963,10 +6963,6 @@ html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
 	.session-title-row {
 	padding-left: 124px;
 }
-html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
-	.workspace-body {
-	-webkit-app-region: no-drag;
-}
 /* With the chat pane collapsed (a narrow window) the right panel's tabs are
    the leftmost thing: start them after the traffic lights and the toggle. */
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"])
@@ -7023,14 +7019,22 @@ html[data-desktop] .workspace-sidebar-toggle:focus-visible {
 html[data-desktop-platform="darwin"]:not([data-sidebar="open"]) .session-title {
 	-webkit-app-region: drag;
 }
-/* The window's top bar drags as a whole (empty space, title, tab strip), on
-   both sidebar states; every control inside stays clickable. The workspace
-   body is no-drag and that is inherited, so the bar sets drag itself and its
-   controls set no-drag again. */
-html[data-desktop-platform="darwin"] .workspace-body .session-title-row,
-html[data-desktop-platform="darwin"] .workspace-body .inspector-toolbar,
-html[data-desktop-platform="darwin"] .workspace-body .inspector-tabs {
+/* The window's top bar drags as a whole (empty space, title, tab strip) on
+   both sidebar states. Chromium builds drag regions in document order: a
+   drag element that comes AFTER a control and overlaps it re-covers the control
+   and swallows its clicks. So the drag area is one strip that comes FIRST in
+   the page (the main area's ::before), and every control after it carves
+   itself out below. */
+html[data-desktop-platform="darwin"] .workspace-main::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 44px;
+	pointer-events: none;
 	-webkit-app-region: drag;
+}
+html[data-desktop-platform="darwin"] .session-title-row,
+html[data-desktop-platform="darwin"] .inspector-toolbar {
 	user-select: none;
 	-webkit-user-select: none;
 }
