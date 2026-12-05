@@ -1,11 +1,19 @@
 import type { PoolConfig } from "pg";
 import { afterEach, expect, it, vi } from "vitest";
 
-const pools = vi.hoisted(() => ({ created: 0, options: {} as PoolConfig }));
+const pools = vi.hoisted(() => ({
+	created: 0,
+	options: {} as PoolConfig,
+	sent: [] as unknown[][],
+}));
 vi.mock("pg", () => ({
 	Pool: class {
 		on = vi.fn();
 		end = vi.fn(async () => {});
+		query = vi.fn(async (_sql: string, values?: unknown[]) => {
+			pools.sent.push(values ?? []);
+			return { rows: [] };
+		});
 		constructor(options: PoolConfig) {
 			pools.created += 1;
 			pools.options = options;
@@ -97,12 +105,26 @@ it("closes an invocation pool even when its operation fails", async () => {
 });
 
 it("reads a CA whose line breaks arrived as backslash-n (systemd keeps them literal in an EnvironmentFile)", async () => {
-	const pem = "-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----";
+	const pem =
+		"-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----";
 	vi.stubEnv("DATABASE_SSL_CA", pem.replace(/\n/g, "\\n"));
 	try {
 		(await import("./database")).database();
-		expect(pools.options.ssl).toMatchObject({ ca: pem, rejectUnauthorized: true });
+		expect(pools.options.ssl).toMatchObject({
+			ca: pem,
+			rejectUnauthorized: true,
+		});
 	} finally {
 		vi.unstubAllEnvs();
 	}
+});
+
+it("removes a NUL from a statement's parameters before it is sent", async () => {
+	const { database } = await import("./database");
+	const pool = database();
+	await pool.query("select $1::jsonb", [
+		JSON.stringify({ a: String.fromCharCode(0) }),
+	]);
+	expect(pools.sent.at(-1)).toEqual([JSON.stringify({ a: "\ufffd" })]);
+	expect(database()).toBe(pool);
 });
