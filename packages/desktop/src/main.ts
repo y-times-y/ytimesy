@@ -962,6 +962,14 @@ function validRequest(value: unknown): HandoffRequest {
 	};
 }
 
+/** The updater's state for the page (no message text; `off` when updates do not run). */
+function updateView() {
+	const state = updates?.state();
+	if (!state) return { kind: "off" } as const;
+	if (state.kind === "failed") return { kind: "failed" } as const;
+	return state;
+}
+
 function registerBridge() {
 	const job = { api: APP_ORIGIN, version: APP_VERSION };
 	ipcMain.on(CHANNELS.appEvent, (event) => {
@@ -983,6 +991,18 @@ function registerBridge() {
 		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
 		const window = BrowserWindow.fromWebContents(event.sender);
 		if (window) focus(window);
+	});
+	ipcMain.handle(CHANNELS.updateState, (event) => {
+		fromApp(event);
+		return updateView();
+	});
+	ipcMain.on(CHANNELS.updateInstall, (event) => {
+		fromApp(event);
+		if (updates?.state().kind === "ready") updates.menuAction();
+	});
+	ipcMain.on(CHANNELS.updateCheck, (event) => {
+		fromApp(event);
+		updates?.checkNow();
 	});
 	ipcMain.handle(CHANNELS.signIn, (event, provider: unknown) => {
 		fromApp(event);
@@ -1478,7 +1498,12 @@ void app.whenReady().then(async () => {
 		updates = startUpdates({
 			updater: autoUpdater,
 			channel: preferences.updateChannel,
-			onState: () => refreshChrome(),
+			onState: () => {
+				refreshChrome();
+				for (const window of BrowserWindow.getAllWindows())
+					if (!window.isDestroyed())
+						window.webContents.send(CHANNELS.updateEvent, updateView());
+			},
 			report: reportAppEvent,
 			// Another feed: a local one (the update test) or a ytimesy host.
 			...(updateFeedOverride()

@@ -1,6 +1,15 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+	lazy,
+	Suspense,
+	useEffect,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { hubNotice, INITIAL_HUB_LINK } from "#/domain/hub-link";
 import { userHubStore } from "./user-hub-store";
+
+// The desktop app has its own update note (desktop-update-notice.tsx): lazy, so the web never loads it.
+const DesktopUpdateNotice = lazy(() => import("./desktop-update-notice"));
 
 /**
  * A small calm note, top right, while live updates are paused: it says what is
@@ -41,7 +50,22 @@ export function ReconnectingNotice() {
 		return () => clearInterval(timer);
 	}, [down]);
 	const notice = hubNotice(link, now);
-	if (!notice) return null;
+	// After mount only (the server and the first client render show nothing here).
+	const [desktopUpdates, setDesktopUpdates] = useState(false);
+	useEffect(() => {
+		setDesktopUpdates(Boolean(window.ytimesyDesktop?.updates));
+	}, []);
+	// The web build differs from the Worker: in the desktop app that means the
+	// app is behind, so its own update note speaks and the web Reload never shows.
+	const inDesktop =
+		notice?.kind === "update" &&
+		document.documentElement.hasAttribute("data-desktop");
+	const desktopNote = desktopUpdates ? (
+		<Suspense fallback={null}>
+			<DesktopUpdateNotice pageNewer={notice?.kind === "update"} />
+		</Suspense>
+	) : null;
+	if (!notice || inDesktop) return desktopNote;
 	const text =
 		notice.kind === "update"
 			? "A new version is available."
@@ -49,31 +73,34 @@ export function ReconnectingNotice() {
 				? "You're offline. Showing the last state."
 				: "Live updates are paused. Reconnecting…";
 	return (
-		<div
-			role="status"
-			data-live-status={notice.kind}
-			className="pointer-events-none fixed top-12 right-4 z-[240] max-w-[min(22rem,calc(100vw-2rem))]"
-		>
-			<p className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-muted-foreground text-xs shadow-sm">
-				<span>{text}</span>
-				{notice.kind === "update" ? (
-					<button
-						type="button"
-						className="pointer-events-auto font-medium text-foreground underline"
-						onClick={() => window.location.reload()}
-					>
-						Reload
-					</button>
-				) : (
-					<button
-						type="button"
-						className="pointer-events-auto font-medium text-foreground underline"
-						onClick={() => userHubStore.retryNow()}
-					>
-						Retry now
-					</button>
-				)}
-			</p>
-		</div>
+		<>
+			{desktopNote}
+			<div
+				role="status"
+				data-live-status={notice.kind}
+				className="pointer-events-none fixed top-12 right-4 z-[240] max-w-[min(22rem,calc(100vw-2rem))]"
+			>
+				<p className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-muted-foreground text-xs shadow-sm">
+					<span>{text}</span>
+					{notice.kind === "update" ? (
+						<button
+							type="button"
+							className="pointer-events-auto font-medium text-foreground underline"
+							onClick={() => window.location.reload()}
+						>
+							Reload
+						</button>
+					) : (
+						<button
+							type="button"
+							className="pointer-events-auto font-medium text-foreground underline"
+							onClick={() => userHubStore.retryNow()}
+						>
+							Retry now
+						</button>
+					)}
+				</p>
+			</div>
+		</>
 	);
 }

@@ -51,6 +51,11 @@ export const CHANNELS = {
 	windowDragEnd: "ytimesy:window-drag-end",
 	/** macOS: a double-click on the empty top bar zooms the window like a title bar. */
 	windowZoom: "ytimesy:window-zoom",
+	/** The app updater's state, and its two actions (app pages only). */
+	updateState: "ytimesy:update-state",
+	updateEvent: "ytimesy:update-event",
+	updateInstall: "ytimesy:update-install",
+	updateCheck: "ytimesy:update-check",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
 	// The built-in browser panel (docs/local-execution.md). App pages only.
