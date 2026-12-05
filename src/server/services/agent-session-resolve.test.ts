@@ -311,3 +311,67 @@ it("never places a chat that already has a machine (no cross-provider moves)", a
 	expect(bound.providerRef).toBe("vm-1");
 	expect(placeNewMachine).not.toHaveBeenCalled();
 });
+
+const capRefusal = () =>
+	Object.assign(new Error("The workspace machine could not be created."), {
+		detail:
+			"FreestyleApiError 429 LIMIT_EXCEEDED /v5/vms: Account resource limit exceeded",
+	});
+
+it("falls back to EC2 when Freestyle refuses the create at its running cap", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	const provisionSession = vi.fn(async (..._args: unknown[]) => {
+		throw capRefusal();
+	});
+	const placeNewMachine = vi
+		.fn()
+		.mockResolvedValueOnce(null)
+		.mockResolvedValueOnce({ providerRef: "ytimesy-ag-ec2" });
+	const bound = await bindAgentSessionMachine(
+		{
+			provisionSession,
+			exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+			writeTextFile: async () => {},
+		} as never,
+		{
+			userId: "owner",
+			projectId: "project",
+			harness: "api",
+			sessionId: "chat",
+			placeNewMachine,
+		},
+	);
+	expect(bound.providerRef).toBe("ytimesy-ag-ec2");
+	expect(bound.session.machineProvider).toBe("ec2");
+	expect(provisionSession).toHaveBeenCalledOnce();
+	expect(provisionSession.mock.calls[0]?.[3]).toEqual({
+		giveUpAtRunningCap: true,
+	});
+	expect(placeNewMachine).toHaveBeenLastCalledWith(
+		expect.objectContaining({ id: "chat", avoidFreestyle: true }),
+	);
+});
+
+it("surfaces the refusal when EC2 cannot take the chat either", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	const placeNewMachine = vi.fn(async () => null);
+	await expect(
+		bindAgentSessionMachine(
+			{
+				provisionSession: async () => {
+					throw capRefusal();
+				},
+				exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+				writeTextFile: async () => {},
+			} as never,
+			{
+				userId: "owner",
+				projectId: "project",
+				harness: "api",
+				sessionId: "chat",
+				placeNewMachine,
+			},
+		),
+	).rejects.toThrow(/could not be created/);
+	expect(placeNewMachine).toHaveBeenCalledTimes(2);
+});

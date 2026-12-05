@@ -164,3 +164,36 @@ export function freshestCount(row: {
 		return { platformRunning: light, platformRunningAt: row.light_at };
 	return { platformRunning: Number(row.running), platformRunningAt: row.at };
 }
+
+/**
+ * Reservations of Freestyle placements, so a burst cannot overshoot the cap
+ * before the minute count moves (freestyle_placement_reservation: one row).
+ * Counts placements since the observation `$1`; a newer observation restarts
+ * it at 1, and so does a row not touched for RESERVATION_TTL (a lost release
+ * never holds a count forever). One upsert takes the row's lock, so
+ * concurrent callers get different numbers, also through a transaction pooler.
+ */
+export const RESERVATION_TTL_SECONDS = 300;
+
+export async function reserveFreestylePlacement(observedAt: Date) {
+	const result = await database().query<{ reserved: number }>(
+		`/* reserveFreestylePlacement */ insert into freestyle_placement_reservation as r (singleton, observed_at, reserved, updated_at)
+		 values (true, $1, 1, now())
+		 on conflict (singleton) do update set
+		   reserved = case when r.observed_at = excluded.observed_at
+		     and r.updated_at > now() - make_interval(secs => $2) then r.reserved + 1 else 1 end,
+		   observed_at = excluded.observed_at,
+		   updated_at = now()
+		 returning reserved`,
+		[observedAt, RESERVATION_TTL_SECONDS],
+	);
+	return Number(result.rows[0]?.reserved ?? 1);
+}
+
+export async function releaseFreestylePlacement(observedAt: Date) {
+	await database().query(
+		`/* releaseFreestylePlacement */ update freestyle_placement_reservation
+		 set reserved = greatest(0, reserved - 1) where observed_at = $1`,
+		[observedAt],
+	);
+}

@@ -65,6 +65,7 @@ import {
 	restoreEc2WorkInProgressOnFreestyle,
 } from "../adapters/ec2-workspace/work-in-progress";
 import {
+	freestyleRunningCapRefusal,
 	machineBudgetSpent,
 	machineStartOverloaded,
 	machineStartUnstartable,
@@ -464,8 +465,23 @@ export async function bindAgentSessionMachine(
 	}
 	const templateSnapshotId =
 		input.sourceSnapshotId ?? workspace.templateSnapshotId;
+	// A fresh chat that placement left on Freestyle can still go to EC2 when
+	// Freestyle refuses the create at its running cap: the create then gives
+	// up at once (no repeats against a full account) and the chat is placed
+	// again with Freestyle counted full (caught below).
+	const mayOverflowToEc2 = Boolean(
+		placeNewMachine && !selectedSession.providerRef,
+	);
 	const plan: Parameters<typeof executeSessionMachinePlan>[0] = {
-		machines,
+		machines: mayOverflowToEc2
+			? {
+					...machines,
+					provisionSession: (slug, snapshotId, size) =>
+						machines.provisionSession(slug, snapshotId, size, {
+							giveUpAtRunningCap: true,
+						}),
+				}
+			: machines,
 		sessionId: session.id,
 		sessionProviderRef: session.providerRef,
 		restoreMissingWorkspace: checkpointStorageConfigured()
@@ -598,9 +614,41 @@ export async function bindAgentSessionMachine(
 			record: () => markFreshChatMachine(session.id),
 		},
 	};
-	const executed = await turnSpan("bind:machine", () =>
-		executeSessionMachinePlan(plan),
-	);
+	let executed: Awaited<ReturnType<typeof executeSessionMachinePlan>>;
+	try {
+		executed = await turnSpan("bind:machine", () =>
+			executeSessionMachinePlan(plan),
+		);
+	} catch (error) {
+		if (
+			!mayOverflowToEc2 ||
+			!placeNewMachine ||
+			!freestyleRunningCapRefusal(error)
+		)
+			throw error;
+		console.warn("Freestyle is at its running cap; placing the chat on EC2.", {
+			session: selectedSession.id,
+		});
+		const placed = await placeNewMachine({
+			id: selectedSession.id,
+			userId: input.userId,
+			projectId: input.projectId,
+			machineSize,
+			avoidFreestyle: true,
+		}).catch(() => null);
+		// EC2 cannot take it either: the refusal surfaces as before (a calm retried queue).
+		if (!placed) throw error;
+		return {
+			session: {
+				...selectedSession,
+				providerRef: placed.providerRef,
+				machineProvider: "ec2" as const,
+			},
+			providerRef: placed.providerRef,
+			replaced: false,
+			replacedProviderRef: null,
+		};
+	}
 	await turnSpan("bind:networkPolicy", () =>
 		applyProjectNetworkPolicy(machines, policy, executed.providerRef),
 	);
