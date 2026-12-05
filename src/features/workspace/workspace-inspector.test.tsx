@@ -48,6 +48,19 @@ it("a chat on another computer says where to browse its files, with no wake butt
 	for (const fn of Object.values(cloud)) expect(fn).not.toHaveBeenCalled();
 });
 
+it("renders on the server with no window, for a computer chat offering the terminal", () => {
+	expect(typeof window).toBe("undefined");
+	const html = render({
+		local: {
+			folder: "/work/app",
+			sessionId: "abcdef12-0000-4000-8000-000000000000",
+		},
+	});
+	// The desktop-only terminal entry lives in the closed menu, so the server
+	// HTML does not depend on the bridge.
+	expect(html).toContain('aria-label="Open workspace view"');
+});
+
 it("a chat on this computer shows the Files panel, not the message", () => {
 	const html = render({
 		local: {
