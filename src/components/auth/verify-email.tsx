@@ -205,20 +205,18 @@ export function VerifyEmail({ className }: VerifyEmailProps) {
 
 				<div className="mt-4 flex w-full flex-col items-center gap-3">
 					{email && (
-						<FieldDescription className="text-center">
-							Check your spam folder if it doesn't arrive within a minute.
-						</FieldDescription>
-					)}
-					{email && (
-						<FieldDescription className="text-center">
-							No code? If this address already has an account, we emailed you a
-							link to sign in instead.{" "}
+						<FieldDescription
+							className="text-center"
+							title="If this address already has an account, we emailed you a link to sign in instead."
+						>
+							No code? Check your spam folder or{" "}
 							<Link
 								href={`${basePaths.auth}/${viewPaths.auth.signIn}`}
 								className="underline underline-offset-4"
 							>
-								Sign in
+								sign in
 							</Link>
+							.
 						</FieldDescription>
 					)}
 					<FieldDescription className="text-center">

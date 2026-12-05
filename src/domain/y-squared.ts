@@ -294,7 +294,7 @@ export const Y_SQUARED_SUGGESTIONS = [
 
 /** First things to ask in a fresh thread (a new project's landing), each one sends as typed. */
 export const THREAD_SUGGESTIONS = [
-	"Explain how this project is organised",
+	"Explain how this project is organized",
 	"Find the riskiest part of the code",
 	"What should I work on first?",
 ] as const;

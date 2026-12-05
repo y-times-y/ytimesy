@@ -1,12 +1,22 @@
+import { lazy, Suspense } from "react";
 import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
 import { IdentityGate } from "../auth/identity-gate";
 import { OnboardingShell } from "../auth/onboarding-shell";
 import { clearChatCache } from "../sessions/chat-cache";
 import { AddProjectForm } from "./add-project-form";
 
+// Desktop app only: a folder on this computer needs no GitHub (open-folder.tsx).
+const OpenFolderButton = lazy(() =>
+	import("./open-folder").then((module) => ({
+		default: module.OpenFolderButton,
+	})),
+);
+
 export function ProjectOnboarding() {
+	const desktop = useInDesktopApp();
 	return (
 		<IdentityGate>
 			<OnboardingShell>
@@ -15,6 +25,14 @@ export function ProjectOnboarding() {
 						<Wordmark />
 					</BrandLink>
 					<h1>Add a project</h1>
+					{desktop ? (
+						<Suspense fallback={null}>
+							<OpenFolderButton
+								projects={[]}
+								onOpened={() => window.location.assign("/")}
+							/>
+						</Suspense>
+					) : null}
 					<AddProjectForm
 						variant="page"
 						onAdded={() => window.location.assign("/")}

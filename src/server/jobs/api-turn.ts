@@ -183,7 +183,10 @@ import {
 	collectAgentCaptures,
 } from "../services/agent-captures";
 import { withMentionNote } from "../services/agent-mentions";
-import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import {
+	type AgentToolWorkspace,
+	turnCommitsWorkspace,
+} from "../services/agent-tool-workspace";
 import { agentTurnInstructions } from "../services/agent-turn-instructions";
 import { runApiAgent, runApiAgentStep } from "../services/api-agent-runtime";
 import { apiAgentTools } from "../services/api-agent-tools";
@@ -3695,8 +3698,13 @@ async function runApiTurnAttempt(
 				(item) => item.kind === "dynamicToolCall" && item.tool === AGENT_TOOL,
 			) ||
 				lastToldText.includes(WRITER_PATCH_APPLIED));
-		const commits =
-			!owner.agentRole && (changedWorkspace || yAgent || startedHelpers);
+		const commits = turnCommitsWorkspace({
+			agentRole: Boolean(owner.agentRole),
+			changedWorkspace,
+			yAgent: Boolean(yAgent),
+			startedHelpers,
+			gitSetupNotice: execution?.gitSetupNotice,
+		});
 		failureStage = commits ? "commit" : "saving";
 		// The answer is done: the chat shows "Saving changes…" (the composer
 		// offers Send, which waits for the commit, instead of Stop).

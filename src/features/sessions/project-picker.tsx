@@ -14,7 +14,7 @@ import {
 	RefreshCw,
 	Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
 	Popover,
 	PopoverContent,
@@ -36,7 +36,15 @@ import {
 	transientReadRetryDelay,
 } from "../projects/api";
 import { useGithubConnectionNotice } from "../projects/github-connection-notice";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
+
+// The desktop app's folder step loads only there (it is not part of the entry).
+const OpenFolderButton = lazy(() =>
+	import("../projects/open-folder").then((module) => ({
+		default: module.OpenFolderButton,
+	})),
+);
 
 export function ProjectPicker({
 	projects,
@@ -52,6 +60,7 @@ export function ProjectPicker({
 	onOpenChange?: (open: boolean) => void;
 }) {
 	const queryClient = useQueryClient();
+	const desktop = useInDesktopApp();
 	const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
 	const pickerOpen = open ?? uncontrolledOpen;
 	function setPickerOpen(next: boolean) {
@@ -329,6 +338,17 @@ export function ProjectPicker({
 							</form>
 						) : null}
 						<div className="project-picker-actions">
+							{desktop ? (
+								<Suspense fallback={null}>
+									<OpenFolderButton
+										projects={projects}
+										onOpened={(project) => {
+											onSelectProject(project.id);
+											setPickerOpen(false);
+										}}
+									/>
+								</Suspense>
+							) : null}
 							{creating ? null : (
 								<button type="button" onClick={() => setCreating(true)}>
 									<Plus size={16} />

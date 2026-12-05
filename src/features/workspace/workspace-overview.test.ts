@@ -17,7 +17,7 @@ it("shows workspace entry points without inventing progress or machine specs", (
 		}),
 	);
 	for (const title of [
-		"Diffs",
+		"Diff",
 		"Files",
 		"Desktop",
 		"Terminal",
@@ -29,6 +29,24 @@ it("shows workspace entry points without inventing progress or machine specs", (
 	expect(html).not.toContain("vCPU");
 	expect(html).not.toContain("completed");
 	expect(html).not.toContain("New task");
+});
+
+it("a chat on a computer has a Terminal card for the desktop app only, and no cloud Desktop card", () => {
+	const html = renderToStaticMarkup(
+		createElement(WorkspaceOverview, {
+			onComputer: true,
+			tasks: [],
+			items: [],
+			changes: [],
+			pullRequests: [],
+			desktop: { status: "stopped" },
+			onOpen: () => {},
+		}),
+	);
+	expect(html).toContain("Terminal");
+	expect(html).toContain("overview-card inspector-tab-desktop-only");
+	expect(html).not.toContain("Desktop");
+	expect(html).not.toContain("Diffs");
 });
 
 it("shows the builder's latest plan update as the Todos checklist", () => {
@@ -90,7 +108,8 @@ it("a chat on a computer shows where it runs, and no cloud views", () => {
 	expect(html).toContain('aria-label="Copy branch"');
 	expect(html).toContain('aria-label="Show in Finder"');
 	expect(html).toContain("…");
-	expect(html).not.toContain("Terminal");
+	// The Terminal card is the desktop app's (hidden by CSS elsewhere): see the next test.
+	expect(html).toContain("inspector-tab-desktop-only");
 	expect(html).not.toContain("Desktop");
 	expect(html).toContain("<strong>Files</strong>");
 	expect(html).toContain("0 files changed");

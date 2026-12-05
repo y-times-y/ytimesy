@@ -49,6 +49,7 @@ import {
 import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { folderForProject, readFolderProjects } from "#/domain/folder-project";
 import { activeGoal } from "#/domain/goal-notice";
 import {
 	canResumeDisconnectedFollowUp,
@@ -641,12 +642,24 @@ export function SessionLauncher({
 		deviceId: string;
 		folder: string;
 	} | null>(null);
+	// A folder project works in its own folder (kept on this computer), not the first one.
+	const folderProject = selectedProject?.localFolderId ? selectedProject : null;
+	const projectFolder =
+		folderProject && target
+			? folderForProject(
+					readFolderProjects(),
+					folderProject.id,
+					target.folders.map((folder) => folder.path),
+					folderProject.name,
+				)
+			: null;
 	const localFolder =
-		localFolderPick &&
+		projectFolder ??
+		(localFolderPick &&
 		localFolderPick.deviceId === target?.id &&
 		target.folders.some((folder) => folder.path === localFolderPick.folder)
 			? localFolderPick.folder
-			: (target?.folders[0]?.path ?? null);
+			: (target?.folders[0]?.path ?? null));
 	const whereView = whereItRunsView({
 		serverEnabled: computersQuery.data?.enabled,
 		choices: computers,
@@ -1304,6 +1317,14 @@ export function SessionLauncher({
 		setModelId(next);
 		if (next) writeComposerChoice({ harnessId: "api", modelId: next });
 	}
+	// A folder project starts on this computer: it has no cloud to run in.
+	const folderProjectId = folderProject?.id;
+	const computerReady = Boolean(target?.models.length);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the project or the computer changes, not on every render.
+	useEffect(() => {
+		if (!folderProjectId || !newChat || !target || !computerReady) return;
+		if (!localModelChosen) chooseWhere(target.id);
+	}, [folderProjectId, newChat, target?.id, computerReady, localModelChosen]);
 	const availableModelIds = localModelChosen
 		? localModels.map((model) => model.id)
 		: cloudModelIds;
@@ -1546,11 +1567,21 @@ export function SessionLauncher({
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
 		const projectNotice = text
-			? composerProjectNotice({ selectedProjectId: selectedProject?.id })
+			? composerProjectNotice({
+					selectedProjectId: selectedProject?.id,
+					desktop: desktopBridge() !== null,
+				})
 			: null;
 		setNoProject(projectNotice);
 		// The text stays in the box; nothing is sent until there is a project.
 		if (projectNotice) return;
+		// A folder project has no cloud: a chat in it runs on this computer.
+		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+			setAttachmentError(
+				"This project is a folder on this computer. Choose this computer to chat.",
+			);
+			return;
+		}
 		// Nor while something stops it: say what, with its fix.
 		const blocked = blockedSendAttempt(text, sendBlock);
 		if (blocked) {
@@ -2231,7 +2262,7 @@ export function SessionLauncher({
 									className="session-inline-action"
 									onClick={() => onProjectPickerOpenChange?.(true)}
 								>
-									Choose repository
+									{desktopBridge() ? "Choose project" : "Choose repository"}
 								</button>
 							</p>
 						) : null}

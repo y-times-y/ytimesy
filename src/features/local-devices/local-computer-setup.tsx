@@ -284,7 +284,9 @@ function ComputerSection({
 						</li>
 						<li className="settings-row">
 							<div className="settings-row-text">
-								<span className="settings-row-title">Advanced</span>
+								<span className="settings-row-title">
+									Chats on this computer
+								</span>
 								<span className="settings-row-meta">
 									Stops chats here until you turn it on again.
 								</span>
