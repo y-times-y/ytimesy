@@ -1,3 +1,4 @@
+import { isAcpProvider } from "#/domain/acp-agents";
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
@@ -23,6 +24,7 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
+import { runAcpOnComputer } from "./device-acp";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
 import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
@@ -252,6 +254,19 @@ export async function runDeviceTurn(
 	// there (it forwards everything to the server session unchanged).
 	claimed.folderResolver = options.resolveFolder ?? null;
 	const session = options.local?.session(claimed) ?? claimed;
+	// An ACP agent (Antigravity, Grok Build): its own CLI runs the whole turn.
+	const acpProvider = parseLocalRevision(
+		session.turn.connection_revision,
+	)?.provider;
+	if (acpProvider && isAcpProvider(acpProvider))
+		return runAcpOnComputer(session, {
+			allowed: options.allowed,
+			...(options.allowDefaultPush
+				? { allowDefaultPush: options.allowDefaultPush }
+				: {}),
+			...(options.env ? { env: options.env } : {}),
+			...(options.browser ? { browser: options.browser } : {}),
+		});
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
 	if (
 		parseLocalRevision(session.turn.connection_revision)?.provider ===

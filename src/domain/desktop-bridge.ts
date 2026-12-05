@@ -380,6 +380,17 @@ export type LocalChatsState = {
 	readonly providers: readonly LocalProvider[];
 	/** The Claude Code CLI found on this computer (its version), if any. */
 	readonly claudeCode?: string | null;
+	/**
+	 * ACP agent CLIs (Antigravity, Grok Build) on this computer: whether the
+	 * program is on PATH, and whether it said it is signed in (null: not asked).
+	 * Presence only; no login is read. Absent in older apps.
+	 */
+	readonly acp?: Partial<
+		Record<
+			"acp-antigravity" | "acp-grok",
+			{ readonly found: boolean; readonly signedIn: boolean | null }
+		>
+	>;
 	/** CLIs and keys found here: presence and versions only, no token. */
 	readonly logins?: {
 		readonly codexCli: {

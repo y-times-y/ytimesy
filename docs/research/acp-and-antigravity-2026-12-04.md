@@ -128,3 +128,25 @@ Do the same quickly for `grok agent stdio` (needs a Grok login; free tier would 
 **Risks:** (a) Google terms drift and the "raw model proxy" line; get a legal read and keep to unmodified `agy acp` with the user's own login. (b) Antigravity quality of the ACP server is new (Google's page has no limitations section). (c) Third-party models gated to some clients. (d) Per-agent quirks in mapping tool calls to our items (large test matrix; each row needs a recorded fixture, like `device-codex-fixtures.ts`). (e) Privacy copy per vendor. (f) v2 transition.
 
 **Could not verify:** real `agy acp` behaviour, the Keychain item name, whether Antigravity is on the registry list, Grok ACP MCP and permission behaviour, exact current ToS text beyond the FAQ, any per-turn startup cost. No command that costs money was run, and no token was read.
+
+## Spike checklist (phase 1, branch `acp-spike`, 2026-12-04)
+
+Built: one generic ACP route `local/acp-<agent>/<model>` (providers `acp-antigravity` for `agy acp` and `acp-grok` for `grok agent stdio`), behind the existing local route machinery. Client on `@agentclientprotocol/sdk` 2.12.1 (installs cleanly; the lockfile got only its own entries). Files: `src/server/jobs/device-acp.ts` (runner), `acp-client.ts`, `acp-host-tools.ts` (fs and terminal inside the worktree), `acp-permissions.ts`, `acp-mcp-bridge.mjs` (stdio pipe to the loopback MCP), `src/domain/acp-stream.ts` (update mapper), `src/domain/acp-agents.ts` (the per-agent table). Fake agent: `src/server/jobs/fixtures/fake-acp-agent.mjs`. Real-app proof script: `scripts/ademark/e2e2/acp-fake.ts`.
+
+Only the fake agent was run. No real `agy`, `grok`, Google or xAI service was started or called. `YTIMESY_ACP_*_BIN` pointed both at the fake, so the real grok on this Mac was never started.
+
+| Item | Fake agent (unit tests and hidden Electron) | Needs real agy / grok |
+|---|---|---|
+| 1 initialize, capabilities, auth methods | verified (v1, fs, terminal, resume/load, mcp flags read) | what `agy` really advertises |
+| 2 signed-in detection | verified: agent asks (`-32000`), only the table's silent method (`cached_token` for Grok) is tried, else the one-line "run `agy` / `grok login`" message; no token read | whether `agy` signs in silently from the Keychain; real auth method ids |
+| 3 model list from config options | verified: `category: model` options, grouped or flat, set with `session/set_config_option`, shown in picker and Settings after "Check" | whether Claude models appear for a generic client |
+| 4 MCP | built: stdio bridge to the loopback browser MCP, passed in `session/new`; fake received it | that `agy`/`grok` start it and call the tools; need for `--process-per-session` |
+| 5 client fs and terminal | verified: writes and commands served inside the worktree only, outside refused, commands through the git-guarded shell | whether real agents use client terminals or run their own shell |
+| 6 permissions | verified: allow once inside the worktree, reject outside, never "always"; refusals shown as a notice | real option sets and when `request_permission` fires |
+| 7 usage | not mapped on purpose: no token counts shown (`usage_update` ignored) | whether `usage_update` or per-turn usage arrives |
+| 8 cold start, resume | resume and load paths verified with the fake (history replay dropped; fallback to a new session with history); startup cost not measured | real per-turn start time, `session/resume` behaviour |
+| 9 disk and network | not applicable to the fake | what `agy`/`grok` write and call (telemetry; `--disable-telemetry` not set) |
+
+Other results: Stop sends `session/cancel`, the prompt answers `cancelled`, an agent that ignores it is ended after 5 s; a crash mid-turn, a silent agent (idle limit 15 min) and a missing program each fail the turn with one short line; the agent runs with an allow-listed environment (no app keys) and the git guard; the turn is committed on the chat's branch as the user with the bot as committer and the trailer once; entry JS stayed at 91.2 KB gzip (limit 92.8).
+
+Known gaps: terminal output arrives when a command ends, not while it runs; an agent that runs `git commit` itself commits with its own identity (same as the Claude Code route); no interactive approval card, refused work is simply refused; Y² and the helper crew are not on this route; Windows `.cmd` shims for agents are not handled; the model list is read only on the person's "Check", never at launch.
