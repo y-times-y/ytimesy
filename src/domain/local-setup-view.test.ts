@@ -26,13 +26,46 @@ const card = (state: LocalChatsState, key: string) =>
 	localSetupCards(state).find((c) => c.key === key);
 
 describe("localSetupCards", () => {
-	it("is Claude Code, ChatGPT, Grok, API key, in that order", () => {
+	it("is Claude Code, ChatGPT, Grok, the agent CLIs, API key, in that order", () => {
 		expect(localSetupCards(base).map((c) => c.key)).toEqual([
 			"claude-code",
 			"codex",
 			"grok",
+			"acp-antigravity",
+			"acp-grok",
 			"api-key",
 		]);
+	});
+
+	it("an agent CLI: where to get it when not found, a check when found, a plain note when it is not signed in", () => {
+		expect(card(base, "acp-antigravity")).toMatchObject({
+			title: "Antigravity",
+			done: false,
+			action: "install-agent",
+			installUrl: expect.stringContaining("antigravity.google"),
+		});
+		const found = card(
+			{ ...base, acp: { "acp-antigravity": { found: true, signedIn: null } } },
+			"acp-antigravity",
+		);
+		expect(found).toMatchObject({ done: true, action: "check" });
+		expect(found?.note).toBeUndefined();
+		expect(
+			card(
+				{ ...base, acp: { "acp-grok": { found: true, signedIn: false } } },
+				"acp-grok",
+			)?.note,
+		).toBe("Not signed in. Run grok login in a terminal.");
+	});
+
+	it("an agent CLI that is found lets a chat start without any key", () => {
+		expect(
+			localStartBlocker({
+				...base,
+				providers: ["acp-grok"],
+				folders: ["/p"],
+			}),
+		).toBeNull();
 	});
 
 	it("names each by what it is for, never as a second ChatGPT account", () => {
@@ -40,6 +73,8 @@ describe("localSetupCards", () => {
 			"Claude Code",
 			"Codex",
 			"Grok",
+			"Antigravity",
+			"Grok Build",
 			"API keys",
 		]);
 	});

@@ -8,6 +8,7 @@
  * (`local:<provider>`) when it runs the turn.
  */
 import { z } from "zod";
+import { ACP_DEFAULT_MODEL, isAcpProvider } from "./acp-agents";
 import { API_MODEL_LIST, OFFERED_API_MODELS } from "./api-model-list";
 import {
 	availableConnectionModels,
@@ -24,6 +25,8 @@ export const LOCAL_PROVIDERS = [
 	"xai",
 	"codex",
 	"claude-code",
+	"acp-antigravity",
+	"acp-grok",
 ] as const;
 export type LocalProvider = (typeof LOCAL_PROVIDERS)[number];
 
@@ -56,6 +59,20 @@ const LOCAL_ONLY_PROVIDERS: Record<
 		kind: "anthropic",
 		author: "anthropic",
 	},
+	// An ACP agent CLI on this computer, with its own login (device-acp.ts).
+	// It has no cloud model list: its models come from the agent (planModels).
+	"acp-antigravity": {
+		label: "Antigravity",
+		baseUrl: "https://antigravity.google",
+		kind: "google",
+		author: "google",
+	},
+	"acp-grok": {
+		label: "Grok Build",
+		baseUrl: "https://x.ai",
+		kind: "compatible",
+		author: "x-ai",
+	},
 };
 
 /**
@@ -64,6 +81,8 @@ const LOCAL_ONLY_PROVIDERS: Record<
  */
 export const LOCAL_CLI_PROVIDERS = [
 	"claude-code",
+	"acp-antigravity",
+	"acp-grok",
 ] as const satisfies readonly LocalProvider[];
 export function isLocalCliProvider(provider: LocalProvider) {
 	return (LOCAL_CLI_PROVIDERS as readonly string[]).includes(provider);
@@ -211,6 +230,12 @@ export function localConnection(
 				toolStreamingVerified: false,
 			})),
 		};
+	if (isAcpProvider(provider))
+		// Until the agent has told us its models, its own default is the one choice.
+		return localConnection(provider, {
+			...options,
+			planModels: [{ id: ACP_DEFAULT_MODEL, label: "Default model" }],
+		});
 	return {
 		id: localConnectionId(provider),
 		provider: localOnly(provider)?.kind ?? (provider as ModelProvider),
@@ -351,26 +376,39 @@ export function localModelOptions(
 	planModels: Partial<Record<LocalProvider, readonly LocalPlanModel[]>> = {},
 ): LocalModelOption[] {
 	return providers.flatMap((provider) =>
-		availableConnectionModels(
-			[
+		isAcpProvider(provider)
+			? // The agent's own models, as it listed them: no curated catalog applies.
 				localConnection(provider, {
 					...(planModels[provider] ? { planModels: planModels[provider] } : {}),
+				}).models.map(
+					(model): LocalModelOption => ({
+						id: localRouteId(provider, model.id),
+						label: model.label,
+						provider,
+					}),
+				)
+			: availableConnectionModels(
+					[
+						localConnection(provider, {
+							...(planModels[provider]
+								? { planModels: planModels[provider] }
+								: {}),
+						}),
+					],
+					[],
+				).map((route) => {
+					const modelId = decodeURIComponent(
+						route.id.slice(`api/${localConnectionId(provider)}/`.length),
+					);
+					// "Claude Opus 5.5", not "... · Claude Code on this computer": the
+					// picker's heading and the chat's strip already say where it runs.
+					return {
+						...route,
+						id: localRouteId(provider, modelId),
+						provider,
+						label: route.label.split(" · ")[0] ?? route.label,
+					};
 				}),
-			],
-			[],
-		).map((route) => {
-			const modelId = decodeURIComponent(
-				route.id.slice(`api/${localConnectionId(provider)}/`.length),
-			);
-			// "Claude Opus 5.5", not "... · Claude Code on this computer": the
-			// picker's heading and the chat's strip already say where it runs.
-			return {
-				...route,
-				id: localRouteId(provider, modelId),
-				provider,
-				label: route.label.split(" · ")[0] ?? route.label,
-			};
-		}),
 	);
 }
 
