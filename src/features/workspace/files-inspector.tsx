@@ -11,8 +11,12 @@ import { ChevronRight, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { fileBasename } from "#/domain/file-kind";
 import { filePreviewKind } from "#/domain/file-preview";
+import { localFileConflict } from "#/domain/local-file-edit";
 import type { FileChangeEntry } from "#/domain/session-item";
-import { fileEditorSaveShortcut } from "#/domain/workspace-explorer";
+import {
+	fileEditorSaveShortcut,
+	type WorkspaceSourceFile,
+} from "#/domain/workspace-explorer";
 import {
 	fileChangeForPath,
 	fileTreeChangeMark,
@@ -38,9 +42,12 @@ import {
 } from "./file-preview";
 import { readFilesSnapshot, saveFilesSnapshot } from "./files-snapshot";
 import {
+	canEditLocalFiles,
 	type LocalChatFiles,
+	type LocalSaveBase,
 	localExplorerQuery,
 	localSourceQuery,
+	saveLocalFile,
 } from "./local-chat-files";
 import { SourceEditorPlaceholder } from "./source-editor-placeholder";
 
@@ -184,6 +191,8 @@ export function FilesInspector({
 	active?: boolean;
 }) {
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
+	// The version of a local file each draft started from (a save names it).
+	const [started, setStarted] = useState<Record<string, string>>({});
 	const [treeOpen, setTreeOpen] = useState(true);
 	const filesRef = useRef<HTMLElement>(null);
 	const wakeMachine = useServerFn(wakeWorkspaceMachineFn);
@@ -321,7 +330,10 @@ export function FilesInspector({
 					path={activePath}
 					text={source.data?.text ?? null}
 					pending={source.isFetching || listingReadsActive}
-					readOnly={Boolean(local)}
+					local={local}
+					readOnly={Boolean(local) && !canEditLocalFiles()}
+					diskVersion={local ? localSource.data?.version : undefined}
+					startedVersion={activePath ? started[activePath] : undefined}
 					failure={local && source.error ? source.error.message : undefined}
 					onRetry={() => {
 						void explorer.refetch();
@@ -337,6 +349,16 @@ export function FilesInspector({
 								return rest;
 							}
 							return { ...current, [path]: next };
+						});
+						setStarted((current) => {
+							if (next === saved) {
+								const { [path]: _cleared, ...rest } = current;
+								return rest;
+							}
+							const version = localSource.data?.version;
+							return current[path] || !version
+								? current
+								: { ...current, [path]: version };
 						});
 					}}
 				/>
@@ -409,7 +431,7 @@ export function FilesInspector({
 	);
 }
 
-function FileSourcePreview({
+export function FileSourcePreview({
 	path,
 	text,
 	pending,
@@ -418,11 +440,19 @@ function FileSourcePreview({
 	projectId,
 	sessionId,
 	onDraftChange,
+	local,
 	readOnly = false,
+	diskVersion,
+	startedVersion,
 	failure,
 }: {
-	/** A file on this computer: shown, never edited or saved to the cloud. */
+	/** The chat runs on this computer: its files save to the worktree here, never to the cloud. */
+	local?: LocalChatFiles;
+	/** Shown without editing (a file on this computer, in an app that cannot save yet). */
 	readOnly?: boolean;
+	/** A file on this computer: its version on disk now, and the one the draft started from. */
+	diskVersion?: string;
+	startedVersion?: string;
 	/** Why the file has no text, when known. */
 	failure?: string;
 	path?: string;
@@ -448,14 +478,61 @@ function FileSourcePreview({
 			? "Ctrl+S"
 			: fileEditorSaveShortcut(navigator.platform);
 	const save = useMutation({
-		mutationFn: async () => {
-			if (!path || !dirty) return { ok: true as const, path };
+		// "keep": keep my edit over a file that changed on disk (local files).
+		mutationFn: async (
+			mode?: "keep",
+		): Promise<
+			| { ok: true; path?: string; version?: string }
+			| {
+					ok: false;
+					reason: "asleep" | "invalid" | "failed" | "conflict";
+			  }
+		> => {
+			if (!path || !dirty) return { ok: true, path };
+			if (local) {
+				const base: LocalSaveBase =
+					mode === "keep"
+						? { overwrite: true }
+						: { version: startedVersion ?? diskVersion ?? "" };
+				const result = await saveLocalFile(local, path, value, base);
+				return "conflict" in result
+					? { ok: false, reason: "conflict" }
+					: { ok: true, path, version: result.version };
+			}
 			return writeSource({
 				data: { projectId, sessionId, path, text: value },
 			});
 		},
 		onSuccess: async (result) => {
-			if (!path || !result.ok) return;
+			if (!path) return;
+			if (local) {
+				// The file moved on disk: read it again so the choice shows its version.
+				if (!result.ok) {
+					await queryClient.invalidateQueries({
+						queryKey: ["local-chat-file", local.folder, local.sessionId, path],
+					});
+					return;
+				}
+				if (result.version)
+					queryClient.setQueryData(localSourceQuery(local, path).queryKey, {
+						path,
+						text: value,
+						version: result.version,
+					} as WorkspaceSourceFile);
+				onDraftChange(path, value, value);
+				// The listing and Diffs read the worktree again (its git status).
+				await queryClient.invalidateQueries({
+					queryKey: ["local-chat-files", local.folder, local.sessionId],
+				});
+				await queryClient.invalidateQueries({
+					queryKey: ["local-chat-changes", local.folder, local.sessionId],
+				});
+				await queryClient.invalidateQueries({
+					queryKey: ["local-chat-file", local.folder, local.sessionId, path],
+				});
+				return;
+			}
+			if (!result.ok) return;
 			onDraftChange(path, value, value);
 			await queryClient.invalidateQueries({
 				queryKey: ["workspace-source", projectId, sessionId, path],
@@ -465,6 +542,12 @@ function FileSourcePreview({
 			});
 		},
 	});
+	// The running agent wrote the file after the draft started: the user chooses.
+	const conflict =
+		Boolean(local) &&
+		dirty &&
+		(localFileConflict({ dirty, started: startedVersion, disk: diskVersion }) ||
+			(save.data?.ok === false && save.data.reason === "conflict"));
 	useEffect(() => {
 		if (!dirty) return;
 		const warn = (event: BeforeUnloadEvent) => {
@@ -481,7 +564,7 @@ function FileSourcePreview({
 			</div>
 		);
 	}
-	if (previewKind === "image" && readOnly)
+	if (previewKind === "image" && local)
 		return (
 			<section className="file-editor" aria-label={path}>
 				<p className="diff-preview-empty">No image preview for files here.</p>
@@ -523,8 +606,9 @@ function FileSourcePreview({
 			</section>
 		);
 	}
-	const saveFailed =
-		save.data && !save.data.ok
+	const saveFailed = save.error
+		? save.error.message
+		: save.data && !save.data.ok && save.data.reason !== "conflict"
 			? save.data.reason === "asleep"
 				? "Wake the workspace to save."
 				: "Could not save."
@@ -542,17 +626,44 @@ function FileSourcePreview({
 					<PreviewModeSwitch mode={mode} onChange={setMode} />
 				) : null}
 				{dirty ? <span className="file-editor-dirty" aria-hidden /> : null}
-				{dirty || save.isPending ? (
+				{(dirty || save.isPending) && !conflict ? (
 					<button
 						type="button"
 						className="file-editor-save"
 						disabled={save.isPending || !dirty}
-						onClick={() => save.mutate()}
+						onClick={() => save.mutate(undefined)}
 					>
 						{save.isPending ? "Saving…" : `Save ${shortcut}`}
 					</button>
 				) : null}
 			</header>
+			{conflict ? (
+				<div className="file-editor-conflict" role="alert">
+					<span>Changed on disk.</span>
+					<button
+						type="button"
+						className="file-editor-save"
+						title="Save your edit over the file"
+						disabled={save.isPending}
+						onClick={() => save.mutate("keep")}
+					>
+						Keep mine
+					</button>
+					<button
+						type="button"
+						className="file-editor-save"
+						title="Drop your edit and show the file as it is"
+						disabled={save.isPending}
+						onClick={() => {
+							save.reset();
+							onDraftChange(path, saved, saved);
+							onRetry();
+						}}
+					>
+						Reload
+					</button>
+				</div>
+			) : null}
 			{saveFailed ? <p className="file-editor-error">{saveFailed}</p> : null}
 			<div className="file-editor-pane">
 				{mode === "preview" ? (
@@ -571,7 +682,8 @@ function FileSourcePreview({
 								readOnly={readOnly}
 								onChange={(next) => onDraftChange(path, next, saved)}
 								onSave={() => {
-									if (dirty && !save.isPending) save.mutate();
+									if (dirty && !save.isPending && !conflict)
+										save.mutate(undefined);
 								}}
 							/>
 						</Suspense>
