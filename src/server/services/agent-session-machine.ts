@@ -71,7 +71,10 @@ import {
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
 import { recordInterruption } from "../adapters/interruption-events";
-import { prewarmedMachine } from "../adapters/machine-prewarm";
+import {
+	finishMachinePrewarm,
+	prewarmedMachine,
+} from "../adapters/machine-prewarm";
 import {
 	acquireReplacementSlot,
 	releaseReplacementSlot,
@@ -451,6 +454,12 @@ export async function bindAgentSessionMachine(
 		!input.sourceSnapshotId &&
 		(await hasFullInternet(policy))
 	) {
+		// Read before placement: once the chat records its EC2 machine the copy
+		// made while the message was typed no longer shows as waiting.
+		const prewarmed = await prewarmedMachine(
+			input.userId,
+			selectedSession.id,
+		).catch(() => null);
 		const placed = await turnSpan("bind:placement", () =>
 			placeNewMachine({
 				id: selectedSession.id,
@@ -459,7 +468,18 @@ export async function bindAgentSessionMachine(
 				machineSize,
 			}),
 		);
-		if (placed)
+		if (placed) {
+			// The chat runs on EC2: the Freestyle copy would never be adopted
+			// and nothing else refers to it (the 10-minute sweep skips a chat
+			// that has a machine).
+			if (prewarmed && machines.destroy)
+				await machines.destroy(WorkspaceId(prewarmed)).then(
+					() => finishMachinePrewarm(selectedSession.id, { swept: true }),
+					() =>
+						console.warn(
+							"A copied-ahead machine could not be deleted after placement on EC2.",
+						),
+				);
 			return {
 				session: {
 					...selectedSession,
@@ -470,6 +490,7 @@ export async function bindAgentSessionMachine(
 				replaced: false,
 				replacedProviderRef: null,
 			};
+		}
 	}
 	const templateSnapshotId =
 		input.sourceSnapshotId ?? workspace.templateSnapshotId;

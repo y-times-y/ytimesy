@@ -760,6 +760,113 @@ describe("Freestyle placement reservations", () => {
 	});
 });
 
+describe("capacity overflow in a burst", () => {
+	/** A full observation of 100 machines at 60 percent, a minute old. */
+	const observed = {
+		running: async () => ({
+			at: new Date(NOW.getTime() - 60_000),
+			platformRunning: 10,
+			totalMachines: 100,
+			runningByUser: {},
+		}),
+		storage: async () => ({
+			at: new Date(NOW.getTime() - 60_000),
+			fraction: 0.6,
+			vmCount: 100,
+		}),
+	};
+	function counter() {
+		let reserved = 0;
+		return {
+			reserve: async () => ++reserved,
+			release: async () => {
+				reserved -= 1;
+			},
+		};
+	}
+
+	it("sends a 60 placement burst to EC2 once reserved machines pass 70 percent", async () => {
+		const c = counter();
+		const placements = [];
+		// 60 percent is 1875 GiB; 70 percent is 2187.5 GiB: the 20th placement crosses it.
+		for (let i = 0; i < 60; i++)
+			placements.push(
+				await decide({
+					...observed,
+					reserveFreestyle: c.reserve,
+					releaseFreestyle: c.release,
+				}),
+			);
+		const onFreestyle = placements.filter((p) => p.provider === "freestyle");
+		expect(onFreestyle).toHaveLength(20);
+		expect(placements.slice(20).every((p) => p.provider === "ec2")).toBe(true);
+		expect(placements[20]).toEqual({
+			provider: "ec2",
+			reason: "freestyle-storage-high",
+		});
+	});
+
+	it("sends new workspaces to EC2 once reserved placements bring the total to 150", async () => {
+		const placement = await decide({
+			running: async () => ({
+				at: new Date(NOW.getTime() - 60_000),
+				platformRunning: 10,
+				totalMachines: 140,
+				runningByUser: {},
+			}),
+			storage: async () => ({
+				at: new Date(NOW.getTime() - 60_000),
+				fraction: 0.1,
+				vmCount: 140,
+			}),
+			reserveFreestyle: async () => 11,
+			releaseFreestyle: async () => {},
+		});
+		expect(placement).toEqual({
+			provider: "ec2",
+			reason: "freestyle-machines",
+		});
+	});
+
+	it("uses machines made since the full observation (the minute count) for storage", async () => {
+		const placement = await decide({
+			running: async () => ({
+				at: new Date(NOW.getTime() - 240_000),
+				platformRunning: 10,
+				totalMachines: 140,
+				runningByUser: {},
+			}),
+			// 100 machines at 60 percent when observed, 40 made since: 60% + 20.5% is over 70.
+			storage: async () => ({
+				at: new Date(NOW.getTime() - 240_000),
+				fraction: 0.6,
+				vmCount: 100,
+			}),
+		});
+		expect(placement).toEqual({
+			provider: "ec2",
+			reason: "freestyle-storage-high",
+		});
+	});
+
+	it("keeps Freestyle when EC2 cannot take the overflow", async () => {
+		const placement = await decide(
+			{
+				...observed,
+				storage: async () => ({ at: FRESH, fraction: 0.8, vmCount: 100 }),
+			},
+			{ enabled: true },
+		);
+		expect(placement.provider).toBe("ec2");
+		const down = await decide({
+			...observed,
+			storage: async () => ({ at: FRESH, fraction: 0.8, vmCount: 100 }),
+			ec2HostHealth: async () => [],
+		});
+		expect(down).toEqual({ provider: "freestyle", reason: "ec2-unavailable" });
+	});
+});
+
 describe("Freestyle 429 fallback", () => {
 	const session = { id: "s1", userId: "user", projectId: "p" };
 	const deps = (
