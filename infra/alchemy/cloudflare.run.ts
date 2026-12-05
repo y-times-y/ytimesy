@@ -19,8 +19,8 @@
  *
  * With YTIMESY_WORKSPACE_HOST_TUNNELS=true (off by default, so the plan is
  * otherwise unchanged) it also holds the workspace hosts' 10 Cloudflare
- * Tunnels (one per host slot, host-<n>.ws.ytimesy.com or
- * host-<n>.ws-dev.ytimesy.com), their DNS routes, and a Tunnel Read token
+ * Tunnels (one per host slot, host-<n>-ws.ytimesy.com or
+ * host-<n>-ws-dev.ytimesy.com), their DNS routes, and a Tunnel Read token
  * the edge uses to hand a slot's connector token to the host that enrolls
  * for it (src/server/edge/workspace-host-worker.ts).
  *
