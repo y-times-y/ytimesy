@@ -101,7 +101,7 @@ export class FreestyleWorkspaceRuntime implements WorkspaceRuntime {
 				this.client(),
 				slug,
 				options?.snapshotId ?? "freestyle/ubuntu-sm",
-				async (cap) => {
+				async (cap, record) => {
 					const created = await this.client().vms.create({
 						...productCreateVmFields({
 							slug,
@@ -124,6 +124,9 @@ export class FreestyleWorkspaceRuntime implements WorkspaceRuntime {
 									automaticRestart: false,
 								}),
 					});
+					// Recorded the moment it exists: a guest that never answers must
+					// not leave a machine whose id nothing holds.
+					await record?.(created.vmId);
 					await waitUntilGuestReady(created.vm, "Workspace VM");
 					return created.vmId;
 				},
