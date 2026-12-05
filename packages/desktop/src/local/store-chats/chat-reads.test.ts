@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	applySessionDelta,
@@ -353,5 +354,74 @@ describe("titles and display fields", () => {
 		expect(bytes).not.toContain("FOLDER-SECRET");
 		expect(bytes).not.toContain("ask u0");
 		store = ChatStore.open(dir, KEY);
+	});
+});
+
+describe("an interrupted turn", () => {
+	function crashed() {
+		store.receiveTurn({
+			chatId: "c1",
+			turnId: "t1",
+			epoch: "e1",
+			fromId: "u1",
+			items: [user("u1")],
+			messages: [{ role: "user", content: "x" }],
+			messagesFrom: 0,
+		});
+		store.appendProgress("c1", "t1", "u1", [user("u1"), reply("a1", "part")]);
+	}
+
+	it("reads as stopped after recovery: the message, the partial answer and the notice, never running", () => {
+		crashed();
+		store.recoverOrphans("e2");
+		const page = readPage(store, { chatId: "c1" });
+		if (!page.local) throw new Error("expected local");
+		expect(page.turnStatus).toBe("completed");
+		expect(page.items.map((item) => item.id)).toEqual([
+			"u1",
+			"a1",
+			"t1:interrupted",
+		]);
+		const listed = listChats(store);
+		if (!listed.available) throw new Error("expected available");
+		expect(listed.chats[0]?.state).toBe("idle");
+		const since = readSince(store, { chatId: "c1", rev: 0, count: 0 });
+		if (!since.local) throw new Error("expected local");
+		expect(since.turnStatus).toBe("completed");
+	});
+
+	it("a chat an earlier build left marked interrupted is not shown as running", () => {
+		crashed();
+		const raw = new DatabaseSync(path.join(dir, "chats.db"));
+		raw.exec("update chat set state='interrupted'");
+		raw.close();
+		const page = readPage(store, { chatId: "c1" });
+		if (!page.local) throw new Error("expected local");
+		expect(page.turnStatus).toBe("completed");
+	});
+});
+
+describe("folders", () => {
+	it("the list names each allowed folder by the opaque id the server holds, so the page shows the real name", () => {
+		seedChat("c1", 1);
+		const listed = listChats(store, ["/Users/me/code/proof-app"]);
+		if (!listed.available) throw new Error("expected available");
+		const id = store.folderId("/Users/me/code/proof-app");
+		expect(listed.folders).toEqual({ [id]: "/Users/me/code/proof-app" });
+		const bare = listChats(store);
+		if (!bare.available) throw new Error("expected available");
+		expect(bare.folders).toBeUndefined();
+	});
+
+	it("an opaque folder id from the server is never kept as the chat's folder", () => {
+		seedChat("c1", 1);
+		rememberView(store, { chatId: "c1", folder: "/Users/me/code/app" });
+		rememberView(store, {
+			chatId: "c1",
+			folder: "folder:0123456789abcdef01234567",
+		});
+		const listed = listChats(store);
+		if (!listed.available) throw new Error("expected available");
+		expect(listed.chats[0]?.folder).toBe("/Users/me/code/app");
 	});
 });

@@ -2066,7 +2066,13 @@ export function SessionLauncher({
 						</p>
 					) : null}
 					{/* Above the composer, not in it: the composer is a grid of named areas and an unplaced card lands in one cell. */}
-					{!side && session.items.length === 0 ? <SetupChecklist /> : null}
+					{/* Not for a chat that runs on this computer (it needs no GitHub app) or one already working. */}
+					{!side &&
+					session.items.length === 0 &&
+					session.turnStatus !== "running" &&
+					!(session.agentSessionId && placement.data?.place === "device") ? (
+						<SetupChecklist />
+					) : null}
 					{/* Above the composer, not in it: inside, the card lands in one cell of its grid and bends the composer. */}
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep

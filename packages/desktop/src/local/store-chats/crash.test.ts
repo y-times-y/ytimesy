@@ -160,7 +160,7 @@ describe("kill -9 at every write boundary of a scripted turn", () => {
 				if (turn?.state !== "completed")
 					failures.push(`${label}: finalized turn is ${turn?.state}`);
 			} else if (turn) {
-				if (turn.state !== "resumable" || recovered.turns !== 1)
+				if (turn.state !== "interrupted" || recovered.turns !== 1)
 					failures.push(`${label}: orphan not recovered (${turn.state})`);
 			} else if (acked > 0) failures.push(`${label}: items without a turn`);
 			// An unanswered tool call is closed as interrupted, never replayed.

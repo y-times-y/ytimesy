@@ -20,6 +20,10 @@ import {
 } from "../../domain/message-attachment";
 import { findPastedSecrets } from "../../domain/pasted-secrets";
 import { isPastedText, pastedTextFields } from "../../domain/pasted-text";
+import {
+	closeUnansweredToolCalls,
+	UNANSWERED_TOOL_CALL,
+} from "../../domain/runtime-handoff";
 import { queuedUserItem, type SessionItem } from "../../domain/session-item";
 import type {
 	DeviceStartRefusal,
@@ -261,7 +265,7 @@ export function createPortCache(now: () => number = Date.now) {
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** What the server is told of a send: the whole message, or (content-free) only that it happened. */
-function registrationOf(
+export function registrationOf(
 	entry: {
 		readonly chatId: string;
 		readonly turnId: string;
@@ -322,6 +326,13 @@ export function contentDecline(
 	return null;
 }
 
+/** The states of a chat's last turn a local send continues from. */
+const CONTINUABLE_TURN_STATES: ReadonlySet<string> = new Set([
+	"completed",
+	"cancelled",
+	"interrupted",
+]);
+
 /** Whether this send can start on the computer now: the local copy is whole and the server's own build is reproducible from it. */
 function declined(
 	deps: LocalSendDeps,
@@ -338,9 +349,10 @@ function declined(
 	if (chat.incomplete) return "incomplete-copy";
 	if (chat.state !== "idle") return "turn-running";
 	const last = deps.store.lastTurn(request.chatId);
-	// A turn that did not complete may leave unanswered tool calls, which the
-	// server closes before the next send.
-	if (!last || last.state !== "completed") return "no-local-copy";
+	// A turn the person stopped or the app was killed in is continued like the
+	// server continues it: its unanswered tool calls are closed (startLocalSend).
+	// A failed one goes the server's way.
+	if (!last || !CONTINUABLE_TURN_STATES.has(last.state)) return "no-local-copy";
 	const messages = deps.store.messages(request.chatId);
 	if (!messages?.length) return "no-local-copy";
 	// The server continues the saved history only on the same model and login.
@@ -432,8 +444,19 @@ export async function startLocalSend(
 		...item,
 		timing: { ...(item.timing ?? { startedAt }), startedAt },
 	} as SessionItem;
-	const previous = (deps.store.messages(request.chatId) ??
-		[]) as ModelMessage[];
+	const lastState = deps.store.lastTurn(request.chatId)?.state;
+	const saved = (deps.store.messages(request.chatId) ?? []) as ModelMessage[];
+	// What the server does for a turn that did not complete: a call left
+	// unanswered gets a stand-in result, so the history is well formed.
+	const previous =
+		lastState === "completed" || lastState === undefined
+			? saved
+			: closeUnansweredToolCalls(
+					saved,
+					lastState === "interrupted"
+						? UNANSWERED_TOOL_CALL.interrupted
+						: UNANSWERED_TOOL_CALL.stopped,
+				);
 	// What the server's own send builds: the saved history, then the request
 	// (nextTurnMessages: the text with the note that names the attached files).
 	const messages: ModelMessage[] = [
@@ -606,6 +629,8 @@ export async function resumeOutbox(deps: {
 	let waiting = 0;
 	for (const entry of deps.outbox.outboxList()) {
 		if (deps.live.has(entry.turnId)) continue;
+		// Only waits to be settled as interrupted (local-settle.ts): registered already.
+		if (entry.registered) continue;
 		let answer: Awaited<ReturnType<typeof deps.client.startSend>>;
 		try {
 			answer = await deps.client.startSend(
@@ -618,7 +643,10 @@ export async function resumeOutbox(deps: {
 			continue;
 		}
 		if (answer.ok) {
-			deps.outbox.outboxRemove(entry.turnId);
+			// An interrupted turn is kept: it is settled with the server next.
+			if (entry.interrupted)
+				deps.outbox.outboxPut({ ...entry, registered: true });
+			else deps.outbox.outboxRemove(entry.turnId);
 			registered++;
 			continue;
 		}

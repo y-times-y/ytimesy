@@ -7,9 +7,11 @@ import {
 	chatPlaceToggleView,
 	type PlaceTarget,
 } from "#/domain/chat-place-toggle";
+import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import type { ListedComputer } from "#/domain/local-capabilities";
 import { localChatBranch } from "#/domain/local-route";
+import { resolveLocalFolder } from "../sessions/session-source";
 import { ChatPlaceToggle } from "./chat-place-toggle";
 import {
 	chatPlacementFn,
@@ -27,7 +29,16 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 	const read = useServerFn(chatPlacementFn);
 	return useQuery({
 		queryKey: chatPlacementKey(sessionId),
-		queryFn: () => read({ data: { sessionId: sessionId ?? "" } }),
+		queryFn: async () => {
+			const placement = await read({ data: { sessionId: sessionId ?? "" } });
+			// The server holds an opaque id for a chat's folder; this computer knows the real one.
+			if (placement.place === "device" && isOpaqueFolderId(placement.folder))
+				return {
+					...placement,
+					folder: await resolveLocalFolder(placement.folder as string),
+				};
+			return placement;
+		},
 		enabled: enabled && Boolean(sessionId),
 		staleTime: 30_000,
 	});

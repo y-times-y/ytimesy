@@ -45,6 +45,7 @@ import {
 	resumeOutbox,
 	startLocalSend,
 } from "./local-send";
+import { settleInterrupted } from "./local-settle";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
@@ -663,6 +664,14 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			live: liveSends,
 			refused: showRefusal,
 		})
+			// A turn the app was killed in: its server side is finalized as cancelled.
+			.then(() =>
+				settleInterrupted({
+					client,
+					outbox: ownSend.outgoing,
+					live: liveSends,
+				}),
+			)
 			.catch(() => undefined)
 			.finally(() => {
 				resuming = false;

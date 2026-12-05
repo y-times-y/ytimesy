@@ -209,6 +209,16 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
+/**
+ * The real folder of a chat on this computer for the opaque id the server
+ * holds (the id is for the server only). The same value without the app's
+ * store, or for a folder it does not know.
+ */
+export async function resolveLocalFolder(folder: string) {
+	const local = localSource();
+	return local ? (await local).resolveFolder(folder) : folder;
+}
+
 /** The page saw the server list these chats under the project: the store keeps it. */
 export function noteLocalChatProjects(
 	projectId: string,
