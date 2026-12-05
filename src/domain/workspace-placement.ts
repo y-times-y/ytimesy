@@ -159,3 +159,37 @@ export function ec2DailySpendUsd(input: {
 		(input.slotHours * input.hostHourlyUsd) / Math.max(1, input.slotsPerHost);
 	return Math.max(bySlots, (input.hostHours ?? 0) * input.hostHourlyUsd);
 }
+
+/**
+ * A running count older than staleAfterMs may have missed a surge (the count
+ * is refreshed by the minute "fleet-count" job, so it is normally under a
+ * minute old; the bound leaves room for one slow tick). When such a count was
+ * already at or above nearCapFrom, the platform is treated as at its soft
+ * cap, so a surge overflows to EC2 rather than into Freestyle's real limit.
+ */
+export const RUNNING_COUNT_GUARD = {
+	staleAfterMs: 90_000,
+	nearCapFrom: 30,
+} as const;
+
+export type RunningCountForPlacement = {
+	readonly platformRunning: number;
+	/** The count is older than the guard's bound and at or above its near-cap line. */
+	readonly staleNearCap: boolean;
+};
+
+/** The count placement should use, from a reading and its age. Pure. */
+export function runningCountForPlacement(
+	count: number,
+	ageMs: number,
+): RunningCountForPlacement {
+	const staleNearCap =
+		ageMs > RUNNING_COUNT_GUARD.staleAfterMs &&
+		count >= RUNNING_COUNT_GUARD.nearCapFrom;
+	return {
+		platformRunning: staleNearCap
+			? Math.max(count, WORKSPACE_OVERFLOW.freestyleSoftCap)
+			: count,
+		staleNearCap,
+	};
+}

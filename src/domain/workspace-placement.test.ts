@@ -5,7 +5,30 @@ import {
 	placeWorkspace,
 	WORKSPACE_OVERFLOW,
 	ec2Blocker,
+	runningCountForPlacement,
 } from "./workspace-placement";
+
+describe("runningCountForPlacement", () => {
+	it("keeps a fresh count as is", () => {
+		expect(runningCountForPlacement(35, 30_000)).toEqual({
+			platformRunning: 35,
+			staleNearCap: false,
+		});
+	});
+	it("raises a stale count at or above 30 to the soft cap, never lowers one above it", () => {
+		expect(runningCountForPlacement(30, 120_000)).toEqual({
+			platformRunning: WORKSPACE_OVERFLOW.freestyleSoftCap,
+			staleNearCap: true,
+		});
+		expect(runningCountForPlacement(39, 120_000).platformRunning).toBe(39);
+	});
+	it("leaves a stale count under 30 alone", () => {
+		expect(runningCountForPlacement(29, 600_000)).toEqual({
+			platformRunning: 29,
+			staleNearCap: false,
+		});
+	});
+});
 
 const ec2Ready = {
 	enabled: true,

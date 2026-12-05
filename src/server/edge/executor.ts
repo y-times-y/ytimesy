@@ -10,7 +10,10 @@ import {
 	backgroundExitRequest,
 	verifyBackgroundExitToken,
 } from "../../domain/background-exit-wake";
-import { backgroundJob } from "../../domain/background-job";
+import {
+	backgroundJob,
+	EVERY_MINUTE_MAINTENANCE,
+} from "../../domain/background-job";
 import { readBoundedRequestBody } from "../../domain/bounded-request-body";
 import {
 	CLAUDE_CODE_FEED_PATH,
@@ -2350,13 +2353,12 @@ const edgeExecutorWorker = {
 				id: backgroundJobId(`cron:${minute}:model-admission`),
 				kind: "model-admission",
 			}),
-			...(["reconcile", "supervise", "delivery", "checkpoints"] as const).map(
-				(action) =>
-					backgroundJob.parse({
-						id: backgroundJobId(`cron:${minute}:${action}`),
-						kind: "maintenance",
-						action,
-					}),
+			...EVERY_MINUTE_MAINTENANCE.map((action) =>
+				backgroundJob.parse({
+					id: backgroundJobId(`cron:${minute}:${action}`),
+					kind: "maintenance",
+					action,
+				}),
 			),
 			...(["task-event", "pr-repair"] as const).map((kind) =>
 				backgroundJob.parse({
