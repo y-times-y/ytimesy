@@ -14,7 +14,7 @@ own workspace VM.
 
 | Limit | Value | Where | What happens at the limit |
 |---|---|---|---|
-| Running turns per user | 32 (`YTIMESY_USER_TURN_CONCURRENCY`, range 2-64) | `src/server/adapters/agent-capacity.ts`, `claimApiTurn` in `api-turns.ts` | Further turns stay `queued` and start by themselves, oldest first, when one finishes |
+| Running turns per user | 25 (`YTIMESY_USER_RUNNING_TURNS`, range 2-64; the old `YTIMESY_USER_TURN_CONCURRENCY` still works) | `src/server/adapters/agent-capacity.ts`, `claimApiTurn` in `api-turns.ts` | Further turns stay `queued` and start by themselves, oldest first, when one finishes |
 | Running turns platform-wide | 256 (`YTIMESY_FLEET_TURN_CONCURRENCY`, range 2-10,000) | same | Same queue, across all users |
 | Turns per chat | 1 running; the rest wait | one turn per chat; `agent_peer_inbox` | Messages sent meanwhile queue behind the turn or steer it |
 | Queued messages per chat | 50 | `QUEUED_MESSAGES_PER_CHAT_LIMIT`, `src/domain/peer-inbox-injection.ts` | A send past it is refused with an error |
@@ -23,8 +23,19 @@ own workspace VM.
 | Live checker workers per judge | 3 (1 on the judge's own model) | `src/domain/checker-pair.ts` | Further workers wait |
 | Helper chats (subagents) | admitted by depth, live children, tree size and budget | `subagentAdmission`, `agent-capacity.ts` | The start is refused with a capacity message |
 
-There is no cap on how many chats or threads a user may *create*; only the
-running-turn limits above and the budgets below bound them.
+**New chats per user.** The same for every user, no per-account override:
+at most 6 new chats a minute and 40 an hour (`YTIMESY_USER_NEW_CHATS_PER_MINUTE`,
+`YTIMESY_USER_NEW_CHATS_PER_HOUR`; a load test raises them). Fixed windows (the
+clock minute and the clock hour). The 7th chat in a minute is refused with
+"Too many new chats. Try again in N seconds." and nothing is created. Only a new
+root chat counts (`insertAgentSession` with no parent); helper, side and fork
+chats the agent starts, Y squared chats and a project's setup chat do not.
+Reusing an empty chat does not count. The counter is one row per user in
+`chat_creation_rate`, taken by one upsert (`src/server/adapters/chat-creation-rate.ts`),
+no lock, so it works through the transaction pooler. Set from the owner's last
+60 days (max 4 a minute, 6 an hour, 27 turns at once): the limits sit above
+normal use and only stop floods.
+
 
 **Claiming.** A turn is queued in Postgres (`api_turn`). Admission takes one
 queued turn at a time under a database advisory lock, only when the user has
@@ -386,9 +397,9 @@ count at its cap. Snapshotting saves nothing.
 
 | Users | Running at once | First limit to bite |
 |---|---|---|
-| 1 | up to 32 admitted; about 10-15 is comfortable | The user's own platform usage window and their model plan's window, then Freestyle running machines if other work is on |
+| 1 | up to 25 admitted; about 10-15 is comfortable | The user's own platform usage window and their model plan's window, then Freestyle running machines if other work is on |
 | 10 | about 10-15 each is possible only below 40 running machines | Freestyle running machines (40) and box slots (12-36) |
-| 100 | far below 32 each | Machines (200), Durable Object duration spend, Postgres pool and the admission lock |
+| 100 | far below 25 each | Machines (200), Durable Object duration spend, Postgres pool and the admission lock |
 
 What to change for 10-15 threads per user without interruptions, in order of
 impact:

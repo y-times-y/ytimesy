@@ -56,22 +56,22 @@ describe("assertUserMayStart", () => {
 				},
 			},
 		});
-	it("holds a user at the hard cap or past the burst on a busy platform, with the calm queued message", async () => {
+	it("holds a user at the flat 20, or any user when the platform is at its cap less the reserve, with the calm queued message", async () => {
 		const error = await assertUserMayStart("u1", reading(20, 5), now).catch(
 			(e) => e,
 		);
 		expect(error.message).toBe(WORKSPACES_BUSY_MESSAGE);
 		expect(machineFailureKind(error)).toBe("quota");
-		await expect(assertUserMayStart("u1", reading(8, 33), now)).rejects.toThrow(
+		await expect(assertUserMayStart("u1", reading(8, 36), now)).rejects.toThrow(
 			WORKSPACES_BUSY_MESSAGE,
 		);
 	});
-	it("lets a user under their base through, and a burst while the platform has room", async () => {
+	it("lets a user under 20 through at any platform load below the reserve", async () => {
 		await expect(
 			assertUserMayStart("u1", reading(3, 30), now),
 		).resolves.toBeUndefined();
 		await expect(
-			assertUserMayStart("u1", reading(8, 20), now),
+			assertUserMayStart("u1", reading(8, 33), now),
 		).resolves.toBeUndefined();
 	});
 	it("allows when the reading is stale, missing or unreadable", async () => {

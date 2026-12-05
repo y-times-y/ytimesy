@@ -1,59 +1,49 @@
 import { describe, expect, it } from "vitest";
+import * as PlatformLimitsModule from "./platform-limits";
 import {
 	forkDecision,
 	machinesOverSavedCap,
 	PLATFORM_LIMITS,
 	runningDecision,
-	savedMachineCap,
 	storageEstimate,
 	userUsageLine,
 } from "./platform-limits";
 
-describe("savedMachineCap", () => {
-	it.each([
-		[1, 40],
-		[4, 40],
-		[10, 19],
-		[30, 6],
-		[100, 1],
-	])("%s active users get %s saved machines each", (users, cap) => {
-		expect(savedMachineCap(users)).toBe(cap);
-	});
-	it("never divides by zero", () => {
-		expect(savedMachineCap(0)).toBe(40);
+describe("saved machines", () => {
+	it("has no per-user quota that shrinks as users join: one generous fixed ceiling", () => {
+		expect(PLATFORM_LIMITS.savedPerUserMax).toBe(100);
+		expect("savedMachineCap" in PlatformLimitsModule).toBe(false);
 	});
 });
 
 describe("runningDecision", () => {
-	it("starts up to the base of 4 even when the platform is busy, leaving the reserve", () => {
-		expect(runningDecision({ userRunning: 3, platformRunning: 35 })).toBe(
-			"start",
-		);
-		expect(runningDecision({ userRunning: 3, platformRunning: 36 })).toBe(
-			"queue",
-		);
+	it("starts a user under 20 at any platform load below the cap less the reserve", () => {
+		for (const userRunning of [0, 3, 4, 11, 12, 19]) {
+			expect(runningDecision({ userRunning, platformRunning: 35 })).toBe(
+				"start",
+			);
+			expect(runningDecision({ userRunning, platformRunning: 36 })).toBe(
+				"queue",
+			);
+		}
 	});
-	it("bursts to 12 only while the platform is under 32 running", () => {
-		expect(runningDecision({ userRunning: 8, platformRunning: 31 })).toBe(
-			"start",
-		);
-		expect(runningDecision({ userRunning: 8, platformRunning: 32 })).toBe(
-			"queue",
-		);
-		expect(runningDecision({ userRunning: 12, platformRunning: 31 })).toBe(
-			"queue",
-		);
-	});
-	it("reaches the hard cap of 20 only when the platform is under 24, and never beyond", () => {
-		expect(runningDecision({ userRunning: 15, platformRunning: 23 })).toBe(
-			"start",
-		);
-		expect(runningDecision({ userRunning: 15, platformRunning: 24 })).toBe(
-			"queue",
-		);
+	it("queues a user at the flat 20, however empty the platform", () => {
 		expect(runningDecision({ userRunning: 20, platformRunning: 0 })).toBe(
 			"queue",
 		);
+		expect(runningDecision({ userRunning: 25, platformRunning: 0 })).toBe(
+			"queue",
+		);
+	});
+	it("has no base, burst or platform ceiling tiers", () => {
+		const limits: Record<string, unknown> = PLATFORM_LIMITS;
+		expect(limits.userRunningBase).toBeUndefined();
+		expect(limits.userRunningBurst).toBeUndefined();
+		expect(limits.burstPlatformCeiling).toBeUndefined();
+		expect(limits.hardPlatformCeiling).toBeUndefined();
+		expect(PLATFORM_LIMITS.userRunningHard).toBe(20);
+		expect(PLATFORM_LIMITS.userRunningVcpuHard).toBe(48);
+		expect(PLATFORM_LIMITS.userRunningMemoryGiBHard).toBe(96);
 	});
 });
 
@@ -130,15 +120,13 @@ describe("machinesOverSavedCap", () => {
 
 describe("storageEstimate on Hobby", () => {
 	it.each([
-		[1, 40, 640],
-		[10, 19, 3040],
-		[30, 6, 2880],
-		[100, 1, 1600],
-	])("%s users", (users, perUser, gib) => {
+		[1, 100, 1600],
+		[1, 100, 1600],
+		[2, 190, 3040],
+		[30, 190, 3040],
+	])("%s users", (users, machines, gib) => {
 		const estimate = storageEstimate(users);
-		expect(estimate.savedPerUser).toBe(perUser);
-		expect(estimate.machines).toBe(users * perUser);
-		expect(estimate.gib).toBe(users * perUser * 16);
+		expect(estimate.machines).toBe(machines);
 		expect(estimate.gib).toBe(gib);
 		expect(estimate.fitsDisk).toBe(true);
 		expect(estimate.fitsSavedSlots).toBe(true);
@@ -162,12 +150,12 @@ describe("userUsageLine", () => {
 				sizes: { medium: 1, large: 1 },
 			}),
 		).toBe(
-			"user ab12cd34: running 2 (cap 20) (8/48 vCPU, 24/96 GiB RAM), sizes medium 1 large 1, saved 17 (cap 40 at 1 active user), 272 GiB",
+			"user ab12cd34: running 2 (cap 20) (8/48 vCPU, 24/96 GiB RAM), sizes medium 1 large 1, saved 17 (cap 100), 272 GiB",
 		);
 	});
 	it("reports running, saved and GiB for one hashed user", () => {
 		expect(userUsageLine("ab12cd34", { running: 2, saved: 17, gib: 272 })).toBe(
-			"user ab12cd34: running 2 (cap 20), saved 17 (cap 40 at 1 active user), 272 GiB",
+			"user ab12cd34: running 2 (cap 20), saved 17 (cap 100), 272 GiB",
 		);
 	});
 });
