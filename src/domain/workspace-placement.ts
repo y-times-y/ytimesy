@@ -182,14 +182,17 @@ export type RunningCountForPlacement = {
 export function runningCountForPlacement(
 	count: number,
 	ageMs: number,
+	/** Freestyle placements made since the count was taken (not yet in it). */
+	reserved = 0,
 ): RunningCountForPlacement {
 	const staleNearCap =
 		ageMs > RUNNING_COUNT_GUARD.staleAfterMs &&
 		count >= RUNNING_COUNT_GUARD.nearCapFrom;
 	return {
-		platformRunning: staleNearCap
-			? Math.max(count, WORKSPACE_OVERFLOW.freestyleSoftCap)
-			: count,
+		platformRunning:
+			(staleNearCap
+				? Math.max(count, WORKSPACE_OVERFLOW.freestyleSoftCap)
+				: count) + Math.max(0, reserved),
 		staleNearCap,
 	};
 }

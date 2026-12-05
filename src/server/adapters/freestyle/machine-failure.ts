@@ -488,6 +488,14 @@ export async function resumableMachineStart<T>(
 		new Promise((resolve) => setTimeout(resolve, ms)),
 	onRateLimited?: (hit: MachineRateLimitHit) => void,
 	makeRoom?: MakeRoom,
+	options: {
+		/**
+		 * The caller can place this machine elsewhere: a create refused at the
+		 * running cap (after one make-room pass freed nothing) is thrown at
+		 * once instead of repeated against the same full account.
+		 */
+		readonly giveUpAtRunningCap?: boolean;
+	} = {},
 ): Promise<T> {
 	let stuckRepeats = 0;
 	for (let attempt = 0; ; attempt++) {
@@ -536,18 +544,41 @@ export async function resumableMachineStart<T>(
 						? capacityDelayMs(delay, retryAfter)
 						: rateLimitDelayMs(delay, retryAfter);
 				const evidence = runningCapEvidence(limit, machineFailureDetail(error));
-				if (
-					willRetry &&
-					evidence &&
-					makeRoom &&
-					(await pausedToMakeRoom(makeRoom, evidence, context)) > 0
-				)
-					delay = 0;
+				if (evidence && (willRetry || options.giveUpAtRunningCap)) {
+					const paused = makeRoom
+						? await pausedToMakeRoom(makeRoom, evidence, context)
+						: 0;
+					if (paused > 0) delay = 0;
+					else if (options.giveUpAtRunningCap) throw error;
+				}
 			}
 			if (!willRetry) throw error;
 			await wait(delay);
 		}
 	}
+}
+
+/**
+ * Freestyle refused a machine create at its running cap (429 LIMIT_EXCEEDED /
+ * the named VM limit). Works on the wrapped WorkspaceProvisionError too: its
+ * `detail` carries the raw provider failure.
+ */
+export function freestyleRunningCapRefusal(error: unknown): boolean {
+	if (machineFailureKind(error) === "rate-limited")
+		return (
+			runningCapEvidence(
+				rateLimitClass(machineFailureDetail(error)),
+				machineFailureDetail(error),
+			) !== null
+		);
+	const detail =
+		error && typeof error === "object"
+			? String((error as { detail?: unknown }).detail ?? "")
+			: "";
+	return (
+		/FreestyleApiError 429/.test(detail) &&
+		runningCapEvidence(rateLimitClass(detail), detail) !== null
+	);
 }
 
 /** Whether a failed start was the provider's start queue giving up (a new VM may land on a freer host). */
