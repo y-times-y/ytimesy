@@ -109,7 +109,7 @@ describe("the migration", () => {
 });
 
 describe("presence written by the hub", () => {
-	it("marks online by hub with a key, then offline at once on the hub's word, and the plain heartbeat clears the hub mark", async () => {
+	it("marks online by hub with a key, then offline at once on the hub's word, and a plain heartbeat never clears the hub mark", async () => {
 		const key = await generateSealingKey();
 		expect(
 			await devices.touchLocalDevice("alice", device, {
@@ -120,6 +120,11 @@ describe("presence written by the hub", () => {
 		).toBe(true);
 		let row = (await devices.listLocalDevices("alice"))[0];
 		expect(row?.hub_connected).toBe(true);
+		// An HTTP heartbeat landing after the hub's write (the app sends one as it starts) leaves it.
+		await devices.touchLocalDevice("alice", device, { running: 1 });
+		expect((await devices.listLocalDevices("alice"))[0]?.hub_connected).toBe(
+			true,
+		);
 		expect(row?.remote_reads).toBe(true);
 		expect(
 			devices.deviceSeenRecently(row?.last_seen_at ?? null, Date.now(), true),

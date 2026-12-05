@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubToDevice } from "#/domain/device-hub-protocol";
 import {
 	DeviceHubClient,
@@ -194,6 +194,38 @@ describe("reconnect with backoff", () => {
 		(t.sockets[0] as Socket).drop(4000);
 		await new Promise((r) => setTimeout(r, 400));
 		expect(t.sockets).toHaveLength(1);
+	});
+
+	it("a relaunched app opens and says hello at once, with no wait (fake clock)", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = make();
+			t.client.start();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(t.client.connected).toBe(true);
+			expect(JSON.parse((t.sockets[0] as Socket).sent[0] ?? "{}").t).toBe(
+				"hello",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("a replaced connection takes the socket back in 5 s plus the jitter, not minutes (fake clock)", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = make({ random: () => 1 });
+			t.client.start();
+			await vi.advanceTimersByTimeAsync(0);
+			(t.sockets[0] as Socket).drop(4000);
+			await vi.advanceTimersByTimeAsync(4_900);
+			expect(t.sockets).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(t.sockets).toHaveLength(2);
+			expect(t.client.connected).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("stop ends the loop and drops the socket", async () => {

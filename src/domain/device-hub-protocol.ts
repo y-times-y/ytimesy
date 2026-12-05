@@ -66,6 +66,11 @@ export const HUB_MAX_READS_PER_MINUTE = 120;
 export const HUB_MAX_CONNECTS_PER_10_MIN = 30;
 export const HUB_MAX_REPLACES_PER_10_MIN = 120;
 export const HUB_RECONNECT_FLOOR_MS = 30_000;
+/**
+ * A computer tells the hub "this chat changed" (no content: a chat id and a counter) so the
+ * user's open pages read it live. The hub passes at most one notice per chat this often.
+ */
+export const HUB_CHANGED_MIN_GAP_MS = 1_000;
 /** Per user at the web Worker (best effort per isolate): live reads per minute. */
 export const HUB_USER_READS_PER_MINUTE = 240;
 /** From the request to the first frame ("your computer is slow to answer"), and between frames. */
@@ -187,6 +192,12 @@ export const deviceToHub = z.discriminatedUnion("t", [
 		running: z.number().int().min(0).max(64),
 		capabilities: capabilitiesShape.optional(),
 		publicKey: z.string().max(64).optional(),
+	}),
+	/** A chat on this computer changed (its items or its state): content-free, a chat id and a counter. */
+	z.object({
+		t: z.literal("changed"),
+		chatId: z.string().uuid(),
+		n: z.number().int().min(0),
 	}),
 	/** More time for this request (a person is being asked to allow the read). */
 	z.object({
