@@ -58,7 +58,7 @@ import {
 	devAutoRecoveryFile,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
-import { listChatFiles, readChatFile } from "./chat-files.ts";
+import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import {
 	adoptCodexCliLogin,
@@ -842,22 +842,11 @@ export async function startLocalChats(input: {
 		);
 		shell.showItemInFolder(directory);
 	});
-	handle(CHANNELS.localListChatFiles, (_event, value) => {
-		const { folder, sessionId } = (value ?? {}) as {
-			folder?: unknown;
-			sessionId?: unknown;
-		};
-		return listChatFiles(folder, sessionId, (picked) => store.allows(picked));
-	});
-	handle(CHANNELS.localReadChatFile, (_event, value) => {
-		const { folder, sessionId, relativePath } = (value ?? {}) as {
-			folder?: unknown;
-			sessionId?: unknown;
-			relativePath?: unknown;
-		};
-		return readChatFile(folder, sessionId, relativePath, (picked) =>
-			store.allows(picked),
-		);
+	// The Files tab: list, read and save, each answered only for the app's own page.
+	registerChatFilesIpc({
+		ipc: ipcMain,
+		fromApp: input.fromApp,
+		allows: (picked) => store.allows(picked),
 	});
 	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the
 	// page, approved at auth.openai.com, and finished here; the login goes to

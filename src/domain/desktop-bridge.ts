@@ -523,8 +523,35 @@ export interface LocalChatsBridge {
 		sessionId: string,
 		relativePath: string,
 	): Promise<
-		{ text: string; truncated: boolean } | { binary: true } | { tooLarge: true }
+		| { text: string; truncated: boolean; version?: string }
+		| { binary: true }
+		| { tooLarge: true }
 	>;
+	/**
+	 * Saves the user's edit of one existing text file of that worktree. `base`
+	 * is the version the page read (or `overwrite`: keep mine over a changed
+	 * file). A file that changed on disk is not written: `conflict`. Never
+	 * commits; throws a short reason when the file is refused. Absent in
+	 * older apps (Files then shows the file read-only).
+	 */
+	writeChatFile?(
+		folder: string,
+		sessionId: string,
+		relativePath: string,
+		text: string,
+		base: { version: string } | { overwrite: true },
+	): Promise<
+		{ saved: true; version: string } | { conflict: true; version: string }
+	>;
+	/**
+	 * What the worktree has changed since its last commit, one entry per file
+	 * with its patch (the Diffs tab shows a saved edit there). Absent in older
+	 * apps.
+	 */
+	readChatChanges?(
+		folder: string,
+		sessionId: string,
+	): Promise<readonly import("./session-item").FileChangeEntry[]>;
 	pushChatBranch(input: {
 		readonly folder: string;
 		readonly sessionId: string;

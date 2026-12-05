@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import type { FileChangeEntry } from "#/domain/session-item";
 import type {
 	WorkspaceExplorerListing,
 	WorkspaceSourceFile,
@@ -10,6 +11,56 @@ export type LocalChatFiles = {
 	readonly folder: string;
 	readonly sessionId: string;
 };
+
+/** Whether this app can save a file of the worktree (an older app shows it read-only). */
+export function canEditLocalFiles() {
+	return Boolean(desktopBridge()?.local?.writeChatFile);
+}
+
+/** What a save started from: the version it read, or "keep mine" over a changed file. */
+export type LocalSaveBase = { version: string } | { overwrite: true };
+export type LocalSaveResult =
+	| { saved: true; version: string }
+	| { conflict: true; version: string };
+
+/** The app's own words, without Electron's "Error invoking remote method" wrapper. */
+function bridgeReason(error: unknown) {
+	const message = error instanceof Error ? error.message : "";
+	const reason = message.replace(
+		/^Error invoking remote method '[^']*': (Error: )?/,
+		"",
+	);
+	return new Error(reason || "Could not save that file.");
+}
+
+/** Saves the page's text over a worktree file, on this computer only; nothing goes to the server. */
+export async function saveLocalFile(
+	local: LocalChatFiles,
+	path: string,
+	text: string,
+	base: LocalSaveBase,
+): Promise<LocalSaveResult> {
+	const write = desktopBridge()?.local?.writeChatFile;
+	if (!write) throw new Error("Update the ytimesy app to save files.");
+	try {
+		return await write(local.folder, local.sessionId, path, text, base);
+	} catch (error) {
+		throw bridgeReason(error);
+	}
+}
+
+/** The worktree's uncommitted changes (a saved edit), read from this computer; none from an older app. */
+export function localChangesQuery(local: LocalChatFiles) {
+	return queryOptions({
+		queryKey: ["local-chat-changes", local.folder, local.sessionId],
+		queryFn: async (): Promise<readonly FileChangeEntry[]> => {
+			const read = desktopBridge()?.local?.readChatChanges;
+			return read ? await read(local.folder, local.sessionId) : [];
+		},
+		staleTime: 0,
+		retry: false,
+	});
+}
 
 function localBridge() {
 	const local = desktopBridge()?.local;
@@ -44,7 +95,7 @@ export function localSourceQuery(local: LocalChatFiles, path?: string) {
 			if ("binary" in file) throw new Error("This file isn't text.");
 			if ("tooLarge" in file)
 				throw new Error("This file is too large to show.");
-			return { path, text: file.text };
+			return { path, text: file.text, version: file.version };
 		},
 		staleTime: 0,
 		retry: false,

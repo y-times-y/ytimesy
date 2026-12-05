@@ -37,6 +37,8 @@ export const CHANNELS = {
 	localRevealChat: "ytimesy:local-reveal-chat",
 	localListChatFiles: "ytimesy:local-list-chat-files",
 	localReadChatFile: "ytimesy:local-read-chat-file",
+	localWriteChatFile: "ytimesy:local-write-chat-file",
+	localReadChatChanges: "ytimesy:local-read-chat-changes",
 	localPushApproved: "ytimesy:local-push-approved",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
