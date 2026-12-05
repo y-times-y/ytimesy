@@ -105,7 +105,7 @@ to `-500` are flagged test accounts for this, made by two more capability-token 
   it changes nothing that exists. With `baseUrl` (https, public host, no credentials, query, fragment
   or port; ends in `/v1`) the connection points there instead of Anthropic, see "Fake model" below.
   A bad `baseUrl` answers 400 `invalid-base-url` before anything is created.
-- `mint-load-sessions` `{ count }`: a 15-minute session per load user, one call, not counted in the
+- `mint-load-sessions` `{ count, from? }` (with `from`, users `from+1` to `from+count`; without it, users 1 to `count`): a 15-minute session per load user, one call, not counted in the
   30-per-hour limit. Only users that were seeded and flagged.
 
 `node --import tsx scripts/load-live.ts --users --chats 50 --model "Anthropic:Claude Haiku 5.5"` runs
