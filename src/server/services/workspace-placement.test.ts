@@ -922,17 +922,22 @@ describe("predictFreestyleSkipped", () => {
 		expect(await predict({ running: running({ platformRunning: 36 }) })).toBe(
 			true,
 		);
-		expect(await predict({ running: running({ platformRunning: 20 }) })).toBe(
+		// Prewarm stops earlier than placement overflows: the count is up to a minute old and a burst
+		// fills Freestyle within one (2026-12-05: 68 orphan copies of EC2-placed chats in one run).
+		expect(await predict({ running: running({ platformRunning: 15 }) })).toBe(
 			false,
+		);
+		expect(await predict({ running: running({ platformRunning: 16 }) })).toBe(
+			true,
 		);
 	});
 
 	it("says yes at the estimated storage overflow line", async () => {
 		expect(
-			await predict({ storage: async () => ({ at: FRESH, fraction: 0.7 }) }),
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.55 }) }),
 		).toBe(true);
 		expect(
-			await predict({ storage: async () => ({ at: FRESH, fraction: 0.69 }) }),
+			await predict({ storage: async () => ({ at: FRESH, fraction: 0.54 }) }),
 		).toBe(false);
 	});
 
@@ -943,10 +948,10 @@ describe("predictFreestyleSkipped", () => {
 	});
 
 	it("says yes at the total machine overflow line", async () => {
-		expect(await predict({ running: running({ totalMachines: 150 }) })).toBe(
+		expect(await predict({ running: running({ totalMachines: 100 }) })).toBe(
 			true,
 		);
-		expect(await predict({ running: running({ totalMachines: 149 }) })).toBe(
+		expect(await predict({ running: running({ totalMachines: 99 }) })).toBe(
 			false,
 		);
 	});
