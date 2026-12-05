@@ -58,25 +58,29 @@ export function machineFailureRateExceeded(failures: number, turns: number) {
 	);
 }
 
-/** The canary runs every 30 minutes; silence this long means it stopped or was unconfigured. */
+/** The canary runs every 30 minutes; silence this long means it stopped. */
 export const CANARY_STALE_MS = 90 * 60_000;
-const CANARY_RECENT_MS = 24 * 3_600_000;
 
 /**
- * Why the canary monitor itself is not working, or null. Silent for a canary
- * that never ran (not set up yet) or stopped long ago (switched off on purpose).
+ * Why the canary monitor itself is not working, or null. Only a canary that is
+ * configured can be a problem: one that is not (never set up, or switched off
+ * on purpose by deleting its canary_config row and variables) is silent, and
+ * so is one configured but not run yet. Silence is measured from its last run,
+ * or from when it was configured again (`configuredSince`, when known) if that
+ * is later, so switching it back on does not alert about its old runs.
  */
 export function canaryWatchdogProblem(input: {
 	readonly configured: boolean;
 	readonly lastRunAt: Date | null;
+	readonly configuredSince?: Date | null;
 	readonly now: Date;
 }): string | null {
-	if (!input.lastRunAt) return null;
-	const silentMs = input.now.getTime() - input.lastRunAt.getTime();
-	if (!input.configured)
-		return silentMs < CANARY_RECENT_MS
-			? "The canary is not configured any more (its canary_config row or YTIMESY_CANARY_* variables are gone) but it ran within the last day: a reset, cleanup or migration may have removed it."
-			: null;
+	if (!input.configured || !input.lastRunAt) return null;
+	const from = Math.max(
+		input.lastRunAt.getTime(),
+		input.configuredSince?.getTime() ?? 0,
+	);
+	const silentMs = input.now.getTime() - from;
 	return silentMs > CANARY_STALE_MS
 		? `The canary has not run for 90 minutes (last run ${Math.round(silentMs / 60_000)} minutes ago).`
 		: null;
@@ -167,7 +171,8 @@ export function interruptionDigestText(
 			"",
 			`Machine start failures seen by users: ${machine.machineFailures} of ${machine.turns} turns (${machineFailureRatePer1000(machine.machineFailures, machine.turns).toFixed(2)} per 1,000; target under ${MACHINE_FAILURE_TARGET_PER_1000})${machineFailureRateExceeded(machine.machineFailures, machine.turns) ? " ABOVE target" : ""}.`,
 		);
-	if (canary)
+	// A canary that did not run (not configured, or switched off) says nothing.
+	if (canary && canary.runs > 0)
 		lines.push("", `Canary: ${canary.runs} runs, ${canary.failures} failed.`);
 	return lines.join("\n");
 }
