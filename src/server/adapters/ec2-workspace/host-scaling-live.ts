@@ -89,12 +89,20 @@ async function runningTurns() {
  * are left out: they hold no work worth keeping, and their read-only GitHub
  * token could never save, which would keep the host up forever.
  */
+/** Idle hours after which a chat that was never saved no longer holds a host up. */
+export const STALE_NEVER_SAVED_HOURS = 72;
+
 export const UNSAVED_EC2_CHATS_SQL = `/* hostScaling.unsaved */ select r.id, r.user_id, r.project_id, r.provider_ref
 		 from agent_session r
 		 where r.machine_provider='ec2' and r.provider_ref is not null and r.parent_session_id is null
 		   and r.user_id <> '${TEST_ACCOUNT_ID}' and r.user_id not like '${LOAD_USER_PREFIX}%'
 		   and (r.ec2_wip_saved_at is null or r.ec2_wip_saved_at <
 		     (select max(c.updated_at) from agent_session c where c.provider_ref=r.provider_ref))
+		   -- A save runs at the end of every EC2 turn: a chat with no save at all that has been idle for
+		   -- ${STALE_NEVER_SAVED_HOURS} hours predates saving (or its workspace is long gone) and holds no work
+		   -- to lose. Without this one such chat held every host up for hours (2026-12-05).
+		   and not (r.ec2_wip_saved_at is null
+		     and r.updated_at < now() - interval '${STALE_NEVER_SAVED_HOURS} hours')
 		 order by r.updated_at desc limit $1`;
 
 /**

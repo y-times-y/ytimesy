@@ -178,3 +178,12 @@ failed with `Workspace Git proxy transfer failed` (GitHub throttling). Each host
   avoids 1, refreshed and miss avoid 0) and running `totals` since the agent started.
 - Rollout: needs a new host bundle (`scripts/publish-workspace-host.ts`) and `git` on the host (added to `user-data.sh`;
   without it every create falls back, so older hosts are safe).
+
+## Stale never-saved chats (2026-12-05)
+
+A chat on EC2 with no work-in-progress save at all (`ec2_wip_saved_at` null) that has been idle for 72 hours does not
+hold a host up (`STALE_NEVER_SAVED_HOURS` in host-scaling-live.ts). A save runs at the end of every EC2 turn, so such a
+chat predates saving or its workspace is gone with its replaced host. One of the owner's Nov 30 trial chats kept the
+whole group up for hours after the 2026-12-05 tests because the proof that its workspace was gone needs every host to
+answer a health check, and a freshly booted host often does not. A chat saved once, however long ago, and every chat
+used within 72 hours still hold the host up until saved.
