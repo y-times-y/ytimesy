@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { OwnerAlert } from "#/domain/owner-alerts";
 import { hostScalingConfig } from "#/domain/workspace-host-scaling";
 import {
 	CHECKPOINTS_PER_PASS,
@@ -34,6 +35,7 @@ function harness(
 		claim?: boolean;
 		describe?: () => Promise<{ desired: number; inService: number } | null>;
 		checkpoint?: HostScalingDeps["checkpoint"];
+		alert?: HostScalingDeps["alert"];
 		burst?: Partial<
 			NonNullable<Awaited<ReturnType<NonNullable<HostScalingDeps["burst"]>>>>
 		> | null;
@@ -99,6 +101,7 @@ function harness(
 					: (unsaved[0] as UnsavedEc2Chat[]),
 		},
 		checkpoint,
+		alert: over.alert,
 		hosts: async () => ({
 			reachable: 1,
 			unreachable: over.unreachable ?? 0,
@@ -230,6 +233,62 @@ describe("scale to zero", () => {
 			expect(await h.pass()).toBe("held");
 			expect(h.setDesired).not.toHaveBeenCalled();
 		}
+	});
+
+	it("emails the owner once the host is blocked for two hours by a save that keeps failing, and still holds", async () => {
+		const alert = vi.fn(async (_alert: OwnerAlert) => {});
+		const h = harness({
+			lowSince: NOW - 3 * 60 * MIN,
+			unsaved: [[chat(1), chat(2), chat(3)]],
+			checkpoint: async (c) =>
+				c.id === "chat-1"
+					? "failed"
+					: c.id === "chat-2"
+						? "no-repository"
+						: "saved",
+			alert,
+		});
+		expect(await h.pass()).toBe("held");
+		expect(h.setDesired).not.toHaveBeenCalled();
+		expect(alert).toHaveBeenCalledTimes(1);
+		const sent = alert.mock.calls[0]?.[0] as OwnerAlert;
+		expect(sent).toMatchObject({
+			kind: "host-scale-down-blocked",
+			key: "2026-12-04",
+		});
+		expect(sent.text).toContain("2 chats");
+		// Counts only: no chat, user or project is named.
+		expect(sent.text + sent.subject).not.toMatch(/chat-\d/);
+	});
+
+	it("does not email before two hours, or when every save works", async () => {
+		const soon = vi.fn(async (_alert: OwnerAlert) => {});
+		await harness({
+			lowSince: NOW - 90 * MIN,
+			unsaved: [[chat(1)]],
+			checkpoint: async () => "failed",
+			alert: soon,
+		}).pass();
+		expect(soon).not.toHaveBeenCalled();
+		const fine = vi.fn(async (_alert: OwnerAlert) => {});
+		await harness({
+			lowSince: NOW - 5 * 60 * MIN,
+			unsaved: [[chat(1)]],
+			alert: fine,
+		}).pass();
+		expect(fine).not.toHaveBeenCalled();
+	});
+
+	it("an alert that throws never fails the pass", async () => {
+		const h = harness({
+			lowSince: NOW - 5 * 60 * MIN,
+			unsaved: [[chat(1)]],
+			checkpoint: async () => "failed",
+			alert: async () => {
+				throw new Error("email down");
+			},
+		});
+		expect(await h.pass()).toBe("held");
 	});
 
 	it("saves a bounded number per pass and says there are more", async () => {
