@@ -1,3 +1,4 @@
+import { requestMemo } from "./request-memo";
 import { randomUUID } from "node:crypto";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import { xaiSubscriptionEnabled } from "#/domain/xai-subscription";
@@ -24,12 +25,16 @@ function publicRow<T extends PublicModelConnection>(
 export async function listModelConnections(
 	userId: string,
 ): Promise<PublicModelConnection[]> {
-	return (
-		await database().query<PublicModelConnection>(
-			`select ${PUBLIC_COLUMNS} from model_connection where user_id=$1${visibleKinds()} order by created_at,id`,
-			[userId],
-		)
-	).rows.map(publicRow);
+	return requestMemo(
+		`model-connections:${userId}:${visibleKinds()}`,
+		async () =>
+			(
+				await database().query<PublicModelConnection>(
+					`select ${PUBLIC_COLUMNS} from model_connection where user_id=$1${visibleKinds()} order by created_at,id`,
+					[userId],
+				)
+			).rows.map(publicRow),
+	);
 }
 
 export async function loadModelConnection(

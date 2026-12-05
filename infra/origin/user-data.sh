@@ -201,6 +201,9 @@ EnvironmentFile=-/run/ytimesy-origin-build.env
 Environment=HOST=127.0.0.1
 Environment=PORT=__WEB_PORT__
 Environment=NODE_OPTIONS=--max-old-space-size=1536
+# YTIMESY_WEB_PROCESSES (from the environment file above; unset = 1) makes this one
+# unit a Node cluster: a primary plus that many workers sharing the port. NODE_OPTIONS
+# applies to each worker. systemd sends SIGTERM to the whole group; the workers drain.
 ExecStart=/usr/local/bin/node /opt/ytimesy/current/output/server/index.mjs
 KillSignal=SIGTERM
 TimeoutStopSec=30

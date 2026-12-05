@@ -129,6 +129,31 @@ describe("turn box model proxy", () => {
 		expect(TURN_BOX_MODEL_ORIGINS.size).toBe(4);
 	});
 
+	it("reaches one extra origin only when the authorization carries exactly that permitted origin", async () => {
+		const fake = "https://fake.example.workers.dev";
+		const allowed = await setup(
+			ok({
+				provider: "anthropic",
+				baseUrl: `${fake}/v1`,
+				permittedOrigin: fake,
+			}),
+		);
+		expect((await allowed.run()).status).not.toBe(403);
+		expect(allowed.upstream).toHaveBeenCalled();
+		// The same host without the permission, or with a different permitted origin, is refused.
+		for (const over of [
+			{ baseUrl: `${fake}/v1` },
+			{ baseUrl: `${fake}/v1`, permittedOrigin: "https://other.example" },
+			{ baseUrl: "https://evil.example/v1", permittedOrigin: fake },
+		]) {
+			const { run, upstream } = await setup(
+				ok({ provider: "anthropic", ...over }),
+			);
+			expect((await run()).status).toBe(403);
+			expect(upstream).not.toHaveBeenCalled();
+		}
+	});
+
 	it("refuses non-API-key connections and refused authorizations", async () => {
 		for (const kind of ["subscription", "codex", "claude"]) {
 			const { run, upstream } = await setup(ok({ connectionKind: kind }));
@@ -356,5 +381,71 @@ describe("turn box model proxy, subscription routes", () => {
 		);
 		expect(other.status).toBe(502);
 		expect(other.headers.get(SUBSCRIPTION_ERROR_HEADER)).toBeNull();
+	});
+});
+
+describe("turn box model proxy: an upstream error says what answered", () => {
+	it("logs the status, the server and a short body head of an upstream 4xx or 5xx, never a key", async () => {
+		const keys = await generateTurnBoxKeyPair();
+		const grant = await issueTurnBoxGrant(keys.privateKey, scope);
+		const logged: { message: string; detail: Record<string, unknown> }[] = [];
+		const upstream = vi.fn(
+			async () =>
+				new Response("error code: 1010 sk-real-key", {
+					status: 403,
+					headers: { server: "cloudflare", "cf-ray": "abc123-IAD" },
+				}),
+		);
+		const response = await proxyTurnBoxModel(
+			new Request("https://edge.test/box/v1/model/chat/completions", {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${grant}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ model: "m" }),
+			}),
+			{
+				publicKey: keys.publicKey,
+				authorize: async () => ok(),
+				upstream: upstream as unknown as typeof fetch,
+				log: (message, detail) => logged.push({ message, detail }),
+			},
+		);
+		expect(response.status).toBe(403);
+		// The box still gets the full upstream body.
+		expect(await response.text()).toContain("error code: 1010");
+		const entry = logged.find((row) => row.message.includes("upstream error"));
+		expect(entry?.detail).toMatchObject({
+			status: 403,
+			server: "cloudflare",
+			cfRay: "abc123-IAD",
+		});
+		expect(String(entry?.detail.bodyHead)).toContain("error code: 1010");
+		expect(JSON.stringify(entry)).not.toContain("sk-real-key");
+	});
+
+	it("logs nothing extra for a successful upstream", async () => {
+		const keys = await generateTurnBoxKeyPair();
+		const grant = await issueTurnBoxGrant(keys.privateKey, scope);
+		const logged: string[] = [];
+		await proxyTurnBoxModel(
+			new Request("https://edge.test/box/v1/model/chat/completions", {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${grant}`,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ model: "m" }),
+			}),
+			{
+				publicKey: keys.publicKey,
+				authorize: async () => ok(),
+				upstream: (async () =>
+					new Response("{}", { status: 200 })) as unknown as typeof fetch,
+				log: (message) => logged.push(message),
+			},
+		);
+		expect(logged).toEqual([]);
 	});
 });

@@ -11,6 +11,7 @@ import {
 	workspaceCopyCapacityRetryDelaysMs,
 } from "#/domain/agent-session";
 import type { AgentTaskAccess, AgentTaskPlacement } from "#/domain/agent-task";
+import { isEc2TemplateRef } from "#/domain/ec2-template";
 import { failureMessage, workspaceLooksGone } from "#/domain/failure-message";
 import { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import { listedModelPreferenceFromSessions } from "#/domain/listed-model";
@@ -856,7 +857,30 @@ export async function deleteAgentSessionMachine(
 		});
 }
 
-export async function executeSessionMachinePlan(input: {
+export async function executeSessionMachinePlan(
+	input: Parameters<typeof runSessionMachinePlan>[0],
+): ReturnType<typeof runSessionMachinePlan> {
+	// A project built only on EC2 records an EC2 template ref (and an EC2 build
+	// workspace as its provider ref). Neither exists on Freestyle: such a chat
+	// starts as a project with no template does, a fresh machine that clones
+	// and installs in the background (sessionMachinePlan "boot-fresh").
+	if (isEc2TemplateRef(input.templateSnapshotId)) {
+		if (!input.sessionProviderRef)
+			console.info(
+				"The project's template is on EC2 only; this Freestyle chat boots a fresh machine.",
+				{ session: input.sessionId },
+			);
+		return runSessionMachinePlan({
+			...input,
+			templateSnapshotId: null,
+			templateProviderRef: null,
+			rebuildMissingTemplate: undefined,
+		});
+	}
+	return runSessionMachinePlan(input);
+}
+
+async function runSessionMachinePlan(input: {
 	readonly machines: Pick<
 		WorkspaceMachines,
 		| "snapshotEnvironment"

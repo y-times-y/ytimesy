@@ -25,6 +25,16 @@ const stagger = Number(flag("--stagger", "300"));
 const waitMs = Number(flag("--wait", "180000"));
 /** ms per keystroke; 0 pastes the whole prompt at once (no pre-warm lead time). */
 const typeDelay = Number(flag("--type-delay", "70"));
+/** --no-send: each user only loads the signed-in app (and reloads it) like someone browsing; no chat is sent. */
+const noSend = process.argv.includes("--no-send");
+const browseLoads = Number(flag("--browse-loads", "4"));
+const browseGap = Number(flag("--browse-gap", "15000"));
+/** --trace-requests: with --no-send, print which requests each load makes (path with ids collapsed), to find repeated calls. */
+const traceRequests = process.argv.includes("--trace-requests");
+/** --followups N: after the first reply, send N more messages in the same chat and time each reply. */
+const followups = Number(flag("--followups", "0"));
+/** How often the page text is read while waiting for a reply (the reply time is accurate to this). */
+const pollMs = Number(flag("--poll-ms", "1000"));
 /** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
 const modelPick = flag("--model", "");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
@@ -33,18 +43,34 @@ if (!token) {
 	process.exit(2);
 }
 
-const minted = await fetch(new URL("/api/internal/test-session", mintBase), {
-	method: "POST",
-	headers: {
-		authorization: `Bearer ${token}`,
-		"content-type": "application/json",
-	},
-	body: JSON.stringify({ action: "mint", caller: "load-live" }),
-});
-if (!minted.ok) throw new Error(`mint refused (${minted.status})`);
-const session = (await minted.json()) as {
-	cookie: { name: string; value: string };
+/**
+ * --users: each chat is its own synthetic load user (ytimesy-load-NNN, made by the
+ * seed-load-users action), so many users load the app, not one user many times.
+ * Without it every chat is the one test account, as before.
+ */
+const perUser = process.argv.includes("--users");
+const mint = async (body: Record<string, unknown>) => {
+	const minted = await fetch(new URL("/api/internal/test-session", mintBase), {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify(body),
+	});
+	if (!minted.ok) throw new Error(`mint refused (${minted.status})`);
+	return minted.json();
 };
+type SessionCookie = { cookie: { name: string; value: string } };
+const sessions: SessionCookie[] = perUser
+	? ((await mint({
+			action: "mint-load-sessions",
+			caller: "load-live",
+			count: chats,
+		})) as SessionCookie[])
+	: [(await mint({ action: "mint", caller: "load-live" })) as SessionCookie];
+const sessionFor = (chat: number) =>
+	sessions[perUser ? chat - 1 : 0] as SessionCookie;
 
 const { chromium } = await import("playwright-core");
 const browser = await chromium.launch({
@@ -63,8 +89,89 @@ type Result = {
 	replyMs: number | null;
 	/** From the first key typed (typing time included). */
 	fromFirstKeyMs?: number;
+	enterAt?: string;
+	seenAt?: string;
+	/** --followups: the reply time of each follow-up message in the same chat. */
+	followUpMs?: (number | null)[];
 	note?: string;
+	/** --no-send: milliseconds from navigation to the composer being visible, per load (null: it did not appear). */
+	loadsMs?: (number | null)[];
 };
+
+async function browse(
+	page: import("playwright-core").Page,
+	chat: number,
+): Promise<Result> {
+	const loadsMs: (number | null)[] = [];
+	const seen = new Map<string, number>();
+	if (traceRequests)
+		page.on("request", (request) => {
+			const url = new URL(request.url());
+			if (url.origin !== new URL(base).origin) return;
+			const key = `${request.method()} ${url.pathname.replace(/[0-9a-f]{16,}/g, "<id>")}`;
+			seen.set(key, (seen.get(key) ?? 0) + 1);
+		});
+	const staticCache = new Map<string, number>();
+	if (traceRequests)
+		page.on("response", (response) => {
+			const url = new URL(response.url());
+			if (url.origin !== new URL(base).origin) return;
+			if (!/\.(js|css|woff2?|png|svg|ico|webp)$/.test(url.pathname)) return;
+			const headers = response.headers();
+			const key = `${response.status()} cf=${headers["cf-cache-status"] ?? "none"} cache-control=${(headers["cache-control"] ?? "none").slice(0, 40)}`;
+			staticCache.set(key, (staticCache.get(key) ?? 0) + 1);
+		});
+	for (let load = 0; load < browseLoads; load++) {
+		if (load > 0) await page.waitForTimeout(browseGap);
+		if (traceRequests) {
+			seen.clear();
+			staticCache.clear();
+		}
+		const started = Date.now();
+		try {
+			await page.goto(base, { timeout: 60_000 });
+			if (load === 0) {
+				// A first visit (every load user) asks for a privacy choice and cookie consent.
+				await page
+					.getByRole("button", { name: "Continue" })
+					.click({ timeout: 3000 })
+					.catch(() => {});
+				await page
+					.getByRole("button", { name: "Reject all" })
+					.click({ timeout: 1500 })
+					.catch(() => {});
+			}
+			await page
+				.getByLabel("Task description")
+				.first()
+				.waitFor({ state: "visible", timeout: 60_000 });
+			loadsMs.push(Date.now() - started);
+			if (traceRequests) {
+				await page.waitForTimeout(1500);
+				const rows = [...seen].sort((a, b) => b[1] - a[1]);
+				console.log(
+					`load ${load + 1}: ${rows.reduce((sum, [, n]) => sum + n, 0)} requests to the app: ${rows
+						.filter(([key]) => !/\.(js|css|woff2?|png|svg|ico)$/.test(key))
+						.slice(0, 14)
+						.map(([key, n]) => `${n}x ${key}`)
+						.join(" | ")}`,
+				);
+				console.log(
+					`  static files this load: ${[...staticCache].map(([key, n]) => `${n}x ${key}`).join(" | ") || "none seen"}`,
+				);
+			}
+		} catch {
+			loadsMs.push(null);
+		}
+	}
+	const good = loadsMs.filter((ms): ms is number => ms !== null);
+	return {
+		chat,
+		ok: good.length === loadsMs.length,
+		replyMs: good.length ? Math.max(...good) : null,
+		loadsMs,
+	};
+}
 
 async function one(chat: number): Promise<Result> {
 	const word = `ping${chat}x${Math.random().toString(36).slice(2, 6)}`;
@@ -75,8 +182,8 @@ async function one(chat: number): Promise<Result> {
 		const url = new URL(base);
 		await context.addCookies([
 			{
-				name: session.cookie.name,
-				value: session.cookie.value,
+				name: sessionFor(chat).cookie.name,
+				value: sessionFor(chat).cookie.value,
 				domain: url.hostname,
 				path: "/",
 				httpOnly: true,
@@ -85,9 +192,23 @@ async function one(chat: number): Promise<Result> {
 			},
 		]);
 		const page = await context.newPage();
+		if (noSend) return await browse(page, chat);
 		await page.goto(base);
 		await page.waitForTimeout(4000);
-		await page.keyboard.press("Meta+Shift+O");
+		// A first visit (every load user) asks for a privacy choice and cookie consent.
+		await page
+			.getByRole("button", { name: "Continue" })
+			.click({ timeout: 3000 })
+			.catch(() => {});
+		await page
+			.getByRole("button", { name: "Reject all" })
+			.click({ timeout: 1500 })
+			.catch(() => {});
+		await page.waitForTimeout(500);
+		// The new-chat shortcut is Cmd on a Mac and Ctrl elsewhere.
+		await page.keyboard.press(
+			process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O",
+		);
 		await page.waitForTimeout(2500);
 		if (modelPick) {
 			const [rail, ...rest] = modelPick.split(":");
@@ -118,17 +239,67 @@ async function one(chat: number): Promise<Result> {
 		await page.keyboard.press("Enter");
 		const deadline = t0 + waitMs;
 		while (Date.now() < deadline) {
-			await page.waitForTimeout(1000);
+			await page.waitForTimeout(pollMs);
 			const text = await page.locator("body").innerText();
 			const sent = text.indexOf(`exactly the word ${word}`);
 			// Only the assistant's reply is the word alone on a line (the title and the prompt are sentences).
-			if (text.split("\n").some((line) => line.trim() === word))
-				return {
+			if (text.split("\n").some((line) => line.trim() === word)) {
+				const first = {
 					chat,
 					ok: true,
 					replyMs: Date.now() - t0,
 					fromFirstKeyMs: Date.now() - typingStart,
+					// Wall-clock stamps, to line a chat up with database and log timestamps.
+					enterAt: new Date(t0).toISOString(),
+					seenAt: new Date().toISOString(),
 				};
+				if (followups <= 0) return first;
+				const followUpMs: (number | null)[] = [];
+				for (let k = 1; k <= followups; k++) {
+					await page.waitForTimeout(2500);
+					const next = `${word}f${k}`;
+					const box = page.getByLabel("Task description").first();
+					await box.click();
+					await box.pressSequentially(
+						`Reply with exactly the word ${next} and nothing else.`,
+						{ delay: 0 },
+					);
+					const sentAt = Date.now();
+					await page.keyboard.press("Enter");
+					let seen: number | null = null;
+					while (Date.now() < sentAt + waitMs) {
+						await page.waitForTimeout(pollMs);
+						const body = await page.locator("body").innerText();
+						if (body.split("\n").some((line) => line.trim() === next)) {
+							seen = Date.now() - sentAt;
+							break;
+						}
+					}
+					followUpMs.push(seen);
+					if (seen === null) {
+						const labels = await page
+							.locator('textarea, [contenteditable="true"], [role="textbox"]')
+							.evaluateAll((els) =>
+								els.map((e) => e.getAttribute("aria-label") ?? e.tagName),
+							)
+							.catch(() => []);
+						const tail = (
+							await page
+								.locator("body")
+								.innerText()
+								.catch(() => "")
+						)
+							.replace(/\s+/g, " ")
+							.slice(-260);
+						return {
+							...first,
+							followUpMs,
+							note: `follow-up ${k} got no reply; composers: ${JSON.stringify(labels)}; page tail: ${tail}`,
+						};
+					}
+				}
+				return { ...first, followUpMs };
+			}
 			// Only after this chat's own prompt is on the page: before that, the sidebar's
 			// older failed chats would count as this chat's failure.
 			if (
@@ -175,6 +346,35 @@ const results = await Promise.all(
 );
 const ended = new Date();
 await browser.close();
+if (noSend) {
+	const all = results.flatMap((r) => r.loadsMs ?? []);
+	const good = all
+		.filter((ms): ms is number => ms !== null)
+		.sort((a, b) => a - b);
+	const at = (q: number) =>
+		good.length
+			? (good[
+					Math.min(good.length - 1, Math.floor(q * good.length))
+				] as number) / 1000
+			: null;
+	console.log(
+		JSON.stringify({
+			mode: "page loads only",
+			window: { start: started.toISOString(), end: ended.toISOString() },
+			users: chats,
+			loads: all.length,
+			failedLoads: all.length - good.length,
+			usersWithAFailedLoad: results.filter((r) => !r.ok).length,
+			loadSeconds: {
+				p50: at(0.5),
+				p90: at(0.9),
+				p99: at(0.99),
+				max: good.length ? (good[good.length - 1] as number) / 1000 : null,
+			},
+		}),
+	);
+	process.exit(all.length === good.length ? 0 : 1);
+}
 const times = results
 	.filter((r) => r.ok)
 	.map((r) => r.replyMs as number)

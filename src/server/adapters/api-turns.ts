@@ -1091,12 +1091,52 @@ export function apiTurnLeaseFreshSql(alias?: string) {
  * the renewal fails and the turn settles as a clean stop. Returns the row
  * with whether the chat's peer inbox holds anything (and a sent message).
  */
+const INBOX_FLAGS = `exists(select 1 from agent_peer_inbox q where q.recipient_id=api_turn.session_id and not q.accepted) as inbox_pending,
+		 exists(select 1 from agent_peer_inbox q where q.recipient_id=api_turn.session_id and not q.accepted and q.queued_send->>'released'='true') as sent_pending`;
 const RENEW_TURN_LEASE_SQL = `with expired as (update api_turn t set cancel_requested=true where t.id=$1 and t.lease_id=$2 and t.state='running'
 		 and not t.cancel_requested and ${turnPastDeadlineSql("t")} returning t.id)
 		 update api_turn set heartbeat_at=now() where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 		 and ${apiTurnLeaseFreshSql()} and not exists(select 1 from expired)
-		 returning id,session_id,exists(select 1 from agent_peer_inbox q where q.recipient_id=api_turn.session_id and not q.accepted) as inbox_pending,
-		 exists(select 1 from agent_peer_inbox q where q.recipient_id=api_turn.session_id and not q.accepted and q.queued_send->>'released'='true') as sent_pending`;
+		 returning id,session_id,${INBOX_FLAGS}`;
+
+/**
+ * The renewal's read-only form: the same checks (this lease, running, not
+ * cancelled, fresh, not past its deadline) and the same inbox flags, with no
+ * write. The heartbeat runs every second so a Stop, the deadline and a sent
+ * queued message are noticed within a second; the write that keeps the lease
+ * alive is needed only every LEASE_WRITE_EVERY_MS (the lease holds 45 s).
+ */
+const CHECK_TURN_LEASE_SQL = `select id,session_id,${INBOX_FLAGS} from api_turn
+		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
+		 and ${apiTurnLeaseFreshSql()} and not ${turnPastDeadlineSql("api_turn")}`;
+
+/**
+ * How long a turn's lease may go without a write: a ninth of the 45 s window,
+ * so several consecutive failed writes still leave the lease alive, and the
+ * heartbeat's own failure grace (20 s) stops the turn before the lease lapses.
+ * A failed or refused write is not recorded, so the next tick writes again.
+ */
+export const LEASE_WRITE_EVERY_MS = 5_000;
+const leaseWrites = new Map<string, number>();
+const leaseKey = (turn: { id: string; lease_id?: string | null }) =>
+	`${turn.id}:${turn.lease_id}`;
+/** A write that set the turn's heartbeat_at (the renewal, a progress write or a checkpoint) counts as a renewal. */
+function noteLeaseWrite(
+	turn: { id: string; lease_id?: string | null },
+	at: number,
+) {
+	leaseWrites.set(leaseKey(turn), at);
+	if (leaseWrites.size > 2_000)
+		for (const [key, seen] of leaseWrites)
+			if (at - seen > 60_000) leaseWrites.delete(key);
+}
+/** The turn is settled or its lease gone: the next renewal (if any) writes. */
+export function forgetLeaseWrite(turn: {
+	id: string;
+	lease_id?: string | null;
+}) {
+	leaseWrites.delete(leaseKey(turn));
+}
 type RenewedTurnLease = {
 	session_id: string;
 	inbox_pending: boolean;
@@ -1142,11 +1182,31 @@ export async function renewApiTurn(turn: ApiTurn): Promise<boolean> {
 		Effect.tryPromise({
 			try: async () => {
 				const startedAt = Date.now();
+				const lastWrite = leaseWrites.get(leaseKey(turn));
 				// The inbox flag rides the heartbeat so steps can skip reading an empty inbox.
-				const renewed = await database().query<RenewedTurnLease>(
-					RENEW_TURN_LEASE_SQL,
-					[turn.id, turn.lease_id],
-				);
+				let renewed: { rows?: RenewedTurnLease[]; rowCount?: number | null } = {
+					rows: [],
+					rowCount: 0,
+				};
+				if (
+					lastWrite !== undefined &&
+					startedAt - lastWrite < LEASE_WRITE_EVERY_MS
+				)
+					renewed = await database().query<RenewedTurnLease>(
+						CHECK_TURN_LEASE_SQL,
+						[turn.id, turn.lease_id],
+					);
+				// No row from the read: the write form decides (it also cancels a
+				// turn past its deadline), so a refusal is exactly as before.
+				if (!renewed.rows?.length && !renewed.rowCount) {
+					renewed = await database().query<RenewedTurnLease>(
+						RENEW_TURN_LEASE_SQL,
+						[turn.id, turn.lease_id],
+					);
+					if (renewed.rowCount || renewed.rows?.length)
+						noteLeaseWrite(turn, startedAt);
+					else forgetLeaseWrite(turn);
+				}
 				const row = renewed.rows?.[0];
 				if (row && turn.session_id)
 					observePeerInbox(
@@ -1173,7 +1233,7 @@ export async function renewApiTurn(turn: ApiTurn): Promise<boolean> {
 		),
 	);
 	if (result._tag === "Failure") throw result.failure;
-	return Boolean(result.success.rowCount);
+	return Boolean(result.success.rowCount || result.success.rows?.length);
 }
 
 /**
@@ -1224,10 +1284,11 @@ export async function checkpointApiTurn(
 	// $5 is the failover and the items' first id is $6 (rows path only), so the count is next.
 	const hintParam = `$${6 + write.extra.length}`;
 	const sql = messagesSql(plan, "$3", hintParam);
-	const savedTurn = `update api_turn set ${sql.set},base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now()
+	const savedTurn = `update api_turn set ${sql.set},base_turn_id=null,base_version=null,base_count=null,items=${write.apiTurn},failover=coalesce($5::jsonb,failover),updated_at=now(),heartbeat_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 		 ${sql.guard}
 		 and ${apiTurnLeaseFreshSql()} returning id,session_id,updated_at`;
+	const wroteAt = Date.now();
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
 			from !== null
@@ -1252,6 +1313,7 @@ export async function checkpointApiTurn(
 		),
 	);
 	if (result.rows[0]) {
+		noteLeaseWrite(turn, wroteAt);
 		if (plan.known) savedMessages.set(turn, plan.known);
 		else savedMessages.delete(turn);
 	}
@@ -1364,9 +1426,12 @@ export async function publishApiTurnProgress(
 	// The turn's own items replace the chat's rows from its first item on; the
 	// chat's big items array is not rewritten (it was 98% of the database's WAL).
 	const from = rowsFrom(write);
-	const savedTurn = `update api_turn set items=${write.apiTurn},updated_at=now()
+	// The write also renews the lease (same fenced row, same statement): the
+	// heartbeat then needs no write of its own while progress is flowing.
+	const savedTurn = `update api_turn set items=${write.apiTurn},updated_at=now(),heartbeat_at=now()
 	 where id=$1 and lease_id=$2 and state='running' and not cancel_requested
 	 and ${apiTurnLeaseFreshSql()} returning session_id,updated_at`;
+	const wroteAt = Date.now();
 	const result = await retryDroppedConnection(() =>
 		database().query<{ version: string; previous: string; items_rev: string }>(
 			from !== null
@@ -1381,6 +1446,7 @@ export async function publishApiTurnProgress(
 		),
 	);
 	if (result.rows[0]) {
+		noteLeaseWrite(turn, wroteAt);
 		rebaseAfterWrite(turn, items, write);
 		mirrorTurnHistory(
 			turn.id,
@@ -1482,6 +1548,7 @@ export async function finalizeApiTurn(
 		else savedMessages.delete(turn);
 	}
 	captureSettledTurns(result.rows);
+	forgetLeaseWrite(turn);
 	const settledRow = result.rows[0];
 	if (settledRow) {
 		// The chat's copy follows the last write too: the next turn continues

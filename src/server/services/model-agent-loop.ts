@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+	type HttpErrorDetail,
+	httpErrorDetail,
+} from "#/domain/http-error-detail";
 import type { AssistantModelMessage, LanguageModelUsage } from "ai";
 import {
 	asSchema,
@@ -1295,7 +1299,13 @@ async function executeModelSteps(
 					error instanceof InitialAgentReadFailure
 						? "Agent preparation failed"
 						: "Model provider failed",
-					apiModelFailureClassification(error),
+					{
+						...apiModelFailureClassification(error),
+						// Where the request went and what answered, without a query or a key.
+						...(error instanceof InitialAgentReadFailure
+							? {}
+							: modelFailureDetail(error)),
+					},
 				);
 			},
 			abortSignal: runSignal,
@@ -1661,4 +1671,13 @@ async function executeModelSteps(
 		cancelled.abort();
 		await backgroundCompaction.settle();
 	}
+}
+
+/** The HTTP detail of a provider error, or of the error it wraps. */
+function modelFailureDetail(error: unknown): HttpErrorDetail {
+	const own = httpErrorDetail(error);
+	if (Object.keys(own).length) return own;
+	const wrapped =
+		(error as { cause?: unknown; lastError?: unknown } | null) ?? {};
+	return httpErrorDetail(wrapped.lastError ?? wrapped.cause);
 }

@@ -226,3 +226,81 @@ it("stops reading while the tab is hidden and reads at once when it is visible a
 	});
 	socket.drop();
 });
+
+it("reads at once when told its user changed, not at its next poll; ignores that while hidden; lets go of the wake when it ends", async () => {
+	const socket = fakeSocket();
+	const source = hub();
+	let wake: (() => void) | undefined;
+	const unsubscribe = vi.fn();
+	runHubViewer(
+		socket as unknown as ClientSocket,
+		source.reads,
+		"build-1",
+		undefined,
+		undefined,
+		undefined,
+		(onWake) => {
+			wake = onWake;
+			return unsubscribe;
+		},
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	source.seq = 4;
+	source.changed = { a: { turnStatus: "completed" } };
+	wake?.();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(parseHubStateMessage(socket.sent.at(-1) ?? "")).toMatchObject({
+		chats: { a: { turnStatus: "completed" } },
+	});
+	// Hidden tabs read nothing until visible again.
+	socket.receive("hidden");
+	const before = source.reads.seq.mock.calls.length;
+	source.seq = 5;
+	wake?.();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(source.reads.seq.mock.calls.length).toBe(before);
+	socket.drop();
+	expect(unsubscribe).toHaveBeenCalled();
+});
+
+it("reads again right after a read in flight when woken during it, so a change pushed meanwhile is not left to the next poll", async () => {
+	const socket = fakeSocket();
+	const source = hub();
+	let wake: (() => void) | undefined;
+	let release: (() => void) | undefined;
+	let slow = false;
+	const slowReads = {
+		seq: vi.fn(async () => {
+			if (slow) await new Promise<void>((resolve) => (release = resolve));
+			return source.seq;
+		}),
+		read: source.reads.read,
+	};
+	runHubViewer(
+		socket as unknown as ClientSocket,
+		slowReads,
+		"build-1",
+		undefined,
+		undefined,
+		undefined,
+		(onWake) => {
+			wake = onWake;
+			return () => {};
+		},
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	slow = true;
+	wake?.();
+	await vi.advanceTimersByTimeAsync(0);
+	// A change lands while that read is in flight, and a second wake comes.
+	source.seq = 9;
+	source.changed = { a: { turnStatus: "completed" } };
+	wake?.();
+	slow = false;
+	release?.();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(parseHubStateMessage(socket.sent.at(-1) ?? "")).toMatchObject({
+		chats: { a: { turnStatus: "completed" } },
+	});
+	socket.drop();
+});

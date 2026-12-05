@@ -84,6 +84,8 @@ export type Ec2WorkspaceHealth = {
 	readonly capacity: number;
 	readonly freeSlots: number;
 	readonly runtime: "runsc" | "runc";
+	/** Template images this host holds (a chat can start from one: workspace-host v1.2). */
+	readonly templates?: readonly string[];
 };
 
 export type Ec2WorkspaceCheckout = {
@@ -100,6 +102,8 @@ export type Ec2WorkspaceCreate = {
 	readonly memoryMiB: number;
 	readonly diskMiB: number;
 	readonly image?: string;
+	/** Start from this template (a host that holds it is preferred); without one, from the base image. */
+	readonly template?: string;
 	readonly checkout?: Ec2WorkspaceCheckout;
 };
 
@@ -167,12 +171,15 @@ export function roomiestHost(
 		readonly host: string;
 		readonly health: Ec2WorkspaceHealth | null;
 	}[],
+	/** Only a host that holds this template counts. */
+	template?: string,
 ) {
 	let best: { host: string; freeSlots: number } | null = null;
 	for (const { host, health: seen } of health)
 		if (
 			seen?.ok &&
 			seen.freeSlots > 0 &&
+			(template === undefined || seen.templates?.includes(template)) &&
 			seen.freeSlots > (best?.freeSlots ?? 0)
 		)
 			best = { host, freeSlots: seen.freeSlots };
@@ -214,6 +221,13 @@ export type Ec2WorkspaceMachines = WorkspaceMachines &
 		readonly createWorkspace: (
 			request: Ec2WorkspaceCreate,
 		) => Promise<WorkspaceId>;
+		/** A command with environment values the host hands the process on stdin (never in argv). */
+		readonly execWithEnv: (
+			id: WorkspaceId,
+			command: string,
+			timeoutMs: number | undefined,
+			env: Record<string, string>,
+		) => Promise<CommandOutput>;
 		readonly describe: (id: string) => Promise<{
 			id: string;
 			state: "running" | "paused" | "missing";
@@ -227,7 +241,23 @@ export type Ec2WorkspaceMachines = WorkspaceMachines &
 		readonly health: () => Promise<
 			{ host: string; health: Ec2WorkspaceHealth | null }[]
 		>;
+		/** Keeps the workspace as a template image on its own host (replacing one of that name). */
+		readonly snapshotTemplate: (
+			id: WorkspaceId,
+			name: string,
+		) => Promise<{ name: string; host: string }>;
+		/** Removes a template from every host that has it; the hosts it was removed from. */
+		readonly removeTemplate: (name: string) => Promise<{ removedOn: string[] }>;
 	};
+
+/** What a command that ran out of time on an EC2 host tells its reader. */
+function timedOutNote(limitMs: number, requestedMs: number | undefined) {
+	const seconds = Math.round(limitMs / 1000);
+	const capped = (requestedMs ?? 0) >= MAX_EXEC_MS;
+	return capped
+		? `[The command was stopped after ${seconds} s: an EC2 workspace ends any one command at ${MAX_EXEC_MS / 1000} s and cannot resume it. Split it into shorter commands, or start it in the background (nohup ... &) and poll its log.]`
+		: `[The command was stopped after ${seconds} s, its time limit. Run it again with a longer limit, or start it in the background and poll its log.]`;
+}
 
 export function createEc2WorkspaceMachines(
 	config: Ec2WorkspaceHostConfig,
@@ -340,15 +370,19 @@ export function createEc2WorkspaceMachines(
 		return health.hosts;
 	}
 
-	async function hostForNewWorkspace() {
-		const host = roomiestHost(await hostHealth());
+	async function hostForNewWorkspace(template?: string) {
+		const seen = await hostHealth();
+		// A host holding the template starts from it; with none (not built yet, or its holders full) any host builds from the base image.
+		const holder = template ? roomiestHost(seen, template) : null;
+		if (holder) return { host: holder, fromTemplate: true };
+		const host = roomiestHost(seen);
 		if (!host)
 			throw new Ec2WorkspaceHostError(
 				"create",
 				503,
 				"No EC2 workspace host has a free slot.",
 			);
-		return host;
+		return { host, fromTemplate: false };
 	}
 
 	/** The host holding this id, asking every host when it is not known yet; null when none has it. */
@@ -412,16 +446,27 @@ export function createEc2WorkspaceMachines(
 
 	async function createWorkspace(request: Ec2WorkspaceCreate) {
 		const id = workspaceIdOf(request.id);
+		const { template, ...rest } = request;
 		// Idempotent on the host: a retry of a create lands where the first did.
-		const host = (await locate(id)) ?? (await hostForNewWorkspace());
+		const known = await locate(id);
+		const placed = known
+			? { host: known, fromTemplate: false }
+			: await hostForNewWorkspace(template);
 		await call(
-			host,
+			placed.host,
 			"create",
 			"POST",
 			"/v1/workspaces",
-			{ ...request, id },
+			{
+				...rest,
+				id,
+				...(placed.fromTemplate && template
+					? { image: `ytimesy-template:${template}` }
+					: {}),
+			},
 			BUILD_CALL_MS,
 		);
+		const host = placed.host;
 		hostOf.set(id, host);
 		health = undefined;
 		return WorkspaceId(id);
@@ -578,36 +623,84 @@ export function createEc2WorkspaceMachines(
 		};
 	};
 
+	async function execIn(
+		workspaceId: WorkspaceId,
+		command: string,
+		timeoutMs?: number,
+		env?: Record<string, string>,
+	): Promise<CommandOutput> {
+		const limit = Math.min(timeoutMs ?? DEFAULT_CALL_MS, MAX_EXEC_MS);
+		const output = await onHost<{
+			stdout: string;
+			stderr: string;
+			exitCode: number | null;
+			timedOut: boolean;
+			truncated?: boolean;
+		}>(
+			workspaceId,
+			"exec",
+			"POST",
+			"/exec",
+			{ command, timeoutMs: limit, ...(env ? { env } : {}) },
+			limit + 30_000,
+		);
+		const notes = [
+			output.truncated ? "[output truncated at 8 MiB per stream]" : null,
+			output.timedOut ? timedOutNote(limit, timeoutMs) : null,
+		].filter(Boolean);
+		return {
+			exitCode: output.exitCode ?? (output.timedOut ? TIMED_OUT_EXIT : 1),
+			stdout: output.stdout,
+			stderr: notes.length
+				? `${output.stderr}\n${notes.join("\n")}`
+				: output.stderr,
+		};
+	}
+
 	return {
 		createWorkspace,
 		describe: (id) => onHost(id, "describe", "GET", ""),
 		checkpoint: (id, request) =>
 			onHost(id, "checkpoint", "POST", "/checkpoint", request, BUILD_CALL_MS),
 		health: hostHealth,
-		exec: async (workspaceId, command, timeoutMs): Promise<CommandOutput> => {
-			const limit = Math.min(timeoutMs ?? DEFAULT_CALL_MS, MAX_EXEC_MS);
-			const output = await onHost<{
-				stdout: string;
-				stderr: string;
-				exitCode: number | null;
-				timedOut: boolean;
-				truncated?: boolean;
-			}>(
-				workspaceId,
-				"exec",
+		snapshotTemplate: async (id, name) => {
+			await onHost(
+				id,
+				"snapshot",
 				"POST",
-				"/exec",
-				{ command, timeoutMs: limit },
-				limit + 30_000,
+				"/snapshot",
+				{ name },
+				BUILD_CALL_MS,
 			);
-			return {
-				exitCode: output.exitCode ?? (output.timedOut ? TIMED_OUT_EXIT : 1),
-				stdout: output.stdout,
-				stderr: output.truncated
-					? `${output.stderr}\n[output truncated at 8 MiB per stream]`
-					: output.stderr,
-			};
+			health = undefined;
+			const host = await locate(id);
+			return { name, host: host ? new URL(host).host : "" };
 		},
+		removeTemplate: async (name) => {
+			const removedOn: string[] = [];
+			await Promise.all(
+				(await currentHosts()).map(async (host) => {
+					try {
+						const answer = await call<{ removed?: boolean }>(
+							host,
+							"removeTemplate",
+							"DELETE",
+							`/v1/templates/${encodeURIComponent(name)}`,
+							undefined,
+						);
+						if (answer.value.removed) removedOn.push(new URL(host).host);
+					} catch {
+						// An unreachable host keeps its copy; the next removal asks again.
+					}
+				}),
+			);
+			health = undefined;
+			return { removedOn: removedOn.sort() };
+		},
+		exec: (workspaceId, command, timeoutMs) =>
+			execIn(workspaceId, command, timeoutMs),
+		execWithEnv: (workspaceId, command, timeoutMs, env) =>
+			execIn(workspaceId, command, timeoutMs, env),
 		writeTextFile: async (workspaceId, path, contents) => {
 			await onHost(workspaceId, "write", "POST", "/write", {
 				path,

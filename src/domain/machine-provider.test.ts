@@ -54,6 +54,33 @@ describe("machine provider", () => {
 		).toBe(false);
 	});
 
+	it('lists a family of users by prefix ("ytimesy-load-*"): allowed and preferred, nothing else; a bare "*" still never prefers', () => {
+		const env = {
+			YTIMESY_EC2_WORKSPACES: "1",
+			YTIMESY_EC2_WORKSPACE_USERS: "owner,ytimesy-load-*",
+			YTIMESY_EC2_PREFER_USERS: "owner,ytimesy-load-*",
+		};
+		expect(ec2WorkspacesAllowedFor(env, "ytimesy-load-007")).toEqual({
+			enabled: true,
+			userAllowed: true,
+			preferred: true,
+		});
+		expect(ec2WorkspacesAllowedFor(env, "ytimesy-loader").userAllowed).toBe(
+			false,
+		);
+		expect(ec2WorkspacesAllowedFor(env, "ytimesy-load").userAllowed).toBe(
+			false,
+		);
+		expect(ec2WorkspacesAllowedFor(env, "stranger").userAllowed).toBe(false);
+		// A prefix in the preference list does not make a user allowed.
+		expect(
+			ec2WorkspacesAllowedFor(
+				{ ...env, YTIMESY_EC2_WORKSPACE_USERS: "owner" },
+				"ytimesy-load-007",
+			),
+		).toEqual({ enabled: true, userAllowed: false, preferred: false });
+	});
+
 	it("keeps only http(s) host URLs", () => {
 		expect(
 			ec2WorkspaceHosts(

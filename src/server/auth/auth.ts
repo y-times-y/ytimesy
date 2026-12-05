@@ -1,3 +1,4 @@
+import { requestMemo } from "../adapters/request-memo";
 import { betterAuth } from "better-auth";
 import { captcha, emailOTP } from "better-auth/plugins";
 import { referralCookieValue } from "#/domain/referral";
@@ -421,9 +422,14 @@ export async function readSession(
 	const key = sessionCacheKey(headers);
 	const cached = key ? cachedSession<AuthSession>(key) : undefined;
 	if (cached) return cached;
-	const session = await auth().api.getSession({ headers });
-	if (session && key) rememberSession(key, session);
-	return session;
+	// Server functions of one request that start together all miss the cache:
+	// within the request they share one lookup (two round trips each before).
+	const read = async () => {
+		const session = await auth().api.getSession({ headers });
+		if (session && key) rememberSession(key, session);
+		return session;
+	};
+	return key ? requestMemo(`session:${key}`, read) : read();
 }
 
 export async function requireUser(headers: Headers) {

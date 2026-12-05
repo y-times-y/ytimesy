@@ -34,8 +34,11 @@ import {
  * seqs commit in order and a reader never skips one.
  */
 
-const bumpSeq = async (query: PgQuery, userId: string) =>
-	Number(
+/** The channel a hub change is announced on, with the user id as payload (src/server/node/user-hub-listener.ts listens). */
+export const USER_HUB_CHANNEL = "ytimesy_user_hub";
+
+const bumpSeq = async (query: PgQuery, userId: string) => {
+	const seq = Number(
 		(
 			await query(
 				`insert into user_hub_state(user_id,seq) values($1,1)
@@ -45,6 +48,10 @@ const bumpSeq = async (query: PgQuery, userId: string) =>
 			)
 		).rows[0]?.seq,
 	);
+	// Delivered at commit, so a woken socket reads this change, not the one before.
+	await query("select pg_notify($1, $2)", [USER_HUB_CHANNEL, userId]);
+	return seq;
+};
 
 /** A chat's turn started or settled (from its chat object or a box's note). */
 export function noteHubTurn(userId: string, change: HubTurnChange) {
