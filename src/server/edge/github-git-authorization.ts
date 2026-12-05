@@ -6,8 +6,13 @@ import { database } from "../adapters/database";
 import { authorizedRepository, githubClient } from "../adapters/github";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
 import { githubAccessToken } from "../auth/github-connection";
-import { gitRepositoryAccess } from "./git-repository-access";
 import { timed } from "../services/step-timing";
+import { gitRepositoryAccess } from "./git-repository-access";
+import {
+	githubFailureDetail,
+	gitRetryAfterSeconds,
+	logGithubFailure,
+} from "./github-failure-detail";
 
 /** Re-check current owner and GitHub access on every operation, including after disconnect. */
 export async function authorizeGitProxy(grant: GitProxyGrant) {
@@ -22,8 +27,13 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 			repositoryNames: [grant.name],
 			contents: grant.access,
 		}),
-	).catch(() => {
-		throw new GitProxyFailure("installation-token");
+	).catch((cause: unknown) => {
+		const detail = githubFailureDetail(cause);
+		logGithubFailure("installation-token", "installation", detail);
+		throw new GitProxyFailure(
+			"installation-token",
+			detail.rateLimited ? gitRetryAfterSeconds(detail) : null,
+		);
 	});
 	// A push also needs the user's own push permission; that read needs only
 	// their token, so it runs beside the owner and repository checks.
@@ -129,8 +139,17 @@ export async function authorizeGitProxy(grant: GitProxyGrant) {
 					repository.repositoryId,
 				),
 		),
-	).catch(() => {
-		throw new GitProxyFailure("repository-access");
+	).catch((cause: unknown) => {
+		const detail = githubFailureDetail(cause);
+		logGithubFailure(
+			"repository-access",
+			userToken.startsWith("ghs_") ? "installation" : "user",
+			detail,
+		);
+		throw new GitProxyFailure(
+			"repository-access",
+			detail.rateLimited ? gitRetryAfterSeconds(detail) : null,
+		);
 	});
 	if (!(await pushAllowedRead)) return null;
 	return installationTokenRead;

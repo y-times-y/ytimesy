@@ -291,3 +291,13 @@ The model routing proof temporarily enables the development gate, admits only sy
 - [Hyperdrive node-postgres connection guidance](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/)
 - [Hyperdrive TLS verification](https://developers.cloudflare.com/hyperdrive/configuration/tls-ssl-certificates-for-hyperdrive/)
 - [Workflow retry and state rules](https://developers.cloudflare.com/workflows/build/rules-of-workflows/)
+
+## Git proxy repository-access checks (2026-12-05)
+
+Load tests (30 users, about 20 chats each) failed a quarter to a half of git requests at `repository-access`, answered 503, while GitHub never refused a proxied call. The authorization step ran before the proxy reached GitHub and asked GitHub's REST API on every git request.
+
+- Calls per git request, installation token (`ghs_`, the synthetic test account): before, every page of `GET /installation/repositories` (100 per page); after, none on a cache hit and at most one `GET /repositories/{id}` on a miss (404 means the installation cannot see it; archived and disabled are still refused).
+- Calls per git request, user token: unchanged on a miss (`GET /user/installations` plus `GET /user/installations/{id}/repositories` until the repository's page; GitHub has no exact single call for a user's installation access), none on a hit.
+- Reads are cached for 60 s per user, installation and repository. On the edge Worker the entry also lives in `caches.default` under a synthetic URL whose path is a sha256 of `userId:installationId:repositoryId`, so every isolate in the data center shares it; the Node origin keeps the in-memory cache. Refusals and pushes are never cached (`src/server/edge/git-repository-access.ts`).
+- A failed check logs one counts-only line, `Git proxy GitHub call failed.`, with `stage`, `tokenKind` (installation or user), `status`, `rateLimited`, `rateLimitRemaining` and `retryAfterSeconds` (`src/server/edge/github-failure-detail.ts`). It never holds a token, user id or repository name. The `installation-token` stage logs the same.
+- A GitHub rate limit (429, or 403 with `x-ratelimit-remaining: 0` or a `retry-after`) now answers the git client 429 with `retry-after` (1 to 30 s) instead of 503. Git 2.41 and later retries a 429 by itself (`http.maxRetries`, default 3), so the workspace sees a short wait, not "check repository access". Other failures stay 503.
