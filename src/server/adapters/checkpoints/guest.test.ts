@@ -143,3 +143,52 @@ it("restores committed, staged, unstaged and untracked work without copying auth
 		await rm(temp, { recursive: true, force: true });
 	}
 });
+
+it("leaves untracked regenerable folders out of the export and keeps every other file", async () => {
+	const temp = await mkdtemp(join(tmpdir(), "checkpoint-regen-test-"));
+	try {
+		const repo = join(temp, "repo");
+		await mkdir(repo);
+		const git = (...args: string[]) => exec("git", ["-C", repo, ...args]);
+		await git("init", "-b", "main");
+		await writeFile(join(repo, "tracked.txt"), "one");
+		await git("add", ".");
+		await git(
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.invalid",
+			"commit",
+			"-m",
+			"first",
+		);
+		// No .gitignore, as in a project that never made one.
+		for (const dir of [
+			"node_modules/a",
+			"packages/app/node_modules/b",
+			".next/cache",
+			"src",
+			"build",
+		])
+			await mkdir(join(repo, dir), { recursive: true });
+		for (const file of [
+			"node_modules/a/index.js",
+			"packages/app/node_modules/b/index.js",
+			".next/cache/blob",
+			"src/main.ts",
+			"build/hand-written.sh",
+			"node_modules_notes.txt",
+		])
+			await writeFile(join(repo, file), file);
+		const payload = JSON.parse(
+			await exportGuestCheckpoint(host, [repo], null, join(temp, "e.json")),
+		);
+		expect(Object.keys(payload.repositories[0].files).sort()).toEqual([
+			"build/hand-written.sh",
+			"node_modules_notes.txt",
+			"src/main.ts",
+		]);
+	} finally {
+		await rm(temp, { recursive: true, force: true });
+	}
+});
