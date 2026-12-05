@@ -1,4 +1,3 @@
-import { requestMemo } from "./request-memo";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type {
@@ -39,10 +38,12 @@ import {
 import { hubTopic } from "#/domain/user-hub";
 import { captureServerAnalytics } from "./analytics";
 import { NOT_CANARY_CHAT } from "./canary-chat";
+import { takeNewChatSlot } from "./chat-creation-rate";
 import { database } from "./database";
 import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
+import { requestMemo } from "./request-memo";
 import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
 import {
 	boundedPageStartSql,
@@ -1341,6 +1342,9 @@ export async function insertAgentSession(input: {
 		readonly access: AgentTaskAccess;
 	};
 }) {
+	// A new root chat takes a per-user rate slot first (docs/limits.md), so a refusal creates nothing;
+	// helper, side and fork chats (they have a parent) are the agent's own and are not counted.
+	if (!input.parentSessionId) await takeNewChatSlot(input.userId);
 	const id = randomUUID();
 	const result = await database().query(
 		`/* insertAgentSession */ insert into agent_session(
