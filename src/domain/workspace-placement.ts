@@ -58,6 +58,11 @@ export type PlacementInput = {
 	readonly userDecision: "start" | "queue";
 	/** The user's running machines on both providers. */
 	readonly userRunningTotal: number;
+	/**
+	 * Today's Freestyle spend has reached the daily allowance (YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD), so new
+	 * workspaces go to the cheaper EC2 for the rest of the UTC day. False or absent: no allowance, or not spent.
+	 */
+	readonly freestyleAllowanceSpent?: boolean;
 	/** Overrides WORKSPACE_OVERFLOW.userRunningCeiling (YTIMESY_USER_RUNNING_CEILING). */
 	readonly userRunningCeiling?: number;
 	readonly ec2: Ec2State;
@@ -103,6 +108,7 @@ type OverflowReason =
 	| "freestyle-storage"
 	| "freestyle-storage-high"
 	| "freestyle-machines"
+	| "freestyle-allowance"
 	| "user-burst"
 	| "owner-trial";
 
@@ -130,6 +136,7 @@ function ec2CanTake(ec2: Ec2State) {
 function overflowReason(input: PlacementInput): OverflowReason | null {
 	if (input.storage === "full") return "freestyle-storage";
 	if (input.userDecision === "queue") return "user-burst";
+	if (input.freestyleAllowanceSpent) return "freestyle-allowance";
 	if (
 		input.platformRunning !== null &&
 		input.platformRunning >= WORKSPACE_OVERFLOW.freestyleSoftCap
@@ -205,6 +212,7 @@ export function placeWorkspace(input: PlacementInput): Placement {
 	if (
 		reason === "freestyle-running" ||
 		reason === "freestyle-machines" ||
+		reason === "freestyle-allowance" ||
 		reason === "freestyle-storage-high"
 	)
 		return { provider: "freestyle", reason: "ec2-unavailable" };

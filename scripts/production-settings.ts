@@ -140,6 +140,11 @@ export function productionRuntimeSettings(
 		// host in practice; the daily cap covers a small fleet (3 hosts at $1.008/h is $72 a day).
 		YTIMESY_EC2_SLOTS_PER_HOST: env.YTIMESY_EC2_SLOTS_PER_HOST || "40",
 		YTIMESY_EC2_DAILY_BUDGET_USD: env.YTIMESY_EC2_DAILY_BUDGET_USD || "80",
+		// Daily Freestyle allowance in metered dollars: past it, new workspaces go to the cheaper EC2 until the next UTC day.
+		// "0" is off (an unset Worker secret keeps its old value, so off is written explicitly). Set it to the Freestyle
+		// credit left divided by the days until it ends (2026-12-05: about 9300 over the 100 days to 2027-03-15 is 93).
+		YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD:
+			env.YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD || "0",
 		YTIMESY_USER_RUNNING_CEILING: env.YTIMESY_USER_RUNNING_CEILING || "40",
 	};
 }

@@ -41,6 +41,8 @@ export type PlacementReads = {
 	readonly ec2RunningOfUser: (userId: string) => Promise<number>;
 	/** Slot-hours of EC2 workspaces alive today (an approximation, see placement-live.ts). */
 	readonly ec2SlotHoursToday: () => Promise<number>;
+	/** Today's (UTC) metered Freestyle machine spend in dollars, all users; asked only when an allowance is set. */
+	readonly freestyleSpentTodayUsd?: () => Promise<number>;
 	/**
 	 * Records one Freestyle placement and answers how many were recorded since
 	 * the observation at `observedAt` (this one included), atomically: each
@@ -55,6 +57,8 @@ export type PlacementReads = {
 };
 
 export type Ec2PlacementSettings = {
+	/** Daily Freestyle allowance in dollars (YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD); absent or 0: none. */
+	readonly freestyleDailyAllowanceUsd?: number;
 	readonly enabled: boolean;
 	readonly userAllowed: boolean;
 	readonly preferred?: boolean;
@@ -99,6 +103,21 @@ function placementStorage(
 	if (!observation) return null;
 	const level = storageLevel(observation.fraction);
 	return level === "ok" || level === "full" ? level : "high";
+}
+
+/** Whether today's Freestyle spend has reached the allowance; false when there is none or the spend is unknown. */
+async function freestyleAllowanceSpent(
+	ec2: Ec2PlacementSettings,
+	reads: PlacementReads,
+) {
+	const allowance = ec2.freestyleDailyAllowanceUsd;
+	if (!allowance || allowance <= 0 || !reads.freestyleSpentTodayUsd)
+		return false;
+	const spent = await unknownOnFailure(
+		"freestyleSpentTodayUsd",
+		reads.freestyleSpentTodayUsd,
+	);
+	return spent !== null && spent >= allowance;
 }
 
 async function unknownOnFailure<T>(name: string, read: () => Promise<T>) {
@@ -154,13 +173,17 @@ export async function predictFreestyleSkipped(input: {
 	const { userId, ec2, reads } = input;
 	if (!ec2.enabled || !ec2.userAllowed) return false;
 	const now = input.now ?? new Date();
-	const [running, storage, ec2Running, slotHours, health] = await Promise.all([
-		unknownOnFailure("running", reads.running),
-		unknownOnFailure("storage", reads.storage),
-		unknownOnFailure("ec2RunningOfUser", () => reads.ec2RunningOfUser(userId)),
-		unknownOnFailure("ec2SlotHoursToday", reads.ec2SlotHoursToday),
-		unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
-	]);
+	const [running, storage, ec2Running, slotHours, health, allowanceSpent] =
+		await Promise.all([
+			unknownOnFailure("running", reads.running),
+			unknownOnFailure("storage", reads.storage),
+			unknownOnFailure("ec2RunningOfUser", () =>
+				reads.ec2RunningOfUser(userId),
+			),
+			unknownOnFailure("ec2SlotHoursToday", reads.ec2SlotHoursToday),
+			unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
+			freestyleAllowanceSpent(ec2, reads),
+		]);
 	const fleet = freshOrNull(running, now);
 	const freshStorage = freshOrNull(storage, now);
 	let platformRunning: number | null = null;
@@ -194,6 +217,7 @@ export async function predictFreestyleSkipped(input: {
 		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
 		userRunningTotal:
 			(fleet?.runningByUser[userId]?.machines ?? 0) + (ec2Running ?? 0),
+		freestyleAllowanceSpent: allowanceSpent,
 		...(ec2.userRunningCeiling
 			? { userRunningCeiling: ec2.userRunningCeiling }
 			: {}),
@@ -223,13 +247,17 @@ export async function decideNewMachinePlacement(input: {
 	if (!ec2.userAllowed)
 		return { provider: "freestyle", reason: "user-not-in-rollout" };
 	const now = input.now ?? new Date();
-	const [running, storage, ec2Running, slotHours, health] = await Promise.all([
-		unknownOnFailure("running", reads.running),
-		unknownOnFailure("storage", reads.storage),
-		unknownOnFailure("ec2RunningOfUser", () => reads.ec2RunningOfUser(userId)),
-		unknownOnFailure("ec2SlotHoursToday", reads.ec2SlotHoursToday),
-		unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
-	]);
+	const [running, storage, ec2Running, slotHours, health, allowanceSpent] =
+		await Promise.all([
+			unknownOnFailure("running", reads.running),
+			unknownOnFailure("storage", reads.storage),
+			unknownOnFailure("ec2RunningOfUser", () =>
+				reads.ec2RunningOfUser(userId),
+			),
+			unknownOnFailure("ec2SlotHoursToday", reads.ec2SlotHoursToday),
+			unknownOnFailure("ec2HostHealth", reads.ec2HostHealth),
+			freestyleAllowanceSpent(ec2, reads),
+		]);
 	const fleet = freshOrNull(running, now);
 	let platformRunning: number | null = null;
 	let reservedAt: Date | null = null;
@@ -288,6 +316,7 @@ export async function decideNewMachinePlacement(input: {
 		userDecision: fleet ? userRunningDecision(fleet, userId) : "start",
 		userRunningTotal:
 			(fleet?.runningByUser[userId]?.machines ?? 0) + (ec2Running ?? 0),
+		freestyleAllowanceSpent: allowanceSpent,
 		...(ec2.userRunningCeiling
 			? { userRunningCeiling: ec2.userRunningCeiling }
 			: {}),
