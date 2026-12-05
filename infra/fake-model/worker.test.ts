@@ -401,3 +401,53 @@ describe("a prompt that asks for work", () => {
 		}
 	});
 });
+
+describe("finding the shell tool first", () => {
+	const search = {
+		name: "search_tools",
+		input_schema: {
+			type: "object",
+			properties: { query: { type: "string" } },
+			required: ["query"],
+		},
+	};
+	const shell = {
+		name: "bash",
+		input_schema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+	};
+	const asked = { role: "user", content: "Reply with exactly the word zebra7 and nothing else. [work 9]" };
+	const use = (id: string, name: string, input: unknown) => ({ role: "assistant", content: [{ type: "tool_use", id, name, input }] });
+	const result = (id: string) => ({ role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] });
+	const ask = (messages: unknown[], tools: unknown[]) =>
+		call("/v1/messages", { method: "POST", body: JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 1024, tools, messages }) }).then(
+			(response) => response.json() as Promise<{ stop_reason: string; content: { type: string; name?: string; text?: string; input?: Record<string, unknown> }[] }>,
+		);
+
+	it("searches for the shell when only search_tools is offered", async () => {
+		const body = await ask([asked], [search]);
+		expect(body.stop_reason).toBe("tool_use");
+		expect(body.content[0]?.name).toBe("search_tools");
+		expect(String(body.content[0]?.input?.query)).toMatch(/bash|shell/i);
+	});
+
+	it("runs the shell once the search made it available", async () => {
+		const body = await ask([asked, use("t1", "search_tools", { query: "bash" }), result("t1")], [search, shell]);
+		expect(body.content[0]?.name).toBe("bash");
+		expect(String(body.content[0]?.input?.command)).toMatch(/sleep 9/);
+	});
+
+	it("does not search forever when the shell never shows up", async () => {
+		const body = await ask([asked, use("t1", "search_tools", { query: "bash" }), result("t1")], [search]);
+		expect(body.stop_reason).toBe("end_turn");
+		expect(body.content[0]?.text).toBe("zebra7");
+	});
+
+	it("answers with the word after the shell ran", async () => {
+		const body = await ask(
+			[asked, use("t1", "search_tools", { query: "bash" }), result("t1"), use("t2", "bash", { command: "sleep 9" }), result("t2")],
+			[search, shell],
+		);
+		expect(body.stop_reason).toBe("end_turn");
+		expect(body.content[0]?.text).toBe("zebra7");
+	});
+});
