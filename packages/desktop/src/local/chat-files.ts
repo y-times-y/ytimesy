@@ -32,6 +32,28 @@ function gitLines(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
 	});
 }
 
+/**
+ * The chat's worktree, or null while it has none: the folder is not a git
+ * repository yet (git is set up on the first send) or the worktree is not made
+ * yet. Both are ordinary states of a new chat, so listing shows nothing
+ * instead of an error. A refused chat or folder still throws.
+ */
+async function worktreeOrNull(
+	folder: unknown,
+	sessionId: unknown,
+	allows: (folder: string) => boolean,
+	env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
+	try {
+		return await chatWorktreeToReveal(folder, sessionId, allows, env);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "";
+		if (/not a git repository|no folder on this computer yet/i.test(message))
+			return null;
+		throw error;
+	}
+}
+
 /** The path stays under `root` after links are followed; null when not. */
 function realInside(root: string, relative: string): string | null {
 	try {
@@ -70,7 +92,8 @@ export async function listChatFiles(
 	env?: NodeJS.ProcessEnv,
 	limit = MAX_CHAT_FILES,
 ): Promise<ChatFileListing> {
-	const directory = await chatWorktreeToReveal(folder, sessionId, allows, env);
+	const directory = await worktreeOrNull(folder, sessionId, allows, env);
+	if (!directory) return { paths: [], truncated: false };
 	const listed = await gitLines(
 		directory,
 		["ls-files", "-z", "-co", "--exclude-standard"],
@@ -106,7 +129,8 @@ export async function readChatChanges(
 	allows: (folder: string) => boolean,
 	env?: NodeJS.ProcessEnv,
 ): Promise<FileChangeEntry[]> {
-	const directory = await chatWorktreeToReveal(folder, sessionId, allows, env);
+	const directory = await worktreeOrNull(folder, sessionId, allows, env);
+	if (!directory) return [];
 	try {
 		const output = await new Promise<string>((resolve, reject) => {
 			execFile(
