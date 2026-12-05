@@ -14,6 +14,7 @@ import {
 import { projectMachineSize } from "../adapters/project-machine-size";
 import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
+import { MachineChatMovedError } from "./errors";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
@@ -66,6 +67,12 @@ export async function prewarmChatMachine(
 		);
 		await finishMachinePrewarm(input.sessionId, { snapshotId, vmId });
 	} catch (error) {
+		if (error instanceof MachineChatMovedError) {
+			// The chat's first turn went to EC2 while this copy was made; the
+			// adapter already deleted the copy, so nothing is left to sweep.
+			await finishMachinePrewarm(input.sessionId, { swept: true });
+			return "started";
+		}
 		console.warn("A new chat's machine could not be copied ahead.", {
 			message: error instanceof Error ? error.message.slice(0, 200) : "unknown",
 		});

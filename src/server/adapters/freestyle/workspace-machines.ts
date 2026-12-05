@@ -15,6 +15,7 @@ import {
 } from "#/server/adapters/machine-wake-failures";
 import {
 	WorkspaceCommandError,
+	MachineChatMovedError,
 	WorkspaceProvisionError,
 } from "#/server/services/errors";
 import {
@@ -78,7 +79,7 @@ import {
 	rememberRunningGuest,
 } from "./recent-guest-state";
 import { SCRUB_VM_TOKENS, scrubAgentSecrets } from "./scrub-agent-secrets";
-import { chatOfSlugIsGone } from "./slug-chat-exists";
+import { chatOfSlugVerdict } from "./slug-chat-exists";
 import { prepareTemplateSnapshot } from "./template-snapshot";
 import {
 	admitVmCreate,
@@ -598,9 +599,20 @@ export function createFreestyleWorkspaceMachines(
 			};
 			// A chat deleted while its copy was being made (a few seconds to a
 			// minute) is gone before anything can record the machine to it.
-			const discardIfChatGone = async (vm: { delete: () => Promise<unknown> }) => {
-				if (!(await chatOfSlugIsGone(slug))) return;
+			const discardIfChatGone = async (
+				vm: { delete: () => Promise<unknown> },
+				vmId: string,
+			) => {
+				const verdict = await chatOfSlugVerdict(slug, vmId);
+				if (verdict === "keep") return;
 				await vm.delete().catch(() => undefined);
+				// A chat placed on another provider while this copy was made (a first
+				// turn that chose EC2) will never adopt it: deleted, and not retried.
+				if (verdict === "elsewhere")
+					throw new MachineChatMovedError({
+						slug,
+						message: "This chat moved to another provider; its copy was deleted.",
+					});
 				throw new Error(
 					"This chat was deleted while its machine was being made.",
 				);
@@ -694,7 +706,7 @@ export function createFreestyleWorkspaceMachines(
 									await fallback.vm.delete().catch(() => undefined);
 									throw failure;
 								}
-								await discardIfChatGone(fallback.vm);
+								await discardIfChatGone(fallback.vm, fallback.vmId);
 								return fallback.vmId;
 							}
 							// After any resize: the copy's first command must find a guest that answers.
@@ -713,7 +725,7 @@ export function createFreestyleWorkspaceMachines(
 									await discard();
 								throw failure;
 							}
-							await discardIfChatGone(created.vm);
+							await discardIfChatGone(created.vm, created.vmId);
 							return created.vmId;
 						},
 						300,
@@ -733,6 +745,7 @@ export function createFreestyleWorkspaceMachines(
 					{ giveUpAtRunningCap: options?.giveUpAtRunningCap === true },
 				);
 			} catch (cause) {
+				if (cause instanceof MachineChatMovedError) throw cause;
 				throw new WorkspaceProvisionError({
 					operation: "create",
 					message: providerMessage(cause),
