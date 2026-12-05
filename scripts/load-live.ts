@@ -37,6 +37,26 @@ const followups = Number(flag("--followups", "0"));
 const pollMs = Number(flag("--poll-ms", "1000"));
 /** "Rail:Model", e.g. "Claude:Claude Haiku 5.5" or "Codex:<model>": chooses it in the picker before sending. */
 const modelPick = flag("--model", "");
+/**
+ * Power-user shape (measured from the owner's last 14 days): --chats is the number of USERS,
+ * each opens --per-user chats one after another, --user-gap ms apart (with jitter). Each prompt
+ * carries [work N]; the fake model then runs one shell command that sleeps N seconds in the
+ * chat's workspace. N comes from --work-mix "seconds:weight,..." (turn lengths: p50 ~40 s, p90 ~300 s).
+ */
+const perUserChats = Number(flag("--per-user", "1"));
+const userGap = Number(flag("--user-gap", "120000"));
+const workMix = flag("--work-mix", "");
+const workPool = workMix
+	? workMix.split(",").flatMap((part) => {
+			const [seconds, weight] = part.split(":").map(Number);
+			return Array.from({ length: weight || 1 }, () => seconds as number);
+		})
+	: [];
+const pickWork = () =>
+	workPool.length
+		? (workPool[Math.floor(Math.random() * workPool.length)] as number)
+		: 0;
+const totalChats = chats * perUserChats;
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
@@ -173,7 +193,11 @@ async function browse(
 	};
 }
 
-async function one(chat: number): Promise<Result> {
+async function one(
+	chat: number,
+	user = chat,
+	workSeconds = 0,
+): Promise<Result> {
 	const word = `ping${chat}x${Math.random().toString(36).slice(2, 6)}`;
 	const context = await browser.newContext({
 		viewport: { width: 1440, height: 900 },
@@ -182,8 +206,8 @@ async function one(chat: number): Promise<Result> {
 		const url = new URL(base);
 		await context.addCookies([
 			{
-				name: sessionFor(chat).cookie.name,
-				value: sessionFor(chat).cookie.value,
+				name: sessionFor(user).cookie.name,
+				value: sessionFor(user).cookie.value,
 				domain: url.hostname,
 				path: "/",
 				httpOnly: true,
@@ -230,7 +254,7 @@ async function one(chat: number): Promise<Result> {
 			.getByLabel("Task description")
 			.first()
 			.pressSequentially(
-				`Reply with exactly the word ${word} and nothing else.`,
+				`Reply with exactly the word ${word} and nothing else.${workSeconds > 0 ? ` [work ${workSeconds}]` : ""}`,
 				{
 					delay: typeDelay,
 				},
@@ -335,15 +359,28 @@ async function one(chat: number): Promise<Result> {
 }
 
 const started = new Date();
-console.log(`window start ${started.toISOString()} chats ${chats}`);
-const results = await Promise.all(
-	Array.from({ length: chats }, async (_, i) => {
-		await new Promise((r) => setTimeout(r, i * stagger));
-		const result = await one(i + 1);
-		console.log(JSON.stringify(result));
-		return result;
-	}),
+console.log(
+	`window start ${started.toISOString()} users ${chats} chats ${totalChats}`,
 );
+const results = (
+	await Promise.all(
+		Array.from({ length: chats }, async (_, i) => {
+			await new Promise((r) => setTimeout(r, i * stagger));
+			// One user's chats start one after another; each stays open until its reply, like a user watching it.
+			return Promise.all(
+				Array.from({ length: perUserChats }, async (_, k) => {
+					if (k > 0)
+						await new Promise((r) =>
+							setTimeout(r, k * userGap * (0.7 + Math.random() * 0.6)),
+						);
+					const result = await one(i * perUserChats + k + 1, i + 1, pickWork());
+					console.log(JSON.stringify(result));
+					return result;
+				}),
+			);
+		}),
+	)
+).flat();
 const ended = new Date();
 await browser.close();
 if (noSend) {
@@ -386,9 +423,10 @@ const pick = (q: number) =>
 console.log(
 	JSON.stringify({
 		window: { start: started.toISOString(), end: ended.toISOString() },
-		chats,
+		users: chats,
+		chats: totalChats,
 		ok: times.length,
-		failed: chats - times.length,
+		failed: totalChats - times.length,
 		replySeconds: {
 			p50: pick(0.5) && (pick(0.5) as number) / 1000,
 			p90: pick(0.9) && (pick(0.9) as number) / 1000,
@@ -396,4 +434,4 @@ console.log(
 		},
 	}),
 );
-process.exit(times.length === chats ? 0 : 1);
+process.exit(times.length === totalChats ? 0 : 1);
