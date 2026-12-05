@@ -70,6 +70,7 @@ import {
 	machineStartOverloaded,
 	machineStartUnstartable,
 } from "../adapters/freestyle/machine-failure";
+import { freestyleStorageRefusal } from "../adapters/freestyle/storage-guard";
 import { recordInterruption } from "../adapters/interruption-events";
 import {
 	finishMachinePrewarm,
@@ -652,18 +653,21 @@ export async function bindAgentSessionMachine(
 	try {
 		executed = await runPlan();
 	} catch (error) {
+		const storageRefusal = freestyleStorageRefusal(error);
 		if (
 			!mayOverflowToEc2 ||
 			!placeNewMachine ||
-			!freestyleRunningCapRefusal(error)
+			!(freestyleRunningCapRefusal(error) || storageRefusal)
 		)
 			throw error;
 		refusal = error;
 		// Account full: clear checkpointed old chat machines now and try the
 		// create once more before spending an EC2 machine.
-		const freed = input.evictForRoom
-			? await input.evictForRoom().catch(() => 0)
-			: 0;
+		// A full disk is not cleared in time by eviction (it needs a saved checkpoint first): go straight to EC2.
+		const freed =
+			input.evictForRoom && !storageRefusal
+				? await input.evictForRoom().catch(() => 0)
+				: 0;
 		if (freed > 0) {
 			try {
 				executed = await runPlan();
