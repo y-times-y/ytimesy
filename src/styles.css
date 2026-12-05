@@ -6907,47 +6907,6 @@ html[data-lite] .landing-hero {
 	background-image: none !important;
 }
 
-.desktop-welcome {
-	display: grid;
-	justify-items: center;
-	gap: 20px;
-	width: min(320px, 100%);
-	text-align: center;
-}
-.desktop-welcome h1 {
-	margin: 4px 0 0;
-	font-size: 18px;
-	font-weight: 600;
-}
-.desktop-welcome-actions {
-	display: grid;
-	gap: 10px;
-	width: 100%;
-}
-.desktop-welcome-actions > button {
-	height: 40px;
-	border-radius: 10px;
-	font-size: 14px;
-}
-.desktop-welcome-email {
-	padding: 4px 8px;
-	border-radius: 6px;
-	font-size: 13px;
-	color: rgb(255 255 255 / 0.6);
-}
-.desktop-welcome-email:focus-visible {
-	outline: 2px solid rgb(255 255 255 / 0.5);
-	outline-offset: 2px;
-}
-.desktop-welcome-email:hover {
-	color: rgb(255 255 255 / 0.85);
-}
-.desktop-welcome-error {
-	margin: -8px 0 0;
-	font-size: 13px;
-	color: rgb(252 165 165);
-}
-
 /* The desktop app on macOS: the window has no title-bar strip, the traffic
    lights float over the sidebar, and the sidebar is the window's translucent
    material (the window is vibrant; see packages/desktop/src/main.ts). */
