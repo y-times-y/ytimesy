@@ -4,7 +4,7 @@ import {
 	EVERY_MINUTE_MAINTENANCE,
 } from "#/domain/background-job";
 import { countActiveVms, observeFleetRunningCount } from "./fleet-costs";
-import { freshestCount } from "./storage-guard";
+import { freshestCount, freshestTotal } from "./storage-guard";
 
 function client(byState: Record<string, number>) {
 	const list = vi.fn(async ({ state }: { state: string }) => ({
@@ -35,6 +35,22 @@ describe("fleet-count job", () => {
 		await observeFleetRunningCount(client({ running: 12 }).freestyle, write);
 		await observeFleetRunningCount(client({}).freestyle, write);
 		expect(writes).toEqual([38, 12, 0]);
+	});
+
+	it("writes the account's total machine count with the running count", async () => {
+		const write = vi.fn(async () => {});
+		await observeFleetRunningCount(client({ running: 5 }).freestyle, write);
+		expect(write).toHaveBeenCalledWith(5, 500);
+	});
+
+	it("still writes the running count when the total cannot be read", async () => {
+		const write = vi.fn(async () => {});
+		const list = vi.fn(async (args: { state?: string }) => {
+			if (!args.state) throw new Error("429");
+			return { vms: [], totalCount: 0 };
+		});
+		await observeFleetRunningCount({ vms: { list } } as never, write);
+		expect(write).toHaveBeenCalledWith(0, undefined);
 	});
 
 	it("writes nothing when the provider read fails or is cut short", async () => {
@@ -88,5 +104,36 @@ describe("freshestCount", () => {
 			platformRunning: 20,
 			platformRunningAt: full,
 		});
+	});
+});
+
+describe("freshestTotal", () => {
+	const full = new Date("2026-12-04T12:00:00Z");
+	const later = new Date("2026-12-04T12:02:00Z");
+	it("uses the minute total when it is newer than the full observation", () => {
+		expect(
+			freshestTotal({
+				at: full,
+				vm_count: "100",
+				light_total: "130",
+				light_at: later,
+			}),
+		).toEqual({ totalMachines: 130 });
+	});
+	it("uses the full count when it is newer, or no minute total exists", () => {
+		expect(
+			freshestTotal({
+				at: later,
+				vm_count: "110",
+				light_total: "130",
+				light_at: full,
+			}),
+		).toEqual({ totalMachines: 110 });
+		expect(freshestTotal({ at: full, vm_count: "100" })).toEqual({
+			totalMachines: 100,
+		});
+	});
+	it("is absent for an observation from before the count existed", () => {
+		expect(freshestTotal({ at: full })).toEqual({});
 	});
 });

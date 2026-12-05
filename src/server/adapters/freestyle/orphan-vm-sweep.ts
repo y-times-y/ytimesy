@@ -1,16 +1,19 @@
 import type { Freestyle } from "freestyle";
 import { database } from "../database";
 import { WORKSPACE_METADATA_PURPOSE } from "./product-vm";
-import { sessionSlugMatch } from "./slug-sql";
+import { sessionSlugMatch, uuidSlugMatch } from "./slug-sql";
 
 /** A machine younger than this may belong to a create that is still landing. */
 export const ORPHAN_MIN_AGE_MS = 20 * 60_000;
 /** The most machines one pass deletes; the rest wait for the next pass. */
 export const ORPHAN_DELETE_CAP = 10;
 
-/** Opt-in: YTIMESY_ORPHAN_VM_SWEEP=on. Anything else (or unset) leaves the sweep off. */
+/** How long a chat that has no machine recorded yet may still adopt a machine by its slug. */
+export const ORPHAN_ADOPTION_WINDOW_HOURS = 24;
+
+/** On unless YTIMESY_ORPHAN_VM_SWEEP=off. */
 export function orphanVmSweepEnabled(env: NodeJS.ProcessEnv = process.env) {
-	return env.YTIMESY_ORPHAN_VM_SWEEP?.trim().toLowerCase() === "on";
+	return env.YTIMESY_ORPHAN_VM_SWEEP?.trim().toLowerCase() !== "off";
 }
 
 type ListedVm = {
@@ -22,9 +25,14 @@ type ListedVm = {
 
 /**
  * True when a database row still points at the machine (a chat, a project
- * template, a build, a retention hold, an admission hold) or at its slug (a
- * turn whose create is still in flight). Asked again for each candidate,
- * right before its delete.
+ * template, a build, a retention hold), or at its slug while it can still be
+ * adopted by it: a template workspace with no machine recorded, a chat with a
+ * turn in flight, or a chat with no machine recorded touched in the last
+ * ORPHAN_ADOPTION_WINDOW_HOURS (its next turn finds the machine by slug; an
+ * empty draft's copy is removed by the prewarm sweep after 10 minutes).
+ * A usage-admission row is NOT an owner: it outlives the chat and the
+ * machine, so counting it made every machine look owned. Asked again for each
+ * candidate, right before its delete.
  */
 export async function vmHasOwner(vm: { id: string; slug?: string | null }) {
 	const slug = vm.slug ?? "";
@@ -34,9 +42,10 @@ export async function vmHasOwner(vm: { id: string; slug?: string | null }) {
 		   or exists(select 1 from workspace where provider_ref=$1)
 		   or exists(select 1 from environment_build where provider_ref=$1)
 		   or exists(select 1 from workspace_retention where vm_id=$1)
-		   or exists(select 1 from infrastructure_vm_admission a where a.vm_id=$1 or a.slug=$2)
+		   or exists(select 1 from workspace w where ${uuidSlugMatch("$2", "ytimesy-ws-", "w.id")} and w.provider_ref is null)
 		   or exists(select 1 from agent_session s where ${sessionSlugMatch("$2", "s.id")}
-		     and (s.turn_status in ('running','queued') or s.status in ('running','queued')))
+		     and (s.turn_status in ('running','queued') or s.status in ('running','queued')
+		       or (s.provider_ref is null and s.updated_at > now() - make_interval(hours => ${ORPHAN_ADOPTION_WINDOW_HOURS}))))
 		 ) as owned`,
 		[vm.id, slug],
 	);

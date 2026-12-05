@@ -8,6 +8,12 @@ const mocks = vi.hoisted(() => ({
 	insert: vi.fn(),
 	reusable: vi.fn(),
 	blockItems: vi.fn(async () => new Map<string, unknown[]>()),
+	prewarmed: vi.fn(async (..._args: unknown[]): Promise<string | null> => null),
+	finishPrewarm: vi.fn(async (..._args: unknown[]) => undefined),
+}));
+vi.mock("../adapters/machine-prewarm", () => ({
+	prewarmedMachine: mocks.prewarmed,
+	finishMachinePrewarm: mocks.finishPrewarm,
 }));
 vi.mock("#/server/adapters/workspaces", () => ({
 	workspaceForProject: mocks.workspace,
@@ -291,6 +297,46 @@ it("copies onto Freestyle as before when placement leaves it there", async () =>
 	});
 	expect(bound.providerRef).toBe("vm-new");
 	expect(machines.provisionSession).toHaveBeenCalledOnce();
+});
+
+it("deletes the machine copied ahead for a chat that placement then put on EC2", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	mocks.prewarmed.mockResolvedValue("vm-prewarmed");
+	const destroy = vi.fn(async () => undefined);
+	await bindAgentSessionMachine(
+		{ provisionSession: vi.fn(), destroy } as never,
+		{
+			userId: "owner",
+			projectId: "project",
+			harness: "api",
+			sessionId: "chat",
+			placeNewMachine: async () => ({ providerRef: "ytimesy-ag-ec2" }),
+		},
+	);
+	expect(destroy).toHaveBeenCalledWith("vm-prewarmed");
+	expect(mocks.finishPrewarm).toHaveBeenCalledWith("chat", { swept: true });
+});
+
+it("keeps the copied-ahead machine when the chat stays on Freestyle", async () => {
+	mocks.session.mockResolvedValue({ ...chat, providerRef: null });
+	mocks.prewarmed.mockResolvedValue("vm-prewarmed");
+	const destroy = vi.fn(async () => undefined);
+	await bindAgentSessionMachine(
+		{
+			provisionSession: vi.fn(async () => "vm-prewarmed"),
+			exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+			writeTextFile: async () => {},
+			destroy,
+		} as never,
+		{
+			userId: "owner",
+			projectId: "project",
+			harness: "api",
+			sessionId: "chat",
+			placeNewMachine: async () => null,
+		},
+	);
+	expect(destroy).not.toHaveBeenCalled();
 });
 
 it("never places a chat that already has a machine (no cross-provider moves)", async () => {

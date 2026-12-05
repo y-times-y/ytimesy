@@ -18,7 +18,8 @@ export type OwnerAlertKind =
 	| "traffic-failure-rate"
 	| "traffic-provider-failure"
 	| "traffic-queue-wait"
-	| "traffic-stuck";
+	| "traffic-stuck"
+	| "host-scale-down-blocked";
 
 export type OwnerAlert = {
 	readonly kind: OwnerAlertKind;
@@ -155,4 +156,21 @@ export function cronBlipNeedsAlert(input: {
 		minutes >= CRON_BLIP_GRACE_MINUTES &&
 		minutes <= cronBlipWindowMinutes(input.everyMinutes)
 	);
+}
+
+/**
+ * A workspace host that cannot scale to zero because some chats' work could
+ * not be saved to GitHub. One email per UTC day; counts only, never a chat,
+ * user or project.
+ */
+export function hostScaleDownBlockedAlert(
+	count: number,
+	now = new Date(),
+): OwnerAlert {
+	return {
+		kind: "host-scale-down-blocked",
+		key: now.toISOString().slice(0, 10),
+		subject: `ytimesy: a workspace host cannot scale to zero (${count} unsaved)`,
+		text: `The workspace host has been due to scale to zero for over 2 hours, but ${count} ${count === 1 ? "chat" : "chats"} could not be saved to GitHub, so the host stays up (about $13 a day). It is never scaled down over unsaved work. Look at the "ec2.host_scaling" hold lines (failed, noRepository) and the "EC2 work-in-progress save failed" warnings for the cause (a push GitHub refuses, a very large untracked tree, an unreachable host). Once the chats are saved or deleted, the host scales down by itself.`,
+	};
 }

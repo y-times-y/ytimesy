@@ -111,3 +111,38 @@ it("records the new machine's id as soon as it exists, before the create finishe
 	).rejects.toThrow("guest refused");
 	expect(provider.updates).toEqual(["vm-early"]);
 });
+
+const CHAT_SLUG = "ytimesy-ag-1111111122223333";
+const chatExists = (present: boolean | undefined) => {
+	const previous = mocks.query.getMockImplementation();
+	mocks.query.mockImplementation(async (sql: string, args?: unknown[]) => {
+		if (sql.includes("chatOfSlugIsGone"))
+			return { rows: present === undefined ? [] : [{ present }] };
+		return previous ? previous(sql, args) : { rows: [] };
+	});
+};
+
+it("deletes a new copy whose chat was deleted while the copy was being made", async () => {
+	chatExists(false);
+	await expect(
+		createFreestyleWorkspaceMachines("test").provisionSession(
+			CHAT_SLUG,
+			"sh-template",
+		),
+	).rejects.toThrow(/deleted while its machine was being made/);
+	expect(provider.remove).toHaveBeenCalled();
+});
+
+it("keeps a new copy whose chat still exists, or whose chat cannot be read", async () => {
+	chatExists(true);
+	await createFreestyleWorkspaceMachines("test").provisionSession(
+		CHAT_SLUG,
+		"sh-template",
+	);
+	chatExists(undefined);
+	await createFreestyleWorkspaceMachines("test").provisionSession(
+		CHAT_SLUG,
+		"sh-template",
+	);
+	expect(provider.remove).not.toHaveBeenCalled();
+});

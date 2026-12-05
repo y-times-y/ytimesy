@@ -510,6 +510,37 @@ describe("docker command lines", () => {
 		}
 	});
 
+	it("leaves untracked regenerable folders out of a saved tree, and nothing else", () => {
+		const root = mkdtempSync(join(tmpdir(), "workspace-wip-regen-"));
+		try {
+			const origin = join(root, "origin");
+			const home = join(root, "home");
+			const workspace = join(root, "workspace");
+			const env = { PATH: process.env.PATH, HOME: home };
+			const git = (...args) => execFileSync("git", args, { encoding: "utf8", env }).trim();
+			for (const dir of [home, workspace]) execFileSync("mkdir", ["-p", dir]);
+			git("init", "-q", "-b", "main", origin);
+			git("-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+			git("-C", origin, "config", "receive.denyCurrentBranch", "ignore");
+			execFileSync("bash", ["-c", checkoutScript(workspace), "s", `file://${origin}`, "main", ""], { input: "", env });
+			// No .gitignore: dependencies and caches sit untracked next to source.
+			execFileSync(
+				"bash",
+				[
+					"-c",
+					"mkdir -p node_modules/a packages/app/node_modules/b .next/cache src build && echo x > node_modules/a/i.js && echo x > packages/app/node_modules/b/i.js && echo x > .next/cache/c && echo src > src/main.ts && echo gen > build/hand-written.sh && echo '[x]' > 'src/[id].tsx' && echo mine > node_modules_notes.txt && echo tracked > tracked.txt && git add tracked.txt && git commit -qm t && echo changed > tracked.txt",
+				],
+				{ cwd: workspace, env },
+			);
+			execFileSync("bash", ["-c", checkpointScript(workspace), "s", `file://${origin}`, "refs/ytimesy/wip/chat", "wip"], { input: "", env });
+			const saved = git("-C", origin, "ls-tree", "-r", "--name-only", "refs/ytimesy/wip/chat").split("\n");
+			assert.deepEqual(saved.sort(), ["build/hand-written.sh", "node_modules_notes.txt", "src/[id].tsx", "src/main.ts", "tracked.txt"].sort());
+			assert.equal(git("-C", origin, "show", "refs/ytimesy/wip/chat:tracked.txt"), "changed");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("removes a half-made workspace when its checkout fails", async () => {
 		const { docker, calls } = fakeDocker([
 			[is("container", "inspect"), () => missing],
