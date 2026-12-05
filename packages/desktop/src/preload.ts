@@ -88,6 +88,29 @@ if (
 		checkClaudeCode: () => ipcRenderer.invoke(CHANNELS.localCheckClaudeCode),
 		useLogin: (source) =>
 			ipcRenderer.invoke(CHANNELS.localUseLogin, { source }),
+		cliTools: {
+			status: () => ipcRenderer.invoke(CHANNELS.localCliToolsStatus),
+			refresh: () => ipcRenderer.invoke(CHANNELS.localCliToolsRefresh),
+			update: (id) => ipcRenderer.invoke(CHANNELS.localCliToolsUpdate, id),
+			onState: (listener) => {
+				const forward = (_event: unknown, value: unknown) => {
+					if (value && typeof value === "object") listener(value as never);
+				};
+				ipcRenderer.on(CHANNELS.localCliToolsState, forward);
+				return () => {
+					ipcRenderer.removeListener(CHANNELS.localCliToolsState, forward);
+				};
+			},
+			onProgress: (listener) => {
+				const forward = (_event: unknown, value: unknown) => {
+					if (value && typeof value === "object") listener(value as never);
+				};
+				ipcRenderer.on(CHANNELS.localCliToolsProgress, forward);
+				return () => {
+					ipcRenderer.removeListener(CHANNELS.localCliToolsProgress, forward);
+				};
+			},
+		},
 		setDefaultPushGuard: (folder, guard) =>
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),
 		pushChatBranch: (input) =>

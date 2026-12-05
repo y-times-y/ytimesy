@@ -327,7 +327,8 @@ branch, with the same chat history.
   the computer (its name, status, the *Let my other devices start chats here*
   switch with a tooltip that it can run code here, and *Advanced* > *Turn off*,
   which is remembered; no pairing step: see Automatic pairing), *Models* (a key per provider, the ChatGPT plan, found logins
-  with *Use it*), *Projects* (*Add project folder…*: the folders chats may work
+  with *Use it*), *Command line tools* (found CLIs, their versions and one-click updates:
+  see Command line tools), *Projects* (*Add project folder…*: the folders chats may work
   in), *Your computers* (lists and removes paired computers; in a browser each
   shows whether remote starts are on, and can turn them off) and *What this
   computer needs* (Git, Git Bash, Claude Code). The identity lasts 30 days and
@@ -383,6 +384,80 @@ branch, with the same chat history.
     cloud turns stay in the transcript.
 - Key and folder changes reach the running runner in place; pairing and
   unpairing replace it, and a replaced runner finishes its turns first.
+
+## Command line tools (Claude Code, Codex, Grok)
+
+Settings > This computer > *Command line tools* lists the three CLIs this
+computer may have, each with its version, one state (*Up to date*, *Update
+available*, *Not installed*) and at most one button. Nothing about the tools is
+sent to ytimesy: it all happens in the app's main process
+(`packages/desktop/src/local/cli-tools/`), behind the same sender check as the
+other bridge calls (`ytimesyDesktop.local.cliTools`; the app's own page only,
+never the built-in browser or another page).
+
+**What runs.**
+
+- *Detection* (`detect.ts`): for each tool the app looks for the binary in the
+  file the Claude Code route itself runs (`claudeCodeBinary`), PATH,
+  `~/.claude/local`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`,
+  the npm global prefix (from `NPM_CONFIG_PREFIX` or `~/.npmrc`, nothing is run
+  to find it) and `/Applications/*.app/Contents/Resources/bin`. It runs
+  `<tool> --version` with `execFile` (no shell, fixed arguments, a 5 second
+  limit, a cleaned environment: places like `PATH` and `HOME`, never an API key
+  or token) and reads how it was installed from the real path after symlinks:
+  its own installer, npm global, Homebrew (cask or formula), inside another app,
+  or unknown. On Windows only `.exe` files are run (an npm `.cmd` shim cannot be
+  started without a shell).
+- *Newest version* (`latest.ts`): `GET https://registry.npmjs.org/<package>/latest`
+  for `@anthropic-ai/claude-code`, `@openai/codex` and `@xai-official/grok`.
+  The request has no account, cookie or body; it is kept for 6 hours in
+  `cli-latest.json` in the app's data folder, retried at most every 15 minutes
+  and never blocks the app or the picker. Offline, the last known versions stay,
+  or the state is *unknown* (no claim of an update). Grok's native installer may
+  trail its npm package, so a Grok *Update available* is the npm version.
+- *Update* (`update.ts`): one click, then a native question that names the tool,
+  both versions and the exact command (Cancel is the default; a page cannot click
+  it). The page names only the tool; the command is an allow-list per tool and
+  install method with fixed arguments, run with `spawn` (no shell):
+  `claude update` and `grok update` for their own installs;
+  `npm install -g <package>@latest` for npm copies; `brew upgrade --cask <name>`
+  or `brew upgrade <name>` for the known Homebrew names. A copy inside another app
+  or of unknown origin is never touched: the row says so and shows the manual
+  command. Short progress lines stream into the row; there is a 5 minute limit.
+  Afterwards the version is read again and the result says what happened. A
+  permission error is reported as such with the command to run in a terminal.
+
+**What it never does.** Never `sudo`, never a shell, never a command from the
+page, never an update without the native question, never an update of a copy it
+cannot identify, and it never sends the tools, their versions or paths to
+ytimesy.
+
+**Which models depend on which CLI.**
+
+- *Claude Code* chats run the installed `claude`, so a model the app knows can be
+  newer than the CLI. `src/domain/cli-model-requirements.ts` maps each Claude
+  Code route model to the oldest CLI that starts it. Verified: Fable 5.2 and
+  Mythos 5.2 need Claude Code 2.1.321 (the first build to know them, recorded in
+  `guest-cli-pin.ts`). Every other model is `unknown` (allowed): no minimum is
+  written that was not checked. In the picker, a model the installed CLI is too
+  old for stays listed, locked, with *Needs a newer Claude Code* and an *Update*
+  button (the same update, with progress); when it ends, the version is read again
+  and the models unlock without restarting the app.
+- *Codex* chats do not run the Codex CLI: the route calls ChatGPT's backend with
+  the login (`device-codex.ts`), identifying as the pinned client
+  (`PINNED_CODEX_CLI_VERSION`). The catalog request carries that `client_version`
+  and its rows may carry `minimal_client_version`, so the list depends on the
+  version the *route* presents, not on the installed CLI; using the installed
+  version would hide or show models the route's own request shape does not match.
+  The pin therefore stays, and the Codex row is information only (version,
+  update).
+- *Grok* chats call xAI with the CLI's login token, never the CLI. The row is
+  information only.
+
+**Proof.** `packages/desktop/src/local/cli-tools/*.test.ts` and
+`cli-tools-exposure.test.ts` cover detection, the allow-list, the registry,
+the manager and the exposure rules. The end-to-end run in the hidden Electron app
+with fake CLIs and a fake registry is `packages/desktop/harness/cli-tools-serve.mts`.
 
 ## The built-in browser
 

@@ -44,6 +44,14 @@ export const CHANNELS = {
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
 	localCheckClaudeCode: "ytimesy:local-check-claude-code",
 	localUseLogin: "ytimesy:local-use-login",
+	// The command line tools on this computer (docs/local-execution.md, "Command line tools"). App pages only.
+	localCliToolsStatus: "ytimesy:local-cli-tools-status",
+	localCliToolsRefresh: "ytimesy:local-cli-tools-refresh",
+	localCliToolsUpdate: "ytimesy:local-cli-tools-update",
+	/** Pushed to app pages: the tools' state changed (a newest version arrived, an update ended). */
+	localCliToolsState: "ytimesy:local-cli-tools-state",
+	/** Pushed to app pages while an update runs: one short line at a time. */
+	localCliToolsProgress: "ytimesy:local-cli-tools-progress",
 	/** A page's notification was clicked: bring its window back (even from the tray). */
 	focusWindow: "ytimesy:focus-window",
 	/** macOS: a press on the empty top bar starts moving the window until the page ends it. */

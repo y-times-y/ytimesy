@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import {
 	devAddFolder,
+	devCliRegistry,
 	devMockKeychain,
 	devSessionCookie,
 	localModelBaseUrl,
@@ -29,6 +30,11 @@ it("reads the development variables nowhere but dev-hooks.ts", () => {
 		"main.ts",
 		"preload.ts",
 		"local/host.ts",
+		"local/cli-tools/manager.ts",
+		"local/cli-tools/latest.ts",
+		"local/cli-tools/detect.ts",
+		"local/cli-tools/update.ts",
+		"local/cli-tools/ipc.ts",
 		"local/runner-worker.ts",
 		"local/worker.ts",
 	];
@@ -94,4 +100,26 @@ it("uses the mock keychain only in an unpackaged app that asks for it", () => {
 	expect(devMockKeychain({ packaged: true, env })).toBe(false);
 	expect(devMockKeychain({ packaged: false, env })).toBe(true);
 	expect(devMockKeychain({ packaged: false, env: {} })).toBe(false);
+});
+
+it("reads the CLI registry from this computer only, and never in an installed app", () => {
+	const env = { YTIMESY_DEV_CLI_REGISTRY: "http://127.0.0.1:4555/" };
+	expect(devCliRegistry({ packaged: true, env })).toBeUndefined();
+	expect(devCliRegistry({ packaged: false, env })).toBe(
+		"http://127.0.0.1:4555",
+	);
+	expect(devCliRegistry({ packaged: false, env: {} })).toBeUndefined();
+	for (const hostile of [
+		"https://registry.npmjs.org",
+		"http://evil.example:4555",
+		"http://127.0.0.1.evil.example",
+		"file:///etc/passwd",
+		"not a url",
+	])
+		expect(
+			devCliRegistry({
+				packaged: false,
+				env: { YTIMESY_DEV_CLI_REGISTRY: hostile },
+			}),
+		).toBeUndefined();
 });

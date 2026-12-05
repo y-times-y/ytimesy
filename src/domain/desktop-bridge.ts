@@ -10,6 +10,12 @@
  * field added later is optional.
  */
 import type { DesktopEventName } from "./analytics";
+import type {
+	CliId,
+	CliToolsState,
+	CliUpdateProgress,
+	CliUpdateResult,
+} from "./cli-tools";
 import type { DesktopSignInProvider } from "./desktop-sign-in";
 import type {
 	LocalChatDetail,
@@ -439,7 +445,25 @@ export type LocalChatsState = {
 	readonly defaultPushGuardOff?: readonly string[];
 };
 
+/**
+ * The command line tools on this computer (Claude Code, Codex, Grok): found,
+ * their versions read, and updated with one click after a native question.
+ * Everything runs in the app's main process; nothing about the tools goes to
+ * the ytimesy server. Absent in older apps.
+ */
+export interface CliToolsBridge {
+	status(): Promise<CliToolsState>;
+	/** Looks again and reads the newest versions again. */
+	refresh(): Promise<CliToolsState>;
+	/** The tool's id only: the app picks the command itself. */
+	update(id: CliId): Promise<CliUpdateResult>;
+	onState(listener: (state: CliToolsState) => void): () => void;
+	onProgress(listener: (progress: CliUpdateProgress) => void): () => void;
+}
+
 export interface LocalChatsBridge {
+	/** The command line tools on this computer. Absent in older apps. */
+	cliTools?: CliToolsBridge;
 	status(): Promise<LocalChatsState>;
 	pair(pairing: DevicePairing): Promise<LocalChatsState>;
 	/**

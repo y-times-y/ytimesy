@@ -31,7 +31,10 @@ import {
 	isLocalProvider,
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
-import { claudeCodeInstalled } from "../../../../src/server/jobs/device-claude-code.ts";
+import {
+	claudeCodeBinary,
+	claudeCodeInstalled,
+} from "../../../../src/server/jobs/device-claude-code.ts";
 import {
 	codexPlanModels,
 	pollCodexSignIn,
@@ -51,16 +54,25 @@ import {
 	isBrowserToMain,
 } from "../browser/link.ts";
 import { CHANNELS } from "../channels.ts";
-import { confirmMove, confirmPair, confirmPush } from "../confirm.ts";
+import {
+	confirmCliUpdate,
+	confirmMove,
+	confirmPair,
+	confirmPush,
+} from "../confirm.ts";
 import {
 	devAddFolder,
 	devAutoConfirm,
 	devAutoRecoveryFile,
+	devCliRegistry,
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
+import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
+import { createLatest } from "./cli-tools/latest.ts";
+import { createCliTools } from "./cli-tools/manager.ts";
 import {
 	adoptCodexCliLogin,
 	adoptGrokCliLogin,
@@ -852,6 +864,50 @@ export async function startLocalChats(input: {
 		fromApp: input.fromApp,
 		allows: (picked) => store.allows(picked),
 	});
+	// The command line tools (Claude Code, Codex, Grok): found, their versions
+	// read, updated with one click after a native question. Nothing about them
+	// leaves this computer; the newest versions come from npm's public registry.
+	const sendToApp = (channel: string, value: unknown) => {
+		for (const window of BrowserWindow.getAllWindows()) {
+			const contents = window.webContents;
+			if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+				contents.send(channel, value);
+		}
+	};
+	const cliTools = createCliTools({
+		env,
+		claudeRouteBinary: () => claudeCodeBinary(env),
+		latest: createLatest({
+			base: devCliRegistry({ packaged: app.isPackaged, env }),
+			cacheFile: path.join(input.userData, "cli-latest.json"),
+		}),
+		confirm: (request) =>
+			confirmCliUpdate({
+				autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+				show: ((options) => {
+					const window =
+						BrowserWindow.getFocusedWindow() ??
+						BrowserWindow.getAllWindows()[0];
+					return window
+						? dialog.showMessageBox(window, options)
+						: dialog.showMessageBox(options);
+				}) as Parameters<typeof confirmPush>[0]["show"],
+				request,
+			}),
+		push: (state) => sendToApp(CHANNELS.localCliToolsState, state),
+		progress: (progress) => sendToApp(CHANNELS.localCliToolsProgress, progress),
+		// The picker's Claude Code and the web list read the new version at once.
+		onUpdated: async () => {
+			await lookForRequirements();
+		},
+	});
+	registerCliToolsIpc({
+		ipc: ipcMain,
+		fromApp: input.fromApp,
+		manager: cliTools,
+	});
+	// Found in the background at start, so the first question answers at once.
+	void cliTools.status().catch(() => undefined);
 	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the
 	// page, approved at auth.openai.com, and finished here; the login goes to
 	// the keychain and never to the page.
