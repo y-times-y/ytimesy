@@ -31,6 +31,7 @@ export type WorkspaceHostEdgeOps = {
 	readonly heartbeat: (
 		hostId: string,
 		heartbeat: WorkspaceHostHeartbeat,
+		hostname?: string,
 	) => Promise<boolean | WorkspaceFleetTotals>;
 	readonly hostActive: (hostId: string) => Promise<boolean>;
 };
@@ -148,7 +149,14 @@ async function heartbeat(
 ) {
 	const parsed = heartbeatBody.safeParse(await readJson(request));
 	if (!parsed.success) return refuse("bad-request", 400);
-	const recorded = await deps.ops.heartbeat(grant.hostId, parsed.data);
+	const hostname = deps.tunnels.slots.find(
+		({ slot }) => slot === grant.slot,
+	)?.hostname;
+	const recorded = await deps.ops.heartbeat(
+		grant.hostId,
+		parsed.data,
+		hostname,
+	);
 	if (!recorded) return refuse("forbidden", 403);
 	const renewal =
 		grant.expiresAt - now < WORKSPACE_HOST_GRANT_REFRESH_MS
