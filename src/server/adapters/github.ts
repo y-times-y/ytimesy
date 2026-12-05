@@ -277,11 +277,24 @@ export async function authorizedRepository(
 	// An installation token (the synthetic test account's) cannot list a user's installations: ask the installation.
 	if (token.startsWith("ghs_")) {
 		const github = githubClient(token);
-		const repos = await github.paginate(
-			github.apps.listReposAccessibleToInstallation,
-			{ per_page: 100 },
-		);
-		const repo = repos.find((item) => item.id === repositoryId);
+		// One call proves it: GET /repositories/{id} with the installation's own
+		// token is 404 when the installation cannot see the repository. (It used
+		// to list the whole installation, a hundred repositories a page.)
+		const found = await github
+			.request("GET /repositories/{repository_id}", {
+				repository_id: repositoryId,
+			})
+			.catch((cause: unknown) => {
+				if (
+					typeof cause === "object" &&
+					cause !== null &&
+					"status" in cause &&
+					cause.status === 404
+				)
+					return null;
+				throw cause;
+			});
+		const repo = found?.data;
 		if (repo && !repo.archived && !repo.disabled)
 			return {
 				installationId,
@@ -290,15 +303,8 @@ export async function authorizedRepository(
 				defaultBranch: repo.default_branch,
 				private: repo.private,
 			};
-		// Only the synthetic account holds an installation token: say what the installation listed (ids are not secret).
 		throw new Response(
-			`Repository access is unavailable. The installation lists ${repos.length} repositories (ids ${repos
-				.slice(0, 5)
-				.map(
-					(item) =>
-						`${item.id}${item.archived ? " archived" : ""}${item.disabled ? " disabled" : ""}`,
-				)
-				.join(", ")}); wanted ${repositoryId}.`,
+			"Repository access is unavailable. The installation cannot use this repository.",
 			{ status: 403 },
 		);
 	}
