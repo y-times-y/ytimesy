@@ -423,8 +423,13 @@ export async function routeTurnBoxEdge(
 				grant,
 				grantExpiresAt: verified?.expiresAt ?? now(),
 			});
-		} catch {
-			log("Device edge request failed.", { path });
+		} catch (error) {
+			// Why, never a value: the error's name and message, cut short.
+			log("Device edge request failed.", {
+				path,
+				name: error instanceof Error ? error.name : typeof error,
+				message: error instanceof Error ? error.message.slice(0, 300) : "",
+			});
 			return refuse("unavailable", 503);
 		}
 	}
