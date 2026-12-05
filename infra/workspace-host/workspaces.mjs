@@ -220,7 +220,7 @@ const EXEC_SCRIPT = `${READ_STDIN_ENV}; cd -- "$2" || exit 1; exec bash -lc "$1"
  */
 export function checkoutScript(root) {
 	return `set -euo pipefail
-url=$1; ref=$2; wip=$3
+url=$1; ref=$2; wip=$3; mirror=\${4:-}
 ${READ_STDIN_ENV}
 export GIT_TERMINAL_PROMPT=0
 git config --global --fixed-value --get safe.directory '${root}' >/dev/null || git config --global --add safe.directory '${root}'
@@ -229,7 +229,14 @@ if [ ! -d .git ]; then
 	git -c init.defaultBranch=ytimesy-checkout init -q
 	git remote add origin "$url"
 fi
-git fetch -q origin
+# The host's verified local copy of the repository (repo-cache.mjs), when it
+# made one: the branch comes from it, not GitHub. Any failure falls back to
+# GitHub, which is what every checkout did before the cache.
+cached=0
+if [ -n "$mirror" ] && [ -d "$mirror" ]; then
+	git -c safe.directory="$mirror" fetch -q --no-tags "$mirror" "+refs/heads/$ref:refs/remotes/origin/$ref" && cached=1 || cached=0
+fi
+if [ "$cached" = 0 ]; then git fetch -q origin; fi
 if git rev-parse -q --verify "refs/remotes/origin/$ref" >/dev/null; then
 	git checkout -q -B "$ref" "refs/remotes/origin/$ref"
 	git branch -q --set-upstream-to="origin/$ref" "$ref"
@@ -415,7 +422,12 @@ export const prepareRootArgs = (id) => [
 	WORKSPACE_USER,
 	WORKSPACE_ROOT,
 ];
-export const checkoutArgs = (id, { url, ref, wipRef }) => scriptArgs(id, WORKSPACE_USER, CHECKOUT_SCRIPT, url, ref, wipRef ?? "");
+/** Where the host's repository mirror is copied inside a workspace for the checkout, then removed. */
+export const MIRROR_DIRECTORY = "/tmp/ytimesy-mirror";
+export const checkoutArgs = (id, { url, ref, wipRef }, mirror = "") =>
+	scriptArgs(id, WORKSPACE_USER, CHECKOUT_SCRIPT, url, ref, wipRef ?? "", ...(mirror ? [mirror] : []));
+export const mirrorCopyArgs = (id, hostPath) => ["cp", `${hostPath}/.`, `${containerName(id)}:${MIRROR_DIRECTORY}`];
+export const mirrorRemoveArgs = (id) => ["exec", "--user", "root", containerName(id), "rm", "-rf", "--", MIRROR_DIRECTORY];
 export const checkpointArgs = (id, { remote, ref, message }) => scriptArgs(id, WORKSPACE_USER, CHECKPOINT_SCRIPT, remote, ref, message);
 export const readArgs = (id, path) => scriptArgs(id, WORKSPACE_USER, READ_SCRIPT, path);
 export const writeArgs = (id, path, mode) =>
@@ -706,6 +718,8 @@ export function createWorkspaces({
 	image = BASE_IMAGE_TAG,
 	diskQuota = false,
 	density = DENSITY,
+	/** repo-cache.mjs createRepoCache(...), or null: new checkouts then clone from GitHub as before. */
+	repoCache = null,
 	memoryAvailableMiB = () => readHostMemAvailableMiB(),
 	diskFreeMiB = () => readHostDiskFreeMiB(),
 	now = Date.now,
@@ -815,10 +829,27 @@ export function createWorkspaces({
 			try {
 				await startContainer({ ...spec, image: spec.image ?? image });
 				if (spec.checkout) {
-					await run("checkout", checkoutArgs(spec.id, spec.checkout), {
-						input: envOnStdin(gitTokenEnv(spec.checkout.token)),
-						timeoutMs: 15 * 60_000,
-					});
+					// The host's verified copy of the repository, when it has one (any failure: clone from GitHub).
+					let mirrored = false;
+					if (repoCache) {
+						const cached = await repoCache.use(spec.checkout, async (path) => {
+							try {
+								await run("mirror copy", mirrorCopyArgs(spec.id, path), { timeoutMs: 5 * 60_000 });
+							} catch (error) {
+								await docker(mirrorRemoveArgs(spec.id), { timeoutMs: 60_000 }).catch(() => {});
+								throw error;
+							}
+						});
+						mirrored = cached.outcome !== "fallback";
+					}
+					try {
+						await run("checkout", checkoutArgs(spec.id, spec.checkout, mirrored ? MIRROR_DIRECTORY : ""), {
+							input: envOnStdin(gitTokenEnv(spec.checkout.token)),
+							timeoutMs: 15 * 60_000,
+						});
+					} finally {
+						if (mirrored) await docker(mirrorRemoveArgs(spec.id), { timeoutMs: 60_000 }).catch(() => {});
+					}
 				}
 			} catch (error) {
 				// A half-made workspace would make the retried create look done.
