@@ -73,6 +73,7 @@ import {
 	isEdgeOutage,
 	isMachineRefusalThatPasses,
 	isTransientInfrastructureFailure,
+	ownHoldMessage,
 	shouldRetryStep,
 	stepRetryDelayMs,
 } from "../../domain/turn-interruption";
@@ -1303,6 +1304,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	/** Kind and start of the current run of failed attempts of one step (null: none, or this object restarted). */
 	private stepFailureTransient: boolean | null = null;
 	private stepFailuresSince: number | null = null;
+	/** Our own hold's short message while a step only waits for a slot; shown if the window runs out. */
+	private stepWaitMessage: string | null = null;
 	private async advanceTurn(alarmDelayMs = 0) {
 		const active = this.activeTurn();
 		if (!active) return this.wake("turn", null);
@@ -1345,7 +1348,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			});
 			await withDatabaseScope(
 				this.env.HYPERDRIVE.connectionString,
-				() => abandonApiTurn(step.turnId, step.leaseId),
+				() =>
+					abandonApiTurn(
+						step.turnId,
+						step.leaseId,
+						this.stepWaitMessage ?? undefined,
+					),
 				null,
 			).catch(() => console.warn("Abandoned turn could not be failed now."));
 			return this.endTurn("failed");
@@ -1435,6 +1443,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				isPlatformRestart(error) ||
 				isEdgeOutage(error);
 			this.stepFailureTransient = transient;
+			this.stepWaitMessage = ownHoldMessage(error);
 			this.stepFailuresSince ??= Date.now();
 			const attempt = active.resumes + 1;
 			const delay = !transient
@@ -1451,6 +1460,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		}
 		this.stepFailureTransient = null;
 		this.stepFailuresSince = null;
+		this.stepWaitMessage = null;
 		// The step's checkpoint is saved: so is where it read the run's feed.
 		feed?.commit();
 		// The lines that arrived during the step were read: the next batch's

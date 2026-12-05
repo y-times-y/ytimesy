@@ -69,8 +69,8 @@ export const WORKSPACES_BUSY_MESSAGE =
 	"Your workspaces are busy; your chat is queued and starts when one frees up.";
 
 /**
- * Holds a new machine while the user is at their running limit (base 4, burst
- * 12 under 32 platform running, hard 20: platform-limits.ts), from the last
+ * Holds a new machine while the user is at their running limit (a flat 20 for
+ * everyone, and the platform cap less its reserve: platform-limits.ts), from the last
  * fleet observation (no provider call). Bookkeeping never blocks: a missing,
  * stale or unreadable reading allows.
  */
