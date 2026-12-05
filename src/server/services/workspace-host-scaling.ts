@@ -1,4 +1,8 @@
 import {
+	hostScaleDownBlockedAlert,
+	type OwnerAlert,
+} from "#/domain/owner-alerts";
+import {
 	burstWanted,
 	decideBurstScaleOut,
 	decideHostScaling,
@@ -75,8 +79,17 @@ export type HostScalingDeps = {
 		unreachable: number;
 		resident: number;
 	}>;
+	/** Emails the owner (alertOwner, once per alert key); best effort. */
+	readonly alert?: (alert: OwnerAlert) => Promise<unknown>;
 	readonly log?: (line: string) => void;
 };
+
+/**
+ * A save that still fails after scale-down has been wanted this long emails
+ * the owner. The host is never scaled down over it: its disk may hold the only
+ * copy of the chat's work.
+ */
+export const BLOCKED_ALERT_AFTER_MS = 2 * 60 * 60_000;
 
 /** How many saves one pass makes, in parallel; a stopped workspace is started to be saved. */
 export const CHECKPOINTS_PER_PASS = 12;
@@ -199,7 +212,7 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				log("wake", decision.reason, { ...detail, to: 1 });
 				return "woke";
 			}
-			return await scaleDown(detail);
+			return await scaleDown(detail, lowSince);
 		} catch (error) {
 			log("failed", "error", {
 				error: String((error as Error)?.message ?? error),
@@ -267,6 +280,7 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 
 	async function scaleDown(
 		detail: Record<string, unknown>,
+		lowSince: number | null,
 	): Promise<HostScalingOutcome> {
 		const { config } = deps;
 		const hold = (reason: string, extra: Record<string, unknown> = {}) => {
@@ -288,11 +302,24 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 							.map((chat) => deps.checkpoint(chat)),
 					)),
 				);
+			const failed = outcomes.filter((o) => o === "failed").length;
+			const noRepository = outcomes.filter((o) => o === "no-repository").length;
+			if (
+				failed + noRepository > 0 &&
+				deps.alert &&
+				lowSince !== null &&
+				now() - lowSince >= BLOCKED_ALERT_AFTER_MS
+			)
+				await Promise.resolve(
+					deps.alert(
+						hostScaleDownBlockedAlert(failed + noRepository, new Date(now())),
+					),
+				).catch(() => undefined);
 			return hold("checkpointing", {
 				saved: outcomes.filter((o) => o === "saved" || o === "unchanged")
 					.length,
-				failed: outcomes.filter((o) => o === "failed").length,
-				noRepository: outcomes.filter((o) => o === "no-repository").length,
+				failed,
+				noRepository,
 				moreThanThisPass: unsaved.length > batch.length,
 			});
 		}
