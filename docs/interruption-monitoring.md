@@ -40,6 +40,23 @@ Owner alerts only send in production (`YTIMESY_ENVIRONMENT=production`) or with 
 
 `wrangler.edge-executor.jsonc` already runs a cron every minute; its `infrastructure` maintenance job runs every 5 minutes. A step `interruption-monitoring` was added to that job (`background-job-delivery.ts`). Each tick it only compares the clock: the digest runs at 07:00-07:04 UTC (the `owner_alert` row for the day is the claim, so it sends once), the canary step runs when configured. The step catches its own errors, so it never fails the job.
 
+## Alerts from real traffic (no synthetic calls)
+
+Every 5 minutes the same `interruption-monitoring` step runs one read-only aggregate over the last 15 minutes of real users' turns (`runTrafficAlerts`, `src/server/services/interruption-monitoring.ts`; pure rules in `src/domain/traffic-alerts.ts`; SQL in `src/server/adapters/traffic-snapshot.ts`). No model call, no VM, no cost beyond one indexed query. "Real" excludes the test account, `ytimesy-load-NNN` users, canary chats (`chat_role = 'canary'`) and child (subagent) chats (`parent_session_id` set).
+
+| kind | fires when |
+|---|---|
+| `traffic-failure-rate` | at least 30% of finished turns failed, with at least 8 finished (completed + failed; cancelled is ignored) |
+| `traffic-provider-failure` | one model family (the model id's first word or maker: gpt, claude, gemini, ...) has at least 50% failed with at least 5 finished; every such family is named in the one alert. This catches a provider outage with no probe |
+| `traffic-queue-wait` | p90 queue wait at least 60 s with at least 8 turns in the window |
+| `traffic-stuck` | any turn queued, or running with no heartbeat, for 10 minutes or more |
+
+Quiet hours: below the minimums (8 finished, 5 per provider, 8 turns) nothing is sent, so a night with a few turns never alerts. The stuck check needs no minimum. The email carries counts and percentages only, never user ids or chat text.
+
+Cooldown: the owner alert key is the 6 hour UTC bucket (00, 06, 12, 18), so at most one email per kind per bucket (two could land minutes apart across a bucket boundary). They share the `abandoned-turns` row kind with a `traffic-...:` key prefix, so no migration.
+
+Limits: queue wait is not stored per turn (only at claim time, in memory), so a turn that has started counts 0 and only turns still queued count their age; the p90 is a lower bound and fires once at least 10% of window turns wait 60 s or more. A turn that takes longer than 15 minutes to finish is counted by its creation time, so it enters the failure rate only if it was created in the window.
+
 ## Synthetic canary
 
 Inert until configured. It needs, set as edge-executor Worker secrets/vars (the same place as `YTIMESY_CODEX_EGRESS_PROBE_USER_ID`):
@@ -58,7 +75,23 @@ Flow (`runCanaryStep`, two phases so no cron invocation waits on a model):
 
 **The canary chat is internal (2026-11-26).** The canary may be configured for a person's own account (`canary_config`), where its chat showed in their thread list and they typed into it, which broke the verdict. The chat carries `agent_session.chat_role = 'canary'` (migration `20261126120000_canary_chat_role.sql` widens the `chat_role` check and marks the chats of existing `canary_run` rows; the canary marks a new chat right after its first send, `markCanaryChat` in `src/server/adapters/canary-chat.ts`). Role `canary` is left out of: the thread list and sidebar (`listAgentSessions`, `listSidebarAgentSessions`), the archive list, archive cleanup and machine release, the workspace retention enrolment (its machine and snapshot are never captured or expired by that job), the usage rollup (`usage_daily`, so Usage and its heatmap), and the Y² crew scope and wake notes (`readChatCrewScope`, the executor's turn scope). It has no thread number. People cannot post into it: the composer send refuses it (`isCanaryChat`), and archiving it is refused; the canary sends through the service directly. Any new query over a user's chats should add `NOT_CANARY_CHAT`. Still counted: the `agent_created` analytics event of its first send, and Freestyle VM time.
 
-Limits of the design: latency is checked at 5-minute tick granularity (a pass is recorded at the first tick that sees both answers); a run needs the canary project's environment, so the first send boots its VM and later wakes pay a VM resume; it cannot be avoided because the turn tools run there. It does not exercise box turns unless the synthetic user is listed in `YTIMESY_BOX_TURN_USERS`; list it to cover the box path.
+Limits of the design: latency is checked at 5-minute tick granularity (a pass is recorded at the first tick that sees both answers); a run needs the canary project's environment, so the first send boots its VM and later wakes pay a VM resume, because the turn tools run there; with `YTIMESY_CANARY_TEXT_ONLY=on` it needs no machine (see Zero-cost setup). It does not exercise box turns unless the synthetic user is listed in `YTIMESY_BOX_TURN_USERS`; list it to cover the box path.
+
+## Quiet when off (2026-12-04)
+
+Only a configured canary can be a problem. The `canary-stale` email ("has not run for 90 minutes") and the digest's `Canary: N runs` line appear only for a canary that has a configuration (a `canary_config` row or all three `YTIMESY_CANARY_*` variables) and ran. Deleting the row (or the variables) switches it off for good: no alert, no digest line. A configured canary that has not run yet is also quiet. Silence is counted from its last run, or from the row's `updated_at` if that is later, so setting the row again after a long pause does not alert about the old runs (the environment variables carry no time; with them only the last run counts). The old "not configured any more but ran within a day" alert is gone: a deleted row cannot be told from a deliberate one.
+
+## Zero-cost setup
+
+The canary on a real model connection costs tokens and a VM every 30 minutes (about 96 turns a day on the owner's Claude subscription used up its limit). It can run for nothing:
+
+1. Account: a flagged load user (`ytimesy-load-NNN`, made only by the internal `seed-load-users` action, see [testing-live.md](testing-live.md) "Load users"), seeded with `baseUrl` pointing at the fake model Worker (`https://<fake>/v1`, see "Fake model"). Its model connection is then the fake; the fake lists `claude-haiku-5-5` among its models. The edge executor accepts a non-provider model endpoint for flagged load users only: it needs `YTIMESY_LOAD_MODEL_ORIGIN` set to the fake's origin, and the connection's origin must equal it exactly (`permittedLoadModelOrigin`). Any other account is refused with `UnsupportedEdgeModelEndpoint`.
+2. Edge executor Worker settings: `YTIMESY_CANARY_USER_ID` = that load user's id, `YTIMESY_CANARY_PROJECT_ID` = the load user's project, `YTIMESY_CANARY_MODEL_ID` = the listed route id of the fake's `claude-haiku-5-5` on that connection (read it from the account's model list), and **`YTIMESY_CANARY_TEXT_ONLY=on`**. Or set the first three as the `canary_config` row instead of variables; `YTIMESY_CANARY_TEXT_ONLY` is always a variable.
+3. Owner alerts stay enabled (a failing canary still emails).
+
+`YTIMESY_CANARY_TEXT_ONLY=on` makes the canary chat's turns text only (`canaryTextOnlyTurn`, `api-turn.ts`): the turn takes the Y² no-workspace path, so no machine is bound, started, woken or paused, no checkout, hooks, memory or MCP servers are prepared, and the model gets no tools (PONG needs none). Any attempt to reach the workspace fails the turn loudly instead of booting a VM. Only the chat marked `chat_role = 'canary'` is affected, never a person's chat. The canary's two messages, the queue behind A, the verdict and the alerts are unchanged, but the run no longer covers VM boot or resume, tools, or box turns: it checks send, queue, turn execution and delivery only.
+
+Not machine-free by itself: a chat's very first send creates the chat and starts its turn before the canary marks it (`markCanaryChat`), so that one turn may still prepare a VM. Later runs reuse the marked chat.
 
 ## Cost
 
@@ -69,7 +102,9 @@ Limits of the design: latency is checked at 5-minute tick granularity (a pass is
 
 ## Tests
 
-`pnpm exec vitest run src/server/adapters/canary-chat.sql.test.ts src/domain/interruption-report.test.ts src/domain/canary-timeline.test.ts src/server/adapters/interruption-events.test.ts src/server/services/interruption-monitoring.test.ts`
+`pnpm exec vitest run src/server/adapters/canary-chat.sql.test.ts src/domain/interruption-report.test.ts src/domain/canary-timeline.test.ts src/server/adapters/interruption-events.test.ts src/server/services/interruption-monitoring.test.ts src/domain/traffic-alerts.test.ts src/server/adapters/traffic-snapshot.test.ts`
+
+`pnpm exec vitest run src/server/services/canary-text-only.test.ts src/server/adapters/canary-chat.sql.test.ts src/domain/interruption-report.test.ts src/domain/canary-timeline.test.ts src/server/adapters/interruption-events.test.ts src/server/services/interruption-monitoring.test.ts`
 
 ## Why the canary is still off (2026-11-25)
 
