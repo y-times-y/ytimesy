@@ -51,6 +51,30 @@ export function confirmPush(
 	});
 }
 
+/**
+ * The native question before ytimesy runs a CLI's update: the tool, the
+ * versions and the exact command. The page's own button is not consent
+ * enough; this dialog cannot be clicked by a page. Cancel is the default.
+ */
+export function confirmCliUpdate(
+	input: Base & {
+		request: {
+			name: string;
+			from: string | null;
+			to: string | null;
+			command: string;
+		};
+	},
+) {
+	const { name, from, to, command } = input.request;
+	return ask(input, {
+		title: `Update ${name}?`,
+		message: `Update ${name}${from ? ` from ${from}` : ""}${to ? ` to ${to}` : ""}?`,
+		detail: `ytimesy will run: ${command}\nIt never uses sudo, and nothing about this computer is sent.`,
+		yes: "Update",
+	});
+}
+
 export function confirmHandoff(
 	input: Base & {
 		request: {

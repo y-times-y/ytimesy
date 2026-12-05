@@ -127,3 +127,26 @@ export function devRecoveryDialogs(
 		...(fallback.showKeyLost ? { showKeyLost: fallback.showKeyLost } : {}),
 	};
 }
+
+/**
+ * Where the CLI manager reads the newest CLI versions (npm's public registry
+ * by default): a registry on this computer for a driven run. Only loopback,
+ * and never in an installed build; nothing else can redirect that request.
+ */
+export function devCliRegistry(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const value = input.env.YTIMESY_DEV_CLI_REGISTRY?.trim();
+	if (!value) return undefined;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return undefined;
+	}
+	if (
+		(url.protocol !== "http:" && url.protocol !== "https:") ||
+		!LOOPBACK_HOSTS.has(url.hostname)
+	)
+		return undefined;
+	return url.toString().replace(/\/+$/, "");
+}

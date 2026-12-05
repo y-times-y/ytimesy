@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
 import {
+	confirmCliUpdate,
 	confirmHandoff,
 	confirmMove,
 	confirmPair,
@@ -155,4 +156,27 @@ it("says a new repository is new and caps a long file list", async () => {
 	expect(text).toContain("New private repository");
 	expect(text).toContain("and 55 more");
 	expect(text).not.toContain("f79.txt");
+});
+
+it("asks before updating a CLI, shows the exact command, and defaults to Cancel", async () => {
+	const show = answer(1);
+	const request = {
+		name: "Claude Code",
+		from: "2.1.300",
+		to: "2.1.337",
+		command: "claude update",
+	};
+	expect(await confirmCliUpdate({ show, autoAccept: false, request })).toBe(
+		true,
+	);
+	const options = show.mock.calls[0]?.[0];
+	expect(options?.buttons).toEqual(["Cancel", "Update"]);
+	expect(options?.defaultId).toBe(0);
+	expect(options?.message).toContain("2.1.300");
+	expect(options?.message).toContain("2.1.337");
+	expect(options?.detail).toContain("claude update");
+	expect(options?.detail).toContain("never uses sudo");
+	expect(
+		await confirmCliUpdate({ show: answer(0), autoAccept: false, request }),
+	).toBe(false);
 });

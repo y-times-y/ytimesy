@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" class="dark">
+	<head>
+		<meta charset="utf-8" />
+		<title>ytimesy command line tools harness</title>
+		<style>
+			:root {
+				--list-row-radius: 6px;
+				--list-row-height: 30px;
+				--list-row-pad-x: 8px;
+				--list-row-gap: 8px;
+				--list-meta-size: 12px;
+				--list-text-muted: #8a8a8a;
+				--list-text-strong: #ededed;
+				--list-hover-bg: #ffffff0f;
+				--list-selected-bg: #ffffff14;
+				--list-icon-color: #8a8a8a;
+				--muted-foreground: #8a8a8a;
+			}
+			body {
+				margin: 0;
+				background: #0b0b0c;
+				color: #ededed;
+				font: 13px Inter, -apple-system, "Segoe UI", system-ui, sans-serif;
+			}
+			main { max-width: 640px; margin: 32px auto; padding: 0 24px; }
+			ul { list-style: none; padding: 0; margin: 0; }
+			h3 { margin: 0 0 6px; font-size: 13px; font-weight: 550; }
+			.settings-section-head p, .settings-row-meta { margin: 0; color: #8a8a8a; }
+			.settings-section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+			.settings-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #222; }
+			.settings-row-main { display: flex; gap: 10px; align-items: center; }
+			.settings-row-text { display: flex; flex-direction: column; }
+			.settings-row-actions { display: flex; gap: 6px; align-items: center; }
+			.settings-badge { color: #8a8a8a; font-size: 12px; }
+			.settings-badge[data-tone="ok"] { color: #a3a3a3; }
+			.local-error { flex: 1 1 100%; margin: 0; color: #e5484d; font-size: 11px; }
+			button, input { font: inherit; color: inherit; background: #1a1a1c; border: 1px solid #333; border-radius: 6px; padding: 4px 10px; }
+			#picker { margin-top: 28px; width: 460px; }
+			.model-picker-list { display: flex; flex-direction: column; }
+			.model-picker-option { text-align: left; border: 0; background: transparent; }
+		</style>
+	</head>
+	<body>
+		<main>
+			<div id="root"></div>
+			<div id="picker"></div>
+		</main>
+		<script type="module" src="./cli-tools-main.tsx"></script>
+	</body>
+</html>

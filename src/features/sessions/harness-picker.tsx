@@ -31,13 +31,20 @@ import {
 } from "#/domain/claude-code-route";
 import { type LocalProvider, parseLocalRouteId } from "#/domain/local-route";
 import {
+	CLI_UPDATE_ROW_COPY,
 	filterLocalSections,
 	type LocalSection,
 	localSections,
+	sectionsNeedingCliUpdate,
 } from "#/domain/local-sections";
 import { localSourceLogo } from "#/domain/local-sources";
 import { parseModelRouteId } from "#/domain/model-connection";
 import { apiPickerSections } from "#/domain/provider-access";
+import {
+	claudeCodeVersionOf,
+	updateCliTool,
+	useCliTools,
+} from "../local-devices/cli-tools-store";
 import {
 	ModelPickerUsage,
 	useCloudUsageWindows,
@@ -278,9 +285,15 @@ export function HarnessPicker({
 	// A computer chat's picker shows one source at a time, like the cloud picker's
 	// provider rail; null means the selected model's source.
 	const [localSource, setLocalSource] = useState<string | null>(null);
+	// A model the installed Claude Code is too old for stays listed, locked, with its update.
+	const claudeCodeVersion = claudeCodeVersionOf(useCliTools());
+	const allLocalSections = useMemo(
+		() => localSections(localModels, { claudeCodeVersion }),
+		[localModels, claudeCodeVersion],
+	);
 	const sections = useMemo(
-		() => (localOnly ? localSections(localModels) : []),
-		[localOnly, localModels],
+		() => (localOnly ? allLocalSections : []),
+		[localOnly, allLocalSections],
 	);
 	// The rail entry shown: the one picked, else the selected model's, else the first.
 	const localCurrent =
@@ -689,7 +702,7 @@ export function HarnessPicker({
 									) : null}
 									<LocalModels
 										sections={usableSections(
-											filterLocalSections(localSections(localModels), {
+											filterLocalSections(allLocalSections, {
 												search,
 												favorite: favoritesOnly
 													? (route) =>
@@ -763,7 +776,7 @@ export function HarnessPicker({
 								</>
 							) : localView ? (
 								<LocalModels
-									sections={usableSections(localSections(localModels))}
+									sections={usableSections(allLocalSections)}
 									name={localName}
 									renderFavorite={renderFavorite("api")}
 									selectedRoute={harnessId === "api" ? modelId : ""}
@@ -1162,7 +1175,7 @@ function usableSections(sections: readonly LocalSection[]): LocalSection[] {
 		.filter((section) => !section.locked)
 		.map((section) => ({
 			...section,
-			rows: section.rows.filter((row) => row.route),
+			rows: section.rows.filter((row) => row.route && !row.needsCliUpdate),
 		}))
 		.filter((section) => section.rows.length > 0);
 }
@@ -1238,7 +1251,13 @@ export function LocalModels({
 	compact?: boolean;
 }) {
 	const detail = useModelDetail();
+	const cli = useCliTools();
 	if (compact && sections.length === 0) return null;
+	const updating = cli.busy === "claude";
+	const updateFailed =
+		cli.result && cli.result.id === "claude" && !cli.result.ok
+			? cli.result
+			: null;
 	return (
 		<>
 			{sections.length === 0 ? (
@@ -1286,9 +1305,36 @@ export function LocalModels({
 							<p className="model-picker-status">{`Add a key on ${name}`}</p>
 						)
 					) : null}
+					{!compact && sectionsNeedingCliUpdate([section]).length > 0 ? (
+						<>
+							<button
+								type="button"
+								className="model-picker-addkey"
+								disabled={updating}
+								title="Newer Claude models need a newer Claude Code on this computer. Updating runs the update command after you agree."
+								onClick={() => void updateCliTool("claude")}
+							>
+								<RefreshCw size={14} aria-hidden="true" />
+								<span>
+									{updating
+										? (cli.line ?? "Updating Claude Code…")
+										: "Update Claude Code for newer models"}
+								</span>
+							</button>
+							{updateFailed ? (
+								<p className="model-picker-status" role="alert">
+									{updateFailed.message}
+									{updateFailed.manualCommand
+										? ` Run: ${updateFailed.manualCommand}`
+										: ""}
+								</p>
+							) : null}
+						</>
+					) : null}
 					<div className="model-picker-list">
 						{section.rows.map((row) => {
-							const locked = row.route === null;
+							const needsUpdate = row.needsCliUpdate;
+							const locked = row.route === null || Boolean(needsUpdate);
 							const spec = {
 								id: row.route ?? `locked:${row.priceId}`,
 								provider: "api",
@@ -1312,9 +1358,11 @@ export function LocalModels({
 										aria-pressed={locked ? undefined : chosen}
 										aria-disabled={locked || undefined}
 										title={
-											locked
-												? "Add a key to use this"
-												: `${row.label} · ${section.line}`
+											needsUpdate
+												? `Needs Claude Code ${needsUpdate.minimum} or newer`
+												: locked
+													? "Add a key to use this"
+													: `${row.label} · ${section.line}`
 										}
 										{...detail?.rowProps(spec)}
 										onClick={() => {
@@ -1327,15 +1375,32 @@ export function LocalModels({
 											<ModelProviderLogo provider={row.logo} size={16} />
 										)}
 										<span>{row.label}</span>
-										<ModelRowMeta
-											priceId={row.priceId}
-											plan={section.plan !== null}
-											priceTitle={
-												section.plan ? undefined : "Billed to your own key"
-											}
-											selected={chosen}
-										/>
+										{needsUpdate ? (
+											<span className="model-picker-note">
+												{CLI_UPDATE_ROW_COPY}
+											</span>
+										) : (
+											<ModelRowMeta
+												priceId={row.priceId}
+												plan={section.plan !== null}
+												priceTitle={
+													section.plan ? undefined : "Billed to your own key"
+												}
+												selected={chosen}
+											/>
+										)}
 									</button>
+									{needsUpdate ? (
+										<button
+											type="button"
+											className="model-picker-update"
+											disabled={updating}
+											title={`Updates Claude Code to ${needsUpdate.minimum} or newer`}
+											onClick={() => void updateCliTool("claude")}
+										>
+											{updating ? "Updating…" : "Update"}
+										</button>
+									) : null}
 									{!locked && row.route
 										? renderFavorite?.(row.route, row.label)
 										: null}

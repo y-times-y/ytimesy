@@ -799,6 +799,32 @@
 .model-picker-row[data-locked] .model-picker-option:hover {
 	background: transparent;
 }
+/* A model the installed CLI is too old for: its short note and the one Update action. */
+.model-picker-note {
+	margin-left: auto;
+	color: var(--list-text-muted);
+	font-size: var(--list-meta-size);
+	white-space: nowrap;
+}
+.model-picker-update {
+	flex: none;
+	padding: 2px 8px;
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text-strong);
+	font: inherit;
+	font-size: var(--list-meta-size);
+	cursor: pointer;
+}
+.model-picker-update:hover:not(:disabled) {
+	background: var(--list-hover-bg);
+}
+.model-picker-update:disabled,
+.model-picker-addkey:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
 .model-picker-addkey {
 	display: flex;
 	align-items: center;

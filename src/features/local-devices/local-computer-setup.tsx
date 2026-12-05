@@ -2,7 +2,7 @@ import "./local-devices.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { CircleAlert, Folder, Laptop, Plus } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 import { toast } from "sonner";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import {
@@ -29,6 +29,9 @@ import { SettingsSwitch } from "../workspace/settings-switch";
 import { defaultComputerName } from "./computer-name";
 import { pairLocalDeviceFn, setRemoteStartsFn } from "./local-devices.fn";
 import { DEVICES_KEY } from "./use-computers";
+
+// Loaded only here, inside the desktop app's Settings: the entry bundle never carries it.
+const CliToolsSection = lazy(() => import("./cli-tools-section"));
 
 /** The switch's tooltip: what it allows, and where it can be turned on. */
 const REMOTE_STARTS_TOOLTIP =
@@ -108,6 +111,11 @@ export function LocalComputerSetup({
 				/>
 				<ModelRows state={state} />
 			</section>
+			{desktopBridge()?.local?.cliTools ? (
+				<Suspense fallback={<CliToolsPlaceholder />}>
+					<CliToolsSection />
+				</Suspense>
+			) : null}
 			<ProjectsSection folders={state.folders} off={off} />
 			{state.keychain === "none" ? (
 				<p className="local-quiet" role="note">
@@ -295,6 +303,25 @@ function ComputerSection({
 						</li>
 					</>
 				) : null}
+			</ul>
+		</section>
+	);
+}
+
+/** The tools' rows' height while their code loads, so nothing moves when they appear. */
+function CliToolsPlaceholder() {
+	return (
+		<section className="settings-section" aria-hidden="true">
+			<Head title="Command line tools" description="Found on this computer." />
+			<ul className="settings-group">
+				{[0, 1, 2].map((row) => (
+					<li key={row} className="settings-row">
+						<div className="settings-row-text">
+							<span className="settings-row-title">&nbsp;</span>
+							<span className="settings-row-meta">&nbsp;</span>
+						</div>
+					</li>
+				))}
 			</ul>
 		</section>
 	);

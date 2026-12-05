@@ -9,10 +9,13 @@
  */
 import { OFFERED_API_MODELS } from "./api-model-list";
 import { AUTHOR_LABELS, matchesModelSearch } from "./browse-models";
+import { modelNeedsCliUpdate } from "./cli-model-requirements";
+import type { CliId } from "./cli-tools";
 import {
 	type LocalProvider,
 	localProviderLabel,
 	localRouteId,
+	parseLocalRouteId,
 } from "./local-route";
 import { localSourceLine } from "./local-sources";
 
@@ -43,6 +46,14 @@ export type LocalSectionRow = {
 	readonly logo: string;
 	/** The login or key that serves the row, when it is usable. */
 	readonly via: LocalProvider | null;
+	/**
+	 * The installed CLI is older than this model needs: the row is locked
+	 * until the CLI is updated (cli-model-requirements.ts).
+	 */
+	readonly needsCliUpdate?: {
+		readonly cli: CliId;
+		readonly minimum: string;
+	};
 };
 
 export type LocalSection = {
@@ -58,6 +69,23 @@ export type LocalSection = {
 	readonly rows: readonly LocalSectionRow[];
 };
 
+/** The model id inside a `local/<provider>/<model>` route. */
+function localModelIdOf(route: string) {
+	return parseLocalRouteId(route)?.modelId ?? route;
+}
+
+/** The copy of a locked row and the update that unlocks it. */
+export const CLI_UPDATE_ROW_COPY = "Needs a newer Claude Code";
+
+/** Rows the installed CLI is too old for, across sections. */
+export function sectionsNeedingCliUpdate(
+	sections: readonly LocalSection[],
+): LocalSectionRow[] {
+	return sections.flatMap((section) =>
+		section.rows.filter((row) => row.needsCliUpdate),
+	);
+}
+
 /** "Google", "OpenRouter": the key a section is served by. */
 export function localKeyName(provider: LocalProvider): string {
 	return localProviderLabel(provider).replace(/\s*\(.*\)$/, "");
@@ -65,6 +93,10 @@ export function localKeyName(provider: LocalProvider): string {
 
 export function localSections(
 	models: readonly LocalSectionModel[],
+	options: {
+		/** The Claude Code CLI's installed version, once read (null or absent: nothing is locked). */
+		readonly claudeCodeVersion?: string | null;
+	} = {},
 ): LocalSection[] {
 	const routes = new Set(models.map((model) => model.id));
 	const plans = PLAN_ORDER.filter((provider) =>
@@ -79,13 +111,24 @@ export function localSections(
 			locked: false,
 			rows: models
 				.filter((model) => model.provider === provider)
-				.map((model) => ({
-					route: model.id,
-					label: model.label,
-					priceId: model.id,
-					logo: provider,
-					via: provider,
-				})),
+				.map((model): LocalSectionRow => {
+					const minimum =
+						provider === "claude-code"
+							? modelNeedsCliUpdate(
+									provider,
+									localModelIdOf(model.id),
+									options.claudeCodeVersion,
+								)
+							: null;
+					return {
+						route: model.id,
+						label: model.label,
+						priceId: model.id,
+						logo: provider,
+						via: provider,
+						...(minimum ? { needsCliUpdate: { cli: "claude", minimum } } : {}),
+					};
+				}),
 		}),
 	);
 	const makers = [
