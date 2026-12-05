@@ -6,6 +6,7 @@ import {
 } from "#/domain/ec2-template";
 import type { WorkspaceId } from "#/domain/ids";
 import type { MachineSizeId } from "#/domain/machine-size";
+import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import { storageLevel } from "#/domain/storage-retention";
 import {
 	ec2DailySpendUsd,
@@ -174,8 +175,19 @@ export async function predictFreestyleSkipped(input: {
 		totalMachines: fleet?.totalMachines ?? null,
 		reserved: 0,
 	});
+	// Prewarm is only an optimization, so it stops earlier than placement overflows (see prewarmSkipRunning):
+	// when Freestyle is already moderately busy, ask placement as if it were at its soft cap.
+	const busy =
+		(platformRunning !== null &&
+			platformRunning >= PLATFORM_LIMITS.prewarmSkipRunning) ||
+		(load.totalMachines !== null &&
+			load.totalMachines >= PLATFORM_LIMITS.prewarmSkipMachines) ||
+		(load.storageFraction !== null &&
+			load.storageFraction >= PLATFORM_LIMITS.prewarmSkipStorageFraction);
 	const placement = placeWorkspace({
-		platformRunning,
+		platformRunning: busy
+			? Math.max(platformRunning ?? 0, WORKSPACE_OVERFLOW.freestyleSoftCap)
+			: platformRunning,
 		storage: placementStorage(freshStorage),
 		storageFraction: load.storageFraction,
 		totalMachines: load.totalMachines,
