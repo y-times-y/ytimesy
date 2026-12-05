@@ -269,3 +269,10 @@ verification remain separate gates.
 
 Provider behavior was researched on 2026-10-03; recheck effective account limits
 at deployment rather than treating documentation as an account-level guarantee.
+
+## Orphan machine sweep
+
+A failed or cancelled turn used to leave a machine nothing pointed to (production load test 2026-12-05: 26 machines, 416 GiB). Two fixes:
+
+- The create path records the machine id in `infrastructure_vm_admission` the moment the machine exists, and deletes the machine if any later step fails (guest never answers, fallback create fails).
+- The 5-minute `infrastructure` job has an `orphan-vm-sweep` step, off by default. Set `YTIMESY_ORPHAN_VM_SWEEP=on` to enable it. It deletes only product chat machines (purpose tag) older than 20 minutes that no chat, workspace, build, retention or admission row refers to, nor a running/queued turn by slug. Each candidate is re-checked just before its delete; at most 10 go per pass; the log carries counts only.
