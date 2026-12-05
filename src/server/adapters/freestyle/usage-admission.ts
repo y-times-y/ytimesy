@@ -624,7 +624,11 @@ export async function admitVmCreate(
 	client: Freestyle,
 	slug: string,
 	snapshotId: string,
-	create: (cap?: number) => Promise<string>,
+	create: (
+		cap?: number,
+		/** Records the machine's id the moment it exists, before any step that can fail. */
+		record?: (vmId: string) => Promise<void>,
+	) => Promise<string>,
 	requestedSeconds = 300,
 	requestedResources?: VmResources,
 ) {
@@ -720,7 +724,15 @@ export async function admitVmCreate(
 	});
 	let vmId: string;
 	try {
-		vmId = await create(cap);
+		let recorded: string | null = null;
+		vmId = await create(cap, async (id) => {
+			// A replacement for a machine this same create deleted may take its place.
+			await database().query(
+				"update infrastructure_vm_admission set vm_id=$2 where slug=$1 and (vm_id is null or vm_id=$3)",
+				[slug, id, recorded],
+			);
+			recorded = id;
+		});
 	} catch (error) {
 		// A refused or failed create is retried by the caller: it must not
 		// spend the owner's hourly count each time (2026-11-25: four chats
