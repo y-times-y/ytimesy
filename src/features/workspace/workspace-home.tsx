@@ -79,7 +79,11 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
-import { withLocalChats, withLocalChatTitles } from "#/domain/local-chat-reads";
+import {
+	localChatHeldWhole,
+	withLocalChats,
+	withLocalChatTitles,
+} from "#/domain/local-chat-reads";
 import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
@@ -324,6 +328,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	noteLocalTurnStarted,
+	readLocalChatEntries,
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
@@ -2175,6 +2180,20 @@ export function WorkspaceHome({
 		refetchOnWindowFocus: true,
 	});
 	refetchOpenSession.current = () => void sessionRead.refetch();
+	// The chat the server rendered open is empty there when this computer holds
+	// it (its content stays here): read it from the app's own store now.
+	useEffect(() => {
+		if (!openAtLoad) return;
+		let live = true;
+		void readLocalChatEntries().then((entries) => {
+			if (live && localChatHeldWhole(entries, openAtLoad.id))
+				refetchOpenSession.current();
+		});
+		return () => {
+			live = false;
+		};
+		// biome-ignore lint/correctness/useExhaustiveDependencies: once, for the chat the page loaded open.
+	}, []);
 	useEffect(() => {
 		if (sessionRead.isFetched) setFirstChatRead(true);
 	}, [sessionRead.isFetched]);

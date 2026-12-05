@@ -502,6 +502,27 @@ describe("the page's data source for a chat on this computer", () => {
 	});
 });
 
+describe("folders", () => {
+	const OPAQUE = "folder:0123456789abcdef01234567";
+	it("resolves the server's opaque folder id to the real folder through the computer's list", async () => {
+		const { source } = setup({
+			list: {
+				available: true,
+				chats: [],
+				folders: { [OPAQUE]: "/Users/me/code/proof-app" },
+			},
+		});
+		expect(await source.resolveFolder(OPAQUE)).toBe("/Users/me/code/proof-app");
+		// A real path, or an id this computer does not know, is returned as it is.
+		expect(await source.resolveFolder("/Users/me/other")).toBe(
+			"/Users/me/other",
+		);
+		expect(await source.resolveFolder("folder:ffffffffffffffffffffffff")).toBe(
+			"folder:ffffffffffffffffffffffff",
+		);
+	});
+});
+
 it("keeps its copy of the view field names equal to the page's", () => {
 	expect([...VIEW_FIELD_KEYS]).toEqual([...SESSION_VIEW_FIELD_KEYS]);
 });

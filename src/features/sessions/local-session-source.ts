@@ -100,6 +100,8 @@ export function createLocalSessionSource(options: {
 		at: number;
 		chats: Map<string, LocalChatListEntry>;
 	} | null = null;
+	/** The server's opaque folder ids this computer can name (from the last list it answered). */
+	let folderPaths: Readonly<Record<string, string>> = {};
 	let listing: Promise<Map<string, LocalChatListEntry>> | null = null;
 	/** Chats whose last read was local: their token is a local token. */
 	const local = new Set<string>();
@@ -110,8 +112,10 @@ export function createLocalSessionSource(options: {
 			.list()
 			.then((result) => {
 				const map = new Map<string, LocalChatListEntry>();
-				if (result.available)
+				if (result.available) {
 					for (const chat of result.chats) map.set(chat.id, chat);
+					folderPaths = result.folders ?? folderPaths;
+				}
 				listed = { at: now(), chats: map };
 				return map;
 			})
@@ -436,6 +440,15 @@ export function createLocalSessionSource(options: {
 					return { refused: error.message };
 				return { declined: "send-error" };
 			}
+		},
+		/**
+		 * A folder as the server holds it for a chat on this computer is an opaque
+		 * id (`folder:...`); the real folder is known here. Anything else, or an
+		 * id this computer does not know, comes back as it is.
+		 */
+		async resolveFolder(folder: string) {
+			await chats();
+			return folderPaths[folder] ?? folder;
 		},
 		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
 		async entries() {
