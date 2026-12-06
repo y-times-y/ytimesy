@@ -132,6 +132,9 @@ const WORKSPACE_ID = /^[a-z0-9-]{8,64}$/;
 const SIGNED_FOR_MS = 5 * 60_000;
 const HEALTH_FOR_MS = 10_000;
 const MAX_EXEC_MS = 900_000;
+/** A bare 502/503 inside this long is the tunnel failing to reach the host agent, and is retried once. */
+const TUNNEL_RETRY_WITHIN_MS = 3_000;
+const TUNNEL_RETRY_AFTER_MS = 400;
 const DEFAULT_CALL_MS = 60_000;
 /** Cloning a repository or copying a filesystem takes longer than a call. */
 const BUILD_CALL_MS = 10 * 60_000;
@@ -296,33 +299,58 @@ export function createEc2WorkspaceMachines(
 			now(),
 			{ method, ttlMs: SIGNED_FOR_MS, setting: SETTING },
 		);
+		// A bare 502/503 that comes back quickly is the tunnel saying it could not reach the host agent (the host's own
+		// refusals carry a JSON error): the request never ran, so one more try is safe. A slow one might have run a command
+		// before the connection broke, so it is not repeated.
+		const startedAt = now();
+		let attempt = 0;
 		let response: Response;
-		try {
-			response = await fetcher(url, {
-				method,
-				redirect: "manual",
-				signal: AbortSignal.timeout(timeoutMs),
-				headers: {
-					...headers,
-					...(method === "POST" ? { "content-type": "application/json" } : {}),
-				},
-				...(method === "POST" ? { body } : {}),
-			});
-		} catch (error) {
-			const timedOut =
-				error instanceof Error &&
-				(error.name === "TimeoutError" || error.name === "AbortError");
-			throw new Ec2WorkspaceHostError(
-				operation,
-				null,
-				timedOut
-					? `The EC2 workspace host did not answer ${operation} in time.`
-					: `The EC2 workspace host could not be reached for ${operation}.`,
-			);
+		let value: (T & { error?: unknown }) | null;
+		for (;;) {
+			try {
+				response = await fetcher(url, {
+					method,
+					redirect: "manual",
+					signal: AbortSignal.timeout(timeoutMs),
+					headers: {
+						...headers,
+						...(method === "POST"
+							? { "content-type": "application/json" }
+							: {}),
+					},
+					...(method === "POST" ? { body } : {}),
+				});
+			} catch (error) {
+				const timedOut =
+					error instanceof Error &&
+					(error.name === "TimeoutError" || error.name === "AbortError");
+				throw new Ec2WorkspaceHostError(
+					operation,
+					null,
+					timedOut
+						? `The EC2 workspace host did not answer ${operation} in time.`
+						: `The EC2 workspace host could not be reached for ${operation}.`,
+				);
+			}
+			value = (await response.json().catch(() => null)) as
+				| (T & { error?: unknown })
+				| null;
+			const tunnelRefused =
+				(response.status === 502 || response.status === 503) &&
+				!(typeof value?.error === "string" && value.error);
+			if (
+				tunnelRefused &&
+				attempt === 0 &&
+				now() - startedAt < TUNNEL_RETRY_WITHIN_MS
+			) {
+				attempt += 1;
+				await new Promise((resolve) =>
+					setTimeout(resolve, TUNNEL_RETRY_AFTER_MS),
+				);
+				continue;
+			}
+			break;
 		}
-		const value = (await response.json().catch(() => null)) as
-			| (T & { error?: unknown })
-			| null;
 		if (!response.ok) {
 			const reason =
 				typeof value?.error === "string" && value.error
