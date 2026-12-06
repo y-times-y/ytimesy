@@ -304,6 +304,24 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 		);
 	});
 
+	it("carries the origin's host group and scaling switch from the deploy secrets (YTIMESY_ORIGIN_SET_*), so the wake target can be the Firecracker group", () => {
+		const result = originEnvironment({
+			productionEnvFile: file,
+			supabaseCaCertificate:
+				"-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----",
+			processEnv: {
+				...overrides,
+				YTIMESY_ORIGIN_SET_YTIMESY_EC2_HOST_GROUP: "ytimesy-workspace-host-fc",
+				YTIMESY_ORIGIN_SET_YTIMESY_EC2_HOST_SCALING: "on",
+			},
+		});
+		expect(result.problems).toEqual([]);
+		expect(result.variables.get("YTIMESY_EC2_HOST_GROUP")).toBe(
+			"ytimesy-workspace-host-fc",
+		);
+		expect(result.variables.get("YTIMESY_EC2_HOST_SCALING")).toBe("on");
+	});
+
 	it("gives pg a certificate with real line breaks even when the secret stores them as backslash-n", () => {
 		const real = "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----";
 		const oneLine =

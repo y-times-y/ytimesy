@@ -39,7 +39,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { defaultSubnetIds } from "./src/default-subnets.ts";
 import { ORIGIN, ORIGIN_APP_HOSTNAMES, ORIGIN_APP_INGRESS_ONLY, ORIGIN_PARAMETERS, ORIGIN_REGION, originHostScalingPolicy, originIngress } from "./src/origin-fleet.ts";
-import { WORKSPACE_HOSTS } from "./src/workspace-host-fleet.ts";
+import { WORKSPACE_HOSTS, WORKSPACE_HOSTS_FIRECRACKER } from "./src/workspace-host-fleet.ts";
 import { originUserData } from "./src/origin-user-data.ts";
 import { stackState } from "./src/state.ts";
 
@@ -118,8 +118,11 @@ export default Alchemy.Stack(
 			},
 			managedPolicyArns: ["arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"],
 			inlinePolicies: {
-				// Wake or retire the one workspace host (EC2 hosts are off by default): this group only, desired capacity only.
-				"origin-workspace-host-scaling": originHostScalingPolicy(WORKSPACE_HOSTS.group),
+				// Wake or retire a workspace host (EC2 hosts are off by default): the Docker and Firecracker groups only, desired capacity only.
+				"origin-workspace-host-scaling": originHostScalingPolicy([
+					WORKSPACE_HOSTS.group,
+					WORKSPACE_HOSTS_FIRECRACKER.group,
+				]),
 				"origin-release-and-settings": {
 					Version: "2012-10-17",
 					Statement: [

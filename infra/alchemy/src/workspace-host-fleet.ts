@@ -39,8 +39,9 @@ export const WORKSPACE_HOSTS_FIRECRACKER = {
 	/** On-demand r8i.2xlarge ($0.556/h) and its 540 GiB of gp3 ($0.08 a GiB-month). */
 	hourlyUsd: 0.615,
 	minSize: 0,
-	// Two hosts: a canary and one to grow into. Raise it (and this group's tunnel slots are shared with the Docker group).
-	maxSize: 2,
+	// The whole fleet: the same maximum as the Docker group. Both draw on the same 8 tunnel slots (a host takes a free
+	// one when it enrolls), so the two groups together never serve more than 8 hosts.
+	maxSize: 8,
 	/** The release bucket prefix the hosts may read (infra/workspace-host/image/spec.mjs ARTIFACTS). */
 	artifactBucket: "ytimesy-origin-releases",
 	artifactPrefix: "workspace-host-fc/",

@@ -8,6 +8,7 @@ import {
 	decideHostScaling,
 	HOST_SCALING,
 	type HostScalingConfig,
+	hostUpElsewhere,
 	nextLowSince,
 } from "#/domain/workspace-host-scaling";
 
@@ -75,6 +76,15 @@ export type HostScalingDeps = {
 	readonly checkpoint: (
 		chat: UnsavedEc2Chat,
 	) => Promise<"saved" | "unchanged" | "no-repository" | "failed">;
+	/**
+	 * The enrolled hosts that answered their health check, of every group and runtime, with their free slots (read
+	 * only when a wake is about to happen). A wake is not made while one of them has room.
+	 */
+	readonly fleet?: () => Promise<{
+		hosts: number;
+		capacity: number;
+		freeSlots: number;
+	} | null>;
 	/** Hosts answering their health check and the workspaces resident (running) on them. */
 	readonly hosts: () => Promise<{
 		reachable: number;
@@ -214,6 +224,18 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				return decision.action === "skip" ? "skipped" : "held";
 			}
 			if (decision.action === "wake") {
+				const serving = deps.fleet
+					? await deps.fleet().catch(() => null)
+					: null;
+				if (hostUpElsewhere(serving)) {
+					log(
+						"hold",
+						"host-up-elsewhere",
+						{ ...detail, wanted: decision.reason, hosts: serving?.hosts },
+						true,
+					);
+					return "held";
+				}
 				if (!(await deps.state.claim("wake", config.minGapMs))) {
 					log("skip", "rate-limited", detail, true);
 					return "skipped";

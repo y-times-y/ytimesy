@@ -60,11 +60,16 @@ export const ORIGIN = {
 } as const;
 
 /**
- * The origin wakes and retires the workspace host group on demand (src/server/services/workspace-host-scaling.ts).
- * Its role may describe groups (Describe has no resource-level permissions) and set the desired capacity of
- * that one group; it may not terminate instances, change min/max, or touch any other group.
+ * The origin wakes and retires a workspace host group on demand (src/server/services/workspace-host-scaling.ts;
+ * YTIMESY_EC2_HOST_GROUP names which). Its role may describe groups (Describe has no resource-level permissions) and
+ * set the desired capacity of the named groups (the Docker one and the Firecracker one); it may not terminate
+ * instances, change min/max, or touch any other group.
  */
-export function originHostScalingPolicy(group: string) {
+export function originHostScalingPolicy(groups: string | readonly string[]) {
+	const names = typeof groups === "string" ? [groups] : groups;
+	const resources = names.map(
+		(group) => `arn:aws:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/${group}`,
+	);
 	return {
 		Version: "2012-10-17",
 		Statement: [
@@ -72,7 +77,7 @@ export function originHostScalingPolicy(group: string) {
 			{
 				Effect: "Allow",
 				Action: ["autoscaling:SetDesiredCapacity"],
-				Resource: `arn:aws:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/${group}`,
+				Resource: resources.length === 1 ? (resources[0] as string) : resources,
 			},
 		],
 	} as const;

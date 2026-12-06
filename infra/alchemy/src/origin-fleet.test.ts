@@ -54,11 +54,23 @@ test("every parameter is under one prefix, and the release pointer is separate f
 	assert.equal(ORIGIN.hostname, "origin.ytimesy.com");
 });
 
-test("the origin may wake or retire the workspace host group by desired capacity and nothing else in Auto Scaling", async () => {
+test("the origin may wake or retire the workspace host groups by desired capacity and nothing else in Auto Scaling", async () => {
 	const { originHostScalingPolicy } = await import("./origin-fleet.ts");
-	const policy = originHostScalingPolicy("ytimesy-workspace-host");
+	const policy = originHostScalingPolicy(["ytimesy-workspace-host", "ytimesy-workspace-host-fc"]);
 	const actions = policy.Statement.flatMap((statement) => [...statement.Action]);
 	assert.deepEqual(actions.sort(), ["autoscaling:DescribeAutoScalingGroups", "autoscaling:SetDesiredCapacity"]);
 	const write = policy.Statement.find((statement) => statement.Action.includes("autoscaling:SetDesiredCapacity"));
-	assert.match(write?.Resource ?? "", /autoScalingGroupName\/ytimesy-workspace-host$/);
+	const resources = [write?.Resource].flat();
+	assert.equal(resources.length, 2);
+	assert.match(resources[0] ?? "", /autoScalingGroupName\/ytimesy-workspace-host$/);
+	assert.match(resources[1] ?? "", /autoScalingGroupName\/ytimesy-workspace-host-fc$/);
+	// Exact group names only: no wildcard may reach the turn box or origin groups.
+	for (const resource of resources) assert.doesNotMatch(resource ?? "", /\*\/|name\/\*|-\*$/);
+});
+
+test("a single group name still gives the one-resource policy", async () => {
+	const { originHostScalingPolicy } = await import("./origin-fleet.ts");
+	const write = originHostScalingPolicy("ytimesy-workspace-host").Statement.find((statement) => statement.Action.includes("autoscaling:SetDesiredCapacity"));
+	assert.match([write?.Resource].flat()[0] ?? "", /autoScalingGroupName\/ytimesy-workspace-host$/);
+	assert.equal([write?.Resource].flat().length, 1);
 });

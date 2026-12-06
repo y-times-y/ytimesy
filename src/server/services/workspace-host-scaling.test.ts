@@ -42,6 +42,10 @@ function harness(
 		burstRead?: () => never;
 		newChats?: number | null;
 		max?: number;
+		fleet?:
+			| { hosts: number; capacity: number; freeSlots: number }
+			| null
+			| "throws";
 	} = {},
 ) {
 	const turns = [...(over.turns ?? [0])];
@@ -64,6 +68,10 @@ function harness(
 				},
 	);
 	const newChatsRead = vi.fn(async () => over.newChats ?? 0);
+	const fleetRead = vi.fn(async () => {
+		if (over.fleet === "throws") throw new Error("unreachable");
+		return over.fleet ?? null;
+	});
 	const deps: HostScalingDeps = {
 		config: hostScalingConfig({
 			YTIMESY_EC2_HOST_SCALING: over.enabled === false ? "off" : "on",
@@ -111,6 +119,7 @@ function harness(
 		}),
 		burst: burstRead,
 		newChats: newChatsRead,
+		...(over.fleet === undefined ? {} : { fleet: fleetRead }),
 		log: (line) => lines.push(line),
 	};
 	return {
@@ -121,6 +130,7 @@ function harness(
 		checkpoint,
 		burstRead,
 		newChatsRead,
+		fleetRead,
 		lines,
 	};
 }
@@ -460,5 +470,63 @@ describe("burst scale-out", () => {
 		expect(h.burstRead).not.toHaveBeenCalled();
 		expect(h.checkpoint).toHaveBeenCalled();
 		expect(h.setDesired).not.toHaveBeenCalled();
+	});
+});
+
+describe("wake with two host groups (Docker and Firecracker)", () => {
+	const serving = { hosts: 1, capacity: 75, freeSlots: 74 };
+
+	it("does not wake the empty group while an enrolled host of another group has free slots", async () => {
+		const h = harness({ desired: 0, ownerActive: true, fleet: serving });
+		expect(await h.pass()).toBe("held");
+		expect(h.setDesired).not.toHaveBeenCalled();
+		expect(h.claim).not.toHaveBeenCalled();
+		expect(decisions(h.lines)).toEqual([
+			expect.objectContaining({
+				decision: "hold",
+				reason: "host-up-elsewhere",
+			}),
+		]);
+	});
+
+	it("holds the same way for a Freestyle-count and a new-chat-rate wake", async () => {
+		const count = harness({
+			desired: 0,
+			running: 30,
+			lowSince: null,
+			fleet: serving,
+		});
+		expect(await count.pass()).toBe("held");
+		const rate = harness({ desired: 0, newChats: 20, fleet: serving });
+		expect(await rate.pass()).toBe("held");
+		expect(count.setDesired).not.toHaveBeenCalled();
+		expect(rate.setDesired).not.toHaveBeenCalled();
+	});
+
+	it("still wakes when no host answers, the fleet is full, or the reading fails", async () => {
+		for (const fleet of [
+			null,
+			{ hosts: 0, capacity: 0, freeSlots: 0 },
+			{ hosts: 1, capacity: 75, freeSlots: 0 },
+			"throws" as const,
+		]) {
+			const h = harness({ desired: 0, ownerActive: true, fleet });
+			expect(await h.pass()).toBe("woke");
+			expect(h.setDesired).toHaveBeenCalledExactlyOnceWith(1);
+		}
+	});
+
+	it("reads the fleet only when a wake is about to happen", async () => {
+		const up = harness({ desired: 1, ownerActive: true, fleet: serving });
+		await up.pass();
+		expect(up.fleetRead).not.toHaveBeenCalled();
+		const quiet = harness({
+			desired: 0,
+			running: 5,
+			lowSince: null,
+			fleet: serving,
+		});
+		await quiet.pass();
+		expect(quiet.fleetRead).not.toHaveBeenCalled();
 	});
 });

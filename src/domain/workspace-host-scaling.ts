@@ -230,6 +230,24 @@ export function decideHostScaling(input: ScalingInput): ScalingDecision {
 	return { action: "scale-down-check", reason: "freestyle-quiet" };
 }
 
+/**
+ * Whether an enrolled host that answered its health check has a free slot, whichever group (Docker or Firecracker)
+ * it belongs to. A group at 0 is then not "no host": waking it would start a second, empty host beside a serving one
+ * (2026-12-06: a test account chat woke an empty Docker host while a Firecracker host had 74 free slots).
+ */
+export function hostUpElsewhere(
+	fleet:
+		| {
+				readonly hosts: number;
+				readonly capacity?: number;
+				readonly freeSlots: number;
+		  }
+		| null
+		| undefined,
+): boolean {
+	return Boolean(fleet && fleet.hosts > 0 && fleet.freeSlots > 0);
+}
+
 export type BurstInput = {
 	readonly now: number;
 	readonly config: HostScalingConfig;
