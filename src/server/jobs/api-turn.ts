@@ -13,6 +13,7 @@ import {
 	type ApiTurnFailureStage,
 	apiTurnFailureClassification,
 	apiTurnFailureMessage,
+	turnFailureCause,
 	ClaudeRunnerRequired,
 	ClaudeRunnerTransportFailure,
 	ClaudeSubscriptionRefused,
@@ -4396,6 +4397,21 @@ async function runApiTurnAttempt(
 				turnId: turn.id,
 				sessionId: turn.session_id,
 				cause: `ladder-exhausted/${machineFailureClass(error) ?? "other"}`,
+				recovered: false,
+				userVisible: true,
+			}).catch(() => {});
+		// Every failure the user saw leaves a cause, whichever executor ran the turn (the record above is for
+		// turns without model access only).
+		if (!userCancelled)
+			void reportInterruption({
+				kind: "turn-failed",
+				turnId: turn.id,
+				sessionId: turn.session_id,
+				cause: turnFailureCause(
+					failureStage,
+					error,
+					machineFailureMessage(error) ? machineFailureClass(error) : null,
+				),
 				recovered: false,
 				userVisible: true,
 			}).catch(() => {});

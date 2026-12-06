@@ -925,6 +925,41 @@ const WORKSPACE_STEP_FAILURES = [
 	"Commit or stash this chat's uncommitted changes before switching branches.",
 ] as const;
 
+/**
+ * The cause recorded for a turn that failed in a way the user saw: stage, the predefined class name
+ * (apiTurnFailureClassification), the error's own class name and code (identifiers only, never its message), and
+ * what the machine layer made of it ("-" when it is not a machine failure). 2026-12-05: 84 failed box turns left no
+ * cause at all, because the only record was skipped for turns that have model access.
+ */
+export function turnFailureCause(
+	stage: string,
+	error: unknown,
+	machineClass?: string | null,
+) {
+	const classification = apiTurnFailureClassification(error);
+	const identifier = (value: unknown) => {
+		const text = typeof value === "string" ? value : "";
+		const word = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(text)
+			? text
+			: "unknown";
+		return word;
+	};
+	const rawName = error instanceof Error ? error.name : "unknown";
+	const rawCode =
+		error && typeof error === "object" && "code" in error
+			? (error as { code?: unknown }).code
+			: undefined;
+	return [
+		identifier(stage),
+		identifier(classification.name),
+		identifier(rawName),
+		identifier(typeof rawCode === "number" ? String(rawCode) : rawCode),
+		machineClass ? identifier(machineClass) : "-",
+	]
+		.join("/")
+		.slice(0, 120);
+}
+
 const UNKNOWN_MODEL_FAILURE =
 	"The model request failed and the provider didn't say why. Retry, or pick another model. Your work is saved.";
 
