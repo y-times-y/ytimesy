@@ -8,6 +8,7 @@ import {
 } from "./send-confirmer";
 import {
 	itemsWithSendRegistered,
+	SEND_NOT_ANSWERED_AFTER_MS,
 	type SendRecord,
 	type SessionItem,
 	type SessionTurnStatus,
@@ -140,7 +141,9 @@ describe("a send with a dead socket still shows up", () => {
 		expect(page.reads).toHaveLength(2);
 		const confirmed = page.shown("m1");
 		expect(confirmed).toHaveLength(1);
-		expect((confirmed[0] as { sending?: boolean }).sending).toBeUndefined();
+		expect(
+			(confirmed[0] as { sendFailed?: string }).sendFailed,
+		).toBeUndefined();
 		// Confirmed: no more reads for it.
 		vi.advanceTimersByTime(60_000);
 		expect(page.reads).toHaveLength(2);
@@ -174,7 +177,7 @@ describe("a send with a dead socket still shows up", () => {
 		vi.advanceTimersByTime(2_000);
 		const shown = page.shown("m1");
 		expect(shown).toHaveLength(1);
-		expect((shown[0] as { sending?: boolean }).sending).toBeUndefined();
+		expect((shown[0] as { sendFailed?: string }).sendFailed).toBeUndefined();
 	});
 
 	it("two identical short messages in a row both stay visible and are each confirmed by their own id", () => {
@@ -195,10 +198,30 @@ describe("a send with a dead socket still shows up", () => {
 		).toHaveLength(2);
 	});
 
-	it("an unconfirmed send shows 'sending' after the first check", () => {
+	it("an unconfirmed send shows as an ordinary sent message, with no pending state, until the generous timeout", () => {
 		const page = new DeadSocketPage();
 		page.send("m1", "yes");
-		vi.advanceTimersByTime(2_500);
-		expect(page.shown("m1")[0]).toMatchObject({ sending: true });
+		vi.advanceTimersByTime(SEND_NOT_ANSWERED_AFTER_MS - 1_000);
+		expect(page.shown("m1")).toHaveLength(1);
+		expect(page.shown("m1")[0]).not.toHaveProperty("sendFailed");
+		expect(page.shown("m1")[0]).not.toHaveProperty("sending");
+	});
+
+	it("an unconfirmed send is marked not delivered only after the timeout, once, without a duplicate", () => {
+		const page = new DeadSocketPage();
+		page.send("m1", "yes");
+		vi.advanceTimersByTime(SEND_NOT_ANSWERED_AFTER_MS + 2_000);
+		expect(page.shown("m1")).toHaveLength(1);
+		expect(page.shown("m1")[0]).toMatchObject({ sendFailed: "no-answer" });
+	});
+
+	it("when the server row arrives the optimistic row is replaced, not doubled, and carries no failure mark", () => {
+		const page = new DeadSocketPage();
+		page.send("m1", "yes");
+		vi.advanceTimersByTime(SEND_NOT_ANSWERED_AFTER_MS + 500);
+		page.commit("m1", "yes");
+		vi.advanceTimersByTime(20_000);
+		expect(page.shown("m1")).toHaveLength(1);
+		expect(page.shown("m1")[0]).not.toHaveProperty("sendFailed");
 	});
 });

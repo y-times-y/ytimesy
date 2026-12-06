@@ -3,7 +3,7 @@ import { SessionItemId } from "./ids";
 import { reconcileOpenView } from "./open-view-reconcile";
 import {
 	itemsWithSendRegistered,
-	SENDING_AFTER_MS,
+	SEND_NOT_ANSWERED_AFTER_MS,
 	type SendRecord,
 	type SessionItem,
 	type SessionTurnStatus,
@@ -211,7 +211,7 @@ const EVENTS: Event[] = [
 	{ kind: "commit", n: 1 },
 	{ kind: "commit", n: 2 },
 	{ kind: "fail", n: 1 },
-	{ kind: "tick", ms: SENDING_AFTER_MS + 1_000 },
+	{ kind: "tick", ms: SEND_NOT_ANSWERED_AFTER_MS + 1_000 },
 	{ kind: "tick", ms: UNCONFIRMED_SEND_GRACE_MS + 1_000 },
 	...views,
 ];
@@ -304,23 +304,26 @@ describe("every interleaving around a send keeps the person's message", () => {
 		expect(page.violations().join(";")).toContain("missing");
 	});
 
-	it("shows a subtle sending state once a send is unconfirmed for a while", () => {
+	it("marks a send not delivered, with one Retry, only once it is unconfirmed past the timeout", () => {
 		const page = new Page();
 		page.apply({ kind: "send", n: 1 });
-		page.apply({ kind: "tick", ms: SENDING_AFTER_MS + 1_000 });
+		page.apply({ kind: "tick", ms: SEND_NOT_ANSWERED_AFTER_MS + 1_000 });
 		page.apply({ kind: "view", has: [], status: "running", wake: false });
 		const shown = page.view.items.find((item) => item.id === id(1));
-		expect(shown).toMatchObject({ kind: "userMessage", sending: true });
+		expect(shown).toMatchObject({
+			kind: "userMessage",
+			sendFailed: "no-answer",
+		});
 	});
 
 	it("replaces the kept message in place once a view holds it (no sending state left)", () => {
 		const page = new Page();
 		page.apply({ kind: "send", n: 1 });
-		page.apply({ kind: "tick", ms: SENDING_AFTER_MS + 1_000 });
+		page.apply({ kind: "tick", ms: SEND_NOT_ANSWERED_AFTER_MS + 1_000 });
 		page.apply({ kind: "commit", n: 1 });
 		page.apply({ kind: "view", has: [1], status: "running", wake: false });
 		const shown = page.view.items.filter((item) => item.id === id(1));
 		expect(shown).toHaveLength(1);
-		expect((shown[0] as { sending?: boolean }).sending).toBeUndefined();
+		expect((shown[0] as { sendFailed?: string }).sendFailed).toBeUndefined();
 	});
 });

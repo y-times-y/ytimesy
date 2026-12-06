@@ -127,7 +127,9 @@ import {
 	sessionTitleFromItems,
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
+	sessionWithFailedSendMarked,
 	sessionWithoutFailedSend,
+	sessionWithSendRetried,
 } from "#/domain/session-item";
 import {
 	HELD_DELIVERY_WATCH_MS,
@@ -987,6 +989,8 @@ export function WorkspaceHome({
 	const keepViewIds = useRef<readonly string[]>([]);
 	/** What this page sent that no server view is known to hold yet (session-item.ts). */
 	const sendsRef = useRef<SendRecord[]>([]);
+	/** The sends this page can repeat when Retry is pressed (by message id). */
+	const sentPendings = useRef(new Map<string, PendingSend>());
 	const sendConfirmer = useRef(
 		createSendConfirmer({
 			reread: () => refetchOpenSession.current(),
@@ -994,15 +998,6 @@ export function WorkspaceHome({
 				sendsRef.current.some(
 					(send) => send.id === messageId && send.confirmedAt === undefined,
 				),
-			onUnconfirmed: (messageId) =>
-				setSession((current) => ({
-					...current,
-					items: current.items.map((item) =>
-						item.kind === "userMessage" && item.id === messageId
-							? { ...item, sending: true as const }
-							: item,
-					),
-				})),
 		}),
 	);
 	useEffect(() => {
@@ -3320,6 +3315,40 @@ export function WorkspaceHome({
 	readAheadRef.current = readAheadChat;
 
 	/** The send did not go out: take its message back, unlock the turn, say why. */
+	/**
+	 * The request failed and no view holds the message: it stays where the
+	 * person put it, marked with one Retry (never removed, never a toast).
+	 */
+	function markSendFailed(pending: PendingSend) {
+		if (pendingSendRef.current === pending) pendingSendRef.current = null;
+		setSession((current) =>
+			sessionWithFailedSendMarked(
+				{
+					...current,
+					turnStatus:
+						current.turnStatus === "running"
+							? pending.previousTurnStatus
+							: current.turnStatus,
+				},
+				pending.messageId,
+			),
+		);
+		pending.settle(unsentResult(pending.epoch, pending.chatId));
+	}
+
+	function retrySend(messageId: string) {
+		const pending = sentPendings.current.get(messageId);
+		const view = pending?.chatId
+			? sessionViews.current.get(pending.chatId)
+			: undefined;
+		if (!pending || !view) {
+			toast.error("Reload the page to send this message again.");
+			return;
+		}
+		setSession((current) => sessionWithSendRetried(current, messageId));
+		void deliverSend({ ...pending, settle: () => undefined }, view);
+	}
+
 	function abandonSend(pending: PendingSend, message: string | null) {
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		if (message) toast.error(message);
@@ -3423,11 +3452,11 @@ export function WorkspaceHome({
 
 	/**
 	 * Remembers a message just shown as sent, so no server view takes it off
-	 * the screen before one holds it. Unconfirmed after a few seconds it shows
-	 * a subtle "Sending…" and the chat is read over HTTP (2 s, then 1, 2, 4, 8,
+	 * the screen before one holds it. While unconfirmed the chat is read over HTTP (2 s, then 1, 2, 4, 8,
 	 * at most 15 s apart) until a view holds it: no socket is involved.
 	 */
 	function registerSend(pending: PendingSend) {
+		sentPendings.current.set(pending.messageId, pending);
 		sendsRef.current = [
 			...sendsRef.current.filter((send) => send.id !== pending.messageId),
 			{ id: pending.messageId, text: pending.text, sentAt: Date.now() },
@@ -3539,7 +3568,7 @@ export function WorkspaceHome({
 				pending.settle("sent");
 				return;
 			}
-			abandonSend(pending, publicFailureMessage(cause));
+			markSendFailed(pending);
 		} finally {
 			setBusyChatIds((ids) => withoutBusyChat(ids, chatId));
 			void chats.refetch();
@@ -4694,6 +4723,7 @@ export function WorkspaceHome({
 													stoppingChatId === activeSessionId
 												}
 												onRemoveQueued={removeQueuedMessage}
+												onRetrySend={retrySend}
 												onEditQueued={editQueuedMessage}
 												onSendQueued={(messageId, text) => {
 													const epoch = sessionEpoch.current;

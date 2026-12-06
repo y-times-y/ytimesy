@@ -4,7 +4,7 @@
  * check after 2 s, then reading the chat again 1, 2, 4, 8 and at most 15 s
  * apart until one does. The hub and the open chat's stream are not needed (a
  * dead socket, a "Reconnecting…" page, a stale held view): the read is an
- * ordinary request. Meanwhile the message stays shown, as "Sending…".
+ * ordinary request. Meanwhile the message stays shown as sent.
  */
 export const SEND_CHECK_FIRST_MS = 2_000;
 const SEND_READ_CAP_MS = 15_000;
@@ -22,8 +22,6 @@ export function createSendConfirmer(deps: {
 	readonly reread: () => void;
 	/** Whether the send is still unconfirmed (no view has held its id). */
 	readonly unconfirmed: (messageId: string) => boolean;
-	/** Called at each check of a still-unconfirmed send (shows "Sending…"). */
-	readonly onUnconfirmed?: (messageId: string) => void;
 	readonly now?: () => number;
 }) {
 	const timers = new Map<string, Timer>();
@@ -38,7 +36,6 @@ export function createSendConfirmer(deps: {
 			setTimeout(() => {
 				timers.delete(messageId);
 				if (!deps.unconfirmed(messageId)) return;
-				deps.onUnconfirmed?.(messageId);
 				deps.reread();
 				schedule(messageId, attempt + 1);
 			}, sendReadDelayMs(attempt)),
