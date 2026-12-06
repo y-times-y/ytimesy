@@ -21,8 +21,17 @@ config is staged (see "Deploying").
 | `edge` | the edge executor's caught exceptions, cron failures, failed turns | no |
 | `web-browser` | reserved in the schema; **nothing reports it** (owner: browser reporting is out of scope for now) | would be the same choice |
 
-The desktop's choice is the one the app already stores: "Share anonymous usage
-stats (counts and crashes)" (`usage-choice.tsx`, stored by the page as
+The desktop's choice is "Share usage and crash reports": one plain switch on the
+desktop's one privacy card, shown right after sign-in (`desktop-privacy-card.tsx`,
+first in its "Your local work stays private" section; the cloud choice follows
+in a separate section), and mirrored in Settings > Privacy. It starts **off**
+in every region: nothing is collected or sent until the person turns it on, and
+nothing while it is off. The page's analytics client treats the app as an
+opt-in region (`currentTier` in `client.ts`: no SDK start, no event, no first-touch
+cookie before an explicit "allowed"), the diagnostics reporter queues and sends
+nothing without it (tests: `diagnostics-reporter.test.ts`, `client.test.ts`),
+and the crash reporter's `uploadToServer` is `crashUploadAllowed(sharing, token)`
+(off with no choice yet). Session replay never runs in the app. Stored by the page as
 `ytimesy.replay-consent` in localStorage). The main process reads it from the
 app page after each page load and every 30 seconds, and saves the last value in
 `diagnostics-consent.json` so it is known at start-up. Only an explicit

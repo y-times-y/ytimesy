@@ -60,6 +60,7 @@ import {
 import { acceptPeerInbox, readPeerInbox } from "./server-peer-inbox";
 import { subagentAncestors } from "./subagents";
 import { prepareTurnAccount, rotateAfterLimit } from "./subscription-accounts";
+import { assertCloudConsent } from "./training-consent";
 import { gitRuntimeOverMachines } from "./turn-box-edge-work";
 import { readVerificationBaseline } from "./turn-verification";
 import { noteUserHub } from "./user-hub-notes";
@@ -250,6 +251,15 @@ async function handle(
 				placement.deviceId !== turn.device_id
 			)
 				throw new TurnBoxPortForbidden(call.op);
+			// The first content of a chat reaching the cloud: the account must
+			// have answered the cloud question (the desktop's first-use dialog,
+			// Settings > Privacy, or the web). Nothing has been sent yet here.
+			if (call.op !== "deviceMoveAbort")
+				await assertCloudConsent({
+					userId: user,
+					desktop: true,
+					toCloud: true,
+				});
 			if (call.op === "deviceMoveState")
 				return (
 					(await deviceChatMoveState(user, session)) ?? {

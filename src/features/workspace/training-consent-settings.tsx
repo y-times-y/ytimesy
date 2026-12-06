@@ -19,6 +19,7 @@ import {
 	optimisticMutation,
 	saveErrorMessage,
 } from "#/lib/optimistic-mutation";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { SettingsSwitch } from "./settings-switch";
 import {
 	readProjectTrainingFn,
@@ -122,6 +123,7 @@ export function TrainingConsentView(props: {
 	readonly onChange: (enabled: boolean) => void;
 }) {
 	const [confirming, setConfirming] = useState(false);
+	const desktop = useInDesktopApp();
 	return (
 		<section className="settings-section">
 			<header className="settings-section-head">
@@ -134,7 +136,9 @@ export function TrainingConsentView(props: {
 				<div className="settings-row">
 					<div className="settings-row-text">
 						<label htmlFor="training-consent" className="settings-row-title">
-							Help improve ytimesy
+							{desktop
+								? "Let ytimesy learn from my cloud chats"
+								: "Help improve ytimesy"}
 						</label>
 						<span className="settings-row-meta">
 							<TrainingLearnMore />

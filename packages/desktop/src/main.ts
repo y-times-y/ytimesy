@@ -61,6 +61,7 @@ import { diagnosticsText } from "./diagnostics.ts";
 import {
 	CHOICE_STORAGE_KEY,
 	choiceAllowsReports,
+	crashUploadAllowed,
 	createDiagnosticsReporter,
 	hasSavedChoice,
 	logSummary,
@@ -294,7 +295,7 @@ async function startCrashReporter() {
 			productName: "ytimesy",
 			companyName: "ytimesy",
 			submitURL: `${APP_ORIGIN}/api/diagnostics/minidump?${query}`,
-			uploadToServer: sharingAllowed && token !== null,
+			uploadToServer: crashUploadAllowed(sharingAllowed, token),
 			compress: true,
 			ignoreSystemCrashHandler: false,
 			rateLimit: true,

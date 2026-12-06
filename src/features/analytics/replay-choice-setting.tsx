@@ -1,8 +1,10 @@
+import { DetailsTip } from "#/components/details-tip";
 import { useConsentTier } from "#/features/app/privacy-region";
 import { SettingsSwitch } from "#/features/workspace/settings-switch";
 import { setReplayChoice } from "./client";
 import type { ConsentTier } from "./consent-tier";
 import type { ReplayBrowserBlock, ReplayChoice } from "./replay-choice";
+import { USAGE_CHOICE_DETAILS, useInDesktopApp } from "./usage-choice";
 import { useReplayChoice } from "./use-replay-choice";
 
 /** Why analytics cannot run here, in the visitor's terms; null when it can. */
@@ -40,12 +42,20 @@ export function replaySwitchOn(tier: ConsentTier, choice: ReplayChoice | null) {
  * footer's "Cookie settings" link), for visitors and signed-in users alike.
  */
 export function ReplayChoiceSetting({ id = "replay-choice" }: { id?: string }) {
-	const tier = useConsentTier();
+	const regionTier = useConsentTier();
+	// The app is opt-in everywhere: one plain switch, off until turned on.
+	const desktop = useInDesktopApp();
+	const tier = desktop ? "analytics" : regionTier;
 	const state = useReplayChoice();
 	const unavailable = state
 		? replayUnavailableReason({ block: state.block })
 		: null;
-	const copy = replaySettingCopy(tier);
+	const copy = desktop
+		? {
+				title: "Share usage and crash reports",
+				meta: "Off until you turn it on.",
+			}
+		: replaySettingCopy(tier);
 	return (
 		<div className="settings-row" data-replay-choice="">
 			<div className="settings-row-text">
@@ -53,6 +63,9 @@ export function ReplayChoiceSetting({ id = "replay-choice" }: { id?: string }) {
 					{copy.title}
 				</label>
 				<span className="settings-row-meta">{unavailable ?? copy.meta}</span>
+				{desktop && !unavailable ? (
+					<DetailsTip>{USAGE_CHOICE_DETAILS}</DetailsTip>
+				) : null}
 			</div>
 			<div className="settings-row-actions">
 				{unavailable ? null : (
