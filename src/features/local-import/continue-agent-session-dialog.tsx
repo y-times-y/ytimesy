@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type {
 	AgentSessionRow,
 	PreparedImportView,
@@ -12,8 +12,10 @@ import {
 	LOCAL_STORAGE_OFF_WHY,
 	useLocalFirstActive,
 } from "#/domain/local-first-active";
+import { LOCAL_AGENT_NAMES, type LocalAgent } from "#/domain/local-import-view";
 import { AgentSessionList } from "./agent-session-list";
 import "./agent-session-list.css";
+import { agentSessionsQuery, refreshSessions } from "./use-session-scan";
 
 type Step =
 	| { readonly phase: "reading" }
@@ -36,6 +38,7 @@ export function ContinueAgentSessionDialog({
 	onOpenChange,
 	currentFolder,
 	allowedFolders,
+	agent,
 	onReady,
 }: {
 	readonly open: boolean;
@@ -44,24 +47,29 @@ export function ContinueAgentSessionDialog({
 	readonly currentFolder?: string | null;
 	/** The folders this computer lets chats work in. */
 	readonly allowedFolders: readonly string[];
+	/** Only this agent's sessions (Settings > Coding sessions). */
+	readonly agent?: LocalAgent;
 	/** A session is read and its folder is allowed: the draft continues it. */
 	readonly onReady: (prepared: PreparedImportView) => void;
 }) {
 	const [query, setQuery] = useState("");
 	const [step, setStep] = useState<Step | null>(null);
 	const active = useLocalFirstActive();
-	const sessions = useQuery({
-		queryKey: ["agent-sessions"],
-		enabled: open && active,
-		staleTime: 20_000,
-		gcTime: 60_000,
-		retry: false,
-		queryFn: () => {
-			const list = desktopBridge()?.local?.agentSessions?.list;
-			if (!list) throw new Error("This app version cannot list sessions.");
-			return list();
-		},
-	});
+	const queryClient = useQueryClient();
+	const sessions = useQuery(agentSessionsQuery(open && active));
+	const answer = useMemo(
+		() =>
+			sessions.data && agent
+				? {
+						...sessions.data,
+						sessions: sessions.data.sessions.filter(
+							(row) => row.agent === agent,
+						),
+						problems: sessions.data.problems.filter((p) => p.agent === agent),
+					}
+				: sessions.data,
+		[sessions.data, agent],
+	);
 
 	function ready(prepared: PreparedImportView, folder: string) {
 		if (folder !== prepared.folder) {
@@ -126,11 +134,15 @@ export function ContinueAgentSessionDialog({
 					aria-describedby={undefined}
 				>
 					<div className="agent-session-dialog-head">
-						<Dialog.Title>Continue a session</Dialog.Title>
+						<Dialog.Title>
+							{agent
+								? `${LOCAL_AGENT_NAMES[agent]} sessions`
+								: "Continue a session"}
+						</Dialog.Title>
 						<button
 							type="button"
 							className="agent-session-dialog-icon"
-							onClick={() => void sessions.refetch()}
+							onClick={() => void refreshSessions(queryClient)}
 							disabled={sessions.isFetching || !active}
 							title="Read the sessions again"
 							aria-label="Refresh"
@@ -194,9 +206,10 @@ export function ContinueAgentSessionDialog({
 								onChange={(event) => setQuery(event.target.value)}
 							/>
 							<div className="agent-session-dialog-body">
-								{sessions.data ? (
+								{answer ? (
 									<AgentSessionList
-										answer={sessions.data}
+										answer={answer}
+										agents={agent ? [agent] : undefined}
 										query={query}
 										currentFolder={currentFolder ?? null}
 										now={Date.now()}

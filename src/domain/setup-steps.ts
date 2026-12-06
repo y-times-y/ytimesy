@@ -34,18 +34,24 @@ export function setupProgress(input: {
 	/** Repositories the app reaches; null until the list has loaded. */
 	readonly repositoryCount: number | null;
 	readonly sessionsSkipped: boolean;
+	/** The desktop app found coding-agent sessions to bring: the step is worth showing. */
+	readonly sessionsOffered?: boolean;
+	/** At least one session was chosen to continue here. */
+	readonly sessionsImported?: boolean;
 }): SetupProgress {
 	const done: Record<SetupStepId, boolean> = {
 		github: input.state.githubConnected && (input.repositoryCount ?? 0) > 0,
 		model: input.state.modelReady,
-		sessions: input.sessionsSkipped,
+		sessions: input.sessionsSkipped || input.sessionsImported === true,
 	};
 	const order: readonly SetupStepId[] = ["github", "model", "sessions"];
 	const current = order.find((id) => !done[id]) ?? null;
 	const steps = order.map((id): SetupStep => {
 		const status: SetupStepStatus =
 			id === "sessions" && done.sessions
-				? "skipped"
+				? input.sessionsImported
+					? "done"
+					: "skipped"
 				: done[id]
 					? "done"
 					: id === current
@@ -60,6 +66,8 @@ export function setupProgress(input: {
 		settled,
 		total: required.length,
 		current,
-		complete: settled === required.length,
+		// The sessions step holds the card open only while it is offered and open.
+		complete:
+			settled === required.length && (!input.sessionsOffered || done.sessions),
 	};
 }
