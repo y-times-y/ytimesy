@@ -9,6 +9,15 @@ import { userHubStore } from "./user-hub-store";
  * (domain/hub-link.ts): it appears only after the link has been down about
  * five seconds and goes away on any sign the connection works.
  */
+/**
+ * Only the link's own states show here. "A new version is available" belongs
+ * to the bottom-right NewVersionNotice (or the error screen's own Reload), so
+ * the page never offers two Reload buttons.
+ */
+export function reconnectingNoticeFor(notice: ReturnType<typeof hubNotice>) {
+	return notice && notice.kind !== "update" ? notice : null;
+}
+
 export function ReconnectingNotice() {
 	const link = useSyncExternalStore(
 		userHubStore.subscribe,
@@ -40,14 +49,12 @@ export function ReconnectingNotice() {
 		const timer = setInterval(() => setNow(Date.now()), 1_000);
 		return () => clearInterval(timer);
 	}, [down]);
-	const notice = hubNotice(link, now);
+	const notice = reconnectingNoticeFor(hubNotice(link, now));
 	if (!notice) return null;
 	const text =
-		notice.kind === "update"
-			? "A new version is available."
-			: notice.kind === "offline"
-				? "You're offline. Showing the last state."
-				: "Live updates are paused. Reconnecting…";
+		notice.kind === "offline"
+			? "You're offline. Showing the last state."
+			: "Live updates are paused. Reconnecting…";
 	return (
 		<div
 			role="status"
@@ -56,23 +63,13 @@ export function ReconnectingNotice() {
 		>
 			<p className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-muted-foreground text-xs shadow-sm">
 				<span>{text}</span>
-				{notice.kind === "update" ? (
-					<button
-						type="button"
-						className="pointer-events-auto font-medium text-foreground underline"
-						onClick={() => window.location.reload()}
-					>
-						Reload
-					</button>
-				) : (
-					<button
-						type="button"
-						className="pointer-events-auto font-medium text-foreground underline"
-						onClick={() => userHubStore.retryNow()}
-					>
-						Retry now
-					</button>
-				)}
+				<button
+					type="button"
+					className="pointer-events-auto font-medium text-foreground underline"
+					onClick={() => userHubStore.retryNow()}
+				>
+					Retry now
+				</button>
 			</p>
 		</div>
 	);
