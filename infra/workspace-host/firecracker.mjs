@@ -12,6 +12,7 @@
 //
 // Every outside effect goes through an injected seam (run, fs, spawnVm, api, guestClient, killPid, isAlive,
 // readProc, spawnTar, sleep, now), so the whole backend is tested against a fake host.
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MIRROR_DIRECTORY, forkImageName, readHostDiskFreeMiB, templateImageName } from "./docker.mjs";
 import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./firecracker-disk.mjs";
@@ -68,6 +69,14 @@ export function createFirecrackerBackend(options = {}) {
 		dns = "1.1.1.1",
 		blockedCidrs = [],
 		balloon = true,
+		// Tuning, off by default (measured on nested virtualization, 2026-12-06: allocation-heavy node work ran
+		// 1.5 to 1.8x slower than native). "2M" backs guest memory with hugetlbfs pages: fewer nested page-walk
+		// misses, but the pool is reserved up front (vm.nr_hugepages), a machine holds all its RAM, and the balloon
+		// cannot hand memory back, so a host carries fewer machines. "Async" runs disk I/O through io_uring.
+		hugePages = "None",
+		ioEngine = "Sync",
+		defaultMachineMiB = 8192,
+		readMeminfo = () => readFileSync("/proc/meminfo", "utf8"),
 		kernelArgs = "console=ttyS0 quiet loglevel=3 reboot=k panic=1 pci=off",
 		bootTimeoutMs = 30_000,
 		stopGraceMs = 20_000,
@@ -220,11 +229,11 @@ export function createFirecrackerBackend(options = {}) {
 				kernel_image_path: layout.seen.kernel,
 				boot_args: `${kernelArgs} init=${init} ytimesy.hostname=workspace ytimesy.ip=${address.guest}/${address.mask} ytimesy.gw=${address.host} ytimesy.dns=${dns}`,
 			},
-			drives: [{ drive_id: "rootfs", path_on_host: layout.seen.rootfs, is_root_device: true, is_read_only: false }],
-			"machine-config": { vcpu_count: Math.min(MAX_VCPUS, Math.max(1, Math.ceil(machine.cpu))), mem_size_mib: machine.memoryMiB, smt: false },
+			drives: [{ drive_id: "rootfs", path_on_host: layout.seen.rootfs, is_root_device: true, is_read_only: false, ...(ioEngine === "Async" ? { io_engine: "Async" } : {}) }],
+			"machine-config": { vcpu_count: Math.min(MAX_VCPUS, Math.max(1, Math.ceil(machine.cpu))), mem_size_mib: machine.memoryMiB, smt: false, ...(hugePages === "2M" ? { huge_pages: "2M" } : {}) },
 			"network-interfaces": [{ iface_id: "eth0", guest_mac: address.mac, host_dev_name: address.tap }],
 			vsock: { guest_cid: 3, uds_path: layout.seen.vsock },
-			...(balloon ? { balloon: { amount_mib: 0, deflate_on_oom: true, stats_polling_interval_s: 0 } } : {}),
+			...(balloon && hugePages !== "2M" ? { balloon: { amount_mib: 0, deflate_on_oom: true, stats_polling_interval_s: 0 } } : {}),
 		};
 	};
 
@@ -685,6 +694,22 @@ export function createFirecrackerBackend(options = {}) {
 		},
 		spawnRelay: (id, port) => relayChild(() => guestFor(id).connect(port)),
 
+		/**
+		 * With huge pages the memory a machine needs is its whole RAM, taken from the reserved pool (the host's
+		 * MemAvailable no longer counts it), so admission counts the pool's free pages and a machine's full size.
+		 * Absent without huge pages: createWorkspaces then reads the host's available memory as before.
+		 */
+		...(hugePages === "2M"
+			? {
+					memoryAdmission() {
+						const meminfo = readMeminfo();
+						const free = Number(/^HugePages_Free:\s+(\d+)/m.exec(meminfo)?.[1] ?? 0);
+						const sizeKb = Number(/^Hugepagesize:\s+(\d+)\s+kB/m.exec(meminfo)?.[1] ?? 2048);
+						return { availableMiB: Math.floor((free * sizeKb) / 1024), perWorkspaceMiB: defaultMachineMiB };
+					},
+				}
+			: {}),
+
 		/** Inflates the machine's balloon so the guest gives `amountMiB` of memory back to the host. */
 		async setBalloon(id, amountMiB) {
 			await apiMust(await need(id), "PATCH", "/balloon", { amount_mib: amountMiB });
@@ -696,7 +721,13 @@ export function createFirecrackerBackend(options = {}) {
 export function createFirecrackerBackendFromEnv(env = process.env, overrides = {}) {
 	const dir = env.WORKSPACE_HOST_FC_DIR || "/var/lib/ytimesy-fc";
 	const jailerOn = env.WORKSPACE_HOST_FC_JAILER === "1";
+	const hugePages = (env.WORKSPACE_HOST_FC_HUGEPAGES || "None").trim();
+	if (!["None", "2M"].includes(hugePages)) throw new Error(`WORKSPACE_HOST_FC_HUGEPAGES must be None or 2M (got "${hugePages}")`);
+	const ioEngine = (env.WORKSPACE_HOST_FC_IO_ENGINE || "Sync").trim();
+	if (!["Sync", "Async"].includes(ioEngine)) throw new Error(`WORKSPACE_HOST_FC_IO_ENGINE must be Sync or Async (got "${ioEngine}")`);
 	return createFirecrackerBackend({
+		hugePages,
+		ioEngine,
 		dir,
 		kernelPath: env.WORKSPACE_HOST_FC_KERNEL || join(dir, "images", "vmlinux"),
 		firecrackerBin: env.WORKSPACE_HOST_FC_BIN || "firecracker",

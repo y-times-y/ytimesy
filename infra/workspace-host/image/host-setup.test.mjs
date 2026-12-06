@@ -59,3 +59,29 @@ test("firecracker v1.10.1 is pinned with the checksum its release publishes", ()
 	assert.equal(FIRECRACKER.version, "v1.10.1");
 	assert.match(FIRECRACKER.tarballSha256, /^[0-9a-f]{64}$/);
 });
+
+test("huge pages: reserved from the host's RAM (8 GiB left over) only when WORKSPACE_HOST_FC_HUGEPAGES=2M", () => {
+	const plain = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1" });
+	assert.ok(!plain.stdout.includes("nr_hugepages"), "no huge pages by default");
+	const result = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", WORKSPACE_HOST_FC_HUGEPAGES: "2M", HOST_SETUP_MEM_MIB: "65536" });
+	assert.equal(result.status, 0, result.stderr);
+	const lines = result.stdout.split("\n").filter((line) => line.startsWith("+ "));
+	// (65536 - 8192) MiB / 2 MiB per page
+	const index = lines.findIndex((line) => line.includes("vm.nr_hugepages=28672"));
+	assert.ok(index >= 0, lines.join("\n"));
+	assert.ok(lines.some((line) => line.includes("hugetlbfs")), "hugetlbfs is mounted if it is not");
+	assert.ok(index < lines.findIndex((line) => line.includes("fetch-artifacts.mjs")), "reserved before the machines start");
+});
+
+test("huge pages: the reserve left for the host can be changed, and a host smaller than the reserve gets no pool", () => {
+	const wider = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", WORKSPACE_HOST_FC_HUGEPAGES: "2M", HOST_SETUP_MEM_MIB: "65536", WORKSPACE_HOST_FC_HUGEPAGES_RESERVE_MIB: "16384" });
+	assert.ok(wider.stdout.includes("vm.nr_hugepages=24576"));
+	const tiny = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", WORKSPACE_HOST_FC_HUGEPAGES: "2M", HOST_SETUP_MEM_MIB: "4096" });
+	assert.ok(!tiny.stdout.includes("vm.nr_hugepages"), tiny.stdout);
+});
+
+test("an unknown huge page size is refused", () => {
+	const result = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", WORKSPACE_HOST_FC_HUGEPAGES: "1G" });
+	assert.equal(result.status, 1);
+	assert.match(result.stdout + result.stderr, /WORKSPACE_HOST_FC_HUGEPAGES/);
+});

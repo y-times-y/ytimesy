@@ -38,15 +38,29 @@ export function createWorkspaces({
 	density = DENSITY,
 	/** repo-cache.mjs createRepoCache(...), or null: new checkouts then clone from GitHub as before. */
 	repoCache = null,
-	memoryAvailableMiB = () => readHostMemAvailableMiB(),
+	/** Overrides how much memory admission sees (tests); by default the backend's own view, else the host's MemAvailable. */
+	memoryAvailableMiB: memoryOverride,
 	diskFreeMiB,
 	now = Date.now,
 }) {
 	const backend = given ? assertBackend(given) : createDockerBackend({ docker, spawnDocker, runtime, diskQuota });
 	const defaultImage = image ?? backend.defaultImage;
+	/**
+	 * Memory as admission sees it: a backend that reserves whole machines (Firecracker huge pages) reports its pool
+	 * and a machine's full size, and the headroom reserve is added so the shared formula yields pool / machine size.
+	 */
+	const memoryView = () => {
+		if (memoryOverride) return { available: memoryOverride(), perWorkspaceMiB: undefined };
+		const own = backend.memoryAdmission?.();
+		if (own) return { available: own.availableMiB + density.minHeadroomMiB, perWorkspaceMiB: own.perWorkspaceMiB };
+		return { available: readHostMemAvailableMiB(), perWorkspaceMiB: undefined };
+	};
+	const memoryAvailableMiB = () => memoryView().available;
 	const freeDisk = diskFreeMiB ?? (() => backend.diskFreeMiB());
 	// A fixed `capacity` caps memory-resident workspaces; admission otherwise follows memory and disk.
-	const limits = Number.isFinite(capacity) && capacity > 0 ? { ...density, maxResident: capacity } : density;
+	const baseLimits = Number.isFinite(capacity) && capacity > 0 ? { ...density, maxResident: capacity } : density;
+	// What a new workspace is expected to hold: its whole size when the backend reserves whole machines.
+	const limits = backend.memoryAdmission && !memoryOverride ? { ...baseLimits, newWorkspaceMiB: backend.memoryAdmission().perWorkspaceMiB } : baseLimits;
 	/** When each workspace was last touched by a call (memory only): idle ones are stopped by reapIdle. */
 	const activity = new Map();
 	const touch = (id) => activity.set(id, now());

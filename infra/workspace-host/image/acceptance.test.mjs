@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createFirecrackerBackend } from "../firecracker.mjs";
 import { backendOptions, createWorld } from "../firecracker-world.mjs";
-import { SIZES, createHostClient, runAcceptance, scrubber, signedHeaders, startInProcessHost, stats, summaryTable, HostError } from "./acceptance.mjs";
+import { SIZES, createHostClient, inprocRuntimeSettings, runAcceptance, scrubber, signedHeaders, startInProcessHost, stats, summaryTable, HostError } from "./acceptance.mjs";
 import { parseWorkloadOutput } from "./acceptance-workload.mjs";
 import { CHECKOUT_SCRIPT } from "../workspace-common.mjs";
 
@@ -64,7 +64,8 @@ function fakeGuest(world, behavior) {
 				return text(behavior.metadataLeak ? "http=200" : "http=000");
 			case "workload": {
 				const cpus = Number(/--cpus (\d+)/.exec(command)[1]);
-				const factor = behavior.vmSlowdown ?? 1.1;
+				const runs = (meta(vm).workloadRuns = (meta(vm).workloadRuns ?? 0) + 1);
+				const factor = (behavior.vmSlowdown ?? 1.1) * (runs === 1 ? (behavior.vmColdFactor ?? 1) : 1);
 				const steps = { gen: 1 * factor, random_write: 2 * factor, gzip: 3 * factor, cpu: 4 * factor, mem: 1 * factor };
 				return text(`step output\n${JSON.stringify({ workload: "ytimesy-acceptance", cpus, steps, total: Object.values(steps).reduce((a, b) => a + b, 0) })}\n`);
 			}
@@ -97,8 +98,10 @@ const probe = (behavior = {}) => ({
 	privateIp: () => "10.0.1.5",
 	sample: () => ({ availableMiB: behavior.lowMemory ? 100 : 40_000, totalMiB: 63_000, firecrackers: 4, rssTotalMiB: 720, rssAvgMiB: 180, cpuBusyPercent: 55 }),
 	runNative: async ({ args }) => {
-		const steps = { gen: 1, random_write: 2, gzip: 3, cpu: 4, mem: 1 };
-		const total = 11;
+		const runs = (behavior.nativeRuns = (behavior.nativeRuns ?? 0) + 1);
+		const factor = runs === 1 ? (behavior.nativeColdFactor ?? 1) : 1;
+		const steps = { gen: 1 * factor, random_write: 2 * factor, gzip: 3 * factor, cpu: 4 * factor, mem: 1 * factor };
+		const total = Object.values(steps).reduce((a, b) => a + b, 0);
 		return { stdout: `${JSON.stringify({ workload: "ytimesy-acceptance", cpus: Number(args[args.indexOf("--cpus") + 1]), steps, total })}\n`, stderr: "", exitCode: 0, seconds: total };
 	},
 });
@@ -383,5 +386,59 @@ describe("the pieces", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("phase 8 with --bench-repeat", () => {
+	it("runs the VM and the native workload alternately N times, and separates the first (cold) run from the warm ones", async () => {
+		const behavior = { vmSlowdown: 1.1, vmColdFactor: 2 };
+		await withHost(behavior, async (env) => {
+			const outcome = await drive(env, behavior, { phases: [8], benchRepeat: 3 });
+			const data = outcome.results.find((result) => result.phase === 8).data;
+			assert.equal(data.repeat, 3);
+			assert.equal(data.runs.vm.length, 3);
+			assert.equal(data.runs.native.length, 3);
+			assert.ok(data.runs.vm[0] > data.runs.vm[1], "the first VM run is the cold one");
+			assert.equal(data.firstRatio, 2.2);
+			assert.equal(data.bestVm, data.runs.vm[1]);
+			assert.equal(data.bestNative, 11);
+			assert.equal(data.totalRatio, 1.1, "the steady ratio is the best VM run over the best native run");
+			assert.deepEqual(Object.keys(data.warmStepRatios), ["gen", "random_write", "gzip", "cpu", "mem"]);
+			assert.ok(Object.values(data.warmStepRatios).every((ratio) => ratio === 1.1));
+			assert.equal(outcome.ok, true);
+		});
+	});
+
+	it("judges the threshold on the steady ratio, so a cold first run alone does not fail it", async () => {
+		const behavior = { vmSlowdown: 1.1, vmColdFactor: 3 };
+		await withHost(behavior, async (env) => {
+			const single = await drive(env, behavior, { phases: [8], benchRepeat: 1, maxRatio: 1.25 });
+			assert.equal(single.ok, false, "one cold run breaches the limit");
+		});
+		const again = { vmSlowdown: 1.1, vmColdFactor: 3 };
+		await withHost(again, async (env) => {
+			const repeated = await drive(env, again, { phases: [8], benchRepeat: 2, maxRatio: 1.25 });
+			assert.equal(repeated.ok, true, "the warm run is within the limit");
+		});
+	});
+
+	it("keeps one run exactly as before when the repeat is 1 or absent", async () => {
+		await withHost({}, async (env) => {
+			const data = (await drive(env, {}, { phases: [8] })).results.find((result) => result.phase === 8).data;
+			assert.equal(data.totalRatio, 1.1);
+			assert.equal(data.runs, undefined);
+		});
+	});
+});
+
+describe("--runtime: the same benchmark on the Docker backend, for a like-for-like comparison", () => {
+	it("defaults to Firecracker, and on docker expects gVisor's runsc unless told otherwise", () => {
+		assert.deepEqual(inprocRuntimeSettings(undefined, undefined), { runtime: "firecracker", expectRuntime: undefined });
+		assert.deepEqual(inprocRuntimeSettings("docker", undefined), { runtime: "docker", expectRuntime: "runsc" });
+		assert.deepEqual(inprocRuntimeSettings("docker", "runc"), { runtime: "docker", expectRuntime: "runc" });
+		assert.deepEqual(inprocRuntimeSettings("firecracker", "firecracker"), { runtime: "firecracker", expectRuntime: "firecracker" });
+	});
+	it("refuses another runtime", () => {
+		assert.throws(() => inprocRuntimeSettings("lxc", undefined), /--runtime/);
 	});
 });

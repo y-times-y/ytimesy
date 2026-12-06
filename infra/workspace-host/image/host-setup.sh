@@ -6,6 +6,8 @@
 #   firecracker and jailer at the pinned version (sha256 checked),
 #   the data volume as XFS with reflink at /var/lib/ytimesy-fc (a fork copies a disk without copying data),
 #   the guest kernel and base image from the release bucket (fetch-artifacts.mjs),
+#   with WORKSPACE_HOST_FC_HUGEPAGES=2M: a pool of 2 MiB huge pages for guest memory (all the RAM but
+#     WORKSPACE_HOST_FC_HUGEPAGES_RESERVE_MIB, default 8192, for the host and its page cache),
 #   the host firewall for guests: NAT out, no guest to guest, no guest to the metadata service or the host.
 # HOST_SETUP_DRY_RUN=1 prints the changing commands instead of running them and assumes nothing is installed.
 set -euo pipefail
@@ -69,6 +71,22 @@ if [ -n "$DRY" ] || ! mountpoint -q "$FC_ROOT"; then
 	run mount "$FC_ROOT"
 fi
 run mkdir -p "$FC_IMAGES" "$FC_MACHINES"
+
+# 4b. Huge pages (opt in): guest memory backed by 2 MiB pages cuts nested page-walk cost. The pool is taken from
+# RAM up front and cannot be reclaimed, so the machines get everything but the reserve (see firecracker.mjs).
+case "${WORKSPACE_HOST_FC_HUGEPAGES:-None}" in
+	None) ;;
+	2M)
+		MEM_MIB=${HOST_SETUP_MEM_MIB:-$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)}
+		MEM_MIB=${MEM_MIB:-65536}
+		POOL_PAGES=$(( (MEM_MIB - ${WORKSPACE_HOST_FC_HUGEPAGES_RESERVE_MIB:-8192}) / 2 ))
+		if [ "$POOL_PAGES" -gt 0 ]; then
+			grep -q hugetlbfs /proc/mounts 2>/dev/null && [ -z "$DRY" ] || run sh -c "mkdir -p /dev/hugepages && mount -t hugetlbfs nodev /dev/hugepages"
+			run sysctl -qw "vm.nr_hugepages=$POOL_PAGES"
+		fi
+		;;
+	*) say "WORKSPACE_HOST_FC_HUGEPAGES must be None or 2M"; exit 1 ;;
+esac
 
 # 5. The guest kernel and base image (skipped when this host already has the manifest's version).
 run node "$HERE/fetch-artifacts.mjs"

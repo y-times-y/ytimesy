@@ -496,30 +496,70 @@ const writeWorkload = async (ctx, id, path) => ctx.client.write(id, path, readFi
 
 const workloadArgs = (steps, cpus, dir, extra = []) => ["--dir", dir, "--cpus", String(cpus), "--steps", steps.join(","), ...extra, "--json"];
 
+const round2 = (value) => Number(value.toFixed(2));
+/** The best (smallest) value of each step over some workload results. */
+const bestSteps = (results) => Object.fromEntries(Object.keys(results[0].steps).map((step) => [step, Math.min(...results.map((result) => result.steps[step]))]));
+
 async function phaseRealWork(ctx) {
 	const spec = SIZES.find((size) => size.name === ctx.opts.benchSize) ?? SIZES.at(-1);
 	const vm = await ensureVm(ctx, spec.name, spec);
 	await writeWorkload(ctx, vm.id, "/workspace/acceptance-workload.mjs");
 	const steps = ctx.opts.workloadSteps;
-	const inVm = await sh(ctx, vm.id, `# acc:workload\nnode /workspace/acceptance-workload.mjs ${workloadArgs(steps, spec.cpu, "/workspace/acc-wl").join(" ")}`, { timeoutMs: 900_000 });
-	const vmResult = parseWorkloadOutput(inVm.stdout);
-	const checks = [check("the workload finished in the VM", inVm.exitCode === 0 && Boolean(vmResult), inVm.stderr.slice(-200))];
+	const repeat = Math.max(1, Math.floor(ctx.opts.benchRepeat ?? 1));
+	const runInVm = async () => {
+		const done = await sh(ctx, vm.id, `# acc:workload\nnode /workspace/acceptance-workload.mjs ${workloadArgs(steps, spec.cpu, "/workspace/acc-wl").join(" ")}`, { timeoutMs: 900_000 });
+		return { done, result: parseWorkloadOutput(done.stdout) };
+	};
+	const first = await runInVm();
+	const vmResult = first.result;
+	const checks = [check("the workload finished in the VM", first.done.exitCode === 0 && Boolean(vmResult), first.done.stderr.slice(-200))];
 	const data = { size: spec.name, vm: vmResult };
 	if (!ctx.probe?.runNative || ctx.opts.noNative) {
 		checks.push(check("native comparison", true, "skipped: no host probe (run on the host with --inproc, or pass --no-native knowingly)"));
 		return { checks, data, headline: vmResult ? `VM ${vmResult.total}s (no native run)` : "VM run failed" };
 	}
-	const native = await ctx.probe.runNative({ script: WORKLOAD_PATH, args: workloadArgs(steps, spec.cpu, join(ctx.opts.nativeDir, "wl")), cpus: spec.cpu, timeoutMs: 900_000 });
+	const runNative = () => ctx.probe.runNative({ script: WORKLOAD_PATH, args: workloadArgs(steps, spec.cpu, join(ctx.opts.nativeDir, "wl")), cpus: spec.cpu, timeoutMs: 900_000 });
+	const native = await runNative();
 	const nativeResult = parseWorkloadOutput(native.stdout);
 	checks.push(check("the workload finished natively", native.exitCode === 0 && Boolean(nativeResult), String(native.stderr).slice(-200)));
 	let ratio = null;
 	if (vmResult && nativeResult) {
-		const ratios = Object.fromEntries(Object.keys(vmResult.steps).map((step) => [step, nativeResult.steps[step] ? Number((vmResult.steps[step] / nativeResult.steps[step]).toFixed(2)) : null]));
-		ratio = Number((vmResult.total / nativeResult.total).toFixed(2));
+		const ratios = Object.fromEntries(Object.keys(vmResult.steps).map((step) => [step, nativeResult.steps[step] ? round2(vmResult.steps[step] / nativeResult.steps[step]) : null]));
+		ratio = round2(vmResult.total / nativeResult.total);
 		Object.assign(data, { native: nativeResult, stepRatios: ratios, totalRatio: ratio });
+		if (repeat > 1) {
+			// Alternate VM and native so neither gets a quieter host; the first pair carries the cold caches (page cache,
+			// virtio-blk reads of a fresh disk), the rest are steady. The limit is judged on the best of each.
+			const vmRuns = [vmResult];
+			const nativeRuns = [nativeResult];
+			for (let index = 1; index < repeat; index++) {
+				const again = await runInVm();
+				if (again.done.exitCode === 0 && again.result) vmRuns.push(again.result);
+				const nativeAgain = await runNative();
+				const parsed = parseWorkloadOutput(nativeAgain.stdout);
+				if (nativeAgain.exitCode === 0 && parsed) nativeRuns.push(parsed);
+			}
+			const warmVm = vmRuns.length > 1 ? vmRuns.slice(1) : vmRuns;
+			const warmNative = nativeRuns.length > 1 ? nativeRuns.slice(1) : nativeRuns;
+			const bestVmSteps = bestSteps(warmVm);
+			const bestNativeSteps = bestSteps(warmNative);
+			const bestVm = Math.min(...vmRuns.map((run) => run.total));
+			const bestNative = Math.min(...nativeRuns.map((run) => run.total));
+			ratio = round2(bestVm / bestNative);
+			Object.assign(data, {
+				repeat,
+				runs: { vm: vmRuns.map((run) => run.total), native: nativeRuns.map((run) => run.total) },
+				firstRatio: round2(vmResult.total / nativeResult.total),
+				bestVm,
+				bestNative,
+				warmStepRatios: Object.fromEntries(Object.keys(bestVmSteps).map((step) => [step, bestNativeSteps[step] ? round2(bestVmSteps[step] / bestNativeSteps[step]) : null])),
+				totalRatio: ratio,
+			});
+		}
 		checks.push(check(`total VM/native <= ${ctx.opts.maxRatio}`, ratio <= ctx.opts.maxRatio, ratio));
 	}
-	return { checks, data, headline: ratio === null ? "no ratio" : `VM ${vmResult.total}s / native ${nativeResult.total}s = ${ratio}x` };
+	const shown = data.repeat ? `best of ${data.repeat}: VM ${data.bestVm}s / native ${data.bestNative}s = ${ratio}x (first run ${data.firstRatio}x)` : `VM ${vmResult?.total}s / native ${nativeResult?.total}s = ${ratio}x`;
+	return { checks, data, headline: ratio === null ? "no ratio" : shown };
 }
 
 async function phaseDensity(ctx) {
@@ -717,6 +757,13 @@ export async function startInProcessHost({ backend, workspaceOptions = {}, host 
 	};
 }
 
+/** The backend `--inproc` builds, and the runtime /health should report for it (docker: gVisor's runsc by default). */
+export function inprocRuntimeSettings(runtime, expectRuntime) {
+	const chosen = runtime ?? "firecracker";
+	if (!["firecracker", "docker"].includes(chosen)) throw new Error(`--runtime must be firecracker or docker (got "${chosen}")`);
+	return { runtime: chosen, expectRuntime: expectRuntime ?? (chosen === "docker" ? "runsc" : undefined) };
+}
+
 const USAGE = `Firecracker host acceptance and benchmark.
 
   node infra/workspace-host/image/acceptance.mjs --inproc [flags]       on the host, with its agent stopped
@@ -726,10 +773,12 @@ const USAGE = `Firecracker host acceptance and benchmark.
   --vms N            machines in the density phase (default ${DEFAULTS.vms})
   --keep             leave everything it made in place
   --inproc           build the agent in this process on the Firecracker backend (needs root, /dev/kvm, the image)
-  --expect-runtime R the runtime /health must report (default ${DEFAULTS.expectRuntime})
+  --expect-runtime R the runtime /health must report (default ${DEFAULTS.expectRuntime}; runsc with --runtime docker)
+  --runtime R        with --inproc: firecracker (default) or docker, to run the same benchmark on gVisor containers
   --density-size S, --bench-size S    small|medium|large|ultra (defaults ${DEFAULTS.densitySize}, ${DEFAULTS.benchSize})
   --max-ratio X, --max-exec-p95 MS, --max-fork-s S, --min-host-free-mib MiB    thresholds
   --checkout-url U, --checkout-ref R     the repository for phase 5 (CHECKOUT_TOKEN for a private one)
+  --bench-repeat N   phase 8: run the VM and native workload N times alternately; judge the best of each (default 1)
   --no-native        skip the native run in phase 8      --insecure   accept a self-signed TLS certificate
 Environment: HOST_URL, HOST_SIGNING_KEY (or HOST_TOKEN): base64 PKCS8 Ed25519 key the host trusts; HOST_PRIVATE_IP.`;
 
@@ -743,6 +792,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 			inproc: { type: "boolean" },
 			url: { type: "string" },
 			"expect-runtime": { type: "string" },
+			runtime: { type: "string" },
 			"density-size": { type: "string" },
 			"bench-size": { type: "string" },
 			"max-ratio": { type: "string" },
@@ -752,6 +802,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 			"checkout-url": { type: "string" },
 			"checkout-ref": { type: "string" },
 			"no-native": { type: "boolean" },
+			"bench-repeat": { type: "string" },
 			insecure: { type: "boolean" },
 			help: { type: "boolean" },
 		},
@@ -759,12 +810,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 	if (values.help) return void console.error(USAGE);
 	if (values.insecure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 	const number = (value) => (value === undefined ? undefined : Number(value));
+	const inproc = inprocRuntimeSettings(values.runtime, values["expect-runtime"]);
 	const options = Object.fromEntries(
 		Object.entries({
 			phases: values.phases ? values.phases.split(",").map(Number) : undefined,
 			vms: number(values.vms),
 			keep: values.keep,
-			expectRuntime: values["expect-runtime"],
+			expectRuntime: inproc.expectRuntime,
 			densitySize: values["density-size"],
 			benchSize: values["bench-size"],
 			maxRatio: number(values["max-ratio"]),
@@ -774,6 +826,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 			checkoutUrl: values["checkout-url"],
 			checkoutRef: values["checkout-ref"],
 			noNative: values["no-native"],
+			benchRepeat: number(values["bench-repeat"]),
 			checkoutToken: env.CHECKOUT_TOKEN || undefined,
 			hostPrivateIp: env.HOST_PRIVATE_IP || undefined,
 		}).filter(([, value]) => value !== undefined),
@@ -785,7 +838,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 	let probe = null;
 	if (values.inproc) {
 		const { createHostBackend } = await import("../server.mjs");
-		const backend = await createHostBackend({ env: { ...env, WORKSPACE_HOST_RUNTIME: "firecracker" }, directory: join(HERE, "..") });
+		const backend = await createHostBackend({ env: { ...env, WORKSPACE_HOST_RUNTIME: inproc.runtime }, directory: join(HERE, "..") });
 		host = await startInProcessHost({ backend });
 		({ url, signingKey, hooks } = host);
 		probe = createLocalProbe();

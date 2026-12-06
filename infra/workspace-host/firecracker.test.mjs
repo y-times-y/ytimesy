@@ -637,3 +637,54 @@ describe("configuration from the environment", () => {
 		assert.deepEqual(spawn.slice(spawn.indexOf("--uid"), spawn.indexOf("--uid") + 6), ["--uid", "990", "--gid", "991", "--chroot-base-dir", "/fc/j"]);
 	});
 });
+
+describe("tuning: huge pages and the disk io engine", () => {
+	it("changes nothing by default: no huge pages, no io_engine, the balloon on", async () => {
+		const { backend, config } = setup();
+		await backend.create(spec());
+		const vm = await config();
+		assert.equal("huge_pages" in vm["machine-config"], false);
+		assert.equal("io_engine" in vm.drives[0], false);
+		assert.deepEqual(vm.balloon, { amount_mib: 0, deflate_on_oom: true, stats_polling_interval_s: 0 });
+	});
+
+	it("backs guest memory with 2M huge pages with WORKSPACE_HOST_FC_HUGEPAGES=2M, and drops the balloon (hugetlbfs memory cannot be handed back)", async () => {
+		const world = createWorld();
+		const backend = createFirecrackerBackendFromEnv({ WORKSPACE_HOST_FC_DIR: "/fc", WORKSPACE_HOST_FC_HUGEPAGES: "2M" }, backendOptions(world));
+		await backend.create(spec(ID, { memoryMiB: 8192 }));
+		const vm = await [...world.vms.values()][0].load();
+		assert.deepEqual(vm["machine-config"], { vcpu_count: 2, mem_size_mib: 8192, smt: false, huge_pages: "2M" });
+		assert.equal(vm.balloon, undefined);
+	});
+
+	it("asks for the async (io_uring) disk engine with WORKSPACE_HOST_FC_IO_ENGINE=Async", async () => {
+		const world = createWorld();
+		const backend = createFirecrackerBackendFromEnv({ WORKSPACE_HOST_FC_DIR: "/fc", WORKSPACE_HOST_FC_IO_ENGINE: "Async" }, backendOptions(world));
+		await backend.create(spec());
+		const vm = await [...world.vms.values()][0].load();
+		assert.equal(vm.drives[0].io_engine, "Async");
+		assert.ok(vm.balloon, "the balloon stays on");
+	});
+
+	it("accepts the explicit defaults (None, Sync) as no tuning, and refuses any other value at start-up", () => {
+		const world = createWorld();
+		assert.doesNotThrow(() => createFirecrackerBackendFromEnv({ WORKSPACE_HOST_FC_HUGEPAGES: "None", WORKSPACE_HOST_FC_IO_ENGINE: "Sync" }, backendOptions(world)));
+		assert.throws(() => createFirecrackerBackendFromEnv({ WORKSPACE_HOST_FC_HUGEPAGES: "1G" }, backendOptions(world)), /WORKSPACE_HOST_FC_HUGEPAGES/);
+		assert.throws(() => createFirecrackerBackendFromEnv({ WORKSPACE_HOST_FC_IO_ENGINE: "uring" }, backendOptions(world)), /WORKSPACE_HOST_FC_IO_ENGINE/);
+	});
+
+	it("reserves a whole machine's memory from the huge page pool when admitting, not the small footprint", () => {
+		const meminfo = "MemTotal: 65000000 kB\nMemAvailable: 9000000 kB\nHugePages_Total: 24000\nHugePages_Free: 20000\nHugepagesize: 2048 kB\n";
+		const world = createWorld();
+		const huge = createFirecrackerBackend(backendOptions(world, { hugePages: "2M", readMeminfo: () => meminfo, defaultMachineMiB: 8192 }));
+		assert.deepEqual(huge.memoryAdmission(), { availableMiB: 40_000, perWorkspaceMiB: 8192 });
+		const plain = createFirecrackerBackend(backendOptions(world, { readMeminfo: () => meminfo }));
+		assert.equal(plain.memoryAdmission, undefined, "without huge pages the host's available memory is used as before");
+	});
+
+	it("says no memory is available when the pool is not there (nothing reserved on this host)", () => {
+		const world = createWorld();
+		const huge = createFirecrackerBackend(backendOptions(world, { hugePages: "2M", readMeminfo: () => "MemAvailable: 9000000 kB\n" }));
+		assert.deepEqual(huge.memoryAdmission(), { availableMiB: 0, perWorkspaceMiB: 8192 });
+	});
+});

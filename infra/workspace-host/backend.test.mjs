@@ -367,3 +367,20 @@ describe("createWorkspaces on another backend", () => {
 		await assert.rejects(workspaces.connectPort(spec.id, 3000), { status: 502 });
 	});
 });
+
+describe("admission follows the backend's own memory view when it has one", () => {
+	it("counts whole-machine reservations against a backend's pool (huge pages), not 768 MiB each", async () => {
+		const { backend } = memoryBackend();
+		backend.memoryAdmission = () => ({ availableMiB: 40_000, perWorkspaceMiB: 8192 });
+		const workspaces = createWorkspaces({ backend });
+		const health = await workspaces.health();
+		assert.equal(health.freeSlots, 4);
+		assert.equal(health.memoryAvailableMiB, 40_000 + 4096);
+	});
+
+	it("uses the host's available memory as before when the backend has no view", async () => {
+		const { backend } = memoryBackend();
+		const workspaces = createWorkspaces({ backend, memoryAvailableMiB: () => 20_000 });
+		assert.equal((await workspaces.health()).freeSlots, Math.floor((20_000 - 4096) / 768));
+	});
+});
