@@ -1484,12 +1484,41 @@ export async function saveAgentSessionProviderRef(
 	providerRef: string,
 ) {
 	const result = await database().query(
-		`/* saveAgentSessionProviderRef */ update agent_session set provider_ref=$2, status='ready', updated_at=now()
+		`/* saveAgentSessionProviderRef */ update agent_session set provider_ref=$2, status='ready', updated_at=now(),
+		   turn_status=turn_status /* fires the delivery trigger: viewers drop "preparing" */
 		 where id=$1
 		 returning ${METADATA_COLUMNS}`,
 		[sessionId, providerRef],
 	);
 	return toSession(result.rows[0]);
+}
+
+/** How long a "waking" flag counts: a flag left by a crashed request expires on its own. */
+export const WAKING_FLAG_MINUTES = 3;
+
+/**
+ * A chat's sleeping machine is waking for the running turn: viewers show
+ * "Preparing your workspace" until it is cleared. Only a chat that already
+ * has a machine (a first turn is covered by its missing provider_ref), and
+ * one small UPDATE that fires the delivery trigger. No-op otherwise.
+ */
+export async function markAgentSessionWaking(sessionId: string) {
+	await database().query(
+		`/* markAgentSessionWaking */ update agent_session set status='starting', updated_at=now(),
+		   turn_status=turn_status /* fires the delivery trigger */
+		 where id=$1 and provider_ref is not null and status='ready'`,
+		[sessionId],
+	);
+}
+
+/** The machine is running (or the wake failed): viewers drop "Preparing your workspace". */
+export async function clearAgentSessionWaking(sessionId: string) {
+	await database().query(
+		`/* clearAgentSessionWaking */ update agent_session set status='ready',
+		   turn_status=turn_status /* fires the delivery trigger */
+		 where id=$1 and provider_ref is not null and status='starting'`,
+		[sessionId],
+	);
 }
 
 /**
@@ -1503,7 +1532,8 @@ export async function saveAgentSessionEc2Machine(
 ) {
 	const result = await database().query(
 		`/* saveAgentSessionEc2Machine */ update agent_session
-		 set provider_ref=$2, machine_provider='ec2', status='ready', updated_at=now()
+		 set provider_ref=$2, machine_provider='ec2', status='ready', updated_at=now(),
+		   turn_status=turn_status /* fires the delivery trigger: viewers drop "preparing" */
 		 where id=$1 and (provider_ref is null or provider_ref=$2) returning id`,
 		[sessionId, providerRef],
 	);

@@ -1535,6 +1535,7 @@ export function SessionLauncher({
 					memoryActions={memoryActions}
 					items={timelineItems}
 					turnStatus={turnStatus}
+					turnPhase={session.turnPhase}
 					fill={followUpLayout}
 					onOpenFile={onOpenFile}
 					onOpenCanvas={onOpenCanvas}

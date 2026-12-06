@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { WorkspaceId } from "#/domain/ids";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { guestMetadataBlockCommand } from "#/domain/guest-network-guard";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
@@ -579,4 +580,103 @@ it("tells the caller the VM once it runs, before its checkout", async () => {
 		{ onRunning: (vm) => order.push(`running ${vm}`) },
 	)();
 	expect(order).toEqual(["running vm-root", "checkout"]);
+});
+
+describe("waking notice", () => {
+	const later = { ...root, providerRef: "vm-root" } as AgentSessionRecord;
+	const notice = () => ({
+		begin: vi.fn(async () => {}),
+		end: vi.fn(async () => {}),
+	});
+	const slow = (ms: number, fail = false) =>
+		vi
+			.mocked(machines.ensureRunning)
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve, reject) =>
+						setTimeout(
+							() =>
+								fail
+									? reject(new Error("no"))
+									: resolve(WorkspaceId("vm-root")),
+							ms,
+						),
+					),
+			);
+
+	it("says so only when waking a chat's machine takes longer than a moment, and clears it after", async () => {
+		vi.useFakeTimers();
+		try {
+			const waking = notice();
+			slow(5_000);
+			const prepared = deferredApiTurnWorkspace(
+				machines,
+				later,
+				new AbortController().signal,
+				undefined,
+				{ wakingNotice: waking },
+			)();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(waking.begin).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(waking.begin).toHaveBeenCalledTimes(1);
+			expect(waking.end).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(4_000);
+			await prepared;
+			expect(waking.end).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("writes nothing for a machine that is already running, or a chat with no machine yet", async () => {
+		const waking = notice();
+		await deferredApiTurnWorkspace(
+			machines,
+			later,
+			new AbortController().signal,
+			undefined,
+			{ wakingNotice: waking },
+		)();
+		vi.useFakeTimers();
+		try {
+			slow(5_000);
+			const first = deferredApiTurnWorkspace(
+				machines,
+				root,
+				new AbortController().signal,
+				undefined,
+				{ wakingNotice: waking },
+			)();
+			await vi.advanceTimersByTimeAsync(6_000);
+			await first;
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(waking.begin).not.toHaveBeenCalled();
+		expect(waking.end).not.toHaveBeenCalled();
+	});
+
+	it("clears the notice when the wake fails, and a failing write never fails the turn", async () => {
+		vi.useFakeTimers();
+		try {
+			const waking = notice();
+			waking.begin.mockRejectedValueOnce(new Error("db down"));
+			waking.end.mockRejectedValueOnce(new Error("db down"));
+			slow(5_000, true);
+			const prepared = deferredApiTurnWorkspace(
+				machines,
+				later,
+				new AbortController().signal,
+				undefined,
+				{ wakingNotice: waking },
+			)();
+			const outcome = expect(prepared).rejects.toThrow("no");
+			await vi.advanceTimersByTimeAsync(6_000);
+			await outcome;
+			expect(waking.end).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

@@ -1,5 +1,6 @@
 import { isInternalChildTaskMessage, startsTurn } from "./child-task-activity";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
+import type { TurnPhase } from "./turn-phase";
 
 /** When the live progress stream last delivered this chat's turn. */
 export type LiveProgressMark = {
@@ -25,6 +26,8 @@ export type SessionProgress = {
 	/** The chat holds turns before `items`. */
 	readonly hasOlderItems?: boolean;
 	readonly turnStatus: SessionTurnStatus;
+	/** What the running turn waits on, when the server knows. */
+	readonly phase?: TurnPhase;
 };
 
 /**
