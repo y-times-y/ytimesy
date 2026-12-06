@@ -18,7 +18,8 @@
 		"typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
 		"dist": "node build.mjs && electron-builder --publish never",
 		"dist:dir": "node build.mjs && electron-builder --dir --publish never",
-		"harness": "node --import tsx harness/serve.mts"
+		"harness": "node --import tsx harness/serve.mts",
+		"smoke": "node --import tsx smoke/smoke.mts"
 	},
 	"devDependencies": {
 		"electron": "45.4.1",

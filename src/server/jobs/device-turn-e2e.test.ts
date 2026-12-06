@@ -398,6 +398,8 @@ async function scenario(input: {
 	const modelAt: number[] = [];
 	const modelKeys: string[] = [];
 	const offeredTools: string[][] = [];
+	/** Each request body the model received (Anthropic). */
+	const bodies: string[] = [];
 	let modelCalls = 0;
 	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(
@@ -453,6 +455,7 @@ async function scenario(input: {
 			// The model's details (its context window): not a step.
 			if (url.pathname.startsWith("/v1/models/"))
 				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
+			bodies.push(raw);
 			offeredTools.push(
 				((JSON.parse(raw || "{}").tools ?? []) as { name: string }[]).map(
 					(tool) => tool.name,
@@ -502,6 +505,8 @@ async function scenario(input: {
 			: null;
 	if (store) openStores.push(store);
 	const warnings: string[] = [];
+	/** What the app would record in its diagnostics log: operation and error class only. */
+	const storeFailures: { operation: string; errorClass: string }[] = [];
 	const local = store
 		? createLocalHooks({
 				store,
@@ -510,6 +515,8 @@ async function scenario(input: {
 				verify: true,
 				...(input.contentFree ? { contentFree: true } : {}),
 				warn: (line) => warnings.push(line),
+				onWriteFailure: (operation, errorClass) =>
+					storeFailures.push({ operation, errorClass }),
 			})
 		: null;
 	const turnOptions = () => ({
@@ -598,11 +605,13 @@ async function scenario(input: {
 		resumeOutbox,
 		store,
 		warnings,
+		storeFailures,
 		edge,
 		run,
 		requests,
 		modelKeys,
 		offeredTools,
+		bodies,
 		modelCalls: () => modelCalls,
 		client,
 		fetchAll,
@@ -674,6 +683,147 @@ describe("a local chat's turn on this computer", () => {
 		expect(s.warnings.join("\n")).not.toContain("add a file");
 	}, 60_000);
 
+	describe("a store that fails at any phase of a turn never fails the turn", () => {
+		const TOOL_THEN_ANSWER = [
+			{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+			{ text: "Added hello.txt." },
+		] as never;
+
+		// The store is closed when the model's request N arrives: 1 is after the
+		// turn's start and its first receipt; 2 is after the tool's result and the
+		// checkpoint, with only the finalize left.
+		for (const [phase, closeAt] of [
+			["progress and tool results (after the first receipt)", 1],
+			["the checkpoint and finalize (after the tool's result)", 2],
+		] as const) {
+			it(`closed at ${phase}`, async () => {
+				let closer: (() => void) | undefined;
+				const s = await scenario({
+					localStore: true,
+					model: TOOL_THEN_ANSWER,
+					onModel: (n) => {
+						if (n === closeAt) closer?.();
+					},
+				});
+				closer = () => (s.store as ChatStore).close();
+				expect(await s.run()).toBe("completed");
+				expect(s.edge.row.state).toBe("completed");
+				expect(s.storeFailures.length).toBeGreaterThan(0);
+				const log = s.warnings.join("\n");
+				expect(log).toMatch(/local-store-warning op=/);
+				expect(log).not.toContain("hello");
+				expect(log).not.toContain("add a file");
+			}, 60_000);
+		}
+
+		const fails: [
+			string,
+			(
+				| "receiveTurn"
+				| "checkpoint"
+				| "appendProgress"
+				| "finalizeTurn"
+				| "setChatMeta"
+			),
+		][] = [
+			["the first receipt", "receiveTurn"],
+			["a checkpoint", "checkpoint"],
+			["progress", "appendProgress"],
+			["the finalize", "finalizeTurn"],
+			["the chat's route note", "setChatMeta"],
+		];
+		for (const [label, method] of fails) {
+			it(`throws mid-write in ${label}`, async () => {
+				const s = await scenario({
+					localStore: true,
+					model: TOOL_THEN_ANSWER,
+				});
+				const store = s.store as ChatStore;
+				vi.spyOn(store, method).mockImplementation(() => {
+					throw new Error("secret chat text must not be logged");
+				});
+				expect(await s.run()).toBe("completed");
+				expect(s.edge.row.state).toBe("completed");
+				expect(s.storeFailures.length).toBeGreaterThan(0);
+				expect(s.warnings.join("\n")).not.toContain("secret chat text");
+				if (method === "finalizeTurn")
+					expect(store.sendState(FAKE_TURN.session_id)?.incomplete).toBe(true);
+			}, 60_000);
+		}
+
+		it("a disk-full error on every write never fails the turn, and the copy is marked", async () => {
+			const s = await scenario({
+				localStore: true,
+				model: TOOL_THEN_ANSWER,
+			});
+			const store = s.store as ChatStore;
+			const full = () => {
+				const error = new Error("database or disk is full");
+				error.name = "SqliteError";
+				throw error;
+			};
+			for (const method of [
+				"receiveTurn",
+				"checkpoint",
+				"appendProgress",
+				"finalizeTurn",
+				"setChatMeta",
+				"claimCall",
+				"completeCall",
+			] as const)
+				vi.spyOn(store, method).mockImplementation(full);
+			expect(await s.run()).toBe("completed");
+			expect(s.edge.row.state).toBe("completed");
+			expect(s.storeFailures.map((f) => f.errorClass)).toContain("SqliteError");
+			expect(s.warnings.join("\n")).not.toContain("disk is full");
+			expect(store.sendState(FAKE_TURN.session_id)?.incomplete).toBe(true);
+		}, 60_000);
+
+		it("the hooks answer for a closed store without throwing (imported chat, send reads, move mark)", async () => {
+			const s = await scenario({ localStore: true, model: [{ text: "Hi." }] });
+			expect(await s.run()).toBe("completed");
+			const store = s.store as ChatStore;
+			const hooks = createLocalHooks({
+				store,
+				epoch: "again",
+				userId: FAKE_TURN.user_id,
+				warn: () => undefined,
+			});
+			store.close();
+			const chat = FAKE_TURN.session_id;
+			expect(hooks.importedChat?.(chat)).toBe(false);
+			expect(hooks.history?.markMoved?.(chat)).toBeUndefined();
+			const send = hooks.send;
+			expect(send?.lastRoute(chat)).toBeUndefined();
+			expect(send?.chatState(chat)).toBeNull();
+			expect(send?.store.chat(chat)).toBeNull();
+			expect(send?.store.messages(chat)).toBeNull();
+			expect(send?.store.imported?.(chat)).toBe(false);
+			expect(send?.store.lastTurn(chat)).toBeNull();
+			expect(() => send?.store.discardTurn(chat, "t")).not.toThrow();
+		}, 60_000);
+
+		it("a send from the window with a closed store goes the server's way instead of failing", async () => {
+			const CHAT = FAKE_TURN.session_id;
+			const route = localRouteId("anthropic", MODEL);
+			const s = await scenario({
+				localStore: true,
+				owner: { listedModelId: route },
+				model: [{ text: "First." }, { text: "Second." }],
+			});
+			expect(await s.run()).toBe("completed");
+			(s.store as ChatStore).close();
+			const answer = await s.sendLocal({
+				chatId: CHAT,
+				text: "and now this",
+				modelId: route,
+				clientTurnId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+				messageId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			});
+			expect(answer).toMatchObject({ started: false });
+		}, 60_000);
+	});
+
 	it("runs a command in the chat's worktree, commits there, and uses the local key", async () => {
 		const s = await scenario({
 			model: [
@@ -728,6 +878,120 @@ describe("a local chat's turn on this computer", () => {
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
 	}, 60_000);
+
+	describe("the chat's branch (decided once, told to the agent, never silently changed)", () => {
+		const BRANCH = `ytimesy/local-${FAKE_TURN.session_id.slice(0, 8)}`;
+		const lineOf = (branch: string) =>
+			`Git: this chat's branch is \`${branch}\`. Commit on it; do not rename it or switch to another branch.`;
+		const count = (body: string, text: string) =>
+			body.split(JSON.stringify(text).slice(1, -1)).length - 1;
+		/** The chat's next message, as the server queues it after a finished turn. */
+		const queueTurn = (
+			s: Awaited<ReturnType<typeof scenario>>,
+			id: string,
+			text: string,
+		) =>
+			s.edge.deviceQueue.push({
+				...s.edge.row,
+				id,
+				state: "queued",
+				executor: "device",
+				device_id: FAKE_DEVICE,
+				connection_id: null,
+				connection_revision: localRevision("anthropic"),
+				model_id: MODEL,
+				messages: [
+					{ role: "user", content: "add a file" },
+					{ role: "assistant", content: "Done." },
+					{ role: "user", content: text },
+				],
+				items_from: `m-${id.slice(0, 4)}`,
+				items: [
+					{ kind: "userMessage", id: `m-${id.slice(0, 4)}`, text },
+				] as never,
+			});
+
+		it("tells the agent its branch, follows its own `git branch -m` in the commit, and tells it once what a user switch changed", async () => {
+			const s = await scenario({
+				localStore: true,
+				model: [
+					{
+						tool: "bash",
+						input: {
+							command: "git branch -m feature/renamed && echo x > x.txt",
+						},
+					},
+					{ text: "Renamed and added x.txt." },
+					{ text: "Second turn." },
+					{ text: "Third turn." },
+				],
+			});
+			expect(await s.run()).toBe("completed");
+			// Turn 1: the agent was told the name exactly, once, in every request.
+			for (const body of s.bodies) expect(count(body, lineOf(BRANCH))).toBe(1);
+			expect(s.bodies.join("")).not.toContain("changed from");
+			// The commit landed on the branch the agent renamed to; nothing on the old name.
+			expect(git(repo, "log", "-1", "--format=%s", "feature/renamed")).toBe(
+				"Add a file",
+			);
+			expect(git(repo, "branch", "--list", BRANCH)).toBe("");
+			const store = s.store as ChatStore;
+			expect(store.chatInfo(FAKE_TURN.session_id)?.meta?.recordedBranch).toBe(
+				"feature/renamed",
+			);
+			// Between turns the user moves the worktree to another branch.
+			git(worktree(), "switch", "--quiet", "-c", "user/switched");
+			queueTurn(s, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "carry on");
+			const before = s.bodies.length;
+			expect(await s.run()).toBe("completed");
+			const second = s.bodies.slice(before);
+			const change =
+				"Git: this chat's branch changed from `feature/renamed` to `user/switched`; `user/switched` is the chat's branch now. Commit on it.";
+			expect(count(second[0] ?? "", lineOf("user/switched"))).toBe(1);
+			expect(count(second[0] ?? "", change)).toBe(1);
+			expect(second.join("")).not.toContain(lineOf(BRANCH));
+			expect(store.chatInfo(FAKE_TURN.session_id)?.meta?.recordedBranch).toBe(
+				"user/switched",
+			);
+			// Third turn: nothing changed, so no change note.
+			queueTurn(s, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "and again");
+			const mark = s.bodies.length;
+			expect(await s.run()).toBe("completed");
+			const third = s.bodies.slice(mark).join("");
+			expect(third).toContain(lineOf("user/switched"));
+			expect(third).not.toContain("changed from");
+			expect(s.warnings).toEqual([]);
+		}, 90_000);
+
+		it("picks a free name before the turn when a stale branch has the usual one, and commits there", async () => {
+			git(repo, "branch", BRANCH);
+			const s = await scenario({
+				localStore: true,
+				model: [
+					{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+					{ text: "Added hello.txt." },
+				],
+			});
+			expect(await s.run()).toBe("completed");
+			const free = `${BRANCH}-2`;
+			expect(git(worktree(), "branch", "--show-current")).toBe(free);
+			for (const body of s.bodies) {
+				expect(count(body, lineOf(free))).toBe(1);
+				expect(body).toContain(
+					`another branch already had this chat's usual name, so its branch is \`${free}\`.`,
+				);
+			}
+			expect(git(repo, "log", "-1", "--format=%s", free)).toBe("Add a file");
+			// The stale branch is exactly where it was.
+			expect(git(repo, "rev-parse", BRANCH)).toBe(
+				git(repo, "rev-parse", "main"),
+			);
+			expect(
+				(s.store as ChatStore).chatInfo(FAKE_TURN.session_id)?.meta
+					?.recordedBranch,
+			).toBe(free);
+		}, 60_000);
+	});
 
 	it("drives the desktop app's built-in browser from a local chat's tools, for that chat and turn only", async () => {
 		const asked: { chat: string; turn: string; call: unknown }[] = [];

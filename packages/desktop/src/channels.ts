@@ -72,6 +72,9 @@ export const CHANNELS = {
 	updateEvent: "ytimesy:update-event",
 	updateInstall: "ytimesy:update-install",
 	updateCheck: "ytimesy:update-check",
+	updateLater: "ytimesy:update-later",
+	updateInstallWhenIdle: "ytimesy:update-install-when-idle",
+	updateCancelWait: "ytimesy:update-cancel-wait",
 	/** Pushed to app pages whenever the runner or the saved state changes. */
 	localState: "ytimesy:local-state",
 	// The built-in browser panel (docs/local-execution.md). App pages only.

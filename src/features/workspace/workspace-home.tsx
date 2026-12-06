@@ -54,6 +54,11 @@ import {
 	withLivePreviews,
 } from "#/domain/claude-feed-preview";
 import {
+	readCloudConsentFlag,
+	sendRunsInCloud,
+	writeCloudConsentFlag,
+} from "#/domain/cloud-use-consent";
+import {
 	NO_SAVED_DEFAULT_BRANCHES,
 	type SavedDefaultBranches,
 } from "#/domain/default-branch-cookie";
@@ -385,6 +390,7 @@ import {
 import type { PullRequestChat } from "./pull-request-marks";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { ThreadEmptyState } from "./thread-empty-state";
+import { readCloudConsentFn } from "./training-consent.fn";
 import { useCompactLayout } from "./use-compact-layout";
 import {
 	askForFinishNotifications,
@@ -484,6 +490,17 @@ const WorkItemsPage = lazy(() =>
 const loadProjectSettings = () => import("./project-settings");
 const ProjectSettings = lazy(() =>
 	loadProjectSettings().then((module) => ({ default: module.ProjectSettings })),
+);
+
+/**
+ * The desktop app's fallback before a first cloud send for an account that
+ * never answered the cloud question (the same card as onboarding, cloud part
+ * only). Fetched only when it is needed.
+ */
+const CloudConsentDialog = lazy(() =>
+	import("./desktop-privacy-prompts").then((module) => ({
+		default: module.CloudConsentDialog,
+	})),
 );
 
 const READ_AHEAD_DELAY_MS = 800;
@@ -1384,6 +1401,65 @@ export function WorkspaceHome({
 	const applySessionViewRef = useRef(applySessionView);
 	applySessionViewRef.current = applySessionView;
 	const sendTask = useServerFn(sendCodexSessionTask);
+	const readCloudConsent = useServerFn(readCloudConsentFn);
+	const [cloudAsk, setCloudAsk] = useState<{
+		readonly proceed: () => void;
+		readonly cancel: () => void;
+	} | null>(null);
+	/**
+	 * The desktop app asks the cloud question once per account (the privacy
+	 * card, else this dialog) before a send that would reach the cloud. A
+	 * computer chat, a local model and the web never ask. Cancel sends nothing
+	 * and leaves the draft (the composer restores it on "unsent").
+	 */
+	function withCloudConsent<
+		Args extends [string, string, { readonly localPlace?: unknown }?],
+	>(
+		send: (...args: Args) => Promise<ComposerSendResult>,
+	): (...args: Args) => Promise<ComposerSendResult> {
+		return (...args) => {
+			const [, modelId, options] = args;
+			const toCloud = sendRunsInCloud({
+				localModel: parseLocalRouteId(modelId) !== null,
+				newLocalPlace: Boolean(options?.localPlace),
+				chatPlace: null,
+			});
+			if (
+				!toCloud ||
+				!userId ||
+				desktopBridge() === null ||
+				readCloudConsentFlag(userId)
+			)
+				return send(...args);
+			return queryClient
+				.fetchQuery({
+					queryKey: ["cloud-consent", userId],
+					queryFn: () => readCloudConsent(),
+					staleTime: Number.POSITIVE_INFINITY,
+				})
+				.catch(() => ({ answered: false }))
+				.then(
+					(state) =>
+						new Promise<ComposerSendResult>((settle) => {
+							if (state.answered) {
+								writeCloudConsentFlag(userId);
+								void send(...args).then(settle);
+								return;
+							}
+							setCloudAsk({
+								proceed: () => {
+									setCloudAsk(null);
+									void send(...args).then(settle);
+								},
+								cancel: () => {
+									setCloudAsk(null);
+									settle("unsent");
+								},
+							});
+						}),
+				);
+		};
+	}
 	const stopTurn = useServerFn(stopCodexSessionTurn);
 	const removeQueued = useServerFn(removeQueuedSessionMessage);
 	const updateQueued = useServerFn(updateQueuedSessionMessage);
@@ -4587,6 +4663,15 @@ export function WorkspaceHome({
 							renderedAtMs={renderedAtMs}
 							account={account}
 						/>
+						{cloudAsk && userId ? (
+							<Suspense fallback={null}>
+								<CloudConsentDialog
+									userId={userId}
+									onContinue={cloudAsk.proceed}
+									onCancel={cloudAsk.cancel}
+								/>
+							</Suspense>
+						) : null}
 						{settingsOpen || settingsReady ? (
 							<Suspense fallback={null}>
 								<ProjectSettings
@@ -4941,7 +5026,7 @@ export function WorkspaceHome({
 													setHarnessId(id);
 												}}
 												onConnect={connectHarness}
-												onSend={(text, modelId, options) => {
+												onSend={withCloudConsent((text, modelId, options) => {
 													askForFinishNotifications();
 													const epoch = sessionEpoch.current;
 													const previousTurnStatus = session.turnStatus;
@@ -5093,7 +5178,7 @@ export function WorkspaceHome({
 														}
 														void connectThenSend(pending);
 													});
-												}}
+												})}
 												onStop={stopOpenTurn}
 												olderItems={
 													session.hasOlderItems

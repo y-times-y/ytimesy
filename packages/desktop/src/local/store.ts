@@ -18,6 +18,7 @@ import {
 	type LocalPlanModel,
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
+import { sameFolder } from "./folder-key.ts";
 
 /**
  * The OS keychain, through Electron's async safeStorage (the sync forms are
@@ -259,10 +260,12 @@ export class LocalChatsStore {
 
 	addFolder(folder: string) {
 		const resolved = path.resolve(folder);
-		if (!this.saved.folders.includes(resolved)) {
-			this.saved.folders.push(resolved);
-			this.write();
-		}
+		const existing = this.saved.folders.find((item) =>
+			sameFolder(item, resolved),
+		);
+		if (existing) return existing;
+		this.saved.folders.push(resolved);
+		this.write();
 		return resolved;
 	}
 
@@ -280,8 +283,10 @@ export class LocalChatsStore {
 
 	/** Turns the default-branch push guard on (the default) or off for a picked folder. */
 	setDefaultPushGuard(folder: string, guard: boolean) {
-		const resolved = path.resolve(folder);
-		if (!this.saved.folders.includes(resolved))
+		const resolved = this.saved.folders.find((item) =>
+			sameFolder(item, folder),
+		);
+		if (!resolved)
 			throw new Error("That folder was not picked on this computer.");
 		const others = (this.saved.unguardedFolders ?? []).filter(
 			(item) => item !== resolved,
@@ -299,8 +304,7 @@ export class LocalChatsStore {
 
 	/** Whether a chat's folder (from the cloud) is one picked on this computer. */
 	allows(folder: string) {
-		const resolved = path.resolve(folder);
-		return this.saved.folders.includes(resolved);
+		return this.saved.folders.some((item) => sameFolder(item, folder));
 	}
 
 	state(runner: {

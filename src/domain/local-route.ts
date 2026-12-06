@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import { API_MODEL_LIST, OFFERED_API_MODELS } from "./api-model-list";
+import { chatBranchCandidate } from "./chat-branch";
 import {
 	availableConnectionModels,
 	MODEL_PROVIDERS,
@@ -379,5 +380,5 @@ export function localModelOptions(
  * by "Move to cloud", then the branch the cloud chat continues on.
  */
 export function localChatBranch(sessionId: string) {
-	return `ytimesy/local-${sessionId.slice(0, 8)}`;
+	return chatBranchCandidate(sessionId);
 }

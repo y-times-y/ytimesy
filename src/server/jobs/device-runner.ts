@@ -174,8 +174,24 @@ export type DeviceHubOptions = {
 const DEFAULT_POLL_MS = 3_000;
 /** With the socket up a missed push is still found, but only this rarely (a push lost in flight is also covered by the claim at every reconnect). */
 const HUB_SAFETY_POLL_MS = 10 * 60_000;
-/** The fallback poll slows while the socket stays down: doubling each 30 s of downtime, up to this. */
+/** The fallback poll slows only after a long outage: doubling each 10 minutes of downtime, up to this. */
 const FALLBACK_POLL_MAX_MS = 15_000;
+const FALLBACK_SLOWS_EVERY_MS = 10 * 60_000;
+
+/**
+ * How long the HTTP fallback waits between claims while the hub socket is down.
+ * A new thread (started from the Super agent, the web or a phone) waits for
+ * the next poll, so the poll stays at its base for the first minutes of an
+ * outage (it used to double every 30 s and reached 15 s, which made a new
+ * thread take up to 15 s to start whenever the socket was not up, as in a
+ * development run with no hub). It slows only for a long outage, to spare the server.
+ */
+export function fallbackPollDelayMs(baseMs: number, downMs: number) {
+	const base = Math.max(1_000, baseMs);
+	const slowed =
+		base * 2 ** Math.floor(Math.max(0, downMs) / FALLBACK_SLOWS_EVERY_MS);
+	return Math.min(slowed, Math.max(base, FALLBACK_POLL_MAX_MS));
+}
 
 const REGISTER_EVERY_MS = 20_000;
 const SWEEP_EVERY_MS = 60_000;
@@ -262,6 +278,9 @@ export async function runDeviceTurn(
 			...(options.allowDefaultPush
 				? { allowDefaultPush: options.allowDefaultPush }
 				: {}),
+			...(options.local?.chatBranch
+				? { chatBranch: options.local.chatBranch }
+				: {}),
 			...(options.env ? { env: options.env } : {}),
 			...(options.browser ? { browser: options.browser } : {}),
 		});
@@ -284,8 +303,18 @@ export async function runDeviceTurn(
 				...(options.allowDefaultPush
 					? { allowDefaultPush: options.allowDefaultPush }
 					: {}),
+				...(options.local?.chatBranch
+					? { chatBranch: options.local.chatBranch }
+					: {}),
 			}),
-			commit: localTurnCommit(options.env, portCommitAuthor(session)),
+			commit: localTurnCommit(
+				options.env,
+				portCommitAuthor(session),
+				options.local?.chatBranch,
+			),
+			...(options.local?.chatBranch
+				? { chatBranch: options.local.chatBranch }
+				: {}),
 			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 			...(options.env ? { env: options.env } : {}),
@@ -562,6 +591,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					if (frame.t === "cancel") live?.cancel(frame.reqId);
 				},
 				onUp: () => {
+					console.log("device hub connected: turns are pushed");
 					hubUp = true;
 					schedulePoll();
 					// A push sent while the socket was down is not repeated: claim now,
@@ -569,7 +599,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					dispatcher.wake();
 					void pullInbox();
 				},
-				onDown: () => {
+				onUnavailable: () => {
+					console.log("device hub unavailable: claiming by polling");
+				},
+				onDown: (code) => {
+					console.log(`device hub down (${code ?? "lost"}): polling`);
 					hubUp = false;
 					downSince = Date.now();
 					live?.cancelAll();
@@ -581,9 +615,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	let pollTimer: ReturnType<typeof setTimeout> | undefined;
 	const pollDelay = () => {
 		if (hubUp) return HUB_SAFETY_POLL_MS;
-		const base = Math.max(1_000, options.pollMs ?? DEFAULT_POLL_MS);
-		const slowed = base * 2 ** Math.floor((Date.now() - downSince) / 30_000);
-		return Math.min(Math.max(base, FALLBACK_POLL_MAX_MS), slowed);
+		return fallbackPollDelayMs(
+			options.pollMs ?? DEFAULT_POLL_MS,
+			Date.now() - downSince,
+		);
 	};
 	const schedulePoll = () => {
 		clearTimeout(pollTimer);

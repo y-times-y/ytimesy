@@ -216,6 +216,14 @@ export type ChatMeta = {
 	readonly importedFrom?: string;
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
+	/**
+	 * The chat's git branch on this computer: decided once before its first
+	 * turn and then only followed (src/domain/chat-branch.ts). A branch name
+	 * holds no folder name, but like the rest of the meta it is sealed.
+	 */
+	readonly recordedBranch?: string;
+	/** What the agent is told once at its next turn's start about a branch change a commit found. */
+	readonly branchNote?: string;
 };
 
 export type ChatInfo = {
@@ -348,7 +356,9 @@ export class ChatStore {
 		}
 		const store = new ChatStore(directory, db, dataKey, options, info);
 		store.migrate();
-		store.backup();
+		// No daily backup here: the first one is the caller's (`backup()`, after
+		// the first chat is on screen). Copying a large store is seconds of work
+		// before anything can be read.
 		return store;
 	}
 

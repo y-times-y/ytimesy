@@ -374,7 +374,9 @@ branch, with the same chat history.
     `execution_place='device'`, the device and folder, and withdraws training
     eligibility. The computer fetches the chat's branch (`git fetch origin
     <branch>`, the user's credentials) and makes the worktree on
-    `ytimesy/local-<8>` at that commit (`adoptCloudBranch`): the desktop app
+    the cloud's own branch name at that commit (`ytimesy/local-<8>` only when
+    that name is the default branch or already checked out in the user's
+    folder; see "A chat's branch" below) (`adoptCloudBranch`): the desktop app
     right away when it is this computer (a failed fetch stops the move before
     anything changes), otherwise the computer's runner before the chat's first
     turn there (`agent_session.device_adopt_branch`, answered by
@@ -634,7 +636,7 @@ env file overwrites it anyway. See the checklist, B1.
   `YTIMESY_TARGET=cloudflare vite build` and `node packages/desktop/build.mjs`):
   the desktop app against a local web Worker and an in-process edge over a
   fresh database, with a scripted model. It checks, in the app: the one
-  privacy step, a local chat's turn in its worktree with this computer's key,
+  privacy card, a local chat's turn in its worktree with this computer's key,
   the agent's push to main refused and the push card clicked through (the
   computer pushes), a writer helper run on the computer with its report
   waking the chat, and Move to cloud. Screenshots go to `--shots`
@@ -704,10 +706,27 @@ Local chats:
 The desktop app itself:
 - It never records sessions: `replayRecords` returns false when `desktop` is
   set (`src/features/analytics/replay-choice.ts`).
-- It shows no cookie banner; one "Your privacy choice" step asks for "Help
-  improve ytimesy" and "Share anonymous usage stats" (counts and crashes),
-  stored as the device's analytics choice (`usage-choice.tsx`). The app's own
-  events are handed to the page and sent only under that choice.
+- It shows no cookie banner. One privacy card right after sign-in
+  (`desktop-privacy-card.tsx`) leads with "Your local work stays private" and
+  the "Share usage and crash reports" switch (off by default, stored as the
+  device's analytics choice), then "If you use cloud agents" with "Let ytimesy
+  learn from my cloud chats" (off by default; only for an account that has not
+  answered). One Continue. The local lines are true for the mode: with local
+  storage active they say chats on this computer are saved only here,
+  encrypted; otherwise (today's default, and until the app says) they say chats
+  run here and are saved in the account so other devices can see them, and
+  that the model call goes straight to the provider. They never claim the
+  server does not see messages sent from another device. The app's own events
+  are handed to the page and sent only under the usage choice.
+- Cloud use is enforced on the server: a composer send from the desktop to a
+  cloud chat (`sendCodexSessionTask`) and every move to the cloud
+  (`deviceMoveState`/`History`/`Commit`) are refused with 403 and a clear
+  reason until the account has answered (`assertCloudConsent`). An answer
+  given on the web, in Settings > Privacy, or a web card closed unanswered,
+  counts. A computer chat, an imported-session continue and the Terminal and
+  Files never ask. If an account reaches a cloud send unanswered, the same card
+  opens as a dialog (cloud part only, Cancel leaves the draft) before anything
+  is sent.
 - Model keys, ChatGPT logins and the device identity stay in the OS keychain
   (`local-chats.json`, encrypted) and are never sent to ytimesy; a login
   taken from the Codex CLI goes straight there too.
@@ -949,3 +968,37 @@ Behind `YTIMESY_LOCAL_FIRST`. A browser or phone can read a chat that lives on a
 - **Web refresh.** A browser reading a computer's chat read it only on focus or a 60 s revalidation, because a web send leaves the server's turn status idle and nothing polled. Now `web-live-source.ts` `busy(chat)` is true while a sent message has not reached the computer's copy (10 minutes at most) or the last read said a turn runs, and `sessionReadInterval` reads the open chat every 1.5 s (`LIVE_COMPUTER_POLL_MS`) until it is idle; hidden tabs do not poll (react-query's `refetchIntervalInBackground: false`), an idle page makes no reads. The computer also sends the hub a content-free `changed` frame (chat id and a counter, at most one per chat per 1.5 s, `local-change-notice.ts`); the hub passes one per chat per second to the user hub as the topic `local:<chat id>` (`noteHubSignals`), and a page with that chat open reads it on the signal. A signal reaches an idle tab at the user hub socket's poll (3 s with a running chat, 15 s idle on the Worker, immediately on the origin with Postgres notifications), so a turn that starts on the computer shows within that time; a web send shows through the page's own poll.
 - **Hub presence after a relaunch.** Cause 1: the app's startup HTTP heartbeat wrote `hub_connected=false` (a plain heartbeat meant "the hub does not hold it") after the hub had written true, and the hub then wrote nothing for 4 min 45 s; the computer was listed offline once the 60 s heartbeat window passed (the heartbeat rests while the socket is up). A plain heartbeat now leaves the mark alone; only the hub's offline write clears it. Cause 2: the hub's offline write (after the 30 s grace) could still be in flight when the computer reconnected (its hello saw "online" and wrote nothing), so the late write stood; the object now keeps the last offering and writes online again if a socket is current when the offline write returns. A replaced socket's close never starts an offline write (tested).
 - **Proof.** `scripts/ademark/e2e2/live-notice.ts` (own stack with `--hub`, hidden Electron, headless Chrome). Before (relaunch right after stop, 3 runs): `hub_connected` false for the whole 100 s watch. After: true within 0.02 s and never false again in 3 runs (SIGTERM, SIGTERM, SIGKILL). Web send into an existing computer chat: the page shows the answer 2.0 s after the send (computer answered at 0.5 to 0.8 s), against 61 s and over 150 s before; 0 live reads in 30 s idle.
+
+## A chat's branch (one name, decided once)
+
+`src/domain/chat-branch.ts` is the one place the rules live; computers
+(`device-workspace.ts`) and VMs (`turn-commit.ts`) both use it.
+
+- Decided before the first turn, from the chat id alone (never the title,
+  the prompt or the time): `ytimesy/local-<8>`, or `-2`, `-3` when a branch
+  that is not the chat's already holds the name (case and Unicode form
+  ignored, as on macOS and Windows; a branch called `ytimesy` blocks every
+  name and is refused with that reason). It is recorded first (the desktop
+  store's sealed chat meta, `recordedBranch`; a VM chat's `working_branch`),
+  then the worktree is made. Existing chats keep their names; a worktree
+  from before the record is where the record starts (no note, no migration).
+- Told to the agent every turn as one line after its request
+  (`chatBranchLine`), exactly as recorded. The worktree folder is named after
+  the chat id, so a branch change never moves it.
+- Never silently changed. At a turn's start, and before a commit, a push or a
+  move to the cloud, the worktree's HEAD is compared with the record
+  (`settleChatBranch`): an ordinary other branch (the agent ran `git branch
+  -m` or `git switch -c`, the user switched) is followed, recorded and said
+  once ("Git: this chat's branch changed from `a` to `b` ..."); the default
+  branch, another chat's branch or a detached HEAD is put back, never
+  losing a commit (a detached HEAD with commits the branch lacks, a rebase
+  in progress, or a dirty switch git refuses is refused with the way out).
+  A change a commit found is kept as a pending note for the next turn's
+  start. A branch deleted under the chat is made again under the same name
+  (and said). A VM chat's commit step refuses to publish from the default
+  branch.
+- Move to cloud pushes the recorded branch under its own name (never forced
+  or renamed; a remote branch with other history is reported). The server
+  accepts the chat's own names or a followed branch that is not a default
+  (`movableChatBranch`). Adopting a cloud chat keeps the cloud's branch name
+  on the computer.

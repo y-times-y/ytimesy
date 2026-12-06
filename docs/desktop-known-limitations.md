@@ -16,6 +16,7 @@ has run it on the real system; it is not a claim that it fails.
 
 ## Systems
 
+- **Platform matrix and CI proof:** [desktop-platform-matrix.md](desktop-platform-matrix.md) lists every Windows and Linux risk found in the code, what was fixed, and what only a real machine can show. The workflow runs a real-Electron smoke test (`packages/desktop/smoke`) on macOS, Windows and Linux for pull requests.
 - **Windows and Linux are not verified on real machines.** Linux runs the end-to-end harnesses in CI (`xvfb`). Windows has unit tests for Git Bash and the tmux stand-in (`local-windows.test.ts`, run on a Windows runner by the workflow) but no one has done the manual check on a real PC. Windows **arm64** is built (`electron-builder.yml`) and never run.
 - **macOS has no manual check on a packaged build** either in this repository's records; the harnesses run on Linux.
 - **Linux without a keyring** saves model keys obfuscated, not encrypted; Settings says so (`local-devices-settings.tsx`). A Linux desktop without a tray shows only the window and menu (`main.ts`).
@@ -52,6 +53,7 @@ has run it on the real system; it is not a claim that it fails.
 - The app's web pages still send page views (path only, project pages collapsed), web vitals and client/OS/version fields for any chat, under the user's analytics choice (`docs/local-execution.md`, "Not covered").
 - Server error text is redacted for home-folder paths only (`redactErrorText`); other personal text inside an error message is not recognised.
 - Crash and error diagnostics ([diagnostics.md](diagnostics.md)) send only error classes, our own code frames, versions and counts, and only under the same "Share anonymous usage stats" choice. A native crash dump is the exception: it is a memory snapshot and can contain chat text; it is uploaded only with that choice on and kept 30 days.
+- The desktop asks both privacy questions on one card right after sign-in (usage and crash reports, then the cloud choice), every switch off. Web accounts that answered keep their answer; the cloud section is skipped for them. The server refuses a desktop cloud send from an account that has not answered, so an old page cannot skip it. **Web is unchanged** (its first-screen "Help improve ytimesy" card, on by default outside the EU/UK, and its cookie banner); aligning it is a separate legal-sensitive owner decision (see the proposal's web list).
 - Never training data: a chat placed on a computer, or that ever ran a turn there.
 
 ## Product

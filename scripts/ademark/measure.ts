@@ -802,6 +802,120 @@ async function memory() {
 	});
 }
 
+// ---- quick rest: the budget check's version of "at rest" and "idle CPU" -----------------
+// Same steps as `memory` with a shorter settle (12 s) and CPU window (20 s).
+// Saved under their own names: the numbers are not the 30 s / 60 s ones.
+async function quickRest() {
+	const rest: number[] = [];
+	const cpu: number[] = [];
+	let byKind: Record<string, number> = {};
+	for (let r = 0; r < MEM_RUNS; r++) {
+		const { app, c } = await ready();
+		for (const id of stack.threads.slice(0, 5)) await visit(c, id);
+		await c.send("Page.navigate", {
+			url: `${stack.origin}/thread/${stack.threads[0]}`,
+		});
+		await delay(12_000);
+		const f5 = footprint(app.pid);
+		rest.push(f5.total);
+		byKind = f5.by;
+		const c0 = cpuSeconds(app.pid);
+		const w0 = now();
+		await delay(20_000);
+		const c1 = cpuSeconds(app.pid);
+		cpu.push(((c1 - c0) / ((now() - w0) / 1000)) * 100);
+		await quit(app, c);
+	}
+	save("quick_at_rest_mb", {
+		runs: rest,
+		...stats(rest),
+		byProcessKind: byKind,
+	});
+	save("quick_idle_cpu_pct", {
+		runs: cpu,
+		...stats(cpu),
+		note: "ps cputime delta over 20 s of the live process tree, percent of one core",
+	});
+}
+
+// ---- idle probe: where the idle CPU goes (diagnostic, not a budget) ---------------------
+// After the memory test's steps: CPU of each process over 30 s, the renderer's
+// task/script time over the same window, and a 15 s renderer CPU profile (top
+// self-time functions).
+async function idleProbe() {
+	const { app, c } = await ready();
+	for (const id of stack.threads.slice(0, 5)) await visit(c, id);
+	await delay(12_000);
+	const cpuOf = () => {
+		const out: Record<number, { kind: string; s: number }> = {};
+		for (const p of tree(app.pid)) {
+			const text = execFileSync("ps", ["-o", "time=", "-p", String(p.pid)], {
+				encoding: "utf8",
+			}).trim();
+			const m = text.match(/^(?:(\d+):)?(\d+):([\d.]+)$/);
+			if (m)
+				out[p.pid] = {
+					kind: kindOf(p.command),
+					s: Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]),
+				};
+		}
+		return out;
+	};
+	await c.send("Performance.enable");
+	const metric = async () =>
+		Object.fromEntries(
+			(
+				(await c.send("Performance.getMetrics")) as {
+					metrics: { name: string; value: number }[];
+				}
+			).metrics.map((m) => [m.name, m.value]),
+		);
+	const a = cpuOf();
+	const m0 = await metric();
+	await delay(30_000);
+	const b = cpuOf();
+	const m1 = await metric();
+	const perProcess = Object.entries(b).map(([pid, v]) => ({
+		pid,
+		kind: v.kind,
+		cpuPct: ((v.s - (a[Number(pid)]?.s ?? v.s)) / 30) * 100,
+	}));
+	await c.send("Profiler.enable");
+	await c.send("Profiler.start");
+	await delay(15_000);
+	const { profile } = (await c.send("Profiler.stop")) as {
+		profile: {
+			nodes: {
+				id: number;
+				callFrame: { functionName: string; url: string; lineNumber: number };
+			}[];
+			samples: number[];
+			timeDeltas: number[];
+		};
+	};
+	const self = new Map<number, number>();
+	for (const [i, id] of profile.samples.entries())
+		self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0));
+	const top = profile.nodes
+		.map((n) => ({
+			fn: `${n.callFrame.functionName || "(anon)"} ${n.callFrame.url.split("/").slice(-1)[0]}:${n.callFrame.lineNumber}`,
+			ms: (self.get(n.id) ?? 0) / 1000,
+		}))
+		.filter((n) => !/\(idle\)|\(program\)/.test(n.fn))
+		.sort((x, y) => y.ms - x.ms)
+		.slice(0, 12);
+	save("idle_probe", {
+		perProcess,
+		rendererWindow30s: {
+			taskMs: ((m1.TaskDuration ?? 0) - (m0.TaskDuration ?? 0)) * 1000,
+			scriptMs: ((m1.ScriptDuration ?? 0) - (m0.ScriptDuration ?? 0)) * 1000,
+			layoutMs: ((m1.LayoutDuration ?? 0) - (m0.LayoutDuration ?? 0)) * 1000,
+		},
+		profileTop15s: top,
+	});
+	await quit(app, c);
+}
+
 // ---- under load: 5 agents stream for 3 minutes ----------------------------------------
 async function load() {
 	const { app, c } = await ready();
@@ -1052,6 +1166,8 @@ const run: Record<string, () => Promise<void>> = {
 	typing: () => typing(),
 	longthread: longThread,
 	memory,
+	quickrest: quickRest,
+	idleprobe: idleProbe,
 	load,
 	profile,
 	variants,

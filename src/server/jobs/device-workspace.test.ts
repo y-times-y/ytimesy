@@ -298,7 +298,22 @@ it("gives two simultaneous writer helpers of one local chat their own worktrees,
 	fs.writeFileSync(path.join(a.cwd, "from-a.txt"), "a\n");
 	fs.writeFileSync(path.join(b.cwd, "from-b.txt"), "b\n");
 	execFileSync("git", ["add", "."], { cwd: a.cwd, env });
-	execFileSync("git", ["commit", "--quiet", "-m", "a"], { cwd: a.cwd, env });
+	// An identity of its own: this computer's git has none (a CI runner has no
+	// user and host to guess one from).
+	execFileSync(
+		"git",
+		[
+			"-c",
+			"user.name=Writer",
+			"-c",
+			"user.email=writer@example.com",
+			"commit",
+			"--quiet",
+			"-m",
+			"a",
+		],
+		{ cwd: a.cwd, env },
+	);
 	expect(fs.existsSync(path.join(b.cwd, "from-a.txt"))).toBe(false);
 	expect(fs.existsSync(path.join(a.cwd, "from-b.txt"))).toBe(false);
 	for (const name of ["from-a.txt", "from-b.txt"])
@@ -404,7 +419,8 @@ it("moves a cloud chat to this computer: fetches its branch and makes the worktr
 		{},
 		env,
 	);
-	expect(worktree.branch).toBe("ytimesy/local-abcdef12");
+	// The cloud's name is the chat's branch here too: no second name.
+	expect(worktree.branch).toBe("ytimesy/cloud-chat");
 	expect(
 		fs.readFileSync(path.join(worktree.directory, "cloud.txt"), "utf8"),
 	).toBe("from the cloud\n");

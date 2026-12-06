@@ -1,5 +1,5 @@
+import { movableChatBranch } from "#/domain/chat-branch";
 import { WorkspaceId } from "#/domain/ids";
-import { localChatBranch } from "#/domain/local-route";
 import { sessionReceivesProjectSecrets } from "#/domain/project-secret";
 import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
@@ -60,6 +60,7 @@ import {
 import { acceptPeerInbox, readPeerInbox } from "./server-peer-inbox";
 import { subagentAncestors } from "./subagents";
 import { prepareTurnAccount, rotateAfterLimit } from "./subscription-accounts";
+import { assertCloudConsent } from "./training-consent";
 import { gitRuntimeOverMachines } from "./turn-box-edge-work";
 import { readVerificationBaseline } from "./turn-verification";
 import { noteUserHub } from "./user-hub-notes";
@@ -250,6 +251,15 @@ async function handle(
 				placement.deviceId !== turn.device_id
 			)
 				throw new TurnBoxPortForbidden(call.op);
+			// The first content of a chat reaching the cloud: the account must
+			// have answered the cloud question (the desktop's first-use dialog,
+			// Settings > Privacy, or the web). Nothing has been sent yet here.
+			if (call.op !== "deviceMoveAbort")
+				await assertCloudConsent({
+					userId: user,
+					desktop: true,
+					toCloud: true,
+				});
 			if (call.op === "deviceMoveState")
 				return (
 					(await deviceChatMoveState(user, session)) ?? {
@@ -268,7 +278,7 @@ async function handle(
 						sessionItemsFromUnknown(call.args.items),
 					),
 				};
-			if (call.args.branch !== localChatBranch(session))
+			if (!movableChatBranch(session, call.args.branch))
 				throw new TurnBoxPortForbidden(call.op);
 			const owner = await agentSessionMetadataForOwner(user, session);
 			if (!owner || owner.parentSessionId)

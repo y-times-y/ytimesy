@@ -31,7 +31,11 @@ const SUPABASE_ROLES = ["anon", "authenticated", "service_role"];
 export async function freshDatabase(root: string, name = "rehearsal") {
 	if (!/^[a-z_][a-z0-9_]*$/.test(name))
 		throw new Error("Invalid rehearsal database name.");
+	// REHEARSAL_DB_EXTERNAL=1: a Postgres already answers on the port with the
+	// rehearsal user (a CI runner without Docker): no container is managed.
+	const external = process.env.REHEARSAL_DB_EXTERNAL === "1";
 	const running = (() => {
+		if (external) return "true";
 		try {
 			return docker(["inspect", "-f", "{{.State.Running}}", DB_CONTAINER]);
 		} catch {

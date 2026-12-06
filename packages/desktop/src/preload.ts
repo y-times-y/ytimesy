@@ -240,6 +240,9 @@ if (
 		},
 		install: () => ipcRenderer.send(CHANNELS.updateInstall),
 		check: () => ipcRenderer.send(CHANNELS.updateCheck),
+		later: () => ipcRenderer.send(CHANNELS.updateLater),
+		installWhenIdle: () => ipcRenderer.send(CHANNELS.updateInstallWhenIdle),
+		cancelWait: () => ipcRenderer.send(CHANNELS.updateCancelWait),
 	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,

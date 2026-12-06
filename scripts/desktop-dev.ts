@@ -22,9 +22,12 @@ import {
 	generateTurnBoxKeyPair,
 	TurnBoxReplayGuard,
 } from "../src/domain/turn-box-grant";
+import { changeLogger } from "../src/server/edge/device-hub/dev-hub-ops";
+import { type DevelopmentHub, startDevelopmentHub } from "./dev-device-hub";
 
-const WEB_PORT = 3000;
-const EDGE_PORT = 3100;
+// YTIMESY_DEV_WEB_PORT / YTIMESY_DEV_EDGE_PORT: another stack beside your own.
+const WEB_PORT = Number(process.env.YTIMESY_DEV_WEB_PORT ?? 3000);
+const EDGE_PORT = Number(process.env.YTIMESY_DEV_EDGE_PORT ?? 3100);
 const origin = `http://127.0.0.1:${WEB_PORT}`;
 const root = resolve(import.meta.dirname, "..");
 
@@ -60,6 +63,26 @@ Object.assign(process.env, {
 	YTIMESY_DEVICE_EDGE_URL: `http://127.0.0.1:${EDGE_PORT}`,
 });
 
+// ---- the DeviceHub (push to the app) -----------------------------------------
+// The edge Worker has one in production; here the same Durable Object runs
+// under `wrangler dev --local` so the app's socket, the push that wakes it
+// when a turn is queued, and the inbox behave as they do there. If it cannot
+// start, the app polls (YTIMESY_DEV_NO_HUB=1 starts without it on purpose).
+let hub: DevelopmentHub | null = null;
+if (process.env.YTIMESY_DEV_NO_HUB !== "1") {
+	try {
+		hub = await startDevelopmentHub(keys);
+		process.env.YTIMESY_DEV_DEVICE_HUB_URL = hub.url;
+		process.env.YTIMESY_DEV_DEVICE_HUB_SECRET = hub.secret;
+		console.log(`Device hub: ${hub.url} (push to the app is on)`);
+	} catch (error) {
+		console.log(
+			`Device hub did not start (${String(error)}): the app will poll for turns.`,
+		);
+	}
+}
+const logEdge = changeLogger();
+
 // ---- the edge's device API, over the development database ------------------
 const { routeTurnBoxEdge } = await import("../src/server/edge/turn-box-routes");
 const { createTurnBoxEdgeOps } = await import(
@@ -84,6 +107,7 @@ async function readBody(request: IncomingMessage) {
 	return Buffer.concat(chunks);
 }
 const edge = createHttpServer(async (request, response) => {
+	if (hub?.serve(request, response)) return;
 	try {
 		const raw = await readBody(request);
 		const headers = new Headers();
@@ -101,7 +125,8 @@ const edge = createHttpServer(async (request, response) => {
 		const body = Buffer.from(await answer.arrayBuffer());
 		const plain = gzip ? gunzipSync(body) : body;
 		if (answer.status >= 400)
-			console.log(
+			logEdge(
+				`${request.method} ${request.url}`,
 				`edge ${answer.status} ${request.url}: ${plain.toString("utf8").slice(0, 300)}`,
 			);
 		response.writeHead(
@@ -117,6 +142,10 @@ const edge = createHttpServer(async (request, response) => {
 		console.log(`edge error: ${String(error)}`);
 		response.writeHead(500).end();
 	}
+});
+edge.on("upgrade", (request, socket, head) => {
+	if (hub) hub.upgrade(request, socket, head);
+	else socket.destroy();
 });
 await new Promise<void>((done) => edge.listen(EDGE_PORT, "127.0.0.1", done));
 
@@ -150,6 +179,10 @@ const app: ChildProcess = spawn(
 	[
 		desktop,
 		`--app-url=${origin}`,
+		// YTIMESY_DEV_USER_DATA: the app's data folder (a throwaway profile).
+		...(process.env.YTIMESY_DEV_USER_DATA
+			? [`--user-data-dir=${process.env.YTIMESY_DEV_USER_DATA}`]
+			: []),
 		...(cdp ? [`--remote-debugging-port=${cdp}`] : []),
 	],
 	{
@@ -165,7 +198,11 @@ const app: ChildProcess = spawn(
 		},
 	},
 );
+// Stopping this script stops the app (and then the hub and servers, below).
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+	process.on(signal, () => app.kill("SIGTERM"));
 app.on("close", async () => {
+	await hub?.stop().catch(() => undefined);
 	edge.close();
 	await web.close();
 	process.exit(0);

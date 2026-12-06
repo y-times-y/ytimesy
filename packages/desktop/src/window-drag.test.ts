@@ -1,11 +1,12 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "./channels.ts";
 import { createWindowDrag, type DragWindow } from "./window-drag.ts";
 
-const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const read = (...parts: string[]) =>
 	fs.readFileSync(path.join(SOURCE, ...parts), "utf8");
 
