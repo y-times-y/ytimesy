@@ -31,7 +31,7 @@ describe("machine sizes", () => {
 			name: "Ultra",
 			cpu: 8,
 			memory: 16384,
-			storage: 65536,
+			storage: 32768,
 		});
 		for (const size of MACHINE_SIZES) {
 			expect(size.cpu).toBeLessThanOrEqual(8);
@@ -54,7 +54,7 @@ describe("machine sizes", () => {
 				machineSize("extra-large"),
 				machineSize("small"),
 			),
-		).toEqual({ cpu: 8, memory: 16384, storage: 65536 });
+		).toEqual({ cpu: 8, memory: 16384, storage: 32768 });
 	});
 });
 
@@ -63,7 +63,7 @@ it("says a machine size in words, the default when none is set", () => {
 		"Small · 2 vCPU · 4 GiB RAM · 16 GiB disk",
 	);
 	expect(machineSpecText("extra-large")).toBe(
-		"Ultra · 8 vCPU · 16 GiB RAM · 64 GiB disk",
+		"Ultra · 8 vCPU · 16 GiB RAM · 32 GiB disk",
 	);
 	expect(machineSpecText()).toBe("Medium · 4 vCPU · 8 GiB RAM · 16 GiB disk");
 	expect(machineSpecText(null)).toBe(machineSpecText("medium"));
