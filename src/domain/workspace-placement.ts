@@ -13,7 +13,7 @@ export const WORKSPACE_OVERFLOW = {
 	ec2DailyBudgetUsd: 80,
 	/** The trial host: on-demand m6i.2xlarge with its disk (infra/alchemy/src/workspace-host-fleet.ts). */
 	ec2HostHourlyUsd: 0.559,
-	/** Its slots: whole 8 GiB workspaces after a 3 GiB host reserve (defaultCapacity in infra/workspace-host/workspaces.mjs). */
+	/** Its slots: whole 8 GiB workspaces after a 3 GiB host reserve (defaultCapacity in infra/workspace-host/workspace-common.mjs). */
 	ec2SlotsPerHost: 40,
 	/** The most memory one EC2 workspace may be given (the largest machine size): a ceiling, not a reservation; admission follows real memory. */
 	ec2SlotMemoryMiB: 16_384,

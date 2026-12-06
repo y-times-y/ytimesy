@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@alchemy.run/aws@2.0.0-beta.87':
-    hash: 85236300221b4f867206853df9d02256228a57dac2da53fe3eba8722e96735cd
+    hash: 2433aea1f2d63b3dcb24f83499b6ff40059878ec0af168afe74ecb0def861536
     path: patches/@alchemy.run__aws@2.0.0-beta.87.patch
   '@alchemy.run/cloudflare@2.0.0-beta.87':
     hash: 8b10a1094336e63ea247e119d1a2f87d868b03036186886579c69657f2580798
@@ -18,7 +18,7 @@ importers:
     dependencies:
       '@alchemy.run/aws':
         specifier: 2.0.0-beta.87
-        version: 2.0.0-beta.87(patch_hash=85236300221b4f867206853df9d02256228a57dac2da53fe3eba8722e96735cd)(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)
+        version: 2.0.0-beta.87(patch_hash=2433aea1f2d63b3dcb24f83499b6ff40059878ec0af168afe74ecb0def861536)(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)
       '@alchemy.run/cloudflare':
         specifier: 2.0.0-beta.87
         version: 2.0.0-beta.87(patch_hash=8b10a1094336e63ea247e119d1a2f87d868b03036186886579c69657f2580798)(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(@types/node@22.15.0)(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)(typescript@5.9.3)
@@ -785,7 +785,7 @@ snapshots:
       alchemy: 2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0)
       effect: 4.1.5
 
-  '@alchemy.run/aws@2.0.0-beta.87(patch_hash=85236300221b4f867206853df9d02256228a57dac2da53fe3eba8722e96735cd)(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)':
+  '@alchemy.run/aws@2.0.0-beta.87(patch_hash=2433aea1f2d63b3dcb24f83499b6ff40059878ec0af168afe74ecb0def861536)(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)':
     dependencies:
       '@alchemy.run/docker': 2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)
       '@alchemy.run/kubernetes': 2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.1.5(effect@4.1.5)(redis@6.4.0))(effect@4.1.5)(ws@8.23.0))(effect@4.1.5)

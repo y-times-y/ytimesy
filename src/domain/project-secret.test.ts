@@ -231,7 +231,7 @@ describe("the secrets context line", () => {
 
 it("the EC2 workspace host lets the edge write the secrets file where every turn writes it", async () => {
 	const { readFileSync } = await import("node:fs");
-	const host = readFileSync("infra/workspace-host/workspaces.mjs", "utf8");
+	const host = readFileSync("infra/workspace-host/workspace-common.mjs", "utf8");
 	// The host refused this path once and every EC2 turn of a project with secrets failed (2026-11-30).
 	expect(host).toContain(
 		`export const AGENT_SECRETS_DIRECTORY = "${AGENT_SECRETS_DIRECTORY}";`,

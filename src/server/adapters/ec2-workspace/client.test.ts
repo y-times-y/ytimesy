@@ -28,14 +28,18 @@ type Seen = {
 	body: string;
 };
 
-function health(freeSlots: number, templates?: string[]) {
+function health(
+	freeSlots: number,
+	templates?: string[],
+	runtime: "runsc" | "runc" | "firecracker" = "runsc",
+) {
 	return {
 		ok: true,
 		version: "1",
 		workspaces: 0,
 		capacity: 8,
 		freeSlots,
-		runtime: "runsc",
+		runtime,
 		...(templates ? { templates } : {}),
 	};
 }
@@ -423,6 +427,77 @@ describe("EC2 workspace client", () => {
 		).toBe(true);
 		expect(listed).toBeGreaterThanOrEqual(2);
 		expect(seen.every((request) => request.url.host === "b.test")).toBe(true);
+	});
+
+	describe("a Firecracker host is preferred for new workspaces", () => {
+		const seen = [
+			{ host: "docker-big", health: health(30, [], "runsc") as never },
+			{ host: "fc-small", health: health(3, [], "firecracker") as never },
+			{ host: "fc-big", health: health(7, [], "firecracker") as never },
+		];
+		it("takes the roomiest Firecracker host while one has room, even if a Docker host has more", () => {
+			expect(roomiestHost(seen, undefined, "firecracker")).toBe("fc-big");
+			expect(roomiestHost(seen)).toBe("docker-big");
+		});
+		it("falls back to any host when no Firecracker host has a free slot or none exists", () => {
+			const full = [
+				{ host: "docker-big", health: health(30, [], "runsc") as never },
+				{ host: "fc", health: health(0, [], "firecracker") as never },
+			];
+			expect(roomiestHost(full, undefined, "firecracker")).toBe("docker-big");
+			expect(
+				roomiestHost(
+					[{ host: "d", health: health(4, [], "runc") as never }],
+					undefined,
+					"firecracker",
+				),
+			).toBe("d");
+		});
+		it("still requires the template when one is asked for", () => {
+			const withTemplate = [
+				{ host: "fc", health: health(5, [], "firecracker") as never },
+				{ host: "d", health: health(2, ["tpl-aaaaaaaa"], "runsc") as never },
+			];
+			expect(roomiestHost(withTemplate, "tpl-aaaaaaaa", "firecracker")).toBe("d");
+		});
+		it("the client places a new workspace on the Firecracker host, and on the roomiest without the preference", async () => {
+			const place = async (preferRuntime?: "firecracker") => {
+				const { fetcher, seen: requests } = fakeFetch({
+					"GET docker.test/health": health(30, [], "runsc"),
+					"GET fc.test/health": health(2, [], "firecracker"),
+					"POST docker.test/v1/workspaces": () => [
+						201,
+						{ id: "ws-00000001", state: "running" },
+					],
+					"POST fc.test/v1/workspaces": () => [
+						201,
+						{ id: "ws-00000001", state: "running" },
+					],
+				});
+				const client = createEc2WorkspaceMachines({
+					hosts: ["https://docker.test", "https://fc.test"],
+					signingKey,
+					fetch: fetcher,
+					now: () => 0,
+					...(preferRuntime ? { preferRuntime } : {}),
+				});
+				await client.createWorkspace({
+					id: "ws-00000001",
+					cpu: 2,
+					memoryMiB: 2048,
+					diskMiB: 4096,
+				});
+				return requests
+					.filter(
+						(request) =>
+							request.method === "POST" &&
+							request.url.pathname === "/v1/workspaces",
+					)
+					.map((request) => request.url.host);
+			};
+			expect(await place("firecracker")).toEqual(["fc.test"]);
+			expect(await place()).toEqual(["docker.test"]);
+		});
 	});
 
 	describe("templates (a built workspace kept as an image on a host)", () => {

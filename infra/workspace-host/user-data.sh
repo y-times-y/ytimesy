@@ -1,14 +1,14 @@
 #!/bin/bash
-# cloud-init user data for an Ubuntu 24.04 EC2 workspace host: Docker, gVisor
-# (runsc), Node 22 and the agent as a systemd service on 127.0.0.1:8443 (TLS),
-# reached only through the host's Cloudflare Tunnel. enroll.mjs (below, with
-# sigv4.mjs) enrolls on every agent start and downloads the agent; the edge
-# URL is the only value (docs/infrastructure-as-code.md, "Workspace host
-# fleet"). Optional (prepend `export NAME=...`): WORKSPACE_HOST_CAPACITY,
-# WORKSPACE_HOST_IMAGE.
+# cloud-init user data for an Ubuntu 24.04 EC2 workspace host: Docker and gVisor
+# (runtime docker) or Firecracker (runtime firecracker, image/host-setup.sh),
+# Node 22 and the agent as a systemd service on 127.0.0.1:8443 (TLS), reached
+# only through the host's Cloudflare Tunnel. enroll.mjs enrolls on every start
+# and downloads the agent. Optional (prepend `export NAME=...`):
+# WORKSPACE_HOST_CAPACITY, WORKSPACE_HOST_IMAGE.
 set -euo pipefail
 
 WORKSPACE_HOST_EDGE_URL='__WORKSPACE_HOST_EDGE_URL__'
+WORKSPACE_HOST_RUNTIME='__WORKSPACE_HOST_RUNTIME__'
 WORKSPACE_HOST_CAPACITY="${WORKSPACE_HOST_CAPACITY:-}"
 WORKSPACE_HOST_IMAGE="${WORKSPACE_HOST_IMAGE:-ubuntu:24.04}"
 
@@ -18,8 +18,11 @@ STATE_DIR=/var/lib/workspace-host
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl docker.io iptables git
+DOCKER_PACKAGES=docker.io
+[ "$WORKSPACE_HOST_RUNTIME" = docker ] || DOCKER_PACKAGES=
+apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl $DOCKER_PACKAGES iptables git
 
+if [ "$WORKSPACE_HOST_RUNTIME" = docker ]; then
 # gVisor from its apt repository.
 curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" \
@@ -40,6 +43,7 @@ cat > /etc/docker/daemon.json <<'JSON'
 JSON
 systemctl enable docker
 systemctl restart docker
+fi
 
 # Node 22 for the agent.
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
@@ -58,7 +62,7 @@ chmod -R go-rwx "$ENROLL_DIR"
 # The service user can drive Docker (root-equivalent on this host, by design:
 # the host exists only to run workspaces) but holds nothing else.
 id workspace-host >/dev/null 2>&1 || useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin workspace-host
-usermod -aG docker workspace-host
+[ "$WORKSPACE_HOST_RUNTIME" != docker ] || usermod -aG docker workspace-host
 
 # Self-signed TLS between cloudflared and the agent (the tunnel does not
 # verify it; every request is still checked by the edge's signature).
@@ -77,7 +81,9 @@ WORKSPACE_HOST_TLS_CERT=$STATE_DIR/tls.crt
 WORKSPACE_HOST_TLS_KEY=$STATE_DIR/tls.key
 PORT=8443
 ${WORKSPACE_HOST_CAPACITY:+WORKSPACE_HOST_CAPACITY=$WORKSPACE_HOST_CAPACITY}
+WORKSPACE_HOST_RUNTIME=$WORKSPACE_HOST_RUNTIME
 ENV
+[ "$WORKSPACE_HOST_RUNTIME" = docker ] || echo WORKSPACE_HOST_ASG=ytimesy-workspace-host-fc >> /etc/workspace-host.env
 umask 022
 
 # Containers must not reach the instance metadata service (role credentials);
@@ -115,6 +121,21 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+# Firecracker: no Docker. The agent runs as root (taps, firewall, jailer), and image/host-setup.sh runs after enrollment.
+if [ "$WORKSPACE_HOST_RUNTIME" != docker ]; then
+	mkdir -p /etc/systemd/system/workspace-host.service.d
+	cat > /etc/systemd/system/workspace-host.service.d/firecracker.conf <<UNIT
+[Unit]
+Requires=
+[Service]
+User=root
+EnvironmentFile=-/etc/workspace-host/firecracker.env
+ExecStartPre=
+ExecStartPre=+/usr/bin/node $ENROLL_DIR/infra/workspace-host/enroll.mjs
+ExecStartPre=+/bin/bash $APP_DIR/infra/workspace-host/image/host-setup.sh
+UNIT
+fi
 
 # Logs to CloudWatch (WORKSPACE_HOSTS.logGroup) with the instance role: the
 # agent and tunnel journal is copied to a file the CloudWatch agent ships.

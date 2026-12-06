@@ -47,8 +47,25 @@ describe("withEc2Workspaces", () => {
 		expect(ec2WorkspaceHostConfig(env)).toEqual({
 			hosts: ["https://h.test"],
 			signingKey,
+			preferRuntime: "firecracker",
 		});
 		expect(withEc2Workspaces(freestyle, { env })).not.toBe(freestyle);
+	});
+
+	it("prefers Firecracker hosts for new workspaces unless YTIMESY_EC2_PREFER_FIRECRACKER is off", () => {
+		const env = {
+			YTIMESY_EC2_WORKSPACE_HOSTS: "https://h.test",
+			YTIMESY_WORKSPACE_HOST_SIGNING_KEY: signingKey,
+		};
+		expect(ec2WorkspaceHostConfig(env)?.preferRuntime).toBe("firecracker");
+		expect(
+			ec2WorkspaceHostConfig({ ...env, YTIMESY_EC2_PREFER_FIRECRACKER: "on" })
+				?.preferRuntime,
+		).toBe("firecracker");
+		expect(
+			ec2WorkspaceHostConfig({ ...env, YTIMESY_EC2_PREFER_FIRECRACKER: "off" })
+				?.preferRuntime,
+		).toBeUndefined();
 	});
 
 	it("remembers an EC2 machine, asks again about another after a while, and falls back to Freestyle when the lookup fails", async () => {
@@ -86,6 +103,7 @@ describe("withEc2Workspaces", () => {
 		).toEqual({
 			hosts: ["https://h.test"],
 			signingKey: derivedWorkspaceHostSigningKey(root),
+			preferRuntime: "firecracker",
 		});
 	});
 
