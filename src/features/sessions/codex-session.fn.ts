@@ -9,6 +9,7 @@ import {
 } from "#/domain/agent-provider";
 import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { childTaskPublicItems } from "#/domain/child-task-activity";
+import { sendRunsInCloud } from "#/domain/cloud-use-consent";
 import { savedDefaultBranchesFromCookies } from "#/domain/default-branch-cookie";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
@@ -41,8 +42,10 @@ import { isCanaryChat } from "#/server/adapters/canary-chat";
 import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { chatLivesOnComputerForBrowser } from "#/server/adapters/local-chat-visibility";
+import { chatPlacement } from "#/server/adapters/local-devices";
 import { listProjects } from "#/server/adapters/projects";
 import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
+import { assertCloudConsent } from "#/server/adapters/training-consent";
 import { consumeUserAction } from "#/server/adapters/user-action-rate";
 import { requireUser } from "#/server/auth/auth";
 import {
@@ -769,6 +772,22 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 					(await isCanaryChat(scope.userId, data.sessionId))
 				)
 					throw new Error("This chat is internal and cannot be messaged.");
+				// The desktop app's first cloud use asks one question (cloud
+				// dialog); a send that skipped it (an old page) is refused here.
+				// A computer chat, an imported session and the web are not gated.
+				await assertCloudConsent({
+					userId: scope.userId,
+					desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+					toCloud: sendRunsInCloud({
+						localModel: parseLocalRouteId(data.modelId) !== null,
+						newLocalPlace: data.localPlace !== undefined,
+						chatPlace:
+							data.sessionId && !data.createNew
+								? ((await chatPlacement(scope.userId, data.sessionId))?.place ??
+									null)
+								: null,
+					}),
+				});
 				await timed("send:rate", () =>
 					consumeUserAction(scope.userId, "chat-send"),
 				);
