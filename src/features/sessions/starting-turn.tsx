@@ -2,7 +2,7 @@
 export function StartingTurn(_props: { startedAt?: number }) {
 	return (
 		<p className="session-working session-shimmer" role="status">
-			Starting…
+			On it…
 		</p>
 	);
 }
