@@ -20,7 +20,7 @@ import {
 	type MoveHistorySource,
 	type MoveSummary,
 } from "./device-move-to-cloud";
-import { withLocalParentVms } from "./device-workspace";
+import { type ChatBranchRecord, withLocalParentVms } from "./device-workspace";
 import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
 import { noteHelperForkReported } from "./local-helper-forks";
@@ -168,6 +168,8 @@ export async function deviceTurnPorts(
 		readonly history?: MoveHistorySource;
 		/** The native "move this chat?" question (desktop app only); absent: no move. */
 		readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
+		/** Where this computer remembers each chat's branch (the local store). */
+		readonly chatBranch?: ChatBranchRecord;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -249,6 +251,7 @@ export async function deviceTurnPorts(
 			...(input.history ? { history: input.history } : {}),
 			...(input.confirmMove ? { confirm: input.confirmMove } : {}),
 			...(input.env ? { env: input.env } : {}),
+			...(input.chatBranch ? { chatBranch: input.chatBranch } : {}),
 		}),
 		// Y² placed on this computer: what it starts and messages stays here.
 		ySquaredComputer: true,

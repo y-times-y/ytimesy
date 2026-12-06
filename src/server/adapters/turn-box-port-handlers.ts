@@ -1,5 +1,5 @@
+import { movableChatBranch } from "#/domain/chat-branch";
 import { WorkspaceId } from "#/domain/ids";
-import { localChatBranch } from "#/domain/local-route";
 import { sessionReceivesProjectSecrets } from "#/domain/project-secret";
 import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
@@ -278,7 +278,7 @@ async function handle(
 						sessionItemsFromUnknown(call.args.items),
 					),
 				};
-			if (call.args.branch !== localChatBranch(session))
+			if (!movableChatBranch(session, call.args.branch))
 				throw new TurnBoxPortForbidden(call.op);
 			const owner = await agentSessionMetadataForOwner(user, session);
 			if (!owner || owner.parentSessionId)
