@@ -214,6 +214,16 @@ export type ChatMeta = {
 	readonly movedToCloud?: boolean;
 	/** The chat began as a coding agent's session on this computer (its name): no route is known until the first turn here. */
 	readonly importedFrom?: string;
+	/**
+	 * Brought in by the bulk import (not by continuing one session): the
+	 * session's opaque key (so a second import never duplicates it) and when
+	 * the session was last active (the sidebar orders by it, never by the
+	 * import time).
+	 */
+	readonly bulkImport?: {
+		readonly key: string;
+		readonly originalUpdatedAt: number;
+	};
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
 	/**
@@ -887,6 +897,41 @@ export class ChatStore {
 			importedFrom: input.source,
 			...(input.folder ? { folder: input.folder } : {}),
 		});
+	}
+
+	/**
+	 * One session of the bulk import as an ordinary, idle chat of its own. The
+	 * chat id comes from the session's key, so a session already here is left
+	 * alone (a retry, a resume or a second import never duplicates it).
+	 */
+	importSession(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly sessionKey: string;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly title: string | null;
+		readonly source: string;
+		readonly folder: string;
+		readonly originalUpdatedAt: number;
+	}): "written" | "exists" {
+		if (this.existingChats([input.chatId]).size > 0) return "exists";
+		this.importHistory(input);
+		this.setChatMeta(input.chatId, {
+			bulkImport: {
+				key: input.sessionKey,
+				originalUpdatedAt: input.originalUpdatedAt,
+			},
+		});
+		return "written";
+	}
+
+	/** Which of these chat ids the store holds. */
+	existingChats(ids: readonly string[]): Set<string> {
+		const found = new Set<string>();
+		const statement = this.prepare("select 1 as there from chat where id=?");
+		for (const id of ids) if (statement.get(id)) found.add(id);
+		return found;
 	}
 
 	// ---- reads --------------------------------------------------------------------

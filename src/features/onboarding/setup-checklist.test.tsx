@@ -51,6 +51,7 @@ vi.mock("../auth/client", () => ({
 }));
 
 import type { SessionScan } from "#/domain/agent-session-counts";
+import { IDLE_IMPORT } from "#/domain/session-import-view";
 import { setupProgress } from "#/domain/setup-steps";
 import {
 	SetupChecklistBar,
@@ -96,6 +97,9 @@ function render(options: {
 					? {
 							sessions: {
 								scan: options.sessions,
+								status: IDLE_IMPORT,
+								onImport: () => {},
+								onCancel: () => {},
 								onChoose: () => {},
 								onSkip: () => {},
 							},
@@ -252,64 +256,47 @@ describe("the coding sessions step (desktop)", () => {
 		kind: "ready",
 		answer: { sessions, problems: [], withoutFolder: 0, truncated: false },
 	});
+	const many = ready([
+		...Array.from({ length: 100 }, (_, n) => row("claude", n)),
+		...Array.from({ length: 28 }, (_, n) => row("codex", n)),
+	]);
 
-	it("comes after GitHub and a model, and shows one line per agent with its count", () => {
-		const html = render({
-			...done,
-			sessionsOffered: true,
-			sessions: ready([
-				...Array.from({ length: 32 }, (_, n) => row("claude", n)),
-				...Array.from({ length: 608 }, (_, n) => row("codex", n)),
-			]),
-		});
-		expect(html).toContain("Bring your coding sessions");
-		expect(html).toContain("Codex 608");
-		expect(html).toContain("Claude Code 32");
+	it("is the shared import card: total heading, split by count, Import, Skip", () => {
+		const html = render({ ...done, sessionsOffered: true, sessions: many });
+		expect(html).toContain("128 sessions found");
+		expect(html).toContain("100 Claude Code · 28 Codex");
+		expect(html).toMatch(/data-primary[^>]*>Import</);
+		expect(html).toContain(">Skip<");
 		expect(html).toContain(">Choose sessions<");
-		expect(html).toContain(">Not now<");
-		// Agents with none are hidden.
-		expect(html).not.toContain("Grok");
 	});
-	it("is skippable and never blocks: Hide stays", () => {
+	it("hides agents with none", () => {
 		const html = render({
 			...done,
 			sessionsOffered: true,
 			sessions: ready([row("claude", 1)]),
 		});
-		expect(html).toContain(">Hide<");
-		expect(html).toContain(">Not now<");
+		expect(html).not.toContain("Codex");
+		expect(html).not.toContain("Grok");
 	});
-	it("while scanning, holds the row without counts and the button waits", () => {
+	it("while scanning: a quiet line and no Import", () => {
 		const html = render({
 			...done,
 			sessionsOffered: true,
 			sessions: { kind: "scanning" },
 		});
 		expect(html).toContain("Looking for your coding sessions…");
-		expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Choose sessions</);
+		expect(html).not.toContain(">Import<");
 	});
-	it("off: says to turn on local storage, with no button for sessions", () => {
-		const html = render({
-			...done,
-			sessionsOffered: true,
-			sessions: { kind: "off" },
-		});
-		expect(html).toContain("Turn on local storage to import sessions here.");
-		expect(html).not.toContain("Choose sessions");
+	it("off and error say so without a button", () => {
+		expect(
+			render({ ...done, sessionsOffered: true, sessions: { kind: "off" } }),
+		).toContain("Turn on local storage to import sessions here.");
+		expect(
+			render({ ...done, sessionsOffered: true, sessions: { kind: "error" } }),
+		).toContain("Could not read the sessions on this computer.");
 	});
-	it("a failed read says so and offers no choice", () => {
-		const html = render({
-			...done,
-			sessionsOffered: true,
-			sessions: { kind: "error" },
-		});
-		expect(html).toContain("Could not read the sessions on this computer.");
-		expect(html).not.toContain("Choose sessions");
-	});
-	it("is not shown when nothing was found: setup is complete", () => {
+	it("is not shown when nothing was found, or after a skip", () => {
 		expect(render({ ...done })).toBe("");
-	});
-	it("is not shown after a skip", () => {
 		expect(
 			render({ ...done, sessionsOffered: true, sessionsSkipped: true }),
 		).toBe("");

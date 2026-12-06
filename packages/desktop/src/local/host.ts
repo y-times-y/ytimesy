@@ -68,6 +68,7 @@ import {
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
+import { createSessionImporter } from "./agent-session-import.ts";
 import {
 	createAgentSessionService,
 	parseAgentSessionsRequest,
@@ -300,7 +301,10 @@ export async function startLocalChats(input: {
 			if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
 				contents.send(CHANNELS.chatsState, gate);
 		}
+		// A bulk import cut off by a quit continues once the store is open again.
+		if (gate.active) onStoreActive?.();
 	};
+	let onStoreActive: (() => void) | undefined;
 	/** Asks the server about the signed-in account's rollout and acts on a change. */
 	const refreshServerRollout = async () => {
 		const device = store.device();
@@ -839,6 +843,58 @@ export async function startLocalChats(input: {
 			throw new Error("Turn on local storage to continue sessions here.");
 		return agentSessions.peek(value);
 	});
+	// The bulk import of every listed session as local chats: a background job
+	// (one session at a time, a reader process each, yielding between), content
+	// only into the local store. Nothing here reaches the server.
+	const importRunningFile = path.join(input.userData, "session-import-running");
+	const importer = createSessionImporter({
+		list: () => agentSessions.list(),
+		ref: (id) => agentSessions.ref(id),
+		read: (ref) =>
+			readInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				ref,
+			}),
+		existing: async (ids) => {
+			const answer = await chats({ op: "import-existing", ids });
+			if (!Array.isArray(answer)) throw new Error("store off");
+			return new Set(answer.map(String));
+		},
+		write: async (write) => {
+			const answer = await chats({ op: "import-session", ...write });
+			if (answer === "written" || answer === "exists") return answer;
+			throw new Error("store off");
+		},
+		yieldNow: () => new Promise((resolve) => setTimeout(resolve, 30)),
+		persist: {
+			load: () => fs.existsSync(importRunningFile),
+			save: (running) => {
+				try {
+					if (running) fs.writeFileSync(importRunningFile, "1");
+					else fs.rmSync(importRunningFile, { force: true });
+				} catch {
+					// Without the marker a quit simply does not resume: the card offers the rest.
+				}
+			},
+		},
+		onStatus: (status) =>
+			sendToApp(CHANNELS.localAgentSessionsImportProgress, status),
+	});
+	onStoreActive = () => void importer.resume().catch(() => undefined);
+	const importHandle = (channel: string, run: () => Promise<unknown>) =>
+		handle(channel, () => {
+			if (!chatsGate().active)
+				throw new Error("Turn on local storage to import sessions here.");
+			return run();
+		});
+	importHandle(CHANNELS.localAgentSessionsImportStatus, () =>
+		importer.status(),
+	);
+	importHandle(CHANNELS.localAgentSessionsImportStart, () => importer.start());
+	importHandle(CHANNELS.localAgentSessionsImportCancel, () =>
+		importer.cancel(),
+	);
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;

@@ -7,6 +7,7 @@ import type {
 } from "#/domain/agent-sessions-view";
 import { LOCAL_STORAGE_OFF_IMPORT_LINE } from "#/domain/local-first-active";
 import type { LocalAgent } from "#/domain/local-import-view";
+import { IDLE_IMPORT } from "#/domain/session-import-view";
 import { CodingSessionsView } from "./coding-sessions-settings";
 
 const row = (agent: LocalAgent, n: number): AgentSessionRow => ({
@@ -32,6 +33,10 @@ const view = (scan: SessionScan) =>
 	renderToStaticMarkup(
 		<CodingSessionsView
 			scan={scan}
+			status={IDLE_IMPORT}
+			onImport={() => {}}
+			onCancel={() => {}}
+			onChoose={() => {}}
 			refreshing={false}
 			onBrowse={() => {}}
 			onRefresh={() => {}}
@@ -39,6 +44,13 @@ const view = (scan: SessionScan) =>
 	);
 
 describe("Settings > Coding sessions", () => {
+	it("carries the shared import card above the rows, with the live counts", () => {
+		const html = view({ kind: "ready", answer: answer() });
+		expect(html).toContain("3 sessions found");
+		expect(html).toContain("2 Claude Code · 1 Codex");
+		expect(html).toContain("data-primary");
+		expect(html).not.toContain(">Skip<");
+	});
 	it("scanning: every agent row says it is looking, no Browse yet", () => {
 		const html = view({ kind: "scanning" });
 		expect(html).toContain("Claude Code");

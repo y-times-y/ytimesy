@@ -12,8 +12,11 @@ import {
 	LOCAL_STORAGE_OFF_WHY,
 } from "#/domain/local-first-active";
 import { LOCAL_AGENT_NAMES, LOCAL_AGENTS } from "#/domain/local-import-view";
+import type { SessionImportStatus } from "#/domain/session-import-view";
 import { LazySessionDialog } from "./lazy-session-dialog";
 import { LocalAgentMark } from "./local-agent-mark";
+import { SessionImportCard } from "./session-import-card";
+import { useSessionImport } from "./use-session-import";
 import { useAllowedFolders, useSessionScan } from "./use-session-scan";
 
 const DETAILS = `Read on this computer only. Nothing is sent to ytimesy.\n${sessionPlacesLine()}`;
@@ -29,11 +32,19 @@ const sessionsText = (label: string, count: number) =>
  */
 export function CodingSessionsView({
 	scan,
+	status,
 	refreshing,
 	onBrowse,
 	onRefresh,
+	onImport,
+	onCancel,
+	onChoose,
 }: {
 	readonly scan: SessionScan;
+	readonly status: SessionImportStatus;
+	readonly onImport: () => void;
+	readonly onCancel: () => void;
+	readonly onChoose: () => void;
 	readonly refreshing: boolean;
 	readonly onBrowse: (agent: (typeof LOCAL_AGENTS)[number]) => void;
 	readonly onRefresh: () => void;
@@ -67,35 +78,44 @@ export function CodingSessionsView({
 					Could not read the sessions on this computer.
 				</p>
 			) : (
-				<div className="settings-group">
-					{scan.kind === "scanning"
-						? LOCAL_AGENTS.map((agent) => (
-								<Row key={agent} agent={agent} meta="Looking…" />
-							))
-						: agentSessionCounts(scan.answer).map((entry) => (
-								<Row
-									key={entry.agent}
-									agent={entry.agent}
-									place={entry.place}
-									meta={
-										entry.state === "found"
-											? sessionsText(
-													countLabel(entry.count, scan.answer),
-													entry.count,
-												)
-											: entry.state === "error"
-												? (entry.message ?? "Could not read")
-												: "None found"
-									}
-									problem={entry.state === "error"}
-									onBrowse={
-										entry.state === "found"
-											? () => onBrowse(entry.agent)
-											: undefined
-									}
-								/>
-							))}
-				</div>
+				<>
+					<SessionImportCard
+						scan={scan}
+						status={status}
+						onImport={onImport}
+						onCancel={onCancel}
+						onChoose={onChoose}
+					/>
+					<div className="settings-group">
+						{scan.kind === "scanning"
+							? LOCAL_AGENTS.map((agent) => (
+									<Row key={agent} agent={agent} meta="Looking…" />
+								))
+							: agentSessionCounts(scan.answer).map((entry) => (
+									<Row
+										key={entry.agent}
+										agent={entry.agent}
+										place={entry.place}
+										meta={
+											entry.state === "found"
+												? sessionsText(
+														countLabel(entry.count, scan.answer),
+														entry.count,
+													)
+												: entry.state === "error"
+													? (entry.message ?? "Could not read")
+													: "None found"
+										}
+										problem={entry.state === "error"}
+										onBrowse={
+											entry.state === "found"
+												? () => onBrowse(entry.agent)
+												: undefined
+										}
+									/>
+								))}
+					</div>
+				</>
 			)}
 		</section>
 	);
@@ -157,21 +177,26 @@ export function CodingSessionsSettings({
 	readonly onSessionReady: (prepared: PreparedImportView) => void;
 }) {
 	const { scan, refetch, fetching } = useSessionScan();
+	const bulk = useSessionImport(scan.kind !== "off", scan.kind);
 	const folders = useAllowedFolders(scan.kind !== "off");
 	const [browsing, setBrowsing] = useState<
-		(typeof LOCAL_AGENTS)[number] | null
+		(typeof LOCAL_AGENTS)[number] | "all" | null
 	>(null);
 	return (
 		<>
 			<CodingSessionsView
 				scan={scan}
+				status={bulk.status}
 				refreshing={fetching}
 				onBrowse={setBrowsing}
 				onRefresh={refetch}
+				onImport={bulk.start}
+				onCancel={bulk.cancel}
+				onChoose={() => setBrowsing("all")}
 			/>
 			{browsing ? (
 				<LazySessionDialog
-					agent={browsing}
+					{...(browsing === "all" ? {} : { agent: browsing })}
 					onOpenChange={(open) => {
 						if (!open) setBrowsing(null);
 					}}

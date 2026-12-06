@@ -33,6 +33,7 @@ import type {
 } from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
+import type { SessionImportStatus } from "./session-import-view";
 import type { SessionItem } from "./session-item";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
@@ -554,6 +555,17 @@ export interface LocalChatsBridge {
 		prepare(id: string): Promise<PrepareImportAnswer>;
 		/** The prepared session's items (not consumed), to show the thread before the first message. */
 		preview(importId: string): Promise<readonly SessionItem[]>;
+		/**
+		 * The bulk import: every listed session (the newest 300) as a local chat,
+		 * one at a time in the background, content only into the local store.
+		 * Counts and states only come back. Absent in older apps.
+		 */
+		importStatus?(): Promise<SessionImportStatus>;
+		importStart?(): Promise<SessionImportStatus>;
+		importCancel?(): Promise<SessionImportStatus>;
+		onImportProgress?(
+			listener: (status: SessionImportStatus) => void,
+		): () => void;
 	};
 	/**
 	 * Turns the default-branch push guard on (true, the default) or off

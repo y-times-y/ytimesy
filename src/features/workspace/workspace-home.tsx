@@ -128,6 +128,7 @@ import {
 } from "#/domain/pull-request-handoff-item";
 import { composerSendBlock } from "#/domain/send-blocked";
 import { createSendConfirmer } from "#/domain/send-confirmer";
+import { withoutImported } from "#/domain/session-import-view";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
@@ -819,7 +820,7 @@ export function WorkspaceHome({
 				projectChatLists[index]?.data ?? [],
 				// Only while the server's list cannot be read: when it answers, it decides
 				// which chats exist (an archived or deleted chat must not come back).
-				projectChatLists[index]?.isError ? localEntries : null,
+				projectChatLists[index]?.isError ? withoutImported(localEntries) : null,
 				project.id,
 			),
 			localChatTitleMap,
@@ -1690,7 +1691,7 @@ export function WorkspaceHome({
 		selectedProject
 			? withLocalChats(
 					chats.data ?? [],
-					chats.isError ? localEntries : null,
+					chats.isError ? withoutImported(localEntries) : null,
 					selectedProject.id,
 				)
 			: (chats.data ?? []),
@@ -4611,6 +4612,8 @@ export function WorkspaceHome({
 							expanded={shownProjectsOpen}
 							onToggle={() => setProjectsOpen((open) => !open)}
 							onAddProject={openAddProject}
+							importedEntries={localEntries}
+							onOpenImported={openChat}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}
 							busyChatIds={busyChatIds}

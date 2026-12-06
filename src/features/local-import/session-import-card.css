@@ -1,0 +1,100 @@
+/* The bulk-import card (session-import-card.tsx): setup step and Settings. */
+.session-import-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	min-height: 64px;
+	margin: 0 0 12px;
+	padding: 12px 14px;
+	border: 1px solid #242424;
+	border-radius: 12px;
+	background: #0f0f0f;
+}
+.session-import-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.session-import-heading {
+	margin: 0;
+	color: #ededed;
+	font-size: 13px;
+	font-weight: 550;
+}
+.session-import-line {
+	margin: 0;
+	overflow: hidden;
+	color: #8a8a8a;
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.session-import-actions {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 8px;
+}
+.session-import-primary,
+.session-import-secondary {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 32px;
+	padding: 0 14px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.session-import-primary {
+	border: 0;
+	background: var(--accent-blue, #3b82f6);
+	color: #fff;
+}
+.session-import-primary:hover {
+	filter: brightness(1.08);
+}
+.session-import-secondary {
+	border: 1px solid #262626;
+	background: #161616;
+	color: #a8a8a8;
+}
+.session-import-secondary:hover {
+	color: #d6d6d6;
+}
+.session-import-link {
+	border: 0;
+	background: transparent;
+	color: #8a8a8a;
+	font-size: 12px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+.session-import-link:hover {
+	color: #d6d6d6;
+}
+.session-import-bar {
+	display: block;
+	height: 3px;
+	margin-top: 6px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: #1f1f1f;
+}
+.session-import-bar > span {
+	display: block;
+	height: 100%;
+	background: var(--accent-blue, #3b82f6);
+	transition: width 0.3s;
+}
+@media (max-width: 600px) {
+	.session-import-card {
+		flex-direction: column;
+		align-items: stretch;
+	}
+}
