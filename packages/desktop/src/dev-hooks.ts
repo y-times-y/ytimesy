@@ -48,6 +48,40 @@ export function devHideWindow(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * A hidden run (devHideWindow) has no one to answer a native dialog, and a
+ * native box is drawn on the owner's screen even when every window is hidden
+ * (a driven run's recovery-key or confirm box popped up over his work). So in
+ * a hidden run nothing native is ever shown: message boxes answer with their
+ * cancel button (or the last one) and file dialogs answer "canceled". The
+ * dev answer hooks (devAutoConfirm, devAutoRecoveryFile) do not use a dialog.
+ * Never in a packaged build. Returns whether it applied.
+ */
+export function suppressNativeDialogs(
+	dialog: Record<string, unknown>,
+	input: { packaged: boolean; env: Env },
+) {
+	if (!devHideWindow(input)) return false;
+	const pick = (args: unknown[]) => {
+		const options = (args.find(
+			(arg) => arg && typeof arg === "object" && "buttons" in (arg as object),
+		) ?? {}) as { cancelId?: number; buttons?: unknown[] };
+		const last = Math.max(0, (options.buttons?.length ?? 1) - 1);
+		return options.cancelId ?? last;
+	};
+	dialog.showMessageBox = async (...args: unknown[]) => ({
+		response: pick(args),
+		checkboxChecked: false,
+	});
+	dialog.showMessageBoxSync = (...args: unknown[]) => pick(args);
+	dialog.showErrorBox = () => undefined;
+	dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+	dialog.showOpenDialogSync = () => undefined;
+	dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
+	dialog.showSaveDialogSync = () => undefined;
+	return true;
+}
+
+/**
  * Answer the native "push / send / pair / move to the cloud" confirmations without a dialog (a
  * driven run has no one to click it). Never in an installed build.
  */
