@@ -30,6 +30,8 @@ type Ec2Settings = {
 	readonly YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE?: string;
 	readonly BETTER_AUTH_SECRET?: string;
 	readonly YTIMESY_EC2_PREVIEW_DOMAIN?: string;
+	/** "off" stops new workspaces preferring a Firecracker host; anything else (or unset) prefers one when it has room. */
+	readonly YTIMESY_EC2_PREFER_FIRECRACKER?: string;
 };
 
 type RunInDatabase = <T>(query: () => Promise<T>) => Promise<T>;
@@ -84,11 +86,17 @@ export function ec2WorkspaceHostConfig(
 	readonly signingKey: string;
 	readonly listHosts?: () => Promise<readonly string[]>;
 	readonly previewDomain?: string;
+	readonly preferRuntime?: "firecracker";
 } | null {
 	const signingKey = workspaceHostSigningKey(env);
 	if (!signingKey) return null;
 	const previewDomain = ec2PreviewDomain(env.YTIMESY_EC2_PREVIEW_DOMAIN);
-	const preview = previewDomain ? { previewDomain } : {};
+	const preview = {
+		...(previewDomain ? { previewDomain } : {}),
+		...(env.YTIMESY_EC2_PREFER_FIRECRACKER === "off"
+			? {}
+			: { preferRuntime: "firecracker" as const }),
+	};
 	if (env.YTIMESY_WORKSPACE_HOSTS_FROM_DATABASE === "1")
 		return {
 			hosts: [],

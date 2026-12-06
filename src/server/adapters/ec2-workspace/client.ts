@@ -33,6 +33,8 @@ export type Ec2WorkspaceHostConfig = {
 	/** Where the edge serves EC2 previews (YTIMESY_EC2_PREVIEW_DOMAIN); without it previews are refused. */
 	readonly previewDomain?: string;
 	readonly openSocket?: OpenHostSocket;
+	/** New workspaces go to a host running this runtime while one has a free slot, else to any host (YTIMESY_EC2_PREFER_FIRECRACKER). */
+	readonly preferRuntime?: "firecracker";
 };
 
 /** A workspace terminal as the terminal socket drives it (the subset of Freestyle's PtySession it uses). */
@@ -83,7 +85,7 @@ export type Ec2WorkspaceHealth = {
 	readonly workspaces: number;
 	readonly capacity: number;
 	readonly freeSlots: number;
-	readonly runtime: "runsc" | "runc";
+	readonly runtime: "runsc" | "runc" | "firecracker";
 	/** Template images this host holds (a chat can start from one: workspace-host v1.2). */
 	readonly templates?: readonly string[];
 };
@@ -176,15 +178,21 @@ export function roomiestHost(
 	}[],
 	/** Only a host that holds this template counts. */
 	template?: string,
+	/** A host running this runtime wins while one has a free slot (a workspace never changes runtime, so this only steers new ones). */
+	preferRuntime?: Ec2WorkspaceHealth["runtime"],
 ) {
-	let best: { host: string; freeSlots: number } | null = null;
-	for (const { host, health: seen } of health)
-		if (
+	const eligible = health.filter(
+		({ health: seen }) =>
 			seen?.ok &&
 			seen.freeSlots > 0 &&
-			(template === undefined || seen.templates?.includes(template)) &&
-			seen.freeSlots > (best?.freeSlots ?? 0)
-		)
+			(template === undefined || seen.templates?.includes(template)),
+	);
+	const preferred = preferRuntime
+		? eligible.filter(({ health: seen }) => seen?.runtime === preferRuntime)
+		: [];
+	let best: { host: string; freeSlots: number } | null = null;
+	for (const { host, health: seen } of preferred.length ? preferred : eligible)
+		if (seen && seen.freeSlots > (best?.freeSlots ?? 0))
 			best = { host, freeSlots: seen.freeSlots };
 	return best?.host ?? null;
 }
@@ -401,9 +409,11 @@ export function createEc2WorkspaceMachines(
 	async function hostForNewWorkspace(template?: string) {
 		const seen = await hostHealth();
 		// A host holding the template starts from it; with none (not built yet, or its holders full) any host builds from the base image.
-		const holder = template ? roomiestHost(seen, template) : null;
+		const holder = template
+			? roomiestHost(seen, template, config.preferRuntime)
+			: null;
 		if (holder) return { host: holder, fromTemplate: true };
-		const host = roomiestHost(seen);
+		const host = roomiestHost(seen, undefined, config.preferRuntime);
 		if (!host)
 			throw new Ec2WorkspaceHostError(
 				"create",
