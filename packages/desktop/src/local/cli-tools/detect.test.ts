@@ -8,6 +8,7 @@ import {
 	detectCli,
 	npmPrefix,
 	searchFolders,
+	windowsLaunch,
 } from "./detect.ts";
 
 const roots: string[] = [];
@@ -307,5 +308,67 @@ describe("detectCli", () => {
 		});
 		expect(found?.version).toBeNull();
 		expect(Date.now() - started).toBeLessThan(3000);
+	});
+});
+
+describe("Windows shims", () => {
+	const shim = "C:\\Users\\Ann Lee\\AppData\\Roaming\\npm\\codex.cmd";
+	it("starts a .cmd shim through cmd.exe (Node refuses to run it directly)", () => {
+		const launch = windowsLaunch(shim, ["--version"], "win32", {
+			ComSpec: "C:\\Windows\\System32\\cmd.exe",
+		});
+		expect(launch.file).toBe("C:\\Windows\\System32\\cmd.exe");
+		expect(launch.args).toEqual(["/d", "/s", "/c", `""${shim}" --version"`]);
+		expect(launch.verbatim).toBe(true);
+	});
+	it("leaves an .exe, and every file off Windows, alone", () => {
+		expect(
+			windowsLaunch("C:\\x\\claude.exe", ["--version"], "win32", {}),
+		).toEqual({
+			file: "C:\\x\\claude.exe",
+			args: ["--version"],
+			verbatim: false,
+		});
+		expect(
+			windowsLaunch("/usr/bin/codex.cmd", ["--version"], "linux", {}),
+		).toMatchObject({ file: "/usr/bin/codex.cmd", verbatim: false });
+	});
+	it("refuses an argument or path cmd.exe would read as syntax", () => {
+		expect(() =>
+			windowsLaunch(shim, ["--version", "&calc"], "win32", {}),
+		).toThrow(/unsafe/);
+		expect(() =>
+			windowsLaunch("C:\\a%PATH%\\x.cmd", ["--version"], "win32", {}),
+		).toThrow(/unsafe/);
+	});
+	it("finds a codex.cmd in the npm folder and runs it through cmd.exe", async () => {
+		const dir = root();
+		const npm = path.join(dir, "AppData", "Roaming", "npm");
+		fs.mkdirSync(npm, { recursive: true });
+		fs.writeFileSync(path.join(npm, "codex.cmd"), "@echo off\r\n");
+		const calls: { file: string; args: readonly string[] }[] = [];
+		const exec = ((
+			file: string,
+			args: string[],
+			_options: unknown,
+			done: (error: null, out: string, err: string) => void,
+		) => {
+			calls.push({ file, args });
+			done(null, "codex-cli 0.150.0\n", "");
+		}) as never;
+		const found = await detectCli("codex", {
+			env: {
+				PATH: "",
+				APPDATA: path.join(dir, "AppData", "Roaming"),
+				ComSpec: "cmd.exe",
+			},
+			home: path.join(dir, "home"),
+			platform: "win32",
+			exec,
+		});
+		expect(found?.version).toBe("0.150.0");
+		expect(found?.file.endsWith("codex.cmd")).toBe(true);
+		expect(calls[0]?.file).toBe("cmd.exe");
+		expect(calls[0]?.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
 	});
 });

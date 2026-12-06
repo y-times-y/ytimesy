@@ -269,8 +269,6 @@ export async function startHubHarness(
 			vanish: () => socket.terminate(),
 		};
 	}
-	type FakeDevice = Awaited<ReturnType<typeof connectDevice>>;
-
 	/** What the web Worker does: sign the envelope, sign the delivery, POST, return the Response. */
 	async function read(input: {
 		op: string;
