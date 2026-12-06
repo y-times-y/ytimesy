@@ -1,0 +1,202 @@
+// Builds the review page of the coding-session import UI from the screenshots.
+//   node scripts/ademark/session-import-ui-review.mjs <shots dir> <review dir>
+// Copies the PNGs next to index.html (sibling files) and writes the page.
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+
+const [shotsArg, reviewArg] = process.argv.slice(2);
+if (!shotsArg || !reviewArg) throw new Error("usage: <shots dir> <review dir>");
+const shots = resolve(shotsArg);
+const review = resolve(reviewArg);
+mkdirSync(join(review, "shots"), { recursive: true });
+for (const file of readdirSync(shots))
+	if (file.endsWith(".png"))
+		copyFileSync(join(shots, file), join(review, "shots", file));
+const has = (name) => existsSync(join(review, "shots", name));
+
+const SECTIONS = [
+	{
+		id: "today",
+		title: "Today",
+		lead: "What the desktop app has now: the importer lives only in the composer's folder menu. Onboarding has no step for it and Settings > Import is the copy-prompt card for the web.",
+		shots: [
+			[
+				"today-04-composer",
+				"New chat on This computer, with the setup card (GitHub not connected here). Nothing says sessions can be brought in.",
+				"The 'Bring your agent sessions' step exists in code but is never shown; the card only asks for GitHub or a model.",
+			],
+			[
+				"today-05-folder-menu",
+				"The one entry: 'Continue a session…' at the end of the folder menu.",
+				"Easy to miss; it sits between folders and 'Add project folder…'.",
+			],
+			[
+				"today-06-dialog",
+				"The dialog: sessions grouped by folder, newest first, with a search box.",
+				"No per-agent counts and no way to see only one agent.",
+			],
+			[
+				"today-07-continuing-preview",
+				"A session chosen: the Continuing chip and the thread above the composer, before the first send.",
+				"",
+			],
+			[
+				"today-01-home",
+				"The home screen today (the project's Super agent).",
+				"No entry for sessions anywhere on this screen.",
+			],
+			[
+				"today-08-settings-import",
+				"Settings > Import today: the copy-prompt card and a 'Choose a session on this computer' button that pushes work to a cloud chat.",
+				"A different flow from the composer's local one, and the 7 agent marks are inert.",
+			],
+		],
+	},
+	{
+		id: "onboarding",
+		title: "Onboarding step",
+		lead: "After GitHub and a model, one more row in the setup card: 'Bring your coding sessions'. One line per agent found, one button, skippable, never blocking.",
+		shots: [
+			[
+				"new-04-composer",
+				"The step above the new-chat composer once GitHub and a model are done: counts per agent, 'Choose sessions', 'Not now', 'Hide'.",
+				"The card appears after the scan finishes; the first time on a device the composer moves down by the card height (later launches hold the place).",
+			],
+			[
+				"new-all-04-composer",
+				"The same with every agent present: the line truncates instead of wrapping.",
+				"Cursor and others are cut off; the dialog and Settings show them all.",
+			],
+			[
+				"new-02-dialog-from-step",
+				"'Choose sessions' opens the same dialog the composer uses.",
+				"",
+			],
+			[
+				"new-03-continuing-from-step",
+				"A session chosen: the card is done, the chip and thread show in the composer, on This computer.",
+				"",
+			],
+		],
+	},
+	{
+		id: "settings",
+		title: "Settings tab",
+		lead: "Settings > Import on the desktop app becomes 'Coding sessions': a row per agent (mark, name, count, Browse), a refresh, the folders it looks in as a tooltip.",
+		shots: [
+			[
+				"new-08-settings-import",
+				"All agents with sessions, or none found, in the app's own Settings rows.",
+				"",
+			],
+			[
+				"new-all-08-settings-import",
+				"With every agent present on the computer.",
+				"",
+			],
+			[
+				"new-09-settings-browse",
+				"Browse opens the shared dialog filtered to that agent.",
+				"",
+			],
+			[
+				"new-10-continuing-from-settings",
+				"Choosing a session closes Settings and opens a new chat that continues it.",
+				"",
+			],
+		],
+	},
+	{
+		id: "dialog",
+		title: "Dialog",
+		lead: "One lazy dialog for the composer, the setup step and Settings. Titled 'Continue a session', or '<Agent> sessions' when opened from a Browse button.",
+		shots: [
+			[
+				"new-06-dialog",
+				"Opened from the composer's folder menu (unchanged).",
+				"",
+			],
+			[
+				"new-09-settings-browse",
+				"Opened from Settings, filtered to one agent.",
+				"",
+			],
+		],
+	},
+	{
+		id: "preview",
+		title: "Preview before first send",
+		lead: "Whatever the entry point, the chosen session shows as a chip and its thread sits above the composer until the first message.",
+		shots: [
+			["new-07-continuing-preview", "From the composer.", ""],
+			["new-03-continuing-from-step", "From the setup step.", ""],
+			["new-10-continuing-from-settings", "From Settings.", ""],
+		],
+	},
+	{
+		id: "off",
+		title: "Local storage off",
+		lead: "With local storage off the step does not appear, and Settings says why in one line (the tooltip has the reason).",
+		shots: [
+			[
+				"new-off-04-composer",
+				"New chat with local storage off (server rollout off): no sessions step.",
+				"",
+			],
+			[
+				"new-off-08-settings-import",
+				"Settings > Import: 'Turn on local storage to import sessions here.'",
+				"Plain text with no button to turn local storage on; the reason is only in a tooltip.",
+			],
+		],
+	},
+];
+
+const SIZES = [1440, 900];
+const figure = (name, caption, off) => {
+	const imgs = SIZES.map((w) => [w, `${name}-${w}.png`]).filter(([, f]) =>
+		has(f),
+	);
+	if (!imgs.length) return "";
+	return `<figure>
+${imgs.map(([w, f]) => `<div class="shot"><span class="size">${w === 1440 ? "1440x900" : "900x700"}</span><img src="shots/${f}" alt="${caption.replace(/"/g, "&quot;")} (${w})" loading="lazy"></div>`).join("\n")}
+<figcaption>${caption}${off ? `<p class="off"><b>What looks off:</b> ${off}</p>` : `<p class="off"><b>What looks off:</b> nothing noted.</p>`}</figcaption>
+</figure>`;
+};
+const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Import sessions UI</title>
+<style>
+:root{color-scheme:dark light;--bg:#0b0b0b;--fg:#ededed;--mut:#9a9a9a;--line:#262626;--card:#111}
+@media(prefers-color-scheme:light){:root{--bg:#fff;--fg:#111;--mut:#666;--line:#e3e3e3;--card:#f7f7f7}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:1500px;margin:0 auto;padding:32px 24px 80px}
+nav{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0 28px;font-size:13px}
+nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--fg)}
+h1{font-size:22px;margin:0}h2{font-size:18px;margin:48px 0 4px}
+.lead{color:var(--mut);margin:0 0 20px;max-width:70ch}
+figure{margin:0 0 32px}
+.shot{display:inline-block;vertical-align:top;margin:0 12px 10px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card);max-width:100%}
+.shot img{display:block;max-width:100%;height:auto}
+.shot:first-of-type img{width:min(860px,100%)}
+.shot:nth-of-type(2) img{width:min(560px,100%)}
+.size{display:block;padding:4px 10px;font-size:11px;color:var(--mut);border-bottom:1px solid var(--line)}
+figcaption{max-width:90ch;margin-top:4px}
+.off{margin:4px 0 0;font-size:13px;color:var(--mut)}
+</style></head><body><main>
+<h1>Import sessions UI (desktop)</h1>
+<p class="lead">Page screenshots of the real desktop app on a throwaway profile and database, with a fixture of fake sessions (Claude Code 32, Codex 120; other agents on the last Settings shot). Nothing leaves the computer.</p>
+<nav>${SECTIONS.map((s) => `<a href="#${s.id}">${s.title}</a>`).join("")}</nav>
+${SECTIONS.map(
+	(s) => `<section id="${s.id}"><h2>${s.title}</h2><p class="lead">${s.lead}</p>
+${s.shots.map(([n, c, o]) => figure(n, c, o)).join("\n")}</section>`,
+).join("\n")}
+</main></body></html>`;
+writeFileSync(join(review, "index.html"), html);
+console.log(join(review, "index.html"));
