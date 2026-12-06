@@ -155,19 +155,28 @@ export function createAgentSessionService(
 	let folders = new Map<string, string>();
 
 	async function load(): Promise<AgentSessionsAnswer> {
-		const found = await Promise.all(
-			AGENT_TOOLS.map((tool) =>
-				deps.discover(tool).catch(
-					(error): ToolDiscovery => ({
-						tool,
-						sessions: [],
-						error:
-							error instanceof Error && error.message === "timeout"
-								? "timeout"
-								: errorClass(error),
-					}),
-				),
-			),
+		// A few workers at a time: each is a thread with its own memory.
+		const found: ToolDiscovery[] = [];
+		const queue = [...AGENT_TOOLS];
+		const work = async () => {
+			for (let tool = queue.shift(); tool; tool = queue.shift()) {
+				const current = tool;
+				found.push(
+					await deps.discover(current).catch(
+						(error): ToolDiscovery => ({
+							tool: current,
+							sessions: [],
+							error:
+								error instanceof Error && error.message === "timeout"
+									? "timeout"
+									: errorClass(error),
+						}),
+					),
+				);
+			}
+		};
+		await Promise.all(
+			Array.from({ length: Math.min(3, queue.length) }, () => work()),
 		);
 		const rows: (AgentSessionRow & { readonly ref: SessionRef })[] = [];
 		const problems = new Map<LocalAgent, AgentSessionsProblem>();

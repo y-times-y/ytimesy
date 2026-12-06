@@ -48,6 +48,8 @@ const cachedMs = Math.round(performance.now() - t);
 t = performance.now();
 await service.list({ refresh: true });
 const refreshMs = Math.round(performance.now() - t);
+await new Promise((resolve) => setTimeout(resolve, 3000));
+const rssAfter = process.memoryUsage().rss;
 clearInterval(sampler);
 console.log(
 	JSON.stringify(
@@ -60,7 +62,7 @@ console.log(
 			cachedListMs: cachedMs,
 			refreshListMs: refreshMs,
 			perTool: per,
-			mainRssMb: { before: mb(rssBefore), peak: mb(peak) },
+			mainRssMb: { before: mb(rssBefore), peak: mb(peak), after3s: mb(rssAfter) },
 		},
 		null,
 		2,
