@@ -33,6 +33,7 @@ import type {
 } from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
+import type { SessionItem } from "./session-item";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
 
@@ -533,6 +534,8 @@ export interface LocalChatsBridge {
 		 * only. Needs local storage.
 		 */
 		prepare(id: string): Promise<PrepareImportAnswer>;
+		/** The prepared session's items (not consumed), to show the thread before the first message. */
+		preview(importId: string): Promise<readonly SessionItem[]>;
 	};
 	/**
 	 * Turns the default-branch push guard on (true, the default) or off

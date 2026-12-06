@@ -137,6 +137,8 @@ export type AgentSessionService = {
 	prepare(id: unknown): Promise<PrepareImportAnswer>;
 	/** The prepared history, once: a second take of the same id is undefined. */
 	take(importId: unknown): TakenImport | undefined;
+	/** The prepared session's items without consuming it; empty for anything else. */
+	peek(importId: unknown): readonly unknown[];
 	list(request?: AgentSessionsRequest): Promise<AgentSessionsAnswer>;
 	/** The reference behind an id the last list returned; undefined for anything else. */
 	ref(id: unknown): SessionRef | undefined;
@@ -276,6 +278,11 @@ export function createAgentSessionService(
 					trimmed: history.trimmedForModel,
 				},
 			};
+		},
+		peek(importId) {
+			return prepared && prepared.importId === importId
+				? prepared.taken.items
+				: [];
 		},
 		take(importId) {
 			if (!prepared || prepared.importId !== importId) return undefined;

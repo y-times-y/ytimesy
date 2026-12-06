@@ -116,6 +116,8 @@ if (
 				ipcRenderer.invoke(CHANNELS.localAgentSessions, request),
 			prepare: (id) =>
 				ipcRenderer.invoke(CHANNELS.localAgentSessionsPrepare, id),
+			preview: (importId) =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsPreview, importId),
 		},
 		setDefaultPushGuard: (folder, guard) =>
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),

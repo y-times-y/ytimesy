@@ -731,6 +731,11 @@ export async function startLocalChats(input: {
 			throw new Error("Turn on local storage to continue sessions here.");
 		return agentSessions.prepare(value);
 	});
+	handle(CHANNELS.localAgentSessionsPreview, (_event, value) => {
+		if (!localFirstActive(env))
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.peek(value);
+	});
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;

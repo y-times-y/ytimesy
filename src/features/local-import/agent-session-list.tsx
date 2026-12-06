@@ -59,6 +59,7 @@ export function AgentSessionList({
 								<button
 									type="button"
 									className="agent-sessions-row"
+									data-agent={session.agent}
 									onClick={() => onChoose(session)}
 								>
 									<LocalAgentMark agent={session.agent} size={16} />
