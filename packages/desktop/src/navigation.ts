@@ -94,8 +94,6 @@ export function classifyNavigation(
 		return url.protocol === "mailto:" ? "external" : "block";
 	}
 	if (url.origin === appOrigin) return "app";
-	if (url.protocol === "mailto:") return "external";
-	if (url.protocol !== "https:" && url.protocol !== "http:") return "block";
 	if (url.protocol === "https:" && url.hostname === "accounts.google.com")
 		return "sign-in";
 	if (

@@ -259,6 +259,15 @@ export function choiceAllowsReports(value: unknown) {
 	return value === "allowed";
 }
 
+/**
+ * Whether native crash dumps may be uploaded: only with an explicit yes and a
+ * token. With no choice yet (the first run) or a no, dumps stay on this
+ * computer and nothing is sent.
+ */
+export function crashUploadAllowed(sharing: boolean, token: string | null) {
+	return sharing && token !== null;
+}
+
 /** The saved last-seen choice (main cannot read the page's storage at start-up). */
 export function readSavedChoice(dir: string) {
 	return (

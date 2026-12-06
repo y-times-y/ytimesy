@@ -21,6 +21,11 @@ export type Preferences = {
 	readonly firstRunDone: boolean;
 	/** "stable" or "beta" updates (updates.ts). */
 	readonly updateChannel: "stable" | "beta";
+	/** "Remind me later" on an update: that version stays quiet until then (updates.ts). */
+	readonly updateSnooze: {
+		readonly version: string;
+		readonly until: number;
+	} | null;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -29,7 +34,16 @@ export const DEFAULT_PREFERENCES: Preferences = {
 	trayNoticeShown: false,
 	firstRunDone: false,
 	updateChannel: "stable",
+	updateSnooze: null,
 };
+
+function snoozeOf(value: unknown): Preferences["updateSnooze"] {
+	if (!value || typeof value !== "object") return null;
+	const { version, until } = value as Record<string, unknown>;
+	return typeof version === "string" && typeof until === "number"
+		? { version, until }
+		: null;
+}
 
 const FILE = "preferences.json";
 
@@ -55,6 +69,7 @@ export function readPreferences(folder: string): Preferences {
 		trayNoticeShown: flag("trayNoticeShown"),
 		firstRunDone: flag("firstRunDone"),
 		updateChannel: saved.updateChannel === "beta" ? "beta" : "stable",
+		updateSnooze: snoozeOf(saved.updateSnooze),
 	};
 }
 

@@ -17,6 +17,19 @@ it("falls back to zsh on a Mac, bash on Linux and PowerShell on Windows", () => 
 	);
 });
 
+it("opens PowerShell on Windows, not the cmd.exe that COMSPEC always names", () => {
+	const env = {
+		SystemRoot: "C:\\Windows",
+		COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+	};
+	expect(terminalShell("win32", env, () => true).file).toBe(
+		"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+	);
+	expect(terminalShell("win32", env, () => false).file).toBe(
+		"C:\\Windows\\System32\\cmd.exe",
+	);
+});
+
 it("ignores a SHELL that is not an absolute path", () => {
 	expect(terminalShell("linux", { SHELL: "bash; rm -rf" }).file).toBe(
 		"/bin/bash",

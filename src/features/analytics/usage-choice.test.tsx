@@ -1,29 +1,27 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import {
+	USAGE_CHOICE_DETAILS,
 	UsageChoice,
-	usageChoiceDefault,
 	usageChoiceText,
 } from "./usage-choice";
 
-it("starts on only where analytics is a notice, never where consent comes first", () => {
-	expect(usageChoiceDefault("notice")).toBe(true);
-	expect(usageChoiceDefault("replay")).toBe(false);
-	expect(usageChoiceDefault("analytics")).toBe(false);
+it("is one plain switch, off until the person turns it on", () => {
+	const html = renderToStaticMarkup(
+		<UsageChoice enabled={false} onChange={() => undefined} />,
+	);
+	expect(html).toContain("Share usage and crash reports");
+	expect(html).toMatch(/role="switch"[^>]*aria-checked="false"/);
+	// Never talks about cloud chats or training.
+	expect(html).not.toMatch(/cloud|training/i);
 });
 
-it("is drawn on the server, hidden outside the desktop app by its class", () => {
-	const html = renderToStaticMarkup(
-		<UsageChoice tier="analytics" enabled={false} onChange={() => undefined} />,
-	);
-	// usage-choice.css: shown only under <html data-desktop>, so no jump.
-	expect(html).toContain('class="usage-choice');
-	expect(html).toContain("Share anonymous usage stats");
-	expect(html).toContain("Counts and crash reports.");
+it("keeps the memory snapshot caveat and retention in its details", () => {
 	// Not a promise a crash dump cannot keep: it is a memory snapshot.
-	expect(html).not.toContain("Never your code");
-	expect(html).toContain("memory snapshot");
-	expect(html).not.toContain("replay");
+	expect(USAGE_CHOICE_DETAILS).toContain("memory snapshot");
+	expect(USAGE_CHOICE_DETAILS).toContain("chat text");
+	expect(USAGE_CHOICE_DETAILS).toContain("30 days");
+	expect(USAGE_CHOICE_DETAILS).not.toContain("Never your code");
 });
 
 it("names usage counts only where the switch also turns analytics off", () => {

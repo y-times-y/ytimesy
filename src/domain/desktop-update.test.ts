@@ -1,44 +1,95 @@
 import { expect, test } from "vitest";
-import { desktopUpdateNote } from "./desktop-update";
+import {
+	type AppUpdateView,
+	updatePrompt,
+	updateStatusLine,
+} from "./desktop-update";
 
-test("a downloaded update says restart to update, with or without a newer page", () => {
-	for (const pageNewer of [true, false]) {
-		const note = desktopUpdateNote({
-			update: { kind: "ready", version: "0.2.0" },
-			pageNewer,
-		});
-		expect(note?.action).toEqual({
-			kind: "install",
-			label: "Restart to update",
-		});
-		expect(note?.text).not.toMatch(/reload/i);
-	}
+const ready = (
+	over: Partial<Extract<AppUpdateView, { kind: "ready" }>> = {},
+): AppUpdateView => ({
+	kind: "ready",
+	version: "0.2.0",
+	forced: false,
+	snoozed: false,
+	chatRunning: false,
+	installWhenIdle: false,
+	...over,
 });
 
-test("a newer page with the app behind offers to check, never Reload", () => {
-	for (const kind of ["idle", "failed"] as const) {
-		const note = desktopUpdateNote({ update: { kind }, pageNewer: true });
-		expect(note?.action?.kind).toBe("check");
-		expect(JSON.stringify(note)).not.toMatch(/reload/i);
-	}
+test("a downloaded update asks once: Install now or Remind me later", () => {
+	const prompt = updatePrompt({ update: ready(), asking: false });
+	expect(prompt?.title).toBe("Update ready: ytimesy 0.2.0");
+	expect(prompt?.primary).toEqual({ kind: "install", label: "Install now" });
+	expect(prompt?.secondary).toEqual({
+		kind: "later",
+		label: "Remind me later",
+	});
+	expect(JSON.stringify(prompt)).not.toMatch(/out of date|reload|check for/i);
+});
+
+test("a snoozed update says nothing until the snooze ends", () => {
 	expect(
-		desktopUpdateNote({
-			update: { kind: "downloading", version: "0.2.0" },
-			pageNewer: true,
-		})?.action,
+		updatePrompt({ update: ready({ snoozed: true }), asking: false }),
 	).toBeNull();
 });
 
-test("nothing to say when the app is current or cannot update", () => {
+test("a running local chat is never cut off: the person decides to wait", () => {
+	const asking = updatePrompt({
+		update: ready({ chatRunning: true }),
+		asking: true,
+	});
+	expect(asking?.title).toBe(
+		"A chat is still running here. Install when it finishes?",
+	);
+	expect(asking?.primary).toEqual({
+		kind: "install-when-idle",
+		label: "Install when it finishes",
+	});
+	expect(asking?.secondary).toEqual({ kind: "back", label: "Cancel" });
+	// Once chosen, the prompt only says so and offers to cancel.
+	const waiting = updatePrompt({
+		update: ready({ chatRunning: true, installWhenIdle: true }),
+		asking: false,
+	});
+	expect(waiting?.primary).toEqual({ kind: "cancel-wait", label: "Cancel" });
+	expect(waiting?.secondary).toBeNull();
+});
+
+test("below the minimum version the update cannot be put off, and says why", () => {
+	const prompt = updatePrompt({
+		update: ready({ forced: true, snoozed: true }),
+		asking: false,
+	});
+	expect(prompt?.primary.label).toBe("Install now");
+	expect(prompt?.secondary).toBeNull();
+	expect(prompt?.tooltip).toMatch(/security/i);
 	expect(
-		desktopUpdateNote({ update: { kind: "idle" }, pageNewer: false }),
-	).toBeNull();
-	expect(
-		desktopUpdateNote({ update: { kind: "checking" }, pageNewer: false }),
-	).toBeNull();
-	// Unpackaged / older app: no web Reload banner either, so nothing here.
-	expect(
-		desktopUpdateNote({ update: { kind: "off" }, pageNewer: true }),
-	).toBeNull();
-	expect(desktopUpdateNote({ update: null, pageNewer: true })).toBeNull();
+		updatePrompt({ update: ready(), asking: false })?.tooltip ?? "",
+	).not.toMatch(/security/i);
+});
+
+test("nothing downloaded, nothing to prompt: never an out-of-date note", () => {
+	for (const update of [
+		null,
+		{ kind: "off" },
+		{ kind: "idle" },
+		{ kind: "current" },
+		{ kind: "checking" },
+		{ kind: "downloading", version: "0.2.0" },
+		{ kind: "failed" },
+	] as const)
+		expect(updatePrompt({ update, asking: false })).toBeNull();
+});
+
+test("Settings says what a manual check found", () => {
+	expect(updateStatusLine({ kind: "current" })).toBe("You're up to date");
+	expect(updateStatusLine({ kind: "checking" })).toBe("Checking for updates");
+	expect(updateStatusLine({ kind: "downloading", version: "0.2.0" })).toBe(
+		"Downloading update",
+	);
+	expect(updateStatusLine(ready())).toBe("Update ready: 0.2.0");
+	expect(updateStatusLine({ kind: "failed" })).toBe("Update failed. Try again");
+	expect(updateStatusLine({ kind: "idle" })).toBeNull();
+	expect(updateStatusLine({ kind: "off" })).toBeNull();
 });

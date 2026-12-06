@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
 	choiceAllowsReports,
+	crashUploadAllowed,
 	createDiagnosticsReporter,
 	logSummary,
 	QUEUE_SIZE,
@@ -190,6 +191,24 @@ describe("the local log and install id", () => {
 		expect(readSavedChoice(dir)).toBe(false);
 		saveChoice(dir, true);
 		expect(readSavedChoice(dir)).toBe(true);
+	});
+
+	it("uploads crash dumps only after an explicit yes", () => {
+		expect(crashUploadAllowed(true, "token")).toBe(true);
+		// First run (no choice reads as off), a no, or no token: nothing is sent.
+		expect(crashUploadAllowed(readSavedChoice(temp()), "token")).toBe(false);
+		expect(crashUploadAllowed(false, "token")).toBe(false);
+		expect(crashUploadAllowed(true, null)).toBe(false);
+	});
+
+	it("makes no network call and queues nothing before a yes", async () => {
+		const { reporter, fetchMock } = setup();
+		reporter.record("desktop-main", { type: "error", error: failure() });
+		await reporter.flush();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(reporter.queued()).toBe(0);
+		// The local log still holds it, on this computer only.
+		expect(reporter.log()).toHaveLength(1);
 	});
 
 	it("summarises the log without content", () => {

@@ -26,13 +26,17 @@ export function Analytics() {
 	const userId = data?.user.id ?? null;
 	// What waits for the visitor's Accept depends on where they are
 	// (consent-tier.ts). A signed-in user also needs the current Privacy Policy.
-	const tier = useConsentTier();
+	const regionTier = useConsentTier();
 	const legalAccepted = useLegalAcceptedForReplay();
 	const replay = userId === null || legalAccepted;
 	const saved = useReplayChoice();
 	const choice = saved?.choice ?? null;
 	// The desktop app asks in its one privacy step (usage-choice.tsx), not here.
 	const desktop = useInDesktopApp();
+	// The app is opt-in everywhere (client.ts currentTier): nothing is
+	// collected, and no first-touch cookie is set, before the person says yes.
+	const inApp = typeof window !== "undefined" && desktopBridge() !== null;
+	const tier = inApp ? "analytics" : regionTier;
 	// Before any effect below can start the client.
 	setConsentTier(tier);
 	// The first-touch cookie is non-essential: not before an Accept in the

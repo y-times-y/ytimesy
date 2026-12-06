@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 /**
@@ -10,7 +11,7 @@ import { expect, it } from "vitest";
  * (see main.ts). Every window must turn it off, and nothing may turn it back
  * on.
  */
-const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 
 function sources(dir: string): string[] {
 	return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

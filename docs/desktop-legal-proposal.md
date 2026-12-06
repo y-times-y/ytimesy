@@ -93,9 +93,10 @@ signed-in users are asked to accept again.
 
 ### Add to section 1, after "Analytics and masked session replay" (the section that describes replay)
 
-> **In the desktop app.** The app never records sessions. It asks one privacy
-> question the first time you use it, "Share anonymous usage stats", which
-> covers counts and crash reports. Events and error reports carry no code,
+> **In the desktop app.** The app never records sessions. Right after you sign
+> in it asks, on one card and with every switch off, whether to "Share usage
+> and crash reports". That covers counts and crash reports; nothing is collected
+> until you say yes. Events and error reports carry no code,
 > files, folder names, prompts or keys. A native crash report is a memory
 > snapshot of the app and can contain chat text; it is kept 30 days.
 > The app has no separate cookie banner. The app's own events (that it opened,
@@ -108,10 +109,25 @@ signed-in users are asked to accept again.
 > sent unless you paste it to us.
 
 [Owner: the existing text says replay is on by default outside the listed
-regions. In the desktop app the switch at first run also governs analytics in
-every region; confirm the default position per region matches
-`usageChoiceDefault` in `usage-choice.tsx` (on only where analytics is a
-notice) before publishing.]
+regions. In the desktop app the switch is off in every region until you turn
+it on (the app treats itself as an opt-in region), so the app's analytics
+default is stricter than the web's. Confirm that wording before publishing.]
+
+### Add to section 4, "Training data" (desktop)
+
+> **In the desktop app,** the same card asks "Let ytimesy learn from my cloud
+> chats" (off unless you turn it on), under "If you use cloud agents": those
+> chats run on ytimesy's servers and are saved in your account. The choice
+> applies to cloud chats only; chats on your computer are never used. If you
+> have not answered before your first cloud send, the app asks then, before
+> anything is sent. You can change it any time in Settings > Privacy.
+
+### Web decisions (legal-sensitive, NOT done in this change)
+
+1. The web keeps its first-screen "Help improve ytimesy" card (on by default outside the EU/UK) and its cookie banner. Because cloud is the web's default, the owner decides whether the web card should also start off, and whether its wording should name "cloud chats".
+2. Whether the web's session replay and analytics default (on with a notice outside opt-in regions) stays, now that the desktop is opt-in everywhere.
+3. Whether the web should refuse a cloud turn for an account with no recorded answer (today only the desktop is refused; a web account that never answered is treated as off for training, as before).
+4. Whether the answer recorded with source `cloud-first-use` needs its own line in the audit wording.
 
 ### Add to section 4, "Training data" (a bullet under "What is never used")
 
@@ -211,5 +227,5 @@ desktop-preview checks). Confirm with the pushing rules in
 1. Whether a first-run notice in the app (not only the Policy) must list the folder-path storage; the settings page does not say it today.
 2. Whether the Terms should name the Claude Code, Codex and xAI programs, or only say "a subscription or login you connect".
 3. Whether sending the update request to GitHub needs its own line for users in the EU/UK (it is the IP address); a self-hosted update feed would remove it.
-4. The Policy's "Cookie settings" language does not apply in the app; confirm the one-time privacy step satisfies each region's consent rule (`consent-tier.ts`), in particular the regions where analytics waits for an Accept.
+4. The Policy's "Cookie settings" language does not apply in the app; confirm the one-time privacy card (opt-in, every switch off) satisfies each region's consent rule (`consent-tier.ts`), in particular the regions where analytics waits for an Accept.
 5. Whether a local chat's transcript should be offered as "delete and keep local only" (not built).
