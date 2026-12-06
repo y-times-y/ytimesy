@@ -1365,9 +1365,13 @@ export function SessionLauncher({
 		setAttachmentError(null);
 		setWhereNotice(null);
 		if (where === WHERE_CLOUD) {
-			const cloud = preferredSessionModelId(cloudModels, {
-				lastUsedId: lastModelByHarness[harnessId],
-			});
+			// Never a computer's model: with no cloud model listed, the last used
+			// one is this computer's, and choosing it left the chat where it was.
+			const cloud = modelAfterMoveToCloud(
+				cloudModels,
+				lastModelByHarness[harnessId],
+				(listed) => preferredSessionModelId(listed),
+			);
 			// Cloud cannot run without a cloud model: say so and stay where the
 			// chat visibly is, instead of falling back to this computer silently.
 			const blocked = cloudChoiceBlock(cloud);

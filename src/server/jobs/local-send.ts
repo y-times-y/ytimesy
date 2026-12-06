@@ -333,7 +333,7 @@ const CONTINUABLE_TURN_STATES: ReadonlySet<string> = new Set([
 ]);
 
 /** Whether this send can start on the computer now: the local copy is whole and the server's own build is reproducible from it. */
-function declined(
+export function localSendDeclined(
 	deps: LocalSendDeps,
 	request: LocalSendRequest,
 ): LocalSendDeclined | null {
@@ -351,12 +351,15 @@ function declined(
 	// A turn the person stopped or the app was killed in is continued like the
 	// server continues it: its unanswered tool calls are closed (startLocalSend).
 	// A failed one goes the server's way.
-	if (!last || !CONTINUABLE_TURN_STATES.has(last.state)) return "no-local-copy";
+	// A chat brought in from a coding agent's session has no turn here yet and
+	// has run on no route here: its history is the whole copy.
+	const imported = !last && Boolean(deps.store.imported?.(request.chatId));
+	if (!imported && (!last || !CONTINUABLE_TURN_STATES.has(last.state)))
+		return "no-local-copy";
 	const messages = deps.store.messages(request.chatId);
 	if (!messages?.length) return "no-local-copy";
 	// The server continues the saved history only on the same model and login.
 	const before = deps.lastRoute(request.chatId);
-	// A chat brought in from a coding agent's session has run on no route here yet.
 	if (!before && deps.store.imported?.(request.chatId)) return null;
 	if (
 		!before ||
@@ -420,7 +423,7 @@ export async function startLocalSend(
 	deps: LocalSendDeps,
 	request: LocalSendRequest,
 ): Promise<LocalSendResult> {
-	const reason = declined(deps, request);
+	const reason = localSendDeclined(deps, request);
 	if (reason) return { started: false, reason };
 	const now = deps.now ?? Date.now;
 	const messageId = request.messageId ?? (deps.randomId ?? randomUUID)();

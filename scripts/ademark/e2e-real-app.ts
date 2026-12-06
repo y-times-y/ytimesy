@@ -33,6 +33,8 @@ const { values } = parseArgs({
 		"no-codex": { type: "boolean", default: false },
 		// A HOME of fixture agent sessions (YTIMESY_AGENT_SESSIONS_HOME).
 		"sessions-home": { type: "string" },
+		// The folder "Add folder" picks (YTIMESY_DEV_ADD_FOLDER): a driven run has no one to click the native dialog.
+		"add-folder": { type: "string" },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -81,6 +83,9 @@ const start = () =>
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+			...(values["add-folder"]
+				? { YTIMESY_DEV_ADD_FOLDER: values["add-folder"] }
+				: {}),
 			...(values["sessions-home"]
 				? { YTIMESY_AGENT_SESSIONS_HOME: values["sessions-home"] }
 				: {}),

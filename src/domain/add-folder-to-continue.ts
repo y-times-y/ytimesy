@@ -10,7 +10,10 @@ export type AddFolderResult =
 	| { readonly kind: "no-access"; readonly message: string };
 
 const lastPart = (folder: string) =>
-	folder.split(/[\\/]+/).filter(Boolean).at(-1) ?? folder;
+	folder
+		.split(/[\\/]+/)
+		.filter(Boolean)
+		.at(-1) ?? folder;
 
 export async function addFolderToContinue(
 	folder: string,
@@ -26,6 +29,7 @@ export async function addFolderToContinue(
 			kind: "wrong-folder",
 			message: `Pick this session's folder: ${lastPart(folder)}`,
 		};
-	if (picked.access) return { kind: "no-access", message: picked.access.message };
+	if (picked.access)
+		return { kind: "no-access", message: picked.access.message };
 	return { kind: "added" };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { settledTurnItems } from "../../domain/turn-end";
-import { createPortCache } from "./local-send";
+import { localRouteId } from "../../domain/local-route";
+import { createPortCache, localSendDeclined } from "./local-send";
 
 describe("the reads a local send does not wait for", () => {
 	it("serves a read that does not change until its time is up, per chat", () => {
@@ -52,6 +53,32 @@ describe("the reads a local send does not wait for", () => {
 		claimed.set("devicePlacement", {}, { folder: "/x" });
 		expect(claimed.get("devicePlacement", {})).toBeUndefined();
 		expect(cache("c", true).get("devicePlacement", {})).toBeDefined();
+	});
+});
+
+describe("a send to a chat the import made", () => {
+	const store = (imported: boolean, lastTurn: unknown = undefined) =>
+		({
+			chat: () => ({ incomplete: false, state: "idle" }),
+			lastTurn: () => lastTurn,
+			messages: () => [{ role: "user", content: "hello" }],
+			imported: () => imported,
+		}) as never;
+	const request = {
+		chatId: "c1",
+		text: "and now this",
+		modelId: localRouteId("codex", "gpt-6-luna"),
+		clientTurnId: "t1",
+		messageId: "m1",
+	};
+	const deps = (imported: boolean, lastTurn?: unknown) =>
+		({ store: store(imported, lastTurn), lastRoute: () => null }) as never;
+
+	it("starts on this computer: the import left no turn, and the chat has run on no route here yet", () => {
+		expect(localSendDeclined(deps(true), request)).toBeNull();
+	});
+	it("still goes the server's way for a chat that is not imported and has no turn", () => {
+		expect(localSendDeclined(deps(false), request)).toBe("no-local-copy");
 	});
 });
 

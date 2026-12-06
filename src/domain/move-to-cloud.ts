@@ -74,7 +74,7 @@ export function messagesHaveKeys(
 	);
 }
 
-export type MovePlanView =Omit<MovePlan, "turnId" | "head" | "startItemId">;
+export type MovePlanView = Omit<MovePlan, "turnId" | "head" | "startItemId">;
 
 /** Why a move is refused, or null. The user's reply is the approval: a later turn. */
 export function approvalError(
