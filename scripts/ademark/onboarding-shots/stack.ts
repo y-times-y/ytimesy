@@ -69,9 +69,7 @@ const turn = (n: number, tag: string) => [
 ];
 
 async function seed() {
-	const { seedOwner, createRehearsalUser } = await import(
-		"../../rehearsal/seed"
-	);
+	const { seedOwner, createRehearsalUser } = await import("../../rehearsal/seed");
 	const { harnessVariantFromFlags } = await import(
 		"../../../src/domain/harness-variant"
 	);
@@ -234,9 +232,7 @@ const { routeTurnBoxEdge } = await import(
 const { createTurnBoxEdgeOps } = await import(
 	"../../../src/server/adapters/turn-box-edge"
 );
-const { TurnBoxReplayGuard } = await import(
-	"../../../src/domain/turn-box-grant"
-);
+const { TurnBoxReplayGuard } = await import("../../../src/domain/turn-box-grant");
 const edgeDeps = {
 	publicKey: keys.publicKey,
 	privateKey: keys.privateKey,
@@ -581,11 +577,7 @@ const modelUrl = `http://127.0.0.1:${(modelServer.address() as { port: number })
 // ---- the web Worker ------------------------------------------------------------
 // A brand-new user: nothing is seeded, the person signs up in the app.
 void seed;
-const { threads, long, cookie } = {
-	threads: [] as string[],
-	long: "",
-	cookie: "",
-};
+const { threads, long, cookie } = { threads: [] as string[], long: "", cookie: "" };
 const built = JSON.parse(
 	await readFile(join(dist, "server", "wrangler.json"), "utf8"),
 );
