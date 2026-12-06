@@ -3,7 +3,9 @@ import { useServerFn } from "@tanstack/react-start";
 import { ArrowUp, Square, Target } from "lucide-react";
 import {
 	type KeyboardEvent,
+	lazy,
 	type ReactNode,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -11,6 +13,15 @@ import {
 	useState,
 } from "react";
 import { connectedProviderId } from "#/domain/agent-connection";
+import type { PreparedImportView } from "#/domain/agent-sessions-view";
+
+// Shown only while a draft continues a coding agent's session (desktop app).
+const ContinuingChip = lazy(() =>
+	import("../local-import/continuing-chip").then((module) => ({
+		default: module.ContinuingChip,
+	})),
+);
+
 import {
 	activeMention,
 	insertMention,
@@ -392,6 +403,8 @@ export function SessionLauncher({
 			readonly localPlace?: {
 				readonly deviceId: string;
 				readonly folder: string;
+				/** A prepared coding agent session this chat continues (once). */
+				readonly importId?: string;
 			};
 		},
 	) => Promise<ComposerSendResult> | undefined;
@@ -638,6 +651,11 @@ export function SessionLauncher({
 			modelPlaces.local && target ? sessionModelsFromListed(target.models) : [],
 		[modelPlaces.local, target],
 	);
+	// A coding agent's session this draft continues: its history joins the chat
+	// with the first message (on this computer only).
+	const [continuing, setContinuing] = useState<PreparedImportView | null>(null);
+	// The imported thread, shown read-only above the composer until the first message opens the chat.
+	const [previewItems, setPreviewItems] = useState<readonly SessionItem[]>([]);
 	const [localFolderPick, setLocalFolderPick] = useState<{
 		deviceId: string;
 		folder: string;
@@ -1279,6 +1297,11 @@ export function SessionLauncher({
 			turnStatus,
 			listedTitle,
 		});
+	// A draft that continues a session looks like that chat already: its thread above the composer.
+	const previewing = previewItems.length > 0 && !followUpLayout;
+	useEffect(() => {
+		if (followUpLayout && previewItems.length > 0) setPreviewItems([]);
+	}, [followUpLayout, previewItems.length]);
 	// The runtime's live model list; null while it is unknown.
 	const cloudModelIds =
 		catalog.data && !catalog.isError
@@ -1651,6 +1674,17 @@ export function SessionLauncher({
 			setAttachmentError("Choose a folder for this chat.");
 			return;
 		}
+		// Continuing a session needs its own folder: the chat works there.
+		if (continuing && localPlace && localPlace.folder !== continuing.folder) {
+			unsend(true);
+			setAttachmentError(
+				`Choose the session's folder to continue it: ${continuing.display}`,
+			);
+			return;
+		}
+		const importId = continuing && localPlace ? continuing.importId : undefined;
+		// The prepared session is used once, by this send.
+		if (importId) setContinuing(null);
 		// The server places the chat on the computer with this send: the
 		// placement read while it was a new cloud draft must not outlive it (it
 		// dropped the local models and reset the model for 30 s).
@@ -1662,7 +1696,9 @@ export function SessionLauncher({
 			});
 		const send = (encoded: readonly IncomingAttachment[]) =>
 			onSend(text, modelId, {
-				...(localPlace ? { localPlace } : {}),
+				...(localPlace
+					? { localPlace: { ...localPlace, ...(importId ? { importId } : {}) } }
+					: {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
 				alternateContext:
@@ -1801,7 +1837,7 @@ export function SessionLauncher({
 		<section
 			className="session-launcher"
 			aria-labelledby="session-title"
-			data-layout={followUpLayout ? "chat" : "empty"}
+			data-layout={followUpLayout || previewing ? "chat" : "empty"}
 		>
 			<h1 id="session-title" className="sr-only">
 				Session
@@ -1869,6 +1905,7 @@ export function SessionLauncher({
 				</>
 			) : emptyState &&
 				!setupHold &&
+				!previewing &&
 				(timelineItems.length === 0 || welcomeOnlyText(timelineItems)) &&
 				turnStatus !== "running" ? (
 				<div className="session-empty-state">
@@ -1886,9 +1923,9 @@ export function SessionLauncher({
 					tasks={childTasks}
 					helperLines={helperLines}
 					memoryActions={memoryActions}
-					items={timelineItems}
-					turnStatus={turnStatus}
-					fill={followUpLayout}
+					items={previewing ? previewItems : timelineItems}
+					turnStatus={previewing ? "idle" : turnStatus}
+					fill={followUpLayout || previewing}
 					onOpenFile={onOpenFile}
 					onOpenCanvas={onOpenCanvas}
 					secretActions={
@@ -2020,7 +2057,30 @@ export function SessionLauncher({
 									setLocalFolderPick({ deviceId: target.id, folder });
 									setAttachmentError(null);
 								}}
+								onSessionReady={(prepared) => {
+									setLocalFolderPick({
+										deviceId: target.id,
+										folder: prepared.folder,
+									});
+									setContinuing(prepared);
+									setAttachmentError(null);
+									void desktopBridge()
+										?.local?.agentSessions?.preview(prepared.importId)
+										.then(setPreviewItems)
+										.catch(() => setPreviewItems([]));
+								}}
 							/>
+						) : null}
+						{continuing && !followUpLayout ? (
+							<Suspense fallback={null}>
+								<ContinuingChip
+									prepared={continuing}
+									onClear={() => {
+										setContinuing(null);
+										setPreviewItems([]);
+									}}
+								/>
+							</Suspense>
 						) : null}
 					</ProjectContext>
 				) : null}

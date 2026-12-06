@@ -1,0 +1,213 @@
+import fs from "node:fs";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	buildImportedHistory,
+	IMPORT_OUTPUT_CHARS,
+	mapEventsToItems,
+	modelHistory,
+} from "./import-items.ts";
+import { discoverAllSessions } from "./index.ts";
+import {
+	type AgentFixtureHome,
+	createAgentFixtureHome,
+} from "./test-fixture-home.ts";
+import type { AgentTool, Turn } from "./types.ts";
+
+let world: AgentFixtureHome;
+beforeEach(() => {
+	world = createAgentFixtureHome();
+});
+afterEach(() => world.cleanup());
+
+function history(tool: AgentTool) {
+	const found = discoverAllSessions({ home: world.home, tools: [tool] });
+	const session = found.sessions[0];
+	if (!session) throw new Error(`no ${tool} fixture session`);
+	return buildImportedHistory(session.ref, { home: world.home });
+}
+const kinds = (tool: AgentTool) => history(tool).items.map((item) => item.kind);
+
+describe("every agent's session becomes the cards the timeline renders", () => {
+	for (const tool of [
+		"claude",
+		"codex",
+		"opencode",
+		"pi",
+		"grok",
+		"gemini",
+		"cursor-agent",
+		"cursor",
+	] as const)
+		it(`${tool}: marked as imported, user message first, a command card, nothing left running`, () => {
+			const result = history(tool);
+			const [header, first] = result.items;
+			expect(header?.kind).toBe("notice");
+			expect((header as { message: string }).message).toMatch(
+				/^Imported from /,
+			);
+			expect(first?.kind).toBe("userMessage");
+			expect(kinds(tool)).toContain("commandExecution");
+			expect(result.messageCount).toBeGreaterThan(0);
+			for (const item of result.items) {
+				if ("status" in item) expect(item.status).not.toBe("inProgress");
+				if (item.kind === "reasoning")
+					expect(item.durationSeconds).toBeDefined();
+			}
+			// Unique ids, so a timeline can key on them.
+			const ids = result.items.map((item) => item.id);
+			expect(new Set(ids).size).toBe(ids.length);
+		});
+
+	it("claude: order, tool results, exit codes, edits and the user's own time", () => {
+		const result = history("claude");
+		const texts = result.items.map((item) =>
+			item.kind === "userMessage" || item.kind === "agentMessage"
+				? item.text
+				: item.kind,
+		);
+		expect(texts).toEqual([
+			"notice",
+			"fix the parser please",
+			"reasoning",
+			"Running the tests first.",
+			"commandExecution",
+			"commandExecution",
+			"dynamicToolCall",
+			"fileChange",
+			"commandExecution",
+			"Fixed.",
+		]);
+		const commands = result.items.filter(
+			(item) => item.kind === "commandExecution",
+		);
+		expect(commands[0]).toMatchObject({
+			command: "npm install",
+			status: "completed",
+			exitCode: 0,
+			output: "added 3 packages",
+		});
+		expect(commands[1]).toMatchObject({
+			command: "npm test",
+			status: "failed",
+			exitCode: 1,
+		});
+		const user = result.items.find((item) => item.kind === "userMessage");
+		expect(user).toMatchObject({
+			timing: { startedAt: Date.parse("2026-01-01T00:00:01.000Z") },
+		});
+		// The injected system reminder is not the person's message.
+		expect(JSON.stringify(result.items)).not.toContain("system-reminder");
+		expect(result.startedAt).toBe("2026-01-01T00:00:01.000Z");
+		expect(result.lastAt).toBe("2026-01-01T00:00:13.000Z");
+	});
+
+	it("codex: a plain-text command line becomes the command, without the folder trailer", () => {
+		const commands = history("codex").items.filter(
+			(item) => item.kind === "commandExecution",
+		);
+		expect(
+			commands.map((item) => (item as { command: string }).command),
+		).toEqual(["pnpm install", "cat README.md", "pnpm test"]);
+		expect(commands[2]).toMatchObject({ status: "failed", exitCode: 1 });
+	});
+
+	it("builds a model history with the agent named and no tool-call parts", () => {
+		const result = history("claude");
+		expect(result.messages[0]?.role).toBe("user");
+		expect(result.messages[0]?.content).toContain(
+			"continues a Claude Code session",
+		);
+		expect(result.messages[0]?.content).toContain("fix the parser please");
+		const all = result.messages.map((m) => m.content).join("\n");
+		expect(all).toContain("[ran `npm test` (exit 1)]");
+		expect(result.trimmedForModel).toBe(false);
+		for (const message of result.messages)
+			expect(typeof message.content).toBe("string");
+	});
+});
+
+describe("redaction, trimming and size", () => {
+	const SECRET = "sk-live-abcdefghijklmnop1234";
+	it("redacts secrets in messages, commands, outputs and the model history", () => {
+		const events = [
+			{
+				type: "message" as const,
+				role: "user" as const,
+				text: `use ${SECRET}`,
+			},
+			{
+				type: "tool_call" as const,
+				callId: "1",
+				name: "Bash",
+				input: JSON.stringify({ command: `curl -H "x-api-key: ${SECRET}"` }),
+			},
+			{ type: "tool_result" as const, callId: "1", output: `ok ${SECRET}` },
+		];
+		const mapped = mapEventsToItems(events, { tool: "claude", cwd: "/x" });
+		expect(JSON.stringify(mapped.items)).not.toContain(SECRET);
+		const turns: Turn[] = [
+			{ role: "user", text: `token ${SECRET}`, toolCalls: [] },
+		];
+		expect(
+			JSON.stringify(modelHistory(turns, "claude").messages),
+		).not.toContain(SECRET);
+	});
+
+	it("cuts a huge tool output with a note and counts it", () => {
+		const big = "line of output\n".repeat(5000);
+		const mapped = mapEventsToItems(
+			[
+				{
+					type: "tool_call",
+					callId: "1",
+					name: "Bash",
+					input: JSON.stringify({ command: "cat big" }),
+				},
+				{ type: "tool_result", callId: "1", output: big, exitCode: 0 },
+			],
+			{ tool: "claude", cwd: "/x" },
+		);
+		const command = mapped.items[0] as { output: string };
+		expect(command.output.length).toBeLessThan(IMPORT_OUTPUT_CHARS + 200);
+		expect(command.output).toContain("characters left out");
+		expect(mapped.cutOutputs).toBe(1);
+	});
+
+	it("keeps the newest events of a huge session and says so", () => {
+		const events = Array.from({ length: 6500 }, (_, index) => ({
+			type: "message" as const,
+			role: (index % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+			text: `message ${index}`,
+		}));
+		const mapped = mapEventsToItems(events, { tool: "claude", cwd: "/x" });
+		expect(mapped.leftOutEvents).toBe(500);
+		expect(JSON.stringify(mapped.items.at(-1))).toContain("message 6499");
+		expect(mapped.items.length).toBe(6000);
+	});
+
+	it("trims the model's history to the budget, newest kept, with one line saying so", () => {
+		const turns: Turn[] = Array.from({ length: 40 }, (_, index) => ({
+			role: index % 2 === 0 ? "user" : "assistant",
+			text: `turn ${index} ${"x".repeat(1000)}`,
+			toolCalls: [],
+		}));
+		const result = modelHistory(turns, "codex", 8000);
+		expect(result.trimmed).toBe(true);
+		const joined = result.messages.map((m) => m.content).join("\n");
+		expect(joined).toContain("Earlier history was trimmed");
+		expect(joined).toContain("turn 39");
+		expect(joined).not.toContain("turn 1 ");
+		expect(joined.length).toBeLessThan(12_000);
+	});
+});
+
+describe("a corrupt file", () => {
+	it("does not stop the readable part of a transcript", () => {
+		const found = discoverAllSessions({ home: world.home, tools: ["claude"] });
+		const ref = found.sessions[0]?.ref;
+		if (!ref) throw new Error("no session");
+		fs.appendFileSync(ref.location, "\n{{{ not json\n\u0000\u0000\n");
+		const result = buildImportedHistory(ref, { home: world.home });
+		expect(result.messageCount).toBeGreaterThan(0);
+	});
+});

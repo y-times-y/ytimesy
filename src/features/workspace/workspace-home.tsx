@@ -450,7 +450,12 @@ type PendingSend = {
 	/** The branch a new chat starts from, when the person picked one. */
 	readonly baseBranch?: string;
 	/** A new local chat: the computer and the folder it works in. */
-	readonly localPlace?: { readonly deviceId: string; readonly folder: string };
+	readonly localPlace?: {
+		readonly deviceId: string;
+		readonly folder: string;
+		/** A prepared coding agent session this chat continues (once, on this computer only). */
+		readonly importId?: string;
+	};
 	/** Sent in the chat project setup opened: it becomes a setup chat. */
 	readonly environmentSetup?: boolean;
 	/**
@@ -3839,6 +3844,9 @@ export function WorkspaceHome({
 							},
 						}
 					: {}),
+				...(pending.localPlace?.importId
+					? { importId: pending.localPlace.importId }
+					: {}),
 				viaServer: () =>
 					withinTimeout(
 						sendTask({
@@ -3866,7 +3874,12 @@ export function WorkspaceHome({
 									? { baseBranch: pending.baseBranch }
 									: {}),
 								...(pending.localPlace
-									? { localPlace: pending.localPlace }
+									? {
+											localPlace: {
+												deviceId: pending.localPlace.deviceId,
+												folder: pending.localPlace.folder,
+											},
+										}
 									: {}),
 								...(pending.environmentSetup ? { environmentSetup: true } : {}),
 							},

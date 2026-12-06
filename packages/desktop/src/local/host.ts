@@ -68,6 +68,11 @@ import {
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
+import {
+	createAgentSessionService,
+	parseAgentSessionsRequest,
+} from "./agent-sessions.ts";
+import { discoverInWorker, readInWorker } from "./agent-sessions-run.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
@@ -745,7 +750,22 @@ export async function startLocalChats(input: {
 			!chatsGate().newChats
 		)
 			return { started: false, reason: "rollout-off" };
-		const answer = await chats({ ...object(value), op: "send" });
+		// A session to continue comes from the one this app prepared, by its
+		// one-time id: whatever the page sent as `imported` is dropped.
+		const {
+			importId,
+			imported: _dropped,
+			...rest
+		} = object(value) as Record<string, unknown>;
+		const taken =
+			typeof importId === "string" ? agentSessions.take(importId) : undefined;
+		if (typeof importId === "string" && !taken)
+			return { started: false, reason: "off" };
+		const answer = await chats({
+			...rest,
+			op: "send",
+			...(taken ? { imported: taken } : {}),
+		});
 		// Why a send did not start here (a name from a fixed list, no content).
 		const reason = (answer as { started?: boolean; reason?: unknown } | null)
 			?.started
@@ -754,6 +774,47 @@ export async function startLocalChats(input: {
 		if (reason !== undefined)
 			console.info(`[local-send] app declined: ${String(reason).slice(0, 40)}`);
 		return answer;
+	});
+	// "Continue a session": the coding agents' sessions on this computer, listed
+	// read only in worker threads with a time budget. The answer carries titles
+	// (content) and goes only to the page that asked; nothing here reaches the
+	// server. A fixture home is honoured in development only.
+	const sessionsHome =
+		!app.isPackaged && env.YTIMESY_AGENT_SESSIONS_HOME?.trim()
+			? env.YTIMESY_AGENT_SESSIONS_HOME.trim()
+			: os.homedir();
+	const agentSessions = createAgentSessionService({
+		home: sessionsHome,
+		discover: (tool) =>
+			discoverInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				tool,
+			}),
+		read: (ref) =>
+			readInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				ref,
+			}),
+		folderExists: (folder) => fs.existsSync(folder),
+	});
+	handle(CHANNELS.localAgentSessions, (_event, value) => {
+		// Sessions are continued only with local storage on: their history is
+		// never written to the server.
+		if (!chatsGate().active)
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.list(parseAgentSessionsRequest(value));
+	});
+	handle(CHANNELS.localAgentSessionsPrepare, (_event, value) => {
+		if (!chatsGate().active)
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.prepare(value);
+	});
+	handle(CHANNELS.localAgentSessionsPreview, (_event, value) => {
+		if (!chatsGate().active)
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.peek(value);
 	});
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {

@@ -9,6 +9,12 @@
  * by ytimesy, the app is installed), so the page checks `version` and every
  * field added later is optional.
  */
+
+import type {
+	AgentSessionsAnswer,
+	AgentSessionsRequest,
+	PrepareImportAnswer,
+} from "./agent-sessions-view";
 import type { DesktopEventName } from "./analytics";
 import type {
 	CliId,
@@ -27,6 +33,7 @@ import type {
 } from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
+import type { SessionItem } from "./session-item";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
 
@@ -214,6 +221,8 @@ export type LocalChatSendInput = {
 	 * on the server with an opaque folder id, never the path.
 	 */
 	readonly newChat?: { readonly projectId: string; readonly folder: string };
+	/** A prepared coding agent session this chat continues (`agentSessions.prepare`); used once. */
+	readonly importId?: string;
 	/** Files attached to the message: they become files on this computer, never sent to the server. */
 	readonly attachments?: readonly {
 		readonly name: string;
@@ -523,6 +532,23 @@ export interface LocalChatsBridge {
 	 * keychain. Never sent anywhere. Absent in older apps.
 	 */
 	useLogin?(source: LocalLoginSource): Promise<LocalChatsState>;
+	/**
+	 * The coding agents' sessions on this computer ("Continue a session"),
+	 * read only. Titles are content: the answer goes to this page only. Absent
+	 * in older apps.
+	 */
+	agentSessions?: {
+		list(request?: AgentSessionsRequest): Promise<AgentSessionsAnswer>;
+		/**
+		 * Reads one listed session in full (one at a time) and keeps it in the
+		 * app: pass the answer's `importId` with the chat's first send
+		 * (`chats.send`) and the history becomes that chat's, on this computer
+		 * only. Needs local storage.
+		 */
+		prepare(id: string): Promise<PrepareImportAnswer>;
+		/** The prepared session's items (not consumed), to show the thread before the first message. */
+		preview(importId: string): Promise<readonly SessionItem[]>;
+	};
 	/**
 	 * Turns the default-branch push guard on (true, the default) or off
 	 * (false) for a picked folder; kept in the app's own store. Absent in

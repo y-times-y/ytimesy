@@ -342,6 +342,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							? saved.map((entry) => entry.message)
 							: null;
 					},
+					imported: (chatId) =>
+						Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
 					lastTurn: (chatId) => {
 						const state = store.lastTurnState(chatId);
 						return state ? { state } : null;
@@ -362,6 +364,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		session,
 		journal,
 		history,
+		importedChat: (chatId: string) =>
+			Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
 		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
 		...(send ? { send } : {}),
 	};

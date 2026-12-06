@@ -18,6 +18,8 @@ export type LocalTurnHooks = {
 	 * server holds only a neutral label and a state for such a chat).
 	 */
 	threads?: LocalThreadSource;
+	/** Whether a chat began as a coding agent's session on this computer (its first worktree carries the folder's uncommitted work). */
+	importedChat?(chatId: string): boolean;
 	/** Where this turn's tool calls are journaled (kept across a crash). */
 	journal?(session: TurnBoxTurnSession): CommandJournal | undefined;
 	/**
