@@ -3344,6 +3344,12 @@ a.session-title-meta:focus-visible {
 .settings-secondary:hover {
 	background: #ffffff0c;
 }
+/* Support buttons share one width, so "Open Discord" and "Open GitHub" line up. */
+.settings-support-action {
+	box-sizing: border-box;
+	width: 116px;
+	white-space: nowrap;
+}
 .settings-project-list,
 .settings-harness-list {
 	margin: 0 0 8px;
