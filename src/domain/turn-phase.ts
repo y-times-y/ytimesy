@@ -13,5 +13,5 @@ export type TurnPhase = z.infer<typeof turnPhaseSchema>;
 export function startingTurnLabel(phase: TurnPhase | undefined): string {
 	return phase === "workspace"
 		? "Preparing your workspace…"
-		: "Reading your message…";
+		: "Working on it…";
 }

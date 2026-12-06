@@ -10,18 +10,18 @@ const sent = {
 	text: "Fix the build",
 } as const;
 
-it("shows the sent message and Reading your message in the reply's place before any reply", () => {
+it("shows the sent message and Working on it in the reply's place before any reply", () => {
 	const html = renderToStaticMarkup(
 		<SessionTimeline items={[sent]} turnStatus="running" />,
 	);
 	expect(html).toContain("Fix the build");
 	// The reply's row comes next, sized as the reply's first line.
 	expect(html).toMatch(
-		/<li [^>]*data-kind="working" data-follows="userMessage"[^>]*><p class="session-working session-shimmer" role="status">Reading your message…<\/p>/,
+		/<li [^>]*data-kind="working" data-follows="userMessage"[^>]*><p class="session-working session-shimmer" role="status">Working on it…<\/p>/,
 	);
 });
 
-it("replaces Reading your message with the reply's first words", () => {
+it("replaces Working on it with the reply's first words", () => {
 	const html = renderToStaticMarkup(
 		<SessionTimeline
 			items={[
@@ -61,7 +61,7 @@ it("keeps Thinking after a completed step instead of restarting the first-activi
 		/>,
 	);
 	expect(html).toContain("Thinking");
-	expect(html).not.toContain("Reading your message…");
+	expect(html).not.toContain("Working on it…");
 });
 
 it("waits for a public response even when an internal message was filtered out", () => {
@@ -78,14 +78,14 @@ it("waits for a public response even when an internal message was filtered out",
 			turnStatus="running"
 		/>,
 	);
-	expect(html).toMatch(/role="status">Reading your message…/);
+	expect(html).toMatch(/role="status">Working on it…/);
 });
 
 it("does not show progress when the turn is idle", () => {
 	const html = renderToStaticMarkup(
 		<SessionTimeline items={[sent]} turnStatus="idle" />,
 	);
-	expect(html).not.toContain("Reading your message…");
+	expect(html).not.toContain("Working on it…");
 });
 
 it("shows a queued message as stopping until the stopped turn settles", () => {
