@@ -49,6 +49,72 @@ compares machines "only by position". v2 is a different machine from v1's M4.
 | Hello tokens | 21.2K | - | - | 72.7K | 19.5K (Paseo) | baseline value: 2nd |
 | Real prompt tokens | 64.7K | - | - | 155.0K | 67.0K (Paseo) | baseline value: 1st |
 
+## Added runs (second pass, same day; load average 9 to 14, so weight numbers only)
+
+Local-first OFF, `measure.ts --tests load` (5 local chats streaming 25 deltas/s,
+3 minutes, 60 probe keys with Event Timing):
+
+| Metric | Dec 2 baseline | now OFF | Bare CLI (v2) | v2 leader |
+| --- | --- | --- | --- | --- |
+| Typing lag p95, 5 streaming, chat visible | 32 ms | 56 ms (median 32, max 80) | 83 ms | 45 ms (Paseo) |
+| Typing lag p95, new-chat composer, 5 streaming | 24 ms | 32 ms | n/a | n/a |
+| Under load (peak, 3 min) | 989 MB | 1,174 MB (renderer 835 MB of it; baseline 696) | 1,777 MB | 824 MB |
+
+Under load is up about 19 % from the baseline and the renderer carries it: that
+may be real (more UI since 2 Dec) or the loaded machine; it was not repeated. ON
+was not run for `load`.
+
+## Reliability battery (scripts/ademark/reliability.ts, scripted model)
+
+A "work" turn: the scripted model calls `bash` again and again, each reply held
+10 s, until 150 s have passed, then answers WORK-FINISHED. Hidden dev Electron,
+own profile and DB. Scale as in the brief; the model is scripted, the app and
+its runner are real.
+
+| Test | OFF | ON |
+| --- | --- | --- |
+| 3 follow-ups while it works (delivered = text in a later model request) | pass (3 of 3) | pass (3 of 3) |
+| Chat lock (composer probe every 2 s during the turn; a lock is more than 2 s refused) | pass (longest refusal 3 ms) | pass (0 ms) |
+| Model API 503 from 90 s to 120 s | pass (4 refusals, finished with no help) | pass (4 refusals; this run used a 100 s turn, so the outage overlapped its end) |
+| App killed (SIGKILL) mid-turn, relaunched | **fail**: the chat stayed on "Thinking" with a Stop button for 130 s and the follow-up sat "Queued in this chat" | **partial**: "Interrupted when ytimesy closed. Send a message to continue.", a manual continue finishes the work |
+| App quit normally mid-turn, relaunched | fail (same ghost turn) | partial (same notice) |
+
+Notes. The kill and restart runs were at 30 to 40 s into a 100 s turn (ON) or at
+90 s of 150 s (OFF, first run, which did not navigate back to the chat; the
+repeat with navigation and a 30 s kill reproduced the ghost turn). The OFF ghost
+turn is probably an effect of the local stack, which has no scheduled sweeper:
+the server holds the turn with a 45 s lease and something must reclaim it; this
+was not confirmed on the production path. ON settles the interrupted turn at the
+next start (`settleInterrupted`, `recoverOrphans`) but, by design, asks the person
+to continue. Making a killed turn resume by itself would re-run its tool calls
+after a crash; it was not changed and needs a decision. The 1.5 s live-read poll
+only runs while a chat is busy; the lock probe ran during it.
+
+Not run: a 10+ minute leak slope.
+
+## Request anatomy (tokens, characters; no tokenizer available offline)
+
+The first request of "hi" on our own local harness route (captured at the
+scripted/replay model): 16,265 characters = system 4,142 + tools 11,416 (8 tools:
+agent 1,465, agent_send 1,700, request_project_secret 2,456, ask_user 1,722,
+move_to_cloud 1,734, read_thread 755, message_thread 1,080, search_tools 495) +
+messages 550 + framing. By the usual 3.5 to 4 characters per token for JSON and
+English that is about 4.2 to 4.6 K tokens, far under the v2 leader's 19.5 K. This is
+an estimate, not a count (Anthropic's count_tokens needs a key; none was used,
+nothing paid). The 21.2 K "hello" of 2 Dec was the Claude Code route, whose fixed
+tool cost is the CLI's. A full local chat with every tool loaded sends 25 tools
+(about 28,000 characters) and 13,000 characters of system text; the harness route
+already keeps rare tools behind `search_tools`, so no further trimming was done.
+Side calls (titles) were not captured.
+
+## Idle policy
+
+At rest the app has 4 processes (main, GPU, one utility, one renderer). The runner
+is a worker thread (about 8 MB); no helper or CLI process is kept alive when idle.
+Built-in browser pages already close after 10 minutes idle. Terminals are the
+person's shells (node-pty) and are kept until the tab closes: stopping an idle one
+would lose its state, so it is left alone.
+
 ## Idle CPU: is 3 % real?
 
 A/B on the same stack and the same hidden, unpackaged method, alternating runs:
