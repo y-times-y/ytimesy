@@ -145,6 +145,9 @@ export function productionRuntimeSettings(
 		// credit left divided by the days until it ends (2026-12-05: about 9300 over the 100 days to 2027-03-15 is 93).
 		YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD:
 			env.YTIMESY_FREESTYLE_DAILY_ALLOWANCE_USD || "0",
+		// Load-test fault injection: "on" refuses load users a Freestyle machine (never real users). Written "off" explicitly.
+		YTIMESY_LOAD_FREESTYLE_REFUSE:
+			env.YTIMESY_LOAD_FREESTYLE_REFUSE === "on" ? "on" : "off",
 		YTIMESY_USER_RUNNING_CEILING: env.YTIMESY_USER_RUNNING_CEILING || "40",
 	};
 }

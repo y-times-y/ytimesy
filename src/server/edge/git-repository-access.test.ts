@@ -38,6 +38,40 @@ describe("git proxy repository access", () => {
 		expect(check).toHaveBeenCalledTimes(4);
 	});
 
+	it("lets the synthetic load users share one check per installation and repository, and nobody else", async () => {
+		// 2026-12-06: 100 load users with the same installation and repository each re-checked every minute, 197 refusals
+		// by GitHub's hourly limit in 4 minutes of the stress run. Real users keep their own key.
+		const cache = repositoryAccessCache<{ id: number }>();
+		const check = vi.fn(async () => ({ id: 1 }));
+		await gitRepositoryAccess(
+			{ ...read, userId: "ytimesy-load-801" },
+			check,
+			cache,
+		);
+		await gitRepositoryAccess(
+			{ ...read, userId: "ytimesy-load-802" },
+			check,
+			cache,
+		);
+		await gitRepositoryAccess(
+			{ ...read, userId: "ytimesy-load-899" },
+			check,
+			cache,
+		);
+		expect(check).toHaveBeenCalledTimes(1);
+		// A real user is not folded into the load users' entry, nor into another real user's.
+		await gitRepositoryAccess({ ...read, userId: "real-1" }, check, cache);
+		await gitRepositoryAccess({ ...read, userId: "real-2" }, check, cache);
+		expect(check).toHaveBeenCalledTimes(3);
+		// And the load users' shared entry still differs by installation and repository.
+		await gitRepositoryAccess(
+			{ ...read, userId: "ytimesy-load-801", repositoryId: 43 },
+			check,
+			cache,
+		);
+		expect(check).toHaveBeenCalledTimes(4);
+	});
+
 	it("never caches a push: write access is checked every time", async () => {
 		const cache = repositoryAccessCache<{ id: number }>();
 		const check = vi.fn(async () => ({ id: 42 }));
