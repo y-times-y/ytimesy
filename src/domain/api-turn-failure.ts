@@ -200,6 +200,8 @@ const MACHINE_ERROR_TAGS = new Set([
 	"WorkspaceProvisionError",
 	"WorkspaceCommandError",
 	"MachineUsageLimitReached",
+	// A turn box's workspace request the edge refused (src/server/jobs/turn-box-vm-machines.ts): a machine failure.
+	"TurnBoxVmRefused",
 ]);
 
 function machineError(error: unknown, depth = 0): Error | null {
