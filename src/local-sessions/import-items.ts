@@ -71,7 +71,29 @@ export type ImportedHistory = {
 	readonly unparsedRecords: number;
 };
 
-const clean = (text: string) => redactSecrets(text, Number.MAX_SAFE_INTEGER);
+/**
+ * Git commit ids and sha256 digests (a whole hex word of 40 or 64) are
+ * identifiers, not secrets: redactSecrets would mask them as "long opaque
+ * strings". They are set aside while it runs and put back. A hex run that is
+ * part of a token (`sk-<hex>`, `key_<hex>`, `a1b2…=`) is not a whole word, so
+ * it is still masked.
+ */
+const HASH_WORD =
+	/(?<![A-Za-z0-9_+/=-])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![A-Za-z0-9_+/=-])/g;
+
+export function redactForImport(text: string): string {
+	const held: string[] = [];
+	const masked = text.replace(HASH_WORD, (hash) => {
+		held.push(hash);
+		return `⟦hash${held.length - 1}⟧`;
+	});
+	return redactSecrets(masked, Number.MAX_SAFE_INTEGER).replace(
+		/⟦hash(\d+)⟧/g,
+		(_match, index: string) => held[Number(index)] ?? "",
+	);
+}
+
+const clean = redactForImport;
 
 function cut(text: string, max: number): { text: string; cut: boolean } {
 	if (text.length <= max) return { text, cut: false };
