@@ -398,6 +398,8 @@ async function scenario(input: {
 	const modelAt: number[] = [];
 	const modelKeys: string[] = [];
 	const offeredTools: string[][] = [];
+	/** Each request body the model received (Anthropic). */
+	const bodies: string[] = [];
 	let modelCalls = 0;
 	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(
@@ -453,6 +455,7 @@ async function scenario(input: {
 			// The model's details (its context window): not a step.
 			if (url.pathname.startsWith("/v1/models/"))
 				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
+			bodies.push(raw);
 			offeredTools.push(
 				((JSON.parse(raw || "{}").tools ?? []) as { name: string }[]).map(
 					(tool) => tool.name,
@@ -603,6 +606,7 @@ async function scenario(input: {
 		requests,
 		modelKeys,
 		offeredTools,
+		bodies,
 		modelCalls: () => modelCalls,
 		client,
 		fetchAll,
@@ -728,6 +732,120 @@ describe("a local chat's turn on this computer", () => {
 		expect(dbCalls.stacks).toEqual([]);
 		expect(s.requests[0]).toBe("device/claim");
 	}, 60_000);
+
+	describe("the chat's branch (decided once, told to the agent, never silently changed)", () => {
+		const BRANCH = `ytimesy/local-${FAKE_TURN.session_id.slice(0, 8)}`;
+		const lineOf = (branch: string) =>
+			`Git: this chat's branch is \`${branch}\`. Commit on it; do not rename it or switch to another branch.`;
+		const count = (body: string, text: string) =>
+			body.split(JSON.stringify(text).slice(1, -1)).length - 1;
+		/** The chat's next message, as the server queues it after a finished turn. */
+		const queueTurn = (
+			s: Awaited<ReturnType<typeof scenario>>,
+			id: string,
+			text: string,
+		) =>
+			s.edge.deviceQueue.push({
+				...s.edge.row,
+				id,
+				state: "queued",
+				executor: "device",
+				device_id: FAKE_DEVICE,
+				connection_id: null,
+				connection_revision: localRevision("anthropic"),
+				model_id: MODEL,
+				messages: [
+					{ role: "user", content: "add a file" },
+					{ role: "assistant", content: "Done." },
+					{ role: "user", content: text },
+				],
+				items_from: `m-${id.slice(0, 4)}`,
+				items: [
+					{ kind: "userMessage", id: `m-${id.slice(0, 4)}`, text },
+				] as never,
+			});
+
+		it("tells the agent its branch, follows its own `git branch -m` in the commit, and tells it once what a user switch changed", async () => {
+			const s = await scenario({
+				localStore: true,
+				model: [
+					{
+						tool: "bash",
+						input: {
+							command: "git branch -m feature/renamed && echo x > x.txt",
+						},
+					},
+					{ text: "Renamed and added x.txt." },
+					{ text: "Second turn." },
+					{ text: "Third turn." },
+				],
+			});
+			expect(await s.run()).toBe("completed");
+			// Turn 1: the agent was told the name exactly, once, in every request.
+			for (const body of s.bodies) expect(count(body, lineOf(BRANCH))).toBe(1);
+			expect(s.bodies.join("")).not.toContain("changed from");
+			// The commit landed on the branch the agent renamed to; nothing on the old name.
+			expect(git(repo, "log", "-1", "--format=%s", "feature/renamed")).toBe(
+				"Add a file",
+			);
+			expect(git(repo, "branch", "--list", BRANCH)).toBe("");
+			const store = s.store as ChatStore;
+			expect(store.chatInfo(FAKE_TURN.session_id)?.meta?.recordedBranch).toBe(
+				"feature/renamed",
+			);
+			// Between turns the user moves the worktree to another branch.
+			git(worktree(), "switch", "--quiet", "-c", "user/switched");
+			queueTurn(s, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "carry on");
+			const before = s.bodies.length;
+			expect(await s.run()).toBe("completed");
+			const second = s.bodies.slice(before);
+			const change =
+				"Git: this chat's branch changed from `feature/renamed` to `user/switched`; `user/switched` is the chat's branch now. Commit on it.";
+			expect(count(second[0] ?? "", lineOf("user/switched"))).toBe(1);
+			expect(count(second[0] ?? "", change)).toBe(1);
+			expect(second.join("")).not.toContain(lineOf(BRANCH));
+			expect(store.chatInfo(FAKE_TURN.session_id)?.meta?.recordedBranch).toBe(
+				"user/switched",
+			);
+			// Third turn: nothing changed, so no change note.
+			queueTurn(s, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "and again");
+			const mark = s.bodies.length;
+			expect(await s.run()).toBe("completed");
+			const third = s.bodies.slice(mark).join("");
+			expect(third).toContain(lineOf("user/switched"));
+			expect(third).not.toContain("changed from");
+			expect(s.warnings).toEqual([]);
+		}, 90_000);
+
+		it("picks a free name before the turn when a stale branch has the usual one, and commits there", async () => {
+			git(repo, "branch", BRANCH);
+			const s = await scenario({
+				localStore: true,
+				model: [
+					{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+					{ text: "Added hello.txt." },
+				],
+			});
+			expect(await s.run()).toBe("completed");
+			const free = `${BRANCH}-2`;
+			expect(git(worktree(), "branch", "--show-current")).toBe(free);
+			for (const body of s.bodies) {
+				expect(count(body, lineOf(free))).toBe(1);
+				expect(body).toContain(
+					`another branch already had this chat's usual name, so its branch is \`${free}\`.`,
+				);
+			}
+			expect(git(repo, "log", "-1", "--format=%s", free)).toBe("Add a file");
+			// The stale branch is exactly where it was.
+			expect(git(repo, "rev-parse", BRANCH)).toBe(
+				git(repo, "rev-parse", "main"),
+			);
+			expect(
+				(s.store as ChatStore).chatInfo(FAKE_TURN.session_id)?.meta
+					?.recordedBranch,
+			).toBe(free);
+		}, 60_000);
+	});
 
 	it("drives the desktop app's built-in browser from a local chat's tools, for that chat and turn only", async () => {
 		const asked: { chat: string; turn: string; call: unknown }[] = [];
