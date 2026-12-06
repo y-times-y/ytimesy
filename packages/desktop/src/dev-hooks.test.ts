@@ -140,6 +140,21 @@ it("a fake update downloads on the first check and records how it was installed"
 	});
 });
 
+it("a fake update can pretend a local chat is running while a file exists", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-update-"));
+	const busyFile = path.join(dir, "busy");
+	const fake = devFakeUpdate({
+		packaged: false,
+		env: {
+			YTIMESY_DEV_UPDATE_READY: "9.9.9",
+			YTIMESY_DEV_UPDATE_BUSY_FILE: busyFile,
+		},
+	});
+	expect(fake?.busy()).toBe(false);
+	fs.writeFileSync(busyFile, "");
+	expect(fake?.busy()).toBe(true);
+});
+
 it("reads the CLI registry from this computer only, and never in an installed app", () => {
 	const env = { YTIMESY_DEV_CLI_REGISTRY: "http://127.0.0.1:4555/" };
 	expect(devCliRegistry({ packaged: true, env })).toBeUndefined();
