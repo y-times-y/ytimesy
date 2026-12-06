@@ -1,6 +1,7 @@
 import type { AgentProviderId } from "./agent-provider";
 import { startsTurn } from "./child-task-activity";
 import { isSetupChatTitle } from "./environment-setup";
+import { parseLocalRouteId } from "./local-route";
 import { pushApprovalOutcome } from "./push-approval";
 import {
 	isTurnRunning,
@@ -45,6 +46,8 @@ export type SidebarChat = {
 	/** The computer the chat runs on (a computer chat or a computer's Y²), and its name. */
 	readonly deviceId?: string | null;
 	readonly computerName?: string | null;
+	/** Where the server says the chat runs; absent on a row this computer made. */
+	readonly executionPlace?: "cloud" | "device" | null;
 	/** The thread's number in its project: with the project's name, its readable name (src/domain/thread-label.ts). */
 	readonly threadNumber?: number | null;
 };
@@ -699,4 +702,19 @@ export function projectColor(projectId: string): string {
 	let hash = 0;
 	for (const char of projectId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
 	return PROJECT_COLORS[hash % PROJECT_COLORS.length] as string;
+}
+
+/**
+ * Whether a listed chat runs on a computer. The server's word wins (a chat
+ * moved to the cloud keeps the computer model it last used until its next
+ * message); without it the chat's computer or its computer model says so.
+ */
+export function chatRunsOnComputer(
+	chat: Pick<SidebarChat, "executionPlace" | "deviceId" | "listedModelId">,
+): boolean {
+	if (chat.executionPlace) return chat.executionPlace === "device";
+	return Boolean(
+		chat.deviceId ||
+			(chat.listedModelId && parseLocalRouteId(chat.listedModelId)),
+	);
 }

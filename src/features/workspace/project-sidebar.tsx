@@ -38,7 +38,6 @@ import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
-import { parseLocalRouteId } from "#/domain/local-route";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
@@ -52,6 +51,7 @@ import {
 import {
 	CHAT_SEEN_SINCE_STORAGE_KEY,
 	CHAT_SEEN_STORAGE_KEY,
+	chatRunsOnComputer,
 	compactRelativeAge,
 	newChatIsActive,
 	type ProjectChats,
@@ -507,10 +507,7 @@ export function ProjectSidebar({
 		});
 		const age = compactRelativeAge(activityAt ?? chat.updatedAt, nowMs);
 		// Where this Super agent runs: a computer's has a local model there.
-		const onComputer = Boolean(
-			chat.deviceId ||
-				(chat.listedModelId && parseLocalRouteId(chat.listedModelId)),
-		);
+		const onComputer = chatRunsOnComputer(chat);
 		return (
 			<li
 				key={chat.id}
@@ -908,8 +905,7 @@ export function ProjectSidebar({
 											<span className="sr-only">{chat.listedModelId}</span>
 										</span>
 									) : null}
-									{chat.listedModelId &&
-									parseLocalRouteId(chat.listedModelId) ? (
+									{chatRunsOnComputer(chat) ? (
 										// A chat on a computer: its work is there, not in a cloud workspace.
 										<span
 											className="sidebar-chat-meta-icon"

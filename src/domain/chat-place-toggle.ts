@@ -63,6 +63,20 @@ export function importedChatPlacement(
 	};
 }
 
+/**
+ * Where an imported chat's first message goes: this computer, in the folder of
+ * its session. Null for any other chat (it is sent as it is). The message
+ * makes the chat's record on the server (content stays here), so from then on
+ * it is a regular chat on this computer.
+ */
+export function importedSendPlace(
+	placement: ChatPlacementRead,
+): { readonly deviceId: string; readonly folder: string } | null {
+	if (placement.place !== "device" || !placement.imported) return null;
+	if (!placement.deviceId || !placement.folder) return null;
+	return { deviceId: placement.deviceId, folder: placement.folder };
+}
+
 /** An imported chat's folder is not one this computer lets chats work in yet. */
 export function importedFolderNeeded(
 	folder: string | null | undefined,

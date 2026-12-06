@@ -45,6 +45,10 @@ import {
 import { parseSteering } from "#/domain/agent-steering";
 import { recordedContextUsage } from "#/domain/api-progress";
 import {
+	importedFolderNeeded,
+	importedSendPlace,
+} from "#/domain/chat-place-toggle";
+import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
 } from "#/domain/child-task-activity";
@@ -80,7 +84,6 @@ import {
 	composerModelIdForCatalog,
 	listedModelDisplayName,
 } from "#/domain/listed-model";
-import { importedFolderNeeded } from "#/domain/chat-place-toggle";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -160,7 +163,6 @@ import {
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
 import { AddFolderToContinue } from "#/features/local-devices/add-folder-to-continue";
-import { useAllowedFolders } from "#/features/local-import/use-session-scan";
 import {
 	ChatPlace,
 	chatPlacementKey,
@@ -176,6 +178,8 @@ import {
 	WHERE_CLOUD,
 	WhereItRuns,
 } from "#/features/local-devices/where-it-runs";
+import { useAllowedFolders } from "#/features/local-import/use-session-scan";
+import { useEnsureFolderProject } from "#/features/projects/open-folder";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
@@ -413,6 +417,8 @@ export function SessionLauncher({
 				readonly folder: string;
 				/** A prepared coding agent session this chat continues (once). */
 				readonly importId?: string;
+				/** A bulk-imported chat's first message: the folder's project it becomes part of. */
+				readonly importedChat?: { readonly projectId: string };
 			};
 		},
 	) => Promise<ComposerSendResult> | undefined;
@@ -553,6 +559,7 @@ export function SessionLauncher({
 	// Local chats (docs/local-execution.md): this computer's models, offered
 	// beside the cloud's to a new chat and alone to a chat that runs here.
 	const localChats = useLocalChats();
+	const ensureFolderProject = useEnsureFolderProject();
 	const [modelId, setModelId] = useState(session.listedModelId);
 	// The app opens a chat before its first message: "new" is no message yet.
 	const newChat =
@@ -1742,6 +1749,11 @@ export function SessionLauncher({
 			return;
 		}
 		const importId = continuing && localPlace ? continuing.importId : undefined;
+		// A bulk-imported chat's first message makes its record on the server
+		// (under the folder's project) and runs here, in the folder.
+		const importedPlace = placement.data
+			? importedSendPlace(placement.data)
+			: null;
 		// The prepared session is used once, by this send.
 		if (importId) setContinuing(null);
 		// The server places the chat on the computer with this send: the
@@ -1753,11 +1765,27 @@ export function SessionLauncher({
 				deviceId: localPlace.deviceId,
 				folder: localPlace.folder,
 			});
-		const send = (encoded: readonly IncomingAttachment[]) =>
-			onSend(text, modelId, {
+		const send = async (encoded: readonly IncomingAttachment[]) => {
+			let importedChat: { projectId: string } | undefined;
+			if (importedPlace) {
+				try {
+					importedChat = {
+						projectId: await ensureFolderProject(importedPlace.folder),
+					};
+				} catch {
+					unsend(true);
+					setAttachmentError(
+						"Could not add this folder as a project. Try again.",
+					);
+					return;
+				}
+			}
+			return onSend(text, modelId, {
 				...(localPlace
 					? { localPlace: { ...localPlace, ...(importId ? { importId } : {}) } }
-					: {}),
+					: importedPlace && importedChat
+						? { localPlace: { ...importedPlace, importedChat } }
+						: {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
 				alternateContext:
@@ -1769,6 +1797,7 @@ export function SessionLauncher({
 			})?.then((result) => {
 				if (result !== "sent") unsend(result === "unsent");
 			});
+		};
 		clearSavedDraft();
 		setDraft("");
 		if (!files.length) {

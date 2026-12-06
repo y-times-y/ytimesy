@@ -73,3 +73,26 @@ export function folderForProject(
 	const named = allowed.filter((folder) => folderProjectName(folder) === name);
 	return named.length === 1 ? (named[0] ?? null) : null;
 }
+
+/**
+ * The project of a folder, made once: the one this computer saved for it when
+ * the server still lists it (`exists` null: the list is not at hand, so the
+ * saved one is trusted), else a new folder project named after the folder.
+ * Returns the map to save. The same step "Open a folder" and an imported
+ * chat's first message take.
+ */
+export async function ensureFolderProject(input: {
+	readonly folder: string;
+	readonly map: FolderProjects;
+	readonly exists: ((projectId: string) => boolean) | null;
+	readonly create: (name: string) => Promise<{ readonly id: string }>;
+}): Promise<{ projectId: string; map: FolderProjects }> {
+	const saved = projectForFolder(input.map, input.folder);
+	if (saved && (input.exists === null || input.exists(saved)))
+		return { projectId: saved, map: input.map };
+	const made = await input.create(folderProjectName(input.folder));
+	return {
+		projectId: made.id,
+		map: withFolderProject(input.map, input.folder, made.id),
+	};
+}

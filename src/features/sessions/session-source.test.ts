@@ -221,6 +221,31 @@ describe("a send from the desktop on this computer", () => {
 	});
 });
 
+describe("an imported chat's first message", () => {
+	it("opens the chat on this computer with its folder project and is never sent the server's way, even when the app declines", async () => {
+		const sent: unknown[] = [];
+		wiredBridge(async (input) => {
+			sent.push(input);
+			return { started: false, reason: "off" };
+		});
+		const { sendOnThisComputerOrServer } = await import("./session-source");
+		const viaServer = vi.fn(async () => "server");
+		await expect(
+			sendOnThisComputerOrServer({
+				...SEND,
+				newChat: { projectId: "p-folder", folder: "/f" },
+				continuesImported: true,
+				viaServer,
+			}),
+		).rejects.toThrow(/could not be continued on this computer/);
+		expect(viaServer).not.toHaveBeenCalled();
+		expect(sent[0]).toMatchObject({
+			chatId: CHAT,
+			newChat: { projectId: "p-folder", folder: "/f" },
+		});
+	});
+});
+
 describe("a browser that is given a chat on a computer already open", () => {
 	// The server renders the open chat and nothing reads it again: its view is
 	// the content-free one, so the page has to ask for the computer's copy itself.
@@ -234,5 +259,16 @@ describe("a browser that is given a chat on a computer already open", () => {
 		);
 		bridge.current = {};
 		expect(source.needsLiveRead(onComputer)).toBe(false);
+	});
+
+	it("the desktop never reads a chat live, not even in the moment before the app says its store is open (a reload loaded the thread blank because the page asked the server then)", async () => {
+		const source = await import("./session-source");
+		bridge.current = { state: () => new Promise(() => undefined) };
+		expect(
+			source.needsLiveRead({
+				agentSessionId: CHAT,
+				contentHome: "device",
+			} as never),
+		).toBe(false);
 	});
 });

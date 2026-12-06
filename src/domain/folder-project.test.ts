@@ -1,5 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
+	ensureFolderProject,
 	folderForProject,
 	folderProjectName,
 	parseFolderProjects,
@@ -36,4 +37,34 @@ it("reads damaged storage as empty", () => {
 	expect(parseFolderProjects("not json")).toEqual({});
 	expect(parseFolderProjects('{"/a":"p","/b":3}')).toEqual({ "/a": "p" });
 	expect(parseFolderProjects(null)).toEqual({});
+});
+
+it("an imported chat's folder becomes its project: found by the saved map, else made once and saved", async () => {
+	const create = vi.fn(async (_name: string) => ({ id: "p-new" }));
+	const known = await ensureFolderProject({
+		folder: "/a/shop",
+		map: { "/a/shop": "p1" },
+		exists: (id) => id === "p1",
+		create,
+	});
+	expect(known).toEqual({ projectId: "p1", map: { "/a/shop": "p1" } });
+	expect(create).not.toHaveBeenCalled();
+	// A saved project the server no longer lists is made again.
+	const gone = await ensureFolderProject({
+		folder: "/a/shop",
+		map: { "/a/shop": "p-deleted" },
+		exists: () => false,
+		create,
+	});
+	expect(gone).toEqual({ projectId: "p-new", map: { "/a/shop": "p-new" } });
+	expect(create).toHaveBeenCalledWith("shop");
+	// Without the project list to check against, the saved one is trusted.
+	const trusted = await ensureFolderProject({
+		folder: "/a/shop",
+		map: { "/a/shop": "p1" },
+		exists: null,
+		create,
+	});
+	expect(trusted.projectId).toBe("p1");
+	expect(create).toHaveBeenCalledTimes(1);
 });

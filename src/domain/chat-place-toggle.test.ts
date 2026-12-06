@@ -3,6 +3,7 @@ import {
 	chatPlaceToggleView,
 	importedChatPlacement,
 	importedFolderNeeded,
+	importedSendPlace,
 } from "./chat-place-toggle";
 import type { ListedComputer } from "./local-capabilities";
 
@@ -174,11 +175,7 @@ describe("chatPlaceToggleView", () => {
 		const placed = { place: "device" as const, deviceId: "x", folder: "/f" };
 		expect(importedChatPlacement(placed, imported, "dev-a")).toBe(placed);
 		expect(
-			importedChatPlacement(
-				{ place: "cloud" },
-				{ folder: "/p" },
-				"dev-a",
-			),
+			importedChatPlacement({ place: "cloud" }, { folder: "/p" }, "dev-a"),
 		).toEqual({ place: "cloud" });
 		expect(
 			importedChatPlacement({ place: "cloud" }, undefined, "dev-a"),
@@ -206,5 +203,32 @@ describe("chatPlaceToggleView", () => {
 		expect(view.cloud.disabled).toBe(
 			"Open ytimesy on Mac a to move this chat to the cloud.",
 		);
+	});
+
+	it("an imported chat's first message goes out placed on this computer in its folder; any other chat is sent as it is", () => {
+		expect(
+			importedSendPlace({
+				place: "device",
+				deviceId: "dev-a",
+				folder: "/p/demo",
+				imported: true,
+			}),
+		).toEqual({ deviceId: "dev-a", folder: "/p/demo" });
+		expect(
+			importedSendPlace({
+				place: "device",
+				deviceId: "dev-a",
+				folder: "/p/demo",
+			}),
+		).toBeNull();
+		expect(importedSendPlace({ place: "cloud" })).toBeNull();
+		expect(
+			importedSendPlace({
+				place: "device",
+				deviceId: null,
+				folder: "/p",
+				imported: true,
+			}),
+		).toBeNull();
 	});
 });

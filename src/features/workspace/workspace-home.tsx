@@ -90,6 +90,7 @@ import {
 	withLocalChatTitles,
 } from "#/domain/local-chat-reads";
 import { withWorktreeChanges } from "#/domain/local-file-edit";
+import { useLocalFirstActive } from "#/domain/local-first-active";
 import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
@@ -463,6 +464,8 @@ type PendingSend = {
 		readonly folder: string;
 		/** A prepared coding agent session this chat continues (once, on this computer only). */
 		readonly importId?: string;
+		/** A bulk-imported chat's first message: the folder's project the chat joins. */
+		readonly importedChat?: { readonly projectId: string };
 	};
 	/** Sent in the chat project setup opened: it becomes a setup chat. */
 	readonly environmentSetup?: boolean;
@@ -2342,8 +2345,12 @@ export function WorkspaceHome({
 	refetchOpenSession.current = () => void sessionRead.refetch();
 	// The chat the server rendered open is empty there when this computer holds
 	// it (its content stays here): read it from the app's own store now.
+	// The app says its store is open a moment after the page starts: the first
+	// read of the open chat went to the server (empty for such a chat), so it is
+	// read again once the store answers.
+	const localStoreOpen = useLocalFirstActive();
 	useEffect(() => {
-		if (!openAtLoad) return;
+		if (!openAtLoad || !localStoreOpen) return;
 		let live = true;
 		void readLocalChatEntries().then((entries) => {
 			if (live && localChatHeldWhole(entries, openAtLoad.id))
@@ -2352,8 +2359,8 @@ export function WorkspaceHome({
 		return () => {
 			live = false;
 		};
-		// biome-ignore lint/correctness/useExhaustiveDependencies: once, for the chat the page loaded open.
-	}, []);
+		// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
+	}, [localStoreOpen]);
 	useEffect(() => {
 		if (sessionRead.isFetched) setFirstChatRead(true);
 	}, [sessionRead.isFetched]);
@@ -3890,9 +3897,12 @@ export function WorkspaceHome({
 					};
 				});
 			}
-			if (scope.projectId && chatId) {
+			// An imported chat's first message joins its folder's project.
+			const sendProjectId =
+				pending.localPlace?.importedChat?.projectId ?? scope.projectId;
+			if (sendProjectId && chatId) {
 				queryClient.setQueryData(
-					["agent-sessions", scope.projectId],
+					["agent-sessions", sendProjectId],
 					(current: readonly SidebarChat[] | undefined) =>
 						pending.heldForSetup
 							? withChatHeldForSetup(current ?? [], chatId, pending.text)
@@ -3914,13 +3924,16 @@ export function WorkspaceHome({
 				variant: pending.variant,
 				attachments: pending.attachments,
 				serverOnly: serverOnlySendReason(pending),
-				...(pending.localPlace && scope.projectId
+				...(pending.localPlace && sendProjectId
 					? {
 							newChat: {
-								projectId: scope.projectId,
+								projectId: sendProjectId,
 								folder: pending.localPlace.folder,
 							},
 						}
+					: {}),
+				...(pending.localPlace?.importedChat
+					? { continuesImported: true }
 					: {}),
 				...(pending.localPlace?.importId
 					? { importId: pending.localPlace.importId }

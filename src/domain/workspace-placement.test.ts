@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+	ec2Blocker,
 	ec2DailySpendUsd,
 	type PlacementInput,
 	placeWorkspace,
 	WORKSPACE_OVERFLOW,
-	ec2Blocker,
 } from "./workspace-placement";
 
 const ec2Ready = {

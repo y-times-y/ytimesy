@@ -179,6 +179,20 @@ export type ImportedFolderGroup = {
 	readonly latestAt: number;
 };
 
+/**
+ * A bulk-imported chat that has not been continued: it lives only here. One
+ * the server lists under a project has its own record (its first message
+ * made it), so it is a regular chat in that project.
+ */
+function isUnadoptedImport<
+	T extends {
+		readonly imported?: unknown;
+		readonly projectId?: string | undefined;
+	},
+>(entry: T): entry is T & { readonly imported: NonNullable<T["imported"]> } {
+	return Boolean(entry.imported) && !entry.projectId;
+}
+
 /** Chats the bulk import made, as the sidebar's own groups: by folder, newest activity first. */
 export function importedChatGroups(
 	entries: readonly LocalChatListEntry[],
@@ -186,7 +200,7 @@ export function importedChatGroups(
 ): ImportedFolderGroup[] {
 	const groups = new Map<string, ImportedChatRow[]>();
 	for (const entry of entries) {
-		if (!entry.imported || !entry.folder) continue;
+		if (!isUnadoptedImport(entry) || !entry.folder) continue;
 		const list = groups.get(entry.folder) ?? [];
 		list.push({
 			id: entry.id,
@@ -214,10 +228,13 @@ export function importedChatGroups(
 }
 
 /** Imported chats never count as recent activity: lists of real chats leave them out. */
-export function withoutImported<T extends { readonly imported?: unknown }>(
-	entries: readonly T[],
-): T[] {
-	return entries.filter((entry) => !entry.imported);
+export function withoutImported<
+	T extends {
+		readonly imported?: unknown;
+		readonly projectId?: string | undefined;
+	},
+>(entries: readonly T[]): T[] {
+	return entries.filter((entry) => !isUnadoptedImport(entry));
 }
 
 /**

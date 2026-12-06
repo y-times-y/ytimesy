@@ -5,14 +5,13 @@ import { FolderOpen } from "lucide-react";
 import { toast } from "sonner";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import {
+	ensureFolderProject,
 	FOLDER_PROJECTS_KEY,
-	folderProjectName,
-	projectForFolder,
 	readFolderProjects,
-	withFolderProject,
 } from "#/domain/folder-project";
 import type { Project } from "#/domain/projects";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
+import { requestJson } from "./api";
 import { addFolderProjectFn } from "./folder-project.fn";
 
 function saveFolderProjects(map: Readonly<Record<string, string>>) {
@@ -21,6 +20,35 @@ function saveFolderProjects(map: Readonly<Record<string, string>>) {
 	} catch {
 		// Without storage the folder is found again by its name.
 	}
+}
+
+/**
+ * The project of a folder this computer already allows, made when there is
+ * none yet (the folder flow without the dialog): an imported chat's first
+ * message takes it so the chat has a real project. Resolves to the project id.
+ */
+export function useEnsureFolderProject() {
+	const addFolderProject = useServerFn(addFolderProjectFn);
+	const queryClient = useQueryClient();
+	return async (folder: string): Promise<string> => {
+		const list = queryClient.getQueryData<readonly Project[]>(["projects"]);
+		const { projectId, map } = await ensureFolderProject({
+			folder,
+			map: readFolderProjects(),
+			exists: list ? (id) => list.some((project) => project.id === id) : null,
+			create: (name) =>
+				addFolderProject({ data: { name } }) as Promise<Project>,
+		});
+		saveFolderProjects(map);
+		// A chat needs the project's workspace record. Selecting a project makes it
+		// (workspace-status.tsx); an imported chat's folder project is not selected.
+		const workspace = await requestJson<unknown | null>(
+			`/api/workspaces?projectId=${projectId}`,
+		);
+		if (!workspace) await requestJson("/api/workspaces", { projectId });
+		await refreshAfterProjectAdded(queryClient);
+		return projectId;
+	};
 }
 
 /**
@@ -41,22 +69,25 @@ export function useOpenFolder(
 			const picked = await local.addFolder().catch(() => null);
 			if (picked?.access) toast.error(picked.access.message);
 			if (!picked?.folder) return null;
-			const map = readFolderProjects();
-			const known = projectForFolder(map, picked.folder);
 			// The page may not hold the list (the add-project page): the cache has it.
 			const list =
 				projects.length > 0
 					? projects
 					: (queryClient.getQueryData<readonly Project[]>(["projects"]) ?? []);
-			const existing = known
-				? list.find((project) => project.id === known)
-				: undefined;
-			if (existing) return existing;
-			const project = (await addFolderProject({
-				data: { name: folderProjectName(picked.folder) },
-			})) as Project;
-			saveFolderProjects(withFolderProject(map, picked.folder, project.id));
-			return project;
+			let created: Project | undefined;
+			const { projectId, map } = await ensureFolderProject({
+				folder: picked.folder,
+				map: readFolderProjects(),
+				exists: (id) => list.some((project) => project.id === id),
+				create: async (name) => {
+					created = (await addFolderProject({ data: { name } })) as Project;
+					return created;
+				},
+			});
+			if (created) saveFolderProjects(map);
+			return (
+				created ?? list.find((project) => project.id === projectId) ?? null
+			);
 		},
 		onSuccess: async (project) => {
 			if (!project) return;

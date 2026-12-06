@@ -150,6 +150,8 @@ export function chatsFromAgentSessions(
 		/** The computer the chat runs on, and its name (computer chats and computer Y²s). */
 		readonly deviceId?: string | null;
 		readonly computerName?: string | null;
+		/** Where the server says the chat runs. */
+		readonly executionPlace?: "cloud" | "device" | null;
 	}[],
 ) {
 	return sessions
@@ -168,6 +170,9 @@ export function chatsFromAgentSessions(
 			...(session.chatRole ? { chatRole: session.chatRole } : {}),
 			...(session.deviceId ? { deviceId: session.deviceId } : {}),
 			...(session.computerName ? { computerName: session.computerName } : {}),
+			...(session.executionPlace
+				? { executionPlace: session.executionPlace }
+				: {}),
 			...(session.workingSince ? { workingSince: session.workingSince } : {}),
 			...(session.unused ? { unused: true as const } : {}),
 			...(session.waitsForSetup ? { waitsForSetup: true as const } : {}),

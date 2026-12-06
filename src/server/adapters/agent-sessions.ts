@@ -1,4 +1,3 @@
-import { requestMemo } from "./request-memo";
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type {
@@ -40,14 +39,15 @@ import { hubTopic } from "#/domain/user-hub";
 import { captureServerAnalytics } from "./analytics";
 import { NOT_CANARY_CHAT } from "./canary-chat";
 import { database } from "./database";
+import { recordPageRead } from "./database-byte-accounting";
+import { noteSessionsChanged } from "./list-change-notes";
 import {
 	assertChatReadableNow,
 	CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL,
 	hidesOfflineComputers,
 } from "./local-chat-visibility";
-import { recordPageRead } from "./database-byte-accounting";
-import { noteSessionsChanged } from "./list-change-notes";
 import { heldForSetupSql } from "./queued-user-messages";
+import { requestMemo } from "./request-memo";
 import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
 import {
 	boundedPageStartSql,
@@ -374,7 +374,7 @@ export async function listSidebarAgentSessions(
 	// turn_status; supabase/migrations/20261026110000_agent_session_waiting_on.sql).
 	const result = await database().query(
 		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,
-		  s.chat_role,s.device_id::text as device_id,
+		  s.chat_role,s.device_id::text as device_id,s.execution_place,
 		  (select d.name from local_device d where d.id=s.device_id) as computer_name,
 		  -- Opened but never used (as reusableEmptyChat): the sidebar lists it only while open.
 		  case when s.title='New session' and s.turn_status <> 'running' then
@@ -416,6 +416,7 @@ export async function listSidebarAgentSessions(
 			chat_role,
 			device_id,
 			computer_name,
+			execution_place,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
@@ -426,6 +427,7 @@ export async function listSidebarAgentSessions(
 			chat_role?: string | null;
 			device_id?: string | null;
 			computer_name?: string | null;
+			execution_place?: "cloud" | "device" | null;
 		}) => ({
 			...withoutItems(toSession(row)),
 			waitingOn: waiting_on,
@@ -434,6 +436,7 @@ export async function listSidebarAgentSessions(
 			...(chat_role === "y2" ? { chatRole: "y2" as const } : {}),
 			...(device_id ? { deviceId: device_id } : {}),
 			...(computer_name ? { computerName: computer_name } : {}),
+			...(execution_place ? { executionPlace: execution_place } : {}),
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
 			...(starting ? { starting: true as const } : {}),

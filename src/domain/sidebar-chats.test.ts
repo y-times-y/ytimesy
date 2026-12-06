@@ -3,6 +3,7 @@ import { SessionItemId } from "./ids";
 import {
 	backgroundTurnPollChatIds,
 	chatOpenedWithProject,
+	chatRunsOnComputer,
 	chatsToReadAhead,
 	chatsWithPinnedFirst,
 	composerBusyForOpenChat,
@@ -726,5 +727,23 @@ describe("a thread that has not run yet is Working, never Recently finished", ()
 				waitingOn: "question",
 			}),
 		).toBe("needs-you");
+	});
+});
+
+describe("where a listed chat runs", () => {
+	const local = "local/codex/gpt-6-luna";
+	it("a chat the server places on a computer runs there, and one it places in the cloud does not, whatever model it last used (a chat just moved to the cloud still lists its computer model)", () => {
+		expect(chatRunsOnComputer({ executionPlace: "device" })).toBe(true);
+		expect(
+			chatRunsOnComputer({
+				executionPlace: "cloud",
+				listedModelId: local,
+			}),
+		).toBe(false);
+	});
+	it("without the server's word (a row this computer made) its computer or its computer model says it", () => {
+		expect(chatRunsOnComputer({ deviceId: "d" })).toBe(true);
+		expect(chatRunsOnComputer({ listedModelId: local })).toBe(true);
+		expect(chatRunsOnComputer({ listedModelId: "gpt-6.1-sol" })).toBe(false);
 	});
 });

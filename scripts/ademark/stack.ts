@@ -275,6 +275,21 @@ const edgeDelay = () => {
 // registration (device/start) and its status is logged to <out>/edge-log.jsonl.
 const downFile = join(out, "edge-down");
 const edgeLog = join(out, "edge-log.jsonl");
+/** Why a registration was refused (the code and its short message); a granted one logs nothing of its answer (it carries a grant). */
+async function refusalOf(answer: Response) {
+	try {
+		const body = (await answer.clone().json()) as {
+			ok?: boolean;
+			code?: string;
+			message?: string;
+		};
+		return body.ok === false
+			? { refusal: { code: body.code, message: body.message } }
+			: {};
+	} catch {
+		return {};
+	}
+}
 writeFileSync(edgeLog, "");
 const edgeServer = createHttpServer(async (request, response) => {
 	const arrivedAt = Date.now();
@@ -348,7 +363,7 @@ const edgeServer = createHttpServer(async (request, response) => {
 		if ((request.url ?? "").includes("/device/start"))
 			appendFileSync(
 				edgeLog,
-				`${JSON.stringify({ at: Date.now(), path: "device/start", status: answer.status })}\n`,
+				`${JSON.stringify({ at: Date.now(), path: "device/start", status: answer.status, ...(await refusalOf(answer)) })}\n`,
 			);
 		const gzip = answer.headers.get("content-encoding") === "gzip";
 		const body = Buffer.from(await answer.arrayBuffer());

@@ -377,3 +377,17 @@ describe("replacement machine slugs", () => {
 		).toBeNull();
 	});
 });
+
+describe("the place a listed chat runs", () => {
+	it("is passed on, so a moved chat stops reading as a computer chat", () => {
+		const [chat] = chatsFromAgentSessions([
+			{
+				id: "c",
+				title: "t",
+				turnStatus: "idle",
+				executionPlace: "cloud",
+			} as never,
+		]);
+		expect(chat).toMatchObject({ executionPlace: "cloud" });
+	});
+});

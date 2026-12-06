@@ -213,6 +213,11 @@ describe("imported chats in the sidebar", () => {
 			),
 		).toEqual([]);
 	});
+	it("a chat that has its own record on the server is a regular chat: it leaves the imported group and counts as recent", () => {
+		const adopted = chat("a", "/w/x", 1, { projectId: "p-folder" });
+		expect(importedChatGroups([adopted], ["/w/x"])).toEqual([]);
+		expect(withoutImported([adopted]).map((c) => c.id)).toEqual(["a"]);
+	});
 	it("keeps imported chats out of lists of real recent chats", () => {
 		expect(
 			withoutImported([
