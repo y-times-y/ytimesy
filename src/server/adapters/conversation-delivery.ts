@@ -38,8 +38,9 @@ const UPDATE_COLUMNS = `s.user_id,s.id session_id,s.items_rev::text items_rev,pa
 	 case when delta_base.rev is not null then ${latestPageRowsSinceSql("delta_base.rev")} end as changed,
 	 case when delta_base.rev is not null then ${ITEM_COUNT_SQL} end as item_count,
 	 ${LATEST_PAGE_HAS_OLDER_SQL} as has_older_items,${LATEST_CONTEXT_USAGE_SQL} as context_usage,s.turn_status,
-	 /* a running turn on a chat with no machine yet is making or placing one */
-	 case when s.turn_status='running' and s.provider_ref is null then 'workspace' end as turn_phase,
+	 /* a running turn on a chat with no machine yet is making or placing one; a flagged (waking) machine, for a few minutes at most */
+	 case when s.turn_status='running' and (s.provider_ref is null
+	   or (s.status='starting' and s.updated_at > now() - interval '3 minutes')) then 'workspace' end as turn_phase,
 	 (select jsonb_agg(${queuedTimelineItemSql} order by q.created_at,q.id) from agent_peer_inbox q
 	  where q.recipient_id=s.id and not q.accepted and q.queued_send is not null) as queued`;
 const updateJoins = (base: string) =>

@@ -1493,6 +1493,34 @@ export async function saveAgentSessionProviderRef(
 	return toSession(result.rows[0]);
 }
 
+/** How long a "waking" flag counts: a flag left by a crashed request expires on its own. */
+export const WAKING_FLAG_MINUTES = 3;
+
+/**
+ * A chat's sleeping machine is waking for the running turn: viewers show
+ * "Preparing your workspace" until it is cleared. Only a chat that already
+ * has a machine (a first turn is covered by its missing provider_ref), and
+ * one small UPDATE that fires the delivery trigger. No-op otherwise.
+ */
+export async function markAgentSessionWaking(sessionId: string) {
+	await database().query(
+		`/* markAgentSessionWaking */ update agent_session set status='starting', updated_at=now(),
+		   turn_status=turn_status /* fires the delivery trigger */
+		 where id=$1 and provider_ref is not null and status='ready'`,
+		[sessionId],
+	);
+}
+
+/** The machine is running (or the wake failed): viewers drop "Preparing your workspace". */
+export async function clearAgentSessionWaking(sessionId: string) {
+	await database().query(
+		`/* clearAgentSessionWaking */ update agent_session set status='ready',
+		   turn_status=turn_status /* fires the delivery trigger */
+		 where id=$1 and provider_ref is not null and status='starting'`,
+		[sessionId],
+	);
+}
+
 /**
  * Names a new EC2 workspace on a chat that has no machine yet (or already
  * names this one: a retried placement). False when another turn bound a

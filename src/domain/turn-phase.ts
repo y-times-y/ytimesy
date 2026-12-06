@@ -2,9 +2,9 @@ import { z } from "zod";
 
 /**
  * What a running turn is waiting on, when the server knows. "workspace": the
- * chat has no machine yet, so the turn is making or placing one. Absent: the
- * server knows nothing more (it never guesses a phase, so a machine that is
- * only waking shows the default line).
+ * chat has no machine yet (the turn is making or placing one), or its machine
+ * was asleep and the turn is waking it (flagged only when the wake takes more
+ * than a moment). Absent: the server knows nothing more (it never guesses).
  */
 export const turnPhaseSchema = z.enum(["workspace"]);
 export type TurnPhase = z.infer<typeof turnPhaseSchema>;
