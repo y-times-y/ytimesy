@@ -123,6 +123,18 @@ Files excluded per OS in the workflow, each failing for a reason found in CI:
 - **Windows** (23 files, 109 tests at the first run): tests that write `#!/bin/sh` fixtures or assume `/tmp` and POSIX paths (`cli-tools/detect|update|latest`, `handoff`, `agent-sessions`, `chat-files*`, `reveal`, `logins`, `store-chats/*`, `shell-path`, `dev-recovery-dialogs`, `src/local-sessions/*`, `src/server/jobs/device-*` and `local-command-environment`). The code under them is not shown to be wrong: the tests are not ported. `detect.test.ts`'s new Windows shim tests are in the excluded file and ran only on macOS and Linux.
 - **Linux runner** (2 files, 4 tests): `src/local-sessions/import-items.test.ts` (Cursor fixtures) and `packages/desktop/src/local/agent-sessions.test.ts` find no Cursor session on GitHub's `ubuntu-latest`; they pass in the Docker check and on macOS. Cause not found.
 
+## Results (2026-12-06)
+
+Run https://github.com/y-times-y/ytimesy/actions/runs/47605774139 (branch `desktop-platforms`), all three jobs green:
+
+| OS | Tests | Smoke, sources | Smoke, packaged app |
+| --- | --- | --- | --- |
+| macOS (universal build) | 724 pass | 26/26 | 20/20 |
+| Linux (ubuntu-latest) | 692 pass (2 files excluded) | 26/26 | 20/20 |
+| Windows (windows-latest) | 454 pass (23 files excluded) | 22 pass, 4 GAP | 16 pass, 4 GAP (the bash tool) |
+
+Also: the Linux arm64 smoke test passed 26/26 in Docker (Node 24, Xvfb, as root with `--no-sandbox`) before CI. The packaged smoke skips the relaunch and the in-process checks that need the main process (the fuses block it); the sources run covers them.
+
 ## What CI proves, and what it cannot
 
 CI (GitHub-hosted `macos-latest`, `windows-latest`, `ubuntu-latest`, free for a
