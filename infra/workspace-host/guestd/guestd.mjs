@@ -19,7 +19,7 @@
 //                     READY 0x85 (JSON)  RESULT 0x86 (JSON, one-shot operations)
 //
 // Operations (REQ.op): exec, pty, connect, tar_in, tar_out, ping, sync,
-// setclock, shutdown. Dependency-free; runs on node 22.
+// setclock, trim, shutdown. Dependency-free; runs on node 22.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -239,6 +239,24 @@ const defaultSync = () =>
 		child.once("error", () => resolve());
 		child.once("close", () => resolve());
 	});
+/**
+ * Gives the guest's reclaimable memory back to its own free list: sync, drop page cache, dentries and inodes, compact.
+ * The host-side balloon then takes what is free (Firecracker v1.10 has no free page reporting, so this is the only
+ * way idle guest memory returns to the host). Each step is best effort: a guest that cannot write one still answers.
+ */
+const defaultTrimMemory = async () => {
+	await defaultSync();
+	for (const [file, value] of [
+		["/proc/sys/vm/drop_caches", "3"],
+		["/proc/sys/vm/compact_memory", "1"],
+	]) {
+		try {
+			fs.writeFileSync(file, value);
+		} catch {
+			// not writable here (a test machine, a restricted guest)
+		}
+	}
+};
 const defaultSetClock = (unixMs) =>
 	new Promise((resolve, reject) => {
 		const child = spawn("date", ["-u", "-s", `@${(unixMs / 1000).toFixed(3)}`], { stdio: "ignore" });
@@ -283,6 +301,7 @@ export function createGuestServer(options = {}) {
 		python: "python3",
 		setClock: defaultSetClock,
 		syncDisks: defaultSync,
+		trimMemory: defaultTrimMemory,
 		powerOff: defaultPowerOff,
 		...options,
 	};
@@ -478,6 +497,19 @@ export function createGuestServer(options = {}) {
 				return oneShot(ctx, async () => {
 					await cfg.syncDisks();
 					return { ok: true };
+				});
+			case "trim":
+				return oneShot(ctx, async () => {
+					await cfg.trimMemory();
+					const text = (() => {
+						try {
+							return fs.readFileSync("/proc/meminfo", "utf8");
+						} catch {
+							return "";
+						}
+					})();
+					const free = Number(/^MemFree:\s+(\d+) kB/m.exec(text)?.[1]);
+					return { ok: true, ...memory(), memFreeMiB: Number.isFinite(free) ? Math.floor(free / 1024) : Math.max(1, Math.floor(os.freemem() / 1048576)) };
 				});
 			case "setclock": {
 				if (!Number.isFinite(req.unixMs) || req.unixMs < 1_000_000_000_000) throw invalid("unixMs must be a time in milliseconds");

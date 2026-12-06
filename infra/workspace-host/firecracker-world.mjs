@@ -98,6 +98,9 @@ export function createWorld({ files = { "/fc/images/base.ext4": 16384 * MIB, "/f
 		guestBroken: false,
 		shutdownLeavesVmRunning: false,
 		procStat: new Map(),
+		/** pid -> the VMM's VmRSS in MiB (default 250), and what an idle guest reports free after a trim. */
+		rssMiB: new Map(),
+		guestFreeMiB: 3000,
 		uptime: 5000,
 		tar: [],
 	};
@@ -201,6 +204,12 @@ export function createWorld({ files = { "/fc/images/base.ext4": 16384 * MIB, "/f
 				log.push(["guest", "setclock"]);
 				return { ok: true };
 			},
+			async trim() {
+				const found = await live();
+				log.push(["guest", "trim"]);
+				await world.duringTrim?.(found);
+				return { ok: true, memTotalMiB: 4096, memAvailableMiB: world.guestFreeMiB, memFreeMiB: world.guestFreeMiB };
+			},
 			async shutdown() {
 				const found = await live();
 				log.push(["guest", "shutdown"]);
@@ -259,12 +268,16 @@ export function createWorld({ files = { "/fc/images/base.ext4": 16384 * MIB, "/f
 
 	world.readProc = async (path) => {
 		if (path === "/proc/uptime") return `${world.uptime}.00 0.00`;
-		const match = /^\/proc\/(\d+)\/(stat|cmdline)$/.exec(path);
+		const match = /^\/proc\/(\d+)\/(stat|cmdline|status)$/.exec(path);
 		if (!match) throw enoent(path);
 		const pid = Number(match[1]);
 		if (match[2] === "cmdline") {
 			if (!world.isAlive(pid)) throw enoent(path);
 			return "firecracker\0--api-sock\0x";
+		}
+		if (match[2] === "status") {
+			if (!world.isAlive(pid)) throw enoent(path);
+			return `Name:\tfirecracker\nVmRSS:\t${(world.rssMiB.get(pid) ?? 250) * 1024} kB\n`;
 		}
 		const stat = world.procStat.get(pid);
 		if (!stat) throw enoent(path);

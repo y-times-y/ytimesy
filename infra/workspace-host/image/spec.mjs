@@ -41,6 +41,8 @@ export const KERNEL_REQUIRED = {
 	CONFIG_VIRTIO_BLK: "root and workspace disks",
 	CONFIG_VIRTIO_NET: "network for installs and git",
 	CONFIG_VIRTIO_BALLOON: "hand idle guest memory back to the host",
+	CONFIG_MEMORY_BALLOON: "the balloon driver core (guest memory returned to the host when a machine idles)",
+	CONFIG_COMPACTION: "/proc/sys/vm/compact_memory, used when an idle guest is trimmed",
 	CONFIG_EXT4_FS: "root filesystem",
 	CONFIG_OVERLAY_FS: "container tooling inside a workspace",
 	CONFIG_TMPFS: "/run, /dev/shm",

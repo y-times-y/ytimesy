@@ -678,13 +678,106 @@ describe("tuning: huge pages and the disk io engine", () => {
 		const world = createWorld();
 		const huge = createFirecrackerBackend(backendOptions(world, { hugePages: "2M", readMeminfo: () => meminfo, defaultMachineMiB: 8192 }));
 		assert.deepEqual(huge.memoryAdmission(), { availableMiB: 40_000, perWorkspaceMiB: 8192 });
-		const plain = createFirecrackerBackend(backendOptions(world, { readMeminfo: () => meminfo }));
-		assert.equal(plain.memoryAdmission, undefined, "without huge pages the host's available memory is used as before");
 	});
 
 	it("says no memory is available when the pool is not there (nothing reserved on this host)", () => {
 		const world = createWorld();
 		const huge = createFirecrackerBackend(backendOptions(world, { hugePages: "2M", readMeminfo: () => "MemAvailable: 9000000 kB\n" }));
 		assert.deepEqual(huge.memoryAdmission(), { availableMiB: 0, perWorkspaceMiB: 8192 });
+	});
+});
+
+describe("memory policy (the 100-user test OOM, 2026-12-06)", () => {
+	const meminfo = (availableMiB, totalMiB = 63_256) => `MemTotal: ${totalMiB * 1024} kB\nMemAvailable: ${availableMiB * 1024} kB\n`;
+
+	it("reads about 45 slots on a 64 GiB host with nothing running, not 82 to 97", () => {
+		const { backend } = setup(undefined, { readMeminfo: () => meminfo(62_000) });
+		const view = backend.memoryAdmission();
+		assert.equal(view.perWorkspaceMiB, 1280);
+		assert.equal(Math.floor(view.availableMiB / view.perWorkspaceMiB), 45);
+	});
+
+	it("counts each running machine at its reservation, a booting one too, and not a stopped one", async () => {
+		const { backend } = setup(undefined, { readMeminfo: () => meminfo(60_000) });
+		const empty = backend.memoryAdmission().availableMiB;
+		await backend.create(spec(ID));
+		await backend.create(spec(ID2));
+		assert.equal(empty - backend.memoryAdmission().availableMiB, 2 * 1280);
+		await backend.stop(ID2);
+		assert.equal(empty - backend.memoryAdmission().availableMiB, 1280);
+	});
+
+	it("takes slots away from a machine that grew past its reservation, as the reaper's pass last read it", async () => {
+		const { world, backend } = setup(undefined, { readMeminfo: () => meminfo(60_000) });
+		await backend.create(spec(ID));
+		const before = backend.memoryAdmission().availableMiB;
+		world.rssMiB.set([...world.vms.values()][0].pid, 5000);
+		await backend.cpuPercentages();
+		assert.equal(before - backend.memoryAdmission().availableMiB, 5000 - 1280);
+	});
+
+	it("admits nothing while the host's real MemAvailable is under 10 GiB, and reports the pressure for the reaper", async () => {
+		const { backend } = setup(undefined, { readMeminfo: () => meminfo(9_000) });
+		const view = backend.memoryAdmission();
+		assert.equal(view.availableMiB, 0);
+		assert.equal(view.pressure, "refuse");
+		assert.equal(view.hostAvailableMiB, 9_000);
+		assert.equal(view.shedBelowMiB, 12_288);
+	});
+
+	it("reclaims an idle machine: the guest trims, then the balloon takes what it reports free", async () => {
+		const { world, backend, guest } = setup();
+		await backend.create(spec());
+		world.guestFreeMiB = 3000;
+		const result = await backend.reclaim(ID);
+		assert.deepEqual(result, { reclaimed: true, balloonMiB: 2744 });
+		assert.equal(guest("trim").length, 1);
+		assert.equal([...world.vms.values()][0].balloon, 2744);
+	});
+
+	it("deflates the balloon before the next call, once, and only when it was inflated", async () => {
+		const { world, backend } = setup();
+		await backend.create(spec());
+		await backend.prepareUse(ID);
+		assert.equal([...world.vms.values()][0].balloon, null, "nothing to hand back yet");
+		await backend.reclaim(ID);
+		assert.ok([...world.vms.values()][0].balloon > 0);
+		await backend.prepareUse(ID);
+		assert.equal([...world.vms.values()][0].balloon, 0);
+		const patches = world.log.filter((entry) => entry[0] === "api" && entry[2] === "/balloon").length;
+		await backend.prepareUse(ID);
+		assert.equal(world.log.filter((entry) => entry[0] === "api" && entry[2] === "/balloon").length, patches, "no second deflate");
+	});
+
+	it("does not inflate under a call that arrived while the guest was trimming", async () => {
+		const { world, backend } = setup();
+		await backend.create(spec());
+		world.duringTrim = async () => backend.prepareUse(ID);
+		assert.deepEqual(await backend.reclaim(ID), { reclaimed: false, reason: "in use" });
+		assert.equal([...world.vms.values()][0].balloon, null);
+	});
+
+	it("does nothing with the balloon off, with huge pages, for a stopped machine, or when the guest has little free", async () => {
+		const off = setup(undefined, { balloon: false });
+		await off.backend.create(spec());
+		assert.equal((await off.backend.reclaim(ID)).reclaimed, false);
+		assert.equal(off.guest("trim").length, 0);
+		const huge = setup(undefined, { hugePages: "2M" });
+		await huge.backend.create(spec());
+		assert.equal((await huge.backend.reclaim(ID)).reclaimed, false);
+		const stopped = setup();
+		await stopped.backend.create(spec());
+		await stopped.backend.stop(ID);
+		assert.deepEqual(await stopped.backend.reclaim(ID), { reclaimed: false, reason: "not running" });
+		const tight = setup();
+		await tight.backend.create(spec());
+		tight.world.guestFreeMiB = 300;
+		assert.deepEqual(await tight.backend.reclaim(ID), { reclaimed: false, reason: "nothing to take" });
+	});
+
+	it("the kill switch WORKSPACE_HOST_FC_BALLOON=off still reads the reservation view", () => {
+		const world = createWorld();
+		const backend = createFirecrackerBackendFromEnv({ WORKSPACE_HOST_FC_BALLOON: "off" }, backendOptions(world, { readMeminfo: () => meminfo(62_000) }));
+		assert.equal(typeof backend.memoryAdmission().availableMiB, "number");
 	});
 });
