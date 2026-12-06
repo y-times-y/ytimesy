@@ -36,26 +36,14 @@ export function desktopUpdateNote(input: {
 }): DesktopUpdateNote | null {
 	const { update, pageNewer } = input;
 	if (!update || update.kind === "off") return null;
-	switch (update.kind) {
-		case "ready":
-			return {
-				text: "An app update is ready.",
-				action: { kind: "install", label: "Restart to update" },
-			};
-		case "downloading":
-			return pageNewer
-				? { text: "Downloading the app update…", action: null }
-				: null;
-		case "checking":
-			return pageNewer
-				? { text: "Checking for an app update…", action: null }
-				: null;
-		default:
-			return pageNewer
-				? {
-						text: "This app is out of date.",
-						action: { kind: "check", label: "Check for updates" },
-					}
-				: null;
-	}
+	// Only a downloaded update is worth a note. A page newer than the app is not
+	// an app problem (the page comes from the server and copes with an older
+	// bridge), so it never says "out of date", and checking/downloading are quiet.
+	void pageNewer;
+	if (update.kind === "ready")
+		return {
+			text: "An app update is ready.",
+			action: { kind: "install", label: "Restart to update" },
+		};
+	return null;
 }
