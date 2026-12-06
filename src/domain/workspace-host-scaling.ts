@@ -12,6 +12,13 @@ import { WORKSPACE_OVERFLOW } from "./workspace-placement";
 export const HOST_SCALING = {
 	/** Wake one host when Freestyle's running count reaches this (the soft cap is 36). */
 	wakeAt: 28,
+	/**
+	 * Wake one host when this many new chats were created within burstWindowMinutes (15 in 3 minutes, 5 a minute): a burst
+	 * fills Freestyle with paused machines, so its running count stays low while the 100 machine and 55 percent disk lines
+	 * come up fast, and a host takes about 4 minutes to boot (2026-12-06, stage Y: woken 4 minutes in, ready 4 later).
+	 * A rate, not a machine count, because saved machines sit near 100 on an ordinary day and would keep a host on.
+	 */
+	wakeAtNewChats: 15,
 	/** Scale to zero only after the count stayed below this... */
 	lowBelow: 20,
 	/** ...for this long. */
@@ -41,6 +48,7 @@ export const HOST_SCALING = {
 export type HostScalingEnv = {
 	readonly YTIMESY_EC2_HOST_SCALING?: string;
 	readonly YTIMESY_EC2_WAKE_AT?: string;
+	readonly YTIMESY_EC2_WAKE_AT_NEW_CHATS?: string;
 	readonly YTIMESY_EC2_LOW_BELOW?: string;
 	readonly YTIMESY_EC2_SCALE_DOWN_GRACE_MINUTES?: string;
 	readonly YTIMESY_EC2_SCALE_MIN_GAP_MINUTES?: string;
@@ -55,6 +63,7 @@ export type HostScalingConfig = {
 	/** Off unless YTIMESY_EC2_HOST_SCALING is "on": everything below is then never reached. */
 	readonly enabled: boolean;
 	readonly wakeAt: number;
+	readonly wakeAtNewChats: number;
 	readonly lowBelow: number;
 	readonly graceMs: number;
 	readonly minGapMs: number;
@@ -94,6 +103,9 @@ export function hostScalingConfig(
 	return {
 		enabled: (env.YTIMESY_EC2_HOST_SCALING ?? "").trim().toLowerCase() === "on",
 		wakeAt,
+		wakeAtNewChats: Math.floor(
+			positive(env.YTIMESY_EC2_WAKE_AT_NEW_CHATS, HOST_SCALING.wakeAtNewChats),
+		),
 		lowBelow,
 		graceMs:
 			positive(
@@ -126,6 +138,8 @@ export type ScalingInput = {
 	readonly config: HostScalingConfig;
 	/** EC2 workspaces are switched on and hosts are configured (placement can use a host at all). */
 	readonly ec2Configured: boolean;
+	/** New root chats created within config.burstWindowMinutes; null when not read (only read with the group at 0). */
+	readonly newChatsInWindow?: number | null;
 	/** The last Freestyle running count (epoch ms of the reading), or null. */
 	readonly running: {
 		readonly at: number;
@@ -146,7 +160,7 @@ export type ScalingInput = {
 export type ScalingDecision =
 	| {
 			readonly action: "wake";
-			readonly reason: "freestyle-count" | "owner-trial";
+			readonly reason: "freestyle-count" | "new-chat-rate" | "owner-trial";
 	  }
 	| { readonly action: "scale-down-check"; readonly reason: "freestyle-quiet" }
 	| { readonly action: "hold" | "skip"; readonly reason: string };
@@ -187,7 +201,10 @@ export function decideHostScaling(input: ScalingInput): ScalingDecision {
 			? "owner-trial"
 			: count !== null && count >= config.wakeAt
 				? "freestyle-count"
-				: null;
+				: input.newChatsInWindow != null &&
+						input.newChatsInWindow >= config.wakeAtNewChats
+					? "new-chat-rate"
+					: null;
 		if (!reason)
 			return {
 				action: "hold",

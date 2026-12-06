@@ -27,6 +27,7 @@ same SigV4 client the hosts use (`infra/workspace-host/scaler.mjs`). Decisions a
   (default 28, soft cap 36) and the group's desired is 0: `SetDesiredCapacity` 1. Never above 1; the host scales itself out
   after that. An owner-trial user (`YTIMESY_EC2_PREFER_USERS`) with a running chat or a write in the last 30 minutes, or
   `YTIMESY_EC2_FIRST=1`, also wakes it and keeps it up.
+- Wake on new chats: with the group at 0, also wake when `YTIMESY_EC2_WAKE_AT_NEW_CHATS` (default 15) new root chats were created within the burst window (3 minutes, 5 a minute). A burst fills Freestyle with paused machines, so the running count stays low while the 100 machine and 55 percent disk lines come up; the host takes about 4 minutes to boot, so it has to start early (2026-12-06, stage Y: woken 4 minutes into the burst, ready 4 later, Freestyle at 176 machines first). A rate, not a machine count, because saved machines sit near 100 on an ordinary day.
 - Scale to zero: count below `YTIMESY_EC2_LOW_BELOW` (default 20) for `YTIMESY_EC2_SCALE_DOWN_GRACE_MINUTES` (default 30), then
   all of: no EC2 chat with a turn running; every root EC2 chat saved (below); every host answers and holds no running
   workspace (the idle reaper stops untouched ones after 10 minutes; a running command keeps its workspace busy). The checks

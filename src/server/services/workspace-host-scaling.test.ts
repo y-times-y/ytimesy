@@ -40,6 +40,7 @@ function harness(
 			NonNullable<Awaited<ReturnType<NonNullable<HostScalingDeps["burst"]>>>>
 		> | null;
 		burstRead?: () => never;
+		newChats?: number | null;
 		max?: number;
 	} = {},
 ) {
@@ -62,6 +63,7 @@ function harness(
 					...over.burst,
 				},
 	);
+	const newChatsRead = vi.fn(async () => over.newChats ?? 0);
 	const deps: HostScalingDeps = {
 		config: hostScalingConfig({
 			YTIMESY_EC2_HOST_SCALING: over.enabled === false ? "off" : "on",
@@ -108,6 +110,7 @@ function harness(
 			resident: over.resident ?? 0,
 		}),
 		burst: burstRead,
+		newChats: newChatsRead,
 		log: (line) => lines.push(line),
 	};
 	return {
@@ -117,12 +120,51 @@ function harness(
 		claim,
 		checkpoint,
 		burstRead,
+		newChatsRead,
 		lines,
 	};
 }
 
 const decisions = (lines: string[]) =>
 	lines.map((l) => JSON.parse(l) as { decision: string; reason: string });
+
+describe("wake on new chats", () => {
+	it("wakes at 0 on a burst of new chats while the running count is low, and logs why", async () => {
+		const h = harness({ desired: 0, running: 5, lowSince: null, newChats: 15 });
+		expect(await h.pass()).toBe("woke");
+		expect(h.setDesired).toHaveBeenCalledWith(1);
+		expect(decisions(h.lines)[0]).toMatchObject({
+			decision: "wake",
+			reason: "new-chat-rate",
+		});
+	});
+
+	it("does not wake below the rate, reads the count only with the group at 0, and a failed read changes nothing", async () => {
+		const calm = harness({
+			desired: 0,
+			running: 5,
+			lowSince: null,
+			newChats: 14,
+		});
+		expect(await calm.pass()).toBe("held");
+		expect(calm.setDesired).not.toHaveBeenCalled();
+		const up = harness({
+			desired: 1,
+			running: 5,
+			lowSince: null,
+			newChats: 99,
+		});
+		await up.pass();
+		expect(up.newChatsRead).not.toHaveBeenCalled();
+		const broken = harness({
+			desired: 0,
+			running: 5,
+			lowSince: null,
+			newChats: null,
+		});
+		expect(await broken.pass()).toBe("held");
+	});
+});
 
 describe("wake", () => {
 	it("sets desired to 1 once, logging the decision", async () => {
