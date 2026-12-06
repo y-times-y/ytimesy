@@ -38,6 +38,8 @@ export type LocalChatListEntry = {
 		readonly from: string;
 		/** When the session was last active, not when it was imported. */
 		readonly originalUpdatedAt: number;
+		/** Absent once the history is in: `pending` is still being read from the original, `missing` could not be read. */
+		readonly history?: "pending" | "missing";
 	};
 };
 

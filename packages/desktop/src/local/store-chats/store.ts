@@ -223,6 +223,11 @@ export type ChatMeta = {
 	readonly bulkImport?: {
 		readonly key: string;
 		readonly originalUpdatedAt: number;
+		/**
+		 * Absent once the history is in. `pending`: listed, history not read yet;
+		 * `missing`: the original could not be read (moved or deleted).
+		 */
+		readonly history?: "pending" | "missing";
 	};
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
@@ -273,6 +278,8 @@ const INTERRUPTED_NOTICE =
 const INTERRUPTED_ERROR =
 	"This computer restarted while the command ran. It was not run again; ask for it again if it is still needed.";
 
+/** The first item of an imported chat (src/local-sessions/import-items.ts writes the same id), so its history replaces the one line a listed session starts with. */
+const IMPORT_HEADER_ID = "imp-0-header";
 const hex = (buffer: Uint8Array) => Buffer.from(buffer).toString("hex");
 
 /**
@@ -900,30 +907,163 @@ export class ChatStore {
 	}
 
 	/**
-	 * One session of the bulk import as an ordinary, idle chat of its own. The
-	 * chat id comes from the session's key, so a session already here is left
-	 * alone (a retry, a resume or a second import never duplicates it).
+	 * The first step of the bulk import: each session becomes a chat in the
+	 * list (its title, folder and last-active time) with one line saying the
+	 * history is on its way. The chat id comes from the session's key, so a
+	 * session already here is left alone (a retry, a resume or a second import
+	 * never duplicates it). One transaction for the whole batch. Returns how
+	 * many were new.
 	 */
-	importSession(input: {
+	importStubs(
+		inputs: readonly {
+			readonly chatId: string;
+			readonly sessionKey: string;
+			readonly title: string | null;
+			readonly source: string;
+			readonly folder: string;
+			readonly originalUpdatedAt: number;
+		}[],
+	): number {
+		return this.write("import-stubs", true, () => {
+			let added = 0;
+			for (const input of inputs) {
+				if (this.existingChats([input.chatId]).size > 0) continue;
+				this.apply(input.chatId, "import", {
+					fromId: IMPORT_HEADER_ID,
+					items: [
+						{
+							kind: "notice",
+							id: IMPORT_HEADER_ID,
+							message: `Loading the history from ${input.source}...`,
+						} as unknown as SessionItem,
+					],
+				});
+				this.prepare(
+					"update chat set state='idle', from_start=1 where id=?",
+				).run(input.chatId);
+				if (input.title)
+					this.prepare("update chat set title=? where id=?").run(
+						this.sealer.seal(
+							sessionTitleFromText(input.title),
+							`chat-title|${input.chatId}`,
+						),
+						input.chatId,
+					);
+				this.mergeMeta(input.chatId, {
+					importedFrom: input.source,
+					...(input.folder ? { folder: input.folder } : {}),
+					bulkImport: {
+						key: input.sessionKey,
+						originalUpdatedAt: input.originalUpdatedAt,
+						history: "pending",
+					},
+				});
+				added++;
+			}
+			return added;
+		});
+	}
+
+	/**
+	 * Where each of these chats stands in the bulk import: `pending` (listed,
+	 * history not read yet), `missing` (the original could not be read) or
+	 * `ready`. A chat that is not an import, or not here, is left out.
+	 */
+	importStates(
+		ids: readonly string[],
+	): Record<string, "pending" | "missing" | "ready"> {
+		const found: Record<string, "pending" | "missing" | "ready"> = {};
+		const statement = this.prepare("select meta from chat where id=?");
+		for (const id of ids) {
+			const row = statement.get(id) as { meta: Uint8Array | null } | undefined;
+			if (!row?.meta) continue;
+			const meta = JSON.parse(
+				this.sealer.open(row.meta, `chat-meta|${id}`),
+			) as ChatMeta;
+			if (!meta.bulkImport) continue;
+			found[id] = meta.bulkImport.history ?? "ready";
+		}
+		return found;
+	}
+
+	/**
+	 * The second step: a listed session's history, in place of the one line
+	 * (the chat is whole from its start and idle, so the next message
+	 * continues it like any local chat). `absent` when the chat is not here
+	 * (deleted meanwhile), `exists` when its history is already in. Not
+	 * durable: a history lost to a crash is read again.
+	 */
+	hydrateImport(input: {
 		readonly chatId: string;
 		readonly turnId: string;
-		readonly sessionKey: string;
 		readonly items: readonly SessionItem[];
 		readonly messages: readonly unknown[];
 		readonly title: string | null;
-		readonly source: string;
-		readonly folder: string;
-		readonly originalUpdatedAt: number;
-	}): "written" | "exists" {
-		if (this.existingChats([input.chatId]).size > 0) return "exists";
-		this.importHistory(input);
-		this.setChatMeta(input.chatId, {
-			bulkImport: {
-				key: input.sessionKey,
-				originalUpdatedAt: input.originalUpdatedAt,
-			},
+	}): "written" | "exists" | "absent" {
+		return this.write("import-history", false, () => {
+			const state = this.importStates([input.chatId])[input.chatId];
+			if (state === undefined) return "absent";
+			if (state === "ready") return "exists";
+			this.apply(input.chatId, input.turnId, {
+				fromId: input.items[0]?.id ?? IMPORT_HEADER_ID,
+				items: input.items,
+				messages: input.messages,
+				messagesFrom: 0,
+			});
+			this.prepare("delete from turn where chat_id=?").run(input.chatId);
+			this.prepare(
+				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
+				 values(?,?,?,?,?,?,?)`,
+			).run(
+				input.turnId,
+				input.chatId,
+				"completed",
+				input.items[0]?.id ?? null,
+				"import",
+				this.now(),
+				this.now(),
+			);
+			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
+				input.chatId,
+			);
+			if (input.title)
+				this.prepare("update chat set title=? where id=?").run(
+					this.sealer.seal(
+						sessionTitleFromText(input.title),
+						`chat-title|${input.chatId}`,
+					),
+					input.chatId,
+				);
+			const current = this.metaOf(input.chatId);
+			if (current?.bulkImport) {
+				const { history: _pending, ...rest } = current.bulkImport;
+				this.mergeMeta(input.chatId, { bulkImport: rest });
+			}
+			return "written";
 		});
-		return "written";
+	}
+
+	/** The original of a listed session could not be read: the chat says so, and a later run tries again. */
+	markImportMissing(chatId: string) {
+		this.write("import-missing", false, () => {
+			const current = this.metaOf(chatId);
+			if (!current?.bulkImport || current.bulkImport.history === undefined)
+				return;
+			this.apply(chatId, "import", {
+				fromId: IMPORT_HEADER_ID,
+				items: [
+					{
+						kind: "notice",
+						id: IMPORT_HEADER_ID,
+						message:
+							"The history could not be read. The original session may have been moved or deleted.",
+					} as unknown as SessionItem,
+				],
+			});
+			this.mergeMeta(chatId, {
+				bulkImport: { ...current.bulkImport, history: "missing" },
+			});
+		});
 	}
 
 	/** Which of these chat ids the store holds. */
@@ -1101,22 +1241,31 @@ export class ChatStore {
 
 	/** Merges display fields the page learned (the server's view fields, folder, branch) into the chat's sealed meta. */
 	setChatMeta(chatId: string, patch: Partial<ChatMeta>) {
-		this.write("meta", false, () => {
-			const row = this.prepare("select meta from chat where id=?").get(
-				chatId,
-			) as { meta: Uint8Array | null } | undefined;
-			if (!row) return;
-			const current = row.meta
-				? (JSON.parse(
-						this.sealer.open(row.meta, `chat-meta|${chatId}`),
-					) as ChatMeta)
-				: {};
-			const next = { ...current, ...patch };
-			this.prepare("update chat set meta=? where id=?").run(
-				this.sealer.seal(JSON.stringify(next), `chat-meta|${chatId}`),
-				chatId,
-			);
-		});
+		this.write("meta", false, () => this.mergeMeta(chatId, patch));
+	}
+
+	private metaOf(chatId: string): ChatMeta | null {
+		const row = this.prepare("select meta from chat where id=?").get(chatId) as
+			| { meta: Uint8Array | null }
+			| undefined;
+		return row?.meta
+			? (JSON.parse(
+					this.sealer.open(row.meta, `chat-meta|${chatId}`),
+				) as ChatMeta)
+			: null;
+	}
+
+	/** Inside a transaction: the merge `setChatMeta` does. */
+	private mergeMeta(chatId: string, patch: Partial<ChatMeta>) {
+		const row = this.prepare("select 1 as there from chat where id=?").get(
+			chatId,
+		);
+		if (!row) return;
+		const next = { ...(this.metaOf(chatId) ?? {}), ...patch };
+		this.prepare("update chat set meta=? where id=?").run(
+			this.sealer.seal(JSON.stringify(next), `chat-meta|${chatId}`),
+			chatId,
+		);
 	}
 
 	// ---- sends the server does not hold yet -----------------------------------------

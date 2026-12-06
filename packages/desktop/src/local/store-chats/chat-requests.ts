@@ -72,14 +72,24 @@ export type ChatsRequest =
 			readonly imported?: ImportedSessionPayload;
 	  }
 	| {
-			/** The bulk import (from the app's own job, never the page): which of these chats the store holds. */
-			readonly op: "import-existing";
+			/** The bulk import (from the app's own job, never the page): where each of these chats stands. */
+			readonly op: "import-states";
 			readonly ids: readonly string[];
 	  }
+	| {
+			/** The bulk import: sessions listed as chats of their own, history to come. */
+			readonly op: "import-stubs";
+			readonly stubs: readonly BulkImportStub[];
+	  }
 	| ({
-			/** The bulk import: one session as a chat of its own. */
-			readonly op: "import-session";
-	  } & BulkImportPayload)
+			/** The bulk import: a listed session's history. */
+			readonly op: "import-history";
+	  } & BulkImportHistory)
+	| {
+			/** The bulk import: the original of a listed session could not be read. */
+			readonly op: "import-missing";
+			readonly chatId: string;
+	  }
 	| {
 			/** The chat's messages waiting on this computer behind a running turn. */
 			readonly op: "queued";
@@ -102,16 +112,21 @@ export type ImportedSessionPayload = {
 	readonly folder: string;
 };
 
-export type BulkImportPayload = {
+export type BulkImportStub = {
 	readonly chatId: string;
-	readonly turnId: string;
 	readonly sessionKey: string;
-	readonly items: readonly SessionItem[];
-	readonly messages: readonly unknown[];
 	readonly title: string | null;
 	readonly source: string;
 	readonly folder: string;
 	readonly originalUpdatedAt: number;
+};
+
+export type BulkImportHistory = {
+	readonly chatId: string;
+	readonly turnId: string;
+	readonly items: readonly SessionItem[];
+	readonly messages: readonly unknown[];
+	readonly title: string | null;
 };
 
 const OFF = { local: false, reason: "off" } as const;
@@ -234,40 +249,61 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const chatId = id(raw.chatId);
 			return chatId ? { op: "queued", chatId } : null;
 		}
-		case "import-existing": {
+		case "import-states": {
 			if (!Array.isArray(raw.ids) || raw.ids.length > 1000) return null;
 			const ids = raw.ids.map((value) => id(value, 64));
 			return ids.every((value): value is string => value !== null)
-				? { op: "import-existing", ids }
+				? { op: "import-states", ids }
 				: null;
 		}
-		case "import-session": {
+		case "import-stubs": {
+			if (!Array.isArray(raw.stubs) || raw.stubs.length > 200) return null;
+			const stubs: BulkImportStub[] = [];
+			for (const value of raw.stubs) {
+				const stub = (value ?? {}) as Record<string, unknown>;
+				const chatId = id(stub.chatId, 64);
+				const sessionKey = id(stub.sessionKey, 64);
+				if (
+					!chatId ||
+					!sessionKey ||
+					typeof stub.source !== "string" ||
+					typeof stub.folder !== "string" ||
+					typeof stub.originalUpdatedAt !== "number"
+				)
+					return null;
+				stubs.push({
+					chatId,
+					sessionKey,
+					title: typeof stub.title === "string" ? stub.title : null,
+					source: stub.source,
+					folder: stub.folder,
+					originalUpdatedAt: stub.originalUpdatedAt,
+				});
+			}
+			return { op: "import-stubs", stubs };
+		}
+		case "import-history": {
 			const chatId = id(raw.chatId, 64);
 			const turnId = id(raw.turnId, 64);
-			const sessionKey = id(raw.sessionKey, 64);
 			if (
 				!chatId ||
 				!turnId ||
-				!sessionKey ||
 				!Array.isArray(raw.items) ||
-				!Array.isArray(raw.messages) ||
-				typeof raw.source !== "string" ||
-				typeof raw.folder !== "string" ||
-				typeof raw.originalUpdatedAt !== "number"
+				!Array.isArray(raw.messages)
 			)
 				return null;
 			return {
-				op: "import-session",
+				op: "import-history",
 				chatId,
 				turnId,
-				sessionKey,
 				items: raw.items as SessionItem[],
 				messages: raw.messages,
 				title: typeof raw.title === "string" ? raw.title : null,
-				source: raw.source,
-				folder: raw.folder,
-				originalUpdatedAt: raw.originalUpdatedAt,
 			};
+		}
+		case "import-missing": {
+			const chatId = id(raw.chatId, 64);
+			return chatId ? { op: "import-missing", chatId } : null;
 		}
 		case "blob":
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
@@ -346,6 +382,8 @@ export function answerChatsRequest(
 	| readonly UserMessageItem[]
 	| null
 	| boolean
+	| number
+	| Record<string, string>
 	| readonly string[]
 	| string {
 	if (!store) {
@@ -373,12 +411,17 @@ export function answerChatsRequest(
 				return rememberView(store, request);
 			case "queued":
 				return queuedItems(store, request.chatId);
-			case "import-existing":
-				return [...store.existingChats(request.ids)];
-			case "import-session": {
+			case "import-states":
+				return store.importStates(request.ids);
+			case "import-stubs":
+				return store.importStubs(request.stubs);
+			case "import-history": {
 				const { op: _op, ...input } = request;
-				return store.importSession(input);
+				return store.hydrateImport(input);
 			}
+			case "import-missing":
+				store.markImportMissing(request.chatId);
+				return true;
 			default:
 				// Not a store read (a send is the runner's, not the store's).
 				return OFF;

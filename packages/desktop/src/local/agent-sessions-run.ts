@@ -12,9 +12,13 @@ import type { ToolDiscovery } from "./agent-sessions.ts";
 export const AGENT_DISCOVERY_BUDGET_MS = 12_000;
 export const AGENT_READ_BUDGET_MS = 60_000;
 
-export type SessionsJob =
+export type SessionsJob = (
 	| { readonly kind: "list"; readonly home: string; readonly tool: AgentTool }
-	| { readonly kind: "read"; readonly home: string; readonly ref: SessionRef };
+	| { readonly kind: "read"; readonly home: string; readonly ref: SessionRef }
+) & {
+	/** Set by the pool: the reader answers with the same id and takes the next job. */
+	readonly jobId?: number;
+};
 
 /** One reader process, however it is started (a utility process in the app, a fake in tests). */
 export type JobProcess = {

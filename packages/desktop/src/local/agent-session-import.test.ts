@@ -7,8 +7,10 @@ import type { ImportedHistory } from "../../../../src/local-sessions/import-item
 import type { SessionRef } from "../../../../src/local-sessions/types.ts";
 import {
 	createSessionImporter,
-	type ImportWrite,
+	type ImportHistoryWrite,
+	type ImportStubWrite,
 	importedChatId,
+	STUB_BATCH,
 } from "./agent-session-import.ts";
 
 const key = (n: number) => `s${String(n).padStart(3, "0")}`.padEnd(24, "x");
@@ -30,18 +32,23 @@ const history = (n: number): ImportedHistory =>
 	({
 		items: [{ kind: "userMessage", id: `i${n}`, text: `Q${n}` }],
 		messages: [{ role: "user", content: `Q${n}` }],
-		title: `Title ${n}`,
+		title: `Full title ${n}`,
 		messageCount: 4,
 		leftOutEvents: 0,
 		trimmedForModel: false,
 	}) as unknown as ImportedHistory;
 
+type State = "pending" | "missing" | "ready";
+
 function setup(
 	count: number,
 	opts: {
 		corrupt?: number[];
-		stored?: Set<string>;
+		states?: Map<string, State>;
 		truncated?: boolean;
+		concurrency?: number;
+		/** A read the test finishes by hand (by session number). */
+		hold?: number[];
 	} = {},
 ) {
 	const rows = Array.from({ length: count }, (_, n) => row(n));
@@ -51,13 +58,23 @@ function setup(
 		withoutFolder: 0,
 		truncated: opts.truncated ?? false,
 	};
-	const stored = opts.stored ?? new Set<string>();
-	const order: string[] = [];
+	const states = opts.states ?? new Map<string, State>();
+	const events: string[] = [];
+	const readOrder: number[] = [];
 	let reading = 0;
 	let maxReading = 0;
-	const writes: ImportWrite[] = [];
+	const stubs: ImportStubWrite[] = [];
+	const histories: ImportHistoryWrite[] = [];
+	const missing: string[] = [];
+	const releases = new Map<number, () => void>();
 	let running: boolean | null = null;
-	const statuses: { done: number; runTotal: number; phase: string }[] = [];
+	const statuses: {
+		done: number;
+		runTotal: number;
+		phase: string;
+		loading: number;
+		imported: number;
+	}[] = [];
 	const yieldNow = vi.fn(async () => undefined);
 	const importer = createSessionImporter({
 		list: async () => answer,
@@ -69,22 +86,43 @@ function setup(
 				cwd: "/work/app",
 			}) as unknown as SessionRef,
 		read: async (ref) => {
+			const n = Number(String(ref.id).slice(1, 4));
 			reading++;
 			maxReading = Math.max(maxReading, reading);
-			await Promise.resolve();
-			reading--;
-			const n = Number(String(ref.id).slice(1, 4));
-			if (opts.corrupt?.includes(n)) throw new Error("bad json");
-			order.push(String(ref.id));
-			return history(n);
+			readOrder.push(n);
+			try {
+				if (opts.hold?.includes(n))
+					await new Promise<void>((resolve) => releases.set(n, resolve));
+				else await Promise.resolve();
+				if (opts.corrupt?.includes(n)) throw new Error("bad json");
+				return history(n);
+			} finally {
+				reading--;
+			}
 		},
-		existing: async (ids) => new Set(ids.filter((id) => stored.has(id))),
-		write: async (input) => {
-			if (stored.has(input.chatId)) return "exists";
-			stored.add(input.chatId);
-			writes.push(input);
+		states: async (ids) =>
+			new Map(
+				ids.flatMap((id) => (states.has(id) ? [[id, states.get(id)]] : [])),
+			) as Map<string, State>,
+		stubs: async (batch) => {
+			events.push(`stubs:${batch.length}`);
+			for (const stub of batch) {
+				if (states.has(stub.chatId)) continue;
+				states.set(stub.chatId, "pending");
+				stubs.push(stub);
+			}
+		},
+		history: async (input) => {
+			if (states.get(input.chatId) === "ready") return "exists";
+			states.set(input.chatId, "ready");
+			histories.push(input);
 			return "written";
 		},
+		missing: async (chatId) => {
+			states.set(chatId, "missing");
+			missing.push(chatId);
+		},
+		concurrency: opts.concurrency ?? 3,
 		yieldNow,
 		persist: {
 			load: () => running === true,
@@ -97,33 +135,91 @@ function setup(
 	return {
 		importer,
 		rows,
-		writes,
-		stored,
-		order,
+		stubs,
+		histories,
+		missing,
+		states,
+		events,
+		readOrder,
 		yieldNow,
 		statuses,
+		release: (n: number) => releases.get(n)?.(),
 		maxReading: () => maxReading,
 		running: () => running,
 	};
 }
 
-describe("the bulk import job", () => {
-	it("imports every session, newest first, one read at a time", async () => {
+const chat = (n: number) => importedChatId(key(n));
+
+describe("the bulk import job: the list first, the history after", () => {
+	it("lists every session as a chat first, newest first, before any history is read", async () => {
 		const t = setup(5);
 		await t.importer.start();
 		await t.importer.whenIdle();
-		expect(t.order).toEqual([0, 1, 2, 3, 4].map(key));
-		expect(t.maxReading()).toBe(1);
-		expect(t.writes).toHaveLength(5);
-		const first = t.writes[0];
-		expect(first).toMatchObject({
+		expect(t.stubs.map((s) => s.sessionKey)).toEqual([0, 1, 2, 3, 4].map(key));
+		expect(t.stubs[0]).toMatchObject({
+			chatId: chat(0),
 			sessionKey: key(0),
 			title: "Title 0",
 			source: "Claude Code",
 			folder: "/work/app",
 			originalUpdatedAt: 1_000_000,
 		});
-		expect(first?.chatId).toBe(importedChatId(key(0)));
+		// Every stub batch is written before the first history read starts.
+		expect(t.events[0]).toBe("stubs:5");
+	});
+
+	it("lists in batches, so the sidebar fills as it goes", async () => {
+		const t = setup(STUB_BATCH * 2 + 3);
+		await t.importer.start();
+		await t.importer.whenIdle();
+		expect(t.events.filter((e) => e.startsWith("stubs:"))).toEqual([
+			`stubs:${STUB_BATCH}`,
+			`stubs:${STUB_BATCH}`,
+			"stubs:3",
+		]);
+	});
+
+	it("reports 'listed N of M' while it lists, with the history still loading", async () => {
+		const t = setup(STUB_BATCH + 5, { hold: [0, 1, 2] });
+		await t.importer.start();
+		await vi.waitFor(() => expect(t.readOrder.length).toBeGreaterThan(0));
+		const status = await t.importer.status();
+		expect(status).toMatchObject({
+			phase: "running",
+			total: STUB_BATCH + 5,
+			imported: STUB_BATCH + 5,
+			pending: 0,
+			done: STUB_BATCH + 5,
+			runTotal: STUB_BATCH + 5,
+			loading: STUB_BATCH + 5,
+		});
+		for (const n of [0, 1, 2]) t.release(n);
+		await t.importer.whenIdle();
+		expect(await t.importer.status()).toMatchObject({
+			phase: "idle",
+			loading: 0,
+		});
+	});
+
+	it("reads the history newest first, three readers at a time, and writes each into its chat", async () => {
+		const t = setup(8, { hold: [0, 1, 2, 3] });
+		await t.importer.start();
+		await vi.waitFor(() => expect(t.readOrder).toEqual([0, 1, 2]));
+		expect(t.maxReading()).toBe(3);
+		t.release(0);
+		await vi.waitFor(() => expect(t.readOrder).toEqual([0, 1, 2, 3]));
+		for (const n of [1, 2, 3]) t.release(n);
+		await t.importer.whenIdle();
+		expect(t.maxReading()).toBeLessThanOrEqual(3);
+		expect(t.histories).toHaveLength(8);
+		expect(t.histories[0]).toMatchObject({
+			chatId: chat(0),
+			title: "Full title 0",
+		});
+		expect([...t.states.values()].every((state) => state === "ready")).toBe(
+			true,
+		);
 	});
 
 	it("gives a session the same chat id every time, shaped like a uuid", () => {
@@ -141,74 +237,70 @@ describe("the bulk import job", () => {
 		expect(t.yieldNow).toHaveBeenCalledTimes(4);
 	});
 
-	it("reports progress as it goes and ends idle with everything imported", async () => {
-		const t = setup(3);
-		await t.importer.start();
-		await t.importer.whenIdle();
-		expect(
-			t.statuses.some((s) => s.phase === "running" && s.runTotal === 3),
-		).toBe(true);
-		const end = await t.importer.status();
-		expect(end).toMatchObject({
-			phase: "idle",
-			total: 3,
-			imported: 3,
-			pending: 0,
-			failed: 0,
-		});
-	});
-
-	it("skips a corrupt session, counts it, and carries on", async () => {
+	it("a session whose original cannot be read stays listed, says so, and is counted", async () => {
 		const t = setup(4, { corrupt: [1] });
 		await t.importer.start();
 		await t.importer.whenIdle();
-		expect(t.writes).toHaveLength(3);
+		expect(t.histories).toHaveLength(3);
+		expect(t.missing).toEqual([chat(1)]);
 		const end = await t.importer.status();
-		expect(end).toMatchObject({ imported: 3, pending: 1, failed: 1 });
+		expect(end).toMatchObject({
+			imported: 4,
+			pending: 0,
+			loading: 0,
+			failed: 1,
+		});
 	});
 
-	it("never imports a session twice: a second run does only the new ones", async () => {
+	it("never lists a session twice: a second run does only what is left", async () => {
 		const t = setup(3);
 		await t.importer.start();
 		await t.importer.whenIdle();
 		const again = await t.importer.start();
 		await t.importer.whenIdle();
-		expect(t.writes).toHaveLength(3);
+		expect(t.stubs).toHaveLength(3);
+		expect(t.histories).toHaveLength(3);
 		expect(again.runTotal).toBe(0);
 	});
 
-	it("a write that finds the chat already there changes nothing", async () => {
-		const t = setup(2, { stored: new Set([importedChatId(key(0))]) });
+	it("a later run reads again a session whose original was missing", async () => {
+		const t = setup(2, { corrupt: [0] });
 		await t.importer.start();
 		await t.importer.whenIdle();
-		expect(t.writes.map((w) => w.sessionKey)).toEqual([key(1)]);
+		expect(t.states.get(chat(0))).toBe("missing");
+		const second = setup(2, { states: t.states });
+		await second.importer.start();
+		await second.importer.whenIdle();
+		expect(second.histories.map((h) => h.chatId)).toEqual([chat(0)]);
+		expect(second.stubs).toHaveLength(0);
 	});
 
-	it("cancel stops after the current session and keeps what was imported", async () => {
-		const t = setup(6);
+	it("cancel stops after the sessions being read and keeps what is listed and filled", async () => {
+		const t = setup(12, { concurrency: 1 });
 		let handled = 0;
-		const original = t.yieldNow.getMockImplementation();
 		t.yieldNow.mockImplementation(async () => {
 			handled++;
 			if (handled === 2) void t.importer.cancel();
-			await original?.();
 		});
 		await t.importer.start();
 		await t.importer.whenIdle();
-		expect(t.writes).toHaveLength(2);
+		expect(t.histories).toHaveLength(2);
 		const end = await t.importer.status();
-		expect(end).toMatchObject({ phase: "idle", imported: 2, pending: 4 });
+		expect(end).toMatchObject({ phase: "idle", imported: 12, loading: 10 });
 		expect(t.running()).toBe(false);
 	});
 
-	it("resumes after a quit: a run left marked running starts again and finishes the rest", async () => {
-		const stored = new Set([importedChatId(key(0)), importedChatId(key(1))]);
-		// the app was quit mid-run: the marker says so
-		const fresh = setup(5, { stored });
+	it("resumes after a quit: a run left marked running lists what is left and fills the rest", async () => {
+		const states = new Map<string, State>([
+			[chat(0), "ready"],
+			[chat(1), "pending"],
+		]);
+		const fresh = setup(5, { states });
 		fresh.importer.markInterrupted();
 		await fresh.importer.resume();
 		await fresh.importer.whenIdle();
-		expect(fresh.writes).toHaveLength(3);
+		expect(fresh.stubs.map((s) => s.chatId)).toEqual([2, 3, 4].map(chat));
+		expect(fresh.histories).toHaveLength(4);
 		expect(fresh.running()).toBe(false);
 	});
 
@@ -216,7 +308,7 @@ describe("the bulk import job", () => {
 		const t = setup(2);
 		await t.importer.resume();
 		await t.importer.whenIdle();
-		expect(t.writes).toHaveLength(0);
+		expect(t.stubs).toHaveLength(0);
 	});
 
 	it("a second start while running joins the run", async () => {
@@ -225,6 +317,58 @@ describe("the bulk import job", () => {
 		const b = t.importer.start();
 		await Promise.all([a, b]);
 		await t.importer.whenIdle();
-		expect(t.writes).toHaveLength(3);
+		expect(t.stubs).toHaveLength(3);
+		expect(t.histories).toHaveLength(3);
+	});
+});
+
+describe("opening a chat whose history is not in yet", () => {
+	it("reads that chat first, even in the middle of a run, and answers when it is in", async () => {
+		const t = setup(10, { hold: [0, 1, 2, 7], concurrency: 3 });
+		await t.importer.start();
+		await vi.waitFor(() => expect(t.readOrder).toEqual([0, 1, 2]));
+		const opened = t.importer.prioritize(chat(7));
+		await vi.waitFor(() => expect(t.readOrder).toContain(7));
+		// Before the background readers moved on, the opened chat was read.
+		expect(t.readOrder).toEqual([0, 1, 2, 7]);
+		t.release(7);
+		await expect(opened).resolves.toBe("ready");
+		expect(t.states.get(chat(7))).toBe("ready");
+		for (const n of [0, 1, 2]) t.release(n);
+		await t.importer.whenIdle();
+		// Read once only.
+		expect(t.readOrder.filter((n) => n === 7)).toHaveLength(1);
+		expect(t.histories.filter((h) => h.chatId === chat(7))).toHaveLength(1);
+	});
+
+	it("reads it with no run going at all, and a second ask joins the first", async () => {
+		const states = new Map<string, State>([[chat(3), "pending"]]);
+		const t = setup(5, { states, hold: [3] });
+		const first = t.importer.prioritize(chat(3));
+		const second = t.importer.prioritize(chat(3));
+		await vi.waitFor(() => expect(t.readOrder).toEqual([3]));
+		t.release(3);
+		await expect(Promise.all([first, second])).resolves.toEqual([
+			"ready",
+			"ready",
+		]);
+		expect(t.histories).toHaveLength(1);
+	});
+
+	it("answers 'ready' at once for a chat whose history is in, 'unknown' for one it never listed", async () => {
+		const states = new Map<string, State>([[chat(1), "ready"]]);
+		const t = setup(3, { states });
+		await expect(t.importer.prioritize(chat(1))).resolves.toBe("ready");
+		await expect(t.importer.prioritize("not-a-session")).resolves.toBe(
+			"unknown",
+		);
+		expect(t.readOrder).toEqual([]);
+	});
+
+	it("answers 'missing' when the original is gone", async () => {
+		const states = new Map<string, State>([[chat(2), "pending"]]);
+		const t = setup(4, { states, corrupt: [2] });
+		await expect(t.importer.prioritize(chat(2))).resolves.toBe("missing");
+		expect(t.missing).toEqual([chat(2)]);
 	});
 });

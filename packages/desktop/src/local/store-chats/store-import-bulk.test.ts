@@ -13,51 +13,123 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+const A = "11111111-1111-4111-8111-111111111111";
+const B = "22222222-2222-4222-8222-222222222222";
 const item = (id: string, kind: string, text: string) =>
 	({ kind, id, text }) as unknown as SessionItem;
-const session = (over: Record<string, unknown> = {}) => ({
-	chatId: "11111111-1111-4111-8111-111111111111",
-	turnId: "turn-1",
+const stub = (over: Record<string, unknown> = {}) => ({
+	chatId: A,
 	sessionKey: "abc",
-	items: [
-		item("i0", "notice", "Imported from Claude Code. 2 messages."),
-		item("i1", "userMessage", "Q"),
-		item("i2", "agentMessage", "A"),
-	],
-	messages: [{ role: "user", content: "Q" }],
 	title: "Fix the redirect",
 	source: "Claude Code",
 	folder: "/work/app",
 	originalUpdatedAt: 1_700_000_000_000,
 	...over,
 });
+const history = (over: Record<string, unknown> = {}) => ({
+	chatId: A,
+	turnId: "turn-1",
+	items: [
+		item("imp-0-header", "notice", "Imported from Claude Code. 2 messages."),
+		item("i1", "userMessage", "Q"),
+		item("i2", "agentMessage", "A"),
+	],
+	messages: [{ role: "user", content: "Q" }],
+	title: "Fix the redirect, in full",
+	...over,
+});
 
-it("brings a session in as a marked, idle chat with its original title and time", () => {
+it("lists a session as a marked, idle chat with its title and time, before any history is read", () => {
 	const store = ChatStore.open(dir, KEY);
-	expect(store.importSession(session())).toBe("written");
-	const info = store.chatInfo("11111111-1111-4111-8111-111111111111");
+	expect(
+		store.importStubs([stub(), stub({ chatId: B, sessionKey: "def" })]),
+	).toBe(2);
+	const info = store.chatInfo(A);
 	expect(info?.title).toBe("Fix the redirect");
+	expect(info?.state).toBe("idle");
+	expect(info?.fromStart).toBe(true);
 	expect(info?.meta).toMatchObject({
 		importedFrom: "Claude Code",
 		folder: "/work/app",
-		bulkImport: { key: "abc", originalUpdatedAt: 1_700_000_000_000 },
+		bulkImport: {
+			key: "abc",
+			originalUpdatedAt: 1_700_000_000_000,
+			history: "pending",
+		},
+	});
+	// One line says the history is on its way.
+	expect(store.items(A)).toHaveLength(1);
+	expect(
+		store.importStates([A, B, "33333333-3333-4333-8333-333333333333"]),
+	).toEqual({
+		[A]: "pending",
+		[B]: "pending",
 	});
 });
 
-it("never imports the same session twice, and a retry changes nothing", () => {
+it("never lists the same session twice, and a retry changes nothing", () => {
 	const store = ChatStore.open(dir, KEY);
-	expect(store.importSession(session())).toBe("written");
-	expect(store.importSession(session({ turnId: "turn-2" }))).toBe("exists");
-	expect(store.items("11111111-1111-4111-8111-111111111111")).toHaveLength(3);
+	expect(store.importStubs([stub()])).toBe(1);
+	expect(store.importStubs([stub()])).toBe(0);
+	store.hydrateImport(history());
+	expect(store.importStubs([stub()])).toBe(0);
+	expect(store.items(A)).toHaveLength(3);
 });
 
-it("says which chats already exist", () => {
+it("fills the chat's history in place: the items, the model's messages, a finished turn", () => {
 	const store = ChatStore.open(dir, KEY);
-	store.importSession(session());
-	expect(
-		store.existingChats([
-			"11111111-1111-4111-8111-111111111111",
-			"22222222-2222-4222-8222-222222222222",
-		]),
-	).toEqual(new Set(["11111111-1111-4111-8111-111111111111"]));
+	store.importStubs([stub()]);
+	const before = store.chatInfo(A)?.itemsRev ?? 0;
+	expect(store.hydrateImport(history())).toBe("written");
+	expect(store.items(A).map((row) => (row.item as { id: string }).id)).toEqual([
+		"imp-0-header",
+		"i1",
+		"i2",
+	]);
+	expect(store.messages(A)).toHaveLength(1);
+	const info = store.chatInfo(A);
+	expect(info?.state).toBe("idle");
+	expect(info?.itemsRev).toBeGreaterThan(before);
+	expect(info?.title).toBe("Fix the redirect, in full");
+	expect(info?.meta?.bulkImport).toMatchObject({ key: "abc" });
+	expect(info?.meta?.bulkImport?.history).toBeUndefined();
+	expect(store.importStates([A])).toEqual({ [A]: "ready" });
+});
+
+it("fills a chat once: a second fill, or a fill for a chat that is not listed, does nothing", () => {
+	const store = ChatStore.open(dir, KEY);
+	store.importStubs([stub()]);
+	expect(store.hydrateImport(history())).toBe("written");
+	expect(store.hydrateImport(history({ turnId: "turn-2" }))).toBe("exists");
+	expect(store.items(A)).toHaveLength(3);
+	expect(store.hydrateImport(history({ chatId: B }))).toBe("absent");
+	expect(store.chatInfo(B)).toBeNull();
+});
+
+it("marks a session whose original cannot be read, and fills it later when it can", () => {
+	const store = ChatStore.open(dir, KEY);
+	store.importStubs([stub()]);
+	store.markImportMissing(A);
+	expect(store.importStates([A])).toEqual({ [A]: "missing" });
+	const items = store.items(A);
+	expect(items).toHaveLength(1);
+	expect(JSON.stringify(items[0]?.item)).toContain("could not be read");
+	expect(store.hydrateImport(history())).toBe("written");
+	expect(store.items(A)).toHaveLength(3);
+	expect(store.importStates([A])).toEqual({ [A]: "ready" });
+});
+
+it("treats a chat the earlier whole-session import wrote as ready", () => {
+	const store = ChatStore.open(dir, KEY);
+	store.importHistory({
+		chatId: B,
+		turnId: "t",
+		items: [item("x", "notice", "Imported")],
+		messages: [],
+		title: "Old",
+		source: "Codex",
+		folder: "/w",
+	});
+	store.setChatMeta(B, { bulkImport: { key: "k", originalUpdatedAt: 1 } });
+	expect(store.importStates([B])).toEqual({ [B]: "ready" });
 });

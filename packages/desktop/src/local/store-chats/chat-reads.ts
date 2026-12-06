@@ -104,6 +104,9 @@ export function listChats(
 						imported: {
 							from: info.meta.importedFrom,
 							originalUpdatedAt: info.meta.bulkImport.originalUpdatedAt,
+							...(info.meta.bulkImport.history
+								? { history: info.meta.bulkImport.history }
+								: {}),
 						},
 					}
 				: {}),

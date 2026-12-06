@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { localChats, useLocalFirstActive } from "#/domain/local-first-active";
 import { noteLocalChatProjects, readLocalChatEntries } from "./session-source";
+import { trailingThrottle } from "./trailing-throttle";
 
 /** How often the desktop app asks its store for its chat list. */
 const TITLES_EVERY_MS = 5_000;
+/** While the bulk import runs, the list is read again as it progresses, at most this often. */
+const IMPORT_REREAD_MS = 700;
 
 /**
  * This computer's own chat list (the desktop app with the local store), or
@@ -29,9 +33,16 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 				.catch(() => undefined);
 		read();
 		const timer = setInterval(read, TITLES_EVERY_MS);
+		// The bulk import lists sessions and fills histories in the background:
+		// the sidebar follows it instead of waiting for the next tick.
+		const reread = trailingThrottle(read, IMPORT_REREAD_MS);
+		const stopProgress =
+			desktopBridge()?.local?.agentSessions?.onImportProgress?.(reread);
 		return () => {
 			live = false;
 			clearInterval(timer);
+			reread.cancel();
+			stopProgress?.();
 		};
 	}, [active]);
 	return active ? entries : null;

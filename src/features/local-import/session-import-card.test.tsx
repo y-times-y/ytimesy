@@ -128,12 +128,12 @@ describe("the import card", () => {
 			ready(100, 28),
 			status({ phase: "running", done: 40, runTotal: 128, failed: 1 }),
 		);
-		expect(html).toContain("Importing 41 of 128");
+		expect(html).toContain("Imported 40 of 128");
 		expect(html).toContain(">Cancel<");
 		expect(html).toContain("1 could not be imported");
 		expect(html).not.toContain(">Import<");
 		expect(html).toContain('role="progressbar"');
-		expect(html).toContain('aria-valuenow="40"');
+		expect(html).toContain('aria-valuenow="31"');
 	});
 	it("done: Imported N sessions, and Import new (n) only when new ones appear", () => {
 		const done = render(ready(100, 28), status({ total: 128, imported: 128 }));

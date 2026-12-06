@@ -26,8 +26,10 @@ export type SessionImportStatus = {
 	/** This run: sessions handled so far, and sessions it will handle. */
 	readonly done: number;
 	readonly runTotal: number;
-	/** This run: sessions that could not be read or written (skipped). */
+	/** This run: sessions whose original could not be read (the chat stays listed and says so). */
 	readonly failed: number;
+	/** Listed sessions whose history is not in yet (still being read from the original file). */
+	readonly loading: number;
 };
 
 export const IDLE_IMPORT: SessionImportStatus = {
@@ -38,6 +40,7 @@ export const IDLE_IMPORT: SessionImportStatus = {
 	done: 0,
 	runTotal: 0,
 	failed: 0,
+	loading: 0,
 };
 
 /** One agent's line in the card: its name and how many sessions it has ("300+" when cut). */
@@ -82,9 +85,39 @@ export function failedLine(failed: number) {
 	return failed > 0 ? `${failed} could not be imported` : null;
 }
 
-/** One quiet line while it runs. */
+/**
+ * One quiet line while it runs: the chats listed so far, then the histories
+ * still being read ("Imported 41 of 300", "Loading history 120 of 300").
+ */
 export function progressLine(status: SessionImportStatus) {
-	return `Importing ${Math.min(status.done + 1, status.runTotal)} of ${status.runTotal}`;
+	if (status.done < status.runTotal || status.loading === 0)
+		return `Imported ${status.done} of ${status.runTotal}`;
+	return `Loading history ${Math.max(0, status.total - status.loading)} of ${status.total}`;
+}
+
+/** The bar's fill, 0 to 100: chats listed while the list fills, then histories in. */
+export function progressPercent(status: SessionImportStatus) {
+	const listing = status.done < status.runTotal || status.loading === 0;
+	const [part, whole] = listing
+		? [status.done, status.runTotal]
+		: [status.total - status.loading, status.total];
+	return whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0;
+}
+
+/** The small state an imported chat's row carries until its history is in (nothing once it is). */
+export function importedRowNote(history: ImportedChatRow["history"]) {
+	if (history === "pending")
+		return {
+			kind: "loading",
+			label: "Loading history from the original session file",
+		} as const;
+	if (history === "missing")
+		return {
+			kind: "missing",
+			label:
+				"The original session could not be read. It may have been moved or deleted.",
+		} as const;
+	return null;
 }
 
 /** The agents that have sessions, most first (agents with none are left out). */
@@ -153,7 +186,7 @@ export function escapeAction(
 
 /** Where the import's detail lives, for a tooltip. */
 export const IMPORT_DETAIL =
-	"Copies the history into this app on this computer. Nothing is uploaded.";
+	"Copies the history into this app on this computer. Nothing is uploaded. Each history is read from its original file as it loads.";
 
 /** The last path segment of a folder: the project name an imported session is grouped under. */
 export function folderDisplayName(folder: string) {
@@ -166,6 +199,8 @@ export type ImportedChatRow = {
 	readonly title: string;
 	readonly from: string;
 	readonly originalUpdatedAt: number;
+	/** Absent once the history is in: still being read from the original file, or it could not be read. */
+	readonly history?: "pending" | "missing";
 	/** The folder is not one this computer lets chats work in yet: the row says "Add folder to continue". */
 	readonly needsFolder: boolean;
 };
@@ -207,6 +242,7 @@ export function importedChatGroups(
 			title: entry.title?.trim() || "Untitled session",
 			from: entry.imported.from,
 			originalUpdatedAt: entry.imported.originalUpdatedAt,
+			...(entry.imported.history ? { history: entry.imported.history } : {}),
 			needsFolder: !allowedFolders.includes(entry.folder),
 		});
 		groups.set(entry.folder, list);

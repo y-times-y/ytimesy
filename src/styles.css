@@ -851,6 +851,21 @@ button:enabled:active {
 	flex: 0 0 auto;
 	place-items: center;
 }
+/* An imported chat whose history is still being read: a quiet pulse, still under reduced motion. */
+.sidebar-chat-meta-icon[data-meta="loading"] {
+	opacity: 0.6;
+	animation: sidebar-meta-pulse 1.6s ease-in-out infinite;
+}
+@keyframes sidebar-meta-pulse {
+	50% {
+		opacity: 0.25;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sidebar-chat-meta-icon[data-meta="loading"] {
+		animation: none;
+	}
+}
 .sidebar-y2-row .sidebar-chat-title,
 .sidebar-chat-row[data-variant="thread"] .sidebar-chat-title {
 	color: var(--list-text-strong);

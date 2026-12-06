@@ -73,7 +73,13 @@ import {
 	createAgentSessionService,
 	parseAgentSessionsRequest,
 } from "./agent-sessions.ts";
-import { discoverInWorker, readInWorker } from "./agent-sessions-run.ts";
+import { createReaderPool } from "./agent-sessions-pool.ts";
+import {
+	AGENT_READ_BUDGET_MS,
+	discoverInWorker,
+	readInWorker,
+	startUtilityReader,
+} from "./agent-sessions-run.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
@@ -752,12 +758,39 @@ export async function startLocalChats(input: {
 	const object = (value: unknown) =>
 		value && typeof value === "object" ? value : {};
 	handle(CHANNELS.chatsList, () => chats({ op: "list" }));
-	handle(CHANNELS.chatsPage, (_event, value) =>
-		chats({ ...object(value), op: "page" }),
-	);
-	handle(CHANNELS.chatsSince, (_event, value) =>
-		chats({ ...object(value), op: "since" }),
-	);
+	// An imported chat whose history is not in yet is read first, so opening it
+	// shows it (the page is answered once it is in, or after a few seconds with
+	// the line that says it is loading).
+	const settledImports = new Set<string>();
+	const historyFirst = async (value: unknown, waitMs: number) => {
+		const chatId = (object(value) as { chatId?: unknown }).chatId;
+		if (typeof chatId !== "string" || settledImports.has(chatId)) return;
+		try {
+			const states = await chats({ op: "import-states", ids: [chatId] });
+			if (
+				!states ||
+				typeof states !== "object" ||
+				(states as Record<string, string>)[chatId] !== "pending"
+			) {
+				settledImports.add(chatId);
+				return;
+			}
+			await Promise.race([
+				importer.prioritize(chatId),
+				new Promise((resolve) => setTimeout(resolve, waitMs)),
+			]);
+		} catch {
+			// The page is answered from what the store holds.
+		}
+	};
+	handle(CHANNELS.chatsPage, async (_event, value) => {
+		await historyFirst(value, 10_000);
+		return chats({ ...object(value), op: "page" });
+	});
+	handle(CHANNELS.chatsSince, async (_event, value) => {
+		await historyFirst(value, 10_000);
+		return chats({ ...object(value), op: "since" });
+	});
 	handle(CHANNELS.chatsDetail, (_event, value) =>
 		chats({ ...object(value), op: "detail" }),
 	);
@@ -789,6 +822,8 @@ export async function startLocalChats(input: {
 			typeof importId === "string" ? agentSessions.take(importId) : undefined;
 		if (typeof importId === "string" && !taken)
 			return { started: false, reason: "off" };
+		// A chat the bulk import listed continues with its history: read it first.
+		await historyFirst(rest, AGENT_READ_BUDGET_MS);
 		const answer = await chats({
 			...rest,
 			op: "send",
@@ -848,26 +883,64 @@ export async function startLocalChats(input: {
 	// (one session at a time, a reader process each, yielding between), content
 	// only into the local store. Nothing here reaches the server.
 	const importRunningFile = path.join(input.userData, "session-import-running");
+	// Three histories are read at once, in reader processes that stay for the run
+	// (a fourth is kept free for the chat the person opens), then end when idle.
+	const IMPORT_READERS = 3;
+	const readerPool = createReaderPool({
+		launch: () =>
+			startUtilityReader(path.join(__dirname, "agent-sessions-worker.cjs")),
+		size: IMPORT_READERS + 1,
+		maxJobsPerProcess: 20,
+		budgetMs: AGENT_READ_BUDGET_MS,
+		idleMs: 3000,
+	});
+	// The page is told at most four times a second while the job runs.
+	let importStatusTimer: ReturnType<typeof setTimeout> | undefined;
+	let importStatusLatest: unknown;
+	const sendImportStatus = (status: { phase?: string }) => {
+		importStatusLatest = status;
+		if (status.phase !== "running") {
+			clearTimeout(importStatusTimer);
+			importStatusTimer = undefined;
+			sendToApp(CHANNELS.localAgentSessionsImportProgress, status);
+			return;
+		}
+		if (importStatusTimer) return;
+		importStatusTimer = setTimeout(() => {
+			importStatusTimer = undefined;
+			sendToApp(CHANNELS.localAgentSessionsImportProgress, importStatusLatest);
+		}, 250);
+	};
 	const importer = createSessionImporter({
 		list: () => agentSessions.list(),
 		ref: (id) => agentSessions.ref(id),
-		read: (ref) =>
-			readInWorker({
-				file: path.join(__dirname, "agent-sessions-worker.cjs"),
-				home: sessionsHome,
-				ref,
-			}),
-		existing: async (ids) => {
-			const answer = await chats({ op: "import-existing", ids });
-			if (!Array.isArray(answer)) throw new Error("store off");
-			return new Set(answer.map(String));
+		read: (ref) => readerPool.run({ kind: "read", home: sessionsHome, ref }),
+		states: async (ids) => {
+			const answer = await chats({ op: "import-states", ids });
+			if (!answer || typeof answer !== "object" || "local" in answer)
+				throw new Error("store off");
+			return new Map(
+				Object.entries(answer as Record<string, string>).map(([id, state]) => [
+					id,
+					state as "pending" | "missing" | "ready",
+				]),
+			);
 		},
-		write: async (write) => {
-			const answer = await chats({ op: "import-session", ...write });
-			if (answer === "written" || answer === "exists") return answer;
+		stubs: async (stubs) => {
+			const answer = await chats({ op: "import-stubs", stubs });
+			if (typeof answer !== "number") throw new Error("store off");
+		},
+		history: async (history) => {
+			const answer = await chats({ op: "import-history", ...history });
+			if (answer === "written" || answer === "exists" || answer === "absent")
+				return answer;
 			throw new Error("store off");
 		},
-		yieldNow: () => new Promise((resolve) => setTimeout(resolve, 30)),
+		missing: async (chatId) => {
+			await chats({ op: "import-missing", chatId });
+		},
+		concurrency: IMPORT_READERS,
+		yieldNow: () => new Promise((resolve) => setTimeout(resolve, 10)),
 		persist: {
 			load: () => fs.existsSync(importRunningFile),
 			save: (running) => {
@@ -879,8 +952,7 @@ export async function startLocalChats(input: {
 				}
 			},
 		},
-		onStatus: (status) =>
-			sendToApp(CHANNELS.localAgentSessionsImportProgress, status),
+		onStatus: sendImportStatus,
 	});
 	onStoreActive = () => void importer.resume().catch(() => undefined);
 	const importHandle = (channel: string, run: () => Promise<unknown>) =>

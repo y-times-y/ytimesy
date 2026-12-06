@@ -36,6 +36,7 @@ import {
 	type JsonObject,
 	listDirectory,
 	parseJsonObject,
+	sharedRead,
 } from "./io.ts";
 import { loadSqlite } from "./sqlite.ts";
 import { titleFromPrompt } from "./transcript.ts";
@@ -219,6 +220,12 @@ export interface CursorBlobConversation {
 export function cursorAgentConversation(
 	chatDirectory: string,
 ): CursorBlobConversation {
+	return sharedRead(`cursor-agent:${chatDirectory}`, () =>
+		readAgentConversation(chatDirectory),
+	);
+}
+
+function readAgentConversation(chatDirectory: string): CursorBlobConversation {
 	const database = openSqliteReadOnly(path.join(chatDirectory, "store.db"));
 	if (!database)
 		return { events: [], unparsed: 0, unsupported: "store.db not readable" };

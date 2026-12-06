@@ -14,6 +14,7 @@ import {
 	IMPORT_TITLE,
 	type ImportAgentRow,
 	importCardView,
+	progressPercent,
 	type SessionImportStatus,
 } from "#/domain/session-import-view";
 import { LocalAgentMark } from "./local-agent-mark";
@@ -105,13 +106,13 @@ export function SessionImportBody({
 						className="sic-bar"
 						role="progressbar"
 						aria-valuemin={0}
-						aria-valuemax={status.runTotal}
-						aria-valuenow={status.done}
+						aria-valuemax={100}
+						aria-valuenow={progressPercent(status)}
 						aria-label="Import progress"
 					>
 						<span
 							style={{
-								width: `${status.runTotal ? Math.round((status.done / status.runTotal) * 100) : 0}%`,
+								width: `${progressPercent(status)}%`,
 							}}
 						/>
 					</span>
@@ -121,7 +122,7 @@ export function SessionImportBody({
 				view.failedLine ? (
 					<p
 						className="sic-note"
-						title="These were skipped. The others were imported."
+						title="Their original files could not be read. They stay listed and are tried again on the next import."
 					>
 						{view.failedLine}
 					</p>

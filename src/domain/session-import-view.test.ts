@@ -8,8 +8,11 @@ import {
 	escapeAction,
 	failedLine,
 	IDLE_IMPORT,
+	IMPORT_DETAIL,
 	importCardView,
+	importedRowNote,
 	progressLine,
+	progressPercent,
 	type SessionImportStatus,
 } from "./session-import-view";
 
@@ -107,7 +110,7 @@ describe("the import card", () => {
 		);
 		expect(view).toMatchObject({
 			kind: "importing",
-			line: "Importing 41 of 128",
+			line: "Imported 40 of 128",
 			failedLine: "2 could not be imported",
 		});
 	});
@@ -144,8 +147,46 @@ describe("the import card", () => {
 		expect(failedLine(0)).toBeNull();
 		expect(failedLine(1)).toBe("1 could not be imported");
 		expect(progressLine(status({ done: 128, runTotal: 128 }))).toBe(
-			"Importing 128 of 128",
+			"Imported 128 of 128",
 		);
+	});
+	it("while the list fills the line counts chats listed; after, the histories still loading", () => {
+		expect(
+			progressLine(
+				status({ total: 300, done: 41, runTotal: 300, loading: 41 }),
+			),
+		).toBe("Imported 41 of 300");
+		expect(
+			progressLine(
+				status({ total: 300, done: 300, runTotal: 300, loading: 180 }),
+			),
+		).toBe("Loading history 120 of 300");
+		// A run that lists nothing new (only histories left) is a loading line from the start.
+		expect(
+			progressLine(status({ total: 300, done: 0, runTotal: 0, loading: 300 })),
+		).toBe("Loading history 0 of 300");
+	});
+	it("the bar follows the chats listed, then the histories in", () => {
+		expect(
+			progressPercent(
+				status({ total: 300, done: 75, runTotal: 300, loading: 75 }),
+			),
+		).toBe(25);
+		expect(
+			progressPercent(
+				status({ total: 300, done: 300, runTotal: 300, loading: 150 }),
+			),
+		).toBe(50);
+		expect(progressPercent(IDLE_IMPORT)).toBe(0);
+	});
+	it("a row says its history is loading, or could not be read, and nothing once it is in", () => {
+		expect(importedRowNote("pending")).toMatchObject({ kind: "loading" });
+		expect(importedRowNote("missing")?.label).toContain("moved or deleted");
+		expect(importedRowNote(undefined)).toBeNull();
+	});
+	it("the detail says each history is read from its original file as it loads", () => {
+		expect(IMPORT_DETAIL).toContain("Nothing is uploaded.");
+		expect(IMPORT_DETAIL).toContain("original");
 	});
 });
 
@@ -176,6 +217,33 @@ const chat = (
 });
 
 describe("imported chats in the sidebar", () => {
+	it("carries whether a chat's history is still loading or could not be read", () => {
+		const groups = importedChatGroups(
+			[
+				chat("a", "/w/x", 30, {
+					imported: {
+						from: "Codex",
+						originalUpdatedAt: 30,
+						history: "pending",
+					},
+				}),
+				chat("b", "/w/x", 20, {
+					imported: {
+						from: "Codex",
+						originalUpdatedAt: 20,
+						history: "missing",
+					},
+				}),
+				chat("c", "/w/x", 10),
+			],
+			["/w/x"],
+		);
+		expect(groups[0]?.chats.map((c) => c.history)).toEqual([
+			"pending",
+			"missing",
+			undefined,
+		]);
+	});
 	it("names a folder by its last segment", () => {
 		expect(folderDisplayName("/Users/me/code/widgets-api")).toBe("widgets-api");
 		expect(folderDisplayName("C:\\work\\app\\")).toBe("app");

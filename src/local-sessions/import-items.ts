@@ -19,11 +19,15 @@ import type {
 import { type TranscriptEvent, transcriptEvents } from "./full-transcript.ts";
 import { trimToBudget } from "./handoff-helpers.ts";
 import { readSession } from "./index.ts";
+import { skippedLineCount, withLineLimit, withSharedReads } from "./io.ts";
 import { createToolCall } from "./tool-calls.ts";
 import type { AgentTool, SessionRef, Turn } from "./types.ts";
 
 /** Tool outputs and inputs kept per call in the thread; the rest is cut with a note. */
 export const IMPORT_OUTPUT_CHARS = 6000;
+/** Tool output kept for all but the newest IMPORT_RECENT_EVENTS events of a session. */
+export const IMPORT_OLD_OUTPUT_CHARS = 1500;
+export const IMPORT_RECENT_EVENTS = 1500;
 export const IMPORT_INPUT_CHARS = 2000;
 export const IMPORT_PREVIEW_CHARS = 2400;
 /**
@@ -100,6 +104,23 @@ export function redactForImport(text: string): string {
 }
 
 const clean = redactForImport;
+
+/** A line of a transcript longer than this is never decoded: the import skips it (see withLineLimit). */
+export const IMPORT_MAX_LINE_BYTES = 1024 * 1024;
+/** A tool input longer than this is shortened before its redaction and its preview. */
+const IMPORT_RAW_INPUT_CHARS = 100_000;
+
+/**
+ * A long text is shortened before the redaction runs over it (the masking
+ * patterns are the slow part on a multi-megabyte tool output): twice what the
+ * cut keeps, middle left out. A secret that straddles the cut here lies in the
+ * middle the later cut removes, so nothing partly masked is kept.
+ */
+function cleanThenCut(text: string, max: number) {
+	const wide = max * 2;
+	const pre = text.length > wide ? cut(text, wide).text : text;
+	return cut(clean(pre), max);
+}
 
 function cut(text: string, max: number): { text: string; cut: boolean } {
 	if (text.length <= max) return { text, cut: false };
@@ -189,7 +210,12 @@ type Pending = {
  */
 export function mapEventsToItems(
 	events: Iterable<TranscriptEvent>,
-	context: { readonly tool: AgentTool; readonly cwd: string },
+	context: {
+		readonly tool: AgentTool;
+		readonly cwd: string;
+		/** Lines the reader skipped as too long: a call left without a result is then not shown as failed. */
+		readonly skippedLines?: () => number;
+	},
 ) {
 	const buffer: TranscriptEvent[] = [];
 	let total = 0;
@@ -229,7 +255,13 @@ export function mapEventsToItems(
 		}
 	};
 
-	for (const event of kept) {
+	for (const [position, event] of kept.entries()) {
+		// Older tool output is kept shorter: the chat opens on the newest events,
+		// and a long session's thread must stay a size the app can hand around.
+		const outputChars =
+			position < kept.length - IMPORT_RECENT_EVENTS
+				? IMPORT_OLD_OUTPUT_CHARS
+				: IMPORT_OUTPUT_CHARS;
 		if (event.at) {
 			firstAt ??= event.at;
 			lastAt = event.at;
@@ -263,12 +295,12 @@ export function mapEventsToItems(
 				break;
 			}
 			case "thinking": {
-				const text = clean(event.text).trim();
-				if (!text) break;
+				const shown = cleanThenCut(event.text, outputChars).text.trim();
+				if (!shown) break;
 				items.push({
 					kind: "reasoning",
 					id: id("reasoning") as never,
-					summaries: [cut(text, IMPORT_OUTPUT_CHARS).text],
+					summaries: [shown],
 					durationSeconds: 0,
 				} as SessionItem);
 				break;
@@ -285,7 +317,13 @@ export function mapEventsToItems(
 			}
 			case "tool_call": {
 				const call = createToolCall({ name: event.name, input: event.input });
-				const input = clean(event.input);
+				// Inputs are redacted whole up to a size (an edit's JSON is read
+				// next); a larger one (a file written in one call) keeps its ends.
+				const input = clean(
+					event.input.length > IMPORT_RAW_INPUT_CHARS
+						? cut(event.input, IMPORT_RAW_INPUT_CHARS).text
+						: event.input,
+				);
 				const index = items.length;
 				let pending: Pending;
 				if (call.kind === "shell") {
@@ -359,7 +397,7 @@ export function mapEventsToItems(
 					event.isError === true ||
 					(event.exitCode !== undefined && event.exitCode !== 0);
 				const status: ToolActivityStatus = failed ? "failed" : "completed";
-				const shown = cut(clean(event.output), IMPORT_OUTPUT_CHARS);
+				const shown = cleanThenCut(event.output, outputChars);
 				if (shown.cut) cutOutputs++;
 				if (pending.kind === "shell")
 					setItem(pending.index, {
@@ -381,11 +419,16 @@ export function mapEventsToItems(
 		if (stamp !== undefined) lastEventMs = stamp;
 	}
 	closeUser();
-	// A call with no result (the session ended there) did not finish.
+	// A call with no result (the session ended there) did not finish; when very
+	// long lines were skipped, its result may have been one of them.
+	const skippedLines = context.skippedLines?.() ?? 0;
+	cutOutputs += skippedLines;
 	for (const pending of pendingOrder) {
 		const item = items[pending.index];
 		if (item && "status" in item && item.status === "inProgress")
-			setItem(pending.index, { status: "failed" } as Partial<SessionItem>);
+			setItem(pending.index, {
+				status: skippedLines > 0 ? "completed" : "failed",
+			} as Partial<SessionItem>);
 	}
 	return {
 		items,
@@ -463,12 +506,23 @@ export function buildImportedHistory(
 	options: { home?: string; budgetChars?: number } = {},
 ): ImportedHistory {
 	const home = options.home ?? os.homedir();
-	const mapped = mapEventsToItems(transcriptEvents(ref, home, true), {
-		tool: ref.tool,
-		cwd: ref.cwd,
+	const budget = options.budgetChars ?? IMPORT_MODEL_BUDGET_CHARS;
+	const { mapped, session } = withSharedReads(() => {
+		const { value: mapped } = withLineLimit(IMPORT_MAX_LINE_BYTES, () =>
+			mapEventsToItems(transcriptEvents(ref, home, true), {
+				tool: ref.tool,
+				cwd: ref.cwd,
+				skippedLines: skippedLineCount,
+			}),
+		);
+		// The model reads the newest part only: a long transcript is read from its
+		// end, as far as the budget needs (with slack for turns that carry no text).
+		return {
+			mapped,
+			session: readSession(ref, { budgetChars: budget * 3 }, home),
+		};
 	});
-	const session = readSession(ref, {}, home);
-	const history = modelHistory(session.turns, ref.tool, options.budgetChars);
+	const history = modelHistory(session.turns, ref.tool, budget);
 	const name = agentName(ref.tool);
 	const when = mapped.firstAt
 		? new Date(mapped.firstAt).toLocaleDateString("en-US", {

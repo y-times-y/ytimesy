@@ -14,6 +14,7 @@ import {
 	GitPullRequestClosed,
 	GitPullRequestDraft,
 	Laptop,
+	Loader,
 	MessageCircleQuestion,
 	PanelLeft,
 	Pin,
@@ -40,6 +41,7 @@ import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
+import { importedRowNote } from "#/domain/session-import-view";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
 	type SidebarChatStatus,
@@ -775,6 +777,7 @@ export function ProjectSidebar({
 			imported?: {
 				readonly from: string;
 				readonly needsFolder: boolean;
+				readonly history?: "pending" | "missing";
 				readonly onOpen: () => void;
 			};
 		} = {},
@@ -873,6 +876,30 @@ export function ProjectSidebar({
 													{threadLabel(projectName, chat)}
 												</span>
 											)}
+										</span>
+									) : null}
+									{imported && importedRowNote(imported.history) ? (
+										<span
+											className="sidebar-chat-meta-icon"
+											data-meta={importedRowNote(imported.history)?.kind}
+											title={importedRowNote(imported.history)?.label}
+										>
+											{imported.history === "pending" ? (
+												<Loader
+													size={12}
+													strokeWidth={1.5}
+													aria-hidden="true"
+												/>
+											) : (
+												<TriangleAlert
+													size={12}
+													strokeWidth={1.5}
+													aria-hidden="true"
+												/>
+											)}
+											<span className="sr-only">
+												{importedRowNote(imported.history)?.label}
+											</span>
 										</span>
 									) : null}
 									{imported ? (
@@ -1211,6 +1238,9 @@ export function ProjectSidebar({
 										imported: {
 											from: imported.from,
 											needsFolder: imported.needsFolder,
+											...(imported.history
+												? { history: imported.history }
+												: {}),
 											onOpen: () => onOpenImported(imported.id),
 										},
 									})
