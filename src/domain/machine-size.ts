@@ -41,7 +41,7 @@ export const MACHINE_SIZES = [
 		name: "Ultra",
 		cpu: 8,
 		memory: 16384,
-		storage: 32768,
+		storage: 65536,
 		description: "Large builds and demanding toolchains",
 	},
 ] as const;
