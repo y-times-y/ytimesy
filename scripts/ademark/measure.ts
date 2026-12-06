@@ -890,9 +890,8 @@ async function idleProbe() {
 		};
 	};
 	const self = new Map<number, number>();
-	profile.samples.forEach((id, i) =>
-		self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)),
-	);
+	for (const [i, id] of profile.samples.entries())
+		self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0));
 	const top = profile.nodes
 		.map((n) => ({
 			fn: `${n.callFrame.functionName || "(anon)"} ${n.callFrame.url.split("/").slice(-1)[0]}:${n.callFrame.lineNumber}`,

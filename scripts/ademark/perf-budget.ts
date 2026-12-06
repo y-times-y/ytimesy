@@ -51,11 +51,7 @@ export function compare(file: BudgetFile, results: Results): Row[] {
 			budget: budget.budget,
 			value,
 			verdict:
-				value === null
-					? "MISSING"
-					: value > budget.budget
-						? "REGRESSED"
-						: "ok",
+				value === null ? "MISSING" : value > budget.budget ? "REGRESSED" : "ok",
 		};
 	});
 }
@@ -77,13 +73,18 @@ export function table(rows: readonly Row[]) {
 		row.verdict,
 	]);
 	const widths = header.map((_, column) =>
-		Math.max(header[column]!.length, ...body.map((line) => line[column]!.length)),
+		Math.max(
+			header[column]!.length,
+			...body.map((line) => line[column]!.length),
+		),
 	);
 	const line = (cells: readonly string[]) =>
 		cells.map((cell, column) => cell.padEnd(widths[column]!)).join("  ");
-	return [line(header), line(widths.map((w) => "-".repeat(w))), ...body.map(line)].join(
-		"\n",
-	);
+	return [
+		line(header),
+		line(widths.map((w) => "-".repeat(w))),
+		...body.map(line),
+	].join("\n");
 }
 
 function format(value: number) {
