@@ -506,27 +506,23 @@ const worktreeOf = (folder: string) =>
 		`${path.basename(folder)}-${FAKE_TURN.session_id.slice(0, 8)}`,
 	);
 
-/** Opens the chat's terminal, types lines, and returns what the shell printed until `expect` shows. */
-async function shellSays(win: Page, folder: string, lines: string[], expectAll: string[]) {
-	return win.evaluate(
-		async ({ folder, session, lines, expectAll }) => {
+/** Opens the chat's terminal and types the lines (the shell stays open until `closeShell`). */
+async function typeInShell(win: Page, folder: string, lines: string[]) {
+	await win.evaluate(
+		async ({ folder, session, lines }) => {
 			const bridge = (window as unknown as { ytimesyDesktop: Bridge }).ytimesyDesktop;
-			let output = "";
-			const stop = bridge.terminal.onEvent((event) => {
-				if (event.kind === "data") output += event.data ?? "";
-			});
-			const opened = await bridge.terminal.open({ folder, sessionId: session, cols: 100, rows: 30 });
-			output += opened.replay;
+			await bridge.terminal.open({ folder, sessionId: session, cols: 100, rows: 30 });
+			// A moment for the shell to start reading (PowerShell takes a few seconds).
+			await new Promise((resolve) => setTimeout(resolve, 3000));
 			for (const line of lines) bridge.terminal.write(session, `${line}\r`);
-			const until = Date.now() + 30_000;
-			while (Date.now() < until && !expectAll.every((pattern) => new RegExp(pattern).test(output)))
-				await new Promise((resolve) => setTimeout(resolve, 250));
-			bridge.terminal.close(session);
-			stop();
-			return output;
 		},
-		{ folder, session: FAKE_TURN.session_id, lines, expectAll },
+		{ folder, session: FAKE_TURN.session_id, lines },
 	);
+}
+async function closeShell(win: Page) {
+	await win.evaluate((session) => {
+		(window as unknown as { ytimesyDesktop: Bridge }).ytimesyDesktop.terminal.close(session);
+	}, FAKE_TURN.session_id);
 }
 
 const electronBinary = path.join(
@@ -611,13 +607,26 @@ try {
 		check("the key is not in the store as text", !fs.readFileSync(path.join(userData, "local-chats.json"), "utf8").includes(KEY));
 
 		// ---- the Terminal tab: a real shell in the chat's worktree
-		// The typed command is echoed back, so the answers are the lines that
-		// hold only the result: "ytsmoke-ok" alone, and the folder's path alone.
-		const echoed = "[\\r\\n]ytsmoke-ok\\r?\\n";
-		const where = `[\\r\\n][^\\r\\n>]*${path.basename(tree)}\\r?\\n`;
-		const output = await shellSays(win, repo, ["echo ytsmoke-ok", process.platform === "win32" ? "(Get-Location).Path" : "pwd"], [echoed, where]);
-		check("the terminal runs a real shell (echo)", new RegExp(echoed).test(output), output.slice(-900));
-		check("the shell starts in the chat's worktree (pwd)", new RegExp(where).test(output), output.slice(-900));
+		// The shell is proved by what it does, not by what it prints: ConPTY on
+		// Windows repaints its screen with cursor moves, so its output is not
+		// a clean stream of lines. The command writes a file; it lands in the
+		// shell's folder, which is the chat's worktree.
+		await typeInShell(win, repo, ["echo ytsmoke-ok > ytsmoke.txt"]);
+		const written = path.join(tree, "ytsmoke.txt");
+		let text = "";
+		for (let waited = 0; waited < 30_000 && !text.includes("ytsmoke-ok"); waited += 250) {
+			try {
+				const raw = fs.readFileSync(written);
+				// PowerShell writes UTF-16 with a byte order mark.
+				text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString("utf16le") : raw.toString("utf8");
+			} catch {
+				// Not there yet.
+			}
+			if (!text.includes("ytsmoke-ok")) await sleep(250);
+		}
+		check("the terminal runs a real shell (it wrote a file)", text.includes("ytsmoke-ok"));
+		check("the shell starts in the chat's worktree", fs.existsSync(written) && path.dirname(written) === tree);
+		await closeShell(win);
 	}
 
 	// ---- a folder that is not a git repository
