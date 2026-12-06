@@ -38,6 +38,7 @@ describe("hostScalingConfig", () => {
 		expect(config).toMatchObject({
 			enabled: true,
 			wakeAt: 28,
+			wakeAtNewChats: 15,
 			lowBelow: 20,
 			graceMs: 30 * MIN,
 			minGapMs: 5 * MIN,
@@ -115,6 +116,34 @@ describe("wake", () => {
 		expect(
 			decideHostScaling(input({ ...hot, lastWakeAt: NOW - 6 * MIN })).action,
 		).toBe("wake");
+	});
+
+	it("wakes on a burst of new chats even while Freestyle's running count is low, so the host boots while Freestyle still has room", () => {
+		// 2026-12-06 (stage Y): a burst fills Freestyle with paused machines, not running ones, so the running count
+		// stayed under the mark, the host woke 4 minutes in and needed 4 more to boot, and Freestyle hit its caps first.
+		const calm = { at: NOW, platformRunning: 5 };
+		expect(
+			decideHostScaling(
+				input({ group: asleep, running: calm, newChatsInWindow: 14 }),
+			),
+		).toEqual({ action: "hold", reason: "below-wake-mark" });
+		expect(
+			decideHostScaling(
+				input({ group: asleep, running: calm, newChatsInWindow: 15 }),
+			),
+		).toEqual({ action: "wake", reason: "new-chat-rate" });
+		// The count being unknown or stale must not hide a burst.
+		expect(
+			decideHostScaling(
+				input({ group: asleep, running: null, newChatsInWindow: 30 }),
+			),
+		).toEqual({ action: "wake", reason: "new-chat-rate" });
+		// Unknown chat count: the old rule alone.
+		expect(
+			decideHostScaling(
+				input({ group: asleep, running: calm, newChatsInWindow: null }),
+			),
+		).toEqual({ action: "hold", reason: "below-wake-mark" });
 	});
 
 	it("wakes for an active owner-trial user whatever the count", () => {
