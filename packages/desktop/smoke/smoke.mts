@@ -467,7 +467,11 @@ async function runTurn(folder: string, needCommit = !bashGap) {
 	const before = modelCalls;
 	// The turn's command scope from an earlier run of this fixed turn id (a
 	// killed run leaves its process records there).
-	fs.rmSync(path.join("/tmp/ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
+	try {
+		fs.rmSync(path.join("/tmp/ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
+	} catch {
+		// Another user's leftovers (a shared /tmp): the turn works around them.
+	}
 	edge.deviceQueue.push(queued);
 	// Two model calls (the command, then the reply), the row completed, and the
 	// turn's commit on the chat's branch in the folder's repository.
@@ -503,9 +507,9 @@ const worktreeOf = (folder: string) =>
 	);
 
 /** Opens the chat's terminal, types lines, and returns what the shell printed until `expect` shows. */
-async function shellSays(win: Page, folder: string, lines: string[], expect: string) {
+async function shellSays(win: Page, folder: string, lines: string[], expectAll: string[]) {
 	return win.evaluate(
-		async ({ folder, session, lines, expect }) => {
+		async ({ folder, session, lines, expectAll }) => {
 			const bridge = (window as unknown as { ytimesyDesktop: Bridge }).ytimesyDesktop;
 			let output = "";
 			const stop = bridge.terminal.onEvent((event) => {
@@ -515,13 +519,13 @@ async function shellSays(win: Page, folder: string, lines: string[], expect: str
 			output += opened.replay;
 			for (const line of lines) bridge.terminal.write(session, `${line}\r`);
 			const until = Date.now() + 30_000;
-			while (Date.now() < until && !output.includes(expect))
+			while (Date.now() < until && !expectAll.every((pattern) => new RegExp(pattern).test(output)))
 				await new Promise((resolve) => setTimeout(resolve, 250));
 			bridge.terminal.close(session);
 			stop();
 			return output;
 		},
-		{ folder, session: FAKE_TURN.session_id, lines, expect },
+		{ folder, session: FAKE_TURN.session_id, lines, expectAll },
 	);
 }
 
@@ -607,9 +611,13 @@ try {
 		check("the key is not in the store as text", !fs.readFileSync(path.join(userData, "local-chats.json"), "utf8").includes(KEY));
 
 		// ---- the Terminal tab: a real shell in the chat's worktree
-		const output = await shellSays(win, repo, ["echo ytsmoke-ok", process.platform === "win32" ? "(Get-Location).Path" : "pwd"], path.basename(tree));
-		check("the terminal runs a real shell (echo)", output.includes("ytsmoke-ok"), output.slice(-900));
-		check("the shell starts in the chat's worktree (pwd)", output.includes(path.basename(tree)), output.slice(-900));
+		// The typed command is echoed back, so the answers are the lines that
+		// hold only the result: "ytsmoke-ok" alone, and the folder's path alone.
+		const echoed = "[\\r\\n]ytsmoke-ok\\r?\\n";
+		const where = `[\\r\\n][^\\r\\n>]*${path.basename(tree)}\\r?\\n`;
+		const output = await shellSays(win, repo, ["echo ytsmoke-ok", process.platform === "win32" ? "(Get-Location).Path" : "pwd"], [echoed, where]);
+		check("the terminal runs a real shell (echo)", new RegExp(echoed).test(output), output.slice(-900));
+		check("the shell starts in the chat's worktree (pwd)", new RegExp(where).test(output), output.slice(-900));
 	}
 
 	// ---- a folder that is not a git repository
