@@ -39,6 +39,8 @@ const { values } = parseArgs({
 		database: { type: "string", default: "first_paint" },
 		/** Only the scenarios whose name matches this pattern. */
 		only: { type: "string" },
+		/** Start the Worker and wait (for diagnose-landing.ts) instead of measuring. */
+		serve: { type: "boolean", default: false },
 	},
 });
 const root = resolve(import.meta.dirname, "../..");
@@ -319,6 +321,10 @@ try {
 			.join("\n"),
 	);
 	server = await startWorker(config, envFile, databaseUrl);
+	if (values.serve) {
+		console.log(`SERVING ${origin}`);
+		await new Promise(() => undefined);
+	}
 	const executablePath = chromePath();
 	const viewports = {
 		desktop: { width: 1440, height: 900 },
