@@ -640,6 +640,11 @@ export async function startLocalChats(input: {
 				).catch(() => undefined);
 				return;
 			}
+			if (message.type === "store-write-failed") {
+				// The turn went on; the diagnostics log keeps the class (never the text).
+				input.reportFailure?.(undefined, "StoreWriteFailedError");
+				return;
+			}
 			if (message.type === "turn-failed") {
 				input.report("local_turn_failed");
 				input.reportFailure?.(undefined, message.errorClass);
