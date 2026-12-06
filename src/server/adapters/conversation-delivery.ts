@@ -14,6 +14,7 @@ import {
 	withQueuedUserMessages,
 } from "#/domain/session-item";
 import { SNAPSHOT_TURNS } from "#/domain/transcript-page";
+import type { TurnPhase } from "#/domain/turn-phase";
 import { database } from "./database";
 import { queuedTimelineItemSql } from "./queued-user-messages";
 import {
@@ -37,6 +38,9 @@ const UPDATE_COLUMNS = `s.user_id,s.id session_id,s.items_rev::text items_rev,pa
 	 case when delta_base.rev is not null then ${latestPageRowsSinceSql("delta_base.rev")} end as changed,
 	 case when delta_base.rev is not null then ${ITEM_COUNT_SQL} end as item_count,
 	 ${LATEST_PAGE_HAS_OLDER_SQL} as has_older_items,${LATEST_CONTEXT_USAGE_SQL} as context_usage,s.turn_status,
+	 /* a running turn on a chat with no machine yet is making or placing one; a flagged (waking) machine, for a few minutes at most */
+	 case when s.turn_status='running' and (s.provider_ref is null
+	   or (s.status='starting' and s.updated_at > now() - interval '3 minutes')) then 'workspace' end as turn_phase,
 	 (select jsonb_agg(${queuedTimelineItemSql} order by q.created_at,q.id) from agent_peer_inbox q
 	  where q.recipient_id=s.id and not q.accepted and q.queued_send is not null) as queued`;
 const updateJoins = (base: string) =>
@@ -60,6 +64,7 @@ type DeliveryRow = {
 	/** Messages still waiting behind the running turn, oldest first. */
 	queued: UserMessageItem[] | null;
 	turn_status: ConversationSnapshot["progress"]["turnStatus"];
+	turn_phase?: TurnPhase | null;
 };
 
 /** One stored item as the view shows it; null when the view drops it. */
@@ -87,6 +92,7 @@ function snapshot(row: DeliveryRow): ConversationSnapshot {
 			items,
 			hasOlderItems: row.has_older_items,
 			turnStatus: row.turn_status,
+			...(row.turn_phase ? { phase: row.turn_phase } : {}),
 			usage: row.context_usage ?? recordedContextUsage(items),
 		},
 		window: {
@@ -121,6 +127,7 @@ function update(row: DeliveryRow): ConversationUpdate {
 		queued,
 		hasOlderItems: row.has_older_items,
 		turnStatus: row.turn_status,
+		...(row.turn_phase ? { phase: row.turn_phase } : {}),
 	};
 	// The stored usage covers every row; the page's own copy adds nothing to it.
 	const usage = row.context_usage ?? recordedContextUsage(queued);

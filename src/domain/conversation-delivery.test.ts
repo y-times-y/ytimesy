@@ -219,3 +219,15 @@ describe("events", () => {
 		expect(data.sessionId).toBe(sessionId);
 	});
 });
+
+describe("applyConversationDelta: turn phase", () => {
+	it("carries the phase the delta names, and none when it names none", () => {
+		const window = { itemsRev: "5", first: 10, end: 15 };
+		expect(
+			applyConversationDelta(copy, delta({ window, phase: "workspace" }))
+				?.progress.phase,
+		).toBe("workspace");
+		const without = applyConversationDelta(copy, delta({ window }));
+		expect(without?.progress).not.toHaveProperty("phase");
+	});
+});

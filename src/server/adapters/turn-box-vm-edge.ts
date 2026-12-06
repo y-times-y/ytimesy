@@ -18,7 +18,11 @@ import {
 } from "../services/project-secrets";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
 import { attemptThinkingPause } from "../services/thinking-pause";
-import { agentSessionMetadataForOwner } from "./agent-sessions";
+import {
+	agentSessionMetadataForOwner,
+	clearAgentSessionWaking,
+	markAgentSessionWaking,
+} from "./agent-sessions";
 import {
 	clearTurnBoxToolIdentity,
 	otherRunningTurnOnMachine,
@@ -137,6 +141,12 @@ export function createTurnBoxVmOps(
 						pinNewChatBase: true,
 						knownPinnedBase: hooks?.pinnedBase ?? null,
 						onRunning: onRunning ? (vm) => onRunning(vm) : undefined,
+						// A sleeping machine that takes a moment to wake: viewers see
+						// "Preparing your workspace" meanwhile (one small UPDATE, only then).
+						wakingNotice: {
+							begin: () => scope(() => markAgentSessionWaking(owner.id)),
+							end: () => scope(() => clearAgentSessionWaking(owner.id)),
+						},
 						onPhase: (phase) => {
 							if (phase !== "workspaceRunning") hooks?.onPhase?.(phase);
 						},

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { turnPhaseSchema } from "./turn-phase";
 
 const revisionSchema = z.string().regex(/^[1-9]\d{0,19}$/);
 /** agent_session.items_rev; 0 for a chat whose items were never rewritten. */
@@ -30,6 +31,8 @@ export const conversationSnapshotSchema = z.object({
 		/** The items are the chat's last turns; it holds turns before them. */
 		hasOlderItems: z.boolean().optional(),
 		turnStatus: turnStatusSchema,
+		/** What the running turn waits on, when the server knows (turn-phase.ts). */
+		phase: turnPhaseSchema.optional(),
 		usage: z.unknown().optional(),
 	}),
 	/** Absent from snapshots of servers that predate deltas: such a copy only takes full snapshots. */
@@ -63,6 +66,7 @@ export const conversationDeltaBodySchema = z.object({
 	queued: z.array(z.unknown()),
 	hasOlderItems: z.boolean(),
 	turnStatus: turnStatusSchema,
+	phase: turnPhaseSchema.optional(),
 	usage: z.unknown().optional(),
 });
 export type ConversationDeltaBody = z.infer<typeof conversationDeltaBodySchema>;
@@ -139,6 +143,7 @@ export function applyConversationDelta(
 			],
 			hasOlderItems: delta.hasOlderItems,
 			turnStatus: delta.turnStatus,
+			...(delta.phase === undefined ? {} : { phase: delta.phase }),
 			...(delta.usage === undefined ? {} : { usage: delta.usage }),
 		},
 		window: { ...delta.window, hidden: nextHidden },
