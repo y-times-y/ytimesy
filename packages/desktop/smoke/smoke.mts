@@ -315,6 +315,8 @@ const appEnv: Record<string, string> = {
 	YTIMESY_LOCAL_POLL_MS: "1000",
 	YTIMESY_DEV_AUTO_CONFIRM: "1",
 	YTIMESY_DEV_HIDE_WINDOW: "1",
+	// No native recovery-key dialog, ever (this profile is a temp folder).
+	YTIMESY_DEV_AUTO_RECOVERY_FILE: path.join(base, "recovery-key.txt"),
 	// macOS runners have no unlocked login keychain.
 	...(mac ? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" } : {}),
 	YTIMESY_CLAUDE_BIN: path.join(base, "no-claude-here"),
