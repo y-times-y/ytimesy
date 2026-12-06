@@ -35,6 +35,8 @@ export const CHANNELS = {
 	localAgentSessions: "ytimesy:local-agent-sessions",
 	/** Reads one listed session to continue it (one at a time); the history stays in the app until the first send. */
 	localAgentSessionsPrepare: "ytimesy:local-agent-sessions-prepare",
+	/** The prepared session's items, to show the thread before the first message (app pages only). */
+	localAgentSessionsPreview: "ytimesy:local-agent-sessions-preview",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",
