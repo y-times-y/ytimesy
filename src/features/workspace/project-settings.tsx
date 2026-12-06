@@ -524,7 +524,7 @@ function SupportSection() {
 						</div>
 						<div className="settings-row-actions">
 							<a
-								className="settings-secondary"
+								className="settings-secondary settings-support-action"
 								href={link.href}
 								target="_blank"
 								rel="noopener noreferrer"
