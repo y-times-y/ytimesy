@@ -56,6 +56,28 @@ it("authorized repository: a refusal is never kept, and one user's grant never s
 	expect(github.authorizedRepository).toHaveBeenCalledTimes(3);
 });
 
+it("authorized repository: the synthetic load users share one read, real users never do", async () => {
+	// 2026-12-06: 100 load users on one installation and repository each read it again every minute.
+	const store = reads();
+	const token = async () => "t";
+	for (const userId of [
+		"ytimesy-load-801",
+		"ytimesy-load-802",
+		"ytimesy-load-899",
+	])
+		await cachedAuthorizedRepository({ ...target, userId, token }, store);
+	expect(github.authorizedRepository).toHaveBeenCalledTimes(1);
+	await cachedAuthorizedRepository(
+		{ ...target, userId: "real-1", token },
+		store,
+	);
+	await cachedAuthorizedRepository(
+		{ ...target, userId: "real-2", token },
+		store,
+	);
+	expect(github.authorizedRepository).toHaveBeenCalledTimes(3);
+});
+
 it("default branch: reads the repository's default branch name, kept 60 s", async () => {
 	const store = reads();
 	const input = { ...target, userId: "u1", token: async () => "tok" };

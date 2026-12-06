@@ -85,3 +85,56 @@ describe("vm/plan on the edge", () => {
 		expect(await ops().plan(TURN)).toEqual(NONE);
 	});
 });
+
+describe("the Freestyle-full switch for load users", () => {
+	const previous = process.env.YTIMESY_LOAD_FREESTYLE_REFUSE;
+	const restore = () => {
+		if (previous === undefined)
+			delete process.env.YTIMESY_LOAD_FREESTYLE_REFUSE;
+		else process.env.YTIMESY_LOAD_FREESTYLE_REFUSE = previous;
+	};
+
+	it("refuses a load user's workspace the way Freestyle's account limit does, so the box hands the turn to its object", async () => {
+		process.env.YTIMESY_LOAD_FREESTYLE_REFUSE = "on";
+		try {
+			const failure = await ops()
+				.prepare(
+					{
+						user_id: "ytimesy-load-801",
+						session_id: "chat-1",
+					} as unknown as ApiTurn,
+					undefined,
+				)
+				.catch((error: unknown) => error as Error & { detail?: string });
+			expect(failure).toBeInstanceOf(Error);
+			expect((failure as Error).name).toBe("WorkspaceProvisionError");
+			expect((failure as { detail?: string }).detail).toMatch(
+				/FreestyleApiError 429 LIMIT_EXCEEDED .*Account resource limit exceeded/,
+			);
+		} finally {
+			restore();
+		}
+	});
+
+	it("does nothing for a real user, or with the setting off", async () => {
+		mocks.owner = null;
+		process.env.YTIMESY_LOAD_FREESTYLE_REFUSE = "on";
+		try {
+			await expect(ops().prepare(TURN, undefined)).rejects.toThrow(
+				"Task no longer exists.",
+			);
+			process.env.YTIMESY_LOAD_FREESTYLE_REFUSE = "off";
+			await expect(
+				ops().prepare(
+					{
+						user_id: "ytimesy-load-801",
+						session_id: "chat-1",
+					} as unknown as ApiTurn,
+					undefined,
+				),
+			).rejects.toThrow("Task no longer exists.");
+		} finally {
+			restore();
+		}
+	});
+});
