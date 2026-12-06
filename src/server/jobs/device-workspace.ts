@@ -776,7 +776,9 @@ export function deviceApiTurnWorkspace(input: {
 				machines,
 				vm: localWorkspaceId(worktree.directory),
 				cwd: worktree.directory,
-				...("gitSetupNotice" in worktree && worktree.gitSetupNotice
+				...("gitSetupNotice" in worktree &&
+				typeof worktree.gitSetupNotice === "string" &&
+				worktree.gitSetupNotice
 					? { gitSetupNotice: worktree.gitSetupNotice }
 					: {}),
 			};

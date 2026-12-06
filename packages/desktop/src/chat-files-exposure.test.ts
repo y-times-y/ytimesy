@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { CHANNELS } from "./channels.ts";
 
@@ -8,7 +9,7 @@ import { CHANNELS } from "./channels.ts";
  * by the app's own origin, through the sender-checked registration. Source
  * lints in the style of chats-exposure.test.ts.
  */
-const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const read = (...parts: string[]) =>
 	fs.readFileSync(path.join(SOURCE, ...parts), "utf8");
 const preload = read("preload.ts");

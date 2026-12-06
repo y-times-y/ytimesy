@@ -27,6 +27,7 @@ import { localRevision } from "../../../src/domain/local-route.ts";
 import { issueDeviceIdentity } from "../../../src/domain/turn-box-grant.ts";
 import {
 	FAKE_DEVICE,
+	FAKE_ITEMS_FROM,
 	FAKE_TURN,
 	type FakeRow,
 	fakeEdge,
@@ -341,7 +342,7 @@ const routes: Plugin = {
 					model_id: MODEL,
 					messages: [{ role: "user", content: "add hello.txt" }],
 					items: [
-						{ kind: "userMessage", id: "m1", text: "add hello.txt" } as never,
+						{ kind: "userMessage", id: FAKE_ITEMS_FROM, text: "add hello.txt" } as never,
 					],
 				};
 				edge.deviceQueue.push(queued);

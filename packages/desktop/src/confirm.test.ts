@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import {
 	confirmCliUpdate,
@@ -92,7 +93,7 @@ it("auto-accepts only in an unpackaged app that asks for it", () => {
 });
 
 it("puts every bridge call that moves data or code behind the confirmation", () => {
-	const dir = path.dirname(new URL(import.meta.url).pathname);
+	const dir = path.dirname(fileURLToPath(import.meta.url));
 	const read = (file: string) => fs.readFileSync(path.join(dir, file), "utf8");
 	expect(read("local/host.ts")).toMatch(/confirmPush\(/);
 	expect(read("local/host.ts")).toMatch(/confirmPair\(/);

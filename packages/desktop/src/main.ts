@@ -164,6 +164,9 @@ suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
 // Development only: no macOS Keychain prompts (dev-hooks.ts).
 if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
 	app.commandLine.appendSwitch("use-mock-keychain");
+// Windows: notifications, the taskbar's grouping and the start menu shortcut
+// are keyed by this id, which must be electron-builder's appId.
+if (process.platform === "win32") app.setAppUserModelId("com.ytimesy.desktop");
 if (!app.requestSingleInstanceLock()) app.quit();
 
 if (process.defaultApp && process.argv[1])

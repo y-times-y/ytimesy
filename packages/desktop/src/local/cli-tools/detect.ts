@@ -76,6 +76,33 @@ export function cleanEnv(
 	return result;
 }
 
+/**
+ * How to start a file on Windows. npm's global installs there are `.cmd`
+ * shims (`%APPDATA%\npm\codex.cmd`), and Node refuses to start one directly
+ * (EINVAL since the 2024 security fix), so it goes through cmd.exe with the
+ * whole command line quoted once. Only fixed arguments are passed: one with
+ * a character cmd.exe reads as syntax is refused.
+ */
+export function windowsLaunch(
+	file: string,
+	args: readonly string[],
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+): { file: string; args: string[]; verbatim: boolean } {
+	if (platform !== "win32" || !/\.(cmd|bat)$/i.test(file))
+		return { file, args: [...args], verbatim: false };
+	if (/["%\r\n]/.test(file)) throw new Error("unsafe path for a .cmd shim");
+	for (const arg of args)
+		if (!/^[\w.=:/-]+$/.test(arg))
+			throw new Error("unsafe argument for a .cmd shim");
+	const line = [`"${file}"`, ...args].join(" ");
+	return {
+		file: env.ComSpec || "cmd.exe",
+		args: ["/d", "/s", "/c", `"${line}"`],
+		verbatim: true,
+	};
+}
+
 export type ExecResult = {
 	readonly code: number | null;
 	readonly stdout: string;
@@ -93,15 +120,23 @@ export function run(
 		readonly env: NodeJS.ProcessEnv;
 		readonly timeoutMs?: number;
 		readonly exec?: typeof execFile;
+		readonly platform?: NodeJS.Platform;
 	},
 ): Promise<ExecResult> {
 	return new Promise((resolve) => {
 		try {
-			(options.exec ?? execFile)(
+			const launch = windowsLaunch(
 				file,
-				[...args],
+				args,
+				options.platform ?? process.platform,
+				options.env,
+			);
+			(options.exec ?? execFile)(
+				launch.file,
+				launch.args,
 				{
 					env: options.env,
+					windowsVerbatimArguments: launch.verbatim,
 					timeout: options.timeoutMs ?? DETECT_TIMEOUT_MS,
 					windowsHide: true,
 					maxBuffer: 1024 * 1024,
@@ -306,7 +341,9 @@ export async function detectCli(
 ): Promise<DetectedCli | null> {
 	const platform = input.platform ?? process.platform;
 	const names =
-		platform === "win32" ? [`${CLI_INFO[id].bin}.exe`] : [CLI_INFO[id].bin];
+		platform === "win32"
+			? [`${CLI_INFO[id].bin}.exe`, `${CLI_INFO[id].bin}.cmd`]
+			: [CLI_INFO[id].bin];
 	const { folders, extraFiles } = searchFolders(id, input);
 	const candidates = [
 		...extraFiles,
@@ -328,6 +365,7 @@ export async function detectCli(
 		seen.add(realPath);
 		const result = await run(file, ["--version"], {
 			env: cleanEnv(input.env, [path.dirname(file)], platform),
+			platform,
 			...(input.exec ? { exec: input.exec } : {}),
 		});
 		const version =
