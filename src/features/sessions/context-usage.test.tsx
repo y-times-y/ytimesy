@@ -22,7 +22,7 @@ describe("context usage", () => {
 		);
 		expect(html).toContain("Context window:");
 		expect(html).toContain("93% full");
-		expect(html).toContain("239K / 258K tokens used");
+		expect(html).toContain("239K of 258K tokens");
 	});
 	it("recalculates usage against the selected model capacity", () => {
 		const html = renderToStaticMarkup(
@@ -32,9 +32,9 @@ describe("context usage", () => {
 				modelChanged
 			/>,
 		);
-		expect(html).toContain("Approximately 40% full");
-		expect(html).toContain("120K / 300K tokens used");
-		expect(html).not.toContain("1M tokens used");
+		expect(html).toContain("About 40% full");
+		expect(html).toContain("120K of 300K tokens");
+		expect(html).not.toContain("of 1M tokens");
 	});
 	it("does not reuse the previous model capacity for an unknown model", () => {
 		const html = renderToStaticMarkup(
@@ -44,13 +44,25 @@ describe("context usage", () => {
 			/>,
 		);
 		expect(html).toContain("Context capacity is unavailable");
-		expect(html).not.toContain("tokens used");
+		expect(html).not.toContain("tokens");
 	});
-	it("shows a muted dashed ring saying no usage is reported yet, not nothing", () => {
-		const html = renderToStaticMarkup(<ContextUsage />);
-		expect(html).toContain("No usage reported yet");
+	it("shows the dashed ring only for a chat with nothing sent yet", () => {
+		expect(renderToStaticMarkup(<ContextUsage />)).toBe("");
+		const html = renderToStaticMarkup(<ContextUsage empty />);
+		expect(html).toContain("Nothing sent yet");
+		expect(html).not.toContain("No usage reported yet");
 		expect(html).toContain('stroke-dasharray="3 3"');
-		expect(html).not.toContain("tokens used");
+		expect(html).not.toContain("tokens");
+	});
+	it("says an estimate is about N of M (estimated)", () => {
+		const html = renderToStaticMarkup(
+			<ContextUsage
+				estimated
+				context={{ last: { totalTokens: 50000 }, modelContextWindow: 200000 }}
+			/>,
+		);
+		expect(html).toContain("about 50K tokens of 200K (estimated)");
+		expect(html).toContain("About 25% full");
 	});
 	it("sizes a reading without a reported window against the picked model", () => {
 		const html = renderToStaticMarkup(
@@ -60,11 +72,11 @@ describe("context usage", () => {
 			/>,
 		);
 		expect(html).toContain("25% full");
-		expect(html).toContain("50K / 200K tokens used");
+		expect(html).toContain("50K of 200K tokens");
 	});
 	it("shows compaction without inventing usage", () => {
 		const html = renderToStaticMarkup(<ContextUsage compacting />);
 		expect(html).toContain("Compacting context…");
-		expect(html).not.toContain("tokens used");
+		expect(html).not.toContain("tokens");
 	});
 });
