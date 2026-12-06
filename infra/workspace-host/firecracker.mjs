@@ -12,12 +12,13 @@
 //
 // Every outside effect goes through an injected seam (run, fs, spawnVm, api, guestClient, killPid, isAlive,
 // readProc, spawnTar, sleep, now), so the whole backend is tested against a fake host.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MIRROR_DIRECTORY, forkImageName, readHostDiskFreeMiB, templateImageName } from "./docker.mjs";
 import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./firecracker-disk.mjs";
 import { commandRunner, firecrackerApi, killPid as realKillPid, pidAlive, readProc as realReadProc, realFs, sleep as realSleep, spawnTarStream, spawnVmProcess, statfsSync } from "./firecracker-host.mjs";
 import { NET, ensureHostNetwork, slotAddresses, tapSetupCommands, tapTeardownCommands } from "./firecracker-net.mjs";
+import { scopeKillCommand, scopedCommand } from "./firecracker-scope.mjs";
 import { relayChild, terminalChild } from "./firecracker-stream.mjs";
 import { GuestError, createGuestClient, firecrackerTransport } from "./guestd/client.mjs";
 import {
@@ -65,6 +66,9 @@ export function createFirecrackerBackend(options = {}) {
 		kernelPath = join(dir, "images", "vmlinux"),
 		firecrackerBin = "firecracker",
 		jailer = null,
+		// Each VMM in its own transient systemd scope ({slice}), so an agent restart or OOM kill leaves the VMs
+		// running and one VM over its memory cap dies alone (firecracker-scope.mjs). null: start the VMM directly.
+		scope = null,
 		init = "/sbin/ytimesy-init",
 		dns = "1.1.1.1",
 		blockedCidrs = [],
@@ -294,7 +298,8 @@ export function createFirecrackerBackend(options = {}) {
 		await fs.mkdir(layout.root, { recursive: true });
 		if (jailer) await prepareJail(layout);
 		await fs.writeFile(layout.config, JSON.stringify(bootConfig(machine, layout)));
-		const [command, args] = vmmArguments(machine, layout);
+		const [vmm, vmmArgs] = vmmArguments(machine, layout);
+		const [command, args] = scope ? scopedCommand(machine, vmm, vmmArgs, scope) : [vmm, vmmArgs];
 		const { pid } = spawnVm(command, args, { logPath: layout.log });
 		machine.pid = pid;
 		await saveMeta(machine);
@@ -331,6 +336,15 @@ export function createFirecrackerBackend(options = {}) {
 		return true;
 	};
 
+	/** Kills the machine's VMM: its whole scope first (nothing it started survives), then the pid, in case systemd could not. */
+	const killVm = async (machine) => {
+		if (scope) {
+			const [command, args] = scopeKillCommand(machine.id);
+			await run(command, args, { timeoutMs: 10_000 }).catch(() => {});
+		}
+		killPid(machine.pid, "SIGKILL");
+	};
+
 	const resumeVm = async (machine) => {
 		await apiMust(machine, "PATCH", "/vm", { state: "Resumed" });
 		await setClock(machine);
@@ -342,7 +356,7 @@ export function createFirecrackerBackend(options = {}) {
 		if ((await vmState(machine)) === "Paused") await apiMust(machine, "PATCH", "/vm", { state: "Resumed" }).catch(() => {});
 		await withTimeout(guestFor(machine.id).shutdown(), SHUTDOWN_REQUEST_MS, "guest shutdown").catch(() => {});
 		if (!(await waitForExit(machine, stopGraceMs))) {
-			killPid(machine.pid, "SIGKILL");
+			await killVm(machine);
 			await waitForExit(machine, 5_000);
 		}
 		await afterExit(machine);
@@ -353,7 +367,7 @@ export function createFirecrackerBackend(options = {}) {
 		const machine = machines.get(id);
 		const layout = layoutOf(id);
 		if (machine?.pid && isAlive(machine.pid)) {
-			killPid(machine.pid, "SIGKILL");
+			await killVm(machine);
 			await waitForExit(machine, 5_000);
 		}
 		if (machine) for (const [command, args, options] of tapTeardownCommands(machine.slot)) await run(command, args, options).catch(() => {});
@@ -550,7 +564,7 @@ export function createFirecrackerBackend(options = {}) {
 				try {
 					await boot(machine);
 				} catch (error) {
-					if (machine.pid) killPid(machine.pid, "SIGKILL");
+					if (machine.pid) await killVm(machine);
 					await afterExit(machine).catch(() => {});
 					throw error;
 				}
@@ -731,11 +745,15 @@ export function createFirecrackerBackendFromEnv(env = process.env, overrides = {
 	const jailerOn = env.WORKSPACE_HOST_FC_JAILER === "1";
 	const hugePages = (env.WORKSPACE_HOST_FC_HUGEPAGES || "None").trim();
 	if (!["None", "2M"].includes(hugePages)) throw new Error(`WORKSPACE_HOST_FC_HUGEPAGES must be None or 2M (got "${hugePages}")`);
+	const scopeSetting = (env.WORKSPACE_HOST_FC_SCOPE || "auto").trim();
+	if (!["auto", "on", "off"].includes(scopeSetting)) throw new Error(`WORKSPACE_HOST_FC_SCOPE must be auto, on or off (got "${scopeSetting}")`);
+	const { hasSystemd = () => existsSync("/run/systemd/system"), ...rest } = overrides;
 	const ioEngine = (env.WORKSPACE_HOST_FC_IO_ENGINE || "Sync").trim();
 	if (!["Sync", "Async"].includes(ioEngine)) throw new Error(`WORKSPACE_HOST_FC_IO_ENGINE must be Sync or Async (got "${ioEngine}")`);
 	return createFirecrackerBackend({
 		hugePages,
 		ioEngine,
+		scope: scopeSetting === "on" || (scopeSetting === "auto" && hasSystemd()) ? {} : null,
 		dir,
 		kernelPath: env.WORKSPACE_HOST_FC_KERNEL || join(dir, "images", "vmlinux"),
 		firecrackerBin: env.WORKSPACE_HOST_FC_BIN || "firecracker",
@@ -751,6 +769,6 @@ export function createFirecrackerBackendFromEnv(env = process.env, overrides = {
 		dns: env.WORKSPACE_HOST_FC_DNS || undefined,
 		blockedCidrs: (env.WORKSPACE_HOST_BLOCK_CIDRS ?? "").split(",").map((cidr) => cidr.trim()).filter(Boolean),
 		balloon: env.WORKSPACE_HOST_FC_BALLOON !== "off",
-		...overrides,
+		...rest,
 	});
 }

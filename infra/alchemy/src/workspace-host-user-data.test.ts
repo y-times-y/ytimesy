@@ -169,6 +169,11 @@ test("sandboxed run, firecracker: no Docker or gVisor, runtime and group in the 
 	assert.match(unit, /^After=network-online\.target$/m);
 	assert.match(dropIn, /^User=root$/m);
 	assert.match(dropIn, /^ExecStartPre=$/m);
+	// The VMs run in their own scopes (firecracker-scope.mjs); the agent's unit must neither die with one of them
+	// (OOMPolicy=stop is systemd's default: one OOM kill stops the whole unit) nor take them down when it stops.
+	assert.match(dropIn, /^OOMPolicy=continue$/m);
+	assert.match(dropIn, /^OOMScoreAdjust=-900$/m, "the kernel picks a VM before the agent");
+	assert.match(dropIn, /^KillMode=process$/m, "stopping or restarting the agent leaves every VM running");
 	const enrollAt = dropIn.indexOf("enroll.mjs");
 	assert.ok(enrollAt > 0 && dropIn.indexOf("image/host-setup.sh") > enrollAt, "host-setup runs after enrollment (the bundle it lives in is downloaded by enrollment)");
 });
