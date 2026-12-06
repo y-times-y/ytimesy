@@ -15,7 +15,10 @@ import {
 	type IncomingAttachment,
 	incomingAttachments,
 } from "../../../../../src/domain/message-attachment.ts";
-import type { UserMessageItem } from "../../../../../src/domain/session-item.ts";
+import type {
+	SessionItem,
+	UserMessageItem,
+} from "../../../../../src/domain/session-item.ts";
 import {
 	listChats,
 	readDetail,
@@ -61,6 +64,12 @@ export type ChatsRequest =
 			};
 			/** Files attached to the message (they become files on this computer). */
 			readonly attachments?: readonly IncomingAttachment[];
+			/**
+			 * A coding agent's session this chat continues (set by the main process
+			 * from the session it prepared, never from the page): brought into the
+			 * chat's store before the message starts.
+			 */
+			readonly imported?: ImportedSessionPayload;
 	  }
 	| {
 			/** The chat's messages waiting on this computer behind a running turn. */
@@ -75,6 +84,14 @@ export type ChatsRequest =
 			readonly folder?: string;
 			readonly branch?: string;
 	  };
+
+export type ImportedSessionPayload = {
+	readonly items: readonly SessionItem[];
+	readonly messages: readonly unknown[];
+	readonly title: string | null;
+	readonly source: string;
+	readonly folder: string;
+};
 
 const OFF = { local: false, reason: "off" } as const;
 
@@ -160,9 +177,29 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				if (!parsed.success) return null;
 				if (parsed.data.length) attachments = parsed.data;
 			}
+			let imported: ImportedSessionPayload | undefined;
+			if (raw.imported !== undefined) {
+				const value = raw.imported as Partial<ImportedSessionPayload> | null;
+				if (
+					!value ||
+					!Array.isArray(value.items) ||
+					!Array.isArray(value.messages) ||
+					typeof value.source !== "string" ||
+					typeof value.folder !== "string"
+				)
+					return null;
+				imported = {
+					items: value.items,
+					messages: value.messages,
+					title: typeof value.title === "string" ? value.title : null,
+					source: value.source,
+					folder: value.folder,
+				};
+			}
 			return {
 				op: "send",
 				chatId,
+				...(imported ? { imported } : {}),
 				text,
 				modelId,
 				...(variant ? { variant } : {}),

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { buildImportedHistory } from "../../../../src/local-sessions/import-items.ts";
 import {
 	type AgentFixtureHome,
 	createAgentFixtureHome,
@@ -25,6 +26,8 @@ const service = (
 	createAgentSessionService({
 		home: world.home,
 		discover: async (tool) => discoverTool(world.home, tool),
+		read: async (ref) => buildImportedHistory(ref, { home: world.home }),
+		folderExists: (folder) => fs.existsSync(folder),
 		...overrides,
 	});
 
@@ -232,5 +235,75 @@ describe("the page's request", () => {
 		expect(parseAgentSessionsRequest({ query: "x".repeat(201) })).toEqual({});
 		expect(parseAgentSessionsRequest("../etc")).toEqual({});
 		expect(parseAgentSessionsRequest(null)).toEqual({});
+	});
+});
+
+describe("preparing one session to continue", () => {
+	const claudeRow = async (sessions: ReturnType<typeof service>) =>
+		(await sessions.list()).sessions.find((row) => row.agent === "claude");
+
+	it("reads the whole session once, tells the page only counts and names, and hands the history over once", async () => {
+		const sessions = service();
+		const row = await claudeRow(sessions);
+		const answer = await sessions.prepare(row?.id);
+		expect(answer.ok).toBe(true);
+		if (!answer.ok) return;
+		expect(answer.prepared).toMatchObject({
+			agent: "claude",
+			messages: expect.any(Number),
+			folder: world.repo,
+			folderGone: false,
+			trimmed: false,
+		});
+		// No history rides on the preview.
+		expect(JSON.stringify(answer.prepared)).not.toContain("fix the parser");
+		const taken = sessions.take(answer.prepared.importId);
+		expect(taken?.items.length).toBeGreaterThan(3);
+		expect(taken?.source).toBe("Claude Code");
+		expect(sessions.take(answer.prepared.importId)).toBeUndefined();
+	});
+
+	it("keeps one prepared session: choosing another replaces the first", async () => {
+		const sessions = service();
+		const list = (await sessions.list()).sessions;
+		const first = await sessions.prepare(list[0]?.id);
+		const second = await sessions.prepare(list[1]?.id);
+		if (!first.ok || !second.ok) throw new Error("not ok");
+		expect(sessions.take(first.prepared.importId)).toBeUndefined();
+		expect(sessions.take(second.prepared.importId)).toBeDefined();
+	});
+
+	it("says the folder is gone, and refuses unknown ids and unreadable sessions", async () => {
+		const sessions = service({ folderExists: () => false });
+		const row = await claudeRow(sessions);
+		const gone = await sessions.prepare(row?.id);
+		expect(gone.ok && gone.prepared.folderGone).toBe(true);
+		for (const bad of ["../../etc/passwd", 7, undefined])
+			expect(await sessions.prepare(bad)).toMatchObject({
+				ok: false,
+				reason: "unknown",
+			});
+		const broken = service({
+			read: async () => {
+				throw new Error(`boom ${world.home}`);
+			},
+		});
+		await broken.list();
+		const answer = await broken.prepare((await broken.list()).sessions[0]?.id);
+		expect(answer).toEqual({
+			ok: false,
+			reason: "unreadable",
+			message: "Could not read that session.",
+		});
+	});
+
+	it("expires a prepared session after half an hour", async () => {
+		let clock = 0;
+		const sessions = service({ now: () => clock });
+		const row = await claudeRow(sessions);
+		const answer = await sessions.prepare(row?.id);
+		if (!answer.ok) throw new Error("not ok");
+		clock += 31 * 60_000;
+		expect(sessions.take(answer.prepared.importId)).toBeUndefined();
 	});
 });

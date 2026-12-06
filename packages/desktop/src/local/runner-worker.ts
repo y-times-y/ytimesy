@@ -443,6 +443,34 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					answer,
 				} satisfies RunnerWorkerMessage);
 			if (!runner.startLocal) return reply({ started: false, reason: "off" });
+			// A chat that continues a coding agent's session: its history goes into
+			// this computer's store first (never to the server), as the chat's first
+			// finished turn. A chat that already has history is never overwritten.
+			const importTurnId = request.imported ? crypto.randomUUID() : null;
+			if (request.imported && importTurnId) {
+				try {
+					if (!local?.store) return reply({ started: false, reason: "off" });
+					local.store.importHistory({
+						chatId: request.chatId,
+						turnId: importTurnId,
+						items: request.imported.items,
+						messages: request.imported.messages,
+						title: request.imported.title,
+						source: request.imported.source,
+						folder: request.imported.folder,
+					});
+				} catch {
+					return reply({ started: false, reason: "off" });
+				}
+			}
+			const undoImport = () => {
+				if (!importTurnId) return;
+				try {
+					local?.store.discardTurn(request.chatId, importTurnId);
+				} catch {
+					// The copy stays; it is never shown without a chat on the server.
+				}
+			};
 			void runner
 				.startLocal({
 					chatId: request.chatId,
@@ -454,7 +482,17 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					...(request.newChat ? { newChat: request.newChat } : {}),
 					...(request.attachments ? { attachments: request.attachments } : {}),
 				})
-				.then(reply, () => reply({ started: false, reason: "off" }));
+				.then(
+					(answer) => {
+						if (importTurnId && !(answer as { started?: boolean })?.started)
+							undoImport();
+						reply(answer);
+					},
+					() => {
+						undoImport();
+						reply({ started: false, reason: "off" });
+					},
+				);
 			return;
 		}
 		const answer = request

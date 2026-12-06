@@ -33,6 +33,8 @@ export const CHANNELS = {
 	chatsQueued: "ytimesy:chats-queued",
 	/** The coding-agent sessions on this computer ("Continue a session"). App pages only; content goes to the page, never the server. */
 	localAgentSessions: "ytimesy:local-agent-sessions",
+	/** Reads one listed session to continue it (one at a time); the history stays in the app until the first send. */
+	localAgentSessionsPrepare: "ytimesy:local-agent-sessions-prepare",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",

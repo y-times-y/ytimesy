@@ -1,9 +1,9 @@
 import "./local-devices.css";
 import { Folder } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { toast } from "sonner";
 import { MenuSelect } from "#/components/ui/menu-select";
-import type { AgentSessionRow } from "#/domain/agent-sessions-view";
+import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
 
 const ADD_FOLDER = "\u0000add";
@@ -33,8 +33,7 @@ export function LocalFolderChip({
 	folder,
 	onFolderChange,
 	canAdd,
-	onContinueSession,
-	continueSessionStep,
+	onSessionReady,
 }: {
 	readonly folders: readonly { readonly name: string; readonly path: string }[];
 	folder: string | null;
@@ -43,11 +42,9 @@ export function LocalFolderChip({
 	canAdd: boolean;
 	/**
 	 * Offers "Continue a session…" (the coding agents' sessions on this
-	 * computer) and receives the one chosen. Only in the desktop app.
+	 * computer) and receives the one read and ready. Only in the desktop app.
 	 */
-	onContinueSession?: (session: AgentSessionRow) => void;
-	/** What the dialog shows after a choice (the import step), in place of the list. */
-	continueSessionStep?: ReactNode;
+	onSessionReady?: (prepared: PreparedImportView) => void;
 }) {
 	const [continueOpen, setContinueOpen] = useState(false);
 	async function addFolder() {
@@ -58,7 +55,7 @@ export function LocalFolderChip({
 		if (picked?.access) toast.error(picked.access.message);
 	}
 	const canContinue = Boolean(
-		canAdd && onContinueSession && desktopBridge()?.local?.agentSessions,
+		canAdd && onSessionReady && desktopBridge()?.local?.agentSessions,
 	);
 	return (
 		<div className="local-folder-chip" data-kind="local-folder">
@@ -102,16 +99,15 @@ export function LocalFolderChip({
 				valueLabel={folder ? folderName(folder) : undefined}
 				aria-label="Project folder"
 			/>
-			{continueOpen && onContinueSession ? (
+			{continueOpen && onSessionReady ? (
 				<Suspense fallback={null}>
 					<ContinueAgentSessionDialog
 						open
 						onOpenChange={setContinueOpen}
 						currentFolder={folder}
-						onChoose={onContinueSession}
-					>
-						{continueSessionStep}
-					</ContinueAgentSessionDialog>
+						allowedFolders={folders.map((entry) => entry.path)}
+						onReady={onSessionReady}
+					/>
 				</Suspense>
 			) : null}
 		</div>

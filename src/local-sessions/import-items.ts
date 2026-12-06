@@ -267,8 +267,8 @@ export function mapEventsToItems(
 						command: clean(
 							call.command ??
 								// Some tools record the command line as plain text, with the folder after a "# cwd:" line.
-								(event.input.split(/\n# cwd: /)[0] ?? event.input).trim() ||
-								call.name,
+								((event.input.split(/\n# cwd: /)[0] ?? event.input).trim() ||
+									call.name),
 						),
 						cwd: context.cwd,
 						status: "inProgress",
@@ -421,7 +421,10 @@ export function modelHistory(
 	}
 	const intro = `This conversation continues a ${agentName(tool)} session from this computer. The messages below are its history.`;
 	if (messages[0]?.role === "user")
-		messages[0] = { role: "user", content: `${intro}\n\n${messages[0].content}` };
+		messages[0] = {
+			role: "user",
+			content: `${intro}\n\n${messages[0].content}`,
+		};
 	else messages.unshift({ role: "user", content: intro });
 	return { messages, trimmed };
 }
@@ -465,7 +468,8 @@ export function buildImportedHistory(
 		notes.push({
 			kind: "notice",
 			id: "imp-0-trimmed" as never,
-			message: "The agent sees the latest history. Earlier history was trimmed.",
+			message:
+				"The agent sees the latest history. Earlier history was trimmed.",
 		});
 	return {
 		tool: ref.tool,

@@ -19,6 +19,7 @@ import type { FileChangeEntry } from "../../domain/session-item";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
+import { carryNotice, carryUncommittedChanges } from "./carry-uncommitted";
 import type { LocalCommit } from "./device-turn-ports";
 import { checkFolderAccess } from "./folder-access";
 import { takeHelperFork } from "./local-helper-forks";
@@ -159,6 +160,8 @@ export type GitSetupOptions = {
 	readonly confirmed: boolean;
 	/** The user's connected GitHub identity, when the server has one (the first commit's author). */
 	readonly commitAuthor?: LocalCommitAuthor;
+	/** The chat continues a coding agent's session: its folder's uncommitted work is carried into a new worktree. */
+	readonly carryUncommitted?: boolean;
 };
 
 /** The connected GitHub identity the server delivers over the turn's port (name and email only). */
@@ -383,6 +386,15 @@ export async function ensureChatWorktree(
 		throw new LocalFolderRefused(
 			`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}. A repository needs at least one commit.`,
 		);
+	}
+	// A chat continued from a coding agent's session starts from the work the
+	// session left uncommitted (the folder is only read).
+	if (setup?.carryUncommitted) {
+		const notice = carryNotice(
+			await carryUncommittedChanges(repository, place.directory),
+		);
+		if (notice)
+			gitSetupNotice = gitSetupNotice ? `${gitSetupNotice} ${notice}` : notice;
 	}
 	return {
 		repository,
@@ -714,6 +726,8 @@ export function deviceApiTurnWorkspace(input: {
 	readonly allowDefaultPush?: (folder: string) => boolean;
 	/** The bounded folder check before the turn (tests replace it). */
 	readonly folderAccess?: (folder: string) => Promise<FolderAccess>;
+	/** Whether the chat began as a coding agent's session (its first worktree carries the folder's uncommitted work). */
+	readonly carryUncommitted?: (chatId: string) => boolean;
 }): typeof deferredApiTurnWorkspace {
 	return (machines: WorkspaceMachines, owner, signal) => {
 		let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -754,6 +768,9 @@ export function deviceApiTurnWorkspace(input: {
 					allowed: input.allowed,
 					confirmed: await lastMessageConfirmsGitSetup(input.session),
 					commitAuthor: portCommitAuthor(input.session),
+					...(input.carryUncommitted?.(owner.id)
+						? { carryUncommitted: true }
+						: {}),
 				});
 			return {
 				machines,

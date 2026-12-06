@@ -25,8 +25,7 @@ function history(tool: AgentTool) {
 	if (!session) throw new Error(`no ${tool} fixture session`);
 	return buildImportedHistory(session.ref, { home: world.home });
 }
-const kinds = (tool: AgentTool) =>
-	history(tool).items.map((item) => item.kind);
+const kinds = (tool: AgentTool) => history(tool).items.map((item) => item.kind);
 
 describe("every agent's session becomes the cards the timeline renders", () => {
 	for (const tool of [
@@ -106,16 +105,18 @@ describe("every agent's session becomes the cards the timeline renders", () => {
 		const commands = history("codex").items.filter(
 			(item) => item.kind === "commandExecution",
 		);
-		expect(commands.map((item) => (item as { command: string }).command)).toEqual(
-			["pnpm install", "cat README.md", "pnpm test"],
-		);
+		expect(
+			commands.map((item) => (item as { command: string }).command),
+		).toEqual(["pnpm install", "cat README.md", "pnpm test"]);
 		expect(commands[2]).toMatchObject({ status: "failed", exitCode: 1 });
 	});
 
 	it("builds a model history with the agent named and no tool-call parts", () => {
 		const result = history("claude");
 		expect(result.messages[0]?.role).toBe("user");
-		expect(result.messages[0]?.content).toContain("continues a Claude Code session");
+		expect(result.messages[0]?.content).toContain(
+			"continues a Claude Code session",
+		);
 		expect(result.messages[0]?.content).toContain("fix the parser please");
 		const all = result.messages.map((m) => m.content).join("\n");
 		expect(all).toContain("[ran `npm test` (exit 1)]");
@@ -129,7 +130,11 @@ describe("redaction, trimming and size", () => {
 	const SECRET = "sk-live-abcdefghijklmnop1234";
 	it("redacts secrets in messages, commands, outputs and the model history", () => {
 		const events = [
-			{ type: "message" as const, role: "user" as const, text: `use ${SECRET}` },
+			{
+				type: "message" as const,
+				role: "user" as const,
+				text: `use ${SECRET}`,
+			},
 			{
 				type: "tool_call" as const,
 				callId: "1",
@@ -143,9 +148,9 @@ describe("redaction, trimming and size", () => {
 		const turns: Turn[] = [
 			{ role: "user", text: `token ${SECRET}`, toolCalls: [] },
 		];
-		expect(JSON.stringify(modelHistory(turns, "claude").messages)).not.toContain(
-			SECRET,
-		);
+		expect(
+			JSON.stringify(modelHistory(turns, "claude").messages),
+		).not.toContain(SECRET);
 	});
 
 	it("cuts a huge tool output with a note and counts it", () => {

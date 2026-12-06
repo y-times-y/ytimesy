@@ -15,12 +15,14 @@ import {
 	type AgentSessionsAnswer,
 	type AgentSessionsProblem,
 	type AgentSessionsRequest,
+	type PrepareImportAnswer,
 	sessionMatches,
 } from "../../../../src/domain/agent-sessions-view.ts";
 import {
 	LOCAL_AGENT_NAMES,
 	type LocalAgent,
 } from "../../../../src/domain/local-import-view.ts";
+import type { ImportedHistory } from "../../../../src/local-sessions/import-items.ts";
 import {
 	AGENT_TOOLS,
 	type AgentTool,
@@ -114,11 +116,27 @@ export type AgentSessionsDeps = {
 	 */
 	readonly discover: (tool: AgentTool) => Promise<ToolDiscovery>;
 	readonly now?: () => number;
+	/** Reads one whole session (in a worker thread in the app). */
+	readonly read: (ref: SessionRef) => Promise<ImportedHistory>;
+	readonly folderExists?: (folder: string) => boolean;
 	/** How long a list is reused (default 20 s). */
 	readonly ttlMs?: number;
 };
 
+/** What a send takes into the chat's store with the session (main process only; never from the page). */
+export type TakenImport = {
+	readonly items: readonly unknown[];
+	readonly messages: readonly unknown[];
+	readonly title: string | null;
+	readonly source: string;
+	readonly folder: string;
+};
+
 export type AgentSessionService = {
+	/** Reads one session fully (in a worker) and keeps it, one at a time, until a send takes it. */
+	prepare(id: unknown): Promise<PrepareImportAnswer>;
+	/** The prepared history, once: a second take of the same id is undefined. */
+	take(importId: unknown): TakenImport | undefined;
 	list(request?: AgentSessionsRequest): Promise<AgentSessionsAnswer>;
 	/** The reference behind an id the last list returned; undefined for anything else. */
 	ref(id: unknown): SessionRef | undefined;
@@ -132,6 +150,7 @@ export function createAgentSessionService(
 	let cached: { at: number; answer: AgentSessionsAnswer } | null = null;
 	let inflight: Promise<AgentSessionsAnswer> | null = null;
 	let refs = new Map<string, SessionRef>();
+	let folders = new Map<string, string>();
 
 	async function load(): Promise<AgentSessionsAnswer> {
 		const found = await Promise.all(
@@ -189,6 +208,7 @@ export function createAgentSessionService(
 		rows.sort((a, b) => b.updatedAt - a.updatedAt);
 		const kept = rows.slice(0, AGENT_SESSIONS_LISTED);
 		refs = new Map(kept.map((row) => [row.id, row.ref]));
+		folders = new Map(kept.map((row) => [row.id, row.folder]));
 		return {
 			sessions: kept.map(({ ref: _ref, ...row }) => row),
 			problems: [...problems.values()],
@@ -197,7 +217,72 @@ export function createAgentSessionService(
 		};
 	}
 
+	// One prepared session at a time: choosing another replaces it (one per click).
+	let prepared: { importId: string; at: number; taken: TakenImport } | null =
+		null;
+	const PREPARED_TTL_MS = 30 * 60_000;
+
 	return {
+		async prepare(id) {
+			const ref = typeof id === "string" ? refs.get(id) : undefined;
+			if (!ref)
+				return {
+					ok: false,
+					reason: "unknown",
+					message: "That session is not in the list any more. Refresh it.",
+				};
+			prepared = null;
+			let history: ImportedHistory;
+			try {
+				history = await deps.read(ref);
+			} catch {
+				return {
+					ok: false,
+					reason: "unreadable",
+					message: "Could not read that session.",
+				};
+			}
+			if (history.messageCount === 0)
+				return {
+					ok: false,
+					reason: "empty",
+					message: "That session has no messages to continue.",
+				};
+			const agent = localAgentOf(ref.tool);
+			const folder = folders.get(String(id)) ?? ref.cwd;
+			const importId = crypto.randomUUID();
+			prepared = {
+				importId,
+				at: now(),
+				taken: {
+					items: history.items,
+					messages: history.messages,
+					title: history.title,
+					source: LOCAL_AGENT_NAMES[agent],
+					folder,
+				},
+			};
+			return {
+				ok: true,
+				prepared: {
+					importId,
+					agent,
+					title: history.title,
+					messages: history.messageCount,
+					folder,
+					display: displayPath(folder, deps.home),
+					folderGone: !(deps.folderExists ?? (() => true))(folder),
+					leftOut: history.leftOutEvents > 0,
+					trimmed: history.trimmedForModel,
+				},
+			};
+		},
+		take(importId) {
+			if (!prepared || prepared.importId !== importId) return undefined;
+			const held = prepared;
+			prepared = null;
+			return now() - held.at > PREPARED_TTL_MS ? undefined : held.taken;
+		},
 		async list(request = {}) {
 			const fresh =
 				cached && !request.refresh && now() - cached.at < ttl ? cached : null;
