@@ -79,5 +79,8 @@ export function resetLocalFirstActive() {
 
 export const LOCAL_STORAGE_OFF_LINE =
 	"Turn on local storage to continue sessions here.";
+/** The same, where the line sits in onboarding and Settings (importing, not continuing). */
+export const LOCAL_STORAGE_OFF_IMPORT_LINE =
+	"Turn on local storage to import sessions here.";
 export const LOCAL_STORAGE_OFF_WHY =
 	"A session's history is saved only on this computer, never on ytimesy's servers. That needs local storage.";

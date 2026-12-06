@@ -14,11 +14,17 @@ it("starts empty and round-trips per account", () => {
 	expect(readSetupPrefs(storage, "u1")).toEqual({
 		hidden: false,
 		sessionsSkipped: false,
+		sessionsImported: false,
 	});
-	writeSetupPrefs(storage, "u1", { hidden: true, sessionsSkipped: true });
+	writeSetupPrefs(storage, "u1", {
+		hidden: true,
+		sessionsSkipped: true,
+		sessionsImported: true,
+	});
 	expect(readSetupPrefs(storage, "u1")).toEqual({
 		hidden: true,
 		sessionsSkipped: true,
+		sessionsImported: true,
 	});
 	expect(readSetupPrefs(storage, "u2").hidden).toBe(false);
 });

@@ -1,20 +1,14 @@
 import "./local-devices.css";
 import { Folder } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { MenuSelect } from "#/components/ui/menu-select";
 import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { LazySessionDialog } from "../local-import/lazy-session-dialog";
 
 const ADD_FOLDER = "\u0000add";
 const CONTINUE_SESSION = "\u0000continue";
-
-// "Continue a session" loads only when the person asks for it.
-const ContinueAgentSessionDialog = lazy(() =>
-	import("../local-import/continue-agent-session-dialog").then((module) => ({
-		default: module.ContinueAgentSessionDialog,
-	})),
-);
 
 /** The last part of a folder path, for the chip (either separator). */
 export function folderName(folder: string) {
@@ -100,15 +94,12 @@ export function LocalFolderChip({
 				aria-label="Project folder"
 			/>
 			{continueOpen && onSessionReady ? (
-				<Suspense fallback={null}>
-					<ContinueAgentSessionDialog
-						open
-						onOpenChange={setContinueOpen}
-						currentFolder={folder}
-						allowedFolders={folders.map((entry) => entry.path)}
-						onReady={onSessionReady}
-					/>
-				</Suspense>
+				<LazySessionDialog
+					onOpenChange={setContinueOpen}
+					currentFolder={folder}
+					allowedFolders={folders.map((entry) => entry.path)}
+					onReady={onSessionReady}
+				/>
 			) : null}
 		</div>
 	);

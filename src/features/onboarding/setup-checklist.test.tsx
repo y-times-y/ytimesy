@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-start", () => ({
 	useServerFn: (fn: unknown) => fn,
@@ -50,6 +50,7 @@ vi.mock("../auth/client", () => ({
 	authClient: { useSession: () => ({ data: null }) },
 }));
 
+import type { SessionScan } from "#/domain/agent-session-counts";
 import { setupProgress } from "#/domain/setup-steps";
 import {
 	SetupChecklistBar,
@@ -65,6 +66,8 @@ function render(options: {
 	repositoryCount?: number | null;
 	sessionsSkipped?: boolean;
 	open?: "github" | "model" | "sessions" | null;
+	sessions?: SessionScan;
+	sessionsOffered?: boolean;
 }) {
 	const state = {
 		githubConnected: options.githubConnected ?? false,
@@ -76,6 +79,7 @@ function render(options: {
 		state,
 		repositoryCount: options.repositoryCount ?? null,
 		sessionsSkipped: options.sessionsSkipped ?? false,
+		sessionsOffered: options.sessionsOffered ?? false,
 	});
 	return renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
@@ -88,6 +92,15 @@ function render(options: {
 				onToggle={() => {}}
 				onHide={() => {}}
 				onModelDone={() => {}}
+				{...(options.sessions
+					? {
+							sessions: {
+								scan: options.sessions,
+								onChoose: () => {},
+								onSkip: () => {},
+							},
+						}
+					: {})}
 			/>
 		</QueryClientProvider>,
 	);
@@ -221,4 +234,84 @@ it("shows the real content, not stand-ins, once the answers are in, and drops th
 	expect(html).toContain("<p>content</p>");
 	expect(html).not.toContain("setup-standin");
 	expect(html).not.toContain("<script");
+});
+
+describe("the coding sessions step (desktop)", () => {
+	const done = { githubConnected: true, repositoryCount: 1, modelReady: true };
+	const row = (agent: "claude" | "codex" | "grok", n: number) => ({
+		agent,
+		id: `${agent}-${n}`.padEnd(24, "0"),
+		title: "t",
+		folder: "/a",
+		display: "~/a",
+		branch: null,
+		messages: 3,
+		updatedAt: 1,
+	});
+	const ready = (sessions: ReturnType<typeof row>[]): SessionScan => ({
+		kind: "ready",
+		answer: { sessions, problems: [], withoutFolder: 0, truncated: false },
+	});
+
+	it("comes after GitHub and a model, and shows one line per agent with its count", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: ready([
+				...Array.from({ length: 32 }, (_, n) => row("claude", n)),
+				...Array.from({ length: 608 }, (_, n) => row("codex", n)),
+			]),
+		});
+		expect(html).toContain("Bring your coding sessions");
+		expect(html).toContain("Codex 608");
+		expect(html).toContain("Claude Code 32");
+		expect(html).toContain(">Choose sessions<");
+		expect(html).toContain(">Not now<");
+		// Agents with none are hidden.
+		expect(html).not.toContain("Grok");
+	});
+	it("is skippable and never blocks: Hide stays", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: ready([row("claude", 1)]),
+		});
+		expect(html).toContain(">Hide<");
+		expect(html).toContain(">Not now<");
+	});
+	it("while scanning, holds the row without counts and the button waits", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: { kind: "scanning" },
+		});
+		expect(html).toContain("Looking for your coding sessions…");
+		expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Choose sessions</);
+	});
+	it("off: says to turn on local storage, with no button for sessions", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: { kind: "off" },
+		});
+		expect(html).toContain("Turn on local storage to import sessions here.");
+		expect(html).not.toContain("Choose sessions");
+	});
+	it("a failed read says so and offers no choice", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: { kind: "error" },
+		});
+		expect(html).toContain("Could not read the sessions on this computer.");
+		expect(html).not.toContain("Choose sessions");
+	});
+	it("is not shown when nothing was found: setup is complete", () => {
+		expect(render({ ...done })).toBe("");
+	});
+	it("is not shown after a skip", () => {
+		expect(
+			render({ ...done, sessionsOffered: true, sessionsSkipped: true }),
+		).toBe("");
+	});
 });

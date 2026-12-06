@@ -7,7 +7,7 @@ import {
 	sessionAge,
 	sessionMatches,
 } from "#/domain/agent-sessions-view";
-import { LOCAL_AGENTS } from "#/domain/local-import-view";
+import { LOCAL_AGENTS, type LocalAgent } from "#/domain/local-import-view";
 import { LocalAgentMark } from "./local-agent-mark";
 import "./agent-session-list.css";
 
@@ -21,19 +21,22 @@ export function AgentSessionList({
 	query,
 	currentFolder,
 	now,
+	agents = LOCAL_AGENTS,
 	onChoose,
 }: {
 	readonly answer: AgentSessionsAnswer;
 	readonly query: string;
 	readonly currentFolder?: string | null;
 	readonly now: number;
+	/** The agents whose quiet lines show (all, or the one Settings filtered to). */
+	readonly agents?: readonly LocalAgent[];
 	readonly onChoose: (session: AgentSessionRow) => void;
 }) {
 	const shown = answer.sessions.filter((row) => sessionMatches(row, query));
 	const groups = groupSessionsByFolder(shown, currentFolder);
 	const withSessions = new Set(answer.sessions.map((row) => row.agent));
 	const problems = new Map(answer.problems.map((p) => [p.agent, p.message]));
-	const quiet = LOCAL_AGENTS.filter(
+	const quiet = agents.filter(
 		(agent) => !withSessions.has(agent) || problems.has(agent),
 	);
 	return (

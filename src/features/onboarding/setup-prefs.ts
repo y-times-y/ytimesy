@@ -1,13 +1,19 @@
 /**
  * What this person told the setup card, kept in this browser per account:
- * hidden (they closed it) and sessionsSkipped (they passed on the import).
+ * hidden (they closed it), sessionsSkipped (they passed on the import) and
+ * sessionsImported (they chose a coding session to continue).
  */
 export type SetupPrefs = {
 	readonly hidden: boolean;
 	readonly sessionsSkipped: boolean;
+	readonly sessionsImported: boolean;
 };
 
-const EMPTY: SetupPrefs = { hidden: false, sessionsSkipped: false };
+const EMPTY: SetupPrefs = {
+	hidden: false,
+	sessionsSkipped: false,
+	sessionsImported: false,
+};
 
 export const setupPrefsKey = (userId: string) => `ytimesy.setup.${userId}`;
 
@@ -24,6 +30,7 @@ export function readSetupPrefs(
 		return {
 			hidden: record.hidden === true,
 			sessionsSkipped: record.sessionsSkipped === true,
+			sessionsImported: record.sessionsImported === true,
 		};
 	} catch {
 		return EMPTY;

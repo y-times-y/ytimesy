@@ -10,7 +10,18 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
+import {
+	countLabel,
+	foundAgents,
+	hasSessionsToBring,
+	type SessionScan,
+} from "#/domain/agent-session-counts";
+import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import type { FirstRunState } from "#/domain/first-run";
+import {
+	LOCAL_STORAGE_OFF_IMPORT_LINE,
+	LOCAL_STORAGE_OFF_WHY,
+} from "#/domain/local-first-active";
 import type { RepositoryChoice } from "#/domain/projects";
 import {
 	type SetupProgress,
@@ -21,10 +32,16 @@ import {
 import { cn } from "#/lib/utils";
 import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
+import { LazySessionDialog } from "../local-import/lazy-session-dialog";
+import { useSessionScan } from "../local-import/use-session-scan";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
 import { ModelOptions } from "./setup-options";
-import { readSetupPrefs, writeSetupPrefs } from "./setup-prefs";
+import {
+	readSetupPrefs,
+	type SetupPrefs,
+	writeSetupPrefs,
+} from "./setup-prefs";
 import {
 	SETUP_SLOT_SCRIPT,
 	type SetupSlot,
@@ -47,9 +64,9 @@ const COPY: Record<
 		action: "Choose",
 	},
 	sessions: {
-		title: "Bring your agent sessions",
+		title: "Bring your coding sessions",
 		blurb: "Continue a local agent's work here.",
-		action: "Import",
+		action: "Choose sessions",
 	},
 };
 
@@ -109,7 +126,19 @@ function StepIcon({
  * local sessions, each opening in place. It shows only while something is
  * left, never blocks the composer, and the person can hide it.
  */
-export function SetupChecklist() {
+export function SetupChecklist({
+	sessionImport,
+}: {
+	/**
+	 * The desktop app's coding-session import (the composer's folders and the
+	 * handler for a chosen session). Absent in a browser: no sessions step.
+	 */
+	sessionImport?: {
+		readonly currentFolder: string | null;
+		readonly allowedFolders: readonly string[];
+		readonly onReady: (prepared: PreparedImportView) => void;
+	};
+} = {}) {
 	const hydrated = useHydrated();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
@@ -132,11 +161,23 @@ export function SetupChecklist() {
 		refetchOnWindowFocus: true,
 		enabled: Boolean(userId),
 	});
-	const [prefs, setPrefs] = useState<{
-		hidden: boolean;
-		sessionsSkipped: boolean;
-	} | null>(null);
+	const [prefs, setPrefs] = useState<SetupPrefs | null>(null);
 	const [open, setOpen] = useState<SetupStepId | null>(null);
+	const [choosing, setChoosing] = useState(false);
+	// Counts only, read in the background from the app on this computer.
+	const sessionScan = useSessionScan({ enabled: Boolean(sessionImport) });
+	const offered =
+		Boolean(sessionImport) &&
+		sessionScan.supported &&
+		hasSessionsToBring(sessionScan.scan);
+	// Not decided yet: the card's place stays held instead of opening late.
+	const sessionsPending =
+		Boolean(sessionImport) &&
+		sessionScan.supported &&
+		sessionScan.scan.kind === "scanning" &&
+		Boolean(prefs) &&
+		!prefs?.sessionsSkipped &&
+		!prefs?.sessionsImported;
 	// Read after hydration: the server cannot know this browser's choices.
 	useEffect(() => {
 		if (userId) setPrefs(readSetupPrefs(window.localStorage, userId));
@@ -156,6 +197,8 @@ export function SetupChecklist() {
 							? 1
 							: null,
 					sessionsSkipped: prefs.sessionsSkipped,
+					sessionsImported: prefs.sessionsImported,
+					sessionsOffered: offered,
 				})
 			: null;
 	// What this card takes up now; null while its answers are on their way.
@@ -166,7 +209,9 @@ export function SetupChecklist() {
 			: !progress
 				? null
 				: progress.complete
-					? "none"
+					? sessionsPending
+						? null
+						: "none"
 					: prefs?.hidden
 						? "bar"
 						: "row";
@@ -174,7 +219,7 @@ export function SetupChecklist() {
 		if (slot) writeSetupSlot(slot);
 	}, [slot]);
 
-	function update(next: { hidden: boolean; sessionsSkipped: boolean }) {
+	function update(next: SetupPrefs) {
 		setPrefs(next);
 		if (userId) writeSetupPrefs(window.localStorage, userId, next);
 	}
@@ -200,13 +245,35 @@ export function SetupChecklist() {
 					setOpen(null);
 					void state.refetch();
 				}}
+				{...(sessionImport && offered
+					? {
+							sessions: {
+								scan: sessionScan.scan,
+								onChoose: () => setChoosing(true),
+								onSkip: () => update({ ...prefs, sessionsSkipped: true }),
+							},
+						}
+					: {})}
 			/>
 		);
 	}
 	return (
-		<SetupSlotFrame hydrated={hydrated} waiting={slot === null}>
-			{shown()}
-		</SetupSlotFrame>
+		<>
+			<SetupSlotFrame hydrated={hydrated} waiting={slot === null}>
+				{shown()}
+			</SetupSlotFrame>
+			{choosing && sessionImport && prefs ? (
+				<LazySessionDialog
+					onOpenChange={setChoosing}
+					currentFolder={sessionImport.currentFolder}
+					allowedFolders={sessionImport.allowedFolders}
+					onReady={(prepared) => {
+						update({ ...prefs, sessionsImported: true });
+						sessionImport.onReady(prepared);
+					}}
+				/>
+			) : null}
+		</>
 	);
 }
 
@@ -318,8 +385,9 @@ function GithubAction({
 
 /**
  * The card itself, from plain props: one flat row for the one thing still
- * missing (GitHub, then a model), with a button that does it. Importing local
- * sessions is not here: it lives in Settings.
+ * missing (GitHub, then a model, then on the desktop app the coding sessions
+ * found on this computer), with a button that does it. Settings > Coding
+ * sessions holds the same import for later.
  */
 export function SetupChecklistView({
 	progress,
@@ -329,6 +397,7 @@ export function SetupChecklistView({
 	onToggle,
 	onHide,
 	onModelDone,
+	sessions,
 }: {
 	progress: SetupProgress;
 	state: FirstRunState;
@@ -338,11 +407,20 @@ export function SetupChecklistView({
 	onToggle: (id: SetupStepId) => void;
 	onHide: () => void;
 	onModelDone: () => void;
-	onSessionsDone?: () => void;
+	/** The desktop app's coding sessions step, once GitHub and a model are done. */
+	sessions?: {
+		readonly scan: SessionScan;
+		readonly onChoose: () => void;
+		readonly onSkip: () => void;
+	};
 }) {
-	const step = progress.steps.find(
-		(candidate) => !candidate.optional && candidate.status !== "done",
-	);
+	const step =
+		progress.steps.find(
+			(candidate) => !candidate.optional && candidate.status !== "done",
+		) ??
+		(sessions && progress.current === "sessions"
+			? progress.steps.find((candidate) => candidate.id === "sessions")
+			: undefined);
 	if (!step) return null;
 	const copy = stepCopy(step.id, data.githubConnected);
 	const expanded = open === step.id && step.id === "model";
@@ -357,9 +435,37 @@ export function SetupChecklistView({
 					<p id="setup-title" className="text-sm font-medium">
 						{copy.title}
 					</p>
-					<p className="text-muted-foreground">{copy.blurb}</p>
+					{step.id === "sessions" && sessions ? (
+						<SessionsLine scan={sessions.scan} />
+					) : (
+						<p className="text-muted-foreground">{copy.blurb}</p>
+					)}
 				</div>
-				{step.id === "github" ? (
+				{step.id === "sessions" && sessions ? (
+					<>
+						{sessions.scan.kind === "ready" ||
+						sessions.scan.kind === "scanning" ? (
+							<Button
+								type="button"
+								size="lg"
+								variant="outline"
+								disabled={sessions.scan.kind === "scanning"}
+								onClick={sessions.onChoose}
+							>
+								{copy.action}
+							</Button>
+						) : null}
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							className="text-muted-foreground"
+							onClick={sessions.onSkip}
+						>
+							Not now
+						</Button>
+					</>
+				) : step.id === "github" ? (
 					<GithubAction
 						signedIn={data.githubConnected}
 						installationUrl={installationUrl}
@@ -396,6 +502,36 @@ export function SetupChecklistView({
 				</div>
 			) : null}
 		</section>
+	);
+}
+
+/** The sessions step's one line: what was found per agent (counts only), or why not. */
+function SessionsLine({ scan }: { scan: SessionScan }) {
+	if (scan.kind === "off")
+		return (
+			<p className="text-muted-foreground" title={LOCAL_STORAGE_OFF_WHY}>
+				{LOCAL_STORAGE_OFF_IMPORT_LINE}
+			</p>
+		);
+	if (scan.kind === "error")
+		return (
+			<p className="text-muted-foreground" role="alert">
+				Could not read the sessions on this computer.
+			</p>
+		);
+	if (scan.kind === "scanning")
+		return (
+			<p className="text-muted-foreground">Looking for your coding sessions…</p>
+		);
+	return (
+		<p className="truncate text-muted-foreground">
+			{foundAgents(scan.answer).map((entry, index) => (
+				<span key={entry.agent} title={`Looked in ${entry.place}`}>
+					{index > 0 ? " · " : ""}
+					{`${entry.name} ${countLabel(entry.count, scan.answer)}`}
+				</span>
+			))}
+		</p>
 	);
 }
 

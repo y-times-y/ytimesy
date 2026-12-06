@@ -255,6 +255,7 @@ import {
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
+import { setPendingSession } from "../local-import/pending-session";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
@@ -4590,6 +4591,12 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
+									onSessionReady={(prepared) => {
+										// The composer of a new chat takes it (session-launcher).
+										setPendingSession(prepared);
+										setSettingsOpen(false);
+										startNewChat();
+									}}
 									codexUsage={session.usage}
 									open={settingsOpen}
 									projectId={selectedProject?.id}
