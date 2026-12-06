@@ -4,6 +4,7 @@ import {
 	apiModelFailureClassification,
 	apiModelFailureMessage,
 	apiTurnFailureClassification,
+	turnFailureCause,
 	apiTurnFailureMessage,
 	ClaudeCodeRunInterrupted,
 	ClaudeRunnerTransportFailure,
@@ -761,5 +762,35 @@ it("names the machine, not the model provider, when an EC2 host refused a step's
 	);
 	expect(apiModelFailureMessage(refused)).toBe(
 		"This chat's machine refused a request, so the step could not run. Retry in a minute; your work is saved.",
+	);
+});
+
+it("names the stage, the class and the code, so a failed turn always leaves a cause (2026-12-05: 84 failures left none)", () => {
+	const error = Object.assign(
+		new Error("secret text the user must not see logged"),
+		{
+			name: "WorkspaceProvisionError",
+			code: "429",
+		},
+	);
+	expect(turnFailureCause("model", error, "running-vm-cap")).toBe(
+		"model/WorkspaceProvisionError/WorkspaceProvisionError/429/running-vm-cap",
+	);
+});
+
+it("never carries the error's message or anything but identifiers, and stays short", () => {
+	const error = Object.assign(new Error("x".repeat(500)), {
+		name: "Weird name with spaces and a secret sk-123456789",
+		code: "ABC DEF",
+	});
+	const cause = turnFailureCause("model", error);
+	expect(cause).not.toContain("x".repeat(20));
+	expect(cause).not.toMatch(/\s/);
+	expect(cause.length).toBeLessThanOrEqual(120);
+});
+
+it("is still a cause when the error is not an Error", () => {
+	expect(turnFailureCause("coordination", "boom")).toBe(
+		"coordination/unknown/unknown/unknown/-",
 	);
 });
