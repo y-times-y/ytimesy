@@ -593,3 +593,14 @@ it("the folder check before a turn refuses a blocked folder and passes an open o
 		assertFolderAccess("/x", async () => ({ ok: false, reason: "missing" })),
 	).resolves.toBeUndefined();
 });
+
+it("never commits a secret file the agent or the person left in the worktree", async () => {
+	const { cwd, env, git } = computer("");
+	fs.writeFileSync(path.join(cwd, ".env"), "API_KEY=abc\n");
+	fs.writeFileSync(path.join(cwd, ".env.local"), "API_KEY=abc\n");
+	fs.writeFileSync(path.join(cwd, ".env.example"), "API_KEY=\n");
+	fs.writeFileSync(path.join(cwd, "server.pem"), "-----BEGIN-----\n");
+	await localTurnCommit(env)({ cwd } as never, "Add files");
+	const committed = git("show", "--name-only", "--format=").split("\n").sort();
+	expect(committed).toEqual([".env.example", "hello.txt"]);
+});

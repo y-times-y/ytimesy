@@ -202,6 +202,25 @@ const SETUP_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const SETUP_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
 const NO_NODE_MODULES = [":(exclude,glob)**/node_modules/**"];
 
+/**
+ * Files that hold secrets are never committed by the app: a turn's commit and a
+ * new repository's first commit leave them in the folder (a person who wants
+ * one tracked commits it themselves). `.env.example` style templates stay.
+ */
+const NO_SECRET_FILES = [
+	":(exclude,glob)**/.env",
+	":(exclude,glob)**/.env.local",
+	":(exclude,glob)**/.env.*.local",
+	":(exclude,glob)**/.env.development",
+	":(exclude,glob)**/.env.production",
+	":(exclude,glob)**/.env.staging",
+	":(exclude,glob)**/.env.test",
+	":(exclude,glob)**/*.pem",
+	":(exclude,glob)**/*.key",
+	":(exclude,glob)**/id_rsa",
+	":(exclude,glob)**/id_ed25519",
+];
+
 /** What `git add` would take from a new repository, over the limits, or null. */
 async function largeFolderReason(
 	folder: string,
@@ -290,7 +309,11 @@ async function setUpGit(
 					`${name} is not a git repository and is large (${reason}). Send "${GIT_SETUP_CONFIRMATION}" to set one up here and commit everything git does not ignore.`,
 				);
 		}
-		await git(folder, ["add", "-A", "--", ".", ...NO_NODE_MODULES], env);
+		await git(
+			folder,
+			["add", "-A", "--", ".", ...NO_NODE_MODULES, ...NO_SECRET_FILES],
+			env,
+		);
 		await attributedCommit(
 			folder,
 			env,
@@ -800,7 +823,7 @@ export function localTurnCommit(
 					`The changes were not committed: ${settled.message} They are in ${cwd}.`,
 				),
 			};
-		await git(cwd, ["add", "-A"], env);
+		await git(cwd, ["add", "-A", "--", ".", ...NO_SECRET_FILES], env);
 		const changed = await git(cwd, ["diff", "--cached", "--quiet"], env).then(
 			() => false,
 			() => true,
