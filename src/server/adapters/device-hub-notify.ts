@@ -4,6 +4,24 @@ import { executorFetch } from "./executor-fetch";
 import { realtimeDeliveryConfiguration } from "./realtime-delivery";
 
 /**
+ * Where the push goes: the edge's realtime service (the DeviceHub is in that
+ * Worker), or in development the hub that scripts/desktop-dev.ts runs
+ * (YTIMESY_DEV_DEVICE_HUB_URL/SECRET; never read in production).
+ */
+export function deviceHubConfiguration() {
+	const url = process.env.YTIMESY_DEV_DEVICE_HUB_URL;
+	const secret = process.env.YTIMESY_DEV_DEVICE_HUB_SECRET;
+	if (
+		url &&
+		secret &&
+		process.env.NODE_ENV !== "production" &&
+		process.env.YTIMESY_ENVIRONMENT !== "production"
+	)
+		return { url: new URL(url).origin, secret };
+	return realtimeDeliveryConfiguration();
+}
+
+/**
  * The server's push to a computer (docs/design/local-first-chats.md 3.5): when
  * a turn is queued for a device, or a sealed message waits for it, the edge's
  * DeviceHub for that computer is told, and it sends a wake frame down the
@@ -18,7 +36,7 @@ export async function notifyDeviceHub(
 	why: "turn" | "inbox" | "settings" = "turn",
 ): Promise<boolean> {
 	try {
-		const config = realtimeDeliveryConfiguration();
+		const config = deviceHubConfiguration();
 		if (!config) return false;
 		const url = `${config.url}${DEVICE_HUB_PATHS.notify}`;
 		const body = JSON.stringify({ deviceId, why });
@@ -43,7 +61,7 @@ export async function notifyDeviceHub(
 /** Closes a removed computer's standing socket now (the periodic presence check would find it within minutes). */
 export async function revokeDeviceHub(deviceId: string): Promise<void> {
 	try {
-		const config = realtimeDeliveryConfiguration();
+		const config = deviceHubConfiguration();
 		if (!config) return;
 		const url = `${config.url}${DEVICE_HUB_PATHS.revoke}`;
 		const body = JSON.stringify({ deviceId });

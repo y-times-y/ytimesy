@@ -578,6 +578,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					if (frame.t === "cancel") live?.cancel(frame.reqId);
 				},
 				onUp: () => {
+					console.log("device hub connected: turns are pushed");
 					hubUp = true;
 					schedulePoll();
 					// A push sent while the socket was down is not repeated: claim now,
@@ -585,7 +586,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					dispatcher.wake();
 					void pullInbox();
 				},
-				onDown: () => {
+				onUnavailable: () => {
+					console.log("device hub unavailable: claiming by polling");
+				},
+				onDown: (code) => {
+					console.log(`device hub down (${code ?? "lost"}): polling`);
 					hubUp = false;
 					downSince = Date.now();
 					live?.cancelAll();

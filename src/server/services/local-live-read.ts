@@ -11,7 +11,10 @@ import { sealedContext, sealToPublicKey } from "#/domain/sealed-box";
 import { sealedMessage } from "#/domain/sealed-message";
 import { issueReadRequest } from "#/domain/turn-box-grant";
 import { localFirstEnabledFor } from "#/domain/turn-executor";
-import { notifyDeviceHub } from "../adapters/device-hub-notify";
+import {
+	deviceHubConfiguration,
+	notifyDeviceHub,
+} from "../adapters/device-hub-notify";
 import { executorFetch } from "../adapters/executor-fetch";
 import { enqueueInbox } from "../adapters/local-chat-inbox";
 import {
@@ -20,7 +23,6 @@ import {
 	deviceForLiveRead,
 	deviceRemoteStarts,
 } from "../adapters/local-devices";
-import { realtimeDeliveryConfiguration } from "../adapters/realtime-delivery";
 
 /**
  * Live reads and sealed sends for a chat that lives on a computer
@@ -73,7 +75,7 @@ export const liveReadDefaults: LiveReadDeps = {
 	},
 	delivery: () => {
 		try {
-			return realtimeDeliveryConfiguration();
+			return deviceHubConfiguration();
 		} catch {
 			return null;
 		}
