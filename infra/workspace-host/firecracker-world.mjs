@@ -113,7 +113,7 @@ export function createWorld({ files = { "/fc/images/base.ext4": 16384 * MIB, "/f
 			const [src, dest] = args.slice(-2);
 			const entry = fs.entries.get(src);
 			if (!entry) return { stdout: Buffer.alloc(0), stderr: Buffer.from(`cp: cannot stat '${src}'`), exitCode: 1 };
-			fs.put(dest, { size: entry.size, content: entry.content, used: entry.used });
+			fs.put(dest, { size: entry.size, content: entry.content, used: entry.used, ...(entry.meta ? { meta: structuredClone(entry.meta) } : {}) });
 			return ok();
 		}
 		if (command === "truncate") {
@@ -228,6 +228,7 @@ export function createWorld({ files = { "/fc/images/base.ext4": 16384 * MIB, "/f
 				await live();
 				log.push(["guest", "pty", request]);
 				const session = new EventEmitter();
+				session.request = request;
 				session.sent = [];
 				session.write = async (chunk) => void session.sent.push(Buffer.from(chunk).toString());
 				session.end = () => session.sent.push("<end>");
@@ -235,6 +236,8 @@ export function createWorld({ files = { "/fc/images/base.ext4": 16384 * MIB, "/f
 				session.kill = (signal) => session.sent.push(`kill ${signal}`);
 				session.close = () => session.sent.push("<close>");
 				world.lastPty = session;
+				// A test scripts the terminal here (its output, how it reacts to a resize).
+				world.onPty?.(session, request);
 				return session;
 			},
 			async connect(port) {
