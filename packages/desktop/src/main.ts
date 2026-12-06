@@ -1523,7 +1523,7 @@ void app.whenReady().then(async () => {
 				read: () => preferences.updateSnooze,
 				write: (value) => setPreferences({ updateSnooze: value }),
 			},
-			localBusy: () => (local?.state().running ?? 0) > 0,
+			localBusy: () => fakeUpdate?.busy() || (local?.state().running ?? 0) > 0,
 			onState: () => {
 				refreshChrome();
 				for (const window of BrowserWindow.getAllWindows())
@@ -1536,6 +1536,7 @@ void app.whenReady().then(async () => {
 				? { feedUrl: updateFeedOverride() as string }
 				: {}),
 		});
+	fakeUpdate?.watchBusy(() => updates?.localChanged());
 	buildMenu();
 	createTray();
 	if (app.isPackaged) guardUpdateHealth();

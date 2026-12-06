@@ -107,7 +107,7 @@ export function UpdatePromptNote({
 					<button
 						type="button"
 						data-update-action={prompt.primary.kind}
-						className="rounded-md bg-foreground px-2.5 py-1 font-medium text-background"
+						className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground"
 						onClick={() => onAction(prompt.primary.kind)}
 					>
 						{prompt.primary.label}

@@ -157,13 +157,15 @@ export function devCliRegistry(input: { packaged: boolean; env: Env }) {
  * "downloads" the version named by YTIMESY_DEV_UPDATE_READY, and installing
  * only appends how it was asked to YTIMESY_DEV_UPDATE_LOG, never replacing the
  * app. YTIMESY_DEV_UPDATE_CURRENT_VERSION stands in for the app's version (to
- * try the below-the-minimum case). Never in an installed build.
+ * try the below-the-minimum case); YTIMESY_DEV_UPDATE_BUSY_FILE stands in for
+ * a running local chat while that file exists. Never in an installed build.
  */
 export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 	if (input.packaged) return undefined;
 	const version = input.env.YTIMESY_DEV_UPDATE_READY?.trim();
 	if (!version) return undefined;
 	const log = input.env.YTIMESY_DEV_UPDATE_LOG || undefined;
+	const busyFile = input.env.YTIMESY_DEV_UPDATE_BUSY_FILE || undefined;
 	const emitter = new EventEmitter();
 	const record = (entry: Record<string, unknown>) => {
 		if (!log) return;
@@ -194,5 +196,19 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 		version,
 		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,
 		firstCheckDelayMs: 1_000,
+		/** A local chat "runs" while YTIMESY_DEV_UPDATE_BUSY_FILE exists. */
+		busy: () => (busyFile ? fs.existsSync(busyFile) : false),
+		/** Calls `changed` whenever that file appears or goes away. */
+		watchBusy(changed: () => void) {
+			if (!busyFile) return;
+			let last = fs.existsSync(busyFile);
+			const timer = setInterval(() => {
+				const now = fs.existsSync(busyFile);
+				if (now === last) return;
+				last = now;
+				changed();
+			}, 200);
+			timer.unref();
+		},
 	};
 }
