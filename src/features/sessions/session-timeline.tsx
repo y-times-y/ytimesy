@@ -99,6 +99,7 @@ import {
 } from "#/domain/timeline-activity";
 import { type RowKeyMemory, timelineRowKeys } from "#/domain/timeline-row-keys";
 import { toolActivity, toolDetailTitle } from "#/domain/tool-detail";
+import type { TurnPhase } from "#/domain/turn-phase";
 import {
 	reuseUnchangedItems,
 	reuseUnchangedRows,
@@ -183,6 +184,7 @@ import { type TranscriptEntry, VirtualTranscript } from "./virtual-transcript";
 export function SessionTimeline({
 	items: allItems,
 	turnStatus,
+	turnPhase,
 	fill = false,
 	onOpenFile,
 	onOpenCanvas,
@@ -257,6 +259,8 @@ export function SessionTimeline({
 	recoveryControls?: (messageId: string) => ReactNode;
 	items: readonly SessionItem[];
 	turnStatus: SessionTurnStatus;
+	/** What the running turn waits on, when the server knows (turn-phase.ts). */
+	turnPhase?: TurnPhase;
 	fill?: boolean;
 	onOpenFile?: (path: string) => void;
 	/** Opens a canvas card's canvas in the right panel; cards have no Open without it. */
@@ -512,6 +516,7 @@ export function SessionTimeline({
 			content: awaitingFirstActivity ? (
 				<StartingTurn
 					key={lastItem?.id ?? "empty"}
+					phase={turnPhase}
 					startedAt={
 						lastItem ? turnStartTiming(lastItem)?.startedAt : undefined
 					}
