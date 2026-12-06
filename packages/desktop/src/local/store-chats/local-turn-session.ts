@@ -47,6 +47,11 @@ export type LocalHooksOptions = {
 	readonly userId?: string;
 	/** Phase 3: sends are registered without their text; chats keep their content on this computer. */
 	readonly contentFree?: boolean;
+	/**
+	 * A local store call failed and the turn went on without it: the operation
+	 * and the error's class name only (the app records it in its diagnostics log).
+	 */
+	readonly onWriteFailure?: (operation: string, errorClass: string) => void;
 };
 
 const OVERRIDDEN = new Set([
@@ -62,6 +67,55 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 	const warn =
 		options.warn ??
 		((line: string) => console.warn(JSON.stringify({ ytimesy: line })));
+
+	// Operations already reported outside a turn's own session.
+	const reported = new Set<string>();
+	/**
+	 * A store call failed: one content-free warning per operation (class only),
+	 * the chat's copy marked incomplete when it can be, and the diagnostics
+	 * note. Never throws: the turn goes on, on the server's copy.
+	 */
+	const failed = (
+		operation: string,
+		error: unknown,
+		chatId?: string,
+		seen: Set<string> = reported,
+	) => {
+		if (!seen.has(operation)) {
+			seen.add(operation);
+			const errorClass = error instanceof Error ? error.name : "unknown";
+			try {
+				warn(`local-store-warning op=${operation} error=${errorClass}`);
+			} catch {
+				// A broken log is no reason to fail a turn.
+			}
+			try {
+				options.onWriteFailure?.(operation, errorClass);
+			} catch {
+				// Diagnostics are best effort.
+			}
+		}
+		if (!chatId) return;
+		try {
+			store.setIncomplete(chatId, `write failed: ${operation}`);
+		} catch {
+			// The store is gone; the turn goes on without it.
+		}
+	};
+	/** A store call that never throws: the fallback is what a store without the answer means. */
+	const safe = <T>(
+		operation: string,
+		chatId: string | undefined,
+		run: () => T,
+		fallback: T,
+	): T => {
+		try {
+			return run();
+		} catch (error) {
+			failed(operation, error, chatId);
+			return fallback;
+		}
+	};
 
 	// What each chat's last turn ran on (this launch), and the reads that do not
 	// change between its turns: a local send starts from them (local-send.ts).
@@ -90,20 +144,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				run();
 				return true;
 			} catch (error) {
-				if (!warned.has(operation)) {
-					warned.add(operation);
-					warn(
-						`local-store-warning op=${operation} error=${
-							error instanceof Error ? error.name : "unknown"
-						}`,
-					);
-				}
+				failed(operation, error, chatId, warned);
 				behind = true;
-				try {
-					store.setIncomplete(chatId, `write failed: ${operation}`);
-				} catch {
-					// The store is gone; the turn goes on without it.
-				}
 				return false;
 			}
 		};
@@ -286,11 +328,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 					return use();
 				} catch (error) {
 					broken = true;
-					warn(
-						`local-store-warning op=journal error=${
-							error instanceof Error ? error.name : "unknown"
-						}`,
-					);
+					failed("journal", error);
 				}
 			}
 			return fallback();
@@ -321,7 +359,13 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		? {
 				userId: options.userId,
 				lastRoute: (chatId) =>
-					routes.get(chatId) ?? store.chatInfo(chatId)?.meta?.route,
+					routes.get(chatId) ??
+					safe(
+						"route",
+						chatId,
+						() => store.chatInfo(chatId)?.meta?.route,
+						undefined,
+					),
 				portCache,
 				...(options.contentFree
 					? {
@@ -332,23 +376,54 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}
 					: {}),
 				outgoing: store,
-				chatState: (chatId) => store.sendState(chatId)?.state ?? null,
+				chatState: (chatId) =>
+					safe(
+						"send-state",
+						chatId,
+						() => store.sendState(chatId)?.state ?? null,
+						null,
+					),
+				// A store that cannot answer means "no local copy": the send goes the server's way.
 				store: {
-					chat: (chatId) => store.sendState(chatId),
-					messages: (chatId) => {
-						const saved = store.messages(chatId);
-						// Whole from the first message, or the server's own build differs.
-						return saved.every((entry, index) => entry.position === index)
-							? saved.map((entry) => entry.message)
-							: null;
-					},
+					chat: (chatId) =>
+						safe("send-chat", chatId, () => store.sendState(chatId), null),
+					messages: (chatId) =>
+						safe(
+							"send-messages",
+							chatId,
+							() => {
+								const saved = store.messages(chatId);
+								// Whole from the first message, or the server's own build differs.
+								return saved.every((entry, index) => entry.position === index)
+									? saved.map((entry) => entry.message)
+									: null;
+							},
+							null,
+						),
 					imported: (chatId) =>
-						Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
-					lastTurn: (chatId) => {
-						const state = store.lastTurnState(chatId);
-						return state ? { state } : null;
-					},
-					discardTurn: (chatId, turnId) => store.discardTurn(chatId, turnId),
+						safe(
+							"send-imported",
+							chatId,
+							() => Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
+							false,
+						),
+					lastTurn: (chatId) =>
+						safe(
+							"send-last-turn",
+							chatId,
+							() => {
+								const state = store.lastTurnState(chatId);
+								return state ? { state } : null;
+							},
+							null,
+						),
+					discardTurn: (chatId, turnId) =>
+						safe(
+							"send-discard",
+							chatId,
+							() => store.discardTurn(chatId, turnId),
+							undefined,
+						),
 				},
 			}
 		: undefined;
@@ -358,14 +433,25 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 			store.items(chatId).map(({ position, item }) => ({ position, item })),
 		// After the move this copy is a snapshot: reads go to the server.
 		markMoved: (chatId: string) =>
-			store.setChatMeta(chatId, { movedToCloud: true }),
+			safe(
+				"mark-moved",
+				undefined,
+				() => store.setChatMeta(chatId, { movedToCloud: true }),
+				undefined,
+			),
 	};
 	return {
 		session,
 		journal,
 		history,
+		// A store that cannot answer: not an imported chat (no carried work), the turn goes on.
 		importedChat: (chatId: string) =>
-			Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
+			safe(
+				"imported",
+				chatId,
+				() => Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
+				false,
+			),
 		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
 		...(send ? { send } : {}),
 	};

@@ -82,6 +82,12 @@ export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
 	| { readonly type: "turn-failed"; readonly errorClass?: string }
+	/** A local store call failed and the turn went on without it: operation and error class only, for the diagnostics log. */
+	| {
+			readonly type: "store-write-failed";
+			readonly operation: string;
+			readonly errorClass: string;
+	  }
 	/** A damaged store was set aside at open: the main process tells the person once (store-notice.ts). */
 	| {
 			readonly type: "store-set-aside";
@@ -233,6 +239,12 @@ function openLocalStore() {
 				verify: config.verify,
 				// The store is only open with YTIMESY_LOCAL_FIRST: chats' content stays here.
 				contentFree: true,
+				onWriteFailure: (operation, errorClass) =>
+					parentPort?.postMessage({
+						type: "store-write-failed",
+						operation,
+						errorClass,
+					} satisfies RunnerWorkerMessage),
 				...(accountIdFromIdentity(data.identity)
 					? { userId: accountIdFromIdentity(data.identity) as string }
 					: {}),

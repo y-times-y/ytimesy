@@ -31,7 +31,11 @@ export function createChangeNotice(options: {
 		if (!entry) return;
 		entry.timer = undefined;
 		entry.lastSentAt = now();
-		options.send(chatId, entry.n);
+		try {
+			options.send(chatId, entry.n);
+		} catch {
+			// A notice is a hint: the page's poll covers a send that failed.
+		}
 	}
 
 	return {

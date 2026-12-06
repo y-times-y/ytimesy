@@ -502,6 +502,8 @@ async function scenario(input: {
 			: null;
 	if (store) openStores.push(store);
 	const warnings: string[] = [];
+	/** What the app would record in its diagnostics log: operation and error class only. */
+	const storeFailures: { operation: string; errorClass: string }[] = [];
 	const local = store
 		? createLocalHooks({
 				store,
@@ -510,6 +512,8 @@ async function scenario(input: {
 				verify: true,
 				...(input.contentFree ? { contentFree: true } : {}),
 				warn: (line) => warnings.push(line),
+				onWriteFailure: (operation, errorClass) =>
+					storeFailures.push({ operation, errorClass }),
 			})
 		: null;
 	const turnOptions = () => ({
@@ -598,6 +602,7 @@ async function scenario(input: {
 		resumeOutbox,
 		store,
 		warnings,
+		storeFailures,
 		edge,
 		run,
 		requests,
@@ -673,6 +678,147 @@ describe("a local chat's turn on this computer", () => {
 		expect(s.warnings.join("\n")).toMatch(/local-store-warning op=/);
 		expect(s.warnings.join("\n")).not.toContain("add a file");
 	}, 60_000);
+
+	describe("a store that fails at any phase of a turn never fails the turn", () => {
+		const TOOL_THEN_ANSWER = [
+			{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+			{ text: "Added hello.txt." },
+		] as never;
+
+		// The store is closed when the model's request N arrives: 1 is after the
+		// turn's start and its first receipt; 2 is after the tool's result and the
+		// checkpoint, with only the finalize left.
+		for (const [phase, closeAt] of [
+			["progress and tool results (after the first receipt)", 1],
+			["the checkpoint and finalize (after the tool's result)", 2],
+		] as const) {
+			it(`closed at ${phase}`, async () => {
+				let closer: (() => void) | undefined;
+				const s = await scenario({
+					localStore: true,
+					model: TOOL_THEN_ANSWER,
+					onModel: (n) => {
+						if (n === closeAt) closer?.();
+					},
+				});
+				closer = () => (s.store as ChatStore).close();
+				expect(await s.run()).toBe("completed");
+				expect(s.edge.row.state).toBe("completed");
+				expect(s.storeFailures.length).toBeGreaterThan(0);
+				const log = s.warnings.join("\n");
+				expect(log).toMatch(/local-store-warning op=/);
+				expect(log).not.toContain("hello");
+				expect(log).not.toContain("add a file");
+			}, 60_000);
+		}
+
+		const fails: [
+			string,
+			(
+				| "receiveTurn"
+				| "checkpoint"
+				| "appendProgress"
+				| "finalizeTurn"
+				| "setChatMeta"
+			),
+		][] = [
+			["the first receipt", "receiveTurn"],
+			["a checkpoint", "checkpoint"],
+			["progress", "appendProgress"],
+			["the finalize", "finalizeTurn"],
+			["the chat's route note", "setChatMeta"],
+		];
+		for (const [label, method] of fails) {
+			it(`throws mid-write in ${label}`, async () => {
+				const s = await scenario({
+					localStore: true,
+					model: TOOL_THEN_ANSWER,
+				});
+				const store = s.store as ChatStore;
+				vi.spyOn(store, method).mockImplementation(() => {
+					throw new Error("secret chat text must not be logged");
+				});
+				expect(await s.run()).toBe("completed");
+				expect(s.edge.row.state).toBe("completed");
+				expect(s.storeFailures.length).toBeGreaterThan(0);
+				expect(s.warnings.join("\n")).not.toContain("secret chat text");
+				if (method === "finalizeTurn")
+					expect(store.sendState(FAKE_TURN.session_id)?.incomplete).toBe(true);
+			}, 60_000);
+		}
+
+		it("a disk-full error on every write never fails the turn, and the copy is marked", async () => {
+			const s = await scenario({
+				localStore: true,
+				model: TOOL_THEN_ANSWER,
+			});
+			const store = s.store as ChatStore;
+			const full = () => {
+				const error = new Error("database or disk is full");
+				error.name = "SqliteError";
+				throw error;
+			};
+			for (const method of [
+				"receiveTurn",
+				"checkpoint",
+				"appendProgress",
+				"finalizeTurn",
+				"setChatMeta",
+				"claimCall",
+				"completeCall",
+			] as const)
+				vi.spyOn(store, method).mockImplementation(full);
+			expect(await s.run()).toBe("completed");
+			expect(s.edge.row.state).toBe("completed");
+			expect(s.storeFailures.map((f) => f.errorClass)).toContain("SqliteError");
+			expect(s.warnings.join("\n")).not.toContain("disk is full");
+			expect(store.sendState(FAKE_TURN.session_id)?.incomplete).toBe(true);
+		}, 60_000);
+
+		it("the hooks answer for a closed store without throwing (imported chat, send reads, move mark)", async () => {
+			const s = await scenario({ localStore: true, model: [{ text: "Hi." }] });
+			expect(await s.run()).toBe("completed");
+			const store = s.store as ChatStore;
+			const hooks = createLocalHooks({
+				store,
+				epoch: "again",
+				userId: FAKE_TURN.user_id,
+				warn: () => undefined,
+			});
+			store.close();
+			const chat = FAKE_TURN.session_id;
+			expect(hooks.importedChat?.(chat)).toBe(false);
+			expect(hooks.history?.markMoved?.(chat)).toBeUndefined();
+			const send = hooks.send;
+			expect(send?.lastRoute(chat)).toBeUndefined();
+			expect(send?.chatState(chat)).toBeNull();
+			expect(send?.store.chat(chat)).toBeNull();
+			expect(send?.store.messages(chat)).toBeNull();
+			expect(send?.store.imported?.(chat)).toBe(false);
+			expect(send?.store.lastTurn(chat)).toBeNull();
+			expect(() => send?.store.discardTurn(chat, "t")).not.toThrow();
+		}, 60_000);
+
+		it("a send from the window with a closed store goes the server's way instead of failing", async () => {
+			const CHAT = FAKE_TURN.session_id;
+			const route = localRouteId("anthropic", MODEL);
+			const s = await scenario({
+				localStore: true,
+				owner: { listedModelId: route },
+				model: [{ text: "First." }, { text: "Second." }],
+			});
+			expect(await s.run()).toBe("completed");
+			(s.store as ChatStore).close();
+			const answer = await s.sendLocal({
+				chatId: CHAT,
+				text: "and now this",
+				modelId: route,
+				clientTurnId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+				messageId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			});
+			expect(answer).toMatchObject({ started: false });
+		}, 60_000);
+	});
 
 	it("runs a command in the chat's worktree, commits there, and uses the local key", async () => {
 		const s = await scenario({
