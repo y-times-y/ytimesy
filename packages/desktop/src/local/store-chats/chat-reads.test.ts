@@ -52,6 +52,13 @@ const tool = (id: string, output: string) =>
 	}) as unknown as SessionItem;
 
 /** A chat of `turns` turns, each a message, a tool call and a reply, written like the runner writes them. */
+/** The list's chats (the list is the unavailable shape only when the store is off). */
+function chatsOf(target: ChatStore) {
+	const list = listChats(target);
+	if (!("chats" in list)) throw new Error("the chat list is unavailable");
+	return list.chats;
+}
+
 function seedChat(chatId: string, turns: number, bigOutput = "ok") {
 	const all: SessionItem[] = [];
 	for (let turn = 0; turn < turns; turn++) {
@@ -191,7 +198,7 @@ describe("a chat moved to the cloud", () => {
 	it("is read from the server from then on: the local copy is a snapshot, not the chat", () => {
 		seedChat("c1", 2);
 		expect(readPage(store, { chatId: "c1" }).local).toBe(true);
-		expect(listChats(store).chats[0]?.complete).toBe(true);
+		expect(chatsOf(store)[0]?.complete).toBe(true);
 		store.setChatMeta("c1", { movedToCloud: true });
 		expect(readPage(store, { chatId: "c1" })).toEqual({
 			local: false,
@@ -205,7 +212,7 @@ describe("a chat moved to the cloud", () => {
 			local: false,
 			reason: "moved",
 		});
-		expect(listChats(store).chats[0]?.complete).toBe(false);
+		expect(chatsOf(store)[0]?.complete).toBe(false);
 	});
 });
 

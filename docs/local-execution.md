@@ -634,7 +634,7 @@ env file overwrites it anyway. See the checklist, B1.
   `YTIMESY_TARGET=cloudflare vite build` and `node packages/desktop/build.mjs`):
   the desktop app against a local web Worker and an in-process edge over a
   fresh database, with a scripted model. It checks, in the app: the one
-  privacy step, a local chat's turn in its worktree with this computer's key,
+  privacy card, a local chat's turn in its worktree with this computer's key,
   the agent's push to main refused and the push card clicked through (the
   computer pushes), a writer helper run on the computer with its report
   waking the chat, and Move to cloud. Screenshots go to `--shots`
@@ -704,10 +704,27 @@ Local chats:
 The desktop app itself:
 - It never records sessions: `replayRecords` returns false when `desktop` is
   set (`src/features/analytics/replay-choice.ts`).
-- It shows no cookie banner; one "Your privacy choice" step asks for "Help
-  improve ytimesy" and "Share anonymous usage stats" (counts and crashes),
-  stored as the device's analytics choice (`usage-choice.tsx`). The app's own
-  events are handed to the page and sent only under that choice.
+- It shows no cookie banner. One privacy card right after sign-in
+  (`desktop-privacy-card.tsx`) leads with "Your local work stays private" and
+  the "Share usage and crash reports" switch (off by default, stored as the
+  device's analytics choice), then "If you use cloud agents" with "Let ytimesy
+  learn from my cloud chats" (off by default; only for an account that has not
+  answered). One Continue. The local lines are true for the mode: with local
+  storage active they say chats on this computer are saved only here,
+  encrypted; otherwise (today's default, and until the app says) they say chats
+  run here and are saved in the account so other devices can see them, and
+  that the model call goes straight to the provider. They never claim the
+  server does not see messages sent from another device. The app's own events
+  are handed to the page and sent only under the usage choice.
+- Cloud use is enforced on the server: a composer send from the desktop to a
+  cloud chat (`sendCodexSessionTask`) and every move to the cloud
+  (`deviceMoveState`/`History`/`Commit`) are refused with 403 and a clear
+  reason until the account has answered (`assertCloudConsent`). An answer
+  given on the web, in Settings > Privacy, or a web card closed unanswered,
+  counts. A computer chat, an imported-session continue and the Terminal and
+  Files never ask. If an account reaches a cloud send unanswered, the same card
+  opens as a dialog (cloud part only, Cancel leaves the draft) before anything
+  is sent.
 - Model keys, ChatGPT logins and the device identity stay in the OS keychain
   (`local-chats.json`, encrypted) and are never sent to ytimesy; a login
   taken from the Codex CLI goes straight there too.

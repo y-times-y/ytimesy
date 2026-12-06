@@ -125,6 +125,11 @@ const REPLACED_RUNNER_GRACE_MS = 30 * 60_000;
 /** How often the server is asked again whether this user is on the local-first rollout. */
 const ROLLOUT_REFRESH_MS = 10 * 60_000;
 
+import {
+	type KeychainKind,
+	keychainKind,
+	WEAK_KEYCHAIN_MESSAGE,
+} from "./keychain.ts";
 import { type Cipher, LocalChatsStore } from "./store.ts";
 
 /**
@@ -144,11 +149,18 @@ export async function prepareKeychain() {
 	return asyncKeychain;
 }
 
+export function keychainState(): KeychainKind {
+	return keychainKind({
+		platform: process.platform,
+		available: Boolean(asyncKeychain),
+		...(process.platform === "linux"
+			? { backend: safeStorage.getSelectedStorageBackend() }
+			: {}),
+	});
+}
+
 export function systemKeychain() {
-	if (!asyncKeychain) return false;
-	if (process.platform !== "linux") return true;
-	const backend = safeStorage.getSelectedStorageBackend();
-	return backend !== "basic_text" && backend !== "unknown";
+	return keychainState() === "system";
 }
 
 /** The OS keychain (Keychain, DPAPI, libsecret); plain base64 only where none exists. */
@@ -240,8 +252,14 @@ export async function startLocalChats(input: {
 		);
 	};
 	const keychainWrap = {
-		wrap: async (data: Buffer) =>
-			safeStorage.encryptStringAsync(data.toString("base64")),
+		// The chat store's data key is never put under a fixed key (Linux with no
+		// keyring): the refusal leaves the recovery key as the only way in, which
+		// the person is told when it is made.
+		wrap: async (data: Buffer) => {
+			if (!(await prepareKeychain()) || !systemKeychain())
+				throw new Error(WEAK_KEYCHAIN_MESSAGE);
+			return safeStorage.encryptStringAsync(data.toString("base64"));
+		},
 		unwrap: async (sealed: Buffer) =>
 			Buffer.from(
 				(await safeStorage.decryptStringAsync(sealed)).result,

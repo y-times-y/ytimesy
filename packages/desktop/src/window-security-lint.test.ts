@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 /**
@@ -8,7 +9,7 @@ import { expect, it } from "vitest";
  * bridge (`window.ytimesyDesktop`) reaches the machine's folders and keys, so
  * a page that could escape would own the computer.
  */
-const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const main = fs.readFileSync(path.join(SOURCE, "main.ts"), "utf8");
 const builder = fs.readFileSync(
 	path.join(SOURCE, "..", "electron-builder.yml"),

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { CHANNELS } from "../channels.ts";
 import { registerTerminalIpc } from "./ipc.ts";
@@ -140,7 +141,7 @@ it("ignores malformed calls from the app's own page", () => {
 
 // ---- source lints, in the style of window-security-lint.test.ts -------------
 
-const SOURCE = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+const SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...parts: string[]) =>
 	fs.readFileSync(path.join(SOURCE, ...parts), "utf8");
 const code = (text: string) =>
