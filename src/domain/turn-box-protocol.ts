@@ -47,6 +47,12 @@ export const TURN_BOX_PATHS = {
 	 * lease, checks the usual gates) and answers with the per-turn grant.
 	 */
 	deviceStart: `${TURN_BOX_API_PREFIX}/device/start`,
+	/**
+	 * Whether the device's user is on the local-first rollout (YTIMESY_LOCAL_FIRST),
+	 * answered to the device identity alone: the app asks here instead of
+	 * reading an environment variable, so an installed app follows the server.
+	 */
+	deviceLocalFirst: `${TURN_BOX_API_PREFIX}/device/local-first`,
 } as const;
 
 export const deviceStartRequest = z

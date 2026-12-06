@@ -249,6 +249,18 @@ export type LocalChatSendAnswer =
  * server then. Decrypted in the app's runner, passed by structured clone.
  */
 export interface LocalChatsReadBridge {
+	/**
+	 * Whether the app lets the page use the local store now (the app decides from
+	 * the server's rollout and the store being open) and whether new chats may
+	 * start here. Absent in an older app that exposes `chats` only when it is on.
+	 */
+	state?(): Promise<{ readonly active: boolean; readonly newChats: boolean }>;
+	onState?(
+		listener: (state: {
+			readonly active: boolean;
+			readonly newChats: boolean;
+		}) => void,
+	): () => void;
 	/** The chats this computer holds (titles, folder and branch as shown, whether the copy is whole). */
 	list(): Promise<LocalChatList>;
 	/** The page a chat opens on, or (with `beforeId`) the turns before that item. */

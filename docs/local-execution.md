@@ -723,10 +723,32 @@ analytics for any chat.
 
 ## Local store (phase 1)
 
-Behind `YTIMESY_LOCAL_FIRST` (`*` or a comma-separated list of user ids, read
-by the desktop app like `YTIMESY_LOCAL_DEVICES`; unset in production, set by
-`scripts/desktop-dev.ts`), the computer also writes every device chat's
-content to an encrypted store. Nothing the user sees changes: the server is
+Behind `YTIMESY_LOCAL_FIRST` (`*` or a comma-separated list of user ids, like
+`YTIMESY_LOCAL_DEVICES`), the computer also writes every device chat's
+content to an encrypted store.
+
+**How an installed app turns it on (no desktop environment variable).** The
+server's allowlist is the only switch. The main process asks the edge
+(`POST /box/v1/device/local-first`, device identity only, no body that
+matters; answers `{ localFirst: boolean }`, false for a user without local
+devices) once per paired computer and every 10 minutes. Only when the server
+says on does the key and recovery-key flow start. The preload always exposes
+`ytimesyDesktop.chats`; the main process answers its reads only while the
+store is open (`chatsGate().active`), and `chats.state()` / `onState()` tell
+the page. The page treats the store as in use (`localFirstActive()` and
+`useLocalFirstActive()` in `src/domain/local-first-active.ts`, false on the
+server, in a browser and during hydration, so the first paint never changes)
+only when the app says so; until then the cloud path is used. A new chat's
+first send starts locally only while the server also says on (the app answers
+`rollout-off` and the page sends through the server). A user who is not on the
+allowlist sees exactly the flag-off behaviour and no store file is created.
+If the server turns a user off later, existing local content stays readable
+(its key file is on disk) but new chats go to the server. The decision is
+`decideRollout` in `packages/desktop/src/local/store-chats/rollout.ts`.
+`YTIMESY_LOCAL_FIRST` in the app's own environment (`scripts/desktop-dev.ts`
+sets `*`) still forces it on for development. In production set
+`YTIMESY_LOCAL_FIRST=<owner's user id>` on the Workers only (never in the
+repo); nothing is set on the desktop. Nothing the user sees changes: the server is
 still the source of truth, and with the flag off no store file is created.
 
 - Where: `<userData>/chats/<account>/chats.db` (SQLite through `node:sqlite`,

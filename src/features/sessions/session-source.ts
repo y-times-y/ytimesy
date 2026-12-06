@@ -1,4 +1,4 @@
-import { desktopBridge } from "#/domain/desktop-bridge";
+import { localChats } from "#/domain/local-first-active";
 import type { IncomingAttachment } from "#/domain/message-attachment";
 import {
 	getCodexSession,
@@ -39,7 +39,7 @@ const serverReads = () => ({
 const lazyModule = () => import("./local-session-source");
 
 function localSource() {
-	const bridge = desktopBridge()?.chats;
+	const bridge = localChats();
 	if (!bridge) return null;
 	source ??= lazyModule().then((module) =>
 		module.createLocalSessionSource({
@@ -92,7 +92,7 @@ export function needsLiveRead(view: {
 	return (
 		view.contentHome === "device" &&
 		Boolean(view.agentSessionId) &&
-		!desktopBridge()?.chats
+		!localChats()
 	);
 }
 

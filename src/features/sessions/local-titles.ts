@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { desktopBridge } from "#/domain/desktop-bridge";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
+import { localChats, useLocalFirstActive } from "#/domain/local-first-active";
 import { noteLocalChatProjects, readLocalChatEntries } from "./session-source";
 
 /** How often the desktop app asks its store for its chat list. */
@@ -17,8 +17,9 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 	const [entries, setEntries] = useState<readonly LocalChatListEntry[] | null>(
 		null,
 	);
+	const active = useLocalFirstActive();
 	useEffect(() => {
-		if (!desktopBridge()?.chats) return;
+		if (!active || !localChats()) return;
 		let live = true;
 		const read = () =>
 			void readLocalChatEntries()
@@ -32,8 +33,8 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 			live = false;
 			clearInterval(timer);
 		};
-	}, []);
-	return entries;
+	}, [active]);
+	return active ? entries : null;
 }
 
 /**
@@ -50,12 +51,13 @@ export function useNoteLocalChatProjects(
 	// The effect reads the lists through a ref: `key` changes exactly when they do.
 	const latest = useRef(lists);
 	latest.current = lists;
+	const active = useLocalFirstActive();
 	useEffect(() => {
-		if (!key || !desktopBridge()?.chats) return;
+		if (!key || !active || !localChats()) return;
 		for (const list of latest.current)
 			if (list.chatIds.length)
 				noteLocalChatProjects(list.projectId, list.chatIds);
-	}, [key]);
+	}, [key, active]);
 }
 
 /** This computer's titles by chat id (the sidebar shows one where the server holds a neutral label). */
