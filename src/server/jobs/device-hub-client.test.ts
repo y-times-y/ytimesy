@@ -84,6 +84,7 @@ function make(
 		onFrame: (frame) => received.push(frame),
 		onUp: () => events.push("up"),
 		onDown: (code) => events.push(`down:${code}`),
+		onUnavailable: () => events.push("unavailable"),
 		pingMs: 20,
 		livenessMs: options.livenessMs ?? 250,
 		presenceMs: 60_000,
@@ -175,6 +176,27 @@ describe("reconnect with backoff", () => {
 		expect(gaps[0] ?? 0).toBeGreaterThanOrEqual(30);
 		expect(Math.max(...gaps)).toBeLessThan(250);
 		expect(Math.max(...gaps)).toBeGreaterThanOrEqual(70);
+	});
+
+	it("a refused hub is retried at a steady, capped pace, not on the jitter's low end", async () => {
+		const t = make({ failOpens: 3, random: () => 0 });
+		t.client.start();
+		await until(() => t.client.connected, 3_000);
+		const gaps = t.opens
+			.slice(1)
+			.map((at, index) => at - (t.opens[index] ?? 0));
+		// The cap here is 80 ms (production: 30 s, reached by doubling from 1 s).
+		for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(70);
+	});
+
+	it("says once that the hub is unavailable per run of refusals, and again after it was up", async () => {
+		const t = make({ failOpens: 3 });
+		t.client.start();
+		await until(() => t.client.connected, 3_000);
+		expect(t.events.filter((event) => event === "unavailable")).toHaveLength(1);
+		(t.sockets[0] as Socket).drop(1006);
+		await until(() => t.client.connected && t.sockets.length === 2);
+		expect(t.events.filter((event) => event === "unavailable")).toHaveLength(1);
 	});
 
 	it("with random 0 it still waits a little (never a spin)", async () => {

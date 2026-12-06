@@ -30,6 +30,7 @@ import {
 } from "#/domain/api-turn-failure";
 import type { ApiTurnSettings } from "#/domain/api-turn-settings";
 import { attemptLimit } from "#/domain/attempt-loop";
+import { chatBranchLine } from "#/domain/chat-branch";
 import {
 	CHECKER_FORCED_FINAL_MARK,
 	hasCheckerFinalNotice,
@@ -2655,6 +2656,14 @@ async function runApiTurnAttempt(
 				}
 			}
 		}
+		// The chat's branch for the system prompt: worked out where the workspace
+		// is known, then the same for every step of the turn (a later step has no
+		// workspace in hand, and a prompt that differs by step breaks its cache).
+		const branchContext = await turnMemo(
+			`${turn.id}:chat-branch`,
+			async () => chatBranchContext(owner, execution),
+			(known) => known !== null,
+		);
 		let metricIndex = 0;
 		failureStage = "model";
 		if (step && (step.limitReached || step.index > modelStepLimit()))
@@ -2886,6 +2895,7 @@ async function runApiTurnAttempt(
 				memory,
 				handoffSessions.length > 0,
 				pullRequestNote(items),
+				branchContext,
 			),
 			tools: earlyPromptCheck
 				? withPromptCheckGate(tools, earlyPromptCheck)
@@ -4861,6 +4871,30 @@ function withCodeMode(
 	return primaryCodeModeTools(offered, tools);
 }
 
+/**
+ * The chat's branch exactly as recorded, and once what changed it (a switch
+ * the app found between turns). In the system prompt, not a message: the
+ * request stays the last thing the model was told. A helper never commits, so
+ * it is told neither (src/domain/chat-branch.ts).
+ */
+function chatBranchContext(
+	owner: {
+		readonly parentSessionId?: string | null;
+		readonly workingBranch?: string | null;
+	},
+	execution:
+		| { readonly branch?: string; readonly branchNote?: string }
+		| undefined,
+): string | null {
+	if (owner.parentSessionId) return null;
+	const branch = execution?.branch ?? owner.workingBranch ?? null;
+	const lines = [
+		branch ? chatBranchLine(branch) : null,
+		execution?.branchNote ?? null,
+	].filter((line): line is string => Boolean(line));
+	return lines.length ? lines.join(" ") : null;
+}
+
 /** The system prompt: the builder's instructions, then memory's. */
 function turnInstructions(
 	agent: Parameters<typeof agentTurnInstructions>[0],
@@ -4869,8 +4903,10 @@ function turnInstructions(
 	handoffHistory = false,
 	/** The pull request the platform opened for this chat (pullRequestNote). */
 	pullRequest: string | null = null,
+	/** The chat's branch, and what changed it (chatBranchContext). */
+	branch: string | null = null,
 ) {
-	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
+	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${branch ? `\n${branch}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
 }
 
 function modelSwitchItem(

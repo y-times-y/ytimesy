@@ -3,7 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { createTerminalManager } from "./manager.ts";
-import { makeSpawnHelperExecutable, nodePtySpawn } from "./pty.ts";
+import {
+	makeSpawnHelperExecutable,
+	nodePtySpawn,
+	windowsPtyOptions,
+} from "./pty.ts";
 import { terminalShell } from "./shell.ts";
 
 it("sets the spawn helper's executable bit in every prebuild folder", () => {
@@ -18,6 +22,12 @@ it("sets the spawn helper's executable bit in every prebuild folder", () => {
 	fs.chmodSync(helper, 0o644);
 	makeSpawnHelperExecutable(root, "win32");
 	expect(fs.statSync(helper).mode & 0o111).toBe(0);
+});
+
+it("uses the bundled conpty on Windows, whose close never forks", () => {
+	expect(windowsPtyOptions("win32")).toEqual({ useConptyDll: true });
+	expect(windowsPtyOptions("linux")).toEqual({});
+	expect(windowsPtyOptions("darwin")).toEqual({});
 });
 
 // The real node-pty, where it has a binary for this computer.

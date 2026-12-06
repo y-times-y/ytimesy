@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -8,7 +9,7 @@ import { describe, expect, it } from "vitest";
  * may give a page the app's preload, Node, a permission, a download or a
  * certificate bypass, and only the app's own pages may call its IPC.
  */
-const BROWSER = path.dirname(new URL(import.meta.url).pathname);
+const BROWSER = path.dirname(fileURLToPath(import.meta.url));
 const DESKTOP = path.join(BROWSER, "..");
 const read = (file: string) => fs.readFileSync(file, "utf8");
 /** Source without comments, so a comment cannot trip or satisfy a check. */

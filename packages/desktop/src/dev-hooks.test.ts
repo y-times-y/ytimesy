@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
 	devAddFolder,
 	devCliRegistry,
+	devFakeUpdate,
 	devMockKeychain,
 	devSessionCookie,
 	localModelBaseUrl,
@@ -11,7 +14,7 @@ import {
 } from "./dev-hooks.ts";
 import { edgeAllowed } from "./navigation.ts";
 
-const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => fs.readFileSync(path.join(SOURCE, file), "utf8");
 
 it("honours the development session cookie and folder only in an unpackaged app", () => {
@@ -101,6 +104,57 @@ it("uses the mock keychain only in an unpackaged app that asks for it", () => {
 	expect(devMockKeychain({ packaged: true, env })).toBe(false);
 	expect(devMockKeychain({ packaged: false, env })).toBe(true);
 	expect(devMockKeychain({ packaged: false, env: {} })).toBe(false);
+});
+
+it("fakes an update without a feed only in an unpackaged app that asks for it", () => {
+	const env = {
+		YTIMESY_DEV_UPDATE_READY: "9.9.9",
+		YTIMESY_DEV_UPDATE_CURRENT_VERSION: "0.0.1",
+		YTIMESY_DEV_UPDATE_LOG: "/tmp/ytimesy-update-calls.log",
+	};
+	expect(devFakeUpdate({ packaged: true, env })).toBeUndefined();
+	expect(devFakeUpdate({ packaged: false, env: {} })).toBeUndefined();
+	expect(devFakeUpdate({ packaged: false, env })).toMatchObject({
+		version: "9.9.9",
+		currentVersion: "0.0.1",
+	});
+});
+
+it("a fake update downloads on the first check and records how it was installed", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-update-"));
+	const log = path.join(dir, "calls.log");
+	const fake = devFakeUpdate({
+		packaged: false,
+		env: { YTIMESY_DEV_UPDATE_READY: "9.9.9", YTIMESY_DEV_UPDATE_LOG: log },
+	});
+	if (!fake) throw new Error("expected a fake update");
+	const events: string[] = [];
+	fake.updater.on("update-downloaded", (info) =>
+		events.push(`downloaded ${info.version}`),
+	);
+	void fake.updater.checkForUpdates();
+	expect(events).toEqual(["downloaded 9.9.9"]);
+	fake.updater.quitAndInstall(false, true);
+	expect(JSON.parse(fs.readFileSync(log, "utf8").trim())).toEqual({
+		call: "quitAndInstall",
+		isSilent: false,
+		isForceRunAfter: true,
+	});
+});
+
+it("a fake update can pretend a local chat is running while a file exists", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-update-"));
+	const busyFile = path.join(dir, "busy");
+	const fake = devFakeUpdate({
+		packaged: false,
+		env: {
+			YTIMESY_DEV_UPDATE_READY: "9.9.9",
+			YTIMESY_DEV_UPDATE_BUSY_FILE: busyFile,
+		},
+	});
+	expect(fake?.busy()).toBe(false);
+	fs.writeFileSync(busyFile, "");
+	expect(fake?.busy()).toBe(true);
 });
 
 it("reads the CLI registry from this computer only, and never in an installed app", () => {

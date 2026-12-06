@@ -259,3 +259,15 @@ describe("when the push is missed or the socket is down", () => {
 		expect(runner.hubConnected()).toBe(true);
 	});
 });
+
+describe("the HTTP fallback poll", () => {
+	it("stays at its base for the first minutes of an outage, then slows to a cap", async () => {
+		const { fallbackPollDelayMs } = await import("./device-runner");
+		expect(fallbackPollDelayMs(3_000, 0)).toBe(3_000);
+		expect(fallbackPollDelayMs(3_000, 5 * 60_000)).toBe(3_000);
+		expect(fallbackPollDelayMs(3_000, 10 * 60_000)).toBe(6_000);
+		expect(fallbackPollDelayMs(3_000, 20 * 60_000)).toBe(12_000);
+		expect(fallbackPollDelayMs(3_000, 90 * 60_000)).toBe(15_000);
+		expect(fallbackPollDelayMs(600_000, 0)).toBe(600_000);
+	});
+});

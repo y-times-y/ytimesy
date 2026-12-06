@@ -63,7 +63,10 @@ export function kindOf(command: string) {
 	if (/--type=gpu-process/.test(command)) return "gpu";
 	if (/--type=utility/.test(command)) return "utility";
 	if (/--type=zygote/.test(command)) return "zygote";
-	if (/Contents\/MacOS\/ytimesy( |$)/.test(command) && !/--type=/.test(command))
+	if (
+		/Contents\/MacOS\/(ytimesy|Electron)( |$)/.test(command) &&
+		!/--type=/.test(command)
+	)
 		return "main";
 	if (/claude/.test(command)) return "claude-cli";
 	return "other";

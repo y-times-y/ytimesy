@@ -15,6 +15,11 @@ export type AgentToolWorkspace = {
 	 * once, in the transcript, whether or not it changed a file.
 	 */
 	gitSetupNotice?: string;
+	/** A chat on this computer: its recorded branch and id (the commit step compares the worktree with it). */
+	branch?: string;
+	chatId?: string;
+	/** The one line the agent is told at this turn's start when its branch changed (src/domain/chat-branch.ts). */
+	branchNote?: string;
 };
 
 /**

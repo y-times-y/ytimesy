@@ -27,13 +27,22 @@ export function setConsentTier(next: ConsentTier) {
 }
 
 /**
+ * The desktop app is opt-in everywhere: nothing starts, sends or is stored
+ * until the person turns usage and crash reports on in the app's privacy
+ * card or in Settings (docs/diagnostics.md). The web keeps its region's rule.
+ */
+function currentTier(): ConsentTier {
+	return desktopBridge() !== null ? "analytics" : tier;
+}
+
+/**
  * Whether analytics may run at all. A Do Not Track or Global Privacy Control
  * signal stops it everywhere; where analytics waits for consent (tier
  * "analytics") nothing starts, sends or is stored until the visitor accepts.
  */
 function analyticsAllowed() {
 	if (replayBrowserBlock() !== null) return false;
-	return tier !== "analytics" || readReplayChoice() === "allowed";
+	return currentTier() !== "analytics" || readReplayChoice() === "allowed";
 }
 
 function analyticsClient(): Promise<PostHog | null> {
@@ -181,13 +190,13 @@ async function applyReplay(posthog: PostHog) {
 	// The SDK's own events (page views, errors, web vitals) don't pass
 	// analyticsClient, so withdrawing consent also opts the SDK out.
 	if (!analyticsAllowed()) posthog.opt_out_capturing();
-	else if (tier === "analytics")
+	else if (currentTier() === "analytics")
 		posthog.opt_in_capturing({ captureEventName: false });
 	const record = replayRecords({
 		allowed: replayAllowed,
 		block: replayBrowserBlock(),
 		choice: readReplayChoice(),
-		consentRequired: tier !== "notice",
+		consentRequired: currentTier() !== "notice",
 		localChat: localChatOpen,
 		desktop: desktopBridge() !== null,
 	});
