@@ -11,7 +11,20 @@ export type ModelRequest = {
 	/** The reply was a tool call, or the request carried a tool result. */
 	tool?: string;
 	sawToolResult: boolean;
+	/** Every user text in the request (a follow-up is delivered once it shows up here). */
+	allUserText?: string;
+	/** What the reply was: a status code, a hang, or the tool called. */
+	answered?: string;
+	/** Needles (option `needles`) found anywhere in the request body. */
+	seen?: string[];
 };
+
+/** A scripted decision for one request (reliability battery). */
+export type Decision =
+	| { tool: { name: string; input: unknown }; delayMs?: number }
+	| { status: number }
+	| { text: string }
+	| undefined;
 
 const MODEL = "claude-sonnet-5-5";
 const sse = (type: string, data: object) =>
@@ -74,6 +87,28 @@ const toolUse = (id: string, name: string, input: unknown) =>
 		usage: { output_tokens: 3 },
 	}) +
 	sse("message_stop", {});
+function allUserTexts(body: string) {
+	try {
+		const messages = (
+			JSON.parse(body) as {
+				messages?: { role: string; content: string | Block[] }[];
+			}
+		).messages;
+		return (messages ?? [])
+			.filter((m) => m.role === "user")
+			.map((m) =>
+				typeof m.content === "string"
+					? m.content
+					: m.content
+							.filter((b) => b.type === "text")
+							.map((b) => b.text ?? "")
+							.join(""),
+			)
+			.join("\n");
+	} catch {
+		return "";
+	}
+}
 function lastUserText(body: string) {
 	try {
 		const messages = (
@@ -110,6 +145,14 @@ export async function startScriptedModel(
 		holdMs?: () => number;
 		/** A tool the model calls once when the last user message holds the needle (then it answers). */
 		toolCall?: { needle: string; name: string; input: unknown };
+		/** Decides each request (overrides toolCall): a tool call, an error status, or a text. */
+		needles?: string[];
+		decide?: (info: {
+			index: number;
+			at: number;
+			text: string;
+			sawToolResult: boolean;
+		}) => Decision;
 	} = {},
 ) {
 	const requests: ModelRequest[] = [];
@@ -130,6 +173,57 @@ export async function startScriptedModel(
 				const { text, count, sawToolResult } = lastUserText(
 					Buffer.concat(chunks).toString(),
 				);
+				const body = Buffer.concat(chunks).toString();
+				const decision = options.decide?.({
+					index: calls,
+					at: Date.now(),
+					text,
+					sawToolResult,
+				});
+				if (options.decide) {
+					requests.push({
+						at: Date.now(),
+						lastUser: text,
+						messages: count,
+						sawToolResult,
+						allUserText: allUserTexts(body),
+						seen: (options.needles ?? []).filter((n) => body.includes(n)),
+						answered: !decision
+							? "text"
+							: "status" in decision
+								? `status ${decision.status}`
+								: "tool" in decision
+									? decision.tool.name
+									: "text",
+					});
+					if (decision && "delayMs" in decision && decision.delayMs)
+						await new Promise((r) => setTimeout(r, decision.delayMs));
+					if (decision && "status" in decision) {
+						response.writeHead(decision.status, {
+							"content-type": "application/json",
+						});
+						return response.end(
+							JSON.stringify({
+								type: "error",
+								error: { type: "overloaded_error", message: "scripted outage" },
+							}),
+						);
+					}
+					response.setHeader("content-type", "text/event-stream");
+					if (decision && "tool" in decision)
+						return response.end(
+							toolUse(`msg_${calls}`, decision.tool.name, decision.tool.input),
+						);
+					return response.end(
+						head(`msg_${calls}`) +
+							delta(
+								decision && "text" in decision
+									? decision.text
+									: `Echo: ${text.slice(0, 120)}`,
+							) +
+							tail,
+					);
+				}
 				const call = options.toolCall;
 				const calling = Boolean(
 					call && text.includes(call.needle) && !sawToolResult,
