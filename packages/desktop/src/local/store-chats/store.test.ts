@@ -184,6 +184,10 @@ describe("the store", () => {
 		let now = Date.UTC(2026, 11, 1);
 		const store = ChatStore.open(dir, KEY, { now: () => now, backupsKept: 2 });
 		seed(store);
+		// Opening never copies the database (that is seconds on a large store, on
+		// the way to the first chat): the first daily backup is asked for later.
+		expect(fs.existsSync(path.join(dir, "backups"))).toBe(false);
+		expect(store.backup()).toBe("chats-20261201.db");
 		expect(fs.readdirSync(path.join(dir, "backups"))).toEqual([
 			"chats-20261201.db",
 		]);
@@ -212,6 +216,7 @@ describe("the store", () => {
 	it("sets a damaged database aside and restores the newest backup", () => {
 		const store = ChatStore.open(dir, KEY);
 		seed(store);
+		store.backup();
 		store.close();
 		// Damage the file past repair.
 		const file = path.join(dir, "chats.db");
