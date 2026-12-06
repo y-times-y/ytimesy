@@ -57,10 +57,10 @@ export function ReconnectingNotice() {
 	}, []);
 	// The web build differs from the Worker: in the desktop app the page always
 	// comes from the server and the app shell updates only through its updater,
-	// so the web Reload never shows there and nothing else takes its place.
-	const inDesktop =
-		notice?.kind === "update" &&
-		document.documentElement.hasAttribute("data-desktop");
+	// so nothing here takes its place.
+	// On the web the bottom-right card (new-version-notice.tsx) is the one place
+	// that says a new version is ready, so this note never repeats it.
+	const inDesktop = notice?.kind === "update";
 	const desktopNote = desktopUpdates ? (
 		<Suspense fallback={null}>
 			<DesktopUpdateNotice />
@@ -68,11 +68,9 @@ export function ReconnectingNotice() {
 	) : null;
 	if (!notice || inDesktop) return desktopNote;
 	const text =
-		notice.kind === "update"
-			? "A new version is available."
-			: notice.kind === "offline"
-				? "You're offline. Showing the last state."
-				: "Live updates are paused. Reconnecting…";
+		notice.kind === "offline"
+			? "You're offline. Showing the last state."
+			: "Live updates are paused. Reconnecting…";
 	return (
 		<>
 			{desktopNote}
@@ -83,23 +81,13 @@ export function ReconnectingNotice() {
 			>
 				<p className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-muted-foreground text-xs shadow-sm">
 					<span>{text}</span>
-					{notice.kind === "update" ? (
-						<button
-							type="button"
-							className="pointer-events-auto font-medium text-foreground underline"
-							onClick={() => window.location.reload()}
-						>
-							Reload
-						</button>
-					) : (
-						<button
-							type="button"
-							className="pointer-events-auto font-medium text-foreground underline"
-							onClick={() => userHubStore.retryNow()}
-						>
-							Retry now
-						</button>
-					)}
+					<button
+						type="button"
+						className="pointer-events-auto font-medium text-foreground underline"
+						onClick={() => userHubStore.retryNow()}
+					>
+						Retry now
+					</button>
 				</p>
 			</div>
 		</>

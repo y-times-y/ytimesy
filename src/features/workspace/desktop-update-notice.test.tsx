@@ -51,10 +51,11 @@ it("the desktop never says the app is out of date, in any file of the page", () 
 		);
 });
 
-it("the web Reload note stays suppressed in the desktop", () => {
+it("the top-right note never shows a Reload: the bottom-right card is the web's one", () => {
 	const source = fs.readFileSync(
 		"src/features/workspace/reconnecting-notice.tsx",
 		"utf8",
 	);
-	expect(source).toMatch(/hasAttribute\("data-desktop"\)/);
+	expect(source).toMatch(/const inDesktop = notice\?\.kind === "update"/);
+	expect(source).not.toMatch(/window\.location\.reload/);
 });
