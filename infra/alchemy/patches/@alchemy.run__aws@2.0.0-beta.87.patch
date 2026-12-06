@@ -1,8 +1,8 @@
 diff --git a/lib/AutoScaling/LaunchTemplate.d.ts b/lib/AutoScaling/LaunchTemplate.d.ts
-index f2a467233d1658356284e38ab18424a941ea704e..153cd7eb6fbbb70407c4983a21f5ce9eb9b34d6e 100644
+index f2a467233d1658356284e38ab18424a941ea704e..aa2d938f46b361e3921624c38ebb28a6502a2275 100644
 --- a/lib/AutoScaling/LaunchTemplate.d.ts
 +++ b/lib/AutoScaling/LaunchTemplate.d.ts
-@@ -58,6 +58,10 @@ export interface LaunchTemplateProps extends PlatformProps {
+@@ -58,6 +58,12 @@ export interface LaunchTemplateProps extends PlatformProps {
       * Optional IAM instance profile name to attach at launch.
       */
      instanceProfileName?: string;
@@ -10,36 +10,40 @@ index f2a467233d1658356284e38ab18424a941ea704e..153cd7eb6fbbb70407c4983a21f5ce9e
 +  blockDeviceMappings?: Array<{ DeviceName: string; Ebs?: { VolumeSize?: number; VolumeType?: string; DeleteOnTermination?: boolean; Encrypted?: boolean } }>;
 +  /** ytimesy patch: EC2 InstanceMarketOptions (spot), passed through as-is. */
 +  instanceMarketOptions?: { MarketType: "spot" | "capacity-block"; SpotOptions?: { MaxPrice?: string; SpotInstanceType?: "one-time" | "persistent"; InstanceInterruptionBehavior?: "hibernate" | "stop" | "terminate" } };
++  /** ytimesy patch: EC2 CpuOptions (e.g. NestedVirtualization), passed through as-is. */
++  cpuOptions?: { NestedVirtualization?: "enabled" | "disabled"; CoreCount?: number; ThreadsPerCore?: number };
      /**
       * User data script to provide at launch time.
       */
 diff --git a/lib/AutoScaling/LaunchTemplate.js b/lib/AutoScaling/LaunchTemplate.js
-index c5769d79218115e3f3a6685613d543e7147db2c4..60f062895883c7e66481551986903a73eadda254 100644
+index c5769d79218115e3f3a6685613d543e7147db2c4..1b93c3dc572227bbb96c9686b80289d61f44a0e8 100644
 --- a/lib/AutoScaling/LaunchTemplate.js
 +++ b/lib/AutoScaling/LaunchTemplate.js
-@@ -141,6 +141,8 @@ export const LaunchTemplateProvider = () => Provider.effect(LaunchTemplate, Effe
+@@ -141,6 +141,9 @@ export const LaunchTemplateProvider = () => Provider.effect(LaunchTemplate, Effe
                  associatePublicIpAddress: news.associatePublicIpAddress,
                  metadataOptions: news.metadataOptions,
                  enclaveOptions: news.enclaveOptions,
 +                blockDeviceMappings: news.blockDeviceMappings,
 +                instanceMarketOptions: news.instanceMarketOptions,
++                cpuOptions: news.cpuOptions,
                  tags: news.tags,
              }, runtime),
          });
-@@ -270,6 +272,8 @@ export const LaunchTemplateProvider = () => Provider.effect(LaunchTemplate, Effe
+@@ -270,6 +273,9 @@ export const LaunchTemplateProvider = () => Provider.effect(LaunchTemplate, Effe
                          associatePublicIpAddress: news.associatePublicIpAddress,
                          metadataOptions: news.metadataOptions,
                          enclaveOptions: news.enclaveOptions,
 +                        blockDeviceMappings: news.blockDeviceMappings,
 +                        instanceMarketOptions: news.instanceMarketOptions,
++                        cpuOptions: news.cpuOptions,
                          tags: desiredTags,
                      }, runtime),
                  });
 diff --git a/lib/EC2/hosted.js b/lib/EC2/hosted.js
-index d1932cf33d2a78cc5cf6c82e13d2eac6a06c42da..ff27dc8c0a8e2a183fdfecd816214cef906e582a 100644
+index d1932cf33d2a78cc5cf6c82e13d2eac6a06c42da..0933a1017ba63780f5eb3601df4d493e9d8989cc 100644
 --- a/lib/EC2/hosted.js
 +++ b/lib/EC2/hosted.js
-@@ -623,6 +623,10 @@ systemctl enable --now ${unitName}.service
+@@ -623,6 +623,12 @@ systemctl enable --now ${unitName}.service
                  }
                  : undefined,
              UserData: encodedUserData,
@@ -47,14 +51,16 @@ index d1932cf33d2a78cc5cf6c82e13d2eac6a06c42da..ff27dc8c0a8e2a183fdfecd816214cef
 +            BlockDeviceMappings: news.blockDeviceMappings,
 +            // ytimesy patch: spot market options (workspace hosts).
 +            InstanceMarketOptions: news.instanceMarketOptions,
++            // ytimesy patch: nested virtualization for Firecracker hosts.
++            CpuOptions: news.cpuOptions,
              Placement: news.availabilityZone
                  ? {
                      AvailabilityZone: news.availabilityZone,
 diff --git a/src/AutoScaling/LaunchTemplate.ts b/src/AutoScaling/LaunchTemplate.ts
-index 70495bba6adcbdca313e9767b0af611ef9b44e29..e2f3c23027d0d21955db7dff158e947c8d5d61cd 100644
+index 70495bba6adcbdca313e9767b0af611ef9b44e29..a5c68c3b23adbe884c6ebe7b0088d0427341e0b3 100644
 --- a/src/AutoScaling/LaunchTemplate.ts
 +++ b/src/AutoScaling/LaunchTemplate.ts
-@@ -72,6 +72,10 @@ export interface LaunchTemplateProps extends PlatformProps {
+@@ -72,6 +72,12 @@ export interface LaunchTemplateProps extends PlatformProps {
     * Optional IAM instance profile name to attach at launch.
     */
    instanceProfileName?: string;
@@ -62,32 +68,36 @@ index 70495bba6adcbdca313e9767b0af611ef9b44e29..e2f3c23027d0d21955db7dff158e947c
 +  blockDeviceMappings?: Array<{ DeviceName: string; Ebs?: { VolumeSize?: number; VolumeType?: string; DeleteOnTermination?: boolean; Encrypted?: boolean } }>;
 +  /** ytimesy patch: EC2 InstanceMarketOptions (spot), passed through as-is. */
 +  instanceMarketOptions?: { MarketType: "spot" | "capacity-block"; SpotOptions?: { MaxPrice?: string; SpotInstanceType?: "one-time" | "persistent"; InstanceInterruptionBehavior?: "hibernate" | "stop" | "terminate" } };
++  /** ytimesy patch: EC2 CpuOptions (e.g. NestedVirtualization), passed through as-is. */
++  cpuOptions?: { NestedVirtualization?: "enabled" | "disabled"; CoreCount?: number; ThreadsPerCore?: number };
    /**
     * User data script to provide at launch time.
     */
-@@ -409,6 +413,8 @@ export const LaunchTemplateProvider = () =>
+@@ -409,6 +415,9 @@ export const LaunchTemplateProvider = () =>
                associatePublicIpAddress: news.associatePublicIpAddress,
                metadataOptions: news.metadataOptions,
                enclaveOptions: news.enclaveOptions,
 +              blockDeviceMappings: news.blockDeviceMappings,
 +              instanceMarketOptions: news.instanceMarketOptions,
++              cpuOptions: news.cpuOptions,
                tags: news.tags,
              },
              runtime,
-@@ -567,6 +573,8 @@ export const LaunchTemplateProvider = () =>
+@@ -567,6 +576,9 @@ export const LaunchTemplateProvider = () =>
                    associatePublicIpAddress: news.associatePublicIpAddress,
                    metadataOptions: news.metadataOptions,
                    enclaveOptions: news.enclaveOptions,
 +                  blockDeviceMappings: news.blockDeviceMappings,
 +                  instanceMarketOptions: news.instanceMarketOptions,
++                  cpuOptions: news.cpuOptions,
                    tags: desiredTags,
                  },
                  runtime,
 diff --git a/src/EC2/hosted.ts b/src/EC2/hosted.ts
-index a09730cc6248505b0b936ababe5b49dc8cea05d5..1b81b98151f0f05fbb90f395850987d8066abb4f 100644
+index a09730cc6248505b0b936ababe5b49dc8cea05d5..eb02fe47d5e0ec2572a791ea1a21556d0734cec1 100644
 --- a/src/EC2/hosted.ts
 +++ b/src/EC2/hosted.ts
-@@ -1017,6 +1017,10 @@ systemctl enable --now ${unitName}.service
+@@ -1017,6 +1017,11 @@ systemctl enable --now ${unitName}.service
            }
          : undefined,
        UserData: encodedUserData,
@@ -95,6 +105,7 @@ index a09730cc6248505b0b936ababe5b49dc8cea05d5..1b81b98151f0f05fbb90f395850987d8
 +      BlockDeviceMappings: (news as { blockDeviceMappings?: unknown }).blockDeviceMappings,
 +      // ytimesy patch: spot market options (workspace hosts).
 +      InstanceMarketOptions: (news as { instanceMarketOptions?: unknown }).instanceMarketOptions,
++      CpuOptions: (news as { cpuOptions?: unknown }).cpuOptions,
        Placement: news.availabilityZone
          ? {
              AvailabilityZone: news.availabilityZone,

@@ -1,0 +1,20 @@
+# The guest root filesystem of a Firecracker workspace: the same base the Docker workspaces use (../Dockerfile, built
+# as ytimesy-workspace:base) plus what a machine of its own needs: guestd, its init and its vsock bridge. Build
+# context is infra/workspace-host (build-rootfs.sh).
+ARG BASE=ytimesy-workspace:base
+FROM ${BASE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+# socat bridges vsock to guestd's unix socket (init.sh falls back to python3 without it); e2fsprogs for resize2fs
+# when a disk is grown; kmod is not needed (the kernel has everything built in, no modules).
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends socat e2fsprogs \
+	&& rm -rf /var/lib/apt/lists/*
+
+COPY guestd/guestd.mjs guestd/vsock-bridge.py /usr/local/lib/guestd/
+COPY guestd/init.sh /sbin/ytimesy-init
+RUN chmod 0755 /sbin/ytimesy-init /usr/local/lib/guestd/guestd.mjs /usr/local/lib/guestd/vsock-bridge.py \
+	&& mkdir -p /run /proc /sys /dev /tmp \
+	&& chmod 1777 /tmp
+
+# The container's own CMD (sleep infinity) is unused: the VM boots /sbin/ytimesy-init (init= on the kernel command line).

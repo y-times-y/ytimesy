@@ -23,10 +23,11 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import { defaultSubnetIds } from "./src/default-subnets.ts";
 import { stackState } from "./src/state.ts";
-import { WORKSPACE_HOSTS } from "./src/workspace-host-fleet.ts";
+import { firecrackerHostsEnabled, firecrackerLaunchTemplate, firecrackerRoleStatements } from "./src/workspace-host-firecracker.ts";
+import { WORKSPACE_HOSTS, WORKSPACE_HOSTS_FIRECRACKER } from "./src/workspace-host-fleet.ts";
 import { workspaceHostUserData } from "./src/workspace-host-user-data.ts";
 
-export { WORKSPACE_HOSTS };
+export { WORKSPACE_HOSTS, WORKSPACE_HOSTS_FIRECRACKER };
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (path: string) => readFileSync(join(repository, path), "utf8");
@@ -84,6 +85,8 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 							Action: ["autoscaling:SetDesiredCapacity", "autoscaling:TerminateInstanceInAutoScalingGroup"],
 							Resource: `arn:aws:autoscaling:*:*:autoScalingGroup:*:autoScalingGroupName/${WORKSPACE_HOSTS.group}`,
 						},
+						// The opt-in Firecracker group (YTIMESY_WORKSPACE_HOSTS_FIRECRACKER=1): its artifacts and its own group.
+						...(firecrackerHostsEnabled() ? firecrackerRoleStatements() : []),
 					],
 				},
 			},
@@ -155,10 +158,42 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 			tags: hostTags,
 		}).pipe(RemovalPolicy.protect());
 
+		// The opt-in Firecracker group: nothing is created unless the flag is on, and it starts at 0 hosts.
+		const firecracker = firecrackerHostsEnabled()
+			? yield* Effect.gen(function* () {
+					const fcTemplate = yield* AWS.AutoScaling.LaunchTemplate("HostTemplateFirecracker", {
+						imageId: AWS.EC2.ubuntu2404(),
+						...firecrackerLaunchTemplate({
+							userData: {
+								template: read("infra/workspace-host/user-data.sh"),
+								sigv4: read("infra/turn-box/sigv4.mjs"),
+								enroll: read("infra/workspace-host/enroll.mjs"),
+								edgeUrl: hostSetting("YTIMESY_WORKSPACE_HOST_EDGE_URL"),
+							},
+							securityGroupId: group.groupId,
+							instanceProfileName: profile.instanceProfileName,
+							tags: hostTags,
+						}),
+					}).pipe(RemovalPolicy.retain());
+					const fcFleet = yield* AWS.AutoScaling.AutoScalingGroup("HostFleetFirecracker", {
+						autoScalingGroupName: WORKSPACE_HOSTS_FIRECRACKER.group,
+						launchTemplate: fcTemplate,
+						subnetIds,
+						minSize: WORKSPACE_HOSTS_FIRECRACKER.minSize,
+						maxSize: WORKSPACE_HOSTS_FIRECRACKER.maxSize,
+						healthCheckType: "EC2",
+						healthCheckGracePeriod: "5 minutes",
+						tags: hostTags,
+					}).pipe(RemovalPolicy.protect());
+					return { group: fcFleet.autoScalingGroupName, template: fcTemplate.launchTemplateName };
+				})
+			: null;
+
 		return {
 			group: fleet.autoScalingGroupName,
 			template: template.launchTemplateName,
 			role: role.roleArn,
+			firecracker,
 		};
 	});
 }

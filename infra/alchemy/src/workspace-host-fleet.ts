@@ -20,3 +20,28 @@ export const WORKSPACE_HOSTS = {
 	// Up to 8 hosts (the hosts scale the fleet themselves, infra/workspace-host/scaler.mjs); also the number of tunnel slots.
 	maxSize: 8,
 } as const;
+
+/**
+ * The opt-in Firecracker group (aws-hosts.run.ts with YTIMESY_WORKSPACE_HOSTS_FIRECRACKER=1): its own template and
+ * group beside the Docker ones, created at 0 hosts and not named by any scaling rule until an operator or a host's own
+ * scaler (WORKSPACE_HOST_ASG, set by its user data) asks for one. Firecracker's nested virtualization exists only on
+ * 8th-generation Intel instances (m8i, c8i, r8i); r8i.2xlarge has the same 8 vCPU and 64 GiB as the Docker hosts.
+ */
+export const WORKSPACE_HOSTS_FIRECRACKER = {
+	group: "ytimesy-workspace-host-fc",
+	template: "ytimesy-workspace-host-fc",
+	instanceType: "r8i.2xlarge",
+	/** The system disk: the OS and the agent. */
+	rootGiB: 40,
+	/** The data volume (XFS with reflink): every guest disk, the base image, the templates. */
+	dataGiB: 500,
+	dataDevice: "/dev/sdf",
+	/** On-demand r8i.2xlarge ($0.556/h) and its 540 GiB of gp3 ($0.08 a GiB-month). */
+	hourlyUsd: 0.615,
+	minSize: 0,
+	// Two hosts: a canary and one to grow into. Raise it (and this group's tunnel slots are shared with the Docker group).
+	maxSize: 2,
+	/** The release bucket prefix the hosts may read (infra/workspace-host/image/spec.mjs ARTIFACTS). */
+	artifactBucket: "ytimesy-origin-releases",
+	artifactPrefix: "workspace-host-fc/",
+} as const;
