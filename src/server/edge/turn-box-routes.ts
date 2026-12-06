@@ -8,7 +8,6 @@ import {
 import { isClaudeCodeRevision } from "../../domain/claude-code-route";
 import { turnFailover } from "../../domain/model-failover";
 import type { SessionItem } from "../../domain/session-item";
-import { waitForTurnQueued } from "./turn-queue-signal";
 import {
 	deviceRunnerId,
 	issueTurnBoxGrant,
@@ -51,7 +50,11 @@ import {
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
 } from "../../domain/turn-box-protocol";
-import { boxTurnUsers, localDeviceUsers } from "../../domain/turn-executor";
+import {
+	boxTurnUsers,
+	localDeviceUsers,
+	localFirstEnabledFor,
+} from "../../domain/turn-executor";
 import type { ApiTurn } from "../adapters/api-turns";
 import type { DeviceStartOutcome } from "../services/device-send-start";
 import { deviceCheckFor } from "./turn-box-runner-check";
@@ -61,6 +64,7 @@ import {
 	routeTurnBoxVm,
 	type TurnBoxVmOps,
 } from "./turn-box-vm-routes";
+import { waitForTurnQueued } from "./turn-queue-signal";
 
 /**
  * The edge half of the thin-client API for turn runner boxes
@@ -191,6 +195,8 @@ export type TurnBoxEdgeDeps = {
 	readonly boxUsers: ReadonlySet<string>;
 	/** Users whose local chats may run on their computers (YTIMESY_LOCAL_DEVICES); none when absent. */
 	readonly deviceUsers?: ReadonlySet<string>;
+	/** Whether a user is on the local-first rollout (YTIMESY_LOCAL_FIRST); the environment's list when absent. */
+	readonly localFirst?: (userId: string) => boolean;
 	readonly ops: TurnBoxEdgeOps;
 	readonly replay: TurnBoxReplayGuard;
 	/** Hands a verified socket upgrade to the chat's Durable Object. */
@@ -316,7 +322,8 @@ export async function routeTurnBoxEdge(
 	if (
 		path === TURN_BOX_PATHS.deviceClaim ||
 		path === TURN_BOX_PATHS.deviceRegister ||
-		path === TURN_BOX_PATHS.deviceStart
+		path === TURN_BOX_PATHS.deviceStart ||
+		path === TURN_BOX_PATHS.deviceLocalFirst
 	) {
 		if (request.method !== "POST") return new Response(null, { status: 405 });
 		const device = await verifyDeviceIdentity(
@@ -331,6 +338,15 @@ export async function routeTurnBoxEdge(
 		}
 		const body = await readJson(request);
 		if (body === undefined) return refuse("too-large", 413);
+		if (path === TURN_BOX_PATHS.deviceLocalFirst) {
+			// A revoked device learns nothing; a user without local devices is simply off.
+			if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+				return refuse("forbidden", 403);
+			const on =
+				(deviceUsers.has("*") || deviceUsers.has(device.userId)) &&
+				(deps.localFirst ?? ((id) => localFirstEnabledFor(id)))(device.userId);
+			return json({ localFirst: on });
+		}
 		if (!(deviceUsers.has("*") || deviceUsers.has(device.userId)))
 			return refuse("forbidden", 403);
 		try {

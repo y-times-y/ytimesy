@@ -94,6 +94,11 @@ import { recoveryDialogs } from "./store-chats/dialogs.ts";
 import { nativeDialogSurface } from "./store-chats/native.ts";
 import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
 import {
+	askServerRollout,
+	decideRollout,
+	storeOnDisk,
+} from "./store-chats/rollout.ts";
+import {
 	accountIdFromIdentity,
 	localFirstEnabled,
 	openStoreKey,
@@ -112,6 +117,8 @@ import {
  * its lease lapses, and runs again.
  */
 const REPLACED_RUNNER_GRACE_MS = 30 * 60_000;
+/** How often the server is asked again whether this user is on the local-first rollout. */
+const ROLLOUT_REFRESH_MS = 10 * 60_000;
 
 import { type Cipher, LocalChatsStore } from "./store.ts";
 
@@ -236,13 +243,70 @@ export async function startLocalChats(input: {
 				"base64",
 			),
 	};
+	/**
+	 * What the server last said about this account's rollout (the app asks it
+	 * with its device identity; the page is never asked). Null: not known yet.
+	 */
+	let serverRollout: { account: string; value: boolean } | null = null;
+	const rolloutFor = (account: string | null) =>
+		decideRollout({
+			env: env.YTIMESY_LOCAL_FIRST,
+			account,
+			server: serverRollout?.account === account ? serverRollout.value : null,
+			onDisk: account
+				? storeOnDisk(storeDirectory(input.userData, account))
+				: false,
+			storeOpen: Boolean(account && storeKey?.account === account),
+		});
+	/** What the page may use right now: reads of the store, and starting new chats here. */
+	const chatsGate = () => {
+		const device = store.device();
+		const { active, newChats } = rolloutFor(
+			device ? accountIdFromIdentity(device.identity) : null,
+		);
+		return { active, newChats };
+	};
+	let pushedGate = "";
+	const pushChatsState = () => {
+		const gate = chatsGate();
+		const text = JSON.stringify(gate);
+		if (text === pushedGate) return;
+		pushedGate = text;
+		for (const window of BrowserWindow.getAllWindows()) {
+			const contents = window.webContents;
+			if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+				contents.send(CHANNELS.chatsState, gate);
+		}
+	};
+	/** Asks the server about the signed-in account's rollout and acts on a change. */
+	const refreshServerRollout = async () => {
+		const device = store.device();
+		const account = device ? accountIdFromIdentity(device.identity) : null;
+		// A development flag that names this account decides without the server.
+		if (
+			!device ||
+			!account ||
+			localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account)
+		)
+			return;
+		const answer = await askServerRollout({
+			edgeUrl: device.edgeUrl,
+			identity: device.identity,
+		});
+		if (answer === null || store.device()?.deviceId !== device.deviceId) return;
+		serverRollout = { account, value: answer };
+		// The key and recovery flow starts here; the runner restarts with the store once it is open.
+		if (rolloutFor(account).openStore && storeKey?.account !== account)
+			localStoreFor(device);
+		pushChatsState();
+	};
+	let rolloutAskedFor: string | null = null;
 	const localStoreFor = (
 		device: ReturnType<typeof store.device>,
 	): RunnerWorkerData["localStore"] => {
 		if (!device) return undefined;
 		const account = accountIdFromIdentity(device.identity);
-		if (!account || !localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account))
-			return undefined;
+		if (!account || !rolloutFor(account).openStore) return undefined;
 		const directory = storeDirectory(input.userData, account);
 		if (storeKey?.account === account)
 			return {
@@ -266,6 +330,7 @@ export async function startLocalChats(input: {
 					).catch(() => undefined);
 					storeKey = { account, key };
 					if (worker) startRunner();
+					pushChatsState();
 				})
 				.catch(() => undefined);
 		}
@@ -275,7 +340,7 @@ export async function startLocalChats(input: {
 	const checkLocalStore = async () => {
 		const device = store.device();
 		const account = device ? accountIdFromIdentity(device.identity) : null;
-		if (!account || !localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account))
+		if (!account || !rolloutFor(account).openStore)
 			return "The local store is off.";
 		if (!storeKey || storeKey.account !== account)
 			return "The local store is not open yet.";
@@ -450,6 +515,12 @@ export async function startLocalChats(input: {
 			return;
 		}
 		const localStore = localStoreFor(device);
+		// Once per paired computer: does the server have this user on the rollout?
+		if (rolloutAskedFor !== device.deviceId) {
+			rolloutAskedFor = device.deviceId;
+			void refreshServerRollout();
+		}
+		pushChatsState();
 		const data: RunnerWorkerData = {
 			edgeUrl: device.edgeUrl,
 			identity: device.identity,
@@ -634,46 +705,56 @@ export async function startLocalChats(input: {
 			return run(event, value);
 		});
 
-	// The page's reads of the local chat store (phase 2): only with the flag set
-	// (the preload exposes `chats` only then too), and through handle() like every
-	// other bridge call, so only the app's own page is answered.
-	if (env.YTIMESY_LOCAL_FIRST?.trim()) {
-		const chats = createChatsCall(() => worker);
-		const object = (value: unknown) =>
-			value && typeof value === "object" ? value : {};
-		handle(CHANNELS.chatsList, () => chats({ op: "list" }));
-		handle(CHANNELS.chatsPage, (_event, value) =>
-			chats({ ...object(value), op: "page" }),
-		);
-		handle(CHANNELS.chatsSince, (_event, value) =>
-			chats({ ...object(value), op: "since" }),
-		);
-		handle(CHANNELS.chatsDetail, (_event, value) =>
-			chats({ ...object(value), op: "detail" }),
-		);
-		handle(CHANNELS.chatsBlob, (_event, value) =>
-			chats({ op: "blob", hash: value }),
-		);
-		handle(CHANNELS.chatsRememberView, (_event, value) =>
-			chats({ ...object(value), op: "remember" }),
-		);
-		handle(CHANNELS.chatsQueued, (_event, value) =>
-			chats({ ...object(value), op: "queued" }),
-		);
-		handle(CHANNELS.chatsSend, async (_event, value) => {
-			const answer = await chats({ ...object(value), op: "send" });
-			// Why a send did not start here (a name from a fixed list, no content).
-			const reason = (answer as { started?: boolean; reason?: unknown } | null)
-				?.started
-				? undefined
-				: (answer as { reason?: unknown } | null)?.reason;
-			if (reason !== undefined)
-				console.info(
-					`[local-send] app declined: ${String(reason).slice(0, 40)}`,
-				);
-			return answer;
-		});
-	}
+	// The page's reads of the local chat store (phase 2), through handle() like
+	// every other bridge call, so only the app's own page is answered. The
+	// preload always exposes `chats`; THIS side decides when it answers
+	// (chatsGate), from the server's rollout and the store being open, never from
+	// anything the page says.
+	handle(CHANNELS.chatsState, () => chatsGate());
+	// (the reads)
+	// The runner answers only while the store is open for this user (the server
+	// has them on the rollout, or a development flag forces it, or the store is
+	// already here); otherwise every read is a miss and the page reads the server.
+	const chats = createChatsCall(() => (chatsGate().active ? worker : null));
+	const object = (value: unknown) =>
+		value && typeof value === "object" ? value : {};
+	handle(CHANNELS.chatsList, () => chats({ op: "list" }));
+	handle(CHANNELS.chatsPage, (_event, value) =>
+		chats({ ...object(value), op: "page" }),
+	);
+	handle(CHANNELS.chatsSince, (_event, value) =>
+		chats({ ...object(value), op: "since" }),
+	);
+	handle(CHANNELS.chatsDetail, (_event, value) =>
+		chats({ ...object(value), op: "detail" }),
+	);
+	handle(CHANNELS.chatsBlob, (_event, value) =>
+		chats({ op: "blob", hash: value }),
+	);
+	handle(CHANNELS.chatsRememberView, (_event, value) =>
+		chats({ ...object(value), op: "remember" }),
+	);
+	handle(CHANNELS.chatsQueued, (_event, value) =>
+		chats({ ...object(value), op: "queued" }),
+	);
+	handle(CHANNELS.chatsSend, async (_event, value) => {
+		// A new chat's first send goes local only while the server agrees: the
+		// server refuses a content-free first message otherwise.
+		if (
+			(object(value) as { newChat?: unknown }).newChat &&
+			!chatsGate().newChats
+		)
+			return { started: false, reason: "rollout-off" };
+		const answer = await chats({ ...object(value), op: "send" });
+		// Why a send did not start here (a name from a fixed list, no content).
+		const reason = (answer as { started?: boolean; reason?: unknown } | null)
+			?.started
+			? undefined
+			: (answer as { reason?: unknown } | null)?.reason;
+		if (reason !== undefined)
+			console.info(`[local-send] app declined: ${String(reason).slice(0, 40)}`);
+		return answer;
+	});
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;
@@ -1013,8 +1094,17 @@ export async function startLocalChats(input: {
 	});
 
 	startRunner();
+	// The server can turn the user on or off later: ask again now and then.
+	const rolloutTimer = setInterval(
+		() => void refreshServerRollout(),
+		ROLLOUT_REFRESH_MS,
+	);
+	rolloutTimer.unref();
 	return {
-		stop: stopRunner,
+		stop: () => {
+			clearInterval(rolloutTimer);
+			stopRunner();
+		},
 		state,
 		checkLocalStore,
 		/** Whether this computer's person picked the folder (the Terminal tab's shell starts under it). */

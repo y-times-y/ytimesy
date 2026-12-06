@@ -20,8 +20,6 @@ function argument(name: string) {
 
 const appOrigin = argument(PRELOAD_ARGUMENT.appOrigin);
 const appVersion = argument(PRELOAD_ARGUMENT.appVersion) ?? "0.0.0";
-// The local chat store's reads exist only when the app runs with YTIMESY_LOCAL_FIRST.
-const localFirst = argument(PRELOAD_ARGUMENT.localFirst) === "1";
 
 // The origin of a blob: page is its creator's, so the scheme is checked too.
 if (
@@ -210,6 +208,16 @@ if (
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
+		state: () => ipcRenderer.invoke(CHANNELS.chatsState),
+		onState: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.chatsState, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.chatsState, forward);
+			};
+		},
 	};
 	const updates: NonNullable<DesktopBridge["updates"]> = {
 		state: () => ipcRenderer.invoke(CHANNELS.updateState),
@@ -231,6 +239,6 @@ if (
 		local,
 		browser,
 		terminal,
-		...(localFirst ? { chats } : {}),
+		chats,
 	});
 }

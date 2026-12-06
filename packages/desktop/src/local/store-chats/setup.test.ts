@@ -112,6 +112,41 @@ describe("the first-run recovery key flow", () => {
 		expect(shown).toBe("");
 	});
 
+	it("a packaged app shows the recovery key once, persists recoverySaved, and never asks on later launches", async () => {
+		const { devAutoRecoveryFile } = await import("../../dev-hooks.ts");
+		// The dev auto-answer cannot exist in a packaged app, even with its env set.
+		expect(
+			devAutoRecoveryFile({
+				packaged: true,
+				env: { YTIMESY_DEV_AUTO_RECOVERY_FILE: path.join(dir, "auto.txt") } as never,
+			}),
+		).toBeUndefined();
+		const secret = crypto.randomBytes(32);
+		let shows = 0;
+		const dialogs: RecoveryDialogs = {
+			showNewKey: async () => {
+				shows++;
+				return true;
+			},
+			askRecoveryKey: async () => null,
+		};
+		// First launch: one prompt, then the flag is on disk.
+		await openStoreKey({ directory: dir, keychain: keychain(secret), dialogs });
+		expect(shows).toBe(1);
+		const state = await loadKeyring(dir, keychain(secret));
+		expect(state.status === "ready" && state.recoverySaved).toBe(true);
+		// Five more launches (a fresh process each time): no prompt at all.
+		for (let launch = 0; launch < 5; launch++)
+			expect(
+				await openStoreKey({
+					directory: dir,
+					keychain: keychain(secret),
+					dialogs,
+				}),
+			).not.toBeNull();
+		expect(shows).toBe(1);
+	});
+
 	it("a quit before the key was confirmed makes a new recovery key for the same data", async () => {
 		const secret = crypto.randomBytes(32);
 		const first = await openStoreKey({

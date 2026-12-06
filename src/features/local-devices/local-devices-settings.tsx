@@ -5,6 +5,7 @@ import { CircleAlert, CircleCheck, Laptop } from "lucide-react";
 import { useState } from "react";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { unlessStalePairing } from "#/domain/local-capabilities";
+import { useLocalFirstActive } from "#/domain/local-first-active";
 import {
 	CLAUDE_CODE_INSTALL_URL,
 	gitInstallHelp,
@@ -24,6 +25,7 @@ import { useLocalChats } from "./use-local-chats";
  */
 export function LocalDevicesSettings() {
 	const bridge = desktopBridge();
+	const localFirst = useLocalFirstActive();
 	const local = useLocalChats();
 	const listDevices = useServerFn(localDevicesFn);
 	const devices = useQuery({
@@ -68,7 +70,7 @@ export function LocalDevicesSettings() {
 						? {
 								// New chats are content-free only when the app and the server both have local-first on.
 								contentHome:
-									devices.data.localFirst && bridge?.chats
+									devices.data.localFirst && localFirst
 										? ("device" as const)
 										: ("account" as const),
 							}
