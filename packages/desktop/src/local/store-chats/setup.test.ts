@@ -118,7 +118,9 @@ describe("the first-run recovery key flow", () => {
 		expect(
 			devAutoRecoveryFile({
 				packaged: true,
-				env: { YTIMESY_DEV_AUTO_RECOVERY_FILE: path.join(dir, "auto.txt") } as never,
+				env: {
+					YTIMESY_DEV_AUTO_RECOVERY_FILE: path.join(dir, "auto.txt"),
+				} as never,
 			}),
 		).toBeUndefined();
 		const secret = crypto.randomBytes(32);
