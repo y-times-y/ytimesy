@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	devAddFolder,
 	devCliRegistry,
 	devMockKeychain,
 	devSessionCookie,
 	localModelBaseUrl,
+	suppressNativeDialogs,
 } from "./dev-hooks.ts";
 import { edgeAllowed } from "./navigation.ts";
 
@@ -122,4 +123,38 @@ it("reads the CLI registry from this computer only, and never in an installed ap
 				env: { YTIMESY_DEV_CLI_REGISTRY: hostile },
 			}),
 		).toBeUndefined();
+});
+
+describe("suppressNativeDialogs", () => {
+	const make = () => ({}) as Record<string, any>;
+	it("replaces every native dialog in a hidden run, answering cancel", async () => {
+		const dialog = make();
+		expect(
+			suppressNativeDialogs(dialog, {
+				packaged: false,
+				env: { YTIMESY_DEV_HIDE_WINDOW: "1" },
+			}),
+		).toBe(true);
+		expect(
+			await dialog.showMessageBox({ buttons: ["Save", "Cancel"], cancelId: 1 }),
+		).toEqual({ response: 1, checkboxChecked: false });
+		expect(dialog.showMessageBoxSync({ buttons: ["A", "B", "C"] })).toBe(2);
+		expect(await dialog.showOpenDialog({})).toEqual({
+			canceled: true,
+			filePaths: [],
+		});
+	});
+	it("does nothing in a visible run or a packaged build", () => {
+		const dialog = make();
+		expect(suppressNativeDialogs(dialog, { packaged: false, env: {} })).toBe(
+			false,
+		);
+		expect(
+			suppressNativeDialogs(dialog, {
+				packaged: true,
+				env: { YTIMESY_DEV_HIDE_WINDOW: "1" },
+			}),
+		).toBe(false);
+		expect(Object.keys(dialog)).toHaveLength(0);
+	});
 });
