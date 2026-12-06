@@ -9,6 +9,7 @@
 // (label today) is the composer entry only; the new one (label new) adds the
 // setup step and Settings > Import. CDP Page.captureScreenshot only; never the
 // screen. No model is called.
+import { execFileSync } from "node:child_process";
 import {
 	mkdirSync,
 	readdirSync,
@@ -36,6 +37,10 @@ const { values } = parseArgs({
 		label: { type: "string", default: "new" },
 		fixture: { type: "string", default: "two" },
 		off: { type: "boolean", default: false },
+		// The bulk import proof: how many fake sessions, then Import, typing lag and memory.
+		bulk: { type: "boolean", default: false },
+		claude: { type: "string", default: "31" },
+		codex: { type: "string", default: "119" },
 		port: { type: "string", default: "48980" },
 		shots: { type: "string" },
 		sizes: { type: "string", default: "1440x900,900x700" },
@@ -54,7 +59,9 @@ const SIZES = (values.sizes ?? "").split(",").map((size) => {
 	const [width, height] = size.split("x").map(Number);
 	return { width: width as number, height: height as number };
 });
-const prefix = `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
+const prefix = values.bulk
+	? "bulk"
+	: `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
 
 async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
@@ -139,6 +146,167 @@ async function chooseLocal(c: Cdp) {
 	await delay(200);
 }
 
+// ---- the bulk import proof
+function rssOf(pid: number) {
+	const rows = execFileSync("ps", ["-Ao", "pid=,ppid=,rss="], {
+		encoding: "utf8",
+	})
+		.split("\n")
+		.map((line) => line.trim().split(/\s+/).map(Number))
+		.filter((row) => row.length === 3 && row.every(Number.isFinite)) as [
+		number,
+		number,
+		number,
+	][];
+	const tree = new Set([pid]);
+	for (let grew = true; grew; ) {
+		grew = false;
+		for (const [child, parent] of rows)
+			if (tree.has(parent) && !tree.has(child)) {
+				tree.add(child);
+				grew = true;
+			}
+	}
+	return Math.round(
+		rows
+			.filter(([id]) => tree.has(id))
+			.reduce((sum, [, , rss]) => sum + rss, 0) / 1024,
+	);
+}
+const p95 = (values: number[]) =>
+	[...values].sort((a, b) => a - b)[Math.floor(values.length * 0.95)] ?? 0;
+async function typingLag(c: Cdp, count: number) {
+	await c.eval(`${COMPOSER}?.focus()`, false);
+	// Warm up: the first keystrokes load lazy code.
+	for (let i = 0; i < 6; i++) await c.send("Input.insertText", { text: "a" });
+	await delay(300);
+	const lags: number[] = [];
+	for (let i = 0; i < count; i++) {
+		const started = performance.now();
+		await c.send("Input.insertText", { text: "a" });
+		// A hidden window throttles animation frames: the renderer's answer to the
+		// key (its handlers, React included, have run) is the measure.
+		lags.push(performance.now() - started);
+		await delay(60);
+	}
+	await c.eval(
+		`(() => { const t = ${COMPOSER}; if (t) { const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; s.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`,
+		false,
+	);
+	return lags;
+}
+async function runBulk(c: Cdp, pid: number) {
+	const out: Record<string, unknown> = {};
+	await waitFor(
+		c,
+		`document.body.innerText.includes('sessions found')`,
+		40_000,
+	);
+	out.cardHeading = await c.eval<string>(
+		`document.querySelector('.session-import-heading')?.textContent`,
+		false,
+	);
+	out.cardSplit = await c.eval<string>(
+		`document.querySelector('.session-import-card .session-import-line')?.textContent`,
+		false,
+	);
+	await snap(c, "01-card");
+	const idle = await typingLag(c, 40);
+	out.rssBeforeMb = rssOf(pid);
+	out.typingIdleP95Ms = Math.round(p95(idle));
+	out.typingIdleMedianMs = Math.round(
+		[...idle].sort((a, b) => a - b)[Math.floor(idle.length / 2)] ?? 0,
+	);
+	await clickText(c, ".session-import-primary", "Import");
+	await waitFor(c, `document.body.innerText.includes('Importing ')`, 20_000);
+	await delay(1500);
+	await snap(c, "02-importing");
+	const during: number[] = [];
+	let peak = 0;
+	const t0 = Date.now();
+	while (
+		Date.now() - t0 < 600_000 &&
+		(await c.eval<boolean>(
+			`Boolean(document.querySelector('.session-import-card[data-state=importing]'))`,
+			false,
+		))
+	) {
+		during.push(...(await typingLag(c, 10)));
+		peak = Math.max(peak, rssOf(pid));
+	}
+	out.importSeconds = Math.round((Date.now() - t0) / 1000);
+	out.typingDuringP95Ms = Math.round(p95(during));
+	out.typingDuringMaxMs = Math.round(Math.max(0, ...during));
+	out.typingSamples = during.length;
+	out.rssPeakMb = peak;
+	await delay(5000);
+	out.rssAfterMb = rssOf(pid);
+	out.cardAfter = await c.eval<string>(
+		`document.querySelector('.session-import-card')?.innerText ?? ''`,
+		false,
+	);
+	await snap(c, "03-done");
+	const list = await c.eval<{
+		chats: {
+			id: string;
+			folder?: string;
+			updatedAt: number;
+			imported?: { from: string; originalUpdatedAt: number };
+		}[];
+	}>("window.ytimesyDesktop.chats.list()");
+	const imported = list.chats.filter((chat) => chat.imported);
+	out.importedChats = imported.length;
+	out.importedFolders = new Set(imported.map((chat) => chat.folder)).size;
+	// The server holds no session from the import: its chat count is what the seed made.
+	const db2 = new pg.Client({ connectionString: stack.databaseUrl });
+	await db2.connect();
+	out.serverChatRows = Number(
+		(await db2.query("select count(*)::int as n from agent_session")).rows[0].n,
+	);
+	await db2.end();
+	// The sidebar section.
+	await c.eval(
+		`(() => { const b = [...document.querySelectorAll('button')].find(e => /sidebar/i.test(e.getAttribute('aria-label') ?? '')); b?.click(); })()`,
+		false,
+	);
+	out.sidebarSection = await waitFor(
+		c,
+		`document.querySelector('.imported-sessions')`,
+		15_000,
+	);
+	await delay(800);
+	// 4 = the imported section follows the real threads in the page.
+	out.importedAfterThreads = await c.eval<number>(
+		`document.querySelector('.sidebar-y-sections')?.compareDocumentPosition(document.querySelector('.imported-sessions')) ?? -1`,
+		false,
+	);
+	await snap(c, "04-sidebar");
+	out.sidebarGroups = await c.eval<string[]>(
+		`[...document.querySelectorAll('.imported-group-head')].map(e => e.textContent)`,
+		false,
+	);
+	// Opening an imported chat.
+	await c.eval(
+		`(() => { const h = document.querySelector('.imported-group-head[aria-expanded=false]'); h?.click(); })()`,
+		false,
+	);
+	await delay(400);
+	out.openedRow = await clickText(c, ".imported-row", "Imported from");
+	await delay(4000);
+	await snap(c, "05-open-imported");
+	out.openedText = await c.eval<string>(
+		"document.body.innerText.slice(0, 400)",
+		false,
+	);
+	// Settings > Import after the run: the same card with the live counts.
+	await c.send("Page.navigate", { url: `${stack.origin}/?settings=import` });
+	await waitFor(c, `document.querySelector('.settings-panel')`, 40_000);
+	await waitFor(c, `document.querySelector('.session-import-card')`, 20_000);
+	await delay(1500);
+	await snap(c, "06-settings");
+	return out;
+}
+
 // ---- the fixture HOME: two busy agents (or all seven), many sessions
 const fixture = createAgentFixtureHome();
 const base = join(fixture.home, "..");
@@ -171,10 +339,9 @@ function bulkClaude(count: number) {
 		const cwd = folderPaths[i % folderPaths.length] as string;
 		const title = `${TITLES[i % TITLES.length]}${i >= TITLES.length ? ` (${Math.floor(i / TITLES.length) + 1})` : ""}`;
 		const records = JSON.parse(
-			JSON.stringify(claude21Records(cwd)).replaceAll(
-				"fix the parser please",
-				title,
-			),
+			JSON.stringify(claude21Records(cwd))
+				.replaceAll("fix the parser please", title)
+				.replaceAll("Parser fix", title),
 		) as { sessionId?: string }[];
 		for (const record of records)
 			if (record.sessionId) record.sessionId = `bulk-${i}`;
@@ -210,8 +377,8 @@ function bulkCodex(count: number) {
 		setMtime(file, Date.now() - (i + 1) * 3 * 3_600_000);
 	}
 }
-bulkClaude(31);
-bulkCodex(119);
+bulkClaude(Number(values.claude));
+bulkCodex(Number(values.codex));
 if (values.fixture !== "all")
 	for (const entry of readdirSync(fixture.home))
 		if (![".claude", ".codex"].includes(entry))
@@ -315,6 +482,16 @@ try {
 		);
 	else await delay(2500);
 	await snap(c, "04-composer");
+	if (values.bulk) {
+		const bulkNotes = await runBulk(c, app.pid);
+		Object.assign(notes, bulkNotes);
+		writeFileSync(join(out, "bulk-notes.json"), JSON.stringify(notes, null, 2));
+		console.log(JSON.stringify(notes, null, 2));
+		c.close();
+		await app.quit();
+		fixture.cleanup();
+		process.exit(0);
+	}
 	if (values.label === "new" && notes.stepShown) {
 		// 2. The step's button opens the shared dialog.
 		await clickText(c, "button", "Choose sessions");

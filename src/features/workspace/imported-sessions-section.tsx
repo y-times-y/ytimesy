@@ -85,7 +85,10 @@ function Group({
 	readonly selectedChatId?: string | undefined;
 	readonly onOpen: (chatId: string) => void;
 }) {
-	const [open, setOpen] = useState(!group.collapsed);
+	// The person's own choice wins; until then the group opens only when small
+	// (a list that is still filling must not leave a big folder open).
+	const [chosen, setChosen] = useState<boolean | null>(null);
+	const open = chosen ?? !group.collapsed;
 	return (
 		<div className="imported-group">
 			<button
@@ -93,7 +96,7 @@ function Group({
 				className="imported-group-head"
 				aria-expanded={open}
 				title={group.folder}
-				onClick={() => setOpen((value) => !value)}
+				onClick={() => setChosen(!open)}
 			>
 				<ChevronRight
 					size={13}
