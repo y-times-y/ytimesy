@@ -56,6 +56,7 @@ import {
 	devHideWindow,
 	devMockKeychain,
 	devSessionCookie,
+	suppressNativeDialogs,
 } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
 import {
@@ -150,6 +151,12 @@ const HIDDEN_START = startedHidden(
 let quitting = false;
 
 // ---- one app, many windows -------------------------------------------------
+
+// A hidden driven run never draws a native box on the owner's screen (dev-hooks.ts).
+suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
+	packaged: app.isPackaged,
+	env: process.env,
+});
 
 // Development only: no macOS Keychain prompts (dev-hooks.ts).
 if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))

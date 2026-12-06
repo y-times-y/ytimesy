@@ -15,17 +15,16 @@ test("a downloaded update says restart to update, with or without a newer page",
 	}
 });
 
-test("a newer page with the app behind offers to check, never Reload", () => {
-	for (const kind of ["idle", "failed"] as const) {
+test("a newer page never says the app is out of date and never says Reload", () => {
+	for (const kind of ["idle", "failed", "checking"] as const) {
 		const note = desktopUpdateNote({ update: { kind }, pageNewer: true });
-		expect(note?.action?.kind).toBe("check");
-		expect(JSON.stringify(note)).not.toMatch(/reload/i);
+		expect(note).toBeNull();
 	}
 	expect(
 		desktopUpdateNote({
 			update: { kind: "downloading", version: "0.2.0" },
 			pageNewer: true,
-		})?.action,
+		}),
 	).toBeNull();
 });
 
