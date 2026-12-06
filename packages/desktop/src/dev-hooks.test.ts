@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
 	devAddFolder,
@@ -10,7 +11,7 @@ import {
 } from "./dev-hooks.ts";
 import { edgeAllowed } from "./navigation.ts";
 
-const SOURCE = path.dirname(new URL(import.meta.url).pathname);
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
 const read = (file: string) => fs.readFileSync(path.join(SOURCE, file), "utf8");
 
 it("honours the development session cookie and folder only in an unpackaged app", () => {
