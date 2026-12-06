@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isInternalChildTaskMessage } from "./child-task-activity";
+import { findPastedSecrets } from "./pasted-secrets";
 import { parseProjectSecretName } from "./project-secret";
 
 /**
@@ -53,9 +54,27 @@ export type MovePlan = {
 	readonly secretsRefused: readonly string[];
 	/** Items of the chat's history on this computer. */
 	readonly historyItems: number;
+	/** Some message the person typed holds what looks like a key: it moves with the history, so the approval says so. */
+	readonly messagesHaveKeys?: boolean;
 };
 
-export type MovePlanView = Omit<MovePlan, "turnId" | "head" | "startItemId">;
+/** The one line the approval carries when the chat's messages hold what look like keys (the same words in the desktop dialog). */
+export const MOVE_KEYS_LINE =
+	"Messages contain what look like keys; they move with the history.";
+
+/** Whether a message the person typed holds a key-like string (never the string itself). Tool output is masked already. */
+export function messagesHaveKeys(
+	items: readonly { readonly kind?: unknown; readonly text?: unknown }[],
+): boolean {
+	return items.some(
+		(item) =>
+			item.kind === "userMessage" &&
+			typeof item.text === "string" &&
+			findPastedSecrets(item.text).length > 0,
+	);
+}
+
+export type MovePlanView =Omit<MovePlan, "turnId" | "head" | "startItemId">;
 
 /** Why a move is refused, or null. The user's reply is the approval: a later turn. */
 export function approvalError(

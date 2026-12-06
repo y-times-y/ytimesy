@@ -188,6 +188,35 @@ it("plans without sending anything: files with reasons, secret names only, histo
 	expect(branches(bare, env)).not.toContain(BRANCH);
 });
 
+it("says in the plan and in the dialog when the chat's messages contain what look like keys", async () => {
+	const { folder, env } = await computer();
+	const { session } = fakeSession({ folder, serverIds: [] });
+	const withKey = {
+		items: () =>
+			[
+				...LOCAL_ITEMS.slice(0, 1),
+				item("userMessage", "k0", "use OPENAI_API_KEY=abcdefgh12345678"),
+				...LOCAL_ITEMS.slice(1),
+			].map((value, position) => ({ position, item: value })),
+		markMoved: marked,
+	};
+	const plain = await turn(session, "u1", env).plan("turn-1");
+	expect(plain.messagesHaveKeys).toBe(false);
+	clearMovePlans();
+	const plan = await turn(session, "u1", env, { history: withKey }).plan(
+		"turn-1",
+	);
+	expect(plan.messagesHaveKeys).toBe(true);
+	expect(JSON.stringify(plan)).not.toContain("abcdefgh12345678");
+	await turn(session, "u2", env, { history: withKey }).move({
+		planId: plan.planId,
+		turnId: "turn-2",
+	});
+	expect(yes).toHaveBeenCalledWith(
+		expect.objectContaining({ messagesHaveKeys: true }),
+	);
+});
+
 it("refuses to move in the turn of its plan and without a plan", async () => {
 	const { folder, env } = await computer();
 	const { session } = fakeSession({ folder, serverIds: [] });

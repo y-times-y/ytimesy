@@ -13,14 +13,13 @@ import { chatPlacement } from "../adapters/local-devices";
 import { consumeUserAction } from "../adapters/user-action-rate";
 import { workspaceForProject } from "../adapters/workspaces";
 import type { DeviceStartPorts } from "./device-send-start";
-import { saveSecretsPastedInMessage } from "./project-secrets";
 import { sendComposerMessage } from "./queued-user-messages";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
  * The registration's real ports: the database reads and the web's own send.
  * The send is `sendComposerMessage` exactly as the web page's send runs it
- * (same secret redaction, rate limit and canary rule), as a request that
+ * (same rate limit and canary rule), as a request that
  * proves it comes from this computer (`withCallerDevice`) so the "other
  * devices may start chats here" setting does not apply to the computer's own
  * chat, inside `withDeviceStart` so the turn is the one the computer named.
@@ -74,11 +73,9 @@ export function liveDeviceStartPorts(
 				}),
 		},
 		send: async ({ userId, deviceId, projectId, request, start }) => {
-			const text = await saveSecretsPastedInMessage({
-				userId,
-				projectId,
-				text: request.text ?? "",
-			});
+			// A key typed in the message is the person's own call: stored as typed, not
+			// saved as a project secret for a chat that runs on a computer.
+			const text = request.text ?? "";
 			await withCallerDevice(deviceId, () =>
 				withDeviceStart(start, () =>
 					Effect.runPromise(

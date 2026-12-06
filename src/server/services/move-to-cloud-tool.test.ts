@@ -38,6 +38,36 @@ describe("move_to_cloud tool", () => {
 		expect(String(result.note)).toMatch(/ask/i);
 	});
 
+	it("tells the agent to put the keys line in the plan when messages hold what look like keys, and only then", async () => {
+		const view = {
+			planId: "p1",
+			branch: "ytimesy/abcd1234",
+			repository: { kind: "project" as const, name: "o/r" },
+			send: [],
+			skipped: [],
+			secrets: [],
+			secretsRefused: [],
+			historyItems: 4,
+		};
+		const withKeys = moveToCloudTools({
+			turnId: "t1",
+			ports: {
+				plan: vi.fn(async () => ({ ...view, messagesHaveKeys: true })),
+				move: vi.fn(),
+			},
+		});
+		expect(String((await call(withKeys, { action: "plan" })).note)).toContain(
+			"Messages contain what look like keys; they move with the history.",
+		);
+		const without = moveToCloudTools({
+			turnId: "t1",
+			ports: { plan: vi.fn(async () => view), move: vi.fn() },
+		});
+		expect(String((await call(without, { action: "plan" })).note)).not.toContain(
+			"look like keys",
+		);
+	});
+
 	it("moves with the request and the turn id", async () => {
 		const move = vi.fn(async () => ({
 			moved: true as const,

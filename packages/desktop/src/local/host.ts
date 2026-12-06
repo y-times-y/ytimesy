@@ -611,6 +611,7 @@ export async function startLocalChats(input: {
 							? summary.secrets.map(String)
 							: [],
 						historyItems: Number(summary?.historyItems) || 0,
+						messagesHaveKeys: summary?.messagesHaveKeys === true,
 					},
 				})
 					.catch(() => false)

@@ -18,7 +18,6 @@ import {
 	safeAttachmentName,
 	withAttachmentNote,
 } from "../../domain/message-attachment";
-import { findPastedSecrets } from "../../domain/pasted-secrets";
 import { isPastedText, pastedTextFields } from "../../domain/pasted-text";
 import {
 	closeUnansweredToolCalls,
@@ -71,7 +70,6 @@ export type LocalSendDeclined =
 	| "not-a-local-route"
 	| "claude-code"
 	| "empty"
-	| "pasted-secrets"
 	| "setup-prompt"
 	| "history-too-large"
 	| "no-local-copy"
@@ -315,10 +313,9 @@ export function contentDecline(
 	if (route.provider === "claude-code") return "claude-code";
 	const text = request.text.trim();
 	if (!text) return "empty";
-	// What the server does to a message that the computer cannot reproduce:
-	// secrets pasted in it are saved and replaced, and a project setup request
-	// has its own start.
-	if (findPastedSecrets(text).length) return "pasted-secrets";
+	// A key typed in the message is the person's own call: it sends like any
+	// message and stays on this computer (the server neither saves nor sees it).
+	// A project setup request has its own start.
 	if (isEnvironmentSetupPrompt(text)) return "setup-prompt";
 	if (
 		request.attachments?.length &&

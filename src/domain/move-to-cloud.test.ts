@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	approvalError,
+	MOVE_KEYS_LINE,
 	MOVE_TO_CLOUD_TOOL,
+	messagesHaveKeys,
 	type MovePlan,
 	moveToCloudInput,
 	newRepositoryName,
@@ -136,6 +138,41 @@ describe("secrets by name", () => {
 			accepted: ["API_URL", "TOKEN"],
 			refused: ["HOME", "path"],
 		});
+	});
+});
+
+describe("keys in the history", () => {
+	it("notices a key-like string in a message the person typed", () => {
+		expect(
+			messagesHaveKeys([
+				{ kind: "userMessage", text: "hello" },
+				{ kind: "userMessage", text: "use OPENAI_API_KEY=abcdefgh12345678 ok" },
+			]),
+		).toBe(true);
+		expect(
+			messagesHaveKeys([
+				{
+					kind: "userMessage",
+					text: "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789",
+				},
+			]),
+		).toBe(true);
+	});
+	it("ignores messages without one and what the agent or a tool wrote", () => {
+		expect(messagesHaveKeys([{ kind: "userMessage", text: "hello" }])).toBe(
+			false,
+		);
+		expect(
+			messagesHaveKeys([
+				{ kind: "agentMessage", text: "TOKEN=abcdefgh12345678" },
+				{ kind: "commandExecution", text: "API_KEY=abcdefgh12345678" },
+			]),
+		).toBe(false);
+	});
+	it("has one plain line for the approval", () => {
+		expect(MOVE_KEYS_LINE).toBe(
+			"Messages contain what look like keys; they move with the history.",
+		);
 	});
 });
 

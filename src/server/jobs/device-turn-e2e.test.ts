@@ -2179,12 +2179,6 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		const { s } = await afterFirstTurn();
 		const decline = async (patch: object) =>
 			s.sendLocal({ ...request(), ...patch });
-		// A secret pasted in the message: the server saves and replaces it.
-		expect(
-			await decline({
-				text: "key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
-			}),
-		).toEqual({ started: false, reason: "pasted-secrets" });
 		// A project setup request has its own start.
 		expect(await decline({ text: ENVIRONMENT_SETUP_PROMPT })).toEqual({
 			started: false,
@@ -2314,6 +2308,33 @@ describe("a chat whose content stays on this computer (local-first phase 3)", ()
 		expect(items.some((item) => item.text === "Hello from the model.")).toBe(
 			true,
 		);
+	}, 60_000);
+
+	it("a key typed in a message of a chat that stays on this computer sends like any message: it stays here, the server hears no text", async () => {
+		const KEY = "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
+		const s = await scenario({
+			localStore: true,
+			contentFree: true,
+			owner: { listedModelId: ROUTE },
+			model: [{ text: "Got it." }],
+		});
+		const done: Promise<unknown>[] = [];
+		const result = await s.sendLocal(
+			{ ...newChatRequest(), text: `use ${KEY} please` },
+			{ done },
+		);
+		expect(result).toMatchObject({ started: true, turnId: TURN });
+		await Promise.all(done);
+		const [registered] = s.edge.state.started;
+		expect(JSON.stringify(registered)).not.toContain("sk-proj");
+		expect(registered).not.toHaveProperty("text");
+		expect(JSON.stringify(s.edge.row)).not.toContain("sk-proj");
+		// Kept as typed in this computer's own copy; no masking.
+		const items = (s.store as ChatStore)
+			.items(CHAT)
+			.map((entry) => entry.item as { text?: string });
+		expect(items.some((item) => item.text === `use ${KEY} please`)).toBe(true);
+		expect(s.edge.row).toMatchObject({ id: TURN, state: "completed" });
 	}, 60_000);
 
 	it("does not offer the agent tools in a chat whose content stays on this computer (the edge serves no helper port there)", async () => {

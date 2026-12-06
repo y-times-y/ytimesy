@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from "ai";
 import {
+	MOVE_KEYS_LINE,
 	MOVE_REQUESTED_NOTE,
 	MOVE_TO_CLOUD_TOOL,
 	type MovePlanView,
@@ -44,7 +45,13 @@ export function moveToCloudTools(input: {
 				try {
 					if (action === "plan") {
 						const plan = await input.ports.plan(input.turnId);
-						return { ok: true, ...plan, note: MOVE_REQUESTED_NOTE };
+						return {
+							ok: true,
+							...plan,
+							note: plan.messagesHaveKeys
+								? `${MOVE_REQUESTED_NOTE} Include this line in the plan you show: "${MOVE_KEYS_LINE}"`
+								: MOVE_REQUESTED_NOTE,
+						};
 					}
 					if (!rest.planId)
 						return { ok: false, error: "A move needs the planId of the plan." };

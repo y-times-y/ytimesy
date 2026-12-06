@@ -12,6 +12,7 @@ import {
 	type MovePlan,
 	type MovePlanView,
 	type MoveRepository,
+	messagesHaveKeys,
 	newRepositoryName,
 	secretNamesOf,
 	splitSecretNames,
@@ -101,6 +102,7 @@ export type MoveSummary = {
 	readonly files: readonly string[];
 	readonly secrets: readonly string[];
 	readonly historyItems: number;
+	readonly messagesHaveKeys?: boolean;
 };
 
 /** Copies a regular file's bytes without ever following a link at the end of the path. */
@@ -270,6 +272,9 @@ export function deviceMoveToCloud(input: {
 			secrets: accepted,
 			secretsRefused: refused,
 			historyItems: settledItems().length,
+			messagesHaveKeys: messagesHaveKeys(
+				settledItems().map((entry) => entry.item as { kind?: unknown }),
+			),
 		};
 		plans.set(sessionId, { plan: saved, at: Date.now() });
 		const { turnId: _turn, head: _head, startItemId: _start, ...view } = saved;
@@ -322,6 +327,7 @@ export function deviceMoveToCloud(input: {
 				files: [...files],
 				secrets: [...secretNames],
 				historyItems: settledItems().length,
+				...(saved.messagesHaveKeys ? { messagesHaveKeys: true } : {}),
 			})
 			.catch(() => false);
 		if (!confirmed) {

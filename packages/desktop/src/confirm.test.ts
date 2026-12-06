@@ -131,6 +131,21 @@ it("lists what a move to the cloud sends, names only, and defaults to Cancel", a
 	expect(options?.cancelId).toBe(0);
 });
 
+it("adds one line to a move's dialog when the messages contain what look like keys", async () => {
+	const show = answer(1);
+	await confirmMove({
+		show,
+		autoAccept: false,
+		request: { ...move, messagesHaveKeys: true },
+	});
+	expect(show.mock.calls[0]?.[0]?.detail).toContain(
+		"Messages contain what look like keys; they move with the history.",
+	);
+	const other = answer(1);
+	await confirmMove({ show: other, autoAccept: false, request: move });
+	expect(other.mock.calls[0]?.[0]?.detail).not.toContain("look like keys");
+});
+
 it("denies a move when the person cancels, closes the dialog or the dialog fails to answer a yes", async () => {
 	for (const response of [0, -1, 2])
 		expect(

@@ -125,13 +125,17 @@ describe("the computer's queue", () => {
 		expect(f.store.queueList(CHAT)).toHaveLength(1);
 	});
 
-	it("hands back what only the server can do, even behind a running turn", async () => {
+	it("queues a message with a key in it like any other: the owner decided a person may put a key in their own prompt", async () => {
 		const f = fixture();
 		await f.queue.submit(request(1));
 		expect(
-			await f.queue.submit(request(2, { text: "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })),
-		).toEqual({ started: false, reason: "pasted-secrets" });
-		expect(f.store.queueList(CHAT)).toEqual([]);
+			await f.queue.submit(
+				request(2, {
+					text: "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+				}),
+			),
+		).toMatchObject({ queued: true });
+		expect(f.store.queueList(CHAT)).toHaveLength(1);
 	});
 
 	it("keeps attachment bytes in the store and gives them back when the message starts", async () => {

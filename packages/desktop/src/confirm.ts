@@ -116,6 +116,8 @@ export type MoveSummary = {
 	readonly files: readonly string[];
 	readonly secrets: readonly string[];
 	readonly historyItems: number;
+	/** A message the person typed holds what looks like a key: it moves with the history. */
+	readonly messagesHaveKeys?: boolean;
 };
 
 const SHOWN_FILES = 25;
@@ -144,6 +146,10 @@ export function confirmMove(input: Base & { request: MoveSummary }) {
 		request.secrets.length
 			? `Secrets sent to the project (names only): ${request.secrets.map((n) => clip(n, 100)).join(", ")}`
 			: "Secrets: none",
+		// Same words as MOVE_KEYS_LINE in src/domain/move-to-cloud.ts.
+		...(request.messagesHaveKeys
+			? ["Messages contain what look like keys; they move with the history."]
+			: []),
 	];
 	return ask(input, {
 		title: "Move this chat to the cloud?",
