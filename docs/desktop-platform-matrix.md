@@ -100,6 +100,28 @@ runners for them; the Docker check runs the Linux arm64 build of Electron).
 - **Linux**: no signing needed. The AppImage needs FUSE 2 on the user's machine (or `--appimage-extract-and-run`).
 - **macOS**: Developer ID and notarization secrets (unchanged, see [desktop-release.md](desktop-release.md)).
 
+## Windows: the agent's bash tool does not run (found by the smoke test)
+
+Every command the agent runs goes through a Python wrapper
+(`src/server/services/api-command-scope.ts`, `RUN` and `COMMAND_STOP_SCRIPT`)
+that uses `start_new_session`, `os.killpg`, `signal.SIGHUP` and `/proc` or `ps`
+to scope and stop a process group. None of these exist in Windows Python, so on
+Windows a turn reaches the model and the worktree but its `bash` tool call
+fails ("Tool call failed: Unexpected end of JSON input"). The tmux stand-in
+test (`src/server/jobs/local-windows.test.ts`) fails for the same family of
+reasons (a started session never writes its file). The smoke test reports the
+checks that need a command to run as `GAP` on Windows; the Terminal tab, the
+git setup, pairing, the bridge, deep links, the store and quitting are checked
+strictly. Fixing it needs a Windows variant of the wrapper (a Job Object or
+`taskkill /T`, start-time fencing through the process creation time).
+
+## Known test gaps
+
+Files excluded per OS in the workflow, each failing for a reason found in CI:
+
+- **Windows** (23 files, 109 tests at the first run): tests that write `#!/bin/sh` fixtures or assume `/tmp` and POSIX paths (`cli-tools/detect|update|latest`, `handoff`, `agent-sessions`, `chat-files*`, `reveal`, `logins`, `store-chats/*`, `shell-path`, `dev-recovery-dialogs`, `src/local-sessions/*`, `src/server/jobs/device-*` and `local-command-environment`). The code under them is not shown to be wrong: the tests are not ported. `detect.test.ts`'s new Windows shim tests are in the excluded file and ran only on macOS and Linux.
+- **Linux runner** (2 files, 4 tests): `src/local-sessions/import-items.test.ts` (Cursor fixtures) and `packages/desktop/src/local/agent-sessions.test.ts` find no Cursor session on GitHub's `ubuntu-latest`; they pass in the Docker check and on macOS. Cause not found.
+
 ## What CI proves, and what it cannot
 
 CI (GitHub-hosted `macos-latest`, `windows-latest`, `ubuntu-latest`, free for a
