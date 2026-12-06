@@ -823,7 +823,9 @@ export function WorkspaceHome({
 				projectChatLists[index]?.data ?? [],
 				// Only while the server's list cannot be read: when it answers, it decides
 				// which chats exist (an archived or deleted chat must not come back).
-				projectChatLists[index]?.isError ? withoutImported(localEntries) : null,
+				projectChatLists[index]?.isError && localEntries
+					? withoutImported(localEntries)
+					: null,
 				project.id,
 			),
 			localChatTitleMap,
@@ -1694,7 +1696,9 @@ export function WorkspaceHome({
 		selectedProject
 			? withLocalChats(
 					chats.data ?? [],
-					chats.isError ? withoutImported(localEntries) : null,
+					chats.isError && localEntries
+						? withoutImported(localEntries)
+						: null,
 					selectedProject.id,
 				)
 			: (chats.data ?? []),
