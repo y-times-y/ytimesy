@@ -453,7 +453,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				report();
 			}
 		},
-		onError: () => undefined,
+		// A turn that threw was swallowed here without a trace: the error's class
+		// only (never its text, which can carry paths) goes to the log.
+		onError: (error) =>
+			console.warn(
+				JSON.stringify({
+					ytimesy: "device-turn-error",
+					error: error instanceof Error ? error.name : "unknown",
+				}),
+			),
 	});
 	const register = async () => {
 		if (stopped) return;

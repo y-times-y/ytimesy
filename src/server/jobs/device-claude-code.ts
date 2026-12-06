@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ModelMessage } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
 import { applyApiProgress } from "#/domain/api-progress";
+import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import {
 	CLAUDE_CODE_MCP_SERVER,
 	claudeCodeEffects,
@@ -38,7 +39,7 @@ import {
 	localWorkspaceId,
 	localWorkspaceMachines,
 } from "./local-workspace-machines";
-import type { TurnBoxTurnSession } from "./turn-box-client";
+import { TurnBoxLeaseLost, type TurnBoxTurnSession } from "./turn-box-client";
 
 /**
  * Claude Code on the user's own computer (docs/local-execution.md,
@@ -62,6 +63,8 @@ export type ClaudeCodeOnComputer = {
 	readonly bin?: string;
 	/** How often a Stop is looked for (ms). */
 	readonly pollMs?: number;
+	/** How long the CLI may run without printing anything before the turn ends with an error (ms). */
+	readonly startBoundMs?: number;
 	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
 	readonly browser?: LocalBrowserLink;
 };
@@ -216,11 +219,48 @@ function stop(child: ChildProcess) {
 	}
 }
 
+/** The CLI prints its first line within seconds; silence this long means it is stuck. */
+export const CLAUDE_CODE_START_BOUND_MS = 120_000;
+
 /**
  * Runs one turn of a local chat on Claude Code, start to finalize. Returns
- * how the turn settled.
+ * how the turn settled. Whatever goes wrong before or around the CLI ends the
+ * turn with a line in the chat: a throw here would be swallowed by the runner
+ * and leave the chat on "Starting…" until the server's sweeper failed it.
  */
 export async function runClaudeCodeOnComputer(
+	session: TurnBoxTurnSession,
+	options: ClaudeCodeOnComputer,
+): Promise<"completed" | "failed" | "cancelled"> {
+	try {
+		return await runClaudeCodeTurn(session, options);
+	} catch (error) {
+		// The turn is another runner's now: nothing to write.
+		if (error instanceof TurnBoxLeaseLost) throw error;
+		const message =
+			error instanceof DeviceWorkspaceFailure
+				? error.message
+				: "Claude Code could not start on this computer. Send again.";
+		const history = await session.history().catch(() => null);
+		const saved = await session
+			.finalize(
+				"failed",
+				[
+					...((history?.items ?? []) as SessionItem[]),
+					{
+						kind: "error",
+						id: SessionItemId(`${session.turn.id}:error`),
+						message,
+					},
+				],
+				(history?.messages ?? []) as ModelMessage[],
+			)
+			.catch(() => null);
+		return saved === "cancelled" ? "cancelled" : "failed";
+	}
+}
+
+async function runClaudeCodeTurn(
 	session: TurnBoxTurnSession,
 	options: ClaudeCodeOnComputer,
 ): Promise<"completed" | "failed" | "cancelled"> {
@@ -382,6 +422,14 @@ export async function runClaudeCodeOnComputer(
 		closeBrowser();
 		return fail(launch.error);
 	}
+	// A Stop pressed while the turn was being set up: nothing starts.
+	const before = await session.renew().catch(() => "ok" as const);
+	if (before === "cancel" || before === "lost") {
+		closeBrowser();
+		if (before === "lost") return "failed";
+		const saved = await session.finalize("cancelled", items, messages);
+		return saved === "completed" ? "completed" : "cancelled";
+	}
 	const child = spawn(launch.command, launch.args, {
 		cwd: workingDirectory,
 		env,
@@ -397,6 +445,10 @@ export async function runClaudeCodeOnComputer(
 	let result: { ok: boolean; text: string } | null = null;
 	let apiError = "";
 	let stderr = "";
+	const spawnedAt = Date.now();
+	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
+	let heardFromCli = false;
+	let silent = false;
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
@@ -418,6 +470,7 @@ export async function runClaudeCodeOnComputer(
 		}
 	};
 	child.stdout?.on("data", (chunk: Buffer) => {
+		heardFromCli = true;
 		buffer += chunk.toString("utf8");
 		let end = buffer.indexOf("\n");
 		while (end >= 0) {
@@ -451,6 +504,12 @@ export async function runClaudeCodeOnComputer(
 			},
 			() => undefined,
 		);
+		// A CLI that prints nothing at all is stuck (a login prompt, a hung
+		// start): end it, and the turn, with a reason.
+		if (!heardFromCli && !silent && Date.now() - spawnedAt > startBound) {
+			silent = true;
+			stop(child);
+		}
 	}, options.pollMs ?? 1_000);
 	const code = await exited;
 	clearInterval(watch);
@@ -469,6 +528,10 @@ export async function runClaudeCodeOnComputer(
 		const saved = await session.finalize("cancelled", items, messages);
 		return saved === "completed" ? "completed" : "cancelled";
 	}
+	if (silent && !heardFromCli)
+		return fail(
+			`Claude Code did not answer within ${Math.round(startBound / 1000)} seconds, so it was stopped. Open \`claude\` in a terminal to check it is signed in, then send again.`,
+		);
 	if (code === null)
 		return fail(
 			"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
