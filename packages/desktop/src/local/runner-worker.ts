@@ -182,6 +182,9 @@ const browser = workerBrowserLink({
  * The local store, beside the server (phase 1). A store that will not open
  * never stops chats: they run as they do without it.
  */
+/** Long after the first chat is readable: a backup scans and copies the whole database. */
+const FIRST_BACKUP_DELAY_MS = 60_000;
+
 function openLocalStore() {
 	const config = data.localStore;
 	if (!config) return null;
@@ -214,7 +217,15 @@ function openLocalStore() {
 				directory: config.directory,
 				restored: Boolean(store.info.restoredFrom),
 			} satisfies RunnerWorkerMessage);
-		// One backup a day while the app runs.
+		// The first backup of the day a little after start (never on the way to
+		// the first chat), then one a day while the app runs.
+		setTimeout(() => {
+			try {
+				store.backup();
+			} catch {
+				// The next try.
+			}
+		}, FIRST_BACKUP_DELAY_MS).unref();
 		setInterval(
 			() => {
 				try {

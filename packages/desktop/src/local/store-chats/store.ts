@@ -348,7 +348,9 @@ export class ChatStore {
 		}
 		const store = new ChatStore(directory, db, dataKey, options, info);
 		store.migrate();
-		store.backup();
+		// No daily backup here: the first one is the caller's (`backup()`, after
+		// the first chat is on screen). Copying a large store is seconds of work
+		// before anything can be read.
 		return store;
 	}
 
