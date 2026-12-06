@@ -14,12 +14,14 @@ import { verify } from "node:crypto";
 import { runnerPublicKey, runnerSignedMaterial } from "../claude-runner-box/server.mjs";
 import { WebSocket } from "ws";
 import { autoscalingClient, createScaler, instanceRoleCredentials } from "./scaler.mjs";
+import { backendKind } from "./backend.mjs";
 import { createRepoCache } from "./repo-cache.mjs";
 import { acceptWebSocket, rejectUpgrade } from "./websocket.mjs";
 import {
 	WorkspaceError,
 	isProxyPort,
 	parsePtyRequest,
+	createDockerBackend,
 	createWorkspaces,
 	defaultCapacity,
 	detectRuntime,
@@ -418,6 +420,8 @@ async function main() {
 	const publicKey = process.env.WORKSPACE_HOST_PUBLIC_KEY ?? "";
 	if (!publicKey) throw new Error("WORKSPACE_HOST_PUBLIC_KEY is required.");
 	const directory = dirname(fileURLToPath(import.meta.url));
+	// One runtime per host (backend.mjs): docker is the only one built so far.
+	if (backendKind() !== "docker") throw new Error(`WORKSPACE_HOST_RUNTIME ${backendKind()} is not built yet`);
 	const runtime = await detectRuntime(dockerCli);
 	await ensureBaseImage(dockerCli, { directory, baseImage: process.env.WORKSPACE_HOST_IMAGE || "ubuntu:24.04" });
 	// Admission follows the host's real memory and disk (density.mjs); a fixed number only caps memory-resident workspaces.
@@ -430,7 +434,7 @@ async function main() {
 					directory: process.env.WORKSPACE_HOST_REPO_CACHE_DIR || "/var/lib/workspace-host/repo-cache",
 					maxBytes: process.env.WORKSPACE_HOST_REPO_CACHE_GIB ? Number(process.env.WORKSPACE_HOST_REPO_CACHE_GIB) * 1024 ** 3 : undefined,
 				});
-	const workspaces = createWorkspaces({ runtime, capacity, repoCache, diskQuota: process.env.WORKSPACE_HOST_DISK_QUOTA === "1" });
+	const workspaces = createWorkspaces({ backend: createDockerBackend({ runtime, diskQuota: process.env.WORKSPACE_HOST_DISK_QUOTA === "1" }), capacity, repoCache });
 	// Idle workspaces are stopped (disk kept) so a host carries far more workspaces than it can run at once.
 	setInterval(() => {
 		workspaces.reapIdle().catch((error) => console.error(JSON.stringify({ level: "error", message: "Idle reaper failed", error: String(error?.message ?? error) })));

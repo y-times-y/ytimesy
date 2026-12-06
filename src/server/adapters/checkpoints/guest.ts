@@ -6,7 +6,7 @@ import type { GitTransferHost } from "../github/git-broker";
  * virtualenvs). Untracked files in them that no .gitignore covers are left out
  * of the export; tracked files and all other untracked files are kept. Same
  * list as the EC2 host's work-in-progress save (REGENERABLE_FOLDERS in
- * infra/workspace-host/workspaces.mjs). dist, build, out, target and vendor
+ * infra/workspace-host/workspace-common.mjs). dist, build, out, target and vendor
  * are deliberately not here: they can hold hand-written files.
  */
 export const REGENERABLE_FOLDERS = [
