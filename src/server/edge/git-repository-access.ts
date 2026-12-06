@@ -1,3 +1,4 @@
+import { isLoadUserId } from "../../domain/test-account";
 import { repositoryAccessCache } from "../adapters/github/repository-access-cache";
 
 /**
@@ -68,7 +69,10 @@ export function gitRepositoryAccess<T>(
 ): Promise<T> {
 	if (input.access === "write") return check();
 	const key = {
-		userId: input.userId,
+		// The synthetic load users (ytimesy-load-N) all use one installation and repository: they share one entry, so
+		// 100 of them do not each re-check every minute and spend the installation's hourly GitHub budget. Real users
+		// keep their own.
+		userId: isLoadUserId(input.userId) ? "ytimesy-load" : input.userId,
 		installationId: input.installationId,
 		repositoryId: input.repositoryId,
 	};

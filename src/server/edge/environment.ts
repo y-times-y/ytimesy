@@ -28,6 +28,8 @@ export interface EdgeExecutorEnvironment {
 	TURN_BOX_AWS_ROLE?: string;
 	/** EC2 workspace placement switch and rollout list (machine-provider.ts); off unless "1". */
 	YTIMESY_EC2_WORKSPACES?: string;
+	/** "on": load users' box turns are refused a Freestyle machine, to test the hand-off (src/domain/test-account.ts). */
+	YTIMESY_LOAD_FREESTYLE_REFUSE?: string;
 	YTIMESY_EC2_WORKSPACE_USERS?: string;
 	/** EC2 workspace host base URLs and the key that signs their requests (ec2-workspace/live.ts reads them from process.env). */
 	YTIMESY_EC2_WORKSPACE_HOSTS?: string;
