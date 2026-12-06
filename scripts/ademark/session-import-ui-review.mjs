@@ -59,6 +59,38 @@ const SECTIONS = [
 		],
 	},
 	{
+		id: "bulk",
+		title: "Import all (new)",
+		lead: "The owner's spec: one card, Import copies every detected session (the newest 300) into the local store as ordinary chats, in the background. Fixture: 100 Claude Code and 28 Codex sessions in 7 folders.",
+		shots: [
+			[
+				"bulk-01-card",
+				"The card in the setup step: total, split by count, Import in the accent blue, quiet Skip, small 'Choose sessions' link.",
+				"Nothing off; the link sits tight against Skip.",
+			],
+			[
+				"bulk-02-importing",
+				"While it runs: one quiet line 'Importing 18 of 128', a thin bar and Cancel. The composer stays usable.",
+				"The card is the only indicator here; the sidebar shows a small line too.",
+			],
+			[
+				"bulk-04-sidebar",
+				"Imported chats in their own sidebar section after the real threads, under their folder's name; folders with more than five start collapsed and show their count.",
+				"The section is below Threads and never reorders or counts in 'Recently finished'.",
+			],
+			[
+				"bulk-05-open-imported",
+				"Opening an imported chat shows its history ('Imported from Codex') with a follow-up box.",
+				"The composer offers 'This computer / Cloud' and no model is picked: sending from here was not proven in this pass.",
+			],
+			[
+				"bulk-06-settings",
+				"Settings > Import: the same card ('Imported 128 sessions', no button until new sessions appear) above the per-agent rows.",
+				"Browse is per agent; 'Import new (n)' appears only when new sessions show up.",
+			],
+		],
+	},
+	{
 		id: "onboarding",
 		title: "Onboarding step",
 		lead: "After GitHub and a model, one more row in the setup card: 'Bring your coding sessions'. One line per agent found, one button, skippable, never blocking.",
@@ -191,6 +223,7 @@ figcaption{max-width:90ch;margin-top:4px}
 .off{margin:4px 0 0;font-size:13px;color:var(--mut)}
 </style></head><body><main>
 <h1>Import sessions UI (desktop)</h1>
+<p class="lead"><b>Measured (hidden real Electron, fixture HOME, own profile and database):</b> 128 sessions imported in 13 to 20 s into 128 local chats under 7 folders; 300 sessions (322 on disk, cap 300, card says '300+') in 32 s. Typing during the import: key handled in p95 3 to 6 ms, max 9 ms (idle p95 9 ms; a hidden window throttles frames, so this is the renderer's answer to each key, not a drawn frame). Memory (the app and its children): 128 run 672 MB before, 693 peak, 633 after; 300 run 595 before, 754 peak, 682 after 5 s (the reader processes end; about 87 MB stays, in the store worker and page). The server's chat table did not change (28 rows before and after).</p>
 <p class="lead">Page screenshots of the real desktop app on a throwaway profile and database, with a fixture of fake sessions (Claude Code 32, Codex 120; other agents on the last Settings shot). Nothing leaves the computer.</p>
 <nav>${SECTIONS.map((s) => `<a href="#${s.id}">${s.title}</a>`).join("")}</nav>
 ${SECTIONS.map(

@@ -14,9 +14,11 @@ import { Cdp } from "../lib";
 const [port, command, ...rest] = process.argv.slice(2) as string[];
 const shots = process.env.SHOTS ?? "/private/tmp/claude-501/ob/shots";
 mkdirSync(shots, { recursive: true });
-const list = (await (
-	await fetch(`http://127.0.0.1:${port}/json`)
-).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
+const list = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as {
+	type: string;
+	url: string;
+	webSocketDebuggerUrl: string;
+}[];
 const page = list.find((t) => t.type === "page");
 if (!page) throw new Error("no page");
 const c = await Cdp.connect(page.webSocketDebuggerUrl);

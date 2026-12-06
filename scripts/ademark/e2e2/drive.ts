@@ -102,7 +102,10 @@ export async function startChrome(profile: string, port: number) {
 	);
 	for (let i = 0; i < 60; i++) {
 		const list = await fetch(`http://127.0.0.1:${port}/json`)
-			.then((r) => r.json() as Promise<{ type: string; webSocketDebuggerUrl: string }[]>)
+			.then(
+				(r) =>
+					r.json() as Promise<{ type: string; webSocketDebuggerUrl: string }[]>,
+			)
 			.catch(() => []);
 		const page = list.find((x) => x.type === "page");
 		if (page) return { child, ws: page.webSocketDebuggerUrl };
@@ -116,12 +119,27 @@ export const log = (file: string, line: unknown) =>
 /** Attach to a page of an app or Chrome this pass started itself (its listener's command must be ours). */
 export async function attachPort(port: number, origin?: string) {
 	const { execFileSync } = await import("node:child_process");
-	const pid = execFileSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" }).split("\n")[0]?.trim();
-	const command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
-	if (!/e2e2|Electron|Google Chrome|ytimesy\.app\//.test(command)) throw new Error("not our app");
-	const list = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
-	const pages = list.filter((x) => x.type === "page" && !x.url.startsWith("devtools"));
-	const t = (origin ? pages.find((x) => x.url.startsWith(origin)) : undefined) ?? pages[0];
+	const pid = execFileSync(
+		"lsof",
+		["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"],
+		{ encoding: "utf8" },
+	)
+		.split("\n")[0]
+		?.trim();
+	const command = execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+		encoding: "utf8",
+	});
+	if (!/e2e2|Electron|Google Chrome|ytimesy\.app\//.test(command))
+		throw new Error("not our app");
+	const list = (await (
+		await fetch(`http://127.0.0.1:${port}/json`)
+	).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
+	const pages = list.filter(
+		(x) => x.type === "page" && !x.url.startsWith("devtools"),
+	);
+	const t =
+		(origin ? pages.find((x) => x.url.startsWith(origin)) : undefined) ??
+		pages[0];
 	if (!t) throw new Error("no page");
 	const c = await Cdp.connect(t.webSocketDebuggerUrl);
 	return c;

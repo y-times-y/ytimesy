@@ -9,11 +9,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import { Cdp } from "../lib";
+import type { Cdp } from "../lib";
 import {
 	attachPort,
-	chooseLocal,
 	COMPOSER,
+	chooseLocal,
 	newChat,
 	press,
 	sendText,
@@ -140,7 +140,7 @@ async function relaunchRun(signal: NodeJS.Signals, watchMs: number) {
 // --- 0. the app is up and holds the hub socket
 stopApp();
 await delay(3000);
-let app = await startApp();
+const app = await startApp();
 results["0 app up, hub connected"] = await hubConnected(true, 60_000);
 
 // --- 1. a chat on this computer, made in the app

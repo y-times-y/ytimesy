@@ -1,6 +1,13 @@
 // Exploration: send one message in a new chat on this computer, in the running app: tsx mk-chat.ts <port> <origin> "<text>"
-import { attachPort } from "./drive";
-import { chooseLocal, newChat, sendText, waitFor, COMPOSER } from "./drive";
+import {
+	attachPort,
+	COMPOSER,
+	chooseLocal,
+	newChat,
+	sendText,
+	waitFor,
+} from "./drive";
+
 const [port, origin, text] = process.argv.slice(2);
 
 const c = await attachPort(Number(port), origin);
