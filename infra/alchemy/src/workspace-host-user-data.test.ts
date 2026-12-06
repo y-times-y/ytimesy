@@ -85,10 +85,13 @@ test("a docker host still runs every command the script had before the Firecrack
 		.split("\n")
 		.filter((line) => line !== "" && !line.startsWith("#"));
 	const after = real.template.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
-	// The two lines that changed on purpose (the package list; the docker group).
+	// The lines that changed on purpose (the package list; the docker group; the unit's Docker dependency).
 	const changed = new Map([
 		["apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl docker.io iptables git", "apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl $DOCKER_PACKAGES iptables git"],
 		["usermod -aG docker workspace-host", '[ "$WORKSPACE_HOST_RUNTIME" != docker ] || usermod -aG docker workspace-host'],
+		// The unit's Docker dependency lines, now filled in only for a docker host (the sandboxed runs below prove the text).
+		["After=docker.service network-online.target", "After=${DOCKER_AFTER}network-online.target"],
+		["Requires=docker.service", "$DOCKER_REQUIRES"],
 	]);
 	let cursor = 0;
 	for (const line of before) {
@@ -142,6 +145,9 @@ test("sandboxed run, docker: Docker, gVisor and the docker group are set up and 
 	assert.match(run.calls, /systemctl enable docker/);
 	assert.match(run.calls, /usermod -aG docker workspace-host/);
 	assert.ok(!existsSync(join(run.root, "etc/systemd/system/workspace-host.service.d")));
+	const unit = readText(join(run.root, "etc/systemd/system/workspace-host.service"), "utf8");
+	assert.match(unit, /^After=docker\.service network-online\.target$/m);
+	assert.match(unit, /^Requires=docker\.service$/m);
 	assert.match(readText(join(run.root, "etc/workspace-host.env"), "utf8"), /^WORKSPACE_HOST_RUNTIME=docker$/m);
 	assert.doesNotMatch(readText(join(run.root, "etc/workspace-host.env"), "utf8"), /WORKSPACE_HOST_ASG/);
 });
@@ -156,6 +162,11 @@ test("sandboxed run, firecracker: no Docker or gVisor, runtime and group in the 
 	assert.match(env, /^WORKSPACE_HOST_ASG=ytimesy-workspace-host-fc$/m);
 	const dropIn = readText(join(run.root, "etc/systemd/system/workspace-host.service.d/firecracker.conf"), "utf8");
 	assert.match(dropIn, /^Requires=$/m);
+	// A unit that requires a missing docker.service is refused by systemd ("Unit docker.service not found"), so the
+	// main unit of a Firecracker host must not mention Docker at all (found on the first real canary host, 2026-12-06).
+	const unit = readText(join(run.root, "etc/systemd/system/workspace-host.service"), "utf8");
+	assert.doesNotMatch(unit.split("\n").filter((line) => /^(After|Requires|Wants|BindsTo|PartOf)=/.test(line)).join("\n"), /docker/);
+	assert.match(unit, /^After=network-online\.target$/m);
 	assert.match(dropIn, /^User=root$/m);
 	assert.match(dropIn, /^ExecStartPre=$/m);
 	const enrollAt = dropIn.indexOf("enroll.mjs");

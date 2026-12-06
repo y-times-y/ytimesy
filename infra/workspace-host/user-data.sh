@@ -88,11 +88,18 @@ umask 022
 
 # Containers must not reach the instance metadata service (role credentials);
 # the agent's own IMDS polls come from the host and do not pass DOCKER-USER.
+# Docker hosts wait for Docker; Firecracker hosts have none (systemd refuses to start a unit that requires a missing one).
+DOCKER_AFTER=''
+DOCKER_REQUIRES=''
+if [ "$WORKSPACE_HOST_RUNTIME" = docker ]; then
+	DOCKER_AFTER='docker.service '
+	DOCKER_REQUIRES='Requires=docker.service'
+fi
 cat > /etc/systemd/system/workspace-host.service <<UNIT
 [Unit]
 Description=ytimesy workspace host agent
-After=docker.service network-online.target
-Requires=docker.service
+After=${DOCKER_AFTER}network-online.target
+$DOCKER_REQUIRES
 Wants=network-online.target
 
 [Service]
