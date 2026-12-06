@@ -137,6 +137,9 @@ if [ "$WORKSPACE_HOST_RUNTIME" != docker ]; then
 Requires=
 [Service]
 User=root
+OOMPolicy=continue
+OOMScoreAdjust=-900
+KillMode=process
 EnvironmentFile=-/etc/workspace-host/firecracker.env
 ExecStartPre=
 ExecStartPre=+/usr/bin/node $ENROLL_DIR/infra/workspace-host/enroll.mjs

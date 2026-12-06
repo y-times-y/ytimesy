@@ -123,12 +123,39 @@ fi
 FC_ENV="WORKSPACE_HOST_FC_DIR=$FC_ROOT
 WORKSPACE_HOST_FC_BIN=$FC_BIN
 WORKSPACE_HOST_FC_KERNEL=$FC_KERNEL
-WORKSPACE_HOST_FC_DNS=$GUEST_DNS"
+WORKSPACE_HOST_FC_DNS=$GUEST_DNS
+WORKSPACE_HOST_FC_SCOPE=on"
 for name in WORKSPACE_HOST_FC_HUGEPAGES WORKSPACE_HOST_FC_IO_ENGINE WORKSPACE_HOST_FC_JAILER WORKSPACE_HOST_FC_BALLOON; do
 	[ -z "${!name:-}" ] || FC_ENV="$FC_ENV
 $name=${!name}"
 done
 write_file /etc/workspace-host/firecracker.env "$FC_ENV"
+
+# 4e. The VMs' own slice: every VMM runs in a transient scope under it (firecracker-scope.mjs), outside the agent's
+# service. Its cap is the host's RAM minus a reserve (the larger of 4 GiB and 8 percent) for the agent, the kernel and
+# the page cache; MemoryHigh throttles at 95 percent of it first. A memory spike then OOM-kills a VM (never the agent),
+# and OOMPolicy=continue on each scope leaves the other VMs running. Without this, one spike on 2026-12-06 stopped
+# the agent service and, through its cgroup, every VMM on the host. Written on every start; swap is off for VMs.
+SLICE_MEM_MIB=${HOST_SETUP_MEM_MIB:-$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)}
+SLICE_MEM_MIB=${SLICE_MEM_MIB:-65536}
+SLICE_RESERVE_MIB=$(( SLICE_MEM_MIB * 8 / 100 ))
+[ "$SLICE_RESERVE_MIB" -ge 4096 ] || SLICE_RESERVE_MIB=4096
+SLICE_MAX_MIB=$(( SLICE_MEM_MIB - SLICE_RESERVE_MIB ))
+SLICE_UNIT="[Unit]
+Description=ytimesy Firecracker VMs (one scope each)
+
+[Slice]
+MemoryAccounting=yes
+CPUAccounting=yes
+MemorySwapMax=0"
+if [ "$SLICE_MAX_MIB" -ge 1024 ]; then
+	SLICE_UNIT="$SLICE_UNIT
+MemoryHigh=$(( SLICE_MAX_MIB * 95 / 100 ))M
+MemoryMax=${SLICE_MAX_MIB}M"
+fi
+write_file /etc/systemd/system/ytimesy-vms.slice "$SLICE_UNIT"
+run systemctl daemon-reload
+run systemctl start ytimesy-vms.slice
 
 # 5. The guest kernel and base image (skipped when this host already has the manifest's version).
 run node "$HERE/fetch-artifacts.mjs"

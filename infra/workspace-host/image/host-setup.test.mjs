@@ -118,3 +118,41 @@ test("the env file keeps the huge page and io settings an operator exported, and
 	assert.match(on.stdout, /WORKSPACE_HOST_FC_HUGEPAGES=2M/);
 	assert.match(on.stdout, /WORKSPACE_HOST_FC_IO_ENGINE=Async/);
 });
+
+test("the VMs live in their own slice, capped below the host's RAM minus a reserve (the larger of 4 GiB and 8 percent), so a memory spike kills a VM, never the agent", () => {
+	const slice = (mem) => {
+		const result = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "10.0.0.0/16", HOST_SETUP_MEM_MIB: mem });
+		assert.equal(result.status, 0, result.stderr);
+		return result.stdout;
+	};
+	const big = slice("65536"); // 8 percent is 5242 MiB, more than 4 GiB
+	assert.match(big, /write \/etc\/systemd\/system\/ytimesy-vms\.slice:/);
+	assert.match(big, /^\+\s+MemoryMax=60294M$/m);
+	assert.match(big, /^\+\s+MemoryHigh=57279M$/m, "throttles at 95 percent of the cap before the kernel kills anything");
+	assert.match(big, /^\+\s+MemorySwapMax=0$/m);
+	const mid = slice("32768"); // 8 percent is 2621 MiB, so the 4 GiB floor applies
+	assert.match(mid, /^\+\s+MemoryMax=28672M$/m);
+	assert.match(mid, /^\+\s+MemoryHigh=27238M$/m);
+	const tiny = slice("4096"); // nothing is left after the reserve: no cap, never a zero or negative one
+	assert.doesNotMatch(tiny, /MemoryMax=|MemoryHigh=/);
+	assert.match(tiny, /MemorySwapMax=0/);
+});
+
+test("the slice is loaded and started before any VM, and the agent is told to use scopes", () => {
+	const result = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "10.0.0.0/16", HOST_SETUP_MEM_MIB: "65536" });
+	const lines = result.stdout.split("\n").filter((line) => line.startsWith("+ "));
+	const at = (needle) => {
+		const index = lines.findIndex((line) => line.includes(needle));
+		assert.ok(index >= 0, `no step: ${needle}`);
+		return index;
+	};
+	assert.ok(at("write /etc/systemd/system/ytimesy-vms.slice") < at("systemctl daemon-reload"));
+	assert.ok(at("systemctl daemon-reload") < at("systemctl start ytimesy-vms.slice"));
+	assert.match(result.stdout, /WORKSPACE_HOST_FC_SCOPE=on/);
+	assert.ok(at("systemctl start ytimesy-vms.slice") < at("fetch-artifacts.mjs"), "set up before the host can take a workspace");
+});
+
+test("a Docker host gets no slice", () => {
+	const result = setup({ WORKSPACE_HOST_RUNTIME: "docker", HOST_SETUP_DRY_RUN: "1" });
+	assert.doesNotMatch(result.stdout + result.stderr, /ytimesy-vms/);
+});
