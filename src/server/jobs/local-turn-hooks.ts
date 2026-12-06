@@ -1,6 +1,6 @@
 import type { OutgoingStore } from "../../domain/local-outgoing";
-import type { LocalThreadSource } from "../services/y-squared-local-deps";
 import type { CommandJournal } from "../adapters/agent-task-command-receipts";
+import type { LocalThreadSource } from "../services/y-squared-local-deps";
 import type { LocalRoute, LocalSendStore, PortCacheLike } from "./local-send";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 
@@ -20,6 +20,12 @@ export type LocalTurnHooks = {
 	threads?: LocalThreadSource;
 	/** Whether a chat began as a coding agent's session on this computer (its first worktree carries the folder's uncommitted work). */
 	importedChat?(chatId: string): boolean;
+	/**
+	 * Each chat's git branch, decided once before its first turn and kept in
+	 * the local store (sealed, on this computer). Absent: the chat's worktree
+	 * is the only record (device-workspace.ts, ChatBranchRecord).
+	 */
+	chatBranch?: import("./device-workspace").ChatBranchRecord;
 	/** Where this turn's tool calls are journaled (kept across a crash). */
 	journal?(session: TurnBoxTurnSession): CommandJournal | undefined;
 	/**

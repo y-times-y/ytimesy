@@ -278,6 +278,9 @@ export async function runDeviceTurn(
 			...(options.allowDefaultPush
 				? { allowDefaultPush: options.allowDefaultPush }
 				: {}),
+			...(options.local?.chatBranch
+				? { chatBranch: options.local.chatBranch }
+				: {}),
 			...(options.env ? { env: options.env } : {}),
 			...(options.browser ? { browser: options.browser } : {}),
 		});
@@ -300,8 +303,18 @@ export async function runDeviceTurn(
 				...(options.allowDefaultPush
 					? { allowDefaultPush: options.allowDefaultPush }
 					: {}),
+				...(options.local?.chatBranch
+					? { chatBranch: options.local.chatBranch }
+					: {}),
 			}),
-			commit: localTurnCommit(options.env, portCommitAuthor(session)),
+			commit: localTurnCommit(
+				options.env,
+				portCommitAuthor(session),
+				options.local?.chatBranch,
+			),
+			...(options.local?.chatBranch
+				? { chatBranch: options.local.chatBranch }
+				: {}),
 			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 			...(options.env ? { env: options.env } : {}),

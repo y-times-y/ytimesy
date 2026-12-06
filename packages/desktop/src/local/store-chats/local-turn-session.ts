@@ -122,6 +122,54 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 	const routes = new Map<string, LocalRoute>();
 	const portCache = createPortCache();
 
+	// Each chat's branch (src/domain/chat-branch.ts): kept here for the turns of
+	// this launch and in the chat's sealed meta. A chat's row appears with its
+	// first checkpoint, so a name decided before that is written again then.
+	const branches = new Map<string, { branch: string; note?: string }>();
+	const chatBranch: NonNullable<LocalTurnHooks["chatBranch"]> = {
+		recorded: (chatId) => {
+			const held = branches.get(chatId)?.branch;
+			if (held) return held;
+			try {
+				return store.chatInfo(chatId)?.meta?.recordedBranch ?? null;
+			} catch {
+				// The store is gone: the worktree itself is the record.
+				return null;
+			}
+		},
+		record: (chatId, branch, pendingNote) => {
+			const note = pendingNote ?? branches.get(chatId)?.note;
+			branches.set(chatId, { branch, ...(note ? { note } : {}) });
+			try {
+				store.setChatMeta(chatId, {
+					recordedBranch: branch,
+					...(pendingNote ? { branchNote: pendingNote } : {}),
+				});
+			} catch {
+				// The store is behind; the name is still held for this launch.
+			}
+		},
+		takeNote: (chatId) => {
+			const held = branches.get(chatId);
+			let note = held?.note ?? null;
+			if (!note) {
+				try {
+					note = store.chatInfo(chatId)?.meta?.branchNote ?? null;
+				} catch {
+					note = null;
+				}
+			}
+			if (!note) return null;
+			if (held) branches.set(chatId, { branch: held.branch });
+			try {
+				store.setChatMeta(chatId, { branchNote: undefined });
+			} catch {
+				// Kept in memory only: it was cleared above.
+			}
+			return note;
+		},
+	};
+
 	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
 		const chatId = inner.turn.session_id;
 		const turnId = inner.turn.id;
@@ -178,6 +226,9 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							modelId: inner.turn.model_id,
 							revision: inner.turn.connection_revision,
 						},
+						...(branches.get(chatId)
+							? { recordedBranch: branches.get(chatId)?.branch }
+							: {}),
 					});
 				} else store.checkpoint(input);
 			});
@@ -452,6 +503,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				() => Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
 				false,
 			),
+		chatBranch,
 		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
 		...(send ? { send } : {}),
 	};
