@@ -794,3 +794,30 @@ it("is still a cause when the error is not an Error", () => {
 		"coordination/unknown/unknown/unknown/-",
 	);
 });
+
+it("words a turn box's refused workspace request as a machine failure, never as a model failure (2026-12-05: 84 turns read 'the provider didn't say why')", () => {
+	const refused = (status: number, code: string, message?: string) =>
+		Object.assign(
+			new Error(message ?? `The edge refused the workspace request (${code}).`),
+			{ name: "TurnBoxVmRefused", status, code },
+		);
+	const unavailable = apiModelFailureMessage(refused(503, "unavailable"));
+	expect(unavailable).not.toMatch(
+		/model request failed|provider didn't say why/i,
+	);
+	expect(unavailable).toMatch(/workspace/i);
+	// Wrapped the way the box wraps it, the user still reads the machine wording.
+	expect(new SafeApiModelFailure(refused(503, "unavailable")).message).toBe(
+		unavailable,
+	);
+	// An admission refusal keeps its own wording (the allowance), not the generic one.
+	const usage = apiModelFailureMessage(
+		refused(
+			429,
+			"admission",
+			"You have reached your 5-hour cloud usage limit, so new work cannot start. Work already running finishes, and your work is preserved.",
+		),
+	);
+	expect(usage).not.toBe(unavailable);
+	expect(usage).not.toMatch(/provider didn't say why/i);
+});
