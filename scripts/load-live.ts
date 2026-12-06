@@ -67,6 +67,9 @@ const userOffset = Number(flag("--user-offset", "0"));
 const burstChats = Number(flag("--burst", "0"));
 const burstGap = Number(flag("--burst-gap", "2500"));
 const burstHold = Number(flag("--burst-hold", "60000"));
+// --lean: each chat opens its own page, sends and closes it, so only the few users sending right now hold a browser
+// (100 pages held for 28 minutes took a laptop to load 35 and stalled 58 of 100 users, 2026-12-06).
+const lean = process.argv.includes("--lean");
 const token = process.env.YTIMESY_TEST_SESSION_TOKEN;
 if (!token) {
 	console.error("YTIMESY_TEST_SESSION_TOKEN is not set.");
@@ -451,6 +454,96 @@ async function burst(
 	}
 }
 
+/** One user's chats in lean mode: a fresh page per chat, closed as soon as the send has gone out. */
+async function leanBurst(
+	user: number,
+): Promise<{ user: number; sent: number; note?: string; page?: string }> {
+	let sent = 0;
+	const url = new URL(base);
+	try {
+		for (let k = 0; k < burstChats; k++) {
+			const context = await browser.newContext({
+				viewport: { width: 1280, height: 800 },
+			});
+			try {
+				await context.addCookies([
+					{
+						name: sessionFor(user).cookie.name,
+						value: sessionFor(user).cookie.value,
+						domain: url.hostname,
+						path: "/",
+						httpOnly: true,
+						secure: url.protocol === "https:",
+						sameSite: "Lax",
+					},
+				]);
+				// Pictures, fonts and media change nothing a send depends on.
+				await context.route("**/*", (route) =>
+					["image", "font", "media"].includes(route.request().resourceType())
+						? route.abort()
+						: route.continue(),
+				);
+				const page = await context.newPage();
+				await page.goto(base, { timeout: 45000 });
+				await page.waitForTimeout(4000);
+				await page
+					.getByRole("button", { name: "Continue" })
+					.click({ timeout: 2000 })
+					.catch(() => {});
+				await page
+					.getByRole("button", { name: "Reject all" })
+					.click({ timeout: 1500 })
+					.catch(() => {});
+				await page.waitForTimeout(500);
+				await page.keyboard.press(
+					process.platform === "darwin" ? "Meta+Shift+O" : "Control+Shift+O",
+				);
+				await page.waitForTimeout(1500);
+				if (modelPick) {
+					const [rail, ...rest] = modelPick.split(":");
+					await page.getByLabel("Model", { exact: true }).first().click();
+					await page.waitForTimeout(600);
+					await page
+						.getByLabel(rail as string, { exact: true })
+						.first()
+						.click();
+					await page.waitForTimeout(600);
+					if (rest.length)
+						await page
+							.getByText(rest.join(":"), { exact: false })
+							.first()
+							.click();
+					await page.waitForTimeout(300);
+					await page.keyboard.press("Escape");
+				}
+				const word = `burst${user}x${k}x${Math.random().toString(36).slice(2, 5)}`;
+				const box = page.getByLabel("Task description").first();
+				await box.click({ timeout: 15000 });
+				await box.pressSequentially(
+					`Reply with exactly the word ${word} and nothing else. [work ${pickWork()}]`,
+					{ delay: 0 },
+				);
+				await page.keyboard.press("Enter");
+				sent++;
+				// The send is a request the page makes; give it time to leave before the page is closed.
+				await page.waitForTimeout(7000);
+				if (process.env.LEAN_DEBUG)
+					await page
+						.screenshot({
+							path: `${process.env.LEAN_DEBUG}/lean-${user}-${k}.png`,
+						})
+						.catch(() => {});
+			} finally {
+				await context.close();
+			}
+			if (k < burstChats - 1) await new Promise((r) => setTimeout(r, burstGap));
+		}
+		return { user, sent };
+	} catch (error) {
+		return { user, sent, note: String(error).slice(0, 100) };
+	}
+}
+
 const started = new Date();
 if (burstChats > 0) {
 	console.log(
@@ -459,7 +552,7 @@ if (burstChats > 0) {
 	const bursts = await Promise.all(
 		Array.from({ length: chats }, async (_, i) => {
 			await new Promise((r) => setTimeout(r, i * stagger));
-			const result = await burst(i + 1);
+			const result = await (lean ? leanBurst(i + 1) : burst(i + 1));
 			console.log(JSON.stringify(result));
 			return result;
 		}),
