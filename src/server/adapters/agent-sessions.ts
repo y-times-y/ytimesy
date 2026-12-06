@@ -1484,7 +1484,8 @@ export async function saveAgentSessionProviderRef(
 	providerRef: string,
 ) {
 	const result = await database().query(
-		`/* saveAgentSessionProviderRef */ update agent_session set provider_ref=$2, status='ready', updated_at=now()
+		`/* saveAgentSessionProviderRef */ update agent_session set provider_ref=$2, status='ready', updated_at=now(),
+		   turn_status=turn_status /* fires the delivery trigger: viewers drop "preparing" */
 		 where id=$1
 		 returning ${METADATA_COLUMNS}`,
 		[sessionId, providerRef],
@@ -1503,7 +1504,8 @@ export async function saveAgentSessionEc2Machine(
 ) {
 	const result = await database().query(
 		`/* saveAgentSessionEc2Machine */ update agent_session
-		 set provider_ref=$2, machine_provider='ec2', status='ready', updated_at=now()
+		 set provider_ref=$2, machine_provider='ec2', status='ready', updated_at=now(),
+		   turn_status=turn_status /* fires the delivery trigger: viewers drop "preparing" */
 		 where id=$1 and (provider_ref is null or provider_ref=$2) returning id`,
 		[sessionId, providerRef],
 	);

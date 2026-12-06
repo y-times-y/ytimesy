@@ -4,6 +4,7 @@ import type { ListedModel } from "#/domain/listed-model";
 import type { MachineSizeId } from "#/domain/machine-size";
 import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
+import type { TurnPhase } from "#/domain/turn-phase";
 
 export type PublicCodexSession = {
 	readonly usage?: CodexUsage;
@@ -19,6 +20,8 @@ export type PublicCodexSession = {
 	/** What the server knows stops a send (send-blocked.ts); absent when nothing does. */
 	readonly sendBlockers?: readonly SendBlocker[];
 	readonly turnStatus: SessionTurnStatus;
+	/** What the running turn waits on, when the server knows (live progress only). */
+	readonly turnPhase?: TurnPhase;
 	/** The browser gets the chat's last turns (transcript-page.ts). */
 	readonly items: readonly SessionItem[];
 	/** The chat holds turns before `items`; the reader loads them by scrolling up. */
