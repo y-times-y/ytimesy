@@ -8,7 +8,7 @@ import {
 import { hubNotice, INITIAL_HUB_LINK } from "#/domain/hub-link";
 import { userHubStore } from "./user-hub-store";
 
-// The desktop app has its own update note (desktop-update-notice.tsx): lazy, so the web never loads it.
+// The desktop app's update prompt (desktop-update-notice.tsx): lazy, so the web never loads it.
 const DesktopUpdateNotice = lazy(() => import("./desktop-update-notice"));
 
 /**
@@ -55,14 +55,15 @@ export function ReconnectingNotice() {
 	useEffect(() => {
 		setDesktopUpdates(Boolean(window.ytimesyDesktop?.updates));
 	}, []);
-	// The web build differs from the Worker: in the desktop app that means the
-	// app is behind, so its own update note speaks and the web Reload never shows.
+	// The web build differs from the Worker: in the desktop app the page always
+	// comes from the server and the app shell updates only through its updater,
+	// so the web Reload never shows there and nothing else takes its place.
 	const inDesktop =
 		notice?.kind === "update" &&
 		document.documentElement.hasAttribute("data-desktop");
 	const desktopNote = desktopUpdates ? (
 		<Suspense fallback={null}>
-			<DesktopUpdateNotice pageNewer={notice?.kind === "update"} />
+			<DesktopUpdateNotice />
 		</Suspense>
 	) : null;
 	if (!notice || inDesktop) return desktopNote;

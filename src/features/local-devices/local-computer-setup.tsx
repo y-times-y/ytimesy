@@ -32,6 +32,7 @@ import { DEVICES_KEY } from "./use-computers";
 
 // Loaded only here, inside the desktop app's Settings: the entry bundle never carries it.
 const CliToolsSection = lazy(() => import("./cli-tools-section"));
+const AppUpdatesSection = lazy(() => import("./app-updates-section"));
 
 /** The switch's tooltip: what it allows, and where it can be turned on. */
 const REMOTE_STARTS_TOOLTIP =
@@ -114,6 +115,11 @@ export function LocalComputerSetup({
 			{desktopBridge()?.local?.cliTools ? (
 				<Suspense fallback={<CliToolsPlaceholder />}>
 					<CliToolsSection />
+				</Suspense>
+			) : null}
+			{desktopBridge()?.updates ? (
+				<Suspense fallback={null}>
+					<AppUpdatesSection />
 				</Suspense>
 			) : null}
 			<ProjectsSection folders={state.folders} off={off} />
