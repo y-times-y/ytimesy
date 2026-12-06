@@ -91,21 +91,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
-      # The desktop's own tests, and the shared code whose behaviour differs by
-      # operating system (paths, git, shells, session files), on every OS.
-      - name: Test the desktop and what it shares
-        run: >-
-          pnpm vitest run packages/desktop src/local-sessions src/domain
-          src/server/auth/desktop-sign-in.test.ts
-          src/server/jobs/device-workspace.test.ts
-          src/server/jobs/device-git-setup.test.ts
-          src/server/jobs/device-commit-attribution.test.ts
-          src/server/jobs/local-command-environment.test.ts
-      # Local chats on Windows: the agent's commands in Git Bash, with the
-      # user's Python and ytimesy's tmux stand-in (src/server/jobs/local-windows.test.ts).
-      - name: Local chats on Windows (Git Bash)
-        if: runner.os == 'Windows'
-        run: pnpm vitest run src/server/jobs/local-windows.test.ts
+      # The tests make commits in throwaway repositories; a runner has no git
+      # identity to guess one from (a developer's computer does).
+      - name: Git identity for the tests
+        shell: bash
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
       # The local runner's sources reach the edge's Cloudflare types.
       - name: Cloudflare types for the typecheck
         run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
@@ -176,6 +168,17 @@ jobs:
           else
             node --import tsx packages/desktop/smoke/smoke.mts
           fi
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
+      # sandbox needs when chrome-sandbox is not setuid (an AppImage, an unpacked
+      # build): this says whether the packaged app starts there with its sandbox
+      # on (the smoke test passes --no-sandbox). Informational: docs/desktop-platform-matrix.md.
+      - name: Linux sandbox probe (informational)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          app="$PWD/packages/desktop/release/linux-unpacked/ytimesy"
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          xvfb-run -a bash -c '"$0" --user-data-dir="$(mktemp -d)" --remote-debugging-port=9555 --app-url=http://localhost:1 >/tmp/sandbox-probe.log 2>&1 & pid=$!; for i in $(seq 1 40); do if curl -sf http://127.0.0.1:9555/json/version >/dev/null; then echo "started with the sandbox on"; kill $pid; exit 0; fi; sleep 1; done; echo "did not start with the sandbox on"; tail -5 /tmp/sandbox-probe.log; kill $pid; exit 1' "$app"
       - name: Say whether this build is signed
         shell: bash
         env:
@@ -202,6 +205,25 @@ jobs:
             packages/desktop/release/latest*.yml
             packages/desktop/release/*.blockmap
           if-no-files-found: error
+      # Last, so a failing test does not hide the build and the smoke tests above:
+      # the desktop's own tests, and the shared code whose behaviour differs by
+      # operating system (paths, git, shells, session files), on every OS.
+      - name: Test the desktop and what it shares
+        if: ${{ !cancelled() }}
+        run: >-
+          pnpm vitest run --testTimeout=30000
+          packages/desktop src/local-sessions
+          src/domain/desktop- src/domain/local-
+          src/server/auth/desktop-sign-in.test.ts
+          src/server/jobs/device-workspace.test.ts
+          src/server/jobs/device-git-setup.test.ts
+          src/server/jobs/device-commit-attribution.test.ts
+          src/server/jobs/local-command-environment.test.ts
+      # Local chats on Windows: the agent's commands in Git Bash, with the
+      # user's Python and ytimesy's tmux stand-in (src/server/jobs/local-windows.test.ts).
+      - name: Local chats on Windows (Git Bash)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: pnpm vitest run src/server/jobs/local-windows.test.ts
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:

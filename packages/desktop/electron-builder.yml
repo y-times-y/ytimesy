@@ -46,6 +46,10 @@ mac:
     - target: zip
       arch: [universal]
   hardenedRuntime: true
+  # node-pty ships both macOS prebuilds in one package, so the x64 and arm64
+  # slices hold the same binaries and lipo cannot merge them: the universal
+  # build keeps one copy (the runtime picks the prebuild for its own CPU).
+  x64ArchFiles: "Contents/Resources/app.asar.unpacked/node_modules/node-pty/**"
   # Signed when CSC_LINK (+ CSC_KEY_PASSWORD) is set; notarized when
   # APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID are set (the
   # workflow's choice; electron-builder 26 also accepts APPLE_API_KEY,
