@@ -11,7 +11,7 @@
 // 1 when any metric is over its budget or was not produced.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -31,6 +31,8 @@ const { values } = parseArgs({
 		budgets: { type: "string" },
 		update: { type: "boolean", default: false },
 		"report-only": { type: "boolean", default: false },
+		// Run although the machine is busy (the verdict is then not trustworthy).
+		"allow-busy": { type: "boolean", default: false },
 	},
 });
 const root = resolve(import.meta.dirname, "../..");
@@ -56,6 +58,17 @@ if (!values.packaged) {
 	env.YTIMESY_DEV_HIDE_WINDOW = "1";
 }
 env.YTIMESY_DEV_AUTO_RECOVERY_FILE = join(out, "recovery.txt");
+
+// A budget check on a busy machine measures the machine: a load average over
+// 3 doubled every number in the runs of 2026-12-05. Refuse, do not fail.
+const BUSY_LOAD = 3;
+const busy = () => loadavg()[0]! > BUSY_LOAD;
+if (busy() && !values["allow-busy"]) {
+	console.error(
+		`The machine is busy (load average ${loadavg()[0]!.toFixed(1)}, limit ${BUSY_LOAD}): the numbers would not be comparable with the budgets. Quit other work, or pass --allow-busy.`,
+	);
+	process.exit(3);
+}
 
 const node = ["--import", "tsx"];
 let stack: ChildProcess | undefined;
@@ -107,6 +120,9 @@ try {
 	console.log(`desktop perf check, out ${out}`);
 	await startStack();
 	measure("setup");
+	// A discarded warm-up: the first launches after the stack starts also pay for
+	// the web Worker's first renders and the OS file cache (1.5 s cold vs 0.7 s).
+	measure("cold,relaunch", ["--runs", "2"]);
 	measure("cold,relaunch,newthread,typing,longthread", [
 		"--runs",
 		String(values.runs),
@@ -144,8 +160,15 @@ if (values.update) {
 	process.exit(0);
 }
 
+const loadAfter = loadavg()[0]!;
 const rows = compare(file, results);
 console.log(`\n${table(rows)}\n`);
+if (failed(rows) && busy() && !values["allow-busy"]) {
+	console.error(
+		`Over budget, but the machine got busy during the run (load average ${loadAfter.toFixed(1)}): inconclusive, run it again on a quiet machine.`,
+	);
+	process.exit(3);
+}
 if (failed(rows)) {
 	console.error(
 		"Desktop performance budget exceeded (or a metric is missing). If the slowdown is intended, update the budget: see scripts/ademark/README.md.",

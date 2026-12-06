@@ -108,6 +108,11 @@ are variable, so `.github/workflows/desktop-perf.yml` (workflow_dispatch and
 `desktop-v*` tags, never on pull requests, not a required check) reports the
 table and does not fail unless asked to.
 
+The check refuses to run (exit 3) when the one-minute load average is above 3, and
+reports "inconclusive" (exit 3) when it is over budget and the machine became busy
+during the run; `--allow-busy` overrides. On a shared Mac with a load average of
+5 to 20 every number doubled, which no budget can absorb.
+
 To change a budget after an intended change: run `pnpm check:desktop-perf --update`
 on that machine (rewrites `measured` and `budget` as measured + 15 %), edit the
 `why` of the metrics that moved, and commit the file with the change that caused

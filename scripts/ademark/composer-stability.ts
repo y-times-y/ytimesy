@@ -75,7 +75,34 @@ for (let run = 0; run < Number(values.runs); run++) {
 		},
 	);
 	await c.eval(SCRIPT, false);
-	await delay(9000);
+	// Type one key as soon as the composer takes it, then watch whether it is kept.
+	const COMPOSER_JS = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
+	let typedAt = 0;
+	let lastValue = "";
+	const stopAt = Date.now() + 9000;
+	while (Date.now() < stopAt) {
+		const value = await c
+			.eval<string | null>(`${COMPOSER_JS}?.value ?? null`, false)
+			.catch(() => null);
+		if (!typedAt && value !== null) {
+			await c.eval(`${COMPOSER_JS}.focus()`, false);
+			for (const type of ["keyDown", "keyUp"])
+				await c.send("Input.dispatchKeyEvent", {
+					type,
+					key: "x",
+					code: "KeyX",
+					...(type === "keyDown" ? { text: "x" } : {}),
+					windowsVirtualKeyCode: 88,
+				});
+			typedAt = Date.now();
+			frames.push([typedAt, "typed x"]);
+		}
+		if (typedAt && (value ?? "") !== lastValue) {
+			lastValue = value ?? "";
+			frames.push([Date.now(), `value now ${JSON.stringify(lastValue)}`]);
+		}
+		await delay(20);
+	}
 	const log = (await c.eval<[number, string][]>("window.__log", false)) ?? [];
 	const all = [...log, ...frames].sort((a, b) => a[0] - b[0]);
 	console.log(

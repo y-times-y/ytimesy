@@ -53,9 +53,9 @@
 			"stat": "median",
 			"unit": "MB",
 			"baseline": 460,
-			"measured": 474,
-			"budget": 545,
-			"why": "Measured 474 MB + 15 % (baseline 460 MB, 30 s settle; the check settles 12 s). Provisional: first set from the full memory test (30 s settle); run --update once with the quick test."
+			"measured": 559,
+			"budget": 643,
+			"why": "Measured 559 MB (12 s settle, first end-to-end run of the check) + 15 %. The full 30 s-settle test gave 474 MB (baseline 460); the shorter settle reads higher."
 		},
 		"idle_cpu": {
 			"result": "quick_idle_cpu_pct",
