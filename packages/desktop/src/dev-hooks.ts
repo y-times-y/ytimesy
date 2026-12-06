@@ -4,6 +4,7 @@
  * never be steered by an environment variable: main.ts and local/host.ts read
  * none of the YTIMESY_DEV_* names themselves (dev-hooks.test.ts checks).
  */
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -45,6 +46,40 @@ export function devMockKeychain(input: { packaged: boolean; env: Env }) {
 export function devHideWindow(input: { packaged: boolean; env: Env }) {
 	if (input.packaged) return false;
 	return input.env.YTIMESY_DEV_HIDE_WINDOW === "1";
+}
+
+/**
+ * A hidden run (devHideWindow) has no one to answer a native dialog, and a
+ * native box is drawn on the owner's screen even when every window is hidden
+ * (a driven run's recovery-key or confirm box popped up over his work). So in
+ * a hidden run nothing native is ever shown: message boxes answer with their
+ * cancel button (or the last one) and file dialogs answer "canceled". The
+ * dev answer hooks (devAutoConfirm, devAutoRecoveryFile) do not use a dialog.
+ * Never in a packaged build. Returns whether it applied.
+ */
+export function suppressNativeDialogs(
+	dialog: Record<string, unknown>,
+	input: { packaged: boolean; env: Env },
+) {
+	if (!devHideWindow(input)) return false;
+	const pick = (args: unknown[]) => {
+		const options = (args.find(
+			(arg) => arg && typeof arg === "object" && "buttons" in (arg as object),
+		) ?? {}) as { cancelId?: number; buttons?: unknown[] };
+		const last = Math.max(0, (options.buttons?.length ?? 1) - 1);
+		return options.cancelId ?? last;
+	};
+	dialog.showMessageBox = async (...args: unknown[]) => ({
+		response: pick(args),
+		checkboxChecked: false,
+	});
+	dialog.showMessageBoxSync = (...args: unknown[]) => pick(args);
+	dialog.showErrorBox = () => undefined;
+	dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+	dialog.showOpenDialogSync = () => undefined;
+	dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
+	dialog.showSaveDialogSync = () => undefined;
+	return true;
 }
 
 /**
@@ -149,4 +184,65 @@ export function devCliRegistry(input: { packaged: boolean; env: Env }) {
 	)
 		return undefined;
 	return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * An update without a feed (a driven run of the update prompt): the first check
+ * "downloads" the version named by YTIMESY_DEV_UPDATE_READY, and installing
+ * only appends how it was asked to YTIMESY_DEV_UPDATE_LOG, never replacing the
+ * app. YTIMESY_DEV_UPDATE_CURRENT_VERSION stands in for the app's version (to
+ * try the below-the-minimum case); YTIMESY_DEV_UPDATE_BUSY_FILE stands in for
+ * a running local chat while that file exists. Never in an installed build.
+ */
+export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const version = input.env.YTIMESY_DEV_UPDATE_READY?.trim();
+	if (!version) return undefined;
+	const log = input.env.YTIMESY_DEV_UPDATE_LOG || undefined;
+	const busyFile = input.env.YTIMESY_DEV_UPDATE_BUSY_FILE || undefined;
+	const emitter = new EventEmitter();
+	const record = (entry: Record<string, unknown>) => {
+		if (!log) return;
+		try {
+			fs.appendFileSync(log, `${JSON.stringify(entry)}\n`);
+		} catch {
+			// A log that cannot be written is not worth failing the run for.
+		}
+	};
+	const updater = Object.assign(emitter, {
+		autoDownload: false,
+		autoInstallOnAppQuit: false,
+		allowDowngrade: false,
+		allowPrerelease: false,
+		isUpdateSupported: (_info: { version: string }) => true,
+		setFeedURL: (_options: unknown) => {},
+		checkForUpdates: async () => {
+			emitter.emit("checking-for-update");
+			emitter.emit("update-available", { version });
+			emitter.emit("update-downloaded", { version });
+			return null;
+		},
+		quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) =>
+			record({ call: "quitAndInstall", isSilent, isForceRunAfter }),
+	});
+	return {
+		updater,
+		version,
+		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,
+		firstCheckDelayMs: 1_000,
+		/** A local chat "runs" while YTIMESY_DEV_UPDATE_BUSY_FILE exists. */
+		busy: () => (busyFile ? fs.existsSync(busyFile) : false),
+		/** Calls `changed` whenever that file appears or goes away. */
+		watchBusy(changed: () => void) {
+			if (!busyFile) return;
+			let last = fs.existsSync(busyFile);
+			const timer = setInterval(() => {
+				const now = fs.existsSync(busyFile);
+				if (now === last) return;
+				last = now;
+				changed();
+			}, 200);
+			timer.unref();
+		},
+	};
 }
