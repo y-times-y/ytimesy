@@ -43,6 +43,31 @@ export type AgentSessionsRequest = {
 	readonly refresh?: boolean;
 };
 
+/** A session read and ready to continue; the history itself stays in the app until the first message is sent. */
+export type PreparedImportView = {
+	/** One-time: the first send with it brings the history in. */
+	readonly importId: string;
+	readonly agent: LocalAgent;
+	readonly title: string | null;
+	readonly messages: number;
+	readonly folder: string;
+	readonly display: string;
+	/** The session's folder no longer exists on this computer. */
+	readonly folderGone: boolean;
+	/** Part of a very long session was left out. */
+	readonly leftOut: boolean;
+	/** The agent will see the latest history only. */
+	readonly trimmed: boolean;
+};
+
+export type PrepareImportAnswer =
+	| { readonly ok: true; readonly prepared: PreparedImportView }
+	| {
+			readonly ok: false;
+			readonly reason: "unknown" | "unreadable" | "empty";
+			readonly message: string;
+	  };
+
 /** The newest sessions the list holds. */
 export const AGENT_SESSIONS_LISTED = 300;
 

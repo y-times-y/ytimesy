@@ -3,7 +3,9 @@ import { useServerFn } from "@tanstack/react-start";
 import { ArrowUp, Square, Target } from "lucide-react";
 import {
 	type KeyboardEvent,
+	lazy,
 	type ReactNode,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -11,6 +13,15 @@ import {
 	useState,
 } from "react";
 import { connectedProviderId } from "#/domain/agent-connection";
+import type { PreparedImportView } from "#/domain/agent-sessions-view";
+
+// Shown only while a draft continues a coding agent's session (desktop app).
+const ContinuingChip = lazy(() =>
+	import("../local-import/continuing-chip").then((module) => ({
+		default: module.ContinuingChip,
+	})),
+);
+
 import {
 	activeMention,
 	insertMention,
@@ -392,6 +403,8 @@ export function SessionLauncher({
 			readonly localPlace?: {
 				readonly deviceId: string;
 				readonly folder: string;
+				/** A prepared coding agent session this chat continues (once). */
+				readonly importId?: string;
 			};
 		},
 	) => Promise<ComposerSendResult> | undefined;
@@ -638,6 +651,9 @@ export function SessionLauncher({
 			modelPlaces.local && target ? sessionModelsFromListed(target.models) : [],
 		[modelPlaces.local, target],
 	);
+	// A coding agent's session this draft continues: its history joins the chat
+	// with the first message (on this computer only).
+	const [continuing, setContinuing] = useState<PreparedImportView | null>(null);
 	const [localFolderPick, setLocalFolderPick] = useState<{
 		deviceId: string;
 		folder: string;
@@ -1651,6 +1667,17 @@ export function SessionLauncher({
 			setAttachmentError("Choose a folder for this chat.");
 			return;
 		}
+		// Continuing a session needs its own folder: the chat works there.
+		if (continuing && localPlace && localPlace.folder !== continuing.folder) {
+			unsend(true);
+			setAttachmentError(
+				`Choose the session's folder to continue it: ${continuing.display}`,
+			);
+			return;
+		}
+		const importId = continuing && localPlace ? continuing.importId : undefined;
+		// The prepared session is used once, by this send.
+		if (importId) setContinuing(null);
 		// The server places the chat on the computer with this send: the
 		// placement read while it was a new cloud draft must not outlive it (it
 		// dropped the local models and reset the model for 30 s).
@@ -1662,7 +1689,9 @@ export function SessionLauncher({
 			});
 		const send = (encoded: readonly IncomingAttachment[]) =>
 			onSend(text, modelId, {
-				...(localPlace ? { localPlace } : {}),
+				...(localPlace
+					? { localPlace: { ...localPlace, ...(importId ? { importId } : {}) } }
+					: {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
 				alternateContext:
@@ -2020,7 +2049,23 @@ export function SessionLauncher({
 									setLocalFolderPick({ deviceId: target.id, folder });
 									setAttachmentError(null);
 								}}
+								onSessionReady={(prepared) => {
+									setLocalFolderPick({
+										deviceId: target.id,
+										folder: prepared.folder,
+									});
+									setContinuing(prepared);
+									setAttachmentError(null);
+								}}
 							/>
+						) : null}
+						{continuing && !followUpLayout ? (
+							<Suspense fallback={null}>
+								<ContinuingChip
+									prepared={continuing}
+									onClear={() => setContinuing(null)}
+								/>
+							</Suspense>
 						) : null}
 					</ProjectContext>
 				) : null}

@@ -9,11 +9,13 @@
  * by ytimesy, the app is installed), so the page checks `version` and every
  * field added later is optional.
  */
-import type { DesktopEventName } from "./analytics";
+
 import type {
 	AgentSessionsAnswer,
 	AgentSessionsRequest,
+	PrepareImportAnswer,
 } from "./agent-sessions-view";
+import type { DesktopEventName } from "./analytics";
 import type {
 	CliId,
 	CliToolsState,
@@ -218,6 +220,8 @@ export type LocalChatSendInput = {
 	 * on the server with an opaque folder id, never the path.
 	 */
 	readonly newChat?: { readonly projectId: string; readonly folder: string };
+	/** A prepared coding agent session this chat continues (`agentSessions.prepare`); used once. */
+	readonly importId?: string;
 	/** Files attached to the message: they become files on this computer, never sent to the server. */
 	readonly attachments?: readonly {
 		readonly name: string;
@@ -522,6 +526,13 @@ export interface LocalChatsBridge {
 	 */
 	agentSessions?: {
 		list(request?: AgentSessionsRequest): Promise<AgentSessionsAnswer>;
+		/**
+		 * Reads one listed session in full (one at a time) and keeps it in the
+		 * app: pass the answer's `importId` with the chat's first send
+		 * (`chats.send`) and the history becomes that chat's, on this computer
+		 * only. Needs local storage.
+		 */
+		prepare(id: string): Promise<PrepareImportAnswer>;
 	};
 	/**
 	 * Turns the default-branch push guard on (true, the default) or off

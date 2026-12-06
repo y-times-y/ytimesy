@@ -212,6 +212,8 @@ export type ChatMeta = {
 	readonly projectId?: string;
 	/** The chat moved to the cloud: this copy is a snapshot and the server holds the chat now. */
 	readonly movedToCloud?: boolean;
+	/** The chat began as a coding agent's session on this computer (its name): no route is known until the first turn here. */
+	readonly importedFrom?: string;
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
 };
@@ -816,6 +818,64 @@ export class ChatStore {
 			this.itemHashes.delete(chatId);
 			this.messageHashes.delete(chatId);
 			this.refs.delete(chatId);
+		});
+	}
+
+	/**
+	 * A coding agent's session brought in as this chat's first, finished turn:
+	 * its items (already redacted and capped by the caller), the model's
+	 * history, the title and where it came from. The chat is whole from its
+	 * start and idle, so the next message continues it like any local chat.
+	 * Refuses a chat that already has anything. Durable.
+	 */
+	importHistory(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly title: string | null;
+		readonly source: string;
+		readonly folder?: string;
+	}) {
+		this.write("import", true, () => {
+			const existing = this.prepare(
+				"select (select count(*) from item where chat_id=?) items, (select count(*) from turn where chat_id=?) turns",
+			).get(input.chatId, input.chatId) as { items: number; turns: number };
+			if (existing.items + existing.turns > 0)
+				throw new Error("This chat already has history.");
+			this.apply(input.chatId, input.turnId, {
+				fromId: input.items[0]?.id ?? null,
+				items: input.items,
+				messages: input.messages,
+				messagesFrom: 0,
+			});
+			this.prepare(
+				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
+				 values(?,?,?,?,?,?,?)`,
+			).run(
+				input.turnId,
+				input.chatId,
+				"completed",
+				input.items[0]?.id ?? null,
+				"import",
+				this.now(),
+				this.now(),
+			);
+			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
+				input.chatId,
+			);
+			if (input.title)
+				this.prepare("update chat set title=? where id=?").run(
+					this.sealer.seal(
+						sessionTitleFromText(input.title),
+						`chat-title|${input.chatId}`,
+					),
+					input.chatId,
+				);
+		});
+		this.setChatMeta(input.chatId, {
+			importedFrom: input.source,
+			...(input.folder ? { folder: input.folder } : {}),
 		});
 	}
 

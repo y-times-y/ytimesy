@@ -18,8 +18,13 @@ const host = read("local", "host.ts");
 const main = read("main.ts");
 
 it("is registered once, through handle() which checks the sender", () => {
-	expect(host.split("CHANNELS.localAgentSessions").length - 1).toBe(1);
-	expect(host).toMatch(/handle\(CHANNELS\.localAgentSessions,/);
+	for (const name of ["localAgentSessions", "localAgentSessionsPrepare"]) {
+		expect(host.match(new RegExp(`CHANNELS\\.${name}\\b`, "g"))?.length).toBe(1);
+		expect(host).toContain(`handle(CHANNELS.${name},`);
+		expect(preload).toContain(`CHANNELS.${name}`);
+	}
+	// Both refuse unless local storage is on.
+	expect(host.match(/localFirstActive\(env\)/g)?.length).toBe(2);
 	expect(host.match(/ipcMain\.handle\(/g)?.length).toBe(1);
 	expect(main).not.toMatch(/localAgentSessions/);
 	const handle = host.slice(host.indexOf("const handle = <T>("));

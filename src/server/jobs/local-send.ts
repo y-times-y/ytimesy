@@ -122,6 +122,8 @@ export type LocalSendStore = {
 	} | null;
 	/** The model messages of the chat, in order, from position 0 (null: none saved). */
 	messages(chatId: string): readonly unknown[] | null;
+	/** Whether the chat began as a coding agent's session on this computer and has no route yet. */
+	imported?(chatId: string): boolean;
 	/** The newest turn of the chat: its id, state and the model route it ran on. */
 	lastTurn(chatId: string): {
 		readonly state: string;
@@ -357,6 +359,8 @@ function declined(
 	if (!messages?.length) return "no-local-copy";
 	// The server continues the saved history only on the same model and login.
 	const before = deps.lastRoute(request.chatId);
+	// A chat brought in from a coding agent's session has run on no route here yet.
+	if (!before && deps.store.imported?.(request.chatId)) return null;
 	if (
 		!before ||
 		before.modelId !== route.modelId ||

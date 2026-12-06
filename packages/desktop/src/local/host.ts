@@ -72,13 +72,13 @@ import {
 	createAgentSessionService,
 	parseAgentSessionsRequest,
 } from "./agent-sessions.ts";
-import { discoverInWorker } from "./agent-sessions-run.ts";
-import { localFirstActive } from "./local-first-active.ts";
+import { discoverInWorker, readInWorker } from "./agent-sessions-run.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
+import { localFirstActive } from "./local-first-active.ts";
 import {
 	adoptCodexCliLogin,
 	adoptGrokCliLogin,
@@ -667,7 +667,22 @@ export async function startLocalChats(input: {
 			chats({ ...object(value), op: "queued" }),
 		);
 		handle(CHANNELS.chatsSend, async (_event, value) => {
-			const answer = await chats({ ...object(value), op: "send" });
+			// A session to continue comes from the one this app prepared, by its
+			// one-time id: whatever the page sent as `imported` is dropped.
+			const {
+				importId,
+				imported: _dropped,
+				...rest
+			} = object(value) as Record<string, unknown>;
+			const taken =
+				typeof importId === "string" ? agentSessions.take(importId) : undefined;
+			if (typeof importId === "string" && !taken)
+				return { started: false, reason: "off" };
+			const answer = await chats({
+				...rest,
+				op: "send",
+				...(taken ? { imported: taken } : {}),
+			});
 			// Why a send did not start here (a name from a fixed list, no content).
 			const reason = (answer as { started?: boolean; reason?: unknown } | null)
 				?.started
@@ -696,6 +711,13 @@ export async function startLocalChats(input: {
 				home: sessionsHome,
 				tool,
 			}),
+		read: (ref) =>
+			readInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				ref,
+			}),
+		folderExists: (folder) => fs.existsSync(folder),
 	});
 	handle(CHANNELS.localAgentSessions, (_event, value) => {
 		// Sessions are continued only with local storage on: their history is
@@ -703,6 +725,11 @@ export async function startLocalChats(input: {
 		if (!localFirstActive(env))
 			throw new Error("Turn on local storage to continue sessions here.");
 		return agentSessions.list(parseAgentSessionsRequest(value));
+	});
+	handle(CHANNELS.localAgentSessionsPrepare, (_event, value) => {
+		if (!localFirstActive(env))
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.prepare(value);
 	});
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
