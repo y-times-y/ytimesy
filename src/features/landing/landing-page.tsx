@@ -29,6 +29,7 @@ import {
 	BENCHMARK,
 	HARNESS_POST_PATH,
 } from "./landing-facts";
+import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
 import { PREVIEW } from "./preview/preview.gen";
 import "./preview/preview-styles.gen";
@@ -146,6 +147,8 @@ export function LandingPage() {
 					<div className="landing-shot-frame">
 						<AppPreview />
 					</div>
+					{/* The first paint waits until the page is parsed up to here. */}
+					<span id={LANDING_HERO_END} hidden />
 				</section>
 				<Benchmark />
 				<Models />
