@@ -439,6 +439,44 @@ describe("vm/* endpoints", () => {
 		expect(blind.state.minted).toEqual([]);
 	});
 
+	it("hands a turn whose machine Freestyle refused for capacity to its chat's object, which can place it on EC2; any other failure is still a 503", async () => {
+		// 2026-12-05 (stage Z): 55 box turns waited the whole 90 second start ladder against Freestyle's account limit
+		// and failed with "unavailable", although the chat's object falls back to EC2 or queues calmly.
+		const refusal = Object.assign(
+			new Error("Could not provision a workspace."),
+			{
+				name: "WorkspaceProvisionError",
+				detail:
+					"FreestyleApiError 429 LIMIT_EXCEEDED /v5/vms: Account resource limit exceeded",
+			},
+		);
+		const full = await vmEdge({
+			handOff: true,
+			prepare: async () => {
+				throw refusal;
+			},
+		});
+		const handed = await full.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await full.grant(),
+		);
+		expect(handed.status).toBe(409);
+		expect(handed.body).toEqual({ error: "lease-lost" });
+		expect(full.state.handedOff).toEqual([TURN.id]);
+		const broken = await vmEdge({
+			handOff: true,
+			prepare: async () => {
+				throw new Error("something else broke");
+			},
+		});
+		const failed = await broken.fetchEdge(
+			TURN_BOX_VM_PATHS.ensure,
+			await broken.grant(),
+		);
+		expect(failed.status).toBe(503);
+		expect(broken.state.handedOff).toEqual([]);
+	});
+
 	it("hands a turn on a machine that grants no identity (EC2) to its chat's object, which serves the tools; without a handoff it is a 503", async () => {
 		const ec2 = await vmEdge({ noGrant: true, handOff: true });
 		const handed = await ec2.fetchEdge(

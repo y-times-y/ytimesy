@@ -18,6 +18,8 @@ import {
 	type VmPlanResponse,
 } from "../../domain/turn-box-vm-protocol";
 import type { ApiTurn } from "../adapters/api-turns";
+import { freestyleRunningCapRefusal } from "../adapters/freestyle/machine-failure";
+import { freestyleStorageRefusal } from "../adapters/freestyle/storage-guard";
 import {
 	type BoxToolIdentityStore,
 	type ClaudeBoxToolGrant,
@@ -330,6 +332,13 @@ async function ensure(
 		// An identity minted early stays on the turn: its end, Stop or the
 		// sweep deletes it, as for any other.
 		await early?.catch(() => undefined);
+		// Freestyle refused the machine for capacity (its account cap or a full disk), after the start ladder: the
+		// chat's object serves the turn instead. It can place the chat on EC2 or queue it calmly, as a first turn
+		// does, where the box could only fail the turn (2026-12-05: 55 box turns failed this way in one run).
+		if (freestyleRunningCapRefusal(error) || freestyleStorageRefusal(error)) {
+			const handed = await handOff("freestyle-refused");
+			if (handed) return handed;
+		}
 		throw error;
 	}
 	timing.mark("prepared");
