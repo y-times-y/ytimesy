@@ -4,6 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import {
+	type BranchState,
+	branchChangedNote,
+	chooseChatBranch,
+	judgeChatBranch,
+	whyUnusableChatBranch,
+} from "../../domain/chat-branch";
+import {
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
 	type FolderAccess,
@@ -147,7 +154,10 @@ export type ChatWorktree = {
 	/** The user's repository (its work tree root). */
 	readonly repository: string;
 	readonly directory: string;
+	/** The chat's branch: the recorded one, never recomputed. */
 	readonly branch: string;
+	/** One line for the agent when its branch is not what it was told (changed, put back, made fresh). */
+	readonly branchNote?: string;
 	/** Set when this turn made the folder a git repository (shown once in the chat). */
 	readonly gitSetupNotice?: string;
 };
@@ -298,6 +308,222 @@ async function setUpGit(
 	return `This folder (${name}) was not a git repository, so I set one up here (git init and a first commit).`;
 }
 
+/**
+ * Where a computer remembers each chat's branch (the desktop app's local
+ * store: sealed, on this computer only). The name is decided once, before
+ * the chat's first turn, and written here before the worktree is made.
+ * Without it (no local store) the worktree itself is the record.
+ */
+export type ChatBranchRecord = {
+	recorded(chatId: string): string | null;
+	/** Records the branch; `pendingNote` is what the agent is told at its next turn's start. */
+	record(chatId: string, branch: string, pendingNote?: string): void;
+	/** The note kept for the agent, once (it is cleared). */
+	takeNote?(chatId: string): string | null;
+};
+
+/** The repository's local branches. */
+async function localBranchNames(repository: string, env?: NodeJS.ProcessEnv) {
+	const listed = await git(
+		repository,
+		["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+		env,
+	).catch(() => "");
+	return listed.split("\n").filter(Boolean);
+}
+
+/** Branches that are never a chat's own: the repository's default (local, remote, configured) and the folder's checked-out branch. */
+async function protectedBranchNames(
+	repository: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const names = new Set(["main", "master", "trunk"]);
+	const read = (args: string[]) => git(repository, args, env).catch(() => "");
+	const [remoteHead, current, configured] = await Promise.all([
+		read(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]),
+		read(["symbolic-ref", "-q", "--short", "HEAD"]),
+		read(["config", "--get", "init.defaultBranch"]),
+	]);
+	for (const name of [remoteHead.replace(/^origin\//, ""), current, configured])
+		if (name) names.add(name);
+	return [...names];
+}
+
+/** The branches some worktree of the repository has checked out (git refuses a second checkout). */
+async function branchesCheckedOut(repository: string, env?: NodeJS.ProcessEnv) {
+	const listed = await git(
+		repository,
+		["worktree", "list", "--porcelain"],
+		env,
+	).catch(() => "");
+	return new Set(
+		listed
+			.split("\n")
+			.filter((line) => line.startsWith("branch refs/heads/"))
+			.map((line) => line.slice("branch refs/heads/".length)),
+	);
+}
+
+/** What the worktree's HEAD is: a branch, a detached commit, or unreadable. */
+export async function worktreeBranchState(
+	directory: string,
+	env?: NodeJS.ProcessEnv,
+): Promise<BranchState> {
+	try {
+		const ref = await git(directory, ["symbolic-ref", "-q", "HEAD"], env).catch(
+			() => "",
+		);
+		if (ref.startsWith("refs/heads/"))
+			return { kind: "branch", name: ref.slice("refs/heads/".length) };
+		const head = await git(directory, ["rev-parse", "HEAD"], env);
+		return { kind: "detached", head };
+	} catch {
+		return { kind: "unreadable" };
+	}
+}
+
+async function gitOk(cwd: string, args: string[], env?: NodeJS.ProcessEnv) {
+	return git(cwd, args, env).then(
+		() => true,
+		() => false,
+	);
+}
+
+/** A rebase, merge, cherry-pick or revert the worktree is in the middle of. */
+async function operationInProgress(directory: string, env?: NodeJS.ProcessEnv) {
+	for (const marker of [
+		"rebase-merge",
+		"rebase-apply",
+		"MERGE_HEAD",
+		"CHERRY_PICK_HEAD",
+		"REVERT_HEAD",
+	]) {
+		const where = await git(
+			directory,
+			["rev-parse", "--git-path", marker],
+			env,
+		).catch(() => "");
+		if (where && fs.existsSync(path.resolve(directory, where))) return marker;
+	}
+	return null;
+}
+
+/**
+ * Puts a worktree that is not on the chat's recorded branch back on it,
+ * without ever losing a commit or overwriting work: a detached HEAD that
+ * only moved along the branch is attached again, one with commits the branch
+ * lacks is refused (the person decides), a worktree in the middle of a
+ * rebase or merge is left alone. Throws LocalFolderRefused with the reason.
+ */
+async function restoreChatBranch(
+	directory: string,
+	recorded: string,
+	actual: BranchState,
+	reason: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const refuse = (why: string) =>
+		new LocalFolderRefused(
+			`This chat's worktree is not on its branch ${recorded} (${reason}), and ${why} Run \`git switch ${recorded}\` in ${directory}, then send again.`,
+		);
+	const busy = await operationInProgress(directory, env);
+	if (busy)
+		throw refuse(
+			`a ${busy
+				.replace(/_HEAD$/, "")
+				.replace(/-/g, " ")
+				.toLowerCase()} is in progress there, so it was left alone.`,
+		);
+	const tip = await git(
+		directory,
+		["rev-parse", "--verify", "--quiet", `refs/heads/${recorded}`],
+		env,
+	).catch(() => "");
+	const switchTo = async (args: string[]) => {
+		try {
+			await git(directory, ["switch", "--quiet", ...args], env);
+		} catch (error) {
+			const detail = (error as { stderr?: string }).stderr?.trim();
+			throw refuse(
+				`git would not switch: ${detail ? (detail.split("\n").at(-1) ?? "") : "git failed"}.`,
+			);
+		}
+	};
+	if (actual.kind === "detached") {
+		const head =
+			actual.head ?? (await git(directory, ["rev-parse", "HEAD"], env));
+		if (!tip) return switchTo(["-c", recorded]);
+		if (head === tip) return switchTo([recorded]);
+		// The branch is behind the detached commits: moving it forward loses nothing.
+		if (await gitOk(directory, ["merge-base", "--is-ancestor", tip, head], env))
+			return switchTo(["-C", recorded]);
+		if (await gitOk(directory, ["merge-base", "--is-ancestor", head, tip], env))
+			return switchTo([recorded]);
+		throw refuse(
+			`its commits (${head.slice(0, 8)}) are not on that branch; switching would hide them. Keep them with \`git branch rescue\` first.`,
+		);
+	}
+	return switchTo(tip ? [recorded] : ["-c", recorded]);
+}
+
+/**
+ * What git says the chat's branch is now, compared with the one on record.
+ * A branch the agent or the person moved the chat to is followed (recorded,
+ * and said to the agent once); one that breaks the chat's push rules (the
+ * default branch, a detached HEAD, another chat's branch) is put back or
+ * refused. Run at a turn's start and before a commit or push.
+ */
+export async function settleChatBranch(
+	directory: string,
+	repository: string,
+	chatId: string,
+	recorded: string,
+	chatBranch: ChatBranchRecord | undefined,
+	env?: NodeJS.ProcessEnv,
+	/** "end": before a commit or push, where the agent is told at the next turn's start. */
+	at: "start" | "end" = "start",
+): Promise<{ branch: string; note?: string }> {
+	const actual = await worktreeBranchState(directory, env);
+	const [protectedBranches, branches] = await Promise.all([
+		protectedBranchNames(repository, env),
+		localBranchNames(repository, env),
+	]);
+	const judgement = judgeChatBranch({
+		recorded,
+		actual,
+		protectedBranches,
+		heldByOthers: branches.filter(
+			(name) => name.startsWith("ytimesy/local-") && name !== recorded,
+		),
+		windows: process.platform === "win32",
+	});
+	if (judgement.kind === "same") return { branch: recorded };
+	if (judgement.kind === "follow") {
+		const note = branchChangedNote({
+			kind: "followed",
+			from: judgement.from,
+			to: judgement.to,
+		});
+		chatBranch?.record(chatId, judgement.to, at === "end" ? note : undefined);
+		return { branch: judgement.to, note };
+	}
+	await restoreChatBranch(
+		directory,
+		recorded,
+		judgement.actual,
+		judgement.reason,
+		env,
+	);
+	return {
+		branch: recorded,
+		note: branchChangedNote({
+			kind: "restored",
+			to: recorded,
+			reason: judgement.reason,
+		}),
+	};
+}
+
 /** Where a chat's worktree and branch are, whether or not they exist yet. */
 export function chatWorktreePlace(repository: string, sessionId: string) {
 	const short = sessionId.slice(0, 8);
@@ -328,6 +554,7 @@ export async function ensureChatWorktree(
 	sessionId: string,
 	env?: NodeJS.ProcessEnv,
 	setup?: GitSetupOptions,
+	chatBranch?: ChatBranchRecord,
 ): Promise<ChatWorktree> {
 	if (!fs.existsSync(folder))
 		throw new LocalFolderRefused(
@@ -359,33 +586,91 @@ export async function ensureChatWorktree(
 			`Pick the top folder of the repository: ${repository}`,
 		);
 	const place = chatWorktreePlace(repository, sessionId);
-	if (fs.existsSync(path.join(place.directory, ".git")))
-		return {
-			repository,
-			...place,
-			...(gitSetupNotice ? { gitSetupNotice } : {}),
-		};
-	const branchExists = await git(
+	const recorded = chatBranch?.recorded(sessionId) ?? null;
+	const said = (extra: { branch: string; note?: string }) => ({
 		repository,
-		["rev-parse", "--verify", "--quiet", `refs/heads/${place.branch}`],
-		env,
-	).then(
-		() => true,
-		() => false,
-	);
-	try {
-		await git(
+		directory: place.directory,
+		branch: extra.branch,
+		...(extra.note ? { branchNote: extra.note } : {}),
+		...(gitSetupNotice ? { gitSetupNotice } : {}),
+	});
+	if (fs.existsSync(path.join(place.directory, ".git"))) {
+		// Its HEAD is compared with the record; a worktree from before the record
+		// existed is where the record starts (what it is on is the chat's branch).
+		const actual = await worktreeBranchState(place.directory, env);
+		const start =
+			recorded ??
+			(actual.kind === "branch" &&
+			!whyUnusableChatBranch(actual.name, {
+				protectedBranches: await protectedBranchNames(repository, env),
+			})
+				? actual.name
+				: place.branch);
+		if (!recorded) chatBranch?.record(sessionId, start);
+		return said(
+			await settleChatBranch(
+				place.directory,
+				repository,
+				sessionId,
+				start,
+				chatBranch,
+				env,
+			),
+		);
+	}
+	// No worktree yet (a first turn, or it was removed): the branch is the
+	// recorded one, or decided now, before anything runs, and recorded first.
+	let branch = recorded;
+	let note: string | undefined;
+	const decide = async () => {
+		const existing = await localBranchNames(repository, env);
+		const name = chatBranch
+			? chooseChatBranch(sessionId, existing)
+			: place.branch;
+		if (!name)
+			throw new LocalFolderRefused(
+				"Branches named ytimesy/... collide with this repository's own branches, so this chat cannot get a branch of its own. Rename or delete the branch called ytimesy.",
+			);
+		if (name !== place.branch)
+			note = branchChangedNote({ kind: "created", to: name });
+		return name;
+	};
+	for (let attempt = 0; ; attempt++) {
+		branch ??= await decide();
+		chatBranch?.record(sessionId, branch);
+		const exists = await gitOk(
 			repository,
-			branchExists
-				? ["worktree", "add", place.directory, place.branch]
-				: ["worktree", "add", "-b", place.branch, place.directory, "HEAD"],
+			["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
 			env,
 		);
-	} catch (error) {
-		const detail = (error as { stderr?: string }).stderr?.trim();
-		throw new LocalFolderRefused(
-			`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}. A repository needs at least one commit.`,
-		);
+		if (recorded && !exists)
+			note = branchChangedNote({ kind: "recreated", to: branch });
+		try {
+			await git(
+				repository,
+				exists
+					? ["worktree", "add", place.directory, branch]
+					: ["worktree", "add", "-b", branch, place.directory, "HEAD"],
+				env,
+			);
+			break;
+		} catch (error) {
+			const detail = (error as { stderr?: string }).stderr?.trim();
+			// Another chat took the name between the listing and the add: decide again.
+			if (
+				!recorded &&
+				attempt < 3 &&
+				/already exists|cannot lock ref|already (checked out|used by worktree)/i.test(
+					detail ?? "",
+				)
+			) {
+				branch = null;
+				continue;
+			}
+			throw new LocalFolderRefused(
+				`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}. A repository needs at least one commit.`,
+			);
+		}
 	}
 	// A chat continued from a coding agent's session starts from the work the
 	// session left uncommitted (the folder is only read).
@@ -396,11 +681,7 @@ export async function ensureChatWorktree(
 		if (notice)
 			gitSetupNotice = gitSetupNotice ? `${gitSetupNotice} ${notice}` : notice;
 	}
-	return {
-		repository,
-		...place,
-		...(gitSetupNotice ? { gitSetupNotice } : {}),
-	};
+	return said({ branch, ...(note ? { note } : {}) });
 }
 
 /**
@@ -459,16 +740,66 @@ async function attributedCommit(
 	);
 }
 
+/** The repository a chat's worktree belongs to (its top folder). */
+async function repositoryOfWorktree(
+	directory: string,
+	env?: NodeJS.ProcessEnv,
+) {
+	const common = path.resolve(
+		directory,
+		await git(directory, ["rev-parse", "--git-common-dir"], env),
+	);
+	return path.dirname(common);
+}
+
+/** Before a commit or push: the worktree is on the chat's recorded branch, or it is followed or put back. */
+async function settleWorkspaceBranch(
+	workspace: {
+		readonly cwd: string;
+		readonly branch?: string;
+		readonly chatId?: string;
+	},
+	chatBranch: ChatBranchRecord | undefined,
+	env?: NodeJS.ProcessEnv,
+) {
+	if (!workspace.chatId) return undefined;
+	const recorded =
+		chatBranch?.recorded(workspace.chatId) ?? workspace.branch ?? null;
+	if (!recorded) return undefined;
+	return settleChatBranch(
+		workspace.cwd,
+		await repositoryOfWorktree(workspace.cwd, env),
+		workspace.chatId,
+		recorded,
+		chatBranch,
+		env,
+		"end",
+	);
+}
+
 /** Commits what the turn left in the worktree on the chat's branch (not pushed). */
 export function localTurnCommit(
 	env?: NodeJS.ProcessEnv,
 	author?: LocalCommitAuthor,
+	chatBranch?: ChatBranchRecord,
 ): LocalCommit {
 	return async (workspace, message) => {
 		const cwd = workspace.cwd;
 		// Set up git in this turn: said once, before what the turn committed.
 		const setup = (workspace as { gitSetupNotice?: string }).gitSetupNotice;
 		const said = (notice: string) => (setup ? `${setup} ${notice}` : notice);
+		// The commit lands on the chat's recorded branch, or says why it cannot.
+		const settled = await settleWorkspaceBranch(
+			workspace as { cwd: string; branch?: string; chatId?: string },
+			chatBranch,
+			env,
+		).catch((error: unknown) => error as Error);
+		if (settled instanceof Error)
+			return {
+				notice: said(
+					`The changes were not committed: ${settled.message} They are in ${cwd}.`,
+				),
+			};
 		await git(cwd, ["add", "-A"], env);
 		const changed = await git(cwd, ["diff", "--cached", "--quiet"], env).then(
 			() => false,
@@ -728,6 +1059,8 @@ export function deviceApiTurnWorkspace(input: {
 	readonly folderAccess?: (folder: string) => Promise<FolderAccess>;
 	/** Whether the chat began as a coding agent's session (its first worktree carries the folder's uncommitted work). */
 	readonly carryUncommitted?: (chatId: string) => boolean;
+	/** Where this computer remembers each chat's branch (the local store); absent: the worktree is the record. */
+	readonly chatBranch?: ChatBranchRecord;
 }): typeof deferredApiTurnWorkspace {
 	return (machines: WorkspaceMachines, owner, signal) => {
 		let prepared: Promise<AgentToolWorkspace> | undefined;
@@ -748,7 +1081,12 @@ export function deviceApiTurnWorkspace(input: {
 				input.allowDefaultPush?.(folder) ? "1" : "0",
 			);
 			const directory = await helperCheckout(folder, owner, input.env);
-			let worktree: { directory: string };
+			let worktree: {
+				directory: string;
+				branch?: string;
+				branchNote?: string;
+				gitSetupNotice?: string;
+			};
 			if (directory) worktree = { directory };
 			else if (placement.adoptBranch) {
 				// A chat that came from the cloud: its branch is fetched first.
@@ -759,23 +1097,41 @@ export function deviceApiTurnWorkspace(input: {
 					{
 						repository:
 							(await folderRepository(folder, input.env)) ?? undefined,
+						...(input.chatBranch ? { chatBranch: input.chatBranch } : {}),
 					},
 					input.env,
 				);
 				await input.session.port("deviceAdopted", {});
 			} else
-				worktree = await ensureChatWorktree(folder, owner.id, input.env, {
-					allowed: input.allowed,
-					confirmed: await lastMessageConfirmsGitSetup(input.session),
-					commitAuthor: portCommitAuthor(input.session),
-					...(input.carryUncommitted?.(owner.id)
-						? { carryUncommitted: true }
-						: {}),
-				});
+				worktree = await ensureChatWorktree(
+					folder,
+					owner.id,
+					input.env,
+					{
+						allowed: input.allowed,
+						confirmed: await lastMessageConfirmsGitSetup(input.session),
+						commitAuthor: portCommitAuthor(input.session),
+						...(input.carryUncommitted?.(owner.id)
+							? { carryUncommitted: true }
+							: {}),
+					},
+					input.chatBranch,
+				);
+			// What a commit that ended an earlier turn found (the chat moved to
+			// another branch there): said to the agent now, once.
+			const pending = input.chatBranch?.takeNote?.(owner.id) ?? null;
+			const branchNote = [pending, worktree.branchNote]
+				.filter((line): line is string => Boolean(line))
+				.filter((line, index, all) => all.indexOf(line) === index)
+				.join(" ");
 			return {
 				machines,
 				vm: localWorkspaceId(worktree.directory),
 				cwd: worktree.directory,
+				...(worktree.branch
+					? { branch: worktree.branch, chatId: owner.id }
+					: {}),
+				...(branchNote ? { branchNote } : {}),
 				...("gitSetupNotice" in worktree && worktree.gitSetupNotice
 					? { gitSetupNotice: worktree.gitSetupNotice }
 					: {}),
@@ -800,23 +1156,56 @@ export async function pushChatBranch(
 	folder: string,
 	sessionId: string,
 	env?: NodeJS.ProcessEnv,
+	chatBranch?: ChatBranchRecord,
 ) {
 	const repository = path.resolve(
 		await git(folder, ["rev-parse", "--show-toplevel"], env),
 	);
 	const place = chatWorktreePlace(repository, sessionId);
+	// The branch on record is the chat's, and the one pushed: the worktree is
+	// compared with it first (followed, put back, or refused with the reason).
+	const recorded = chatBranch?.recorded(sessionId) ?? place.branch;
+	const settled = fs.existsSync(path.join(place.directory, ".git"))
+		? await settleChatBranch(
+				place.directory,
+				repository,
+				sessionId,
+				recorded,
+				chatBranch,
+				env,
+				"end",
+			)
+		: { branch: recorded };
 	// What the chat changed since its last turn's commit goes too: moving to
 	// the cloud must not leave work behind on this computer.
-	await localTurnCommit(env)(
-		{ cwd: place.directory } as never,
+	await localTurnCommit(
+		env,
+		undefined,
+		chatBranch,
+	)(
+		{
+			cwd: place.directory,
+			chatId: sessionId,
+			branch: settled.branch,
+		} as never,
 		"Work from this computer before moving to the cloud",
 	).catch(() => undefined);
-	await git(
-		repository,
-		["push", "--quiet", "origin", `${place.branch}:${place.branch}`],
-		env,
-	);
-	return place.branch;
+	try {
+		await git(
+			repository,
+			["push", "--quiet", "origin", `${settled.branch}:${settled.branch}`],
+			env,
+		);
+	} catch (error) {
+		const detail = (error as { stderr?: string }).stderr ?? "";
+		// The name is the chat's: it is neither forced nor renamed.
+		if (/rejected|non-fast-forward|fetch first|stale info/i.test(detail))
+			throw new Error(
+				`origin already has ${settled.branch} with different history, so it was not pushed (nothing was forced or renamed). Merge or rebase it into this chat's worktree, or delete that remote branch, then move again.`,
+			);
+		throw error;
+	}
+	return settled.branch;
 }
 
 /**
@@ -971,7 +1360,10 @@ export async function adoptCloudBranch(
 	folder: string,
 	sessionId: string,
 	branch: string,
-	options: { readonly repository?: string },
+	options: {
+		readonly repository?: string;
+		readonly chatBranch?: ChatBranchRecord;
+	},
 	env?: NodeJS.ProcessEnv,
 ): Promise<ChatWorktree> {
 	if (!fs.existsSync(folder))
@@ -1009,50 +1401,94 @@ export async function adoptCloudBranch(
 	}
 	const tip = await git(repository, ["rev-parse", "FETCH_HEAD^{commit}"], env);
 	const place = chatWorktreePlace(repository, sessionId);
+	const chatBranch = options.chatBranch;
+	const hasWorktree = fs.existsSync(path.join(place.directory, ".git"));
+	const recorded = chatBranch?.recorded(sessionId) ?? null;
+	// The cloud's branch name is the chat's branch here too (one name on both
+	// sides, so moving back pushes the same branch). Only a branch this chat
+	// cannot work on (the default branch, one checked out in another folder, a
+	// name git or Windows would refuse) gets its usual local name instead.
+	let target: string;
+	let note: string | undefined;
+	if (hasWorktree) {
+		const actual = await worktreeBranchState(place.directory, env);
+		target =
+			recorded ?? (actual.kind === "branch" ? actual.name : place.branch);
+	} else if (recorded) {
+		target = recorded;
+	} else {
+		const [protectedBranches, existing] = await Promise.all([
+			protectedBranchNames(repository, env),
+			localBranchNames(repository, env),
+		]);
+		const elsewhere = await branchesCheckedOut(repository, env);
+		const usable =
+			!whyUnusableChatBranch(branch, {
+				protectedBranches,
+				windows: process.platform === "win32",
+			}) && !elsewhere.has(branch);
+		const own = usable
+			? branch
+			: (chooseChatBranch(sessionId, existing) ?? place.branch);
+		target = own;
+		if (!usable) note = branchChangedNote({ kind: "created", to: own });
+	}
+	chatBranch?.record(sessionId, target);
+	const settled = (landed: { branch: string; note?: string }) => ({
+		repository,
+		directory: place.directory,
+		branch: landed.branch,
+		...((landed.note ?? note) ? { branchNote: landed.note ?? note } : {}),
+	});
 	const ancestor = (older: string, newer: string, cwd: string) =>
 		git(cwd, ["merge-base", "--is-ancestor", older, newer], env).then(
 			() => true,
 			() => false,
 		);
 	const both = new LocalFolderRefused(
-		`This chat's work on this computer and in the cloud both changed. Move it by hand: merge ${branch} into ${place.branch}.`,
+		`This chat's work on this computer and in the cloud both changed. Move it by hand: merge ${branch} into ${target}.`,
 	);
-	if (fs.existsSync(path.join(place.directory, ".git"))) {
+	if (hasWorktree) {
 		const head = await git(place.directory, ["rev-parse", "HEAD"], env);
-		if (head === tip || (await ancestor(tip, head, place.directory)))
-			return { repository, ...place };
-		if (!(await ancestor(head, tip, place.directory))) throw both;
-		try {
-			await git(place.directory, ["merge", "--ff-only", "--quiet", tip], env);
-		} catch {
-			throw new LocalFolderRefused(
-				"This chat's worktree has uncommitted changes the cloud's work would overwrite. Commit or discard them first.",
-			);
+		if (!(head === tip || (await ancestor(tip, head, place.directory)))) {
+			if (!(await ancestor(head, tip, place.directory))) throw both;
+			try {
+				await git(place.directory, ["merge", "--ff-only", "--quiet", tip], env);
+			} catch {
+				throw new LocalFolderRefused(
+					"This chat's worktree has uncommitted changes the cloud's work would overwrite. Commit or discard them first.",
+				);
+			}
 		}
-		return { repository, ...place };
+		return settled(
+			await settleChatBranch(
+				place.directory,
+				repository,
+				sessionId,
+				target,
+				chatBranch,
+				env,
+			),
+		);
 	}
 	const local = await git(
 		repository,
-		["rev-parse", "--verify", "--quiet", `refs/heads/${place.branch}`],
+		["rev-parse", "--verify", "--quiet", `refs/heads/${target}`],
 		env,
 	).catch(() => "");
 	try {
 		if (!local) {
 			await git(
 				repository,
-				["worktree", "add", "-b", place.branch, place.directory, tip],
+				["worktree", "add", "-b", target, place.directory, tip],
 				env,
 			);
 		} else {
 			if (!(await ancestor(tip, local, repository))) {
 				if (!(await ancestor(local, tip, repository))) throw both;
-				await git(repository, ["branch", "-f", place.branch, tip], env);
+				await git(repository, ["branch", "-f", target, tip], env);
 			}
-			await git(
-				repository,
-				["worktree", "add", place.directory, place.branch],
-				env,
-			);
+			await git(repository, ["worktree", "add", place.directory, target], env);
 		}
 	} catch (error) {
 		if (error === both) throw error;
@@ -1061,5 +1497,5 @@ export async function adoptCloudBranch(
 			`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}.`,
 		);
 	}
-	return { repository, ...place };
+	return settled({ branch: target });
 }

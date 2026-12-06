@@ -22,6 +22,7 @@ import {
 } from "./device-claude-y-squared";
 import {
 	assertFolderAccess,
+	type ChatBranchRecord,
 	ensureChatWorktree,
 	FolderAccessBlocked,
 	lastMessageConfirmsGitSetup,
@@ -54,6 +55,8 @@ export type ClaudeCodeOnComputer = {
 	readonly allowed: (folder: string) => boolean;
 	/** Folders where the user turned the default-branch push guard off (the app's own choice). */
 	readonly allowDefaultPush?: (folder: string) => boolean;
+	/** Where this computer remembers each chat's branch (the local store). */
+	readonly chatBranch?: ChatBranchRecord;
 	readonly env?: NodeJS.ProcessEnv;
 	/** The CLI (default: `claude` on PATH, or YTIMESY_CLAUDE_BIN). */
 	readonly bin?: string;
@@ -294,13 +297,19 @@ export async function runClaudeCodeOnComputer(
 			if (error instanceof FolderAccessBlocked) return fail(error.message);
 			throw error;
 		}
-		worktree = await ensureChatWorktree(folder, turn.session_id, baseEnv, {
-			allowed: options.allowed,
-			confirmed: await lastMessageConfirmsGitSetup({
-				history: async () => ({ messages }),
-			}),
-			commitAuthor: portCommitAuthor(session),
-		});
+		worktree = await ensureChatWorktree(
+			folder,
+			turn.session_id,
+			baseEnv,
+			{
+				allowed: options.allowed,
+				confirmed: await lastMessageConfirmsGitSetup({
+					history: async () => ({ messages }),
+				}),
+				commitAuthor: portCommitAuthor(session),
+			},
+			options.chatBranch,
+		);
 		workingDirectory = worktree.directory;
 		const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
 		// The agent's pushes to the default branch wait for the user's approval.
@@ -476,11 +485,17 @@ export async function runClaudeCodeOnComputer(
 	// turn. Y² has no worktree: it changes nothing.
 	const tree = worktree;
 	const committed = tree
-		? await localTurnCommit(baseEnv, portCommitAuthor(session))(
+		? await localTurnCommit(
+				baseEnv,
+				portCommitAuthor(session),
+				options.chatBranch,
+			)(
 				{
 					machines: localWorkspaceMachines({ env: baseEnv }),
 					vm: localWorkspaceId(tree.directory),
 					cwd: tree.directory,
+					branch: tree.branch,
+					chatId: turn.session_id,
 					...(tree.gitSetupNotice
 						? { gitSetupNotice: tree.gitSetupNotice }
 						: {}),

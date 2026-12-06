@@ -19,12 +19,14 @@ import {
 } from "../../domain/move-to-cloud";
 import type { MoveToCloudPorts } from "../services/move-to-cloud-tool";
 import {
+	type ChatBranchRecord,
 	chatWorktreePlace,
 	folderRepository,
 	git,
 	localTurnCommit,
 	portCommitAuthor,
 	remoteForRepository,
+	settleChatBranch,
 } from "./device-workspace";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 
@@ -131,6 +133,8 @@ export function deviceMoveToCloud(input: {
 	readonly session: MoveSession;
 	readonly history?: MoveHistorySource;
 	readonly env?: NodeJS.ProcessEnv;
+	/** Where this computer remembers each chat's branch (the move pushes that one). */
+	readonly chatBranch?: ChatBranchRecord;
 	/**
 	 * The native confirmation on this computer (the desktop app's main process;
 	 * the person alone can click it). Absent: nothing can be moved from here.
@@ -167,7 +171,20 @@ export function deviceMoveToCloud(input: {
 		const place = chatWorktreePlace(top, sessionId);
 		if (!fs.existsSync(path.join(place.directory, ".git")))
 			throw new MoveRefused("This chat has no work on this computer yet.");
-		return { top, ...place };
+		// The branch on record is the chat's: the worktree is compared with it
+		// (followed, put back, or refused) before anything is planned or pushed.
+		const settled = await settleChatBranch(
+			place.directory,
+			top,
+			sessionId,
+			input.chatBranch?.recorded(sessionId) ?? place.branch,
+			input.chatBranch,
+			env,
+			"end",
+		).catch((error: Error) => {
+			throw new MoveRefused(error.message);
+		});
+		return { top, ...place, branch: settled.branch };
 	};
 
 	/** The chat's settled items (before the running turn's own), from the local store. */
@@ -324,8 +341,12 @@ export function deviceMoveToCloud(input: {
 			copyWithoutFollowing(from, to);
 			copied++;
 		}
-		await localTurnCommit(env, portCommitAuthor(session))(
-			{ cwd: directory } as never,
+		await localTurnCommit(
+			env,
+			portCommitAuthor(session),
+			input.chatBranch,
+		)(
+			{ cwd: directory, chatId: sessionId, branch } as never,
 			"Work from this computer before moving to the cloud",
 		).catch(() => undefined);
 

@@ -1,5 +1,5 @@
 import { COMPUTER_TURNED_OFF, COMPUTER_UNKNOWN } from "#/domain/auto-pair";
-import { localChatBranch } from "#/domain/local-route";
+import { movableChatBranch } from "#/domain/chat-branch";
 import { REMOTE_STARTS_REFUSAL } from "#/domain/remote-starts";
 import {
 	issueDeviceIdentity,
@@ -223,7 +223,7 @@ export async function moveChatToCloud(
 	const placement = await chatPlacement(userId, sessionId);
 	if (!placement) throw new Error("Session is not available.");
 	if (placement.place === "cloud") return { moved: false as const };
-	if (branch !== undefined && branch !== localChatBranch(sessionId))
+	if (branch !== undefined && !movableChatBranch(sessionId, branch))
 		throw new Error("That is not this chat's branch.");
 	if (!(await placeChatInCloud(userId, sessionId, branch)))
 		throw new Error("Stop the running turn before moving the chat.");

@@ -404,7 +404,8 @@ it("moves a cloud chat to this computer: fetches its branch and makes the worktr
 		{},
 		env,
 	);
-	expect(worktree.branch).toBe("ytimesy/local-abcdef12");
+	// The cloud's name is the chat's branch here too: no second name.
+	expect(worktree.branch).toBe("ytimesy/cloud-chat");
 	expect(
 		fs.readFileSync(path.join(worktree.directory, "cloud.txt"), "utf8"),
 	).toBe("from the cloud\n");
