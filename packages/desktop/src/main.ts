@@ -27,13 +27,14 @@ import {
 	Tray,
 	type WebContents,
 } from "electron";
-import { autoUpdater } from "electron-updater";
+import { type AppUpdater, autoUpdater } from "electron-updater";
 import type { DesktopEventName } from "../../../src/domain/analytics.ts";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts";
+import type { AppUpdateView } from "../../../src/domain/desktop-update.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import {
 	type BrowserController,
@@ -53,9 +54,11 @@ import { confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
+	devFakeUpdate,
 	devHideWindow,
 	devMockKeychain,
 	devSessionCookie,
+	suppressNativeDialogs,
 } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
 import {
@@ -151,6 +154,12 @@ const HIDDEN_START = startedHidden(
 let quitting = false;
 
 // ---- one app, many windows -------------------------------------------------
+
+// A hidden driven run never draws a native box on the owner's screen (dev-hooks.ts).
+suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
+	packaged: app.isPackaged,
+	env: process.env,
+});
 
 // Development only: no macOS Keychain prompts (dev-hooks.ts).
 if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
@@ -961,11 +970,8 @@ function validRequest(value: unknown): HandoffRequest {
 }
 
 /** The updater's state for the page (no message text; `off` when updates do not run). */
-function updateView() {
-	const state = updates?.state();
-	if (!state) return { kind: "off" } as const;
-	if (state.kind === "failed") return { kind: "failed" } as const;
-	return state;
+function updateView(): AppUpdateView {
+	return updates?.view() ?? { kind: "off" };
 }
 
 function registerBridge() {
@@ -996,7 +1002,20 @@ function registerBridge() {
 	});
 	ipcMain.on(CHANNELS.updateInstall, (event) => {
 		fromApp(event);
-		if (updates?.state().kind === "ready") updates.menuAction();
+		// Not while a local chat runs: the page asks first (installWhenIdle).
+		updates?.install();
+	});
+	ipcMain.on(CHANNELS.updateLater, (event) => {
+		fromApp(event);
+		updates?.remindLater();
+	});
+	ipcMain.on(CHANNELS.updateInstallWhenIdle, (event) => {
+		fromApp(event);
+		updates?.installWhenIdle();
+	});
+	ipcMain.on(CHANNELS.updateCancelWait, (event) => {
+		fromApp(event);
+		updates?.cancelWait();
 	});
 	ipcMain.on(CHANNELS.updateCheck, (event) => {
 		fromApp(event);
@@ -1486,7 +1505,13 @@ void app.whenReady().then(async () => {
 				(picked) => local?.allowsFolder(picked) ?? false,
 			),
 	});
+	// Development only: an update without a feed (dev-hooks.ts); null otherwise.
+	const fakeUpdate = devFakeUpdate({
+		packaged: app.isPackaged,
+		env: process.env,
+	});
 	if (
+		fakeUpdate ||
 		updatesEnabled({
 			packaged: app.isPackaged,
 			env: process.env,
@@ -1494,8 +1519,19 @@ void app.whenReady().then(async () => {
 		})
 	)
 		updates = startUpdates({
-			updater: autoUpdater,
+			updater: fakeUpdate
+				? (fakeUpdate.updater as unknown as AppUpdater)
+				: autoUpdater,
 			channel: preferences.updateChannel,
+			currentVersion: fakeUpdate?.currentVersion ?? APP_VERSION,
+			...(fakeUpdate
+				? { firstCheckDelayMs: fakeUpdate.firstCheckDelayMs }
+				: {}),
+			snooze: {
+				read: () => preferences.updateSnooze,
+				write: (value) => setPreferences({ updateSnooze: value }),
+			},
+			localBusy: () => fakeUpdate?.busy() || (local?.state().running ?? 0) > 0,
 			onState: () => {
 				refreshChrome();
 				for (const window of BrowserWindow.getAllWindows())
@@ -1508,6 +1544,7 @@ void app.whenReady().then(async () => {
 				? { feedUrl: updateFeedOverride() as string }
 				: {}),
 		});
+	fakeUpdate?.watchBusy(() => updates?.localChanged());
 	buildMenu();
 	createTray();
 	if (app.isPackaged) guardUpdateHealth();
@@ -1538,4 +1575,6 @@ let refreshTimer: NodeJS.Timeout | undefined;
 function scheduleRefresh() {
 	clearTimeout(refreshTimer);
 	refreshTimer = setTimeout(refreshChrome, 250);
+	// A waiting update installs once the last local chat has ended.
+	updates?.localChanged();
 }
