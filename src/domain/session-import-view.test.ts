@@ -153,6 +153,8 @@ import type { LocalChatListEntry } from "./local-chat-reads";
 import {
 	folderDisplayName,
 	importedChatGroups,
+	importedFolderProject,
+	importedSidebarChat,
 	withoutImported,
 } from "./session-import-view";
 
@@ -218,5 +220,26 @@ describe("imported chats in the sidebar", () => {
 				chat("b", "/w/x", 1, { imported: undefined }),
 			]).map((c) => c.id),
 		).toEqual(["b"]);
+	});
+});
+
+describe("imported chats as the sidebar's own rows", () => {
+	it("is a plain thread: its title, the session's own time, no turn state", () => {
+		const group = importedChatGroups(
+			[chat("a", "/w/x", 1_700_000_000_000)],
+			["/w/x"],
+		)[0] as ReturnType<typeof importedChatGroups>[number];
+		const row = group.chats[0] as (typeof group.chats)[number];
+		expect(importedSidebarChat(row)).toEqual({
+			id: "a",
+			title: "Chat a",
+			updatedAt: new Date(1_700_000_000_000).toISOString(),
+		});
+	});
+	it("the folder is the project: its name, a stable id per folder", () => {
+		const [group] = importedChatGroups([chat("a", "/w/widgets", 1)], []);
+		const project = importedFolderProject(group as NonNullable<typeof group>);
+		expect(project.name).toBe("widgets");
+		expect(project.id).toBe("imported:/w/widgets");
 	});
 });

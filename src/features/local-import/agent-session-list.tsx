@@ -10,6 +10,7 @@ import {
 import { LOCAL_AGENTS, type LocalAgent } from "#/domain/local-import-view";
 import { LocalAgentMark } from "./local-agent-mark";
 import "./agent-session-list.css";
+import "./import-primary.css";
 
 /**
  * The sessions of the coding agents on this computer, grouped by folder (the

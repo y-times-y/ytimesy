@@ -188,20 +188,6 @@
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
 }
-.sic-primary {
-	background: var(--foreground);
-	color: var(--background);
-	box-shadow:
-		0 0 0 1px color-mix(in oklab, var(--foreground) 14%, transparent),
-		0 1px 2px color-mix(in oklab, black 35%, transparent);
-}
-.sic-primary:hover {
-	background: color-mix(in oklab, var(--foreground) 88%, var(--background));
-}
-.sic-primary:active {
-	background: color-mix(in oklab, var(--foreground) 78%, var(--background));
-	transform: scale(0.98);
-}
 .sic-ghost {
 	background: transparent;
 	color: var(--muted-foreground);

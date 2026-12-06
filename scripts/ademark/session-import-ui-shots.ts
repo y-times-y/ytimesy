@@ -17,7 +17,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
@@ -41,6 +41,9 @@ const { values } = parseArgs({
 		bulk: { type: "boolean", default: false },
 		// The "Sessions detected" modal proof: states, keyboard, dark and light, narrow.
 		modal: { type: "boolean", default: false },
+		// The long imported chat proof: one session of N turns (user, assistant, tool call), opened and scrolled.
+		history: { type: "boolean", default: false },
+		turns: { type: "string", default: "120" },
 		claude: { type: "string", default: "31" },
 		codex: { type: "string", default: "119" },
 		port: { type: "string", default: "48980" },
@@ -61,11 +64,13 @@ const SIZES = (values.sizes ?? "").split(",").map((size) => {
 	const [width, height] = size.split("x").map(Number);
 	return { width: width as number, height: height as number };
 });
-const prefix = values.modal
-	? "modal"
-	: values.bulk
-		? "bulk"
-		: `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
+const prefix = values.history
+	? "history"
+	: values.modal
+		? "modal"
+		: values.bulk
+			? "bulk"
+			: `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
 
 async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
@@ -320,6 +325,22 @@ async function setTheme(c: Cdp, theme: "dark" | "light") {
 	);
 	await delay(250);
 }
+/** Every visible button and link whose background, text or border is blue-dominant. */
+const BLUE_AUDIT = `(() => {
+	const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+	const cx = cv.getContext('2d', { willReadFrequently: true });
+	const rgb = (value) => { cx.clearRect(0,0,1,1); cx.fillStyle = '#000'; cx.fillStyle = value; cx.fillRect(0,0,1,1); const d = cx.getImageData(0,0,1,1).data; return [d[0], d[1], d[2], d[3]]; };
+	const blue = ([r,g,b,a]) => a > 40 && b > r + 40 && b > g + 15;
+	const out = [];
+	for (const el of document.querySelectorAll('button, a, [role=button], [role=progressbar] span')) {
+		const box = el.getBoundingClientRect();
+		if (!box.width || !box.height) continue;
+		const cs = getComputedStyle(el);
+		for (const prop of ['backgroundColor', 'color', 'borderTopColor', 'outlineColor'])
+			if (blue(rgb(cs[prop]))) out.push((el.textContent || el.className).trim().slice(0, 30) + ' ' + prop + ' ' + cs[prop]);
+	}
+	return out;
+})()`;
 async function runModal(c: Cdp) {
 	const out: Record<string, unknown> = {};
 	const shown = await waitFor(
@@ -372,10 +393,13 @@ async function runModal(c: Cdp) {
 	}
 	out.focusLeaks = leaked;
 	await c.eval(`document.querySelector('[data-primary]').focus()`, false);
+	const blueFound: unknown[] = [];
 	for (const theme of ["dark", "light"] as const) {
 		await setTheme(c, theme);
+		blueFound.push(...(await c.eval<unknown[]>(BLUE_AUDIT, false)));
 		await snap(c, `01-found-${theme}`);
 	}
+	out.blueInModal = blueFound;
 	await setTheme(c, "dark");
 	// Choose sessions steps aside for the per-session dialog, and comes back.
 	await clickText(c, "button", "Choose sessions");
@@ -383,6 +407,9 @@ async function runModal(c: Cdp) {
 		c,
 		`document.querySelector('.agent-sessions-row')`,
 	);
+	await delay(400);
+	out.blueInChooseDialog = await c.eval(BLUE_AUDIT, false);
+	await snap(c, "01b-choose-dialog-dark");
 	out.modalHiddenWhileChoosing = !(await c.eval<boolean>(
 		`Boolean(document.querySelector('.sic'))`,
 		false,
@@ -437,10 +464,208 @@ async function runModal(c: Cdp) {
 		`document.querySelector('.sic-panel')?.innerText`,
 		false,
 	);
+	const blueSettings: unknown[] = [];
 	for (const theme of ["dark", "light"] as const) {
 		await setTheme(c, theme);
+		blueSettings.push(...(await c.eval<unknown[]>(BLUE_AUDIT, false)));
 		await snap(c, `03-settings-${theme}`);
 	}
+	out.blueInSettings = blueSettings;
+	await setTheme(c, "dark");
+	// The setup checklist row (GitHub step) once the import step is passed.
+	await c.send("Page.navigate", { url: `${stack.origin}/` });
+	await waitFor(c, COMPOSER, 60_000);
+	await delay(1500);
+	out.blueInHome = await c.eval(BLUE_AUDIT, false);
+	// The sidebar: imported chats as the sidebar's own thread rows under folder rows.
+	await c.eval(
+		`(() => { const b = [...document.querySelectorAll('button')].find(e => /sidebar/i.test(e.getAttribute('aria-label') ?? '')); b?.click(); })()`,
+		false,
+	);
+	out.sidebarSection = await waitFor(
+		c,
+		`document.querySelector('[data-section=imported]')`,
+		20_000,
+	);
+	await delay(800);
+	out.sidebarBespoke = await c.eval(
+		`document.querySelectorAll('.imported-sessions, .imported-row, .imported-group-head').length`,
+		false,
+	);
+	out.sidebarGroups = await c.eval(
+		`[...document.querySelectorAll('[data-section=imported] .sidebar-imported-group')].map(g => g.querySelector('.sidebar-chat-title').textContent + ' ' + g.querySelector('.sidebar-chat-age').textContent + ' open=' + g.dataset.open)`,
+		false,
+	);
+	out.sidebarRowClasses = await c.eval(
+		`(() => { const r = document.querySelector('[data-section=imported] .sidebar-threads .sidebar-chat-row'); return r ? { cls: r.className, variant: r.dataset.variant, parts: [...r.querySelectorAll('.sidebar-chat-lead, .sidebar-chat-title, .sidebar-chat-meta, .sidebar-chat-age')].map(e => e.className) } : null; })()`,
+		false,
+	);
+	out.recentsHaveImported = await c.eval(
+		`[...document.querySelectorAll('[data-section=threads] .sidebar-chat-row')].some(r => r.querySelector('[data-meta=imported]'))`,
+		false,
+	);
+	await snap(c, "04-sidebar-collapsed");
+	// Open the first collapsed folder, hover a thread row, then select one.
+	await c.eval(
+		`document.querySelector('[data-section=imported] .sidebar-imported-group[data-open=false] button')?.click()`,
+		false,
+	);
+	await delay(500);
+	await snap(c, "05-sidebar-expanded");
+	const box = await c.eval<{ x: number; y: number } | null>(
+		`(() => { const r = document.querySelector('[data-section=imported] .sidebar-threads .sidebar-chat-row')?.getBoundingClientRect(); return r ? { x: r.x + 80, y: r.y + r.height / 2 } : null; })()`,
+		false,
+	);
+	if (box) {
+		await c.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: box.x,
+			y: box.y,
+		});
+		await delay(400);
+		await snap(c, "06-sidebar-hover");
+		await c.eval(
+			`document.querySelector('[data-section=imported] .sidebar-threads .sidebar-chat-row .sidebar-chat')?.click()`,
+			false,
+		);
+		await delay(3500);
+		out.selectedRow = await c.eval(
+			`document.querySelector('[data-section=imported] .sidebar-chat-row[data-selected=true]')?.querySelector('.sidebar-chat-title')?.textContent`,
+			false,
+		);
+		await c.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: 700,
+			y: 500,
+		});
+		await snap(c, "07-sidebar-selected");
+	}
+	return out;
+}
+
+// ---- the long imported chat proof
+async function runHistory(c: Cdp) {
+	const out: Record<string, unknown> = {};
+	const turns = Number(values.turns);
+	await waitFor(c, `window.ytimesyDesktop?.chats`, 30_000);
+	await c.eval(`window.ytimesyDesktop.local.agentSessions.importStart()`);
+	for (let i = 0; i < 900; i++) {
+		const st = await c.eval<{
+			phase: string;
+			imported: number;
+			pending: number;
+		}>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
+		if (st.phase === "idle" && st.imported > 0 && st.pending === 0) break;
+		await delay(500);
+	}
+	const list = await c.eval<{
+		chats: { id: string; title: string | null; imported?: unknown }[];
+	}>("window.ytimesyDesktop.chats.list()");
+	const long = list.chats.find((chat) =>
+		chat.title?.includes("HISTORY-USER-1 "),
+	);
+	out.importedChats = list.chats.filter((chat) => chat.imported).length;
+	out.longChatFound = Boolean(long);
+	if (!long) return out;
+	// The store: every message is there (the page read, all the way back).
+	out.storeRead = await c.eval(
+		`(async () => { const id = ${JSON.stringify(long.id)}; let page = await window.ytimesyDesktop.chats.page({ chatId: id }); const ids = new Set(); let rounds = 0; let all = []; for (;;) { rounds++; all = [...(page.items ?? []), ...all]; if (!page.hasOlderItems) break; const first = page.items?.[0]; if (!first || rounds > 400) break; page = await window.ytimesyDesktop.chats.page({ chatId: id, beforeId: first.id }); } const users = all.filter(it => it.kind === 'userMessage' && it.text.startsWith('HISTORY-USER-')); for (const it of all) ids.add(it.id); return { rounds, items: all.length, uniqueItems: ids.size, users: users.length, firstUser: users[0]?.text, lastUser: users.at(-1)?.text, header: all.find(it => it.kind === 'notice')?.message, notices: all.filter(it => it.kind === 'notice').map(it => it.message) }; })()`,
+	);
+	out.firstPageShape = await c.eval(
+		`window.ytimesyDesktop.chats.page({ chatId: ${JSON.stringify(long.id)} }).then(p => ({ keys: Object.keys(p), items: p.items?.length, hasOlder: p.hasOlderItems }))`,
+	);
+	// Open it in the app: the sidebar row, by its title.
+	await c.eval(
+		`(() => { const b = [...document.querySelectorAll('button')].find(e => /sidebar/i.test(e.getAttribute('aria-label') ?? '')); b?.click(); })()`,
+		false,
+	);
+	await waitFor(c, `document.querySelector('[data-section=imported]')`, 20_000);
+	out.sidebarFolders = await c.eval(
+		`[...document.querySelectorAll('[data-section=imported] .sidebar-imported-group')].map(g => g.querySelector('.sidebar-chat-title').textContent + ' ' + g.querySelector('.sidebar-chat-age').textContent)`,
+		false,
+	);
+	// Sidebar scroll: with every folder open, the list scrolls and its last row ends above the account button.
+	await c.eval(
+		`document.querySelectorAll('[data-section=imported] .sidebar-imported-group[data-open=false] > ul button').forEach(b => b.click())`,
+		false,
+	);
+	await delay(600);
+	out.sidebarScroll = await c.eval(
+		`(() => { let el = document.querySelector('[data-section=imported]'); while (el && el.scrollHeight <= el.clientHeight + 1) el = el.parentElement; if (!el) return { scrollable: false }; el.scrollTop = el.scrollHeight; const rows = [...document.querySelectorAll('[data-section=imported] .sidebar-chat-row')]; const last = rows.at(-1).getBoundingClientRect(); const account = [...document.querySelectorAll('button')].find(b => /Settings/.test(b.textContent || '') && b.getBoundingClientRect().top > 600)?.getBoundingClientRect(); return { scrollable: true, clientHeight: el.clientHeight, scrollHeight: el.scrollHeight, rows: rows.length, lastRowBottom: Math.round(last.bottom), accountTop: account ? Math.round(account.top) : null }; })()`,
+		false,
+	);
+	await delay(400);
+	await snap(c, "01-sidebar-bottom");
+	await c.eval(
+		`(() => { const aside = document.querySelector('[data-section=imported]'); let el = aside; while (el && el.scrollHeight <= el.clientHeight + 1) el = el.parentElement; if (el) el.scrollTop = 0; })()`,
+		false,
+	);
+	await c.eval(
+		`(() => { const g = document.querySelector('[data-section=imported] .sidebar-imported-group[data-open=false] button'); const first = [...document.querySelectorAll('[data-section=imported] .sidebar-imported-group button')].find(b => b.querySelector('.sidebar-chat-title')?.textContent === ${JSON.stringify(basename(folderPaths[0] as string))}); first?.getAttribute('aria-expanded') === 'false' && first.click(); })()`,
+		false,
+	);
+	await delay(600);
+	await clickText(c, ".sidebar-chat", "HISTORY-USER-1 ");
+	out.opened = await waitFor(
+		c,
+		`document.body.innerText.includes('HISTORY-ASSISTANT-${turns}')`,
+		30_000,
+	);
+	await delay(1500);
+	// The transcript's scroller: the tallest scrolling element holding the messages.
+	const FIND = `(() => { const nodes = [...document.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e.clientWidth > 400 && /HISTORY-/.test(e.innerText)); const el = nodes.sort((a, b) => a.scrollHeight - b.scrollHeight)[0]; window.__tx = el; return Boolean(el); })()`;
+	out.scrollerFound = await c.eval(FIND, false);
+	const metrics = `(() => { const el = window.__tx; if (!el) return null; const text = el.innerText; const users = [...text.matchAll(/HISTORY-USER-(\\d+) /g)].map(m => Number(m[1])); return { scrollTop: Math.round(el.scrollTop), scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < 8, rendered: users.length, lowest: Math.min(...users), highest: Math.max(...users), hasFirst: users.includes(1), hasLast: users.includes(${turns}) }; })()`;
+	out.atOpen = await c.eval(metrics, false);
+	await snap(c, "02-opened-at-end");
+	// The first visible user message and where it sits (to see whether loading older items jumps).
+	const ANCHOR = `(() => { const el = window.__tx; const box = el.getBoundingClientRect(); for (const node of el.querySelectorAll('*')) { if (node.children.length) continue; const m = /^HISTORY-USER-(\\d+) /.exec(node.textContent || ''); if (!m) continue; const r = node.getBoundingClientRect(); if (r.top >= box.top + 20 && r.bottom <= box.bottom - 20) return { n: Number(m[1]), top: Math.round(r.top - box.top) }; } return null; })()`;
+	// Scroll up wheel by wheel (a screen at a time); older items load on demand.
+	const trail: unknown[] = [];
+	let worstJump = 0;
+	let steps = 0;
+	for (let i = 0; i < 400; i++) {
+		const before = await c.eval<{ n: number; top: number } | null>(
+			ANCHOR,
+			false,
+		);
+		if (i < 60)
+			await c.send("Input.dispatchMouseEvent", {
+				type: "mouseWheel",
+				x: 800,
+				y: 400,
+				deltaX: 0,
+				deltaY: -500,
+			});
+		// A very long chat: after a while jump to the top edge, as a scrollbar drag does.
+		else await c.eval(`window.__tx.scrollTop = 0`, false);
+		await delay(220);
+		const after = await c.eval<{ n: number; top: number } | null>(
+			ANCHOR,
+			false,
+		);
+		// The same message moved down by about the wheel step, unless the top was reached.
+		if (before && after && before.n === after.n)
+			worstJump = Math.max(worstJump, Math.abs(after.top - before.top - 500));
+		steps++;
+		const m = await c.eval<{
+			scrollTop: number;
+			scrollHeight: number;
+			lowest: number;
+		} | null>(metrics, false);
+		if (i % 15 === 0) trail.push(m);
+		if (m && m.lowest === 1 && m.scrollTop < 5) break;
+	}
+	out.scrollSteps = steps;
+	out.scrollTrail = trail;
+	out.worstAnchorJumpPx = worstJump;
+	await delay(800);
+	out.atTop = await c.eval(metrics, false);
+	out.topOfTranscript = await c.eval(
+		`window.__tx.innerText.slice(0, 260)`,
+		false,
+	);
+	await snap(c, "03-scrolled-to-top");
 	return out;
 }
 
@@ -513,6 +738,92 @@ function bulkCodex(count: number) {
 		setMtime(file, Date.now() - (i + 1) * 3 * 3_600_000);
 	}
 }
+/** One long Claude Code session: N turns of user message, assistant text and a tool call with its result. */
+function longClaude(turns: number) {
+	const cwd = folderPaths[0] as string;
+	const envelope = (extra: object) => ({
+		cwd,
+		sessionId: "long-1",
+		version: "2.1.296",
+		gitBranch: "main",
+		isSidechain: false,
+		userType: "external",
+		entrypoint: "cli",
+		...extra,
+	});
+	const at = (n: number) =>
+		new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString();
+	const records: object[] = [];
+	for (let i = 1; i <= turns; i++) {
+		const t = i * 10;
+		records.push(
+			envelope({
+				type: "user",
+				message: {
+					role: "user",
+					content: `HISTORY-USER-${i} please continue the work`,
+				},
+				origin: { kind: "human" },
+				promptSource: "typed",
+				timestamp: at(t),
+			}),
+			envelope({
+				type: "assistant",
+				message: {
+					id: `msg_a${i}`,
+					model: "claude-test-1",
+					role: "assistant",
+					content: [
+						{ type: "text", text: `HISTORY-ASSISTANT-${i} working on it.` },
+					],
+				},
+				timestamp: at(t + 1),
+			}),
+			envelope({
+				type: "assistant",
+				message: {
+					id: `msg_t${i}`,
+					model: "claude-test-1",
+					role: "assistant",
+					content: [
+						{
+							type: "tool_use",
+							id: `toolu_${i}`,
+							name: "Bash",
+							input: { command: `echo step ${i}` },
+						},
+					],
+				},
+				timestamp: at(t + 2),
+			}),
+			envelope({
+				type: "user",
+				message: {
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: `toolu_${i}`,
+							content: `step ${i}`,
+							is_error: false,
+						},
+					],
+				},
+				toolUseResult: {
+					stdout: `step ${i}`,
+					stderr: "",
+					interrupted: false,
+					isImage: false,
+				},
+				timestamp: at(t + 3),
+			}),
+		);
+	}
+	const file = claudeFile(fixture.home, cwd, "long-1");
+	writeJsonl(file, records);
+	setMtime(file, Date.now() + 60_000);
+}
+if (values.history) longClaude(Number(values.turns));
 bulkClaude(Number(values.claude));
 bulkCodex(Number(values.codex));
 if (values.fixture !== "all")
@@ -603,6 +914,19 @@ try {
 	}
 	await delay(2500);
 
+	if (values.history) {
+		const historyNotes = await runHistory(c);
+		Object.assign(notes, historyNotes);
+		writeFileSync(
+			join(out, "history-notes.json"),
+			JSON.stringify(notes, null, 2),
+		);
+		console.log(JSON.stringify(notes, null, 2));
+		c.close();
+		await app.quit();
+		fixture.cleanup();
+		process.exit(0);
+	}
 	if (values.modal) {
 		const modalNotes = await runModal(c);
 		Object.assign(notes, modalNotes);

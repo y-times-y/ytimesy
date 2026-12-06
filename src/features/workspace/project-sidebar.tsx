@@ -8,6 +8,7 @@ import {
 	Clock3,
 	Cloud,
 	Cpu,
+	Download,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestClosed,
@@ -765,6 +766,7 @@ export function ProjectSidebar({
 			project,
 			pastFold = false,
 			thread = false,
+			imported,
 		}: {
 			/** In Recent and Threads: the project the chat belongs to. */
 			project?: Project;
@@ -772,6 +774,12 @@ export function ProjectSidebar({
 			pastFold?: boolean;
 			/** A Threads row: flat, a second line of metadata, a waiting thread shows a dot. */
 			thread?: boolean;
+			/** A chat the bulk import made: the same row, marked "Imported", opened by its own handler. */
+			imported?: {
+				readonly from: string;
+				readonly needsFolder: boolean;
+				readonly onOpen: () => void;
+			};
 		} = {},
 	) {
 		const status = chatStatus(chat);
@@ -834,9 +842,13 @@ export function ProjectSidebar({
 					}}
 					onPointerDown={() => onChatIntent?.(chat.id)}
 					onClick={() =>
-						project && project.id !== selectedProjectId && onSelectChatInProject
-							? onSelectChatInProject(project.id, chat.id)
-							: onSelectChat?.(chat.id)
+						imported
+							? imported.onOpen()
+							: project &&
+									project.id !== selectedProjectId &&
+									onSelectChatInProject
+								? onSelectChatInProject(project.id, chat.id)
+								: onSelectChat?.(chat.id)
 					}
 				>
 					{thread ? (
@@ -859,8 +871,30 @@ export function ProjectSidebar({
 											{chat.threadNumber == null ? (
 												<span>{projectName}</span>
 											) : null}
-											<span className="thread-id" data-in="sidebar">
-												{threadLabel(projectName, chat)}
+											{imported ? null : (
+												<span className="thread-id" data-in="sidebar">
+													{threadLabel(projectName, chat)}
+												</span>
+											)}
+										</span>
+									) : null}
+									{imported ? (
+										<span
+											className="sidebar-chat-meta-icon"
+											data-meta="imported"
+											title={
+												imported.needsFolder
+													? `Imported from ${imported.from}. Add its folder to continue.`
+													: `Imported from ${imported.from}`
+											}
+										>
+											<Download
+												size={12}
+												strokeWidth={1.5}
+												aria-hidden="true"
+											/>
+											<span className="sr-only">
+												Imported from {imported.from}
 											</span>
 										</span>
 									) : null}
@@ -940,7 +974,7 @@ export function ProjectSidebar({
 							fill={pinned ? "currentColor" : "none"}
 						/>
 					</button>
-					{onDeleteChat ? (
+					{onDeleteChat && !imported ? (
 						<button
 							type="button"
 							className="sidebar-chat-archive"
@@ -983,7 +1017,7 @@ export function ProjectSidebar({
 				) : null}
 			</li>
 		);
-		if (thread && project) {
+		if (thread && project && !imported) {
 			return (
 				<ThreadHoverCard
 					key={chat.id}
@@ -1165,8 +1199,26 @@ export function ProjectSidebar({
 						<Suspense fallback={null}>
 							<ImportedSessionsSection
 								entries={importedEntries}
-								selectedChatId={selectedChatId}
-								onOpen={onOpenImported}
+								renderHeader={(progress) =>
+									sectionHeader(
+										"imported",
+										"Imported",
+										progress ? (
+											<span className="sidebar-status-count">{progress}</span>
+										) : undefined,
+									)
+								}
+								renderRow={({ chat, project, imported }) =>
+									chatRow(chat, {
+										project,
+										thread: true,
+										imported: {
+											from: imported.from,
+											needsFolder: imported.needsFolder,
+											onOpen: () => onOpenImported(imported.id),
+										},
+									})
+								}
 							/>
 						</Suspense>
 					) : null}

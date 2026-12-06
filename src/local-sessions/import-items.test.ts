@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TranscriptEvent } from "./full-transcript.ts";
 import {
 	buildImportedHistory,
+	IMPORT_MAX_EVENTS,
 	IMPORT_OUTPUT_CHARS,
 	mapEventsToItems,
 	modelHistory,
@@ -174,15 +176,44 @@ describe("redaction, trimming and size", () => {
 	});
 
 	it("keeps the newest events of a huge session and says so", () => {
-		const events = Array.from({ length: 6500 }, (_, index) => ({
-			type: "message" as const,
-			role: (index % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
-			text: `message ${index}`,
-		}));
+		const events = Array.from(
+			{ length: IMPORT_MAX_EVENTS + 500 },
+			(_, index) => ({
+				type: "message" as const,
+				role: (index % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+				text: `message ${index}`,
+			}),
+		);
 		const mapped = mapEventsToItems(events, { tool: "claude", cwd: "/x" });
 		expect(mapped.leftOutEvents).toBe(500);
-		expect(JSON.stringify(mapped.items.at(-1))).toContain("message 6499");
-		expect(mapped.items.length).toBe(6000);
+		expect(JSON.stringify(mapped.items.at(-1))).toContain(
+			`message ${IMPORT_MAX_EVENTS + 499}`,
+		);
+		expect(mapped.items.length).toBe(IMPORT_MAX_EVENTS);
+	});
+
+	it("keeps the first message of a tool-heavy session of a few hundred messages (thousands of events)", () => {
+		// 250 turns, each a user message, a reply and 40 tool calls with results: 20,500 events.
+		const events: TranscriptEvent[] = [];
+		for (let turn = 1; turn <= 250; turn++) {
+			events.push({ type: "message", role: "user", text: `ask ${turn}` });
+			for (let call = 0; call < 40; call++) {
+				events.push(
+					{
+						type: "tool_call",
+						callId: `t${turn}-${call}`,
+						name: "Bash",
+						input: "ls",
+					},
+					{ type: "tool_result", callId: `t${turn}-${call}`, output: "ok" },
+				);
+			}
+			events.push({ type: "message", role: "assistant", text: `done ${turn}` });
+		}
+		const mapped = mapEventsToItems(events, { tool: "claude", cwd: "/x" });
+		expect(mapped.leftOutEvents).toBe(0);
+		expect(mapped.messageCount).toBe(500);
+		expect(JSON.stringify(mapped.items[0])).toContain("ask 1");
 	});
 
 	it("trims the model's history to the budget, newest kept, with one line saying so", () => {

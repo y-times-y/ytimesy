@@ -909,8 +909,18 @@ button:enabled:active {
 .sidebar-settled[data-open="true"] .sidebar-settled-chevron {
 	transform: rotate(90deg);
 }
+/* An imported folder's project row folds the same way Settled does. */
+.sidebar-imported-chevron {
+	margin-left: 4px;
+	color: var(--list-text-muted);
+	transition: transform 160ms ease;
+}
+.sidebar-imported-group[data-open="true"] .sidebar-imported-chevron {
+	transform: rotate(90deg);
+}
 @media (prefers-reduced-motion: reduce) {
-	.sidebar-settled-chevron {
+	.sidebar-settled-chevron,
+	.sidebar-imported-chevron {
 		transition: none;
 	}
 }

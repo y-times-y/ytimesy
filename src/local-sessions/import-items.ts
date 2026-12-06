@@ -26,8 +26,14 @@ import type { AgentTool, SessionRef, Turn } from "./types.ts";
 export const IMPORT_OUTPUT_CHARS = 6000;
 export const IMPORT_INPUT_CHARS = 2000;
 export const IMPORT_PREVIEW_CHARS = 2400;
-/** Newest events imported from one session; older ones are left out with a note. */
-export const IMPORT_MAX_EVENTS = 6000;
+/**
+ * Newest events imported from one session; older ones are left out with a note.
+ * Events are every message, thought, tool call and tool result, so a session of a
+ * few hundred messages with heavy tool use is thousands of events: the bound is
+ * only a safety against a runaway file, far above any real session, and the
+ * person's first message must never be the thing it cuts.
+ */
+export const IMPORT_MAX_EVENTS = 40_000;
 /** Characters of history the model is given on the next turn. */
 export const IMPORT_MODEL_BUDGET_CHARS = 120_000;
 /** Characters of one tool result in the model's history. */

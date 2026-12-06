@@ -23,21 +23,37 @@ const render = (
 		<ImportedSessionsView
 			groups={importedChatGroups(entries, allowed)}
 			progress={progress}
-			onOpen={() => {}}
+			renderHeader={(p) => (
+				<div className="sidebar-section-header">
+					<h3 id="sidebar-section-imported">Imported{p ? ` ${p}` : ""}</h3>
+				</div>
+			)}
+			renderRow={({ chat: c, project }) => (
+				<li
+					key={c.id}
+					className="sidebar-chat-row"
+					data-variant="thread"
+					data-project={project.id}
+				>
+					{c.title}
+				</li>
+			)}
 		/>,
 	);
 
-it("groups under the folder's name with the original title and its source", () => {
+it("is the sidebar's own section and rows: no bespoke imported classes", () => {
 	const html = render([chat("a", "/w/widgets", 5)], ["/w/widgets"]);
-	expect(html).toContain("widgets");
-	expect(html).toContain("Chat a");
-	expect(html).toContain("Imported from Claude Code");
+	expect(html).toContain("sidebar-y-section");
+	expect(html).toContain("sidebar-chat-row");
+	expect(html).toContain("sidebar-threads");
+	expect(html).not.toMatch(/imported-(row|group-head|sessions)\b/);
 });
 
-it("a folder that is not added shows 'Add folder to continue'", () => {
-	expect(render([chat("a", "/w/x", 1)], [])).toContain(
-		"Add folder to continue",
-	);
+it("the folder is the project row, its sessions are thread rows under it", () => {
+	const html = render([chat("a", "/w/widgets", 5)], ["/w/widgets"]);
+	expect(html).toContain('<span class="sidebar-chat-title">widgets</span>');
+	expect(html).toContain('data-project="imported:/w/widgets"');
+	expect(html).toContain("Chat a");
 });
 
 it("collapses a folder with more than five sessions and keeps a small one open", () => {
@@ -50,7 +66,7 @@ it("collapses a folder with more than five sessions and keeps a small one open",
 	);
 });
 
-it("shows the small progress indicator while the job runs", () => {
+it("shows the small progress indicator in the header while the job runs", () => {
 	expect(
 		render([chat("a", "/w/x", 1)], ["/w/x"], "Importing 41 of 128"),
 	).toContain("Importing 41 of 128");

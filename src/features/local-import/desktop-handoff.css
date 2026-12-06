@@ -67,14 +67,6 @@ html[data-desktop] .continue-card .continue-card-web-only {
 	cursor: pointer;
 	text-decoration: none;
 }
-.desktop-handoff-primary {
-	border: 1px solid #e5e5e5;
-	background: #e5e5e5;
-	color: #111;
-}
-.desktop-handoff-primary:hover:not(:disabled) {
-	background: #fff;
-}
 .desktop-handoff-primary:disabled {
 	opacity: 0.45;
 	cursor: default;

@@ -17,6 +17,7 @@ import {
 	type SessionImportStatus,
 } from "#/domain/session-import-view";
 import { LocalAgentMark } from "./local-agent-mark";
+import "./import-primary.css";
 import "./session-import-card.css";
 
 type CardProps = {

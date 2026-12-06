@@ -15,6 +15,7 @@ import {
 import { LOCAL_AGENT_NAMES, type LocalAgent } from "#/domain/local-import-view";
 import { AgentSessionList } from "./agent-session-list";
 import "./agent-session-list.css";
+import "./import-primary.css";
 import { agentSessionsQuery, refreshSessions } from "./use-session-scan";
 
 type Step =

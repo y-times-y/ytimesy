@@ -1,29 +1,42 @@
-import { ChevronRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronRight, Folder } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
+import type { Project } from "#/domain/projects";
 import {
+	type ImportedChatRow,
 	type ImportedFolderGroup,
 	importedChatGroups,
+	importedFolderProject,
+	importedSidebarChat,
 	progressLine,
 } from "#/domain/session-import-view";
+import type { SidebarChat } from "#/domain/sidebar-chats";
 import { useSessionImport } from "../local-import/use-session-import";
 import { useAllowedFolders } from "../local-import/use-session-scan";
-import "./imported-sessions-section.css";
+
+/** What the sidebar's own thread row needs to draw an imported chat. */
+export type ImportedRowRender = (input: {
+	readonly chat: SidebarChat;
+	readonly project: Project;
+	readonly imported: ImportedChatRow;
+}) => ReactNode;
 
 /**
- * Chats the bulk import made from coding-agent sessions, in the sidebar's own
- * section: grouped under their folder's name, newest activity first, a folder
- * with more than five starts collapsed. They are never mixed into the real
- * recent chats. Desktop app with local storage only.
+ * Chats the bulk import made from coding-agent sessions, as the sidebar's own
+ * rows: the folder is a project row and its sessions are the same thread rows
+ * every project's threads use (the sidebar passes its row renderer), marked
+ * "Imported". A folder with more than five starts collapsed. They are never
+ * mixed into the real recent chats. Desktop app with local storage only.
  */
 export function ImportedSessionsSection({
 	entries,
-	selectedChatId,
-	onOpen,
+	renderRow,
+	renderHeader,
 }: {
 	readonly entries: readonly LocalChatListEntry[];
-	readonly selectedChatId?: string | undefined;
-	readonly onOpen: (chatId: string) => void;
+	readonly renderRow: ImportedRowRender;
+	/** The section's header row, from the sidebar (same as Super agent and Threads). */
+	readonly renderHeader: (progress: string | null) => ReactNode;
 }) {
 	const allowed = useAllowedFolders(true);
 	const bulk = useSessionImport(true);
@@ -38,8 +51,8 @@ export function ImportedSessionsSection({
 			progress={
 				bulk.status.phase === "running" ? progressLine(bulk.status) : null
 			}
-			selectedChatId={selectedChatId}
-			onOpen={onOpen}
+			renderRow={renderRow}
+			renderHeader={renderHeader}
 		/>
 	);
 }
@@ -47,30 +60,24 @@ export function ImportedSessionsSection({
 export function ImportedSessionsView({
 	groups,
 	progress,
-	selectedChatId,
-	onOpen,
+	renderRow,
+	renderHeader,
 }: {
 	readonly groups: readonly ImportedFolderGroup[];
 	/** "Importing 41 of 128" while the job runs: the small indicator. */
 	readonly progress: string | null;
-	readonly selectedChatId?: string | undefined;
-	readonly onOpen: (chatId: string) => void;
+	readonly renderRow: ImportedRowRender;
+	readonly renderHeader: (progress: string | null) => ReactNode;
 }) {
 	return (
-		<section className="imported-sessions" aria-label="Imported sessions">
-			<h3 className="imported-sessions-head">
-				Imported sessions
-				{progress ? (
-					<span className="imported-sessions-progress">{progress}</span>
-				) : null}
-			</h3>
+		<section
+			className="sidebar-y-section sidebar-imported-section"
+			data-section="imported"
+			aria-labelledby="sidebar-section-imported"
+		>
+			{renderHeader(progress)}
 			{groups.map((group) => (
-				<Group
-					key={group.folder}
-					group={group}
-					selectedChatId={selectedChatId}
-					onOpen={onOpen}
-				/>
+				<Group key={group.folder} group={group} renderRow={renderRow} />
 			))}
 		</section>
 	);
@@ -78,54 +85,56 @@ export function ImportedSessionsView({
 
 function Group({
 	group,
-	selectedChatId,
-	onOpen,
+	renderRow,
 }: {
 	readonly group: ImportedFolderGroup;
-	readonly selectedChatId?: string | undefined;
-	readonly onOpen: (chatId: string) => void;
+	readonly renderRow: ImportedRowRender;
 }) {
 	// The person's own choice wins; until then the group opens only when small
 	// (a list that is still filling must not leave a big folder open).
 	const [chosen, setChosen] = useState<boolean | null>(null);
 	const open = chosen ?? !group.collapsed;
+	const project = importedFolderProject(group);
 	return (
-		<div className="imported-group">
-			<button
-				type="button"
-				className="imported-group-head"
-				aria-expanded={open}
-				title={group.folder}
-				onClick={() => setChosen(!open)}
-			>
-				<ChevronRight
-					size={13}
-					aria-hidden="true"
-					className={open ? "imported-chevron open" : "imported-chevron"}
-				/>
-				<span className="imported-group-name">{group.name}</span>
-				<span className="imported-group-count">{group.chats.length}</span>
-			</button>
+		<div className="sidebar-imported-group" data-open={open}>
+			<ul className="sidebar-chats">
+				<li
+					className="sidebar-chat-row sidebar-y2-row"
+					data-role="y2"
+					data-project-id={project.id}
+				>
+					<button
+						type="button"
+						className="sidebar-chat"
+						aria-expanded={open}
+						title={group.folder}
+						onClick={() => setChosen(!open)}
+					>
+						<span className="sidebar-chat-lead" aria-hidden="true">
+							<Folder size={16} strokeWidth={1.5} />
+						</span>
+						<span className="sidebar-chat-title">{group.name}</span>
+					</button>
+					<div className="sidebar-chat-trailing">
+						<span className="sidebar-chat-age">{group.chats.length}</span>
+						<ChevronRight
+							size={14}
+							strokeWidth={1.5}
+							aria-hidden="true"
+							className="sidebar-imported-chevron"
+						/>
+					</div>
+				</li>
+			</ul>
 			{open ? (
-				<ul>
-					{group.chats.map((chat) => (
-						<li key={chat.id}>
-							<button
-								type="button"
-								className="imported-row"
-								aria-current={selectedChatId === chat.id ? "page" : undefined}
-								title={`Imported from ${chat.from}`}
-								onClick={() => onOpen(chat.id)}
-							>
-								<span className="imported-row-title">{chat.title}</span>
-								<span className="imported-row-meta">
-									{chat.needsFolder
-										? "Add folder to continue"
-										: `Imported from ${chat.from}`}
-								</span>
-							</button>
-						</li>
-					))}
+				<ul className="sidebar-chats sidebar-threads">
+					{group.chats.map((imported) =>
+						renderRow({
+							chat: importedSidebarChat(imported),
+							project,
+							imported,
+						}),
+					)}
 				</ul>
 			) : null}
 		</div>

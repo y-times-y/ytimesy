@@ -51,6 +51,72 @@ const SECTIONS = [
 		],
 	},
 	{
+		id: "no-blue",
+		title: "One primary action, no blue",
+		lead: "Every primary action in the import flow is the same white-on-dark button (dark with a light label in light): the modal's Import, Import new (n), the Settings panel and the Choose sessions dialog's actions. A script walked every visible button and link on each surface in dark and light and found no blue-dominant background, text, border or outline (empty list on the modal, the Choose sessions dialog, Settings and the home screen after the run).",
+		shots: [
+			[
+				"modal-01b-choose-dialog-dark",
+				"The Choose sessions dialog opened from the modal (the modal steps aside).",
+				"",
+			],
+			[
+				"modal-03-settings-dark",
+				"Settings > Import: the same primary and body.",
+				"",
+			],
+		],
+	},
+	{
+		id: "sidebar",
+		title: "Imported chats in the sidebar",
+		lead: "Imported chats are the sidebar's own thread rows (the Y mark, title, a meta line with the folder and a small download icon whose tooltip says 'Imported from <agent>', the session's own age), hanging under a folder row that looks like a project row (folder icon, name, count, chevron). A folder with more than five starts collapsed. Same hover and selected states as the Threads list. They are not in the Threads list or the Super agent's count. The bespoke imported-sessions styling is gone.",
+		shots: [
+			[
+				"modal-04-sidebar-collapsed",
+				"After the import: folder rows, folders with more than five collapsed.",
+				"",
+			],
+			[
+				"modal-05-sidebar-expanded",
+				"One folder opened: thread rows under their folder row.",
+				"",
+			],
+			[
+				"modal-06-sidebar-hover",
+				"Hover on a thread row (the shared hover state).",
+				"",
+			],
+			[
+				"modal-07-sidebar-selected",
+				"An imported chat open and its row selected.",
+				"",
+			],
+		],
+	},
+	{
+		id: "history",
+		title: "A long imported chat: all of its history",
+		lead: "Fixture: one Claude Code session of 2,500 turns (a user message, a reply and a tool call each: 5,000 messages, 10,000 events) and one of 300 turns, imported in the hidden real Electron app. Before the fix the import kept only the newest 6,000 events, so the 2,500-turn session lost its first 1,000 turns (the first message that opened was HISTORY-USER-1001, with a note that earlier history was left out). The cap is now 40,000 events, a safety bound only. After: all 7,502 items are in the store and read back page by page, the chat opens scrolled to the end, scrolling up loads older items on demand and reaches the very first message. The same cap applies to the Continue a session import from the composer (shared code); the web chat page has no such cap.",
+		shots: [
+			[
+				"long2500-02-opened-at-end",
+				"The 2,500-turn chat opens at its end (the newest message).",
+				"",
+			],
+			[
+				"long2500-03-scrolled-to-top",
+				"Scrolled all the way up: the very first message, HISTORY-USER-1, under the 'Imported from Claude Code. 5000 messages.' line.",
+				"The chat's title bar shows the last message's text (the session title), as before.",
+			],
+			[
+				"long300-01-sidebar-bottom",
+				"The sidebar with every imported folder open (116 rows): the list scrolls, and its last row ends right above the account button.",
+				"",
+			],
+		],
+	},
+	{
 		id: "today",
 		title: "Today",
 		lead: "What the desktop app has now: the importer lives only in the composer's folder menu. Onboarding has no step for it and Settings > Import is the copy-prompt card for the web.",

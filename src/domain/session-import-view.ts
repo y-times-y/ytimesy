@@ -6,6 +6,8 @@ import {
 import { AGENT_SESSIONS_LISTED } from "./agent-sessions-view";
 import type { LocalChatListEntry } from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
+import type { Project } from "./projects";
+import type { SidebarChat } from "./sidebar-chats";
 
 /**
  * The bulk import of coding-agent sessions, as the page sees it: a job the
@@ -216,4 +218,35 @@ export function withoutImported<T extends { readonly imported?: unknown }>(
 	entries: readonly T[],
 ): T[] {
 	return entries.filter((entry) => !entry.imported);
+}
+
+/**
+ * An imported chat as the sidebar's own thread row takes it: the same chat
+ * shape every thread has (the row is the one the Threads list uses), with the
+ * session's own last-active time as its age. It carries no turn, so it never
+ * reads as working, waiting or unread.
+ */
+export function importedSidebarChat(row: ImportedChatRow): SidebarChat {
+	return {
+		id: row.id,
+		title: row.title,
+		updatedAt: new Date(row.originalUpdatedAt).toISOString(),
+	};
+}
+
+/**
+ * The folder as the project the thread rows hang under: its name is the
+ * project row's name, and the id is stable per folder (so its colour is).
+ * Never a repository: nothing reads these numbers.
+ */
+export function importedFolderProject(group: ImportedFolderGroup): Project {
+	return {
+		id: `imported:${group.folder}`,
+		name: group.name,
+		repositoryId: 0,
+		installationId: 0,
+		fullName: group.name,
+		branch: "",
+		localFolderId: group.folder,
+	};
 }

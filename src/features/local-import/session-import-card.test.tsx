@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SessionScan } from "#/domain/agent-session-counts";
@@ -153,5 +155,32 @@ describe("the import card", () => {
 		const html = render(ready(3, 0), status({ pending: 3 }));
 		expect(html).toContain('aria-label="Import coding sessions"');
 		expect(html).not.toMatch(/\p{Extended_Pictographic}/u);
+	});
+});
+
+describe("one primary, no blue", () => {
+	const dir = import.meta.dirname;
+	const css = (name: string) => readFileSync(join(dir, name), "utf8");
+	it("no stylesheet of the import flow uses blue", () => {
+		for (const file of readdirSync(dir).filter((f) => f.endsWith(".css")))
+			expect(css(file), file).not.toMatch(
+				/accent-blue|#3b82f6|#2563eb|#60a5fa|#1d4ed8|\bblue\b/i,
+			);
+	});
+	it("every primary action shares the white-on-dark rule", () => {
+		const shared = css("import-primary.css");
+		for (const selector of [
+			".sic-primary",
+			".agent-session-dialog-actions button[data-primary]",
+			".desktop-handoff-primary",
+		])
+			expect(shared).toContain(selector);
+		expect(shared).toContain("background: var(--foreground)");
+		expect(shared).toContain("color: var(--background)");
+		// The surfaces no longer paint their own primary.
+		expect(css("desktop-handoff.css")).not.toMatch(
+			/\.desktop-handoff-primary \{[^}]*background/,
+		);
+		expect(css("agent-session-list.css")).not.toContain("button[data-primary]");
 	});
 });

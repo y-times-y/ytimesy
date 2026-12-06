@@ -20,6 +20,7 @@ import {
 import { captureAnalytics } from "../analytics/client";
 import { LocalAgentMark } from "./local-agent-mark";
 import "./desktop-handoff.css";
+import "./import-primary.css";
 
 export type CreatedImport = {
 	readonly importId: string;

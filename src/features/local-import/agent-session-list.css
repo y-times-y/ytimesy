@@ -165,8 +165,3 @@
 	font-size: 12px;
 	cursor: pointer;
 }
-.agent-session-dialog-actions button[data-primary] {
-	border-color: #ededed;
-	background: #ededed;
-	color: #111;
-}
