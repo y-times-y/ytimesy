@@ -278,6 +278,9 @@ export async function runDeviceTurn(
 				allowed: options.allowed,
 				env: options.env,
 				variables: secrets,
+				...(options.local?.importedChat
+					? { carryUncommitted: options.local.importedChat }
+					: {}),
 				...(options.allowDefaultPush
 					? { allowDefaultPush: options.allowDefaultPush }
 					: {}),

@@ -934,6 +934,34 @@ function sessionHeader(ref: SessionRef): string[] {
 	return lines;
 }
 
+/**
+ * The session's events in order, as the Markdown export reads them: messages,
+ * reasoning, tool calls and their results (matched by call id), with the
+ * source's timestamps. Lazy: a caller can stop early.
+ */
+export function transcriptEvents(
+	ref: SessionRef,
+	home: string = os.homedir(),
+	includeThinking = true,
+): Iterable<TranscriptEvent> {
+	switch (ref.tool) {
+		case "claude":
+			return claudeEvents(ref);
+		case "codex":
+			return codexEvents(ref, includeThinking);
+		case "opencode":
+			return opencodeEvents(ref, home);
+		case "pi":
+			return piEvents(ref);
+		case "grok":
+			return grokEvents(ref);
+		case "gemini":
+		case "cursor-agent":
+		case "cursor":
+			return sharedEvents(readerEvents(ref));
+	}
+}
+
 /** Writes the full transcript of `ref` as Markdown plus image files; see the module comment. */
 export function exportFullTranscript(
 	ref: SessionRef,

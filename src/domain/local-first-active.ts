@@ -76,3 +76,8 @@ export function resetLocalFirstActive() {
 	watching = false;
 	listeners.clear();
 }
+
+export const LOCAL_STORAGE_OFF_LINE =
+	"Turn on local storage to continue sessions here.";
+export const LOCAL_STORAGE_OFF_WHY =
+	"A session's history is saved only on this computer, never on ytimesy's servers. That needs local storage.";

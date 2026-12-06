@@ -45,6 +45,13 @@ await Promise.all([
 		entryPoints: [here("./src/local/worker.ts")],
 		outfile: here("./dist/local-worker.cjs"),
 	}),
+	// "Continue a session": one agent's store read off the main process.
+	build({
+		...common,
+		entryPoints: [here("./src/local/agent-sessions-worker.ts")],
+		outfile: here("./dist/agent-sessions-worker.cjs"),
+		sourcemap: false,
+	}),
 	// Local chats' runner: ytimesy's harness on this computer (large).
 	build({
 		...common,
