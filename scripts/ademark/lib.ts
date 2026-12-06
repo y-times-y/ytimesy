@@ -308,6 +308,8 @@ export function launch(input: {
 			// no macOS Keychain prompt. Cookies and keys are then not OS-protected.
 			"--use-mock-keychain",
 			...(input.extraArgs ?? []),
+			// ADEMARK_EXTRA_ARGS: more app arguments (e.g. `-NSAppSleepDisabled YES` keeps macOS from napping a hidden app on a loaded machine).
+			...(process.env.ADEMARK_EXTRA_ARGS?.split(" ").filter(Boolean) ?? []),
 		],
 		{
 			stdio: process.env.APPLOG ? "inherit" : "ignore",
@@ -316,6 +318,9 @@ export function launch(input: {
 				HOME: input.home,
 				// No window, no dock icon, no focus (dev-hooks.ts; ignored by a packaged app). ADEMARK_SHOW=1 shows it.
 				...(process.env.ADEMARK_SHOW ? {} : { YTIMESY_DEV_HIDE_WINDOW: "1" }),
+				// Never a native box on the owner's screen: the recovery key is answered from a file in the run's own profile.
+				YTIMESY_DEV_AUTO_RECOVERY_FILE: join(input.profile, "recovery-key.txt"),
+				YTIMESY_DEV_AUTO_CONFIRM: "1",
 				...(input.modelUrl
 					? { YTIMESY_LOCAL_MODEL_BASE_URL: input.modelUrl }
 					: {}),

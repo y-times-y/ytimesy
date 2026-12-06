@@ -85,7 +85,11 @@ async function open(input: { fresh?: boolean; coldCaches?: boolean } = {}) {
 	return { app, port };
 }
 async function attach(port: number) {
-	const t = await pageTarget(port, 90_000);
+	// A loaded machine is slow to open its first page: ADEMARK_ATTACH_MS widens the wait.
+	const t = await pageTarget(
+		port,
+		Number(process.env.ADEMARK_ATTACH_MS ?? 90_000),
+	);
 	const c = await Cdp.connect(t.webSocketDebuggerUrl);
 	return c;
 }

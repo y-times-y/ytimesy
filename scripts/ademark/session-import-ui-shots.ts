@@ -1,0 +1,416 @@
+// Page screenshots of the coding-session import UI in the real desktop app
+// (hidden window, fixture HOME of fake sessions, throwaway profile and database).
+//
+//   ADEMARK_APP=<electron> ADEMARK_APP_DIR=packages/desktop \
+//   node --import tsx scripts/ademark/session-import-ui-shots.ts --out <dir> \
+//     --label today|new [--fixture two|all] [--off] [--port 48980] [--shots <dir>]
+//
+// Needs stack.ts and `measure.ts --tests setup` in the same --out. Today's UI
+// (label today) is the composer entry only; the new one (label new) adds the
+// setup step and Settings > Import. CDP Page.captureScreenshot only; never the
+// screen. No model is called.
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import pg from "pg";
+import { createAgentFixtureHome } from "../../src/local-sessions/test-fixture-home";
+import {
+	claude21Records,
+	claudeFile,
+	codexItemModeRecords,
+	setMtime,
+	writeJsonl,
+} from "../../src/local-sessions/test-fixtures";
+import { Cdp, copyProfile, launch, pageTarget } from "./lib";
+
+const { values } = parseArgs({
+	options: {
+		out: { type: "string" },
+		label: { type: "string", default: "new" },
+		fixture: { type: "string", default: "two" },
+		off: { type: "boolean", default: false },
+		port: { type: "string", default: "48980" },
+		shots: { type: "string" },
+		sizes: { type: "string", default: "1440x900,900x700" },
+	},
+});
+if (!values.out) throw new Error("--out <dir> is required");
+const out = resolve(values.out);
+const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
+	origin: string;
+	modelUrl: string;
+	databaseUrl: string;
+};
+const shots = resolve(values.shots ?? join(out, "shots"));
+mkdirSync(shots, { recursive: true });
+const SIZES = (values.sizes ?? "").split(",").map((size) => {
+	const [width, height] = size.split("x").map(Number);
+	return { width: width as number, height: height as number };
+});
+const prefix = `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
+const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
+
+async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
+	const end = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			if (await c.eval<boolean>(`Boolean(${expression})`, false)) return true;
+		} catch {
+			// navigating
+		}
+		if (Date.now() > end) return false;
+		await delay(60);
+	}
+}
+async function press(
+	c: Cdp,
+	o: { key: string; code: string; vk: number; modifiers?: number },
+) {
+	for (const type of ["rawKeyDown", "keyUp"])
+		await c.send("Input.dispatchKeyEvent", {
+			type,
+			key: o.key,
+			code: o.code,
+			windowsVirtualKeyCode: o.vk,
+			modifiers: o.modifiers ?? 0,
+		});
+}
+async function snap(c: Cdp, name: string) {
+	for (const size of SIZES) {
+		await c.send("Emulation.setDeviceMetricsOverride", {
+			...size,
+			deviceScaleFactor: 1,
+			mobile: false,
+		});
+		await delay(450);
+		const { data } = await c.send("Page.captureScreenshot", {
+			format: "png",
+		});
+		writeFileSync(
+			join(shots, `${prefix}-${name}-${size.width}.png`),
+			Buffer.from(data, "base64"),
+		);
+	}
+	await c.send("Emulation.setDeviceMetricsOverride", {
+		...(SIZES[0] as { width: number; height: number }),
+		deviceScaleFactor: 1,
+		mobile: false,
+	});
+}
+async function clickText(c: Cdp, selector: string, needle: string) {
+	return c.eval<boolean>(
+		`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => (e.textContent||'').trim().includes(${JSON.stringify(needle)})); if (!el) return false; el.click(); return true; })()`,
+		false,
+	);
+}
+async function chooseLocal(c: Cdp) {
+	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
+	await c.eval(
+		`document.querySelector('[data-kind=where-it-runs] button').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
+	);
+	await clickText(c, "[role=option]", "This computer");
+	await waitFor(c, `document.querySelector('#session-harness-select')`);
+	await c.eval(
+		`document.querySelector('#session-harness-select').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`document.querySelector('[data-local-source] [data-model-option]')`,
+	);
+	await c.eval(
+		`document.querySelector('[data-local-source] [data-model-option]').click()`,
+		false,
+	);
+	await waitFor(c, `document.querySelector('[data-kind=local-folder]')`);
+	await press(c, { key: "Escape", code: "Escape", vk: 27 });
+	await delay(200);
+}
+
+// ---- the fixture HOME: two busy agents (or all seven), many sessions
+const fixture = createAgentFixtureHome();
+const base = join(fixture.home, "..");
+const TITLES = [
+	"Add rate limiting to the API",
+	"Fix the flaky checkout test",
+	"Move settings to the new store",
+	"Why does the build take 4 minutes",
+	"Write the migration for invoices",
+	"Refactor the auth middleware",
+	"Upgrade to the new router",
+	"Debug the websocket reconnect",
+];
+const FOLDERS = [
+	"widgets-api",
+	"web-app",
+	"billing",
+	"docs-site",
+	"mobile",
+	"infra",
+];
+const folderPaths = FOLDERS.map((name) => {
+	const dir = join(base, "code", name);
+	mkdirSync(dir, { recursive: true });
+	return dir;
+});
+const DAY = 86_400_000;
+function bulkClaude(count: number) {
+	for (let i = 0; i < count; i++) {
+		const cwd = folderPaths[i % folderPaths.length] as string;
+		const title = `${TITLES[i % TITLES.length]}${i >= TITLES.length ? ` (${Math.floor(i / TITLES.length) + 1})` : ""}`;
+		const records = JSON.parse(
+			JSON.stringify(claude21Records(cwd)).replaceAll(
+				"fix the parser please",
+				title,
+			),
+		) as { sessionId?: string }[];
+		for (const record of records)
+			if (record.sessionId) record.sessionId = `bulk-${i}`;
+		const file = claudeFile(fixture.home, cwd, `bulk-${i}`);
+		writeJsonl(file, records);
+		setMtime(file, Date.now() - (i + 1) * 5 * 3_600_000);
+	}
+}
+function bulkCodex(count: number) {
+	for (let i = 0; i < count; i++) {
+		const cwd = folderPaths[i % folderPaths.length] as string;
+		const title = TITLES[(i + 3) % TITLES.length] as string;
+		const records = JSON.parse(
+			JSON.stringify(codexItemModeRecords(cwd)).replaceAll(
+				"install and test",
+				title,
+			),
+		) as { payload?: { id?: string } }[];
+		for (const record of records)
+			if (record.payload?.id === "01a0-item")
+				record.payload.id = `01a0-bulk-${i}`;
+		const day = String(1 + (i % 27)).padStart(2, "0");
+		const file = join(
+			fixture.home,
+			".codex",
+			"sessions",
+			"2026",
+			"11",
+			day,
+			`rollout-2026-11-${day}T00-00-${String(i).padStart(2, "0")}-bulk${i}.jsonl`,
+		);
+		writeJsonl(file, records);
+		setMtime(file, Date.now() - (i + 1) * 3 * 3_600_000);
+	}
+}
+bulkClaude(31);
+bulkCodex(119);
+if (values.fixture !== "all")
+	for (const entry of readdirSync(fixture.home))
+		if (![".claude", ".codex"].includes(entry))
+			rmSync(join(fixture.home, entry), { recursive: true, force: true });
+
+// the profile: the base one plus the fixture repo as an allowed folder
+const profile = join(out, `profile-${prefix}`);
+copyProfile(join(out, "profile-base"), profile);
+const file = join(profile, "local-chats.json");
+const saved = JSON.parse(readFileSync(file, "utf8"));
+saved.folders = [
+	...new Set([...(saved.folders ?? []), fixture.repo, ...folderPaths]),
+];
+writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+
+// the account: GitHub connected (one row), the model already ready (the seeded plan)
+const db = new pg.Client({ connectionString: stack.databaseUrl });
+await db.connect();
+const signedIn = (
+	await db.query<{ userId: string }>(
+		'select "userId" from auth_session order by "updatedAt" desc limit 1',
+	)
+).rows[0];
+if (signedIn)
+	await db.query(
+		"insert into github_connection(user_id, github_user_id, encrypted_credentials) values($1,'1','x') on conflict do nothing",
+		[signedIn.userId],
+	);
+await db.end();
+
+const port = Number(values.port);
+const app = launch({
+	profile,
+	origin: stack.origin,
+	port,
+	home: join(out, "home"),
+	modelUrl: stack.modelUrl,
+	extraEnv: {
+		...(values.off ? {} : { YTIMESY_LOCAL_FIRST: "*" }),
+		YTIMESY_DEV_AUTO_RECOVERY_FILE: join(out, "recovery.txt"),
+		YTIMESY_DEV_AUTO_CONFIRM: "1",
+		YTIMESY_DEV_HIDE_WINDOW: "1",
+		YTIMESY_AGENT_SESSIONS_HOME: fixture.home,
+	},
+});
+const notes: Record<string, unknown> = {};
+try {
+	const target = await pageTarget(port, 90_000);
+	const c = await Cdp.connect(target.webSocketDebuggerUrl);
+	await c.send("Network.enable");
+	await c.send("Runtime.enable");
+	await c.send("Page.enable");
+	// The app reaches no real GitHub: the repository list is answered here.
+	await c.send("Fetch.enable", {
+		patterns: [{ urlPattern: "*api/github/repositories*" }],
+	});
+	c.on("Fetch.requestPaused", (p) => {
+		void c.send("Fetch.fulfillRequest", {
+			requestId: p.requestId,
+			responseCode: 200,
+			responseHeaders: [{ name: "content-type", value: "application/json" }],
+			body: Buffer.from(
+				JSON.stringify({
+					repositories: [
+						{
+							installationId: 1,
+							repositoryId: 1,
+							fullName: "acme/widgets",
+							defaultBranch: "main",
+						},
+					],
+					installationUrl: "https://github.com/apps/ytimesy/installations/new",
+				}),
+			).toString("base64"),
+		});
+	});
+	await waitFor(c, COMPOSER, 60_000);
+	for (let i = 0; i < 120; i++) {
+		const open = await c
+			.eval<boolean>(
+				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
+			)
+			.catch(() => false);
+		if (open) break;
+		await delay(500);
+	}
+	await delay(2500);
+
+	// 1. The home screen (the project's Super agent).
+	await delay(2500);
+	await snap(c, "01-home");
+	// 2. A new chat on this computer: where the setup card sits.
+	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
+	await chooseLocal(c);
+	if (values.label === "new" && !values.off)
+		notes.stepShown = await waitFor(
+			c,
+			`document.body.innerText.includes('Bring your coding sessions')`,
+			25_000,
+		);
+	else await delay(2500);
+	await snap(c, "04-composer");
+	if (values.label === "new" && notes.stepShown) {
+		// 2. The step's button opens the shared dialog.
+		await clickText(c, "button", "Choose sessions");
+		notes.dialogFromStep = await waitFor(
+			c,
+			`document.querySelector('.agent-sessions-row')`,
+		);
+		await delay(400);
+		await snap(c, "02-dialog-from-step");
+		// 3. A session chosen there: the chip and the thread above the composer.
+		await c.eval(
+			`(() => { const el = [...document.querySelectorAll('.agent-sessions-row')].find(e => e.textContent.includes('fix the parser please')) ?? document.querySelector('.agent-sessions-row'); el.click(); })()`,
+			false,
+		);
+		notes.chipFromStep = await waitFor(
+			c,
+			`document.querySelector('.continuing-chip')`,
+			30_000,
+		);
+		await waitFor(
+			c,
+			`document.body.innerText.includes('Imported from')`,
+			10_000,
+		);
+		await delay(600);
+		await snap(c, "03-continuing-from-step");
+	}
+
+	// 4. The composer's own entry: new chat, This computer, the folder menu.
+	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
+	await chooseLocal(c);
+	if (!values.off) {
+		await c.eval(
+			`document.querySelector('[data-kind=local-folder] button').click()`,
+			false,
+		);
+		await waitFor(
+			c,
+			`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('Continue a session'))`,
+		);
+		await delay(300);
+		await snap(c, "05-folder-menu");
+		await clickText(c, "[role=option]", "Continue a session");
+		await waitFor(c, `document.querySelector('.agent-sessions-row')`);
+		await delay(400);
+		await snap(c, "06-dialog");
+		await c.eval(
+			`(() => { const el = [...document.querySelectorAll('.agent-sessions-row')].find(e => e.textContent.includes('fix the parser please')) ?? document.querySelector('.agent-sessions-row'); el.click(); })()`,
+			false,
+		);
+		await waitFor(c, `document.querySelector('.continuing-chip')`, 30_000);
+		await waitFor(
+			c,
+			`document.body.innerText.includes('Imported from')`,
+			10_000,
+		);
+		await delay(600);
+		await snap(c, "07-continuing-preview");
+	}
+
+	// 5. Settings > Import.
+	await c.send("Page.navigate", { url: `${stack.origin}/?settings=import` });
+	await waitFor(c, `document.querySelector('.settings-panel')`, 40_000);
+	await delay(2500);
+	await snap(c, "08-settings-import");
+	if (values.label === "new" && !values.off) {
+		// Browse one agent: the same dialog, filtered.
+		notes.browse = await clickText(c, ".settings-row button", "Browse");
+		await waitFor(c, `document.querySelector('.agent-sessions-row')`);
+		await delay(400);
+		await snap(c, "09-settings-browse");
+		await c.eval(
+			`(() => { const el = [...document.querySelectorAll('.agent-sessions-row')].find(e => e.textContent.includes('fix the parser please')) ?? document.querySelector('.agent-sessions-row'); el.click(); })()`,
+			false,
+		);
+		notes.chipFromSettings = await waitFor(
+			c,
+			`document.querySelector('.continuing-chip')`,
+			40_000,
+		);
+		await waitFor(
+			c,
+			`document.body.innerText.includes('Imported from')`,
+			10_000,
+		);
+		await delay(600);
+		await snap(c, "10-continuing-from-settings");
+	}
+	writeFileSync(
+		join(out, `${prefix}-notes.json`),
+		JSON.stringify(notes, null, 2),
+	);
+	console.log(JSON.stringify(notes, null, 2));
+	c.close();
+} finally {
+	await app.quit();
+	fixture.cleanup();
+}
