@@ -28,7 +28,7 @@ import { cn } from "#/lib/utils";
 import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
 import { LazySessionDialog } from "../local-import/lazy-session-dialog";
-import { SessionImportCard } from "../local-import/session-import-card";
+import { LazySessionImportModal } from "../local-import/lazy-session-import-modal";
 import { useSessionImport } from "../local-import/use-session-import";
 import { useSessionScan } from "../local-import/use-session-scan";
 import { requestJson } from "../projects/api";
@@ -264,6 +264,7 @@ export function SetupChecklist({
 								onCancel: bulk.cancel,
 								onChoose: () => setChoosing(true),
 								onSkip: () => update({ ...prefs, sessionsSkipped: true }),
+								choosing,
 							},
 						}
 					: {})}
@@ -428,30 +429,27 @@ export function SetupChecklistView({
 		readonly onCancel: () => void;
 		readonly onChoose: () => void;
 		readonly onSkip: () => void;
+		/** The per-session dialog is open: the modal steps aside. */
+		readonly choosing?: boolean;
 	};
 }) {
-	const step =
-		progress.steps.find(
-			(candidate) => !candidate.optional && candidate.status !== "done",
-		) ??
-		(sessions && progress.current === "sessions"
-			? progress.steps.find((candidate) => candidate.id === "sessions")
-			: undefined);
-	if (!step) return null;
-	// The coding sessions step is the shared import card, in its own frame.
-	if (step.id === "sessions" && sessions)
+	// Found sessions open as a modal first (setupProgress puts them first).
+	if (sessions && progress.current === "sessions")
 		return (
-			<div className="mx-auto mb-3 w-full max-w-[44rem]">
-				<SessionImportCard
-					scan={sessions.scan}
-					status={sessions.status}
-					onImport={sessions.onImport}
-					onCancel={sessions.onCancel}
-					onChoose={sessions.onChoose}
-					onSkip={sessions.onSkip}
-				/>
-			</div>
+			<LazySessionImportModal
+				scan={sessions.scan}
+				status={sessions.status}
+				onImport={sessions.onImport}
+				onCancel={sessions.onCancel}
+				onChoose={sessions.onChoose}
+				onSkip={sessions.onSkip}
+				open={!sessions.choosing}
+			/>
 		);
+	const step = progress.steps.find(
+		(candidate) => !candidate.optional && candidate.status !== "done",
+	);
+	if (!step) return null;
 	const copy = stepCopy(step.id, data.githubConnected);
 	const expanded = open === step.id && step.id === "model";
 	return (

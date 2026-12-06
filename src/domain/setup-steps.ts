@@ -26,8 +26,8 @@ export type SetupProgress = {
 /**
  * Where setup stands. GitHub counts as done once the ytimesy app reaches at
  * least one repository (signing in alone reaches none). Importing sessions
- * is optional: it is shown while setup is open and can be skipped, but it
- * never keeps the card on screen once GitHub and a model are done.
+ * is optional: when sessions were found it is offered first and can be
+ * skipped, and it never keeps the card on screen once GitHub and a model are done.
  */
 export function setupProgress(input: {
 	readonly state: Pick<FirstRunState, "githubConnected" | "modelReady">;
@@ -45,7 +45,12 @@ export function setupProgress(input: {
 		sessions: input.sessionsSkipped || input.sessionsImported === true,
 	};
 	const order: readonly SetupStepId[] = ["github", "model", "sessions"];
-	const current = order.find((id) => !done[id]) ?? null;
+	// Found sessions come first (right after the privacy card): the import
+	// needs neither GitHub nor a model, and it is the quick win.
+	const current =
+		input.sessionsOffered && !done.sessions
+			? "sessions"
+			: (order.find((id) => !done[id]) ?? null);
 	const steps = order.map((id): SetupStep => {
 		const status: SetupStepStatus =
 			id === "sessions" && done.sessions

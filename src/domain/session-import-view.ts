@@ -5,6 +5,7 @@ import {
 } from "./agent-session-counts";
 import { AGENT_SESSIONS_LISTED } from "./agent-sessions-view";
 import type { LocalChatListEntry } from "./local-chat-reads";
+import type { LocalAgent } from "./local-import-view";
 
 /**
  * The bulk import of coding-agent sessions, as the page sees it: a job the
@@ -37,6 +38,13 @@ export const IDLE_IMPORT: SessionImportStatus = {
 	failed: 0,
 };
 
+/** One agent's line in the card: its name and how many sessions it has ("300+" when cut). */
+export type ImportAgentRow = {
+	readonly agent: LocalAgent;
+	readonly name: string;
+	readonly label: string;
+};
+
 export type ImportCardView =
 	| { readonly kind: "off" }
 	| { readonly kind: "scanning" }
@@ -44,19 +52,22 @@ export type ImportCardView =
 	| { readonly kind: "none" }
 	| {
 			readonly kind: "found";
+			/** The total row: "128 sessions". */
 			readonly heading: string;
-			/** "100 Claude Code · 28 Codex": agents with none are left out. */
-			readonly split: string;
+			/** One row per agent that has sessions, most first. */
+			readonly rows: readonly ImportAgentRow[];
 			readonly action: "Import";
 	  }
 	| {
 			readonly kind: "importing";
 			readonly line: string;
+			readonly rows: readonly ImportAgentRow[];
 			readonly failedLine: string | null;
 	  }
 	| {
 			readonly kind: "done";
 			readonly heading: string;
+			readonly rows: readonly ImportAgentRow[];
 			/** Only when sessions appeared since: "Import new (4)". */
 			readonly action: string | null;
 			readonly failedLine: string | null;
@@ -74,6 +85,17 @@ export function progressLine(status: SessionImportStatus) {
 	return `Importing ${Math.min(status.done + 1, status.runTotal)} of ${status.runTotal}`;
 }
 
+/** The agents that have sessions, most first (agents with none are left out). */
+export function importAgentRows(scan: SessionScan): ImportAgentRow[] {
+	if (scan.kind !== "ready") return [];
+	const answer = scan.answer;
+	return foundAgents(answer).map((entry) => ({
+		agent: entry.agent,
+		name: entry.name,
+		label: countLabel(entry.count, answer),
+	}));
+}
+
 /** What the card shows, from the scan of this computer and the import's status. */
 export function importCardView(
 	scan: SessionScan,
@@ -84,6 +106,7 @@ export function importCardView(
 		return {
 			kind: "importing",
 			line: progressLine(status),
+			rows: importAgentRows(scan),
 			failedLine: failedLine(status.failed),
 		};
 	if (scan.kind === "scanning") return { kind: "scanning" };
@@ -96,17 +119,34 @@ export function importCardView(
 		return {
 			kind: "done",
 			heading: `Imported ${sessions(status.imported)}`,
+			rows: importAgentRows(scan),
 			action: status.pending > 0 ? `Import new (${status.pending})` : null,
 			failedLine: failedLine(status.failed),
 		};
 	return {
 		kind: "found",
-		heading: `${capped ? `${AGENT_SESSIONS_LISTED}+` : total} ${total === 1 && !capped ? "session" : "sessions"} found`,
-		split: found
-			.map((entry) => `${countLabel(entry.count, scan.answer)} ${entry.name}`)
-			.join(" · "),
+		heading: `${capped ? `${AGENT_SESSIONS_LISTED}+` : total} ${total === 1 && !capped ? "session" : "sessions"}`,
+		rows: importAgentRows(scan),
 		action: "Import",
 	};
+}
+
+/** The modal's title and its one line under it (the off state keeps its own line). */
+export const IMPORT_TITLE = "Sessions detected";
+export const IMPORT_SUBTITLE =
+	"Found on this computer. Importing copies them here; nothing is uploaded.";
+
+/**
+ * What Esc does in the modal: Skip where the step can be skipped (setup), a
+ * plain close otherwise, and nothing while an import runs (Cancel is the way
+ * out, so a stray key never leaves one running unseen).
+ */
+export function escapeAction(
+	kind: ImportCardView["kind"],
+	canSkip: boolean,
+): "skip" | "close" | "none" {
+	if (kind === "importing") return "none";
+	return canSkip ? "skip" : "close";
 }
 
 /** Where the import's detail lives, for a tooltip. */

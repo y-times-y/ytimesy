@@ -46,8 +46,8 @@ const view = (scan: SessionScan) =>
 describe("Settings > Coding sessions", () => {
 	it("carries the shared import card above the rows, with the live counts", () => {
 		const html = view({ kind: "ready", answer: answer() });
-		expect(html).toContain("3 sessions found");
-		expect(html).toContain("2 Claude Code · 1 Codex");
+		expect(html).toContain("Sessions detected");
+		expect(html).toContain("3 sessions");
 		expect(html).toContain("data-primary");
 		expect(html).not.toContain(">Skip<");
 	});

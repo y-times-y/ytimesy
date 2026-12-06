@@ -39,6 +39,8 @@ const { values } = parseArgs({
 		off: { type: "boolean", default: false },
 		// The bulk import proof: how many fake sessions, then Import, typing lag and memory.
 		bulk: { type: "boolean", default: false },
+		// The "Sessions detected" modal proof: states, keyboard, dark and light, narrow.
+		modal: { type: "boolean", default: false },
 		claude: { type: "string", default: "31" },
 		codex: { type: "string", default: "119" },
 		port: { type: "string", default: "48980" },
@@ -59,9 +61,11 @@ const SIZES = (values.sizes ?? "").split(",").map((size) => {
 	const [width, height] = size.split("x").map(Number);
 	return { width: width as number, height: height as number };
 });
-const prefix = values.bulk
-	? "bulk"
-	: `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
+const prefix = values.modal
+	? "modal"
+	: values.bulk
+		? "bulk"
+		: `${values.label}${values.off ? "-off" : ""}${values.fixture === "all" ? "-all" : ""}`;
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
 
 async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
@@ -307,6 +311,139 @@ async function runBulk(c: Cdp, pid: number) {
 	return out;
 }
 
+// ---- the "Sessions detected" modal proof
+const DIALOG = `document.querySelector('[role=dialog]')`;
+async function setTheme(c: Cdp, theme: "dark" | "light") {
+	await c.eval(
+		`document.documentElement.classList.${theme === "dark" ? "add" : "remove"}('dark')`,
+		false,
+	);
+	await delay(250);
+}
+async function runModal(c: Cdp) {
+	const out: Record<string, unknown> = {};
+	const shown = await waitFor(
+		c,
+		`${DIALOG}?.textContent.includes('Sessions detected')`,
+		40_000,
+	);
+	out.modalShown = shown;
+	if (!shown) {
+		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+		await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
+		await chooseLocal(c);
+		out.modalShownAfterNewChat = await waitFor(c, `${DIALOG}`, 30_000);
+	}
+	await delay(600);
+	out.aria = await c.eval(
+		`(() => { const d = ${DIALOG}; if (!d) return null; const t = document.getElementById(d.getAttribute('aria-labelledby') || ''); const s = document.getElementById(d.getAttribute('aria-describedby') || ''); return { role: d.getAttribute('role'), title: t?.textContent, desc: s?.textContent }; })()`,
+		false,
+	);
+	out.rows = await c.eval(
+		`[...document.querySelectorAll('[role=dialog] .sic-row')].map(r => r.querySelector('.sic-name').textContent + ' ' + r.querySelector('.sic-count').textContent + ' svg=' + Math.round(r.querySelector('svg').getBoundingClientRect().width))`,
+		false,
+	);
+	out.total = await c.eval(
+		`${DIALOG}?.querySelector('.sic-total')?.textContent`,
+		false,
+	);
+	out.focusedAtOpen = await c.eval(
+		`document.activeElement?.textContent + ' primary=' + document.activeElement?.hasAttribute('data-primary')`,
+		false,
+	);
+	out.buttonColors = await c.eval(
+		`(() => { const b = document.querySelector('[data-primary]'); const cs = getComputedStyle(b); return { bg: cs.backgroundColor, color: cs.color }; })()`,
+		false,
+	);
+	// Focus trap: Tab many times, focus never leaves the dialog.
+	let leaked = 0;
+	for (let i = 0; i < 12; i++) {
+		await press(c, {
+			key: "Tab",
+			code: "Tab",
+			vk: 9,
+			modifiers: i % 2 ? 8 : 0,
+		});
+		const inside = await c.eval<boolean>(
+			`Boolean(${DIALOG}?.contains(document.activeElement))`,
+			false,
+		);
+		if (!inside) leaked++;
+	}
+	out.focusLeaks = leaked;
+	await c.eval(`document.querySelector('[data-primary]').focus()`, false);
+	for (const theme of ["dark", "light"] as const) {
+		await setTheme(c, theme);
+		await snap(c, `01-found-${theme}`);
+	}
+	await setTheme(c, "dark");
+	// Choose sessions steps aside for the per-session dialog, and comes back.
+	await clickText(c, "button", "Choose sessions");
+	out.choosing = await waitFor(
+		c,
+		`document.querySelector('.agent-sessions-row')`,
+	);
+	out.modalHiddenWhileChoosing = !(await c.eval<boolean>(
+		`Boolean(document.querySelector('.sic'))`,
+		false,
+	));
+	await press(c, { key: "Escape", code: "Escape", vk: 27 });
+	out.modalBackAfterChoose = await waitFor(
+		c,
+		`document.querySelector('.sic')`,
+		10_000,
+	);
+	await delay(400);
+	// Esc is Skip.
+	await press(c, { key: "Escape", code: "Escape", vk: 27 });
+	await delay(500);
+	out.escClosed = !(await c.eval<boolean>(
+		`Boolean(document.querySelector('.sic'))`,
+		false,
+	));
+	// Bring the modal back (clear the saved Skip), then Import.
+	await c.eval(
+		`Object.keys(localStorage).filter(k => k.startsWith('ytimesy.setup.')).forEach(k => localStorage.removeItem(k))`,
+		false,
+	);
+	await c.send("Page.navigate", { url: `${stack.origin}/` });
+	await waitFor(
+		c,
+		`${DIALOG}?.textContent.includes('Sessions detected')`,
+		40_000,
+	);
+	await delay(500);
+	await clickText(c, "[data-primary]", "Import");
+	await waitFor(c, `document.body.innerText.includes('Importing ')`, 20_000);
+	await delay(400);
+	for (const theme of ["dark", "light"] as const) {
+		await setTheme(c, theme);
+		await snap(c, `02-importing-${theme}`);
+	}
+	await setTheme(c, "dark");
+	out.importingText = await c.eval(`${DIALOG}?.innerText`, false);
+	await waitFor(c, `!document.querySelector('.sic')`, 300_000);
+	await delay(1500);
+	const list = await c.eval<{ chats: { imported?: unknown }[] }>(
+		"window.ytimesyDesktop.chats.list()",
+	);
+	out.importedChats = list.chats.filter((chat) => chat.imported).length;
+	// Settings > Import: the same body as a panel, after the run.
+	await c.send("Page.navigate", { url: `${stack.origin}/?settings=import` });
+	await waitFor(c, `document.querySelector('.settings-panel')`, 40_000);
+	await waitFor(c, `document.querySelector('.sic-panel')`, 20_000);
+	await delay(1200);
+	out.settingsDone = await c.eval(
+		`document.querySelector('.sic-panel')?.innerText`,
+		false,
+	);
+	for (const theme of ["dark", "light"] as const) {
+		await setTheme(c, theme);
+		await snap(c, `03-settings-${theme}`);
+	}
+	return out;
+}
+
 // ---- the fixture HOME: two busy agents (or all seven), many sessions
 const fixture = createAgentFixtureHome();
 const base = join(fixture.home, "..");
@@ -333,7 +470,6 @@ const folderPaths = FOLDERS.map((name) => {
 	mkdirSync(dir, { recursive: true });
 	return dir;
 });
-const DAY = 86_400_000;
 function bulkClaude(count: number) {
 	for (let i = 0; i < count; i++) {
 		const cwd = folderPaths[i % folderPaths.length] as string;
@@ -467,6 +603,19 @@ try {
 	}
 	await delay(2500);
 
+	if (values.modal) {
+		const modalNotes = await runModal(c);
+		Object.assign(notes, modalNotes);
+		writeFileSync(
+			join(out, "modal-notes.json"),
+			JSON.stringify(notes, null, 2),
+		);
+		console.log(JSON.stringify(notes, null, 2));
+		c.close();
+		await app.quit();
+		fixture.cleanup();
+		process.exit(0);
+	}
 	// 1. The home screen (the project's Super agent).
 	await delay(2500);
 	await snap(c, "01-home");

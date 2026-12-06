@@ -22,6 +22,35 @@ const has = (name) => existsSync(join(review, "shots", name));
 
 const SECTIONS = [
 	{
+		id: "modal",
+		title: "Sessions detected (the redesign)",
+		lead: "The import card as a modal window (setup) and as a panel with the same body (Settings > Import). Hidden real Electron, fixture HOME with 100 Claude Code, 28 Codex and a few of the other agents, own profile and database. Dark first, then light (the primary button inverts: dark button, light label). 1440 wide and a 420 wide narrow window.",
+		shots: [
+			[
+				"modal-01-found-dark",
+				"Setup, dark: one row per detected agent with its mark at one size, name left, count right, a total row, Import as a white button, a quiet Skip and a small 'Choose sessions' link. Focus starts on Import.",
+				"",
+			],
+			[
+				"modal-01-found-light",
+				"The same in light: the primary inverts to a dark button with a light label.",
+				"",
+			],
+			[
+				"modal-02-importing-dark",
+				"Importing: a thin progress bar, 'Importing N of 134' and Cancel (Esc does nothing while it runs).",
+				"",
+			],
+			["modal-02-importing-light", "Importing, light.", ""],
+			[
+				"modal-03-settings-dark",
+				"Settings > Import after a run: the same body as a panel, 'Imported 134 sessions' and Choose sessions.",
+				"The Settings window itself is dark-only in the app; the light shot only shows the panel's tokens.",
+			],
+			["modal-03-settings-light", "Settings panel with light tokens.", ""],
+		],
+	},
+	{
 		id: "today",
 		title: "Today",
 		lead: "What the desktop app has now: the importer lives only in the composer's folder menu. Onboarding has no step for it and Settings > Import is the copy-prompt card for the web.",
@@ -190,14 +219,14 @@ const SECTIONS = [
 	},
 ];
 
-const SIZES = [1440, 900];
+const SIZES = [1440, 900, 420];
 const figure = (name, caption, off) => {
 	const imgs = SIZES.map((w) => [w, `${name}-${w}.png`]).filter(([, f]) =>
 		has(f),
 	);
 	if (!imgs.length) return "";
 	return `<figure>
-${imgs.map(([w, f]) => `<div class="shot"><span class="size">${w === 1440 ? "1440x900" : "900x700"}</span><img src="shots/${f}" alt="${caption.replace(/"/g, "&quot;")} (${w})" loading="lazy"></div>`).join("\n")}
+${imgs.map(([w, f]) => `<div class="shot"><span class="size">${w === 1440 ? "1440x900" : w === 420 ? "420x800" : "900x700"}</span><img src="shots/${f}" alt="${caption.replace(/"/g, "&quot;")} (${w})" loading="lazy"></div>`).join("\n")}
 <figcaption>${caption}${off ? `<p class="off"><b>What looks off:</b> ${off}</p>` : `<p class="off"><b>What looks off:</b> nothing noted.</p>`}</figcaption>
 </figure>`;
 };

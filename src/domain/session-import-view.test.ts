@@ -5,6 +5,7 @@ import type {
 	AgentSessionsAnswer,
 } from "./agent-sessions-view";
 import {
+	escapeAction,
 	failedLine,
 	IDLE_IMPORT,
 	importCardView,
@@ -49,8 +50,11 @@ describe("the import card", () => {
 			importCardView(ready(100, 28), status({ total: 128, pending: 128 })),
 		).toEqual({
 			kind: "found",
-			heading: "128 sessions found",
-			split: "100 Claude Code · 28 Codex",
+			heading: "128 sessions",
+			rows: [
+				{ agent: "claude", name: "Claude Code", label: "100" },
+				{ agent: "codex", name: "Codex", label: "28" },
+			],
 			action: "Import",
 		});
 	});
@@ -59,19 +63,30 @@ describe("the import card", () => {
 			ready(2, 9),
 			status({ total: 11, pending: 11 }),
 		);
-		expect(view).toMatchObject({ split: "9 Codex · 2 Claude Code" });
+		expect(view).toMatchObject({
+			rows: [
+				{ agent: "codex", label: "9" },
+				{ agent: "claude", label: "2" },
+			],
+		});
+		expect(view.kind === "found" && view.rows).toHaveLength(2);
 	});
 	it("says 300+ when the list was cut", () => {
 		const view = importCardView(
 			ready(250, 50, true),
 			status({ total: 300, pending: 300 }),
 		);
-		expect(view).toMatchObject({ heading: "300+ sessions found" });
+		expect(view).toMatchObject({ heading: "300+ sessions" });
 	});
 	it("one session reads in the singular", () => {
 		expect(importCardView(ready(1, 0), status({ pending: 1 }))).toMatchObject({
-			heading: "1 session found",
+			heading: "1 session",
 		});
+	});
+	it("Esc: Skip in setup, close elsewhere, nothing while importing", () => {
+		expect(escapeAction("found", true)).toBe("skip");
+		expect(escapeAction("done", false)).toBe("close");
+		expect(escapeAction("importing", true)).toBe("none");
 	});
 	it("scanning, none, error and off", () => {
 		expect(importCardView({ kind: "scanning" }, IDLE_IMPORT)).toEqual({
@@ -90,7 +105,7 @@ describe("the import card", () => {
 			ready(100, 28),
 			status({ phase: "running", done: 40, runTotal: 128, failed: 2 }),
 		);
-		expect(view).toEqual({
+		expect(view).toMatchObject({
 			kind: "importing",
 			line: "Importing 41 of 128",
 			failedLine: "2 could not be imported",
@@ -99,7 +114,7 @@ describe("the import card", () => {
 	it("done: Imported N sessions, no button until new ones appear", () => {
 		expect(
 			importCardView(ready(100, 28), status({ total: 128, imported: 128 })),
-		).toEqual({
+		).toMatchObject({
 			kind: "done",
 			heading: "Imported 128 sessions",
 			action: null,

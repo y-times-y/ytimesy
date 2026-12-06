@@ -261,39 +261,24 @@ describe("the coding sessions step (desktop)", () => {
 		...Array.from({ length: 28 }, (_, n) => row("codex", n)),
 	]);
 
-	it("is the shared import card: total heading, split by count, Import, Skip", () => {
-		const html = render({ ...done, sessionsOffered: true, sessions: many });
-		expect(html).toContain("128 sessions found");
-		expect(html).toContain("100 Claude Code · 28 Codex");
-		expect(html).toMatch(/data-primary[^>]*>Import</);
-		expect(html).toContain(">Skip<");
-		expect(html).toContain(">Choose sessions<");
+	it("is a modal that mounts on the client only: the server HTML has no card and no other row in its place", () => {
+		const html = render({ sessionsOffered: true, sessions: many });
+		expect(html).toBe("");
+		expect(html).not.toContain("Sessions detected");
+		expect(html).not.toContain("Connect GitHub");
 	});
-	it("hides agents with none", () => {
-		const html = render({
-			...done,
-			sessionsOffered: true,
-			sessions: ready([row("claude", 1)]),
-		});
-		expect(html).not.toContain("Codex");
-		expect(html).not.toContain("Grok");
-	});
-	it("while scanning: a quiet line and no Import", () => {
-		const html = render({
-			...done,
-			sessionsOffered: true,
-			sessions: { kind: "scanning" },
-		});
-		expect(html).toContain("Looking for your coding sessions…");
-		expect(html).not.toContain(">Import<");
-	});
-	it("off and error say so without a button", () => {
+	it("comes first: before GitHub and a model are done", () => {
 		expect(
-			render({ ...done, sessionsOffered: true, sessions: { kind: "off" } }),
-		).toContain("Turn on local storage to import sessions here.");
-		expect(
-			render({ ...done, sessionsOffered: true, sessions: { kind: "error" } }),
-		).toContain("Could not read the sessions on this computer.");
+			render({ githubConnected: false, sessionsOffered: true, sessions: many }),
+		).toBe("");
+	});
+	it("after a skip the GitHub row comes back", () => {
+		const html = render({
+			sessionsOffered: true,
+			sessionsSkipped: true,
+			sessions: many,
+		});
+		expect(html).toContain("Connect GitHub");
 	});
 	it("is not shown when nothing was found, or after a skip", () => {
 		expect(render({ ...done })).toBe("");
