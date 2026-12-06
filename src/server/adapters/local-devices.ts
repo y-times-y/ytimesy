@@ -476,6 +476,15 @@ export async function placeChatInCloud(
 	return (result.rowCount ?? 0) > 0;
 }
 
+/** Where a chat's content lives (null: no such chat). */
+export async function chatContentHome(userId: string, sessionId: string) {
+	const result = await database().query<{ content_home: "account" | "device" }>(
+		"select content_home from agent_session where id=$1 and user_id=$2",
+		[sessionId, userId],
+	);
+	return result.rows[0]?.content_home ?? null;
+}
+
 /** Where a chat runs: the cloud, or a device (and its folder there). */
 export async function chatPlacement(userId: string, sessionId: string) {
 	const result = await database().query<{

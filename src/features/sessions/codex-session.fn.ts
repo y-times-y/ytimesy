@@ -42,7 +42,11 @@ import { isCanaryChat } from "#/server/adapters/canary-chat";
 import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
 import { chatLivesOnComputerForBrowser } from "#/server/adapters/local-chat-visibility";
-import { chatPlacement } from "#/server/adapters/local-devices";
+import {
+	chatContentHome,
+	chatPlacement,
+} from "#/server/adapters/local-devices";
+import { savesPastedSecretsFor } from "#/domain/content-home";
 import { listProjects } from "#/server/adapters/projects";
 import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
 import { assertCloudConsent } from "#/server/adapters/training-consent";
@@ -791,13 +795,24 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 				await timed("send:rate", () =>
 					consumeUserAction(scope.userId, "chat-send"),
 				);
-				const text = data.projectId
-					? await saveSecretsPastedInMessage({
-							userId: scope.userId,
-							projectId: data.projectId,
-							text: data.text,
-						})
-					: data.text;
+				// A chat whose content stays on its computer refuses this send below:
+				// a key in the message is not saved to the project for a refused send.
+				const keepsSecrets =
+					data.sessionId && !data.createNew
+						? savesPastedSecretsFor(
+								await chatContentHome(scope.userId, data.sessionId).catch(
+									() => null,
+								),
+							)
+						: true;
+				const text =
+					data.projectId && keepsSecrets
+						? await saveSecretsPastedInMessage({
+								userId: scope.userId,
+								projectId: data.projectId,
+								text: data.text,
+							})
+						: data.text;
 				const sent = await runWithMachines((machines) =>
 					sendComposerMessage(machines, scope, { ...data, text }),
 				);

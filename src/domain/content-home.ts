@@ -37,3 +37,15 @@ export const CONTENT_FREE_TEXT = "(message kept on this computer)";
 /** Why a send that would store the message on the server is refused for a chat whose content stays on its computer. */
 export const DEVICE_CONTENT_HOME_REFUSAL =
 	"This chat's messages stay on its computer. Send from that computer.";
+
+/**
+ * Whether a key pasted into a message may be saved as a project secret on the
+ * server. A chat whose content stays on its computer takes no message through
+ * the server (the send is refused), so a key in that message must not be left
+ * behind in the project's secrets either.
+ */
+export function savesPastedSecretsFor(
+	contentHome: ContentHome | null | undefined,
+) {
+	return contentHome !== "device";
+}
