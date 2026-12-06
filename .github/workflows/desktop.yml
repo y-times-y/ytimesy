@@ -14,9 +14,31 @@
 # docs/desktop-release.md). Unsigned macOS apps cannot update themselves.
 name: Desktop
 
+#
+# - A pull request (or a push to a desktop branch) that touches the desktop or
+#   what it shares runs the same job on macOS, Windows and Linux with no
+#   secrets: install, typecheck, tests, build, unsigned installers (kept as
+#   artifacts), then a smoke test in a real Electron process, from the sources
+#   and from the packaged app (packages/desktop/smoke, docs/desktop-platform-matrix.md).
 on:
   push:
     tags: ["desktop-v*"]
+    branches: ["desktop-try", "desktop-platforms"]
+    paths:
+      - "packages/desktop/**"
+      - "src/local-sessions/**"
+      - "src/domain/**"
+      - "src/server/jobs/**"
+      - "src/server/edge/turn-box-fake-edge.ts"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "packages/desktop/**"
+      - "src/local-sessions/**"
+      - "src/domain/**"
+      - "src/server/jobs/**"
+      - "src/server/edge/turn-box-fake-edge.ts"
+      - ".github/workflows/desktop.yml"
   workflow_dispatch:
     inputs:
       action:
@@ -38,11 +60,11 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.ref }}-${{ inputs.action || 'tag' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    if: github.event_name == 'push' || inputs.action == 'build'
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'build'
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +81,7 @@ jobs:
           cache: pnpm
       # The tag names the version: the app reports it and the feeds use it.
       - name: Version from the tag
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#desktop-v}"
@@ -69,14 +91,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
-      - name: Test the desktop's local side
-        if: runner.os != 'Windows'
-        run: pnpm vitest run packages/desktop src/server/auth/desktop-sign-in.test.ts
+      # The desktop's own tests, and the shared code whose behaviour differs by
+      # operating system (paths, git, shells, session files), on every OS.
+      - name: Test the desktop and what it shares
+        run: >-
+          pnpm vitest run packages/desktop src/local-sessions src/domain
+          src/server/auth/desktop-sign-in.test.ts
+          src/server/jobs/device-workspace.test.ts
+          src/server/jobs/device-git-setup.test.ts
+          src/server/jobs/device-commit-attribution.test.ts
+          src/server/jobs/local-command-environment.test.ts
       # Local chats on Windows: the agent's commands in Git Bash, with the
       # user's Python and ytimesy's tmux stand-in (src/server/jobs/local-windows.test.ts).
       - name: Local chats on Windows (Git Bash)
         if: runner.os == 'Windows'
-        run: pnpm vitest run src/server/jobs/local-windows.test.ts src/server/jobs/local-command-environment.test.ts packages/desktop/src/browser-sign-in.test.ts
+        run: pnpm vitest run src/server/jobs/local-windows.test.ts
       # The local runner's sources reach the edge's Cloudflare types.
       - name: Cloudflare types for the typecheck
         run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
@@ -86,16 +115,34 @@ jobs:
       - name: Build
         run: pnpm build
         working-directory: packages/desktop
-      # In the real app: local chats (pair, key, folder, a turn claimed and
-      # run in a worktree) and the browser sign-in, against local fakes.
-      - name: End to end (Linux)
+      # In the real app: local chats (the Settings page: pair, key, folder, a
+      # turn claimed and run in a worktree) and the browser sign-in, against
+      # local fakes. Linux only (the smoke test below covers every OS).
+      - name: End to end through Settings (Linux)
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a node --import tsx packages/desktop/harness/local-serve.mts
           xvfb-run -a node --import tsx packages/desktop/harness/sign-in-serve.mts
         env:
           HARNESS_DRIVE: "1"
+      # A real Electron process from the sources, on every OS (packages/desktop/smoke).
+      - name: Smoke test (sources)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
+          else
+            node --import tsx packages/desktop/smoke/smoke.mts
+          fi
+      # Pull requests and branch pushes: unsigned, and no secret is read.
+      - name: Build installers (unsigned)
+        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/desktop-v')
+        run: pnpm exec electron-builder --publish never
+        working-directory: packages/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Build installers
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/desktop-v')
         run: pnpm exec electron-builder --publish never
         working-directory: packages/desktop
         env:
@@ -110,6 +157,25 @@ jobs:
           WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
           # Without a certificate: an unsigned build, not a search of the keychain.
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK != '' }}
+      # The same smoke test against the packaged app electron-builder just made
+      # (asar, unpacked node-pty, fuses): each OS runs the app it ships.
+      - name: Smoke test (packaged app)
+        shell: bash
+        env:
+          SMOKE_APP_LOG: "1"
+        run: |
+          case "$RUNNER_OS" in
+            Linux) app="$PWD/packages/desktop/release/linux-unpacked/ytimesy" ;;
+            Windows) app="$PWD/packages/desktop/release/win-unpacked/ytimesy.exe" ;;
+            macOS) app="$PWD/packages/desktop/release/mac-universal/ytimesy.app/Contents/MacOS/ytimesy" ;;
+          esac
+          ls -la "$app"
+          export SMOKE_APP="$app"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
+          else
+            node --import tsx packages/desktop/smoke/smoke.mts
+          fi
       - name: Say whether this build is signed
         shell: bash
         env:
@@ -139,7 +205,7 @@ jobs:
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
