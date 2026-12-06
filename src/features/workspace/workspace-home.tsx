@@ -128,6 +128,7 @@ import {
 } from "#/domain/pull-request-handoff-item";
 import { composerSendBlock } from "#/domain/send-blocked";
 import { createSendConfirmer } from "#/domain/send-confirmer";
+import { withoutImported } from "#/domain/session-import-view";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
@@ -260,6 +261,7 @@ import {
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
+import { setPendingSession } from "../local-import/pending-session";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
@@ -818,7 +820,7 @@ export function WorkspaceHome({
 				projectChatLists[index]?.data ?? [],
 				// Only while the server's list cannot be read: when it answers, it decides
 				// which chats exist (an archived or deleted chat must not come back).
-				projectChatLists[index]?.isError ? localEntries : null,
+				projectChatLists[index]?.isError ? withoutImported(localEntries) : null,
 				project.id,
 			),
 			localChatTitleMap,
@@ -1689,7 +1691,7 @@ export function WorkspaceHome({
 		selectedProject
 			? withLocalChats(
 					chats.data ?? [],
-					chats.isError ? localEntries : null,
+					chats.isError ? withoutImported(localEntries) : null,
 					selectedProject.id,
 				)
 			: (chats.data ?? []),
@@ -4610,6 +4612,8 @@ export function WorkspaceHome({
 							expanded={shownProjectsOpen}
 							onToggle={() => setProjectsOpen((open) => !open)}
 							onAddProject={openAddProject}
+							importedEntries={localEntries}
+							onOpenImported={openChat}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}
 							busyChatIds={busyChatIds}
@@ -4675,6 +4679,12 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
+									onSessionReady={(prepared) => {
+										// The composer of a new chat takes it (session-launcher).
+										setPendingSession(prepared);
+										setSettingsOpen(false);
+										startNewChat();
+									}}
 									codexUsage={session.usage}
 									open={settingsOpen}
 									projectId={selectedProject?.id}

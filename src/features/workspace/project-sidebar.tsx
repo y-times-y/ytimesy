@@ -23,7 +23,9 @@ import {
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import {
 	type CSSProperties,
+	lazy,
 	type ReactNode,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -34,6 +36,7 @@ import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
@@ -109,6 +112,9 @@ export type SidebarAccount = {
 };
 
 interface ProjectSidebarProps {
+	/** The desktop app's own chat list (with the local store): the imported sessions section reads it. */
+	importedEntries?: readonly LocalChatListEntry[] | null;
+	onOpenImported?: (chatId: string) => void;
 	projects: Project[];
 	projectsLoading: boolean;
 	selectedProjectId?: string;
@@ -158,7 +164,15 @@ interface ProjectSidebarProps {
 	account?: SidebarAccount;
 }
 
+const ImportedSessionsSection = lazy(() =>
+	import("./imported-sessions-section").then((module) => ({
+		default: module.ImportedSessionsSection,
+	})),
+);
+
 export function ProjectSidebar({
+	importedEntries,
+	onOpenImported,
 	projects,
 	projectsLoading,
 	selectedProjectId,
@@ -1145,6 +1159,16 @@ export function ProjectSidebar({
 							{y2Section(yRows, yPending)}
 							{threadsSection()}
 						</div>
+					) : null}
+					{importedEntries?.some((entry) => entry.imported) &&
+					onOpenImported ? (
+						<Suspense fallback={null}>
+							<ImportedSessionsSection
+								entries={importedEntries}
+								selectedChatId={selectedChatId}
+								onOpen={onOpenImported}
+							/>
+						</Suspense>
 					) : null}
 					{projects.length || projectsLoading ? null : (
 						<p className="sidebar-empty">No repositories connected.</p>

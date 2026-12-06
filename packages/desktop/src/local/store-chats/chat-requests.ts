@@ -72,6 +72,15 @@ export type ChatsRequest =
 			readonly imported?: ImportedSessionPayload;
 	  }
 	| {
+			/** The bulk import (from the app's own job, never the page): which of these chats the store holds. */
+			readonly op: "import-existing";
+			readonly ids: readonly string[];
+	  }
+	| ({
+			/** The bulk import: one session as a chat of its own. */
+			readonly op: "import-session";
+	  } & BulkImportPayload)
+	| {
 			/** The chat's messages waiting on this computer behind a running turn. */
 			readonly op: "queued";
 			readonly chatId: string;
@@ -91,6 +100,18 @@ export type ImportedSessionPayload = {
 	readonly title: string | null;
 	readonly source: string;
 	readonly folder: string;
+};
+
+export type BulkImportPayload = {
+	readonly chatId: string;
+	readonly turnId: string;
+	readonly sessionKey: string;
+	readonly items: readonly SessionItem[];
+	readonly messages: readonly unknown[];
+	readonly title: string | null;
+	readonly source: string;
+	readonly folder: string;
+	readonly originalUpdatedAt: number;
 };
 
 const OFF = { local: false, reason: "off" } as const;
@@ -213,6 +234,41 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const chatId = id(raw.chatId);
 			return chatId ? { op: "queued", chatId } : null;
 		}
+		case "import-existing": {
+			if (!Array.isArray(raw.ids) || raw.ids.length > 1000) return null;
+			const ids = raw.ids.map((value) => id(value, 64));
+			return ids.every((value): value is string => value !== null)
+				? { op: "import-existing", ids }
+				: null;
+		}
+		case "import-session": {
+			const chatId = id(raw.chatId, 64);
+			const turnId = id(raw.turnId, 64);
+			const sessionKey = id(raw.sessionKey, 64);
+			if (
+				!chatId ||
+				!turnId ||
+				!sessionKey ||
+				!Array.isArray(raw.items) ||
+				!Array.isArray(raw.messages) ||
+				typeof raw.source !== "string" ||
+				typeof raw.folder !== "string" ||
+				typeof raw.originalUpdatedAt !== "number"
+			)
+				return null;
+			return {
+				op: "import-session",
+				chatId,
+				turnId,
+				sessionKey,
+				items: raw.items as SessionItem[],
+				messages: raw.messages,
+				title: typeof raw.title === "string" ? raw.title : null,
+				source: raw.source,
+				folder: raw.folder,
+				originalUpdatedAt: raw.originalUpdatedAt,
+			};
+		}
 		case "blob":
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
 				? { op: "blob", hash: raw.hash }
@@ -289,7 +345,9 @@ export function answerChatsRequest(
 	| Uint8Array
 	| readonly UserMessageItem[]
 	| null
-	| boolean {
+	| boolean
+	| readonly string[]
+	| string {
 	if (!store) {
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
@@ -315,6 +373,12 @@ export function answerChatsRequest(
 				return rememberView(store, request);
 			case "queued":
 				return queuedItems(store, request.chatId);
+			case "import-existing":
+				return [...store.existingChats(request.ids)];
+			case "import-session": {
+				const { op: _op, ...input } = request;
+				return store.importSession(input);
+			}
 			default:
 				// Not a store read (a send is the runner's, not the store's).
 				return OFF;

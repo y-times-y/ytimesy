@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-start", () => ({
 	useServerFn: (fn: unknown) => fn,
@@ -50,6 +50,8 @@ vi.mock("../auth/client", () => ({
 	authClient: { useSession: () => ({ data: null }) },
 }));
 
+import type { SessionScan } from "#/domain/agent-session-counts";
+import { IDLE_IMPORT } from "#/domain/session-import-view";
 import { setupProgress } from "#/domain/setup-steps";
 import {
 	SetupChecklistBar,
@@ -65,6 +67,8 @@ function render(options: {
 	repositoryCount?: number | null;
 	sessionsSkipped?: boolean;
 	open?: "github" | "model" | "sessions" | null;
+	sessions?: SessionScan;
+	sessionsOffered?: boolean;
 }) {
 	const state = {
 		githubConnected: options.githubConnected ?? false,
@@ -76,6 +80,7 @@ function render(options: {
 		state,
 		repositoryCount: options.repositoryCount ?? null,
 		sessionsSkipped: options.sessionsSkipped ?? false,
+		sessionsOffered: options.sessionsOffered ?? false,
 	});
 	return renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
@@ -88,6 +93,18 @@ function render(options: {
 				onToggle={() => {}}
 				onHide={() => {}}
 				onModelDone={() => {}}
+				{...(options.sessions
+					? {
+							sessions: {
+								scan: options.sessions,
+								status: IDLE_IMPORT,
+								onImport: () => {},
+								onCancel: () => {},
+								onChoose: () => {},
+								onSkip: () => {},
+							},
+						}
+					: {})}
 			/>
 		</QueryClientProvider>,
 	);
@@ -221,4 +238,67 @@ it("shows the real content, not stand-ins, once the answers are in, and drops th
 	expect(html).toContain("<p>content</p>");
 	expect(html).not.toContain("setup-standin");
 	expect(html).not.toContain("<script");
+});
+
+describe("the coding sessions step (desktop)", () => {
+	const done = { githubConnected: true, repositoryCount: 1, modelReady: true };
+	const row = (agent: "claude" | "codex" | "grok", n: number) => ({
+		agent,
+		id: `${agent}-${n}`.padEnd(24, "0"),
+		title: "t",
+		folder: "/a",
+		display: "~/a",
+		branch: null,
+		messages: 3,
+		updatedAt: 1,
+	});
+	const ready = (sessions: ReturnType<typeof row>[]): SessionScan => ({
+		kind: "ready",
+		answer: { sessions, problems: [], withoutFolder: 0, truncated: false },
+	});
+	const many = ready([
+		...Array.from({ length: 100 }, (_, n) => row("claude", n)),
+		...Array.from({ length: 28 }, (_, n) => row("codex", n)),
+	]);
+
+	it("is the shared import card: total heading, split by count, Import, Skip", () => {
+		const html = render({ ...done, sessionsOffered: true, sessions: many });
+		expect(html).toContain("128 sessions found");
+		expect(html).toContain("100 Claude Code · 28 Codex");
+		expect(html).toMatch(/data-primary[^>]*>Import</);
+		expect(html).toContain(">Skip<");
+		expect(html).toContain(">Choose sessions<");
+	});
+	it("hides agents with none", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: ready([row("claude", 1)]),
+		});
+		expect(html).not.toContain("Codex");
+		expect(html).not.toContain("Grok");
+	});
+	it("while scanning: a quiet line and no Import", () => {
+		const html = render({
+			...done,
+			sessionsOffered: true,
+			sessions: { kind: "scanning" },
+		});
+		expect(html).toContain("Looking for your coding sessions…");
+		expect(html).not.toContain(">Import<");
+	});
+	it("off and error say so without a button", () => {
+		expect(
+			render({ ...done, sessionsOffered: true, sessions: { kind: "off" } }),
+		).toContain("Turn on local storage to import sessions here.");
+		expect(
+			render({ ...done, sessionsOffered: true, sessions: { kind: "error" } }),
+		).toContain("Could not read the sessions on this computer.");
+	});
+	it("is not shown when nothing was found, or after a skip", () => {
+		expect(render({ ...done })).toBe("");
+		expect(
+			render({ ...done, sessionsOffered: true, sessionsSkipped: true }),
+		).toBe("");
+	});
 });

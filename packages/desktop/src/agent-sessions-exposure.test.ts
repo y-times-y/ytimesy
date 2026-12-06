@@ -30,13 +30,30 @@ it("is registered once, through handle() which checks the sender", () => {
 		expect(host).toContain(`handle(CHANNELS.${name},`);
 		expect(preload).toContain(`CHANNELS.${name}`);
 	}
-	// Both refuse unless local storage is on.
-	expect(host.match(/!chatsGate\(\)\.active/g)?.length).toBe(3);
+	// Each refuses unless local storage is on (the three above and the import's one helper).
+	expect(host.match(/!chatsGate\(\)\.active/g)?.length).toBe(4);
 	expect(host.match(/ipcMain\.handle\(/g)?.length).toBe(1);
 	expect(main).not.toMatch(/localAgentSessions/);
 	const handle = host.slice(host.indexOf("const handle = <T>("));
 	expect(handle.slice(0, 400)).toContain("input.fromApp(event)");
 	expect(CHANNELS.localAgentSessions).toMatch(/^ytimesy:local-agent-sessions$/);
+});
+
+it("registers the bulk import's channels through the same checked handle, only with local storage on", () => {
+	for (const name of [
+		"localAgentSessionsImportStatus",
+		"localAgentSessionsImportStart",
+		"localAgentSessionsImportCancel",
+	]) {
+		expect(host).toContain(`importHandle(CHANNELS.${name},`);
+		expect(preload).toContain(`CHANNELS.${name}`);
+	}
+	// The helper is the only way in, and it goes through handle().
+	const helper = host.slice(host.indexOf("const importHandle = ("));
+	expect(helper.slice(0, 400)).toContain("handle(channel");
+	expect(helper.slice(0, 400)).toContain("!chatsGate().active");
+	// Its progress goes only to the app's own pages.
+	expect(host).toContain("sendToApp(CHANNELS.localAgentSessionsImportProgress");
 });
 
 it("is exposed only by the preload's single exact-origin exposure", () => {
@@ -57,6 +74,7 @@ it("refuses the built-in browser and pages that are not the app (fromApp)", () =
 it("keeps its modules off the network and off credential files", () => {
 	for (const file of [
 		"agent-sessions.ts",
+		"agent-session-import.ts",
 		"agent-sessions-run.ts",
 		"agent-sessions-worker.ts",
 	]) {
