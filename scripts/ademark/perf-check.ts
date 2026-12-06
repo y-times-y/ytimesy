@@ -1,0 +1,155 @@
+// `pnpm check:desktop-perf`: the desktop app's speed budgets, against a built app.
+//
+//   pnpm check:desktop-perf                  # hidden dev Electron from packages/desktop/dist (no window ever)
+//   pnpm check:desktop-perf --packaged       # the packaged app (pnpm dist:dir); it opens a window
+//   pnpm check:desktop-perf --update         # rewrite the budgets from this run (see the README)
+//
+// It starts its own stack (own ports, throwaway database in the rehearsal
+// container), runs the fast subset of measure.ts (cold start, relaunch, new
+// thread, typing, long thread, idle CPU over 20 s, memory at rest), compares
+// the medians with scripts/ademark/perf-budgets.json, prints a table and exits
+// 1 when any metric is over its budget or was not produced.
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import {
+	type BudgetFile,
+	budgetFrom,
+	compare,
+	failed,
+	table,
+} from "./perf-budget";
+
+const { values } = parseArgs({
+	options: {
+		out: { type: "string" },
+		runs: { type: "string", default: "5" },
+		packaged: { type: "boolean", default: false },
+		"local-first": { type: "boolean", default: false },
+		budgets: { type: "string" },
+		update: { type: "boolean", default: false },
+		"report-only": { type: "boolean", default: false },
+	},
+});
+const root = resolve(import.meta.dirname, "../..");
+const budgetsFile = values.budgets
+	? resolve(values.budgets)
+	: join(import.meta.dirname, "perf-budgets.json");
+const out = values.out
+	? resolve(values.out)
+	: mkdtempSync(join(tmpdir(), "desktop-perf-"));
+mkdirSync(out, { recursive: true });
+
+const desktop = join(root, "packages/desktop");
+const electron = join(
+	desktop,
+	"node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+);
+const env: NodeJS.ProcessEnv = { ...process.env };
+if (!values.packaged) {
+	// The development build of the same sources, windows never shown or focused
+	// (dev-hooks.ts honours this only when the app is not packaged).
+	if (process.platform === "darwin") env.ADEMARK_APP = electron;
+	env.ADEMARK_APP_DIR = desktop;
+	env.YTIMESY_DEV_HIDE_WINDOW = "1";
+}
+env.YTIMESY_DEV_AUTO_RECOVERY_FILE = join(out, "recovery.txt");
+
+const node = ["--import", "tsx"];
+let stack: ChildProcess | undefined;
+const stopStack = () => stack?.kill("SIGTERM");
+process.on("exit", stopStack);
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+	process.on(signal, () => process.exit(130));
+
+function startStack() {
+	return new Promise<void>((done, fail) => {
+		stack = spawn(
+			process.execPath,
+			[
+				...node,
+				join(import.meta.dirname, "stack.ts"),
+				"--out",
+				out,
+				...(values["local-first"] ? [] : ["--no-local-first"]),
+			],
+			{ cwd: root, env, stdio: ["ignore", "pipe", "inherit"] },
+		);
+		stack.once("exit", (code) => fail(new Error(`stack exited ${code}`)));
+		let buffer = "";
+		stack.stdout?.on("data", (chunk: Buffer) => {
+			buffer += chunk.toString();
+			if (buffer.includes("READY")) done();
+		});
+	});
+}
+
+function measure(tests: string, extra: string[] = []) {
+	const result = spawnSync(
+		process.execPath,
+		[
+			...node,
+			join(import.meta.dirname, "measure.ts"),
+			"--out",
+			out,
+			"--tests",
+			tests,
+			...extra,
+		],
+		{ cwd: root, env, stdio: ["ignore", "inherit", "inherit"] },
+	);
+	if (result.status !== 0) throw new Error(`measure ${tests} failed`);
+}
+
+try {
+	console.log(`desktop perf check, out ${out}`);
+	await startStack();
+	measure("setup");
+	measure("cold,relaunch,newthread,typing,longthread", [
+		"--runs",
+		String(values.runs),
+	]);
+	measure("quickrest", ["--memory-runs", "3"]);
+} finally {
+	stopStack();
+}
+
+const results = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
+const file = JSON.parse(readFileSync(budgetsFile, "utf8")) as BudgetFile;
+
+if (values.update) {
+	const metrics = Object.fromEntries(
+		Object.entries(file.metrics).map(([name, budget]) => {
+			const measured = results[budget.result]?.[budget.stat];
+			if (typeof measured !== "number")
+				throw new Error(`no result for ${name}; nothing updated`);
+			const step = budget.unit === "ms" || budget.unit === "MB" ? 1 : 0.01;
+			return [
+				name,
+				{
+					...budget,
+					measured,
+					budget: budgetFrom(measured, 0.15, step),
+				},
+			];
+		}),
+	);
+	writeFileSync(
+		budgetsFile,
+		`${JSON.stringify({ ...file, measuredOn: new Date().toISOString().slice(0, 10), metrics }, null, "\t")}\n`,
+	);
+	console.log(`budgets rewritten (measured + 15%) in ${budgetsFile}`);
+	process.exit(0);
+}
+
+const rows = compare(file, results);
+console.log(`\n${table(rows)}\n`);
+if (failed(rows)) {
+	console.error(
+		"Desktop performance budget exceeded (or a metric is missing). If the slowdown is intended, update the budget: see scripts/ademark/README.md.",
+	);
+	process.exit(values["report-only"] ? 0 : 1);
+}
+console.log("Desktop performance within budget.");
