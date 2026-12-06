@@ -66,12 +66,9 @@ const Y2_ASK = "spawn a helper on Claude Haiku 5.5 to give one name";
 const DONE = "PROOF-STARTED";
 
 import { createServer } from "node:http";
-
 const pageServer = createServer((_req, res) => {
 	res.setHeader("content-type", "text/html");
-	res.end(
-		`<!doctype html><title>E2E2 page</title><h1>${PAGE_MARK}</h1><button id="b">Press</button>`,
-	);
+	res.end(`<!doctype html><title>E2E2 page</title><h1>${PAGE_MARK}</h1><button id="b">Press</button>`);
 });
 await new Promise<void>((r) => pageServer.listen(0, "127.0.0.1", r));
 const pageUrl = `http://127.0.0.1:${(pageServer.address() as { port: number }).port}/`;
@@ -366,20 +363,17 @@ try {
 		);
 		await delay(1000);
 		await shot(c, "3-thread-answered");
-		results.threadTail = (
-			await c.eval<string>(`document.body.innerText`, false)
-		).slice(-500);
+		results.threadTail = (await c.eval<string>(`document.body.innerText`, false)).slice(-500);
 		// In a Y project a thread is a Y lead: it delegates and has no file, canvas or browser tools itself.
-		results.threadToolsInYProject = (readFileSync(
-			join(out, "model-requests.jsonl"),
-			"utf8",
-		)
-			.split("\n")
-			.filter(Boolean)
-			.map((l) => JSON.parse(l).body as string)
-			.filter((b) => b.includes(BRIEF))
-			.at(-1)
-			?.match(/Available tools: ([^"]{0,200})/) ?? [])[1];
+		results.threadToolsInYProject = (
+			readFileSync(join(out, "model-requests.jsonl"), "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((l) => JSON.parse(l).body as string)
+				.filter((b) => b.includes(BRIEF))
+				.at(-1)
+				?.match(/Available tools: ([^"]{0,200})/) ?? []
+		)[1];
 	}
 	// A plain chat on this computer (project Y off, so it has the canvas and browser tools itself).
 	await db.query(`update project set y_enabled=false`);
@@ -389,35 +383,22 @@ try {
 	await newChat(c);
 	await chooseLocal(c);
 	await sendText(c, BRIEF2);
-	results.plainChatDone = await waitFor(
-		c,
-		`document.body.innerText.includes('PLAIN-DONE')`,
-		90_000,
-	);
+	results.plainChatDone = await waitFor(c, `document.body.innerText.includes('PLAIN-DONE')`, 90_000);
 	const plainId = (
-		await db.query(
-			`select id::text from agent_session where execution_place='device' and chat_role is null and title<>'Name' order by created_at desc limit 1`,
-		)
+		await db.query(`select id::text from agent_session where execution_place='device' and chat_role is null and title<>'Name' order by created_at desc limit 1`)
 	).rows[0]?.id as string | undefined;
 	results.plainChat = plainId;
 	const toolResults = (needle: string) => {
-		const body =
-			readFileSync(join(out, "model-requests.jsonl"), "utf8")
-				.split("\n")
-				.filter(Boolean)
-				.map((l) => JSON.parse(l).body as string)
-				.filter((b) => b.includes(needle))
-				.at(-1) ?? "";
-		return [
-			...body.matchAll(
-				/"type":"tool_result","tool_use_id":"[^"]+","content":(?:"((?:[^"\\]|\\.){0,260})|\[(.{0,260}))/g,
-			),
-		].map((m) => m[1] ?? m[2]);
+		const body = readFileSync(join(out, "model-requests.jsonl"), "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((l) => JSON.parse(l).body as string)
+			.filter((b) => b.includes(needle))
+			.at(-1) ?? "";
+		return [...body.matchAll(/"type":"tool_result","tool_use_id":"[^"]+","content":(?:"((?:[^"\\]|\\.){0,260})|\[(.{0,260}))/g)].map((m) => m[1] ?? m[2]);
 	};
 	results.plainToolResults = toolResults(BRIEF2);
-	results.browserSnapshotHasPage = toolResults(BRIEF2).some((t) =>
-		t?.includes(PAGE_MARK),
-	);
+	results.browserSnapshotHasPage = toolResults(BRIEF2).some((t) => t?.includes(PAGE_MARK));
 	// Y back on: the computer's Y2 shows the canvas of that thread in its own chat.
 	await db.query(`update project set y_enabled=true`);
 	writeFileSync(
@@ -433,34 +414,20 @@ try {
 	await waitFor(c, COMPOSER, 60_000);
 	await delay(1500);
 	await sendText(c, SHOW_ASK);
-	results.y2Replied = await waitFor(
-		c,
-		`document.body.innerText.includes('CANVAS-SHOWN-BY-Y2')`,
-		90_000,
-	);
+	results.y2Replied = await waitFor(c, `document.body.innerText.includes('CANVAS-SHOWN-BY-Y2')`, 90_000);
 	await delay(1500);
-	results.y2CanvasCard = (
-		await c.eval<string>(`document.body.innerText`, false)
-	).includes(CANVAS_TITLE);
+	results.y2CanvasCard = (await c.eval<string>(`document.body.innerText`, false)).includes(CANVAS_TITLE);
 	await shot(c, "4-y2-canvas");
 	results.y2ShowCanvasResult = toolResults(SHOW_ASK).at(-1) ?? null;
 	// The This computer tab in Settings.
 	await c.send("Page.navigate", { url: `${stack.origin}/` });
 	await waitFor(c, COMPOSER, 60_000);
 	await delay(1500);
-	results.settingsOpened = await c.eval<boolean>(
-		`(() => { const b=[...document.querySelectorAll('a,button,[role=menuitem]')].find(e=>/^Settings$/.test((e.textContent||'').trim())); if(!b) return false; b.click(); return true })()`,
-		false,
-	);
+	results.settingsOpened = await c.eval<boolean>(`(() => { const b=[...document.querySelectorAll('a,button,[role=menuitem]')].find(e=>/^Settings$/.test((e.textContent||'').trim())); if(!b) return false; b.click(); return true })()`, false);
 	await delay(1500);
-	results.thisComputerTab = await c.eval<boolean>(
-		`(() => { const b=[...document.querySelectorAll('a,button,[role=tab]')].find(e=>/This computer/.test((e.textContent||'').trim())); if(!b) return false; b.click(); return true })()`,
-		false,
-	);
+	results.thisComputerTab = await c.eval<boolean>(`(() => { const b=[...document.querySelectorAll('a,button,[role=tab]')].find(e=>/This computer/.test((e.textContent||'').trim())); if(!b) return false; b.click(); return true })()`, false);
 	await delay(2000);
-	results.thisComputerText = (
-		await c.eval<string>(`document.body.innerText`, false)
-	).slice(0, 900);
+	results.thisComputerText = (await c.eval<string>(`document.body.innerText`, false)).slice(0, 900);
 	await shot(c, "5-this-computer");
 	results.requests = readFileSync(join(out, "model-requests.jsonl"), "utf8")
 		.split("\n")
