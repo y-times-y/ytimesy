@@ -73,6 +73,14 @@ export function createFirecrackerBackend(options = {}) {
 		// 1.5 to 1.8x slower than native). "2M" backs guest memory with hugetlbfs pages: fewer nested page-walk
 		// misses, but the pool is reserved up front (vm.nr_hugepages), a machine holds all its RAM, and the balloon
 		// cannot hand memory back, so a host carries fewer machines. "Async" runs disk I/O through io_uring.
+		// What the host does instead (image/host-setup.sh): transparent huge pages "always", which gave the same
+		// first-run speed (1.11x native, gVisor 1.15x) with no reservation; an idle machine held 253 MiB with them,
+		// 242 MiB without.
+		// Memory the guest touched stays on the host: a busy small machine peaked at 1.7 to 2.7 GiB of RSS (its page
+		// cache counts) and is never handed back by the balloon, which nothing inflates. The reclaim is the idle
+		// reaper (density.mjs): a machine idle 10 minutes (60 s under memory pressure) is stopped, which returns all
+		// of its memory, and the next call cold starts it in about 1.1 s (measured). Risk: a machine kept busy for
+		// hours only grows, and admission follows the host's real MemAvailable, so it shows up as fewer admissions.
 		hugePages = "None",
 		ioEngine = "Sync",
 		defaultMachineMiB = 8192,

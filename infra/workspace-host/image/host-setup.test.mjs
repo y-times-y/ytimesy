@@ -85,3 +85,36 @@ test("an unknown huge page size is refused", () => {
 	assert.equal(result.status, 1);
 	assert.match(result.stdout + result.stderr, /WORKSPACE_HOST_FC_HUGEPAGES/);
 });
+
+test("transparent huge pages are turned on (always, defer+madvise) now and at every boot, only on a Firecracker host", () => {
+	const result = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1" });
+	assert.equal(result.status, 0, result.stderr);
+	const lines = result.stdout.split("\n").filter((line) => line.startsWith("+ "));
+	assert.ok(lines.some((line) => line.includes("transparent_hugepage/enabled") && line.includes("always")), lines.join("\n"));
+	assert.ok(lines.some((line) => line.includes("transparent_hugepage/defrag") && line.includes("defer+madvise")), lines.join("\n"));
+	assert.ok(lines.some((line) => line.includes("/etc/tmpfiles.d/ytimesy-thp.conf")), lines.join("\n"));
+	assert.equal(setup({ WORKSPACE_HOST_RUNTIME: "docker" }).stdout, "");
+});
+
+test("the agent's Firecracker settings are written to an env file the service reads, with the guest DNS from the VPC (base + 2), else 1.1.1.1", () => {
+	const result = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "10.20.0.0/16" });
+	assert.equal(result.status, 0, result.stderr);
+	const text = result.stdout;
+	assert.match(text, /\/etc\/workspace-host\/firecracker\.env/);
+	assert.match(text, /WORKSPACE_HOST_FC_DNS=10\.20\.0\.2/);
+	assert.match(text, new RegExp(`WORKSPACE_HOST_FC_DIR=${HOST_PATHS.root}`));
+	assert.match(text, new RegExp(`WORKSPACE_HOST_FC_BIN=${HOST_PATHS.firecracker}`));
+	assert.match(text, new RegExp(`WORKSPACE_HOST_FC_KERNEL=${HOST_PATHS.kernel}`));
+	const fallback = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "" });
+	assert.match(fallback.stdout, /WORKSPACE_HOST_FC_DNS=1\.1\.1\.1/);
+	const junk = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "not-a-cidr" });
+	assert.match(junk.stdout, /WORKSPACE_HOST_FC_DNS=1\.1\.1\.1/);
+});
+
+test("the env file keeps the huge page and io settings an operator exported, and never turns explicit huge pages on by itself", () => {
+	const off = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "10.0.0.0/16" });
+	assert.doesNotMatch(off.stdout, /WORKSPACE_HOST_FC_HUGEPAGES=2M/);
+	const on = setup({ WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_DRY_RUN: "1", HOST_SETUP_VPC_CIDR: "10.0.0.0/16", WORKSPACE_HOST_FC_HUGEPAGES: "2M", WORKSPACE_HOST_FC_IO_ENGINE: "Async" });
+	assert.match(on.stdout, /WORKSPACE_HOST_FC_HUGEPAGES=2M/);
+	assert.match(on.stdout, /WORKSPACE_HOST_FC_IO_ENGINE=Async/);
+});

@@ -9,6 +9,7 @@ const values = {
 	FC_BIN: HOST_PATHS.firecracker,
 	JAILER_BIN: HOST_PATHS.jailer,
 	FC_ROOT: HOST_PATHS.root,
+	FC_KERNEL: HOST_PATHS.kernel,
 	FC_IMAGES: HOST_PATHS.images,
 	FC_MACHINES: HOST_PATHS.machines,
 	GUEST_CIDR: GUEST_NETWORK.cidr,

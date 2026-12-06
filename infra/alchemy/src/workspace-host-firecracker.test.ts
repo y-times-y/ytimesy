@@ -52,3 +52,11 @@ test("the guest artifact location matches what the host scripts read (image/spec
 	assert.equal(ARTIFACTS.bucket, FC.artifactBucket);
 	assert.equal(ARTIFACTS.prefix, FC.artifactPrefix);
 });
+
+test("a Firecracker host's service reads the settings host-setup writes (guest DNS, paths), and a Docker host's does not", () => {
+	assert.ok(template.userData.includes("EnvironmentFile=-/etc/workspace-host/firecracker.env"));
+	const docker = userData.template.replace("__WORKSPACE_HOST_RUNTIME__", "docker");
+	// The line sits in the Firecracker-only drop-in (written when the runtime is not docker), not in the base unit.
+	const baseUnit = docker.slice(docker.indexOf("cat > /etc/systemd/system/workspace-host.service <<UNIT"), docker.indexOf("# Firecracker: no Docker."));
+	assert.ok(!baseUnit.includes("firecracker.env"));
+});

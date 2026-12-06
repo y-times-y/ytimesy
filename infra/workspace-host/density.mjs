@@ -6,7 +6,11 @@
 export const DENSITY = {
 	/** The OS, Docker, the agent, cloudflared and gVisor's per-sandbox overhead. */
 	hostReservedMiB: 3072,
-	/** Expected footprint of a workspace being admitted (a shell, git, the Claude process). */
+	/**
+	 * Expected footprint of a workspace being admitted (a shell, git, the Claude process). Firecracker hosts keep 768:
+	 * an idle machine measured 253 MiB (2026-12-06), a busy small one 1.7 to 2.7 GiB peak, and admission also reads
+	 * the host's real available memory, so a few busy machines cut admissions without a larger per-machine guess.
+	 */
 	newWorkspaceMiB: 768,
 	/** Refuse new work when available memory (after the reserve) is below this. */
 	minHeadroomMiB: 4096,
