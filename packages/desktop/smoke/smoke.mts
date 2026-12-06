@@ -608,8 +608,8 @@ try {
 
 		// ---- the Terminal tab: a real shell in the chat's worktree
 		const output = await shellSays(win, repo, ["echo ytsmoke-ok", process.platform === "win32" ? "(Get-Location).Path" : "pwd"], path.basename(tree));
-		check("the terminal runs a real shell (echo)", output.includes("ytsmoke-ok"), output.slice(-300));
-		check("the shell starts in the chat's worktree (pwd)", output.includes(path.basename(tree)), output.slice(-300));
+		check("the terminal runs a real shell (echo)", output.includes("ytsmoke-ok"), output.slice(-900));
+		check("the shell starts in the chat's worktree (pwd)", output.includes(path.basename(tree)), output.slice(-900));
 	}
 
 	// ---- a folder that is not a git repository
