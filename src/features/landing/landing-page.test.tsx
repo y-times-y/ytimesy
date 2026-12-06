@@ -23,6 +23,7 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
+import { LANDING_HERO_END } from "./landing-first-paint";
 import { LandingPage } from "./landing-page";
 
 it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and support", () => {
@@ -111,6 +112,14 @@ it("shows the app as the product's own components render it today", () => {
 	// The hand-drawn mock is gone.
 	expect(html).not.toContain("app-shot");
 	expect(html).not.toContain("as-sidebar");
+});
+
+it("ends the hero with the marker the first paint waits for, after the preview", () => {
+	const html = renderToStaticMarkup(<LandingPage />);
+	const end = html.indexOf(`id="${LANDING_HERO_END}"`);
+	expect(end).toBeGreaterThan(html.indexOf('class="landing-preview"'));
+	expect(end).toBeLessThan(html.indexOf('class="landing-bench"'));
+	expect(html.split(`id="${LANDING_HERO_END}"`)).toHaveLength(2);
 });
 
 it("draws the preview in the app's open desktop layout whatever the visitor's window or saved sidebar choice", async () => {

@@ -13,6 +13,7 @@ import {
 	SITE_PREVIEW_META,
 	SITE_TITLE,
 } from "../features/blog/posts";
+import { landingHeadLinks } from "../features/landing/landing-first-paint";
 import { LandingPage } from "../features/landing/landing-page";
 import {
 	getWorkspaceBootstrap,
@@ -84,7 +85,15 @@ export const Route = createFileRoute("/")({
 						crossOrigin: "anonymous",
 					},
 				]
-			: [{ rel: "canonical", href: `${SITE_ORIGIN}/` }],
+			: [
+					{ rel: "canonical", href: `${SITE_ORIGIN}/` },
+					// The front page's first paint waits until its top is parsed:
+					// a half-parsed preview would paint, then move.
+					...landingHeadLinks({
+						signedIn: false,
+						desktop: Boolean(loaderData?.desktop),
+					}),
+				],
 		scripts: loaderData?.signedIn
 			? []
 			: [{ type: "application/ld+json", children: SITE_JSON_LD }],
