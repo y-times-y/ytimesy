@@ -5,6 +5,7 @@ import {
 	decideBurstScaleOut,
 	decideHostScaling,
 	hostScalingConfig,
+	hostUpElsewhere,
 	nextLowSince,
 	type ScalingInput,
 } from "./workspace-host-scaling";
@@ -443,5 +444,24 @@ describe("burst scale-out", () => {
 		});
 		expect(tuned).toMatchObject({ bootMinutes: 6, burstWindowMinutes: 2 });
 		expect(config).toMatchObject({ bootMinutes: 4, burstWindowMinutes: 3 });
+	});
+});
+
+describe("hostUpElsewhere", () => {
+	// A group at 0 is not "no host": the other runtime's group may have one enrolled and free (2026-12-06: a test
+	// account chat woke an empty Docker host while a Firecracker host with 74 free slots was serving).
+	it("is true when a host answered and has a free slot, whichever group it belongs to", () => {
+		expect(hostUpElsewhere({ hosts: 1, capacity: 75, freeSlots: 74 })).toBe(
+			true,
+		);
+	});
+	it("is false with no reading, no host answering, or a full fleet", () => {
+		expect(hostUpElsewhere(null)).toBe(false);
+		expect(hostUpElsewhere({ hosts: 0, capacity: 0, freeSlots: 0 })).toBe(
+			false,
+		);
+		expect(hostUpElsewhere({ hosts: 2, capacity: 150, freeSlots: 0 })).toBe(
+			false,
+		);
 	});
 });

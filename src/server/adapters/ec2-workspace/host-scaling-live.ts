@@ -15,8 +15,8 @@ import {
 	instanceRoleCredentials,
 } from "../../../../infra/workspace-host/scaler.mjs";
 import { database } from "../database";
-import { alertOwner } from "../owner-alerts";
 import { latestRunningObservation } from "../freestyle/storage-guard";
+import { alertOwner } from "../owner-alerts";
 import { checkpointForScaleDown } from "./host-scaling-checkpoint";
 import { ec2PlacementContext } from "./placement-live";
 import {
@@ -197,8 +197,9 @@ async function ownerTrialActive(
  * The origin's host scaling pass, or null when it is switched off
  * (YTIMESY_EC2_HOST_SCALING is not "on"): then nothing is built or read.
  * AWS calls use the origin's instance role (ytimesy-origin), which needs
- * Describe and SetDesiredCapacity on the workspace host group
- * (infra/alchemy/origin.run.ts).
+ * Describe and SetDesiredCapacity on the workspace host groups, Docker and
+ * Firecracker (infra/alchemy/origin.run.ts); YTIMESY_EC2_HOST_GROUP names the
+ * one it wakes and retires.
  */
 export function liveWorkspaceHostScaler(env: Settings = process.env) {
 	const config = hostScalingConfig(env);
@@ -245,6 +246,10 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 				dailyBudgetUsd: settings.dailyBudgetUsd,
 				hostHourlyUsd: settings.hostHourlyUsd,
 			};
+		},
+		fleet: async () => {
+			if (!placement) return null;
+			return fleetFromHealth(await placement.ec2.health().catch(() => null));
 		},
 		alert: (alert) => alertOwner(alert),
 		checkpoint: async (chat) => {

@@ -60,3 +60,13 @@ test("a Firecracker host's service reads the settings host-setup writes (guest D
 	const baseUnit = docker.slice(docker.indexOf("cat > /etc/systemd/system/workspace-host.service <<UNIT"), docker.indexOf("# Firecracker: no Docker."));
 	assert.ok(!baseUnit.includes("firecracker.env"));
 });
+
+test("the Firecracker group may grow to the whole fleet, and no group can outgrow the tunnel slots they share", async () => {
+	const { workspaceHostTunnelSlots } = await import("./workspace-host-tunnels.ts");
+	const slots = workspaceHostTunnelSlots("production").length;
+	assert.equal(FC.maxSize, WORKSPACE_HOSTS.maxSize);
+	assert.ok(FC.maxSize <= slots && WORKSPACE_HOSTS.maxSize <= slots);
+	// Both groups draw from the same slots (the DB hands each enrolling host a free one), so hosts beyond the slots
+	// cannot serve; the origin only ever wakes one group (YTIMESY_EC2_HOST_GROUP) and a host's own scaler grows its own.
+	assert.equal(slots, 8);
+});
