@@ -1,4 +1,5 @@
 /** The shell a chat's terminal runs, and the environment it gets. */
+import fs from "node:fs";
 import path from "node:path";
 
 export type TerminalShell = {
@@ -15,6 +16,7 @@ export type TerminalShell = {
 export function terminalShell(
 	platform: NodeJS.Platform,
 	env: NodeJS.ProcessEnv,
+	exists: (file: string) => boolean = fs.existsSync,
 ): TerminalShell {
 	const absolute = (value: string | undefined) =>
 		value && (path.posix.isAbsolute(value) || path.win32.isAbsolute(value))
@@ -23,7 +25,21 @@ export function terminalShell(
 	let file: string;
 	let args: string[] = [];
 	if (platform === "win32") {
-		file = absolute(env.COMSPEC) ?? "powershell.exe";
+		// COMSPEC is cmd.exe on every Windows computer, so honouring it alone
+		// would always open cmd: PowerShell (always installed) comes first.
+		const powershell = env.SystemRoot
+			? path.win32.join(
+					env.SystemRoot,
+					"System32",
+					"WindowsPowerShell",
+					"v1.0",
+					"powershell.exe",
+				)
+			: undefined;
+		file =
+			powershell && exists(powershell)
+				? powershell
+				: (absolute(env.COMSPEC) ?? "powershell.exe");
 	} else {
 		file =
 			absolute(env.SHELL) ?? (platform === "darwin" ? "/bin/zsh" : "/bin/bash");

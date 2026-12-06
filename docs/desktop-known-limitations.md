@@ -16,6 +16,7 @@ has run it on the real system; it is not a claim that it fails.
 
 ## Systems
 
+- **Platform matrix and CI proof:** [desktop-platform-matrix.md](desktop-platform-matrix.md) lists every Windows and Linux risk found in the code, what was fixed, and what only a real machine can show. The workflow runs a real-Electron smoke test (`packages/desktop/smoke`) on macOS, Windows and Linux for pull requests.
 - **Windows and Linux are not verified on real machines.** Linux runs the end-to-end harnesses in CI (`xvfb`). Windows has unit tests for Git Bash and the tmux stand-in (`local-windows.test.ts`, run on a Windows runner by the workflow) but no one has done the manual check on a real PC. Windows **arm64** is built (`electron-builder.yml`) and never run.
 - **macOS has no manual check on a packaged build** either in this repository's records; the harnesses run on Linux.
 - **Linux without a keyring** saves model keys obfuscated, not encrypted; Settings says so (`local-devices-settings.tsx`). A Linux desktop without a tray shows only the window and menu (`main.ts`).

@@ -21,6 +21,7 @@ type NodePty = {
 			env: Record<string, string>;
 			cols: number;
 			rows: number;
+			useConptyDll?: boolean;
 		},
 	): {
 		onData(listener: (chunk: string) => void): unknown;
@@ -61,6 +62,16 @@ export function makeSpawnHelperExecutable(
 	}
 }
 
+/**
+ * node-pty's own conpty on Windows forks a helper to list the console's
+ * processes when a terminal closes, and `child_process.fork` is refused in this
+ * app (the runAsNode fuse is off): an unhandled rejection, and the shell's
+ * process tree is left running. The bundled conpty.dll path does not fork.
+ */
+export function windowsPtyOptions(platform: NodeJS.Platform = process.platform) {
+	return platform === "win32" ? { useConptyDll: true } : {};
+}
+
 let loaded: NodePty | null | undefined;
 
 function load(): NodePty | null {
@@ -83,7 +94,11 @@ export function nodePtySpawn(): SpawnPty | null {
 	const pty = load();
 	if (!pty) return null;
 	return (file, args, options): PtyProcess => {
-		const child = pty.spawn(file, args, { name: "xterm-256color", ...options });
+		const child = pty.spawn(file, args, {
+			name: "xterm-256color",
+			...options,
+			...windowsPtyOptions(),
+		});
 		return {
 			onData: (listener) => void child.onData(listener),
 			onExit: (listener) =>
