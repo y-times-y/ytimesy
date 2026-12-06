@@ -28,6 +28,10 @@ export const DENSITY = {
 	pressureIdleStopMs: 60_000,
 	/** Memory pressure: available memory below reserve plus this. */
 	pressureHeadroomMiB: 6144,
+	/** A machine idle this long gives back what it can (guest caches dropped, balloon inflated): backends that can (Firecracker). */
+	idleTrimMs: 60_000,
+	/** Machines trimmed per reaper pass. */
+	trimsPerPass: 8,
 	/** Containers stopped per reaper pass under pressure. */
 	pressureStopsPerPass: 6,
 	/** A container using more CPU than this (percent of one core) is working, whatever its last call. */
@@ -78,4 +82,16 @@ export function idleToStop({ density = DENSITY, ids, activity, cpu, now, memoryA
 	if (!pressured) return normal;
 	const urgent = past(density.pressureIdleStopMs).slice(0, density.pressureStopsPerPass);
 	return [...new Set([...normal, ...urgent])];
+}
+
+/**
+ * Which resident workspaces to trim now: idle past the trim age, not working (CPU), not stopped by this pass and
+ * not already trimmed since they were last touched. At most `trimsPerPass`, the idlest first.
+ */
+export function idleToTrim({ density = DENSITY, ids, activity, cpu, now, trimmed, stopping = [] }) {
+	const skip = new Set(stopping);
+	return ids
+		.filter((id) => !skip.has(id) && !trimmed.has(id) && (cpu.get(id) ?? 0) < density.busyCpuPercent && now - (activity.get(id) ?? now) >= density.idleTrimMs)
+		.sort((a, b) => (activity.get(a) ?? now) - (activity.get(b) ?? now))
+		.slice(0, density.trimsPerPass);
 }

@@ -335,6 +335,8 @@ export function createGuestClient(transport) {
 		ping: () => oneShot({ op: "ping" }),
 		sync: () => oneShot({ op: "sync" }),
 		setClock: (unixMs = Date.now()) => oneShot({ op: "setclock", unixMs }),
+		/** Drops the guest's caches and reports its free memory ({ memFreeMiB, memAvailableMiB, memTotalMiB }). */
+		trim: () => oneShot({ op: "trim" }),
 		shutdown: () => oneShot({ op: "shutdown" }),
 	};
 }

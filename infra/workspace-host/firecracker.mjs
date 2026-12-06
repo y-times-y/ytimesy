@@ -13,9 +13,11 @@
 // Every outside effect goes through an injected seam (run, fs, spawnVm, api, guestClient, killPid, isAlive,
 // readProc, spawnTar, sleep, now), so the whole backend is tested against a fake host.
 import { existsSync, readFileSync } from "node:fs";
+import { freemem, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { MIRROR_DIRECTORY, forkImageName, readHostDiskFreeMiB, templateImageName } from "./docker.mjs";
 import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./firecracker-disk.mjs";
+import { admissionView, balloonTargetMiB, parseMemAvailableMiB, parseMemTotalMiB } from "./firecracker-memory.mjs";
 import { commandRunner, firecrackerApi, killPid as realKillPid, pidAlive, readProc as realReadProc, realFs, sleep as realSleep, spawnTarStream, spawnVmProcess, statfsSync } from "./firecracker-host.mjs";
 import { NET, ensureHostNetwork, slotAddresses, tapSetupCommands, tapTeardownCommands } from "./firecracker-net.mjs";
 import { scopeKillCommand, scopedCommand } from "./firecracker-scope.mjs";
@@ -114,6 +116,14 @@ export function createFirecrackerBackend(options = {}) {
 	const guests = new Map();
 	const terminals = new Map();
 	const cpuSamples = new Map();
+	/** id -> the VMM's last read resident memory (MiB), refreshed with the CPU readings (the reaper's pass). */
+	const rssMiB = new Map();
+	/** Machines whose VMM is being started (their pid is set a moment later): they count as resident already. */
+	const bootingIds = new Set();
+	/** id -> the balloon size set by reclaim() (MiB), until prepareUse() deflates it before the next call. */
+	const inflated = new Map();
+	/** id -> when a call last asked for the machine (prepareUse): a reclaim that began earlier does not inflate under a call. */
+	const usedAt = new Map();
 	let loading = null;
 	let hostReady = null;
 
@@ -306,6 +316,14 @@ export function createFirecrackerBackend(options = {}) {
 		await waitForGuest(machine, layout);
 		await setClock(machine);
 	};
+	const bootCounted = async (machine) => {
+		bootingIds.add(machine.id);
+		try {
+			await boot(machine);
+		} finally {
+			bootingIds.delete(machine.id);
+		}
+	};
 
 	/** The jailer builds its own dev/ and run/ and copies the VMM in; what is left from a last boot is cleared, the disk and kernel are kept. */
 	const prepareJail = async (layout) => {
@@ -318,10 +336,23 @@ export function createFirecrackerBackend(options = {}) {
 		await must("jail ownership", "chown", [`${jailer.uid}:${jailer.gid}`, layout.kernelInJail, layout.rootfs]);
 	};
 
+	/** The VMM's resident memory, from /proc/<pid>/status (VmRSS, kB), kept for admission; no reading leaves the old one. */
+	const readRss = async (machine) => {
+		try {
+			const status = await readProc(`/proc/${machine.pid}/status`);
+			const kb = Number(/^VmRSS:\s+(\d+)\s+kB/m.exec(status)?.[1]);
+			if (Number.isFinite(kb)) rssMiB.set(machine.id, Math.floor(kb / 1024));
+		} catch {
+			// the process went away between looks
+		}
+	};
+
 	const afterExit = async (machine) => {
 		const layout = layoutOf(machine.id);
 		machine.pid = null;
 		cpuSamples.delete(machine.id);
+		rssMiB.delete(machine.id);
+		inflated.delete(machine.id);
 		await fs.rm(layout.api, { force: true }).catch(() => {});
 		await fs.rm(layout.vsock, { force: true }).catch(() => {});
 		await saveMeta(machine).catch(() => {});
@@ -546,7 +577,7 @@ export function createFirecrackerBackend(options = {}) {
 					else await cloneFile(file, layout.rootfs);
 					await growDisk(layout.rootfs, spec.diskMiB);
 					await saveMeta(machine);
-					await boot(machine);
+					await bootCounted(machine);
 					await succeeded("workspace setup", machine.id, { argv: ["install", "-d", "-o", WORKSPACE_USER, "-g", WORKSPACE_USER, WORKSPACE_ROOT], user: "root", cwd: "/", timeoutMs: 60_000 });
 				} catch (error) {
 					await dropMachine(machine.id).catch(() => {});
@@ -562,7 +593,7 @@ export function createFirecrackerBackend(options = {}) {
 					return;
 				}
 				try {
-					await boot(machine);
+					await bootCounted(machine);
 				} catch (error) {
 					if (machine.pid) await killVm(machine);
 					await afterExit(machine).catch(() => {});
@@ -669,6 +700,7 @@ export function createFirecrackerBackend(options = {}) {
 			for (const machine of machines.values()) {
 				if (!(await alive(machine))) continue;
 				try {
+					await readRss(machine);
 					const stat = await readProc(`/proc/${machine.pid}/stat`);
 					// Fields after the ")" that ends the command name: state is the 3rd field of the line.
 					const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -730,7 +762,69 @@ export function createFirecrackerBackend(options = {}) {
 						return { availableMiB: Math.floor((free * sizeKb) / 1024), perWorkspaceMiB: defaultMachineMiB };
 					},
 				}
-			: {}),
+			: {
+					/**
+					 * Admission by reservation (firecracker-memory.mjs): every resident machine counts at 1280 MiB or what its
+					 * VMM holds when that is more, against RAM minus the host reserve, and nothing is admitted while the
+					 * host's real MemAvailable is under 10 GiB. A 64 GiB host reads about 45 slots, not 82 to 97.
+					 */
+					memoryAdmission() {
+						let meminfo;
+						try {
+							meminfo = readMeminfo();
+						} catch {
+							// No /proc/meminfo (not Linux): the figures Node has, so admission still answers.
+							meminfo = `MemTotal: ${Math.floor(totalmem() / 1024)} kB\nMemAvailable: ${Math.floor(freemem() / 1024)} kB\n`;
+						}
+						const rssMibs = [];
+						for (const machine of machines.values()) if (machine.pid || bootingIds.has(machine.id)) rssMibs.push(rssMiB.get(machine.id) ?? 0);
+						return admissionView({
+							totalMiB: parseMemTotalMiB(meminfo) ?? Math.floor(totalmem() / MIB),
+							hostAvailableMiB: parseMemAvailableMiB(meminfo),
+							rssMibs,
+						});
+					},
+				}),
+
+		/**
+		 * Gives an idle machine's memory back: the guest drops its caches (guestd "trim"), then the balloon takes what
+		 * it reports free, keeping 256 MiB and a floor of 768 MiB of RAM. Firecracker v1.10 has no free page
+		 * reporting, so this is the only way guest memory returns to the host short of stopping the machine.
+		 * Skipped with the balloon off (WORKSPACE_HOST_FC_BALLOON=off), with huge pages, for a machine that is not
+		 * running, and when a call asked for the machine while the trim ran. prepareUse() deflates before the next call.
+		 */
+		async reclaim(id) {
+			if (!balloon || hugePages === "2M") return { reclaimed: false, reason: "balloon off" };
+			const machine = machines.get(id);
+			if (!machine || !(await alive(machine))) return { reclaimed: false, reason: "not running" };
+			const started = now();
+			let report;
+			try {
+				report = await withTimeout(guestFor(id).trim(), GUEST_SYNC_MS, "guest trim");
+			} catch (error) {
+				return { reclaimed: false, reason: `trim failed: ${error.message}` };
+			}
+			if ((usedAt.get(id) ?? 0) >= started) return { reclaimed: false, reason: "in use" };
+			const target = balloonTargetMiB({ guestMiB: machine.memoryMiB, memFreeMiB: report.memFreeMiB });
+			if (target < 64) return { reclaimed: false, reason: "nothing to take" };
+			await apiMust(machine, "PATCH", "/balloon", { amount_mib: target });
+			inflated.set(id, target);
+			return { reclaimed: true, balloonMiB: target };
+		},
+
+		/** Called before a call uses the machine: hands back what reclaim() took, so the guest has all its RAM. */
+		async prepareUse(id) {
+			usedAt.set(id, now());
+			if (!inflated.has(id)) return;
+			const machine = machines.get(id);
+			if (!machine) return;
+			try {
+				await apiMust(machine, "PATCH", "/balloon", { amount_mib: 0 });
+				inflated.delete(id);
+			} catch {
+				// deflate_on_oom lets the guest take it back by itself; the next call tries again
+			}
+		},
 
 		/** Inflates the machine's balloon so the guest gives `amountMiB` of memory back to the host. */
 		async setBalloon(id, amountMiB) {
@@ -772,3 +866,5 @@ export function createFirecrackerBackendFromEnv(env = process.env, overrides = {
 		...rest,
 	});
 }
+
+export { vmMemoryCapMiB } from "./firecracker-memory.mjs";

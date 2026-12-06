@@ -8,7 +8,7 @@
 import { connect as connectTcpSocket } from "node:net";
 import { Duplex } from "node:stream";
 import { assertBackend } from "./backend.mjs";
-import { DENSITY, freeSlotsFor, idleToStop } from "./density.mjs";
+import { DENSITY, freeSlotsFor, idleToStop, idleToTrim } from "./density.mjs";
 import { createDockerBackend, dockerCli, spawnDockerCli } from "./docker.mjs";
 import {
 	WorkspaceError,
@@ -52,18 +52,30 @@ export function createWorkspaces({
 	const memoryView = () => {
 		if (memoryOverride) return { available: memoryOverride(), perWorkspaceMiB: undefined };
 		const own = backend.memoryAdmission?.();
-		if (own) return { available: own.availableMiB + density.minHeadroomMiB, perWorkspaceMiB: own.perWorkspaceMiB };
+		// `host` is the real MemAvailable the reaper reads for pressure (a backend that admits by reservation reports it, so
+		// admission and the reaper act on the same signal); without one the admission figure is the pressure figure.
+		if (own) return { available: own.availableMiB + density.minHeadroomMiB, perWorkspaceMiB: own.perWorkspaceMiB, host: own.hostAvailableMiB, shedBelowMiB: own.shedBelowMiB };
 		return { available: readHostMemAvailableMiB(), perWorkspaceMiB: undefined };
 	};
 	const memoryAvailableMiB = () => memoryView().available;
+	/** The memory figure the reaper compares with its pressure mark: the host's real one when the backend gives it. */
+	const pressureView = () => {
+		const view = memoryView();
+		return { available: view.host ?? view.available, shedBelowMiB: view.shedBelowMiB };
+	};
 	const freeDisk = diskFreeMiB ?? (() => backend.diskFreeMiB());
 	// A fixed `capacity` caps memory-resident workspaces; admission otherwise follows memory and disk.
 	const baseLimits = Number.isFinite(capacity) && capacity > 0 ? { ...density, maxResident: capacity } : density;
 	// What a new workspace is expected to hold: its whole size when the backend reserves whole machines.
 	const limits = backend.memoryAdmission && !memoryOverride ? { ...baseLimits, newWorkspaceMiB: backend.memoryAdmission().perWorkspaceMiB } : baseLimits;
+	/** Machines trimmed since they were last touched (memory only): a pass does not trim the same idle one again. */
+	const trimmed = new Set();
 	/** When each workspace was last touched by a call (memory only): idle ones are stopped by reapIdle. */
 	const activity = new Map();
-	const touch = (id) => activity.set(id, now());
+	const touch = (id) => {
+		activity.set(id, now());
+		trimmed.delete(id);
+	};
 	const creating = new Map();
 	/** Last checkpoint target per workspace, memory only, for the shutdown checkpoint. */
 	const checkpointTargets = new Map();
@@ -98,6 +110,8 @@ export function createWorkspaces({
 	const ensureRunning = async (id) => {
 		const machine = await backend.inspect(id);
 		if (!machine) throw new WorkspaceError(404, "workspace not found");
+		// A machine whose memory was handed back (reclaim) gets it again before the call uses it.
+		await backend.prepareUse?.(id);
 		if (machine.paused) await backend.unpause(id);
 		else if (!machine.running) await backend.start(id);
 		return machine;
@@ -299,7 +313,10 @@ export function createWorkspaces({
 		for (const id of ids) if (!activity.has(id)) touch(id);
 		const cpu = await backend.cpuPercentages();
 		for (const [id, percent] of cpu) if (percent >= limits.busyCpuPercent) touch(id);
-		const stop = idleToStop({ density: limits, ids, activity, cpu, now: now(), memoryAvailableMiB: memoryAvailableMiB() });
+		const pressure = pressureView();
+		// Under a backend's own pressure mark (Firecracker: shed a little before admission refuses) the reaper's mark follows it.
+		const reaperLimits = pressure.shedBelowMiB ? { ...limits, pressureHeadroomMiB: pressure.shedBelowMiB } : limits;
+		const stop = idleToStop({ density: reaperLimits, ids, activity, cpu, now: now(), memoryAvailableMiB: pressure.available });
 		const stopped = [];
 		for (const id of stop) {
 			try {
@@ -309,6 +326,13 @@ export function createWorkspaces({
 				stopped.push(id);
 			} catch {
 				// Left running; the next pass tries again.
+			}
+		}
+		// The idle ones that stay running give back what they can (a backend with a balloon: Firecracker).
+		if (backend.reclaim) {
+			for (const id of idleToTrim({ density: limits, ids, activity, cpu, now: now(), trimmed, stopping: stopped })) {
+				trimmed.add(id);
+				await backend.reclaim(id).catch(() => {});
 			}
 		}
 		return { stopped };

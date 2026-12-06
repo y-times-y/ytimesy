@@ -44,6 +44,7 @@ before(async () => {
 		maxSessions: 64,
 		setClock: async (ms) => void calls.push(["setClock", ms]),
 		syncDisks: async () => void calls.push(["sync"]),
+		trimMemory: async () => void calls.push(["trim"]),
 		powerOff: async () => void calls.push(["powerOff"]),
 	});
 	await guest.listen(socketPath);
@@ -341,6 +342,13 @@ describe("control operations", () => {
 		calls.length = 0;
 		assert.deepEqual(await client.sync(), { ok: true });
 		assert.deepEqual(calls, [["sync"]]);
+	});
+	it("trims memory and reports what the guest has free afterwards", async () => {
+		calls.length = 0;
+		const result = await client.trim();
+		assert.equal(result.ok, true);
+		assert.deepEqual(calls, [["trim"]]);
+		assert.ok(result.memFreeMiB > 0 && result.memTotalMiB > 0 && result.memAvailableMiB > 0);
 	});
 	it("sets the clock", async () => {
 		calls.length = 0;
