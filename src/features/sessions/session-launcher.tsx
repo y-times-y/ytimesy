@@ -47,6 +47,7 @@ import {
 	saveComposerDraft,
 } from "#/domain/composer-drafts";
 import { composerProjectNotice } from "#/domain/composer-project";
+import { contextReading } from "#/domain/context-reading";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { activeGoal } from "#/domain/goal-notice";
 import {
@@ -1043,6 +1044,19 @@ export function SessionLauncher({
 	}
 	const slashDraft = parseSlashDraft(draft);
 	const claudeRoute = isClaudeCodeRoute(modelId);
+	const contextReadingNow = contextReading({
+		items: session.items,
+		capacity:
+			chosenContextWindow(
+				selectedModel?.contextWindow ?? undefined,
+				alternateContext,
+			) ?? selectedModel?.contextCapacity,
+		modelId,
+		serverContext: session.usage?.context,
+	});
+	// A new chat's composer has no chat yet: no ring until one exists.
+	const contextShown =
+		contextReadingNow.kind === "reading" || Boolean(session.agentSessionId);
 	const slashCommands = useMemo(
 		() =>
 			composerSlashCommands({
@@ -1833,20 +1847,20 @@ export function SessionLauncher({
 										selectedTask.contextUsage ? (
 											<ContextUsage {...selectedTask.contextUsage} />
 										) : null
-									) : harnessId === "codex" ||
-										(claudeRoute && session.agentSessionId) ||
-										recordedContextUsage(session.items) ? (
+									) : contextShown ? (
 										<ContextUsage
-											selectedCapacity={
-												chosenContextWindow(
-													selectedModel?.contextWindow ?? undefined,
-													alternateContext,
-												) ?? selectedModel?.contextCapacity
+											empty={contextReadingNow.kind === "empty"}
+											estimated={
+												contextReadingNow.kind === "reading" &&
+												contextReadingNow.estimated
 											}
-											modelChanged={modelId !== session.listedModelId}
 											context={
-												session.usage?.context ??
-												recordedContextUsage(session.items)?.context
+												contextReadingNow.kind === "reading"
+													? {
+															last: { totalTokens: contextReadingNow.used },
+															modelContextWindow: contextReadingNow.window,
+														}
+													: undefined
 											}
 											compacting={
 												session.usage?.compacting ??

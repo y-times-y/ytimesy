@@ -15,11 +15,17 @@ export function ContextUsage({
 	compacting = false,
 	selectedCapacity,
 	modelChanged = false,
+	estimated = false,
+	empty = false,
 }: {
 	context?: CodexUsage["context"];
 	compacting?: boolean;
 	selectedCapacity?: number;
 	modelChanged?: boolean;
+	/** Counted by us from what is sent, not reported by the runner. */
+	estimated?: boolean;
+	/** A chat with nothing sent yet: the only time there is no reading. */
+	empty?: boolean;
 }) {
 	const capacity =
 		selectedCapacity ??
@@ -29,6 +35,7 @@ export function ContextUsage({
 		capacity && used !== undefined
 			? Math.min(100, (used / capacity) * 100)
 			: null;
+	if (percent === null && !compacting && !modelChanged && !empty) return null;
 	return (
 		<Popover>
 			<PopoverTrigger
@@ -38,8 +45,8 @@ export function ContextUsage({
 					compacting
 						? "Compacting context…"
 						: percent === null
-							? "No usage reported yet"
-							: `Context: ${Math.round(percent)}% used`
+							? "Nothing sent yet"
+							: `Context: ${estimated ? "about " : ""}${Math.round(percent)}% used`
 				}
 			>
 				<svg
@@ -90,7 +97,7 @@ export function ContextUsage({
 					{compacting ? "Compacting context…" : "Context window:"}
 				</div>
 				{percent === null && !compacting && !modelChanged ? (
-					<p>No usage reported yet</p>
+					<p>Nothing sent yet</p>
 				) : null}
 				{modelChanged ? (
 					<p>
@@ -102,11 +109,13 @@ export function ContextUsage({
 				{percent !== null && capacity && used !== undefined ? (
 					<>
 						<div className="context-usage-percent">
-							{modelChanged ? "Approximately " : ""}
+							{modelChanged || estimated ? "About " : ""}
 							{Math.round(percent)}% full
 						</div>
 						<div className="context-usage-tokens">
-							{tokens.format(used)} / {tokens.format(capacity)} tokens used
+							{estimated
+								? `about ${tokens.format(used)} tokens of ${tokens.format(capacity)} (estimated)`
+								: `${tokens.format(used)} of ${tokens.format(capacity)} tokens`}
 						</div>
 					</>
 				) : null}
