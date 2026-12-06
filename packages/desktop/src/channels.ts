@@ -39,6 +39,12 @@ export const CHANNELS = {
 	localAgentSessionsPrepare: "ytimesy:local-agent-sessions-prepare",
 	/** The prepared session's items, to show the thread before the first message (app pages only). */
 	localAgentSessionsPreview: "ytimesy:local-agent-sessions-preview",
+	/** Bulk import of the listed sessions as local chats: status, start, cancel and a progress push (app pages only; counts, never content). */
+	localAgentSessionsImportStatus: "ytimesy:local-agent-sessions-import-status",
+	localAgentSessionsImportStart: "ytimesy:local-agent-sessions-import-start",
+	localAgentSessionsImportCancel: "ytimesy:local-agent-sessions-import-cancel",
+	localAgentSessionsImportProgress:
+		"ytimesy:local-agent-sessions-import-progress",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",

@@ -25,7 +25,9 @@ import {
 	accountDeletionConfirmed,
 	accountDeletionPhrase,
 } from "#/domain/account-deletion";
+import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import type { CodexUsage } from "#/domain/codex-usage";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type {
 	ProjectSecretKind,
 	PublicProjectSecret,
@@ -54,6 +56,7 @@ import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
 import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
 import { authClient } from "../auth/client";
+import { CodingSessionsSettings } from "../local-import/coding-sessions-settings";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
 import { PastImports } from "../local-import/past-imports";
 import { AddProjectForm } from "../projects/add-project-form";
@@ -150,6 +153,7 @@ export function ProjectSettings({
 	onProjectAdded,
 	onSignOut,
 	onSetUpEnvironment,
+	onSessionReady,
 	onClose,
 	initialSection,
 }: {
@@ -164,6 +168,8 @@ export function ProjectSettings({
 	onSignOut: () => void;
 	/** Starts a new chat in that project with the environment setup request. */
 	onSetUpEnvironment?: (projectId: string) => void;
+	/** The desktop app: a coding session chosen in Settings > Import goes to a new chat. */
+	onSessionReady?: (prepared: PreparedImportView) => void;
 	onClose: () => void;
 }) {
 	const [section, setSection] = useState<SettingsSection>("account");
@@ -244,6 +250,8 @@ export function ProjectSettings({
 
 	if (!open) return null;
 
+	// The desktop app reads sessions itself; a browser keeps the copy-prompt card.
+	const desktopSessions = Boolean(desktopBridge()?.local?.agentSessions);
 	const user = account.data?.user;
 	const githubConnected = account.data?.githubConnected ?? false;
 	const currentProject =
@@ -333,7 +341,11 @@ export function ProjectSettings({
 										onProjectAdded={onProjectAdded}
 									/>
 								) : null}
-								{section === "import" ? (
+								{section === "import" && desktopSessions && onSessionReady ? (
+									<CodingSessionsSettings onSessionReady={onSessionReady} />
+								) : null}
+								{section === "import" &&
+								!(desktopSessions && onSessionReady) ? (
 									<section className="settings-section">
 										<SettingsHeader
 											title="Import"

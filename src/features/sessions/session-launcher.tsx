@@ -176,6 +176,10 @@ import type { PublicCodexSession } from "#/server/services/codex-workspace-sessi
 import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
+import {
+	takePendingSession,
+	usePendingSession,
+} from "../local-import/pending-session";
 import { SetupChecklist } from "../onboarding/setup-checklist";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
 import { saveProjectSecretFn } from "../workspace/project-secrets.fn";
@@ -678,6 +682,27 @@ export function SessionLauncher({
 		target.folders.some((folder) => folder.path === localFolderPick.folder)
 			? localFolderPick.folder
 			: (target?.folders[0]?.path ?? null));
+	// A session chosen in the dialog (here, in the setup card or in Settings):
+	// the draft continues it, on this computer, with its thread shown above.
+	function adoptSession(prepared: PreparedImportView) {
+		if (!target) return;
+		if (!localModelChosen) chooseWhere(target.id);
+		setLocalFolderPick({ deviceId: target.id, folder: prepared.folder });
+		setContinuing(prepared);
+		setAttachmentError(null);
+		void desktopBridge()
+			?.local?.agentSessions?.preview(prepared.importId)
+			.then(setPreviewItems)
+			.catch(() => setPreviewItems([]));
+	}
+	// Chosen in Settings: it waits for this composer.
+	const pendingSession = usePendingSession();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: takes the waiting session once, when one arrives and the composer can use it.
+	useEffect(() => {
+		if (!pendingSession || !newChat || !target?.here) return;
+		const taken = takePendingSession();
+		if (taken) adoptSession(taken);
+	}, [pendingSession, newChat, target?.here]);
 	const whereView = whereItRunsView({
 		serverEnabled: computersQuery.data?.enabled,
 		choices: computers,
@@ -2057,18 +2082,7 @@ export function SessionLauncher({
 									setLocalFolderPick({ deviceId: target.id, folder });
 									setAttachmentError(null);
 								}}
-								onSessionReady={(prepared) => {
-									setLocalFolderPick({
-										deviceId: target.id,
-										folder: prepared.folder,
-									});
-									setContinuing(prepared);
-									setAttachmentError(null);
-									void desktopBridge()
-										?.local?.agentSessions?.preview(prepared.importId)
-										.then(setPreviewItems)
-										.catch(() => setPreviewItems([]));
-								}}
+								onSessionReady={adoptSession}
 							/>
 						) : null}
 						{continuing && !followUpLayout ? (
@@ -2168,7 +2182,17 @@ export function SessionLauncher({
 					session.items.length === 0 &&
 					session.turnStatus !== "running" &&
 					!(session.agentSessionId && placement.data?.place === "device") ? (
-						<SetupChecklist />
+						<SetupChecklist
+							{...(target?.here && desktopBridge()?.local?.agentSessions
+								? {
+										sessionImport: {
+											currentFolder: localFolder,
+											allowedFolders: target.folders.map((entry) => entry.path),
+											onReady: adoptSession,
+										},
+									}
+								: {})}
+						/>
 					) : null}
 					{/* Above the composer, not in it: inside, the card lands in one cell of its grid and bends the composer. */}
 					{shownSendBlock && !(noProject && !selectedProject) ? (

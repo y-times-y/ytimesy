@@ -99,6 +99,14 @@ export function listChats(
 			updatedAt: info.updatedAt,
 			itemsRev: info.itemsRev,
 			complete: isComplete(info),
+			...(info.meta?.bulkImport && info.meta.importedFrom
+				? {
+						imported: {
+							from: info.meta.importedFrom,
+							originalUpdatedAt: info.meta.bulkImport.originalUpdatedAt,
+						},
+					}
+				: {}),
 		})),
 	};
 }

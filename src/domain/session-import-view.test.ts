@@ -1,0 +1,207 @@
+import { describe, expect, it } from "vitest";
+import type { SessionScan } from "./agent-session-counts";
+import type {
+	AgentSessionRow,
+	AgentSessionsAnswer,
+} from "./agent-sessions-view";
+import {
+	failedLine,
+	IDLE_IMPORT,
+	importCardView,
+	progressLine,
+	type SessionImportStatus,
+} from "./session-import-view";
+
+const row = (agent: AgentSessionRow["agent"], n: number): AgentSessionRow => ({
+	agent,
+	id: `${agent}-${n}`.padEnd(24, "0"),
+	title: "t",
+	folder: "/a",
+	display: "~/a",
+	branch: null,
+	messages: 3,
+	updatedAt: 1,
+});
+const ready = (
+	claude: number,
+	codex: number,
+	truncated = false,
+): SessionScan => {
+	const answer: AgentSessionsAnswer = {
+		sessions: [
+			...Array.from({ length: claude }, (_, n) => row("claude", n)),
+			...Array.from({ length: codex }, (_, n) => row("codex", n)),
+		],
+		problems: [],
+		withoutFolder: 0,
+		truncated,
+	};
+	return { kind: "ready", answer };
+};
+const status = (over: Partial<SessionImportStatus>): SessionImportStatus => ({
+	...IDLE_IMPORT,
+	...over,
+});
+
+describe("the import card", () => {
+	it("found: total heading, split by count, Import", () => {
+		expect(
+			importCardView(ready(100, 28), status({ total: 128, pending: 128 })),
+		).toEqual({
+			kind: "found",
+			heading: "128 sessions found",
+			split: "100 Claude Code · 28 Codex",
+			action: "Import",
+		});
+	});
+	it("orders the split by count and hides agents with none", () => {
+		const view = importCardView(
+			ready(2, 9),
+			status({ total: 11, pending: 11 }),
+		);
+		expect(view).toMatchObject({ split: "9 Codex · 2 Claude Code" });
+	});
+	it("says 300+ when the list was cut", () => {
+		const view = importCardView(
+			ready(250, 50, true),
+			status({ total: 300, pending: 300 }),
+		);
+		expect(view).toMatchObject({ heading: "300+ sessions found" });
+	});
+	it("one session reads in the singular", () => {
+		expect(importCardView(ready(1, 0), status({ pending: 1 }))).toMatchObject({
+			heading: "1 session found",
+		});
+	});
+	it("scanning, none, error and off", () => {
+		expect(importCardView({ kind: "scanning" }, IDLE_IMPORT)).toEqual({
+			kind: "scanning",
+		});
+		expect(importCardView({ kind: "error" }, IDLE_IMPORT)).toEqual({
+			kind: "error",
+		});
+		expect(importCardView(ready(0, 0), IDLE_IMPORT)).toEqual({ kind: "none" });
+		expect(importCardView({ kind: "off" }, IDLE_IMPORT)).toEqual({
+			kind: "off",
+		});
+	});
+	it("importing: one quiet progress line, and the skipped count", () => {
+		const view = importCardView(
+			ready(100, 28),
+			status({ phase: "running", done: 40, runTotal: 128, failed: 2 }),
+		);
+		expect(view).toEqual({
+			kind: "importing",
+			line: "Importing 41 of 128",
+			failedLine: "2 could not be imported",
+		});
+	});
+	it("done: Imported N sessions, no button until new ones appear", () => {
+		expect(
+			importCardView(ready(100, 28), status({ total: 128, imported: 128 })),
+		).toEqual({
+			kind: "done",
+			heading: "Imported 128 sessions",
+			action: null,
+			failedLine: null,
+		});
+		expect(
+			importCardView(
+				ready(100, 32),
+				status({ total: 132, imported: 128, pending: 4 }),
+			),
+		).toMatchObject({ action: "Import new (4)" });
+	});
+	it("the import keeps showing while the scan is still reading again", () => {
+		expect(
+			importCardView(
+				{ kind: "scanning" },
+				status({ phase: "running", done: 0, runTotal: 5 }),
+			),
+		).toMatchObject({ kind: "importing" });
+	});
+	it("off wins even mid-run", () => {
+		expect(
+			importCardView({ kind: "off" }, status({ phase: "running" })),
+		).toEqual({ kind: "off" });
+	});
+	it("helper lines", () => {
+		expect(failedLine(0)).toBeNull();
+		expect(failedLine(1)).toBe("1 could not be imported");
+		expect(progressLine(status({ done: 128, runTotal: 128 }))).toBe(
+			"Importing 128 of 128",
+		);
+	});
+});
+
+import type { LocalChatListEntry } from "./local-chat-reads";
+import {
+	folderDisplayName,
+	importedChatGroups,
+	withoutImported,
+} from "./session-import-view";
+
+const chat = (
+	id: string,
+	folder: string,
+	at: number,
+	over: Partial<LocalChatListEntry> = {},
+): LocalChatListEntry => ({
+	id,
+	title: `Chat ${id}`,
+	folder,
+	state: "idle",
+	updatedAt: 9_999_999,
+	itemsRev: 1,
+	complete: true,
+	imported: { from: "Claude Code", originalUpdatedAt: at },
+	...over,
+});
+
+describe("imported chats in the sidebar", () => {
+	it("names a folder by its last segment", () => {
+		expect(folderDisplayName("/Users/me/code/widgets-api")).toBe("widgets-api");
+		expect(folderDisplayName("C:\\work\\app\\")).toBe("app");
+	});
+	it("groups by folder, newest activity first, ordered by the session's own time", () => {
+		const groups = importedChatGroups(
+			[
+				chat("a", "/w/old", 10),
+				chat("b", "/w/new", 50),
+				chat("c", "/w/new", 70),
+			],
+			["/w/new", "/w/old"],
+		);
+		expect(groups.map((g) => g.name)).toEqual(["new", "old"]);
+		expect(groups[0]?.chats.map((c) => c.id)).toEqual(["c", "b"]);
+	});
+	it("collapses a folder with more than five sessions", () => {
+		const many = Array.from({ length: 6 }, (_, n) =>
+			chat(`m${n}`, "/w/big", n),
+		);
+		const few = Array.from({ length: 5 }, (_, n) => chat(`f${n}`, "/w/few", n));
+		const groups = importedChatGroups([...many, ...few], ["/w/big", "/w/few"]);
+		expect(groups.find((g) => g.name === "big")?.collapsed).toBe(true);
+		expect(groups.find((g) => g.name === "few")?.collapsed).toBe(false);
+	});
+	it("a folder that is not added yet says so instead of breaking", () => {
+		const groups = importedChatGroups([chat("a", "/w/x", 1)], []);
+		expect(groups[0]?.chats[0]?.needsFolder).toBe(true);
+	});
+	it("ignores ordinary chats and ones without a folder", () => {
+		expect(
+			importedChatGroups(
+				[chat("a", "/w/x", 1, { imported: undefined }), chat("b", "", 1)],
+				[],
+			),
+		).toEqual([]);
+	});
+	it("keeps imported chats out of lists of real recent chats", () => {
+		expect(
+			withoutImported([
+				chat("a", "/w/x", 1),
+				chat("b", "/w/x", 1, { imported: undefined }),
+			]).map((c) => c.id),
+		).toEqual(["b"]);
+	});
+});
