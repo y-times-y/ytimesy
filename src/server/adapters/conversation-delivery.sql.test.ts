@@ -8,7 +8,11 @@ import {
 	type ConversationUpdate,
 	isConversationDelta,
 } from "#/domain/conversation-delivery";
-import { saveAgentSessionProviderRef } from "./agent-sessions";
+import {
+	clearAgentSessionWaking,
+	markAgentSessionWaking,
+	saveAgentSessionProviderRef,
+} from "./agent-sessions";
 import {
 	claimConversationDeliveries,
 	conversationSnapshot,
@@ -285,4 +289,54 @@ it("pushes the cleared phase when a machine is named, with no new write", async 
 	expect(next.update.revision).not.toBe(first.update.revision);
 	expect(next.update).not.toHaveProperty("phase");
 	expect(next.update).not.toHaveProperty("progress.phase");
+});
+
+it("names the workspace as the phase while a chat's sleeping machine wakes, and pushes both changes", async () => {
+	const id = await chat([user("u1")]);
+	await saveAgentSessionProviderRef(id, "vm-1");
+	const first = await claim();
+	await settleConversationDelivery(first, true);
+
+	await markAgentSessionWaking(id);
+	const waking = await claim();
+	expect(waking.update.revision).not.toBe(first.update.revision);
+	expect((await conversationSnapshot("alice", id))?.progress.phase).toBe(
+		"workspace",
+	);
+	await settleConversationDelivery(waking, true);
+
+	await clearAgentSessionWaking(id);
+	const woke = await claim();
+	expect(woke.update.revision).not.toBe(waking.update.revision);
+	expect(await conversationSnapshot("alice", id)).not.toHaveProperty(
+		"progress.phase",
+	);
+});
+
+it("does not mark a chat that has no machine, and a flag left behind expires and never outlives the turn", async () => {
+	const none = await chat([user("u1")]);
+	await markAgentSessionWaking(none);
+	const row = await db.query("select status from agent_session where id=$1", [
+		none,
+	]);
+	expect((row.rows[0] as { status: string }).status).toBe("ready");
+
+	const id = await chat([user("u2")]);
+	await saveAgentSessionProviderRef(id, "vm-2");
+	await markAgentSessionWaking(id);
+	await db.query(
+		"update agent_session set updated_at=now()-interval '10 minutes' where id=$1",
+		[id],
+	);
+	expect(
+		(await conversationSnapshot("alice", id))?.progress.phase,
+	).toBeUndefined();
+
+	await db.query(
+		"update agent_session set updated_at=now(), turn_status='completed' where id=$1",
+		[id],
+	);
+	expect(
+		(await conversationSnapshot("alice", id))?.progress.phase,
+	).toBeUndefined();
 });
