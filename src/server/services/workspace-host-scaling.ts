@@ -54,6 +54,8 @@ export type HostScalingDeps = {
 	 * fleet's free slots, EC2 chats created in the last `windowMs`, and the
 	 * day's EC2 spend and budget. Null when it could not be read.
 	 */
+	/** New root chats created within the window; null when it could not be read. Asked only with the group at 0. */
+	readonly newChats?: (windowMs: number) => Promise<number | null>;
 	readonly burst?: (windowMs: number) => Promise<{
 		fleet: { freeSlots: number; capacity: number; hosts: number } | null;
 		placementsInWindow: number | null;
@@ -166,6 +168,13 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				deps.ec2Configured && group
 					? await deps.ownerActive(config.ownerActiveMs)
 					: false;
+			// A burst of new chats wakes a host before Freestyle's running count shows it; read only when it could matter.
+			const newChatsInWindow =
+				group?.desired === 0 && deps.newChats
+					? await deps
+							.newChats(config.burstWindowMinutes * 60_000)
+							.catch(() => null)
+					: null;
 			const base = {
 				now: t,
 				config,
@@ -175,6 +184,7 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				lastWakeAt: state.lastWakeAt,
 				lastScaleDownAt: state.lastScaleDownAt,
 				ownerActive,
+				newChatsInWindow,
 			};
 			const lowSince = nextLowSince({ ...base, lowSince: state.lowSince });
 			if (lowSince !== state.lowSince) await deps.state.setLowSince(lowSince);

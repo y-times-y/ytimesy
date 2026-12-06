@@ -159,6 +159,17 @@ export const RECENT_EC2_PLACEMENTS_SQL = `/* hostScaling.recentPlacements */ sel
 		 where machine_provider='ec2' and provider_ref is not null
 		   and created_at > now() - make_interval(secs => $1)`;
 
+/** New root chats created within the window, whoever made them: the demand a burst is made of before it is placed. */
+export const RECENT_NEW_CHATS_SQL = `/* hostScaling.recentNewChats */ select count(*)::int n from agent_session
+		 where parent_session_id is null and created_at > now() - make_interval(secs => $1)`;
+
+async function recentNewChats(windowMs: number) {
+	const result = await database().query<{ n: number }>(RECENT_NEW_CHATS_SQL, [
+		windowMs / 1000,
+	]);
+	return result.rows[0]?.n ?? 0;
+}
+
 async function recentEc2Placements(windowMs: number) {
 	const result = await database().query<{ n: number }>(
 		RECENT_EC2_PLACEMENTS_SQL,
@@ -210,6 +221,7 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 		state: hostScalingState,
 		ownerActive: (withinMs) => ownerTrialActive(env, withinMs),
 		chats: { runningTurns, unsaved: unsavedChats },
+		newChats: (windowMs) => recentNewChats(windowMs).catch(() => null),
 		burst: async (windowMs) => {
 			if (!placement) return null;
 			const { ec2, reads, settings } = placement;
