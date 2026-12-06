@@ -65,6 +65,75 @@ function fakeFetch(
 	return { fetcher, seen };
 }
 
+describe("EC2 workspace client: tunnel 502s", () => {
+	// 2026-12-06: a bare "HTTP 502" (the Cloudflare tunnel answering for a host agent it could not reach) failed a turn's
+	// exec once in the realistic run and a read twice in stage Z.
+	const execOk = {
+		stdout: "ok",
+		stderr: "",
+		exitCode: 0,
+		timedOut: false,
+		truncated: false,
+	};
+	function setup(
+		answers: ((seen: Seen) => [number, unknown])[],
+		clock = { t: 0 },
+	) {
+		const queue = [...answers];
+		const { fetcher, seen } = fakeFetch({
+			"GET a.test/health": health(2),
+			"POST a.test/v1/workspaces": () => [
+				201,
+				{ id: "ws-00000009", state: "running" },
+			],
+			"POST a.test/v1/workspaces/ws-00000009/exec": (request: Seen) =>
+				(queue.shift() ?? ((): [number, unknown] => [200, execOk]))(request),
+		});
+		const client = createEc2WorkspaceMachines({
+			hosts: ["https://a.test"],
+			signingKey,
+			fetch: fetcher,
+			now: () => clock.t,
+		});
+		const execCalls = () =>
+			seen.filter((request) => request.url.pathname.endsWith("/exec")).length;
+		return { client, execCalls, clock };
+	}
+
+	it("retries once when the tunnel answers a quick bare 502, and succeeds", async () => {
+		const { client, execCalls } = setup([() => [502, null]]);
+		const id = await client.provisionSession("ws-00000009", "snap");
+		expect(await client.exec(id, "true")).toMatchObject({ exitCode: 0 });
+		expect(execCalls()).toBe(2);
+	});
+
+	it("does not retry the host's own refusal, a slow 502 (the command may have run), or a second 502", async () => {
+		const own = setup([() => [502, { error: "host busy" }]]);
+		const id1 = await own.client.provisionSession("ws-00000009", "snap");
+		await expect(own.client.exec(id1, "true")).rejects.toThrow(/host busy/);
+		expect(own.execCalls()).toBe(1);
+
+		const clock = { t: 0 };
+		const slow = setup(
+			[
+				() => {
+					clock.t += 5_000;
+					return [502, null];
+				},
+			],
+			clock,
+		);
+		const id2 = await slow.client.provisionSession("ws-00000009", "snap");
+		await expect(slow.client.exec(id2, "true")).rejects.toThrow(/HTTP 502/);
+		expect(slow.execCalls()).toBe(1);
+
+		const twice = setup([() => [502, null], () => [502, null]]);
+		const id3 = await twice.client.provisionSession("ws-00000009", "snap");
+		await expect(twice.client.exec(id3, "true")).rejects.toThrow(/HTTP 502/);
+		expect(twice.execCalls()).toBe(2);
+	});
+});
+
 describe("EC2 workspace client", () => {
 	it("signs every request so the host verifies it with only the public key", async () => {
 		const { fetcher, seen } = fakeFetch({
