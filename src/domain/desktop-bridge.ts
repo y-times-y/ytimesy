@@ -198,10 +198,16 @@ export interface DesktopBridge {
 export interface AppUpdatesBridge {
 	state(): Promise<AppUpdateView>;
 	onState(listener: (state: AppUpdateView) => void): () => void;
-	/** Installs the downloaded version and restarts. */
+	/** Installs the downloaded version and restarts by itself (not while a local chat runs). */
 	install(): void;
 	/** Looks for an update now. */
 	check(): void;
+	/** "Remind me later": the prompt stays quiet for a few hours. */
+	later?(): void;
+	/** Installs by itself when the last local chat ends. */
+	installWhenIdle?(): void;
+	/** Takes back installWhenIdle. */
+	cancelWait?(): void;
 }
 
 /** What the page hands the app to send (text only; a send with files goes the server's way). */
