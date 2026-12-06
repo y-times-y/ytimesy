@@ -11,18 +11,13 @@ import {
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
 import {
-	countLabel,
-	foundAgents,
 	hasSessionsToBring,
 	type SessionScan,
 } from "#/domain/agent-session-counts";
 import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import type { FirstRunState } from "#/domain/first-run";
-import {
-	LOCAL_STORAGE_OFF_IMPORT_LINE,
-	LOCAL_STORAGE_OFF_WHY,
-} from "#/domain/local-first-active";
 import type { RepositoryChoice } from "#/domain/projects";
+import type { SessionImportStatus } from "#/domain/session-import-view";
 import {
 	type SetupProgress,
 	type SetupStepId,
@@ -33,6 +28,8 @@ import { cn } from "#/lib/utils";
 import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
 import { LazySessionDialog } from "../local-import/lazy-session-dialog";
+import { SessionImportCard } from "../local-import/session-import-card";
+import { useSessionImport } from "../local-import/use-session-import";
 import { useSessionScan } from "../local-import/use-session-scan";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
@@ -166,10 +163,16 @@ export function SetupChecklist({
 	const [choosing, setChoosing] = useState(false);
 	// Counts only, read in the background from the app on this computer.
 	const sessionScan = useSessionScan({ enabled: Boolean(sessionImport) });
+	const bulk = useSessionImport(
+		Boolean(sessionImport) &&
+			sessionScan.supported &&
+			sessionScan.scan.kind !== "off",
+		sessionScan.scan.kind,
+	);
 	const offered =
 		Boolean(sessionImport) &&
 		sessionScan.supported &&
-		hasSessionsToBring(sessionScan.scan);
+		(hasSessionsToBring(sessionScan.scan) || bulk.status.phase === "running");
 	// Not decided yet: the card's place stays held instead of opening late.
 	const sessionsPending =
 		Boolean(sessionImport) &&
@@ -182,6 +185,13 @@ export function SetupChecklist({
 	useEffect(() => {
 		if (userId) setPrefs(readSetupPrefs(window.localStorage, userId));
 	}, [userId]);
+	// The step is done once an import has finished with sessions in the store.
+	const importFinished =
+		bulk.status.phase === "idle" && bulk.status.imported > 0;
+	useEffect(() => {
+		if (importFinished && prefs && !prefs.sessionsImported && userId)
+			update({ ...prefs, sessionsImported: true });
+	});
 	// Nothing until every answer is in: GitHub only counts as done once the
 	// repository list has loaded, so deciding earlier flashes the card at
 	// someone who finished setup long ago.
@@ -249,6 +259,9 @@ export function SetupChecklist({
 					? {
 							sessions: {
 								scan: sessionScan.scan,
+								status: bulk.status,
+								onImport: bulk.start,
+								onCancel: bulk.cancel,
 								onChoose: () => setChoosing(true),
 								onSkip: () => update({ ...prefs, sessionsSkipped: true }),
 							},
@@ -410,6 +423,9 @@ export function SetupChecklistView({
 	/** The desktop app's coding sessions step, once GitHub and a model are done. */
 	sessions?: {
 		readonly scan: SessionScan;
+		readonly status: SessionImportStatus;
+		readonly onImport: () => void;
+		readonly onCancel: () => void;
 		readonly onChoose: () => void;
 		readonly onSkip: () => void;
 	};
@@ -422,6 +438,20 @@ export function SetupChecklistView({
 			? progress.steps.find((candidate) => candidate.id === "sessions")
 			: undefined);
 	if (!step) return null;
+	// The coding sessions step is the shared import card, in its own frame.
+	if (step.id === "sessions" && sessions)
+		return (
+			<div className="mx-auto mb-3 w-full max-w-[44rem]">
+				<SessionImportCard
+					scan={sessions.scan}
+					status={sessions.status}
+					onImport={sessions.onImport}
+					onCancel={sessions.onCancel}
+					onChoose={sessions.onChoose}
+					onSkip={sessions.onSkip}
+				/>
+			</div>
+		);
 	const copy = stepCopy(step.id, data.githubConnected);
 	const expanded = open === step.id && step.id === "model";
 	return (
@@ -435,37 +465,9 @@ export function SetupChecklistView({
 					<p id="setup-title" className="text-sm font-medium">
 						{copy.title}
 					</p>
-					{step.id === "sessions" && sessions ? (
-						<SessionsLine scan={sessions.scan} />
-					) : (
-						<p className="text-muted-foreground">{copy.blurb}</p>
-					)}
+					<p className="text-muted-foreground">{copy.blurb}</p>
 				</div>
-				{step.id === "sessions" && sessions ? (
-					<>
-						{sessions.scan.kind === "ready" ||
-						sessions.scan.kind === "scanning" ? (
-							<Button
-								type="button"
-								size="lg"
-								variant="outline"
-								disabled={sessions.scan.kind === "scanning"}
-								onClick={sessions.onChoose}
-							>
-								{copy.action}
-							</Button>
-						) : null}
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							className="text-muted-foreground"
-							onClick={sessions.onSkip}
-						>
-							Not now
-						</Button>
-					</>
-				) : step.id === "github" ? (
+				{step.id === "github" ? (
 					<GithubAction
 						signedIn={data.githubConnected}
 						installationUrl={installationUrl}
@@ -502,36 +504,6 @@ export function SetupChecklistView({
 				</div>
 			) : null}
 		</section>
-	);
-}
-
-/** The sessions step's one line: what was found per agent (counts only), or why not. */
-function SessionsLine({ scan }: { scan: SessionScan }) {
-	if (scan.kind === "off")
-		return (
-			<p className="text-muted-foreground" title={LOCAL_STORAGE_OFF_WHY}>
-				{LOCAL_STORAGE_OFF_IMPORT_LINE}
-			</p>
-		);
-	if (scan.kind === "error")
-		return (
-			<p className="text-muted-foreground" role="alert">
-				Could not read the sessions on this computer.
-			</p>
-		);
-	if (scan.kind === "scanning")
-		return (
-			<p className="text-muted-foreground">Looking for your coding sessions…</p>
-		);
-	return (
-		<p className="truncate text-muted-foreground">
-			{foundAgents(scan.answer).map((entry, index) => (
-				<span key={entry.agent} title={`Looked in ${entry.place}`}>
-					{index > 0 ? " · " : ""}
-					{`${entry.name} ${countLabel(entry.count, scan.answer)}`}
-				</span>
-			))}
-		</p>
 	);
 }
 

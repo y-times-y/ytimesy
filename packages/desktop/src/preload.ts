@@ -116,6 +116,24 @@ if (
 				ipcRenderer.invoke(CHANNELS.localAgentSessionsPrepare, id),
 			preview: (importId) =>
 				ipcRenderer.invoke(CHANNELS.localAgentSessionsPreview, importId),
+			importStatus: () =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsImportStatus),
+			importStart: () =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsImportStart),
+			importCancel: () =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsImportCancel),
+			onImportProgress: (listener) => {
+				const forward = (_event: unknown, value: unknown) => {
+					if (value && typeof value === "object") listener(value as never);
+				};
+				ipcRenderer.on(CHANNELS.localAgentSessionsImportProgress, forward);
+				return () => {
+					ipcRenderer.removeListener(
+						CHANNELS.localAgentSessionsImportProgress,
+						forward,
+					);
+				};
+			},
 		},
 		setDefaultPushGuard: (folder, guard) =>
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),

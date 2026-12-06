@@ -32,6 +32,13 @@ export type LocalChatListEntry = {
 	readonly itemsRev: number;
 	/** The local copy is the whole chat and not marked incomplete: the page may read it. */
 	readonly complete: boolean;
+	/** Set for a chat the bulk import made from a coding agent's session (the sidebar keeps these in their own groups). */
+	readonly imported?: {
+		/** The agent's name ("Claude Code"). */
+		readonly from: string;
+		/** When the session was last active, not when it was imported. */
+		readonly originalUpdatedAt: number;
+	};
 };
 
 /** Whether this computer holds the whole chat (the list says so): its page is read from here, not rendered by the server. */
