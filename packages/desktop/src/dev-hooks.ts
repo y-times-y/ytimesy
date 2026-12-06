@@ -4,6 +4,7 @@
  * never be steered by an environment variable: main.ts and local/host.ts read
  * none of the YTIMESY_DEV_* names themselves (dev-hooks.test.ts checks).
  */
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -149,4 +150,49 @@ export function devCliRegistry(input: { packaged: boolean; env: Env }) {
 	)
 		return undefined;
 	return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * An update without a feed (a driven run of the update prompt): the first check
+ * "downloads" the version named by YTIMESY_DEV_UPDATE_READY, and installing
+ * only appends how it was asked to YTIMESY_DEV_UPDATE_LOG, never replacing the
+ * app. YTIMESY_DEV_UPDATE_CURRENT_VERSION stands in for the app's version (to
+ * try the below-the-minimum case). Never in an installed build.
+ */
+export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const version = input.env.YTIMESY_DEV_UPDATE_READY?.trim();
+	if (!version) return undefined;
+	const log = input.env.YTIMESY_DEV_UPDATE_LOG || undefined;
+	const emitter = new EventEmitter();
+	const record = (entry: Record<string, unknown>) => {
+		if (!log) return;
+		try {
+			fs.appendFileSync(log, `${JSON.stringify(entry)}\n`);
+		} catch {
+			// A log that cannot be written is not worth failing the run for.
+		}
+	};
+	const updater = Object.assign(emitter, {
+		autoDownload: false,
+		autoInstallOnAppQuit: false,
+		allowDowngrade: false,
+		allowPrerelease: false,
+		isUpdateSupported: (_info: { version: string }) => true,
+		setFeedURL: (_options: unknown) => {},
+		checkForUpdates: async () => {
+			emitter.emit("checking-for-update");
+			emitter.emit("update-available", { version });
+			emitter.emit("update-downloaded", { version });
+			return null;
+		},
+		quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) =>
+			record({ call: "quitAndInstall", isSilent, isForceRunAfter }),
+	});
+	return {
+		updater,
+		version,
+		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,
+		firstCheckDelayMs: 1_000,
+	};
 }
