@@ -9,6 +9,11 @@ import {
 	isConversationDelta,
 } from "#/domain/conversation-delivery";
 import {
+	clearAgentSessionWaking,
+	markAgentSessionWaking,
+	saveAgentSessionProviderRef,
+} from "./agent-sessions";
+import {
 	claimConversationDeliveries,
 	conversationSnapshot,
 	conversationUpdateSince,
@@ -254,4 +259,84 @@ it("over many random writes, the merged copy always equals a full snapshot, or a
 	}
 	expect(deltas).toBeGreaterThan(40);
 	expect(resyncs).toBeLessThan(10);
+});
+
+it("names the workspace as the turn's phase only while a running chat has no machine", async () => {
+	const id = await chat([user("u1")]);
+	const preparing = await conversationSnapshot("alice", id);
+	expect(preparing?.progress.phase).toBe("workspace");
+
+	await db.query("update agent_session set provider_ref='vm-1' where id=$1", [
+		id,
+	]);
+	const ready = await conversationSnapshot("alice", id);
+	expect(ready?.progress).not.toHaveProperty("phase");
+
+	await db.query(
+		"update agent_session set provider_ref=null, turn_status='completed' where id=$1",
+		[id],
+	);
+	const settled = await conversationSnapshot("alice", id);
+	expect(settled?.progress).not.toHaveProperty("phase");
+});
+
+it("pushes the cleared phase when a machine is named, with no new write", async () => {
+	const id = await chat([user("u1")]);
+	const first = await claim();
+	await settleConversationDelivery(first, true);
+	await saveAgentSessionProviderRef(id, "vm-1");
+	const next = await claim();
+	expect(next.update.revision).not.toBe(first.update.revision);
+	expect(next.update).not.toHaveProperty("phase");
+	expect(next.update).not.toHaveProperty("progress.phase");
+});
+
+it("names the workspace as the phase while a chat's sleeping machine wakes, and pushes both changes", async () => {
+	const id = await chat([user("u1")]);
+	await saveAgentSessionProviderRef(id, "vm-1");
+	const first = await claim();
+	await settleConversationDelivery(first, true);
+
+	await markAgentSessionWaking(id);
+	const waking = await claim();
+	expect(waking.update.revision).not.toBe(first.update.revision);
+	expect((await conversationSnapshot("alice", id))?.progress.phase).toBe(
+		"workspace",
+	);
+	await settleConversationDelivery(waking, true);
+
+	await clearAgentSessionWaking(id);
+	const woke = await claim();
+	expect(woke.update.revision).not.toBe(waking.update.revision);
+	expect(await conversationSnapshot("alice", id)).not.toHaveProperty(
+		"progress.phase",
+	);
+});
+
+it("does not mark a chat that has no machine, and a flag left behind expires and never outlives the turn", async () => {
+	const none = await chat([user("u1")]);
+	await markAgentSessionWaking(none);
+	const row = await db.query("select status from agent_session where id=$1", [
+		none,
+	]);
+	expect((row.rows[0] as { status: string }).status).toBe("ready");
+
+	const id = await chat([user("u2")]);
+	await saveAgentSessionProviderRef(id, "vm-2");
+	await markAgentSessionWaking(id);
+	await db.query(
+		"update agent_session set updated_at=now()-interval '10 minutes' where id=$1",
+		[id],
+	);
+	expect(
+		(await conversationSnapshot("alice", id))?.progress.phase,
+	).toBeUndefined();
+
+	await db.query(
+		"update agent_session set updated_at=now(), turn_status='completed' where id=$1",
+		[id],
+	);
+	expect(
+		(await conversationSnapshot("alice", id))?.progress.phase,
+	).toBeUndefined();
 });

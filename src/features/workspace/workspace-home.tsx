@@ -2315,6 +2315,7 @@ export function WorkspaceHome({
 							items: withLivePreviews(next.items, stillPreviewed),
 							hasOlderItems: next.hasOlderItems,
 							turnStatus: progress.turnStatus,
+							turnPhase: progress.phase,
 							usage: progress.usage ?? current.usage,
 						}
 					: current;
