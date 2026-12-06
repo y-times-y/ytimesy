@@ -41,13 +41,13 @@ export function ReconnectingNotice() {
 		return () => clearInterval(timer);
 	}, [down]);
 	const notice = hubNotice(link, now);
-	if (!notice) return null;
+	// The bottom-right card (new-version-notice.tsx) is the one place that says a
+	// new version is ready, so this note never repeats it.
+	if (!notice || notice.kind === "update") return null;
 	const text =
-		notice.kind === "update"
-			? "A new version is available."
-			: notice.kind === "offline"
-				? "You're offline. Showing the last state."
-				: "Live updates are paused. Reconnecting…";
+		notice.kind === "offline"
+			? "You're offline. Showing the last state."
+			: "Live updates are paused. Reconnecting…";
 	return (
 		<div
 			role="status"
@@ -56,23 +56,13 @@ export function ReconnectingNotice() {
 		>
 			<p className="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-muted-foreground text-xs shadow-sm">
 				<span>{text}</span>
-				{notice.kind === "update" ? (
-					<button
-						type="button"
-						className="pointer-events-auto font-medium text-foreground underline"
-						onClick={() => window.location.reload()}
-					>
-						Reload
-					</button>
-				) : (
-					<button
-						type="button"
-						className="pointer-events-auto font-medium text-foreground underline"
-						onClick={() => userHubStore.retryNow()}
-					>
-						Retry now
-					</button>
-				)}
+				<button
+					type="button"
+					className="pointer-events-auto font-medium text-foreground underline"
+					onClick={() => userHubStore.retryNow()}
+				>
+					Retry now
+				</button>
 			</p>
 		</div>
 	);
