@@ -340,6 +340,10 @@ export async function startHubHarness(
 				dbPresent: number;
 				dbOffline: number;
 			},
+		/** Synchronous: for a process that is exiting (a leaked wrangler outlives its parent). */
+		killNow() {
+			child.kill("SIGKILL");
+		},
 		async dispose() {
 			child.kill("SIGTERM");
 			await new Promise((resolve) => setTimeout(resolve, 300));

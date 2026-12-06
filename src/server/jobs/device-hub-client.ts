@@ -112,6 +112,8 @@ export type DeviceHubClientOptions = {
 	/** The connection is up (hello sent) or down. */
 	readonly onUp?: () => void;
 	readonly onDown?: (code: number | null) => void;
+	/** The hub could not be reached: once per run of refusals (not per retry), until a connection is up again. */
+	readonly onUnavailable?: () => void;
 	readonly pingMs?: number;
 	readonly livenessMs?: number;
 	readonly presenceMs?: number;
@@ -131,6 +133,8 @@ export class DeviceHubClient {
 	private current: { socket: HubSocket; abandon: () => void } | null = null;
 	private controller = new AbortController();
 	private failures = 0;
+	/** Opens refused in a row (the socket never opened); a refused hub is retried at a growing floor, not at the jitter's low end. */
+	private refusals = 0;
 	private loop: Promise<void> | null = null;
 	private wakeBackoff: (() => void) | null = null;
 	/** How many times a connection was abandoned for silence (tests, diagnostics). */
@@ -192,6 +196,15 @@ export class DeviceHubClient {
 		);
 	}
 
+	/** 1 s, 2 s, 4 s ... up to the backoff's cap, plus up to a quarter more. */
+	private delayAfterRefusal() {
+		const { maxMs } = this.options.backoff ?? { maxMs: 30_000 };
+		const floor = Math.min(maxMs, 1_000 * 2 ** Math.min(this.refusals - 1, 10));
+		return (
+			floor + Math.floor((this.options.random ?? Math.random)() * floor * 0.25)
+		);
+	}
+
 	private async sleep(ms: number) {
 		await new Promise<void>((resolve) => {
 			const timer = setTimeout(done, ms);
@@ -208,18 +221,25 @@ export class DeviceHubClient {
 		while (!this.stopped) {
 			const startedAt = Date.now();
 			let code: number | null = null;
+			let refused = false;
 			try {
 				code = await this.session();
+				this.refusals = 0;
 			} catch {
 				code = null;
+				refused = true;
 			}
 			if (this.stopped) return;
+			if (refused) {
+				if (this.refusals++ === 0) this.options.onUnavailable?.();
+			}
 			const lived = Date.now() - startedAt;
 			if (lived >= (this.options.stableMs ?? 10_000)) this.failures = 0;
 			else this.failures++;
 			if (code === REPLACED) await this.sleep(5_000 + this.delayAfterFailure());
 			else if (code === REVOKED || code === UNAUTHORIZED)
 				await this.sleep(60_000);
+			else if (refused) await this.sleep(this.delayAfterRefusal());
 			else await this.sleep(this.delayAfterFailure());
 		}
 	}
