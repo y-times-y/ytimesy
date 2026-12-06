@@ -15,6 +15,7 @@ import { runnerPublicKey, runnerSignedMaterial } from "../claude-runner-box/serv
 import { WebSocket } from "ws";
 import { autoscalingClient, createScaler, instanceRoleCredentials } from "./scaler.mjs";
 import { backendKind } from "./backend.mjs";
+import { createFirecrackerBackendFromEnv } from "./firecracker.mjs";
 import { createRepoCache } from "./repo-cache.mjs";
 import { acceptWebSocket, rejectUpgrade } from "./websocket.mjs";
 import {
@@ -416,14 +417,28 @@ async function fleetScaler(workspaces) {
 	}
 }
 
+/**
+ * The Backend this host runs workspaces on (WORKSPACE_HOST_RUNTIME, backend.mjs): Docker containers by default,
+ * Firecracker microVMs when asked. Throws, naming what is missing, when the host cannot run the one it was given.
+ */
+export async function createHostBackend({ env = process.env, directory, docker = dockerCli, firecracker = createFirecrackerBackendFromEnv } = {}) {
+	if (backendKind(env) === "firecracker") {
+		const backend = firecracker(env);
+		await backend.preflight();
+		return backend;
+	}
+	const runtime = await detectRuntime(docker);
+	await ensureBaseImage(docker, { directory, baseImage: env.WORKSPACE_HOST_IMAGE || "ubuntu:24.04" });
+	return createDockerBackend({ runtime, diskQuota: env.WORKSPACE_HOST_DISK_QUOTA === "1" });
+}
+
 async function main() {
 	const publicKey = process.env.WORKSPACE_HOST_PUBLIC_KEY ?? "";
 	if (!publicKey) throw new Error("WORKSPACE_HOST_PUBLIC_KEY is required.");
 	const directory = dirname(fileURLToPath(import.meta.url));
-	// One runtime per host (backend.mjs): docker is the only one built so far.
-	if (backendKind() !== "docker") throw new Error(`WORKSPACE_HOST_RUNTIME ${backendKind()} is not built yet`);
-	const runtime = await detectRuntime(dockerCli);
-	await ensureBaseImage(dockerCli, { directory, baseImage: process.env.WORKSPACE_HOST_IMAGE || "ubuntu:24.04" });
+	// One runtime per host (backend.mjs).
+	const backend = await createHostBackend({ directory });
+	const runtime = backend.runtime;
 	// Admission follows the host's real memory and disk (density.mjs); a fixed number only caps memory-resident workspaces.
 	const capacity = process.env.WORKSPACE_HOST_CAPACITY ? Number(process.env.WORKSPACE_HOST_CAPACITY) : undefined;
 	// Mirrors of repositories (repo-cache.mjs) live beside the host's state, outside every workspace; WORKSPACE_HOST_REPO_CACHE=off disables them.
@@ -434,7 +449,7 @@ async function main() {
 					directory: process.env.WORKSPACE_HOST_REPO_CACHE_DIR || "/var/lib/workspace-host/repo-cache",
 					maxBytes: process.env.WORKSPACE_HOST_REPO_CACHE_GIB ? Number(process.env.WORKSPACE_HOST_REPO_CACHE_GIB) * 1024 ** 3 : undefined,
 				});
-	const workspaces = createWorkspaces({ backend: createDockerBackend({ runtime, diskQuota: process.env.WORKSPACE_HOST_DISK_QUOTA === "1" }), capacity, repoCache });
+	const workspaces = createWorkspaces({ backend, capacity, repoCache });
 	// Idle workspaces are stopped (disk kept) so a host carries far more workspaces than it can run at once.
 	setInterval(() => {
 		workspaces.reapIdle().catch((error) => console.error(JSON.stringify({ level: "error", message: "Idle reaper failed", error: String(error?.message ?? error) })));

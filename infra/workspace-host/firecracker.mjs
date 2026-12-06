@@ -1,0 +1,717 @@
+// Workspaces as Firecracker microVMs: the Backend (backend.mjs) for a host that runs them instead of
+// containers. One VM per workspace, one ext4 file per VM disk (a copy-on-write clone of an image), commands
+// and terminals through guestd over vsock (guestd/), a tap device and a /30 per VM (firecracker-net.mjs).
+//
+// What each Backend call becomes:
+//   create       clone the image (cp --reflink), grow the disk, tap, start Firecracker, wait for guestd
+//   start/stop   cold boot the same disk / guest shutdown (sync + power off), then kill after a grace period
+//   pause        guest sync, then Firecracker's Paused (memory kept); unpause resumes and sets the clock
+//   commitFork   sync, freeze, clone the disk to forks/<id>.ext4, thaw; create then MOVES that file into the fork
+//   commitTemplate  the same clone, to templates/<name>.ext4 (written beside, then renamed over the old one)
+//   exec & co.   the same scripts as the Docker backend (workspace-common.mjs), run in the guest as `agent`
+//
+// Every outside effect goes through an injected seam (run, fs, spawnVm, api, guestClient, killPid, isAlive,
+// readProc, spawnTar, sleep, now), so the whole backend is tested against a fake host.
+import { dirname, join } from "node:path";
+import { MIRROR_DIRECTORY, forkImageName, readHostDiskFreeMiB, templateImageName } from "./docker.mjs";
+import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./firecracker-disk.mjs";
+import { commandRunner, firecrackerApi, killPid as realKillPid, pidAlive, readProc as realReadProc, realFs, sleep as realSleep, spawnTarStream, spawnVmProcess, statfsSync } from "./firecracker-host.mjs";
+import { NET, ensureHostNetwork, slotAddresses, tapSetupCommands, tapTeardownCommands } from "./firecracker-net.mjs";
+import { relayChild, terminalChild } from "./firecracker-stream.mjs";
+import { GuestError, createGuestClient, firecrackerTransport } from "./guestd/client.mjs";
+import {
+	BASE_IMAGE_TAG,
+	CHECKOUT_SCRIPT,
+	CHECKPOINT_SCRIPT,
+	EXEC_SCRIPT,
+	MAX_FILE_BYTES,
+	MAX_OUTPUT_BYTES,
+	WORKSPACE_ROOT,
+	WORKSPACE_USER,
+	READ_SCRIPT,
+	WRITE_SCRIPT,
+	WorkspaceError,
+	envOnStdin,
+	failure,
+	gitTokenEnv,
+	invalid,
+	isWorkspaceId,
+} from "./workspace-common.mjs";
+
+const VSOCK_PORT = 5000;
+const CLOCK_TICKS_PER_SECOND = 100;
+const MAX_VCPUS = 32;
+const GUEST_SYNC_MS = 15_000;
+const PING_MS = 1_500;
+const SHUTDOWN_REQUEST_MS = 10_000;
+const emptyBuffer = Buffer.alloc(0);
+
+const nodeError = (error, code) => error?.code === code;
+
+/** `promise`, or a rejection after `ms` (the timer never outlives the call). */
+async function withTimeout(promise, ms, what) {
+	let timer;
+	try {
+		return await Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms)))]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+export function createFirecrackerBackend(options = {}) {
+	const {
+		dir = "/var/lib/ytimesy-fc",
+		kernelPath = join(dir, "images", "vmlinux"),
+		firecrackerBin = "firecracker",
+		jailer = null,
+		init = "/sbin/ytimesy-init",
+		dns = "1.1.1.1",
+		blockedCidrs = [],
+		balloon = true,
+		kernelArgs = "console=ttyS0 quiet loglevel=3 reboot=k panic=1 pci=off",
+		bootTimeoutMs = 30_000,
+		stopGraceMs = 20_000,
+		run = commandRunner(),
+		fs = realFs,
+		spawnVm = spawnVmProcess,
+		api = firecrackerApi,
+		guestClient = (vsockPath) => createGuestClient(firecrackerTransport(vsockPath, VSOCK_PORT)),
+		killPid = realKillPid,
+		isAlive = pidAlive,
+		readProc = realReadProc,
+		spawnTar = spawnTarStream,
+		statfs = statfsSync,
+		sleep = realSleep,
+		now = Date.now,
+	} = options;
+
+	const layoutOptions = { dir, kernelPath, jailer };
+	const layoutOf = (id) => layoutFor(id, layoutOptions);
+	/** id -> the machine's record (the same as its meta.json). */
+	const machines = new Map();
+	const locks = new Map();
+	const guests = new Map();
+	const terminals = new Map();
+	const cpuSamples = new Map();
+	let loading = null;
+	let hostReady = null;
+
+	// ---- small helpers -------------------------------------------------------------------------------
+
+	const must = async (step, command, args, { okCodes = [0], ...runOptions } = {}) => {
+		const result = await run(command, args, runOptions);
+		if (!okCodes.includes(result.exitCode)) throw failure(step, result);
+		return result;
+	};
+
+	const guestFor = (id) => {
+		let client = guests.get(id);
+		if (!client) {
+			client = guestClient(layoutOf(id).vsock);
+			guests.set(id, client);
+		}
+		return client;
+	};
+
+	/** Serializes lifecycle changes of one machine (start, stop, pause, create, remove, capture). */
+	const locked = (id, work) => {
+		const previous = locks.get(id) ?? Promise.resolve();
+		const result = previous.then(work, work);
+		const tail = result.catch(() => {});
+		locks.set(id, tail);
+		tail.then(() => {
+			if (locks.get(id) === tail) locks.delete(id);
+		});
+		return result;
+	};
+
+	const saveMeta = async (machine) => {
+		const layout = layoutOf(machine.id);
+		await fs.mkdir(layout.metaDir, { recursive: true });
+		await fs.writeFile(layout.meta, JSON.stringify(machine));
+	};
+
+	/** Loads the machines left on disk by an earlier run of this agent (once). */
+	const ready = () => {
+		loading ??= (async () => {
+			let names = [];
+			try {
+				names = await fs.readdir(join(dir, "vms"));
+			} catch (error) {
+				if (!nodeError(error, "ENOENT")) throw error;
+			}
+			for (const id of names.filter(isWorkspaceId)) {
+				try {
+					machines.set(id, JSON.parse(await fs.readFile(layoutOf(id).meta, "utf8")));
+				} catch {
+					// A directory without a record is a create that never finished; remove it.
+					await fs.rm(layoutOf(id).metaDir, { recursive: true, force: true }).catch(() => {});
+				}
+			}
+		})();
+		return loading;
+	};
+
+	const need = async (id) => {
+		await ready();
+		const machine = machines.get(id);
+		if (!machine) throw new WorkspaceError(404, "workspace not found");
+		return machine;
+	};
+
+	/** True when the machine's VMM process is running (a recycled process id is not the machine). */
+	const alive = async (machine) => {
+		if (!machine.pid || !isAlive(machine.pid)) return false;
+		try {
+			const command = await readProc(`/proc/${machine.pid}/cmdline`);
+			return /firecracker|jailer/.test(command);
+		} catch {
+			return false;
+		}
+	};
+
+	const vmState = async (machine) => {
+		try {
+			const answer = await api(layoutOf(machine.id).api, "GET", "/");
+			return answer.body?.state ?? "Running";
+		} catch {
+			return "Running";
+		}
+	};
+
+	const apiMust = async (machine, method, path, body) => {
+		let answer;
+		try {
+			answer = await api(layoutOf(machine.id).api, method, path, body);
+		} catch (error) {
+			throw new WorkspaceError(500, `Firecracker ${method} ${path} failed: ${error.message}`);
+		}
+		if (answer.status < 200 || answer.status >= 300) throw new WorkspaceError(500, `Firecracker ${method} ${path} failed: ${answer.body?.fault_message ?? answer.status}`);
+		return answer;
+	};
+
+	/** Best effort, bounded: a frozen or dead guest must not hold a capture up. */
+	const syncGuest = async (machine) => {
+		try {
+			await withTimeout(guestFor(machine.id).sync(), GUEST_SYNC_MS, "guest sync");
+		} catch {
+			// carry on: a copy of an unsynced disk is still a crash-consistent copy
+		}
+	};
+
+	const setClock = (machine) => guestFor(machine.id).setClock().catch(() => {});
+
+	// ---- the host: forwarding, firewall, KVM ---------------------------------------------------------
+
+	const ensureHost = () => {
+		hostReady ??= ensureHostNetwork(run, { blockedCidrs }).catch((error) => {
+			hostReady = null;
+			throw error;
+		});
+		return hostReady;
+	};
+
+	// ---- booting and stopping ------------------------------------------------------------------------
+
+	const bootConfig = (machine, layout) => {
+		const address = slotAddresses(machine.slot);
+		return {
+			"boot-source": {
+				kernel_image_path: layout.seen.kernel,
+				boot_args: `${kernelArgs} init=${init} ytimesy.hostname=workspace ytimesy.ip=${address.guest}/${address.mask} ytimesy.gw=${address.host} ytimesy.dns=${dns}`,
+			},
+			drives: [{ drive_id: "rootfs", path_on_host: layout.seen.rootfs, is_root_device: true, is_read_only: false }],
+			"machine-config": { vcpu_count: Math.min(MAX_VCPUS, Math.max(1, Math.ceil(machine.cpu))), mem_size_mib: machine.memoryMiB, smt: false },
+			"network-interfaces": [{ iface_id: "eth0", guest_mac: address.mac, host_dev_name: address.tap }],
+			vsock: { guest_cid: 3, uds_path: layout.seen.vsock },
+			...(balloon ? { balloon: { amount_mib: 0, deflate_on_oom: true, stats_polling_interval_s: 0 } } : {}),
+		};
+	};
+
+	const vmmArguments = (machine, layout) => {
+		if (!jailer) return [firecrackerBin, ["--api-sock", layout.seen.api, "--config-file", layout.seen.config, "--id", `fc${shortId(machine.id)}`]];
+		return [
+			jailer.bin ?? "jailer",
+			["--id", layout.jailId, "--exec-file", firecrackerBin, "--uid", String(jailer.uid), "--gid", String(jailer.gid), "--chroot-base-dir", jailer.chrootBase, "--", "--config-file", layout.seen.config, "--api-sock", layout.seen.api],
+		];
+	};
+
+	const logTail = async (layout) => {
+		try {
+			const text = await fs.readFile(layout.log, "utf8");
+			return `: ${text.trim().slice(-600)}`;
+		} catch {
+			return "";
+		}
+	};
+
+	/** Waits until guestd answers on vsock; fails early if the VMM dies. */
+	const waitForGuest = async (machine, layout) => {
+		const deadline = now() + bootTimeoutMs;
+		const client = guestFor(machine.id);
+		for (let delay = 20; ; delay = Math.min(Math.round(delay * 1.5), 200)) {
+			if (!(await alive(machine))) throw new WorkspaceError(503, `the workspace VM exited while starting${await logTail(layout)}`);
+			try {
+				// A guest that accepts the connection but never answers must not hold one attempt for long.
+				await withTimeout(client.ping(), PING_MS, "guest ping");
+				return;
+			} catch {
+				// not up yet
+			}
+			if (now() >= deadline) throw new WorkspaceError(503, `the workspace did not come up within ${Math.round(bootTimeoutMs / 1000)} s${await logTail(layout)}`);
+			await sleep(delay);
+		}
+	};
+
+	/** Brings a machine's VM up from its disk (a cold boot) and waits until it can take commands. */
+	const boot = async (machine) => {
+		const layout = layoutOf(machine.id);
+		await ensureHost();
+		for (const [command, args, { tolerate } = {}] of tapSetupCommands(machine.slot, jailer ?? {})) {
+			const result = await run(command, args, { timeoutMs: 30_000 });
+			if (result.exitCode !== 0 && !tolerate?.test(result.stderr.toString())) throw failure(`network for ${machine.id}`, result);
+		}
+		await fs.mkdir(join(dir, "s"), { recursive: true });
+		await fs.rm(layout.api, { force: true });
+		await fs.rm(layout.vsock, { force: true });
+		await fs.mkdir(layout.root, { recursive: true });
+		if (jailer) await prepareJail(layout);
+		await fs.writeFile(layout.config, JSON.stringify(bootConfig(machine, layout)));
+		const [command, args] = vmmArguments(machine, layout);
+		const { pid } = spawnVm(command, args, { logPath: layout.log });
+		machine.pid = pid;
+		await saveMeta(machine);
+		await waitForGuest(machine, layout);
+		await setClock(machine);
+	};
+
+	/** The jailer builds its own dev/ and run/ and copies the VMM in; what is left from a last boot is cleared, the disk and kernel are kept. */
+	const prepareJail = async (layout) => {
+		for (const stale of ["dev", "run", firecrackerBin.split("/").at(-1)]) await fs.rm(join(layout.root, stale), { recursive: true, force: true });
+		try {
+			await fs.link(kernelPath, layout.kernelInJail);
+		} catch (error) {
+			if (!nodeError(error, "EEXIST")) await must("kernel copy", "cp", ["--reflink=auto", "--", kernelPath, layout.kernelInJail]);
+		}
+		await must("jail ownership", "chown", [`${jailer.uid}:${jailer.gid}`, layout.kernelInJail, layout.rootfs]);
+	};
+
+	const afterExit = async (machine) => {
+		const layout = layoutOf(machine.id);
+		machine.pid = null;
+		cpuSamples.delete(machine.id);
+		await fs.rm(layout.api, { force: true }).catch(() => {});
+		await fs.rm(layout.vsock, { force: true }).catch(() => {});
+		await saveMeta(machine).catch(() => {});
+	};
+
+	const waitForExit = async (machine, ms) => {
+		const deadline = now() + ms;
+		while (isAlive(machine.pid)) {
+			if (now() >= deadline) return false;
+			await sleep(50);
+		}
+		return true;
+	};
+
+	const resumeVm = async (machine) => {
+		await apiMust(machine, "PATCH", "/vm", { state: "Resumed" });
+		await setClock(machine);
+	};
+
+	const stopMachine = async (machine) => {
+		if (!(await alive(machine))) return afterExit(machine);
+		// A frozen VM cannot take a shutdown request; thaw it first (the reaper does too).
+		if ((await vmState(machine)) === "Paused") await apiMust(machine, "PATCH", "/vm", { state: "Resumed" }).catch(() => {});
+		await withTimeout(guestFor(machine.id).shutdown(), SHUTDOWN_REQUEST_MS, "guest shutdown").catch(() => {});
+		if (!(await waitForExit(machine, stopGraceMs))) {
+			killPid(machine.pid, "SIGKILL");
+			await waitForExit(machine, 5_000);
+		}
+		await afterExit(machine);
+	};
+
+	const dropMachine = async (id) => {
+		await ready();
+		const machine = machines.get(id);
+		const layout = layoutOf(id);
+		if (machine?.pid && isAlive(machine.pid)) {
+			killPid(machine.pid, "SIGKILL");
+			await waitForExit(machine, 5_000);
+		}
+		if (machine) for (const [command, args, options] of tapTeardownCommands(machine.slot)) await run(command, args, options).catch(() => {});
+		await fs.rm(layout.metaDir, { recursive: true, force: true });
+		if (layout.jailDir) await fs.rm(layout.jailDir, { recursive: true, force: true });
+		await fs.rm(layout.api, { force: true }).catch(() => {});
+		await fs.rm(layout.vsock, { force: true }).catch(() => {});
+		machines.delete(id);
+		guests.delete(id);
+		cpuSamples.delete(id);
+		for (const key of [...terminals.keys()]) if (key.startsWith(`${id}:`)) terminals.delete(key);
+	};
+
+	// ---- slots, images and disk ----------------------------------------------------------------------
+
+	const allocateSlot = () => {
+		const taken = new Set([...machines.values()].map((machine) => machine.slot));
+		for (let slot = 0; slot < NET.maxSlots; slot += 1) if (!taken.has(slot)) return slot;
+		throw new WorkspaceError(503, "no free network slot on this host");
+	};
+
+	const cloneFile = async (from, to) => {
+		await must("copy disk", "cp", ["--reflink=auto", "--sparse=always", "--", from, to]);
+	};
+
+	const growDisk = async (path, diskMiB) => {
+		if ((await fs.stat(path)).size >= diskMiB * MIB) return;
+		await must("grow disk", "truncate", ["-s", `${diskMiB}M`, path]);
+		// 1: errors were corrected, which is how a copy of a live disk comes out.
+		await must("check disk", "e2fsck", ["-fp", path], { okCodes: [0, 1] });
+		await must("grow filesystem", "resize2fs", [path]);
+	};
+
+	const sourceOf = async (image) => {
+		const parsed = parseImage(image);
+		if (!parsed) throw invalid("image is not an image this host can start from");
+		const file = imageFile(parsed, layoutOptions);
+		try {
+			await fs.stat(file);
+		} catch {
+			if (parsed.kind === "base") throw new WorkspaceError(503, "the base image is not built on this host");
+			throw new WorkspaceError(500, `create failed: ${parsed.kind} image ${image} is not on this host`);
+		}
+		return { parsed, file };
+	};
+
+	// ---- guest calls ---------------------------------------------------------------------------------
+
+	const raw = (result) => ({
+		stdout: result.stdout,
+		stderr: result.stderr,
+		exitCode: result.timedOut ? 124 : (result.exitCode ?? 1),
+		killed: Boolean(result.timedOut),
+		truncated: Boolean(result.truncated),
+		stdoutTruncated: Boolean(result.stdoutTruncated),
+	});
+
+	/** A command in the guest as `user`. A guest that cannot be reached answers exit 127, as a missing docker does. */
+	const inGuest = async (id, request, { stdin } = {}) => {
+		try {
+			return raw(await guestFor(id).exec({ cwd: WORKSPACE_ROOT, user: WORKSPACE_USER, ...request }, { stdin, encoding: "buffer" }));
+		} catch (error) {
+			if (!(error instanceof GuestError)) throw error;
+			return { stdout: emptyBuffer, stderr: Buffer.from(`the workspace could not be reached (${error.message})`), exitCode: 127, killed: false, truncated: false, stdoutTruncated: false };
+		}
+	};
+
+	const script = (script, ...args) => ["bash", "-c", script, "workspace-script", ...args];
+
+	const succeeded = async (step, id, request, io) => {
+		const result = await inGuest(id, request, io);
+		if (result.exitCode !== 0) throw failure(step, result);
+		return result;
+	};
+
+	/** The disk of a machine copied to `destination` while it is frozen and synced (see commitFork). */
+	const capture = (id, destination, { pauseFirst, atomic }) =>
+		locked(id, async () => {
+			const machine = await need(id);
+			const layout = layoutOf(id);
+			await fs.mkdir(dirname(destination), { recursive: true });
+			const target = atomic ? `${destination}.tmp` : destination;
+			let frozen = false;
+			try {
+				if (pauseFirst && (await alive(machine)) && (await vmState(machine)) !== "Paused") {
+					await syncGuest(machine);
+					await apiMust(machine, "PATCH", "/vm", { state: "Paused" });
+					frozen = true;
+				}
+				await cloneFile(layout.rootfs, target);
+				if (atomic) await fs.rename(target, destination);
+			} catch (error) {
+				await fs.rm(target, { force: true }).catch(() => {});
+				throw error;
+			} finally {
+				if (frozen) await resumeVm(machine).catch(() => {});
+			}
+		});
+
+	// ---- the Backend ---------------------------------------------------------------------------------
+
+	return {
+		kind: "firecracker",
+		runtime: "firecracker",
+		defaultImage: BASE_IMAGE_TAG,
+		diskFreeMiB: () => readHostDiskFreeMiB(statfs, dir),
+
+		/** Checks, once at start-up, that this host can run Firecracker at all; throws a message naming what is missing. */
+		async preflight() {
+			try {
+				await fs.stat("/dev/kvm");
+			} catch {
+				throw new Error("/dev/kvm is missing: Firecracker needs hardware virtualization (an instance with nested virtualization enabled, or a metal instance)");
+			}
+			const version = await run(firecrackerBin, ["--version"], { timeoutMs: 15_000 });
+			if (version.exitCode !== 0) throw new Error(`${firecrackerBin} does not run: ${version.stderr.toString().trim()}`);
+			for (const [what, path] of [["guest kernel", kernelPath], ["base image", imageFile({ kind: "base" }, layoutOptions)]])
+				await fs.stat(path).catch(() => {
+					throw new Error(`the ${what} is missing at ${path}`);
+				});
+			await ensureHost();
+			await ready();
+		},
+
+		async inspect(id) {
+			await ready();
+			const machine = machines.get(id);
+			if (!machine) return null;
+			const running = await alive(machine);
+			return {
+				id,
+				running,
+				paused: running && (await vmState(machine)) === "Paused",
+				cpu: machine.cpu,
+				memoryMiB: machine.memoryMiB,
+				diskMiB: machine.diskMiB,
+				forkImage: machine.forkImage ?? null,
+			};
+		},
+		async listIds() {
+			await ready();
+			return [...machines.keys()];
+		},
+		async residentIds() {
+			await ready();
+			const resident = [];
+			for (const machine of machines.values()) if (await alive(machine)) resident.push(machine.id);
+			return resident;
+		},
+
+		create(spec, forkImage) {
+			return locked(spec.id, async () => {
+				await ready();
+				if (machines.has(spec.id)) return;
+				const { parsed, file } = await sourceOf(spec.image);
+				await fs.stat(kernelPath).catch(() => {
+					throw new WorkspaceError(503, `the guest kernel is missing at ${kernelPath}`);
+				});
+				const machine = {
+					id: spec.id,
+					cpu: spec.cpu,
+					memoryMiB: spec.memoryMiB,
+					diskMiB: spec.diskMiB,
+					image: spec.image ?? BASE_IMAGE_TAG,
+					forkImage: forkImage ?? null,
+					slot: allocateSlot(),
+					pid: null,
+					createdAt: new Date().toISOString(),
+				};
+				machines.set(machine.id, machine);
+				const layout = layoutOf(machine.id);
+				try {
+					await fs.mkdir(layout.root, { recursive: true });
+					// A fork's copy is its own: move it in. Anything else is cloned.
+					if (parsed.kind === "fork") await fs.rename(file, layout.rootfs);
+					else await cloneFile(file, layout.rootfs);
+					await growDisk(layout.rootfs, spec.diskMiB);
+					await saveMeta(machine);
+					await boot(machine);
+					await succeeded("workspace setup", machine.id, { argv: ["install", "-d", "-o", WORKSPACE_USER, "-g", WORKSPACE_USER, WORKSPACE_ROOT], user: "root", cwd: "/", timeoutMs: 60_000 });
+				} catch (error) {
+					await dropMachine(machine.id).catch(() => {});
+					throw error;
+				}
+			});
+		},
+		start(id) {
+			return locked(id, async () => {
+				const machine = await need(id);
+				if (await alive(machine)) {
+					if ((await vmState(machine)) === "Paused") await resumeVm(machine);
+					return;
+				}
+				try {
+					await boot(machine);
+				} catch (error) {
+					if (machine.pid) killPid(machine.pid, "SIGKILL");
+					await afterExit(machine).catch(() => {});
+					throw error;
+				}
+			});
+		},
+		stop(id) {
+			return locked(id, async () => stopMachine(await need(id)));
+		},
+		pause(id) {
+			return locked(id, async () => {
+				const machine = await need(id);
+				if (!(await alive(machine))) throw new WorkspaceError(500, "pause failed: the workspace is not running");
+				if ((await vmState(machine)) === "Paused") return;
+				// The disk must hold everything before memory freezes: a copy of a paused machine is its disk.
+				await syncGuest(machine);
+				await apiMust(machine, "PATCH", "/vm", { state: "Paused" });
+			});
+		},
+		unpause(id) {
+			return locked(id, async () => {
+				await ready();
+				const machine = machines.get(id);
+				if (!machine || !(await alive(machine))) return;
+				if ((await vmState(machine)) === "Paused") await resumeVm(machine);
+			});
+		},
+		remove(id) {
+			return locked(id, () => dropMachine(id));
+		},
+		async removeImage(image) {
+			try {
+				const parsed = parseImage(image);
+				if (parsed?.kind === "fork") await fs.rm(imageFile(parsed, layoutOptions), { force: true });
+			} catch {
+				// best effort
+			}
+		},
+
+		exec: (id, { command, cwd, timeoutMs, env }) =>
+			inGuest(id, { argv: ["bash", "-c", EXEC_SCRIPT, "workspace-exec", command, cwd], timeoutMs, maxOutputBytes: MAX_OUTPUT_BYTES }, { stdin: envOnStdin(env) }),
+		readFile: (id, path) => inGuest(id, { argv: script(READ_SCRIPT, path), timeoutMs: 120_000, maxOutputBytes: MAX_FILE_BYTES }),
+		async writeFile(id, { path, bytes, mode }) {
+			await succeeded("write", id, { argv: script(WRITE_SCRIPT, path, mode === undefined ? "" : mode.toString(8).padStart(4, "0")), timeoutMs: 120_000 }, { stdin: bytes });
+		},
+		async checkout(id, { url, ref, token, wipRef }, { mirrored }) {
+			await succeeded(
+				"checkout",
+				id,
+				{ argv: script(CHECKOUT_SCRIPT, url, ref, wipRef ?? "", ...(mirrored ? [MIRROR_DIRECTORY] : [])), timeoutMs: 15 * 60_000 },
+				{ stdin: envOnStdin(gitTokenEnv(token)) },
+			);
+		},
+		checkpoint: (id, { remote, ref, token, message }) =>
+			inGuest(id, { argv: script(CHECKPOINT_SCRIPT, remote, ref, message), timeoutMs: 10 * 60_000 }, { stdin: envOnStdin(gitTokenEnv(token)) }),
+		async copyMirrorIn(id, hostPath) {
+			try {
+				await guestFor(id).tarIn(MIRROR_DIRECTORY, spawnTar(hostPath), { user: WORKSPACE_USER });
+			} catch (error) {
+				throw new WorkspaceError(500, `mirror copy failed: ${error.message}`);
+			}
+		},
+		async removeMirror(id) {
+			await inGuest(id, { argv: ["rm", "-rf", "--", MIRROR_DIRECTORY], user: "root", cwd: "/", timeoutMs: 60_000 }).catch(() => {});
+		},
+		// A fork's disk is a copy of its parent's whole disk, /tmp included (init.sh keeps /tmp on the root disk).
+		async copyScratch() {},
+
+		async commitFork(id, newId, { pauseFirst }) {
+			await capture(id, imageFile({ kind: "fork", id: newId }, layoutOptions), { pauseFirst, atomic: false });
+			return forkImageName(newId);
+		},
+		async commitTemplate(id, name, { pauseFirst }) {
+			await capture(id, imageFile({ kind: "template", name }, layoutOptions), { pauseFirst, atomic: true });
+			return templateImageName(name);
+		},
+		async templates() {
+			const folder = join(dir, "templates");
+			let names;
+			try {
+				names = await fs.readdir(folder);
+			} catch (error) {
+				if (nodeError(error, "ENOENT")) return [];
+				throw error;
+			}
+			const templates = [];
+			for (const file of names.filter((name) => name.endsWith(".ext4"))) {
+				const info = await fs.stat(join(folder, file)).catch(() => null);
+				if (info) templates.push({ name: file.slice(0, -".ext4".length), size: humanSize(info.blocks * 512), createdAt: new Date(info.mtimeMs).toISOString() });
+			}
+			return templates;
+		},
+		async removeTemplate(name) {
+			const file = imageFile({ kind: "template", name }, layoutOptions);
+			if (!(await fs.stat(file).catch(() => null))) return false;
+			await fs.rm(file, { force: true });
+			return true;
+		},
+
+		async cpuPercentages() {
+			await ready();
+			const cpu = new Map();
+			for (const machine of machines.values()) {
+				if (!(await alive(machine))) continue;
+				try {
+					const stat = await readProc(`/proc/${machine.pid}/stat`);
+					// Fields after the ")" that ends the command name: state is the 3rd field of the line.
+					const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+					const ticks = Number(fields[11]) + Number(fields[12]);
+					const startTicks = Number(fields[19]);
+					const at = now();
+					const previous = cpuSamples.get(machine.id);
+					cpuSamples.set(machine.id, { pid: machine.pid, ticks, at });
+					let percent;
+					if (previous && previous.pid === machine.pid && at > previous.at) percent = ((ticks - previous.ticks) / CLOCK_TICKS_PER_SECOND / ((at - previous.at) / 1000)) * 100;
+					else {
+						// No earlier look: the average since the VM started.
+						const uptime = Number.parseFloat(await readProc("/proc/uptime"));
+						const lived = uptime - startTicks / CLOCK_TICKS_PER_SECOND;
+						percent = lived > 0 ? (ticks / CLOCK_TICKS_PER_SECOND / lived) * 100 : 0;
+					}
+					if (Number.isFinite(percent)) cpu.set(machine.id, Math.max(0, percent));
+				} catch {
+					// no reading for this one
+				}
+			}
+			return cpu;
+		},
+
+		spawnPty(id, { session, cols, rows, cwd, command }) {
+			return terminalChild(async () => {
+				const opened = await guestFor(id).pty({ command, cwd, cols, rows, user: WORKSPACE_USER, env: { SHELL: "/bin/bash" } });
+				terminals.set(`${id}:${session}`, opened);
+				return opened;
+			});
+		},
+		async resizePty(id, session, cols, rows) {
+			terminals.get(`${id}:${session}`)?.resize(cols, rows);
+		},
+		async hangupPty(id, session, running) {
+			const opened = terminals.get(`${id}:${session}`);
+			terminals.delete(`${id}:${session}`);
+			if (running) opened?.kill("SIGHUP");
+		},
+		async address(id) {
+			await ready();
+			const machine = machines.get(id);
+			if (!machine || !(await alive(machine))) return null;
+			return slotAddresses(machine.slot).guest;
+		},
+		spawnRelay: (id, port) => relayChild(() => guestFor(id).connect(port)),
+
+		/** Inflates the machine's balloon so the guest gives `amountMiB` of memory back to the host. */
+		async setBalloon(id, amountMiB) {
+			await apiMust(await need(id), "PATCH", "/balloon", { amount_mib: amountMiB });
+		},
+	};
+}
+
+/** The backend as the host agent's environment configures it (see the WORKSPACE_HOST_FC_* names). */
+export function createFirecrackerBackendFromEnv(env = process.env, overrides = {}) {
+	const dir = env.WORKSPACE_HOST_FC_DIR || "/var/lib/ytimesy-fc";
+	const jailerOn = env.WORKSPACE_HOST_FC_JAILER === "1";
+	return createFirecrackerBackend({
+		dir,
+		kernelPath: env.WORKSPACE_HOST_FC_KERNEL || join(dir, "images", "vmlinux"),
+		firecrackerBin: env.WORKSPACE_HOST_FC_BIN || "firecracker",
+		jailer: jailerOn
+			? {
+					bin: env.WORKSPACE_HOST_FC_JAILER_BIN || "jailer",
+					uid: Number(env.WORKSPACE_HOST_FC_JAILER_UID ?? 10001),
+					gid: Number(env.WORKSPACE_HOST_FC_JAILER_GID ?? 10001),
+					chrootBase: join(dir, "j"),
+				}
+			: null,
+		init: env.WORKSPACE_HOST_FC_INIT || undefined,
+		dns: env.WORKSPACE_HOST_FC_DNS || undefined,
+		blockedCidrs: (env.WORKSPACE_HOST_BLOCK_CIDRS ?? "").split(",").map((cidr) => cidr.trim()).filter(Boolean),
+		balloon: env.WORKSPACE_HOST_FC_BALLOON !== "off",
+		...overrides,
+	});
+}
