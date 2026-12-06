@@ -80,8 +80,10 @@ import {
 	composerModelIdForCatalog,
 	listedModelDisplayName,
 } from "#/domain/listed-model";
+import { importedFolderNeeded } from "#/domain/chat-place-toggle";
 import {
 	choiceForChat,
+	cloudChoiceBlock,
 	composerComputers,
 	unlessStalePairing,
 	whereItRunsView,
@@ -157,6 +159,8 @@ import {
 } from "#/features/app/keyboard-shortcuts";
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
+import { AddFolderToContinue } from "#/features/local-devices/add-folder-to-continue";
+import { useAllowedFolders } from "#/features/local-import/use-session-scan";
 import {
 	ChatPlace,
 	chatPlacementKey,
@@ -576,6 +580,17 @@ export function SessionLauncher({
 			branchless ||
 			(variant !== "side" && !newChat && computersQuery.data?.enabled === true),
 	);
+	// An imported chat whose folder this computer has not allowed yet: the chat
+	// asks for the folder inline ("Add folder to continue") and sends nothing before.
+	const importedFolder =
+		placement.data?.place === "device" && placement.data.imported
+			? placement.data.folder
+			: null;
+	const allowedFolders = useAllowedFolders(importedFolder !== null);
+	const importedNeedsFolder = importedFolderNeeded(
+		importedFolder,
+		allowedFolders,
+	);
 	// A chat on a computer is private: replay stops and error text is withheld.
 	// A side chat of a chat on a computer is a local chat too.
 	useLocalChatPrivate(
@@ -772,6 +787,8 @@ export function SessionLauncher({
 		readonly files: readonly File[];
 	} | null>(null);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
+	/** Why a choice in "Where it runs" did not take effect (Cloud with no cloud model). */
+	const [whereNotice, setWhereNotice] = useState<string | null>(null);
 	function attachFiles(selected: readonly File[]) {
 		const additions = selected.filter(
 			(file) =>
@@ -1346,11 +1363,19 @@ export function SessionLauncher({
 	/** "Where it runs": Cloud, or a computer and one of its models. */
 	function chooseWhere(where: string) {
 		setAttachmentError(null);
+		setWhereNotice(null);
 		if (where === WHERE_CLOUD) {
-			setPlacePick(null);
 			const cloud = preferredSessionModelId(cloudModels, {
 				lastUsedId: lastModelByHarness[harnessId],
 			});
+			// Cloud cannot run without a cloud model: say so and stay where the
+			// chat visibly is, instead of falling back to this computer silently.
+			const blocked = cloudChoiceBlock(cloud);
+			if (blocked) {
+				setWhereNotice(blocked);
+				return;
+			}
+			setPlacePick(null);
 			setModelId(cloud);
 			if (cloud) writeComposerChoice({ harnessId, modelId: cloud });
 			return;
@@ -1628,6 +1653,11 @@ export function SessionLauncher({
 			setAttachmentError(
 				"This project is a folder on this computer. Choose this computer to chat.",
 			);
+			return;
+		}
+		// An imported chat needs its folder first: the line above the composer adds it.
+		if (importedNeedsFolder) {
+			setAttachmentError("Add folder to continue.");
 			return;
 		}
 		// Nor while something stops it: say what, with its fix.
@@ -2073,6 +2103,11 @@ export function SessionLauncher({
 								onHint={() => onOpenSettings?.("computer")}
 							/>
 						) : null}
+						{whereNotice ? (
+							<span role="alert" className="session-attachment-error">
+								{whereNotice}
+							</span>
+						) : null}
 						{!followUpLayout && !ySquaredKind && localModelChosen && target ? (
 							<LocalFolderChip
 								folders={target.folders}
@@ -2097,6 +2132,12 @@ export function SessionLauncher({
 							</Suspense>
 						) : null}
 					</ProjectContext>
+				) : null}
+				{importedNeedsFolder && placement.data?.place === "device" ? (
+					<AddFolderToContinue
+						folder={placement.data.folder ?? ""}
+						onAdded={() => setAttachmentError(null)}
+					/>
 				) : null}
 				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
 					<ChatPlace

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	capabilitiesFromState,
 	choiceForChat,
+	cloudChoiceBlock,
 	composerComputers,
 	computerChoices,
 	isStalePairing,
@@ -314,5 +315,12 @@ describe("a pairing the server does not know", () => {
 	});
 	it("keeps a known pairing as it is", () => {
 		expect(unlessStalePairing(app, list(["gone"]))).toBe(app);
+	});
+});
+
+describe("choosing Cloud when cloud cannot run", () => {
+	it("says why instead of staying on this computer silently", () => {
+		expect(cloudChoiceBlock("")).toMatch(/cloud model/i);
+		expect(cloudChoiceBlock("some-model")).toBeNull();
 	});
 });

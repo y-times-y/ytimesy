@@ -317,6 +317,17 @@ export const STALE_PAIRING_REASON =
 	"This computer is no longer in your account.";
 
 /**
+ * Why choosing Cloud in the composer cannot take effect, or null. With no
+ * cloud model to send with, the choice would fall back to this computer
+ * without a word: the composer says why and keeps the place the person sees.
+ */
+export function cloudChoiceBlock(cloudModelId: string): string | null {
+	return cloudModelId
+		? null
+		: "Cloud needs a cloud model. Connect one in the model picker.";
+}
+
+/**
  * Whether the new-chat composer shows "Where it runs", and, in the desktop
  * app, the one short line that says what this computer still needs. Nothing
  * when the server has local chats off (Settings says so) or in a browser

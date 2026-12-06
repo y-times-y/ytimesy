@@ -28,6 +28,49 @@ export type ChatPlaceView =
 			readonly cloud: { readonly disabled?: string };
 	  };
 
+export type ChatPlacementRead =
+	| { readonly place: "cloud" }
+	| {
+			readonly place: "device";
+			readonly deviceId: string | null;
+			readonly folder: string | null;
+			/** Made by the bulk import: it lives only on this computer. */
+			readonly imported?: true;
+	  };
+
+/**
+ * A chat the bulk import made lives only on this computer: the server has no
+ * row for it, so its place reads as the default (Cloud). It runs on this
+ * computer, in the folder of its session.
+ */
+export function importedChatPlacement(
+	placement: ChatPlacementRead,
+	entry:
+		| {
+				readonly folder?: string | undefined;
+				readonly imported?: unknown;
+		  }
+		| undefined,
+	hereDeviceId: string | null,
+): ChatPlacementRead {
+	if (placement.place !== "cloud") return placement;
+	if (!entry?.imported || !entry.folder || !hereDeviceId) return placement;
+	return {
+		place: "device",
+		deviceId: hereDeviceId,
+		folder: entry.folder,
+		imported: true,
+	};
+}
+
+/** An imported chat's folder is not one this computer lets chats work in yet. */
+export function importedFolderNeeded(
+	folder: string | null | undefined,
+	allowedFolders: readonly string[],
+) {
+	return Boolean(folder) && !allowedFolders.includes(folder as string);
+}
+
 const TURN_RUNNING = "A turn is running. Wait for it to finish.";
 const NO_REPOSITORY = "This project has no GitHub repository.";
 

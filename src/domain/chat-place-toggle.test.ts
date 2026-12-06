@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { chatPlaceToggleView } from "./chat-place-toggle";
+import {
+	chatPlaceToggleView,
+	importedChatPlacement,
+	importedFolderNeeded,
+} from "./chat-place-toggle";
 import type { ListedComputer } from "./local-capabilities";
 
 const folder = (path: string, repo?: string) => ({
@@ -152,6 +156,42 @@ describe("chatPlaceToggleView", () => {
 		expect(view.cloud.disabled).toBe(
 			"Open ytimesy on Mac b to move this chat to the cloud.",
 		);
+	});
+
+	it("an imported chat's place is this computer: the server has no row for it, and the default must not be Cloud", () => {
+		const imported = {
+			folder: "/p/demo-app",
+			imported: { from: "Claude Code", originalUpdatedAt: 1 },
+		};
+		expect(
+			importedChatPlacement({ place: "cloud" }, imported, "dev-a"),
+		).toEqual({
+			place: "device",
+			deviceId: "dev-a",
+			folder: "/p/demo-app",
+			imported: true,
+		});
+		const placed = { place: "device" as const, deviceId: "x", folder: "/f" };
+		expect(importedChatPlacement(placed, imported, "dev-a")).toBe(placed);
+		expect(
+			importedChatPlacement(
+				{ place: "cloud" },
+				{ folder: "/p" },
+				"dev-a",
+			),
+		).toEqual({ place: "cloud" });
+		expect(
+			importedChatPlacement({ place: "cloud" }, undefined, "dev-a"),
+		).toEqual({ place: "cloud" });
+		expect(importedChatPlacement({ place: "cloud" }, imported, null)).toEqual({
+			place: "cloud",
+		});
+	});
+
+	it("asks for an imported chat's folder only while the computer has not allowed it", () => {
+		expect(importedFolderNeeded("/p/a", ["/p/b"])).toBe(true);
+		expect(importedFolderNeeded("/p/a", ["/p/a", "/p/b"])).toBe(false);
+		expect(importedFolderNeeded(null, [])).toBe(false);
 	});
 
 	it("a browser has no git to push with", () => {
