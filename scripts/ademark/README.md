@@ -72,3 +72,51 @@ Single-file files: `stack.ts` (stack), `lib.ts` (CDP client, footprint, CPU,
 launcher), `measure.ts` (tests), `tokens.ts` (model tests).
 
 `bare-tui.py` (python3, no model, no plan usage) starts the interactive `claude` TUI in a pty three times and prints time to prompt, footprint and idle CPU: the bare CLI reference on the same Mac.
+
+## Never show a window on a working machine
+
+A packaged app ignores every dev hook (`YTIMESY_DEV_HIDE_WINDOW`, the recovery-key
+answer file), so it shows its window and, with local storage on, its native
+recovery-key box. Run the hidden development build instead (`ADEMARK_APP` =
+`packages/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron`,
+`ADEMARK_APP_DIR=packages/desktop`, `YTIMESY_DEV_HIDE_WINDOW=1`,
+`YTIMESY_DEV_AUTO_RECOVERY_FILE=<file>` for local-first on). Packaged runs only
+with local-first off and only through `packaged-hidden.ts`.
+
+## Budgets: `pnpm check:desktop-perf`
+
+A fast subset of the tests above (cold start, relaunch, new thread, typing lag
+with the 2,000-message thread, long thread, memory at rest and idle CPU over
+20 s) against a built app, compared with `scripts/ademark/perf-budgets.json`.
+It starts its own stack (own ports, throwaway database in the rehearsal
+container), prints a table and exits 1 when a metric is over its budget or
+missing. About 6 minutes.
+
+```bash
+(cd packages/desktop && pnpm build)   # the app's code
+YTIMESY_TARGET=cloudflare pnpm build  # the web build the stack serves
+pnpm check:desktop-perf               # hidden dev Electron: no window, no focus
+pnpm check:desktop-perf --packaged    # the packaged app (pnpm dist:dir first); opens a window
+pnpm check:desktop-perf --local-first # stack with local-first on (recovery box answered by the dev hook)
+```
+
+Each budget is the value measured on the M2 Pro plus 15 %, rounded up, with the
+reason in the file; where the ADEMARK baseline has the same metric its value is
+kept next to it. Run it on the machine the budgets were measured on: another
+machine, a busy one or a laptop on battery is not comparable. Shared CI runners
+are variable, so `.github/workflows/desktop-perf.yml` (workflow_dispatch and
+`desktop-v*` tags, never on pull requests, not a required check) reports the
+table and does not fail unless asked to.
+
+To change a budget after an intended change: run `pnpm check:desktop-perf --update`
+on that machine (rewrites `measured` and `budget` as measured + 15 %), edit the
+`why` of the metrics that moved, and commit the file with the change that caused
+it. Never raise a budget to make a regression pass.
+
+Not covered: Windows and Linux (the harness is macOS only: `footprint`, `ps`),
+first word and tokens (they need the stack's edge and a model), memory under
+load and per thread (minutes long: run `memory` and `load`).
+
+Diagnostics: `measure.ts --tests idleprobe` (CPU per process over 30 s and a 15 s
+renderer profile), `composer-stability.ts` (when the new-chat composer appears and whether it is replaced),
+`packaged-hidden.ts` (packaged app via `open -g -j -n`, minimised over CDP).
