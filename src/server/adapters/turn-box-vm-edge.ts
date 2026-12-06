@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { WorkspaceId } from "../../domain/ids";
 import { UsageWindowExhausted } from "../../domain/infrastructure-usage";
+import { loadFreestyleRefusal } from "../../domain/test-account";
 import { budgetAdmission } from "../edge/budget-admission";
 import type { EdgeExecutorEnvironment } from "../edge/environment";
 import type { TurnBoxVmOps } from "../edge/turn-box-vm-routes";
@@ -109,6 +110,18 @@ export function createTurnBoxVmOps(
 			});
 		},
 		prepare: async (turn, hooks) => {
+			// Load-test fault injection (off by default, load users only): Freestyle "full" for this turn.
+			if (
+				loadFreestyleRefusal(
+					turn.user_id,
+					process.env.YTIMESY_LOAD_FREESTYLE_REFUSE,
+				)
+			)
+				throw Object.assign(new Error("Could not provision a workspace."), {
+					name: "WorkspaceProvisionError",
+					detail:
+						"FreestyleApiError 429 LIMIT_EXCEEDED /v5/vms: Account resource limit exceeded",
+				});
 			const owner = await session(turn.user_id, turn.session_id);
 			if (!owner) throw new Error("Task no longer exists.");
 			const machines = machinesForAgentSession(accountMachines(), owner);

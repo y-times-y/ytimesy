@@ -1,4 +1,5 @@
 import type { RepositoryChoice } from "../../../domain/projects";
+import { isLoadUserId } from "../../../domain/test-account";
 import { authorizedRepository, repositoryBranchSha } from "../github";
 import {
 	BRANCH_TIP_TTL_SECONDS,
@@ -30,7 +31,12 @@ export function cachedAuthorizedRepository(
 	return reads.read<RepositoryChoice>(
 		{
 			namespace: "authorized-repository",
-			key: [input.userId, input.installationId, input.repositoryId],
+			// The synthetic load users share one installation and repository: one read for all of them, not one each a minute.
+			key: [
+				isLoadUserId(input.userId) ? "ytimesy-load" : input.userId,
+				input.installationId,
+				input.repositoryId,
+			],
 			ttlSeconds: DEFAULT_BRANCH_TTL_SECONDS,
 		},
 		async () =>

@@ -42,6 +42,18 @@ export function loadUserEmail(number: number) {
 	return `${loadUserId(number)}@example.test`;
 }
 
+/**
+ * Fault injection for load tests: while YTIMESY_LOAD_FREESTYLE_REFUSE is "on", a load user's box turn is refused a
+ * Freestyle machine as if the account were full, so the box hands the turn to its chat's object without filling
+ * Freestyle. Load users only (ytimesy-load-NNN); real users and the test account are never affected. Off by default.
+ */
+export function loadFreestyleRefusal(
+	userId: string | null | undefined,
+	setting: string | undefined,
+) {
+	return (setting ?? "").trim().toLowerCase() === "on" && isLoadUserId(userId);
+}
+
 /** The test account or one of its load users: skipped by analytics, treated as linked to GitHub. */
 export function isTestAccountId(userId: string | null | undefined) {
 	return userId === TEST_ACCOUNT_ID || isLoadUserId(userId);

@@ -3,6 +3,7 @@ import {
 	TEST_ACCOUNT_EMAIL,
 	TEST_ACCOUNT_ID,
 	isLoadUserId,
+	loadFreestyleRefusal,
 	isTestAccountId,
 	isTestAddress,
 	loadUserEmail,
@@ -55,4 +56,15 @@ it("names load users by a fixed prefix and a number, and treats them as test acc
 	expect(isTestAccountId("ytimesy-load-999")).toBe(false);
 	// Their address is on the reserved .test domain: mail to it is never sent.
 	expect(isTestAddress(loadUserEmail(7))).toBe(true);
+});
+
+it("refuses a Freestyle machine for the load users only, and only while the setting is on", () => {
+	expect(loadFreestyleRefusal("ytimesy-load-042", "on")).toBe(true);
+	expect(loadFreestyleRefusal("ytimesy-load-042", " ON ")).toBe(true);
+	expect(loadFreestyleRefusal("ytimesy-load-042", "off")).toBe(false);
+	expect(loadFreestyleRefusal("ytimesy-load-042", undefined)).toBe(false);
+	// Real users and the test account are never refused, whatever the setting.
+	expect(loadFreestyleRefusal("a-real-user", "on")).toBe(false);
+	expect(loadFreestyleRefusal(TEST_ACCOUNT_ID, "on")).toBe(false);
+	expect(loadFreestyleRefusal(null, "on")).toBe(false);
 });
