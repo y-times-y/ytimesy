@@ -182,6 +182,29 @@ describe("fc-vm-exit", () => {
 		assert.equal(logs.find((entry) => entry.message === "fc-vm-exit")?.reason, "oom-kill");
 	});
 
+	it("does not take a live VMM for a dead one when its command line reads empty or fails while it is starting", async () => {
+		for (const unreadable of ["", null]) {
+			const world = createWorld();
+			const logs = [];
+			let reads = 0;
+			const readProc = async (path) => {
+				if (/\/cmdline$/.test(path) && reads++ < 3) {
+					if (unreadable === null) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+					return unreadable;
+				}
+				return world.readProc(path);
+			};
+			const backend = createFirecrackerBackend(
+				backendOptions(world, { readMeminfo: () => meminfo(50_000), readCgroup: cgroups({}), log: (entry) => logs.push(entry), scope: false, readProc }),
+			);
+			await backend.create(spec(ID));
+			await backend.cpuPercentages();
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			assert.deepEqual(logs.filter((entry) => entry.message === "fc-vm-exit"), [], `unreadable=${String(unreadable)}`);
+			assert.equal([...world.vms.values()].every((vm) => vm.alive), true);
+		}
+	});
+
 	it("logs nothing for a stop, a removal or a kill the agent asked for", async () => {
 		const { backend, logs } = setup();
 		await backend.create(spec(ID));

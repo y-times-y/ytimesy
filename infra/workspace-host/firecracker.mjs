@@ -210,11 +210,14 @@ export function createFirecrackerBackend(options = {}) {
 			noteUnexpectedExit(machine);
 			return false;
 		}
+		// The check guards against a reused pid. While the VMM starts (systemd-run's exec under a burst of boots) its command line
+		// can read empty or fail for a moment; a process that still exists then is the VMM, not a dead one: calling it dead failed
+		// the create and killed a healthy VM milliseconds after it started (the soak's "process-gone" exits).
 		try {
 			const command = await readProc(`/proc/${machine.pid}/cmdline`);
-			if (/firecracker|jailer/.test(command)) return true;
+			if (command.trim() === "" || /firecracker|jailer/.test(command)) return true;
 		} catch {
-			// no such process any more
+			if (isAlive(machine.pid)) return true;
 		}
 		noteUnexpectedExit(machine);
 		return false;

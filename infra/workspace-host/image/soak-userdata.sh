@@ -55,7 +55,10 @@ finish() {
 	say "collecting results"
 	run sh -c "journalctl -k --no-pager 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' > /var/log/kernel-oom.txt || true"
 	run sh -c "{ for f in memory.peak memory.current memory.events; do echo \"== \$f\"; cat /sys/fs/cgroup/ytimesy-vms.slice/\$f 2>&1; done; free -m; } > /var/log/slice.txt"
-	run tar -czf /var/log/soak-results.tgz --ignore-failed-read -C /var/log soak.csv soak.jsonl soak.err kernel-oom.txt slice.txt fcsoak.log
+	# What the host's kernel and systemd say about the VMs that went (a signal, a cgroup limit, a KVM error), for the exit lines' causes.
+	run sh -c "journalctl -k --no-pager 2>/dev/null | tail -400 > /var/log/kernel-tail.txt || true"
+	run sh -c "journalctl --no-pager -o short-precise 2>/dev/null | grep -E 'ytimesy-vm-.*\\.scope' | grep -E 'Deactivated|Failed|killed|exit|signal|oom' | tail -200 > /var/log/scopes.txt || true"
+	run tar -czf /var/log/soak-results.tgz --ignore-failed-read -C /var/log soak.csv soak.jsonl soak.err kernel-oom.txt kernel-tail.txt scopes.txt slice.txt fcsoak.log
 	if [ -n "${RESULT_PUT_URL:-}" ]; then
 		run curl -fsS -T /var/log/soak-results.tgz "$RESULT_PUT_URL" || say "the results upload failed (the verdict is in the console log)"
 	fi
