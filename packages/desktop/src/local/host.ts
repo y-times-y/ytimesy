@@ -806,6 +806,9 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsBlob, (_event, value) =>
 		chats({ op: "blob", hash: value }),
 	);
+	handle(CHANNELS.chatsSearch, (_event, value) =>
+		chats({ ...object(value), op: "search" }),
+	);
 	handle(CHANNELS.chatsRememberView, (_event, value) =>
 		chats({ ...object(value), op: "remember" }),
 	);

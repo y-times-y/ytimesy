@@ -18,6 +18,7 @@ import {
 	PanelLeft,
 	Pin,
 	Plus,
+	Search,
 	SquareTerminal,
 	TriangleAlert,
 	X,
@@ -105,6 +106,8 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { requestJson } from "../projects/api";
+import type { BodyAnswer } from "./sidebar-search-lazy";
+import { SidebarSearchField } from "./sidebar-search-field";
 import { SidebarViewMenu } from "./sidebar-view-menu";
 import { ThreadHoverCard } from "./thread-hover-card";
 import { ThreadMark } from "./thread-mark";
@@ -188,6 +191,19 @@ const ImportedSessionsFeed = lazy(() =>
 
 const NO_PROJECT_CHATS: readonly ProjectChats<Project>[] = [];
 
+/** Fired on window to open and focus the Threads search (the keyboard shortcut). */
+export const FOCUS_SIDEBAR_SEARCH_EVENT = "ytimesy:focus-sidebar-search";
+const SEARCH_RESULTS_ID = "sidebar-search-results";
+const NO_BODY: BodyAnswer = { hits: new Map(), indexing: false };
+type SearchApi = typeof import("./sidebar-search-lazy");
+/** What a row shows of the open search: the words to mark, why it matched. */
+type RowSearch = {
+	readonly api: SearchApi;
+	readonly words: readonly string[];
+	readonly match: import("#/domain/sidebar-search").SearchMatch;
+	readonly active: boolean;
+};
+
 export function ProjectSidebar({
 	importedEntries,
 	onOpenImported,
@@ -227,6 +243,7 @@ export function ProjectSidebar({
 	const leftToggle = useRef<HTMLButtonElement>(null);
 	const sidebarHint = useShortcutHint("toggleSidebar");
 	const newChatHint = useShortcutHint("newChat");
+	const searchHint = useShortcutHint("searchSidebar");
 	const [nowMs, setNowMs] = useState(() => renderedAtMs ?? Date.now());
 	const firstPaint = useFirstPaint();
 	const [seenKeys, setSeenKeys] = useState<readonly string[]>(() =>
@@ -324,6 +341,100 @@ export function ProjectSidebar({
 				: listedThreads,
 		[listedThreads, filterProject],
 	);
+	// The Threads search: client-only state (the server renders it closed).
+	// The typed text lives in the field; `query` is what has settled.
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [query, setQuery] = useState("");
+	const [searchApi, setSearchApi] = useState<SearchApi | null>(null);
+	const [body, setBody] = useState<BodyAnswer>(NO_BODY);
+	const [searchActive, setSearchActive] = useState(0);
+	const searchInput = useRef<HTMLInputElement>(null);
+	const searchToggle = useRef<HTMLButtonElement>(null);
+	const searchNav = useRef<readonly string[]>([]);
+	const searchActiveRef = useRef(0);
+	searchActiveRef.current = searchActive;
+	const searching = searchOpen && query.trim() !== "";
+	useEffect(() => {
+		if (!searchOpen || searchApi) return;
+		let live = true;
+		void import("./sidebar-search-lazy").then((api) => {
+			if (live) setSearchApi(api);
+		});
+		return () => {
+			live = false;
+		};
+	}, [searchOpen, searchApi]);
+	useEffect(() => {
+		if (searchOpen) searchInput.current?.focus();
+	}, [searchOpen]);
+	useEffect(() => {
+		function focusSearch() {
+			setSearchOpen(true);
+			requestAnimationFrame(() => {
+				searchInput.current?.focus();
+				searchInput.current?.select();
+			});
+		}
+		window.addEventListener(FOCUS_SIDEBAR_SEARCH_EVENT, focusSearch);
+		return () =>
+			window.removeEventListener(FOCUS_SIDEBAR_SEARCH_EVENT, focusSearch);
+	}, []);
+	// Message text from this computer's index (the desktop app); asked again
+	// while the app is still indexing, so hits appear as the index fills.
+	useEffect(() => {
+		if (!searching || !searchApi) {
+			setBody((current) => (current === NO_BODY ? current : NO_BODY));
+			return;
+		}
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const run = () =>
+			void searchApi.fetchBodyHits(query).then((answer) => {
+				if (cancelled) return;
+				setBody(answer);
+				if (answer.indexing) timer = setTimeout(run, 1500);
+			});
+		run();
+		return () => {
+			cancelled = true;
+			if (timer) clearTimeout(timer);
+		};
+	}, [searching, searchApi, query]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top.
+	useEffect(() => setSearchActive(0), [query]);
+	const searchDocs = useMemo(
+		() =>
+			searchOpen && searchApi ? searchApi.buildSearchDocs(threadRows) : null,
+		[searchOpen, searchApi, threadRows],
+	);
+	const searchMatches = useMemo(
+		() =>
+			searching && searchApi && searchDocs
+				? searchApi.rankSidebarSearch(searchDocs, query, body.hits)
+				: null,
+		[searching, searchApi, searchDocs, query, body.hits],
+	);
+	function closeSearch() {
+		setSearchOpen(false);
+		setQuery("");
+		searchToggle.current?.focus();
+	}
+	function moveSearch(step: 1 | -1) {
+		const count = searchNav.current.length;
+		setSearchActive((index) => (count ? (index + step + count) % count : 0));
+	}
+	function openActiveSearchResult() {
+		const id = searchNav.current[searchActiveRef.current];
+		if (id) document.getElementById(`sidebar-chat-btn-${id}`)?.click();
+	}
+	// The row the arrows are on stays in view.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the active row changes.
+	useEffect(() => {
+		if (!searching) return;
+		document
+			.querySelector("#project-sidebar [data-search-active='true']")
+			?.scrollIntoView({ block: "nearest" });
+	}, [searching, searchActive, searchMatches]);
 	const yRows = y2Rows({
 		y2: y2Chats,
 		threads: allThreads,
@@ -583,11 +694,15 @@ export function ProjectSidebar({
 				data-project-id={project.id}
 				data-selected={selected}
 				data-role="y2"
+				data-search-active={
+					searchState && searchActiveId === chat.id ? "true" : undefined
+				}
 				{...firstPaintMarks(chat)}
 			>
 				<button
 					type="button"
 					className="sidebar-chat"
+					id={searchState ? `sidebar-chat-btn-${chat.id}` : undefined}
 					data-selected={selected}
 					data-status={shown.kind}
 					title={`${name}${onComputer && chat.computerName ? ` on ${chat.computerName}` : ""} · ${summary}`}
@@ -824,6 +939,49 @@ export function ProjectSidebar({
 		});
 	}
 
+	/** The open search's rows: ranked matches, then Settled ones under their own heading. */
+	function searchResults(state: NonNullable<typeof searchState>) {
+		const rowOf = (hit: (typeof state.live)[number]) =>
+			chatRow(hit.chat, {
+				project: hit.project,
+				thread: true,
+				search: {
+					api: state.api,
+					words: state.words,
+					match: hit.match,
+					active: hit.chat.id === searchActiveId,
+				},
+			});
+		return (
+			<>
+				{state.live.length ? (
+					<ul className="sidebar-chats sidebar-threads sidebar-search-list">
+						{state.live.map(rowOf)}
+					</ul>
+				) : null}
+				{state.settled.length ? (
+					<div className="sidebar-thread-group" data-group-name="settled">
+						<h4 className="sidebar-thread-group-title">
+							Settled
+							<span className="sidebar-status-count">
+								{state.settled.length}
+							</span>
+						</h4>
+						<ul className="sidebar-chats sidebar-threads sidebar-search-list">
+							{state.settled.map(rowOf)}
+						</ul>
+					</div>
+				) : null}
+				{!state.nav.length ? (
+					<p className="sidebar-empty">No chats match</p>
+				) : null}
+				{body.indexing ? (
+					<p className="sidebar-empty sidebar-search-note">Indexing chats</p>
+				) : null}
+			</>
+		);
+	}
+
 	function threadsSection() {
 		if (!projects.length) return null;
 		const name = newChatProject ? projectDisplayName(newChatProject) : "";
@@ -837,6 +995,18 @@ export function ProjectSidebar({
 					"threads",
 					"Threads",
 					<>
+						<button
+							ref={searchToggle}
+							type="button"
+							className="sidebar-search-toggle"
+							aria-label="Search chats"
+							aria-expanded={searchOpen}
+							title={titleWithShortcut("Search chats", searchHint)}
+							data-active={searchOpen ? "true" : undefined}
+							onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+						>
+							<Search size={14} strokeWidth={1.5} />
+						</button>
 						<SidebarViewMenu view={view} onChange={chooseView} />
 						{projects.length > 1 ? (
 							<MenuSelect
@@ -888,13 +1058,40 @@ export function ProjectSidebar({
 				)}
 				{/* A saved arrangement other than the default holds these rows
 				    hidden (their space kept) until React draws it (first-paint.ts). */}
-				<div className="sidebar-thread-body">
-					{threadBlocks(threadRows, {
-						listId: "sidebar-settled-list",
-						settledShown: settledExpanded,
-						onToggleSettled: () => setSettledExpanded((value) => !value),
-						empty: "No threads yet.",
-					})}
+				{searchOpen ? (
+					<SidebarSearchField
+						inputRef={searchInput}
+						onQuery={setQuery}
+						onMove={moveSearch}
+						onOpenActive={openActiveSearchResult}
+						onClose={closeSearch}
+						activeDescendant={
+							searchActiveId ? `sidebar-chat-btn-${searchActiveId}` : undefined
+						}
+						resultsId={SEARCH_RESULTS_ID}
+						status={
+							searchState && searchApi
+								? searchApi.searchStatusLine(
+										searchState.nav.length,
+										body.indexing,
+									)
+								: ""
+						}
+					/>
+				) : null}
+				<div
+					className="sidebar-thread-body"
+					id={SEARCH_RESULTS_ID}
+					data-searching={searchState ? "true" : undefined}
+				>
+					{searchState
+						? searchResults(searchState)
+						: threadBlocks(threadRows, {
+								listId: "sidebar-settled-list",
+								settledShown: settledExpanded,
+								onToggleSettled: () => setSettledExpanded((value) => !value),
+								empty: "No threads yet.",
+							})}
 				</div>
 			</section>
 		);
@@ -906,6 +1103,7 @@ export function ProjectSidebar({
 			project,
 			pastFold = false,
 			thread = false,
+			search,
 		}: {
 			/** In Recent and Threads: the project the chat belongs to. */
 			project?: Project;
@@ -913,6 +1111,8 @@ export function ProjectSidebar({
 			pastFold?: boolean;
 			/** A Threads row: flat, a second line of metadata, a waiting thread shows a dot. */
 			thread?: boolean;
+			/** In the open search: the words to mark and why the row matched. */
+			search?: RowSearch;
 		} = {},
 	) {
 		// A chat made from a coding-agent session: an ordinary thread, opened by its own handler.
@@ -930,10 +1130,32 @@ export function ProjectSidebar({
 		const pinned = shownPinnedIds.includes(chat.id);
 		const projectName = project ? projectDisplayName(project) : null;
 		const prInMeta = thread && shown.kind === "pr" ? shown.pr : null;
+		/** The text with the searched words marked (the text itself with no search). */
+		const marked = (text: string): ReactNode =>
+			search
+				? search.api.highlightParts(text, search.words).map((part, index) =>
+						part.hit ? (
+							// biome-ignore lint/suspicious/noArrayIndexKey: parts of one string, in order.
+							<mark key={index} className="sidebar-search-hit">
+								{part.text}
+							</mark>
+						) : (
+							part.text
+						),
+					)
+				: text;
+		// A second grey line says where a match was found when the row itself does not show it.
+		const searchLine =
+			search?.match.field === "body"
+				? (search.match.snippet ?? null)
+				: search?.match.field === "ref"
+					? (chat.workingBranch ?? chat.selectedBranch ?? null)
+					: null;
 		const row = (
 			<li
 				key={chat.id}
 				className="sidebar-chat-row"
+				data-search-active={search?.active ? "true" : undefined}
 				data-chat-id={chat.id}
 				data-selected={chat.id === selectedChatId}
 				data-pinned={pinned ? "true" : undefined}
@@ -952,6 +1174,7 @@ export function ProjectSidebar({
 				<button
 					type="button"
 					className="sidebar-chat"
+					id={search ? `sidebar-chat-btn-${chat.id}` : undefined}
 					data-selected={chat.id === selectedChatId}
 					data-activity={
 						status === "needs-you"
@@ -996,7 +1219,7 @@ export function ProjectSidebar({
 								<ThreadMark size={16} />
 							</span>
 							<span className="sidebar-chat-body">
-								<span className="sidebar-chat-title">{chat.title}</span>
+								<span className="sidebar-chat-title">{marked(chat.title)}</span>
 								<span className="sidebar-chat-meta">
 									{project ? (
 										<span className="sidebar-chat-meta-project">
@@ -1007,7 +1230,7 @@ export function ProjectSidebar({
 											/>
 											{/* A numbered name ("ytimesy-12") already says the project. */}
 											{chat.threadNumber == null ? (
-												<span>{projectName}</span>
+												<span>{projectName ? marked(projectName) : null}</span>
 											) : null}
 											{imported ? null : (
 												<span className="thread-id" data-in="sidebar">
@@ -1085,6 +1308,11 @@ export function ProjectSidebar({
 										</span>
 									) : null}
 								</span>
+								{searchLine ? (
+									<span className="sidebar-chat-snippet">
+										{marked(searchLine)}
+									</span>
+								) : null}
 							</span>
 						</>
 					) : (
@@ -1219,6 +1447,41 @@ export function ProjectSidebar({
 			</TooltipPrimitive.Root>
 		);
 	}
+
+	// What the open search shows: Super agent rows that match, then the ranked
+	// threads (Settled ones apart). With no query everything is shown as is.
+	const searchState = (() => {
+		if (!searching || !searchApi || !searchMatches) return null;
+		const api = searchApi;
+		const words = api.queryWords(query);
+		const settledIds = new Set(
+			threadSections(threadRows, chatStatus, selectedChatId).settled.map(
+				(row) => row.chat.id,
+			),
+		);
+		const byId = new Map(threadRows.map((row) => [row.chat.id, row]));
+		const hits = searchMatches.flatMap((match) => {
+			const row = byId.get(match.id);
+			return row ? [{ ...row, match }] : [];
+		});
+		const matchesY = (project: Project, title = "") =>
+			api.matchesWords(
+				`${projectDisplayName(project)} ${SUPER_AGENT_NAME} ${title}`,
+				query,
+			);
+		const y = yRows.filter((row) => matchesY(row.project, row.chat.title));
+		const pending = yPending.filter((project) => matchesY(project));
+		const live = hits.filter((hit) => !settledIds.has(hit.chat.id));
+		const settled = hits.filter((hit) => settledIds.has(hit.chat.id));
+		const nav = [
+			...y.map((row) => row.chat.id),
+			...live.map((hit) => hit.chat.id),
+			...settled.map((hit) => hit.chat.id),
+		];
+		return { api, words, y, pending, live, settled, nav };
+	})();
+	searchNav.current = searchState?.nav ?? [];
+	const searchActiveId = searchState?.nav[searchActive];
 
 	return (
 		// Status tooltips hold no controls: they close as the pointer leaves the row.
@@ -1355,7 +1618,9 @@ export function ProjectSidebar({
 					>
 						{projects.length ? (
 							<div className="sidebar-y-sections">
-								{y2Section(yRows, yPending)}
+								{searchState
+									? y2Section(searchState.y, searchState.pending)
+									: y2Section(yRows, yPending)}
 								{threadsSection()}
 							</div>
 						) : null}

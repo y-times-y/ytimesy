@@ -26,6 +26,7 @@ import {
 	readSince,
 	rememberView,
 } from "./chat-reads.ts";
+import type { ChatSearchIndex, SearchAnswer } from "./search-index.ts";
 import type { ChatStore } from "./store.ts";
 
 export type ChatsRequest =
@@ -48,6 +49,11 @@ export type ChatsRequest =
 			readonly itemId: string;
 	  }
 	| { readonly op: "blob"; readonly hash: string }
+	| {
+			/** The sidebar's text search over the messages held here: the query and the hits never leave this computer. */
+			readonly op: "search";
+			readonly query: string;
+	  }
 	| {
 			/** A send to a chat on this computer (phase 2): started here at once, registered with the server in parallel. */
 			readonly op: "send";
@@ -139,6 +145,14 @@ export type BulkImportHistory = {
 };
 
 const OFF = { local: false, reason: "off" } as const;
+/** The longest search query taken. */
+export const SEARCH_QUERY_MAX = 200;
+const NO_SEARCH: SearchAnswer = {
+	hits: [],
+	indexing: false,
+	indexed: 0,
+	total: 0,
+};
 
 const id = (value: unknown, max = 200) =>
 	typeof value === "string" && value.length > 0 && value.length <= max
@@ -342,6 +356,13 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				originalUpdatedAt: raw.originalUpdatedAt,
 			};
 		}
+		case "search": {
+			// Short, text only: it is typed into a one-line field.
+			const query = typeof raw.query === "string" ? raw.query.trim() : "";
+			return query.length > 0 && query.length <= SEARCH_QUERY_MAX
+				? { op: "search", query }
+				: null;
+		}
 		case "blob":
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
 				? { op: "blob", hash: raw.hash }
@@ -410,7 +431,10 @@ export function answerChatsRequest(
 	request: ChatsRequest,
 	/** The folders this computer allows (the list resolves the server's opaque ids with them). */
 	folders?: readonly string[],
+	/** The text index over this store's messages (search-index.ts), when the worker has one. */
+	searchIndex?: ChatSearchIndex | null,
 ):
+	| SearchAnswer
 	| LocalChatList
 	| LocalChatPage
 	| LocalChatSince
@@ -432,6 +456,7 @@ export function answerChatsRequest(
 	| readonly string[]
 	| string {
 	if (!store) {
+		if (request.op === "search") return NO_SEARCH;
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
@@ -448,6 +473,8 @@ export function answerChatsRequest(
 				return readSince(store, request);
 			case "detail":
 				return readDetail(store, request);
+			case "search":
+				return searchIndex ? searchIndex.search(request.query) : NO_SEARCH;
 			case "blob": {
 				const bytes = store.blob(request.hash);
 				return bytes ? new Uint8Array(bytes) : null;
@@ -479,6 +506,7 @@ export function answerChatsRequest(
 		}
 	} catch {
 		// The store could not answer (a record failed its tag, the file is busy): the page reads the server.
+		if (request.op === "search") return NO_SEARCH;
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;

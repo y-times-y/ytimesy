@@ -122,3 +122,21 @@ describe("the waiting messages read", () => {
 		store.close();
 	});
 });
+
+describe("a text search", () => {
+	it("is taken as a short trimmed query, and nothing else", () => {
+		expect(parseChatsRequest({ op: "search", query: "  login loop " })).toEqual(
+			{ op: "search", query: "login loop" },
+		);
+		for (const query of ["", "   ", 5, null, "x".repeat(201)])
+			expect(parseChatsRequest({ op: "search", query })).toBeNull();
+	});
+	it("answers nothing without a store, never an error", () => {
+		expect(answerChatsRequest(null, { op: "search", query: "x" })).toEqual({
+			hits: [],
+			indexing: false,
+			indexed: 0,
+			total: 0,
+		});
+	});
+});

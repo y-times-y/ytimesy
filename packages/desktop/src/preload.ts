@@ -253,6 +253,7 @@ if (
 		since: (input) => ipcRenderer.invoke(CHANNELS.chatsSince, input),
 		detail: (input) => ipcRenderer.invoke(CHANNELS.chatsDetail, input),
 		blob: (hash) => ipcRenderer.invoke(CHANNELS.chatsBlob, hash),
+		search: (input) => ipcRenderer.invoke(CHANNELS.chatsSearch, input),
 		rememberView: (note) =>
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),

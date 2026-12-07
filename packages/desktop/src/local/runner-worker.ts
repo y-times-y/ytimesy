@@ -34,6 +34,7 @@ import {
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
+import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
@@ -273,6 +274,29 @@ function openLocalStore() {
 	}
 }
 const local = openLocalStore();
+
+/** The sidebar's text index (search-index.ts): in memory, built in steps, never at store open. */
+const SEARCH_INDEX_START_MS = 4000;
+const SEARCH_INDEX_STEP_MS = 40;
+let searchIndex: ChatSearchIndex | null = null;
+let searchPumpTimer: ReturnType<typeof setTimeout> | null = null;
+function kickSearchIndex(delayMs: number) {
+	if (!local) return;
+	// A search starts the work now, even when a delayed start is waiting.
+	if (searchPumpTimer && delayMs > 0) return;
+	if (searchPumpTimer) clearTimeout(searchPumpTimer);
+	const run = () => {
+		searchPumpTimer = null;
+		try {
+			searchIndex ??= new ChatSearchIndex(searchSourceOf(local.store));
+			if (searchIndex.step(3))
+				searchPumpTimer = setTimeout(run, SEARCH_INDEX_STEP_MS);
+		} catch {
+			searchIndex = null;
+		}
+	};
+	searchPumpTimer = setTimeout(run, delayMs);
+}
 
 /** First-read approvals are asked in the main process (a native dialog); a thread cannot show one. */
 const approvalWaiting = new Map<string, (allow: boolean) => void>();
@@ -518,8 +542,18 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 				);
 			return;
 		}
+		// The text index starts a few seconds after the page first asks for the
+		// chat list (never at store open), and again when a search finds chats
+		// changed since: a few chats per step, between the runner's own work.
+		if (request?.op === "list" || request?.op === "search")
+			kickSearchIndex(request.op === "search" ? 0 : SEARCH_INDEX_START_MS);
 		const answer = request
-			? answerChatsRequest(local?.store ?? null, request, [...folders])
+			? answerChatsRequest(
+					local?.store ?? null,
+					request,
+					[...folders],
+					searchIndex,
+				)
 			: null;
 		parentPort?.postMessage({
 			type: "chats-reply",

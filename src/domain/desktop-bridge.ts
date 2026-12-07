@@ -29,6 +29,7 @@ import type {
 	LocalChatDetail,
 	LocalChatList,
 	LocalChatPage,
+	LocalChatSearch,
 	LocalChatSince,
 	LocalViewNote,
 } from "./local-chat-reads";
@@ -302,6 +303,13 @@ export interface LocalChatsReadBridge {
 	blob(hash: string): Promise<Uint8Array | null>;
 	/** Display fields the page read from the server (view fields, folder, branch), kept beside the local copy. */
 	rememberView(note: LocalViewNote): Promise<void>;
+	/**
+	 * Text search over the messages of the chats this computer holds (the
+	 * sidebar's search field). The query and the hits stay on this computer;
+	 * `indexing` is true while some chats are not in the index yet. Absent in an
+	 * older app.
+	 */
+	search?(input: { readonly query: string }): Promise<LocalChatSearch>;
 	/**
 	 * A send to a chat that runs on this computer: the turn starts HERE at once
 	 * (page -> app -> runner) while the same send is registered with the server

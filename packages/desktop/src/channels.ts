@@ -29,6 +29,8 @@ export const CHANNELS = {
 	chatsSince: "ytimesy:chats-since",
 	chatsDetail: "ytimesy:chats-detail",
 	chatsBlob: "ytimesy:chats-blob",
+	/** The sidebar's text search over chats held on this computer: the query and the hits stay here. */
+	chatsSearch: "ytimesy:chats-search",
 	chatsRememberView: "ytimesy:chats-remember-view",
 	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
 	chatsSend: "ytimesy:chats-send",

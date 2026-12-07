@@ -91,6 +91,21 @@ export type LocalChatSince =
 			readonly branch?: string;
 	  };
 
+/** The hits of a text search over the chats this computer holds. */
+export type LocalChatSearch = {
+	readonly hits: readonly {
+		readonly chatId: string;
+		/** The matching message's place in the chat. */
+		readonly position: number;
+		/** A short piece of the message around the match. */
+		readonly snippet: string;
+	}[];
+	/** True while some chats are not in the index yet. */
+	readonly indexing: boolean;
+	readonly indexed: number;
+	readonly total: number;
+};
+
 export type LocalChatDetail =
 	| LocalChatMiss
 	| { readonly local: true; readonly json: string | null };

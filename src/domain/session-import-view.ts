@@ -201,6 +201,8 @@ export type ImportedChatRow = {
 	readonly originalUpdatedAt: number;
 	/** Absent once the history is in: still being read from the original file, or it could not be read. */
 	readonly history?: "pending" | "missing";
+	/** The session's git branch, when the list carries it (searched, not shown). */
+	readonly branch?: string;
 };
 
 export type ImportedFolderGroup = {
@@ -240,6 +242,7 @@ export function importedChatGroups(
 			from: entry.imported.from,
 			originalUpdatedAt: entry.imported.originalUpdatedAt,
 			...(entry.imported.history ? { history: entry.imported.history } : {}),
+			...(entry.branch ? { branch: entry.branch } : {}),
 		});
 		groups.set(entry.folder, list);
 	}
@@ -281,6 +284,7 @@ export function importedSidebarChat(row: ImportedChatRow): SidebarChat {
 		title: row.title,
 		updatedAt: new Date(row.originalUpdatedAt).toISOString(),
 		createdAt: new Date(row.originalUpdatedAt).toISOString(),
+		...(row.branch ? { workingBranch: row.branch } : {}),
 	};
 }
 
