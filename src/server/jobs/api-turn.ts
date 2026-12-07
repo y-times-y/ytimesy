@@ -1702,6 +1702,19 @@ async function runApiTurnAttempt(
 			await handoffWritten;
 			await secretsReady;
 			await machineGitPrepared;
+			// An EC2 workspace is saved once as the turn starts too: the save names the
+			// target the host pushes to when its spot instance is reclaimed mid-turn.
+			// Not awaited; a failed save is logged by the save itself.
+			if (
+				execution.provider === "ec2" &&
+				(!owner.parentSessionId || ownsEc2Machine(owner.id, execution.vm))
+			)
+				void saveEc2WorkInProgressAtTurnEnd({
+					id: owner.id,
+					userId: owner.userId,
+					projectId: owner.projectId,
+					providerRef: execution.vm,
+				}).catch(() => {});
 			checkoutReady = true;
 			timing?.mark("checkoutReady");
 			return execution;
