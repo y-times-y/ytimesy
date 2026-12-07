@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	hybridScores,
+	KEYWORD_WEIGHTS,
+	keywordScores,
 	lexicalScores,
 	memoryMatchScores,
 	memoryTokens,
@@ -116,5 +118,33 @@ describe("memory ranking", () => {
 			"Make the request timeout configurable in config.py",
 		);
 		expect(scores.get(right) ?? 0).toBeGreaterThan(scores.get(lines[2]) ?? 0);
+	});
+
+	it("ranks by keywords alone, with no embedding and the file boost scaled to its range", () => {
+		const hit = line("tooling.md", "CLI scripts use argparse for options");
+		const neighbour = line("tooling.md", "New tools go in the tools folder");
+		const other = line("people.md", "Mara owns the mobile app");
+		const lines = [hit, neighbour, other];
+		const scores = keywordScores(lines, "write a CLI script with options");
+		expect(scores.get(hit) ?? 0).toBeGreaterThan(0.3);
+		// The neighbour shares no word with the request but rides on its file's hit.
+		expect(scores.get(neighbour) ?? 0).toBeGreaterThan(0);
+		expect(scores.get(neighbour) ?? 0).toBeLessThan(scores.get(hit) ?? 0);
+		expect(scores.get(other)).toBe(0);
+		// Scores stay within 0-1, like the hybrid's lexical part.
+		for (const value of scores.values()) expect(value).toBeLessThanOrEqual(1);
+		// No file boost: the neighbour scores nothing of its own.
+		const flat = keywordScores(lines, "write a CLI script with options", {
+			...KEYWORD_WEIGHTS,
+			file: 0,
+		});
+		expect(flat.get(neighbour)).toBe(0);
+	});
+
+	it("keyword-only misses a synonym the embedding would catch", () => {
+		const right = line("tooling.md", "Install packages with pnpm");
+		const lines = [right, line("people.md", "Sam is on call")];
+		const scores = keywordScores(lines, "add a date library");
+		expect(scores.get(right)).toBe(0);
 	});
 });
