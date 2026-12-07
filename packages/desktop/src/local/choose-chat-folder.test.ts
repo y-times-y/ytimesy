@@ -186,4 +186,14 @@ describe("what the page is told about a chat's folder", () => {
 			),
 		).toBe("gone");
 	});
+
+	it("never calls the server's opaque folder id gone: it only is not set up", () => {
+		expect(
+			chatFolderStatus(
+				"folder:cf1bc40f9ed3de04aaa5dbc4",
+				() => null,
+				() => false,
+			),
+		).toBe("not-picked");
+	});
 });

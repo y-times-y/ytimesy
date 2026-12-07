@@ -38,6 +38,7 @@ import {
 	TRANSCRIPT_PAGE_TURNS,
 	transcriptPageBefore,
 } from "../../../../../src/domain/transcript-page.ts";
+import { folderSpellings } from "../folder-key.ts";
 import type { ChatInfo, ChatStore } from "./store.ts";
 
 /** The rows before a delta's first change that can anchor the browser's merge (agent-session-delta.ts). */
@@ -85,7 +86,11 @@ export function listChats(
 	folders?: readonly string[],
 ): LocalChatList {
 	const known: Record<string, string> = {};
-	for (const folder of folders ?? []) known[store.folderId(folder)] = folder;
+	// Each folder under every spelling the picker may have given when a chat
+	// was made in it: the id is made from one exact spelling.
+	for (const folder of folders ?? [])
+		for (const spelling of folderSpellings(folder))
+			known[store.folderId(spelling)] ??= folder;
 	return {
 		available: true,
 		...(folders ? { folders: known } : {}),

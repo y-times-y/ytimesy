@@ -9,6 +9,7 @@ import {
 	chatPlaceToggleView,
 	importedChatPlacement,
 	type PlaceTarget,
+	realChatFolder,
 } from "#/domain/chat-place-toggle";
 import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
@@ -43,11 +44,17 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 		queryFn: async (): Promise<ChatPlacementRead> => {
 			const placement = await read({ data: { sessionId: sessionId ?? "" } });
 			// The server holds an opaque id for a chat's folder; this computer knows the real one.
-			if (placement.place === "device" && isOpaqueFolderId(placement.folder))
-				return {
-					...placement,
-					folder: await resolveLocalFolder(placement.folder as string),
-				};
+			if (placement.place === "device" && isOpaqueFolderId(placement.folder)) {
+				const resolved = await resolveLocalFolder(placement.folder as string);
+				// A folder no longer picked (or picked under another spelling) does not
+				// resolve from the id: the app's own record of the chat has its path.
+				const recorded = isOpaqueFolderId(resolved)
+					? (await readLocalChatEntries())?.find(
+							(entry) => entry.id === sessionId,
+						)?.folder
+					: undefined;
+				return { ...placement, folder: realChatFolder(resolved, recorded) };
+			}
 			// A chat the import made has no server row: it runs on this computer.
 			if (placement.place === "cloud" && desktopBridge()?.local) {
 				const [entries, state] = await Promise.all([

@@ -96,5 +96,8 @@ export function chatFolderStatus(
 	exists: (folder: string) => boolean,
 ): "allowed" | "not-picked" | "gone" {
 	if (allowedFolder(folder)) return "allowed";
+	// The server's opaque id names a folder only this computer could resolve, and
+	// it cannot any more: nothing says the folder is gone, only that it is not set up.
+	if (/^folder:[0-9a-f]{24}$/.test(folder)) return "not-picked";
 	return exists(folder) ? "not-picked" : "gone";
 }

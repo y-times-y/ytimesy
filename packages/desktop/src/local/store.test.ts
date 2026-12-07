@@ -120,6 +120,22 @@ it("answers for a chat's old folder with the folder the person chose instead, un
 	expect(reopened.allows(old)).toBe(false);
 });
 
+it("answers for the server's opaque folder id with the folder chosen for it, from any directory", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	const chosen = store.addFolder(path.join(directory, "code", "app"));
+	const opaque = "folder:cf1bc40f9ed3de04aaa5dbc4";
+	expect(store.allowedFolder(opaque)).toBeNull();
+	store.addFolderAlias(opaque, chosen);
+	const before = process.cwd();
+	process.chdir(os.tmpdir());
+	try {
+		expect(store.allowedFolder(opaque)).toBe(chosen);
+		expect(store.allowedFolder("folder:000000000000000000000000")).toBeNull();
+	} finally {
+		process.chdir(before);
+	}
+});
+
 it("refuses an alias to a folder that was not picked here", async () => {
 	const store = await LocalChatsStore.open(directory, cipher);
 	expect(() =>

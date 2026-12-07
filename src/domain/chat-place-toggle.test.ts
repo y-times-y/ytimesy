@@ -3,8 +3,22 @@ import {
 	chatPlaceToggleView,
 	importedChatPlacement,
 	importedSendPlace,
+	realChatFolder,
 } from "./chat-place-toggle";
 import type { ListedComputer } from "./local-capabilities";
+
+describe("the real folder of a chat on a computer", () => {
+	const opaque = "folder:cf1bc40f9ed3de04aaa5dbc4";
+	it("keeps the folder this computer resolved from the server's opaque id", () => {
+		expect(realChatFolder("/code/app", "/code/other")).toBe("/code/app");
+	});
+	it("falls back to the folder the app's own store recorded when the id no longer resolves (not picked any more, or picked under another spelling)", () => {
+		expect(realChatFolder(opaque, "/code/app")).toBe("/code/app");
+	});
+	it("leaves an unresolvable id as it is when the store knows nothing", () => {
+		expect(realChatFolder(opaque, undefined)).toBe(opaque);
+	});
+});
 
 const folder = (path: string, repo?: string) => ({
 	name: path.split("/").at(-1) ?? path,

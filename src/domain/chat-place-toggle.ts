@@ -1,4 +1,17 @@
+import { isOpaqueFolderId } from "./content-home";
 import type { ListedComputer } from "./local-capabilities";
+
+/**
+ * The folder a chat on this computer works in. The server holds an opaque id
+ * made from the picked folder's exact spelling, so once the folder is no longer
+ * picked (or is picked under another spelling) the id resolves to nothing; the
+ * app's own store still has the path the chat recorded, and that is used. It
+ * only names the chat's folder: allowing it is the app's decision.
+ */
+export function realChatFolder(resolved: string, recorded: string | undefined) {
+	if (!isOpaqueFolderId(resolved)) return resolved;
+	return recorded ?? resolved;
+}
 
 /**
  * The strip above an open chat's composer: a two-option toggle between

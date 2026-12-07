@@ -5,6 +5,8 @@ import path from "node:path";
 /** Resolves links and the on-disk spelling of a path that exists; throws when it does not. */
 export type RealPath = (folder: string) => string;
 
+const OPAQUE_FOLDER_ID = /^folder:[0-9a-f]{24}$/;
+
 const nativeRealPath: RealPath = (folder) => fs.realpathSync.native(folder);
 
 /**
@@ -41,6 +43,8 @@ export function folderKey(
 	platform: NodeJS.Platform = process.platform,
 	real: RealPath = nativeRealPath,
 ) {
+	// The server's opaque id for a folder is a key as it is, not a relative path.
+	if (OPAQUE_FOLDER_ID.test(folder)) return folder;
 	const expanded =
 		folder === "~" || /^~[\\/]/.test(folder)
 			? path.join(os.homedir(), folder.slice(1))
@@ -57,6 +61,31 @@ export function folderKey(
 	const trimmed =
 		resolved.length > root.length ? resolved.replace(/[\\/]+$/, "") : resolved;
 	return trimmed.toLowerCase();
+}
+
+/**
+ * The other ways the picker may have spelled a picked folder when a chat was
+ * made in it: as stored, with links resolved, and (macOS) with or without the
+ * `/private` that `/var`, `/tmp` and `/etc` links hide. The server holds an
+ * id made from one exact spelling, so the list names each of these.
+ */
+export function folderSpellings(
+	folder: string,
+	platform: NodeJS.Platform = process.platform,
+	real: RealPath = nativeRealPath,
+): string[] {
+	const found = new Set<string>([folder]);
+	if (platform !== process.platform || platform === "win32") return [...found];
+	const resolved = resolvedOnDisk(path.resolve(folder), real);
+	found.add(resolved);
+	if (platform === "darwin") {
+		for (const spelling of [...found]) {
+			if (spelling.startsWith("/private/"))
+				found.add(spelling.slice("/private".length));
+			else found.add(`/private${spelling}`);
+		}
+	}
+	return [...found];
 }
 
 export function sameFolder(

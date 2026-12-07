@@ -355,7 +355,7 @@ export class LocalChatsStore {
 			throw new Error("That folder was not picked on this computer.");
 		this.saved.folderAliases = {
 			...(this.saved.folderAliases ?? {}),
-			[path.resolve(recorded)]: target,
+			[folderKey(recorded)]: target,
 		};
 		this.write();
 		return target;

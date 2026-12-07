@@ -414,10 +414,26 @@ describe("folders", () => {
 		const listed = listChats(store, ["/Users/me/code/proof-app"]);
 		if (!listed.available) throw new Error("expected available");
 		const id = store.folderId("/Users/me/code/proof-app");
-		expect(listed.folders).toEqual({ [id]: "/Users/me/code/proof-app" });
+		expect(listed.folders?.[id]).toBe("/Users/me/code/proof-app");
+		// Other spellings of it (macOS /private) name the same picked folder.
+		expect(new Set(Object.values(listed.folders ?? {}))).toEqual(
+			new Set(["/Users/me/code/proof-app"]),
+		);
 		const bare = listChats(store);
 		if (!bare.available) throw new Error("expected available");
 		expect(bare.folders).toBeUndefined();
+	});
+
+	it("also names a picked folder by the other spellings the picker may have given (a link, /private on macOS), answering with the picked one", () => {
+		seedChat("c1", 1);
+		const picked = "/private/var/tmp/proof-app";
+		const listed = listChats(store, [picked]);
+		if (!listed.available) throw new Error("expected available");
+		expect(listed.folders?.[store.folderId(picked)]).toBe(picked);
+		if (process.platform === "darwin")
+			expect(listed.folders?.[store.folderId("/var/tmp/proof-app")]).toBe(
+				picked,
+			);
 	});
 
 	it("an opaque folder id from the server is never kept as the chat's folder", () => {

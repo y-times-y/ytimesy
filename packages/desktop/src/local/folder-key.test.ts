@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { folderKey, sameFolder } from "./folder-key.ts";
+import { folderKey, folderSpellings, sameFolder } from "./folder-key.ts";
 
 it("treats Windows spellings of one folder as one folder", () => {
 	expect(sameFolder("C:\\Code\\App", "c:\\code\\app\\", "win32")).toBe(true);
@@ -100,6 +100,27 @@ describe("the same folder spelled another way", () => {
 				path.join(base, "Code", "other"),
 			),
 		).toBe(false);
+	});
+
+	it("lists the spellings a picker may have given, the stored one first", () => {
+		const app = path.join(base, "Code", "app");
+		expect(folderSpellings(app)[0]).toBe(app);
+		if (process.platform === "darwin") {
+			const viaLink = path.join("/var", "tmp");
+			expect(folderSpellings(viaLink)).toEqual(
+				expect.arrayContaining([viaLink, "/private/var/tmp"]),
+			);
+			expect(folderSpellings("/private/var/tmp")).toEqual(
+				expect.arrayContaining(["/private/var/tmp", "/var/tmp"]),
+			);
+		}
+		expect(folderSpellings("C:\\a", "win32")).toEqual(["C:\\a"]);
+	});
+
+	it("keeps the server's opaque folder id as it is, not as a path under the working folder", () => {
+		expect(folderKey("folder:cf1bc40f9ed3de04aaa5dbc4")).toBe(
+			"folder:cf1bc40f9ed3de04aaa5dbc4",
+		);
 	});
 
 	it("expands a leading ~ to the home folder", () => {
