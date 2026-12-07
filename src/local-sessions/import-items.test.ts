@@ -323,6 +323,29 @@ describe("big transcripts cost a scan, not a parse", () => {
 		expect(built.items.at(-1)).toMatchObject({ text: "That is the log." });
 	});
 
+	it("says how much of the original output was left out, however long it was", () => {
+		const mapped = mapEventsToItems(
+			[
+				{
+					type: "tool_call",
+					callId: "1",
+					name: "Bash",
+					input: JSON.stringify({ command: "cat big" }),
+				},
+				{
+					type: "tool_result",
+					callId: "1",
+					output: "line\n".repeat(100_000),
+					exitCode: 0,
+				},
+			],
+			{ tool: "claude", cwd: "/x" },
+		);
+		const command = mapped.items[0] as { output: string };
+		expect(command.output).toContain("[… 494000 characters left out]");
+		expect(command.output.length).toBeLessThan(IMPORT_OUTPUT_CHARS + 200);
+	});
+
 	it("keeps older tool output shorter than the newest, so a long session stays a size the app can hand around", () => {
 		const events: TranscriptEvent[] = [];
 		for (let call = 0; call < IMPORT_RECENT_EVENTS + 50; call++)

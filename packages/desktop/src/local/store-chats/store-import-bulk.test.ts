@@ -119,6 +119,22 @@ it("marks a session whose original cannot be read, and fills it later when it ca
 	expect(store.importStates([A])).toEqual({ [A]: "ready" });
 });
 
+it("keeps nothing of an imported chat in memory once it is written (hundreds of histories must not stay resident)", () => {
+	const store = ChatStore.open(dir, KEY);
+	store.importStubs([stub()]);
+	store.hydrateImport(history());
+	const caches = store as unknown as {
+		refs: Map<string, unknown>;
+		itemHashes: Map<string, unknown>;
+		messageHashes: Map<string, unknown>;
+	};
+	expect(caches.refs.has(A)).toBe(false);
+	expect(caches.itemHashes.has(A)).toBe(false);
+	expect(caches.messageHashes.has(A)).toBe(false);
+	// And the chat is still whole when read back.
+	expect(store.items(A)).toHaveLength(3);
+});
+
 it("treats a chat the earlier whole-session import wrote as ready", () => {
 	const store = ChatStore.open(dir, KEY);
 	store.importHistory({

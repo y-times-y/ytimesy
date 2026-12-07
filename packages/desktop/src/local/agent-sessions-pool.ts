@@ -22,7 +22,12 @@ export type ReaderPoolOptions = {
 };
 
 export type ReaderPool = {
-	run<T>(job: SessionsJob): Promise<T>;
+	/**
+	 * `heavy`: a read that may hold gigabytes (a huge or compressed transcript).
+	 * One runs at a time, in a process of its own that is ended after it, so the
+	 * memory goes back to the system and two never add up.
+	 */
+	run<T>(job: SessionsJob, options?: { readonly heavy?: boolean }): Promise<T>;
 	/** Ends every process and rejects the reads that wait or run. */
 	close(): void;
 };
@@ -32,19 +37,23 @@ type Slot = {
 	jobs: number;
 	current: {
 		readonly id: number;
+		readonly heavy: boolean;
 		readonly resolve: (value: never) => void;
 		readonly reject: (error: Error) => void;
 		readonly timer: ReturnType<typeof setTimeout>;
 	} | null;
 };
 
+type Request = {
+	job: SessionsJob;
+	heavy: boolean;
+	resolve: (value: never) => void;
+	reject: (error: Error) => void;
+};
+
 export function createReaderPool(options: ReaderPoolOptions): ReaderPool {
 	const slots = new Set<Slot>();
-	const waiting: {
-		job: SessionsJob;
-		resolve: (value: never) => void;
-		reject: (error: Error) => void;
-	}[] = [];
+	const waiting: Request[] = [];
 	let nextId = 1;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -68,11 +77,12 @@ export function createReaderPool(options: ReaderPoolOptions): ReaderPool {
 		run(current);
 	}
 
-	function start(slot: Slot, request: (typeof waiting)[number]) {
+	function start(slot: Slot, request: Request) {
 		const id = nextId++;
 		slot.jobs++;
 		slot.current = {
 			id,
+			heavy: request.heavy,
 			resolve: request.resolve,
 			reject: request.reject,
 			timer: setTimeout(() => {
@@ -102,12 +112,13 @@ export function createReaderPool(options: ReaderPoolOptions): ReaderPool {
 				failed?: unknown;
 			};
 			if (!slot.current || message.jobId !== slot.current.id) return;
+			const heavy = slot.current.heavy;
 			settle(slot, (current) =>
 				"failed" in message
 					? current.reject(new Error(String(message.failed)))
 					: current.resolve(message.value as never),
 			);
-			if (slot.jobs >= options.maxJobsPerProcess) endSlot(slot);
+			if (heavy || slot.jobs >= options.maxJobsPerProcess) endSlot(slot);
 			pump();
 		});
 		process.onError((error) => {
@@ -128,21 +139,31 @@ export function createReaderPool(options: ReaderPoolOptions): ReaderPool {
 	function pump() {
 		clearTimeout(idleTimer);
 		while (waiting.length > 0) {
+			// The first request that may run now: a heavy one waits while another is running.
+			const heavyRunning = [...slots].some((one) => one.current?.heavy);
+			const at = waiting.findIndex((one) => !(one.heavy && heavyRunning));
+			const request = waiting[at];
+			if (!request) break;
 			let slot = [...slots].find((one) => one.current === null);
+			// A heavy read gets a process of its own, never one that has been used.
+			if (request.heavy && slot && slot.jobs > 0) {
+				endSlot(slot);
+				slot = undefined;
+			}
 			if (!slot && slots.size < options.size) {
 				try {
 					slot = newSlot();
 				} catch (error) {
-					const request = waiting.shift();
-					request?.reject(
+					waiting.splice(at, 1);
+					request.reject(
 						error instanceof Error ? error : new Error("could not start"),
 					);
 					continue;
 				}
 			}
 			if (!slot) break;
-			const request = waiting.shift();
-			if (request) start(slot, request);
+			waiting.splice(at, 1);
+			start(slot, request);
 		}
 		if (waiting.length === 0 && [...slots].every((one) => one.current === null))
 			idleTimer = setTimeout(() => {
@@ -151,10 +172,11 @@ export function createReaderPool(options: ReaderPoolOptions): ReaderPool {
 	}
 
 	return {
-		run<T>(job: SessionsJob) {
+		run<T>(job: SessionsJob, runOptions: { readonly heavy?: boolean } = {}) {
 			return new Promise<T>((resolve, reject) => {
 				waiting.push({
 					job,
+					heavy: runOptions.heavy === true,
 					resolve: resolve as (value: never) => void,
 					reject,
 				});

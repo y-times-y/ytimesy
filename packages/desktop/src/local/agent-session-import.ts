@@ -180,7 +180,11 @@ export function createSessionImporter(
 			try {
 				const ref = deps.ref(entry.session.id);
 				if (!ref) throw new Error("gone");
-				const history = await deps.read(ref);
+				// A second try: a store that was busy or a file being written is not a lost session.
+				const history = await deps.read(ref).catch(async () => {
+					await deps.yieldNow();
+					return deps.read(ref);
+				});
 				const answer = await deps.history({
 					chatId,
 					turnId: crypto.randomUUID(),

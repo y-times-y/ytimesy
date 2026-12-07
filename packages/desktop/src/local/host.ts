@@ -85,6 +85,7 @@ import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
+import { isHeavyRead } from "./heavy-read.ts";
 import {
 	adoptCodexCliLogin,
 	adoptGrokCliLogin,
@@ -861,6 +862,9 @@ export async function startLocalChats(input: {
 				ref,
 			}),
 		folderExists: (folder) => fs.existsSync(folder),
+		// The list the window just showed is the one Import uses (a scan of a large
+		// home takes a couple of seconds); Refresh asks for a new one.
+		ttlMs: 120_000,
 	});
 	handle(CHANNELS.localAgentSessions, (_event, value) => {
 		// Sessions are continued only with local storage on: their history is
@@ -883,9 +887,13 @@ export async function startLocalChats(input: {
 	// (one session at a time, a reader process each, yielding between), content
 	// only into the local store. Nothing here reaches the server.
 	const importRunningFile = path.join(input.userData, "session-import-running");
-	// Three histories are read at once, in reader processes that stay for the run
-	// (a fourth is kept free for the chat the person opens), then end when idle.
-	const IMPORT_READERS = 3;
+	// Up to four histories are read at once (fewer on a small machine), in reader
+	// processes that stay for the run (one more is kept free for the chat the
+	// person opens), then end when idle.
+	const IMPORT_READERS = Math.min(
+		4,
+		Math.max(2, os.availableParallelism() - 2),
+	);
 	const readerPool = createReaderPool({
 		launch: () =>
 			startUtilityReader(path.join(__dirname, "agent-sessions-worker.cjs")),
@@ -914,7 +922,11 @@ export async function startLocalChats(input: {
 	const importer = createSessionImporter({
 		list: () => agentSessions.list(),
 		ref: (id) => agentSessions.ref(id),
-		read: (ref) => readerPool.run({ kind: "read", home: sessionsHome, ref }),
+		read: (ref) =>
+			readerPool.run(
+				{ kind: "read", home: sessionsHome, ref },
+				{ heavy: isHeavyRead(ref) },
+			),
 		states: async (ids) => {
 			const answer = await chats({ op: "import-states", ids });
 			if (!answer || typeof answer !== "object" || "local" in answer)

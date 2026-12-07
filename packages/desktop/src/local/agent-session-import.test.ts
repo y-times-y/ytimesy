@@ -44,6 +44,9 @@ function setup(
 	count: number,
 	opts: {
 		corrupt?: number[];
+		/** This session's first read fails, the next one works. */
+		failFirstReadOf?: number;
+		onRead?: () => void;
 		states?: Map<string, State>;
 		truncated?: boolean;
 		concurrency?: number;
@@ -63,6 +66,7 @@ function setup(
 	const readOrder: number[] = [];
 	let reading = 0;
 	let maxReading = 0;
+	const failed = new Set<number>();
 	const stubs: ImportStubWrite[] = [];
 	const histories: ImportHistoryWrite[] = [];
 	const missing: string[] = [];
@@ -88,6 +92,7 @@ function setup(
 		read: async (ref) => {
 			const n = Number(String(ref.id).slice(1, 4));
 			reading++;
+			opts.onRead?.();
 			maxReading = Math.max(maxReading, reading);
 			readOrder.push(n);
 			try {
@@ -95,6 +100,10 @@ function setup(
 					await new Promise<void>((resolve) => releases.set(n, resolve));
 				else await Promise.resolve();
 				if (opts.corrupt?.includes(n)) throw new Error("bad json");
+				if (opts.failFirstReadOf === n && !failed.has(n)) {
+					failed.add(n);
+					throw new Error("busy");
+				}
 				return history(n);
 			} finally {
 				reading--;
@@ -250,6 +259,17 @@ describe("the bulk import job: the list first, the history after", () => {
 			loading: 0,
 			failed: 1,
 		});
+	});
+
+	it("reads a session again once when the first read fails (a store that was busy, a file mid-write)", async () => {
+		let attempts = 0;
+		const t = setup(2, { failFirstReadOf: 1, onRead: () => attempts++ });
+		await t.importer.start();
+		await t.importer.whenIdle();
+		expect(t.histories).toHaveLength(2);
+		expect(t.missing).toEqual([]);
+		expect(await t.importer.status()).toMatchObject({ failed: 0, loading: 0 });
+		expect(attempts).toBe(3);
 	});
 
 	it("never lists a session twice: a second run does only what is left", async () => {

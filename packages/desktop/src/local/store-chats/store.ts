@@ -958,6 +958,7 @@ export class ChatStore {
 						history: "pending",
 					},
 				});
+				this.forgetCaches(input.chatId);
 				added++;
 			}
 			return added;
@@ -1039,8 +1040,16 @@ export class ChatStore {
 				const { history: _pending, ...rest } = current.bulkImport;
 				this.mergeMeta(input.chatId, { bulkImport: rest });
 			}
+			this.forgetCaches(input.chatId);
 			return "written";
 		});
+	}
+
+	/** What the write caches hold of a chat that is not being worked on (imports write hundreds; none should stay resident). */
+	private forgetCaches(chatId: string) {
+		this.itemHashes.delete(chatId);
+		this.messageHashes.delete(chatId);
+		this.refs.delete(chatId);
 	}
 
 	/** The original of a listed session could not be read: the chat says so, and a later run tries again. */
@@ -1063,6 +1072,7 @@ export class ChatStore {
 			this.mergeMeta(chatId, {
 				bulkImport: { ...current.bulkImport, history: "missing" },
 			});
+			this.forgetCaches(chatId);
 		});
 	}
 

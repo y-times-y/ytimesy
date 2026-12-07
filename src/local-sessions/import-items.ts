@@ -116,18 +116,45 @@ const IMPORT_RAW_INPUT_CHARS = 100_000;
  * cut keeps, middle left out. A secret that straddles the cut here lies in the
  * middle the later cut removes, so nothing partly masked is kept.
  */
-function cleanThenCut(text: string, max: number) {
+function cleanThenCut(text: string, max: number, total = text.length) {
 	const wide = max * 2;
-	const pre = text.length > wide ? cut(text, wide).text : text;
-	return cut(clean(pre), max);
+	const pre = text.length > wide + 200 ? cut(text, wide, total).text : text;
+	return cut(clean(pre), max, total);
 }
 
-function cut(text: string, max: number): { text: string; cut: boolean } {
+/** Output kept per event while a session is read: more than any cut keeps, so the buffer of events stays small. */
+const BUFFERED_OUTPUT_CHARS = IMPORT_OUTPUT_CHARS * 2;
+type BufferedEvent = TranscriptEvent & { readonly total?: number };
+
+/** A long tool output or thought is shortened as it is buffered (a session of tens of thousands of events must not hold every byte of every output). */
+function shrunk(event: TranscriptEvent): BufferedEvent {
+	if (
+		(event.type === "tool_result" || event.type === "thinking") &&
+		(event.type === "tool_result" ? event.output : event.text).length >
+			BUFFERED_OUTPUT_CHARS + 200
+	) {
+		const full = event.type === "tool_result" ? event.output : event.text;
+		const text = cut(full, BUFFERED_OUTPUT_CHARS).text;
+		return {
+			...event,
+			...(event.type === "tool_result" ? { output: text } : { text }),
+			total: full.length,
+		};
+	}
+	return event;
+}
+
+/** `total`: how long the text was before an earlier cut (the note says how much is left out of the original). */
+function cut(
+	text: string,
+	max: number,
+	total = text.length,
+): { text: string; cut: boolean } {
 	if (text.length <= max) return { text, cut: false };
 	const head = Math.floor(max * 0.7);
 	const tail = max - head;
 	return {
-		text: `${text.slice(0, head)}\n[… ${text.length - max} characters left out]\n${text.slice(-tail)}`,
+		text: `${text.slice(0, head)}\n[… ${total - max} characters left out]\n${text.slice(-tail)}`,
 		cut: true,
 	};
 }
@@ -217,11 +244,11 @@ export function mapEventsToItems(
 		readonly skippedLines?: () => number;
 	},
 ) {
-	const buffer: TranscriptEvent[] = [];
+	const buffer: BufferedEvent[] = [];
 	let total = 0;
 	for (const event of events) {
 		if (event.type === "image") continue;
-		buffer.push(event);
+		buffer.push(shrunk(event));
 		total++;
 		if (buffer.length > IMPORT_MAX_EVENTS * 2)
 			buffer.splice(0, buffer.length - IMPORT_MAX_EVENTS);
@@ -295,7 +322,11 @@ export function mapEventsToItems(
 				break;
 			}
 			case "thinking": {
-				const shown = cleanThenCut(event.text, outputChars).text.trim();
+				const shown = cleanThenCut(
+					event.text,
+					outputChars,
+					(event as BufferedEvent).total,
+				).text.trim();
 				if (!shown) break;
 				items.push({
 					kind: "reasoning",
@@ -397,7 +428,11 @@ export function mapEventsToItems(
 					event.isError === true ||
 					(event.exitCode !== undefined && event.exitCode !== 0);
 				const status: ToolActivityStatus = failed ? "failed" : "completed";
-				const shown = cleanThenCut(event.output, outputChars);
+				const shown = cleanThenCut(
+					event.output,
+					outputChars,
+					(event as BufferedEvent).total,
+				);
 				if (shown.cut) cutOutputs++;
 				if (pending.kind === "shell")
 					setItem(pending.index, {

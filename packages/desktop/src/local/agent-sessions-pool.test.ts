@@ -168,4 +168,40 @@ describe("the reader pool", () => {
 		});
 		await expect(pool.run(read(1))).rejects.toThrow("spawn failed");
 	});
+
+	it("only one heavy read runs at a time; lighter reads go past it", async () => {
+		const t = setup({ size: 3 });
+		const refId = (n: number) =>
+			(t.processes[n]?.sent[0] as { ref?: { id?: string } })?.ref?.id;
+		const heavy1 = t.pool.run(read(1), { heavy: true });
+		const heavy2 = t.pool.run(read(2), { heavy: true });
+		const light = t.pool.run(read(3));
+		// Two readers started: the first heavy and the light one; the second heavy waits.
+		expect(t.processes).toHaveLength(2);
+		expect([refId(0), refId(1)]).toEqual(["s1", "s3"]);
+		t.processes[1]?.answer("light");
+		await expect(light).resolves.toBe("light");
+		t.processes[0]?.answer("heavy one");
+		await expect(heavy1).resolves.toBe("heavy one");
+		// The second heavy read runs once the first is done.
+		await vi.waitFor(() => expect(t.processes.length).toBeGreaterThan(2));
+		const last = t.processes.at(-1);
+		expect((last?.sent.at(-1) as { ref?: { id?: string } })?.ref?.id).toBe(
+			"s2",
+		);
+		last?.answer("heavy two");
+		await expect(heavy2).resolves.toBe("heavy two");
+	});
+
+	it("ends a process after a heavy read, so what it held goes back to the system", async () => {
+		const t = setup({ size: 1 });
+		const first = t.pool.run(read(1), { heavy: true });
+		t.processes[0]?.answer("done");
+		await first;
+		expect(t.processes[0]?.kill).toHaveBeenCalledTimes(1);
+		const next = t.pool.run(read(2));
+		expect(t.processes).toHaveLength(2);
+		t.processes[1]?.answer("ok");
+		await next;
+	});
 });
