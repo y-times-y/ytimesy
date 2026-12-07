@@ -77,14 +77,6 @@ export function importedSendPlace(
 	return { deviceId: placement.deviceId, folder: placement.folder };
 }
 
-/** An imported chat's folder is not one this computer lets chats work in yet. */
-export function importedFolderNeeded(
-	folder: string | null | undefined,
-	allowedFolders: readonly string[],
-) {
-	return Boolean(folder) && !allowedFolders.includes(folder as string);
-}
-
 const TURN_RUNNING = "A turn is running. Wait for it to finish.";
 const NO_REPOSITORY = "This project has no GitHub repository.";
 

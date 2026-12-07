@@ -201,8 +201,6 @@ export type ImportedChatRow = {
 	readonly originalUpdatedAt: number;
 	/** Absent once the history is in: still being read from the original file, or it could not be read. */
 	readonly history?: "pending" | "missing";
-	/** The folder is not one this computer lets chats work in yet: the row says "Add folder to continue". */
-	readonly needsFolder: boolean;
 };
 
 export type ImportedFolderGroup = {
@@ -231,7 +229,6 @@ function isUnadoptedImport<
 /** Chats the bulk import made, as the sidebar's own groups: by folder, newest activity first. */
 export function importedChatGroups(
 	entries: readonly LocalChatListEntry[],
-	allowedFolders: readonly string[],
 ): ImportedFolderGroup[] {
 	const groups = new Map<string, ImportedChatRow[]>();
 	for (const entry of entries) {
@@ -243,7 +240,6 @@ export function importedChatGroups(
 			from: entry.imported.from,
 			originalUpdatedAt: entry.imported.originalUpdatedAt,
 			...(entry.imported.history ? { history: entry.imported.history } : {}),
-			needsFolder: !allowedFolders.includes(entry.folder),
 		});
 		groups.set(entry.folder, list);
 	}

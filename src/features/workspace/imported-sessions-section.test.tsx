@@ -1,10 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
-
-vi.mock("../local-import/use-session-scan", () => ({
-	useAllowedFolders: () => ["/w/widgets"],
-}));
 
 import { ImportedSessionsFeed } from "./imported-sessions-section";
 

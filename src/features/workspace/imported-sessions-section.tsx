@@ -5,7 +5,6 @@ import {
 	importedChatGroups,
 	importedThreadRows,
 } from "#/domain/session-import-view";
-import { useAllowedFolders } from "../local-import/use-session-scan";
 
 /**
  * Chats the bulk import made from coding-agent sessions, handed to the
@@ -21,10 +20,9 @@ export function ImportedSessionsFeed({
 	readonly entries: readonly LocalChatListEntry[];
 	readonly onRows: (rows: readonly ImportedThreadRow[]) => void;
 }) {
-	const allowed = useAllowedFolders(true);
 	const rows = useMemo(
-		() => importedThreadRows(importedChatGroups(entries, allowed)),
-		[entries, allowed],
+		() => importedThreadRows(importedChatGroups(entries)),
+		[entries],
 	);
 	useEffect(() => {
 		onRows(rows);

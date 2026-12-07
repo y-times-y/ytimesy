@@ -82,6 +82,8 @@ export function SidebarViewMenu({
 				align="end"
 				sideOffset={6}
 				className="sidebar-view-menu"
+				// The menu sits in a portal but its keys still bubble to the sidebar, where Escape closes the sidebar: keep them here.
+				onKeyDown={(event) => event.stopPropagation()}
 				aria-label="Group and sort threads"
 			>
 				<Section

@@ -1044,22 +1044,14 @@ export function ProjectSidebar({
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="source"
-											title={
-												imported.needsFolder
-													? `${imported.from}. Add folder to continue.`
-													: imported.from
-											}
+											title={imported.from}
 										>
 											<SquareTerminal
 												size={12}
 												strokeWidth={1.5}
 												aria-hidden="true"
 											/>
-											<span className="sr-only">
-												{imported.needsFolder
-													? `${imported.from}. Add folder to continue.`
-													: imported.from}
-											</span>
+											<span className="sr-only">{imported.from}</span>
 										</span>
 									) : null}
 									{chat.listedModelId ? (

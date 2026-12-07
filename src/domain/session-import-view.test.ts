@@ -219,26 +219,23 @@ const chat = (
 
 describe("imported chats in the sidebar", () => {
 	it("carries whether a chat's history is still loading or could not be read", () => {
-		const groups = importedChatGroups(
-			[
-				chat("a", "/w/x", 30, {
-					imported: {
-						from: "Codex",
-						originalUpdatedAt: 30,
-						history: "pending",
-					},
-				}),
-				chat("b", "/w/x", 20, {
-					imported: {
-						from: "Codex",
-						originalUpdatedAt: 20,
-						history: "missing",
-					},
-				}),
-				chat("c", "/w/x", 10),
-			],
-			["/w/x"],
-		);
+		const groups = importedChatGroups([
+			chat("a", "/w/x", 30, {
+				imported: {
+					from: "Codex",
+					originalUpdatedAt: 30,
+					history: "pending",
+				},
+			}),
+			chat("b", "/w/x", 20, {
+				imported: {
+					from: "Codex",
+					originalUpdatedAt: 20,
+					history: "missing",
+				},
+			}),
+			chat("c", "/w/x", 10),
+		]);
 		expect(groups[0]?.chats.map((c) => c.history)).toEqual([
 			"pending",
 			"missing",
@@ -250,14 +247,11 @@ describe("imported chats in the sidebar", () => {
 		expect(folderDisplayName("C:\\work\\app\\")).toBe("app");
 	});
 	it("groups by folder, newest activity first, ordered by the session's own time", () => {
-		const groups = importedChatGroups(
-			[
-				chat("a", "/w/old", 10),
-				chat("b", "/w/new", 50),
-				chat("c", "/w/new", 70),
-			],
-			["/w/new", "/w/old"],
-		);
+		const groups = importedChatGroups([
+			chat("a", "/w/old", 10),
+			chat("b", "/w/new", 50),
+			chat("c", "/w/new", 70),
+		]);
 		expect(groups.map((g) => g.name)).toEqual(["new", "old"]);
 		expect(groups[0]?.chats.map((c) => c.id)).toEqual(["c", "b"]);
 	});
@@ -266,25 +260,21 @@ describe("imported chats in the sidebar", () => {
 			chat(`m${n}`, "/w/big", n),
 		);
 		const few = Array.from({ length: 5 }, (_, n) => chat(`f${n}`, "/w/few", n));
-		const groups = importedChatGroups([...many, ...few], ["/w/big", "/w/few"]);
+		const groups = importedChatGroups([...many, ...few]);
 		expect(groups.find((g) => g.name === "big")?.collapsed).toBe(true);
 		expect(groups.find((g) => g.name === "few")?.collapsed).toBe(false);
 	});
-	it("a folder that is not added yet says so instead of breaking", () => {
-		const groups = importedChatGroups([chat("a", "/w/x", 1)], []);
-		expect(groups[0]?.chats[0]?.needsFolder).toBe(true);
-	});
 	it("ignores ordinary chats and ones without a folder", () => {
 		expect(
-			importedChatGroups(
-				[chat("a", "/w/x", 1, { imported: undefined }), chat("b", "", 1)],
-				[],
-			),
+			importedChatGroups([
+				chat("a", "/w/x", 1, { imported: undefined }),
+				chat("b", "", 1),
+			]),
 		).toEqual([]);
 	});
 	it("a chat that has its own record on the server is a regular chat: it leaves the imported group and counts as recent", () => {
 		const adopted = chat("a", "/w/x", 1, { projectId: "p-folder" });
-		expect(importedChatGroups([adopted], ["/w/x"])).toEqual([]);
+		expect(importedChatGroups([adopted])).toEqual([]);
 		expect(withoutImported([adopted]).map((c) => c.id)).toEqual(["a"]);
 	});
 	it("keeps imported chats out of lists of real recent chats", () => {
@@ -299,10 +289,9 @@ describe("imported chats in the sidebar", () => {
 
 describe("imported chats as the sidebar's own rows", () => {
 	it("is a plain thread: its title, the session's own time, no turn state", () => {
-		const group = importedChatGroups(
-			[chat("a", "/w/x", 1_700_000_000_000)],
-			["/w/x"],
-		)[0] as ReturnType<typeof importedChatGroups>[number];
+		const group = importedChatGroups([
+			chat("a", "/w/x", 1_700_000_000_000),
+		])[0] as ReturnType<typeof importedChatGroups>[number];
 		const row = group.chats[0] as (typeof group.chats)[number];
 		expect(importedSidebarChat(row)).toEqual({
 			id: "a",
@@ -312,7 +301,7 @@ describe("imported chats as the sidebar's own rows", () => {
 		});
 	});
 	it("the folder is the project: its name, a stable id per folder", () => {
-		const [group] = importedChatGroups([chat("a", "/w/widgets", 1)], []);
+		const [group] = importedChatGroups([chat("a", "/w/widgets", 1)]);
 		const project = importedFolderProject(group as NonNullable<typeof group>);
 		expect(project.name).toBe("widgets");
 		expect(project.id).toBe("imported:/w/widgets");
@@ -322,19 +311,13 @@ describe("imported chats as the sidebar's own rows", () => {
 describe("importedThreadRows", () => {
 	it("makes one ordinary thread row per chat: its folder is the project, dated by the original activity", () => {
 		const rows = importedThreadRows(
-			importedChatGroups(
-				[chat("a", "/w/x", 5000), chat("b", "/w/y", 9000)],
-				["/w/x"],
-			),
+			importedChatGroups([chat("a", "/w/x", 5000), chat("b", "/w/y", 9000)]),
 		);
 		expect(rows.map((row) => row.chat.id).sort()).toEqual(["a", "b"]);
 		const a = rows.find((row) => row.chat.id === "a");
 		expect(a?.project.id).toBe("imported:/w/x");
 		expect(a?.chat.updatedAt).toBe(new Date(5000).toISOString());
 		expect(a?.chat.turnStatus).toBeUndefined();
-		expect(a?.imported.needsFolder).toBe(false);
-		expect(rows.find((row) => row.chat.id === "b")?.imported.needsFolder).toBe(
-			true,
-		);
+		expect(a?.imported.from).toBe("Claude Code");
 	});
 });
