@@ -88,3 +88,20 @@ it("shows a refusal as an alert", () => {
 	expect(html).toContain('role="alert"');
 	expect(html).toContain("Stop the running turn");
 });
+
+it("choosing Cloud on a chat on this computer never pushes or flips by itself", async () => {
+	// The branch is pushed and the row flipped only by move_to_cloud, after the
+	// person approved the plan and the native dialog (a content-free chat's
+	// flip is refused by the server's own triggers anyway).
+	const { readFileSync } = await import("node:fs");
+	const source = readFileSync(
+		new URL("./local-chat-place.tsx", import.meta.url),
+		"utf8",
+	);
+	const toCloud = source.slice(
+		source.indexOf('if (option === "cloud")'),
+		source.indexOf("// To a computer."),
+	);
+	expect(toCloud).toContain("onAskAgentToMove");
+	expect(toCloud).not.toMatch(/pushChatBranch|toCloud\(|moveChatToCloud/);
+});

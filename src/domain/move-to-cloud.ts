@@ -169,3 +169,22 @@ export function newRepositoryName(folder: string): string {
 
 export const MOVE_REQUESTED_NOTE =
 	"The plan is saved. Tell the user in plain words what will be sent (the branch, the files, the secret names, how many messages go to the server), say the chat keeps its id and history, and ask whether to go ahead. Then stop. Move only after they reply yes in their own message. Even then their computer shows its own confirmation listing exactly what goes; if they decline there, nothing is sent.";
+
+/**
+ * What the Cloud option sends into a chat on this computer: the agent plans
+ * first (nothing leaves the computer), the person answers, and only then does
+ * the agent move it, after the computer's own confirmation.
+ */
+export const MOVE_ASK_TEXT =
+	"Move this chat to the cloud. Show me the plan first: nothing is sent until I say yes.";
+
+/** The one line shown after the Cloud option was chosen. */
+export const MOVE_ASKED_TOAST =
+	"Asked the agent to move this chat. Review its plan, then say yes.";
+
+/** The toast once the agent moved the chat: where it runs now and what is next. */
+export function movedToCloudToast(hasCloudModel: boolean) {
+	return hasCloudModel
+		? "Now running in the cloud. Next message uses a cloud model."
+		: "Now running in the cloud. Choose a cloud model to continue.";
+}

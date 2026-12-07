@@ -12,6 +12,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { PreparedImportView } from "#/domain/agent-sessions-view";
 
@@ -107,6 +108,7 @@ import {
 	safeAttachmentName,
 } from "#/domain/message-attachment";
 import { FAILOVER_CONTINUE_TEXT } from "#/domain/model-failover";
+import { MOVE_ASK_TEXT, movedToCloudToast } from "#/domain/move-to-cloud";
 import {
 	isLargePaste,
 	isPastedText,
@@ -1146,13 +1148,34 @@ export function SessionLauncher({
 			item.status === "completed",
 	).length;
 	const movesSeen = useRef(movesDone);
+	const [movedToCloudCount, setMovedToCloudCount] = useState(0);
 	useEffect(() => {
-		if (movesDone > movesSeen.current && session.agentSessionId)
+		if (movesDone > movesSeen.current && session.agentSessionId) {
 			void queryClient.invalidateQueries({
 				queryKey: chatPlacementKey(session.agentSessionId),
 			});
+			setMovedToCloudCount((count) => count + 1);
+		}
 		movesSeen.current = movesDone;
 	}, [movesDone, session.agentSessionId, queryClient]);
+
+	// The agent moved this chat to the cloud: its next message runs on a cloud
+	// model (with none connected the composer asks to choose one).
+	const movedCloudSeen = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs once per finished move
+	useEffect(() => {
+		if (movedToCloudCount === movedCloudSeen.current) return;
+		movedCloudSeen.current = movedToCloudCount;
+		const cloud = modelAfterMoveToCloud(
+			cloudModels,
+			lastModelByHarness.api,
+			(listed) => preferredSessionModelId(listed),
+		);
+		if (harnessId !== "api") onHarnessIdChange("api");
+		setModelId(cloud);
+		if (cloud) writeComposerChoice({ harnessId: "api", modelId: cloud });
+		toast(movedToCloudToast(cloud !== ""));
+	}, [movedToCloudCount]);
 	// Goal mode (the model started it): the composer says so while it runs.
 	const goal = activeGoal(items, turnStatus);
 	// The turn answered and only commits its changes: Send (which waits for
@@ -2256,21 +2279,9 @@ export function SessionLauncher({
 								writeComposerChoice({ harnessId: "api", modelId: next });
 							return next !== "";
 						}}
-						// Its next turn runs in the cloud: on a cloud model.
-						// With no cloud model connected it is empty, and the composer
-						// asks to choose one instead of sending on a local model.
-						onMovedToCloud={() => {
-							const cloud = modelAfterMoveToCloud(
-								cloudModels,
-								lastModelByHarness.api,
-								(listed) => preferredSessionModelId(listed),
-							);
-							if (harnessId !== "api") onHarnessIdChange("api");
-							setModelId(cloud);
-							if (cloud)
-								writeComposerChoice({ harnessId: "api", modelId: cloud });
-							return cloud !== "";
-						}}
+						// The Cloud option asks the agent to plan the move; the person's
+						// yes and the computer's confirmation come before anything moves.
+						onAskAgentToMove={() => sendText(MOVE_ASK_TEXT)}
 					/>
 				) : null}
 				<div className="composer-shell">
