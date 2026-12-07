@@ -10,6 +10,7 @@ import {
 	type LocalSessionList,
 	type LocalSessionSummary,
 } from "#/domain/desktop-bridge";
+import { desktopErrorMessage } from "#/domain/desktop-errors";
 import {
 	filterSessions,
 	handoffBlocker,
@@ -564,10 +565,5 @@ function doneNote(pushed: number, branch: string) {
 }
 
 function messageOf(error: unknown, fallback: string) {
-	const message = error instanceof Error ? error.message : "";
-	// Electron prefixes errors thrown in the main process.
-	return (
-		message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") ||
-		fallback
-	);
+	return desktopErrorMessage(error, fallback);
 }

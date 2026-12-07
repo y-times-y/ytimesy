@@ -416,6 +416,23 @@ export type DevicePairing = {
 /** A login found on this computer that "Use it" can take into the keychain. */
 export type LocalLoginSource = "codex-cli" | "xai-env" | "grok-cli";
 
+/** Whether a chat's recorded folder can be used on this computer now. */
+export type ChatFolderStatus = "allowed" | "not-picked" | "gone";
+
+/** The answer of choosing a chat's folder again (see `chooseChatFolder`). */
+export type ChooseChatFolderOutcome =
+	| {
+			readonly status: "allowed";
+			readonly folder: string;
+			readonly verified: "repository" | "history" | "confirmed";
+	  }
+	| { readonly status: "canceled" }
+	| {
+			readonly status: "refused";
+			readonly reason: string;
+			readonly message: string;
+	  };
+
 export type LocalChatsState = {
 	readonly paired: boolean;
 	readonly deviceId: string | null;
@@ -611,6 +628,21 @@ export interface LocalChatsBridge {
 		chatId: string,
 		options?: { withoutFiles?: boolean },
 	): Promise<AllowChatFolderResult>;
+	/**
+	 * A chat's recorded folder is not one this computer picked: the person
+	 * chooses it again in the native dialog. The app allows the chosen folder
+	 * only after it is shown to be the chat's project (same GitHub repository,
+	 * else the same first commit, else a native one-line question showing the
+	 * path); nothing the page sends is allowed by itself. `repository` is the
+	 * chat's `owner/name` when known and is only compared with, never trusted.
+	 * Absent in older apps.
+	 */
+	chooseChatFolder?(input: {
+		folder: string;
+		repository: string | null;
+	}): Promise<ChooseChatFolderOutcome>;
+	/** Whether a chat's recorded folder is usable here, not picked yet, or gone. Absent in older apps. */
+	chatFolderStatus?(folder: string): Promise<ChatFolderStatus>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{
 		folder: string | null;

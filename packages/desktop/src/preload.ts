@@ -80,6 +80,10 @@ if (
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),
 		allowChatFolder: (chatId, options) =>
 			ipcRenderer.invoke(CHANNELS.localAllowChatFolder, { chatId, ...options }),
+		chooseChatFolder: (input) =>
+			ipcRenderer.invoke(CHANNELS.localChooseChatFolder, input),
+		chatFolderStatus: (folder) =>
+			ipcRenderer.invoke(CHANNELS.localChatFolderStatus, folder),
 		removeFolder: (folder) =>
 			ipcRenderer.invoke(CHANNELS.localRemoveFolder, folder),
 		wake: () => ipcRenderer.send(CHANNELS.localWake),

@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { desktopErrorMessage } from "#/domain/desktop-errors";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type {
 	WorkspaceExplorerListing,
@@ -25,12 +26,7 @@ export type LocalSaveResult =
 
 /** The app's own words, without Electron's "Error invoking remote method" wrapper. */
 function bridgeReason(error: unknown) {
-	const message = error instanceof Error ? error.message : "";
-	const reason = message.replace(
-		/^Error invoking remote method '[^']*': (Error: )?/,
-		"",
-	);
-	return new Error(reason || "Could not save that file.");
+	return new Error(desktopErrorMessage(error, "Could not save that file."));
 }
 
 /** Saves the page's text over a worktree file, on this computer only; nothing goes to the server. */

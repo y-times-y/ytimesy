@@ -99,6 +99,28 @@ it("answers no other page: nothing is written, read or listed", async () => {
 	expect(fs.readFileSync(path.join(worktree, "a.txt"), "utf8")).toBe("a\n");
 });
 
+it("works on the picked folder a chat's recorded folder stands for, not on the string the page sent", async () => {
+	handlers = new Map();
+	const recorded = path.join(base, "moved-away", "app");
+	registerChatFilesIpc({
+		ipc: {
+			handle: (channel, listener) => handlers.set(channel, listener as never),
+		},
+		fromApp: () => undefined,
+		allows: (folder) => folder === repo,
+		allowedFolder: (folder) => (folder === recorded ? repo : null),
+	});
+	const listed = (await invoke(
+		CHANNELS.localListChatFiles,
+		APP_SENDER,
+		request({ folder: recorded }),
+	)) as { paths: string[] };
+	expect(listed.paths).toContain("a.txt");
+	await expect(
+		invoke(CHANNELS.localListChatFiles, APP_SENDER, request({ folder: base })),
+	).rejects.toThrow("did not pick");
+});
+
 it("takes only a picked folder and a relative path from the page", async () => {
 	await expect(
 		invoke(CHANNELS.localWriteChatFile, APP_SENDER, request({ folder: base })),

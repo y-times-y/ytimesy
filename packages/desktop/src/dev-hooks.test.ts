@@ -8,6 +8,7 @@ import {
 	devCliRegistry,
 	devFakeUpdate,
 	devMockKeychain,
+	devPickChatFolder,
 	devSessionCookie,
 	localModelBaseUrl,
 	suppressNativeDialogs,
@@ -27,6 +28,22 @@ it("honours the development session cookie and folder only in an unpackaged app"
 	expect(devSessionCookie({ packaged: false, env })).toBe("cookie");
 	expect(devAddFolder({ packaged: false, env })).toBe("/tmp/project");
 	expect(devSessionCookie({ packaged: false, env: {} })).toBeUndefined();
+});
+
+it("answers the chat-folder dialog from a file only in an unpackaged app", () => {
+	const file = path.join(
+		fs.mkdtempSync(path.join(os.tmpdir(), "pick-")),
+		"folder.txt",
+	);
+	const env = { YTIMESY_DEV_PICK_FOLDER_FILE: file };
+	expect(devPickChatFolder({ packaged: true, env })).toBeUndefined();
+	expect(devPickChatFolder({ packaged: false, env: {} })).toBeUndefined();
+	const pick = devPickChatFolder({ packaged: false, env });
+	expect(pick?.()).toBeUndefined();
+	fs.writeFileSync(file, "/tmp/one\nignored\n");
+	expect(pick?.()).toBe("/tmp/one");
+	fs.writeFileSync(file, "/tmp/two\n");
+	expect(pick?.()).toBe("/tmp/two");
 });
 
 it("reads the development variables nowhere but dev-hooks.ts", () => {

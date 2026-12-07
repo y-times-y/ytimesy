@@ -52,6 +52,19 @@ export function confirmPush(
 }
 
 /**
+ * The native one-line question when a chosen folder could not be matched to a
+ * chat's project: it shows the path the person picked. Cancel is the default.
+ */
+export function confirmChatFolder(input: Base & { folder: string }) {
+	return ask(input, {
+		title: "Use this folder for the chat?",
+		message: "Use this folder for the chat?",
+		detail: `${input.folder.slice(0, 300)}\nytimesy could not check that it is the same project the chat used.`,
+		yes: "Use this folder",
+	});
+}
+
+/**
  * The native question before ytimesy runs a CLI's update: the tool, the
  * versions and the exact command. The page's own button is not consent
  * enough; this dialog cannot be clicked by a page. Cancel is the default.

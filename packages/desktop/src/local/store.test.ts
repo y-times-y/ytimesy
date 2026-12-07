@@ -89,6 +89,60 @@ it("allows only the folders picked here", async () => {
 	expect(store.allows(picked)).toBe(false);
 });
 
+it("allows a folder spelled another way and answers with the folder as stored", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	const real = fs.realpathSync.native(directory);
+	fs.mkdirSync(path.join(real, "code", "app"), { recursive: true });
+	fs.symlinkSync(path.join(real, "code"), path.join(real, "link"));
+	const picked = store.addFolder(path.join(real, "code", "app"));
+	expect(store.allows(path.join(real, "link", "app"))).toBe(true);
+	expect(store.allows(`${path.join(real, "link", "app")}/`)).toBe(true);
+	expect(store.allowedFolder(path.join(real, "link", "app"))).toBe(picked);
+	expect(store.allowedFolder(path.join(real, "code"))).toBeNull();
+	// The same folder again under another spelling is not added twice.
+	expect(store.addFolder(path.join(real, "link", "app"))).toBe(picked);
+	expect(store.folders()).toEqual([picked]);
+});
+
+it("answers for a chat's old folder with the folder the person chose instead, until it is removed", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	const chosen = store.addFolder(path.join(directory, "code", "new-place"));
+	const old = path.join(directory, "gone", "old-place");
+	expect(store.allows(old)).toBe(false);
+	store.addFolderAlias(old, chosen);
+	expect(store.allows(old)).toBe(true);
+	expect(store.allowedFolder(old)).toBe(chosen);
+	// Kept across a restart, and nothing else is allowed by it.
+	const reopened = await LocalChatsStore.open(directory, cipher);
+	expect(reopened.allowedFolder(old)).toBe(chosen);
+	expect(reopened.allows(path.join(directory, "gone"))).toBe(false);
+	reopened.removeFolder(chosen);
+	expect(reopened.allows(old)).toBe(false);
+});
+
+it("answers for the server's opaque folder id with the folder chosen for it, from any directory", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	const chosen = store.addFolder(path.join(directory, "code", "app"));
+	const opaque = "folder:cf1bc40f9ed3de04aaa5dbc4";
+	expect(store.allowedFolder(opaque)).toBeNull();
+	store.addFolderAlias(opaque, chosen);
+	const before = process.cwd();
+	process.chdir(os.tmpdir());
+	try {
+		expect(store.allowedFolder(opaque)).toBe(chosen);
+		expect(store.allowedFolder("folder:000000000000000000000000")).toBeNull();
+	} finally {
+		process.chdir(before);
+	}
+});
+
+it("refuses an alias to a folder that was not picked here", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	expect(() =>
+		store.addFolderAlias(path.join(directory, "a"), path.join(directory, "b")),
+	).toThrow(/not picked/);
+});
+
 it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on sign-out", async () => {
 	const store = await LocalChatsStore.open(directory, cipher);
 	const login = JSON.stringify({

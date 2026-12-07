@@ -23,13 +23,24 @@ export function registerChatFilesIpc(input: {
 	};
 	fromApp: (event: IpcMainInvokeEvent) => void;
 	allows: (folder: string) => boolean;
+	/**
+	 * The picked folder a chat's recorded folder stands for (another spelling,
+	 * or the folder the person chose in its place): the work is done there, never
+	 * on the string the page sent.
+	 */
+	allowedFolder?: (folder: string) => string | null;
 }) {
 	const { ipc, fromApp, allows } = input;
-	const object = (value: unknown) =>
-		(value && typeof value === "object" ? value : {}) as Record<
+	const object = (value: unknown) => {
+		const fields = (value && typeof value === "object" ? value : {}) as Record<
 			string,
 			unknown
 		>;
+		const named = fields.folder;
+		const allowed =
+			typeof named === "string" ? input.allowedFolder?.(named) : null;
+		return allowed ? { ...fields, folder: allowed } : fields;
+	};
 	ipc.handle(CHANNELS.localListChatFiles, (event, value) => {
 		fromApp(event);
 		const { folder, sessionId } = object(value);

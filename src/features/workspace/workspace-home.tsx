@@ -63,6 +63,7 @@ import {
 	type SavedDefaultBranches,
 } from "#/domain/default-branch-cookie";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { desktopErrorView } from "#/domain/desktop-errors";
 import {
 	ENVIRONMENT_SETUP_PROMPT,
 	setupRequestKeeping,
@@ -236,6 +237,7 @@ import {
 	startInteraction,
 } from "#/features/analytics/web-vitals";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
+import { chooseChatFolderAgain } from "#/features/local-devices/chat-folder-recovery";
 import {
 	chatPlacementKey,
 	useChatPlacement,
@@ -1527,10 +1529,36 @@ export function WorkspaceHome({
 				? {
 						reveal: {
 							platform: bridge.platform,
-							run: () =>
-								void bridge.local
-									?.revealChat?.(folder, sessionId)
-									.catch((error: Error) => toast.error(error.message)),
+							run: () => {
+								const reveal = () =>
+									void bridge.local
+										?.revealChat?.(folder, sessionId)
+										.catch((error: unknown) => {
+											const view = desktopErrorView(error);
+											toast.error(view.message, {
+												...(view.action === "choose-folder" && bridge.local
+													? {
+															action: {
+																label: "Choose folder",
+																onClick: () => {
+																	void chooseChatFolderAgain(
+																		bridge.local ?? {},
+																		{ folder, repository: null },
+																	).then((result) =>
+																		result.done
+																			? reveal()
+																			: result.message
+																				? toast.error(result.message)
+																				: undefined,
+																	);
+																},
+															},
+														}
+													: {}),
+											});
+										});
+								reveal();
+							},
 						},
 					}
 				: {}),
