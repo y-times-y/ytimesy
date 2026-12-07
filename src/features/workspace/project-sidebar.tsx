@@ -19,7 +19,6 @@ import {
 	Pin,
 	Plus,
 	Search,
-	SquareTerminal,
 	TriangleAlert,
 	X,
 } from "lucide-react";
@@ -1288,20 +1287,6 @@ export function ProjectSidebar({
 											</span>
 										</span>
 									) : null}
-									{imported ? (
-										<span
-											className="sidebar-chat-meta-icon"
-											data-meta="source"
-											title={imported.from}
-										>
-											<SquareTerminal
-												size={12}
-												strokeWidth={1.5}
-												aria-hidden="true"
-											/>
-											<span className="sr-only">{imported.from}</span>
-										</span>
-									) : null}
 									{chat.listedModelId ? (
 										<span
 											className="sidebar-chat-meta-icon"
@@ -1317,10 +1302,18 @@ export function ProjectSidebar({
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="computer"
-											title="Runs on a computer"
+											title={
+												imported
+													? `Runs on this computer · from ${imported.from}`
+													: "Runs on a computer"
+											}
 										>
 											<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
-											<span className="sr-only">Runs on a computer</span>
+											<span className="sr-only">
+												{imported
+													? `Runs on this computer, from ${imported.from}`
+													: "Runs on a computer"}
+											</span>
 										</span>
 									) : chat.workspaceId ? (
 										<span

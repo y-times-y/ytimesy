@@ -1,8 +1,8 @@
-// Hide on hover and "Open as project" on imported folders, in the real desktop app (hidden window,
+// Hide on hover on imported threads, in the real desktop app (hidden window,
 // throwaway profile, ports and database, a fixture HOME of fake sessions; never your real sessions):
 //
 //   ADEMARK_APP=<electron> ADEMARK_APP_DIR=packages/desktop \
-//   node --import tsx scripts/ademark/sidebar-hide-open-proof.ts --out <dir> --shots <dir> [--port 19471]
+//   node --import tsx scripts/ademark/sidebar-hide-proof.ts --out <dir> --shots <dir> [--port 19471]
 //
 // Needs stack.ts and `measure.ts --tests setup` in the same --out. Page screenshots only (CDP
 // Page.captureScreenshot); never the screen.
@@ -318,43 +318,6 @@ try {
 	};
 	void hiddenId;
 
-	// ---- feature 2: Open as project on the shop-app folder
-	const heading = `[...document.querySelectorAll('.sidebar-thread-group-title')].find(h => h.querySelector('.sidebar-thread-group-name')?.textContent === 'shop-app')`;
-	report.openActionBefore = await hover(c, heading);
-	report.openAction = await c.eval(
-		`(() => { const b = (${heading})?.querySelector('.sidebar-group-action'); return b ? { text: b.textContent, opacity: getComputedStyle(b).opacity } : null; })()`,
-		false,
-	);
-	await snap(c, "04-hover-heading", true);
-	await click(c, `(${heading})?.querySelector('.sidebar-group-action')`);
-	let opened = false;
-	for (let i = 0; i < 40; i++) {
-		await delay(500);
-		opened = await c.eval<boolean>(
-			`Object.keys(JSON.parse(localStorage.getItem('ytimesy:folder-projects') || '{}')).length > 0`,
-			false,
-		);
-		if (opened) break;
-	}
-	report.folderProjectSaved = opened;
-	report.folderMap = await c.eval(
-		`localStorage.getItem('ytimesy:folder-projects')`,
-		false,
-	);
-	await delay(4000);
-	report.toasts = await c.eval<string>(
-		`[...document.querySelectorAll('[data-sonner-toast]')].map(e => e.textContent).join(' | ')`,
-		false,
-	);
-	report.afterOpen = await c.eval(STATE, false);
-	report.actionAfter = await c.eval(
-		`(() => { const h = [...document.querySelectorAll('.sidebar-thread-group-title')].find(h => h.querySelector('.sidebar-thread-group-name')?.textContent === 'shop-app'); return Boolean(h?.querySelector('.sidebar-group-action')); })()`,
-		false,
-	);
-	await snap(c, "05-after-open-as-project", true);
-	await delay(3000);
-	report.afterOpenLater = await c.eval(STATE, false);
-	await snap(c, "06-later", true);
 } finally {
 	c?.close();
 	app.kill();
