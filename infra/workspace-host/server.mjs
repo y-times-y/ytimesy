@@ -16,6 +16,7 @@ import { WebSocket } from "ws";
 import { autoscalingClient, createScaler, instanceRoleCredentials } from "./scaler.mjs";
 import { backendKind } from "./backend.mjs";
 import { createFirecrackerBackendFromEnv } from "./firecracker.mjs";
+import { startMemoryTelemetry } from "./firecracker-telemetry.mjs";
 import { createRepoCache } from "./repo-cache.mjs";
 import { acceptWebSocket, rejectUpgrade } from "./websocket.mjs";
 import {
@@ -450,6 +451,8 @@ async function main() {
 					maxBytes: process.env.WORKSPACE_HOST_REPO_CACHE_GIB ? Number(process.env.WORKSPACE_HOST_REPO_CACHE_GIB) * 1024 ** 3 : undefined,
 				});
 	const workspaces = createWorkspaces({ backend, capacity, repoCache });
+	// Firecracker hosts log their memory (fc-memory, firecracker-telemetry.mjs) so a load test can tune the per-VM reserve.
+	startMemoryTelemetry({ backend, workspaces });
 	// Idle workspaces are stopped (disk kept) so a host carries far more workspaces than it can run at once.
 	setInterval(() => {
 		workspaces.reapIdle().catch((error) => console.error(JSON.stringify({ level: "error", message: "Idle reaper failed", error: String(error?.message ?? error) })));

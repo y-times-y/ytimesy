@@ -17,10 +17,11 @@ import { freemem, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { MIRROR_DIRECTORY, forkImageName, readHostDiskFreeMiB, templateImageName } from "./docker.mjs";
 import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./firecracker-disk.mjs";
-import { admissionView, balloonTargetMiB, parseMemAvailableMiB, parseMemTotalMiB } from "./firecracker-memory.mjs";
+import { admissionView, balloonTargetMiB, committedMiB, memoryPressure, parseMemAvailableMiB, parseMemTotalMiB } from "./firecracker-memory.mjs";
 import { commandRunner, firecrackerApi, killPid as realKillPid, pidAlive, readProc as realReadProc, realFs, sleep as realSleep, spawnTarStream, spawnVmProcess, statfsSync } from "./firecracker-host.mjs";
 import { NET, ensureHostNetwork, slotAddresses, tapSetupCommands, tapTeardownCommands } from "./firecracker-net.mjs";
 import { scopeKillCommand, scopedCommand } from "./firecracker-scope.mjs";
+import { cgroupMiB, createCounters, oomKillCount, percentile, pressureName, scopeEventsFile, shortHash, sliceFile } from "./firecracker-telemetry.mjs";
 import { relayChild, terminalChild } from "./firecracker-stream.mjs";
 import { GuestError, createGuestClient, firecrackerTransport } from "./guestd/client.mjs";
 import {
@@ -91,6 +92,10 @@ export function createFirecrackerBackend(options = {}) {
 		ioEngine = "Sync",
 		defaultMachineMiB = 8192,
 		readMeminfo = () => readFileSync("/proc/meminfo", "utf8"),
+		/** A cgroup file as text (telemetry: the slice and each scope's memory.events); a missing file throws. */
+		readCgroup = (path) => readFileSync(path, "utf8"),
+		/** One structured log entry (telemetry: fc-vm-exit). */
+		log = (entry) => console.log(JSON.stringify(entry)),
 		kernelArgs = "console=ttyS0 quiet loglevel=3 reboot=k panic=1 pci=off",
 		bootTimeoutMs = 30_000,
 		stopGraceMs = 20_000,
@@ -124,6 +129,12 @@ export function createFirecrackerBackend(options = {}) {
 	const inflated = new Map();
 	/** id -> when a call last asked for the machine (prepareUse): a reclaim that began earlier does not inflate under a call. */
 	const usedAt = new Map();
+	/** Machines the agent is stopping or removing on purpose: their process going away is not an fc-vm-exit. */
+	const expectedExits = new Set();
+	/** "id:pid" of the exits already logged, and each scope's last seen oom_kill count (telemetry). */
+	const exitLogged = new Set();
+	const oomSeen = new Map();
+	const counters = createCounters();
 	let loading = null;
 	let hostReady = null;
 
@@ -192,14 +203,41 @@ export function createFirecrackerBackend(options = {}) {
 
 	/** True when the machine's VMM process is running (a recycled process id is not the machine). */
 	const alive = async (machine) => {
-		if (!machine.pid || !isAlive(machine.pid)) return false;
-		try {
-			const command = await readProc(`/proc/${machine.pid}/cmdline`);
-			return /firecracker|jailer/.test(command);
-		} catch {
+		if (!machine.pid || !isAlive(machine.pid)) {
+			noteUnexpectedExit(machine);
 			return false;
 		}
+		try {
+			const command = await readProc(`/proc/${machine.pid}/cmdline`);
+			if (/firecracker|jailer/.test(command)) return true;
+		} catch {
+			// no such process any more
+		}
+		noteUnexpectedExit(machine);
+		return false;
 	};
+
+	/** The oom_kill count of a machine's scope cgroup (0 when there is no such file). */
+	const scopeOomKills = (id) => {
+		try {
+			return oomKillCount(readCgroup(scopeEventsFile(id)));
+		} catch {
+			return 0;
+		}
+	};
+
+	/** A machine whose process is gone and which the agent did not stop: one fc-vm-exit line, once. */
+	function noteUnexpectedExit(machine) {
+		if (!machine.pid || expectedExits.has(machine.id)) return;
+		const key = `${machine.id}:${machine.pid}`;
+		if (exitLogged.has(key)) return;
+		exitLogged.add(key);
+		try {
+			log({ level: "warn", message: "fc-vm-exit", id: shortHash(machine.id), reason: scope && scopeOomKills(machine.id) > 0 ? "oom-kill" : "process-gone" });
+		} catch {
+			// logging never fails a call
+		}
+	}
 
 	const vmState = async (machine) => {
 		try {
@@ -353,6 +391,9 @@ export function createFirecrackerBackend(options = {}) {
 		cpuSamples.delete(machine.id);
 		rssMiB.delete(machine.id);
 		inflated.delete(machine.id);
+		expectedExits.delete(machine.id);
+		for (const key of [...exitLogged]) if (key.startsWith(`${machine.id}:`)) exitLogged.delete(key);
+		oomSeen.delete(machine.id);
 		await fs.rm(layout.api, { force: true }).catch(() => {});
 		await fs.rm(layout.vsock, { force: true }).catch(() => {});
 		await saveMeta(machine).catch(() => {});
@@ -369,6 +410,7 @@ export function createFirecrackerBackend(options = {}) {
 
 	/** Kills the machine's VMM: its whole scope first (nothing it started survives), then the pid, in case systemd could not. */
 	const killVm = async (machine) => {
+		expectedExits.add(machine.id);
 		if (scope) {
 			const [command, args] = scopeKillCommand(machine.id);
 			await run(command, args, { timeoutMs: 10_000 }).catch(() => {});
@@ -382,6 +424,7 @@ export function createFirecrackerBackend(options = {}) {
 	};
 
 	const stopMachine = async (machine) => {
+		expectedExits.add(machine.id);
 		if (!(await alive(machine))) return afterExit(machine);
 		// A frozen VM cannot take a shutdown request; thaw it first (the reaper does too).
 		if ((await vmState(machine)) === "Paused") await apiMust(machine, "PATCH", "/vm", { state: "Resumed" }).catch(() => {});
@@ -397,6 +440,7 @@ export function createFirecrackerBackend(options = {}) {
 		await ready();
 		const machine = machines.get(id);
 		const layout = layoutOf(id);
+		expectedExits.add(id);
 		if (machine?.pid && isAlive(machine.pid)) {
 			await killVm(machine);
 			await waitForExit(machine, 5_000);
@@ -409,6 +453,8 @@ export function createFirecrackerBackend(options = {}) {
 		machines.delete(id);
 		guests.delete(id);
 		cpuSamples.delete(id);
+		expectedExits.delete(id);
+		oomSeen.delete(id);
 		for (const key of [...terminals.keys()]) if (key.startsWith(`${id}:`)) terminals.delete(key);
 	};
 
@@ -458,6 +504,7 @@ export function createFirecrackerBackend(options = {}) {
 
 	/** A command in the guest as `user`. A guest that cannot be reached answers exit 127, as a missing docker does. */
 	const inGuest = async (id, request, { stdin } = {}) => {
+		counters.add("execs");
 		try {
 			return raw(await guestFor(id).exec({ cwd: WORKSPACE_ROOT, user: WORKSPACE_USER, ...request }, { stdin, encoding: "buffer" }));
 		} catch (error) {
@@ -786,6 +833,73 @@ export function createFirecrackerBackend(options = {}) {
 					},
 				}),
 
+		/** Called by createWorkspaces when it turns a workspace away because the host is full (telemetry). */
+		noteAdmissionRefusal() {
+			counters.add("admissionRefusals");
+		},
+
+		/**
+		 * The fc-memory figures (firecracker-telemetry.mjs) from what the agent already holds: the host's meminfo, each
+		 * VMM's RSS as the reaper's pass last read it, the balloon sizes and the slice's cgroup files. The counts start
+		 * again from zero at each call. No process is run and no VM is sampled here.
+		 */
+		memoryTelemetry() {
+			let info;
+			try {
+				info = readMeminfo();
+			} catch {
+				info = `MemTotal: ${Math.floor(totalmem() / 1024)} kB\nMemAvailable: ${Math.floor(freemem() / 1024)} kB\n`;
+			}
+			const rssMibs = [];
+			let resident = 0;
+			for (const machine of machines.values()) {
+				if (!machine.pid) continue;
+				resident += 1;
+				rssMibs.push(rssMiB.get(machine.id) ?? 0);
+			}
+			const hostAvailable = parseMemAvailableMiB(info);
+			const fromCgroup = (name) => {
+				try {
+					return cgroupMiB(readCgroup(sliceFile(name)));
+				} catch {
+					return null;
+				}
+			};
+			let oomKills = 0;
+			if (scope) {
+				for (const machine of machines.values()) {
+					if (!machine.pid) continue;
+					const kills = scopeOomKills(machine.id);
+					if (kills > (oomSeen.get(machine.id) ?? 0)) oomKills += kills - (oomSeen.get(machine.id) ?? 0);
+					oomSeen.set(machine.id, kills);
+				}
+			}
+			let balloonInflatedMiB = 0;
+			for (const size of inflated.values()) balloonInflatedMiB += size;
+			const sum = rssMibs.reduce((total, value) => total + value, 0);
+			const counts = counters.take();
+			return {
+				memAvailableMiB: hostAvailable,
+				memTotalMiB: parseMemTotalMiB(info) ?? Math.floor(totalmem() / MIB),
+				residentVms: resident,
+				bootingVms: bootingIds.size,
+				sumVmmRssMiB: sum,
+				maxVmmRssMiB: rssMibs.length ? Math.max(...rssMibs) : 0,
+				p50VmmRssMiB: percentile(rssMibs, 50),
+				p95VmmRssMiB: percentile(rssMibs, 95),
+				sliceCurrentMiB: fromCgroup("memory.current"),
+				slicePeakMiB: fromCgroup("memory.peak"),
+				balloonInflatedMiB,
+				trimmedVms: inflated.size,
+				reservedMiB: committedMiB(rssMibs),
+				pressure: pressureName(memoryPressure(hostAvailable)),
+				execs: counts.execs,
+				trims: counts.trims,
+				admissionRefusals: counts.admissionRefusals,
+				oomKills,
+			};
+		},
+
 		/**
 		 * Gives an idle machine's memory back: the guest drops its caches (guestd "trim"), then the balloon takes what
 		 * it reports free, keeping 256 MiB and a floor of 768 MiB of RAM. Firecracker v1.10 has no free page
@@ -809,6 +923,7 @@ export function createFirecrackerBackend(options = {}) {
 			if (target < 64) return { reclaimed: false, reason: "nothing to take" };
 			await apiMust(machine, "PATCH", "/balloon", { amount_mib: target });
 			inflated.set(id, target);
+			counters.add("trims");
 			return { reclaimed: true, balloonMiB: target };
 		},
 
