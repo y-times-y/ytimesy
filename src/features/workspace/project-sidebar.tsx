@@ -37,14 +37,14 @@ import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
-import { machineSpecText } from "#/domain/machine-size";
-import { type Project, projectDisplayName } from "#/domain/projects";
 import {
 	computerTitle,
 	historyNote,
 	isFolderGroup,
 	type LocalThreadRow,
 } from "#/domain/local-thread-list";
+import { machineSpecText } from "#/domain/machine-size";
+import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
 	type SidebarChatStatus,
@@ -298,15 +298,14 @@ export function ProjectSidebar({
 		(project) => projectDisplayName(project) === filterName,
 	);
 	const filterNames = useMemo(
-		() =>
-			[
-				...new Set([
-					...projects.map((project) => projectDisplayName(project)),
-					...localRows
-						.map((row) => projectDisplayName(row.project))
-						.sort((a, b) => a.localeCompare(b)),
-				]),
-			],
+		() => [
+			...new Set([
+				...projects.map((project) => projectDisplayName(project)),
+				...localRows
+					.map((row) => projectDisplayName(row.project))
+					.sort((a, b) => a.localeCompare(b)),
+			]),
+		],
 		[projects, localRows],
 	);
 	// Super agents (the Y² chats) are one row per project with Y on; every

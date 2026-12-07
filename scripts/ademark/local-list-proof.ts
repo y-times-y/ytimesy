@@ -291,7 +291,11 @@ try {
 	await openSidebar(c);
 	const superAgentPath = await c.eval<string>("location.pathname", false);
 	await click(c, `(${targetRow})?.querySelector('button.sidebar-chat')`);
-	await waitFor(c, `location.pathname !== ${JSON.stringify(superAgentPath)}`, 15_000);
+	await waitFor(
+		c,
+		`location.pathname !== ${JSON.stringify(superAgentPath)}`,
+		15_000,
+	);
 	await delay(2000);
 	const openedUrl = await c.eval<string>("location.pathname", false);
 	const importedId = openedUrl.split("/thread/")[1] ?? "";
@@ -310,9 +314,11 @@ try {
 			`document.querySelector('.welcome-panel')?.getAttribute('data-layout') === 'empty'`,
 			false,
 		),
-		row: (await c.eval<
-			{ title: string; meta: string[]; modelTitle: string | null }[]
-		>(ROW_FACTS, false)).find((r) => r.title === wanted),
+		row: (
+			await c.eval<
+				{ title: string; meta: string[]; modelTitle: string | null }[]
+			>(ROW_FACTS, false)
+		).find((r) => r.title === wanted),
 	};
 	await snap(c, "03-opened");
 
@@ -324,7 +330,8 @@ try {
 		`(() => { const b = ${firstRow}?.querySelector('.sidebar-chat-archive'); return b ? { label: b.getAttribute('aria-label'), title: b.title } : null; })()`,
 		false,
 	);
-	const count = () => c?.eval<number>(`${ROWS}.length`, false) as Promise<number>;
+	const count = () =>
+		c?.eval<number>(`${ROWS}.length`, false) as Promise<number>;
 	const before = await count();
 	const firstTitle = await c.eval<string>(
 		`${firstRow}.querySelector('.sidebar-chat-title').textContent`,
@@ -347,9 +354,9 @@ try {
 		false,
 	);
 	const undone = await waitFor(c, `${ROWS}.length === ${before}`, 10_000);
-	report.undoInStore = (
-		await c.eval<{ title: string | null }[]>(LIST)
-	).some((chat) => chat.title === firstTitle);
+	report.undoInStore = (await c.eval<{ title: string | null }[]>(LIST)).some(
+		(chat) => chat.title === firstTitle,
+	);
 	report.toastAfterUndoClick = await c.eval<string>(
 		`document.querySelector('[data-sonner-toast]')?.textContent ?? '(gone)'`,
 		false,
@@ -410,7 +417,13 @@ try {
 	for (let i = 0; i < 3; i++) {
 		await delay(400);
 		await press(c, { key: "Enter", code: "Enter", vk: 13 });
-		if (await waitFor(c, `document.body.innerText.includes(${JSON.stringify(text)})`, 6000))
+		if (
+			await waitFor(
+				c,
+				`document.body.innerText.includes(${JSON.stringify(text)})`,
+				6000,
+			)
+		)
 			break;
 	}
 	report.answerShown = await waitFor(
@@ -419,13 +432,21 @@ try {
 		60_000,
 	);
 	await delay(3000);
-	const chats = await c.eval<
-		{ id: string; title: string | null; projectId?: string; folder?: string }[]
-	>(LIST);
+	const chats =
+		await c.eval<
+			{
+				id: string;
+				title: string | null;
+				projectId?: string;
+				folder?: string;
+			}[]
+		>(LIST);
 	const same = chats.filter((chat) => chat.id === importedId);
 	report.afterFirstMessage = {
 		path: await c.eval<string>("location.pathname", false),
-		sameChatId: (await c.eval<string>("location.pathname", false)) === `/thread/${importedId}`,
+		sameChatId:
+			(await c.eval<string>("location.pathname", false)) ===
+			`/thread/${importedId}`,
 		entriesWithThatId: same.length,
 		projectId: same[0]?.projectId ?? null,
 		titleRowsInSidebar: await c.eval<number>(
@@ -436,9 +457,11 @@ try {
 			`document.body.innerText.includes(${JSON.stringify(wanted)})`,
 			false,
 		),
-		rowNow: (await c.eval<
-			{ title: string; meta: string[]; laptopTitle: string | null }[]
-		>(ROW_FACTS, false)).filter((r) => r.title === wanted),
+		rowNow: (
+			await c.eval<
+				{ title: string; meta: string[]; laptopTitle: string | null }[]
+			>(ROW_FACTS, false)
+		).filter((r) => r.title === wanted),
 		groupsNow: await c.eval(
 			`[...${THREADS}.querySelectorAll('.sidebar-thread-group-name')].map(e => e.textContent)`,
 			false,
@@ -447,9 +470,9 @@ try {
 	await snap(c, "04-after-first-message");
 	// Later: still one row for the chat, and where the app now keeps it.
 	await delay(9000);
-	const later = (
-		await c.eval<{ id: string; projectId?: string }[]>(LIST)
-	).find((chat) => chat.id === importedId);
+	const later = (await c.eval<{ id: string; projectId?: string }[]>(LIST)).find(
+		(chat) => chat.id === importedId,
+	);
 	report.later = {
 		projectId: later?.projectId ?? null,
 		titleRows: await c.eval<number>(
@@ -464,6 +487,9 @@ try {
 } finally {
 	c?.close();
 	app.kill();
-	writeFileSync(join(shots, "local-list-report.json"), JSON.stringify(report, null, 2));
+	writeFileSync(
+		join(shots, "local-list-report.json"),
+		JSON.stringify(report, null, 2),
+	);
 	console.log(JSON.stringify(report, null, 2));
 }

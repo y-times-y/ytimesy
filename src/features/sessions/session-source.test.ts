@@ -262,9 +262,9 @@ describe("a chat the server also lists", () => {
 		});
 		const { sendOnThisComputerOrServer } = await import("./session-source");
 		const viaServer = vi.fn(async () => ({ via: "server" }));
-		expect(
-			await sendOnThisComputerOrServer({ ...SEND, viaServer }),
-		).toEqual({ via: "server" });
+		expect(await sendOnThisComputerOrServer({ ...SEND, viaServer })).toEqual({
+			via: "server",
+		});
 	});
 });
 

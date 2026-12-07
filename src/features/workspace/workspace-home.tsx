@@ -99,6 +99,7 @@ import {
 	parseLocalTurnProgress,
 } from "#/domain/local-progress";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { localThreadRows } from "#/domain/local-thread-list";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
 	base64ByteLength,
@@ -132,7 +133,6 @@ import {
 } from "#/domain/pull-request-handoff-item";
 import { composerSendBlock } from "#/domain/send-blocked";
 import { createSendConfirmer } from "#/domain/send-confirmer";
-import { localThreadRows } from "#/domain/local-thread-list";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
@@ -345,9 +345,9 @@ import {
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
+	archiveLocalChat,
 	liveChatBusy,
 	needsLiveRead,
-	archiveLocalChat,
 	noteLocalTurnStarted,
 	readLocalChatEntries,
 	readOlderSessionItems,
@@ -3979,8 +3979,7 @@ export function WorkspaceHome({
 				});
 			}
 			// A local-only chat's first message joins its folder's project.
-			const sendProjectId =
-				pending.localPlace?.projectId ?? scope.projectId;
+			const sendProjectId = pending.localPlace?.projectId ?? scope.projectId;
 			if (sendProjectId && chatId) {
 				queryClient.setQueryData(
 					["agent-sessions", sendProjectId],

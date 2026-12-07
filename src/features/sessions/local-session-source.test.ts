@@ -526,7 +526,9 @@ describe("folders", () => {
 describe("hiding an imported chat", () => {
 	it("asks the app to hide it and reads the list again after", async () => {
 		const { bridge, server } = setup();
-		const hide = vi.fn(async (_input: { chatId: string; hidden: boolean }) => true);
+		const hide = vi.fn(
+			async (_input: { chatId: string; hidden: boolean }) => true,
+		);
 		const source = createLocalSessionSource({
 			bridge: { ...bridge, hide },
 			server,

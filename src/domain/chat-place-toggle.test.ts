@@ -174,9 +174,7 @@ describe("chatPlaceToggleView", () => {
 
 	it("a chat only this computer holds has this computer as its place: the server has no row for it, and the default must not be Cloud", () => {
 		const imported = { folder: "/p/demo-app" };
-		expect(
-			localOnlyPlacement({ place: "cloud" }, imported, "dev-a"),
-		).toEqual({
+		expect(localOnlyPlacement({ place: "cloud" }, imported, "dev-a")).toEqual({
 			place: "device",
 			deviceId: "dev-a",
 			folder: "/p/demo-app",
@@ -192,9 +190,9 @@ describe("chatPlaceToggleView", () => {
 				"dev-a",
 			),
 		).toEqual({ place: "cloud" });
-		expect(
-			localOnlyPlacement({ place: "cloud" }, undefined, "dev-a"),
-		).toEqual({ place: "cloud" });
+		expect(localOnlyPlacement({ place: "cloud" }, undefined, "dev-a")).toEqual({
+			place: "cloud",
+		});
 		expect(localOnlyPlacement({ place: "cloud" }, imported, null)).toEqual({
 			place: "cloud",
 		});

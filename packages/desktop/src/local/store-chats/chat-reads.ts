@@ -99,31 +99,31 @@ export function listChats(
 			.chatInfos()
 			.filter((info) => !info.meta?.hiddenAt)
 			.map((info) => ({
-			id: info.id,
-			title: info.title,
-			...(info.meta?.folder ? { folder: info.meta.folder } : {}),
-			...(info.meta?.branch ? { branch: info.meta.branch } : {}),
-			...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
-			// Only a model the session's source named: nothing is guessed for a row.
-			...(info.meta?.bulkImport && info.meta.model
-				? { model: info.meta.model }
-				: {}),
-			state: info.state,
-			updatedAt: info.updatedAt,
-			itemsRev: info.itemsRev,
-			complete: isComplete(info),
-			...(info.meta?.bulkImport && info.meta.importedFrom
-				? {
-						imported: {
-							from: info.meta.importedFrom,
-							originalUpdatedAt: info.meta.bulkImport.originalUpdatedAt,
-							...(info.meta.bulkImport.history
-								? { history: info.meta.bulkImport.history }
-								: {}),
-						},
-					}
-				: {}),
-		})),
+				id: info.id,
+				title: info.title,
+				...(info.meta?.folder ? { folder: info.meta.folder } : {}),
+				...(info.meta?.branch ? { branch: info.meta.branch } : {}),
+				...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
+				// Only a model the session's source named: nothing is guessed for a row.
+				...(info.meta?.bulkImport && info.meta.model
+					? { model: info.meta.model }
+					: {}),
+				state: info.state,
+				updatedAt: info.updatedAt,
+				itemsRev: info.itemsRev,
+				complete: isComplete(info),
+				...(info.meta?.bulkImport && info.meta.importedFrom
+					? {
+							imported: {
+								from: info.meta.importedFrom,
+								originalUpdatedAt: info.meta.bulkImport.originalUpdatedAt,
+								...(info.meta.bulkImport.history
+									? { history: info.meta.bulkImport.history }
+									: {}),
+							},
+						}
+					: {}),
+			})),
 	};
 }
 

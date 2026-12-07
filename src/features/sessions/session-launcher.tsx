@@ -63,6 +63,12 @@ import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
+import {
+	type AllowChatFolderResult,
+	type ChatFolderProblem,
+	type FirstSendStep,
+	prepareFirstSend,
+} from "#/domain/first-send-folder";
 import { folderForProject, readFolderProjects } from "#/domain/folder-project";
 import { activeGoal } from "#/domain/goal-notice";
 import {
@@ -74,12 +80,6 @@ import {
 } from "#/domain/harness-access";
 import { MAIN_NAME } from "#/domain/helper-names";
 import { SessionItemId } from "#/domain/ids";
-import {
-	type AllowChatFolderResult,
-	type ChatFolderProblem,
-	type FirstSendStep,
-	prepareFirstSend,
-} from "#/domain/first-send-folder";
 import {
 	shortcutMatches,
 	titleWithShortcut,
