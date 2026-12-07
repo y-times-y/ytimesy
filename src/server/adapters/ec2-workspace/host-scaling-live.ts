@@ -139,6 +139,8 @@ export function fleetFromHealth(
 				readonly health: {
 					readonly capacity: number;
 					readonly freeSlots: number;
+					/** A spot host about to be reclaimed: it takes no new work, so it does not count as part of the fleet. */
+					readonly draining?: boolean;
 				} | null;
 		  }[]
 		| null,
@@ -147,10 +149,13 @@ export function fleetFromHealth(
 		host.health ? [host.health] : [],
 	);
 	if (answering.length === 0) return null;
+	// A draining host answered: the fleet is known, and it has no room there. It is not counted, so a fleet of nothing but
+	// draining hosts reads as empty (a replacement is needed), never as unknown.
+	const usable = answering.filter((health) => !health.draining);
 	return {
-		hosts: answering.length,
-		capacity: answering.reduce((n, h) => n + h.capacity, 0),
-		freeSlots: answering.reduce((n, h) => n + h.freeSlots, 0),
+		hosts: usable.length,
+		capacity: usable.reduce((n, h) => n + h.capacity, 0),
+		freeSlots: usable.reduce((n, h) => n + h.freeSlots, 0),
 	};
 }
 

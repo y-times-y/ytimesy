@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
-import { firecrackerHostsEnabled, firecrackerLaunchTemplate, firecrackerRoleStatements, groupsAreDistinct } from "./workspace-host-firecracker.ts";
+import { describe, it, test } from "node:test";
+import { firecrackerFleetPolicy, firecrackerHostsEnabled, firecrackerLaunchTemplate, firecrackerRoleStatements, groupsAreDistinct } from "./workspace-host-firecracker.ts";
 import { WORKSPACE_HOSTS, WORKSPACE_HOSTS_FIRECRACKER as FC } from "./workspace-host-fleet.ts";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", "..", path), "utf8");
@@ -83,4 +83,68 @@ test("the Firecracker group is two big hosts at most, and the groups together ne
 	// Both groups draw from the same slots (the DB hands each enrolling host a free one), so hosts beyond the slots
 	// cannot serve; the origin only ever wakes one group (YTIMESY_EC2_HOST_GROUP) and a host's own scaler grows its own.
 	assert.equal(slots, 8);
+});
+
+// Spot bare metal (2026-12-07): the same hosts at about a quarter of the price, taken back with two minutes' notice.
+// On-demand m7i.metal-24xl is $4.84 an hour; its spot median over three days was $1.22. At ~390 workspaces a host that is
+// about $0.0036 per workspace-hour, below the container hosts' $0.0093.
+describe("the spot fleet", () => {
+	it("is a mixed instances group: several x86 metal types, spot first, no on-demand base, price-capacity-optimized", () => {
+		const policy = firecrackerFleetPolicy({});
+		assert.deepEqual(policy.mixedInstances.instanceTypes, [...FC.instanceTypes]);
+		assert.equal(policy.mixedInstances.onDemandBaseCapacity, 0);
+		assert.equal(policy.mixedInstances.onDemandPercentageAboveBaseCapacity, 0);
+		assert.equal(policy.mixedInstances.spotAllocationStrategy, "price-capacity-optimized");
+		// EC2 launches a replacement when it recommends a rebalance, before the interruption notice.
+		assert.equal(policy.capacityRebalance, true);
+	});
+
+	it("offers only x86 bare metal, the launch template's own type first, and no nested-virtualization family", () => {
+		assert.ok(FC.instanceTypes.length >= 3, "capacity is thin per type (spot placement scores 1 to 3 of 10), so offer several");
+		assert.equal(FC.instanceTypes[0], FC.instanceType);
+		for (const type of FC.instanceTypes) {
+			assert.match(type, /^[a-z0-9]+\.metal(-[0-9a-z]+)?$/, type);
+			assert.doesNotMatch(type, /^[a-z]+[0-9]+g[a-z]*\./, `${type} is arm64: the guest image here is x86_64`);
+			assert.doesNotMatch(type, /^(c8i|m8i|r8i)\./, `${type} would need nested virtualization`);
+		}
+		assert.equal(new Set(FC.instanceTypes).size, FC.instanceTypes.length);
+	});
+
+	it("falls back to on-demand by an explicit switch (YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET=on-demand), never by surprise", () => {
+		const onDemand = firecrackerFleetPolicy({ YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET: "on-demand" });
+		assert.equal(onDemand.mixedInstances.onDemandPercentageAboveBaseCapacity, 100);
+		assert.deepEqual(onDemand.mixedInstances.instanceTypes, [...FC.instanceTypes]);
+		assert.equal(firecrackerFleetPolicy({ YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET: "spot" }).mixedInstances.onDemandPercentageAboveBaseCapacity, 0);
+		assert.throws(() => firecrackerFleetPolicy({ YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET: "maybe" }), /spot|on-demand/);
+	});
+
+	it("costs less per workspace-hour than the container hosts at a full host, spot or not-spot ceiling stated", () => {
+		const containerPerWorkspaceHour = WORKSPACE_HOSTS.hourlyUsd / 60;
+		assert.ok(FC.spotHourlyUsd / 390 < containerPerWorkspaceHour, `${FC.spotHourlyUsd / 390} vs ${containerPerWorkspaceHour}`);
+		assert.ok(FC.spotHourlyUsd < FC.hourlyUsd / 3, "spot is under a third of on-demand");
+		// hourlyUsd stays the on-demand ceiling: the origin's budget guard prices a host at it (a fallback host really costs that).
+		assert.ok(FC.hourlyUsd > FC.spotHourlyUsd);
+	});
+
+	it("the workspace data survives a reclaim through the git work-in-progress ref, not the disk: the volume goes with the instance", () => {
+		// A spot reclaim terminates the instance, so the data volume is deleted: every guest disk on it is gone. That is the
+		// existing recovery model (src/server/adapters/ec2-workspace/work-in-progress.ts): the host pushes each workspace's
+		// work tree to a hidden ref on the two-minute notice, and the next turn recreates the workspace on another host and
+		// restores it (recreateLostEc2Workspace). Keeping the volume would need a persistent, re-attachable disk per
+		// workspace, which an Auto Scaling group cannot do.
+		const data = template.blockDeviceMappings.find((disk) => disk.DeviceName === FC.dataDevice);
+		assert.equal(data?.Ebs.DeleteOnTermination, true);
+	});
+
+	it("the provider patch gives the group the props the policy sets (it ships only through our patch)", () => {
+		const patch = read("alchemy/patches/@alchemy.run__aws@2.0.0-beta.87.patch");
+		for (const word of ["mixedInstances", "InstancesDistribution", "CapacityRebalance", "price-capacity-optimized"]) assert.ok(patch.includes(word), word);
+		const installed = readFileSync(join(import.meta.dirname, "..", "node_modules/@alchemy.run/aws/lib/AutoScaling/AutoScalingGroup.d.ts"), "utf8");
+		assert.ok(installed.includes("mixedInstances") && installed.includes("capacityRebalance"), "run pnpm install in infra/alchemy so the patch is applied");
+	});
+
+	it("aws-hosts.run.ts puts the policy on the Firecracker group", () => {
+		const run = readFileSync(join(import.meta.dirname, "..", "aws-hosts.run.ts"), "utf8");
+		assert.match(run, /\.\.\.firecrackerFleetPolicy\(\)/);
+	});
 });

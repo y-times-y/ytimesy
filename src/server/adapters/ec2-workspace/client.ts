@@ -88,6 +88,11 @@ export type Ec2WorkspaceHealth = {
 	readonly runtime: "runsc" | "runc" | "firecracker";
 	/** Template images this host holds (a chat can start from one: workspace-host v1.2). */
 	readonly templates?: readonly string[];
+	/**
+	 * Set by a spot host that is about to be reclaimed (EC2's rebalance recommendation or its two-minute notice): it admits
+	 * nothing new, so placement never picks it and the fleet reading does not count it.
+	 */
+	readonly draining?: boolean;
 };
 
 export type Ec2WorkspaceCheckout = {
@@ -184,6 +189,7 @@ export function roomiestHost(
 	const eligible = health.filter(
 		({ health: seen }) =>
 			seen?.ok &&
+			!seen.draining &&
 			seen.freeSlots > 0 &&
 			(template === undefined || seen.templates?.includes(template)),
 	);

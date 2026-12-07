@@ -212,6 +212,28 @@ describe("POST /host/v1/heartbeat", () => {
 		]);
 	});
 
+	it("accepts the heartbeat of a draining spot host: it reports no free slots, which is what keeps new work off it", async () => {
+		const { ops, heartbeats } = fakeOps();
+		const grant = await issueWorkspaceHostGrant(
+			signingKey,
+			{ hostId, slot: 2 },
+			1_000_000,
+		);
+		const response = await routeWorkspaceHostEdge(
+			beat(grant, {
+				capacity: 41,
+				freeSlots: 0,
+				draining: true,
+				version: "v1",
+			}),
+			deps({ ops }),
+		);
+		expect(response.status).toBe(200);
+		expect(heartbeats).toMatchObject([
+			{ id: hostId, capacity: 41, freeSlots: 0 },
+		]);
+	});
+
 	it("passes the fleet totals back so a host can decide to scale", async () => {
 		const fleet = { hosts: 3, capacity: 150, freeSlots: 21 };
 		const { ops } = fakeOps({ heartbeat: async () => fleet });

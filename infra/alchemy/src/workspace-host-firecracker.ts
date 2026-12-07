@@ -52,3 +52,26 @@ export function firecrackerRoleStatements(): { Effect: "Allow"; Action: string[]
 
 /** Hosts of the two groups never share a name: a group's name is also what a host's scaler is told to manage. */
 export const groupsAreDistinct = (a: { group: string; template: string } = FC, b: { group: string; template: string } = WORKSPACE_HOSTS) => a.group !== b.group && a.template !== b.template;
+
+/**
+ * The Firecracker group's capacity policy (a mixed instances policy, see the provider patch in infra/alchemy/patches):
+ * spot first over every type in FC.instanceTypes, no on-demand base, the pools with the most spare capacity and the
+ * lowest price (price-capacity-optimized), and EC2 launching a replacement on a rebalance recommendation, before the
+ * two-minute notice. Auto Scaling has no automatic fallback to on-demand when spot capacity is gone: that is an explicit
+ * switch, YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET=on-demand, applied with the stack (on-demand share 100 percent, the
+ * same types in order). Until then the Docker group and Freestyle take the overflow.
+ */
+export function firecrackerFleetPolicy(env: Record<string, string | undefined> = process.env) {
+	const market = env.YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET ?? "spot";
+	if (market !== "spot" && market !== "on-demand")
+		throw new Error(`YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET must be "spot" or "on-demand", not "${market}".`);
+	return {
+		mixedInstances: {
+			instanceTypes: [...FC.instanceTypes],
+			onDemandBaseCapacity: 0,
+			onDemandPercentageAboveBaseCapacity: market === "on-demand" ? 100 : 0,
+			spotAllocationStrategy: "price-capacity-optimized" as const,
+		},
+		capacityRebalance: true,
+	};
+}

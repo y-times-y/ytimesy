@@ -28,7 +28,7 @@ const CONTENTS = [
 	// The agent's WebSockets (PTY, proxy); pinned by the root lockfile.
 	"node_modules/ws",
 ];
-const LEFT_OUT = ["*.test.mjs", "bench.mjs", "enroll.mjs"];
+const LEFT_OUT = ["*.test.mjs", "memory-backend.mjs", "bench.mjs", "enroll.mjs"];
 
 export type WorkspaceHostArchive = {
 	readonly bytes: Buffer;

@@ -439,6 +439,14 @@ describe("EC2 workspace client", () => {
 			expect(roomiestHost(seen, undefined, "firecracker")).toBe("fc-big");
 			expect(roomiestHost(seen)).toBe("docker-big");
 		});
+		it("never picks a draining host, even one that still reports free slots", () => {
+			const draining = [
+				{ host: "reclaimed", health: { ...health(50, [], "firecracker"), draining: true } as never },
+				{ host: "fc-small", health: health(2, [], "firecracker") as never },
+			];
+			expect(roomiestHost(draining, undefined, "firecracker")).toBe("fc-small");
+			expect(roomiestHost([draining[0] as never])).toBeNull();
+		});
 		it("falls back to any host when no Firecracker host has a free slot or none exists", () => {
 			const full = [
 				{ host: "docker-big", health: health(30, [], "runsc") as never },
