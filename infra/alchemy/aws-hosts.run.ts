@@ -187,6 +187,15 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 						...firecrackerFleetPolicy(),
 						tags: hostTags,
 					}).pipe(RemovalPolicy.protect());
+					// Without this hold the group begins terminating a reclaimed host the moment the
+					// notice arrives (measured: about 30 s), cutting the host's own drain window short.
+					// 120 s matches the two-minute spot warning; the host's stop timeout is 110 s.
+					yield* AWS.AutoScaling.LifecycleHook("HostFleetFirecrackerTerminating", {
+						autoScalingGroup: fcFleet,
+						lifecycleTransition: "TERMINATING",
+						heartbeatTimeout: "120 seconds",
+						defaultResult: "CONTINUE",
+					});
 					return { group: fcFleet.autoScalingGroupName, template: fcTemplate.launchTemplateName };
 				})
 			: null;
