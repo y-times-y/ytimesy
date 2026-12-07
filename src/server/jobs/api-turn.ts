@@ -28,7 +28,10 @@ import {
 	Y_SQUARED_NO_WORKSPACE,
 	YSquaredClaudeRunnerUnreachable,
 } from "#/domain/api-turn-failure";
-import type { ApiTurnSettings } from "#/domain/api-turn-settings";
+import {
+	type ApiTurnSettings,
+	localTurnUsesFast,
+} from "#/domain/api-turn-settings";
 import { attemptLimit } from "#/domain/attempt-loop";
 import { chatBranchLine } from "#/domain/chat-branch";
 import {
@@ -2836,7 +2839,9 @@ async function runApiTurnAttempt(
 					},
 				);
 			},
-			fast: subscription?.fast,
+			fast:
+				subscription?.fast ??
+				(localTurnUsesFast(route.connectionRevision, apiSettings) || undefined),
 			modelId: route.modelId,
 			onAttemptFailed: (state) => {
 				failedAttempt = state;

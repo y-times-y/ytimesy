@@ -34,6 +34,7 @@ export type OutboxEntry = {
 	/** The local route id. */
 	readonly modelId: string;
 	readonly variant?: string;
+	readonly speed?: "fast";
 	/** Registered without the text (local-first phase 3): the chat's content stays on this computer. */
 	readonly contentFree?: boolean;
 	/** A new chat this send opens: the project and the folder's opaque id. */
@@ -55,6 +56,7 @@ export type QueuedSend = {
 	readonly text: string;
 	readonly modelId: string;
 	readonly variant?: string;
+	readonly speed?: "fast";
 	readonly attachments?: readonly QueuedAttachment[];
 	readonly queuedAt: number;
 };

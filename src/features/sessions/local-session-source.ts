@@ -394,6 +394,7 @@ export function createLocalSessionSource(options: {
 			modelId: string;
 			messageId: string;
 			variant?: string | undefined;
+			speed?: "fast" | undefined;
 			attachments?: LocalChatSendInput["attachments"];
 			/** The first message of a new chat on this computer (local-first phase 3). */
 			newChat?: LocalChatSendInput["newChat"];
@@ -418,6 +419,7 @@ export function createLocalSessionSource(options: {
 					text: input.text,
 					modelId: input.modelId,
 					...(input.variant ? { variant: input.variant } : {}),
+					...(input.speed === "fast" ? { speed: "fast" as const } : {}),
 					clientTurnId: crypto.randomUUID(),
 					messageId: input.messageId,
 					...(input.attachments?.length

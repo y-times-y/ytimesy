@@ -87,6 +87,8 @@ export type LocalSendRequest = {
 	/** The local route id (`local:<provider>:<model>`). */
 	readonly modelId: string;
 	readonly variant?: string;
+	/** Fast mode, when the composer chose it. */
+	readonly speed?: "fast";
 	/** The turn id the page chose (so the answer, the relay events and the server agree). */
 	readonly clientTurnId: string;
 	/** The message's id (its transcript item and idempotency key); made here when absent. */
@@ -275,6 +277,7 @@ export function registrationOf(
 		readonly text: string;
 		readonly modelId: string;
 		readonly variant?: string;
+		readonly speed?: "fast";
 		readonly newChat?: {
 			readonly projectId: string;
 			readonly folderId: string;
@@ -372,6 +375,18 @@ export function localSendDeclined(
 	return null;
 }
 
+/** The settings a local turn carries: the effort and the speed the composer chose. */
+export function localTurnSettings(request: {
+	readonly variant?: string | undefined;
+	readonly speed?: "fast" | undefined;
+}) {
+	const effort = apiReasoningEffort(request.variant);
+	return {
+		...(effort ? { reasoning: effort } : {}),
+		...(request.speed === "fast" ? { speed: "fast" as const } : {}),
+	};
+}
+
 /** The turn's identity, whole before the server answers (what a claim would return for it). */
 function identityFor(
 	deps: LocalSendDeps,
@@ -379,7 +394,6 @@ function identityFor(
 	leaseId: string,
 ): TurnBoxTurnIdentity {
 	const route = parseLocalRouteId(request.modelId);
-	const effort = apiReasoningEffort(request.variant);
 	return {
 		id: request.clientTurnId,
 		session_id: request.chatId,
@@ -388,7 +402,7 @@ function identityFor(
 		connection_revision: localRevision(route?.provider as LocalProvider),
 		model_id: route?.modelId ?? "",
 		lease_id: leaseId,
-		settings: effort ? { reasoning: effort } : {},
+		settings: localTurnSettings(request),
 		failover: null,
 		run_attempts: 0,
 	};
@@ -494,6 +508,7 @@ export async function startLocalSend(
 				text: request.text,
 				modelId: request.modelId,
 				...(request.variant ? { variant: request.variant } : {}),
+				...(request.speed ? { speed: request.speed } : {}),
 				...(deps.contentFree ? { contentFree: true } : {}),
 				...(newChat ? { newChat } : {}),
 			});
@@ -562,6 +577,7 @@ export async function startLocalSend(
 					text: request.text,
 					modelId: request.modelId,
 					...(request.variant ? { variant: request.variant } : {}),
+					...(request.speed ? { speed: request.speed } : {}),
 					...(newChat ? { newChat } : {}),
 				};
 				let answer = await deps.client.startSend(registrationOf(entry, free));

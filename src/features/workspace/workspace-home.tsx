@@ -3978,6 +3978,7 @@ export function WorkspaceHome({
 				modelId: resolvedModel,
 				messageId: pending.messageId,
 				variant: pending.variant,
+				speed: pending.speed === "fast" ? "fast" : undefined,
 				attachments: pending.attachments,
 				serverOnly: serverOnlySendReason(pending),
 				...(pending.localPlace && sendProjectId

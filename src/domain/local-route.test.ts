@@ -296,3 +296,18 @@ describe("a Y²'s composer", () => {
 		);
 	});
 });
+
+it("offers Fast on a plan model that has it, and only on that one", () => {
+	const options = localModelOptions(["codex"], {
+		codex: [
+			{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol", fast: true },
+			{ id: "gpt-6-luna", label: "GPT-6 Luna" },
+		],
+	});
+	expect(
+		options.find((o) => o.id === "local/codex/gpt-6.2-sol")?.speeds,
+	).toEqual([{ id: "fast" }]);
+	expect(
+		options.find((o) => o.id === "local/codex/gpt-6-luna")?.speeds,
+	).toBeUndefined();
+});

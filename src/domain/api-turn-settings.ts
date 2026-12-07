@@ -1,4 +1,5 @@
 import type { ApiModelSpeedId } from "./api-model-list";
+import { parseLocalRevision } from "./local-route";
 
 /** What an API-key turn asked for beyond its model; absent fields use the model's defaults. */
 export type ApiTurnSettings = {
@@ -20,4 +21,19 @@ export function apiTurnSettings(value: unknown): ApiTurnSettings {
 		...(speed === "fast" || speed === "ultrafast" ? { speed } : {}),
 		...(alternateContext === true ? { alternateContext } : {}),
 	};
+}
+
+/**
+ * A local turn on the ChatGPT plan runs in Fast mode when the turn asked for
+ * it: those routes carry no subscription revision, so the setting is read
+ * here. Only the plan's own provider has a fast tier.
+ */
+export function localTurnUsesFast(
+	revision: string | null | undefined,
+	settings: ApiTurnSettings,
+): boolean {
+	return (
+		settings.speed === "fast" &&
+		parseLocalRevision(revision)?.provider === "codex"
+	);
 }

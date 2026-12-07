@@ -221,6 +221,8 @@ export type LocalChatSendInput = {
 	/** The local route id (`local:<provider>:<model>`). */
 	readonly modelId: string;
 	readonly variant?: string;
+	/** Fast mode, when the composer chose it. */
+	readonly speed?: "fast";
 	/** The turn id the page chose (uuid): the relay events and the server's turn use it. */
 	readonly clientTurnId: string;
 	/** The message's id (uuid): its transcript item and the server's idempotency key. */

@@ -324,3 +324,35 @@ describe("choosing Cloud when cloud cannot run", () => {
 		expect(cloudChoiceBlock("some-model")).toBeNull();
 	});
 });
+
+describe("a plan model's fast flag", () => {
+	it("is reported when set and left out when not, and parses either way", () => {
+		const reported = capabilitiesFromState({
+			providers: ["codex"],
+			folders: [],
+			planModels: {
+				codex: [
+					{ id: "a", label: "A", fast: true },
+					{ id: "b", label: "B" },
+				],
+			},
+		});
+		expect(reported.planModels).toEqual({
+			codex: [
+				{ id: "a", label: "A", fast: true },
+				{ id: "b", label: "B" },
+			],
+		});
+		expect(
+			parseDeviceCapabilities(JSON.parse(JSON.stringify(reported))),
+		).toEqual(reported);
+		// An older app reports no flag.
+		expect(
+			parseDeviceCapabilities({
+				providers: ["codex"],
+				folders: [],
+				planModels: { codex: [{ id: "b", label: "B" }] },
+			})?.planModels,
+		).toEqual({ codex: [{ id: "b", label: "B" }] });
+	});
+});

@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { readBoundedRequestBody } from "#/domain/bounded-request-body";
-import { catalogSchema, selectCodexModel } from "#/domain/codex-catalog";
+import {
+	catalogSchema,
+	selectCodexModel,
+	supportsFast,
+} from "#/domain/codex-catalog";
 import { PINNED_CODEX_CLI_VERSION } from "#/domain/guest-cli-pin";
 import type { LocalPlanModel } from "#/domain/local-route";
 import { isRetiredModel } from "#/domain/retired-model";
@@ -342,5 +346,9 @@ export async function codexPlanModels(
 	return catalog.models
 		.filter((row) => row.visibility !== "hide" && !isRetiredModel(row.slug))
 		.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
-		.map((row) => ({ id: row.slug, label: row.display_name ?? row.slug }));
+		.map((row) => ({
+			id: row.slug,
+			label: row.display_name ?? row.slug,
+			...(supportsFast(row) ? { fast: true } : {}),
+		}));
 }

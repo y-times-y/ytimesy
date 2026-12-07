@@ -28,7 +28,11 @@ export const deviceCapabilitiesSchema = z
 				provider,
 				z
 					.array(
-						z.object({ id: z.string().max(200), label: z.string().max(200) }),
+						z.object({
+							id: z.string().max(200),
+							label: z.string().max(200),
+							fast: z.boolean().optional(),
+						}),
 					)
 					.max(100),
 			)
@@ -80,7 +84,16 @@ export function capabilitiesFromState(state: {
 	const planModels = Object.fromEntries(
 		Object.entries(state.planModels ?? {}).flatMap(([key, models]) =>
 			models?.length && (state.providers as readonly string[]).includes(key)
-				? [[key, models.map(({ id, label }) => ({ id, label }))]]
+				? [
+						[
+							key,
+							models.map(({ id, label, fast }) => ({
+								id,
+								label,
+								...(fast ? { fast: true } : {}),
+							})),
+						],
+					]
 				: [],
 		),
 	);

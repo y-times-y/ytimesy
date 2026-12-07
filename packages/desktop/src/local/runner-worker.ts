@@ -527,6 +527,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					text: request.text,
 					modelId: request.modelId,
 					...(request.variant ? { variant: request.variant } : {}),
+					...(request.speed ? { speed: request.speed } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
 					...(request.newChat ? { newChat: request.newChat } : {}),

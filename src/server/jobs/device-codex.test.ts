@@ -244,4 +244,31 @@ describe("a local chat's model access on the ChatGPT plan", () => {
 			{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
 		]);
 	});
+
+	it("marks the models whose plan has Fast mode", async () => {
+		const withFast = {
+			models: [
+				{
+					slug: "gpt-6.1-sol",
+					display_name: "GPT-6.1 Sol",
+					priority: 1,
+					service_tiers: [{ id: "priority" }],
+				},
+				{ slug: "gpt-6-luna", display_name: "GPT-6 Luna", priority: 2 },
+			],
+		};
+		expect(
+			await codexPlanModels(
+				login(
+					Date.now() + 3_600_000,
+					fakeChatgptToken({ exp: Date.now() + 3_600_000 }),
+				),
+				async () => {},
+				(async () => Response.json(withFast)) as unknown as typeof fetch,
+			),
+		).toEqual([
+			{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", fast: true },
+			{ id: "gpt-6-luna", label: "GPT-6 Luna" },
+		]);
+	});
 });

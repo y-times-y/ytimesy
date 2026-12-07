@@ -61,6 +61,7 @@ export type ChatsRequest =
 			readonly text: string;
 			readonly modelId: string;
 			readonly variant?: string;
+			readonly speed?: "fast";
 			readonly clientTurnId: string;
 			readonly messageId?: string;
 			/** The first message of a new chat here (phase 3): its project and folder path. */
@@ -221,6 +222,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const modelId = id(raw.modelId, 600);
 			const variant =
 				typeof raw.variant === "string" ? raw.variant.slice(0, 64) : undefined;
+			const speed = raw.speed === "fast" ? ("fast" as const) : undefined;
 			if (!text.trim() || text.length > 200_000 || !modelId) return null;
 			let newChat: { projectId: string; folder: string } | undefined;
 			if (raw.newChat !== undefined) {
@@ -262,6 +264,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				text,
 				modelId,
 				...(variant ? { variant } : {}),
+				...(speed ? { speed } : {}),
 				clientTurnId,
 				...(messageId ? { messageId } : {}),
 				...(newChat ? { newChat } : {}),

@@ -194,6 +194,8 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	modelId: string;
 	messageId: string;
 	variant?: string | undefined;
+	/** Fast mode, for a send that starts on this computer. */
+	speed?: "fast" | undefined;
 	attachments?: readonly IncomingAttachment[] | undefined;
 	serverOnly?: string | undefined;
 	/**

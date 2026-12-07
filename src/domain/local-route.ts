@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { API_MODEL_LIST, OFFERED_API_MODELS } from "./api-model-list";
 import { chatBranchCandidate } from "./chat-branch";
+import type { ListedSpeed } from "./listed-model";
 import {
 	availableConnectionModels,
 	MODEL_PROVIDERS,
@@ -85,6 +86,8 @@ export function isLocalSignInProvider(provider: LocalProvider) {
 export type LocalPlanModel = {
 	readonly id: string;
 	readonly label: string;
+	/** The plan offers Fast mode on this model. */
+	readonly fast?: boolean;
 };
 const localOnly = (provider: LocalProvider) =>
 	(
@@ -338,8 +341,10 @@ export function modelAfterMoveToCloud<Model extends { readonly id: string }>(
 /** What the composer's picker lists for one provider on this computer. */
 export type LocalModelOption = Omit<
 	ReturnType<typeof availableConnectionModels>[number],
-	"id"
+	"id" | "speeds"
 > & {
+	/** Faster speeds the plan offers on this model (Fast on the ChatGPT plan). */
+	readonly speeds?: readonly ListedSpeed[];
 	/** `local/<provider>/<model>`: what the send carries. */
 	readonly id: string;
 	readonly provider: LocalProvider;
@@ -365,8 +370,12 @@ export function localModelOptions(
 			);
 			// "Claude Opus 5.5", not "... · Your Claude Code login": the
 			// picker's heading and the chat's strip already say where it runs.
+			const fast =
+				planModels[provider]?.find((model) => model.id === modelId)?.fast ===
+				true;
 			return {
 				...route,
+				...(fast ? { speeds: [{ id: "fast" as const }] } : {}),
 				id: localRouteId(provider, modelId),
 				provider,
 				label: route.label.split(" · ")[0] ?? route.label,

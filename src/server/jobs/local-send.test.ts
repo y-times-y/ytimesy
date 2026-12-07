@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { settledTurnItems } from "../../domain/turn-end";
 import { localRouteId } from "../../domain/local-route";
-import { createPortCache, localSendDeclined } from "./local-send";
+import { settledTurnItems } from "../../domain/turn-end";
+import {
+	createPortCache,
+	localSendDeclined,
+	localTurnSettings,
+} from "./local-send";
 
 describe("the reads a local send does not wait for", () => {
 	it("serves a read that does not change until its time is up, per chat", () => {
@@ -94,5 +98,19 @@ describe("the computer's own end time", () => {
 		expect(stamp(computer)).toBe(5000);
 		// The server's own clock, later: the computer's value stays.
 		expect(stamp(settledTurnItems(computer, 9000))).toBe(5000);
+	});
+});
+
+describe("the settings a local turn carries", () => {
+	it("holds the effort and the speed the composer chose", () => {
+		expect(localTurnSettings({})).toEqual({});
+		expect(localTurnSettings({ variant: "high" })).toEqual({
+			reasoning: "high",
+		});
+		expect(localTurnSettings({ variant: "high", speed: "fast" })).toEqual({
+			reasoning: "high",
+			speed: "fast",
+		});
+		expect(localTurnSettings({ speed: "fast" })).toEqual({ speed: "fast" });
 	});
 });

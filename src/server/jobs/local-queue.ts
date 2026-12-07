@@ -21,7 +21,11 @@ import {
 
 export type LocalQueueOutcome =
 	| LocalSendResult
-	| { readonly started: false; readonly queued: true; readonly position: number };
+	| {
+			readonly started: false;
+			readonly queued: true;
+			readonly position: number;
+	  };
 
 export type LocalQueueDeps = {
 	readonly store: OutgoingStore;
@@ -62,6 +66,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			clientTurnId: entry.clientTurnId,
 			messageId: entry.messageId,
 			...(entry.variant ? { variant: entry.variant } : {}),
+			...(entry.speed ? { speed: entry.speed } : {}),
 			...(files.length ? { attachments: files } : {}),
 		};
 	}
@@ -84,6 +89,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			text: request.text,
 			modelId: request.modelId,
 			...(request.variant ? { variant: request.variant } : {}),
+			...(request.speed ? { speed: request.speed } : {}),
 			...(attachments.length ? { attachments } : {}),
 			queuedAt: now(),
 		});

@@ -140,3 +140,23 @@ describe("a text search", () => {
 		});
 	});
 });
+
+describe("a send's speed", () => {
+	const send = (extra: object) => ({
+		op: "send",
+		chatId: CHAT,
+		text: "look",
+		modelId: "local/codex/x",
+		clientTurnId: TURN,
+		messageId: MESSAGE,
+		...extra,
+	});
+	it("is kept when it is fast and dropped for anything else", () => {
+		expect(parseChatsRequest(send({ speed: "fast" }))).toMatchObject({
+			speed: "fast",
+		});
+		for (const speed of ["ultrafast", "standard", 1, null, ""])
+			expect(parseChatsRequest(send({ speed }))).not.toHaveProperty("speed");
+		expect(parseChatsRequest(send({}))).not.toHaveProperty("speed");
+	});
+});
