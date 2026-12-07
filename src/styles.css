@@ -816,8 +816,9 @@ button:enabled:active {
 	color: var(--list-text-muted);
 	font-size: 11px;
 	line-height: 1.3;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
 }
 .sidebar-search-note {
 	padding-top: 2px;

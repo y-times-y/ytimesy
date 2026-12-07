@@ -114,7 +114,7 @@ describe("left sidebar: Threads search", () => {
 			expect(html).toContain('aria-label="Search chats"');
 			expect(html).toContain('aria-expanded="false"');
 			expect(html).not.toContain("sidebar-search-input");
-			expect(html).not.toContain('role="search"');
+			expect(html).not.toContain("<search");
 			expect(html).not.toContain("data-searching");
 			expect(html).toContain("Newest chat");
 		}

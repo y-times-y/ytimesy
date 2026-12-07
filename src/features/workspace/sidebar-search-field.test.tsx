@@ -24,7 +24,7 @@ function render(status = "") {
 describe("SidebarSearchField", () => {
 	it("is a labelled search landmark with a plain text input and a short placeholder", () => {
 		const html = render();
-		expect(html).toContain('role="search"');
+		expect(html).toContain("<search ");
 		expect(html).toContain('aria-label="Search chats"');
 		expect(html).toContain('placeholder="Search chats"');
 		expect(html).toContain('type="text"');

@@ -106,7 +106,7 @@ export function SidebarSearchField({
 	}
 
 	return (
-		<div className="sidebar-search" role="search" aria-label="Search chats">
+		<search className="sidebar-search" aria-label="Search chats">
 			<Search
 				className="sidebar-search-icon"
 				size={14}
@@ -147,6 +147,6 @@ export function SidebarSearchField({
 			<span className="sr-only" role="status" aria-live="polite">
 				{status}
 			</span>
-		</div>
+		</search>
 	);
 }

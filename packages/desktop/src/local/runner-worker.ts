@@ -34,9 +34,9 @@ import {
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
-import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
+import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
 

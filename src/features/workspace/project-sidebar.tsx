@@ -106,8 +106,8 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { requestJson } from "../projects/api";
-import type { BodyAnswer } from "./sidebar-search-lazy";
 import { SidebarSearchField } from "./sidebar-search-field";
+import type { BodyAnswer } from "./sidebar-search-lazy";
 import { SidebarViewMenu } from "./sidebar-view-menu";
 import { ThreadHoverCard } from "./thread-hover-card";
 import { ThreadMark } from "./thread-mark";
@@ -365,7 +365,11 @@ export function ProjectSidebar({
 		};
 	}, [searchOpen, searchApi]);
 	useEffect(() => {
-		if (searchOpen) searchInput.current?.focus();
+		if (!searchOpen) return;
+		searchInput.current?.focus();
+		// Something else (the composer's autofocus) may take focus in the same turn.
+		const frame = requestAnimationFrame(() => searchInput.current?.focus());
+		return () => cancelAnimationFrame(frame);
 	}, [searchOpen]);
 	useEffect(() => {
 		function focusSearch() {
