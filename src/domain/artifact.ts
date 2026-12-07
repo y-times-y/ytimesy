@@ -245,11 +245,11 @@ export const artifactKind = (artifact: Artifact): string =>
 
 /** The one rule that keeps artifacts and canvases apart; every route's guidance carries it. */
 export const ARTIFACT_VS_CANVAS =
-	"Use an inline artifact (a fenced artifact block) for tables, charts, timelines, checklists and small visuals that belong in the message; use a canvas only for a standalone document or page (a report, a mockup, a long design) that the user will open in the canvas panel. Never put a table or chart into a canvas just to show it, and never call an artifact a canvas.";
+	"Use an inline artifact (a fenced artifact block) for a quick comparison, a few numbers, a summary table, one chart, a small timeline or checklist, all of which belong in the message; use a canvas for a standalone document or page that the user opens in the canvas panel (a mockup, UI prototype, dashboard page, diagram, interactive explorer, long report). Never put a single table or chart into a canvas just to show it, and never call an artifact a canvas.";
 
 /** The few lines of system guidance every runner gets. */
 export function artifactInstructions(): string {
-	return `Artifacts: ${ARTIFACT_VS_CANVAS} An artifact is a fenced block whose language is artifact and whose body is one JSON object: the \`\`\`artifact tag alone on its line, the JSON on the next lines, the closing \`\`\` on its own line (never all on one line). Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "draw how a request flows" is one "html" artifact with a small inline SVG diagram. Example block:
+	return `Artifacts: ${ARTIFACT_VS_CANVAS} An artifact is a fenced block whose language is artifact and whose body is one JSON object: the \`\`\`artifact tag alone on its line, the JSON on the next lines, the closing \`\`\` on its own line (never all on one line). Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "sketch a three-box diagram" is one "html" artifact with a small inline SVG diagram (a flow with many steps or systems is a canvas). Example block:
 \`\`\`artifact
 {"type":"dashboard","title":"Launch, first 5 hours","stats":[{"label":"Views","value":2436},{"label":"Visitors","value":70}],"tabs":[{"name":"Traffic","type":"bar","x":["0h","1h","2h"],"series":[{"name":"Views","y":[210,640,590]}]},{"name":"Pages","type":"table","columns":["Page","Visitors"],"rows":[["/",41],["/docs",17]]}]}
 \`\`\`

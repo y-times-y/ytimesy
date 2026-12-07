@@ -148,19 +148,30 @@ export type LocalBrowserMcp = {
 };
 
 export async function startLocalBrowserMcp(input: {
-	browser: LocalBrowserPort;
+	/** The built-in browser; absent when this turn only offers `extraTools`. */
+	browser?: LocalBrowserPort;
+	/** More tools for the CLI on the same server (the canvas). */
+	extraTools?: ToolSet;
+	/** Hears each call that ran, to show it in the chat. */
+	onCall?: (call: LoopbackToolCall) => void;
 	signal?: AbortSignal;
 	/** Where the config file goes (default: the OS temp folder). */
 	directory?: string;
 }): Promise<LocalBrowserMcp> {
 	return startLoopbackMcp({
-		tools: localBrowserTools({
-			browser: input.browser,
-			readOnly: false,
-			signal: input.signal ?? new AbortController().signal,
-			once: (_id, run) => run(),
-		}),
+		tools: {
+			...(input.browser
+				? localBrowserTools({
+						browser: input.browser,
+						readOnly: false,
+						signal: input.signal ?? new AbortController().signal,
+						once: (_id, run) => run(),
+					})
+				: {}),
+			...input.extraTools,
+		},
 		filePrefix: "ytimesy-browser-mcp",
+		...(input.onCall ? { onCall: input.onCall } : {}),
 		...(input.directory ? { directory: input.directory } : {}),
 	});
 }

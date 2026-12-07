@@ -1002,3 +1002,15 @@ Behind `YTIMESY_LOCAL_FIRST`. A browser or phone can read a chat that lives on a
   accepts the chat's own names or a followed branch that is not a default
   (`movableChatBranch`). Adopting a cloud chat keeps the cloud's branch name
   on the computer.
+
+## Visuals in a local chat (canvas and inline artifacts)
+
+A chat on this computer shows visuals the same way a cloud chat does: the `canvas` tool (src/server/services/canvas-tool.ts) puts a card in the thread, Open shows it in the right panel (same sandbox and offline CSP, `src/domain/canvas.ts`), and showing the same title again is the next revision.
+
+- **Where it lives.** The canvas is an item of the chat in this computer's encrypted store (the same item table as every other item; `content_home=device` chats put nothing of it on the server: the edge answers the `canvasRevision` port with nothing). A page read leaves the html out (`page-item-diet.ts`), the card reads it whole by id when it scrolls into view, a reload keeps it, and Move to cloud uploads it with the rest of the history.
+- **Revisions.** The server holds no canvas of a device chat, so the next revision is counted from the local store (`savedLocalCanvasRevision` in `device-turn-ports.ts`). Before this every turn restarted a title at revision 1.
+- **Routes.** The harness route (Codex plan, API keys) already offered `canvas` to a root chat on a computer. Claude Code on a computer now gets it as an MCP tool on the same per-turn loopback server as the built-in browser (`device-claude-code.ts`, `local-browser-mcp.ts`); the call becomes the canvas item through the server's `onCall`, as Y²'s tools do.
+- **Kit.** Every canvas document starts with a style kit (`src/domain/canvas-kit.ts`): the app's tokens as `--yt-*` variables set before the first paint, `.yt-*` classes (card, grid, stat, table, chip, button), and an offline chart helper (`data-yt-chart` or `yt.chart`, bar, line, donut). The app sends its theme to each frame on load and on a change (`canvas-theme.ts`, a `ytimesy-canvas:theme` message from the parent only). `<html data-yt-kit="off">` is the escape hatch. The offline CSP is unchanged.
+- **Self-check.** The tool runs a static check (`canvas-check.ts`: size cap, a script that does not parse, remote or relative loads, network calls, open markup, bad chart JSON) and returns the problems to the agent so it can fix and show again. A hidden render in the app frame was not built: the tool runs where no frame exists (the harness on a computer or a box), so a render would be a round trip into the window on every call.
+- **Layout.** The card's thumbnail is a fixed 112 x 70 box (icon, frame or nothing), and an inline html artifact reserves its height: nothing moves when a frame mounts.
+- **Which surface.** One short "Showing visuals" paragraph in the canvas instructions (only when the tool exists): inline artifact for a quick comparison, a few numbers, a summary table or one chart; canvas for a mockup, dashboard, diagram or flow, interactive explorer; text for the rest.
