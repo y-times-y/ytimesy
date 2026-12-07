@@ -18,7 +18,7 @@ import {
 	type LocalPlanModel,
 	type LocalProvider,
 } from "../../../../src/domain/local-route.ts";
-import { sameFolder } from "./folder-key.ts";
+import { folderKey, sameFolder } from "./folder-key.ts";
 
 /**
  * The OS keychain, through Electron's async safeStorage (the sync forms are
@@ -57,6 +57,13 @@ type Saved = {
 	 * has no say.
 	 */
 	unguardedFolders?: string[];
+	/**
+	 * A chat's recorded folder (as the cloud or the import names it) that the
+	 * person replaced by choosing a verified folder here: recorded -> picked.
+	 * Only a folder in `folders` can be the target; the recorded string never
+	 * reaches the disk, only the picked folder does.
+	 */
+	folderAliases?: Record<string, string>;
 	/** A plan's own models (the ChatGPT plan's catalog); not secret. */
 	planModels?: Partial<Record<LocalProvider, LocalPlanModel[]>>;
 };
@@ -129,6 +136,16 @@ export class LocalChatsStore {
 					? {
 							unguardedFolders: value.unguardedFolders.filter(
 								(folder): folder is string => typeof folder === "string",
+							),
+						}
+					: {}),
+				...(value.folderAliases && typeof value.folderAliases === "object"
+					? {
+							folderAliases: Object.fromEntries(
+								Object.entries(value.folderAliases).filter(
+									(entry): entry is [string, string] =>
+										typeof entry[1] === "string",
+								),
 							),
 						}
 					: {}),
@@ -274,6 +291,12 @@ export class LocalChatsStore {
 		this.saved.unguardedFolders = this.saved.unguardedFolders?.filter(
 			(item) => item !== folder,
 		);
+		if (this.saved.folderAliases)
+			this.saved.folderAliases = Object.fromEntries(
+				Object.entries(this.saved.folderAliases).filter(
+					([, target]) => target !== folder,
+				),
+			);
 		this.write();
 	}
 
@@ -304,7 +327,38 @@ export class LocalChatsStore {
 
 	/** Whether a chat's folder (from the cloud) is one picked on this computer. */
 	allows(folder: string) {
-		return this.saved.folders.some((item) => sameFolder(item, folder));
+		return this.allowedFolder(folder) !== null;
+	}
+
+	/**
+	 * The picked folder a chat's folder stands for, as stored (the work is
+	 * then done on that, never on the string the page sent): the same folder
+	 * under another spelling, or the folder the person chose in place of a
+	 * recorded one that was gone or elsewhere. Null when it is neither.
+	 */
+	allowedFolder(folder: string) {
+		const direct = this.saved.folders.find((item) => sameFolder(item, folder));
+		if (direct) return direct;
+		const key = folderKey(folder);
+		for (const [recorded, target] of Object.entries(
+			this.saved.folderAliases ?? {},
+		))
+			if (folderKey(recorded) === key && this.saved.folders.includes(target))
+				return target;
+		return null;
+	}
+
+	/** The person chose `picked` for the chat whose recorded folder is `recorded`. */
+	addFolderAlias(recorded: string, picked: string) {
+		const target = this.saved.folders.find((item) => sameFolder(item, picked));
+		if (!target)
+			throw new Error("That folder was not picked on this computer.");
+		this.saved.folderAliases = {
+			...(this.saved.folderAliases ?? {}),
+			[path.resolve(recorded)]: target,
+		};
+		this.write();
+		return target;
 	}
 
 	state(runner: {

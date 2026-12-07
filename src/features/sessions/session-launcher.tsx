@@ -61,6 +61,7 @@ import {
 import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { desktopErrorMessage } from "#/domain/desktop-errors";
 import { folderForProject, readFolderProjects } from "#/domain/folder-project";
 import { activeGoal } from "#/domain/goal-notice";
 import {
@@ -1043,8 +1044,7 @@ export function SessionLauncher({
 			.pushApproved(claimed.push)
 			.catch((error: unknown) => ({
 				answer: "failed" as const,
-				detail:
-					error instanceof Error ? error.message : "the push could not run",
+				detail: desktopErrorMessage(error, "the push could not run"),
 			}));
 		return settleLocalPush({ data: { sessionId, itemId, ...outcome } });
 	}

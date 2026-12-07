@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import {
+	confirmChatFolder,
 	confirmCliUpdate,
 	confirmHandoff,
 	confirmMove,
@@ -32,6 +33,28 @@ it("asks before pushing, names the commit, repository and branch, and defaults t
 	expect(text).toContain("acme/app");
 	expect(text).toContain("fix-1");
 	expect(text).toContain("aaaaaaa");
+});
+
+it("shows the chosen folder's path and defaults to Cancel when asking about a chat's folder", async () => {
+	const show = answer(1);
+	expect(
+		await confirmChatFolder({
+			show,
+			autoAccept: false,
+			folder: "/Users/a/code/app",
+		}),
+	).toBe(true);
+	const options = show.mock.calls[0]?.[0];
+	expect(options?.detail).toContain("/Users/a/code/app");
+	expect(options?.buttons).toEqual(["Cancel", "Use this folder"]);
+	expect(options?.defaultId).toBe(0);
+	expect(
+		await confirmChatFolder({
+			show: answer(0),
+			autoAccept: false,
+			folder: "/x",
+		}),
+	).toBe(false);
 });
 
 it("does nothing when the person cancels or closes the dialog", async () => {

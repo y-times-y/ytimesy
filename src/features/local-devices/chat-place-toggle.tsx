@@ -18,8 +18,15 @@ export function ChatPlaceToggle({
 	error,
 	computerName,
 	folderLabel,
+	errorAction,
 	onSelect,
 }: {
+	/** What fixes the error, shown as a button after it (choose the folder again). */
+	readonly errorAction?: {
+		readonly label: string;
+		readonly busy: boolean;
+		readonly run: () => void;
+	};
 	readonly view: Extract<ChatPlaceView, { show: true }>;
 	/** The option being switched to; null when nothing is moving. */
 	readonly pending: Option | null;
@@ -148,6 +155,17 @@ export function ChatPlaceToggle({
 				<span role="alert" className="session-attachment-error">
 					{error}
 				</span>
+			) : null}
+			{error && errorAction ? (
+				<button
+					type="button"
+					className="session-inline-action"
+					data-kind="chat-place-error-action"
+					disabled={errorAction.busy}
+					onClick={errorAction.run}
+				>
+					{errorAction.label}
+				</button>
 			) : null}
 		</div>
 	);

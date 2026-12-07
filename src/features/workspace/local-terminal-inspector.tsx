@@ -1,6 +1,7 @@
 import { useHydrated } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { desktopErrorMessage } from "#/domain/desktop-errors";
 import {
 	LOCAL_TERMINAL_MESSAGES,
 	localTerminalState,
@@ -127,14 +128,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 				term.focus();
 			} catch (failure) {
 				if (closed) return;
-				setError(
-					failure instanceof Error && failure.message
-						? failure.message.replace(
-								/^Error invoking remote method '[^']*': (Error: )?/,
-								"",
-							)
-						: "The terminal failed to start.",
-				);
+				setError(desktopErrorMessage(failure, "The terminal failed to start."));
 				setConnected(false);
 			}
 			if (closed) dispose();

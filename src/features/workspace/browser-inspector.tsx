@@ -4,6 +4,7 @@ import {
 	type BrowserPanelEvent,
 	desktopBridge,
 } from "#/domain/desktop-bridge";
+import { desktopErrorMessage } from "#/domain/desktop-errors";
 import {
 	ArrowLeft,
 	ArrowRight,
@@ -350,12 +351,7 @@ export function BrowserInspector({
 				setError(null);
 				void bridge.navigate(chatId, address).catch((failure: unknown) => {
 					setError(
-						failure instanceof Error
-							? failure.message.replace(
-									/^Error invoking remote method '[^']*': (Error: )?/,
-									"",
-								)
-							: "Could not open that address.",
+						desktopErrorMessage(failure, "Could not open that address."),
 					);
 				});
 			}}

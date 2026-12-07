@@ -1,22 +1,28 @@
 import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useState } from "react";
 import { toast } from "sonner";
 import {
-	type ChatPlaceView,
 	type ChatPlacementRead,
+	type ChatPlaceView,
 	chatPlaceToggleView,
 	importedChatPlacement,
 	type PlaceTarget,
 } from "#/domain/chat-place-toggle";
 import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
+import { desktopErrorView } from "#/domain/desktop-errors";
 import type { ListedComputer } from "#/domain/local-capabilities";
 import { localChatBranch } from "#/domain/local-route";
 import {
 	readLocalChatEntries,
 	resolveLocalFolder,
 } from "../sessions/session-source";
+import {
+	chooseChatFolderAgain,
+	ensureChatFolder,
+} from "./chat-folder-recovery";
 import { ChatPlaceToggle } from "./chat-place-toggle";
 import {
 	chatPlacementFn,
@@ -146,6 +152,7 @@ export function ChatPlace({
 				const bridge = desktopBridge()?.local;
 				if (!bridge || !placement.folder)
 					throw new Error("Open this chat on the computer it runs on.");
+				await ensureChatFolder(bridge, placement.folder, sessionId);
 				const { branch } = await bridge.pushChatBranch({
 					folder: placement.folder,
 					sessionId,
@@ -160,12 +167,14 @@ export function ChatPlace({
 			const bridge = desktopBridge()?.local;
 			const adopt =
 				option.here && cloudBranch ? bridge?.adoptCloudBranch : undefined;
-			if (adopt && cloudBranch)
+			if (adopt && cloudBranch && bridge) {
+				await ensureChatFolder(bridge, option.folder, sessionId);
 				await adopt.call(bridge, {
 					folder: option.folder,
 					sessionId,
 					branch: cloudBranch,
 				});
+			}
 			await toComputer({
 				data: {
 					sessionId,
@@ -198,6 +207,27 @@ export function ChatPlace({
 			});
 		},
 	});
+	const [refusal, setRefusal] = useState<string | null>(null);
+	const [choosing, setChoosing] = useState(false);
+	const failure = moving.error ? desktopErrorView(moving.error) : null;
+	// Choose the chat's folder again, then run the same move again by itself.
+	async function chooseFolder() {
+		const folder =
+			moving.variables && moving.variables !== "cloud"
+				? moving.variables.folder
+				: placement.place === "device"
+					? placement.folder
+					: null;
+		const local = desktopBridge()?.local;
+		const again = moving.variables;
+		if (!local || !folder || !again) return;
+		setChoosing(true);
+		setRefusal(null);
+		const result = await chooseChatFolderAgain(local, { folder, repository });
+		setChoosing(false);
+		if (result.done) moving.mutate(again);
+		else setRefusal(result.message);
+	}
 	if (!view.show) return null;
 	const computerName =
 		view.active === "device" && chatDeviceId && chatDeviceId !== local?.deviceId
@@ -213,12 +243,24 @@ export function ChatPlace({
 						: "device"
 					: null
 			}
-			error={moving.error?.message ?? null}
+			error={refusal ?? failure?.message ?? null}
+			{...(failure?.action === "choose-folder"
+				? {
+						errorAction: {
+							label: "Choose folder",
+							busy: choosing || moving.isPending,
+							run: () => void chooseFolder(),
+						},
+					}
+				: {})}
 			{...(computerName ? { computerName } : {})}
 			{...(placement.place === "device" && placement.folder
 				? { folderLabel: folderName(placement.folder) }
 				: {})}
-			onSelect={(option) => moving.mutate(option)}
+			onSelect={(option) => {
+				setRefusal(null);
+				moving.mutate(option);
+			}}
 		/>
 	);
 }

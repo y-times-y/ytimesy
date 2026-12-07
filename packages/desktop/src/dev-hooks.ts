@@ -28,6 +28,25 @@ export function devAddFolder(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * The folder a driven run "picks" in the choose-this-chat's-folder dialog: the
+ * first line of this file, read at each pick (so a run can pick a different
+ * folder each time), no dialog. A missing or empty file answers "canceled".
+ * Never in an installed build.
+ */
+export function devPickChatFolder(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const file = input.env.YTIMESY_DEV_PICK_FOLDER_FILE || undefined;
+	if (!file) return undefined;
+	return (): string | undefined => {
+		try {
+			return fs.readFileSync(file, "utf8").split("\n")[0]?.trim() || undefined;
+		} catch {
+			return undefined;
+		}
+	};
+}
+
+/**
  * Chromium's mock keychain: a development run never asks macOS for the
  * Keychain (each rebuilt or reinstalled dev Electron is a new binary, and
  * "Always Allow" belongs to one binary). Keys are then not protected by the

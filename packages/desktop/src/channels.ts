@@ -17,6 +17,8 @@ export const CHANNELS = {
 	localSetKey: "ytimesy:local-set-key",
 	localAddFolder: "ytimesy:local-add-folder",
 	localAllowChatFolder: "ytimesy:local-allow-chat-folder",
+	localChooseChatFolder: "ytimesy:local-choose-chat-folder",
+	localChatFolderStatus: "ytimesy:local-chat-folder-status",
 	localRemoveFolder: "ytimesy:local-remove-folder",
 	localWake: "ytimesy:local-wake",
 	/** This computer's turn items, main to the app's own window (never the built-in browser). */

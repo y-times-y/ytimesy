@@ -47,6 +47,7 @@ import {
 	folderRepository,
 	pushApprovedLocally,
 	pushChatBranch,
+	git as runGit,
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
@@ -57,6 +58,7 @@ import {
 } from "../browser/link.ts";
 import { CHANNELS } from "../channels.ts";
 import {
+	confirmChatFolder,
 	confirmCliUpdate,
 	confirmMove,
 	confirmPair,
@@ -67,6 +69,7 @@ import {
 	devAutoConfirm,
 	devAutoRecoveryFile,
 	devCliRegistry,
+	devPickChatFolder,
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
@@ -87,7 +90,9 @@ import {
 } from "./agent-sessions-run.ts";
 import { allowChatFolder } from "./allow-chat-folder.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
+import { checkChatFolder } from "./chat-folder.ts";
 import { createChatsCall } from "./chats-bridge.ts";
+import { chatFolderStatus, chooseChatFolder } from "./choose-chat-folder.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
@@ -1178,6 +1183,75 @@ export async function startLocalChats(input: {
 		if (result.ok) updateRunner();
 		return result;
 	});
+	// A chat's recorded folder is not one this computer picked: whether it is
+	// usable, not picked, or gone. The page only learns a word; no path comes back.
+	handle(CHANNELS.localChatFolderStatus, (_event, value) => {
+		if (typeof value !== "string" || !value) throw new Error("Invalid folder.");
+		return chatFolderStatus(
+			value,
+			(folder) => store.allowedFolder(folder),
+			(folder) => fs.existsSync(folder),
+		);
+	});
+	// Choose that folder again with the native dialog. The person's pick is
+	// allowed only after it is shown to be the chat's project (see
+	// choose-chat-folder.ts); a path the page names is never allowed.
+	handle(CHANNELS.localChooseChatFolder, async (event, value) => {
+		const { folder, repository } = (value ?? {}) as {
+			folder?: unknown;
+			repository?: unknown;
+		};
+		if (typeof folder !== "string" || !folder)
+			throw new Error("Invalid folder.");
+		const window = BrowserWindow.fromWebContents(event.sender);
+		const devPick = devPickChatFolder({
+			packaged: app.isPackaged,
+			env: process.env,
+		});
+		const roots = async (directory: string) =>
+			(
+				await runGit(
+					directory,
+					["rev-list", "--max-parents=0", "HEAD"],
+					env,
+				).catch(() => "")
+			)
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean);
+		const result = await chooseChatFolder({
+			recordedFolder: folder,
+			repository:
+				typeof repository === "string" && /^[^/\s]+\/[^/\s]+$/.test(repository)
+					? repository.toLowerCase()
+					: null,
+			pick: async (startAt) => {
+				if (devPick) return devPick();
+				const options = {
+					title: "Choose this chat's project folder",
+					properties: ["openDirectory" as const],
+					...(startAt ? { defaultPath: startAt } : {}),
+				};
+				const picked = await (window
+					? dialog.showOpenDialog(window, options)
+					: dialog.showOpenDialog(options));
+				return picked.canceled ? undefined : picked.filePaths[0];
+			},
+			check: (picked) => checkChatFolder(picked),
+			repositoryOf: (directory) =>
+				folderRepository(directory, env).catch(() => null),
+			rootCommits: roots,
+			exists: (directory) => fs.existsSync(directory),
+			confirm: (picked) =>
+				confirmChatFolder({ ...confirmWith(event), folder: picked }),
+			addFolder: (picked) => store.addFolder(picked),
+			addAlias: (recorded, picked) => {
+				store.addFolderAlias(recorded, picked);
+			},
+		});
+		if (result.status === "allowed") updateRunner();
+		return result;
+	});
 	handle(CHANNELS.localRemoveFolder, (_event, value) => {
 		if (typeof value !== "string") throw new Error("Invalid folder.");
 		store.removeFolder(value);
@@ -1192,9 +1266,9 @@ export async function startLocalChats(input: {
 		};
 		if (typeof folder !== "string" || typeof guard !== "boolean")
 			throw new Error("Invalid folder.");
-		if (!store.allows(folder))
-			throw new Error("This computer did not pick that folder.");
-		store.setDefaultPushGuard(folder, guard);
+		const allowed = store.allowedFolder(folder);
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		store.setDefaultPushGuard(allowed, guard);
 		updateRunner();
 		return state();
 	});
@@ -1218,11 +1292,11 @@ export async function startLocalChats(input: {
 			!sha.test(request.newId)
 		)
 			throw new Error("Invalid push.");
-		if (!store.allows(text("folder")))
-			throw new Error("This computer did not pick that folder.");
+		const allowed = store.allowedFolder(text("folder"));
+		if (!allowed) throw new Error("This computer did not pick that folder.");
 		if (!(await confirmPush({ ...confirmWith(event), request })))
 			throw new Error("The push was cancelled.");
-		return pushApprovedLocally(text("folder"), request);
+		return pushApprovedLocally(allowed, request);
 	});
 	handle(CHANNELS.localPushBranch, async (_event, value) => {
 		const { folder, sessionId } = (value ?? {}) as {
@@ -1235,9 +1309,9 @@ export async function startLocalChats(input: {
 			!/^[0-9a-f-]{36}$/i.test(sessionId)
 		)
 			throw new Error("Invalid chat.");
-		if (!store.allows(folder))
-			throw new Error("This computer did not pick that folder.");
-		return { branch: await pushChatBranch(folder, sessionId) };
+		const allowed = store.allowedFolder(folder);
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		return { branch: await pushChatBranch(allowed, sessionId) };
 	});
 	handle(CHANNELS.localAdoptBranch, async (_event, value) => {
 		const { folder, sessionId, branch } = (value ?? {}) as {
@@ -1254,11 +1328,11 @@ export async function startLocalChats(input: {
 			!/^[0-9a-f-]{36}$/i.test(sessionId)
 		)
 			throw new Error("Invalid chat.");
-		if (!store.allows(folder))
-			throw new Error("This computer did not pick that folder.");
-		const repository = await folderRepository(folder, env);
+		const allowed = store.allowedFolder(folder);
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		const repository = await folderRepository(allowed, env);
 		const worktree = await adoptCloudBranch(
-			folder,
+			allowed,
 			sessionId,
 			branch,
 			repository ? { repository } : {},
@@ -1271,8 +1345,10 @@ export async function startLocalChats(input: {
 			folder?: unknown;
 			sessionId?: unknown;
 		};
-		const directory = await chatWorktreeToReveal(folder, sessionId, (picked) =>
-			store.allows(picked),
+		const directory = await chatWorktreeToReveal(
+			(typeof folder === "string" && store.allowedFolder(folder)) || folder,
+			sessionId,
+			(picked) => store.allows(picked),
 		);
 		shell.showItemInFolder(directory);
 	});
@@ -1281,6 +1357,7 @@ export async function startLocalChats(input: {
 		ipc: ipcMain,
 		fromApp: input.fromApp,
 		allows: (picked) => store.allows(picked),
+		allowedFolder: (picked) => store.allowedFolder(picked),
 	});
 	// The command line tools (Claude Code, Codex, Grok): found, their versions
 	// read, updated with one click after a native question. Nothing about them
