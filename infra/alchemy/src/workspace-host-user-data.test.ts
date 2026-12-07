@@ -85,13 +85,18 @@ test("a docker host still runs every command the script had before the Firecrack
 		.split("\n")
 		.filter((line) => line !== "" && !line.startsWith("#"));
 	const after = real.template.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
-	// The lines that changed on purpose (the package list; the docker group; the unit's Docker dependency).
+	// The lines that changed on purpose (the package list; the docker group; the unit's Docker dependency; the CloudWatch agent's CPU).
 	const changed = new Map([
 		["apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl docker.io iptables git", "apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl $DOCKER_PACKAGES iptables git"],
 		["usermod -aG docker workspace-host", '[ "$WORKSPACE_HOST_RUNTIME" != docker ] || usermod -aG docker workspace-host'],
 		// The unit's Docker dependency lines, now filled in only for a docker host (the sandboxed runs below prove the text).
 		["After=docker.service network-online.target", "After=${DOCKER_AFTER}network-online.target"],
 		["Requires=docker.service", "$DOCKER_REQUIRES"],
+		// The CloudWatch agent package is the one for the host's CPU (amd64 or arm64 for a Graviton host), from dpkg.
+		[
+			"curl -fsSL -o /tmp/cw.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb && dpkg -i /tmp/cw.deb || return 1",
+			"curl -fsSL -o /tmp/cw.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/$(dpkg --print-architecture)/latest/amazon-cloudwatch-agent.deb && dpkg -i /tmp/cw.deb || return 1",
+		],
 	]);
 	let cursor = 0;
 	for (const line of before) {

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Bootstrap of a one-off spike host that runs the soak (image/soak.mjs) and shuts itself down: cloud-init user data for
-# an Ubuntu 24.04 x86_64 BARE-METAL instance (for example m7i.metal-24xl; nested virtualization lost VMs under load)
-# with a SECOND, empty disk (300 GiB gp3 is plenty). The instance needs no role: everything arrives through four
+# an Ubuntu 24.04 BARE-METAL instance (x86_64 m7i.metal-24xl or c7i.metal-24xl, or arm64 m7g.metal; the architecture is
+# the machine's own, YTIMESY_FC_ARCH overrides for a dry run; nested virtualization lost VMs under load) with a SECOND,
+# empty disk (300 GiB gp3 is plenty). The instance needs no role: everything arrives through four
 # presigned URLs, so no IAM is created and no inbound port opens. Prepend the values to the script (user data is run as
 # root by cloud-init, no environment), for example:
 #
@@ -32,6 +33,14 @@ MAX_SECONDS=${SOAK_MAX_SECONDS:-7200}
 LINGER_SECONDS=${SOAK_LINGER_SECONDS:-300}
 SRC_DIR=/opt/src
 LOG=/var/log/fcsoak.log
+# The CPU architecture: the machine's own, or YTIMESY_FC_ARCH (a dry run on another machine). It picks the Node download here
+# and, through print-env.mjs, the Firecracker release and its checksum.
+case "${YTIMESY_FC_ARCH:-$(uname -m)}" in
+	x86_64 | amd64) FC_ARCH_NAME=x86_64; NODE_ARCH=x64 ;;
+	aarch64 | arm64) FC_ARCH_NAME=aarch64; NODE_ARCH=arm64 ;;
+	*) echo "unsupported architecture ${YTIMESY_FC_ARCH:-$(uname -m)}: x86_64 or aarch64" >&2; exit 1 ;;
+esac
+export YTIMESY_FC_ARCH=$FC_ARCH_NAME
 
 say() { echo "soak-userdata: $*"; }
 run() { if [ -n "$DRY" ]; then echo "+ $*"; else "$@"; fi; }
@@ -82,7 +91,7 @@ say "packages and node"
 export DEBIAN_FRONTEND=noninteractive
 quiet apt-get update -qq
 run apt-get install -y -qq curl ca-certificates xz-utils zstd xfsprogs iptables iproute2 e2fsprogs tar git
-run sh -c "curl -fsSL https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-x64.tar.xz | tar xJ -C /usr/local --strip-components=1"
+run sh -c "curl -fsSL https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-$NODE_ARCH.tar.xz | tar xJ -C /usr/local --strip-components=1"
 
 # 2. The sources, and the pins every host shares (image/spec.mjs through print-env.mjs).
 say "sources"
@@ -105,8 +114,8 @@ else
 	echo "$FC_SHA256  $WORK/fc.tgz" | sha256sum -c - > /dev/null || { say "the firecracker download does not match its pinned sha256"; exit 1; }
 fi
 run tar -xzf "$WORK/fc.tgz" -C "$WORK"
-run install -m 0755 "$WORK/release-$FC_VERSION-x86_64/firecracker-$FC_VERSION-x86_64" "$FC_BIN"
-run install -m 0755 "$WORK/release-$FC_VERSION-x86_64/jailer-$FC_VERSION-x86_64" "$JAILER_BIN"
+run install -m 0755 "$WORK/$FC_RELEASE_DIR/$FC_BIN_FILE" "$FC_BIN"
+run install -m 0755 "$WORK/$FC_RELEASE_DIR/$JAILER_BIN_FILE" "$JAILER_BIN"
 
 # 4. The data volume: the one extra, empty disk, as XFS with reflink (a fork copies a disk without copying data).
 say "data volume at $FC_ROOT"

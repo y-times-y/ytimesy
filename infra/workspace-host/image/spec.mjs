@@ -20,6 +20,68 @@ export const ARTIFACTS = {
 	manifestKey: "workspace-host-fc/latest.json",
 };
 
+/**
+ * The CPU architectures a host can have. x86_64 is every pin above, unchanged. aarch64 (Graviton bare metal, e.g.
+ * m7g.metal) has its own Firecracker release (same version) and the arm64 kernels Firecracker's CI publishes beside the
+ * x86_64 ones, and its own folder and manifest in the release bucket so a host never takes the other architecture's files.
+ */
+export const ARCHES = ["x86_64", "aarch64"];
+
+const ARCH_NAMES = { x86_64: "x86_64", amd64: "x86_64", x64: "x86_64", aarch64: "aarch64", arm64: "aarch64" };
+
+/** "x86_64" or "aarch64" from any of the names platforms use (uname, dpkg, Node). */
+export function normalizeArch(value) {
+	const name = String(value ?? "").trim().toLowerCase();
+	if (!name) throw new Error("No CPU architecture given (x86_64 or aarch64).");
+	const arch = ARCH_NAMES[name];
+	if (!arch) throw new Error(`Unsupported CPU architecture ${name}: use x86_64 or aarch64.`);
+	return arch;
+}
+
+/** This host's architecture: YTIMESY_FC_ARCH when set (tests, a build for another machine), else the one Node runs on. */
+export function detectArch(env = process.env, nodeArch = process.arch) {
+	return normalizeArch(env.YTIMESY_FC_ARCH?.trim() || nodeArch);
+}
+
+const FIRECRACKER_ARM = {
+	// sha256 of firecracker-v1.10.1-aarch64.tgz (the release's own .sha256.txt, fetched 2026-12-06).
+	tarballSha256: "9e3641071de140979afaac0c52fdc107baeba398bdb5709c12f77ee469207fcd",
+	kernelBase: "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.10/aarch64",
+};
+
+/** The Firecracker release, its tarball layout and the guest kernel for one architecture. */
+export function firecrackerFor(arch = "x86_64") {
+	const name = normalizeArch(arch);
+	const base = name === "x86_64" ? FIRECRACKER : { ...FIRECRACKER, ...FIRECRACKER_ARM };
+	return {
+		...base,
+		arch: name,
+		tarball: `firecracker-${base.version}-${name}.tgz`,
+		releaseDir: `release-${base.version}-${name}`,
+		firecrackerFile: `firecracker-${base.version}-${name}`,
+		jailerFile: `jailer-${base.version}-${name}`,
+	};
+}
+
+/** Where one architecture's guest artifacts live in the release bucket (x86_64: exactly ARTIFACTS). */
+export function artifactsFor(arch = "x86_64") {
+	if (normalizeArch(arch) === "x86_64") return ARTIFACTS;
+	return { ...ARTIFACTS, prefix: `${ARTIFACTS.prefix}aarch64/`, manifestKey: `${ARTIFACTS.prefix}latest-aarch64.json` };
+}
+
+/**
+ * The guest's kernel command line. Firecracker's own arm guide adds keep_bootcon to the x86 line (the early console stays
+ * until the 8250 serial takes over); the rest, ttyS0 included, is the same on both. reboot=k and panic=1 make a guest
+ * reset end the VM (the VMM treats the reset as a stop on both architectures).
+ */
+export function bootArgsFor(arch = "x86_64") {
+	const common = "console=ttyS0 quiet loglevel=3 reboot=k panic=1 pci=off";
+	return normalizeArch(arch) === "aarch64" ? `keep_bootcon ${common}` : common;
+}
+
+/** ELF e_machine of a program built for each architecture (the guest image's programs must match the host's). */
+export const ELF_MACHINE = { x86_64: 0x3e, aarch64: 0xb7 };
+
 /** Where a Firecracker host keeps its state: one XFS volume (reflink) so a disk copy for a fork costs no data. */
 export const HOST_PATHS = {
 	root: "/var/lib/ytimesy-fc",
@@ -66,6 +128,21 @@ export const KERNEL_REQUIRED = {
 	CONFIG_EPOLL: "node, nginx",
 	CONFIG_EVENTFD: "node",
 };
+
+/** What the arm64 guest kernel needs beyond KERNEL_REQUIRED: Firecracker on arm64 builds its machine from these. */
+const KERNEL_REQUIRED_ARM = {
+	CONFIG_ARM64: "the architecture itself (a build for another one would not boot)",
+	CONFIG_VIRTIO_MMIO: "Firecracker's disks, network and vsock are virtio devices on the memory-mapped bus (there is no PCI)",
+	CONFIG_SERIAL_OF_PLATFORM: "the 8250 serial port Firecracker describes in the device tree (the boot log and ttyS0)",
+	CONFIG_RTC_DRV_PL031: "the real-time clock Firecracker provides on arm64 (the guest's wall clock after a pause)",
+	CONFIG_ARM_GIC_V3: "the interrupt controller Firecracker gives the guest on Graviton hosts",
+	CONFIG_ARM_ARCH_TIMER: "the generic timer every arm64 guest keeps time with",
+};
+
+/** The kernel options a guest needs on one architecture, each with why (x86_64: exactly KERNEL_REQUIRED). */
+export function kernelRequiredFor(arch = "x86_64") {
+	return normalizeArch(arch) === "aarch64" ? { ...KERNEL_REQUIRED, ...KERNEL_REQUIRED_ARM } : KERNEL_REQUIRED;
+}
 
 /**
  * What the built guest filesystem must hold (paths relative to its root). infra/workspace-host/guestd/init.sh and

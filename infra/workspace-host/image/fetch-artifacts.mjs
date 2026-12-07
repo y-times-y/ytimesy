@@ -5,11 +5,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname } from "node:path";
 import { fetchPlan, objectUrl, parseManifest } from "./artifacts.mjs";
 import { downloadObject, instanceCredentials } from "./s3-get.mjs";
-import { ARTIFACTS, HOST_PATHS } from "./spec.mjs";
+import { ARTIFACTS, HOST_PATHS, artifactsFor, detectArch } from "./spec.mjs";
 
 const MARKER = `${HOST_PATHS.images}/version`;
 
 async function main() {
+	// This host's architecture (YTIMESY_FC_ARCH, else the CPU Node runs on) picks the manifest and the folder it names.
+	const arch = detectArch();
 	mkdirSync(HOST_PATHS.images, { recursive: true });
 	const credentials = await instanceCredentials();
 	const get = async (key, target, sha256) => {
@@ -17,8 +19,8 @@ async function main() {
 		return downloadObject({ ...where, region: ARTIFACTS.region, credentials, target, sha256 });
 	};
 	const manifestPath = `${HOST_PATHS.images}/latest.json`;
-	await get(ARTIFACTS.manifestKey, manifestPath);
-	const manifest = parseManifest(readFileSync(manifestPath, "utf8"));
+	await get(artifactsFor(arch).manifestKey, manifestPath);
+	const manifest = parseManifest(readFileSync(manifestPath, "utf8"), arch);
 	const installed = existsSync(MARKER) ? readFileSync(MARKER, "utf8").trim() : null;
 	for (const step of fetchPlan(manifest, installed)) {
 		const download = `${step.target}.download`;
@@ -34,7 +36,7 @@ async function main() {
 		console.log(`fetched ${step.name} (${step.key})`);
 	}
 	writeFileSync(MARKER, `${manifest.version}\n`);
-	console.log(`guest artifacts at ${manifest.version}`);
+	console.log(`guest artifacts at ${manifest.version} (${arch})`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -24,6 +24,7 @@ import { scopeKillCommand, scopedCommand } from "./firecracker-scope.mjs";
 import { cgroupMiB, createCounters, oomKillCount, percentile, pressureName, scopeEventsFile, shortHash, sliceFile } from "./firecracker-telemetry.mjs";
 import { relayChild, terminalChild } from "./firecracker-stream.mjs";
 import { GuestError, createGuestClient, firecrackerTransport } from "./guestd/client.mjs";
+import { bootArgsFor, detectArch, normalizeArch } from "./image/spec.mjs";
 import {
 	BASE_IMAGE_TAG,
 	CHECKOUT_SCRIPT,
@@ -96,7 +97,9 @@ export function createFirecrackerBackend(options = {}) {
 		readCgroup = (path) => readFileSync(path, "utf8"),
 		/** One structured log entry (telemetry: fc-vm-exit). */
 		log = (entry) => console.log(JSON.stringify(entry)),
-		kernelArgs = "console=ttyS0 quiet loglevel=3 reboot=k panic=1 pci=off",
+		/** The host's CPU architecture: x86_64 or aarch64 (Graviton bare metal); it picks the guest's boot arguments. */
+		arch = "x86_64",
+		kernelArgs = bootArgsFor(arch),
 		bootTimeoutMs = 30_000,
 		stopGraceMs = 20_000,
 		run = commandRunner(),
@@ -550,6 +553,8 @@ export function createFirecrackerBackend(options = {}) {
 	return {
 		kind: "firecracker",
 		runtime: "firecracker",
+		arch: normalizeArch(arch),
+		bootArgs: kernelArgs,
 		defaultImage: BASE_IMAGE_TAG,
 		diskFreeMiB: () => readHostDiskFreeMiB(statfs, dir),
 
@@ -957,9 +962,12 @@ export function createFirecrackerBackendFromEnv(env = process.env, overrides = {
 	const scopeSetting = (env.WORKSPACE_HOST_FC_SCOPE || "auto").trim();
 	if (!["auto", "on", "off"].includes(scopeSetting)) throw new Error(`WORKSPACE_HOST_FC_SCOPE must be auto, on or off (got "${scopeSetting}")`);
 	const { hasSystemd = () => existsSync("/run/systemd/system"), ...rest } = overrides;
+	// WORKSPACE_HOST_FC_ARCH (or YTIMESY_FC_ARCH) says x86_64 or aarch64; unset, it is the CPU Node runs on.
+	const arch = env.WORKSPACE_HOST_FC_ARCH?.trim() ? normalizeArch(env.WORKSPACE_HOST_FC_ARCH) : detectArch(env);
 	const ioEngine = (env.WORKSPACE_HOST_FC_IO_ENGINE || "Sync").trim();
 	if (!["Sync", "Async"].includes(ioEngine)) throw new Error(`WORKSPACE_HOST_FC_IO_ENGINE must be Sync or Async (got "${ioEngine}")`);
 	return createFirecrackerBackend({
+		arch,
 		hugePages,
 		ioEngine,
 		scope: scopeSetting === "on" || (scopeSetting === "auto" && hasSystemd()) ? {} : null,
