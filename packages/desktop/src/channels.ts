@@ -50,6 +50,13 @@ export const CHANNELS = {
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",
 	localRevealChat: "ytimesy:local-reveal-chat",
+	/** Memory of chats on this computer (the Memory page and Settings; app pages only). */
+	localMemoryRead: "ytimesy:local-memory-read",
+	localMemoryEdit: "ytimesy:local-memory-edit",
+	localMemoryHistory: "ytimesy:local-memory-history",
+	localMemoryUndo: "ytimesy:local-memory-undo",
+	localMemoryClear: "ytimesy:local-memory-clear",
+	localMemorySetEnabled: "ytimesy:local-memory-set-enabled",
 	localListChatFiles: "ytimesy:local-list-chat-files",
 	localReadChatFile: "ytimesy:local-read-chat-file",
 	localWriteChatFile: "ytimesy:local-write-chat-file",

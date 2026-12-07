@@ -118,6 +118,8 @@ export type DeviceRunnerOptions = {
 	/** Tests: the clock the claim's timestamp is read from. */
 	readonly now?: () => number;
 	readonly env?: NodeJS.ProcessEnv;
+	/** The app's memory folder (`<userData>/memory`): memory for chats on this computer lives there. */
+	readonly memoryDir?: string;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
@@ -257,6 +259,7 @@ export async function runDeviceTurn(
 		| "allowDefaultPush"
 		| "fetch"
 		| "env"
+		| "memoryDir"
 		| "machines"
 		| "browser"
 		| "confirmMove"
@@ -283,6 +286,7 @@ export async function runDeviceTurn(
 				: {}),
 			...(options.env ? { env: options.env } : {}),
 			...(options.browser ? { browser: options.browser } : {}),
+			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
@@ -320,6 +324,7 @@ export async function runDeviceTurn(
 			...(options.env ? { env: options.env } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
+			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 		});
 		// A computer's Y² reads its threads from this computer's store (phase 3).
 		if (options.local?.threads && ports.ySquaredToolDeps)

@@ -145,6 +145,17 @@ if (
 			ipcRenderer.invoke(CHANNELS.localAdoptBranch, input),
 		revealChat: (folder, sessionId) =>
 			ipcRenderer.invoke(CHANNELS.localRevealChat, { folder, sessionId }),
+		memory: {
+			read: () => ipcRenderer.invoke(CHANNELS.localMemoryRead),
+			edit: (edit) => ipcRenderer.invoke(CHANNELS.localMemoryEdit, edit),
+			history: (path) =>
+				ipcRenderer.invoke(CHANNELS.localMemoryHistory, { path }),
+			undo: (path, text) =>
+				ipcRenderer.invoke(CHANNELS.localMemoryUndo, { path, text }),
+			clear: () => ipcRenderer.invoke(CHANNELS.localMemoryClear, {}),
+			setEnabled: (enabled) =>
+				ipcRenderer.invoke(CHANNELS.localMemorySetEnabled, { enabled }),
+		},
 		listChatFiles: (folder, sessionId) =>
 			ipcRenderer.invoke(CHANNELS.localListChatFiles, { folder, sessionId }),
 		readChatFile: (folder, sessionId, relativePath) =>

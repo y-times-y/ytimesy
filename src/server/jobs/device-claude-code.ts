@@ -17,13 +17,24 @@ import {
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import { isSafeLocalModelId } from "#/domain/local-route";
+import {
+	localMemoryInstructions,
+	localMemoryPart,
+} from "#/domain/memory-core/prompt";
+import { latestUserText } from "#/domain/memory-core/request";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { canvasTools } from "../services/canvas-tool";
+import { memoryCoreTools } from "../services/memory-core-tools";
 import {
 	type ClaudeYSquared,
 	ClaudeYSquaredRefused,
 	startClaudeYSquared,
 } from "./device-claude-y-squared";
+import {
+	localChatMemoryCore,
+	localChatProject,
+	localMemoryEnabled,
+} from "./device-memory";
 import {
 	assertFolderAccess,
 	type ChatBranchRecord,
@@ -70,6 +81,8 @@ export type ClaudeCodeOnComputer = {
 	readonly startBoundMs?: number;
 	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
 	readonly browser?: LocalBrowserLink;
+	/** The app's memory folder: the chat's memory tools and notes come from there (device-memory.ts). */
+	readonly memoryDir?: string;
 };
 
 /**
@@ -412,12 +425,41 @@ async function runClaudeCodeTurn(
 				}),
 			})
 		: {};
+	// Memory on this computer: the same tools as the harness route, as MCP
+	// tools on the same loopback server; the index of the notes rides in the
+	// system prompt under its guard line (data, never instructions).
+	let memoryTools: ToolSet = {};
+	let memoryPrompt = "";
+	if (options.memoryDir && !ySquared && localMemoryEnabled(options.memoryDir))
+		try {
+			const project = await localChatProject(folder, baseEnv);
+			const core = localChatMemoryCore({
+				memoryDir: options.memoryDir,
+				chatId: turn.session_id,
+				project,
+			});
+			const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
+			memoryTools = memoryCoreTools(core);
+			memoryPrompt = [
+				localMemoryInstructions({ project: project?.fullName ?? null }, named),
+				localMemoryPart(await core.indexView(latestUserText(items))) ?? "",
+			]
+				.filter(Boolean)
+				.join("\n\n");
+		} catch {
+			// No memory this turn; the turn itself is unaffected.
+			memoryTools = {};
+		}
 	let browserServer: LocalBrowserMcp | undefined;
-	if (browserTurn || Object.keys(canvas).length) {
+	if (
+		browserTurn ||
+		Object.keys(canvas).length ||
+		Object.keys(memoryTools).length
+	) {
 		try {
 			browserServer = await startLocalBrowserMcp({
 				...(browserTurn ? { browser: browserTurn } : {}),
-				extraTools: canvas,
+				extraTools: { ...canvas, ...memoryTools },
 				onCall: (call) => {
 					items = applyApiProgress(
 						items,
@@ -449,6 +491,7 @@ async function runClaudeCodeTurn(
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
 					CANVAS_TOOL in canvas ? artifactInstructions() : "",
+					memoryPrompt,
 				]
 					.filter(Boolean)
 					.join("\n"),

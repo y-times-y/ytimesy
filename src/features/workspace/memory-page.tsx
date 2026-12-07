@@ -2,6 +2,13 @@ import type { QueryClient } from "@tanstack/react-query";
 import { readMemoryFn, readMemoryGraphFn } from "./memory.fn";
 import { MemoryGraphPage } from "./memory-graph-page";
 import { MemoryInspector, type MemoryViewProject } from "./memory-inspector";
+import {
+	localMemoryApi,
+	localMemoryBridge,
+	memoryKey,
+	readMemorySource,
+	useMemorySource,
+} from "./memory-source";
 import "./memory-inspector.css";
 
 export type MemoryView = "blocks" | "files";
@@ -41,6 +48,16 @@ export function saveMemoryView(view: MemoryView) {
  * cache.
  */
 export function prefetchMemoryPage(queryClient: QueryClient) {
+	const bridge = localMemoryBridge();
+	if (bridge && readMemorySource() === "local") {
+		void queryClient
+			.fetchQuery({
+				queryKey: memoryKey("local"),
+				queryFn: () => localMemoryApi(bridge).readMemory(),
+			})
+			.catch(() => undefined);
+		return;
+	}
 	void queryClient
 		.fetchQuery({ queryKey: ["memory"], queryFn: () => readMemoryFn() })
 		.then((memory) =>
@@ -88,13 +105,46 @@ export function MemoryPage({
 	/** A memory file to show first, when a chat's memory marker opened this page. */
 	focus?: { path: string };
 }) {
+	const [source, setSource] = useMemorySource();
+	const hasLocal = Boolean(localMemoryBridge());
 	return (
-		<section className="memory-page" data-view={view} aria-label="Memory">
+		<section
+			className="memory-page"
+			data-view={view}
+			data-source={source}
+			aria-label="Memory"
+		>
 			<header className="memory-page-header">
 				<div className="memory-page-title">
 					<h1>Memory</h1>
-					<p>What the agent remembers across chats.</p>
+					<p>
+						{hasLocal
+							? source === "local"
+								? "On this computer: what chats here remember."
+								: "In the cloud: what cloud chats remember."
+							: "What the agent remembers across chats."}
+					</p>
 				</div>
+				{hasLocal ? (
+					<fieldset className="memory-page-views" aria-label="Memory source">
+						<button
+							type="button"
+							title="Notes for chats on this computer, kept as files here"
+							aria-pressed={source === "local"}
+							onClick={() => setSource("local")}
+						>
+							This computer
+						</button>
+						<button
+							type="button"
+							title="Notes for chats in the cloud"
+							aria-pressed={source === "cloud"}
+							onClick={() => setSource("cloud")}
+						>
+							Cloud
+						</button>
+					</fieldset>
+				) : null}
 				<fieldset className="memory-page-views" aria-label="View">
 					{VIEWS.map((option) => (
 						<button

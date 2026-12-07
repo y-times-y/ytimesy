@@ -1,5 +1,4 @@
 import type { ModelMessage, ToolSet } from "ai";
-import { isUserRequestMessage } from "#/domain/api-conversation";
 import {
 	checkerStandingRules,
 	reviewBriefRequest,
@@ -9,6 +8,10 @@ import {
 	type MemoryWording,
 	type MemoryWriter,
 } from "#/domain/harness-variant";
+import {
+	currentRequestIndex,
+	latestUserText,
+} from "#/domain/memory-core/request";
 import {
 	filesInScope,
 	recallableLines,
@@ -48,7 +51,6 @@ import {
 	MEMORY_MATCH_POLICY,
 	MEMORY_RERANK_ON,
 	MEMORY_RERANK_POLICY,
-	type MemoryFiles,
 	type MemoryLine,
 	type MemoryMode,
 	memoryAppUrl,
@@ -152,6 +154,8 @@ export type TurnMemory = {
 	mode: Exclude<MemoryMode, "off">;
 	/** Builder system-prompt addition; fixed for the chat. */
 	instructions: string;
+	/** Tools of the chat's own (a chat on a computer: its local memory tools). */
+	tools?: ToolSet;
 	/**
 	 * Clone or refresh ~/memory on the VM with a fresh short-lived token.
 	 * `beforeVm` gets the token before it reaches the VM, so whoever redacts
@@ -956,23 +960,6 @@ async function waitForPendingSaves(pending: () => Promise<number>) {
 		});
 		return false;
 	}
-}
-
-function currentRequestIndex(
-	messages: readonly ModelMessage[],
-	items: readonly SessionItem[],
-) {
-	for (let index = messages.length - 1; index >= 0; index--)
-		if (isUserRequestMessage(items, messages[index])) return index;
-	return -1;
-}
-
-function latestUserText(items: readonly SessionItem[]) {
-	for (let index = items.length - 1; index >= 0; index--) {
-		const item = items[index];
-		if (item.kind === "userMessage") return item.text;
-	}
-	return "";
 }
 
 export type ReadHookResult = {

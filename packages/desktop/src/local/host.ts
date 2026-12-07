@@ -95,6 +95,7 @@ import {
 	detectedProviders,
 	detectLogins,
 } from "./logins.ts";
+import { localMemoryDirectory, registerMemoryIpc } from "./memory-ipc.ts";
 import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
@@ -567,6 +568,8 @@ export async function startLocalChats(input: {
 			platform: process.platform,
 			version: input.appVersion,
 			remoteReads: readCenter.remoteReads(),
+			// Memory of chats on this computer: plain files in the app's folder.
+			memoryDir: localMemoryDirectory(input.userData),
 			...(sealing ? { sealingKeys: sealing.keys() } : {}),
 			...(env.YTIMESY_DEVICE_HUB === "0" ? { hub: false } : {}),
 			...(localStore ? { localStore } : {}),
@@ -1190,6 +1193,13 @@ export async function startLocalChats(input: {
 		ipc: ipcMain,
 		fromApp: input.fromApp,
 		allows: (picked) => store.allows(picked),
+	});
+	// Memory of chats on this computer: the Memory page and Settings read and
+	// edit the app's own notes folder, each call answered only for the app's page.
+	registerMemoryIpc({
+		ipc: ipcMain,
+		fromApp: input.fromApp,
+		directory: localMemoryDirectory(input.userData),
 	});
 	// The command line tools (Claude Code, Codex, Grok): found, their versions
 	// read, updated with one click after a native question. Nothing about them

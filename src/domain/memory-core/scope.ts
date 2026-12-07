@@ -17,7 +17,7 @@ export const MAX_RANKED_LINES = 400;
  * Shared by the hosted repo and the local files backend.
  */
 export function scopedLines(
-	snapshot: { readonly files: MemoryFiles },
+	snapshot: { readonly files: MemoryFiles; readonly head?: string | null },
 	project: MemoryProject | null,
 ) {
 	return memoryLines(snapshot.files).filter(
@@ -27,7 +27,7 @@ export function scopedLines(
 
 /** The lines a ranker sees: this chat's scope, newest first, at most MAX_RANKED_LINES. */
 export function recallableLines(
-	snapshot: { readonly files: MemoryFiles },
+	snapshot: { readonly files: MemoryFiles; readonly head?: string | null },
 	project: MemoryProject | null,
 ) {
 	return scopedLines(snapshot, project)

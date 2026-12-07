@@ -9,6 +9,7 @@ import {
 import { type MemoryProject, memoryProjectKey } from "../memory-layout";
 import { keywordScores } from "../memory-ranking";
 import {
+	type MemoryChange,
 	type MemoryFiles,
 	type MemoryLine,
 	memoryPath,
@@ -41,14 +42,9 @@ export type MemoryWriteResult =
 	| { ok: false; error: string };
 
 type Built =
-	| {
-			ok: true;
-			changes: MemoryEditResult & { ok: true };
-			commit: string;
-			reply: string;
-	  }
-	| { ok: true; done: MemoryWriteResult & { ok: true } }
-	| { ok: false; error: string };
+	| { ok: false; error: string }
+	| { ok: true; done: { ok: true; message: string; already?: true } }
+	| { ok: true; changes: MemoryChange[]; commit: string; reply: string };
 
 const clipped = (text: string, max = 72) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -70,11 +66,7 @@ export async function commitMemoryChange(
 		const built = build(snapshot.files);
 		if (!built.ok) return built;
 		if ("done" in built) return built.done;
-		const outcome = await store.commit(
-			snapshot,
-			built.changes.changes,
-			built.commit,
-		);
+		const outcome = await store.commit(snapshot, built.changes, built.commit);
 		if (outcome.ok) return { ok: true, message: built.reply };
 		snapshot = outcome.current;
 	}
@@ -113,7 +105,10 @@ export type RememberInput = {
 export type LineInput = { path: string; line: number };
 
 /** The line at `path:line`, as the agent saw it in a search or a read. */
-function lineAt(files: MemoryFiles, input: LineInput) {
+function lineAt(
+	files: MemoryFiles,
+	input: LineInput,
+): { error: string } | { path: string; entry: MemoryLine } {
 	const path = memoryPath(input.path);
 	if (!path?.endsWith(".md") || path === "MEMORY.md")
 		return { error: `Not a memory topic file: ${input.path}` };
@@ -160,7 +155,7 @@ export function createMemoryCore(deps: {
 				ok: false,
 				error: "That topic name cannot be used.",
 			});
-		return commitMemoryChange(store, (files) => {
+		return commitMemoryChange(store, (files): Built => {
 			const scoped = scopedLines({ files }, project);
 			const key = normalized(input.text);
 			if (scoped.some((entry) => normalized(entry.text) === key))
@@ -176,7 +171,9 @@ export function createMemoryCore(deps: {
 				today: today(),
 				source,
 			});
-			if (!result.ok || !result.added) return result;
+			if (!result.ok) return result;
+			if (!result.added)
+				return { ok: false, error: "That entry could not be added." };
 			const path = result.added.path;
 			const count = checkFileCount(files, path);
 			if (!count.ok) return count;
@@ -187,7 +184,7 @@ export function createMemoryCore(deps: {
 				};
 			return {
 				ok: true,
-				changes: result,
+				changes: result.changes,
 				commit: `Remember ${clipped(result.added.text)}`,
 				reply: `Remembered in ${path}.`,
 			};
@@ -195,7 +192,7 @@ export function createMemoryCore(deps: {
 	};
 
 	const forget = (input: LineInput): Promise<MemoryWriteResult> =>
-		commitMemoryChange(store, (files) => {
+		commitMemoryChange(store, (files): Built => {
 			const found = lineAt(files, input);
 			if ("error" in found) return { ok: false, error: found.error };
 			const result = deleteMemoryLine(files, {
@@ -206,7 +203,7 @@ export function createMemoryCore(deps: {
 			if (!result.ok) return result;
 			return {
 				ok: true,
-				changes: result,
+				changes: result.changes,
 				commit: `Forget ${clipped(found.entry.text)}`,
 				reply: `Forgot: ${found.entry.text}`,
 			};
@@ -228,7 +225,7 @@ export function createMemoryCore(deps: {
 				ok: false,
 				error: "This chat has no project.",
 			});
-		return commitMemoryChange(store, (files) => {
+		return commitMemoryChange(store, (files): Built => {
 			const found = lineAt(files, input);
 			if ("error" in found) return { ok: false, error: found.error };
 			const result = updateMemoryLine(
@@ -245,7 +242,7 @@ export function createMemoryCore(deps: {
 			if (!result.ok) return result;
 			return {
 				ok: true,
-				changes: result,
+				changes: result.changes,
 				commit: `Update memory: ${clipped(input.text ?? found.entry.text)}`,
 				reply: "Updated.",
 			};

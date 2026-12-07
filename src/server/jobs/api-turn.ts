@@ -1814,6 +1814,9 @@ async function runApiTurnAttempt(
 		// the command runner its shell surface is built on.
 		const reader = isReaderRole(owner.agentRole) || sideReadOnly;
 		const subagentMemoryTools = (await subagentMemoryLoading)?.tools;
+		// A chat on a computer has memory tools of its own (local-turn-memory.ts);
+		// the cloud's root chat edits its ~/memory clone with the file tools.
+		const rootMemoryTools = (await memoryLoading)?.tools;
 		const originalTools: ToolSet = {
 			...apiAgentTools({
 				machines,
@@ -1830,6 +1833,7 @@ async function runApiTurnAttempt(
 				repositoryWorkspace: checkout,
 			}),
 			...subagentMemoryTools,
+			...rootMemoryTools,
 		};
 		// Why the chat's hook configuration was not known without the
 		// workspace, for the step's timing line (knownConfig below).

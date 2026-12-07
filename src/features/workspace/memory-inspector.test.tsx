@@ -13,6 +13,8 @@ vi.mock("./memory.fn", () => ({
 	saveMemoryModeFn: async () => undefined,
 	clearMemoryFn: async () => undefined,
 	editMemoryFn: async () => ({ ok: true }),
+	readMemoryGraphFn: async () => ({ titles: {} }),
+	readMemoryModeFn: async () => ({ available: true, mode: "spec" }),
 }));
 
 const { MemoryInspector } = await import("./memory-inspector");
