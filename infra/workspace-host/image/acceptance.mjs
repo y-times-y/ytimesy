@@ -748,6 +748,8 @@ export async function startInProcessHost({ backend, workspaceOptions = {}, host 
 	return {
 		url: `http://${host}:${server.address().port}`,
 		signingKey: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+		/** The agent's own workspaces object: a driver that runs the idle reaper itself (soak.mjs) needs it. */
+		workspaces,
 		hooks: { stop: (id) => backend.stop(id), listIds: () => backend.listIds() },
 		close: () =>
 			new Promise((resolve) => {
