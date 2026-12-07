@@ -633,6 +633,31 @@ export interface LocalChatsBridge {
 	 */
 	revealChat?(folder: string, sessionId: string): Promise<void>;
 	/**
+	 * The notes of chats on this computer (plain Markdown under the app's data
+	 * folder, never sent to ytimesy): what the Memory page and Settings read and
+	 * edit. Absent in older apps.
+	 */
+	readonly memory?: {
+		read(): Promise<{
+			enabled: boolean;
+			files: { path: string; content: string }[];
+		}>;
+		edit(
+			edit: import("./memory-edit").MemoryEdit,
+		): Promise<
+			| { ok: true; added?: { path: string; line: number; text: string } }
+			| { ok: false; error: string }
+		>;
+		history(
+			path: string,
+		): Promise<
+			{ hash: string; message: string; committedAt: number; patch: string }[]
+		>;
+		undo(path: string, text: string): Promise<{ removed: boolean }>;
+		clear(): Promise<void>;
+		setEnabled(enabled: boolean): Promise<void>;
+	};
+	/**
 	 * The files of a local chat's worktree on this computer, as relative paths
 	 * (the Files tab). The app works the directory out itself from a picked
 	 * folder and the chat id; absent in older apps.

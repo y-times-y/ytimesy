@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import {
 	ChevronDown,
 	ChevronRight,
@@ -43,13 +42,6 @@ import {
 } from "#/domain/projects";
 import { saveErrorMessage } from "#/lib/optimistic-mutation";
 import { useAutoGrow } from "../app/use-auto-grow";
-import {
-	clearMemoryFn,
-	editMemoryFn,
-	readMemoryDreamsFn,
-	readMemoryFn,
-	readMemoryHistoryFn,
-} from "./memory.fn";
 import { MemoryDreams } from "./memory-dreams";
 import {
 	editorToReopen,
@@ -58,6 +50,7 @@ import {
 } from "./memory-edit-save";
 import { memoryHistoryChanges } from "./memory-history";
 import { type MemoryMenuChoice, MemoryScopeMenu } from "./memory-menu";
+import { memoryKey, useMemoryApi } from "./memory-source";
 import "./memory-inspector.css";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -185,18 +178,16 @@ export function MemoryInspector({
 	arrangement?: "list" | "tree";
 	projects?: readonly MemoryViewProject[];
 }) {
-	const readMemory = useServerFn(readMemoryFn);
-	const readDreams = useServerFn(readMemoryDreamsFn);
-	const clearMemory = useServerFn(clearMemoryFn);
-	const editMemory = useServerFn(editMemoryFn);
+	const { source, api } = useMemoryApi();
+	const { readMemory, readDreams, clearMemory, editMemory } = api;
 	const queryClient = useQueryClient();
 	const memory = useQuery({
-		queryKey: ["memory"],
+		queryKey: memoryKey(source),
 		queryFn: () => readMemory(),
 		enabled: active,
 	});
 	const dreams = useQuery({
-		queryKey: ["memory-dreams"],
+		queryKey: ["memory-dreams", ...(source === "local" ? ["local"] : [])],
 		queryFn: () => readDreams(),
 		enabled: active && Boolean(memory.data?.available),
 		staleTime: 60_000,
@@ -238,7 +229,7 @@ export function MemoryInspector({
 			?.scrollIntoView?.({ block: "start", behavior: "smooth" });
 	}, [focusTopic]);
 
-	const clearSave = memoryClear(queryClient, clearMemory);
+	const clearSave = memoryClear(queryClient, clearMemory, memoryKey(source));
 	const clear = useMutation({
 		...clearSave,
 		onMutate: (variables) => {
@@ -251,7 +242,7 @@ export function MemoryInspector({
 			setNotice(saveErrorMessage(error) ?? null);
 		},
 	});
-	const editSave = memoryEditSave(queryClient, editMemory);
+	const editSave = memoryEditSave(queryClient, editMemory, memoryKey(source));
 	const edit = useMutation({
 		...editSave,
 		onMutate: (data) => {
@@ -771,9 +762,10 @@ function TopicGroup({
 	children: ReactNode;
 }) {
 	const [showHistory, setShowHistory] = useState(false);
-	const readHistory = useServerFn(readMemoryHistoryFn);
+	const { source, api } = useMemoryApi();
+	const readHistory = api.readHistory;
 	const history = useQuery({
-		queryKey: ["memory-history", path, content],
+		queryKey: ["memory-history", source, path, content],
 		queryFn: () => readHistory({ data: { path } }),
 		enabled: showHistory,
 	});

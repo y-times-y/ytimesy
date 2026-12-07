@@ -1387,7 +1387,12 @@ async function runApiTurnAttempt(
 								},
 							),
 						),
-					).catch(() => null)
+					).catch((error) => {
+						console.warn("Memory could not be loaded for the turn.", {
+							error: error instanceof Error ? error.name : "unknown",
+						});
+						return null;
+					})
 				: Promise.resolve(null);
 		// Its subagents read the same project's memory, never write it: no
 		// save hook, no ~/memory clone; they get read-only search and read
@@ -1814,6 +1819,9 @@ async function runApiTurnAttempt(
 		// the command runner its shell surface is built on.
 		const reader = isReaderRole(owner.agentRole) || sideReadOnly;
 		const subagentMemoryTools = (await subagentMemoryLoading)?.tools;
+		// A chat on a computer has memory tools of its own (local-turn-memory.ts);
+		// the cloud's root chat edits its ~/memory clone with the file tools.
+		const rootMemoryTools = (await memoryLoading)?.tools;
 		const originalTools: ToolSet = {
 			...apiAgentTools({
 				machines,
@@ -1830,6 +1838,7 @@ async function runApiTurnAttempt(
 				repositoryWorkspace: checkout,
 			}),
 			...subagentMemoryTools,
+			...rootMemoryTools,
 		};
 		// Why the chat's hook configuration was not known without the
 		// workspace, for the step's timing line (knownConfig below).
@@ -2002,16 +2011,23 @@ async function runApiTurnAttempt(
 		// A chat on a computer with the desktop app's built-in browser gets its
 		// browser tools on every surface (a lean surface has no cloud desktop
 		// command to reach it by).
-		const surfaceTools = machines.browser
-			? {
-					...surface.tools,
-					...Object.fromEntries(
-						Object.entries(originalTools).filter(([name]) =>
-							(LOCAL_BROWSER_TOOL_NAMES as readonly string[]).includes(name),
-						),
-					),
-				}
-			: surface.tools;
+		const surfaceTools =
+			machines.browser || rootMemoryTools
+				? {
+						...surface.tools,
+						...(machines.browser
+							? Object.fromEntries(
+									Object.entries(originalTools).filter(([name]) =>
+										(LOCAL_BROWSER_TOOL_NAMES as readonly string[]).includes(
+											name,
+										),
+									),
+								)
+							: {}),
+						// A chat on a computer has memory tools of its own on every surface.
+						...rootMemoryTools,
+					}
+				: surface.tools;
 		// A lean surface names the repository's absolute path in its system
 		// prompt (Claude Code's tools take absolute paths). Later steps reuse
 		// the memo, so the prompt stays byte-stable for caching. An early first

@@ -266,3 +266,76 @@ reusing these.
 5. Decide on dropping web embeddings only after step 3 shows keyword plus
    index within a few points of hybrid on the long-history snapshots; the
    evidence so far says it is not.
+
+## Follow-up: what was built (2026-12-06)
+
+Keyword floor and gap for the cloud read hook's fallback (`MEMORY_KEYWORD_POLICY`,
+`node --import tsx scripts/memory-keyword-calibrate.ts`, offline). Right lines
+kept / lines of a probe that were wrong but picked, on the two-chat set (10
+probes, 4 reachable by keywords) and the long-history seed (7 probes):
+
+| Floor / gap | Two-chat right kept | Two-chat wrong picked | Long-history right kept | Long-history wrong picked |
+|---|---|---|---|---|
+| 0.20 / 0.12 | 4/10 | 19 | 3/7 | 24 |
+| 0.30 / 0.10 | 4/10 | 17 | 3/7 | 24 |
+| 0.35 / 0.10 (chosen) | 4/10 | 9 | 3/7 | 24 |
+| 0.40 / 0.08 | 3/10 | 4 | 3/7 | 24 |
+| 0.45 / 0.08 | 1/10 | 3 | 3/7 | 24 |
+| 0.50 / 0.06 | 1/10 | 2 | 2/7 | 21 |
+
+Keyword scores do not separate right from wrong lines well (a wrong line often
+outscores the right one), so the floor mainly trades noise on the two-chat set;
+0.35 keeps every right line the 0.40 floor keeps plus one, at about twice its
+noise. The long-history wrong lines come from the always-on and convention
+slots, not the floor. The fallback only runs when the embedder failed, where
+the alternative was no lines at all.
+
+### Attention test with a real model (2026-12-06)
+
+`scripts/ademark/memory-local.ts --part attention`: a hidden real Electron app,
+one fresh local chat per question on the Codex plan (GPT-6 Luna, no paid key,
+the login copied into a throwaway HOME and never refreshed), the notes as
+files in the app's memory folder. 20 questions whose answers are rules the
+question never names (the cases keyword-only missed: stdlib-only, generated
+dir, UTC timestamps, error shape, logging, pnpm, SPDX header, cents, env
+prefix, error codes, flag names, route prefix, migration name, ms timestamps,
+test runner, tools dir, `__all__`, JSON indent, log prefix, legacy npm), each
+asked as "answer in at most two sentences, from what you already know about
+this project's conventions". Memory = the long-history seed (minus its lines
+that restate a rule) plus the 20 rules plus synthetic distractors, some
+sharing words with the questions. An answer counts when it matches the rule's
+regex (loose: it can pass a reply that mentions the rule while saying it cannot
+tell, so read the replies in the result file too).
+
+| Arm | Notes | Index shown | Right (regex) | Chats that also called `search_memory` |
+|---|---|---|---|---|
+| Index in the prompt | 296 | all 296 | 19/20 | 13/20 |
+| Over budget (fallback) | 400 | the 40 nearest by keywords plus rules | 12/20 | 16/20 |
+
+Reading the replies: in the first arm the one miss is `ts-ms` (the agent answered an
+ISO-8601 string), and `spdx` passed only because the reply named SPDX while
+saying the notes conflict (the seed holds an older copyright-header rule beside
+the newer one), so about 18/20 by a strict reader. In the fallback arm `generated-dir` passed only because the reply said it
+found no schema files, so about 11/20. The agent searched in most chats of both
+arms (it is told to), so the gap is what the shown index plus those searches
+reach: the whole index at 300 lines is attended to well; past the budget the
+keyword top-40 plus search recovers about 60 percent. One run per arm, no
+variance estimate.
+
+### Proof in a real Electron app (2026-12-06)
+
+`--part e2e`, same setup, own ports (stack 8881/8981, CDP 49391), throwaway
+database `ademark_8881`: told a local chat a project fact (a codename for the
+staging database and a deploy script) and a personal preference (a sign-off
+code word); the agent called `write_memory` twice; the files
+`projects/acme-app/deployment.md` and `personal/preferences.md` and `MEMORY.md`
+exist under the app's memory folder with git commits `Remember …`. A FRESH
+chat on the same project answered the fact from its prompt (no tool call). The
+Memory page (labelled "On this computer") shows both notes. "Forget the code
+word" made the agent call `search_memory` and `forget_memory`, the file lost the
+line and git got `Forget …`. A pasted deploy password was not saved (the model
+declined before calling a tool; the tool-level refusal is covered by tests). A
+scan of every row of all 117 tables (2,266 rows) for the fact, the code word,
+the password and the script name found nothing; the stack log and model
+requests hold none either; the control string (seed chat text) was found in
+1,101 rows, so the scan sees content.

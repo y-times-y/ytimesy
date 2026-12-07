@@ -1,3 +1,4 @@
+import { commitEdit } from "#/domain/memory-core/core";
 import { DREAM_COMMIT_PREFIX } from "#/domain/memory-dream-schedule";
 import {
 	applyMemoryEdit,
@@ -13,21 +14,12 @@ import type { MemoryRepo } from "../adapters/memory-repos";
  * chat's save, a dream) is re-read once and the edit applied again to the
  * new state; a line that is gone by then is reported, not recreated.
  */
-export async function commitMemoryEdit(
+export function commitMemoryEdit(
 	repo: MemoryRepo,
 	edit: MemoryEdit,
 	today: string,
 ): Promise<{ ok: true; added?: MemoryLineRef } | { ok: false; error: string }> {
-	let snapshot = await repo.snapshot();
-	for (let attempt = 0; attempt < 2; attempt++) {
-		const result = applyMemoryEdit(snapshot.files, edit, today);
-		if (!result.ok) return result;
-		const outcome = await repo.commit(snapshot, result.changes, result.message);
-		if (outcome.ok)
-			return result.added ? { ok: true, added: result.added } : { ok: true };
-		snapshot = outcome.current;
-	}
-	return { ok: false, error: "Memory changed while saving; try again." };
+	return commitEdit(repo, (files) => applyMemoryEdit(files, edit, today));
 }
 
 /** The newest dream commit among the last `depth` commits, and what it changed. */

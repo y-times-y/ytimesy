@@ -52,6 +52,8 @@ export type RunnerWorkerData = {
 	readonly platform: string;
 	readonly version: string;
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** Where memory for chats on this computer lives (`<userData>/memory`). */
+	readonly memoryDir?: string;
 	readonly pollMs?: number;
 	/**
 	 * The standing connection to the edge's DeviceHub (the server's push,
@@ -368,6 +370,7 @@ const runner = startDeviceRunner({
 	platform: data.platform,
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
+	...(data.memoryDir ? { memoryDir: data.memoryDir } : {}),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
 	...(data.hub === false
 		? {}

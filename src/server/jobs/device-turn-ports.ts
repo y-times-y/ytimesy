@@ -16,6 +16,7 @@ import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { forkWriterWorkspace } from "../services/subagent-writer";
 import { deviceCodexAccess } from "./device-codex";
+import { deviceMemoryPort, deviceNoSubagentMemory } from "./device-memory";
 import {
 	deviceMoveToCloud,
 	type MoveHistorySource,
@@ -194,6 +195,8 @@ export async function deviceTurnPorts(
 		readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
 		/** Where this computer remembers each chat's branch (the local store). */
 		readonly chatBranch?: ChatBranchRecord;
+		/** The app's memory folder: chats here read and write their memory there (device-memory.ts). */
+		readonly memoryDir?: string;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -286,6 +289,22 @@ export async function deviceTurnPorts(
 			...(input.env ? { env: input.env } : {}),
 			...(input.chatBranch ? { chatBranch: input.chatBranch } : {}),
 		}),
+		// Memory is this computer's own files, never the edge's (device-memory.ts).
+		...(input.memoryDir
+			? {
+					turnMemory: deviceMemoryPort({
+						memoryDir: input.memoryDir,
+						folder: async () =>
+							(
+								(await session.port("devicePlacement", {})) as {
+									folder: string | null;
+								}
+							).folder,
+						...(input.env ? { env: input.env } : {}),
+					}),
+					subagentMemory: deviceNoSubagentMemory,
+				}
+			: {}),
 		// Y² placed on this computer: what it starts and messages stays here.
 		ySquaredComputer: true,
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
