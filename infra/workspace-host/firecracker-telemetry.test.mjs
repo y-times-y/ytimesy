@@ -126,6 +126,28 @@ describe("the fc-memory snapshot", () => {
 	});
 });
 
+describe("fc-create and fc-start timing", () => {
+	it("logs where a create's time went: disk copy, boot, setup, the total and how many VMs were booting", async () => {
+		const { backend, logs } = setup();
+		await backend.create(spec(ID));
+		const line = logs.find((entry) => entry.message === "fc-create");
+		assert.equal(line.level, "info");
+		assert.equal(line.id, shortHash(ID));
+		for (const field of ["cloneMs", "bootMs", "setupMs", "totalMs", "booting"]) assert.equal(typeof line[field], "number", field);
+		assert.ok(!JSON.stringify(line).includes(ID));
+	});
+
+	it("logs a cold start's boot time", async () => {
+		const { backend, logs } = setup();
+		await backend.create(spec(ID));
+		await backend.stop(ID);
+		await backend.start(ID);
+		const line = logs.find((entry) => entry.message === "fc-start");
+		assert.equal(line.id, shortHash(ID));
+		assert.equal(typeof line.bootMs, "number");
+	});
+});
+
 describe("fc-vm-exit", () => {
 	it("logs once, with a short hash and not the workspace id, when a VM's process is gone while the backend thinks it runs", async () => {
 		const { world, backend, logs } = setup();

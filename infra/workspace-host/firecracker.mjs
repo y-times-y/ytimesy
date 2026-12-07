@@ -232,6 +232,15 @@ export function createFirecrackerBackend(options = {}) {
 		}
 	};
 
+	/** A telemetry line; logging never fails a call. */
+	const emit = (entry) => {
+		try {
+			log(entry);
+		} catch {
+			// logging never fails a call
+		}
+	};
+
 	/** A machine whose process is gone and which the agent did not stop: one fc-vm-exit line, once. */
 	function noteUnexpectedExit(machine) {
 		if (!machine.pid || expectedExits.has(machine.id)) return;
@@ -657,14 +666,20 @@ export function createFirecrackerBackend(options = {}) {
 				machines.set(machine.id, machine);
 				const layout = layoutOf(machine.id);
 				try {
+					const startedAt = now();
+					const boots = bootingIds.size;
 					await fs.mkdir(layout.root, { recursive: true });
 					// A fork's copy is its own: move it in. Anything else is cloned.
 					if (parsed.kind === "fork") await fs.rename(file, layout.rootfs);
 					else await cloneFile(file, layout.rootfs);
 					await growDisk(layout.rootfs, spec.diskMiB);
 					await saveMeta(machine);
+					const clonedAt = now();
 					await bootCounted(machine);
+					const bootedAt = now();
 					await succeeded("workspace setup", machine.id, { argv: ["install", "-d", "-o", WORKSPACE_USER, "-g", WORKSPACE_USER, WORKSPACE_ROOT], user: "root", cwd: "/", timeoutMs: 60_000 });
+					// Where a create's time goes under a burst (the 100-user run: 5 s for the first chats, 60 to 75 s once hundreds were in flight).
+					emit({ level: "info", message: "fc-create", id: shortHash(machine.id), cloneMs: clonedAt - startedAt, bootMs: bootedAt - clonedAt, setupMs: now() - bootedAt, totalMs: now() - startedAt, booting: boots });
 				} catch (error) {
 					await dropMachine(machine.id).catch(() => {});
 					throw error;
@@ -679,7 +694,9 @@ export function createFirecrackerBackend(options = {}) {
 					return;
 				}
 				try {
+					const startedAt = now();
 					await bootCounted(machine);
+					emit({ level: "info", message: "fc-start", id: shortHash(machine.id), bootMs: now() - startedAt, booting: bootingIds.size });
 				} catch (error) {
 					if (machine.pid) await killVm(machine);
 					await afterExit(machine).catch(() => {});
