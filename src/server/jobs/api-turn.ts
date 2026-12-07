@@ -166,7 +166,10 @@ import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { ApiTurn } from "../adapters/api-turns";
 import { savedCanvasRevision } from "../adapters/canvas-revisions";
 import { devEvalUsersEnabled } from "../adapters/dev-eval-users";
-import { saveEc2WorkInProgressAtTurnEnd } from "../adapters/ec2-workspace/work-in-progress";
+import {
+	ownsEc2Machine,
+	saveEc2WorkInProgressAtTurnEnd,
+} from "../adapters/ec2-workspace/work-in-progress";
 import type { EvaluationRun } from "../adapters/harness-evaluation";
 import type { ImportedSessionRow } from "../adapters/local-imports";
 import { nativeWebSearchTools } from "../adapters/native-web-search";
@@ -3855,7 +3858,11 @@ async function runApiTurnAttempt(
 		// An EC2 chat's work tree is pushed to its work-in-progress ref, so a
 		// reclaimed spot host loses nothing the turn did. Bounded: a slow push
 		// never holds the turn's end longer than a minute.
-		if (execution?.provider === "ec2" && !owner.parentSessionId) {
+		// A helper chat with a machine of its own is saved too: its work is as lost as a root chat's.
+		if (
+			execution?.provider === "ec2" &&
+			(!owner.parentSessionId || ownsEc2Machine(owner.id, execution.vm))
+		) {
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			await Promise.race([
 				saveEc2WorkInProgressAtTurnEnd({
