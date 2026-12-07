@@ -1,0 +1,183 @@
+#!/bin/bash
+# Bootstrap of a one-off spike host that runs the soak (image/soak.mjs) and shuts itself down: cloud-init user data for
+# an Ubuntu 24.04 x86_64 instance on a nested-virtualization family (r8i, m8i, c8i; CpuOptions NestedVirtualization=enabled)
+# with a SECOND, empty disk (300 GiB gp3 is plenty). The instance needs no role: everything arrives through four
+# presigned URLs, so no IAM is created and no inbound port opens. Prepend the values to the script (user data is run as
+# root by cloud-init, no environment), for example:
+#
+#   export SRC_URL='https://...'          GET: tar.gz of infra/workspace-host, infra/claude-runner-box and infra/turn-box
+#   export KERNEL_URL='https://...'       GET: the guest kernel (vmlinux)
+#   export IMAGE_URL='https://...'        GET: the guest root disk (base.ext4.zst)
+#   export RESULT_PUT_URL='https://...'   PUT: the results archive (one object)
+#   export SOAK_ARGS='--vms 48 --minutes 30'          optional: the soak's flags (this is the default)
+#   export SOAK_MAX_SECONDS=7200 SOAK_LINGER_SECONDS=300     optional: watchdog, and how long to stay up after the upload
+#
+# What it does, each step idempotent in spirit and logged to the instance console with the prefix FCSOAK: packages,
+# Node 22, Firecracker and jailer at the version and checksum image/spec.mjs pins (through print-env.mjs, the same
+# source host-setup.sh uses), the second disk as XFS with reflink at /var/lib/ytimesy-fc, transparent huge pages
+# "always" (defrag defer+madvise) as host-setup.sh sets them, the VMs' slice sized exactly as host-setup.sh sizes it,
+# the kernel and image, then soak.mjs --inproc as a transient service (KillMode=process, OOMPolicy=continue,
+# OOMScoreAdjust=-900: the way the real agent's unit is set up, so a VM going wrong cannot take the driver down).
+# At the end it uploads /var/log/soak-results.tgz (the CSV, the soak's output, the kernel's OOM lines, the slice's
+# memory counters) with curl -T, prints the verdict, waits SOAK_LINGER_SECONDS so the console log flushes, and shuts
+# down (launch the instance with --instance-initiated-shutdown-behavior terminate). A watchdog shuts it down after
+# SOAK_MAX_SECONDS whatever happens. SOAK_DRY_RUN=1 prints the changing commands instead of running them.
+# A step that fails stops the run; the EXIT trap still uploads what exists and shuts the host down.
+set -euo pipefail
+
+DRY=${SOAK_DRY_RUN:-}
+HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd || true)
+SOAK_ARGS=${SOAK_ARGS:---vms 48 --minutes 30}
+MAX_SECONDS=${SOAK_MAX_SECONDS:-7200}
+LINGER_SECONDS=${SOAK_LINGER_SECONDS:-300}
+SRC_DIR=/opt/src
+LOG=/var/log/fcsoak.log
+
+say() { echo "soak-userdata: $*"; }
+run() { if [ -n "$DRY" ]; then echo "+ $*"; else "$@"; fi; }
+quiet() { if [ -n "$DRY" ]; then echo "+ $*"; else "$@" >/dev/null 2>&1 || true; fi; }
+
+FINISHED=
+# The end of every run, whatever happened: results up (when they can be), then the shutdown.
+finish() {
+	set +e
+	[ -z "$FINISHED" ] || return 0
+	FINISHED=1
+	say "collecting results"
+	run sh -c "journalctl -k --no-pager 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' > /var/log/kernel-oom.txt || true"
+	run sh -c "{ for f in memory.peak memory.current memory.events; do echo \"== \$f\"; cat /sys/fs/cgroup/ytimesy-vms.slice/\$f 2>&1; done; free -m; } > /var/log/slice.txt"
+	run tar -czf /var/log/soak-results.tgz --ignore-failed-read -C /var/log soak.csv soak.jsonl soak.err kernel-oom.txt slice.txt fcsoak.log
+	if [ -n "${RESULT_PUT_URL:-}" ]; then
+		run curl -fsS -T /var/log/soak-results.tgz "$RESULT_PUT_URL" || say "the results upload failed (the verdict is in the console log)"
+	fi
+	say "verdict"
+	run sh -c "grep -E 'VERDICT|^  (PASS|FAIL|SKIP)' /var/log/soak.err | tail -30"
+	run sh -c "grep '\"summary\":true' /var/log/soak.jsonl | tail -1 | cut -c1-1500"
+	say "staying up ${LINGER_SECONDS}s for the console log, then shutting down"
+	run sleep "$LINGER_SECONDS"
+	run shutdown -h now
+}
+trap finish EXIT
+
+if [ -z "$DRY" ]; then
+	exec > >(tee -a "$LOG" | sed 's/^/FCSOAK /' > /dev/console 2>/dev/null) 2>&1
+	( sleep "$MAX_SECONDS"; shutdown -h now ) &
+fi
+say "starting ($(date -u +%FT%TZ))"
+
+for name in SRC_URL KERNEL_URL IMAGE_URL RESULT_PUT_URL; do
+	if [ -z "${!name:-}" ]; then
+		echo "soak-userdata: $name is required" >&2
+		exit 1
+	fi
+done
+
+if [ -z "$DRY" ]; then
+	say "hardware: kvm $(ls /dev/kvm 2>&1), $(nproc) vCPU, $(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo) MiB"
+	[ -c /dev/kvm ] || { say "no /dev/kvm: launch on r8i, m8i or c8i with CpuOptions NestedVirtualization=enabled"; exit 1; }
+fi
+
+# 1. Packages and Node 22.
+say "packages and node"
+export DEBIAN_FRONTEND=noninteractive
+quiet apt-get update -qq
+run apt-get install -y -qq curl ca-certificates xz-utils zstd xfsprogs iptables iproute2 e2fsprogs tar git
+run sh -c "curl -fsSL https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-x64.tar.xz | tar xJ -C /usr/local --strip-components=1"
+
+# 2. The sources, and the pins every host shares (image/spec.mjs through print-env.mjs).
+say "sources"
+run mkdir -p "$SRC_DIR"
+run curl -fsSL -o /opt/src.tgz "$SRC_URL"
+run tar -xzf /opt/src.tgz -C "$SRC_DIR"
+run sh -c "cd $SRC_DIR/infra/workspace-host && npm init -y >/dev/null && npm i ws@8 >/dev/null 2>&1"
+PRINT_ENV="$SRC_DIR/infra/workspace-host/image/print-env.mjs"
+[ -f "$PRINT_ENV" ] || PRINT_ENV="$HERE/print-env.mjs"
+eval "$(node "$PRINT_ENV")"
+
+# 3. Firecracker and jailer at the pinned version, the checksum verified.
+say "firecracker $FC_VERSION"
+WORK=/tmp/fc-install
+run mkdir -p "$WORK"
+run curl -fsSL -o "$WORK/fc.tgz" "$FC_URL"
+if [ -n "$DRY" ]; then
+	echo "+ verify sha256 $FC_SHA256 of $WORK/fc.tgz"
+else
+	echo "$FC_SHA256  $WORK/fc.tgz" | sha256sum -c - > /dev/null || { say "the firecracker download does not match its pinned sha256"; exit 1; }
+fi
+run tar -xzf "$WORK/fc.tgz" -C "$WORK"
+run install -m 0755 "$WORK/release-$FC_VERSION-x86_64/firecracker-$FC_VERSION-x86_64" "$FC_BIN"
+run install -m 0755 "$WORK/release-$FC_VERSION-x86_64/jailer-$FC_VERSION-x86_64" "$JAILER_BIN"
+
+# 4. The data volume: the one extra, empty disk, as XFS with reflink (a fork copies a disk without copying data).
+say "data volume at $FC_ROOT"
+if [ -n "$DRY" ]; then
+	DISK=/dev/DATA_DISK
+else
+	ROOT_DISK=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -1)
+	DISK=
+	for name in $(lsblk -dno NAME,TYPE | awk '$2 == "disk" { print $1 }'); do
+		[ "$name" = "$ROOT_DISK" ] && continue
+		DISK=/dev/$name
+		break
+	done
+	[ -n "$DISK" ] || { say "no data volume: attach a second, empty disk"; exit 1; }
+fi
+run mkfs.xfs -f -m reflink=1 -L ytimesy-fc "$DISK"
+run mkdir -p "$FC_ROOT"
+run mount "$DISK" "$FC_ROOT"
+run mkdir -p "$FC_IMAGES" "$FC_MACHINES"
+
+# 5. Transparent huge pages: always, with defrag deferred (image/host-setup.sh step 4c).
+say "transparent huge pages"
+THP=/sys/kernel/mm/transparent_hugepage
+run sh -c "echo always > $THP/enabled"
+run sh -c "echo defer+madvise > $THP/defrag"
+
+# 6. The VMs' slice, sized as image/host-setup.sh step 4e sizes it: RAM minus the larger of 4 GiB and 8 percent, high
+# mark at 95 percent of that, no swap.
+say "the VM slice"
+SLICE_MEM_MIB=${HOST_SETUP_MEM_MIB:-$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)}
+SLICE_MEM_MIB=${SLICE_MEM_MIB:-65536}
+SLICE_RESERVE_MIB=$(( SLICE_MEM_MIB * 8 / 100 ))
+[ "$SLICE_RESERVE_MIB" -ge 4096 ] || SLICE_RESERVE_MIB=4096
+SLICE_MAX_MIB=$(( SLICE_MEM_MIB - SLICE_RESERVE_MIB ))
+SLICE_UNIT="[Unit]
+Description=ytimesy Firecracker VMs (one scope each)
+
+[Slice]
+MemoryAccounting=yes
+CPUAccounting=yes
+MemorySwapMax=0"
+if [ "$SLICE_MAX_MIB" -ge 1024 ]; then
+	SLICE_UNIT="$SLICE_UNIT
+MemoryHigh=$(( SLICE_MAX_MIB * 95 / 100 ))M
+MemoryMax=${SLICE_MAX_MIB}M"
+fi
+if [ -n "$DRY" ]; then
+	echo "+ write /etc/systemd/system/ytimesy-vms.slice:"
+	echo "$SLICE_UNIT" | sed 's/^/+   /'
+else
+	printf '%s\n' "$SLICE_UNIT" > /etc/systemd/system/ytimesy-vms.slice
+fi
+run systemctl daemon-reload
+run systemctl start ytimesy-vms.slice
+
+# 7. Networking the guests need, the kernel and the base image.
+say "kernel and image"
+quiet modprobe tun
+run sysctl -qw net.ipv4.ip_forward=1
+run curl -fsSL -o "$FC_KERNEL" "$KERNEL_URL"
+run curl -fsSL -o "$FC_IMAGES/base.ext4.zst" "$IMAGE_URL"
+run sh -c "zstd -d --sparse -f -o $FC_IMAGES/base.ext4 $FC_IMAGES/base.ext4.zst && rm -f $FC_IMAGES/base.ext4.zst"
+
+# 8. The soak, as a transient service shaped like the agent's unit; the verdict is in its output and its exit code.
+say "running the soak: $SOAK_ARGS"
+read -r -a SOAK_WORDS <<< "$SOAK_ARGS"
+SOAK_EXIT=0
+run systemd-run --unit=ytimesy-soak --wait --collect --quiet \
+	-p KillMode=process -p OOMPolicy=continue -p OOMScoreAdjust=-900 \
+	-p "WorkingDirectory=$SRC_DIR" -p StandardOutput=append:/var/log/soak.jsonl -p StandardError=append:/var/log/soak.err \
+	-E "WORKSPACE_HOST_FC_DIR=$FC_ROOT" -E "WORKSPACE_HOST_FC_BIN=$FC_BIN" -E "WORKSPACE_HOST_FC_KERNEL=$FC_KERNEL" -E WORKSPACE_HOST_FC_DNS=1.1.1.1 -E WORKSPACE_HOST_FC_SCOPE=on \
+	-- /usr/local/bin/node "$SRC_DIR/infra/workspace-host/image/soak.mjs" --inproc --csv /var/log/soak.csv "${SOAK_WORDS[@]}" || SOAK_EXIT=$?
+say "the soak exited with $SOAK_EXIT"
+exit 0
