@@ -68,14 +68,30 @@ function fixture(options: { declineWith?: (r: LocalSendRequest) => string | null
 		},
 		dropped: (entry, reason) => dropped.push({ entry, reason }),
 	});
-	const finishTurn = async () => {
+	const finishTurn = async (ending?: { stopped?: boolean }) => {
 		running = false;
-		await queue.turnEnded(CHAT);
+		await queue.turnEnded(CHAT, ending);
 	};
 	return { store, started, dropped, queue, finishTurn };
 }
 
 describe("the computer's queue", () => {
+	it("does not start waiting messages after the person stopped the turn: they are dropped with a reason", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		await f.finishTurn({ stopped: true });
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1"]);
+		expect(f.store.queueList(CHAT)).toEqual([]);
+		expect(f.dropped.map((d) => [d.entry.messageId, d.reason])).toEqual([
+			["msg-2", "stopped"],
+			["msg-3", "stopped"],
+		]);
+		// A send after the stop starts as a new one.
+		expect(await f.queue.submit(request(4))).toMatchObject({ started: true });
+	});
+
 	it("starts a send at once when the chat is idle", async () => {
 		const f = fixture();
 		expect(await f.queue.submit(request(1))).toMatchObject({ started: true });

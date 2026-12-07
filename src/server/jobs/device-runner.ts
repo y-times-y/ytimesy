@@ -697,9 +697,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 								liveSends.delete(refusal.turnId);
 								showRefusal(refusal);
 							},
-							ended: (chatId, turnId) => {
+							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
-								void localQueue?.turnEnded(chatId);
+								void localQueue?.turnEnded(chatId, outcome);
 							},
 						},
 						request,
@@ -707,13 +707,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						if (result.started) liveSends.add(result.turnId);
 						return result;
 					}),
-				dropped: (entry) =>
+				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
 						turnId: entry.clientTurnId,
 						code: "refused",
 						message:
-							"This message could not start on this computer. Send it again.",
+							reason === "stopped"
+								? "You stopped the run, so this waiting message was not sent. Send it again."
+								: "This message could not start on this computer. Send it again.",
 					}),
 			})
 		: null;

@@ -162,9 +162,18 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			if (result.reason === "turn-running") return enqueue(request);
 			return result;
 		},
-		/** A started turn in the chat has ended: the next message starts. */
-		async turnEnded(chatId: string) {
+		/**
+		 * A started turn in the chat has ended: the next message starts. A turn
+		 * the person stopped starts nothing: what waited behind it is dropped
+		 * (told to the person), never started later without them seeing it.
+		 */
+		async turnEnded(chatId: string, outcome?: { readonly stopped?: boolean }) {
 			busy.delete(chatId);
+			if (outcome?.stopped)
+				for (const entry of store.queueList(chatId)) {
+					store.queueRemove(entry.messageId);
+					deps.dropped(entry, "stopped");
+				}
 			await pump();
 		},
 		/** Starts what waits where the chat is idle (also the safety net behind `turnEnded`, and a restart's resume). */

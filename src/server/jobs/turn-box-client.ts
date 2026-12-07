@@ -1082,6 +1082,11 @@ export class TurnBoxTurnSession {
 		});
 	}
 
+	/** Whether this turn was stopped (the person's Stop, or the computer's own cancel). */
+	wasStopped() {
+		return this.cancelled;
+	}
+
 	/** The computer stops its own turn (the server refused the send it started ahead of). */
 	cancelNow() {
 		this.markCancelled();
