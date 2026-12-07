@@ -23,7 +23,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
 import { defaultSubnetIds } from "./src/default-subnets.ts";
 import { stackState } from "./src/state.ts";
-import { firecrackerHostsEnabled, firecrackerLaunchTemplate, firecrackerRoleStatements } from "./src/workspace-host-firecracker.ts";
+import { firecrackerFleetPolicy, firecrackerHostsEnabled, firecrackerLaunchTemplate, firecrackerRoleStatements } from "./src/workspace-host-firecracker.ts";
 import { WORKSPACE_HOSTS, WORKSPACE_HOSTS_FIRECRACKER } from "./src/workspace-host-fleet.ts";
 import { workspaceHostUserData } from "./src/workspace-host-user-data.ts";
 
@@ -183,6 +183,8 @@ function workspaceHostFleet(subnetIds: `subnet-${string}`[]) {
 						maxSize: WORKSPACE_HOSTS_FIRECRACKER.maxSize,
 						healthCheckType: "EC2",
 						healthCheckGracePeriod: "5 minutes",
+						// Spot bare metal over several types, with capacity rebalancing (see firecrackerFleetPolicy).
+						...firecrackerFleetPolicy(),
 						tags: hostTags,
 					}).pipe(RemovalPolicy.protect());
 					return { group: fcFleet.autoScalingGroupName, template: fcTemplate.launchTemplateName };

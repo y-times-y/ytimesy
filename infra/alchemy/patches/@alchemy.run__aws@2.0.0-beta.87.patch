@@ -1,5 +1,76 @@
+diff --git a/lib/AutoScaling/AutoScalingGroup.d.ts b/lib/AutoScaling/AutoScalingGroup.d.ts
+index 17fd982..5b5ddac 100644
+--- a/lib/AutoScaling/AutoScalingGroup.d.ts
++++ b/lib/AutoScaling/AutoScalingGroup.d.ts
+@@ -99,6 +99,19 @@ export interface AutoScalingGroupProps {
+      * group back to the plain launch template.
+      */
+     instanceRequirements?: autoscaling.InstanceRequirements;
++    /**
++     * ytimesy patch: explicit instance types with a spot / on-demand split (a mixed instances policy with one override
++     * per type). Not combinable with instanceRequirements. Spot max price defaults to the on-demand price.
++     */
++    mixedInstances?: {
++    instanceTypes: string[];
++    onDemandBaseCapacity?: number;
++    onDemandPercentageAboveBaseCapacity?: number;
++    spotAllocationStrategy?: "lowest-price" | "capacity-optimized" | "capacity-optimized-prioritized" | "price-capacity-optimized";
++    spotMaxPrice?: string;
++  };
++    /** ytimesy patch: launch a replacement when AWS recommends a rebalance of a spot instance, before the interruption. */
++    capacityRebalance?: boolean;
+     /**
+      * How capacity is spread across Availability Zones. Removing it resets the
+      * group to the AWS default.
+diff --git a/lib/AutoScaling/AutoScalingGroup.js b/lib/AutoScaling/AutoScalingGroup.js
+index 49465c3..44ac20e 100644
+--- a/lib/AutoScaling/AutoScalingGroup.js
++++ b/lib/AutoScaling/AutoScalingGroup.js
+@@ -280,7 +280,25 @@ export const AutoScalingGroupProvider = () => Provider.effect(AutoScalingGroup,
+             // With instance requirements the template goes inside a mixed
+             // instances policy; without, it is the plain `LaunchTemplate`.
+             // Either form replaces the other on `updateAutoScalingGroup`.
+-            const launchTemplate = news.instanceRequirements
++            // ytimesy patch: explicit instance types with a spot / on-demand split.
++            const mixedInstances = news.mixedInstances;
++            const launchTemplate = mixedInstances
++                ? {
++                    MixedInstancesPolicy: {
++                        LaunchTemplate: {
++                            LaunchTemplateSpecification: toLaunchTemplateSpec(news.launchTemplate),
++                            Overrides: mixedInstances.instanceTypes.map((InstanceType) => ({ InstanceType })),
++                        },
++                        InstancesDistribution: {
++                            OnDemandAllocationStrategy: "prioritized",
++                            OnDemandBaseCapacity: mixedInstances.onDemandBaseCapacity ?? 0,
++                            OnDemandPercentageAboveBaseCapacity: mixedInstances.onDemandPercentageAboveBaseCapacity ?? 0,
++                            SpotAllocationStrategy: mixedInstances.spotAllocationStrategy ?? "price-capacity-optimized",
++                            SpotMaxPrice: mixedInstances.spotMaxPrice ?? "",
++                        },
++                    },
++                }
++                : news.instanceRequirements
+                 ? {
+                     MixedInstancesPolicy: {
+                         LaunchTemplate: {
+@@ -308,6 +326,7 @@ export const AutoScalingGroupProvider = () => Provider.effect(AutoScalingGroup,
+                     MaxSize: news.maxSize,
+                     DesiredCapacity: news.desiredCapacity ?? news.minSize,
+                     ...launchTemplate,
++                    CapacityRebalance: news.capacityRebalance,
+                     AvailabilityZoneDistribution: {
+                         CapacityDistributionStrategy: capacityDistributionStrategy,
+                     },
+@@ -342,6 +361,7 @@ export const AutoScalingGroupProvider = () => Provider.effect(AutoScalingGroup,
+                 MaxSize: news.maxSize,
+                 DesiredCapacity: news.desiredCapacity,
+                 ...launchTemplate,
++                CapacityRebalance: news.capacityRebalance,
+                 AvailabilityZoneDistribution: observedCapacityDistributionStrategy === capacityDistributionStrategy
+                     ? undefined
+                     : { CapacityDistributionStrategy: capacityDistributionStrategy },
 diff --git a/lib/AutoScaling/LaunchTemplate.d.ts b/lib/AutoScaling/LaunchTemplate.d.ts
-index f2a467233d1658356284e38ab18424a941ea704e..aa2d938f46b361e3921624c38ebb28a6502a2275 100644
+index f2a4672..aa2d938 100644
 --- a/lib/AutoScaling/LaunchTemplate.d.ts
 +++ b/lib/AutoScaling/LaunchTemplate.d.ts
 @@ -58,6 +58,12 @@ export interface LaunchTemplateProps extends PlatformProps {
@@ -16,7 +87,7 @@ index f2a467233d1658356284e38ab18424a941ea704e..aa2d938f46b361e3921624c38ebb28a6
       * User data script to provide at launch time.
       */
 diff --git a/lib/AutoScaling/LaunchTemplate.js b/lib/AutoScaling/LaunchTemplate.js
-index c5769d79218115e3f3a6685613d543e7147db2c4..1b93c3dc572227bbb96c9686b80289d61f44a0e8 100644
+index c5769d7..1b93c3d 100644
 --- a/lib/AutoScaling/LaunchTemplate.js
 +++ b/lib/AutoScaling/LaunchTemplate.js
 @@ -141,6 +141,9 @@ export const LaunchTemplateProvider = () => Provider.effect(LaunchTemplate, Effe
@@ -40,7 +111,7 @@ index c5769d79218115e3f3a6685613d543e7147db2c4..1b93c3dc572227bbb96c9686b80289d6
                      }, runtime),
                  });
 diff --git a/lib/EC2/hosted.js b/lib/EC2/hosted.js
-index d1932cf33d2a78cc5cf6c82e13d2eac6a06c42da..0933a1017ba63780f5eb3601df4d493e9d8989cc 100644
+index d1932cf..0933a10 100644
 --- a/lib/EC2/hosted.js
 +++ b/lib/EC2/hosted.js
 @@ -623,6 +623,12 @@ systemctl enable --now ${unitName}.service
@@ -56,8 +127,75 @@ index d1932cf33d2a78cc5cf6c82e13d2eac6a06c42da..0933a1017ba63780f5eb3601df4d493e
              Placement: news.availabilityZone
                  ? {
                      AvailabilityZone: news.availabilityZone,
+diff --git a/src/AutoScaling/AutoScalingGroup.ts b/src/AutoScaling/AutoScalingGroup.ts
+index d22fe97..fbc5169 100644
+--- a/src/AutoScaling/AutoScalingGroup.ts
++++ b/src/AutoScaling/AutoScalingGroup.ts
+@@ -110,6 +110,19 @@ export interface AutoScalingGroupProps {
+    * group back to the plain launch template.
+    */
+   instanceRequirements?: autoscaling.InstanceRequirements;
++  /**
++   * ytimesy patch: explicit instance types with a spot / on-demand split (a mixed instances policy with one override
++   * per type). Not combinable with instanceRequirements. Spot max price defaults to the on-demand price.
++   */
++  mixedInstances?: {
++    instanceTypes: string[];
++    onDemandBaseCapacity?: number;
++    onDemandPercentageAboveBaseCapacity?: number;
++    spotAllocationStrategy?: "lowest-price" | "capacity-optimized" | "capacity-optimized-prioritized" | "price-capacity-optimized";
++    spotMaxPrice?: string;
++  };
++  /** ytimesy patch: launch a replacement when AWS recommends a rebalance of a spot instance, before the interruption. */
++  capacityRebalance?: boolean;
+   /**
+    * How capacity is spread across Availability Zones. Removing it resets the
+    * group to the AWS default.
+@@ -540,7 +553,25 @@ export const AutoScalingGroupProvider = () =>
+           // With instance requirements the template goes inside a mixed
+           // instances policy; without, it is the plain `LaunchTemplate`.
+           // Either form replaces the other on `updateAutoScalingGroup`.
+-          const launchTemplate = news.instanceRequirements
++          // ytimesy patch: explicit instance types with a spot / on-demand split.
++          const mixedInstances = news.mixedInstances;
++          const launchTemplate = mixedInstances
++            ? {
++                MixedInstancesPolicy: {
++                  LaunchTemplate: {
++                    LaunchTemplateSpecification: toLaunchTemplateSpec(news.launchTemplate),
++                    Overrides: mixedInstances.instanceTypes.map((InstanceType) => ({ InstanceType })),
++                  },
++                  InstancesDistribution: {
++                    OnDemandAllocationStrategy: "prioritized",
++                    OnDemandBaseCapacity: mixedInstances.onDemandBaseCapacity ?? 0,
++                    OnDemandPercentageAboveBaseCapacity: mixedInstances.onDemandPercentageAboveBaseCapacity ?? 0,
++                    SpotAllocationStrategy: mixedInstances.spotAllocationStrategy ?? "price-capacity-optimized",
++                    SpotMaxPrice: mixedInstances.spotMaxPrice ?? "",
++                  },
++                },
++              }
++            : news.instanceRequirements
+             ? {
+                 MixedInstancesPolicy: {
+                   LaunchTemplate: {
+@@ -572,6 +603,7 @@ export const AutoScalingGroupProvider = () =>
+                 MaxSize: news.maxSize,
+                 DesiredCapacity: news.desiredCapacity ?? news.minSize,
+                 ...launchTemplate,
++                CapacityRebalance: news.capacityRebalance,
+                 AvailabilityZoneDistribution: {
+                   CapacityDistributionStrategy: capacityDistributionStrategy,
+                 },
+@@ -619,6 +651,7 @@ export const AutoScalingGroupProvider = () =>
+               MaxSize: news.maxSize,
+               DesiredCapacity: news.desiredCapacity,
+               ...launchTemplate,
++              CapacityRebalance: news.capacityRebalance,
+               AvailabilityZoneDistribution:
+                 observedCapacityDistributionStrategy === capacityDistributionStrategy
+                   ? undefined
 diff --git a/src/AutoScaling/LaunchTemplate.ts b/src/AutoScaling/LaunchTemplate.ts
-index 70495bba6adcbdca313e9767b0af611ef9b44e29..a5c68c3b23adbe884c6ebe7b0088d0427341e0b3 100644
+index 70495bb..a5c68c3 100644
 --- a/src/AutoScaling/LaunchTemplate.ts
 +++ b/src/AutoScaling/LaunchTemplate.ts
 @@ -72,6 +72,12 @@ export interface LaunchTemplateProps extends PlatformProps {
@@ -94,7 +232,7 @@ index 70495bba6adcbdca313e9767b0af611ef9b44e29..a5c68c3b23adbe884c6ebe7b0088d042
                  },
                  runtime,
 diff --git a/src/EC2/hosted.ts b/src/EC2/hosted.ts
-index a09730cc6248505b0b936ababe5b49dc8cea05d5..eb02fe47d5e0ec2572a791ea1a21556d0734cec1 100644
+index a09730c..eb02fe4 100644
 --- a/src/EC2/hosted.ts
 +++ b/src/EC2/hosted.ts
 @@ -1017,6 +1017,11 @@ systemctl enable --now ${unitName}.service

@@ -36,6 +36,15 @@ export const WORKSPACE_HOSTS_FIRECRACKER = {
 	group: "ytimesy-workspace-host-fc",
 	template: "ytimesy-workspace-host-fc",
 	instanceType: "m7i.metal-24xl",
+	/**
+	 * The group is a SPOT mixed-instances group over these x86 bare-metal types (aws-hosts.run.ts, firecrackerFleetPolicy):
+	 * the first is the launch template's own. Spot medians over 2026-12-04..07: m7i.metal-24xl $1.22/h, c7i.metal-24xl
+	 * $1.22/h, versus $4.84 and $4.28 on demand. Spot placement scores for two hosts were only 1 to 3 of 10 per type and
+	 * zone, so capacity is thin and every type that has the CPU and RAM is offered; m5.metal and c5.metal are the older
+	 * Intel generations (384 and 192 GiB) and a host's capacity follows its own memory (density.mjs), so a mixed fleet is
+	 * safe. x86 only: the guest image is x86_64 (the arm64 path is a separate group, see image/spec.mjs).
+	 */
+	instanceTypes: ["m7i.metal-24xl", "c7i.metal-24xl", "m5.metal", "c5.metal"],
 	/** The system disk: the OS and the agent. */
 	rootGiB: 40,
 	/**
@@ -52,6 +61,12 @@ export const WORKSPACE_HOSTS_FIRECRACKER = {
 	 * ($0.005 each above 3000) and throughput ($0.04 per MiB/s above 125) a month: about $5.02 an hour.
 	 */
 	hourlyUsd: 5.02,
+	/**
+	 * The same host on spot at the m7i.metal-24xl median ($1.22/h) plus its disks (about $0.18/h): what a host costs while
+	 * spot holds. At ~390 workspaces that is $0.0036 per workspace-hour, against $0.0093 for the container hosts. A fallback
+	 * to on-demand (YTIMESY_WORKSPACE_HOSTS_FIRECRACKER_MARKET=on-demand) costs `hourlyUsd`.
+	 */
+	spotHourlyUsd: 1.4,
 	minSize: 0,
 	// At most two hosts: one carries ~390 workspaces, the second is headroom. Both groups draw on the same 8 tunnel slots
 	// (a host takes a free one when it enrolls) and the origin wakes one group at a time (YTIMESY_EC2_HOST_GROUP).
