@@ -445,6 +445,15 @@ works today working.
   no real-model run needed.
 - **Rollback:** revert the commit.
 - **Owner's go:** none (desktop code, no deploy).
+- **Status (done, branch `phase1-one-list`):** the list function is
+  `src/domain/local-thread-list.ts`; the sidebar, search, filter, open and send
+  read only it; the imported-rows plumbing is deleted (see
+  `docs/local-execution.md`, "One list for this computer's chats"). The doc's
+  assumption that the first message has "no server record to create" is for
+  phase 2: in phase 1 the first send still makes the folder's project and the
+  chat's record, as every new chat does. Imported rows now carry a model chip
+  when the session named a model (new: the history reader returns it, the store
+  keeps it in the sealed meta). Proof: `scripts/ademark/local-list-proof.ts`.
 
 ### Phase 2. Local-only turns in the app window (flag, dev only)
 
