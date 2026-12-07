@@ -61,13 +61,24 @@ it("renders on the server with no window, for a computer chat offering the termi
 	expect(html).toContain('aria-label="Open workspace view"');
 });
 
-it("a chat on this computer shows the Files panel, not the message", () => {
-	const html = render({
+it("a chat on this computer shows the Files panel, not the message", async () => {
+	const props = {
 		local: {
 			folder: "/work/app",
 			sessionId: "abcdef12-0000-4000-8000-000000000000",
 		},
-	});
+	};
+	// The Files panel is a lazy chunk: the first render shows its fallback and
+	// starts the load, the second (after the chunk resolved) shows the panel.
+	let html = render(props);
+	for (
+		let tries = 0;
+		tries < 60 && !html.includes("Workspace files");
+		tries++
+	) {
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		html = render(props);
+	}
 	expect(html).toContain('aria-label="Workspace files"');
 	expect(html).not.toContain("Open this chat in ytimesy");
 });
