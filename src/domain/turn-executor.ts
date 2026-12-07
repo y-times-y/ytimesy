@@ -50,6 +50,21 @@ export function localFirstEnabledFor(
 	return users.has("*") || users.has(userId);
 }
 
+/**
+ * The users on the local-only rollout (YTIMESY_LOCAL_ONLY,
+ * docs/design/local-only-chats.md): `*` or comma separated user ids; unset or
+ * blank, nobody. For these users a send from the app's own window runs its
+ * whole turn on the computer with no server record. It is an addition to
+ * local-first: the server answers on only for a user who is on both.
+ */
+export function localOnlyEnabledFor(
+	userId: string,
+	value: string | undefined = process.env.YTIMESY_LOCAL_ONLY,
+) {
+	const users = boxTurnUsers(value);
+	return users.has("*") || users.has(userId);
+}
+
 /** The users whose API turns may run on the turn runner boxes (comma separated ids; "*" is everyone). */
 export function boxTurnUsers(value: string | undefined): ReadonlySet<string> {
 	return new Set(
