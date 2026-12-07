@@ -76,8 +76,8 @@ export function createFirecrackerBackend(options = {}) {
 		dns = "1.1.1.1",
 		blockedCidrs = [],
 		balloon = true,
-		// Tuning, off by default (measured on nested virtualization, 2026-12-06: allocation-heavy node work ran
-		// 1.5 to 1.8x slower than native). "2M" backs guest memory with hugetlbfs pages: fewer nested page-walk
+		// Tuning, off by default (measured on nested virtualization, 2026-12-06, a setup since dropped for bare metal:
+		// allocation-heavy node work ran 1.5 to 1.8x slower than native). "2M" backs guest memory with hugetlbfs pages: fewer nested page-walk
 		// misses, but the pool is reserved up front (vm.nr_hugepages), a machine holds all its RAM, and the balloon
 		// cannot hand memory back, so a host carries fewer machines. "Async" runs disk I/O through io_uring.
 		// What the host does instead (image/host-setup.sh): transparent huge pages "always", which gave the same
@@ -558,7 +558,7 @@ export function createFirecrackerBackend(options = {}) {
 			try {
 				await fs.stat("/dev/kvm");
 			} catch {
-				throw new Error("/dev/kvm is missing: Firecracker needs hardware virtualization (an instance with nested virtualization enabled, or a metal instance)");
+				throw new Error("/dev/kvm is missing: Firecracker needs hardware virtualization (a bare-metal instance: nested virtualization lost VMs under load)");
 			}
 			const version = await run(firecrackerBin, ["--version"], { timeoutMs: 15_000 });
 			if (version.exitCode !== 0) throw new Error(`${firecrackerBin} does not run: ${version.stderr.toString().trim()}`);

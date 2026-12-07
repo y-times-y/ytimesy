@@ -35,8 +35,11 @@ export const HOST_SCALING = {
 	burstWindowMinutes: 3,
 	/** Free slots kept after the burst's demand during the boot (the host scaler's own floor). */
 	burstMinFreeSlots: 16,
-	/** Slots a host has when no host answered with its capacity (WORKSPACE_OVERFLOW.ec2SlotsPerHost). */
-	burstFallbackSlotsPerHost: 40,
+	/**
+	 * Slots a host has when no host answered with its capacity (WORKSPACE_OVERFLOW.ec2SlotsPerHost): a metal host's
+	 * ~390, so a burst one host carries does not order a second ($5 an hour each).
+	 */
+	burstFallbackSlotsPerHost: 390,
 	/** A burst order is repeated at most this often; hosts already starting count as capacity. */
 	burstGapMinutes: 1,
 	/** Each host a burst orders must be affordable for this many hours of the day's remaining budget. */

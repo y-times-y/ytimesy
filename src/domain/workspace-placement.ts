@@ -9,12 +9,19 @@ import { PLATFORM_LIMITS } from "./platform-limits";
 export const WORKSPACE_OVERFLOW = {
 	/** Freestyle Hobby runs 40 at once; overflow from 36 so a start is never refused. */
 	freestyleSoftCap: 36,
-	/** A daily ceiling on EC2 workspace spend; past it starts wait, as before. */
-	ec2DailyBudgetUsd: 80,
-	/** The trial host: on-demand m6i.2xlarge with its disk (infra/alchemy/src/workspace-host-fleet.ts). */
-	ec2HostHourlyUsd: 0.559,
-	/** Its slots: whole 8 GiB workspaces after a 3 GiB host reserve (defaultCapacity in infra/workspace-host/workspace-common.mjs). */
-	ec2SlotsPerHost: 40,
+	/**
+	 * A daily ceiling on EC2 workspace spend; past it starts wait, as before. One metal host awake all day is about
+	 * $120 (ec2HostHourlyUsd below), so the ceiling sits just above that; a lower one blocks EC2 once a host has been
+	 * up about 16 hours (YTIMESY_EC2_DAILY_BUDGET_USD overrides it).
+	 */
+	ec2DailyBudgetUsd: 130,
+	/** The EC2 host: on-demand m7i.metal-24xl (bare metal, 96 vCPU, 384 GiB) with its disks (infra/alchemy/src/workspace-host-fleet.ts). */
+	ec2HostHourlyUsd: 5.02,
+	/**
+	 * Its slots: what admission gives a 384 GiB host (infra/workspace-host/firecracker-memory.mjs: RAM minus an 8% host
+	 * reserve, 900 MiB reserved per workspace, about 394), counted a little lower for the spend estimate.
+	 */
+	ec2SlotsPerHost: 390,
 	/** The most memory one EC2 workspace may be given (the largest machine size): a ceiling, not a reservation; admission follows real memory. */
 	ec2SlotMemoryMiB: 16_384,
 	/** One user's machines on both providers together; far above the measured peak of 19. */

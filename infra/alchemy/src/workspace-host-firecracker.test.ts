@@ -23,20 +23,33 @@ test("it is its own group and template, created at 0 hosts, and its host scaler 
 	assert.ok(template.userData.includes(`WORKSPACE_HOST_ASG=${FC.group}`));
 });
 
-test("nested virtualization on an 8th-generation Intel instance, the system disk plus a separate data volume", () => {
-	assert.deepEqual(template.cpuOptions, { NestedVirtualization: "enabled" });
-	assert.match(FC.instanceType, /^(m8i|c8i|r8i)\./);
+test("bare metal (no nested virtualization), the system disk plus a separate provisioned data volume", () => {
+	// Nested virtualization lost Firecracker VMs under load (2026-12-06: 15 to 70 exits in 4 minutes, kvm_intel invalid VMCS);
+	// bare metal had none. So the template asks for a .metal instance and carries nothing nested-specific.
+	assert.equal("cpuOptions" in template, false);
+	assert.match(FC.instanceType, /^[a-z0-9]+\.metal(-[0-9a-z]+)?$/);
+	assert.equal(FC.instanceType, "m7i.metal-24xl");
 	assert.deepEqual(template.blockDeviceMappings.map((disk) => [disk.DeviceName, disk.Ebs.VolumeSize]), [["/dev/sda1", FC.rootGiB], [FC.dataDevice, FC.dataGiB]]);
+	const data = template.blockDeviceMappings[1]?.Ebs as { Iops?: number; Throughput?: number; VolumeType: string };
+	assert.equal(data.VolumeType, "gp3");
+	assert.equal(data.Iops, FC.dataIops);
+	assert.equal(data.Throughput, FC.dataThroughputMiBps);
 	assert.equal(template.metadataOptions.httpTokens, "required");
 	assert.equal(template.metadataOptions.httpPutResponseHopLimit, 1);
 	assert.deepEqual(template.securityGroupIds, ["sg-1"]);
 	assert.ok(Buffer.byteLength(template.userData) < 16_000);
 });
 
-test("the hourly cost covers the instance and both disks, and stays near what a Docker host costs", () => {
-	const disks = ((FC.rootGiB + FC.dataGiB) * 0.08) / 730;
-	assert.ok(Math.abs(FC.hourlyUsd - (0.556 + disks)) < 0.01, String(FC.hourlyUsd));
-	assert.ok(FC.hourlyUsd / WORKSPACE_HOSTS.hourlyUsd < 1.15);
+test("the data volume holds a full host: about 390 workspaces at the disk admission assumes (3 GiB) plus the images", () => {
+	const usableMiB = FC.dataGiB * 1024 - 10_240 /* free-disk floor */ - 12 * 1024 /* base image, kernel, templates */;
+	assert.ok(usableMiB / 3072 >= 390, `${Math.floor(usableMiB / 3072)} workspaces fit`);
+});
+
+test("the hourly cost covers the instance, both disks and the provisioned IOPS and throughput", () => {
+	const gp3 = 0.08 / 730;
+	const disks = (FC.rootGiB + FC.dataGiB) * gp3;
+	const provisioned = ((FC.dataIops - 3000) * 0.005 + (FC.dataThroughputMiBps - 125) * 0.04) / 730;
+	assert.ok(Math.abs(FC.hourlyUsd - (4.8384 + disks + provisioned)) < 0.01, String(FC.hourlyUsd));
 });
 
 test("the extra role statements read one artifact prefix and scale only the Firecracker group", () => {
@@ -61,10 +74,11 @@ test("a Firecracker host's service reads the settings host-setup writes (guest D
 	assert.ok(!baseUnit.includes("firecracker.env"));
 });
 
-test("the Firecracker group may grow to the whole fleet, and no group can outgrow the tunnel slots they share", async () => {
+test("the Firecracker group is two big hosts at most, and the groups together never outgrow the tunnel slots they share", async () => {
 	const { workspaceHostTunnelSlots } = await import("./workspace-host-tunnels.ts");
 	const slots = workspaceHostTunnelSlots("production").length;
-	assert.equal(FC.maxSize, WORKSPACE_HOSTS.maxSize);
+	// A metal host carries ~390 workspaces ($5 an hour): one serves the 100-user peak, a second is headroom.
+	assert.equal(FC.maxSize, 2);
 	assert.ok(FC.maxSize <= slots && WORKSPACE_HOSTS.maxSize <= slots);
 	// Both groups draw from the same slots (the DB hands each enrolling host a free one), so hosts beyond the slots
 	// cannot serve; the origin only ever wakes one group (YTIMESY_EC2_HOST_GROUP) and a host's own scaler grows its own.

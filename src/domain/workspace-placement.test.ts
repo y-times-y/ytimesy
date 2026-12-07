@@ -244,27 +244,32 @@ it("prices and sizes EC2 placement as the host fleet and host agent are built", 
 		"infra/alchemy/src/workspace-host-fleet.ts",
 		"utf8",
 	);
+	// The Firecracker group is the EC2 fleet: one bare-metal m7i.metal-24xl (96 vCPU, 384 GiB) with its disks.
 	expect(fleet).toContain(`hourlyUsd: ${WORKSPACE_OVERFLOW.ec2HostHourlyUsd},`);
-	expect(fleet).toContain('instanceType: "r6i.2xlarge"');
-	// A few hosts' whole day stays under the daily budget.
-	expect(WORKSPACE_OVERFLOW.ec2HostHourlyUsd * 24 * 3).toBeLessThan(
+	expect(fleet).toContain('instanceType: "m7i.metal-24xl"');
+	// One metal host's whole day stays under the daily budget, or a host awake past ~16 hours would block placement.
+	expect(WORKSPACE_OVERFLOW.ec2HostHourlyUsd * 24).toBeLessThan(
 		WORKSPACE_OVERFLOW.ec2DailyBudgetUsd,
 	);
-	// r6i.2xlarge: 64 GiB, about 61 seen by Linux. The slots counted for spend must be what admission
-	// really gives (infra/workspace-host/density.mjs: reserve 4 GiB headroom, 768 MiB per workspace).
-	const admitted = Math.floor((61 * 1024 - 4096) / 768);
+	// 384 GiB, about 377 seen by Linux. The slots counted for spend must be what admission really gives
+	// (infra/workspace-host/firecracker-memory.mjs: 8% host reserve, 900 MiB per workspace).
+	const seenMiB = 377 * 1024;
+	const admitted = Math.floor((seenMiB - Math.round(seenMiB * 0.08)) / 900);
 	expect(WORKSPACE_OVERFLOW.ec2SlotsPerHost).toBeLessThanOrEqual(admitted);
+	expect(WORKSPACE_OVERFLOW.ec2SlotsPerHost).toBeGreaterThanOrEqual(385);
 });
 
 describe("the EC2 daily budget is a setting", () => {
 	const ready = { enabled: true, userAllowed: true, healthy: true };
 	it("blocks at the default budget and not at a raised one", () => {
-		expect(ec2Blocker({ ...ready, spentTodayUsd: 85 })).toBe("ec2-over-budget");
+		expect(ec2Blocker({ ...ready, spentTodayUsd: 135 })).toBe("ec2-over-budget");
+		// A metal host awake 24 hours (~$120) is within the default budget.
+		expect(ec2Blocker({ ...ready, spentTodayUsd: 121 })).toBeNull();
 		expect(
-			ec2Blocker({ ...ready, spentTodayUsd: 85, dailyBudgetUsd: 120 }),
+			ec2Blocker({ ...ready, spentTodayUsd: 135, dailyBudgetUsd: 150 }),
 		).toBeNull();
 		expect(
-			ec2Blocker({ ...ready, spentTodayUsd: 121, dailyBudgetUsd: 120 }),
+			ec2Blocker({ ...ready, spentTodayUsd: 151, dailyBudgetUsd: 150 }),
 		).toBe("ec2-over-budget");
 	});
 });

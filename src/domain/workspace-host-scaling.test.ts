@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { WORKSPACE_OVERFLOW } from "./workspace-placement";
 import {
 	type BurstInput,
 	burstWanted,
 	decideBurstScaleOut,
 	decideHostScaling,
 	hostScalingConfig,
+	HOST_SCALING,
 	hostUpElsewhere,
 	nextLowSince,
 	type ScalingInput,
@@ -45,6 +47,34 @@ describe("hostScalingConfig", () => {
 			minGapMs: 5 * MIN,
 			group: "ytimesy-workspace-host",
 		});
+	});
+
+	it("the idle window before scale-to-zero is a setting: 30 minutes by default, shorter for a $5 an hour metal host", () => {
+		expect(config.graceMs).toBe(30 * MIN);
+		const metal = hostScalingConfig({
+			YTIMESY_EC2_HOST_SCALING: "on",
+			YTIMESY_EC2_SCALE_DOWN_GRACE_MINUTES: "15",
+		});
+		expect(metal.graceMs).toBe(15 * MIN);
+		// A shorter window scales down sooner: quiet for 20 minutes is enough at 15 and not at 30.
+		const quiet = {
+			lowSince: NOW - 20 * MIN,
+			running: { at: NOW - MIN, platformRunning: 5 },
+		};
+		expect(decideHostScaling(input({ ...quiet, config: metal }))).toMatchObject({
+			action: "scale-down-check",
+		});
+		expect(decideHostScaling(input(quiet))).toMatchObject({
+			action: "hold",
+			reason: "low-grace",
+		});
+	});
+
+	it("the boot time the burst rule plans for is a setting (a metal host boots slower than the 4 minute default)", () => {
+		expect(config.bootMinutes).toBe(HOST_SCALING.bootMinutes);
+		expect(
+			hostScalingConfig({ YTIMESY_EC2_BOOT_MINUTES: "9" }).bootMinutes,
+		).toBe(9);
 	});
 
 	it("keeps the wake mark under the soft cap and the low mark under the wake mark", () => {
@@ -312,6 +342,27 @@ describe("burst scale-out", () => {
 		expect(burstWanted(burst({ config: { ...config, enabled: false } }))).toBe(
 			false,
 		);
+	});
+
+	it("sizes a host by the metal host's ~390 slots until one answers: a 100 chat burst orders no second host", () => {
+		// No host has answered yet (the group was just woken, one is starting): the slots it will have are the metal figure,
+		// not the 40 of the first trial host, which ordered a third host for a burst one host carries.
+		expect(HOST_SCALING.burstFallbackSlotsPerHost).toBe(
+			WORKSPACE_OVERFLOW.ec2SlotsPerHost,
+		);
+		expect(WORKSPACE_OVERFLOW.ec2SlotsPerHost).toBeGreaterThanOrEqual(385);
+		const decision = decideBurstScaleOut(
+			burst({
+				group: { desired: 1, inService: 0, max: 2 },
+				fleet: { hosts: 0, freeSlots: 0, capacity: 0 },
+				placementsInWindow: 100,
+			}),
+		);
+		expect(decision).toMatchObject({
+			action: "hold",
+			reason: "burst-covered",
+			slotsPerHost: HOST_SCALING.burstFallbackSlotsPerHost,
+		});
 	});
 
 	it("orders nothing when no chat was placed on EC2 recently, whatever the free slots read", () => {

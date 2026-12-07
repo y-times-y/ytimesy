@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bootstrap of a one-off spike host that runs the soak (image/soak.mjs) and shuts itself down: cloud-init user data for
-# an Ubuntu 24.04 x86_64 instance on a nested-virtualization family (r8i, m8i, c8i; CpuOptions NestedVirtualization=enabled)
+# an Ubuntu 24.04 x86_64 BARE-METAL instance (for example m7i.metal-24xl; nested virtualization lost VMs under load)
 # with a SECOND, empty disk (300 GiB gp3 is plenty). The instance needs no role: everything arrives through four
 # presigned URLs, so no IAM is created and no inbound port opens. Prepend the values to the script (user data is run as
 # root by cloud-init, no environment), for example:
@@ -74,7 +74,7 @@ done
 
 if [ -z "$DRY" ]; then
 	say "hardware: kvm $(ls /dev/kvm 2>&1), $(nproc) vCPU, $(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo) MiB"
-	[ -c /dev/kvm ] || { say "no /dev/kvm: launch on r8i, m8i or c8i with CpuOptions NestedVirtualization=enabled"; exit 1; }
+	[ -c /dev/kvm ] || { say "no /dev/kvm: launch on a bare-metal instance (for example m7i.metal-24xl)"; exit 1; }
 fi
 
 # 1. Packages and Node 22.
