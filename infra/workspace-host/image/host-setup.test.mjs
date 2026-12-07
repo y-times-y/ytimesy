@@ -51,7 +51,8 @@ test("without /dev/kvm a real (not dry) run stops with the reason, before changi
 	const bin = mkdtempSync(join(tmpdir(), "setup-bin-"));
 	const result = spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, WORKSPACE_HOST_RUNTIME: "firecracker" }, encoding: "utf8" });
 	assert.equal(result.status, 1);
-	assert.match(result.stdout + result.stderr, /NestedVirtualization=enabled/);
+	assert.match(result.stdout + result.stderr, /bare-metal/);
+	assert.doesNotMatch(result.stdout + result.stderr, /NestedVirtualization/, "nested virtualization lost VMs under load; the message must not send anyone back to it");
 	writeFileSync(join(bin, "unused"), "");
 });
 

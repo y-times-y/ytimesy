@@ -24,24 +24,38 @@ export const WORKSPACE_HOSTS = {
 /**
  * The opt-in Firecracker group (aws-hosts.run.ts with YTIMESY_WORKSPACE_HOSTS_FIRECRACKER=1): its own template and
  * group beside the Docker ones, created at 0 hosts and not named by any scaling rule until an operator or a host's own
- * scaler (WORKSPACE_HOST_ASG, set by its user data) asks for one. Firecracker's nested virtualization exists only on
- * 8th-generation Intel instances (m8i, c8i, r8i); r8i.2xlarge has the same 8 vCPU and 64 GiB as the Docker hosts.
+ * scaler (WORKSPACE_HOST_ASG, set by its user data) asks for one.
+ *
+ * Bare metal, not nested virtualization (2026-12-06): on r8i.2xlarge with NestedVirtualization Firecracker VMs
+ * vanished 15 to 70 times in 4 minutes under load (the host kernel logged kvm_intel "dump_invalid_vmcs", Firecracker
+ * exited without a message) whatever the huge-page, balloon or KVM settings; on c7i.metal-24xl the same soak had 0
+ * exits, 0 of 1571 exec failures and every check passed. m7i.metal-24xl (96 vCPU, 384 GiB, $4.8384/h) is the
+ * cheapest x86 metal per GiB: about 390 workspaces at 900 MiB each, so one host serves the 100-user peak.
  */
 export const WORKSPACE_HOSTS_FIRECRACKER = {
 	group: "ytimesy-workspace-host-fc",
 	template: "ytimesy-workspace-host-fc",
-	instanceType: "r8i.2xlarge",
+	instanceType: "m7i.metal-24xl",
 	/** The system disk: the OS and the agent. */
 	rootGiB: 40,
-	/** The data volume (XFS with reflink): every guest disk, the base image, the templates. */
-	dataGiB: 500,
+	/**
+	 * The data volume (XFS with reflink): every guest disk, the base image, the templates. Admission assumes 3 GiB of
+	 * unique disk per workspace (infra/workspace-host/density.mjs): 1.25 TiB leaves room for ~400 of them plus the images.
+	 */
+	dataGiB: 1280,
 	dataDevice: "/dev/sdf",
-	/** On-demand r8i.2xlarge ($0.556/h) and its 540 GiB of gp3 ($0.08 a GiB-month). */
-	hourlyUsd: 0.615,
+	/** gp3 provisioned above its baseline (3000 IOPS, 125 MiB/s): clones, checkouts and builds of a few hundred VMs share it. */
+	dataIops: 6000,
+	dataThroughputMiBps: 500,
+	/**
+	 * On-demand m7i.metal-24xl ($4.8384/h), its 1320 GiB of gp3 ($0.08 a GiB-month) and the provisioned IOPS
+	 * ($0.005 each above 3000) and throughput ($0.04 per MiB/s above 125) a month: about $5.02 an hour.
+	 */
+	hourlyUsd: 5.02,
 	minSize: 0,
-	// The whole fleet: the same maximum as the Docker group. Both draw on the same 8 tunnel slots (a host takes a free
-	// one when it enrolls), so the two groups together never serve more than 8 hosts.
-	maxSize: 8,
+	// At most two hosts: one carries ~390 workspaces, the second is headroom. Both groups draw on the same 8 tunnel slots
+	// (a host takes a free one when it enrolls) and the origin wakes one group at a time (YTIMESY_EC2_HOST_GROUP).
+	maxSize: 2,
 	/** The release bucket prefix the hosts may read (infra/workspace-host/image/spec.mjs ARTIFACTS). */
 	artifactBucket: "ytimesy-origin-releases",
 	artifactPrefix: "workspace-host-fc/",

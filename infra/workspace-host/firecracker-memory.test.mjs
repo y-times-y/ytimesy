@@ -6,6 +6,8 @@ import {
 	SHED_BELOW_MIB,
 	VM_RESERVE_MIB,
 	admissionView,
+	refuseBelowMiB,
+	shedBelowMiB,
 	balloonTargetMiB,
 	committedMiB,
 	hostReserveMiB,
@@ -17,6 +19,7 @@ import {
 import { freeSlotsFor, DENSITY } from "./density.mjs";
 
 const R8I = 63_256; // MemTotal of an r8i.2xlarge (64 GiB), MiB
+const M7I_METAL = 386_000; // about what Linux sees of an m7i.metal-24xl (384 GiB), MiB
 
 describe("firecracker memory policy", () => {
 	it("keeps the larger of 4 GiB and 8% of RAM for the host", () => {
@@ -24,12 +27,16 @@ describe("firecracker memory policy", () => {
 		assert.equal(hostReserveMiB(R8I), 5060);
 	});
 
-	it("an r8i.2xlarge admits about 45 machines, not the 82 to 97 the 768 MiB guess allowed", () => {
+	it("the reserve is the busy figure measured in the 100-user run (p95 659 MiB, max 684) plus margin: 900", () => {
+		assert.equal(VM_RESERVE_MIB, 900);
+	});
+
+	it("a 64 GiB host admits what its reserve allows: floor((RAM - host reserve) / 900)", () => {
 		const view = admissionView({ totalMiB: R8I, hostAvailableMiB: 62_000, rssMibs: [] });
 		// The shared formula in density.mjs, as workspaces.mjs feeds it (it adds the headroom back).
 		const slots = freeSlotsFor({ resident: 0, total: 0, memoryAvailableMiB: view.availableMiB + DENSITY.minHeadroomMiB, diskFreeMiB: 500_000, density: { ...DENSITY, newWorkspaceMiB: view.perWorkspaceMiB } });
 		assert.equal(slots, Math.floor((R8I - 5060) / VM_RESERVE_MIB));
-		assert.ok(slots >= 45 && slots <= 55, `got ${slots}`);
+		assert.equal(slots, 64);
 	});
 
 	it("counts every resident machine at the reservation, or at what it holds when that is more", () => {
@@ -62,6 +69,30 @@ describe("firecracker memory policy", () => {
 		const view = admissionView({ totalMiB: R8I, hostAvailableMiB: SHED_BELOW_MIB - 10, rssMibs: [] });
 		assert.equal(view.shedBelowMiB, SHED_BELOW_MIB);
 		assert.equal(view.hostAvailableMiB, SHED_BELOW_MIB - 10);
+	});
+
+	it("a 384 GiB metal host admits about 390 machines (RAM minus the 8% host reserve, 900 MiB each)", () => {
+		const view = admissionView({ totalMiB: M7I_METAL, hostAvailableMiB: 380_000, rssMibs: [] });
+		const slots = freeSlotsFor({ resident: 0, total: 0, memoryAvailableMiB: view.availableMiB + DENSITY.minHeadroomMiB, diskFreeMiB: 1_250 * 1024, density: { ...DENSITY, maxResident: view.maxResident, newWorkspaceMiB: view.perWorkspaceMiB } });
+		assert.equal(slots, Math.floor((M7I_METAL - hostReserveMiB(M7I_METAL)) / VM_RESERVE_MIB));
+		assert.ok(slots >= 385 && slots <= 400, `got ${slots}`);
+		assert.ok(view.maxResident >= slots, "the resident cap built for 75-slot hosts does not clip a big host");
+	});
+
+	it("the low marks scale with the host: max(10 GiB, 6% of RAM) to refuse, 1.2 times that to shed", () => {
+		assert.equal(refuseBelowMiB(R8I), REFUSE_BELOW_MIB);
+		assert.equal(shedBelowMiB(R8I), SHED_BELOW_MIB);
+		assert.equal(refuseBelowMiB(M7I_METAL), Math.round(M7I_METAL * 0.06));
+		assert.equal(shedBelowMiB(M7I_METAL), Math.round(Math.round(M7I_METAL * 0.06) * 1.2));
+		assert.equal(memoryPressure(refuseBelowMiB(M7I_METAL) - 1, M7I_METAL), "refuse");
+		assert.equal(memoryPressure(refuseBelowMiB(M7I_METAL), M7I_METAL), "shed");
+		assert.equal(memoryPressure(shedBelowMiB(M7I_METAL), M7I_METAL), "ok");
+		// 15 GiB free is plenty on a 64 GiB host and already pressure on a 384 GiB one.
+		assert.equal(memoryPressure(15_000, R8I), "ok");
+		assert.equal(memoryPressure(15_000, M7I_METAL), "refuse");
+		const view = admissionView({ totalMiB: M7I_METAL, hostAvailableMiB: 25_000, rssMibs: [] });
+		assert.equal(view.pressure, "shed");
+		assert.equal(view.shedBelowMiB, shedBelowMiB(M7I_METAL));
 	});
 
 	it("a machine's hard cap is its RAM plus the VMM's overhead", () => {

@@ -67,7 +67,16 @@ export function createWorkspaces({
 	// A fixed `capacity` caps memory-resident workspaces; admission otherwise follows memory and disk.
 	const baseLimits = Number.isFinite(capacity) && capacity > 0 ? { ...density, maxResident: capacity } : density;
 	// What a new workspace is expected to hold: its whole size when the backend reserves whole machines.
-	const limits = backend.memoryAdmission && !memoryOverride ? { ...baseLimits, newWorkspaceMiB: backend.memoryAdmission().perWorkspaceMiB } : baseLimits;
+	const limits =
+		backend.memoryAdmission && !memoryOverride
+			? (({ perWorkspaceMiB, maxResident }) => ({
+					...baseLimits,
+					newWorkspaceMiB: perWorkspaceMiB,
+					// Memory governs a backend that admits by reservation: its ceiling replaces the default resident cap (written for
+					// 64 GiB hosts) unless a fixed `capacity` was set.
+					...(maxResident && !(Number.isFinite(capacity) && capacity > 0) ? { maxResident: Math.max(baseLimits.maxResident, maxResident) } : {}),
+				}))(backend.memoryAdmission())
+			: baseLimits;
 	/** Machines trimmed since they were last touched (memory only): a pass does not trim the same idle one again. */
 	const trimmed = new Set();
 	/** When each workspace was last touched by a call (memory only): idle ones are stopped by reapIdle. */

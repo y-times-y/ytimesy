@@ -2,15 +2,17 @@
 # Runs as root before every start of the workspace host agent (ExecStartPre of workspace-host.service, from the
 # agent bundle enroll.mjs downloads). A Docker host does nothing here. A Firecracker host
 # (WORKSPACE_HOST_RUNTIME=firecracker) gets, each step idempotent so a restart costs a second:
-#   KVM present (nested virtualization on), the tun module, IPv4 forwarding,
+#   KVM present (a bare-metal instance: nested virtualization lost VMs under load), the tun module, IPv4 forwarding,
 #   firecracker and jailer at the pinned version (sha256 checked),
 #   the data volume as XFS with reflink at /var/lib/ytimesy-fc (a fork copies a disk without copying data),
 #   the guest kernel and base image from the release bucket (fetch-artifacts.mjs),
 #   with WORKSPACE_HOST_FC_HUGEPAGES=2M: a pool of 2 MiB huge pages for guest memory (all the RAM but
 #     WORKSPACE_HOST_FC_HUGEPAGES_RESERVE_MIB, default 8192, for the host and its page cache),
 #   transparent huge pages on (always, defer+madvise), now and at every boot: Firecracker backs guest memory with
-#     ordinary anonymous memory, and 2 MiB pages cut the nested page-walk cost of a fresh VM (measured on an r8i.2xlarge,
-#     a heavy first build 1.37x native without, 1.11x with; gVisor on Docker is 1.15x) without reserving anything,
+#     ordinary anonymous memory, and 2 MiB pages cut the page-walk cost of a fresh VM without reserving anything
+#     (measured under nested virtualization on an r8i.2xlarge: a heavy first build 1.37x native without, 1.11x with).
+#     Kept on bare metal because it is the configuration every passing metal soak ran with (0 VM exits, 0/1571 exec
+#     failures on c7i.metal-24xl) and it costs ~4.5% idle RSS (253 vs 242 MiB); there is no metal run without it to prefer,
 #   /etc/workspace-host/firecracker.env: the agent's WORKSPACE_HOST_FC_* settings, with the guest DNS the VPC's resolver
 #     (the VPC range's base address + 2; 1.1.1.1 if IMDS does not answer),
 #   the host firewall for guests: NAT out, no guest to guest, no guest to the metadata service or the host.
@@ -27,9 +29,10 @@ say() { echo "host-setup: $*" | tee /dev/console 2>/dev/null || echo "host-setup
 run() { if [ -n "$DRY" ]; then echo "+ $*"; else "$@"; fi; }
 have() { [ -z "$DRY" ] && command -v "$1" >/dev/null 2>&1; }
 
-# 1. Hardware virtualization. Without CpuOptions NestedVirtualization=enabled on the launch template there is no /dev/kvm.
+# 1. Hardware virtualization. Only a bare-metal instance (*.metal) has a reliable /dev/kvm: with nested virtualization
+# (CpuOptions NestedVirtualization=enabled on r8i/m8i/c8i) Firecracker VMs vanished under load (kvm_intel invalid VMCS).
 if [ -z "$DRY" ] && [ ! -c /dev/kvm ]; then
-	say "no /dev/kvm: the launch template must set CpuOptions NestedVirtualization=enabled on an 8th-generation Intel instance (m8i, r8i, c8i)"
+	say "no /dev/kvm: a Firecracker host must be a bare-metal instance (for example m7i.metal-24xl)"
 	exit 1
 fi
 # Firecracker's vsock is a unix socket on the host (no vhost_vsock module); a tap per guest needs tun.
@@ -77,7 +80,7 @@ if [ -n "$DRY" ] || ! mountpoint -q "$FC_ROOT"; then
 fi
 run mkdir -p "$FC_IMAGES" "$FC_MACHINES"
 
-# 4b. Huge pages (opt in): guest memory backed by 2 MiB pages cuts nested page-walk cost. The pool is taken from
+# 4b. Huge pages (opt in): guest memory backed by 2 MiB hugetlbfs pages (the reserved variant). The pool is taken from
 # RAM up front and cannot be reclaimed, so the machines get everything but the reserve (see firecracker.mjs).
 case "${WORKSPACE_HOST_FC_HUGEPAGES:-None}" in
 	None) ;;

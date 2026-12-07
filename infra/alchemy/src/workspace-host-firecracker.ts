@@ -8,7 +8,8 @@ export const firecrackerHostsEnabled = (env: Record<string, string | undefined> 
 
 /**
  * The launch template of the Firecracker group: the Docker one's image, security group, profile, tags and metadata
- * options, plus nested virtualization, a second (data) volume and user data for the firecracker runtime.
+ * options, plus a second (provisioned data) volume and user data for the firecracker runtime. The instance is bare
+ * metal, so there is no CPU option to set (nested virtualization lost VMs under load, see workspace-host-fleet.ts).
  */
 export function firecrackerLaunchTemplate<SecurityGroup, Profile>(input: {
 	readonly userData: Omit<Parameters<typeof workspaceHostUserData>[0], "runtime">;
@@ -23,10 +24,12 @@ export function firecrackerLaunchTemplate<SecurityGroup, Profile>(input: {
 		instanceProfileName: input.instanceProfileName,
 		userData: workspaceHostUserData({ ...input.userData, runtime: "firecracker" }),
 		metadataOptions: { httpTokens: "required" as const, httpEndpoint: "enabled" as const, httpPutResponseHopLimit: 1 },
-		cpuOptions: { NestedVirtualization: "enabled" as const },
 		blockDeviceMappings: [
 			{ DeviceName: "/dev/sda1", Ebs: { VolumeSize: FC.rootGiB, VolumeType: "gp3", DeleteOnTermination: true } },
-			{ DeviceName: FC.dataDevice, Ebs: { VolumeSize: FC.dataGiB, VolumeType: "gp3", DeleteOnTermination: true } },
+			{
+				DeviceName: FC.dataDevice,
+				Ebs: { VolumeSize: FC.dataGiB, VolumeType: "gp3", Iops: FC.dataIops, Throughput: FC.dataThroughputMiBps, DeleteOnTermination: true },
+			},
 		],
 		tags: { ...input.tags, Name: FC.group },
 	};

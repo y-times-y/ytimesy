@@ -19,16 +19,16 @@ function host({ available = 62_000 } = {}) {
 }
 
 describe("free slots by reservation", () => {
-	it("a 64 GiB host reports about 45 slots, and each machine takes one", async () => {
+	it("a 64 GiB host reports 64 slots (900 MiB each), and each machine takes one", async () => {
 		const { workspaces } = host();
 		const empty = await workspaces.health();
-		assert.equal(empty.freeSlots, 45);
-		assert.equal(empty.capacity, 45);
+		assert.equal(empty.freeSlots, 64);
+		assert.equal(empty.capacity, 64);
 		for (const id of ["ws-aaaaaaaa01", "ws-aaaaaaaa02", "ws-aaaaaaaa03"]) await workspaces.create(spec(id));
 		const three = await workspaces.health();
 		assert.equal(three.workspaces, 3);
-		assert.equal(three.freeSlots, 42);
-		assert.equal(three.capacity, 45, "capacity does not drift as machines are admitted");
+		assert.equal(three.freeSlots, 61);
+		assert.equal(three.capacity, 64, "capacity does not drift as machines are admitted");
 	});
 
 	it("refuses new machines and reports no free slots while the host's real memory is under 10 GiB", async () => {
@@ -39,6 +39,30 @@ describe("free slots by reservation", () => {
 		await assert.rejects(workspaces.create(spec("ws-aaaaaaaa02")), (error) => error.status === 503 && /host full/.test(error.message));
 		state.available = 30_000;
 		assert.ok((await workspaces.health()).freeSlots > 0, "admits again once memory is back");
+	});
+});
+
+describe("a bare-metal host (384 GiB)", () => {
+	it("reports about 390 slots: the resident cap and the disk assumption built for 75-slot hosts do not clip it", async () => {
+		const state = { available: 380_000, clock: 1_000_000 };
+		const world = createWorld();
+		const backend = createFirecrackerBackend(backendOptions(world, { readMeminfo: () => meminfo(state.available, 386_000), now: () => state.clock }));
+		// 1.25 TiB data volume, as the launch template gives it: the disk term of admission must not be the limit.
+		const workspaces = createWorkspaces({ backend, diskFreeMiB: () => 1_250 * 1024, now: () => state.clock });
+		const health = await workspaces.health();
+		assert.ok(health.capacity >= 385 && health.capacity <= 400, `capacity ${health.capacity}`);
+		assert.equal(health.freeSlots, health.capacity);
+	});
+
+	it("refuses below max(10 GiB, 6% of RAM) of real free memory, not at the 64 GiB host's 10 GiB", async () => {
+		const state = { available: 380_000, clock: 1_000_000 };
+		const world = createWorld();
+		const backend = createFirecrackerBackend(backendOptions(world, { readMeminfo: () => meminfo(state.available, 386_000), now: () => state.clock }));
+		const workspaces = createWorkspaces({ backend, diskFreeMiB: () => 1_250 * 1024, now: () => state.clock });
+		state.available = 30_000;
+		assert.ok((await workspaces.health()).freeSlots > 0, "30 GiB free is fine on a 384 GiB host");
+		state.available = 20_000;
+		assert.equal((await workspaces.health()).freeSlots, 0, "under 6% of RAM nothing is admitted");
 	});
 });
 

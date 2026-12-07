@@ -690,11 +690,11 @@ describe("tuning: huge pages and the disk io engine", () => {
 describe("memory policy (the 100-user test OOM, 2026-12-06)", () => {
 	const meminfo = (availableMiB, totalMiB = 63_256) => `MemTotal: ${totalMiB * 1024} kB\nMemAvailable: ${availableMiB * 1024} kB\n`;
 
-	it("reads about 45 slots on a 64 GiB host with nothing running, not 82 to 97", () => {
+	it("reads 64 slots on a 64 GiB host with nothing running (900 MiB each, 8% host reserve)", () => {
 		const { backend } = setup(undefined, { readMeminfo: () => meminfo(62_000) });
 		const view = backend.memoryAdmission();
-		assert.equal(view.perWorkspaceMiB, 1280);
-		assert.equal(Math.floor(view.availableMiB / view.perWorkspaceMiB), 45);
+		assert.equal(view.perWorkspaceMiB, 900);
+		assert.equal(Math.floor(view.availableMiB / view.perWorkspaceMiB), 64);
 	});
 
 	it("counts each running machine at its reservation, a booting one too, and not a stopped one", async () => {
@@ -702,9 +702,9 @@ describe("memory policy (the 100-user test OOM, 2026-12-06)", () => {
 		const empty = backend.memoryAdmission().availableMiB;
 		await backend.create(spec(ID));
 		await backend.create(spec(ID2));
-		assert.equal(empty - backend.memoryAdmission().availableMiB, 2 * 1280);
+		assert.equal(empty - backend.memoryAdmission().availableMiB, 2 * 900);
 		await backend.stop(ID2);
-		assert.equal(empty - backend.memoryAdmission().availableMiB, 1280);
+		assert.equal(empty - backend.memoryAdmission().availableMiB, 900);
 	});
 
 	it("takes slots away from a machine that grew past its reservation, as the reaper's pass last read it", async () => {
@@ -713,7 +713,7 @@ describe("memory policy (the 100-user test OOM, 2026-12-06)", () => {
 		const before = backend.memoryAdmission().availableMiB;
 		world.rssMiB.set([...world.vms.values()][0].pid, 5000);
 		await backend.cpuPercentages();
-		assert.equal(before - backend.memoryAdmission().availableMiB, 5000 - 1280);
+		assert.equal(before - backend.memoryAdmission().availableMiB, 5000 - 900);
 	});
 
 	it("admits nothing while the host's real MemAvailable is under 10 GiB, and reports the pressure for the reaper", async () => {
