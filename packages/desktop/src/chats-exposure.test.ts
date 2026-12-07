@@ -24,6 +24,7 @@ const READ_CHANNELS = [
 	"chatsSince",
 	"chatsDetail",
 	"chatsBlob",
+	"chatsSearch",
 	"chatsRememberView",
 	"chatsSend",
 	"chatsQueued",

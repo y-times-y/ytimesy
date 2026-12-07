@@ -385,7 +385,11 @@ import {
 	prefetchMemoryPage,
 	readSavedMemoryView,
 } from "./memory-page";
-import { ProjectSidebar, type SidebarAccount } from "./project-sidebar";
+import {
+	FOCUS_SIDEBAR_SEARCH_EVENT,
+	ProjectSidebar,
+	type SidebarAccount,
+} from "./project-sidebar";
 import {
 	listedPullRequestSummary,
 	prefetchPullRequestDetail,
@@ -4438,6 +4442,10 @@ export function WorkspaceHome({
 	const turnRunning = session.turnStatus === "running";
 	useGlobalShortcuts({
 		commandPalette: () => setPaletteOpen((open) => !open),
+		searchSidebar: () => {
+			setProjectsOpen(true);
+			window.dispatchEvent(new Event(FOCUS_SIDEBAR_SEARCH_EVENT));
+		},
 		shortcuts: () => setShortcutsOpen((open) => !open),
 		openSettings,
 		toggleSidebar: () => setProjectsOpen((open) => !open),

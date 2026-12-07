@@ -107,6 +107,31 @@ describe("left sidebar: Issues and Pull requests", () => {
 	});
 });
 
+describe("left sidebar: Threads search", () => {
+	it("renders closed: an icon button, no field, the list untouched", () => {
+		for (const hydrated of [false, true]) {
+			const html = render(hydrated);
+			expect(html).toContain('aria-label="Search chats"');
+			expect(html).toContain('aria-expanded="false"');
+			expect(html).not.toContain("sidebar-search-input");
+			expect(html).not.toContain("<search");
+			expect(html).not.toContain("data-searching");
+			expect(html).toContain("Newest chat");
+		}
+	});
+	it("renders the same before and after hydration, so nothing shifts", () => {
+		const strip = (html: string) =>
+			html.replace(/<script[\s\S]*?<\/script>/g, "");
+		const button = (html: string) =>
+			// The title holds the shortcut, known only once hydrated (as every other button's).
+			strip(html)
+				.match(/<button[^>]*sidebar-search-toggle[^>]*>/)?.[0]
+				?.replace(/ title="[^"]*"/, "");
+		expect(button(render(false))).toBeDefined();
+		expect(button(render(false))).toBe(button(render(true)));
+	});
+});
+
 describe("left sidebar", () => {
 	it("has a Memory entry in the sidebar", () => {
 		const html = render();
