@@ -3556,7 +3556,7 @@ export function WorkspaceHome({
 		void hideImportedChat(id, true).then((done) => {
 			changed();
 			if (!done) return;
-			toast("Hidden.", {
+			toast("Archived.", {
 				action: {
 					label: "Undo",
 					onClick: () => void hideImportedChat(id, false).then(changed),

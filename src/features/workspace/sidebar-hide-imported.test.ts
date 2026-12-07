@@ -11,8 +11,8 @@ const chatRow = source.slice(
 		: source.indexOf("const importedRow = importedById.get(chat.id)"),
 );
 
-it("gives an imported thread a Hide button on hover, not Archive", () => {
-	expect(source).toContain('title="Hide chat"');
+it("gives an imported thread an Archive button on hover that keeps it off the list on this computer", () => {
+	expect(source).toContain('title="Archive chat"');
 	expect(source).toMatch(/imported && onHideImported/);
 	// Archive stays for real chats only.
 	expect(source).toMatch(/onDeleteChat && !imported/);

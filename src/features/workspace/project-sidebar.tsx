@@ -1379,8 +1379,8 @@ export function ProjectSidebar({
 						<button
 							type="button"
 							className="sidebar-chat-archive"
-							aria-label={`Hide ${chat.title}`}
-							title="Hide chat"
+							aria-label={`Archive ${chat.title}`}
+							title="Archive chat"
 							onClick={(event) => {
 								event.stopPropagation();
 								onHideImported(chat.id);
