@@ -813,7 +813,7 @@ export function createFirecrackerBackend(options = {}) {
 					/**
 					 * Admission by reservation (firecracker-memory.mjs): every resident machine counts at 1280 MiB or what its
 					 * VMM holds when that is more, against RAM minus the host reserve, and nothing is admitted while the
-					 * host's real MemAvailable is under 10 GiB. A 64 GiB host reads about 45 slots, not 82 to 97.
+					 * host's real MemAvailable is under max(10 GiB, 6% of RAM). A 64 GiB host reads 64 slots at 900 MiB each, a 384 GiB metal host about 390.
 					 */
 					memoryAdmission() {
 						let meminfo;
@@ -892,7 +892,7 @@ export function createFirecrackerBackend(options = {}) {
 				balloonInflatedMiB,
 				trimmedVms: inflated.size,
 				reservedMiB: committedMiB(rssMibs),
-				pressure: pressureName(memoryPressure(hostAvailable)),
+				pressure: pressureName(memoryPressure(hostAvailable, parseMemTotalMiB(info) ?? Math.floor(totalmem() / MIB))),
 				execs: counts.execs,
 				trims: counts.trims,
 				admissionRefusals: counts.admissionRefusals,

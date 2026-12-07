@@ -56,8 +56,8 @@ describe("the fc-memory snapshot", () => {
 		assert.equal(snap.p95VmmRssMiB, 3000);
 		assert.equal(snap.sliceCurrentMiB, 40_000);
 		assert.equal(snap.slicePeakMiB, 45_000);
-		// Admission counts each machine at the larger of the reservation (1280) and what it holds.
-		assert.equal(snap.reservedMiB, 1280 + 1280 + 3000);
+		// Admission counts each machine at the larger of the reservation (900) and what it holds (1000, 400, 3000).
+		assert.equal(snap.reservedMiB, 1000 + 900 + 3000);
 		assert.equal(snap.pressure, "normal");
 		assert.equal(snap.balloonInflatedMiB, 0);
 		assert.equal(snap.trimmedVms, 0);
