@@ -65,6 +65,8 @@ export type ImportedModelMessage = {
 export type ImportedHistory = {
 	readonly tool: AgentTool;
 	readonly title: string | null;
+	/** The model the session last used, as its source names it; null when it does not say. */
+	readonly model: string | null;
 	/** User and assistant messages in what was imported. */
 	readonly messageCount: number;
 	readonly items: readonly SessionItem[];
@@ -591,6 +593,7 @@ export function buildImportedHistory(
 	return {
 		tool: ref.tool,
 		title: session.title?.trim() || null,
+		model: session.model?.trim() || null,
 		messageCount: mapped.messageCount,
 		items: [header, ...notes, ...mapped.items],
 		messages: history.messages,

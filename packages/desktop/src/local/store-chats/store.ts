@@ -231,6 +231,8 @@ export type ChatMeta = {
 		 */
 		readonly history?: "pending" | "missing";
 	};
+	/** The model an imported session last used, as its source names it (shown on the row; never a route). */
+	readonly model?: string;
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
 	/**
@@ -1047,6 +1049,7 @@ export class ChatStore {
 		readonly items: readonly SessionItem[];
 		readonly messages: readonly unknown[];
 		readonly title: string | null;
+		readonly model?: string;
 		readonly originalUpdatedAt: number;
 	}): "written" | "unchanged" | "continued" | "absent" {
 		return this.write("import-refresh", false, () => {
@@ -1092,6 +1095,7 @@ export class ChatStore {
 						...current.bulkImport,
 						originalUpdatedAt: input.originalUpdatedAt,
 					},
+					...(input.model ? { model: input.model } : {}),
 				});
 			this.forgetCaches(input.chatId);
 			return "written";
@@ -1111,6 +1115,7 @@ export class ChatStore {
 		readonly items: readonly SessionItem[];
 		readonly messages: readonly unknown[];
 		readonly title: string | null;
+		readonly model?: string;
 	}): "written" | "exists" | "absent" {
 		return this.write("import-history", false, () => {
 			const state = this.importStates([input.chatId])[input.chatId];
@@ -1149,7 +1154,10 @@ export class ChatStore {
 			const current = this.metaOf(input.chatId);
 			if (current?.bulkImport) {
 				const { history: _pending, ...rest } = current.bulkImport;
-				this.mergeMeta(input.chatId, { bulkImport: rest });
+				this.mergeMeta(input.chatId, {
+					bulkImport: rest,
+					...(input.model ? { model: input.model } : {}),
+				});
 			}
 			this.forgetCaches(input.chatId);
 			return "written";

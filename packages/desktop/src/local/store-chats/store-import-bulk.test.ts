@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { listChats } from "./chat-reads.ts";
 import { ChatStore } from "./store.ts";
 
 let dir: string;
@@ -148,4 +149,17 @@ it("treats a chat the earlier whole-session import wrote as ready", () => {
 	});
 	store.setChatMeta(B, { bulkImport: { key: "k", originalUpdatedAt: 1 } });
 	expect(store.importStates([B])).toEqual({ [B]: "ready" });
+});
+
+it("lists the model a session's source named, and nothing when it named none", () => {
+	const store = ChatStore.open(dir, KEY);
+	store.importStubs([stub(), stub({ chatId: B, sessionKey: "def" })]);
+	store.hydrateImport(history({ model: "claude-sonnet-4-5" }));
+	store.hydrateImport(history({ chatId: B, turnId: "turn-2" }));
+	const rows = listChats(store);
+	if (!rows.available) throw new Error("store off");
+	expect(rows.chats.find((chat) => chat.id === A)?.model).toBe(
+		"claude-sonnet-4-5",
+	);
+	expect(rows.chats.find((chat) => chat.id === B)).not.toHaveProperty("model");
 });

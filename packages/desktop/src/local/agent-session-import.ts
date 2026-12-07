@@ -58,6 +58,8 @@ export type ImportHistoryWrite = {
 	readonly items: readonly unknown[];
 	readonly messages: readonly unknown[];
 	readonly title: string | null;
+	/** The session's model as its source names it, when it does. */
+	readonly model?: string | null;
 };
 
 export type ImportChatState = "pending" | "missing" | "ready";
@@ -239,6 +241,7 @@ export function createSessionImporter(
 					items: history.items,
 					messages: history.messages,
 					title: history.title ?? entry.session.title,
+					model: history.model,
 				});
 				if (answer === "absent") {
 					entry.state = undefined;
@@ -277,6 +280,7 @@ export function createSessionImporter(
 				items: history.items,
 				messages: history.messages,
 				title: history.title ?? entry.session.title,
+				model: history.model,
 				originalUpdatedAt: entry.session.updatedAt,
 			});
 			if (answer === "written") refreshed++;

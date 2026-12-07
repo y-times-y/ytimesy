@@ -27,6 +27,8 @@ export type LocalChatListEntry = {
 	readonly branch?: string;
 	/** The project the page last saw this chat listed under (so the sidebar can list it without the server). */
 	readonly projectId?: string | undefined;
+	/** The model an imported session last used, as its source names it; absent when it does not say. */
+	readonly model?: string;
 	readonly state: string;
 	readonly updatedAt: number;
 	readonly itemsRev: number;

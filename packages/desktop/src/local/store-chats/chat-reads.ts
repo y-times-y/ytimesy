@@ -104,6 +104,10 @@ export function listChats(
 			...(info.meta?.folder ? { folder: info.meta.folder } : {}),
 			...(info.meta?.branch ? { branch: info.meta.branch } : {}),
 			...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
+			// Only a model the session's source named: nothing is guessed for a row.
+			...(info.meta?.bulkImport && info.meta.model
+				? { model: info.meta.model }
+				: {}),
 			state: info.state,
 			updatedAt: info.updatedAt,
 			itemsRev: info.itemsRev,

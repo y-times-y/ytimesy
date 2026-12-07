@@ -143,9 +143,18 @@ export type BulkImportStub = {
 	readonly originalUpdatedAt: number;
 };
 
+/** A model name from a session's source: short text, or nothing (never a guess). */
+function modelField(value: unknown): { model?: string } {
+	if (typeof value !== "string") return {};
+	const model = value.trim();
+	return model && model.length <= 120 ? { model } : {};
+}
+
 export type BulkImportHistory = {
 	readonly chatId: string;
 	readonly turnId: string;
+	/** The session's model as its source names it, when it does. */
+	readonly model?: string;
 	readonly items: readonly SessionItem[];
 	readonly messages: readonly unknown[];
 	readonly title: string | null;
@@ -331,6 +340,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				items: raw.items as SessionItem[],
 				messages: raw.messages,
 				title: typeof raw.title === "string" ? raw.title : null,
+				...modelField(raw.model),
 			};
 		}
 		case "import-missing": {
@@ -362,6 +372,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				items: raw.items as SessionItem[],
 				messages: raw.messages,
 				title: typeof raw.title === "string" ? raw.title : null,
+				...modelField(raw.model),
 				originalUpdatedAt: raw.originalUpdatedAt,
 			};
 		}
