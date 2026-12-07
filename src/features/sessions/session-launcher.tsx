@@ -1801,7 +1801,7 @@ export function SessionLauncher({
 			let sendPlace = firstSendPlace;
 			if (firstSendPlace) {
 				// The first message is the intent to work in the folder: allow it
-				// now (nothing was allowed when the history was imported).
+				// now (holding the history allowed nothing).
 				const chosen = folderOverride.current;
 				folderOverride.current = null;
 				const local = desktopBridge()?.local;

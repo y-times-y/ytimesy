@@ -24,7 +24,7 @@ function saveFolderProjects(map: Readonly<Record<string, string>>) {
 
 /**
  * The project of a folder this computer already allows, made when there is
- * none yet (the folder flow without the dialog): an imported chat's first
+ * none yet (the folder flow without the dialog): a local-only chat's first
  * message takes it so the chat has a real project. Resolves to the project id.
  */
 export function useEnsureFolderProject() {
@@ -41,7 +41,7 @@ export function useEnsureFolderProject() {
 		});
 		saveFolderProjects(map);
 		// A chat needs the project's workspace record. Selecting a project makes it
-		// (workspace-status.tsx); an imported chat's folder project is not selected.
+		// (workspace-status.tsx); a local-only chat's folder project is not selected.
 		const workspace = await requestJson<unknown | null>(
 			`/api/workspaces?projectId=${projectId}`,
 		);

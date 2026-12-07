@@ -13,7 +13,7 @@ export type FolderRecoveryBridge = Pick<
 
 /**
  * Before a move that works in the chat's folder: when this computer did not
- * pick it, an imported chat's own folder is allowed from the app's store (the
+ * pick it, a local-only chat's own folder is allowed from the app's store (the
  * app reads it by chat id, as the first message of such a chat does); any
  * other chat stops here with the plain line, so no raw error is shown, and the
  * person can choose the folder again. An older app without the status call

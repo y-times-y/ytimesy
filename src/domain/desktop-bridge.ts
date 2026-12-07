@@ -306,7 +306,7 @@ export interface LocalChatsReadBridge {
 	/** Display fields the page read from the server (view fields, folder, branch), kept beside the local copy. */
 	rememberView(note: LocalViewNote): Promise<void>;
 	/**
-	 * Hides an imported chat nobody has continued (or brings it back): it stays
+	 * Archives a chat only this computer holds (or brings it back): it stays
 	 * on this computer, unlisted, and no import or sync lists it again. False
 	 * for any other chat. Absent in an older app.
 	 */
