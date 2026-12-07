@@ -344,6 +344,20 @@ describe("a prompt that asks for work", () => {
 		expect(String(use?.input?.command)).toMatch(/sleep 45/);
 	});
 
+	it("writes and reads back a proof file for reclaim drills", async () => {
+		const command = async (text: string) => {
+			const response = await call("/v1/messages", {
+				method: "POST",
+				body: message(text, { tools: [shell] }),
+			});
+			const body = (await response.json()) as { content: { type: string; input?: Record<string, unknown> }[] };
+			return String(body.content.find((block) => block.type === "tool_use")?.input?.command);
+		};
+		expect(await command("[work 5] [write mark-1]")).toBe("echo mark-1 > drill-proof.txt; sleep 5; echo done");
+		expect(await command("[work 1] [cat]")).toBe("echo proof=$(cat drill-proof.txt 2>&1); sleep 1; echo done");
+		expect(await command("[work 5]")).toBe("sleep 5; echo done");
+	});
+
 	it("streams the tool call too", async () => {
 		const response = await call("/v1/messages", {
 			method: "POST",

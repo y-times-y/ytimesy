@@ -87,6 +87,21 @@ function workSeconds(messages: Message[]) {
 	return null;
 }
 
+/**
+ * Reclaim drills: `[write WORD]` leaves an uncommitted file in the workspace, `[cat]` prints it back,
+ * so a drill can show that unsaved work survived a host being taken away.
+ */
+function proofCommand(messages: Message[]) {
+	for (const row of messages) {
+		if (row?.role !== "user") continue;
+		const text = textOf(row.content);
+		const wrote = /\[write ([A-Za-z0-9_-]{1,40})\]/.exec(text);
+		if (wrote) return `echo ${wrote[1]} > drill-proof.txt; `;
+		if (/\[cat\]/.test(text)) return "echo proof=$(cat drill-proof.txt 2>&1); ";
+	}
+	return "";
+}
+
 /** Names of the tools the conversation already called. */
 function calledTools(messages: Message[]) {
 	const names = new Set<string>();
@@ -247,7 +262,7 @@ export async function handleRequest(
 		work === null
 			? null
 			: shellOffered && !called.has(shellOffered.name)
-				? { ...shellOffered, command: `sleep ${work}; echo done` }
+				? { ...shellOffered, command: `${proofCommand(messagesIn)}sleep ${work}; echo done` }
 				: !shellOffered && !called.has("search_tools")
 					? (() => {
 							const found = searchTool(body);
