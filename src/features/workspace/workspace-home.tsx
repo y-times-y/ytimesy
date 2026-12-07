@@ -3578,6 +3578,8 @@ export function WorkspaceHome({
 			}),
 		);
 		if (cached) {
+			// A held view with nothing in it yet (its items still being read) is not a new chat.
+			if (cached.items.length === 0) setLoadingChatId(id);
 			// The held transcript may be minutes old; whether the chat is running
 			// comes from what the page knows now (the hub, then the sidebar).
 			setSession(
