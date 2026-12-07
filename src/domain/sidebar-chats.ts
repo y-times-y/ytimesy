@@ -19,6 +19,8 @@ export type SidebarChat = {
 	readonly listedModelId?: string | null;
 	readonly harnessId?: AgentProviderId | null;
 	readonly updatedAt?: string | null;
+	/** When the chat was created (the Created thread sort); absent where unknown. */
+	readonly createdAt?: string | null;
 	readonly workspaceId?: string | null;
 	readonly workingBranch?: string | null;
 	/** The branch the composer shows (the open chat's selectedBranch), for first paint. */

@@ -1075,3 +1075,74 @@ describe("a Y project is a Y project before its chats load", () => {
 		expect(html).not.toContain("Appears with its first thread");
 	});
 });
+
+describe("Threads view: group by and sort", () => {
+	function renderWithSavedView(view: object, hydrated = true) {
+		const storage: Record<string, string> = {
+			"ytimesy-sidebar-view": JSON.stringify(view),
+		};
+		(globalThis as { window?: unknown }).window = {
+			localStorage: {
+				getItem: (key: string) => storage[key] ?? null,
+				setItem: () => undefined,
+			},
+		};
+		return renderToStaticMarkup(
+			<RenderAsHydrated value={hydrated}>
+				<ProjectSidebar
+					projects={[alpha, beta]}
+					projectsLoading={false}
+					selectedProjectId="alpha"
+					onSelectProject={() => undefined}
+					expanded
+					onToggle={() => undefined}
+					onAddProject={() => undefined}
+					chats={projectChats[0].chats}
+					onNewChat={() => undefined}
+					projectChats={projectChats}
+				/>
+			</RenderAsHydrated>,
+		);
+	}
+
+	it("has a view menu in the Threads header with no native select", () => {
+		const html = render();
+		expect(html).toContain('aria-label="Group and sort threads"');
+		expect(html).not.toContain("<select");
+	});
+
+	it("renders the default arrangement until hydrated, whatever is saved", () => {
+		const html = renderWithSavedView({ groupBy: "project" }, false);
+		expect(html).toContain('data-group-name="done"');
+		expect(html).not.toContain('data-group-name="project"');
+	});
+
+	it("groups by project once hydrated, a heading per project, projects by activity", () => {
+		const html = renderWithSavedView({ groupBy: "project" });
+		expect(html).not.toContain('data-group-name="done"');
+		expect(html).toContain('data-group-name="project"');
+		expect(
+			html.indexOf('data-group-name="project" data-project-id="beta"'),
+		).toBeLessThan(
+			html.indexOf('data-group-name="project" data-project-id="alpha"'),
+		);
+	});
+
+	it("sorts projects by name when asked", () => {
+		const html = renderWithSavedView({
+			groupBy: "project",
+			projectSort: "name",
+		});
+		expect(
+			html.indexOf('data-group-name="project" data-project-id="alpha"'),
+		).toBeLessThan(
+			html.indexOf('data-group-name="project" data-project-id="beta"'),
+		);
+	});
+
+	it("never says Imported", () => {
+		expect(renderWithSavedView({ groupBy: "project" })).not.toMatch(
+			/imported/i,
+		);
+	});
+});

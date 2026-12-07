@@ -24,6 +24,7 @@ import type {
 } from "./cli-tools";
 import type { DesktopSignInProvider } from "./desktop-sign-in";
 import type { AppUpdateView } from "./desktop-update";
+import type { AllowChatFolderResult } from "./imported-chat-folder";
 import type {
 	LocalChatDetail,
 	LocalChatList,
@@ -576,6 +577,18 @@ export interface LocalChatsBridge {
 		folder: string,
 		guard: boolean,
 	): Promise<LocalChatsState>;
+	/**
+	 * Allows the folder of a chat continued from a coding session (the first
+	 * message is the person's intent). The app reads the folder from its own
+	 * store by chat id, never from the page, and refuses a folder that is
+	 * gone, unreadable, or too broad (home, a drive, a system folder).
+	 * `withoutFiles` allows the app's own empty folder instead. Absent in
+	 * older apps.
+	 */
+	allowChatFolder?(
+		chatId: string,
+		options?: { withoutFiles?: boolean },
+	): Promise<AllowChatFolderResult>;
 	/** Opens the folder dialog; the picked folder becomes allowed. */
 	addFolder(): Promise<{
 		folder: string | null;

@@ -200,6 +200,8 @@ type Scenario = {
 	/** The desktop app's user agent: the server then renders its signed-out screen. */
 	userAgent?: string;
 	viewport: { width: number; height: number };
+	/** localStorage saved before the page loads (a choice other than the server's default). */
+	saved?: Record<string, string>;
 };
 
 /** Layout shifts (without recent input) and React's hydration warnings. */
@@ -226,9 +228,11 @@ async function measure(
 					path: "/",
 				},
 			]);
-		await context.addInitScript(() => {
+		await context.addInitScript((saved) => {
 			try {
 				localStorage.setItem("ytimesy.replay-consent", "declined");
+				for (const [key, value] of Object.entries(saved))
+					localStorage.setItem(key, value);
 			} catch {}
 			const shifts: unknown[] = [];
 			Object.assign(window, { __shifts: shifts });
@@ -253,7 +257,7 @@ async function measure(
 							),
 						});
 			}).observe({ type: "layout-shift", buffered: true });
-		});
+		}, scenario.saved ?? {});
 		// One warm load first: the Worker's first request compiles its modules.
 		const warm = await context.newPage();
 		await warm.goto(origin + scenario.path, { waitUntil: "load" });
@@ -349,6 +353,23 @@ try {
 			userAgent: "Mozilla/5.0 Chrome/140 ytimesy-desktop/9.9.9",
 		},
 		{ name: "home", path: "/", signedIn: true, expect: "Short chat" },
+		// A saved Threads arrangement other than the default (grouped by
+		// project, sorted by name): the rows must not paint in the default
+		// order and then move.
+		{
+			name: "home-sorted",
+			path: "/",
+			signedIn: true,
+			expect: "Short chat",
+			saved: {
+				"ytimesy-sidebar-pinned": "1",
+				"ytimesy-sidebar-view": JSON.stringify({
+					groupBy: "project",
+					threadSort: "name",
+					projectSort: "name",
+				}),
+			},
+		},
 		{
 			name: "chat-rich",
 			path: `/?chat=${chats.rich}`,

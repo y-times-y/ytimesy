@@ -44,10 +44,7 @@ import {
 } from "#/domain/agent-provider";
 import { parseSteering } from "#/domain/agent-steering";
 import { recordedContextUsage } from "#/domain/api-progress";
-import {
-	importedFolderNeeded,
-	importedSendPlace,
-} from "#/domain/chat-place-toggle";
+import { importedSendPlace } from "#/domain/chat-place-toggle";
 import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
@@ -75,6 +72,12 @@ import {
 } from "#/domain/harness-access";
 import { MAIN_NAME } from "#/domain/helper-names";
 import { SessionItemId } from "#/domain/ids";
+import {
+	type AllowChatFolderResult,
+	type ChatFolderProblem,
+	type ImportedSendStep,
+	prepareImportedSend,
+} from "#/domain/imported-chat-folder";
 import {
 	shortcutMatches,
 	titleWithShortcut,
@@ -162,7 +165,7 @@ import {
 } from "#/features/app/keyboard-shortcuts";
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
-import { AddFolderToContinue } from "#/features/local-devices/add-folder-to-continue";
+import { ImportedFolderChoice } from "#/features/local-devices/imported-folder-choice";
 import {
 	ChatPlace,
 	chatPlacementKey,
@@ -587,17 +590,24 @@ export function SessionLauncher({
 			branchless ||
 			(variant !== "side" && !newChat && computersQuery.data?.enabled === true),
 	);
-	// An imported chat whose folder this computer has not allowed yet: the chat
-	// asks for the folder inline ("Add folder to continue") and sends nothing before.
+	// An imported chat works in its session's folder. Its first message allows
+	// that folder (the app checks it is still there and not too broad); only
+	// a folder that cannot be used brings the short choice below.
 	const importedFolder =
 		placement.data?.place === "device" && placement.data.imported
 			? placement.data.folder
 			: null;
 	const allowedFolders = useAllowedFolders(importedFolder !== null);
-	const importedNeedsFolder = importedFolderNeeded(
-		importedFolder,
-		allowedFolders,
-	);
+	const [folderChoice, setFolderChoice] = useState<{
+		readonly reason: ChatFolderProblem;
+		readonly message: string;
+	} | null>(null);
+	const [folderNote, setFolderNote] = useState<string | null>(null);
+	// The folder the person chose instead, used by the next send.
+	const folderOverride = useRef<{
+		readonly folder: string;
+		readonly note: string | null;
+	} | null>(null);
 	// A chat on a computer is private: replay stops and error text is withheld.
 	// A side chat of a chat on a computer is a local chat too.
 	useLocalChatPrivate(
@@ -1666,11 +1676,6 @@ export function SessionLauncher({
 			);
 			return;
 		}
-		// An imported chat needs its folder first: the line above the composer adds it.
-		if (importedNeedsFolder) {
-			setAttachmentError("Add folder to continue.");
-			return;
-		}
 		// Nor while something stops it: say what, with its fix.
 		const blocked = blockedSendAttempt(text, sendBlock);
 		if (blocked) {
@@ -1767,10 +1772,43 @@ export function SessionLauncher({
 			});
 		const send = async (encoded: readonly IncomingAttachment[]) => {
 			let importedChat: { projectId: string } | undefined;
+			let sendPlace = importedPlace;
 			if (importedPlace) {
+				// The first message is the intent to work in the folder: allow it
+				// now (nothing was allowed when the history was imported).
+				const chosen = folderOverride.current;
+				folderOverride.current = null;
+				const local = desktopBridge()?.local;
+				const step: ImportedSendStep = chosen
+					? { kind: "ready", folder: chosen.folder, note: chosen.note }
+					: await prepareImportedSend({
+							chatId: session.agentSessionId ?? "",
+							folder: importedPlace.folder,
+							allowed: allowedFolders,
+							allow: local?.allowChatFolder
+								? (chatId) =>
+										local.allowChatFolder?.(
+											chatId,
+										) as Promise<AllowChatFolderResult>
+								: undefined,
+						});
+				if (step.kind === "choose") {
+					unsend(true);
+					setFolderChoice({ reason: step.reason, message: step.message });
+					return;
+				}
+				setFolderChoice(null);
+				setFolderNote(step.note);
+				if (step.folder && step.folder !== importedPlace.folder)
+					sendPlace = { ...importedPlace, folder: step.folder };
+				void queryClient.invalidateQueries({
+					queryKey: ["local-allowed-folders"],
+				});
 				try {
 					importedChat = {
-						projectId: await ensureFolderProject(importedPlace.folder),
+						projectId: await ensureFolderProject(
+							sendPlace?.folder ?? importedPlace.folder,
+						),
 					};
 				} catch {
 					unsend(true);
@@ -1783,8 +1821,8 @@ export function SessionLauncher({
 			return onSend(text, modelId, {
 				...(localPlace
 					? { localPlace: { ...localPlace, ...(importId ? { importId } : {}) } }
-					: importedPlace && importedChat
-						? { localPlace: { ...importedPlace, importedChat } }
+					: sendPlace && importedChat
+						? { localPlace: { ...sendPlace, importedChat } }
 						: {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
@@ -2166,11 +2204,29 @@ export function SessionLauncher({
 						) : null}
 					</ProjectContext>
 				) : null}
-				{importedNeedsFolder && placement.data?.place === "device" ? (
-					<AddFolderToContinue
-						folder={placement.data.folder ?? ""}
-						onAdded={() => setAttachmentError(null)}
+				{folderChoice ? (
+					<ImportedFolderChoice
+						chatId={session.agentSessionId ?? ""}
+						message={folderChoice.message}
+						onChosen={(step) => {
+							if (step.kind !== "ready") {
+								setFolderChoice({ reason: step.reason, message: step.message });
+								return;
+							}
+							folderOverride.current = {
+								folder: step.folder ?? "",
+								note: step.note,
+							};
+							setFolderChoice(null);
+							// The message that was not sent goes now, to the folder chosen.
+							const retry = unsentSend.current;
+							if (retry) sendText(retry.text);
+						}}
 					/>
+				) : folderNote ? (
+					<div className="chat-place" data-kind="using-folder">
+						{folderNote}
+					</div>
 				) : null}
 				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
 					<ChatPlace

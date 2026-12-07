@@ -41,6 +41,7 @@ type PublicAgentChat = {
 	readonly listedModelId?: string | null;
 	readonly harnessId?: AgentProviderId | null;
 	readonly updatedAt?: string | null;
+	readonly createdAt?: string | null;
 	readonly workspaceId?: string | null;
 	readonly workingBranch?: string | null;
 	readonly waitingOn?: ChatWaitingOn | null;

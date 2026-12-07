@@ -80,6 +80,7 @@ import {
 	readInWorker,
 	startUtilityReader,
 } from "./agent-sessions-run.ts";
+import { allowChatFolder } from "./allow-chat-folder.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { createChatsCall } from "./chats-bridge.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
@@ -1065,6 +1066,26 @@ export async function startLocalChats(input: {
 		updateRunner();
 		// The dialog normally grants access; this says so when it did not.
 		return { folder, state: state(), access: await folderAccessNotice(folder) };
+	});
+	// A chat continued from a coding session: its first message allows its own
+	// folder (read here from the store by chat id, never named by the page),
+	// when that folder is still there and not too broad. See allow-chat-folder.ts.
+	handle(CHANNELS.localAllowChatFolder, async (_event, value) => {
+		const { chatId, withoutFiles } = (value ?? {}) as {
+			chatId?: unknown;
+			withoutFiles?: unknown;
+		};
+		if (typeof chatId !== "string") throw new Error("Invalid chat.");
+		const result = await allowChatFolder({
+			chatId,
+			withoutFiles: withoutFiles === true,
+			listChats: () => chats({ op: "list" }),
+			addFolder: (folder) => store.addFolder(folder),
+			scratchRoot: path.join(app.getPath("userData"), "no-folder"),
+			access: (folder) => folderAccessNotice(folder),
+		});
+		if (result.ok) updateRunner();
+		return result;
 	});
 	handle(CHANNELS.localRemoveFolder, (_event, value) => {
 		if (typeof value !== "string") throw new Error("Invalid folder.");

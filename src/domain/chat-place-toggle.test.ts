@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	chatPlaceToggleView,
 	importedChatPlacement,
-	importedFolderNeeded,
 	importedSendPlace,
 } from "./chat-place-toggle";
 import type { ListedComputer } from "./local-capabilities";
@@ -183,12 +182,6 @@ describe("chatPlaceToggleView", () => {
 		expect(importedChatPlacement({ place: "cloud" }, imported, null)).toEqual({
 			place: "cloud",
 		});
-	});
-
-	it("asks for an imported chat's folder only while the computer has not allowed it", () => {
-		expect(importedFolderNeeded("/p/a", ["/p/b"])).toBe(true);
-		expect(importedFolderNeeded("/p/a", ["/p/a", "/p/b"])).toBe(false);
-		expect(importedFolderNeeded(null, [])).toBe(false);
 	});
 
 	it("a browser has no git to push with", () => {

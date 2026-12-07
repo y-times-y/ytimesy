@@ -12,6 +12,7 @@ import {
 	SIDEBAR_PINNED_CHATS_KEY,
 	SIDEBAR_PINNED_STORAGE_KEY,
 } from "#/domain/sidebar-chats";
+import { SIDEBAR_VIEW_STORAGE_KEY } from "#/domain/sidebar-view";
 import {
 	COMPOSER_DRAFT_SCRIPT,
 	FIRST_PAINT_ROWS_SCRIPT,
@@ -118,6 +119,7 @@ describe("first-paint script", () => {
 			sidebarOpen: true,
 			collapsedProjectIds: ["project-1"],
 			pinnedChatIds: ["chat-1", "chat-2"],
+			sidebarView: SERVER_FIRST_PAINT.sidebarView,
 		});
 		expect(page.document.documentElement.dataset).toEqual({
 			sidebar: "open",
@@ -129,6 +131,34 @@ describe("first-paint script", () => {
 				'.sidebar-chat-row[data-chat-id="chat-2"]{--chat-pinned:1}' +
 				'.sidebar-plain-section[data-project-id="project-1"]{--section-body:none;--section-chevron:none}',
 		);
+	});
+
+	it("marks a saved Threads arrangement other than the default, for CSS to hold the rows until React draws them", () => {
+		const stored = {
+			[SIDEBAR_VIEW_STORAGE_KEY]: JSON.stringify({
+				groupBy: "project",
+				threadSort: "name",
+				projectSort: "activity",
+			}),
+		};
+		const page = runScript(browser({ stored }));
+		expect(page.window.__YT_BOOT__?.sidebarView).toEqual({
+			groupBy: "project",
+			threadSort: "name",
+			projectSort: "activity",
+		});
+		expect(page.document.documentElement.dataset.threadView).toBe("custom");
+		expect(page.window.__YT_BOOT__).toEqual(readInComponent(page));
+		const plain = runScript(
+			browser({
+				stored: {
+					[SIDEBAR_VIEW_STORAGE_KEY]: JSON.stringify(
+						SERVER_FIRST_PAINT.sidebarView,
+					),
+				},
+			}),
+		);
+		expect(plain.document.documentElement.dataset.threadView).toBeUndefined();
 	});
 
 	it("keeps a phone's sidebar closed even when pinned", () => {
