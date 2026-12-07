@@ -2,10 +2,12 @@ import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ModelMessage } from "ai";
+import type { ModelMessage, ToolSet } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
 import { applyApiProgress } from "#/domain/api-progress";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import { artifactInstructions } from "#/domain/artifact";
+import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_CODE_MCP_SERVER,
 	claudeCodeEffects,
@@ -16,6 +18,7 @@ import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import { isSafeLocalModelId } from "#/domain/local-route";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { canvasTools } from "../services/canvas-tool";
 import {
 	type ClaudeYSquared,
 	ClaudeYSquaredRefused,
@@ -391,25 +394,68 @@ async function runClaudeCodeTurn(
 		...(resume ? ["--resume", resume] : []),
 		...(ySquared?.args ?? []),
 	];
-	// The built-in browser, as MCP tools on a loopback server for this turn only.
+	// The built-in browser and the canvas, as MCP tools on one loopback server
+	// for this turn only (a chat's visuals: the same canvas tool, card and
+	// panel as the harness route, kept in this computer's store).
 	const browserTurn = ySquared
 		? undefined
 		: options.browser?.turn(turn.session_id, turn.id);
+	const canvas: ToolSet = worktree
+		? canvasTools({
+				items: () => items,
+				workspace: async () => ({
+					machines: localWorkspaceMachines({ env: baseEnv }),
+					vm: localWorkspaceId(worktree.directory),
+					cwd: worktree.directory,
+					branch: worktree.branch,
+					chatId: turn.session_id,
+				}),
+			})
+		: {};
 	let browserServer: LocalBrowserMcp | undefined;
-	if (browserTurn) {
+	if (browserTurn || Object.keys(canvas).length) {
 		try {
-			browserServer = await startLocalBrowserMcp({ browser: browserTurn });
+			browserServer = await startLocalBrowserMcp({
+				...(browserTurn ? { browser: browserTurn } : {}),
+				extraTools: canvas,
+				onCall: (call) => {
+					items = applyApiProgress(
+						items,
+						turn.id,
+						call.phase === "start"
+							? {
+									type: "tool-call",
+									id: call.id,
+									name: call.name,
+									input: call.input,
+								}
+							: {
+									type: "tool-result",
+									id: call.id,
+									name: call.name,
+									output: call.output,
+									...(call.failed ? { failed: true } : {}),
+								},
+					);
+					dirty = true;
+				},
+			});
+			const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
 			args.push(
 				"--mcp-config",
 				browserServer.configFile,
 				"--append-system-prompt",
-				localVisualQaInstructions(
-					(name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`,
-				),
+				[
+					browserTurn ? localVisualQaInstructions(named) : "",
+					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
+					CANVAS_TOOL in canvas ? artifactInstructions() : "",
+				]
+					.filter(Boolean)
+					.join("\n"),
 			);
 		} catch {
-			// No browser this turn; the turn itself is unaffected.
-			browserTurn.end();
+			// No browser or canvas this turn; the turn itself is unaffected.
+			browserTurn?.end();
 		}
 	}
 	const closeBrowser = () => {

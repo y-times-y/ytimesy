@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { latestCanvasRevision } from "#/domain/canvas";
 import {
 	isLocalSignInProvider,
 	type LocalProvider,
@@ -9,7 +10,7 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
-import type { FileChangeEntry } from "#/domain/session-item";
+import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
@@ -143,6 +144,29 @@ export class LocalLoginMissing extends Error {
 	}
 }
 
+/**
+ * The highest revision of a canvas title this computer holds for the turn's
+ * chat (0 when new), read from the local store's items.
+ */
+export function savedLocalCanvasRevision(
+	history: MoveHistorySource,
+	session: Pick<TurnBoxTurnSession, "turn">,
+): (title: string) => Promise<number> {
+	return async (title) => {
+		try {
+			return latestCanvasRevision(
+				history
+					.items(session.turn.session_id)
+					.map((entry) => entry.item as SessionItem),
+				title,
+			);
+		} catch {
+			// A store that cannot answer numbers from the turn's own items.
+			return 0;
+		}
+	};
+}
+
 /** What a turn's local commit reports (shown in the chat). */
 export type LocalCommit = (
 	workspace: AgentToolWorkspace,
@@ -245,6 +269,15 @@ export async function deviceTurnPorts(
 		loadModelConnection: (async (_userId: string, id: string) =>
 			connection(id)) as unknown as TurnPorts["loadModelConnection"],
 		variantOverride: DEVICE_VARIANT,
+		// The canvas tool numbers a revision from what this chat holds: the
+		// server keeps no canvas of a chat whose content stays here, so the
+		// number comes from this computer's own copy (without that, every turn
+		// restarted a canvas at revision 1).
+		...(input.history
+			? {
+					savedCanvasRevision: savedLocalCanvasRevision(input.history, session),
+				}
+			: {}),
 		// The user can ask the agent to move this chat to the cloud.
 		moveToCloud: deviceMoveToCloud({
 			session,

@@ -1,10 +1,13 @@
-import type { Ref } from "react";
+import { type Ref, useCallback, useEffect, useRef } from "react";
 import { CANVAS_SANDBOX, canvasDocument } from "#/domain/canvas";
+import { followCanvasTheme, sendCanvasTheme } from "./canvas-theme";
 
 /**
  * One canvas document, rendered in a sandboxed frame: its scripts run in an
  * opaque origin with the offline policy at the top (CANVAS_CSP), so it can
- * never reach the app's cookies, storage, API or page.
+ * never reach the app's cookies, storage, API or page. The document starts
+ * with the kit's dark tokens (what the server and the first paint use) and is
+ * told the app's active theme when it loads and whenever that changes.
  */
 export function CanvasFrame({
 	html,
@@ -28,10 +31,27 @@ export function CanvasFrame({
 	/** Loaded when it nears the screen (an inline artifact far up a long chat). */
 	lazy?: boolean;
 }) {
+	const own = useRef<HTMLIFrameElement | null>(null);
+	const attach = useCallback(
+		(node: HTMLIFrameElement | null) => {
+			own.current = node;
+			if (typeof frameRef === "function") frameRef(node);
+			else if (frameRef)
+				(frameRef as { current: HTMLIFrameElement | null }).current = node;
+		},
+		[frameRef],
+	);
+	useEffect(() => {
+		const frame = own.current;
+		return frame ? followCanvasTheme(frame) : undefined;
+	}, []);
 	return (
 		<iframe
-			ref={frameRef}
-			onLoad={onLoad}
+			ref={attach}
+			onLoad={() => {
+				if (own.current) sendCanvasTheme(own.current);
+				onLoad?.();
+			}}
 			className={className}
 			title={title}
 			sandbox={CANVAS_SANDBOX}

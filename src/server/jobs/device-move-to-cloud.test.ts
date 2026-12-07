@@ -595,3 +595,46 @@ it("tells the agent when git or gh cannot do a step instead of throwing a stack"
 		}),
 	).rejects.toThrow(/gh is not signed in/);
 });
+
+it("carries a canvas the chat showed, whole and with its revision, in the history upload", async () => {
+	const { folder, env } = await computer();
+	const { session, calls } = fakeSession({ folder, serverIds: ["u0"] });
+	// A large page (a real mockup is hundreds of KB) and a second revision.
+	const page = `<!doctype html><p>${"canvas-marker ".repeat(20_000)}</p>`;
+	const canvas = (id: string, revision: number) => ({
+		kind: "canvas",
+		id,
+		title: "Pricing page",
+		revision,
+		html: page,
+	});
+	const withCanvases = {
+		items: () =>
+			[
+				...LOCAL_ITEMS.slice(0, 4),
+				canvas("c1", 1),
+				canvas("c2", 2),
+				...LOCAL_ITEMS.slice(4),
+			].map((value, position) => ({ position, item: value })),
+		markMoved: marked,
+	};
+	const plan = await turn(session, "u1", env, {
+		history: withCanvases,
+	}).plan("turn-1");
+	await turn(session, "u2", env, { history: withCanvases }).move({
+		planId: plan.planId,
+		turnId: "turn-2",
+		secrets: ["TOKEN"],
+	});
+	const sent = calls
+		.filter((call) => call.op === "deviceMoveHistory")
+		.flatMap(
+			(call) => (call.args as { items: Record<string, unknown>[] }).items,
+		);
+	const canvases = sent.filter((entry) => entry.kind === "canvas");
+	expect(canvases.map((entry) => [entry.title, entry.revision])).toEqual([
+		["Pricing page", 1],
+		["Pricing page", 2],
+	]);
+	expect(canvases.every((entry) => entry.html === page)).toBe(true);
+});

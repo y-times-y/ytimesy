@@ -149,6 +149,7 @@ describe("Claude Code's turn with the built-in browser", () => {
 				YTIMESY_STATE_DIR: path.join(home, "state"),
 			},
 		});
-		expect(JSON.stringify(fake.finalized[0])).toContain("no config");
+		// Only the canvas is on the server then: the browser's tools are not.
+		expect(JSON.stringify(fake.finalized[0])).toContain("1 tools; Unknown tool");
 	}, 30_000);
 });
