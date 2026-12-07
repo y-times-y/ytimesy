@@ -274,10 +274,6 @@ import {
 	HeldForSetupMessage,
 } from "../projects/environment-build-progress";
 import { FirstProjectHeading } from "../projects/first-project-heading";
-import {
-	useFolderProjectMap,
-	useOpenImportedFolder,
-} from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
 import {
 	HeldForSetupContext,
@@ -348,9 +344,9 @@ import {
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
-	hideImportedChat,
 	liveChatBusy,
 	needsLiveRead,
+	hideImportedChat,
 	noteLocalTurnStarted,
 	readLocalChatEntries,
 	readOlderSessionItems,
@@ -834,8 +830,6 @@ export function WorkspaceHome({
 	// neutral label, and its chats of a project show where the server's list
 	// does not have them (out of reach, or behind).
 	const localEntries = useLocalChatEntries();
-	const folderProjectMap = useFolderProjectMap();
-	const openImportedFolder = useOpenImportedFolder();
 	const localChatTitleMap = useMemo(
 		() => localChatTitles(localEntries),
 		[localEntries],
@@ -3555,15 +3549,6 @@ export function WorkspaceHome({
 		window.location.assign("/");
 	}
 
-	/** An imported folder becomes a project (its threads move under it); the new project opens. */
-	function openFolderAsProject(folder: string, chatId: string) {
-		void openImportedFolder({ folder, chatId }).then((projectId) => {
-			if (!projectId) return;
-			toast("Opened as a project.");
-			selectProject(projectId);
-		});
-	}
-
 	/** Hides an imported thread (kept on this computer, never listed again) with a way back. */
 	function hideImported(id: string) {
 		const changed = () =>
@@ -4728,8 +4713,6 @@ export function WorkspaceHome({
 							importedEntries={localEntries}
 							onOpenImported={openChat}
 							onHideImported={hideImported}
-							folderProjects={folderProjectMap}
-							onOpenFolderAsProject={openFolderAsProject}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}
 							busyChatIds={busyChatIds}

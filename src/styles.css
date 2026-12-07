@@ -6614,28 +6614,6 @@ body:has([data-new-version]) .usage-warning-banner {
 	font-size: 11px;
 	letter-spacing: 0.02em;
 }
-/* A folder's heading action (Open as project): there on hover and focus, so the heading keeps its height. */
-.sidebar-group-action {
-	margin-left: auto;
-	padding: 0 6px;
-	border: 0;
-	border-radius: 5px;
-	background: transparent;
-	color: var(--list-text-muted);
-	font: inherit;
-	font-size: 11px;
-	line-height: 18px;
-	opacity: 0;
-	cursor: pointer;
-}
-.sidebar-thread-group-title:hover .sidebar-group-action,
-.sidebar-group-action:focus-visible {
-	opacity: 1;
-}
-.sidebar-group-action:hover {
-	background: #ffffff14;
-	color: #f2f2f2;
-}
 .sidebar-thread-group[data-group-name="needs-you"] .sidebar-thread-group-title {
 	color: var(--list-text-strong);
 }

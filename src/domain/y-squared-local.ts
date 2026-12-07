@@ -1,5 +1,4 @@
 import { sameRepository } from "./chat-place-toggle";
-import { folderProjectName } from "./folder-project";
 import {
 	capabilityModels,
 	type DeviceCapabilities,
@@ -90,8 +89,6 @@ export function defaultComputerFolder(
 		readonly threadFolder: string | null;
 		/** The project's repositories, `owner/name`. */
 		readonly repositories: readonly string[];
-		/** A folder project's name: the one offered folder with that name is its folder. */
-		readonly folderName?: string | null;
 	},
 ): string | null {
 	if (!caps) return null;
@@ -99,12 +96,6 @@ export function defaultComputerFolder(
 		(folder) => folder.path === input.threadFolder,
 	);
 	if (offered) return offered.path;
-	if (input.folderName) {
-		const named = caps.folders.filter(
-			(folder) => folderProjectName(folder.path) === input.folderName,
-		);
-		return named.length === 1 ? (named[0]?.path ?? null) : null;
-	}
 	return (
 		caps.folders.find(
 			(folder) =>

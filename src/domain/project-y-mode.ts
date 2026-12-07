@@ -5,11 +5,6 @@
  */
 export type ProjectYMode = {
 	readonly enabled: boolean;
-	/**
-	 * A folder on this computer, no repository: it has no cloud Y² (nothing of
-	 * it runs in the cloud), only the Y² of the computer that has the folder.
-	 */
-	readonly folder?: boolean;
 	/** The project's cloud Y² (null when it has none). */
 	readonly ySquaredId: string | null;
 	/** The project's computer Y²s, one per computer. */

@@ -32,11 +32,10 @@ export async function projectYMode(
 ): Promise<ProjectYMode | null> {
 	const result = await database().query<{
 		y_enabled: boolean;
-		folder: boolean;
 		y_squared_id: string | null;
 		computers: { id: string; deviceId: string }[] | null;
 	}>(
-		`select p.y_enabled, (p.kind = 'folder') as folder,
+		`select p.y_enabled,
 		  (select s.id::text from agent_session s
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2'
 		     and s.archived_at is null and s.execution_place='cloud' limit 1) as y_squared_id,
@@ -52,7 +51,6 @@ export async function projectYMode(
 	return row
 		? {
 				enabled: row.y_enabled,
-				...(row.folder ? { folder: true } : {}),
 				ySquaredId: row.y_squared_id,
 				computers: row.computers ?? [],
 			}
@@ -330,7 +328,6 @@ export async function projectsMissingYSquared(
 	const result = await database().query<{ id: string }>(
 		`select p.id from project p
 		 where p.user_id=$1 and p.archived_at is null and p.y_enabled
-		   and p.kind is distinct from 'folder'
 		   and exists(select 1 from workspace w where w.project_id=p.id and w.user_id=p.user_id)
 		   and not exists(select 1 from agent_session s
 		     where s.project_id=p.id and s.user_id=p.user_id and s.chat_role='y2' and s.archived_at is null

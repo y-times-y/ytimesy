@@ -7,12 +7,10 @@ import type {
 import {
 	escapeAction,
 	failedLine,
-	folderOpenAsProject,
 	IDLE_IMPORT,
 	IMPORT_DETAIL,
 	importCardView,
 	importedRowNote,
-	importedRowsUnderProjects,
 	progressLine,
 	progressPercent,
 	type SessionImportStatus,
@@ -321,60 +319,5 @@ describe("importedThreadRows", () => {
 		expect(a?.chat.updatedAt).toBe(new Date(5000).toISOString());
 		expect(a?.chat.turnStatus).toBeUndefined();
 		expect(a?.imported.from).toBe("Claude Code");
-	});
-});
-
-describe("an imported folder that became a project", () => {
-	const group = (folder: string, name: string) => ({
-		folder,
-		name,
-		collapsed: false,
-		latestAt: 1,
-		chats: [
-			{
-				id: `${name}-1`,
-				title: "Fix",
-				from: "Claude Code",
-				originalUpdatedAt: 1,
-			},
-		],
-	});
-	const real = {
-		id: "proj-1",
-		name: "app",
-		repositoryId: 0,
-		installationId: 0,
-		fullName: "app",
-		branch: "",
-		localFolderId: "folder:abc",
-	};
-
-	it("lists its imported threads under that project, not under a folder label", () => {
-		const rows = importedThreadRows([group("/work/app", "app")]);
-		expect(rows[0]?.project.id).toBe("imported:/work/app");
-		const moved = importedRowsUnderProjects(rows, { "/work/app": "proj-1" }, [
-			real,
-		]);
-		expect(moved[0]?.project).toBe(real);
-		expect(moved[0]?.chat.id).toBe("app-1");
-		// Same length: nothing duplicated, nothing dropped.
-		expect(moved).toHaveLength(rows.length);
-	});
-
-	it("leaves a folder alone when its project is not in the list (archived, or another account)", () => {
-		const rows = importedThreadRows([group("/work/app", "app")]);
-		expect(
-			importedRowsUnderProjects(rows, { "/work/app": "gone" }, [real]),
-		).toEqual(rows);
-		expect(importedRowsUnderProjects(rows, {}, [real])).toEqual(rows);
-	});
-
-	it("offers Open as project only for a folder label with no project yet", () => {
-		const label = importedFolderProject(group("/work/app", "app"));
-		expect(folderOpenAsProject(label, {}, [real])).toBe("/work/app");
-		expect(folderOpenAsProject(label, { "/work/app": "proj-1" }, [real])).toBe(
-			null,
-		);
-		expect(folderOpenAsProject(real, {}, [real])).toBeNull();
 	});
 });
