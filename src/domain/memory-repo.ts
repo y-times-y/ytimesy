@@ -559,6 +559,20 @@ export const MEMORY_RERANK_POLICY: MemoryMatchPolicy = {
 	minScore: 0.37,
 };
 
+/**
+ * The read hook's selection when there is no embedding (the `keyword` recall
+ * setting, or the embedder failed or timed out): keywordScores run 0 to about
+ * 0.8, so the hybrid's 0.47 floor does not fit. Floor and gap calibrated
+ * offline with scripts/memory-keyword-calibrate.ts on the two-chat and
+ * long-history probe sets (numbers in
+ * docs/research/memory-recall-keyword-only-2026-12-06.md).
+ */
+export const MEMORY_KEYWORD_POLICY: MemoryMatchPolicy = {
+	...MEMORY_MATCH_POLICY,
+	minScore: 0.35,
+	gap: 0.1,
+};
+
 /** A rule about every new thing of a kind: "new CLI scripts go in tools/", "every endpoint …". */
 const CONVENTION_LINE =
 	/\b(?:every|each|all|any)\s+(?:new\s+)?(?:[\w.-]+\s+){0,2}?(?:files?|modules?|scripts?|tests?|endpoints?|routes?|log (?:lines|messages)|commits?)\b|\bnew\s+(?:[\w.-]+\s+){0,2}?(?:files?|modules?|scripts?|tests?|endpoints?|routes?|variables?|migrations?|components?|packages?|tables?|columns?|classes?|functions?)\b|\b(?:files?|modules?|scripts?) (?:we|you) (?:add|create)\b/i;

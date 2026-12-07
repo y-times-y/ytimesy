@@ -27,10 +27,10 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
-const owner = (id: string) => ({ id, userId: "u1", projectId: null });
+const ownerOf = (id: string) => ({ id, userId: "u1", projectId: null });
 const port = () =>
 	deviceMemoryPort({ memoryDir, folder: async () => folder }) as unknown as (
-		owner: ReturnType<typeof owner>,
+		owner: ReturnType<typeof ownerOf>,
 	) => Promise<{
 		attach: (
 			messages: unknown[],
@@ -59,7 +59,7 @@ describe("memory of a chat on this computer (the turnMemory port)", () => {
 
 	it("writes files and git commits under the app's folder, and a fresh chat on the project reads them; no network call is made", async () => {
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
-		const first = await port()(owner("11111111-1111-4111-8111-111111111111"));
+		const first = await port()(ownerOf("11111111-1111-4111-8111-111111111111"));
 		expect(first).not.toBeNull();
 		const tools = first?.tools ?? {};
 		expect(
@@ -80,7 +80,7 @@ describe("memory of a chat on this computer (the turnMemory port)", () => {
 		expect(log).toContain("Remember The staging database is called nimbus");
 		expect(log).toContain("Remember Prefers short answers");
 
-		const fresh = await port()(owner("22222222-2222-4222-8222-222222222222"));
+		const fresh = await port()(ownerOf("22222222-2222-4222-8222-222222222222"));
 		const attached = await fresh?.attach(
 			[{ role: "user", content: "which database is staging?" }],
 			[{ kind: "userMessage", id: "a", text: "which database is staging?" }],
@@ -100,11 +100,11 @@ describe("memory of a chat on this computer (the turnMemory port)", () => {
 		saveLocalMemoryEnabled(memoryDir, false);
 		expect(localMemoryEnabled(memoryDir)).toBe(false);
 		expect(
-			await port()(owner("33333333-3333-4333-8333-333333333333")),
+			await port()(ownerOf("33333333-3333-4333-8333-333333333333")),
 		).toBeNull();
 		saveLocalMemoryEnabled(memoryDir, true);
 		expect(
-			await port()(owner("33333333-3333-4333-8333-333333333333")),
+			await port()(ownerOf("33333333-3333-4333-8333-333333333333")),
 		).not.toBeNull();
 	});
 
@@ -113,7 +113,7 @@ describe("memory of a chat on this computer (the turnMemory port)", () => {
 			memoryDir,
 			folder: async () => null,
 		}) as unknown as ReturnType<typeof port>;
-		const memory = await none(owner("44444444-4444-4444-8444-444444444444"));
+		const memory = await none(ownerOf("44444444-4444-4444-8444-444444444444"));
 		expect(
 			await run(memory?.tools ?? {}, "write_memory", {
 				text: "Uses vim",

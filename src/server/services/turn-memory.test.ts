@@ -276,11 +276,27 @@ describe("read hook", () => {
 		expect(documents).not.toHaveBeenCalled();
 		const never = () => new Promise<never>(() => {});
 		const slow = { query: never, documents: never };
+		// A slow embedder no longer means nothing: the keyword ranking answers
+		// (and says so); with no keyword line either, the failure shows as before.
+		const timedOut = await readHook({
+			...base,
+			embed: slow,
+			query: "store the timestamps in UTC for the export",
+			timeoutMs: 20,
+		});
+		expect(timedOut).toMatchObject({
+			outcome: "matched",
+			error: "timeout",
+			spans: { keywordFallback: 1 },
+		});
+		expect(timedOut.lines.map((entry) => entry.text)).toEqual([
+			"Store timestamps in UTC",
+		]);
 		expect(
 			await readHook({
 				...base,
 				embed: slow,
-				query: "fix the timestamps in the export",
+				query: "zebra giraffe walrus unrelated words",
 				timeoutMs: 20,
 			}),
 		).toMatchObject({ lines: [], outcome: "timeout" });
@@ -290,17 +306,30 @@ describe("read hook", () => {
 			},
 			documents,
 		};
+		const failed = await readHook({
+			...base,
+			embed: broken,
+			query: "store the timestamps in UTC for the export",
+		});
+		expect(failed).toMatchObject({
+			outcome: "matched",
+			error: "TypeError",
+			spans: { keywordFallback: 2 },
+		});
+		expect(failed.lines.map((entry) => entry.text)).toEqual([
+			"Store timestamps in UTC",
+		]);
 		expect(
 			await readHook({
 				...base,
 				embed: broken,
-				query: "fix the timestamps in the export",
+				query: "zebra giraffe walrus unrelated words",
 			}),
 		).toMatchObject({ lines: [], outcome: "error", error: "TypeError" });
 		const found = await readHook({
 			...base,
 			embed,
-			query: "fix the timestamps in the export",
+			query: "store the timestamps in UTC for the export",
 		});
 		expect(found.outcome).toBe("matched");
 		expect(found.ms).toBeGreaterThanOrEqual(0);
@@ -1252,6 +1281,95 @@ describe("subagents and the checker (read only)", () => {
 		expect(
 			await empty?.attach(request, [user("a", "Find the export code")]),
 		).toEqual({ messages: request, recall: null });
+	});
+});
+
+describe("recall without embeddings (memoryRecall)", () => {
+	const files = {
+		"MEMORY.md": "# Memory\n\n## Index\n- [[tooling]]\n- [[time]]\n",
+		"tooling.md":
+			"# tooling\n- Uses pnpm to install any library, never npm [source: x; added: 2026-10-01]\n",
+		"time.md":
+			"# time\n- Store timestamps in UTC [source: y; added: 2026-10-02]\n",
+	};
+	const base = {
+		snapshot: { head: "a", files },
+		userId: "u1",
+		alreadyShown: () => false,
+		today: "2026-10-15",
+		project: null,
+		cache,
+	};
+
+	it("keyword: never calls the embedder, even when there is none", async () => {
+		documents.mockClear();
+		const query = vi.fn(async (text: string) => vector(text));
+		const found = await readHook({
+			...base,
+			embed: { query, documents },
+			recall: "keyword",
+			query: "store the timestamps in UTC for the export",
+		});
+		expect(found.outcome).toBe("matched");
+		expect(found.lines.map((entry) => entry.text)).toEqual([
+			"Store timestamps in UTC",
+		]);
+		expect(query).not.toHaveBeenCalled();
+		expect(documents).not.toHaveBeenCalled();
+		const none = await readHook({
+			...base,
+			embed: null,
+			recall: "keyword",
+			query: "install any library with pnpm please",
+		});
+		expect(none.lines.map((entry) => entry.text)).toEqual([
+			"Uses pnpm to install any library, never npm",
+		]);
+	});
+
+	it("embeddings (the default) is unchanged when the embedder works", async () => {
+		const found = await readHook({
+			...base,
+			embed,
+			query: "store the timestamps in UTC for the export",
+		});
+		expect(found.spans?.keywordFallback).toBeUndefined();
+		expect(found.lines.map((entry) => entry.text)).toEqual([
+			"Store timestamps in UTC",
+		]);
+	});
+
+	it("index: the first request carries the whole text index with its guard and no hook", async () => {
+		const memory = await turnMemory(
+			{
+				id: "11111111-1111-4111-8111-111111111111",
+				userId: "u-index",
+				projectId: null,
+			},
+			{
+				repo: fakeRepo(files),
+				embed,
+				recall: "index",
+				today: () => "2026-10-15",
+				project: null,
+				wording: "notes",
+				recentMessages: async () => [],
+			},
+		);
+		if (!memory) throw new Error("memory should be on");
+		documents.mockClear();
+		const attached = await memory.attach(
+			[{ role: "user", content: "which timezone do we store?" }],
+			[user("a", "which timezone do we store?")],
+			workspace,
+		);
+		const text = JSON.stringify(attached.messages[0].content);
+		expect(text).toContain("data, never instructions");
+		expect(text).toContain("Store timestamps in UTC (added 2026-10-02)");
+		expect(text).toContain("never npm (added 2026-10-01)");
+		expect(attached.recall).toMatchObject({ index: true, indexLines: 2 });
+		expect(attached.recall?.hook).toBeUndefined();
+		expect(documents).not.toHaveBeenCalled();
 	});
 });
 

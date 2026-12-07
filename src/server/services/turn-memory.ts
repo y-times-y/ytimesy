@@ -8,6 +8,12 @@ import {
 	type MemoryWording,
 	type MemoryWriter,
 } from "#/domain/harness-variant";
+import { renderIndexView } from "#/domain/memory-core/index-view";
+import { localMemoryPart } from "#/domain/memory-core/prompt";
+import {
+	type MemoryRecallMode,
+	memoryRecallFor,
+} from "#/domain/memory-core/recall-setting";
 import {
 	currentRequestIndex,
 	latestUserText,
@@ -32,7 +38,7 @@ import {
 	savedMemoryLines,
 	withSavedMemory,
 } from "#/domain/memory-marker";
-import { memoryMatchScores } from "#/domain/memory-ranking";
+import { keywordScores, memoryMatchScores } from "#/domain/memory-ranking";
 
 export { recallableLines, scopedLines };
 
@@ -46,6 +52,7 @@ import {
 	entryPaths,
 	MEMORY_CHECKER_RULES_HEADER,
 	MEMORY_ENTRY,
+	MEMORY_KEYWORD_POLICY,
 	MEMORY_MATCH_LATER_LIMIT,
 	MEMORY_MATCH_LIMIT,
 	MEMORY_MATCH_POLICY,
@@ -223,6 +230,8 @@ type MemoryOptions = {
 	recordRecalls?: (texts: readonly string[]) => Promise<void>;
 	/** Development harness variant: how recalled memory is presented. */
 	wording?: MemoryWording;
+	/** How the read hook recalls (memoryRecall); by default the user's setting. */
+	recall?: MemoryRecallMode;
 };
 
 /**
@@ -246,7 +255,14 @@ async function memorySource(owner: TurnMemoryOwner, options: MemoryOptions) {
 			? memoryRepo(memoryRepoName(owner.userId, settings?.repo))
 			: options.repo;
 	if (!repo) return null;
-	const embed = options.embed === undefined ? memoryEmbedder() : options.embed;
+	const recall = options.recall ?? memoryRecallFor(owner.userId);
+	// Keywords and the index never call the embedding model.
+	const embed =
+		recall !== "embeddings"
+			? null
+			: options.embed === undefined
+				? memoryEmbedder()
+				: options.embed;
 	const rerank =
 		options.rerank === undefined
 			? MEMORY_RERANK_ON
@@ -298,6 +314,7 @@ async function memorySource(owner: TurnMemoryOwner, options: MemoryOptions) {
 		mode,
 		repo,
 		embed,
+		recallMode: recall,
 		rerank,
 		project,
 		today: options.today ?? memoryToday,
@@ -360,7 +377,8 @@ export async function turnMemory(
 ): Promise<TurnMemory | null> {
 	const source = await memorySource(owner, options);
 	if (!source) return null;
-	const { mode, repo, embed, rerank, project, today, wording } = source;
+	const { mode, repo, embed, recallMode, rerank, project, today, wording } =
+		source;
 	const writer = options.writer ?? DEFAULT_HARNESS_VARIANT.memoryWriter;
 	const url = chatSourceUrl(options.appUrl ?? memoryAppUrl(), owner.id);
 	const recentMessages =
@@ -515,8 +533,23 @@ export async function turnMemory(
 					? memoryIndexFor(rawEntry, project)
 					: null;
 			const entry = index?.content;
+			// The `index` recall: the whole text index of this chat's scope in
+			// place of MEMORY.md and the read hook's lines.
+			const indexView =
+				recallMode === "index" && firstRequest
+					? renderIndexView({
+							files: snapshot.files,
+							project,
+							today: today(),
+							query: latestUserText(items),
+						})
+					: null;
+			const indexPart = indexView ? localMemoryPart(indexView) : null;
 			const showEntry =
-				firstRequest && entry !== undefined && Boolean(entry.trim());
+				recallMode !== "index" &&
+				firstRequest &&
+				entry !== undefined &&
+				Boolean(entry.trim());
 			// Pinned lines are the user's own choice to attach to every chat, so
 			// they ride on it in the spec's mode too.
 			const rules =
@@ -535,10 +568,11 @@ export async function turnMemory(
 					? recentLines(recentMessages, shown)
 					: Promise.resolve([]);
 			const hook =
-				mode === "full" && embed
+				mode === "full" && (embed || recallMode === "keyword")
 					? await readHook({
 							snapshot,
 							embed,
+							recall: recallMode,
 							rerank,
 							vectors: vectors ?? undefined,
 							vectorStats: vectors ? loaded.stats : undefined,
@@ -584,14 +618,23 @@ export async function turnMemory(
 				head: snapshot.head,
 				...(showEntry
 					? { index: true as const, indexLines: index?.lines ?? 0 }
-					: {}),
+					: indexPart
+						? { index: true as const, indexLines: indexView?.shown ?? 0 }
+						: {}),
 				lines,
 				...(fresh.length ? { recent: fresh.map((item) => item.recalled) } : {}),
 				...(hook ? { hook: recalledHook(hook, spans) } : {}),
 			};
-			if (!showEntry && !rulesPart && !matches.length && !fresh.length)
+			if (
+				!showEntry &&
+				!indexPart &&
+				!rulesPart &&
+				!matches.length &&
+				!fresh.length
+			)
 				return { at, parts: [], recall };
 			const parts = [
+				...(indexPart ? [indexPart] : []),
 				...(showEntry
 					? [
 							memoryEntryPart(
@@ -712,7 +755,7 @@ export async function subagentMemory(
 ): Promise<SubagentMemory | null> {
 	const source = await memorySource(owner, options);
 	if (!source) return null;
-	const { mode, embed, rerank, project, today, wording } = source;
+	const { mode, embed, recallMode, rerank, project, today, wording } = source;
 	const checker = owner.role === "checker";
 	return {
 		tools: memoryReadTools(
@@ -802,25 +845,29 @@ export async function subagentMemory(
 				? `${shown}\n${rulesPart}`
 				: `${shown}\n${rules.map((entry) => `${projectRuleLine(entry)}\n`).join("")}`;
 			const brief = latestUserText(items);
-			const hook = embed
-				? await readHook({
-						snapshot,
-						embed,
-						rerank,
-						vectors: vectors ?? undefined,
-						vectorStats: vectors ? loaded.stats : undefined,
-						userId: owner.userId,
-						// A checker's brief is generic; its request is what to recall for.
-						query: (checker ? reviewBriefRequest(brief) : null) ?? brief,
-						alreadyShown: (raw) => memoryLineShown(raw, inContext),
-						today: today(),
-						project,
-						limit: firstMessage ? MEMORY_MATCH_LIMIT : MEMORY_MATCH_LATER_LIMIT,
-						timeoutMs: firstMessage
-							? FIRST_READ_HOOK_TIMEOUT_MS
-							: READ_HOOK_TIMEOUT_MS,
-					})
-				: null;
+			const hook =
+				embed || recallMode === "keyword"
+					? await readHook({
+							snapshot,
+							embed,
+							recall: recallMode,
+							rerank,
+							vectors: vectors ?? undefined,
+							vectorStats: vectors ? loaded.stats : undefined,
+							userId: owner.userId,
+							// A checker's brief is generic; its request is what to recall for.
+							query: (checker ? reviewBriefRequest(brief) : null) ?? brief,
+							alreadyShown: (raw) => memoryLineShown(raw, inContext),
+							today: today(),
+							project,
+							limit: firstMessage
+								? MEMORY_MATCH_LIMIT
+								: MEMORY_MATCH_LATER_LIMIT,
+							timeoutMs: firstMessage
+								? FIRST_READ_HOOK_TIMEOUT_MS
+								: READ_HOOK_TIMEOUT_MS,
+						})
+					: null;
 			const matches = hook?.lines ?? [];
 			const recall: MemoryRecall = {
 				head: snapshot.head,
@@ -1089,7 +1136,10 @@ async function rerankScores(
  */
 export async function readHook(input: {
 	snapshot: MemorySnapshot;
-	embed: Embed;
+	/** Null with `recall: "keyword"`; with embeddings, null means keywords too. */
+	embed: Embed | null;
+	/** `embeddings` (default) or `keyword` (never calls the embedder). */
+	recall?: MemoryRecallMode;
 	/** Null: the hybrid alone (MEMORY_MATCH_POLICY). */
 	rerank?: Rerank | null;
 	userId: string;
@@ -1129,10 +1179,35 @@ export async function readHook(input: {
 	if (!query) return result("skipped");
 	const lines = recallableLines(input.snapshot, input.project);
 	if (!lines.length) return result("none");
+	/** Keyword ranking: no model, no network; its own floor and gap (MEMORY_KEYWORD_POLICY). */
+	const byKeywords = () =>
+		selectMemoryMatches({
+			lines,
+			scores: keywordScores(lines, query),
+			alreadyShown: input.alreadyShown,
+			today: input.today,
+			query,
+			limit: input.limit,
+			policy: MEMORY_KEYWORD_POLICY,
+		});
+	/** The embedder failed or ran out of time: keywords answer, and the result says why. */
+	const fellBack = (reason: string, code: number): ReadHookResult | null => {
+		const matches = byKeywords();
+		if (!matches.length) return null;
+		spans.keywordFallback = code;
+		return { ...result("matched", matches, reason) };
+	};
+	if (input.recall === "keyword" || !input.embed) {
+		const started = Date.now();
+		const matches = byKeywords();
+		spans.keywordMs = Date.now() - started;
+		return result(matches.length ? "matched" : "none", matches);
+	}
+	const embed = input.embed;
 	const stats = input.vectors ? input.vectorStats : emptyEmbeddingStats();
 	const work = (async () => {
 		const [queried, vectors] = await Promise.all([
-			hedgedQuery(input.embed, query, input.hedgeMs).then((answer) => {
+			hedgedQuery(embed, query, input.hedgeMs).then((answer) => {
 				spans.queryMs = Date.now() - started;
 				if (answer.calls > 1) spans.queryCalls = answer.calls;
 				return answer.vector;
@@ -1142,7 +1217,7 @@ export async function readHook(input: {
 				cachedLineEmbeddings(
 					input.userId,
 					lines.map(memoryLineEmbeddingText),
-					input.embed,
+					embed,
 					input.cache,
 					{ stats, saveInBackground: true },
 				)
@@ -1207,7 +1282,7 @@ export async function readHook(input: {
 				lines: lines.length,
 				spans,
 			});
-			return result("timeout");
+			return fellBack("timeout", 1) ?? result("timeout");
 		}
 		const done = result(matches.length ? "matched" : "none", matches);
 		if (done.ms >= SLOW_READ_HOOK_MS)
@@ -1223,7 +1298,7 @@ export async function readHook(input: {
 			error: name,
 			message: error instanceof Error ? error.message.slice(0, 200) : "",
 		});
-		return result("error", [], name);
+		return fellBack(name, 2) ?? result("error", [], name);
 	} finally {
 		clearTimeout(timer);
 		work.catch(() => {});
