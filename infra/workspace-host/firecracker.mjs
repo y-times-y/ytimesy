@@ -235,12 +235,35 @@ export function createFirecrackerBackend(options = {}) {
 		const key = `${machine.id}:${machine.pid}`;
 		if (exitLogged.has(key)) return;
 		exitLogged.add(key);
-		try {
-			log({ level: "warn", message: "fc-vm-exit", id: shortHash(machine.id), reason: scope && scopeOomKills(machine.id) > 0 ? "oom-kill" : "process-gone" });
-		} catch {
-			// logging never fails a call
-		}
+		const entry = { level: "warn", message: "fc-vm-exit", id: shortHash(machine.id), reason: scope && scopeOomKills(machine.id) > 0 ? "oom-kill" : "process-gone" };
+		// The last kernel and VMM lines of the VM's own log say why it went (a guest panic, a guest OOM, a VMM error).
+		exitTail(machine.id)
+			.then((tail) => log(tail.length ? { ...entry, tail } : entry))
+			.catch(() => {
+				try {
+					log(entry);
+				} catch {
+					// logging never fails a call
+				}
+			});
 	}
+
+	/** Kernel and VMM lines only (the workload's own output is never logged), the last few, each cut short. */
+	const exitTail = async (id) => {
+		try {
+			const text = await fs.readFile(layoutOf(id).log, "utf8");
+			const wanted = /^\[\s*\d+\.\d+\]|panic|out of memory|killed process|firecracker|vmm|segfault|signal|fatal/i;
+			return text
+				.split("\n")
+				.filter((line) => wanted.test(line))
+				// Only the kernel's "[ 812.33]" lines and the VMM's own can carry workload text through a keyword, so a keyword line without either prefix is dropped.
+				.filter((line) => /^\[\s*\d+\.\d+\]|^(Running )?Firecracker|^\S*(vmm|VMM)/.test(line))
+				.slice(-12)
+				.map((line) => line.replace(/[^\x20-\x7e]/g, "").slice(0, 200));
+		} catch {
+			return [];
+		}
+	};
 
 	const vmState = async (machine) => {
 		try {

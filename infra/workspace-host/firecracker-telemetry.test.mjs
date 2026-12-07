@@ -142,6 +142,34 @@ describe("fc-vm-exit", () => {
 		assert.ok(!JSON.stringify(exits[0]).includes(ID));
 	});
 
+	it("adds the kernel and VMM lines at the end of the VM's own log, and none of the workload's output", async () => {
+		const { world, backend, logs } = setup();
+		await backend.create(spec(ID));
+		const logPath = [...world.vms.values()][0].logPath;
+		world.fs.put(
+			logPath,
+			{
+				size: 1,
+				content: Buffer.from(
+					[
+						"Running Firecracker v1.10.1",
+						"user program printed: secret-customer-text",
+						"[  812.331122] Out of memory: Killed process 412 (node) total-vm:900kB",
+						"[  812.331900] Kernel panic - not syncing: Attempted to kill init!",
+					].join("\n"),
+				),
+			},
+		);
+		world.killPid([...world.vms.keys()][0], "SIGKILL");
+		await backend.cpuPercentages();
+		await backend.cpuPercentages();
+		const exit = logs.find((entry) => entry.message === "fc-vm-exit");
+		assert.equal(exit.tail.length, 3);
+		assert.match(exit.tail.join("\n"), /Out of memory/);
+		assert.match(exit.tail.join("\n"), /Kernel panic/);
+		assert.ok(!JSON.stringify(exit).includes("secret-customer-text"));
+	});
+
 	it("says oom-kill when the VM's cgroup recorded one", async () => {
 		const files = {};
 		const { world, backend, logs } = setup({ files, extra: { scope: true } });
