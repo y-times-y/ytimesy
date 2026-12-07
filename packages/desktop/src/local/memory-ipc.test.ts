@@ -26,11 +26,8 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
-const call = async (
-	channel: string,
-	value?: unknown,
-	sender: unknown = APP,
-) => handlers.get(channel)?.(sender as never, value);
+const call = async (channel: string, value?: unknown, sender: unknown = APP) =>
+	handlers.get(channel)?.(sender as never, value);
 
 it("keeps its notes under <userData>/memory", () => {
 	expect(localMemoryDirectory(base)).toBe(path.join(base, "memory"));

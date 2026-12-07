@@ -266,3 +266,26 @@ reusing these.
 5. Decide on dropping web embeddings only after step 3 shows keyword plus
    index within a few points of hybrid on the long-history snapshots; the
    evidence so far says it is not.
+
+## Follow-up: what was built (2026-12-06)
+
+Keyword floor and gap for the cloud read hook's fallback (`MEMORY_KEYWORD_POLICY`,
+`node --import tsx scripts/memory-keyword-calibrate.ts`, offline). Right lines
+kept / lines of a probe that were wrong but picked, on the two-chat set (10
+probes, 4 reachable by keywords) and the long-history seed (7 probes):
+
+| Floor / gap | Two-chat right kept | Two-chat wrong picked | Long-history right kept | Long-history wrong picked |
+|---|---|---|---|---|
+| 0.20 / 0.12 | 4/10 | 19 | 3/7 | 24 |
+| 0.30 / 0.10 | 4/10 | 17 | 3/7 | 24 |
+| 0.35 / 0.10 (chosen) | 4/10 | 9 | 3/7 | 24 |
+| 0.40 / 0.08 | 3/10 | 4 | 3/7 | 24 |
+| 0.45 / 0.08 | 1/10 | 3 | 3/7 | 24 |
+| 0.50 / 0.06 | 1/10 | 2 | 2/7 | 21 |
+
+Keyword scores do not separate right from wrong lines well (a wrong line often
+outscores the right one), so the floor mainly trades noise on the two-chat set;
+0.35 keeps every right line the 0.40 floor keeps plus one, at about twice its
+noise. The long-history wrong lines come from the always-on and convention
+slots, not the floor. The fallback only runs when the embedder failed, where
+the alternative was no lines at all.
