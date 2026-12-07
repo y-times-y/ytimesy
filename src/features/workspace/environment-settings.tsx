@@ -34,9 +34,9 @@ import {
 	useLiveWorkspaceStatus,
 	workspaceStatusQuery,
 } from "../projects/workspace-status";
+import { environmentQueryKey } from "./environment-query-key";
 
-export const environmentQueryKey = (projectId: string) =>
-	["project-environment", projectId] as const;
+export { environmentQueryKey };
 
 /** The setup button's tooltip: what pressing it does, in one line. */
 export const ENVIRONMENT_SETUP_BUTTON_TITLE =

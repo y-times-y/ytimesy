@@ -7,18 +7,47 @@ import { desktopBridge } from "#/domain/desktop-bridge";
 import { localTerminalTabHiddenOnWeb } from "#/domain/local-terminal";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
-import { CanvasInspector } from "../canvas/canvas-inspector";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { DesktopInspector } from "./desktop-inspector";
-import { DiffInspector } from "./diff-inspector";
-import { FilesInspector } from "./files-inspector";
 import type { LocalChatFiles } from "./local-chat-files";
-import ComputerTerminal from "./local-terminal-inspector";
 import type { PullRequestSummary } from "./pull-request-detail-query";
 import type { PullRequestRepository } from "./pull-request-inspector";
 import type { PullRequestChat } from "./pull-request-marks";
-import { TerminalInspector } from "./terminal-inspector";
 import { VIEW_ICONS } from "./view-icons";
+
+// The Files, Canvas and Terminal panels load when first opened (the tab bar
+// reads them ahead on hover and when idle, see `preloadInspectorPanels`).
+const loadFilesInspector = () => import("./files-inspector");
+const loadCanvasInspector = () => import("../canvas/canvas-inspector");
+const loadTerminalInspector = () => import("./terminal-inspector");
+const loadComputerTerminal = () => import("./local-terminal-inspector");
+const loadDiffInspector = () => import("./diff-inspector");
+const DiffInspector = lazy(() =>
+	loadDiffInspector().then((module) => ({ default: module.DiffInspector })),
+);
+const FilesInspector = lazy(() =>
+	loadFilesInspector().then((module) => ({ default: module.FilesInspector })),
+);
+const CanvasInspector = lazy(() =>
+	loadCanvasInspector().then((module) => ({ default: module.CanvasInspector })),
+);
+const TerminalInspector = lazy(() =>
+	loadTerminalInspector().then((module) => ({
+		default: module.TerminalInspector,
+	})),
+);
+const ComputerTerminal = lazy(loadComputerTerminal);
+
+/** Fetches the code of the panels that load on first open. */
+export function preloadInspectorPanels() {
+	void Promise.all([
+		loadFilesInspector(),
+		loadDiffInspector(),
+		loadCanvasInspector(),
+		loadTerminalInspector(),
+		loadComputerTerminal(),
+	]).catch(() => undefined);
+}
 
 // The pull request and issue panels (code and styles) load when one opens.
 const PullRequestInspector = lazy(() =>
@@ -362,23 +391,27 @@ export function WorkspaceInspector({
 					</p>
 				</section>
 			) : activeView === "files" ? (
-				<FilesInspector
-					local={local}
-					changes={fileChanges}
-					selectedPath={selectedFilePath}
-					onSelectPath={onSelectFilePath ?? (() => undefined)}
-					projectId={projectId}
-					sessionId={sessionId}
-					active={!collapsed && activeView === "files"}
-				/>
+				<Suspense fallback={panelLoading}>
+					<FilesInspector
+						local={local}
+						changes={fileChanges}
+						selectedPath={selectedFilePath}
+						onSelectPath={onSelectFilePath ?? (() => undefined)}
+						projectId={projectId}
+						sessionId={sessionId}
+						active={!collapsed && activeView === "files"}
+					/>
+				</Suspense>
 			) : activeView === "diff" && fileChanges.length > 0 ? (
-				<DiffInspector
-					renderedPreview={!onComputer}
-					changes={fileChanges}
-					selectedPath={selectedFilePath}
-					projectId={projectId}
-					sessionId={sessionId}
-				/>
+				<Suspense fallback={panelLoading}>
+					<DiffInspector
+						renderedPreview={!onComputer}
+						changes={fileChanges}
+						selectedPath={selectedFilePath}
+						projectId={projectId}
+						sessionId={sessionId}
+					/>
+				</Suspense>
 			) : activeView === "pr" && pullRequest ? (
 				<Suspense fallback={panelLoading}>
 					<PullRequestInspector
@@ -413,12 +446,14 @@ export function WorkspaceInspector({
 					/>
 				</Suspense>
 			) : activeView === "canvas" ? (
-				<CanvasInspector
-					canvases={canvases}
-					focus={canvasFocus}
-					onFocusChange={onCanvasFocusChange ?? (() => undefined)}
-					onCompose={onCanvasCompose}
-				/>
+				<Suspense fallback={panelLoading}>
+					<CanvasInspector
+						canvases={canvases}
+						focus={canvasFocus}
+						onFocusChange={onCanvasFocusChange ?? (() => undefined)}
+						onCompose={onCanvasCompose}
+					/>
+				</Suspense>
 			) : activeView === "side" && sideChat ? (
 				sideChat
 			) : activeView === "desktop" && !collapsed ? (
@@ -432,14 +467,18 @@ export function WorkspaceInspector({
 					active
 				/>
 			) : activeView === "terminal" && onComputer ? (
-				<ComputerTerminal local={local} pending={localPending} />
+				<Suspense fallback={panelLoading}>
+					<ComputerTerminal local={local} pending={localPending} />
+				</Suspense>
 			) : activeView === "terminal" ? (
-				<TerminalInspector
-					key={`${projectId ?? ""}:${sessionId ?? ""}`}
-					projectId={projectId}
-					sessionId={sessionId}
-					active={!collapsed && activeView === "terminal"}
-				/>
+				<Suspense fallback={panelLoading}>
+					<TerminalInspector
+						key={`${projectId ?? ""}:${sessionId ?? ""}`}
+						projectId={projectId}
+						sessionId={sessionId}
+						active={!collapsed && activeView === "terminal"}
+					/>
+				</Suspense>
 			) : currentView ? (
 				<section
 					className="inspector-empty"

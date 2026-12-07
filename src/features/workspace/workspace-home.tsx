@@ -360,18 +360,16 @@ import {
 	prepareWorkspaceDesktopFn,
 	startWorkspaceDesktopFn,
 } from "./desktop.fn";
-import { environmentQueryKey } from "./environment-settings";
+import { environmentQueryKey } from "./environment-query-key";
 import {
 	readWorkspaceChangesFn,
 	resumeWorkspaceMachineFn,
 } from "./explorer.fn";
-import { prefetchWorkspaceFiles } from "./files-inspector";
 import {
 	changesReadMark,
 	gitChangesPolling,
 	STREAMED_CHANGES_READ_MS,
 } from "./git-changes-polling";
-import { UsageWarningBanner } from "./infrastructure-usage";
 import {
 	followListChanges,
 	openChatReadOn,
@@ -382,7 +380,6 @@ import { type LocalChatFiles, localChangesQuery } from "./local-chat-files";
 import { readMemoryFn, undoMemoryLineFn } from "./memory.fn";
 import {
 	DEFAULT_MEMORY_VIEW,
-	MemoryPage,
 	type MemoryView,
 	prefetchMemoryPage,
 	readSavedMemoryView,
@@ -400,6 +397,7 @@ import type { PullRequestChat } from "./pull-request-marks";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { ThreadEmptyState } from "./thread-empty-state";
 import { readCloudConsentFn } from "./training-consent.fn";
+import { UsageWarningBanner } from "./usage-warning-banner";
 import { useCompactLayout } from "./use-compact-layout";
 import {
 	askForFinishNotifications,
@@ -432,6 +430,7 @@ import {
 } from "./work-items-queries";
 import {
 	type InspectorView,
+	preloadInspectorPanels,
 	type ToolsView,
 	WorkspaceInspector,
 } from "./workspace-inspector";
@@ -512,6 +511,15 @@ const CloudConsentDialog = lazy(() =>
 	import("./desktop-privacy-prompts").then((module) => ({
 		default: module.CloudConsentDialog,
 	})),
+);
+
+/**
+ * The Memory page (blocks, files, graph, dreams) is fetched when the page has
+ * settled or the sidebar entry is hovered, and mounted when opened.
+ */
+const loadMemoryPageView = () => import("./memory-page-view");
+const MemoryPage = lazy(() =>
+	loadMemoryPageView().then((module) => ({ default: module.MemoryPage })),
 );
 
 const READ_AHEAD_DELAY_MS = 800;
@@ -2503,6 +2511,7 @@ export function WorkspaceHome({
 		const timer = window.setTimeout(() => {
 			settledPrefetch.current = true;
 			prefetchMemoryPage(queryClient);
+			void loadMemoryPageView().catch(() => undefined);
 			preloadWorkspaceTools();
 		}, PAGE_SETTLED_PREFETCH_MS);
 		return () => window.clearTimeout(timer);
@@ -3246,6 +3255,7 @@ export function WorkspaceHome({
 	 * without that wait.
 	 */
 	function intendView(view: ToolsView) {
+		preloadInspectorPanels();
 		if (view === "pr") {
 			prefetchChatPullRequest();
 			return;
@@ -3254,11 +3264,13 @@ export function WorkspaceHome({
 		const sessionId = activeSessionId;
 		if (!projectId || !sessionId) return;
 		if (view === "files") {
-			void prefetchWorkspaceFiles(queryClient, {
-				projectId,
-				sessionId,
-				changes: fileChanges,
-			});
+			void import("./files-inspector").then((module) =>
+				module.prefetchWorkspaceFiles(queryClient, {
+					projectId,
+					sessionId,
+					changes: fileChanges,
+				}),
+			);
 			return;
 		}
 		if (view !== "terminal" && view !== "desktop") return;
@@ -4716,7 +4728,10 @@ export function WorkspaceHome({
 								)?.[0];
 								if (latest) readAheadChat(latest.id);
 							}}
-							onMemoryIntent={() => prefetchMemoryPage(queryClient)}
+							onMemoryIntent={() => {
+								prefetchMemoryPage(queryClient);
+								void loadMemoryPageView().catch(() => undefined);
+							}}
 							renderedAtMs={renderedAtMs}
 							account={account}
 						/>
@@ -4817,13 +4832,15 @@ export function WorkspaceHome({
 									<PanelRight size={16} />
 								</button>
 								{memoryPageOpen ? (
-									<MemoryPage
-										view={memoryView}
-										onViewChange={setMemoryView}
-										projects={projects.data}
-										focus={memoryFocus}
-										onOpenChat={openMemoryChat}
-									/>
+									<Suspense fallback={null}>
+										<MemoryPage
+											view={memoryView}
+											onViewChange={setMemoryView}
+											projects={projects.data}
+											focus={memoryFocus}
+											onOpenChat={openMemoryChat}
+										/>
+									</Suspense>
 								) : null}
 								{workPage ? (
 									<Suspense fallback={null}>
