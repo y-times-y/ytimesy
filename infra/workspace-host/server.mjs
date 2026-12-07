@@ -4,7 +4,7 @@
 // every request, /health and WebSocket upgrades included, is signed exactly
 // like the Claude runner box's (runnerSignedMaterial). Git tokens arrive per
 // request and live only in memory. README.md has the protocol.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { totalmem } from "node:os";
@@ -315,11 +315,12 @@ export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, inter
 	let current = grant;
 	const beat = async () => {
 		try {
-			const { capacity, freeSlots } = await workspaces.health();
+			const { capacity, freeSlots, draining } = await workspaces.health();
 			const response = await fetcher(url, {
 				method: "POST",
 				headers: { authorization: `Bearer ${current}`, "content-type": "application/json" },
-				body: JSON.stringify({ capacity, freeSlots, version: VERSION }),
+				// `draining` only when true (a spot host about to be reclaimed): the edge keeps its fields and ignores the rest.
+				body: JSON.stringify({ capacity, freeSlots, ...(draining ? { draining: true } : {}), version: VERSION }),
 				signal: AbortSignal.timeout(10_000),
 			});
 			if (response.status === 401 || response.status === 403) return onRejected(response.status);
@@ -341,10 +342,12 @@ export function startHeartbeats({ url, grant, workspaces, fetcher = fetch, inter
 const IMDS = "http://169.254.169.254/latest";
 
 /**
- * Calls `onNotice` once when EC2 posts a spot interruption notice. Does
- * nothing (resolves false) when IMDS does not answer, so it is safe off EC2.
+ * Calls `onNotice` once when EC2 posts a spot interruption notice (two minutes before the instance is taken), and, when
+ * `onRebalance` is given, once when EC2 recommends a rebalance (an earlier, softer warning that the instance is at
+ * elevated risk). Does nothing (resolves false) when IMDS does not answer, so it is safe off EC2. A rebalance does not
+ * stop the poll: the notice may still follow.
  */
-export async function watchSpotInterruption({ onNotice, fetcher = fetch, intervalMs = 5_000, log = console }) {
+export async function watchSpotInterruption({ onNotice, onRebalance, fetcher = fetch, intervalMs = 5_000, log = console }) {
 	const token = async () => {
 		const response = await fetcher(`${IMDS}/api/token`, {
 			method: "PUT",
@@ -360,22 +363,35 @@ export async function watchSpotInterruption({ onNotice, fetcher = fetch, interva
 	} catch {
 		return false;
 	}
-	const timer = setInterval(async () => {
-		try {
-			let response = await fetcher(`${IMDS}/meta-data/spot/instance-action`, {
+	const ask = async (path) => {
+		let response = await fetcher(`${IMDS}${path}`, {
+			headers: { "x-aws-ec2-metadata-token": current },
+			signal: AbortSignal.timeout(2_000),
+		});
+		if (response.status === 401) {
+			current = await token();
+			response = await fetcher(`${IMDS}${path}`, {
 				headers: { "x-aws-ec2-metadata-token": current },
 				signal: AbortSignal.timeout(2_000),
 			});
-			if (response.status === 401) {
-				current = await token();
-				response = await fetcher(`${IMDS}/meta-data/spot/instance-action`, {
-					headers: { "x-aws-ec2-metadata-token": current },
-					signal: AbortSignal.timeout(2_000),
-				});
-			}
+		}
+		return response;
+	};
+	let rebalanced = false;
+	const timer = setInterval(async () => {
+		try {
+			const response = await ask("/meta-data/spot/instance-action");
 			if (response.status === 200) {
 				clearInterval(timer);
 				onNotice(await response.text());
+				return;
+			}
+			if (onRebalance && !rebalanced) {
+				const recommendation = await ask("/meta-data/events/recommendations/rebalance");
+				if (recommendation.status === 200) {
+					rebalanced = true;
+					onRebalance(await recommendation.text());
+				}
 			}
 		} catch (error) {
 			log.warn(JSON.stringify({ level: "warn", message: "Spot notice poll failed", error: String(error) }));
@@ -385,18 +401,95 @@ export async function watchSpotInterruption({ onNotice, fetcher = fetch, interva
 	return true;
 }
 
-/** Stops taking requests, checkpoints the workspaces that have a remote, then exits. */
-export function shutdownOnce({ server, workspaces, exit = process.exit, log = console }) {
-	let started = false;
-	return async (reason) => {
-		if (started) return;
-		started = true;
-		log.log(JSON.stringify({ level: "info", message: "Workspace host shutting down", reason }));
-		server.close();
-		const results = await workspaces.checkpointAll();
-		log.log(JSON.stringify({ level: "info", message: "Shutdown checkpoints", results }));
-		exit(0);
+/** EC2 leaves two minutes after a spot notice; the unit gives the agent 110 s to stop (TimeoutStopSec). */
+const DEFAULT_SAVE_DEADLINE_MS = 100_000;
+/** Time kept back from the notice for the exit and the last heartbeat; never less than this much to save. */
+const NOTICE_GRACE_MS = 15_000;
+const MIN_SAVE_DEADLINE_MS = 20_000;
+
+/**
+ * How long the final checkpoint pass may take, from the notice's own `time` (the instant EC2 will act): what is left
+ * minus a grace, between 20 s and 100 s. A notice without a readable time (SIGTERM, malformed text) gets 100 s.
+ */
+export function noticeDeadlineMs(notice, nowMs = Date.now()) {
+	try {
+		const time = Date.parse(JSON.parse(notice ?? "")?.time);
+		if (!Number.isFinite(time)) return DEFAULT_SAVE_DEADLINE_MS;
+		return Math.min(DEFAULT_SAVE_DEADLINE_MS, Math.max(MIN_SAVE_DEADLINE_MS, time - nowMs - NOTICE_GRACE_MS));
+	} catch {
+		return DEFAULT_SAVE_DEADLINE_MS;
+	}
+}
+
+/** A tmpfs marker left by a drain that is exiting: the unit restarts the agent, which must then stay drained. */
+export const DRAIN_MARKER = "/run/ytimesy-host-draining";
+
+/** True (and the host drains) when a previous run left the marker; off EC2 and on a fresh instance it is absent. */
+export function resumeDrainIfMarked({ workspaces, exists = existsSync }) {
+	if (!exists(DRAIN_MARKER)) return false;
+	workspaces.setDraining("restarted after a termination notice");
+	return true;
+}
+
+/**
+ * What a host does when it is about to be taken away.
+ * `rebalance` (EC2's early recommendation): stop admitting, tell the edge at once (placement sends new work elsewhere,
+ * the fleet asks for a replacement), push every workspace's work in progress, and keep serving: the instance may never
+ * be interrupted.
+ * `terminate` (the two-minute notice, or SIGTERM): the same, then stop taking requests, push once more within the
+ * notice's deadline, and exit. A failure of the heartbeat or of any push never prevents the exit.
+ */
+export function createDrain({ server, workspaces, beat, persist, exit = process.exit, log = console, now = Date.now }) {
+	let early = false;
+	let final = false;
+	const say = (entry) => log.log(JSON.stringify({ level: "info", ...entry }));
+	const tell = async () => {
+		try {
+			await beat?.();
+		} catch (error) {
+			log.warn?.(JSON.stringify({ level: "warn", message: "Draining heartbeat failed", error: String(error) }));
+		}
 	};
+	return {
+		async rebalance(notice) {
+			if (early || final) return;
+			early = true;
+			say({ message: "Workspace host draining early", reason: "rebalance recommendation", notice });
+			workspaces.setDraining?.("rebalance");
+			await tell();
+			try {
+				say({ message: "Early checkpoints", results: await workspaces.checkpointAll({ deadlineMs: DEFAULT_SAVE_DEADLINE_MS }) });
+			} catch (error) {
+				log.warn?.(JSON.stringify({ level: "warn", message: "Early checkpoint pass failed", error: String(error) }));
+			}
+		},
+		async terminate(reason, notice) {
+			if (final) return;
+			final = true;
+			const deadlineMs = noticeDeadlineMs(notice, now());
+			say({ message: "Workspace host shutting down", reason, deadlineMs });
+			workspaces.setDraining?.("terminate");
+			try {
+				persist?.(reason);
+			} catch (error) {
+				log.warn?.(JSON.stringify({ level: "warn", message: "Could not leave the draining marker", error: String(error) }));
+			}
+			await tell();
+			server.close();
+			try {
+				say({ message: "Shutdown checkpoints", results: await workspaces.checkpointAll({ deadlineMs }) });
+			} catch (error) {
+				log.warn?.(JSON.stringify({ level: "warn", message: "Shutdown checkpoint pass failed", error: String(error) }));
+			}
+			exit(0);
+		},
+	};
+}
+
+/** Stops taking requests, checkpoints the workspaces that have a remote, then exits (once, whoever asks first). */
+export function shutdownOnce({ server, workspaces, exit = process.exit, log = console, beat, now }) {
+	const drain = createDrain({ server, workspaces, beat, exit, log, now });
+	return (reason, notice) => drain.terminate(reason, notice);
 }
 
 /**
@@ -466,13 +559,22 @@ async function main() {
 	server.listen(port, host, () =>
 		console.log(JSON.stringify({ level: "info", message: "Workspace host listening", host, port, tls: Boolean(tls), runtime, capacity })),
 	);
-	const shutdown = shutdownOnce({ server, workspaces });
-	process.once("SIGTERM", () => shutdown("SIGTERM"));
-	process.once("SIGINT", () => shutdown("SIGINT"));
+	// A heartbeat a drain can trigger at once (set below, once enrolled): the edge learns "draining" without waiting 15 s.
+	let heartbeats;
+	const drain = createDrain({
+		server,
+		workspaces,
+		beat: () => heartbeats?.beat(),
+		persist: (reason) => writeFileSync(DRAIN_MARKER, `${reason}\n`),
+	});
+	// An agent restarted by the unit after it drained for a notice stays drained until the instance is taken.
+	resumeDrainIfMarked({ workspaces });
+	process.once("SIGTERM", () => drain.terminate("SIGTERM"));
+	process.once("SIGINT", () => drain.terminate("SIGINT"));
 	// Enrolled hosts (enroll.mjs wrote these): a host that lost its slot exits,
 	// and systemd's restart enrolls it again (workspaces keep running in Docker).
 	if (process.env.WORKSPACE_HOST_HEARTBEAT_URL && process.env.WORKSPACE_HOST_GRANT)
-		startHeartbeats({
+		heartbeats = startHeartbeats({
 			url: process.env.WORKSPACE_HOST_HEARTBEAT_URL,
 			grant: process.env.WORKSPACE_HOST_GRANT,
 			workspaces,
@@ -482,7 +584,11 @@ async function main() {
 				process.exit(1);
 			},
 		});
-	await watchSpotInterruption({ onNotice: (notice) => shutdown(`spot interruption ${notice}`) });
+	// EC2's rebalance recommendation drains early; the two-minute notice drains, saves within what is left of it, and exits.
+	await watchSpotInterruption({
+		onNotice: (notice) => drain.terminate("spot interruption", notice),
+		onRebalance: (notice) => drain.rebalance(notice),
+	});
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

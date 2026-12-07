@@ -105,15 +105,27 @@ export function createWorkspaces({
 		return ids;
 	};
 
+	/**
+	 * Set when the host is about to be taken away (a spot interruption, or EC2's rebalance recommendation before it):
+	 * it admits nothing new and says so in its health and heartbeat, so placement sends new work elsewhere. The workspaces
+	 * it holds keep working until it exits.
+	 */
+	let drainingReason = null;
+	const setDraining = (reason = "draining") => {
+		drainingReason ??= reason;
+	};
+
 	/** How many more workspaces this host may admit now, from its real memory and disk. */
-	const freeNow = async (except) =>
-		freeSlotsFor({
+	const freeNow = async (except) => {
+		if (drainingReason) return 0;
+		return freeSlotsFor({
 			density: limits,
 			resident: (await residentIds(except)).size,
 			total: await usedSlots(except),
 			memoryAvailableMiB: memoryAvailableMiB(),
 			diskFreeMiB: freeDisk(),
 		});
+	};
 
 	/** The workspace running again, whatever state it was left in; 404 when it does not exist. */
 	const ensureRunning = async (id) => {
@@ -128,6 +140,7 @@ export function createWorkspaces({
 
 	const claimSlot = async (id) => {
 		if ((await freeNow(id)) < 1) {
+			if (drainingReason) throw new WorkspaceError(503, "host draining");
 			backend.noteAdmissionRefusal?.();
 			throw new WorkspaceError(503, "host full");
 		}
@@ -307,6 +320,8 @@ export function createWorkspaces({
 			stopped: Math.max(0, total - resident),
 			capacity: resident + freeSlots,
 			freeSlots,
+			// Only a draining host says so; a healthy host's answer is unchanged.
+			...(drainingReason ? { draining: true } : {}),
 			memoryAvailableMiB: memoryAvailableMiB(),
 			runtime: backend.runtime,
 			// The templates this host can start chats from (the edge prefers such a host).
@@ -350,17 +365,58 @@ export function createWorkspaces({
 		return { stopped };
 	};
 
-	/** Checkpoints every workspace that was given a remote; failures are reported, never thrown. */
-	const checkpointAll = async () =>
-		Promise.all(
-			[...checkpointTargets].map(async ([id, target]) => {
-				try {
-					return { id, ...(await checkpoint(id, target)) };
-				} catch (error) {
-					return { id, error: error.message };
-				}
-			}),
+	/**
+	 * Checkpoints every workspace that was given a remote; failures are reported, never thrown. Built for a host that is
+	 * about to disappear (a spot reclaim leaves two minutes): at most `concurrency` pushes at once (a 390-workspace host
+	 * must not start 390), machines that are running first (they hold a turn's unsaved work) and then the most recently
+	 * used, each push limited to `perWorkspaceMs`, and the whole pass to `deadlineMs`. Every target is accounted for in
+	 * the answer: a result, an error, or `skipped: "deadline"` for one never started.
+	 */
+	const checkpointAll = async ({ concurrency = 32, deadlineMs = 100_000, perWorkspaceMs = 40_000 } = {}) => {
+		const resident = await residentIds().catch(() => new Set());
+		const queue = [...checkpointTargets].sort(
+			([a], [b]) => Number(resident.has(b)) - Number(resident.has(a)) || (activity.get(b) ?? 0) - (activity.get(a) ?? 0),
 		);
+		const results = [];
+		const inFlight = new Set();
+		let next = 0;
+		let expired = false;
+		const limited = (id, work) =>
+			new Promise((resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error(`checkpoint timed out after ${perWorkspaceMs} ms`)), perWorkspaceMs);
+				work.then(
+					(value) => (clearTimeout(timer), resolve(value)),
+					(error) => (clearTimeout(timer), reject(error)),
+				);
+			});
+		const worker = async () => {
+			while (!expired && next < queue.length) {
+				const [id, target] = queue[next++];
+				inFlight.add(id);
+				try {
+					results.push({ id, ...(await limited(id, checkpoint(id, target))) });
+				} catch (error) {
+					results.push({ id, error: error.message });
+				} finally {
+					inFlight.delete(id);
+				}
+			}
+		};
+		let deadline;
+		await Promise.race([
+			Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), queue.length) }, worker)),
+			new Promise((resolve) => {
+				deadline = setTimeout(() => {
+					expired = true;
+					resolve();
+				}, deadlineMs);
+			}),
+		]);
+		clearTimeout(deadline);
+		for (const id of inFlight) results.push({ id, error: "deadline" });
+		for (; next < queue.length; next++) results.push({ id: queue[next][0], skipped: "deadline" });
+		return results;
+	};
 
 	/**
 	 * A pseudo-terminal in the workspace. `output` carries the terminal's bytes
@@ -440,5 +496,5 @@ export function createWorkspaces({
 		});
 	};
 
-	return { create, exec, read, write, checkpoint, pause, resume, fork, snapshot, templates, removeTemplate, remove, describe, health, reapIdle, checkpointAll, openPty, connectPort };
+	return { create, exec, read, write, checkpoint, pause, resume, fork, snapshot, templates, removeTemplate, remove, describe, health, reapIdle, checkpointAll, setDraining, isDraining: () => drainingReason !== null, openPty, connectPort };
 }

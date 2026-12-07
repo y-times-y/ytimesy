@@ -34,9 +34,11 @@ describe("publish-workspace-host", () => {
 		// The PTY and proxy WebSockets use the lockfile's ws (a pnpm link: its files are archived).
 		expect(names).toContain("node_modules/ws/package.json");
 		// Tests, benchmarks and the boot-time enrollment (in the user data) stay out.
-		expect(names.some((name) => /\.test\.mjs$|bench\.mjs$/.test(name))).toBe(
-			false,
-		);
+		expect(
+			names.some((name) =>
+				/\.test\.mjs$|bench\.mjs$|memory-backend\.mjs$/.test(name),
+			),
+		).toBe(false);
 	});
 
 	it("does nothing remote on a dry run, and names no default bucket", () => {
