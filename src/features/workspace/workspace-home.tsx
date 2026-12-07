@@ -111,6 +111,7 @@ import {
 	projectSetupChat,
 	setupComposerPlaceholder,
 	setupIndicator,
+	setupWorkspaceOf,
 } from "#/domain/project-setup-start";
 import {
 	heldSendReleases,
@@ -2999,10 +3000,7 @@ export function WorkspaceHome({
 	// A new project's setup runs in its own chat, started by the server
 	// (project-setup-background.ts); the person's chat says it need not wait.
 	const setupState = {
-		workspace:
-			projectSetup.data?.projectId === selectedProject?.id
-				? projectSetup.data
-				: null,
+		workspace: setupWorkspaceOf(selectedProject, projectSetup.data),
 		setupChat: projectSetupChat(chats.data),
 		openChatId: activeSessionId,
 	};

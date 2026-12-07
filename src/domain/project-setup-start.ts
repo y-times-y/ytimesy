@@ -87,3 +87,18 @@ export function setupIndicator(input: SetupState): {
 export function setupComposerPlaceholder(input: SetupState): string | null {
 	return setupIndicator(input) ? SETUP_RUNNING_PLACEHOLDER : null;
 }
+
+/**
+ * The environment whose setup the project's chats wait on: none for a folder
+ * project (it runs on a computer and has no cloud environment to build, so its
+ * "queued" record would show a setup that never starts).
+ */
+export function setupWorkspaceOf<W extends SetupWorkspace>(
+	project:
+		| { readonly id: string; readonly localFolderId?: string | null }
+		| undefined,
+	workspace: (W & { readonly projectId?: string }) | null | undefined,
+): W | null {
+	if (!project || project.localFolderId) return null;
+	return workspace && workspace.projectId === project.id ? workspace : null;
+}
