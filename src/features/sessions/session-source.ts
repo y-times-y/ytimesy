@@ -206,18 +206,9 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	newChat?: { projectId: string; folder: string } | undefined;
 	/** A prepared coding agent session this chat continues: only the computer may take it, never the server's send. */
 	importId?: string | undefined;
-	/** The first message of a bulk-imported chat: its history is only here, so the server never takes the send. */
-	continuesImported?: boolean | undefined;
 	viaServer: () => Promise<Server>;
 }) {
-	const {
-		viaServer,
-		serverOnly,
-		newChat,
-		importId,
-		continuesImported,
-		...send
-	} = input;
+	const { viaServer, serverOnly, newChat, importId, ...send } = input;
 	// A browser's send to a chat that lives on a computer goes sealed through the live source.
 	const local = onComputer.has(send.chatId as string)
 		? liveSource()
@@ -237,17 +228,25 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 		if ("refused" in answer) throw new Error(answer.refused);
 		declined = answer.declined;
 	}
-	// The history of a session stays on this computer: a send that could not
-	// start here is not sent the server's way without it.
-	if (importId || continuesImported) {
+	// A chat only this computer's store holds (the server has no record of it,
+	// so no history there) is never sent the server's way: a send that could
+	// not start here sends nothing.
+	if (importId || (await heldOnlyHere(send.chatId))) {
 		if (declined) console.info(`[local-send] declined: ${declined}`);
 		throw new Error(
-			"This session could not be continued on this computer. Nothing was sent.",
+			"This chat could not be continued on this computer. Nothing was sent.",
 		);
 	}
 	if (declined) console.info(`[local-send] declined: ${declined}`);
 	noteSentViaServer(send.chatId, send.messageId);
 	return viaServer();
+}
+
+/** Whether this computer's store holds the chat and the server has no record of it. */
+async function heldOnlyHere(chatId: string | null | undefined) {
+	if (!chatId) return false;
+	const local = localSource();
+	return local ? (await local).isLocalOnly(chatId) : false;
 }
 
 /** The page sent a message through the server (not started on this computer). */
@@ -269,10 +268,10 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
-/** Hides an imported chat on this computer, or brings it back; false when the app cannot. */
-export async function hideImportedChat(chatId: string, hidden: boolean) {
+/** Archives a chat only this computer holds (it stays here, off the list), or brings it back; false when the app cannot. */
+export async function archiveLocalChat(chatId: string, hidden: boolean) {
 	const local = localSource();
-	return local ? (await local).hideImported(chatId, hidden) : false;
+	return local ? (await local).archive(chatId, hidden) : false;
 }
 
 /**

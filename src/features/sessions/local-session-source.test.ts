@@ -534,17 +534,17 @@ describe("hiding an imported chat", () => {
 		});
 		await source.entries();
 		expect(bridge.list).toHaveBeenCalledTimes(1);
-		expect(await source.hideImported(CHAT, true)).toBe(true);
+		expect(await source.archive(CHAT, true)).toBe(true);
 		expect(hide).toHaveBeenCalledWith({ chatId: CHAT, hidden: true });
 		await source.entries();
 		expect(bridge.list).toHaveBeenCalledTimes(2);
-		expect(await source.hideImported(CHAT, false)).toBe(true);
+		expect(await source.archive(CHAT, false)).toBe(true);
 		expect(hide).toHaveBeenLastCalledWith({ chatId: CHAT, hidden: false });
 	});
 
 	it("says no in an older app and when the app refuses", async () => {
 		const { source } = setup();
-		expect(await source.hideImported(CHAT, true)).toBe(false);
+		expect(await source.archive(CHAT, true)).toBe(false);
 		const { bridge, server } = setup();
 		const refusing = createLocalSessionSource({
 			bridge: {
@@ -556,7 +556,7 @@ describe("hiding an imported chat", () => {
 			server,
 			now: () => 0,
 		});
-		expect(await refusing.hideImported(CHAT, true)).toBe(false);
+		expect(await refusing.archive(CHAT, true)).toBe(false);
 	});
 });
 

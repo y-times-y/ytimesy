@@ -7,7 +7,7 @@ import {
 	type ChatPlacementRead,
 	type ChatPlaceView,
 	chatPlaceToggleView,
-	importedChatPlacement,
+	localOnlyPlacement,
 	type PlaceTarget,
 	realChatFolder,
 } from "#/domain/chat-place-toggle";
@@ -59,7 +59,7 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 						?.local?.status()
 						.catch(() => null),
 				]);
-				return importedChatPlacement(
+				return localOnlyPlacement(
 					placement,
 					entries?.find((entry) => entry.id === sessionId),
 					state?.paired ? state.deviceId : null,

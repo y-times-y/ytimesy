@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import type { LocalChatListEntry } from "./local-chat-reads";
+import {
+	folderDisplayName,
+	folderGroupProject,
+	historyNote,
+	isFolderGroup,
+	localThreadRows,
+} from "./local-thread-list";
+
+const entry = (
+	id: string,
+	folder: string,
+	over: Partial<LocalChatListEntry> = {},
+): LocalChatListEntry => ({
+	id,
+	title: `Chat ${id}`,
+	folder,
+	state: "idle",
+	updatedAt: 9_999_999,
+	itemsRev: 1,
+	complete: true,
+	...over,
+});
+const imported = (at: number, over: Partial<LocalChatListEntry> = {}) => ({
+	imported: { from: "Claude Code", originalUpdatedAt: at },
+	...over,
+});
+
+describe("the local thread list", () => {
+	it("makes one thread row per chat that has no server record: its folder is its group", () => {
+		const rows = localThreadRows([
+			entry("a", "/w/x", imported(5000)),
+			entry("b", "/w/y", imported(9000)),
+		]);
+		expect(rows.map((row) => row.chat.id).sort()).toEqual(["a", "b"]);
+		const a = rows.find((row) => row.chat.id === "a");
+		expect(a?.project.name).toBe("x");
+		expect(isFolderGroup(a?.project as NonNullable<typeof a>["project"])).toBe(
+			true,
+		);
+		// Dated by the session's own last activity, not by when it was brought in.
+		expect(a?.chat.updatedAt).toBe(new Date(5000).toISOString());
+		expect(a?.chat.turnStatus).toBeUndefined();
+	});
+
+	it("an imported chat and one made here look the same: a chat on this computer", () => {
+		const [fromImport, madeHere] = localThreadRows([
+			entry("a", "/w/x", imported(1)),
+			entry("b", "/w/x"),
+		]);
+		for (const row of [fromImport, madeHere]) {
+			expect(row?.chat.executionPlace).toBe("device");
+			expect(row?.chat.localOnly).toBe(true);
+		}
+		// Only the source differs, and only as a tag.
+		expect(fromImport?.chat.sourceLabel).toBe("Claude Code");
+		expect(madeHere?.chat).not.toHaveProperty("sourceLabel");
+	});
+
+	it("leaves out a chat that has its own record under a project, and one without a folder", () => {
+		expect(
+			localThreadRows([
+				entry("a", "/w/x", { projectId: "p1" }),
+				entry("b", ""),
+				entry("c", "/w/x", { folder: undefined }),
+			]),
+		).toEqual([]);
+	});
+
+	it("shows the model a session named, and no model chip when it named none", () => {
+		const [named, unnamed] = localThreadRows([
+			entry("a", "/w/x", imported(1, { model: "claude-sonnet-4-5" })),
+			entry("b", "/w/x", imported(1)),
+		]);
+		expect(named?.chat.listedModelId).toBe("claude-sonnet-4-5");
+		expect(unnamed?.chat).not.toHaveProperty("listedModelId");
+	});
+
+	it("carries whether the history is still loading or could not be read", () => {
+		const rows = localThreadRows([
+			entry("a", "/w/x", {
+				imported: { from: "Codex", originalUpdatedAt: 3, history: "pending" },
+			}),
+			entry("b", "/w/x", {
+				imported: { from: "Codex", originalUpdatedAt: 2, history: "missing" },
+			}),
+			entry("c", "/w/x", imported(1)),
+		]);
+		expect(rows.map((row) => row.chat.history)).toEqual([
+			"pending",
+			"missing",
+			undefined,
+		]);
+	});
+
+	it("an untitled session still gets a name, and the branch is kept for search", () => {
+		const [row] = localThreadRows([
+			entry("a", "/w/x", imported(1, { title: "  ", branch: "feature/x" })),
+		]);
+		expect(row?.chat.title).toBe("Untitled session");
+		expect(row?.chat.workingBranch).toBe("feature/x");
+	});
+
+	it("the same folder is one group with one stable id", () => {
+		const rows = localThreadRows([
+			entry("a", "/w/widgets", imported(1)),
+			entry("b", "/w/widgets", imported(2)),
+		]);
+		expect(rows[0]?.project.id).toBe(rows[1]?.project.id);
+		expect(rows[0]?.project.id).toBe(folderGroupProject("/w/widgets").id);
+	});
+});
+
+describe("folder names and the history note", () => {
+	it("names a folder by its last segment", () => {
+		expect(folderDisplayName("/Users/me/code/widgets-api")).toBe("widgets-api");
+		expect(folderDisplayName("C:\\work\\app\\")).toBe("app");
+	});
+	it("a row says its history is loading, or could not be read, and nothing once it is in", () => {
+		expect(historyNote("pending")).toMatchObject({ kind: "loading" });
+		expect(historyNote("missing")?.label).toContain("moved or deleted");
+		expect(historyNote(undefined)).toBeNull();
+	});
+});

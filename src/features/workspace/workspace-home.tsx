@@ -132,7 +132,7 @@ import {
 } from "#/domain/pull-request-handoff-item";
 import { composerSendBlock } from "#/domain/send-blocked";
 import { createSendConfirmer } from "#/domain/send-confirmer";
-import { withoutImported } from "#/domain/session-import-view";
+import { localThreadRows } from "#/domain/local-thread-list";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
@@ -347,7 +347,7 @@ import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	liveChatBusy,
 	needsLiveRead,
-	hideImportedChat,
+	archiveLocalChat,
 	noteLocalTurnStarted,
 	readLocalChatEntries,
 	readOlderSessionItems,
@@ -474,8 +474,8 @@ type PendingSend = {
 		readonly folder: string;
 		/** A prepared coding agent session this chat continues (once, on this computer only). */
 		readonly importId?: string;
-		/** A bulk-imported chat's first message: the folder's project the chat joins. */
-		readonly importedChat?: { readonly projectId: string };
+		/** A chat only this computer holds, on its first message: the folder's project it joins. */
+		readonly projectId?: string;
 	};
 	/** Sent in the chat project setup opened: it becomes a setup chat. */
 	readonly environmentSetup?: boolean;
@@ -835,6 +835,11 @@ export function WorkspaceHome({
 		() => localChatTitles(localEntries),
 		[localEntries],
 	);
+	// This computer's chats with no project: the sidebar's one local list.
+	const localRows = useMemo(
+		() => (localEntries ? localThreadRows(localEntries) : []),
+		[localEntries],
+	);
 	const projectChats = (projects.data ?? []).map((project, index) => ({
 		project,
 		chats: withLocalChatTitles(
@@ -842,9 +847,7 @@ export function WorkspaceHome({
 				projectChatLists[index]?.data ?? [],
 				// Only while the server's list cannot be read: when it answers, it decides
 				// which chats exist (an archived or deleted chat must not come back).
-				projectChatLists[index]?.isError && localEntries
-					? withoutImported(localEntries)
-					: null,
+				projectChatLists[index]?.isError && localEntries ? localEntries : null,
 				project.id,
 			),
 			localChatTitleMap,
@@ -1745,7 +1748,7 @@ export function WorkspaceHome({
 		selectedProject
 			? withLocalChats(
 					chats.data ?? [],
-					chats.isError && localEntries ? withoutImported(localEntries) : null,
+					chats.isError && localEntries ? localEntries : null,
 					selectedProject.id,
 				)
 			: (chats.data ?? []),
@@ -3547,17 +3550,17 @@ export function WorkspaceHome({
 		window.location.assign("/");
 	}
 
-	/** Hides an imported thread (kept on this computer, never listed again) with a way back. */
-	function hideImported(id: string) {
+	/** Archives a chat only this computer holds (kept here, never listed again) with a way back. */
+	function archiveLocal(id: string) {
 		const changed = () =>
 			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
-		void hideImportedChat(id, true).then((done) => {
+		void archiveLocalChat(id, true).then((done) => {
 			changed();
 			if (!done) return;
 			toast("Archived.", {
 				action: {
 					label: "Undo",
-					onClick: () => void hideImportedChat(id, false).then(changed),
+					onClick: () => void archiveLocalChat(id, false).then(changed),
 				},
 			});
 		});
@@ -3975,9 +3978,9 @@ export function WorkspaceHome({
 					};
 				});
 			}
-			// An imported chat's first message joins its folder's project.
+			// A local-only chat's first message joins its folder's project.
 			const sendProjectId =
-				pending.localPlace?.importedChat?.projectId ?? scope.projectId;
+				pending.localPlace?.projectId ?? scope.projectId;
 			if (sendProjectId && chatId) {
 				queryClient.setQueryData(
 					["agent-sessions", sendProjectId],
@@ -4010,9 +4013,6 @@ export function WorkspaceHome({
 								folder: pending.localPlace.folder,
 							},
 						}
-					: {}),
-				...(pending.localPlace?.importedChat
-					? { continuesImported: true }
 					: {}),
 				...(pending.localPlace?.importId
 					? { importId: pending.localPlace.importId }
@@ -4708,9 +4708,8 @@ export function WorkspaceHome({
 							expanded={shownProjectsOpen}
 							onToggle={() => setProjectsOpen((open) => !open)}
 							onAddProject={openAddProject}
-							importedEntries={localEntries}
-							onOpenImported={openChat}
-							onHideImported={hideImported}
+							localRows={localRows}
+							onArchiveLocal={archiveLocal}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}
 							busyChatIds={busyChatIds}

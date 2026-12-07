@@ -24,7 +24,7 @@ import type {
 } from "./cli-tools";
 import type { DesktopSignInProvider } from "./desktop-sign-in";
 import type { AppUpdateView } from "./desktop-update";
-import type { AllowChatFolderResult } from "./imported-chat-folder";
+import type { AllowChatFolderResult } from "./first-send-folder";
 import type {
 	LocalChatDetail,
 	LocalChatList,

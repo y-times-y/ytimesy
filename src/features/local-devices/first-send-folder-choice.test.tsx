@@ -1,10 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { ImportedFolderChoice } from "./imported-folder-choice";
+import { FirstSendFolderChoice } from "./first-send-folder-choice";
 
 it("is one short line with two actions, and never says add a folder to continue", () => {
 	const html = renderToStaticMarkup(
-		<ImportedFolderChoice
+		<FirstSendFolderChoice
 			chatId="c1"
 			message="This folder is gone."
 			onChosen={() => undefined}

@@ -45,7 +45,7 @@ import {
 } from "#/domain/agent-provider";
 import { parseSteering } from "#/domain/agent-steering";
 import { recordedContextUsage } from "#/domain/api-progress";
-import { importedSendPlace } from "#/domain/chat-place-toggle";
+import { localOnlySendPlace } from "#/domain/chat-place-toggle";
 import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
@@ -77,9 +77,9 @@ import { SessionItemId } from "#/domain/ids";
 import {
 	type AllowChatFolderResult,
 	type ChatFolderProblem,
-	type ImportedSendStep,
-	prepareImportedSend,
-} from "#/domain/imported-chat-folder";
+	type FirstSendStep,
+	prepareFirstSend,
+} from "#/domain/first-send-folder";
 import {
 	shortcutMatches,
 	titleWithShortcut,
@@ -168,7 +168,7 @@ import {
 } from "#/features/app/keyboard-shortcuts";
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
-import { ImportedFolderChoice } from "#/features/local-devices/imported-folder-choice";
+import { FirstSendFolderChoice } from "#/features/local-devices/first-send-folder-choice";
 import {
 	ChatPlace,
 	chatPlacementKey,
@@ -424,8 +424,8 @@ export function SessionLauncher({
 				readonly folder: string;
 				/** A prepared coding agent session this chat continues (once). */
 				readonly importId?: string;
-				/** A bulk-imported chat's first message: the folder's project it becomes part of. */
-				readonly importedChat?: { readonly projectId: string };
+				/** A chat only this computer holds, on its first message: the folder's project it becomes part of. */
+				readonly projectId?: string;
 			};
 		},
 	) => Promise<ComposerSendResult> | undefined;
@@ -595,14 +595,14 @@ export function SessionLauncher({
 		branchless ||
 		(variant !== "side" && !newChat && computersQuery.data?.enabled === true);
 	const placement = useChatPlacement(session.agentSessionId, placementWanted);
-	// An imported chat works in its session's folder. Its first message allows
-	// that folder (the app checks it is still there and not too broad); only
-	// a folder that cannot be used brings the short choice below.
-	const importedFolder =
-		placement.data?.place === "device" && placement.data.imported
+	// A chat only this computer holds works in its folder. Its first message
+	// allows that folder (the app checks it is still there and not too broad);
+	// only a folder that cannot be used brings the short choice below.
+	const localOnlyFolder =
+		placement.data?.place === "device" && placement.data.localOnly
 			? placement.data.folder
 			: null;
-	const allowedFolders = useAllowedFolders(importedFolder !== null);
+	const allowedFolders = useAllowedFolders(localOnlyFolder !== null);
 	const [folderChoice, setFolderChoice] = useState<{
 		readonly reason: ChatFolderProblem;
 		readonly message: string;
@@ -1780,10 +1780,10 @@ export function SessionLauncher({
 			return;
 		}
 		const importId = continuing && localPlace ? continuing.importId : undefined;
-		// A bulk-imported chat's first message makes its record on the server
-		// (under the folder's project) and runs here, in the folder.
-		const importedPlace = placement.data
-			? importedSendPlace(placement.data)
+		// A chat only this computer holds: its first message makes its record on
+		// the server (under the folder's project) and runs here, in the folder.
+		const firstSendPlace = placement.data
+			? localOnlySendPlace(placement.data)
 			: null;
 		// The prepared session is used once, by this send.
 		if (importId) setContinuing(null);
@@ -1797,19 +1797,19 @@ export function SessionLauncher({
 				folder: localPlace.folder,
 			});
 		const send = async (encoded: readonly IncomingAttachment[]) => {
-			let importedChat: { projectId: string } | undefined;
-			let sendPlace = importedPlace;
-			if (importedPlace) {
+			let folderProjectId: string | undefined;
+			let sendPlace = firstSendPlace;
+			if (firstSendPlace) {
 				// The first message is the intent to work in the folder: allow it
 				// now (nothing was allowed when the history was imported).
 				const chosen = folderOverride.current;
 				folderOverride.current = null;
 				const local = desktopBridge()?.local;
-				const step: ImportedSendStep = chosen
+				const step: FirstSendStep = chosen
 					? { kind: "ready", folder: chosen.folder, note: chosen.note }
-					: await prepareImportedSend({
+					: await prepareFirstSend({
 							chatId: session.agentSessionId ?? "",
-							folder: importedPlace.folder,
+							folder: firstSendPlace.folder,
 							allowed: allowedFolders,
 							allow: local?.allowChatFolder
 								? (chatId) =>
@@ -1825,17 +1825,15 @@ export function SessionLauncher({
 				}
 				setFolderChoice(null);
 				setFolderNote(step.note);
-				if (step.folder && step.folder !== importedPlace.folder)
-					sendPlace = { ...importedPlace, folder: step.folder };
+				if (step.folder && step.folder !== firstSendPlace.folder)
+					sendPlace = { ...firstSendPlace, folder: step.folder };
 				void queryClient.invalidateQueries({
 					queryKey: ["local-allowed-folders"],
 				});
 				try {
-					importedChat = {
-						projectId: await ensureFolderProject(
-							sendPlace?.folder ?? importedPlace.folder,
-						),
-					};
+					folderProjectId = await ensureFolderProject(
+						sendPlace?.folder ?? firstSendPlace.folder,
+					);
 				} catch {
 					unsend(true);
 					setAttachmentError(
@@ -1847,8 +1845,8 @@ export function SessionLauncher({
 			return onSend(text, modelId, {
 				...(localPlace
 					? { localPlace: { ...localPlace, ...(importId ? { importId } : {}) } }
-					: sendPlace && importedChat
-						? { localPlace: { ...sendPlace, importedChat } }
+					: sendPlace && folderProjectId
+						? { localPlace: { ...sendPlace, projectId: folderProjectId } }
 						: {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
 				...(speed ? { speed } : {}),
@@ -2232,7 +2230,7 @@ export function SessionLauncher({
 					</ProjectContext>
 				) : null}
 				{folderChoice ? (
-					<ImportedFolderChoice
+					<FirstSendFolderChoice
 						chatId={session.agentSessionId ?? ""}
 						message={folderChoice.message}
 						onChosen={(step) => {

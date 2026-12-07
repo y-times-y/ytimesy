@@ -25,9 +25,7 @@ import {
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import {
 	type CSSProperties,
-	lazy,
 	type ReactNode,
-	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -39,13 +37,14 @@ import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
-import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import {
-	type ImportedThreadRow,
-	importedRowNote,
-} from "#/domain/session-import-view";
+	computerTitle,
+	historyNote,
+	isFolderGroup,
+	type LocalThreadRow,
+} from "#/domain/local-thread-list";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
 	type SidebarChatStatus,
@@ -130,11 +129,10 @@ export type SidebarAccount = {
 };
 
 interface ProjectSidebarProps {
-	/** The desktop app's own chat list (with the local store): chats made from coding-agent sessions join the Threads list. */
-	importedEntries?: readonly LocalChatListEntry[] | null;
-	onOpenImported?: (chatId: string) => void;
-	/** Hides an imported thread nobody has continued (kept on this computer, unlisted). */
-	onHideImported?: (chatId: string) => void;
+	/** The desktop app's own chats with no project (src/domain/local-thread-list.ts): they join the Threads list as ordinary rows. */
+	localRows?: readonly LocalThreadRow[];
+	/** Archives a chat that lives only on this computer: kept here, off the list. */
+	onArchiveLocal?: (chatId: string) => void;
 	projects: Project[];
 	projectsLoading: boolean;
 	selectedProjectId?: string;
@@ -184,12 +182,7 @@ interface ProjectSidebarProps {
 	account?: SidebarAccount;
 }
 
-const ImportedSessionsFeed = lazy(() =>
-	import("./imported-sessions-section").then((module) => ({
-		default: module.ImportedSessionsFeed,
-	})),
-);
-
+const NO_LOCAL_ROWS: readonly LocalThreadRow[] = [];
 const NO_PROJECT_CHATS: readonly ProjectChats<Project>[] = [];
 
 /** Fired on window to open and focus the Threads search (the keyboard shortcut). */
@@ -206,9 +199,8 @@ type RowSearch = {
 };
 
 export function ProjectSidebar({
-	importedEntries,
-	onOpenImported,
-	onHideImported,
+	localRows = NO_LOCAL_ROWS,
+	onArchiveLocal,
 	projects,
 	projectsLoading,
 	selectedProjectId,
@@ -281,15 +273,6 @@ export function ProjectSidebar({
 		setSavedView(next);
 		writeStorage(SIDEBAR_VIEW_STORAGE_KEY, sidebarViewStorageValue(next));
 	}
-	// Chats made from coding-agent sessions: ordinary threads in their
-	// folder's project, read on this computer.
-	const [importedRows, setImportedRows] = useState<
-		readonly ImportedThreadRow[]
-	>([]);
-	const importedById = useMemo(
-		() => new Map(importedRows.map((row) => [row.chat.id, row.imported])),
-		[importedRows],
-	);
 	// The open project's chats are the freshest list; the others come from projectChats.
 	const groups = useMemo(
 		() =>
@@ -308,7 +291,7 @@ export function ProjectSidebar({
 		readonly string[]
 	>([]);
 	// The Threads list shows every project's threads, or one project's.
-	// By name: a folder an imported session came from is filterable too, and
+	// By name: a folder this computer's chats live in is filterable too, and
 	// one name (the same folder under several paths) is one entry.
 	const [filterName, setFilterName] = useState<string | null>(null);
 	const filterProject = projects.find(
@@ -319,12 +302,12 @@ export function ProjectSidebar({
 			[
 				...new Set([
 					...projects.map((project) => projectDisplayName(project)),
-					...importedRows
+					...localRows
 						.map((row) => projectDisplayName(row.project))
 						.sort((a, b) => a.localeCompare(b)),
 				]),
 			],
-		[projects, importedRows],
+		[projects, localRows],
 	);
 	// Super agents (the Y² chats) are one row per project with Y on; every
 	// other chat is a thread in the one Threads list, newest activity first
@@ -334,21 +317,18 @@ export function ProjectSidebar({
 		() => recentSidebarChats(groups, shownPinnedIds),
 		[groups, shownPinnedIds],
 	);
-	// Every thread, imported ones too, newest activity first (pins on top);
-	// the Super agent rows count only the real ones (allThreads).
+	// Every thread, this computer's own too, newest activity first (pins on
+	// top); the Super agent rows count only the real ones (allThreads).
 	const listedThreads = useMemo(
 		() =>
-			importedRows.length
+			localRows.length
 				? sortThreadRows(
-						[
-							...allThreads,
-							...importedRows.map(({ chat, project }) => ({ chat, project })),
-						],
+						[...allThreads, ...localRows],
 						"activity",
 						shownPinnedIds,
 					)
 				: allThreads,
-		[allThreads, importedRows, shownPinnedIds],
+		[allThreads, localRows, shownPinnedIds],
 	);
 	const threadRows = useMemo(
 		() =>
@@ -1134,11 +1114,9 @@ export function ProjectSidebar({
 			search?: RowSearch;
 		} = {},
 	) {
-		// A chat made from a coding-agent session: an ordinary thread, opened by its own handler.
-		const importedRow = importedById.get(chat.id);
-		const imported = importedRow
-			? { ...importedRow, onOpen: () => onOpenImported?.(chat.id) }
-			: undefined;
+		// A chat only this computer holds has no server copy (nothing to warm up) and hangs under a folder, not a project.
+		const localOnly = chat.localOnly === true;
+		const note = historyNote(chat.history);
 		const status = chatStatus(chat);
 		const shown = rowStatus(chat, {
 			keys: shownSeenKeys,
@@ -1210,30 +1188,28 @@ export function ProjectSidebar({
 							: [chat.title, projectName].filter(Boolean).join(" · ")
 					}
 					aria-current={chat.id === selectedChatId ? "page" : undefined}
-					// An imported thread has no server copy: nothing to warm up for it.
 					onPointerEnter={() => {
-						if (imported) return;
+						if (localOnly) return;
 						onChatIntent?.(chat.id);
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
 					onFocus={() => {
-						if (imported) return;
+						if (localOnly) return;
 						onChatIntent?.(chat.id);
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
 					onPointerDown={() => {
-						if (!imported) onChatIntent?.(chat.id);
+						if (!localOnly) onChatIntent?.(chat.id);
 					}}
 					onClick={() =>
-						imported
-							? imported.onOpen()
-							: project &&
-									project.id !== selectedProjectId &&
-									onSelectChatInProject
-								? onSelectChatInProject(project.id, chat.id)
-								: onSelectChat?.(chat.id)
+						project &&
+						!isFolderGroup(project) &&
+						project.id !== selectedProjectId &&
+						onSelectChatInProject
+							? onSelectChatInProject(project.id, chat.id)
+							: onSelectChat?.(chat.id)
 					}
 				>
 					{thread ? (
@@ -1256,20 +1232,20 @@ export function ProjectSidebar({
 											{chat.threadNumber == null ? (
 												<span>{projectName ? marked(projectName) : null}</span>
 											) : null}
-											{imported ? null : (
+											{localOnly ? null : (
 												<span className="thread-id" data-in="sidebar">
 													{threadLabel(projectName, chat)}
 												</span>
 											)}
 										</span>
 									) : null}
-									{imported && importedRowNote(imported.history) ? (
+									{note ? (
 										<span
 											className="sidebar-chat-meta-icon"
-											data-meta={importedRowNote(imported.history)?.kind}
-											title={importedRowNote(imported.history)?.label}
+											data-meta={note.kind}
+											title={note.label}
 										>
-											{imported.history === "pending" ? (
+											{chat.history === "pending" ? (
 												<Loader
 													size={12}
 													strokeWidth={1.5}
@@ -1282,9 +1258,7 @@ export function ProjectSidebar({
 													aria-hidden="true"
 												/>
 											)}
-											<span className="sr-only">
-												{importedRowNote(imported.history)?.label}
-											</span>
+											<span className="sr-only">{note.label}</span>
 										</span>
 									) : null}
 									{chat.listedModelId ? (
@@ -1297,23 +1271,15 @@ export function ProjectSidebar({
 											<span className="sr-only">{chat.listedModelId}</span>
 										</span>
 									) : null}
-									{chatRunsOnComputer(chat) || imported ? (
-										// A chat on a computer (an imported session lives on this one): its work is there, not in a cloud workspace.
+									{chatRunsOnComputer(chat) ? (
+										// A chat on a computer: its work is there, not in a cloud workspace.
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="computer"
-											title={
-												imported
-													? `Runs on this computer · from ${imported.from}`
-													: "Runs on a computer"
-											}
+											title={computerTitle(chat)}
 										>
 											<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
-											<span className="sr-only">
-												{imported
-													? `Runs on this computer, from ${imported.from}`
-													: "Runs on a computer"}
-											</span>
+											<span className="sr-only">{computerTitle(chat)}</span>
 										</span>
 									) : chat.workspaceId ? (
 										<span
@@ -1375,21 +1341,22 @@ export function ProjectSidebar({
 							fill={pinned ? "currentColor" : "none"}
 						/>
 					</button>
-					{imported && onHideImported ? (
-						<button
-							type="button"
-							className="sidebar-chat-archive"
-							aria-label={`Archive ${chat.title}`}
-							title="Archive chat"
-							onClick={(event) => {
-								event.stopPropagation();
-								onHideImported(chat.id);
-							}}
-						>
-							<Archive size={14} strokeWidth={1.5} />
-						</button>
-					) : null}
-					{onDeleteChat && !imported ? (
+					{localOnly ? (
+						onArchiveLocal ? (
+							<button
+								type="button"
+								className="sidebar-chat-archive"
+								aria-label={`Archive ${chat.title}`}
+								title="Archive chat"
+								onClick={(event) => {
+									event.stopPropagation();
+									onArchiveLocal(chat.id);
+								}}
+							>
+								<Archive size={14} strokeWidth={1.5} />
+							</button>
+						) : null
+					) : onDeleteChat ? (
 						<button
 							type="button"
 							className="sidebar-chat-archive"
@@ -1432,7 +1399,7 @@ export function ProjectSidebar({
 				) : null}
 			</li>
 		);
-		if (thread && project && !imported) {
+		if (thread && project && !localOnly) {
 			return (
 				<ThreadHoverCard
 					key={chat.id}
@@ -1643,9 +1610,7 @@ export function ProjectSidebar({
 					    height 0 and nothing scrolled); otherwise this wrapper adds no box. */}
 					<div
 						className={
-							importedEntries?.some((entry) => entry.imported) && onOpenImported
-								? "sidebar-scroll"
-								: "sidebar-scroll-off"
+							localRows.length ? "sidebar-scroll" : "sidebar-scroll-off"
 						}
 					>
 						{projects.length ? (
@@ -1655,15 +1620,6 @@ export function ProjectSidebar({
 									: y2Section(yRows, yPending)}
 								{threadsSection()}
 							</div>
-						) : null}
-						{importedEntries?.some((entry) => entry.imported) &&
-						onOpenImported ? (
-							<Suspense fallback={null}>
-								<ImportedSessionsFeed
-									entries={importedEntries}
-									onRows={setImportedRows}
-								/>
-							</Suspense>
 						) : null}
 					</div>
 					{projects.length || projectsLoading ? null : (

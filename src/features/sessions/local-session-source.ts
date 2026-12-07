@@ -458,11 +458,16 @@ export function createLocalSessionSource(options: {
 		async entries() {
 			return [...(await chats()).values()];
 		},
+		/** The store holds the chat under a folder and the server has no record of it (no project). */
+		async isLocalOnly(chatId: string) {
+			const held = (await chats()).get(chatId);
+			return Boolean(held?.folder && !held.projectId);
+		},
 		/**
-		 * Hides an imported chat nobody has continued, or brings it back (the
-		 * app keeps it, unlisted). False in an older app or for any other chat.
+		 * Archives a chat only this computer holds, or brings it back (the app
+		 * keeps it, unlisted). False in an older app or for any other chat.
 		 */
-		async hideImported(chatId: string, hidden: boolean) {
+		async archive(chatId: string, hidden: boolean) {
 			if (!bridge.hide) return false;
 			const done = await bridge.hide({ chatId, hidden }).catch(() => false);
 			listed = null;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	chatPlaceToggleView,
-	importedChatPlacement,
-	importedSendPlace,
+	localOnlyPlacement,
+	localOnlySendPlace,
 	realChatFolder,
 } from "./chat-place-toggle";
 import type { ListedComputer } from "./local-capabilities";
@@ -172,28 +172,30 @@ describe("chatPlaceToggleView", () => {
 		);
 	});
 
-	it("an imported chat's place is this computer: the server has no row for it, and the default must not be Cloud", () => {
-		const imported = {
-			folder: "/p/demo-app",
-			imported: { from: "Claude Code", originalUpdatedAt: 1 },
-		};
+	it("a chat only this computer holds has this computer as its place: the server has no row for it, and the default must not be Cloud", () => {
+		const imported = { folder: "/p/demo-app" };
 		expect(
-			importedChatPlacement({ place: "cloud" }, imported, "dev-a"),
+			localOnlyPlacement({ place: "cloud" }, imported, "dev-a"),
 		).toEqual({
 			place: "device",
 			deviceId: "dev-a",
 			folder: "/p/demo-app",
-			imported: true,
+			localOnly: true,
 		});
 		const placed = { place: "device" as const, deviceId: "x", folder: "/f" };
-		expect(importedChatPlacement(placed, imported, "dev-a")).toBe(placed);
+		expect(localOnlyPlacement(placed, imported, "dev-a")).toBe(placed);
+		// A chat the server also lists under a project is not local-only.
 		expect(
-			importedChatPlacement({ place: "cloud" }, { folder: "/p" }, "dev-a"),
+			localOnlyPlacement(
+				{ place: "cloud" },
+				{ folder: "/p", projectId: "p1" },
+				"dev-a",
+			),
 		).toEqual({ place: "cloud" });
 		expect(
-			importedChatPlacement({ place: "cloud" }, undefined, "dev-a"),
+			localOnlyPlacement({ place: "cloud" }, undefined, "dev-a"),
 		).toEqual({ place: "cloud" });
-		expect(importedChatPlacement({ place: "cloud" }, imported, null)).toEqual({
+		expect(localOnlyPlacement({ place: "cloud" }, imported, null)).toEqual({
 			place: "cloud",
 		});
 	});
@@ -212,29 +214,29 @@ describe("chatPlaceToggleView", () => {
 		);
 	});
 
-	it("an imported chat's first message goes out placed on this computer in its folder; any other chat is sent as it is", () => {
+	it("a local-only chat's first message goes out placed on this computer in its folder; any other chat is sent as it is", () => {
 		expect(
-			importedSendPlace({
+			localOnlySendPlace({
 				place: "device",
 				deviceId: "dev-a",
 				folder: "/p/demo",
-				imported: true,
+				localOnly: true,
 			}),
 		).toEqual({ deviceId: "dev-a", folder: "/p/demo" });
 		expect(
-			importedSendPlace({
+			localOnlySendPlace({
 				place: "device",
 				deviceId: "dev-a",
 				folder: "/p/demo",
 			}),
 		).toBeNull();
-		expect(importedSendPlace({ place: "cloud" })).toBeNull();
+		expect(localOnlySendPlace({ place: "cloud" })).toBeNull();
 		expect(
-			importedSendPlace({
+			localOnlySendPlace({
 				place: "device",
 				deviceId: null,
 				folder: "/p",
-				imported: true,
+				localOnly: true,
 			}),
 		).toBeNull();
 	});

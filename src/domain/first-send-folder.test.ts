@@ -2,19 +2,19 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	type AllowChatFolderResult,
 	chooseAnotherFolder,
-	prepareImportedSend,
+	prepareFirstSend,
 	usingFolderLine,
-} from "./imported-chat-folder";
+} from "./first-send-folder";
 
 const allowOk = (folder: string): AllowChatFolderResult => ({
 	ok: true,
 	folder,
 });
 
-describe("prepareImportedSend", () => {
+describe("prepareFirstSend", () => {
 	it("sends at once when the computer already allows the folder, saying nothing", async () => {
 		const allow = vi.fn();
-		const step = await prepareImportedSend({
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: "/w/api",
 			allowed: ["/w/api"],
@@ -26,7 +26,7 @@ describe("prepareImportedSend", () => {
 
 	it("allows the folder by the first message, then sends, with one quiet line", async () => {
 		const allow = vi.fn(async () => allowOk("/w/api"));
-		const step = await prepareImportedSend({
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: "/w/api",
 			allowed: [],
@@ -41,7 +41,7 @@ describe("prepareImportedSend", () => {
 	});
 
 	it("offers the choice, and sends nothing, when the folder is gone", async () => {
-		const step = await prepareImportedSend({
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: "/w/gone",
 			allowed: [],
@@ -59,7 +59,7 @@ describe("prepareImportedSend", () => {
 	});
 
 	it("offers the choice for a folder that is too broad", async () => {
-		const step = await prepareImportedSend({
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: "/Users/ada",
 			allowed: [],
@@ -73,7 +73,7 @@ describe("prepareImportedSend", () => {
 	});
 
 	it("offers the choice when the app cannot allow folders (an older app)", async () => {
-		const step = await prepareImportedSend({
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: "/w/api",
 			allowed: [],
@@ -83,7 +83,7 @@ describe("prepareImportedSend", () => {
 	});
 
 	it("offers the choice when the allow call fails", async () => {
-		const step = await prepareImportedSend({
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: "/w/api",
 			allowed: [],
@@ -94,8 +94,8 @@ describe("prepareImportedSend", () => {
 		expect(step.kind).toBe("choose");
 	});
 
-	it("has no folder to allow for a chat that is not an imported one", async () => {
-		const step = await prepareImportedSend({
+	it("has no folder to allow for a chat with no folder", async () => {
+		const step = await prepareFirstSend({
 			chatId: "c1",
 			folder: null,
 			allowed: [],

@@ -4,8 +4,8 @@ import { useState } from "react";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import {
 	chooseAnotherFolder,
-	type ImportedSendStep,
-} from "#/domain/imported-chat-folder";
+	type FirstSendStep,
+} from "#/domain/first-send-folder";
 
 /**
  * A chat continued from a coding session whose folder cannot be used (gone,
@@ -14,14 +14,14 @@ import {
  * works in the app's own empty folder. The message that was not sent goes as
  * soon as one is chosen.
  */
-export function ImportedFolderChoice({
+export function FirstSendFolderChoice({
 	chatId,
 	message,
 	onChosen,
 }: {
 	readonly chatId: string;
 	readonly message: string;
-	readonly onChosen: (step: ImportedSendStep) => void;
+	readonly onChosen: (step: FirstSendStep) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	async function pick() {

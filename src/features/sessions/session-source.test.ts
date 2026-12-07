@@ -37,7 +37,10 @@ const page = {
 	branch: null,
 };
 
-function wiredBridge(send: (input: unknown) => Promise<unknown>) {
+function wiredBridge(
+	send: (input: unknown) => Promise<unknown>,
+	held: Record<string, unknown> = {},
+) {
 	const calls: string[] = [];
 	bridge.current = {
 		list: vi.fn(async () => ({
@@ -50,6 +53,7 @@ function wiredBridge(send: (input: unknown) => Promise<unknown>) {
 					updatedAt: 1,
 					itemsRev: 2,
 					complete: true,
+					...held,
 				},
 			],
 		})),
@@ -221,20 +225,23 @@ describe("a send from the desktop on this computer", () => {
 	});
 });
 
-describe("an imported chat's first message", () => {
+describe("the first message of a chat only this computer holds", () => {
 	it("opens the chat on this computer with its folder project and is never sent the server's way, even when the app declines", async () => {
 		const sent: unknown[] = [];
-		wiredBridge(async (input) => {
-			sent.push(input);
-			return { started: false, reason: "off" };
-		});
+		wiredBridge(
+			async (input) => {
+				sent.push(input);
+				return { started: false, reason: "off" };
+			},
+			// In the store under a folder, with no project: the server has no record.
+			{ folder: "/f" },
+		);
 		const { sendOnThisComputerOrServer } = await import("./session-source");
 		const viaServer = vi.fn(async () => "server");
 		await expect(
 			sendOnThisComputerOrServer({
 				...SEND,
 				newChat: { projectId: "p-folder", folder: "/f" },
-				continuesImported: true,
 				viaServer,
 			}),
 		).rejects.toThrow(/could not be continued on this computer/);
@@ -243,6 +250,21 @@ describe("an imported chat's first message", () => {
 			chatId: CHAT,
 			newChat: { projectId: "p-folder", folder: "/f" },
 		});
+	});
+});
+
+describe("a chat the server also lists", () => {
+	it("still goes the server's way when the app declines the send", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		wiredBridge(async () => ({ started: false, reason: "route-changed" }), {
+			folder: "/f",
+			projectId: "p1",
+		});
+		const { sendOnThisComputerOrServer } = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		expect(
+			await sendOnThisComputerOrServer({ ...SEND, viaServer }),
+		).toEqual({ via: "server" });
 	});
 });
 

@@ -1,7 +1,7 @@
 /**
- * A chat continued from a coding session works in the folder of that session.
- * Importing its history is not permission to edit files: the first message
- * is. When this computer does not allow the folder yet, sending allows it
+ * A chat that lives in a folder works there. Holding its history is not
+ * permission to edit files: the first message is. When this computer does not
+ * allow the folder yet, sending allows it
  * (the app checks it is safe and still there) and the turn goes on without a
  * click or a prompt. Only a folder that is gone, unreadable or far too broad
  * brings a short choice: another folder, or no folder.
@@ -22,7 +22,7 @@ export type AllowChatFolderResult =
 			readonly message: string;
 	  };
 
-export type ImportedSendStep =
+export type FirstSendStep =
 	| {
 			readonly kind: "ready";
 			readonly folder: string | null;
@@ -48,18 +48,18 @@ export function usingFolderLine(folder: string) {
 const CHOOSE_FALLBACK = "Choose a folder to work in.";
 
 /**
- * What an imported chat's send does about its folder: nothing when the
+ * What a local-only chat's first send does about its folder: nothing when the
  * computer allows it already, otherwise ask the app to allow it (by chat id:
  * the app reads the folder from its own store, the page never names a path).
  */
-export async function prepareImportedSend(input: {
+export async function prepareFirstSend(input: {
 	readonly chatId: string;
 	readonly folder: string | null;
 	readonly allowed: readonly string[];
 	readonly allow:
 		| ((chatId: string) => Promise<AllowChatFolderResult>)
 		| undefined;
-}): Promise<ImportedSendStep> {
+}): Promise<FirstSendStep> {
 	if (!input.folder || input.allowed.includes(input.folder))
 		return { kind: "ready", folder: input.folder, note: null };
 	if (!input.allow)
@@ -84,7 +84,7 @@ export async function chooseAnotherFolder(
 		readonly folder: string | null;
 		readonly access?: { readonly message: string } | null | undefined;
 	}>,
-): Promise<ImportedSendStep | null> {
+): Promise<FirstSendStep | null> {
 	const picked = await addFolder().catch(() => null);
 	if (!picked?.folder) return null;
 	if (picked.access)

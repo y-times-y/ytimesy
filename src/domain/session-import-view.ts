@@ -4,10 +4,7 @@ import {
 	type SessionScan,
 } from "./agent-session-counts";
 import { AGENT_SESSIONS_LISTED } from "./agent-sessions-view";
-import type { LocalChatListEntry } from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
-import type { Project } from "./projects";
-import type { SidebarChat } from "./sidebar-chats";
 
 /**
  * The bulk import of coding-agent sessions, as the page sees it: a job the
@@ -104,22 +101,6 @@ export function progressPercent(status: SessionImportStatus) {
 	return whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0;
 }
 
-/** The small state an imported chat's row carries until its history is in (nothing once it is). */
-export function importedRowNote(history: ImportedChatRow["history"]) {
-	if (history === "pending")
-		return {
-			kind: "loading",
-			label: "Loading history from the original session file",
-		} as const;
-	if (history === "missing")
-		return {
-			kind: "missing",
-			label:
-				"The original session could not be read. It may have been moved or deleted.",
-		} as const;
-	return null;
-}
-
 /** The agents that have sessions, most first (agents with none are left out). */
 export function importAgentRows(scan: SessionScan): ImportAgentRow[] {
 	if (scan.kind !== "ready") return [];
@@ -187,144 +168,3 @@ export function escapeAction(
 /** Where the import's detail lives, for a tooltip. */
 export const IMPORT_DETAIL =
 	"Copies the history into this app on this computer. Nothing is uploaded. Each history is read from its original file as it loads.";
-
-/** The last path segment of a folder: the project name an imported session is grouped under. */
-export function folderDisplayName(folder: string) {
-	const parts = folder.split(/[\\/]+/).filter(Boolean);
-	return parts.at(-1) ?? folder;
-}
-
-export type ImportedChatRow = {
-	readonly id: string;
-	readonly title: string;
-	readonly from: string;
-	readonly originalUpdatedAt: number;
-	/** Absent once the history is in: still being read from the original file, or it could not be read. */
-	readonly history?: "pending" | "missing";
-	/** The session's git branch, when the list carries it (searched, not shown). */
-	readonly branch?: string;
-};
-
-export type ImportedFolderGroup = {
-	readonly folder: string;
-	readonly name: string;
-	readonly chats: readonly ImportedChatRow[];
-	/** More than five in a folder: the group starts collapsed. */
-	readonly collapsed: boolean;
-	readonly latestAt: number;
-};
-
-/**
- * A bulk-imported chat that has not been continued: it lives only here. One
- * the server lists under a project has its own record (its first message
- * made it), so it is a regular chat in that project.
- */
-function isUnadoptedImport<
-	T extends {
-		readonly imported?: unknown;
-		readonly projectId?: string | undefined;
-	},
->(entry: T): entry is T & { readonly imported: NonNullable<T["imported"]> } {
-	return Boolean(entry.imported) && !entry.projectId;
-}
-
-/** Chats the bulk import made, as the sidebar's own groups: by folder, newest activity first. */
-export function importedChatGroups(
-	entries: readonly LocalChatListEntry[],
-): ImportedFolderGroup[] {
-	const groups = new Map<string, ImportedChatRow[]>();
-	for (const entry of entries) {
-		if (!isUnadoptedImport(entry) || !entry.folder) continue;
-		const list = groups.get(entry.folder) ?? [];
-		list.push({
-			id: entry.id,
-			title: entry.title?.trim() || "Untitled session",
-			from: entry.imported.from,
-			originalUpdatedAt: entry.imported.originalUpdatedAt,
-			...(entry.imported.history ? { history: entry.imported.history } : {}),
-			...(entry.branch ? { branch: entry.branch } : {}),
-		});
-		groups.set(entry.folder, list);
-	}
-	return [...groups.entries()]
-		.map(([folder, chats]) => {
-			const sorted = [...chats].sort(
-				(a, b) => b.originalUpdatedAt - a.originalUpdatedAt,
-			);
-			return {
-				folder,
-				name: folderDisplayName(folder),
-				chats: sorted,
-				collapsed: sorted.length > 5,
-				latestAt: sorted[0]?.originalUpdatedAt ?? 0,
-			};
-		})
-		.sort((a, b) => b.latestAt - a.latestAt || a.name.localeCompare(b.name));
-}
-
-/** Imported chats never count as recent activity: lists of real chats leave them out. */
-export function withoutImported<
-	T extends {
-		readonly imported?: unknown;
-		readonly projectId?: string | undefined;
-	},
->(entries: readonly T[]): T[] {
-	return entries.filter((entry) => !isUnadoptedImport(entry));
-}
-
-/**
- * An imported chat as the sidebar's own thread row takes it: the same chat
- * shape every thread has (the row is the one the Threads list uses), with the
- * session's own last-active time as its age. It carries no turn, so it never
- * reads as working, waiting or unread.
- */
-export function importedSidebarChat(row: ImportedChatRow): SidebarChat {
-	return {
-		id: row.id,
-		title: row.title,
-		updatedAt: new Date(row.originalUpdatedAt).toISOString(),
-		createdAt: new Date(row.originalUpdatedAt).toISOString(),
-		...(row.branch ? { workingBranch: row.branch } : {}),
-	};
-}
-
-/** A bulk-imported chat as one ordinary Threads row: its folder is its project. */
-export type ImportedThreadRow = {
-	readonly chat: SidebarChat;
-	readonly project: Project;
-	readonly imported: ImportedChatRow;
-};
-
-/**
- * The imported chats as plain thread rows (the Threads list sorts and folds
- * them like any thread: by their original last activity, old ones settle).
- */
-export function importedThreadRows(
-	groups: readonly ImportedFolderGroup[],
-): ImportedThreadRow[] {
-	return groups.flatMap((group) => {
-		const project = importedFolderProject(group);
-		return group.chats.map((imported) => ({
-			chat: importedSidebarChat(imported),
-			project,
-			imported,
-		}));
-	});
-}
-
-/**
- * The folder as the project the thread rows hang under: its name is the
- * project row's name, and the id is stable per folder (so its colour is).
- * Never a repository: nothing reads these numbers.
- */
-export function importedFolderProject(group: ImportedFolderGroup): Project {
-	return {
-		id: `imported:${group.folder}`,
-		name: group.name,
-		repositoryId: 0,
-		installationId: 0,
-		fullName: group.name,
-		branch: "",
-		localFolderId: group.folder,
-	};
-}

@@ -47,45 +47,45 @@ export type ChatPlacementRead =
 			readonly place: "device";
 			readonly deviceId: string | null;
 			readonly folder: string | null;
-			/** Made by the bulk import: it lives only on this computer. */
-			readonly imported?: true;
+			/** It lives only on this computer: the server has no record of it. */
+			readonly localOnly?: true;
 	  };
 
 /**
- * A chat the bulk import made lives only on this computer: the server has no
- * row for it, so its place reads as the default (Cloud). It runs on this
- * computer, in the folder of its session.
+ * A chat only this computer's store holds (under a folder, with no project)
+ * has no row on the server, so its place reads as the default (Cloud). It runs
+ * on this computer, in its folder.
  */
-export function importedChatPlacement(
+export function localOnlyPlacement(
 	placement: ChatPlacementRead,
 	entry:
 		| {
 				readonly folder?: string | undefined;
-				readonly imported?: unknown;
+				readonly projectId?: string | undefined;
 		  }
 		| undefined,
 	hereDeviceId: string | null,
 ): ChatPlacementRead {
 	if (placement.place !== "cloud") return placement;
-	if (!entry?.imported || !entry.folder || !hereDeviceId) return placement;
+	if (!entry?.folder || entry.projectId || !hereDeviceId) return placement;
 	return {
 		place: "device",
 		deviceId: hereDeviceId,
 		folder: entry.folder,
-		imported: true,
+		localOnly: true,
 	};
 }
 
 /**
- * Where an imported chat's first message goes: this computer, in the folder of
- * its session. Null for any other chat (it is sent as it is). The message
- * makes the chat's record on the server (content stays here), so from then on
- * it is a regular chat on this computer.
+ * Where a local-only chat's first message goes: this computer, in its folder.
+ * Null for any other chat (it is sent as it is). The message makes the chat's
+ * record on the server (content stays here), so from then on it is a regular
+ * chat on this computer.
  */
-export function importedSendPlace(
+export function localOnlySendPlace(
 	placement: ChatPlacementRead,
 ): { readonly deviceId: string; readonly folder: string } | null {
-	if (placement.place !== "device" || !placement.imported) return null;
+	if (placement.place !== "device" || !placement.localOnly) return null;
 	if (!placement.deviceId || !placement.folder) return null;
 	return { deviceId: placement.deviceId, folder: placement.folder };
 }

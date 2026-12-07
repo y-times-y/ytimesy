@@ -52,6 +52,12 @@ export type SidebarChat = {
 	readonly executionPlace?: "cloud" | "device" | null;
 	/** The thread's number in its project: with the project's name, its readable name (src/domain/thread-label.ts). */
 	readonly threadNumber?: number | null;
+	/** The chat lives only on this computer's store: the server holds no record of it (src/domain/local-thread-list.ts). */
+	readonly localOnly?: true;
+	/** Where a chat began when a coding agent's session was brought in as it ("Claude Code"): a tooltip tag. */
+	readonly sourceLabel?: string;
+	/** A chat whose history is still being read from its original, or could not be read. */
+	readonly history?: "pending" | "missing";
 };
 
 /**
