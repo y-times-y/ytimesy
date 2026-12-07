@@ -65,6 +65,8 @@ const heartbeatBody = z
 	.object({
 		capacity: z.number().int().min(0).max(4096),
 		freeSlots: z.number().int().min(0).max(4096),
+		/** A spot host about to be reclaimed says so; its freeSlots is 0, which is all placement needs (nothing is stored). */
+		draining: z.boolean().optional(),
 		version: z.string().min(1).max(128),
 	})
 	.strip();

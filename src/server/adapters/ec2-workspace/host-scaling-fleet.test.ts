@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { fleetFromHealth } from "./host-scaling-live";
 
-const health = (capacity: number, freeSlots: number) => ({
+const health = (capacity: number, freeSlots: number, draining?: boolean) => ({
 	ok: true as const,
 	version: "1",
 	workspaces: capacity - freeSlots,
 	capacity,
 	freeSlots,
 	runtime: "runsc" as const,
+	...(draining ? { draining: true } : {}),
 });
 
 describe("the fleet reading the burst rule decides on", () => {
@@ -32,5 +33,23 @@ describe("the fleet reading the burst rule decides on", () => {
 		).toBeNull();
 		expect(fleetFromHealth([])).toBeNull();
 		expect(fleetFromHealth(null)).toBeNull();
+	});
+
+	it("does not count a draining host (a spot host about to be reclaimed): it is as good as gone", () => {
+		expect(
+			fleetFromHealth([
+				{ host: "a", health: health(300, 0, true) },
+				{ host: "b", health: health(80, 70) },
+			]),
+		).toEqual({ hosts: 1, capacity: 80, freeSlots: 70 });
+	});
+
+	it("reads an empty fleet, not an unknown one, when every host that answered is draining: it needs a replacement", () => {
+		expect(
+			fleetFromHealth([
+				{ host: "a", health: health(300, 0, true) },
+				{ host: "b", health: health(80, 0, true) },
+			]),
+		).toEqual({ hosts: 0, capacity: 0, freeSlots: 0 });
 	});
 });

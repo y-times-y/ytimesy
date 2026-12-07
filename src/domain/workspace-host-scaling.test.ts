@@ -516,3 +516,29 @@ describe("hostUpElsewhere", () => {
 		);
 	});
 });
+
+describe("a draining spot host", () => {
+	// fleetFromHealth (host-scaling-live.ts) leaves a draining host out of the totals: a fleet of nothing but draining
+	// hosts reads { hosts: 0, capacity: 0, freeSlots: 0 }, and both rules below must treat that as "a replacement is needed".
+	const drained = { hosts: 0, capacity: 0, freeSlots: 0 };
+
+	it("does not hold a wake back: an enrolled host that is draining is not a host up elsewhere", () => {
+		expect(hostUpElsewhere(drained)).toBe(false);
+	});
+
+	it("orders the replacement when chats are still being placed (the host is in service but takes no work)", () => {
+		const decision = decideBurstScaleOut({
+			now: NOW,
+			config,
+			running: { at: NOW - MIN, platformRunning: 36 },
+			group: { desired: 1, inService: 1, max: 2 },
+			fleet: drained,
+			placementsInWindow: 60,
+			spentTodayUsd: 5,
+			dailyBudgetUsd: 80,
+			hostHourlyUsd: 0.56,
+			lastActionAt: null,
+		});
+		expect(decision).toMatchObject({ action: "scale-out", to: 2, add: 1 });
+	});
+});
