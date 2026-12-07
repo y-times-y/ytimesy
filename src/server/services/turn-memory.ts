@@ -10,12 +10,13 @@ import {
 	type MemoryWriter,
 } from "#/domain/harness-variant";
 import {
-	byRecency,
-	keyMatchesProject,
-	lineInScope,
+	filesInScope,
+	recallableLines,
+	scopedLines,
+} from "#/domain/memory-core/scope";
+import {
 	type MemoryProject,
 	memoryIndexFor,
-	memoryPathScope,
 	memoryProjectKey,
 	projectFolderPath,
 } from "#/domain/memory-layout";
@@ -29,6 +30,9 @@ import {
 	withSavedMemory,
 } from "#/domain/memory-marker";
 import { memoryMatchScores } from "#/domain/memory-ranking";
+
+export { recallableLines, scopedLines };
+
 import {
 	annotateMemoryText,
 	attachedMemory,
@@ -121,8 +125,6 @@ const VM_TOKEN_TTL_SECONDS = STEP_TOKEN_TTL_MS / 1000;
  */
 const READ_HOOK_TIMEOUT_MS = 6000;
 const FIRST_READ_HOOK_TIMEOUT_MS = 12_000;
-/** Bounds embedding work on a turn; larger memories embed over several turns. */
-const MAX_EMBEDDED_LINES = 400;
 /**
  * Another chat's latest message stays attached until the save hook shows a
  * saved line for it, for at most this long (the hook runs within seconds).
@@ -675,21 +677,6 @@ export async function turnMemory(
 const SUBAGENT_MEMORY_HINT =
 	"Only this index is in context: before work that may depend on an earlier decision, preference or correction, search the notes with search_memory and read them with read_memory. Memory is read-only for you; report anything it should gain to your parent agent.";
 
-/** The files of this chat's scope: personal/ and its project's folder (not other projects, not legacy files). */
-function filesInScope(files: MemoryFiles, project: MemoryProject | null) {
-	return Object.fromEntries(
-		Object.entries(files).filter(([path]) => {
-			const scope = memoryPathScope(path);
-			return (
-				scope.kind === "personal" ||
-				(scope.kind === "project" &&
-					project !== null &&
-					keyMatchesProject(scope.key, project))
-			);
-		}),
-	);
-}
-
 export type SubagentMemory = {
 	/**
 	 * Read-only search and read over this chat's scope of the memory repo,
@@ -986,30 +973,6 @@ function latestUserText(items: readonly SessionItem[]) {
 		if (item.kind === "userMessage") return item.text;
 	}
 	return "";
-}
-
-/**
- * Every topic-file entry in this chat's scope: personal/ and its project's
- * folder (project-less chats: personal/ only), plus untagged legacy lines
- * until the layout migration moves them. MEMORY.md is attached on its own.
- */
-export function scopedLines(
-	snapshot: MemorySnapshot,
-	project: MemoryProject | null,
-) {
-	return memoryLines(snapshot.files).filter(
-		(entry) => entry.path !== MEMORY_ENTRY && lineInScope(entry, project),
-	);
-}
-
-/** The lines the read hook ranks: this chat's scope, newest first, at most MAX_EMBEDDED_LINES. */
-export function recallableLines(
-	snapshot: MemorySnapshot,
-	project: MemoryProject | null,
-) {
-	return scopedLines(snapshot, project)
-		.sort(byRecency)
-		.slice(0, MAX_EMBEDDED_LINES);
 }
 
 export type ReadHookResult = {
