@@ -1345,8 +1345,8 @@ export function ProjectSidebar({
 											<span className="sr-only">{chat.listedModelId}</span>
 										</span>
 									) : null}
-									{chatRunsOnComputer(chat) ? (
-										// A chat on a computer: its work is there, not in a cloud workspace.
+									{chatRunsOnComputer(chat) || imported ? (
+										// A chat on a computer (an imported session lives on this one): its work is there, not in a cloud workspace.
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="computer"
