@@ -205,14 +205,14 @@ test("host setup on an arm host installs the arm release, checks its checksum an
 	assert.doesNotMatch(x86.stdout, /aarch64/);
 });
 
-test("without /dev/kvm an arm host is told it needs a bare-metal instance, an x86 host what it was told before", () => {
+test("without /dev/kvm an arm host is told it needs a bare-metal instance, an x86 host is told the same, with an x86 example", () => {
 	if (process.platform === "linux") return;
 	const bin = mkdtempSync(join(tmpdir(), "setup-bin-"));
 	const arm = spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, WORKSPACE_HOST_RUNTIME: "firecracker", YTIMESY_FC_ARCH: "aarch64" }, encoding: "utf8" });
 	assert.equal(arm.status, 1);
 	assert.match(arm.stdout + arm.stderr, /\.metal/);
 	const x86 = spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, WORKSPACE_HOST_RUNTIME: "firecracker", YTIMESY_FC_ARCH: "x86_64" }, encoding: "utf8" });
-	assert.match(x86.stdout + x86.stderr, /NestedVirtualization=enabled/);
+	assert.match(x86.stdout + x86.stderr, /bare-metal instance \(for example m7i\.metal-24xl\)/);
 });
 
 test("publish-image puts arm builds in the arm folder with their own manifest, x86 builds where they always went", () => {
