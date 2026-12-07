@@ -129,6 +129,7 @@ export function chatsFromAgentSessions(
 		readonly listedModelId?: string | null;
 		readonly harness?: AgentProviderId | null;
 		readonly updatedAt?: string | null;
+		readonly createdAt?: string | null;
 		readonly workspaceId?: string | null;
 		readonly workingBranch?: string | null;
 		readonly taskBranch?: string | null;
@@ -163,6 +164,7 @@ export function chatsFromAgentSessions(
 			listedModelId: session.listedModelId ?? null,
 			harnessId: session.harness ?? null,
 			updatedAt: session.updatedAt ?? null,
+			...(session.createdAt ? { createdAt: session.createdAt } : {}),
 			workspaceId: session.workspaceId ?? null,
 			...(session.threadNumber != null
 				? { threadNumber: session.threadNumber }

@@ -196,6 +196,7 @@ import {
 	importedChatGroups,
 	importedFolderProject,
 	importedSidebarChat,
+	importedThreadRows,
 	withoutImported,
 } from "./session-import-view";
 
@@ -307,6 +308,7 @@ describe("imported chats as the sidebar's own rows", () => {
 			id: "a",
 			title: "Chat a",
 			updatedAt: new Date(1_700_000_000_000).toISOString(),
+			createdAt: new Date(1_700_000_000_000).toISOString(),
 		});
 	});
 	it("the folder is the project: its name, a stable id per folder", () => {
@@ -314,5 +316,25 @@ describe("imported chats as the sidebar's own rows", () => {
 		const project = importedFolderProject(group as NonNullable<typeof group>);
 		expect(project.name).toBe("widgets");
 		expect(project.id).toBe("imported:/w/widgets");
+	});
+});
+
+describe("importedThreadRows", () => {
+	it("makes one ordinary thread row per chat: its folder is the project, dated by the original activity", () => {
+		const rows = importedThreadRows(
+			importedChatGroups(
+				[chat("a", "/w/x", 5000), chat("b", "/w/y", 9000)],
+				["/w/x"],
+			),
+		);
+		expect(rows.map((row) => row.chat.id).sort()).toEqual(["a", "b"]);
+		const a = rows.find((row) => row.chat.id === "a");
+		expect(a?.project.id).toBe("imported:/w/x");
+		expect(a?.chat.updatedAt).toBe(new Date(5000).toISOString());
+		expect(a?.chat.turnStatus).toBeUndefined();
+		expect(a?.imported.needsFolder).toBe(false);
+		expect(rows.find((row) => row.chat.id === "b")?.imported.needsFolder).toBe(
+			true,
+		);
 	});
 });

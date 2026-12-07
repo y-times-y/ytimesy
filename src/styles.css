@@ -723,7 +723,8 @@ button:enabled:active {
 	flex: 1 1 auto;
 	min-width: 0;
 }
-.sidebar-section-add {
+.sidebar-section-add,
+.sidebar-view-trigger {
 	display: grid;
 	place-items: center;
 	width: 22px;
@@ -736,6 +737,8 @@ button:enabled:active {
 	color: var(--list-icon-color);
 }
 .sidebar-section-add:hover,
+.sidebar-view-trigger:hover,
+.sidebar-view-trigger[data-state="open"],
 .sidebar-section-add[data-active="true"] {
 	background: #ffffff14;
 	color: #f2f2f2;
@@ -1379,6 +1382,7 @@ button:enabled:active {
 .sidebar-project-name:focus-visible,
 .sidebar-section-action:focus-visible,
 .sidebar-section-add:focus-visible,
+.sidebar-view-trigger:focus-visible,
 .sidebar-chat:focus-visible {
 	outline: 1px solid #ffffff4d;
 	outline-offset: -1px;
@@ -7221,4 +7225,78 @@ html[data-desktop] a.brand {
 .browser-menu-list button:hover,
 .browser-menu-list button:focus-visible {
 	background: var(--list-hover-bg);
+}
+
+/* The Threads header's view menu (sidebar-view-menu.tsx): radio rows in a
+   small popover. The trigger is the header's quiet icon button; it keeps a
+   brighter icon while the arrangement is not the default. */
+.sidebar-view-trigger[data-active="true"] {
+	color: #f2f2f2;
+}
+.sidebar-view-menu {
+	z-index: 210;
+	width: 208px;
+	gap: 2px;
+	padding: 4px;
+	border: 1px solid #ffffff1a;
+	border-radius: 8px;
+	background: #1d1d1f;
+	color: #e8e8e8;
+	box-shadow: 0 6px 16px #00000066;
+}
+.sidebar-view-section {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.sidebar-view-section + .sidebar-view-section {
+	margin-top: 4px;
+	padding-top: 4px;
+	border-top: 1px solid #ffffff14;
+}
+.sidebar-view-heading {
+	padding: 4px 8px 2px;
+	color: var(--list-text-muted);
+	font-size: 11px;
+	letter-spacing: 0.02em;
+}
+.sidebar-view-option {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	width: 100%;
+	min-height: 28px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 5px;
+	background: transparent;
+	color: inherit;
+	font-size: 12px;
+	text-align: left;
+}
+.sidebar-view-option:hover {
+	background: #ffffff14;
+}
+.sidebar-view-option:focus-visible {
+	outline: 1px solid #ffffff4d;
+	outline-offset: -1px;
+}
+.sidebar-view-option[aria-checked="true"] {
+	color: #fff;
+}
+.sidebar-thread-body {
+	display: contents;
+}
+/* A saved arrangement other than the server's: hold the default rows (their
+   space kept) until React draws the saved one before the first paint. */
+:root[data-thread-view="custom"] .sidebar-thread-body {
+	visibility: hidden;
+}
+.sidebar-thread-group-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }

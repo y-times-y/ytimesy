@@ -2,8 +2,10 @@
 import "../../app/keyboard-shortcuts.css";
 import "../../local-devices/local-devices.css";
 import "../../../components/ui/menu-select.css";
+import "../../projects/open-folder.css";
 import "../../onboarding/setup-checklist.css";
 import "../../local-import/desktop-handoff.css";
+import "../../local-import/import-primary.css";
 import "../../local-import/continue-session-card.css";
 import "../../sessions/model-connections.css";
 import "../../sessions/subscription-mark.css";

@@ -8,7 +8,6 @@ import {
 	Clock3,
 	Cloud,
 	Cpu,
-	Download,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestClosed,
@@ -19,6 +18,7 @@ import {
 	PanelLeft,
 	Pin,
 	Plus,
+	SquareTerminal,
 	TriangleAlert,
 	X,
 } from "lucide-react";
@@ -30,6 +30,7 @@ import {
 	Suspense,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -41,7 +42,10 @@ import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
-import { importedRowNote } from "#/domain/session-import-view";
+import {
+	type ImportedThreadRow,
+	importedRowNote,
+} from "#/domain/session-import-view";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
 	type SidebarChatStatus,
@@ -79,6 +83,14 @@ import {
 	y2NeedsYouLabel,
 	y2Rows,
 } from "#/domain/sidebar-tree";
+import {
+	DEFAULT_SIDEBAR_VIEW,
+	projectThreadGroups,
+	SIDEBAR_VIEW_STORAGE_KEY,
+	type SidebarView,
+	sidebarViewStorageValue,
+	sortThreadRows,
+} from "#/domain/sidebar-view";
 import { threadColor } from "#/domain/thread-color";
 import { threadLabel } from "#/domain/thread-label";
 import {
@@ -93,6 +105,7 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { requestJson } from "../projects/api";
+import { SidebarViewMenu } from "./sidebar-view-menu";
 import { ThreadHoverCard } from "./thread-hover-card";
 import { ThreadMark } from "./thread-mark";
 import { YSquaredMark } from "./y-squared-mark";
@@ -115,7 +128,7 @@ export type SidebarAccount = {
 };
 
 interface ProjectSidebarProps {
-	/** The desktop app's own chat list (with the local store): the imported sessions section reads it. */
+	/** The desktop app's own chat list (with the local store): chats made from coding-agent sessions join the Threads list. */
 	importedEntries?: readonly LocalChatListEntry[] | null;
 	onOpenImported?: (chatId: string) => void;
 	projects: Project[];
@@ -167,11 +180,13 @@ interface ProjectSidebarProps {
 	account?: SidebarAccount;
 }
 
-const ImportedSessionsSection = lazy(() =>
+const ImportedSessionsFeed = lazy(() =>
 	import("./imported-sessions-section").then((module) => ({
-		default: module.ImportedSessionsSection,
+		default: module.ImportedSessionsFeed,
 	})),
 );
+
+const NO_PROJECT_CHATS: readonly ProjectChats<Project>[] = [];
 
 export function ProjectSidebar({
 	importedEntries,
@@ -194,7 +209,7 @@ export function ProjectSidebar({
 	onDeleteChat,
 	onDeleteProject,
 	onOpenSettings,
-	projectChats = [],
+	projectChats = NO_PROJECT_CHATS,
 	onSelectChatInProject,
 	onOpenWorkItems,
 	workItemsActive = null,
@@ -236,16 +251,43 @@ export function ProjectSidebar({
 	const shownPinnedIds = hydrated ? pinnedChatIds : [];
 	const shownSeenKeys = hydrated ? seenKeys : [];
 	const shownSeenSinceMs = hydrated ? seenSinceMs : null;
+	// The Threads list's arrangement: the server and the first client render
+	// use the default; the saved choice shows from the first paint on
+	// (src/features/app/first-paint.ts).
+	const [savedView, setSavedView] = useState<SidebarView>(
+		firstPaint.choices.sidebarView,
+	);
+	const view = hydrated ? savedView : DEFAULT_SIDEBAR_VIEW;
+	function chooseView(next: SidebarView) {
+		setSavedView(next);
+		writeStorage(SIDEBAR_VIEW_STORAGE_KEY, sidebarViewStorageValue(next));
+	}
+	// Chats made from coding-agent sessions: ordinary threads in their
+	// folder's project, read on this computer.
+	const [importedRows, setImportedRows] = useState<
+		readonly ImportedThreadRow[]
+	>([]);
+	const importedById = useMemo(
+		() => new Map(importedRows.map((row) => [row.chat.id, row.imported])),
+		[importedRows],
+	);
 	// The open project's chats are the freshest list; the others come from projectChats.
-	const groups = projects.map((project) => ({
-		project,
-		chats:
-			project.id === selectedProjectId
-				? chats
-				: (projectChats.find((group) => group.project.id === project.id)
-						?.chats ?? []),
-	}));
+	const groups = useMemo(
+		() =>
+			projects.map((project) => ({
+				project,
+				chats:
+					project.id === selectedProjectId
+						? chats
+						: (projectChats.find((group) => group.project.id === project.id)
+								?.chats ?? []),
+			})),
+		[projects, chats, projectChats, selectedProjectId],
+	);
 	const [settledExpanded, setSettledExpanded] = useState(false);
+	const [expandedProjectIds, setExpandedProjectIds] = useState<
+		readonly string[]
+	>([]);
 	// The Threads list shows every project's threads, or one project's.
 	const [filterProjectId, setFilterProjectId] = useState<string | null>(null);
 	const filterProject = projects.find(
@@ -254,11 +296,34 @@ export function ProjectSidebar({
 	// Super agents (the Y² chats) are one row per project with Y on; every
 	// other chat is a thread in the one Threads list, newest activity first
 	// (pins on top), the project named on its row.
-	const y2Chats = recentY2Chats(groups);
-	const allThreads = recentSidebarChats(groups, shownPinnedIds);
-	const threadRows = filterProject
-		? allThreads.filter((row) => row.project.id === filterProject.id)
-		: allThreads;
+	const y2Chats = useMemo(() => recentY2Chats(groups), [groups]);
+	const allThreads = useMemo(
+		() => recentSidebarChats(groups, shownPinnedIds),
+		[groups, shownPinnedIds],
+	);
+	// Every thread, imported ones too, newest activity first (pins on top);
+	// the Super agent rows count only the real ones (allThreads).
+	const listedThreads = useMemo(
+		() =>
+			importedRows.length
+				? sortThreadRows(
+						[
+							...allThreads,
+							...importedRows.map(({ chat, project }) => ({ chat, project })),
+						],
+						"activity",
+						shownPinnedIds,
+					)
+				: allThreads,
+		[allThreads, importedRows, shownPinnedIds],
+	);
+	const threadRows = useMemo(
+		() =>
+			filterProject
+				? listedThreads.filter((row) => row.project.id === filterProject.id)
+				: listedThreads,
+		[listedThreads, filterProject],
+	);
 	const yRows = y2Rows({
 		y2: y2Chats,
 		threads: allThreads,
@@ -621,7 +686,16 @@ export function ProjectSidebar({
 			empty: string;
 		},
 	) {
-		const { list, settled } = threadSections(rows, chatStatus, selectedChatId);
+		if (view.groupBy === "project") return projectBlocks(rows, empty);
+		// Which threads settle follows their activity; the thread sort only
+		// orders what is listed.
+		const sections = threadSections(rows, chatStatus, selectedChatId);
+		const bySort = <R extends { readonly chat: SidebarChat }>(list: R[]) =>
+			view.threadSort === "activity"
+				? list
+				: sortThreadRows(list, view.threadSort, shownPinnedIds);
+		const list = bySort([...sections.list]);
+		const settled = bySort([...sections.settled]);
 		const settledOpen = settledShown || !hydrated;
 		return (
 			<>
@@ -688,6 +762,68 @@ export function ProjectSidebar({
 		);
 	}
 
+	/** Group by project: a heading per project, its threads under it. */
+	function projectBlocks(
+		rows: readonly { chat: SidebarChat; project: Project }[],
+		empty: string,
+	) {
+		const groups = projectThreadGroups(rows, {
+			view,
+			statusOf: chatStatus,
+			pinnedIds: shownPinnedIds,
+			selectedChatId,
+		});
+		if (!groups.length) return <p className="sidebar-empty">{empty}</p>;
+		return groups.map(({ project, shown, more }) => {
+			const open = expandedProjectIds.includes(project.id);
+			const listId = `sidebar-project-${project.id.replace(/[^\w-]/g, "_")}`;
+			return (
+				<div
+					key={project.id}
+					className="sidebar-thread-group"
+					data-group-name="project"
+					data-project-id={project.id}
+				>
+					<h4 className="sidebar-thread-group-title">
+						<span
+							className="sidebar-project-dot"
+							style={{ background: projectColor(project.id) }}
+							aria-hidden="true"
+						/>
+						<span className="sidebar-thread-group-name">
+							{projectDisplayName(project)}
+						</span>
+						<span className="sidebar-status-count">
+							{shown.length + more.length}
+						</span>
+					</h4>
+					<ul id={listId} className="sidebar-chats sidebar-threads">
+						{(open ? [...shown, ...more] : shown).map((row) =>
+							chatRow(row.chat, { project: row.project, thread: true }),
+						)}
+					</ul>
+					{more.length ? (
+						<button
+							type="button"
+							className="sidebar-settled-toggle"
+							aria-expanded={open}
+							aria-controls={listId}
+							onClick={() =>
+								setExpandedProjectIds((ids) =>
+									ids.includes(project.id)
+										? ids.filter((id) => id !== project.id)
+										: [...ids, project.id],
+								)
+							}
+						>
+							{open ? "Show less" : `Show ${more.length} more`}
+						</button>
+					) : null}
+				</div>
+			);
+		});
+	}
+
 	function threadsSection() {
 		if (!projects.length) return null;
 		const name = newChatProject ? projectDisplayName(newChatProject) : "";
@@ -701,6 +837,7 @@ export function ProjectSidebar({
 					"threads",
 					"Threads",
 					<>
+						<SidebarViewMenu view={view} onChange={chooseView} />
 						{projects.length > 1 ? (
 							<MenuSelect
 								className="sidebar-thread-filter"
@@ -749,12 +886,16 @@ export function ProjectSidebar({
 						) : null}
 					</>,
 				)}
-				{threadBlocks(threadRows, {
-					listId: "sidebar-settled-list",
-					settledShown: settledExpanded,
-					onToggleSettled: () => setSettledExpanded((value) => !value),
-					empty: "No threads yet.",
-				})}
+				{/* A saved arrangement other than the default holds these rows
+				    hidden (their space kept) until React draws it (first-paint.ts). */}
+				<div className="sidebar-thread-body">
+					{threadBlocks(threadRows, {
+						listId: "sidebar-settled-list",
+						settledShown: settledExpanded,
+						onToggleSettled: () => setSettledExpanded((value) => !value),
+						empty: "No threads yet.",
+					})}
+				</div>
 			</section>
 		);
 	}
@@ -765,7 +906,6 @@ export function ProjectSidebar({
 			project,
 			pastFold = false,
 			thread = false,
-			imported,
 		}: {
 			/** In Recent and Threads: the project the chat belongs to. */
 			project?: Project;
@@ -773,15 +913,13 @@ export function ProjectSidebar({
 			pastFold?: boolean;
 			/** A Threads row: flat, a second line of metadata, a waiting thread shows a dot. */
 			thread?: boolean;
-			/** A chat the bulk import made: the same row, marked "Imported", opened by its own handler. */
-			imported?: {
-				readonly from: string;
-				readonly needsFolder: boolean;
-				readonly history?: "pending" | "missing";
-				readonly onOpen: () => void;
-			};
 		} = {},
 	) {
+		// A chat made from a coding-agent session: an ordinary thread, opened by its own handler.
+		const importedRow = importedById.get(chat.id);
+		const imported = importedRow
+			? { ...importedRow, onOpen: () => onOpenImported?.(chat.id) }
+			: undefined;
 		const status = chatStatus(chat);
 		const shown = rowStatus(chat, {
 			keys: shownSeenKeys,
@@ -905,20 +1043,22 @@ export function ProjectSidebar({
 									{imported ? (
 										<span
 											className="sidebar-chat-meta-icon"
-											data-meta="imported"
+											data-meta="source"
 											title={
 												imported.needsFolder
-													? `Imported from ${imported.from}. Add its folder to continue.`
-													: `Imported from ${imported.from}`
+													? `${imported.from}. Add folder to continue.`
+													: imported.from
 											}
 										>
-											<Download
+											<SquareTerminal
 												size={12}
 												strokeWidth={1.5}
 												aria-hidden="true"
 											/>
 											<span className="sr-only">
-												Imported from {imported.from}
+												{imported.needsFolder
+													? `${imported.from}. Add folder to continue.`
+													: imported.from}
 											</span>
 										</span>
 									) : null}
@@ -1211,9 +1351,9 @@ export function ProjectSidebar({
 							</button>
 						</nav>
 					) : null}
-					{/* With imported sessions the Super agent, Threads and Imported share ONE
-					    scroll area (a long Imported list used to push the others to height 0
-					    and nothing scrolled); otherwise this wrapper adds no box. */}
+					{/* With chats from coding-agent sessions the Super agent and Threads
+					    share ONE scroll area (a long list used to push the Super agent to
+					    height 0 and nothing scrolled); otherwise this wrapper adds no box. */}
 					<div
 						className={
 							importedEntries?.some((entry) => entry.imported) && onOpenImported
@@ -1230,31 +1370,9 @@ export function ProjectSidebar({
 						{importedEntries?.some((entry) => entry.imported) &&
 						onOpenImported ? (
 							<Suspense fallback={null}>
-								<ImportedSessionsSection
+								<ImportedSessionsFeed
 									entries={importedEntries}
-									renderHeader={(progress) =>
-										sectionHeader(
-											"imported",
-											"Imported",
-											progress ? (
-												<span className="sidebar-status-count">{progress}</span>
-											) : undefined,
-										)
-									}
-									renderRow={({ chat, project, imported }) =>
-										chatRow(chat, {
-											project,
-											thread: true,
-											imported: {
-												from: imported.from,
-												needsFolder: imported.needsFolder,
-												...(imported.history
-													? { history: imported.history }
-													: {}),
-												onOpen: () => onOpenImported(imported.id),
-											},
-										})
-									}
+									onRows={setImportedRows}
 								/>
 							</Suspense>
 						) : null}

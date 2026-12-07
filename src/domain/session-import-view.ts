@@ -284,7 +284,32 @@ export function importedSidebarChat(row: ImportedChatRow): SidebarChat {
 		id: row.id,
 		title: row.title,
 		updatedAt: new Date(row.originalUpdatedAt).toISOString(),
+		createdAt: new Date(row.originalUpdatedAt).toISOString(),
 	};
+}
+
+/** A bulk-imported chat as one ordinary Threads row: its folder is its project. */
+export type ImportedThreadRow = {
+	readonly chat: SidebarChat;
+	readonly project: Project;
+	readonly imported: ImportedChatRow;
+};
+
+/**
+ * The imported chats as plain thread rows (the Threads list sorts and folds
+ * them like any thread: by their original last activity, old ones settle).
+ */
+export function importedThreadRows(
+	groups: readonly ImportedFolderGroup[],
+): ImportedThreadRow[] {
+	return groups.flatMap((group) => {
+		const project = importedFolderProject(group);
+		return group.chats.map((imported) => ({
+			chat: importedSidebarChat(imported),
+			project,
+			imported,
+		}));
+	});
 }
 
 /**
