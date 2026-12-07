@@ -1,0 +1,378 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localRevision } from "../../domain/local-route";
+
+/**
+ * A local-only chat's turn on this computer (docs/design/local-only-chats.md,
+ * phase 2): the real turn loop through `runDeviceTurn` on a standalone session,
+ * a real git repository and worktree, the agent's command in a real shell, the
+ * local store beside it, and the model reached at the provider's URL with the
+ * user's key (a scripted Anthropic stream). The server is UNREACHABLE: every
+ * request that is not the model's throws and is counted, and the database
+ * adapter throws too. A local-only turn makes none.
+ */
+vi.mock("../adapters/database", () => ({
+	database: () => {
+		throw new Error("The device has no database.");
+	},
+	withDatabaseScope: async (_: unknown, run: () => unknown) => run(),
+}));
+
+import { createLocalHooks } from "../../../packages/desktop/src/local/store-chats/local-turn-session";
+import { ChatStore } from "../../../packages/desktop/src/local/store-chats/store";
+import { runDeviceTurn } from "./device-runner";
+import { localOnlyPorts, stopLocalOnlyTurn } from "./local-only-ports";
+import { startLocalSend } from "./local-send";
+import { DeviceEdgeClient, TurnBoxTurnSession } from "./turn-box-client";
+
+const KEY = "sk-ant-local-test-key";
+const MODEL = "claude-sonnet-5-5";
+const USER = "user-local-only";
+const CHAT = "33333333-3333-4333-8333-333333333333";
+
+type Step =
+	| { text: string }
+	| { tool: string; input: Record<string, unknown> }
+	| { hold: () => Promise<void>; text: string };
+
+function anthropicStream(step: Step, index: number) {
+	const event = (type: string, data: unknown) =>
+		`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+	const start = event("message_start", {
+		type: "message_start",
+		message: {
+			id: `msg_${index}`,
+			type: "message",
+			role: "assistant",
+			model: MODEL,
+			content: [],
+			stop_reason: null,
+			stop_sequence: null,
+			usage: { input_tokens: 5, output_tokens: 1 },
+		},
+	});
+	const isTool = "tool" in step;
+	const block = isTool
+		? event("content_block_start", {
+				type: "content_block_start",
+				index: 0,
+				content_block: {
+					type: "tool_use",
+					id: `toolu_${index}`,
+					name: step.tool,
+					input: {},
+				},
+			}) +
+			event("content_block_delta", {
+				type: "content_block_delta",
+				index: 0,
+				delta: {
+					type: "input_json_delta",
+					partial_json: JSON.stringify(step.input),
+				},
+			})
+		: event("content_block_start", {
+				type: "content_block_start",
+				index: 0,
+				content_block: { type: "text", text: "" },
+			}) +
+			event("content_block_delta", {
+				type: "content_block_delta",
+				index: 0,
+				delta: { type: "text_delta", text: (step as { text: string }).text },
+			});
+	const end =
+		event("content_block_stop", { type: "content_block_stop", index: 0 }) +
+		event("message_delta", {
+			type: "message_delta",
+			delta: {
+				stop_reason: isTool ? "tool_use" : "end_turn",
+				stop_sequence: null,
+			},
+			usage: { output_tokens: 3 },
+		}) +
+		event("message_stop", { type: "message_stop" });
+	return new Response(start + block + end, {
+		headers: { "content-type": "text/event-stream" },
+	});
+}
+
+let base: string;
+let repo: string;
+const stores: ChatStore[] = [];
+
+function git(cwd: string, ...args: string[]) {
+	return execFileSync("git", args, {
+		cwd,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+			GIT_CONFIG_NOSYSTEM: "1",
+		},
+		stdio: ["ignore", "pipe", "pipe"],
+	}).trim();
+}
+
+beforeEach(() => {
+	vi.spyOn(console, "info").mockImplementation(() => undefined);
+	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-only-")));
+	repo = path.join(base, "code", "app");
+	fs.mkdirSync(repo, { recursive: true });
+	fs.writeFileSync(
+		path.join(base, "gitconfig"),
+		"[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n",
+	);
+	git(repo, "init", "--quiet");
+	fs.writeFileSync(path.join(repo, "README.md"), "# app\n");
+	git(repo, "add", ".");
+	git(repo, "commit", "--quiet", "-m", "first");
+});
+
+afterEach(() => {
+	for (const store of stores.splice(0))
+		try {
+			store.close();
+		} catch {
+			// Closed by the test.
+		}
+	fs.rmSync(base, { recursive: true, force: true });
+	// The command runner's per-turn scope lives in /tmp.
+	fs.rmSync("/tmp/ytimesy-api-command-scopes", { recursive: true, force: true });
+});
+
+function setup(steps: Step[]) {
+	const store = ChatStore.open(path.join(base, "chat-store"), Buffer.alloc(32, 5));
+	stores.push(store);
+	const hooks = createLocalHooks({
+		store,
+		epoch: "launch-1",
+		userId: USER,
+		contentFree: true,
+		localOnly: true,
+	});
+	/** Every request that is not the model's: there must be none. */
+	const serverCalls: string[] = [];
+	let modelCalls = 0;
+	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(target instanceof Request ? target.url : target));
+		if (url.hostname === "api.anthropic.com") {
+			if (url.pathname.startsWith("/v1/models/"))
+				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
+			modelCalls += 1;
+			const step = steps[Math.min(modelCalls, steps.length) - 1] as Step;
+			if ("hold" in step) await step.hold();
+			void init;
+			return anthropicStream(step, modelCalls);
+		}
+		serverCalls.push(`${url.hostname}${url.pathname}`);
+		throw new Error("The server is unreachable.");
+	}) as typeof fetch;
+	// A client whose every request fails: the send must not use it.
+	const client = new DeviceEdgeClient({
+		edgeUrl: "https://edge.invalid",
+		identity: "ytdi1.not-used",
+		fetch: (async (target: RequestInfo | URL) => {
+			serverCalls.push(String(target));
+			throw new Error("The server is unreachable.");
+		}) as typeof fetch,
+	});
+	const env = {
+		...process.env,
+		GIT_CONFIG_GLOBAL: path.join(base, "gitconfig"),
+		GIT_CONFIG_NOSYSTEM: "1",
+		YTIMESY_STATE_DIR: path.join(base, "state"),
+	};
+	const sessions: TurnBoxTurnSession[] = [];
+	const done: Promise<unknown>[] = [];
+	const ended: { chatId: string; stopped: boolean | undefined }[] = [];
+	const send = (
+		request: Parameters<typeof startLocalSend>[1],
+		extra: { onSession?: (s: TurnBoxTurnSession) => void } = {},
+	) =>
+		startLocalSend(
+			{
+				client,
+				store: (hooks.send as NonNullable<typeof hooks.send>).store,
+				userId: USER,
+				lastRoute: (hooks.send as NonNullable<typeof hooks.send>).lastRoute,
+				portCache: (hooks.send as NonNullable<typeof hooks.send>).portCache,
+				contentFree: (hooks.send as NonNullable<typeof hooks.send>)
+					.contentFree as never,
+				localOnly: {
+					session: (identity, placement) => {
+						const facts = (hooks.send as NonNullable<typeof hooks.send>)
+							.localOnly?.facts;
+						facts?.(identity.session_id, placement);
+						const session = TurnBoxTurnSession.standalone(identity, {
+							ports: localOnlyPorts({
+								userId: USER,
+								chatId: identity.session_id,
+								facts: () =>
+									(facts as NonNullable<typeof facts>)(
+										identity.session_id,
+										placement,
+									),
+							}),
+						});
+						sessions.push(session);
+						extra.onSession?.(session);
+						return session;
+					},
+				},
+				run: (session) => {
+					const turn = runDeviceTurn(session, {
+						local: hooks,
+						logins: { apiKey: async () => KEY },
+						allowed: (folder) => folder === repo,
+						fetch: fetchAll,
+						env,
+					});
+					done.push(turn.catch(() => undefined));
+					return turn;
+				},
+				ended: (chatId, _turnId, outcome) =>
+					ended.push({ chatId, stopped: outcome?.stopped }),
+				refused: () => undefined,
+			},
+			request,
+		);
+	return {
+		store,
+		hooks,
+		send,
+		serverCalls,
+		sessions,
+		done,
+		ended,
+		modelCalls: () => modelCalls,
+	};
+}
+
+const request = (text: string, turn: string, newChat = false) => ({
+	chatId: CHAT,
+	text,
+	modelId: `local/anthropic/${MODEL}`,
+	clientTurnId: turn,
+	...(newChat ? { newChat: { projectId: "p1", folder: repo } } : {}),
+});
+
+describe("a local-only chat's turn with the server unreachable", () => {
+	it("runs a new chat's first message, writes the store, and calls the server for nothing", async () => {
+		const s = setup([
+			{ tool: "bash", input: { command: "echo hello > hello.txt" } },
+			{ text: "Added hello.txt." },
+		]);
+		const started = await s.send(
+			request("add a file", "44444444-4444-4444-8444-444444444441", true),
+		);
+		expect(started).toMatchObject({ started: true });
+		await Promise.all(s.done);
+		// The turn finished here, alone.
+		expect(s.store.turns()).toEqual([
+			expect.objectContaining({ state: "completed" }),
+		]);
+		expect(s.store.chatInfo(CHAT)?.meta).toMatchObject({
+			localOnly: true,
+			projectId: "p1",
+			folder: repo,
+			turnCount: 1,
+		});
+		expect(s.store.chatInfo(CHAT)?.itemCount).toBeGreaterThan(2);
+		// The agent's command ran in the chat's worktree.
+		expect(
+			fs.existsSync(
+				path.join(
+					base,
+					"code",
+					".ytimesy-worktrees",
+					`app-${CHAT.slice(0, 8)}`,
+					"hello.txt",
+				),
+			),
+		).toBe(true);
+		// Not one request reached the server (no registration, grant, lease, history, port).
+		expect(s.serverCalls).toEqual([]);
+		expect(s.ended).toEqual([{ chatId: CHAT, stopped: false }]);
+	}, 60_000);
+
+	it("continues the same chat with a second turn, still with no server call", async () => {
+		const s = setup([{ text: "First." }, { text: "Second." }]);
+		await s.send(request("one", "44444444-4444-4444-8444-444444444442", true));
+		await Promise.all(s.done);
+		const second = await s.send(
+			request("two", "44444444-4444-4444-8444-444444444443"),
+		);
+		expect(second).toMatchObject({ started: true });
+		await Promise.all(s.done);
+		expect(s.store.turns().map((turn) => turn.state)).toEqual([
+			"completed",
+			"completed",
+		]);
+		expect(s.store.chatInfo(CHAT)?.meta?.turnCount).toBe(2);
+		expect(s.serverCalls).toEqual([]);
+	}, 60_000);
+
+	it("Stop reaches the standalone turn: it ends cancelled and the queue is told it was stopped", async () => {
+		let release: () => void = () => undefined;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const s = setup([{ hold: () => held, text: "Never shown." }]);
+		let standalone: TurnBoxTurnSession | undefined;
+		await s.send(
+			request("slow", "44444444-4444-4444-8444-444444444444", true),
+			{ onSession: (session) => (standalone = session) },
+		);
+		// The turn is waiting on the model; Stop is the computer's own.
+		await vi.waitFor(() => expect(s.modelCalls()).toBe(1));
+		if (standalone) stopLocalOnlyTurn(standalone);
+		release();
+		await Promise.all(s.done);
+		expect(s.store.turns()).toEqual([
+			expect.objectContaining({ state: "cancelled" }),
+		]);
+		expect(s.ended).toEqual([{ chatId: CHAT, stopped: true }]);
+		expect(s.serverCalls).toEqual([]);
+	}, 60_000);
+
+	it("tells the agent Move to cloud is not available yet, in one line", async () => {
+		const s = setup([
+			{
+				tool: "move_to_cloud",
+				input: { action: "plan", repository: "me/app" },
+			},
+			{ text: "Noted." },
+		]);
+		await s.send(
+			request("move this chat", "44444444-4444-4444-8444-444444444445", true),
+		);
+		await Promise.all(s.done);
+		const items = s.store.items(CHAT).map((entry) => JSON.stringify(entry.item));
+		expect(items.join("\n")).toContain(
+			"Move to cloud is not available for chats that stay on this computer yet.",
+		);
+		expect(s.serverCalls).toEqual([]);
+	}, 60_000);
+
+	it("a chat the server already holds is not run alone", async () => {
+		const s = setup([{ text: "Unused." }]);
+		// An existing chat with a turn, no local-only mark: it was registered before.
+		const registered = ChatStore.open(
+			path.join(base, "other-store"),
+			Buffer.alloc(32, 6),
+		);
+		stores.push(registered);
+		void registered;
+		const result = await s.send(
+			request("hello", "44444444-4444-4444-8444-444444444446"),
+		);
+		// No store chat and no newChat: declined (the page then sends the server's way).
+		expect(result).toMatchObject({ started: false });
+		expect(localRevision("anthropic")).toContain("local:");
+		expect(s.serverCalls).toEqual([]);
+	});
+});

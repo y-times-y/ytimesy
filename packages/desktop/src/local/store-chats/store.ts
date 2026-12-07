@@ -231,6 +231,13 @@ export type ChatMeta = {
 		 */
 		readonly history?: "pending" | "missing";
 	};
+	/**
+	 * A turn ran this chat on this computer alone (local-only chats): the server
+	 * holds no record of it, so its sends never go the server's way.
+	 */
+	readonly localOnly?: boolean;
+	/** The local-only turns this chat has run (the computer's own count: nothing is metered on the server). */
+	readonly turnCount?: number;
 	/** The model an imported session last used, as its source names it (shown on the row; never a route). */
 	readonly model?: string;
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */

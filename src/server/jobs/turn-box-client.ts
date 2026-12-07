@@ -734,7 +734,77 @@ export class DeviceNotAuthorized extends Error {
 	}
 }
 
+/**
+ * A local-only turn (docs/design/local-only-chats.md, section 4.2) asked for
+ * the server. It never should: the turn's whole state is on the computer. The
+ * error names the call so a path that still reaches for the server is found
+ * by a test, not by a user.
+ */
+export class StandaloneServerCall extends Error {
+	constructor(readonly call: string) {
+		super(`A local-only turn must not reach the server (${call}).`);
+		this.name = "StandaloneServerCall";
+	}
+}
+
+/** The computer's own answers to the ports a box asks its edge (a local-only turn's: nothing leaves). */
+export type StandalonePorts = (
+	op: BoxPortOp,
+	args: unknown,
+) => Promise<unknown>;
+
 export class TurnBoxTurnSession {
+	/**
+	 * A turn that runs on the computer alone (local-only chats): same surface as
+	 * a claimed turn's session, no registration, grant, lease, socket,
+	 * checkpoint, finalize or history call to the server. The history is the
+	 * seed and each checkpoint, held here (the app's store keeps the durable
+	 * copy: LocalTurnSession). The ports the turn reads are answered by `ports`.
+	 * Stop is the computer's own (`cancelNow`).
+	 */
+	static standalone(
+		turn: TurnBoxTurnIdentity,
+		input: {
+			readonly ports: StandalonePorts;
+			readonly onLocalProgress?: (event: LocalProgressEvent) => void;
+			readonly now?: () => number;
+		},
+	) {
+		const origin = "http://standalone.invalid";
+		const refuse = (async (target: RequestInfo | URL) => {
+			throw new StandaloneServerCall(
+				new URL(String(target instanceof Request ? target.url : target))
+					.pathname,
+			);
+		}) as typeof fetch;
+		const session = new TurnBoxTurnSession(
+			{
+				edgeUrl: origin,
+				identity: "standalone",
+				endpoints: new EdgeEndpoints([], origin),
+				fetch: refuse,
+				...(input.onLocalProgress
+					? { onLocalProgress: input.onLocalProgress }
+					: {}),
+				...(input.now ? { now: input.now } : {}),
+			},
+			turn,
+			"standalone",
+		);
+		session.standalonePorts = input.ports;
+		session.granted = true;
+		session.contentFree = true;
+		return session;
+	}
+
+	/** Set for a local-only turn (see `standalone`): every server call is replaced by the computer's own. */
+	private standalonePorts: StandalonePorts | null = null;
+
+	/** Whether this turn runs on the computer alone (no server session exists for it). */
+	get isStandalone() {
+		return this.standalonePorts !== null;
+	}
+
 	private grantToken: string;
 	/** When this box got its current grant (a claim's, or a renewal's replacement). */
 	private grantIssuedAt: number;
@@ -960,6 +1030,8 @@ export class TurnBoxTurnSession {
 	}
 
 	private async post(path: string, body: unknown, timeoutMs?: number) {
+		// A local-only turn has no server to post to.
+		if (this.standalonePorts) throw new StandaloneServerCall(path);
 		if (this.grantGate) await this.grantGate.wait;
 		const json = JSON.stringify(body);
 		// A long chat's history can pass the edge's body limit as JSON; sent
@@ -1103,6 +1175,8 @@ export class TurnBoxTurnSession {
 	 * turn's tool relay); falls back to HTTP when it cannot.
 	 */
 	async openSocket(stillNeeded: () => boolean = () => true) {
+		// A local-only turn has no socket: Stop, progress and the lease are the computer's own.
+		if (this.standalonePorts) return false;
 		if (this.grantGate && !this.granted) {
 			// The turn's first steps do not wait for the socket: it opens once the
 			// grant is here (until then the HTTP calls wait on the gate themselves).
@@ -1190,6 +1264,8 @@ export class TurnBoxTurnSession {
 		op: Op,
 		args: BoxPortArgs<Op>,
 	): Promise<unknown> {
+		// A local-only turn: the computer's own answer, never the edge's.
+		if (this.standalonePorts) return this.standalonePorts(op, args);
 		const cached = this.portCache?.get(op, args);
 		if (cached) {
 			if (cached.value === PORT_UNAVAILABLE) throw new TurnPortUnavailable(op);
@@ -1251,6 +1327,11 @@ export class TurnBoxTurnSession {
 	 */
 	async renew(): Promise<"renewed" | "cancel" | "lost"> {
 		if (this.cancelled) return "cancel";
+		// A local-only turn owns itself: there is no lease to renew.
+		if (this.standalonePorts) {
+			this.renewedAt = this.clock();
+			return "renewed";
+		}
 		// A turn started ahead of its grant holds a lease the computer chose; the
 		// server creates it with the registration, so there is nothing to renew yet.
 		if (this.grantGate && !this.granted) return "renewed";
@@ -1498,6 +1579,7 @@ export class TurnBoxTurnSession {
 	}
 
 	private reconnectSoon(delayMs = 1_000) {
+		if (this.standalonePorts) return;
 		if (this.reconnecting || this.finished || this.lost || this.cancelled)
 			return;
 		this.reconnecting = true;
@@ -1548,6 +1630,8 @@ export class TurnBoxTurnSession {
 		this.localSender?.close();
 		this.tapLocal(items, state);
 		this.finished = true;
+		// A local-only turn ends here: the store holds its final state (LocalTurnSession).
+		if (this.standalonePorts) return state;
 		await this.grantAnswered();
 		// State only for a chat whose content stays here: no items, messages or
 		// report leave the computer.
@@ -1612,6 +1696,8 @@ export class TurnBoxTurnSession {
 	}
 
 	async reserve(tokens: number) {
+		// Local turns are not metered: nothing is reserved anywhere (the person's own login pays).
+		if (this.standalonePorts) return;
 		const response = await this.post(TURN_BOX_PATHS.reserve, { tokens });
 		const body = (await response.json()) as { ok: boolean; message?: string };
 		if (!body.ok) throw new Error(body.message ?? "Token reservation refused.");
@@ -1619,6 +1705,8 @@ export class TurnBoxTurnSession {
 
 	async cancelRequested() {
 		if (this.cancelled) return true;
+		// Only the computer can stop a local-only turn (`cancelNow`).
+		if (this.standalonePorts) return false;
 		// Nobody can have asked the server to stop a turn it does not know yet.
 		if (this.grantGate && !this.granted) return false;
 		const body = (await (

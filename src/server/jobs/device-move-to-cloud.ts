@@ -137,6 +137,8 @@ export function deviceMoveToCloud(input: {
 	readonly env?: NodeJS.ProcessEnv;
 	/** Where this computer remembers each chat's branch (the move pushes that one). */
 	readonly chatBranch?: ChatBranchRecord;
+	/** Set for a local-only turn: Move to cloud is not available yet; this line is what the agent is told. */
+	readonly unavailable?: string;
 	/**
 	 * The native confirmation on this computer (the desktop app's main process;
 	 * the person alone can click it). Absent: nothing can be moved from here.
@@ -467,5 +469,14 @@ export function deviceMoveToCloud(input: {
 		};
 	};
 
+	// A chat that stays on this computer has no server record to move yet
+	// (local-only chats, phase 5 builds the move): the tool says so in one line.
+	if (input.unavailable) {
+		const line = input.unavailable;
+		const refuse = async () => {
+			throw new MoveRefused(line);
+		};
+		return { plan: refuse, move: refuse } as unknown as MoveToCloudPorts;
+	}
 	return { plan, move };
 }

@@ -40,6 +40,7 @@ import {
 } from "./device-workspace";
 import { createChangeNotice } from "./local-change-notice";
 import { sweepHelperForks } from "./local-helper-forks";
+import { localOnlyPorts, stopLocalOnlyTurn } from "./local-only-ports";
 import { createLocalQueue } from "./local-queue";
 import {
 	type LocalSendRequest,
@@ -53,7 +54,7 @@ import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
 	type LocalProgressEvent,
-	type TurnBoxTurnSession,
+	TurnBoxTurnSession,
 } from "./turn-box-client";
 import { TurnDispatcher } from "./turn-dispatcher";
 
@@ -654,6 +655,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const ownSend = options.local?.send;
 	/** Turns this process started whose send may still be unregistered. */
 	const liveSends = new Set<string>();
+	/** Local-only turns running now, by chat: Stop from the window reaches them here (stopLocal). */
+	const standaloneTurns = new Map<string, TurnBoxTurnSession>();
 	const showRefusal = (refusal: {
 		chatId: string;
 		turnId: string;
@@ -683,12 +686,43 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							...(ownSend.contentFree
 								? { contentFree: ownSend.contentFree }
 								: {}),
+							// Local-only chats: the turn's session is the computer's own, with
+							// nothing registered anywhere (local-send.ts, runsLocalOnly).
+							...(ownSend.localOnly
+								? {
+										localOnly: {
+											session: (identity, placement) => {
+												const facts = ownSend.localOnly?.facts;
+												// A new chat's placement is remembered now: its row is written with the turn's first receipt.
+												facts?.(identity.session_id, placement);
+												const standalone = TurnBoxTurnSession.standalone(identity, {
+													ports: localOnlyPorts({
+														userId: ownSend.userId,
+														chatId: identity.session_id,
+														facts: () =>
+															facts?.(identity.session_id, placement) ?? {
+																folder: null,
+																projectId: null,
+																title: null,
+															},
+													}),
+													...(onLocalProgress ? { onLocalProgress } : {}),
+													...(options.now ? { now: options.now } : {}),
+												});
+												standaloneTurns.set(identity.session_id, standalone);
+												return standalone;
+											},
+										},
+									}
+								: {}),
 							run: async (session) => {
 								running++;
 								report();
 								try {
 									await runDeviceTurn(session, options);
 								} finally {
+									if (standaloneTurns.get(session.turn.session_id) === session)
+										standaloneTurns.delete(session.turn.session_id);
 									running--;
 									report();
 								}
@@ -785,6 +819,17 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					return localQueue.submit(request);
 				}
 			: undefined /** Claims at once (a send from this app), instead of at the next poll. */,
+		/**
+		 * Stop from this app's window for a chat whose turn runs here alone
+		 * (no server holds it, so the server's Stop cannot reach it). True when
+		 * a local-only turn of the chat was running and has been told to stop.
+		 */
+		stopLocal: (chatId: string) => {
+			const turn = standaloneTurns.get(chatId);
+			if (!turn) return false;
+			stopLocalOnlyTurn(turn);
+			return true;
+		},
 		wake: () => {
 			lastWakeAt = Date.now();
 			dispatcher.wake();

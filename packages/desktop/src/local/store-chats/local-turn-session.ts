@@ -26,6 +26,7 @@ import {
 	createPortCache,
 	type LocalRoute,
 } from "../../../../../src/server/jobs/local-send.ts";
+import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { compareChat } from "./parity.ts";
@@ -47,6 +48,11 @@ export type LocalHooksOptions = {
 	readonly userId?: string;
 	/** Phase 3: sends are registered without their text; chats keep their content on this computer. */
 	readonly contentFree?: boolean;
+	/**
+	 * Local-only chats (YTIMESY_LOCAL_ONLY): a send for a chat the server holds
+	 * nothing of runs as a standalone turn, and the store is the chat's only record.
+	 */
+	readonly localOnly?: boolean;
 	/**
 	 * A local store call failed and the turn went on without it: the operation
 	 * and the error's class name only (the app records it in its diagnostics log).
@@ -170,6 +176,32 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		},
 	};
 
+	// A new local-only chat's placement (its project and folder), named by the
+	// send before the chat's row exists; written with the turn's first receipt.
+	const placements = new Map<
+		string,
+		{ readonly projectId: string; readonly folder: string }
+	>();
+	/** What a local-only turn knows about its chat: the send's placement, else the store's. */
+	const localOnlyFacts = (
+		chatId: string,
+		placement?: { readonly projectId: string; readonly folder: string },
+	): LocalOnlyChatFacts => {
+		if (placement) placements.set(chatId, placement);
+		const held = placements.get(chatId);
+		let meta: ReturnType<ChatStore["chatInfo"]> = null;
+		try {
+			meta = store.chatInfo(chatId);
+		} catch {
+			// A store that cannot answer: what the send named is all there is.
+		}
+		return {
+			folder: held?.folder ?? meta?.meta?.folder ?? null,
+			projectId: held?.projectId ?? meta?.meta?.projectId ?? null,
+			title: meta?.title ?? null,
+		};
+	};
+
 	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
 		const chatId = inner.turn.session_id;
 		const turnId = inner.turn.id;
@@ -228,6 +260,19 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						},
 						...(branches.get(chatId)
 							? { recordedBranch: branches.get(chatId)?.branch }
+							: {}),
+						// A turn that ran here alone: the store is the chat's only record,
+						// and where it belongs is written with its row.
+						...(inner.isStandalone
+							? {
+									localOnly: true,
+									...(placements.get(chatId)
+										? {
+												folder: placements.get(chatId)?.folder as string,
+												projectId: placements.get(chatId)?.projectId as string,
+											}
+										: {}),
+								}
 							: {}),
 					});
 				} else store.checkpoint(input);
@@ -317,6 +362,14 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				caughtUp();
 			// The computer's settled copy (its own stamp) is what the server gets and
 			// keeps: both hold the same completedAt (turn-end.ts is idempotent).
+			// The computer's own count of its local-only turns: nothing is metered on
+			// the server (local turns never were), so this is where one is kept.
+			if (inner.isStandalone)
+				local("turn-count", () =>
+					store.setChatMeta(chatId, {
+						turnCount: (store.chatInfo(chatId)?.meta?.turnCount ?? 0) + 1,
+					}),
+				);
 			return inner.finalize(state, settled, messages);
 		};
 
@@ -426,6 +479,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							},
 						}
 					: {}),
+				...(options.localOnly ? { localOnly: { facts: localOnlyFacts } } : {}),
 				outgoing: store,
 				chatState: (chatId) =>
 					safe(
@@ -450,6 +504,13 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 									: null;
 							},
 							null,
+						),
+					localOnly: (chatId) =>
+						safe(
+							"send-local-only",
+							chatId,
+							() => Boolean(store.chatInfo(chatId)?.meta?.localOnly),
+							false,
 						),
 					imported: (chatId) =>
 						safe(
