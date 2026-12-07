@@ -683,6 +683,20 @@ button:enabled:active {
 	overflow-y: auto;
 	margin-bottom: 4px;
 }
+.sidebar-scroll-off {
+	display: contents;
+}
+.sidebar-scroll {
+	flex: 1 1 0;
+	min-height: 0;
+	overflow-y: auto;
+	margin-bottom: 4px;
+}
+.sidebar-scroll .sidebar-y-sections {
+	max-height: none;
+	overflow: visible;
+	margin-bottom: 0;
+}
 .sidebar-y-section + .sidebar-y-section {
 	margin-top: 6px;
 }

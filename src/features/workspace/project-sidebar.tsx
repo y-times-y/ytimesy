@@ -1211,43 +1211,54 @@ export function ProjectSidebar({
 							</button>
 						</nav>
 					) : null}
-					{projects.length ? (
-						<div className="sidebar-y-sections">
-							{y2Section(yRows, yPending)}
-							{threadsSection()}
-						</div>
-					) : null}
-					{importedEntries?.some((entry) => entry.imported) &&
-					onOpenImported ? (
-						<Suspense fallback={null}>
-							<ImportedSessionsSection
-								entries={importedEntries}
-								renderHeader={(progress) =>
-									sectionHeader(
-										"imported",
-										"Imported",
-										progress ? (
-											<span className="sidebar-status-count">{progress}</span>
-										) : undefined,
-									)
-								}
-								renderRow={({ chat, project, imported }) =>
-									chatRow(chat, {
-										project,
-										thread: true,
-										imported: {
-											from: imported.from,
-											needsFolder: imported.needsFolder,
-											...(imported.history
-												? { history: imported.history }
-												: {}),
-											onOpen: () => onOpenImported(imported.id),
-										},
-									})
-								}
-							/>
-						</Suspense>
-					) : null}
+					{/* With imported sessions the Super agent, Threads and Imported share ONE
+					    scroll area (a long Imported list used to push the others to height 0
+					    and nothing scrolled); otherwise this wrapper adds no box. */}
+					<div
+						className={
+							importedEntries?.some((entry) => entry.imported) && onOpenImported
+								? "sidebar-scroll"
+								: "sidebar-scroll-off"
+						}
+					>
+						{projects.length ? (
+							<div className="sidebar-y-sections">
+								{y2Section(yRows, yPending)}
+								{threadsSection()}
+							</div>
+						) : null}
+						{importedEntries?.some((entry) => entry.imported) &&
+						onOpenImported ? (
+							<Suspense fallback={null}>
+								<ImportedSessionsSection
+									entries={importedEntries}
+									renderHeader={(progress) =>
+										sectionHeader(
+											"imported",
+											"Imported",
+											progress ? (
+												<span className="sidebar-status-count">{progress}</span>
+											) : undefined,
+										)
+									}
+									renderRow={({ chat, project, imported }) =>
+										chatRow(chat, {
+											project,
+											thread: true,
+											imported: {
+												from: imported.from,
+												needsFolder: imported.needsFolder,
+												...(imported.history
+													? { history: imported.history }
+													: {}),
+												onOpen: () => onOpenImported(imported.id),
+											},
+										})
+									}
+								/>
+							</Suspense>
+						) : null}
+					</div>
 					{projects.length || projectsLoading ? null : (
 						<p className="sidebar-empty">No repositories connected.</p>
 					)}
