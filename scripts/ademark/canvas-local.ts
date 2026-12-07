@@ -154,8 +154,18 @@ try {
 		}
 	};
 	const newLocalChat = async () => {
-		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
-		await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
+		for (let attempt = 0; attempt < 3; attempt++) {
+			await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+			if (
+				await waitFor(
+					c,
+					`document.querySelector('[data-kind=where-it-runs]')`,
+					8000,
+				)
+			)
+				break;
+			await shot(c, `${values.tag}-no-new-chat-${attempt}.png`);
+		}
 		await c.eval(
 			`document.querySelector('[data-kind=where-it-runs] button').click()`,
 			false,
