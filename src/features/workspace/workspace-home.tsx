@@ -264,6 +264,7 @@ import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { setPendingSession } from "../local-import/pending-session";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
+import { useSessionSyncNudges } from "../local-import/use-session-sync";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
@@ -1696,9 +1697,7 @@ export function WorkspaceHome({
 		selectedProject
 			? withLocalChats(
 					chats.data ?? [],
-					chats.isError && localEntries
-						? withoutImported(localEntries)
-						: null,
+					chats.isError && localEntries ? withoutImported(localEntries) : null,
 					selectedProject.id,
 				)
 			: (chats.data ?? []),
@@ -2915,6 +2914,8 @@ export function WorkspaceHome({
 
 	// An import started in onboarding or Settings that finishes meanwhile.
 	useImportFinishAlert();
+	// New coding sessions on this computer appear by themselves (the desktop app, after a first import).
+	useSessionSyncNudges();
 	useTurnFinishAlerts(
 		sidebarChats.map((chat) => ({
 			id: chat.id,

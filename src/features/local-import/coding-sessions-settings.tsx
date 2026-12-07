@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
 	agentSessionCounts,
 	countLabel,
@@ -13,11 +13,19 @@ import {
 } from "#/domain/local-first-active";
 import { LOCAL_AGENT_NAMES, LOCAL_AGENTS } from "#/domain/local-import-view";
 import type { SessionImportStatus } from "#/domain/session-import-view";
+import {
+	lastCheckedLine,
+	type SessionSyncStatus,
+	SYNC_LABEL,
+	SYNC_TOOLTIP,
+} from "#/domain/session-sync-view";
+import { SettingsSwitch } from "../workspace/settings-switch";
 import { LazySessionDialog } from "./lazy-session-dialog";
 import { LocalAgentMark } from "./local-agent-mark";
 import { SessionImportCard } from "./session-import-card";
 import { useSessionImport } from "./use-session-import";
 import { useAllowedFolders, useSessionScan } from "./use-session-scan";
+import { useSessionSync } from "./use-session-sync";
 
 const DETAILS = `Read on this computer only. Nothing is sent to ytimesy.\n${sessionPlacesLine()}`;
 
@@ -39,7 +47,14 @@ export function CodingSessionsView({
 	onImport,
 	onCancel,
 	onChoose,
+	sync,
 }: {
+	/** Keeping the sessions up to date by itself: absent where it does not exist (a browser, an older app). */
+	readonly sync?: {
+		readonly status: SessionSyncStatus;
+		readonly now: number;
+		readonly onSet: (enabled: boolean) => void;
+	};
 	readonly scan: SessionScan;
 	readonly status: SessionImportStatus;
 	readonly onImport: () => void;
@@ -86,6 +101,7 @@ export function CodingSessionsView({
 						onCancel={onCancel}
 						onChoose={onChoose}
 					/>
+					{sync ? <SyncRow {...sync} /> : null}
 					<div className="settings-group">
 						{scan.kind === "scanning"
 							? LOCAL_AGENTS.map((agent) => (
@@ -118,6 +134,47 @@ export function CodingSessionsView({
 				</>
 			)}
 		</section>
+	);
+}
+
+/** One switch: "Keep my coding sessions up to date", with when it last looked. */
+function SyncRow({
+	status,
+	now,
+	onSet,
+}: {
+	readonly status: SessionSyncStatus;
+	readonly now: number;
+	readonly onSet: (enabled: boolean) => void;
+}) {
+	const line = lastCheckedLine(status, now);
+	return (
+		<div className="settings-group" data-kind="session-sync">
+			<div className="settings-row">
+				<div className="settings-row-text">
+					<label
+						htmlFor="session-sync-switch"
+						className="settings-row-title"
+						title={SYNC_TOOLTIP}
+					>
+						{SYNC_LABEL}
+					</label>
+					{line ? (
+						<span className="settings-row-meta" data-kind="session-sync-line">
+							{line}
+						</span>
+					) : null}
+				</div>
+				<div className="settings-row-actions">
+					<SettingsSwitch
+						id="session-sync-switch"
+						checked={status.enabled === true}
+						onCheckedChange={onSet}
+						title={SYNC_TOOLTIP}
+					/>
+				</div>
+			</div>
+		</div>
 	);
 }
 
@@ -178,6 +235,13 @@ export function CodingSessionsSettings({
 }) {
 	const { scan, refetch, fetching } = useSessionScan();
 	const bulk = useSessionImport(scan.kind !== "off", scan.kind);
+	const sync = useSessionSync(scan.kind !== "off");
+	// The "last checked" line reads the clock: kept fresh while Settings is open.
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, []);
 	const folders = useAllowedFolders(scan.kind !== "off");
 	const [browsing, setBrowsing] = useState<
 		(typeof LOCAL_AGENTS)[number] | "all" | null
@@ -193,6 +257,9 @@ export function CodingSessionsSettings({
 				onImport={bulk.start}
 				onCancel={bulk.cancel}
 				onChoose={() => setBrowsing("all")}
+				{...(sync.status
+					? { sync: { status: sync.status, now, onSet: sync.set } }
+					: {})}
 			/>
 			{browsing ? (
 				<LazySessionDialog

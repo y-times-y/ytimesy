@@ -78,6 +78,17 @@ export type SessionImporterDeps = {
 	) => Promise<"written" | "exists" | "absent">;
 	/** The original could not be read: the chat says so. */
 	readonly missing: (chatId: string) => Promise<void>;
+	/** Sessions the person removed from this computer's chats: never listed again (automatic or not). */
+	readonly exclude?: (sessionKey: string) => boolean;
+	/**
+	 * A chat that was never continued here, read again from its original that
+	 * grew: its history is replaced in place (the chat id and its place in the
+	 * list stay). `continued`: the person said something here, so the copy
+	 * is theirs and is left as it is.
+	 */
+	readonly refreshHistory?: (
+		input: ImportHistoryWrite & { readonly originalUpdatedAt: number },
+	) => Promise<"written" | "unchanged" | "continued" | "absent">;
 	/** Histories read at once in the background (default 3). */
 	readonly concurrency?: number;
 	/** Lets the app's own work run between two sessions. */
@@ -88,12 +99,28 @@ export type SessionImporterDeps = {
 		readonly save: (running: boolean) => void;
 	};
 	readonly onStatus?: (status: SessionImportStatus) => void;
+	/** A run ended: the sync's own pass or a manual import, and whether it was cancelled. */
+	readonly onRunEnd?: (info: {
+		readonly scoped: boolean;
+		readonly cancelled: boolean;
+	}) => void;
 };
 
 export type SessionImporter = {
 	status(): Promise<SessionImportStatus>;
 	/** Starts a run over the sessions not yet listed or not yet filled; joins one already running. */
 	start(): Promise<SessionImportStatus>;
+	/**
+	 * The automatic sync's pass, through the same one job: lists these new
+	 * sessions as chats, reads the histories still on their way, and reads the
+	 * original again for the chats whose session grew. Waits for a run in
+	 * progress (never two at once); a manual import asked for meanwhile runs
+	 * after it. The list must be fresh (the caller asked for it).
+	 */
+	sync(scope: {
+		readonly add: readonly string[];
+		readonly refresh: readonly string[];
+	}): Promise<SyncRunResult>;
 	/** Stops after the sessions being read; what is listed and filled stays. */
 	cancel(): Promise<SessionImportStatus>;
 	/** At app start: finishes a run that was cut off by a quit. */
@@ -113,11 +140,30 @@ export type SessionImporter = {
 
 type Session = AgentSessionsAnswer["sessions"][number];
 
+export type SyncRunResult = {
+	readonly added: number;
+	readonly refreshed: number;
+	/** Sessions that could not be read (counted, never retried at once). */
+	readonly skipped: number;
+};
+
+type Scope = {
+	readonly add: ReadonlySet<string>;
+	readonly refresh: ReadonlySet<string>;
+};
+type Run = {
+	promise: Promise<void>;
+	cancelled: boolean;
+	/** The automatic sync's pass: a manual import asked for meanwhile runs after it. */
+	scoped: boolean;
+	thenFull: boolean;
+};
+
 export function createSessionImporter(
 	deps: SessionImporterDeps,
 ): SessionImporter {
 	const concurrency = Math.max(1, deps.concurrency ?? 3);
-	let run: { promise: Promise<void>; cancelled: boolean } | null = null;
+	let run: Run | null = null;
 	let interrupted = deps.persist.load();
 	let progress = { done: 0, runTotal: 0, failed: 0 };
 	/** The chats of the current list and where each stands; what the status counts. */
@@ -130,8 +176,10 @@ export function createSessionImporter(
 			string,
 			{ session: Session; state?: ImportChatState }
 		>();
-		for (const session of answer.sessions)
+		for (const session of answer.sessions) {
+			if (deps.exclude?.(session.id)) continue;
 			byChat.set(importedChatId(session.id), { session });
+		}
 		const states = await deps.states([...byChat.keys()]);
 		for (const [chatId, entry] of byChat) {
 			const state = states.get(chatId);
@@ -212,10 +260,40 @@ export function createSessionImporter(
 		return promise;
 	}
 
-	async function work(self: { cancelled: boolean }) {
+	let refreshed = 0;
+	async function refreshOne(chatId: string) {
+		const entry = known.get(chatId);
+		if (!entry || !deps.refreshHistory) return;
+		try {
+			const ref = deps.ref(entry.session.id);
+			if (!ref) throw new Error("gone");
+			const history = await deps.read(ref).catch(async () => {
+				await deps.yieldNow();
+				return deps.read(ref);
+			});
+			const answer = await deps.refreshHistory({
+				chatId,
+				turnId: crypto.randomUUID(),
+				items: history.items,
+				messages: history.messages,
+				title: history.title ?? entry.session.title,
+				originalUpdatedAt: entry.session.updatedAt,
+			});
+			if (answer === "written") refreshed++;
+		} catch {
+			// The chat keeps what it has; the next change tries again.
+			progress = { ...progress, failed: progress.failed + 1 };
+		} finally {
+			emit();
+		}
+	}
+
+	async function work(self: { cancelled: boolean }, scope?: Scope) {
 		const sessions = [...known.entries()];
 		// Step one: list what is not a chat yet, newest first, in batches.
-		const unlisted = sessions.filter(([, entry]) => !entry.state);
+		const unlisted = sessions.filter(
+			([chatId, entry]) => !entry.state && (!scope || scope.add.has(chatId)),
+		);
 		for (let at = 0; at < unlisted.length; at += STUB_BATCH) {
 			if (self.cancelled) return;
 			const batch = unlisted.slice(at, at + STUB_BATCH);
@@ -234,9 +312,12 @@ export function createSessionImporter(
 			emit();
 		}
 		// Step two: the histories, newest first, a few readers at a time.
+		// A pass of the automatic sync leaves the unreadable ones (`missing`) for a manual import.
 		const queue = sessions
-			.filter(
-				([, entry]) => entry.state === "pending" || entry.state === "missing",
+			.filter(([, entry]) =>
+				scope
+					? entry.state === "pending"
+					: entry.state === "pending" || entry.state === "missing",
 			)
 			.map(([chatId]) => chatId);
 		const reader = async () => {
@@ -249,10 +330,28 @@ export function createSessionImporter(
 			}
 		};
 		await Promise.all(Array.from({ length: concurrency }, reader));
+		// Step three (the sync only): chats whose original grew, a few at a time.
+		const grown = scope
+			? sessions
+					.map(([chatId]) => chatId)
+					.filter((chatId) => scope.refresh.has(chatId))
+			: [];
+		const refresher = async () => {
+			for (let chatId = grown.shift(); chatId; chatId = grown.shift()) {
+				if (self.cancelled) return;
+				await refreshOne(chatId);
+				await deps.yieldNow();
+			}
+		};
+		await Promise.all(Array.from({ length: concurrency }, refresher));
 	}
 
 	async function start() {
-		if (run) return view();
+		if (run) {
+			// A manual import asked for during the sync's pass runs right after it.
+			if (run.scoped) run.thenFull = true;
+			return view();
+		}
 		const { byChat } = await load();
 		const toList = [...byChat.values()].filter((entry) => !entry.state).length;
 		const toFill = [...byChat.values()].filter(
@@ -262,13 +361,19 @@ export function createSessionImporter(
 		if (toList + toFill === 0) return view();
 		deps.persist.save(true);
 		interrupted = false;
-		const self = { promise: Promise.resolve(), cancelled: false };
+		const self: Run = {
+			promise: Promise.resolve(),
+			cancelled: false,
+			scoped: false,
+			thenFull: false,
+		};
 		self.promise = work(self)
 			.catch(() => undefined)
 			.finally(() => {
 				// A quit mid-run leaves the marker set; ending here clears it.
 				deps.persist.save(false);
 				run = null;
+				deps.onRunEnd?.({ scoped: false, cancelled: self.cancelled });
 				void load()
 					.then(emit)
 					.catch(() => undefined);
@@ -278,7 +383,45 @@ export function createSessionImporter(
 		return view();
 	}
 
+	async function sync(scope: {
+		readonly add: readonly string[];
+		readonly refresh: readonly string[];
+	}): Promise<SyncRunResult> {
+		while (run) await run.promise;
+		const { byChat } = await load();
+		const inScope: Scope = {
+			add: new Set(scope.add.map(importedChatId)),
+			refresh: new Set(scope.refresh.map(importedChatId)),
+		};
+		const toList = [...byChat.entries()].filter(
+			([chatId, entry]) => !entry.state && inScope.add.has(chatId),
+		).length;
+		progress = { done: 0, runTotal: toList, failed: 0 };
+		refreshed = 0;
+		const self: Run = {
+			promise: Promise.resolve(),
+			cancelled: false,
+			scoped: true,
+			thenFull: false,
+		};
+		self.promise = work(self, inScope)
+			.catch(() => undefined)
+			.finally(() => {
+				run = null;
+				deps.onRunEnd?.({ scoped: true, cancelled: self.cancelled });
+				void load()
+					.then(emit)
+					.catch(() => undefined);
+				if (self.thenFull) void start().catch(() => undefined);
+			});
+		run = self;
+		emit();
+		await self.promise;
+		return { added: toList, refreshed, skipped: progress.failed };
+	}
+
 	return {
+		sync,
 		async status() {
 			if (!run) await load();
 			return view();

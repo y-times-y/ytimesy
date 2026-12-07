@@ -16,6 +16,7 @@ import {
 	dialog,
 	type IpcMainInvokeEvent,
 	ipcMain,
+	powerMonitor,
 	safeStorage,
 	session,
 	shell,
@@ -31,6 +32,7 @@ import {
 	isLocalProvider,
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
+import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
 import {
 	claudeCodeBinary,
 	claudeCodeInstalled,
@@ -68,7 +70,10 @@ import {
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
-import { createSessionImporter } from "./agent-session-import.ts";
+import {
+	createSessionImporter,
+	importedChatId,
+} from "./agent-session-import.ts";
 import {
 	createAgentSessionService,
 	parseAgentSessionsRequest,
@@ -104,6 +109,8 @@ import type {
 	RunnerWorkerMessage,
 } from "./runner-worker.ts";
 import { SealingKeys } from "./sealing-key.ts";
+import { createSessionSync } from "./session-sync.ts";
+import { snapshotTargets } from "./session-sync-files.ts";
 import { recoveryDialogs } from "./store-chats/dialogs.ts";
 import { nativeDialogSurface } from "./store-chats/native.ts";
 import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
@@ -966,13 +973,82 @@ export async function startLocalChats(input: {
 			},
 		},
 		onStatus: sendImportStatus,
+		exclude: (key) => sessionSync.removed(key),
+		refreshHistory: async (history) => {
+			const answer = await chats({ op: "import-refresh", ...history });
+			if (
+				answer === "written" ||
+				answer === "unchanged" ||
+				answer === "continued" ||
+				answer === "absent"
+			)
+				return answer;
+			throw new Error("store off");
+		},
+		// The first manual import to finish turns the automatic sync on.
+		onRunEnd: ({ scoped, cancelled }) => {
+			if (!scoped && !cancelled)
+				void sessionSync.firstImportFinished().catch(() => undefined);
+		},
+	});
+	// Keeps the sessions up to date by itself (session-sync.ts): cheap file
+	// stats, the list only when something changed, the importer's one queue.
+	const syncStateFile = path.join(input.userData, "session-sync.json");
+	const syncTargets = sessionWatchTargets(sessionsHome);
+	const sessionSync = createSessionSync({
+		loadState: () => {
+			try {
+				return fs.readFileSync(syncStateFile, "utf8");
+			} catch {
+				return null;
+			}
+		},
+		saveState: (text) => {
+			const temporary = `${syncStateFile}.tmp`;
+			fs.writeFileSync(temporary, text, { mode: 0o600 });
+			fs.renameSync(temporary, syncStateFile);
+		},
+		snapshot: () => snapshotTargets(syncTargets),
+		listFresh: () => agentSessions.list({ refresh: true }),
+		chatIdOf: importedChatId,
+		syncInfo: async (ids) => {
+			const answer = await chats({ op: "import-sync-info", ids });
+			if (!answer || typeof answer !== "object" || "local" in answer)
+				throw new Error("store off");
+			return new Map(
+				Object.entries(
+					answer as Record<
+						string,
+						{
+							state: "pending" | "missing" | "ready";
+							originalUpdatedAt: number;
+							untouched: boolean;
+						}
+					>,
+				),
+			);
+		},
+		run: (scope) => importer.sync(scope),
+		now: () => Date.now(),
+		conditions: () => ({
+			localActive: chatsGate().active,
+			onBattery: powerMonitor.isOnBatteryPower(),
+			constrained: ["serious", "critical"].includes(
+				powerMonitor.getCurrentThermalState(),
+			),
+		}),
+		onStatus: (status) =>
+			sendToApp(CHANNELS.localAgentSessionsSyncProgress, status),
 	});
 	onStoreActive = () => void importer.resume().catch(() => undefined);
-	const importHandle = (channel: string, run: () => Promise<unknown>) =>
-		handle(channel, () => {
+	const importHandle = (
+		channel: string,
+		run: (event: IpcMainInvokeEvent, value: unknown) => Promise<unknown>,
+	) =>
+		handle(channel, (event, value) => {
 			if (!chatsGate().active)
 				throw new Error("Turn on local storage to import sessions here.");
-			return run();
+			return run(event, value);
 		});
 	importHandle(CHANNELS.localAgentSessionsImportStatus, () =>
 		importer.status(),
@@ -981,6 +1057,21 @@ export async function startLocalChats(input: {
 	importHandle(CHANNELS.localAgentSessionsImportCancel, () =>
 		importer.cancel(),
 	);
+	importHandle(CHANNELS.localAgentSessionsSyncStatus, async () =>
+		sessionSync.status(),
+	);
+	importHandle(CHANNELS.localAgentSessionsSyncSet, (_event, value) =>
+		sessionSync.setEnabled(value === true),
+	);
+	importHandle(CHANNELS.localAgentSessionsSyncNudge, async (_event, value) => {
+		const { trigger, visible } = object(value) as {
+			trigger?: unknown;
+			visible?: unknown;
+		};
+		if (trigger !== "start" && trigger !== "focus" && trigger !== "tick")
+			return { ran: false, why: "bad" };
+		return sessionSync.check(trigger, visible === true);
+	});
 	handle(CHANNELS.localStatus, () => state());
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;

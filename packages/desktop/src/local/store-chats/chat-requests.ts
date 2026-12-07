@@ -91,6 +91,15 @@ export type ChatsRequest =
 			readonly chatId: string;
 	  }
 	| {
+			/** The automatic sync (from the app's own job, never the page): where each chat stands and whether it is untouched. */
+			readonly op: "import-sync-info";
+			readonly ids: readonly string[];
+	  }
+	| ({
+			/** The automatic sync: an untouched chat read again from its grown original. */
+			readonly op: "import-refresh";
+	  } & BulkImportHistory & { readonly originalUpdatedAt: number })
+	| {
 			/** The chat's messages waiting on this computer behind a running turn. */
 			readonly op: "queued";
 			readonly chatId: string;
@@ -305,6 +314,34 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			const chatId = id(raw.chatId, 64);
 			return chatId ? { op: "import-missing", chatId } : null;
 		}
+		case "import-sync-info": {
+			if (!Array.isArray(raw.ids) || raw.ids.length > 1000) return null;
+			const ids = raw.ids.map((value) => id(value, 64));
+			return ids.every((value): value is string => value !== null)
+				? { op: "import-sync-info", ids }
+				: null;
+		}
+		case "import-refresh": {
+			const chatId = id(raw.chatId, 64);
+			const turnId = id(raw.turnId, 64);
+			if (
+				!chatId ||
+				!turnId ||
+				!Array.isArray(raw.items) ||
+				!Array.isArray(raw.messages) ||
+				typeof raw.originalUpdatedAt !== "number"
+			)
+				return null;
+			return {
+				op: "import-refresh",
+				chatId,
+				turnId,
+				items: raw.items as SessionItem[],
+				messages: raw.messages,
+				title: typeof raw.title === "string" ? raw.title : null,
+				originalUpdatedAt: raw.originalUpdatedAt,
+			};
+		}
 		case "blob":
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
 				? { op: "blob", hash: raw.hash }
@@ -384,6 +421,14 @@ export function answerChatsRequest(
 	| boolean
 	| number
 	| Record<string, string>
+	| Record<
+			string,
+			{
+				state: "pending" | "missing" | "ready";
+				originalUpdatedAt: number;
+				untouched: boolean;
+			}
+	  >
 	| readonly string[]
 	| string {
 	if (!store) {
@@ -422,6 +467,12 @@ export function answerChatsRequest(
 			case "import-missing":
 				store.markImportMissing(request.chatId);
 				return true;
+			case "import-sync-info":
+				return store.importSyncInfo(request.ids);
+			case "import-refresh": {
+				const { op: _op, ...input } = request;
+				return store.refreshImport(input);
+			}
 			default:
 				// Not a store read (a send is the runner's, not the store's).
 				return OFF;

@@ -46,6 +46,11 @@ export const CHANNELS = {
 	localAgentSessionsImportCancel: "ytimesy:local-agent-sessions-import-cancel",
 	localAgentSessionsImportProgress:
 		"ytimesy:local-agent-sessions-import-progress",
+	/** Keeping the sessions up to date by itself: status, the person's on/off choice, a nudge to look (app start, focus, the timer) and a status push (app pages only; counts and times, never content). */
+	localAgentSessionsSyncStatus: "ytimesy:local-agent-sessions-sync-status",
+	localAgentSessionsSyncSet: "ytimesy:local-agent-sessions-sync-set",
+	localAgentSessionsSyncNudge: "ytimesy:local-agent-sessions-sync-nudge",
+	localAgentSessionsSyncProgress: "ytimesy:local-agent-sessions-sync-progress",
 	localSetDefaultPushGuard: "ytimesy:local-set-default-push-guard",
 	localPushBranch: "ytimesy:local-push-branch",
 	localAdoptBranch: "ytimesy:local-adopt-branch",

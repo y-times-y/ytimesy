@@ -84,6 +84,34 @@ it("keeps its modules off the network and off credential files", () => {
 	}
 });
 
+it("registers the automatic sync's channels through the same checked, local-storage-gated helper", () => {
+	for (const name of [
+		"localAgentSessionsSyncStatus",
+		"localAgentSessionsSyncSet",
+		"localAgentSessionsSyncNudge",
+	]) {
+		expect(host).toContain(`importHandle(CHANNELS.${name},`);
+		expect(preload).toContain(`CHANNELS.${name}`);
+	}
+	expect(host).toContain("sendToApp(CHANNELS.localAgentSessionsSyncProgress");
+	// The page can ask for a look at start, on focus and on the timer; never anything else.
+	expect(host).toMatch(
+		/trigger !== "start" && trigger !== "focus" && trigger !== "tick"/,
+	);
+});
+
+it("keeps the automatic sync off the network and off the server", () => {
+	for (const file of [
+		"session-sync.ts",
+		"session-sync-core.ts",
+		"session-sync-files.ts",
+	]) {
+		const text = read("local", file);
+		expect(text).not.toMatch(/\bfetch\(|node:https?|node:net|XMLHttpRequest/);
+		expect(text).not.toMatch(/auth\.json|credentials|oauth_creds|keychain/i);
+	}
+});
+
 it("keeps the readers off credential files", () => {
 	const dir = path.join(SOURCE, "..", "..", "..", "src", "local-sessions");
 	for (const file of fs.readdirSync(dir)) {

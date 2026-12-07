@@ -36,6 +36,7 @@ import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
 import type { SessionImportStatus } from "./session-import-view";
 import type { SessionItem } from "./session-item";
+import type { SessionSyncStatus } from "./session-sync-view";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
 
@@ -567,6 +568,19 @@ export interface LocalChatsBridge {
 		onImportProgress?(
 			listener: (status: SessionImportStatus) => void,
 		): () => void;
+		/**
+		 * Keeping the sessions up to date by itself (on after the first import
+		 * finishes, the person's choice after that). The page nudges the app at
+		 * start, on focus and on a timer while it is visible; the app decides
+		 * whether to look. Counts and times only. Absent in older apps.
+		 */
+		syncStatus?(): Promise<SessionSyncStatus>;
+		syncSet?(enabled: boolean): Promise<SessionSyncStatus>;
+		syncNudge?(
+			trigger: "start" | "focus" | "tick",
+			visible: boolean,
+		): Promise<unknown>;
+		onSyncProgress?(listener: (status: SessionSyncStatus) => void): () => void;
 	};
 	/**
 	 * Turns the default-branch push guard on (true, the default) or off

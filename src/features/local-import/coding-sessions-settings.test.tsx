@@ -95,6 +95,43 @@ describe("Settings > Coding sessions", () => {
 		expect(html).toContain("~/.claude/projects");
 		expect(html).toContain("Read on this computer only.");
 	});
+	it("the keep-up-to-date switch has its short label, tooltip and last-checked line, and says nothing like 'imported'", () => {
+		const html = renderToStaticMarkup(
+			<CodingSessionsView
+				scan={{ kind: "ready", answer: answer() }}
+				status={IDLE_IMPORT}
+				onImport={() => {}}
+				onCancel={() => {}}
+				onChoose={() => {}}
+				refreshing={false}
+				onBrowse={() => {}}
+				onRefresh={() => {}}
+				sync={{
+					status: {
+						enabled: true,
+						lastCheckedAt: 1_000_000 - 120_000,
+						lastNew: 3,
+						lastRefreshed: 0,
+						lastSkipped: 0,
+						checking: false,
+					},
+					now: 1_000_000,
+					onSet: () => {},
+				}}
+			/>,
+		);
+		expect(html).toContain("Keep my coding sessions up to date");
+		expect(html).toContain(
+			"Checks for new sessions on this computer and copies them here. Nothing is uploaded.",
+		);
+		expect(html).toContain("Last checked 2 minutes ago, 3 new");
+		expect(html).toContain('aria-checked="true"');
+	});
+	it("the switch is left out where the app has no sync (a browser, an older app)", () => {
+		expect(view({ kind: "ready", answer: answer() })).not.toContain(
+			"Keep my coding sessions",
+		);
+	});
 	it("a list cut at its bound shows 300+ on the agent that filled it", () => {
 		const many = Array.from({ length: 300 }, (_, n) => row("codex", n));
 		const html = view({

@@ -988,6 +988,115 @@ export class ChatStore {
 	}
 
 	/**
+	 * What the automatic sync needs to know of each of these chats: where the
+	 * import stands, when the original was last active as of the last copy, and
+	 * whether the chat is still only the original's copy (nothing was said to it
+	 * here: no turn of its own, no model route, no project the server lists it
+	 * under). A chat that is not an import, or not here, is left out.
+	 */
+	importSyncInfo(ids: readonly string[]): Record<
+		string,
+		{
+			state: "pending" | "missing" | "ready";
+			originalUpdatedAt: number;
+			untouched: boolean;
+		}
+	> {
+		const found: Record<
+			string,
+			{
+				state: "pending" | "missing" | "ready";
+				originalUpdatedAt: number;
+				untouched: boolean;
+			}
+		> = {};
+		const row = this.prepare("select meta from chat where id=?");
+		const own = this.prepare(
+			"select count(*) n from turn where chat_id=? and owner_epoch<>'import'",
+		);
+		for (const id of ids) {
+			const saved = row.get(id) as { meta: Uint8Array | null } | undefined;
+			if (!saved?.meta) continue;
+			const meta = JSON.parse(
+				this.sealer.open(saved.meta, `chat-meta|${id}`),
+			) as ChatMeta;
+			if (!meta.bulkImport) continue;
+			const turns = Number((own.get(id) as { n: number }).n);
+			found[id] = {
+				state: meta.bulkImport.history ?? "ready",
+				originalUpdatedAt: meta.bulkImport.originalUpdatedAt,
+				untouched: turns === 0 && !meta.route && !meta.projectId,
+			};
+		}
+		return found;
+	}
+
+	/**
+	 * A chat that was never continued here, read again from its original that
+	 * grew: the history is written over the old one in place (rows that did not
+	 * change are not rewritten), the chat id, its pin and its place stay.
+	 * `continued`: the person said something here, so the copy is theirs and
+	 * stays as it is. `unchanged`: nothing newer than the last copy. Not durable
+	 * (a refresh lost to a crash is read again, the file is still newer).
+	 */
+	refreshImport(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly title: string | null;
+		readonly originalUpdatedAt: number;
+	}): "written" | "unchanged" | "continued" | "absent" {
+		return this.write("import-refresh", false, () => {
+			const info = this.importSyncInfo([input.chatId])[input.chatId];
+			if (!info) return "absent";
+			if (!info.untouched) return "continued";
+			if (info.state !== "ready") return "unchanged";
+			if (input.originalUpdatedAt <= info.originalUpdatedAt) return "unchanged";
+			this.apply(input.chatId, input.turnId, {
+				fromId: input.items[0]?.id ?? IMPORT_HEADER_ID,
+				items: input.items,
+				messages: input.messages,
+				messagesFrom: 0,
+			});
+			this.prepare("delete from turn where chat_id=?").run(input.chatId);
+			this.prepare(
+				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
+				 values(?,?,?,?,?,?,?)`,
+			).run(
+				input.turnId,
+				input.chatId,
+				"completed",
+				input.items[0]?.id ?? null,
+				"import",
+				this.now(),
+				this.now(),
+			);
+			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
+				input.chatId,
+			);
+			if (input.title)
+				this.prepare("update chat set title=? where id=?").run(
+					this.sealer.seal(
+						sessionTitleFromText(input.title),
+						`chat-title|${input.chatId}`,
+					),
+					input.chatId,
+				);
+			const current = this.metaOf(input.chatId);
+			if (current?.bulkImport)
+				this.mergeMeta(input.chatId, {
+					bulkImport: {
+						...current.bulkImport,
+						originalUpdatedAt: input.originalUpdatedAt,
+					},
+				});
+			this.forgetCaches(input.chatId);
+			return "written";
+		});
+	}
+
+	/**
 	 * The second step: a listed session's history, in place of the one line
 	 * (the chat is whole from its start and idle, so the next message
 	 * continues it like any local chat). `absent` when the chat is not here

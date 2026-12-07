@@ -136,6 +136,27 @@ if (
 					);
 				};
 			},
+			syncStatus: () =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsSyncStatus),
+			syncSet: (enabled) =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsSyncSet, enabled),
+			syncNudge: (trigger, visible) =>
+				ipcRenderer.invoke(CHANNELS.localAgentSessionsSyncNudge, {
+					trigger,
+					visible,
+				}),
+			onSyncProgress: (listener) => {
+				const forward = (_event: unknown, value: unknown) => {
+					if (value && typeof value === "object") listener(value as never);
+				};
+				ipcRenderer.on(CHANNELS.localAgentSessionsSyncProgress, forward);
+				return () => {
+					ipcRenderer.removeListener(
+						CHANNELS.localAgentSessionsSyncProgress,
+						forward,
+					);
+				};
+			},
 		},
 		setDefaultPushGuard: (folder, guard) =>
 			ipcRenderer.invoke(CHANNELS.localSetDefaultPushGuard, { folder, guard }),
