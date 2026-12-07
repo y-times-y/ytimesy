@@ -19,7 +19,11 @@ import {
 	diagnosticSwitchOn,
 	staticTranscriptRows,
 } from "#/features/app/diagnostic-switches";
-import { TIMELINE_END_SCRIPT, useHydrated } from "../app/first-paint";
+import {
+	TIMELINE_END_SCRIPT,
+	useHydrated,
+	useHydrating,
+} from "../app/first-paint";
 import { type RowHeight, RowHeights } from "./transcript-row-heights";
 
 /** One row of a transcript list. */
@@ -56,6 +60,9 @@ const PADDING_START = 4;
 const PADDING_END = 16;
 
 /** Within this distance of the end (px) the reader is back at the end, and the list follows again. */
+/** Frames a freshly opened list's height must hold before it paints, and the most it waits. */
+const SETTLE_STEADY_FRAMES = 3;
+const SETTLE_MAX_FRAMES = 20;
 const AT_END_PX = 4;
 
 /** How near the top (px) the reader is when onNearStart asks for more. */
@@ -127,6 +134,13 @@ function VirtualTranscriptRows({
 	// Hydrating: the server's rows are laid out already. The list starts from
 	// their real heights and scroll position, so taking over moves nothing.
 	const [serverLayout] = useState(() => readServerLayout(id, entries));
+	// A list that opens after hydration (another chat) first lays rows out at
+	// their estimates, then at their measured heights: it stays unpainted
+	// until the end has settled, so the reader sees the transcript once, in place.
+	const hydrating = useHydrating();
+	const [settled, setSettled] = useState(
+		() => hydrating || Boolean(serverLayout) || entries.length === 0,
+	);
 	// Following: the list keeps its end in view as rows are added or grow.
 	// Scrolling up stops it; scrolling back to the end, the jump button or
 	// sending a message starts it again.
@@ -271,6 +285,35 @@ function VirtualTranscriptRows({
 		for (const { entry, height } of serverLayout?.rows ?? [])
 			rowHeights.measured(entry, height, serverLayout?.width ?? 0);
 	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once, when the list mounts.
+	useEffect(() => {
+		if (settled) return;
+		let frame = 0;
+		let waited = 0;
+		let steady = 0;
+		let height = -1;
+		const step = () => {
+			const list = listRef.current;
+			if (list && followEnd && distanceFromEnd(list) > 1)
+				list.scrollTop = list.scrollHeight;
+			// Settled once the height has held for a few frames (rows measured), or at a bound.
+			steady = list && list.scrollHeight === height ? steady + 1 : 0;
+			height = list?.scrollHeight ?? -1;
+			waited += 1;
+			if (steady >= SETTLE_STEADY_FRAMES || waited >= SETTLE_MAX_FRAMES) {
+				setSettled(true);
+				return;
+			}
+			frame = requestAnimationFrame(step);
+		};
+		frame = requestAnimationFrame(step);
+		// A page whose frames are paused (a hidden tab) still shows its transcript.
+		const timer = window.setTimeout(() => setSettled(true), 600);
+		return () => {
+			cancelAnimationFrame(frame);
+			window.clearTimeout(timer);
+		};
+	}, []);
 	// Opened in the browser (another chat): at the end, as the server's paints.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: once, when the list mounts.
 	useLayoutEffect(() => {
@@ -375,6 +418,7 @@ function VirtualTranscriptRows({
 				// (session-composer.css), once the server's rows have painted at
 				// their real heights.
 				data-skip-offscreen={hydrated ? "" : undefined}
+				style={settled ? undefined : { visibility: "hidden" }}
 				onScroll={followEnd ? onScroll : undefined}
 			>
 				{children}

@@ -308,6 +308,7 @@ export function SessionLauncher({
 	selectedProject,
 	onSelectProject,
 	listedTitle,
+	opening = false,
 	projectPickerOpen,
 	onProjectPickerOpenChange,
 	memoryActions,
@@ -461,6 +462,8 @@ export function SessionLauncher({
 	selectedProject?: Project;
 	onSelectProject: (id: string) => void;
 	listedTitle?: string;
+	/** An opened chat whose read has not landed: it holds the chat layout, not the new-chat one. */
+	opening?: boolean;
 	projectPickerOpen?: boolean;
 	onProjectPickerOpenChange?: (open: boolean) => void;
 }) {
@@ -587,12 +590,11 @@ export function SessionLauncher({
 	// Where an open chat runs: read for a chat whose model ran locally, and for
 	// any chat that already has messages once local chats are on, so the
 	// place toggle can move it either way.
-	const placement = useChatPlacement(
-		session.agentSessionId,
+	const placementWanted =
 		ranLocally ||
-			branchless ||
-			(variant !== "side" && !newChat && computersQuery.data?.enabled === true),
-	);
+		branchless ||
+		(variant !== "side" && !newChat && computersQuery.data?.enabled === true);
+	const placement = useChatPlacement(session.agentSessionId, placementWanted);
 	// An imported chat works in its session's folder. Its first message allows
 	// that folder (the app checks it is still there and not too broad); only
 	// a folder that cannot be used brings the short choice below.
@@ -1373,6 +1375,7 @@ export function SessionLauncher({
 	const lastUserText = lastUserMessageText(items);
 	const followUpLayout =
 		side ||
+		opening ||
 		Boolean(setupHold) ||
 		sessionUsesFollowUpLayout({
 			items,
@@ -2256,7 +2259,8 @@ export function SessionLauncher({
 				!ySquaredKind &&
 				session.agentSessionId &&
 				!placement.data &&
-				placement.isLoading &&
+				(placementWanted || opening) &&
+				!placement.isError &&
 				desktopBridge()?.local ? (
 					// Holds the toggle's room while its place is read, so the chat does not jump when it lands.
 					<div className="chat-place chat-place-holding" aria-hidden="true" />
@@ -2330,6 +2334,7 @@ export function SessionLauncher({
 					{/* Above the composer, not in it: the composer is a grid of named areas and an unplaced card lands in one cell. */}
 					{/* Not for a chat that runs on this computer (it needs no GitHub app) or one already working. */}
 					{!side &&
+					!opening &&
 					session.items.length === 0 &&
 					session.turnStatus !== "running" &&
 					!(session.agentSessionId && placement.data?.place === "device") ? (

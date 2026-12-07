@@ -85,6 +85,7 @@ import {
 	workspaceNeedsSinglePane,
 } from "#/domain/inspector-split";
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { listedChatTitle } from "#/domain/listed-chat-title";
 import {
 	localChatHeldWhole,
 	withLocalChats,
@@ -2108,9 +2109,11 @@ export function WorkspaceHome({
 		busyChatIds,
 	});
 	const openTurnStatus = session.turnStatus;
-	const listedTitle = sidebarChats.find(
-		(chat) => chat.id === activeSessionId,
-	)?.title;
+	const listedTitle = listedChatTitle(activeSessionId, {
+		open: sidebarChats,
+		projects: projectChats,
+		local: localChatTitleMap,
+	});
 	const followUpLayout =
 		(loadingChatId !== null && loadingChatId === activeSessionId) ||
 		sessionUsesFollowUpLayout({
@@ -5141,6 +5144,11 @@ export function WorkspaceHome({
 												session={session}
 												busy={composerBusy}
 												listedTitle={composerDraft ? undefined : listedTitle}
+												opening={
+													!composerDraft &&
+													loadingChatId !== null &&
+													loadingChatId === activeSessionId
+												}
 												harnessId={harnessId}
 												onHarnessIdChange={(id) => {
 													if (session.turnStatus === "running") return;
