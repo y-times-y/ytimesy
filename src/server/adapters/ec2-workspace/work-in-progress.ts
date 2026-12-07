@@ -22,6 +22,11 @@ export function ec2WorkInProgressRef(sessionId: string) {
 	return `refs/ytimesy/wip/${sessionId}`;
 }
 
+/** Whether `vm` is the machine made for this chat (`ytimesy-ag-` and the first 16 hex digits of its id): a helper may share its parent's instead. */
+export function ownsEc2Machine(sessionId: string, vm: string) {
+	return vm === `ytimesy-ag-${sessionId.replaceAll("-", "").slice(0, 16)}`;
+}
+
 type Ec2Session = {
 	readonly id: string;
 	readonly userId: string;

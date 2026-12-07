@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	ec2WorkInProgressRef,
+	ownsEc2Machine,
 	recreateLostEc2Workspace,
 	restoreEc2WorkInProgressOnFreestyle,
 	saveEc2WorkInProgress,
@@ -208,5 +209,25 @@ describe("the saved ledger host scaling reads", () => {
 		expect(await saveEc2WorkInProgress(session, { ...d, saved: broken })).toBe(
 			"saved",
 		);
+	});
+});
+
+describe("ownsEc2Machine", () => {
+	it("is true for a chat's own machine, a helper's included, false for its parent's", () => {
+		expect(
+			ownsEc2Machine(
+				"3d6b1373-5d94-4176-800d-b100ec0de8ca",
+				"ytimesy-ag-3d6b13735d944176",
+			),
+		).toBe(true);
+		expect(
+			ownsEc2Machine(
+				"3d6b1373-5d94-4176-800d-b100ec0de8ca",
+				"ytimesy-ag-b670310fd4e147fc",
+			),
+		).toBe(false);
+		expect(
+			ownsEc2Machine("3d6b1373-5d94-4176-800d-b100ec0de8ca", "other"),
+		).toBe(false);
 	});
 });
