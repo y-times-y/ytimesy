@@ -306,9 +306,23 @@ export function ProjectSidebar({
 		readonly string[]
 	>([]);
 	// The Threads list shows every project's threads, or one project's.
-	const [filterProjectId, setFilterProjectId] = useState<string | null>(null);
+	// By name: a folder an imported session came from is filterable too, and
+	// one name (the same folder under several paths) is one entry.
+	const [filterName, setFilterName] = useState<string | null>(null);
 	const filterProject = projects.find(
-		(project) => project.id === filterProjectId,
+		(project) => projectDisplayName(project) === filterName,
+	);
+	const filterNames = useMemo(
+		() =>
+			[
+				...new Set([
+					...projects.map((project) => projectDisplayName(project)),
+					...importedRows
+						.map((row) => projectDisplayName(row.project))
+						.sort((a, b) => a.localeCompare(b)),
+				]),
+			],
+		[projects, importedRows],
 	);
 	// Super agents (the Y² chats) are one row per project with Y on; every
 	// other chat is a thread in the one Threads list, newest activity first
@@ -336,10 +350,12 @@ export function ProjectSidebar({
 	);
 	const threadRows = useMemo(
 		() =>
-			filterProject
-				? listedThreads.filter((row) => row.project.id === filterProject.id)
+			filterName
+				? listedThreads.filter(
+						(row) => projectDisplayName(row.project) === filterName,
+					)
 				: listedThreads,
-		[listedThreads, filterProject],
+		[listedThreads, filterName],
 	);
 	// The Threads search: client-only state (the server renders it closed).
 	// The typed text lives in the field; `query` is what has settled.
@@ -1012,19 +1028,16 @@ export function ProjectSidebar({
 							<Search size={14} strokeWidth={1.5} />
 						</button>
 						<SidebarViewMenu view={view} onChange={chooseView} />
-						{projects.length > 1 ? (
+						{filterNames.length > 1 ? (
 							<MenuSelect
 								className="sidebar-thread-filter"
 								aria-label="Show threads of"
 								align="end"
-								value={filterProject?.id ?? ""}
-								onValueChange={(next) => setFilterProjectId(next || null)}
+								value={filterName ?? ""}
+								onValueChange={(next) => setFilterName(next || null)}
 								options={[
 									{ value: "", label: "All projects" },
-									...projects.map((project) => ({
-										value: project.id,
-										label: projectDisplayName(project),
-									})),
+									...filterNames.map((name) => ({ value: name, label: name })),
 								]}
 							/>
 						) : null}
@@ -1035,7 +1048,7 @@ export function ProjectSidebar({
 								aria-label={`Archive ${name}`}
 								title="Archive project"
 								onClick={() => {
-									setFilterProjectId(null);
+									setFilterName(null);
 									onDeleteProject(filterProject.id);
 								}}
 							>
