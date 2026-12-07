@@ -5,3 +5,12 @@ export const GUEST_NETWORK: { readonly cidr: string; readonly metadata: string }
 export const KERNEL_REQUIRED: Record<string, string>;
 export const ROOTFS_REQUIRED: { readonly files: string[]; readonly directories: string[]; readonly passwd: RegExp[] };
 export const IMAGE: { readonly baseGiB: number; readonly label: string };
+export const ARCHES: readonly ["x86_64", "aarch64"];
+export type Arch = "x86_64" | "aarch64";
+export function normalizeArch(value: unknown): Arch;
+export function detectArch(env?: Record<string, string | undefined>, nodeArch?: string): Arch;
+export function firecrackerFor(arch?: string): { readonly version: string; readonly tarballSha256: string; readonly release: string; readonly kernelBase: string; readonly kernel: string; readonly arch: Arch; readonly tarball: string; readonly releaseDir: string; readonly firecrackerFile: string; readonly jailerFile: string };
+export function artifactsFor(arch?: string): { readonly bucket: string; readonly prefix: string; readonly region: string; readonly manifestKey: string };
+export function bootArgsFor(arch?: string): string;
+export function kernelRequiredFor(arch?: string): Record<string, string>;
+export const ELF_MACHINE: Record<Arch, number>;

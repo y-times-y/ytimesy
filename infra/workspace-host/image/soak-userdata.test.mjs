@@ -12,7 +12,7 @@ const urls = {
 	IMAGE_URL: "https://bucket.s3.amazonaws.com/base.ext4.zst?X-Amz-Signature=cc",
 	RESULT_PUT_URL: "https://bucket.s3.amazonaws.com/soak.tgz?X-Amz-Signature=dd",
 };
-const dry = (env = {}, overrides = urls) => spawnSync("bash", [script], { env: { PATH: process.env.PATH, SOAK_DRY_RUN: "1", HOST_SETUP_MEM_MIB: "65536", ...overrides, ...env }, encoding: "utf8" });
+const dry = (env = {}, overrides = urls) => spawnSync("bash", [script], { env: { PATH: process.env.PATH, YTIMESY_FC_ARCH: "x86_64", SOAK_DRY_RUN: "1", HOST_SETUP_MEM_MIB: "65536", ...overrides, ...env }, encoding: "utf8" });
 const plan = (result) => result.stdout.split("\n");
 const at = (lines, pattern) => lines.findIndex((line) => pattern.test(line));
 
@@ -83,7 +83,7 @@ test("THP is always with defrag deferred, as host-setup.sh sets it", () => {
 
 test("the VM slice is sized exactly like host-setup.sh sizes it (RAM minus the larger of 4 GiB and 8 percent)", () => {
 	const fromSoak = dry({ HOST_SETUP_MEM_MIB: "65536" }).stdout;
-	const fromHostSetup = spawnSync("bash", [hostSetup], { env: { PATH: process.env.PATH, HOST_SETUP_DRY_RUN: "1", WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_MEM_MIB: "65536", HOST_SETUP_VPC_CIDR: "10.0.0.0/16" }, encoding: "utf8" }).stdout;
+	const fromHostSetup = spawnSync("bash", [hostSetup], { env: { PATH: process.env.PATH, YTIMESY_FC_ARCH: "x86_64", HOST_SETUP_DRY_RUN: "1", WORKSPACE_HOST_RUNTIME: "firecracker", HOST_SETUP_MEM_MIB: "65536", HOST_SETUP_VPC_CIDR: "10.0.0.0/16" }, encoding: "utf8" }).stdout;
 	const pick = (text, name) => new RegExp(`${name}=(\\d+)M`).exec(text)?.[1];
 	assert.equal(pick(fromSoak, "MemoryMax"), "60294");
 	assert.equal(pick(fromSoak, "MemoryHigh"), "57279");
@@ -95,7 +95,7 @@ test("the VM slice is sized exactly like host-setup.sh sizes it (RAM minus the l
 });
 
 test("it uses the Firecracker version and checksum the host image pins, not its own", () => {
-	const printed = execFileSync("node", [new URL("./print-env.mjs", import.meta.url).pathname], { encoding: "utf8" });
+	const printed = execFileSync("node", [new URL("./print-env.mjs", import.meta.url).pathname], { encoding: "utf8", env: { PATH: process.env.PATH, YTIMESY_FC_ARCH: "x86_64" } });
 	const version = /FC_VERSION='([^']+)'/.exec(printed)[1];
 	const sha = /FC_SHA256='([^']+)'/.exec(printed)[1];
 	const result = dry();

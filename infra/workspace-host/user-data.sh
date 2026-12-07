@@ -158,7 +158,7 @@ WantedBy=multi-user.target
 UNIT
 printf '/var/log/workspace-host.log {\n daily\n rotate 2\n maxsize 200M\n copytruncate\n}\n' > /etc/logrotate.d/workspace-host
 install_log_shipping() {
-	curl -fsSL -o /tmp/cw.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb && dpkg -i /tmp/cw.deb || return 1
+	curl -fsSL -o /tmp/cw.deb https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/$(dpkg --print-architecture)/latest/amazon-cloudwatch-agent.deb && dpkg -i /tmp/cw.deb || return 1
 	local f='"file_path":"/var/log/' g='"log_group_name":"/ytimesy/workspace-host","log_stream_name":"{instance_id}'
 	echo "{\"logs\":{\"logs_collected\":{\"files\":{\"collect_list\":[{$f""workspace-host.log\",$g\"},{$f""cloud-init-output.log\",$g-boot\"}]}}}}" > /opt/cw.json
 	/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/cw.json

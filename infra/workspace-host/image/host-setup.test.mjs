@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { FIRECRACKER, GUEST_NETWORK, HOST_PATHS } from "./spec.mjs";
 
 const here = (name) => new URL(name, import.meta.url).pathname;
-const setup = (env) => spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: process.env.PATH, ...env }, encoding: "utf8" });
+// The architecture is pinned so these x86_64 expectations hold on any developer machine (an arm Mac included).
+const setup = (env) => spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: process.env.PATH, YTIMESY_FC_ARCH: "x86_64", ...env }, encoding: "utf8" });
 
 test("the shell scripts parse", () => {
 	for (const script of ["host-setup.sh", "build-rootfs.sh", "publish-image.sh"]) execFileSync("bash", ["-n", here(`./${script}`)]);
@@ -49,7 +50,7 @@ test("a Firecracker host, in order: kvm modules and forwarding, pinned binaries,
 test("without /dev/kvm a real (not dry) run stops with the reason, before changing anything", () => {
 	if (process.platform === "linux") return;
 	const bin = mkdtempSync(join(tmpdir(), "setup-bin-"));
-	const result = spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, WORKSPACE_HOST_RUNTIME: "firecracker" }, encoding: "utf8" });
+	const result = spawnSync("bash", [here("./host-setup.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, WORKSPACE_HOST_RUNTIME: "firecracker", YTIMESY_FC_ARCH: "x86_64" }, encoding: "utf8" });
 	assert.equal(result.status, 1);
 	assert.match(result.stdout + result.stderr, /bare-metal/);
 	assert.doesNotMatch(result.stdout + result.stderr, /NestedVirtualization/, "nested virtualization lost VMs under load; the message must not send anyone back to it");

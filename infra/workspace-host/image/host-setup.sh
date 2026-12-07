@@ -16,6 +16,8 @@
 #   /etc/workspace-host/firecracker.env: the agent's WORKSPACE_HOST_FC_* settings, with the guest DNS the VPC's resolver
 #     (the VPC range's base address + 2; 1.1.1.1 if IMDS does not answer),
 #   the host firewall for guests: NAT out, no guest to guest, no guest to the metadata service or the host.
+# The CPU architecture (x86_64 or aarch64 Graviton bare metal) is the machine's own (YTIMESY_FC_ARCH overrides, for tests):
+# the Firecracker release, its checksum, and the guest kernel and image all come in that architecture.
 # HOST_SETUP_DRY_RUN=1 prints the changing commands instead of running them and assumes nothing is installed.
 set -euo pipefail
 
@@ -32,7 +34,11 @@ have() { [ -z "$DRY" ] && command -v "$1" >/dev/null 2>&1; }
 # 1. Hardware virtualization. Only a bare-metal instance (*.metal) has a reliable /dev/kvm: with nested virtualization
 # (CpuOptions NestedVirtualization=enabled on r8i/m8i/c8i) Firecracker VMs vanished under load (kvm_intel invalid VMCS).
 if [ -z "$DRY" ] && [ ! -c /dev/kvm ]; then
-	say "no /dev/kvm: a Firecracker host must be a bare-metal instance (for example m7i.metal-24xl)"
+	if [ "$FC_ARCH" = aarch64 ]; then
+		say "no /dev/kvm: Firecracker on arm64 needs a bare-metal Graviton instance (m7g.metal, c7g.metal, r7g.metal)"
+	else
+		say "no /dev/kvm: a Firecracker host must be a bare-metal instance (for example m7i.metal-24xl)"
+	fi
 	exit 1
 fi
 # Firecracker's vsock is a unix socket on the host (no vhost_vsock module); a tap per guest needs tun.
@@ -51,8 +57,8 @@ if [ -n "$DRY" ] || [ "$("$FC_BIN" --version 2>/dev/null | head -1)" != "Firecra
 	if [ -z "$DRY" ]; then
 		echo "$FC_SHA256  $WORK/fc.tgz" | sha256sum -c - >/dev/null || { say "firecracker download does not match its pinned sha256"; exit 1; }
 		tar -xzf "$WORK/fc.tgz" -C "$WORK"
-		install -m 0755 "$WORK/release-$FC_VERSION-x86_64/firecracker-$FC_VERSION-x86_64" "$FC_BIN"
-		install -m 0755 "$WORK/release-$FC_VERSION-x86_64/jailer-$FC_VERSION-x86_64" "$JAILER_BIN"
+		install -m 0755 "$WORK/$FC_RELEASE_DIR/$FC_BIN_FILE" "$FC_BIN"
+		install -m 0755 "$WORK/$FC_RELEASE_DIR/$JAILER_BIN_FILE" "$JAILER_BIN"
 	else
 		echo "+ verify sha256 $FC_SHA256, install $FC_BIN and $JAILER_BIN"
 	fi
@@ -161,7 +167,7 @@ run systemctl daemon-reload
 run systemctl start ytimesy-vms.slice
 
 # 5. The guest kernel and base image (skipped when this host already has the manifest's version).
-run node "$HERE/fetch-artifacts.mjs"
+run env YTIMESY_FC_ARCH="$FC_ARCH" node "$HERE/fetch-artifacts.mjs"
 
 # 6. Firewall for guests (each rule added once).
 rule() { # table-less chains: rule CHAIN POSITION args...; nat rules use `rule_nat`.
