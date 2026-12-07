@@ -107,7 +107,7 @@ function discoverInDatabase(
 	}
 }
 
-function legacyStorageDirectory(home: string): string {
+export function legacyStorageDirectory(home: string): string {
 	return path.join(opencodeDataDirectory(home), "storage");
 }
 

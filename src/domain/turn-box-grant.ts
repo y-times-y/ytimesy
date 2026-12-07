@@ -19,11 +19,15 @@ import { z } from "zod";
  */
 const GRANT_PREFIX = "ytbg1";
 const IDENTITY_PREFIX = "ytbi1";
+/** A user's own computer running that user's local chats (docs/local-execution.md). */
+const DEVICE_PREFIX = "ytdi1";
 const MAX_LENGTH = 1024;
 export const TURN_BOX_GRANT_TTL_MS = 10 * 60 * 1000;
 /** A grant with less than this left is replaced in the heartbeat response. */
 export const TURN_BOX_GRANT_REFRESH_MS = 5 * 60 * 1000;
 export const TURN_BOX_IDENTITY_TTL_MS = 24 * 60 * 60 * 1000;
+/** A device identity lasts this long; the app renews it while it runs. */
+export const DEVICE_IDENTITY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const TURN_BOX_IDENTITY_REFRESH_MS = 60 * 60 * 1000;
 
 const nonce = z.string().regex(/^[a-f0-9]{16}$/);
@@ -42,6 +46,14 @@ const grantPayload = z
 const identityPayload = z
 	.object({ b: boxId, e: z.number().int().positive(), n: nonce })
 	.strict();
+const deviceIdentityPayload = z
+	.object({
+		u: z.string().min(1).max(128),
+		d: z.uuid(),
+		e: z.number().int().positive(),
+		n: nonce,
+	})
+	.strict();
 
 export type TurnBoxGrant = {
 	readonly userId: string;
@@ -57,6 +69,22 @@ export type TurnBoxIdentity = {
 	readonly expiresAt: number;
 	readonly nonce: string;
 };
+/**
+ * `ytdi1.<b64url {u,d,e,n}>.<b64url sig>`: one user's device. It may claim
+ * only that user's turns routed to that device, and is revocable
+ * (local_device.revoked_at).
+ */
+export type DeviceIdentity = {
+	readonly userId: string;
+	readonly deviceId: string;
+	readonly expiresAt: number;
+	readonly nonce: string;
+};
+
+/** The box id a device's turn grants carry (grants name a runner; this one is a device). */
+export function deviceRunnerId(deviceId: string) {
+	return `device.${deviceId}`;
+}
 
 const encoder = new TextEncoder();
 
@@ -277,6 +305,44 @@ export async function verifyTurnBoxIdentity(
 	};
 }
 
+export async function issueDeviceIdentity(
+	privateKeyBase64: string,
+	input: {
+		readonly userId: string;
+		readonly deviceId: string;
+		readonly expiresAt?: number;
+	},
+	now = Date.now(),
+) {
+	return sign(
+		privateKeyBase64,
+		DEVICE_PREFIX,
+		deviceIdentityPayload.parse({
+			u: input.userId,
+			d: input.deviceId,
+			e: input.expiresAt ?? now + DEVICE_IDENTITY_TTL_MS,
+			n: randomNonce(),
+		}),
+	);
+}
+
+export async function verifyDeviceIdentity(
+	publicKeyBase64: string,
+	value: string | null | undefined,
+	now = Date.now(),
+): Promise<DeviceIdentity | null> {
+	const parsed = deviceIdentityPayload.safeParse(
+		await open(publicKeyBase64, DEVICE_PREFIX, value),
+	);
+	if (!parsed.success || parsed.data.e <= now) return null;
+	return {
+		userId: parsed.data.u,
+		deviceId: parsed.data.d,
+		expiresAt: parsed.data.e,
+		nonce: parsed.data.n,
+	};
+}
+
 /**
  * Remembers single-use nonces (claim and grant replacement) until they
  * expire, so a captured request cannot be played again within one isolate.
@@ -306,4 +372,92 @@ export function presentedTurnBoxToken(headers: Headers) {
 	return (
 		/^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1] ?? null
 	);
+}
+
+/**
+ * A live read of a chat on a computer (docs/design/local-first-chats.md 3.5):
+ * `ytrq1.<b64url {u,c,d,o,e,n,a,v,l}>.<b64url sig>`, signed by the edge for
+ * ONE request: the user, the chat, the computer, the operation, a 60 s expiry,
+ * a single-use nonce and a digest of the arguments. The computer checks it
+ * again (signature, expiry, nonce, that it is its own device and the paired
+ * account, that the chat is in its store), so a hub that relays it cannot
+ * widen what the edge allowed. `v` names the viewing session (an opaque id
+ * the computer's first-read approval is keyed by) and `l` a short label for
+ * the dialog and the read log.
+ */
+const READ_PREFIX = "ytrq1";
+export const READ_REQUEST_TTL_MS = 60_000;
+const readPayload = z
+	.object({
+		u: z.string().min(1).max(128),
+		c: z.string().min(1).max(64),
+		d: z.uuid(),
+		o: z.string().regex(/^[a-z]{3,16}$/),
+		e: z.number().int().positive(),
+		n: nonce,
+		a: z.string().regex(/^[a-f0-9]{64}$/),
+		v: z.string().regex(/^[A-Za-z0-9_-]{8,48}$/),
+		l: z.string().max(64),
+	})
+	.strict();
+
+export type ReadRequest = {
+	readonly userId: string;
+	readonly chatId: string;
+	readonly deviceId: string;
+	readonly op: string;
+	readonly expiresAt: number;
+	readonly nonce: string;
+	/** SHA-256 hex of the canonical JSON of the arguments the request carries. */
+	readonly argsDigest: string;
+	readonly viewerId: string;
+	readonly viewerLabel: string;
+};
+
+export async function issueReadRequest(
+	privateKeyBase64: string,
+	input: Omit<ReadRequest, "expiresAt" | "nonce"> & {
+		readonly expiresAt?: number;
+	},
+	now = Date.now(),
+) {
+	return sign(
+		privateKeyBase64,
+		READ_PREFIX,
+		readPayload.parse({
+			u: input.userId,
+			c: input.chatId,
+			d: input.deviceId,
+			o: input.op,
+			e: input.expiresAt ?? now + READ_REQUEST_TTL_MS,
+			n: randomNonce(),
+			a: input.argsDigest,
+			v: input.viewerId,
+			l: input.viewerLabel,
+		}),
+	);
+}
+
+/** The request a value carries, or null when malformed, forged or expired. */
+export async function verifyReadRequest(
+	publicKeyBase64: string,
+	value: string | null | undefined,
+	now = Date.now(),
+): Promise<ReadRequest | null> {
+	const parsed = readPayload.safeParse(
+		await open(publicKeyBase64, READ_PREFIX, value),
+	);
+	if (!parsed.success || parsed.data.e <= now) return null;
+	const { u, c, d, o, e, n, a, v, l } = parsed.data;
+	return {
+		userId: u,
+		chatId: c,
+		deviceId: d,
+		op: o,
+		expiresAt: e,
+		nonce: n,
+		argsDigest: a,
+		viewerId: v,
+		viewerLabel: l,
+	};
 }

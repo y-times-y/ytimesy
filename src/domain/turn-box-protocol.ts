@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
+import { deviceCapabilitiesSchema } from "./local-capabilities";
 import type { TurnFailoverColumn } from "./model-failover";
 import type { SessionItem } from "./session-item";
 
@@ -32,7 +33,90 @@ export const TURN_BOX_PATHS = {
 	link: `${TURN_BOX_API_PREFIX}/link`,
 	/** `${model}/<provider path>`: the model proxy (API-key connections only). */
 	model: `${TURN_BOX_API_PREFIX}/model`,
+	/**
+	 * A user's own computer (docs/local-execution.md), with its device
+	 * identity: claims only that user's turns routed to that device. The
+	 * claimed turn's grant then works with every path above.
+	 */
+	deviceClaim: `${TURN_BOX_API_PREFIX}/device/claim`,
+	deviceRegister: `${TURN_BOX_API_PREFIX}/device/register`,
+	/**
+	 * A computer's own send (local-first phase 2): the app already started the
+	 * turn on the computer with an id it chose; this registers the same send
+	 * (stores the message, creates the turn with THAT id under the computer's
+	 * lease, checks the usual gates) and answers with the per-turn grant.
+	 */
+	deviceStart: `${TURN_BOX_API_PREFIX}/device/start`,
+	/**
+	 * Whether the device's user is on the local-first rollout (YTIMESY_LOCAL_FIRST),
+	 * answered to the device identity alone: the app asks here instead of
+	 * reading an environment variable, so an installed app follows the server.
+	 */
+	deviceLocalFirst: `${TURN_BOX_API_PREFIX}/device/local-first`,
 } as const;
+
+export const deviceStartRequest = z
+	.object({
+		chatId: z.uuid(),
+		/** Chosen by the computer; the turn row is created with it (exactly once by this id). */
+		turnId: z.uuid(),
+		/** The turn's lease, chosen with the id so the turn's identity is whole before the server answers. */
+		leaseId: z.uuid(),
+		/** When the computer started the turn (ms): the stored message keeps this start time, so both copies agree. */
+		startedAt: z.number().int().positive(),
+		/** The message's id (the send's idempotency key and its transcript item's id). */
+		messageId: z.uuid(),
+		/** Absent on a content-free registration (`contentFree`): the message stays on the computer. */
+		text: z.string().min(1).max(200_000).optional(),
+		/** The local route id (`local:<provider>:<model>`). */
+		modelId: z.string().min(1).max(600),
+		variant: z.string().max(64).optional(),
+		/**
+		 * Local-first phase 3: the chat's content lives only on the computer. The
+		 * server stores the turn's state and nothing else (no text, no items, no
+		 * messages), and answers `contentHome: "device"` so the computer sends no
+		 * checkpoint, progress or content afterwards.
+		 */
+		contentFree: z.literal(true).optional(),
+		/** A new chat the computer opens with its first message: the server makes a metadata row for it (content-free only). */
+		newChat: z
+			.object({
+				projectId: z.uuid(),
+				/** An opaque folder id (`folder:<hex>`), never a path or a name. */
+				folderId: z.string().regex(/^folder:[0-9a-f]{24}$/),
+			})
+			.optional(),
+	})
+	.refine((request) => request.contentFree === true || Boolean(request.text), {
+		message: "A registration carries the message or says it is content-free.",
+	});
+export type DeviceStartRequest = z.infer<typeof deviceStartRequest>;
+
+/** Why the server did not start the turn: the computer cancels its own and shows the message. */
+export const DEVICE_START_REFUSALS = [
+	"not-found",
+	"not-here",
+	"queued",
+	"duplicate",
+	"refused",
+	/** A content-free registration for a chat whose content is stored in the account (it keeps the old send). */
+	"account-chat",
+] as const;
+export type DeviceStartRefusal = (typeof DEVICE_START_REFUSALS)[number];
+
+export const deviceRegisterRequest = z.object({
+	name: z.string().min(1).max(120).optional(),
+	platform: z.string().max(32).optional(),
+	version: z.string().max(64).optional(),
+	running: z.number().int().min(0).max(64).default(0),
+	/** What this computer offers (local-capabilities.ts): ids and folder paths, never a key. */
+	capabilities: deviceCapabilitiesSchema.optional(),
+	/** The computer's sealing public key (base64url, 32 bytes): where the transit queue seals to. */
+	publicKey: z
+		.string()
+		.regex(/^[A-Za-z0-9_-]{43}$/)
+		.optional(),
+});
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
 export const TURN_BOX_MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -70,6 +154,35 @@ export const TURN_BOX_RENEW_EVERY_MS = 5_000;
 const records = z.array(z.record(z.string(), z.unknown())).max(100_000);
 const messages = records as unknown as z.ZodType<ModelMessage[]>;
 const items = records as unknown as z.ZodType<SessionItem[]>;
+
+/**
+ * What a turn's commit answers: the notice, whether a push is pending and,
+ * from a computer, the files the commit changed (bounded like the computer's
+ * own report: 500 files, 60 KB of diff each).
+ */
+export const commitTurnResult = z
+	.object({
+		notice: z.string().max(4096).optional(),
+		publish: z.boolean(),
+		changes: z
+			.array(
+				z.strictObject({
+					path: z.string().min(1).max(4096),
+					change: z.enum(["add", "delete", "update"]),
+					additions: z.number().int().min(0),
+					deletions: z.number().int().min(0),
+					preview: z
+						.string()
+						.max(60 * 1024)
+						.nullable(),
+				}),
+			)
+			.max(500)
+			.optional(),
+	})
+	.nullable();
+
+export type CommitTurnResult = z.infer<typeof commitTurnResult>;
 
 export const turnIdentity = z.object({
 	id: z.uuid(),
@@ -187,6 +300,17 @@ export const finalizeRequest = z.object({
 	 * GitHub and Freestyle credentials.
 	 */
 	publish: z.boolean().optional(),
+	/**
+	 * A computer's helper turn: its report for its lead, made on the computer
+	 * before the turn settled. The edge files it (and wakes the lead) once
+	 * the turn is settled in this state.
+	 */
+	report: z
+		.object({
+			summary: z.string().min(1).max(200_000),
+			eventType: z.enum(["completed", "failed"]),
+		})
+		.optional(),
 });
 export const finalizeResponse = z.object({
 	state: z.enum(["completed", "failed", "cancelled"]).nullable(),
@@ -326,6 +450,7 @@ export const SUBAGENT_PORT_DEPS = [
 	"mergeFork",
 	"start",
 	"routes",
+	"modelChoices",
 	"markFailed",
 	"releaseStart",
 	"takeReport",
@@ -359,6 +484,9 @@ export const Y_SQUARED_PORT_DEPS = [
 	"crewSchedule",
 	"models",
 	"setModel",
+	"place",
+	"deviceChats",
+	"isYSquared",
 	"threadExtras",
 	"logDecisions",
 ] as const;
@@ -381,6 +509,56 @@ export const boxPortArgs = {
 	sessionAncestors: z.object({}),
 	importedSessions: z.object({ projectId: portText }),
 	projectYMode: z.object({ projectId: portText }),
+	/**
+	 * A local chat's project secret values, for the computer running its turn
+	 * (docs/local-execution.md): kept in its memory, passed to its commands.
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceProjectSecrets: z.object({}),
+	/**
+	 * A push to the default branch the local guard refused
+	 * (local-git-guard.ts): recorded as the git proxy records one in the
+	 * cloud, for request_push_approval's card. Answers the recorded row.
+	 */
+	deviceRefusedPush: z.object({
+		owner: portText,
+		name: portText,
+		branch: portText,
+		oldId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+		newId: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+	}),
+	/** request_push_approval posted its card in this chat. */
+	deviceMarkPushRequested: z.object({ requestId: z.uuid() }),
+	/**
+	 * save_project_secret in a local chat: a value the agent found on the
+	 * user's computer, saved to the turn's own project (or the account).
+	 * Refused to anything but a device holding the turn.
+	 */
+	deviceSaveSecret: z.object({
+		scope: z.enum(["project", "account"]),
+		name: portText,
+		kind: portText,
+		value: z.string().min(1).max(65_536),
+	}),
+	/**
+	 * move_to_cloud (docs/design/local-first-chats.md, phase 5), from the
+	 * computer running the chat, for this chat only: the item ids the server
+	 * holds, the items it lacks (written from a position, never past the
+	 * range), and the move itself (project, branch, the chat's new place).
+	 */
+	deviceMoveState: z.object({}),
+	deviceMoveHistory: z.object({
+		from: z.number().int().min(0),
+		items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
+	}),
+	/** A move that failed after history was written: the chat goes back to its computer, content-free. */
+	deviceMoveAbort: z.object({}),
+	deviceMoveCommit: z.object({
+		branch: portText,
+		/** A repository the move created (owner/name): its project is made and linked. */
+		repository: portText.optional(),
+	}),
+	/** The highest revision of a canvas title in the turn's own chat. */
 	/** The connection WITHOUT its sealed credential. */
 	modelConnection: z.object({ id: portKey }),
 	/**
@@ -396,6 +574,28 @@ export const boxPortArgs = {
 	}),
 	/** Whether the account has a Codex sign-in the turn can use. */
 	codexAuth: z.object({}),
+	/**
+	 * Where a device's turn works (docs/local-execution.md): its chat's folder
+	 * on that device. Answered for device turns only.
+	 */
+	devicePlacement: z.object({}),
+	/**
+	 * The signed-in user's connected GitHub identity, name and email only (never
+	 * a token), for the author of the commits a computer makes in its chat's
+	 * worktree. Null when GitHub did not identify them. Device turns only.
+	 */
+	deviceCommitAuthor: z.object({}),
+	/**
+	 * The computer made the worktree of a chat that came from the cloud
+	 * (adoptCloudBranch): the edge stops telling it to fetch the branch.
+	 */
+	deviceAdopted: z.object({}),
+	/**
+	 * The models of the computer this device turn runs on, for a lead that
+	 * chooses a helper's model: the capabilities that computer reported
+	 * (never a cloud model). Answered for device turns only.
+	 */
+	deviceModels: z.object({}),
 	/**
 	 * Several subscription accounts of one provider (subscription-accounts.ts):
 	 * the edge puts the chat's pinned or Auto's account in use before a turn
@@ -664,8 +864,40 @@ export const portResponse = z.object({
 
 /** A port call reached outside the grant's own turn, chat or project (answered 403). */
 export class TurnBoxPortForbidden extends Error {
-	constructor(readonly op: string) {
-		super(`${op} is outside this turn's scope.`);
+	/**
+	 * `op` is the port (or the check that threw, on the edge); `check` is the
+	 * edge's own check when the box learns of the refusal over the wire, so
+	 * the message says why, not only which port.
+	 */
+	constructor(
+		readonly op: string,
+		readonly check?: string,
+	) {
+		const code = check ?? op;
+		const why = TURN_BOX_REFUSAL_REASONS[code];
+		super(
+			`${op} is outside this turn's scope${code !== op ? ` (${code})` : ""}${
+				why ? `: ${why}` : ""
+			}.`,
+		);
 		this.name = "TurnBoxPortForbidden";
 	}
 }
+
+/** What a refusing check means, in a clause (the model reads it, so it can act). */
+const TURN_BOX_REFUSAL_REASONS: Readonly<Record<string, string>> = {
+	"y2:session": "this chat is not a Y² that belongs to a project",
+	"y2:not-y2": "this chat is not one of the project's Y²s",
+	"y2:send:cloud-model":
+		"a thread from a computer's Y² runs on one of that computer's own models, not a cloud model",
+	"y2:send:folder":
+		"this computer's Y² has no folder to start threads in; open a folder for it in the app",
+	"y2:send:machines": "this edge has no cloud machines to send from",
+	"y2:stop:machines": "this edge has no cloud machines to stop from",
+	"y2:send:attachments": "an attachment was not in the expected shape",
+	"y2:send:model": "no model was named for the thread",
+	"y2:send:key": "the send had no idempotency key",
+	"y2:send:text": "the message was empty or too long",
+	"y2:send:computer":
+		"the thread is not on this Y²'s own computer, on a local model",
+};

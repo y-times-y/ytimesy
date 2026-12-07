@@ -46,8 +46,19 @@ export interface Project {
 	 * never waits for the project's chat list to say so.
 	 */
 	readonly yEnabled?: boolean;
-	/** A Y project's Super agent chat, when it has one: the open chat is the Super agent's when its id is this, before any chat list says so. */
+	/** A Y project's cloud Super agent chat, when it has one. */
 	readonly ySquaredId?: string | null;
+	/**
+	 * Every Super agent chat of a Y project (the cloud one and its computers'):
+	 * the open chat is a Super agent when its id is one of these, before any
+	 * chat list says so.
+	 */
+	readonly ySquaredIds?: readonly string[] | null;
+	/**
+	 * A folder on the user's computer (desktop app), not a GitHub repository:
+	 * its opaque handle (never the path). Absent on a repository project.
+	 */
+	readonly localFolderId?: string | null;
 	id: string;
 	name?: string;
 	repositories?: ProjectRepository[];
@@ -58,6 +69,7 @@ export interface Project {
 }
 
 export function repositoriesForProject(project: Project): ProjectRepository[] {
+	if (project.localFolderId) return [];
 	return project.repositories?.length
 		? project.repositories
 		: [

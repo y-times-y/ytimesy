@@ -11,14 +11,28 @@ import type { PushRequestRecord } from "../adapters/git-push-requests";
 import {
 	BRANCH_MOVED,
 	cancelPushApproval,
+	claimLocalPush,
 	MAIN_MOVED,
 	PUSH_APPROVAL_UNAVAILABLE,
 	type PushApprovalDependencies,
 	pushApprovalCardStatus,
 	pushApprovedChange,
 	pushFreshnessCommand,
+	settleLocalPush,
 	withPushResultNotices,
 } from "./push-approval";
+
+const placed = vi.hoisted(() => ({
+	value: null as null | {
+		place: "device" | "cloud";
+		deviceId?: string;
+		folder?: string;
+	},
+}));
+vi.mock("../adapters/local-devices", () => ({
+	DEVICE_ONLINE_MS: 60_000,
+	chatPlacement: async () => placed.value,
+}));
 
 vi.mock("../adapters/database", () => ({
 	database: () => {
@@ -392,5 +406,99 @@ describe("pushFreshnessCommand on a real checkout", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("a local chat's push card (the desktop app pushes)", () => {
+	const laptop = "44444444-4444-4444-8444-444444444444";
+	const local = { ...input, deviceId: laptop };
+
+	it("claims the push once, for the computer the chat runs on only", async () => {
+		placed.value = {
+			place: "device",
+			deviceId: laptop,
+			folder: "/Users/ada/app",
+		};
+		const { deps, state } = harness();
+		await expect(
+			claimLocalPush(
+				{ ...local, deviceId: "66666666-6666-4666-8666-666666666666" },
+				deps,
+			),
+		).rejects.toThrow("Push it from the computer this chat runs on.");
+		expect(await claimLocalPush(local, deps)).toEqual({
+			push: {
+				folder: "/Users/ada/app",
+				owner: "acme",
+				name: "app",
+				branch: "main",
+				oldId: base,
+				newId: commit,
+			},
+		});
+		expect(state.approvedAt).not.toBeNull();
+		// A second click (another tab) does not push it again.
+		expect(await claimLocalPush(local, deps)).toEqual({
+			state: { answer: "pending" },
+		});
+		// Nothing was pushed by the server, and no VM was asked.
+		expect(deps.push).not.toHaveBeenCalled();
+		expect(deps.workspace).not.toHaveBeenCalled();
+	});
+
+	it("records what the app's push did, with the chat's notice", async () => {
+		placed.value = {
+			place: "device",
+			deviceId: laptop,
+			folder: "/Users/ada/app",
+		};
+		const { deps, state, items } = harness();
+		// Only a claimed card can be settled this way.
+		await expect(
+			settleLocalPush({ ...input, answer: "pushed", detail: "" }, deps),
+		).rejects.toThrow(PUSH_APPROVAL_UNAVAILABLE);
+		await claimLocalPush(local, deps);
+		expect(
+			await settleLocalPush({ ...input, answer: "pushed", detail: "" }, deps),
+		).toEqual({ answer: "pushed", detail: commit.slice(0, 7) });
+		expect(state.answer).toBe("pushed");
+		expect(JSON.stringify(items())).toContain(commit.slice(0, 7));
+	});
+
+	it("stays pending for a repository that is not one of the project's, and asks nothing of GitHub", async () => {
+		// The folder's repository is the user's own: the app pushes it with
+		// their git, so it need not be linked to the cloud project.
+		const { deps } = harness({ remote: "f".repeat(40) });
+		deps.installation = vi.fn(async () => null);
+		deps.placement = async () => ({ place: "device" });
+		expect(await pushApprovalCardStatus(input, deps)).toEqual({
+			answer: "pending",
+		});
+		expect(deps.installation).not.toHaveBeenCalled();
+		expect(deps.remoteBranchSha).not.toHaveBeenCalled();
+		// Still expires, and a newer refused push still outdates it.
+		const old = harness({ newer: true });
+		old.deps.placement = async () => ({ place: "device" });
+		expect((await pushApprovalCardStatus(input, old.deps)).answer).toBe(
+			"outdated",
+		);
+	});
+
+	it("is never pushed from the cloud", async () => {
+		const { deps, state } = harness();
+		deps.placement = async () => ({ place: "device" });
+		await expect(pushApprovedChange(input, deps)).rejects.toThrow(
+			"Push it from the desktop app on the computer this chat runs on.",
+		);
+		expect(state.approvedAt).toBeFalsy();
+		expect(deps.push).not.toHaveBeenCalled();
+	});
+
+	it("is never a local push in a cloud chat", async () => {
+		placed.value = { place: "cloud" };
+		const { deps } = harness();
+		await expect(claimLocalPush(local, deps)).rejects.toThrow(
+			PUSH_APPROVAL_UNAVAILABLE,
+		);
 	});
 });

@@ -19,6 +19,8 @@ export type WorkspaceExplorerListing = {
 export type WorkspaceSourceFile = {
 	readonly path: string;
 	readonly text: string;
+	/** A file on this computer: the hash of the bytes read, for a save to detect a change. */
+	readonly version?: string;
 };
 
 export type WorkspaceSourceWrite =

@@ -163,3 +163,29 @@ export function memoryMatchScores<T extends Pick<MemoryLine, "path" | "text">>(
 ) {
 	return hybridScores(lines, similarity, lexicalScores(lines, query));
 }
+
+/**
+ * Weights for ranking with no embedding: the lexical part carries the whole
+ * 0-1 score, and a topic file's strong hit (BM25 about 2.7, a line sharing
+ * two or three rare words with the request) lifts its neighbours as in the
+ * hybrid. Measurement only: the read hook does not use it.
+ */
+export const KEYWORD_WEIGHTS: HybridWeights = {
+	lexical: 1,
+	half: 4,
+	file: 0.25,
+	strong: 0.4,
+};
+
+/**
+ * The hybrid ranking with embedding similarity at zero: BM25 over each
+ * line's text and topic name, then the topic-file boost. Pure, and needs no
+ * model, so the same ranking can run in the cloud and on a local machine.
+ */
+export function keywordScores<T extends Pick<MemoryLine, "path" | "text">>(
+	lines: readonly T[],
+	query: string,
+	weights: HybridWeights = KEYWORD_WEIGHTS,
+): Map<T, number> {
+	return hybridScores(lines, new Map(), lexicalScores(lines, query), weights);
+}

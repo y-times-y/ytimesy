@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSessionMachineSlug } from "#/domain/agent-session";
@@ -110,7 +111,17 @@ beforeEach(async () => {
 	db = new PGlite();
 	await db.exec(`create table agent_session(id uuid primary key,user_id text,project_id uuid,workspace_id uuid,harness text,title text,listed_model_id text,status text,turn_status text,task_access text,selected_branch text,working_branch text,base_branch text,task_branch text,agent_role text,parent_session_id uuid,provider_ref text,task_placement text,items jsonb default '[]',task_summary text,task_review_state text,updated_at timestamptz default now());
  create table agent_task_command_receipt(parent_session_id uuid references agent_session(id),request_id text,status text,response jsonb,created_at timestamptz default now(),completed_at timestamptz,updated_at timestamptz default now(),primary key(parent_session_id,request_id));
- create table api_turn(session_id uuid,user_id text,messages jsonb,model_id text,connection_revision text,created_at timestamptz default now());`);
+ create table api_turn(session_id uuid,user_id text,messages jsonb,model_id text,connection_revision text,executor text not null default 'node',created_at timestamptz default now());
+ create table auth_user(id text primary key);
+ insert into auth_user values ('alice');
+ create role anon; create role authenticated;`);
+	// Where a chat runs (execution_place, device_id), as the fork reads it.
+	await db.exec(
+		readFileSync(
+			"supabase/migrations/20261121200000_local_devices.sql",
+			"utf8",
+		),
+	);
 	await db.query(
 		"insert into agent_session(id,user_id,project_id,harness,title,turn_status,items)values($1,'alice',$2,'api','Original','idle','[]')",
 		[session, project],

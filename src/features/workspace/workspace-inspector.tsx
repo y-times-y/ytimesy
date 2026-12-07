@@ -3,18 +3,51 @@ import { DropdownMenu } from "radix-ui";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { CanvasThread } from "#/domain/canvas";
+import { desktopBridge } from "#/domain/desktop-bridge";
+import { localTerminalTabHiddenOnWeb } from "#/domain/local-terminal";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
-import { CanvasInspector } from "../canvas/canvas-inspector";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { DesktopInspector } from "./desktop-inspector";
-import { DiffInspector } from "./diff-inspector";
-import { FilesInspector } from "./files-inspector";
+import type { LocalChatFiles } from "./local-chat-files";
 import type { PullRequestSummary } from "./pull-request-detail-query";
 import type { PullRequestRepository } from "./pull-request-inspector";
 import type { PullRequestChat } from "./pull-request-marks";
-import { TerminalInspector } from "./terminal-inspector";
 import { VIEW_ICONS } from "./view-icons";
+
+// The Files, Canvas and Terminal panels load when first opened (the tab bar
+// reads them ahead on hover and when idle, see `preloadInspectorPanels`).
+const loadFilesInspector = () => import("./files-inspector");
+const loadCanvasInspector = () => import("../canvas/canvas-inspector");
+const loadTerminalInspector = () => import("./terminal-inspector");
+const loadComputerTerminal = () => import("./local-terminal-inspector");
+const loadDiffInspector = () => import("./diff-inspector");
+const DiffInspector = lazy(() =>
+	loadDiffInspector().then((module) => ({ default: module.DiffInspector })),
+);
+const FilesInspector = lazy(() =>
+	loadFilesInspector().then((module) => ({ default: module.FilesInspector })),
+);
+const CanvasInspector = lazy(() =>
+	loadCanvasInspector().then((module) => ({ default: module.CanvasInspector })),
+);
+const TerminalInspector = lazy(() =>
+	loadTerminalInspector().then((module) => ({
+		default: module.TerminalInspector,
+	})),
+);
+const ComputerTerminal = lazy(loadComputerTerminal);
+
+/** Fetches the code of the panels that load on first open. */
+export function preloadInspectorPanels() {
+	void Promise.all([
+		loadFilesInspector(),
+		loadDiffInspector(),
+		loadCanvasInspector(),
+		loadTerminalInspector(),
+		loadComputerTerminal(),
+	]).catch(() => undefined);
+}
 
 // The pull request and issue panels (code and styles) load when one opens.
 const PullRequestInspector = lazy(() =>
@@ -25,6 +58,12 @@ const PullRequestInspector = lazy(() =>
 const IssuesInspector = lazy(() =>
 	import("./issues-inspector").then((module) => ({
 		default: module.IssuesInspector,
+	})),
+);
+// The built-in browser's tab (desktop app, chats on this computer): one lazy piece.
+const BrowserTab = lazy(() =>
+	import("./browser-inspector").then((module) => ({
+		default: module.BrowserTab,
 	})),
 );
 const panelLoading = (
@@ -41,7 +80,8 @@ export type ToolsView =
 	| "terminal"
 	| "desktop"
 	| "side"
-	| "canvas";
+	| "canvas"
+	| "browser";
 export type InspectorView = ToolsView | "overview";
 
 const views = {
@@ -90,6 +130,12 @@ const views = {
 		title: "Side chat",
 		description: "Open a chat first; the side chat talks beside it.",
 	},
+	browser: {
+		label: "Browser",
+		icon: VIEW_ICONS.browser,
+		title: "Browser",
+		description: "",
+	},
 	canvas: {
 		label: "Canvas",
 		icon: VIEW_ICONS.canvas,
@@ -126,7 +172,19 @@ export function WorkspaceInspector({
 	canvasFocus,
 	onCanvasFocusChange,
 	onCanvasCompose,
+	onComputer = false,
+	local,
+	localPending = false,
+	onOpenView,
 }: {
+	/** Where the chat runs, or which computer this is, is still being read. */
+	localPending?: boolean;
+	/** Opens the panel on a view (the agent started using the browser). */
+	onOpenView?: (view: ToolsView) => void;
+	/** The chat runs on a computer: its cloud desktop is not offered; its Terminal is a shell on that computer (the app only). */
+	onComputer?: boolean;
+	/** Set when this window is the computer the chat runs on: Files reads its worktree here. */
+	local?: LocalChatFiles;
 	/** The chat's canvases (canvas.ts), shown in the Canvas tab. */
 	canvases?: readonly CanvasThread[];
 	/** The canvas and revision the Canvas tab shows; the latest when absent. */
@@ -181,6 +239,13 @@ export function WorkspaceInspector({
 			);
 	}, [activeView]);
 	const currentView = activeView === "overview" ? null : views[activeView];
+	// The built-in browser belongs to the app on the computer the chat runs on.
+	const browserOffered = Boolean(local && sessionId);
+	const offered = (Object.keys(views) as ToolsView[]).filter(
+		(view) =>
+			(!onComputer || view !== "desktop") &&
+			(view !== "browser" || browserOffered),
+	);
 	return (
 		<aside
 			id="workspace-inspector"
@@ -199,37 +264,49 @@ export function WorkspaceInspector({
 						{overviewIcon ?? <ListTodo size={16} />}
 						Overview
 					</button>
-					{openedViews.map((view) => (
-						<div
-							className="inspector-side-tab"
-							key={view}
-							data-active={activeView === view}
-						>
-							<button
-								type="button"
+					{openedViews
+						.filter((view) => offered.includes(view))
+						.map((view) => (
+							<div
+								className={
+									onComputer && view === "terminal"
+										? `inspector-side-tab ${localTerminalTabHiddenOnWeb}`
+										: "inspector-side-tab"
+								}
 								key={view}
-								aria-pressed={activeView === view}
-								onPointerEnter={() => onViewIntent?.(view)}
-								onClick={() => onActiveViewChange(view)}
+								data-active={activeView === view}
 							>
-								<TabIcon view={view} />
-								{views[view].label}
-							</button>
-							<button
-								type="button"
-								className="inspector-side-close"
-								aria-label={`Close ${views[view].label}`}
-								onClick={() => {
-									setOpenedViews((current) =>
-										current.filter((item) => item !== view),
-									);
-									if (activeView === view) onActiveViewChange("overview");
-								}}
-							>
-								<X size={14} />
-							</button>
-						</div>
-					))}
+								<button
+									type="button"
+									key={view}
+									aria-pressed={activeView === view}
+									onPointerEnter={() => onViewIntent?.(view)}
+									onClick={() => onActiveViewChange(view)}
+								>
+									<TabIcon view={view} />
+									{views[view].label}
+								</button>
+								<button
+									type="button"
+									className="inspector-side-close"
+									aria-label={`Close ${views[view].label}`}
+									onClick={() => {
+										setOpenedViews((current) =>
+											current.filter((item) => item !== view),
+										);
+										// A closed browser tab frees its page (a hidden one stays).
+										if (view === "browser" && sessionId)
+											desktopBridge()?.browser?.close(sessionId);
+										// A closed terminal ends its shell (a hidden one keeps running).
+										if (view === "terminal" && onComputer && sessionId)
+											desktopBridge()?.terminal?.close(sessionId);
+										if (activeView === view) onActiveViewChange("overview");
+									}}
+								>
+									<X size={14} />
+								</button>
+							</div>
+						))}
 					<DropdownMenu.Root
 						onOpenChange={(open) => {
 							// Most of the menu's views need the chat's machine: wake it now.
@@ -251,55 +328,90 @@ export function WorkspaceInspector({
 								sideOffset={6}
 								align="start"
 							>
-								{(Object.keys(views) as ToolsView[]).map((view) => {
-									const Icon = views[view].icon;
-									const active = activeView === view;
-									return (
-										<DropdownMenu.Item
-											key={view}
-											data-selected={active || undefined}
-											onFocus={() => onViewIntent?.(view)}
-											onSelect={() => onActiveViewChange(view)}
-										>
-											<Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-											<span className="menu-row-label">
-												{views[view].label}
-											</span>
-											<span className="menu-row-check">
-												{active ? (
-													<Check
-														size={14}
-														strokeWidth={1.5}
-														aria-hidden="true"
-													/>
-												) : null}
-											</span>
-										</DropdownMenu.Item>
-									);
-								})}
+								{offered
+									// A computer's terminal is the desktop app's (its menu opens after hydration).
+									.filter(
+										(view) =>
+											view !== "terminal" ||
+											!onComputer ||
+											Boolean(desktopBridge()?.terminal),
+									)
+									.map((view) => {
+										const Icon = views[view].icon;
+										const active = activeView === view;
+										return (
+											<DropdownMenu.Item
+												key={view}
+												data-selected={active || undefined}
+												onFocus={() => onViewIntent?.(view)}
+												onSelect={() => onActiveViewChange(view)}
+											>
+												<Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+												<span className="menu-row-label">
+													{views[view].label}
+												</span>
+												<span className="menu-row-check">
+													{active ? (
+														<Check
+															size={14}
+															strokeWidth={1.5}
+															aria-hidden="true"
+														/>
+													) : null}
+												</span>
+											</DropdownMenu.Item>
+										);
+									})}
 							</DropdownMenu.Content>
 						</DropdownMenu.Portal>
 					</DropdownMenu.Root>
 				</div>
 			</div>
+			{browserOffered && sessionId ? (
+				<Suspense fallback={activeView === "browser" ? panelLoading : null}>
+					<BrowserTab
+						key={sessionId}
+						chatId={sessionId}
+						shown={activeView === "browser"}
+						active={!collapsed}
+						onOpen={() => (onOpenView ?? onActiveViewChange)("browser")}
+					/>
+				</Suspense>
+			) : null}
 			{activeView === "overview" ? (
 				overview
+			) : activeView === "browser" && browserOffered ? null : activeView ===
+					"files" &&
+				onComputer &&
+				!local ? (
+				<section className="files-inspector" aria-label="Files">
+					<p className="diff-preview-empty">
+						Open this chat in ytimesy on the computer it runs on to browse its
+						files.
+					</p>
+				</section>
 			) : activeView === "files" ? (
-				<FilesInspector
-					changes={fileChanges}
-					selectedPath={selectedFilePath}
-					onSelectPath={onSelectFilePath ?? (() => undefined)}
-					projectId={projectId}
-					sessionId={sessionId}
-					active={!collapsed && activeView === "files"}
-				/>
+				<Suspense fallback={panelLoading}>
+					<FilesInspector
+						local={local}
+						changes={fileChanges}
+						selectedPath={selectedFilePath}
+						onSelectPath={onSelectFilePath ?? (() => undefined)}
+						projectId={projectId}
+						sessionId={sessionId}
+						active={!collapsed && activeView === "files"}
+					/>
+				</Suspense>
 			) : activeView === "diff" && fileChanges.length > 0 ? (
-				<DiffInspector
-					changes={fileChanges}
-					selectedPath={selectedFilePath}
-					projectId={projectId}
-					sessionId={sessionId}
-				/>
+				<Suspense fallback={panelLoading}>
+					<DiffInspector
+						renderedPreview={!onComputer}
+						changes={fileChanges}
+						selectedPath={selectedFilePath}
+						projectId={projectId}
+						sessionId={sessionId}
+					/>
+				</Suspense>
 			) : activeView === "pr" && pullRequest ? (
 				<Suspense fallback={panelLoading}>
 					<PullRequestInspector
@@ -334,12 +446,14 @@ export function WorkspaceInspector({
 					/>
 				</Suspense>
 			) : activeView === "canvas" ? (
-				<CanvasInspector
-					canvases={canvases}
-					focus={canvasFocus}
-					onFocusChange={onCanvasFocusChange ?? (() => undefined)}
-					onCompose={onCanvasCompose}
-				/>
+				<Suspense fallback={panelLoading}>
+					<CanvasInspector
+						canvases={canvases}
+						focus={canvasFocus}
+						onFocusChange={onCanvasFocusChange ?? (() => undefined)}
+						onCompose={onCanvasCompose}
+					/>
+				</Suspense>
 			) : activeView === "side" && sideChat ? (
 				sideChat
 			) : activeView === "desktop" && !collapsed ? (
@@ -352,13 +466,19 @@ export function WorkspaceInspector({
 					onStart={onStartDesktop}
 					active
 				/>
+			) : activeView === "terminal" && onComputer ? (
+				<Suspense fallback={panelLoading}>
+					<ComputerTerminal local={local} pending={localPending} />
+				</Suspense>
 			) : activeView === "terminal" ? (
-				<TerminalInspector
-					key={`${projectId ?? ""}:${sessionId ?? ""}`}
-					projectId={projectId}
-					sessionId={sessionId}
-					active={!collapsed && activeView === "terminal"}
-				/>
+				<Suspense fallback={panelLoading}>
+					<TerminalInspector
+						key={`${projectId ?? ""}:${sessionId ?? ""}`}
+						projectId={projectId}
+						sessionId={sessionId}
+						active={!collapsed && activeView === "terminal"}
+					/>
+				</Suspense>
 			) : currentView ? (
 				<section
 					className="inspector-empty"

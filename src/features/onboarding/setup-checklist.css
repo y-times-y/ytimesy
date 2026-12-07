@@ -1,0 +1,12 @@
+/* The setup card's place is held from the first paint (setup-slot.ts): the
+   stand-ins are invisible and take the flat row's or the folded line's height.
+   The slot's data-slot says which one this device last needed. */
+.setup-standin {
+	visibility: hidden;
+	pointer-events: none;
+}
+.setup-slot[data-slot="none"] .setup-standin,
+.setup-slot[data-slot="row"] .setup-standin[data-standin="bar"],
+.setup-slot[data-slot="bar"] .setup-standin[data-standin="row"] {
+	display: none;
+}

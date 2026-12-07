@@ -414,6 +414,52 @@ describe("subagent report", () => {
 		expect(report).toContain("Start a builder to resolve it");
 	});
 
+	it("applies a writer's patch to the lead's own checkout on a computer and says nothing is left to apply", async () => {
+		adapters.apply.mockResolvedValueOnce({ applied: true });
+		const report = await subagentReport({
+			machines: {} as never,
+			session: writer,
+			items: [],
+			outcome: "finished",
+			text: "Added the flag.",
+			now: NOW,
+			applyToLead: true,
+		});
+		expect(adapters.apply).toHaveBeenCalledWith(
+			expect.objectContaining({
+				parentVm: "vm-root",
+				patchPath: "~/.ytimesy/agents/1.patch",
+			}),
+		);
+		expect(report).toContain(
+			"Writer 1's changes (2 files, +120 −30) were applied to your checkout",
+		);
+		expect(report).toContain("committed with your turn");
+		expect(report).not.toContain("apply with");
+	});
+
+	it("tells the lead a conflicting patch changed nothing, with the ref and the way to resolve it", async () => {
+		adapters.apply.mockResolvedValueOnce({
+			applied: false,
+			reason: "error: patch failed: src/cli.ts:12",
+		});
+		const report = await subagentReport({
+			machines: {} as never,
+			session: writer,
+			items: [],
+			outcome: "finished",
+			text: "Added the flag.",
+			now: NOW,
+			applyToLead: true,
+		});
+		expect(report).toContain(
+			"Writer 1's changes could not be applied to your checkout (error: patch failed: src/cli.ts:12); your checkout is unchanged.",
+		);
+		expect(report).toContain("refs/ytimesy/agents/1");
+		expect(report).toContain("git add -A && git apply -3");
+		expect(report).toContain("Do not report the work done");
+	});
+
 	it("leaves the patch to the parent when Y is off", async () => {
 		adapters.apply.mockClear();
 		await subagentReport({
@@ -1171,6 +1217,18 @@ describe("helper fork teardown", () => {
 				fork: { ...due().fork, patchError: "the export failed" },
 			}),
 			due({ role: "reviewer", taskPlacement: "shared", vmId: "vm-parent" }),
+		]);
+		expect(
+			await teardownSubagentForks({ destroy } as never, 10, 45, fakes as never),
+		).toBe(0);
+		expect(fakes.claim).not.toHaveBeenCalled();
+		expect(destroy).not.toHaveBeenCalled();
+	});
+
+	it("leaves a fork on the user's computer to the computer", async () => {
+		const destroy = vi.fn(async () => {});
+		const fakes = deps([
+			due({ vmId: "local-dir:/home/a/.ytimesy-worktrees/repo-ag-writer1" }),
 		]);
 		expect(
 			await teardownSubagentForks({ destroy } as never, 10, 45, fakes as never),

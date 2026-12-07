@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import { runtimeHandoffPrompt } from "#/domain/api-conversation";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type {
 	IncomingAttachment,
 	MessageAttachment,
@@ -152,6 +153,11 @@ export function sendHarnessWorkspaceTask(
 		readonly baseBranch?: string;
 		/** A project setup request (its first send only). */
 		readonly environmentSetup?: boolean;
+		/** A new local chat's computer and folder (docs/local-execution.md). */
+		readonly localPlace?: {
+			readonly deviceId: string;
+			readonly folder: string;
+		};
 	},
 	/** The chat as the caller just read it (by id, for this user), saving a read. */
 	known?: AgentSessionRecord | null,
@@ -286,12 +292,13 @@ export function sendHarnessWorkspaceTask(
 			const sessionId = scope.sessionId;
 			if (!sessionId) return sendApiWorkspaceTask(scope, input);
 			// The send continues from the chat the branch commit read (or wrote).
+			// A local chat's branch is made on the user's computer, in its worktree.
 			const send = async () =>
 				sendApiWorkspaceTask(
 					scope,
 					input,
 					false,
-					scope.projectId
+					scope.projectId && !parseLocalRouteId(input.modelId)
 						? await commitChatBranchForSubmission({
 								userId: scope.userId,
 								projectId: scope.projectId,

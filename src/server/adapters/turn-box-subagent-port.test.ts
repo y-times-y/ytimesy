@@ -78,6 +78,24 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 		expect(w.calls[2]?.args).toEqual([CHILD, { now: true }]);
 	});
 
+	it("lists model choices for the turn's own project only, and never to a computer's turn", async () => {
+		const w = world();
+		await w.call("modelChoices", ["u1", "p1", "ignored"]);
+		expect(w.calls.at(-1)).toEqual({
+			dep: "modelChoices",
+			args: ["u1", "p1", ""],
+		});
+		await refused(w.call("modelChoices", ["u2", "p1", ""]));
+		await refused(w.call("modelChoices", ["u1", "other-project", ""]));
+		const onComputer = { ...turn, executor: "device" } as ApiTurn;
+		await refused(
+			subagentPort(onComputer, "modelChoices", ["u1", "p1", ""], {
+				run: {} as never,
+				family,
+			}),
+		);
+	});
+
 	it("refuses another user and a chat outside the turn's family", async () => {
 		const w = world();
 		await refused(w.call("tree", ["u2", ROOT]));
@@ -85,6 +103,110 @@ describe("subagent port: a box reaches only its own chat and helpers", () => {
 		await refused(w.call("markFailed", [STRANGER]));
 		await refused(w.call("usageWindowsOpen", ["u2"]));
 		expect(w.calls).toEqual([]);
+	});
+
+	it("lets a helper read its lead's tree", async () => {
+		const LEAD = "44444444-4444-4444-8444-444444444444";
+		const calls: string[] = [];
+		const helperTurn = { ...turn, session_id: ROOT } as ApiTurn;
+		const deps = {
+			run: new Proxy(
+				{},
+				{
+					get:
+						(_t, dep) =>
+						async (...args: unknown[]) => {
+							calls.push(`${String(dep)}:${String(args[1])}`);
+							return [];
+						},
+				},
+			) as never,
+			family,
+			ancestors: async () => [{ id: ROOT }, { id: LEAD }] as never,
+		};
+		await subagentPort(helperTurn, "tree", ["u1", LEAD], deps);
+		expect(calls).toEqual([`tree:${LEAD}`]);
+		// Not a chat of its family or one of its parents: refused.
+		await refused(subagentPort(helperTurn, "tree", ["u1", STRANGER], deps));
+		await refused(subagentPort(helperTurn, "tree", ["u2", LEAD], deps));
+		expect(calls).toHaveLength(1);
+	});
+
+	it("starts a helper with no options sent as null (JSON), as a box sends them", async () => {
+		const w = world();
+		const family2 = async () =>
+			[
+				...(await family()),
+				{
+					id: STRANGER,
+					userId: "u1",
+					projectId: "p1",
+					parentSessionId: ROOT,
+					providerRef: null,
+					harness: "api",
+				},
+			] as never;
+		const calls: unknown[][] = [];
+		const run = new Proxy(
+			{},
+			{
+				get:
+					() =>
+					async (...args: unknown[]) => {
+						calls.push(args);
+						return { id: STRANGER, machineId: null };
+					},
+			},
+		) as never;
+		await subagentPort(
+			turn,
+			"start",
+			JSON.parse(
+				JSON.stringify([
+					{ userId: "u1", sessionId: ROOT },
+					STRANGER,
+					undefined,
+				]),
+			),
+			{ run, family: family2 },
+		);
+		expect(calls[0]?.[1]).toBe(STRANGER);
+		expect(calls[0]?.[2]).toBeUndefined();
+		expect(w.calls).toEqual([]);
+	});
+
+	it("records a helper's folder on a computer only for a computer's turn", async () => {
+		const calls: string[] = [];
+		const deps = {
+			run: new Proxy(
+				{},
+				{
+					get:
+						(_t, dep) =>
+						async (...args: unknown[]) => {
+							calls.push(`${String(dep)}:${String(args[1])}`);
+						},
+				},
+			) as never,
+			family,
+		};
+		const folder =
+			"local-dir:/Users/ada/code/.ytimesy-worktrees/app-ytimesy-ag-1";
+		const device = { ...turn, executor: "device" } as ApiTurn;
+		await subagentPort(device, "saveProviderRef", [CHILD, folder], deps);
+		expect(calls).toEqual([`saveProviderRef:${folder}`]);
+		// A cloud turn (a box) never records one; nor a malformed one.
+		await refused(subagentPort(turn, "saveProviderRef", [CHILD, folder], deps));
+		await refused(
+			subagentPort(device, "saveProviderRef", [CHILD, "local-dir:"], deps),
+		);
+		await refused(
+			subagentPort(device, "saveProviderRef", [CHILD, "local-dir:/a\nb"], deps),
+		);
+		await refused(
+			subagentPort(device, "saveProviderRef", [CHILD, "/etc/passwd"], deps),
+		);
+		expect(calls).toHaveLength(1);
 	});
 
 	it("opens a task only under its own chat and project, never as a shared writer", async () => {

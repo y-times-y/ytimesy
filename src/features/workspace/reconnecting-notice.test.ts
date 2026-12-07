@@ -6,6 +6,6 @@ it("the top-right note never shows a Reload: the bottom-right card is the web's 
 		"src/features/workspace/reconnecting-notice.tsx",
 		"utf8",
 	);
-	expect(source).toMatch(/notice\.kind === "update"\) return null/);
+	expect(source).toMatch(/notice\.kind === "update"\) return desktopNote/);
 	expect(source).not.toMatch(/window\.location\.reload/);
 });

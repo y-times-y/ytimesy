@@ -1,0 +1,263 @@
+/* The bulk-import card (session-import-card.tsx): a modal window in setup, the
+   same body as a panel in Settings. Tokens only, so light and dark follow the
+   theme; the primary button is the inverse of the window (white on dark). */
+.sic-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	background: color-mix(in oklab, black 62%, transparent);
+}
+.sic-modal {
+	position: fixed;
+	z-index: 61;
+	top: 50%;
+	left: 50%;
+	width: min(440px, calc(100vw - 32px));
+	max-height: calc(100vh - 32px);
+	overflow-y: auto;
+	transform: translate(-50%, -50%);
+}
+.sic-overlay[data-state="open"] {
+	animation: sic-fade 150ms ease-out;
+}
+.sic-modal[data-state="open"] {
+	animation: sic-pop 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+@keyframes sic-fade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes sic-pop {
+	from {
+		opacity: 0;
+		transform: translate(-50%, -50%) scale(0.97);
+	}
+}
+
+.sic-body {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.sic {
+	padding: 20px;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: var(--card);
+	color: var(--card-foreground);
+	box-shadow:
+		0 24px 64px color-mix(in oklab, black 45%, transparent),
+		0 2px 8px color-mix(in oklab, black 25%, transparent);
+}
+.sic-panel {
+	margin: 0 0 12px;
+	box-shadow: none;
+}
+.sic-head {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.sic-title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+.sic-sub {
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: 13px;
+	line-height: 1.45;
+}
+.sic-rows {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	overflow: hidden;
+}
+.sic-row,
+.sic-total {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 44px;
+	padding: 0 14px;
+	font-size: 13px;
+}
+.sic-row + .sic-row {
+	border-top: 1px solid var(--border);
+}
+.sic-logo {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	color: var(--foreground);
+}
+.sic-logo > svg {
+	width: 18px;
+	height: 18px;
+}
+.sic-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sic-count {
+	color: var(--muted-foreground);
+	font-variant-numeric: tabular-nums;
+}
+.sic-total {
+	justify-content: space-between;
+	min-height: 40px;
+	padding: 0 2px;
+	color: var(--foreground);
+	font-weight: 600;
+}
+.sic-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 0 2px;
+}
+.sic-progress-line {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.sic-bar {
+	display: block;
+	height: 3px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: var(--muted);
+}
+.sic-bar > span {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--foreground);
+	transition: width 0.3s;
+}
+.sic-note {
+	margin: 0;
+	color: var(--muted-foreground);
+	font-size: 12px;
+}
+.sic-foot {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.sic-spacer {
+	flex: 1;
+}
+
+/* Buttons: primary is the window's inverse; ghost is quiet text. */
+.sic-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 34px;
+	padding: 0 16px;
+	border: 0;
+	border-radius: 9px;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 550;
+	cursor: pointer;
+	transition:
+		background-color 120ms,
+		color 120ms,
+		transform 80ms;
+}
+.sic-btn:focus-visible,
+.sic-link:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+.sic-ghost {
+	background: transparent;
+	color: var(--muted-foreground);
+}
+.sic-ghost:hover {
+	background: var(--muted);
+	color: var(--foreground);
+}
+.sic-ghost:active {
+	transform: scale(0.98);
+}
+.sic-link {
+	padding: 4px 2px;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--muted-foreground);
+	font: inherit;
+	font-size: 12px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+.sic-link:hover {
+	color: var(--foreground);
+}
+
+/* Scanning: three quiet placeholder rows at the real rows' height. */
+.sic-skeleton .sic-logo > span,
+.sic-skeleton .sic-name > span,
+.sic-skeleton .sic-count > span {
+	display: block;
+	border-radius: 6px;
+	background: var(--muted);
+	animation: sic-pulse 1.4s ease-in-out infinite;
+}
+.sic-skeleton .sic-logo > span {
+	width: 18px;
+	height: 18px;
+}
+.sic-skeleton .sic-name > span {
+	width: 96px;
+	height: 10px;
+}
+.sic-skeleton .sic-count > span {
+	width: 24px;
+	height: 10px;
+}
+@keyframes sic-pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+@media (max-width: 480px) {
+	.sic {
+		padding: 16px;
+	}
+	.sic-foot {
+		flex-wrap: wrap;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sic-overlay[data-state="open"],
+	.sic-modal[data-state="open"],
+	.sic-skeleton span {
+		animation: none;
+	}
+	.sic-bar > span,
+	.sic-btn {
+		transition: none;
+	}
+}

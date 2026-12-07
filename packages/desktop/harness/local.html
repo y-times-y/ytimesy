@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" class="dark">
+	<head>
+		<meta charset="utf-8" />
+		<title>ytimesy local chats harness</title>
+		<style>
+			body {
+				margin: 0;
+				background: #0b0b0c;
+				color: #ededed;
+				font: 13px Inter, -apple-system, "Segoe UI", system-ui, sans-serif;
+			}
+			main { max-width: 760px; margin: 40px auto; padding: 0 24px; }
+			ul { list-style: none; padding: 0; }
+			.settings-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #222; }
+			.settings-row-text { display: flex; flex-direction: column; }
+			.settings-row-meta, .settings-copy { color: #8a8a8a; }
+			.settings-row-actions { display: flex; gap: 6px; align-items: center; }
+			button, input { font: inherit; color: inherit; background: #1a1a1c; border: 1px solid #333; border-radius: 6px; padding: 4px 10px; }
+			#turn { white-space: pre-wrap; background: #111; padding: 12px; border-radius: 8px; }
+		</style>
+	</head>
+	<body>
+		<main>
+			<div id="root"></div>
+			<h3>Send a local chat</h3>
+			<button id="send" type="button">Send “add hello.txt”</button>
+			<div id="turn" data-state="none"></div>
+		</main>
+		<script type="module" src="./local-main.tsx"></script>
+	</body>
+</html>

@@ -1,0 +1,41 @@
+/* The one primary action of the whole import flow: white on the dark window,
+   dark on the light one (the window's own tokens, inverted). No accent colour
+   in these surfaces: the modal's Import, "Import new (n)", the Settings panel,
+   the "Choose sessions" dialog's actions and the handoff's buttons share this. */
+.sic-primary,
+.agent-session-dialog-actions button[data-primary],
+.desktop-handoff-primary {
+	border: 0;
+	background: var(--foreground);
+	color: var(--background);
+	box-shadow:
+		0 0 0 1px color-mix(in oklab, var(--foreground) 14%, transparent),
+		0 1px 2px color-mix(in oklab, black 35%, transparent);
+	transition:
+		background-color 120ms,
+		transform 80ms;
+}
+.sic-primary:hover:not(:disabled),
+.agent-session-dialog-actions button[data-primary]:hover:not(:disabled),
+.desktop-handoff-primary:hover:not(:disabled) {
+	background: color-mix(in oklab, var(--foreground) 88%, var(--background));
+}
+.sic-primary:active:not(:disabled),
+.agent-session-dialog-actions button[data-primary]:active:not(:disabled),
+.desktop-handoff-primary:active:not(:disabled) {
+	background: color-mix(in oklab, var(--foreground) 78%, var(--background));
+	transform: scale(0.98);
+}
+.sic-primary:focus-visible,
+.agent-session-dialog-actions button[data-primary]:focus-visible,
+.desktop-handoff-primary:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sic-primary,
+	.agent-session-dialog-actions button[data-primary],
+	.desktop-handoff-primary {
+		transition: none;
+	}
+}

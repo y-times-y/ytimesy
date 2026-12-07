@@ -1,0 +1,809 @@
+import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
+import { SessionItemId } from "#/domain/ids";
+import type { LocalBrowserLink } from "#/domain/local-browser";
+import type { DeviceCapabilities } from "#/domain/local-capabilities";
+import {
+	type LocalProvider,
+	localConnectionId,
+	parseLocalRevision,
+} from "#/domain/local-route";
+import {
+	fromBase64Url,
+	openSealed,
+	type SealingKey,
+	sealedContext,
+} from "#/domain/sealed-box";
+import { subscriptionTurnRevision } from "#/domain/subscription-turn";
+import {
+	memoryCommandJournal,
+	withCommandJournal,
+} from "../adapters/agent-task-command-receipts";
+import type { ApiTurn } from "../adapters/api-turns";
+import type { WorkspaceMachines } from "../services/workspace-machines";
+import { withLocalThreads } from "../services/y-squared-local-deps";
+import type { runApiTurn } from "./api-turn";
+import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
+import { runClaudeCodeOnComputer } from "./device-claude-code";
+import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
+import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
+import type { MoveSummary } from "./device-move-to-cloud";
+import {
+	type DeviceModelLogins,
+	deviceSecretMemory,
+	deviceTurnPorts,
+	LocalLoginMissing,
+} from "./device-turn-ports";
+import {
+	deviceApiTurnWorkspace,
+	localTurnCommit,
+	portCommitAuthor,
+} from "./device-workspace";
+import { createChangeNotice } from "./local-change-notice";
+import { sweepHelperForks } from "./local-helper-forks";
+import { createLocalQueue } from "./local-queue";
+import {
+	type LocalSendRequest,
+	resumeOutbox,
+	startLocalSend,
+} from "./local-send";
+import { settleInterrupted } from "./local-settle";
+import type { LocalTurnHooks } from "./local-turn-hooks";
+import { localWorkspaceMachines } from "./local-workspace-machines";
+import {
+	DeviceEdgeClient,
+	DeviceNotAuthorized,
+	type LocalProgressEvent,
+	type TurnBoxTurnSession,
+} from "./turn-box-client";
+import { TurnDispatcher } from "./turn-dispatcher";
+
+/**
+ * The user's computer as the runner of that user's local chats
+ * (docs/local-execution.md). The desktop app starts it once paired: it
+ * heartbeats, claims the turns queued for this device through the edge
+ * (device identity), and runs each with the same loop as a turn runner box
+ * (`runBoxTurn`), on this computer's folders and with the user's own model
+ * logins. Progress, history and Stop go through the edge as for a box, so the
+ * chat is the same in every browser.
+ */
+
+export type DeviceRunnerState = {
+	readonly status: "running" | "stopped" | "refused";
+	readonly running: number;
+	readonly message?: string;
+	/**
+	 * The edge refused this computer's identity (expired, revoked, removed):
+	 * pairing again is the only way on. The desktop app unpairs itself.
+	 */
+	readonly rejected?: true;
+};
+
+export type DeviceRunnerOptions = {
+	readonly edgeUrl: string;
+	/** The device identity (`ytdi1...`) the web app issued when the app paired. */
+	readonly identity: string;
+	readonly logins: DeviceModelLogins;
+	/** Only folders the user picked in this app may be worked in. */
+	readonly allowed: (folder: string) => boolean;
+	/** Turns a folder id the server holds (`folder:...`) into this computer's path; null: not one of ours. */
+	readonly resolveFolder?: (folder: string) => string | null;
+	/**
+	 * Folders where the user turned the default-branch push guard off in the
+	 * app. Everything else keeps the guard; the edge's word counts for nothing.
+	 */
+	readonly allowDefaultPush?: (folder: string) => boolean;
+	readonly name?: string;
+	readonly platform?: string;
+	readonly version?: string;
+	/**
+	 * What this computer offers (providers, plan models, allowed folders),
+	 * read at each heartbeat so the web composer can start a chat here from
+	 * another device. Provider ids, model ids and folder paths only.
+	 */
+	readonly capabilities?: () => DeviceCapabilities;
+	/** Local chats running at once (default 2). */
+	readonly capacity?: number;
+	/** The claim poll's base interval while the hub socket is down (the fallback). */
+	readonly pollMs?: number;
+	/**
+	 * The standing connection to the edge's DeviceHub (device-hub-client.ts):
+	 * the server's push, presence and live reads. Absent: the HTTP heartbeat
+	 * and claim poll alone, as before the hub. With it, those run only while
+	 * the socket is down.
+	 */
+	readonly hub?: DeviceHubOptions;
+	/** The HTTP heartbeat's interval while the hub socket is down (tests shorten it). */
+	readonly registerMs?: number;
+	readonly fetch?: typeof fetch;
+	/** Tests: the clock the claim's timestamp is read from. */
+	readonly now?: () => number;
+	readonly env?: NodeJS.ProcessEnv;
+	/** The app's memory folder (`<userData>/memory`): memory for chats on this computer lives there. */
+	readonly memoryDir?: string;
+	/** Another base URL for a provider (a local proxy the user runs; tests). */
+	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** The desktop app's built-in browser (the agent's browser tools drive it). */
+	readonly browser?: LocalBrowserLink;
+	/** The desktop app's native "move this chat to the cloud?" dialog (the person alone can answer it). */
+	readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
+	/** Tests: shared machines and model loop. */
+	readonly machines?: WorkspaceMachines;
+	readonly run?: typeof runApiTurn;
+	readonly onState?: (state: DeviceRunnerState) => void;
+	/**
+	 * This computer's turns hand their items to the app's own window as they
+	 * are made, without waiting for the server (the window's copy; the server
+	 * keeps the record).
+	 */
+	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
+	/**
+	 * The desktop app's local store (docs/design/local-first-chats.md, phase
+	 * 1): each turn is also written there, beside the server. Absent: today's
+	 * behaviour, nothing written.
+	 */
+	readonly local?: LocalTurnHooks;
+};
+
+export type DeviceHubOptions = {
+	readonly socket?: HubSocketFactory;
+	/** Live reads: absent, the computer answers none (every read is refused). */
+	readonly reads?: Omit<LiveReadOptions, "edgeKey" | "deviceId" | "account">;
+	/**
+	 * The transit queue: opens a sealed message with the computer's key and
+	 * stores it. Absent: sealed messages are left alone (they expire).
+	 * `store` must make the message durable BEFORE it resolves: the ack, and so
+	 * the server's deletion, follows it.
+	 */
+	readonly inbox?: {
+		readonly keys: () => readonly SealingKey[];
+		readonly store: (message: {
+			rowId: string;
+			chatId: string;
+			messageId: string;
+			plaintext: Uint8Array;
+		}) => Promise<void>;
+	};
+	/** The sealing public key published at connect (the first of `inbox.keys`, when there is one). */
+	readonly publicKey?: () => string | undefined;
+	readonly pingMs?: number;
+	readonly livenessMs?: number;
+	readonly presenceMs?: number;
+	readonly backoff?: { minMs: number; maxMs: number };
+	readonly stableMs?: number;
+	readonly random?: () => number;
+};
+
+const DEFAULT_POLL_MS = 3_000;
+/** With the socket up a missed push is still found, but only this rarely (a push lost in flight is also covered by the claim at every reconnect). */
+const HUB_SAFETY_POLL_MS = 10 * 60_000;
+/** The fallback poll slows only after a long outage: doubling each 10 minutes of downtime, up to this. */
+const FALLBACK_POLL_MAX_MS = 15_000;
+const FALLBACK_SLOWS_EVERY_MS = 10 * 60_000;
+
+/**
+ * How long the HTTP fallback waits between claims while the hub socket is down.
+ * A new thread (started from the Super agent, the web or a phone) waits for
+ * the next poll, so the poll stays at its base for the first minutes of an
+ * outage (it used to double every 30 s and reached 15 s, which made a new
+ * thread take up to 15 s to start whenever the socket was not up, as in a
+ * development run with no hub). It slows only for a long outage, to spare the server.
+ */
+export function fallbackPollDelayMs(baseMs: number, downMs: number) {
+	const base = Math.max(1_000, baseMs);
+	const slowed =
+		base * 2 ** Math.floor(Math.max(0, downMs) / FALLBACK_SLOWS_EVERY_MS);
+	return Math.min(slowed, Math.max(base, FALLBACK_POLL_MAX_MS));
+}
+
+const REGISTER_EVERY_MS = 20_000;
+const SWEEP_EVERY_MS = 60_000;
+
+/**
+ * One log line of the runner's hops before a turn runs: when the app's send
+ * woke the runner, when the claim went out and came back, when the run began.
+ * Epoch ms and the turn id only.
+ */
+function deviceHops(hops: {
+	turn: string;
+	wakeAt: number;
+	claimSentAt: number;
+	claimedAt: number;
+	runAt: number;
+}) {
+	console.log(JSON.stringify({ ytimesy: "device-hops", ...hops }));
+}
+
+/** A turn that could not start here is ended with the reason shown in the chat. */
+async function failBeforeStart(session: TurnBoxTurnSession, message: string) {
+	const history = await session.history().catch(() => null);
+	const items = [
+		...(history?.items ?? []),
+		{
+			kind: "error" as const,
+			id: SessionItemId(`${session.turn.id}:device`),
+			message,
+		},
+	];
+	await session.finalize("failed", items).catch(() => null);
+}
+
+/** The turn row a device step runs on: its local route as the connection. */
+function localTurn(session: TurnBoxTurnSession, turn: ApiTurn): ApiTurn {
+	const route = parseLocalRevision(session.turn.connection_revision);
+	if (!route) return turn;
+	// The ChatGPT plan runs as a plan turn (the Codex runtime), with this
+	// computer's login as its model access (device-codex.ts).
+	if (route.provider === "codex") {
+		const reasoning = (turn.settings as { reasoning?: unknown } | null)
+			?.reasoning;
+		return {
+			...turn,
+			connection_id: null,
+			connection_revision: subscriptionTurnRevision(
+				typeof reasoning === "string" ? reasoning : undefined,
+				false,
+			),
+		};
+	}
+	return { ...turn, connection_id: localConnectionId(route.provider) };
+}
+
+export async function runDeviceTurn(
+	claimed: TurnBoxTurnSession,
+	options: Pick<
+		DeviceRunnerOptions,
+		| "local"
+		| "logins"
+		| "allowed"
+		| "resolveFolder"
+		| "allowDefaultPush"
+		| "fetch"
+		| "env"
+		| "memoryDir"
+		| "machines"
+		| "browser"
+		| "confirmMove"
+		| "run"
+		| "modelBaseUrl"
+	>,
+) {
+	// With the local store on, the turn runs on a session that also writes
+	// there (it forwards everything to the server session unchanged).
+	claimed.folderResolver = options.resolveFolder ?? null;
+	const session = options.local?.session(claimed) ?? claimed;
+	// Claude Code: the user's own CLI runs the whole turn in the worktree.
+	if (
+		parseLocalRevision(session.turn.connection_revision)?.provider ===
+		"claude-code"
+	)
+		return runClaudeCodeOnComputer(session, {
+			allowed: options.allowed,
+			...(options.allowDefaultPush
+				? { allowDefaultPush: options.allowDefaultPush }
+				: {}),
+			...(options.local?.chatBranch
+				? { chatBranch: options.local.chatBranch }
+				: {}),
+			...(options.env ? { env: options.env } : {}),
+			...(options.browser ? { browser: options.browser } : {}),
+			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
+		});
+	// The chat's project secrets, in this turn's memory only: the ports load
+	// them from the edge, the commands receive them as variables.
+	const secrets = deviceSecretMemory();
+	let ports: Awaited<ReturnType<typeof deviceTurnPorts>>;
+	try {
+		ports = await deviceTurnPorts(session, {
+			secrets,
+			logins: options.logins,
+			workspace: deviceApiTurnWorkspace({
+				session,
+				allowed: options.allowed,
+				env: options.env,
+				variables: secrets,
+				...(options.local?.importedChat
+					? { carryUncommitted: options.local.importedChat }
+					: {}),
+				...(options.allowDefaultPush
+					? { allowDefaultPush: options.allowDefaultPush }
+					: {}),
+				...(options.local?.chatBranch
+					? { chatBranch: options.local.chatBranch }
+					: {}),
+			}),
+			commit: localTurnCommit(
+				options.env,
+				portCommitAuthor(session),
+				options.local?.chatBranch,
+			),
+			...(options.local?.chatBranch
+				? { chatBranch: options.local.chatBranch }
+				: {}),
+			...(options.local?.history ? { history: options.local.history } : {}),
+			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
+			...(options.env ? { env: options.env } : {}),
+			...(options.fetch ? { fetch: options.fetch } : {}),
+			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
+			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
+		});
+		// A computer's Y² reads its threads from this computer's store (phase 3).
+		if (options.local?.threads && ports.ySquaredToolDeps)
+			ports = {
+				...ports,
+				ySquaredToolDeps: withLocalThreads(
+					ports.ySquaredToolDeps,
+					options.local.threads,
+				),
+			};
+	} catch (error) {
+		await failBeforeStart(
+			session,
+			error instanceof LocalLoginMissing
+				? error.message
+				: "This chat cannot run on this computer.",
+		);
+		return "failed" as const;
+	}
+	const browserTurn = options.browser?.turn(
+		session.turn.session_id,
+		session.turn.id,
+	);
+	const machines =
+		options.machines ??
+		localWorkspaceMachines({
+			env: options.env,
+			extraEnv: secrets.commandEnv,
+			...(browserTurn ? { browser: browserTurn } : {}),
+		});
+	const deps = edgeTurnDeps(session, ports, options.run);
+	// Tool calls are journaled here: in memory, or in the local store when it
+	// is on (an unanswered call after a crash is closed, never replayed).
+	const journal = options.local?.journal?.(session) ?? memoryCommandJournal();
+	try {
+		await session.openSocket();
+		const history = await session.history();
+		return await withCommandJournal(journal, () =>
+			runBoxTurn(
+				machines,
+				localTurn(session, turnFromSession(session, history)),
+				{
+					...deps,
+					reread: async (turnId, leaseId, why) => {
+						const next = await deps.reread(turnId, leaseId, why);
+						return next ? localTurn(session, next) : null;
+					},
+				},
+			),
+		);
+	} finally {
+		browserTurn?.end();
+		await ports.flush().catch(() => undefined);
+	}
+}
+
+export function startDeviceRunner(options: DeviceRunnerOptions) {
+	// A chat of this computer changed: the hub is told (a chat id and a counter,
+	// no content) so a browser that has it open reads it live now.
+	let tellHub: (chatId: string, n: number) => boolean = () => false;
+	const notice = options.hub
+		? createChangeNotice({ send: (chatId, n) => tellHub(chatId, n) })
+		: null;
+	const onLocalProgress =
+		options.onLocalProgress || notice
+			? (event: LocalProgressEvent) => {
+					options.onLocalProgress?.(event);
+					notice?.changed(event.sessionId);
+				}
+			: undefined;
+	const client = new DeviceEdgeClient({
+		edgeUrl: options.edgeUrl,
+		identity: options.identity,
+		...(options.fetch ? { fetch: options.fetch } : {}),
+		...(options.now ? { now: options.now } : {}),
+		...(onLocalProgress ? { onLocalProgress } : {}),
+	});
+	let running = 0;
+	let refused: string | null = null;
+	let rejected = false;
+	let stopped = false;
+	const report = () =>
+		options.onState?.({
+			status: stopped ? "stopped" : refused ? "refused" : "running",
+			running,
+			...(refused ? { message: refused } : {}),
+			...(rejected ? { rejected: true as const } : {}),
+		});
+	const refuse = (error: unknown) => {
+		if (!(error instanceof DeviceNotAuthorized)) return false;
+		refused = error.message;
+		rejected = true;
+		report();
+		return true;
+	};
+	// Hop clocks (epoch ms, numbers only) for the first-word timing line, kept
+	// per claimed turn (the dispatcher claims again before a turn's run starts).
+	let lastWakeAt = 0;
+	const claimClocks = new Map<string, { sentAt: number; gotAt: number }>();
+	const dispatcher = new TurnDispatcher({
+		concurrency: options.capacity ?? 2,
+		claim: async () => {
+			if (refused || stopped) return null;
+			try {
+				const sentAt = Date.now();
+				const session = await client.claim();
+				if (session)
+					claimClocks.set(session.turn.id, { sentAt, gotAt: Date.now() });
+				return session;
+			} catch (error) {
+				if (!refuse(error)) throw error;
+				return null;
+			}
+		},
+		run: async (session) => {
+			running++;
+			report();
+			const clocks = claimClocks.get(session.turn.id);
+			claimClocks.delete(session.turn.id);
+			deviceHops({
+				turn: session.turn.id,
+				wakeAt: lastWakeAt,
+				claimSentAt: clocks?.sentAt ?? 0,
+				claimedAt: clocks?.gotAt ?? 0,
+				runAt: Date.now(),
+			});
+			try {
+				await runDeviceTurn(session, options);
+			} finally {
+				running--;
+				report();
+			}
+		},
+		// A turn that threw was swallowed here without a trace: the error's class
+		// only (never its text, which can carry paths) goes to the log.
+		onError: (error) =>
+			console.warn(
+				JSON.stringify({
+					ytimesy: "device-turn-error",
+					error: error instanceof Error ? error.name : "unknown",
+				}),
+			),
+	});
+	const register = async () => {
+		if (stopped) return;
+		try {
+			const ok = await client.register({
+				running,
+				...(options.name ? { name: options.name } : {}),
+				...(options.platform ? { platform: options.platform } : {}),
+				...(options.version ? { version: options.version } : {}),
+				...(options.capabilities
+					? { capabilities: options.capabilities() }
+					: {}),
+				...(options.hub?.publicKey?.()
+					? { publicKey: options.hub.publicKey() }
+					: {}),
+			});
+			if (!ok) {
+				refused =
+					"This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again.";
+				rejected = true;
+				report();
+			} else if (refused) {
+				refused = null;
+				rejected = false;
+				report();
+			}
+		} catch {
+			// Offline: the next heartbeat tries again; the turns wait in the cloud.
+		}
+	};
+	void register();
+	// The standing connection (device-hub-client.ts): the server's push, the
+	// computer's presence and live reads. While it is up the HTTP heartbeat and
+	// the claim poll rest; while it is down they are the fallback. The claim
+	// itself is unchanged (identity, per-turn grant, single use, skip-locked).
+	const identityPayload = options.identity.split(".")[1];
+	const identityBody = (() => {
+		try {
+			return JSON.parse(
+				Buffer.from(identityPayload ?? "", "base64url").toString("utf8"),
+			) as { u?: string; d?: string };
+		} catch {
+			return {};
+		}
+	})();
+	let hubUp = false;
+	let downSince = Date.now();
+	let pinnedKey: string | null = null;
+	const live =
+		options.hub?.reads && identityBody.u && identityBody.d
+			? new LiveReadService({
+					...options.hub.reads,
+					deviceId: identityBody.d,
+					account: identityBody.u,
+					edgeKey: async () => {
+						pinnedKey ??= await client.edgeKey().catch(() => null);
+						return pinnedKey;
+					},
+				})
+			: null;
+	const offering = () => ({
+		running,
+		...(options.capabilities ? { capabilities: options.capabilities() } : {}),
+		...(options.hub?.publicKey?.()
+			? { publicKey: options.hub.publicKey() }
+			: {}),
+	});
+	const pullInbox = async () => {
+		const inbox = options.hub?.inbox;
+		if (!inbox || refused || stopped) return;
+		try {
+			const rows = await client.inbox();
+			const done: string[] = [];
+			for (const row of rows) {
+				const key = inbox
+					.keys()
+					.find((candidate) => candidate.publicKey === row.recipientKey);
+				if (!key) continue;
+				try {
+					const plaintext = await openSealed(
+						key.private,
+						fromBase64Url(row.sealed),
+						sealedContext(identityBody.d ?? "", row.chatId, row.messageId),
+					);
+					// Durable first, then the ack: a crash between them redelivers, and
+					// the store dedupes by message id.
+					await inbox.store({
+						rowId: row.id,
+						chatId: row.chatId,
+						messageId: row.messageId,
+						plaintext,
+					});
+					done.push(row.id);
+				} catch {
+					// Not opened or not stored: it stays, and expires.
+				}
+			}
+			await client.ackInbox(done);
+		} catch (error) {
+			refuse(error);
+		}
+	};
+	const hub = options.hub
+		? new DeviceHubClient({
+				edgeUrl: options.edgeUrl,
+				identity: options.identity,
+				...(options.hub.socket ? { socket: options.hub.socket } : {}),
+				...(options.hub.pingMs ? { pingMs: options.hub.pingMs } : {}),
+				...(options.hub.livenessMs
+					? { livenessMs: options.hub.livenessMs }
+					: {}),
+				...(options.hub.presenceMs
+					? { presenceMs: options.hub.presenceMs }
+					: {}),
+				...(options.hub.backoff ? { backoff: options.hub.backoff } : {}),
+				...(options.hub.stableMs ? { stableMs: options.hub.stableMs } : {}),
+				...(options.hub.random ? { random: options.hub.random } : {}),
+				hello: () => ({
+					t: "hello" as const,
+					...offering(),
+					...(options.name ? { name: options.name } : {}),
+					...(options.platform ? { platform: options.platform } : {}),
+					...(options.version ? { version: options.version } : {}),
+				}),
+				presence: () => ({ t: "presence" as const, ...offering() }),
+				onFrame: (frame: HubToDevice) => {
+					if (frame.t === "wake") {
+						lastWakeAt = Date.now();
+						if (frame.why === "inbox") void pullInbox();
+						else dispatcher.wake();
+					}
+					if (frame.t === "req" && live)
+						void live.handle(frame, (out: DeviceToHub) => hub?.send(out));
+					if (frame.t === "credit") live?.credit(frame.reqId, frame.n);
+					if (frame.t === "cancel") live?.cancel(frame.reqId);
+				},
+				onUp: () => {
+					console.log("device hub connected: turns are pushed");
+					hubUp = true;
+					schedulePoll();
+					// A push sent while the socket was down is not repeated: claim now,
+					// and fetch anything sealed that waited.
+					dispatcher.wake();
+					void pullInbox();
+				},
+				onUnavailable: () => {
+					console.log("device hub unavailable: claiming by polling");
+				},
+				onDown: (code) => {
+					console.log(`device hub down (${code ?? "lost"}): polling`);
+					hubUp = false;
+					downSince = Date.now();
+					live?.cancelAll();
+					schedulePoll();
+				},
+			})
+		: null;
+	tellHub = (chatId, n) => hub?.send({ t: "changed", chatId, n }) ?? false;
+	let pollTimer: ReturnType<typeof setTimeout> | undefined;
+	const pollDelay = () => {
+		if (hubUp) return HUB_SAFETY_POLL_MS;
+		return fallbackPollDelayMs(
+			options.pollMs ?? DEFAULT_POLL_MS,
+			Date.now() - downSince,
+		);
+	};
+	const schedulePoll = () => {
+		clearTimeout(pollTimer);
+		if (stopped) return;
+		pollTimer = setTimeout(() => {
+			dispatcher.wake();
+			schedulePoll();
+		}, pollDelay());
+		pollTimer.unref?.();
+	};
+	// Finished writers' worktrees go while nothing runs here (a turn that
+	// starts later adds its own back).
+	const sweep = () => {
+		if (running === 0 && !stopped)
+			sweepHelperForks(options.env ? { env: options.env } : {});
+	};
+	// The computer's own sends (local-first phase 2): the queue starts a chat's
+	// messages one turn at a time, in order; the outbox keeps a started send
+	// until the server has it (local-send.ts, local-queue.ts).
+	const ownSend = options.local?.send;
+	/** Turns this process started whose send may still be unregistered. */
+	const liveSends = new Set<string>();
+	const showRefusal = (refusal: {
+		chatId: string;
+		turnId: string;
+		code: string;
+		message: string;
+	}) =>
+		onLocalProgress?.({
+			sessionId: refusal.chatId,
+			turnId: refusal.turnId,
+			items: [],
+			settled: "failed",
+			refused: { code: refusal.code, message: refusal.message },
+		});
+	const localQueue = ownSend
+		? createLocalQueue({
+				store: ownSend.outgoing,
+				idle: (chatId) => ownSend.chatState(chatId) === "idle",
+				start: (request) =>
+					startLocalSend(
+						{
+							client,
+							store: ownSend.store,
+							outbox: ownSend.outgoing,
+							userId: ownSend.userId,
+							lastRoute: ownSend.lastRoute,
+							portCache: ownSend.portCache,
+							...(ownSend.contentFree
+								? { contentFree: ownSend.contentFree }
+								: {}),
+							run: async (session) => {
+								running++;
+								report();
+								try {
+									await runDeviceTurn(session, options);
+								} finally {
+									running--;
+									report();
+								}
+							},
+							refused: (refusal) => {
+								liveSends.delete(refusal.turnId);
+								showRefusal(refusal);
+							},
+							ended: (chatId, turnId, outcome) => {
+								liveSends.delete(turnId);
+								void localQueue?.turnEnded(chatId, outcome);
+							},
+						},
+						request,
+					).then((result) => {
+						if (result.started) liveSends.add(result.turnId);
+						return result;
+					}),
+				dropped: (entry, reason) =>
+					showRefusal({
+						chatId: entry.chatId,
+						turnId: entry.clientTurnId,
+						code: "refused",
+						message:
+							reason === "stopped"
+								? "You stopped the run, so this waiting message was not sent. Send it again."
+								: "This message could not start on this computer. Send it again.",
+					}),
+			})
+		: null;
+	let resuming = false;
+	const resumeSends = () => {
+		if (!ownSend || resuming || refused || stopped) return;
+		resuming = true;
+		void resumeOutbox({
+			client,
+			store: ownSend.store,
+			outbox: ownSend.outgoing,
+			live: liveSends,
+			refused: showRefusal,
+		})
+			// A turn the app was killed in: its server side is finalized as cancelled.
+			.then(() =>
+				settleInterrupted({
+					client,
+					outbox: ownSend.outgoing,
+					live: liveSends,
+				}),
+			)
+			.catch(() => undefined)
+			.finally(() => {
+				resuming = false;
+			});
+	};
+	const timers = [
+		...(localQueue
+			? [
+					setInterval(
+						() => void localQueue.pump().catch(() => undefined),
+						2_000,
+					),
+					setInterval(resumeSends, 15_000),
+				]
+			: []),
+		// The HTTP heartbeat is the fallback: it rests while the hub has presence.
+		setInterval(() => {
+			if (!hubUp) void register();
+		}, options.registerMs ?? REGISTER_EVERY_MS),
+		setInterval(sweep, SWEEP_EVERY_MS),
+	];
+	for (const timer of timers) timer.unref?.();
+	schedulePoll();
+	hub?.start();
+	dispatcher.wake();
+	report();
+	// What a restart left: unregistered sends are registered, waiting ones start.
+	resumeSends();
+	void localQueue?.pump().catch(() => undefined);
+	return {
+		/**
+		 * A send from this app's own window (local-first phase 2): the turn starts
+		 * here at once and the same send is registered with the server in parallel
+		 * (local-send.ts). Absent without the local store; a declined send (the
+		 * local copy is not whole, a turn is running, ...) is sent the server's way.
+		 */
+		startLocal: localQueue
+			? (request: LocalSendRequest) => {
+					if (refused || stopped)
+						return Promise.resolve({
+							started: false as const,
+							reason: "off" as const,
+						});
+					// Behind a running turn (or waiting messages) it is queued here, in order.
+					return localQueue.submit(request);
+				}
+			: undefined /** Claims at once (a send from this app), instead of at the next poll. */,
+		wake: () => {
+			lastWakeAt = Date.now();
+			dispatcher.wake();
+		},
+		/** Heartbeats now (a key or folder changed), so the web list is current. */
+		refresh: () => {
+			if (!hub?.sendPresence()) void register();
+		},
+		/** Whether the standing connection is up (tests, diagnostics). */
+		hubConnected: () => hubUp,
+		hub,
+		async stop() {
+			stopped = true;
+			clearTimeout(pollTimer);
+			notice?.stop();
+			await hub?.stop();
+			for (const timer of timers) clearInterval(timer);
+			await dispatcher.drain();
+			report();
+		},
+	};
+}

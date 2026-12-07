@@ -8,6 +8,7 @@ import {
 	Folder,
 	Gauge,
 	Import,
+	Laptop,
 	LifeBuoy,
 	Mail,
 	Plug,
@@ -24,7 +25,9 @@ import {
 	accountDeletionConfirmed,
 	accountDeletionPhrase,
 } from "#/domain/account-deletion";
+import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import type { CodexUsage } from "#/domain/codex-usage";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type {
 	ProjectSecretKind,
 	PublicProjectSecret,
@@ -51,7 +54,9 @@ import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting"
 import { DiagnosticSwitchesSection } from "#/features/app/diagnostic-switches-section";
 import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
+import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
 import { authClient } from "../auth/client";
+import { CodingSessionsSettings } from "../local-import/coding-sessions-settings";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
 import { PastImports } from "../local-import/past-imports";
 import { AddProjectForm } from "../projects/add-project-form";
@@ -59,14 +64,15 @@ import { requestJson } from "../projects/api";
 import { clearChatCache } from "../sessions/chat-cache";
 import { ChatgptSignIn, DeviceCodeHint } from "../sessions/chatgpt-sign-in";
 import { getClaudeSubscription } from "../sessions/claude-subscription.fn";
-import { ClaudeSubscriptionRow } from "../sessions/claude-subscription-row";
-import { CodexMark } from "../sessions/codex-mark";
+import {
+	ClaudeSubscriptionRow,
+	useClaudeSubscriptionShown,
+} from "../sessions/claude-subscription-row";
 import {
 	ClaudeSubscriptionUsage,
 	CodexSubscriptionUsage,
 	GrokSubscriptionUsage,
 } from "../sessions/codex-usage";
-import { GrokMark } from "../sessions/grok-mark";
 import { McpServers } from "../sessions/mcp-servers";
 import { ModelConnections } from "../sessions/model-connections";
 import { ModelFailoverSettings } from "../sessions/model-failover-settings";
@@ -128,6 +134,7 @@ const sectionIcon = {
 	memory: BookMarked,
 	github: GithubMark,
 	import: Import,
+	computer: Laptop,
 	project: Folder,
 	agents: Bot,
 	plugins: Blocks,
@@ -146,6 +153,7 @@ export function ProjectSettings({
 	onProjectAdded,
 	onSignOut,
 	onSetUpEnvironment,
+	onSessionReady,
 	onClose,
 	initialSection,
 }: {
@@ -160,6 +168,8 @@ export function ProjectSettings({
 	onSignOut: () => void;
 	/** Starts a new chat in that project with the environment setup request. */
 	onSetUpEnvironment?: (projectId: string) => void;
+	/** The desktop app: a coding session chosen in Settings > Import goes to a new chat. */
+	onSessionReady?: (prepared: PreparedImportView) => void;
 	onClose: () => void;
 }) {
 	const [section, setSection] = useState<SettingsSection>("account");
@@ -240,6 +250,8 @@ export function ProjectSettings({
 
 	if (!open) return null;
 
+	// The desktop app reads sessions itself; a browser keeps the copy-prompt card.
+	const desktopSessions = Boolean(desktopBridge()?.local?.agentSessions);
 	const user = account.data?.user;
 	const githubConnected = account.data?.githubConnected ?? false;
 	const currentProject =
@@ -305,6 +317,7 @@ export function ProjectSettings({
 								) : null}
 								{section === "memory" ? <MemorySettings /> : null}
 								{section === "archived" ? <ArchivedSettings /> : null}
+								{section === "computer" ? <LocalDevicesSettings /> : null}
 								{section === "support" ? <SupportSection /> : null}
 								{section === "referral" ? (
 									<ReferralSection admin={admin.data?.admin === true} />
@@ -328,12 +341,16 @@ export function ProjectSettings({
 										onProjectAdded={onProjectAdded}
 									/>
 								) : null}
-								{section === "import" ? (
+								{section === "import" && desktopSessions && onSessionReady ? (
+									<CodingSessionsSettings onSessionReady={onSessionReady} />
+								) : null}
+								{section === "import" &&
+								!(desktopSessions && onSessionReady) ? (
 									<section className="settings-section">
 										<SettingsHeader
 											title="Import"
 											description="Continue local agent sessions here."
-											details="Copy the prompt into Claude Code, Codex, Cursor or another local agent. It runs one command that pushes your work to a ytimesy branch and opens a chat with the session's history."
+											details="Copy the prompt into Claude Code, Codex, Cursor or another local agent (in the desktop app, pick the session instead). Your work is pushed to a ytimesy branch and a chat opens with the session's history."
 										/>
 										{account.isPending ? (
 											<p className="settings-copy">Loading…</p>
@@ -1170,91 +1187,83 @@ function AgentsSection({
 			await refreshAccount();
 		},
 	});
+	const claudeShown = useClaudeSubscriptionShown();
 	const connected = account.status === "connected";
-	const meta = connected
-		? [account.planType ? `${account.planType} plan` : null, account.email]
-				.filter(Boolean)
-				.join(" · ") || "Connected"
-		: account.status === "expired"
+	const meta =
+		account.status === "expired"
 			? "Sign-in expired. Your chats are kept."
 			: "Use your ChatGPT plan for Codex models.";
 	return (
 		<>
-			<section className="settings-section">
-				<SettingsHeader
-					title="Models"
-					description={
-						xaiSubscription
-							? "Your subscriptions or your API keys."
-							: "Your Codex subscription or your API keys."
-					}
-				/>
-				<ul className="settings-group">
-					<SubscriptionConnectionRow
-						name="Codex subscription"
-						mark={<CodexMark size={18} />}
-						meta={meta}
-						hint={<DeviceCodeHint />}
-						signedIn={connected}
-						badge={{ text: "Connected", ok: true }}
-						signIn={
-							<ChatgptSignIn
-								label={
-									account.status === "expired"
-										? "Sign in again"
-										: "Sign in with ChatGPT"
-								}
-								onConnected={() => void refreshAccount()}
-								showHint={false}
-							/>
-						}
-						onSignOut={() => signOut.mutateAsync()}
-					/>
-					{xaiSubscription ? (
-						<XaiSubscriptionRow
-							subscription={xaiSubscription}
-							onChange={() => void refreshAccount()}
+			<SubscriptionAccountsSection
+				connect={{
+					// A connected plan is an account row; these rows only sign in.
+					codex: connected ? null : (
+						<SubscriptionConnectionRow
+							name="Sign in to Codex"
+							mark={null}
+							meta={meta}
+							hint={<DeviceCodeHint />}
+							signedIn={false}
+							badge={{ text: "Connected", ok: true }}
+							signIn={
+								<ChatgptSignIn
+									label={
+										account.status === "expired"
+											? "Sign in again"
+											: "Sign in with ChatGPT"
+									}
+									onConnected={() => void refreshAccount()}
+									showHint={false}
+								/>
+							}
+							onSignOut={() => signOut.mutateAsync()}
 						/>
-					) : null}
-					<ClaudeSubscriptionRow />
-				</ul>
-			</section>
-			<SubscriptionAccountsSection />
+					),
+					...(xaiSubscription
+						? {
+								grok: (
+									<XaiConnectRow
+										subscription={xaiSubscription}
+										onChange={() => void refreshAccount()}
+									/>
+								),
+							}
+						: {}),
+					...(claudeShown ? { claude: <ClaudeSubscriptionRow /> } : {}),
+				}}
+			/>
 			<ModelConnections />
 			<ModelFailoverSettings />
 		</>
 	);
 }
 
-/** Settings > Agents: the SuperGrok subscription, beside the Codex one. */
-function XaiSubscriptionRow({
+/** Settings > Agents, Grok group: sign in, reconnect, or the retry note. Ready is an account row. */
+function XaiConnectRow({
 	subscription,
 	onChange,
 }: {
 	subscription: XaiSubscriptionView;
 	onChange: () => void;
 }) {
-	const disconnect = useServerFn(disconnectXaiSubscriptionFn);
+	const disconnectXai = useServerFn(disconnectXaiSubscriptionFn);
 	const status = subscription.status;
-	const meta =
-		status === "disconnected"
-			? "Use your SuperGrok or X subscription for Grok models."
-			: status === "ready"
-				? `${subscription.modelCount} Grok models`
-				: xaiSubscriptionMessage(status);
+	if (status === "ready") return null;
+	const needsSignIn = xaiSubscriptionNeedsSignIn(status);
 	return (
 		<SubscriptionConnectionRow
-			name="Grok subscription"
-			mark={<GrokMark size={18} />}
-			meta={meta}
-			metaTitle="Grok runs on your SuperGrok or X subscription, with no API bill. Usage counts against your plan's limits."
-			signedIn={!xaiSubscriptionNeedsSignIn(status)}
-			// A refused plan is retried by the next Grok turn, not by signing in.
-			badge={
-				status === "ready"
-					? { text: "Connected", ok: true }
-					: { text: "Retrying" }
+			name={needsSignIn ? "Sign in to Grok" : "Grok is retrying"}
+			mark={null}
+			meta={
+				status === "disconnected"
+					? "Use your SuperGrok or X subscription for Grok models."
+					: xaiSubscriptionMessage(status)
 			}
+			metaTitle="Grok runs on your SuperGrok or X subscription, with no API bill. Usage counts against your plan's limits."
+			signedIn={!needsSignIn}
+			// A refused plan is retried by the next Grok turn, not by signing in.
+			badge={{ text: "Retrying" }}
 			signIn={
 				<XaiSubscriptionSignIn
 					label={status === "disconnected" ? "Sign in with xAI" : "Reconnect"}
@@ -1262,7 +1271,7 @@ function XaiSubscriptionRow({
 				/>
 			}
 			onSignOut={async () => {
-				await disconnect({ data: {} });
+				await disconnectXai({ data: {} });
 				onChange();
 			}}
 		/>

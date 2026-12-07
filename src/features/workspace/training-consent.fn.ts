@@ -4,6 +4,8 @@ import { z } from "zod";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
 import type { TrainingConsent } from "#/domain/training-consent";
 import {
+	answerCloudConsent,
+	cloudConsentAnswered,
 	dismissTrainingPrompt,
 	projectTrainingExcluded,
 	setProjectTrainingExcluded,
@@ -42,6 +44,36 @@ export const saveTrainingConsentFn = createServerFn({ method: "POST" })
 			});
 		await setTrainingConsent(user.id, data.enabled, data.source);
 		return trainingConsentFor(user.id);
+	});
+
+/** Whether this account has answered the cloud question (desktop first use). */
+export const readCloudConsentFn = createServerFn({ method: "GET" }).handler(
+	async () => ({
+		answered: await cloudConsentAnswered(
+			(await requireUser(getRequest().headers)).id,
+		),
+	}),
+);
+
+/**
+ * The desktop's first cloud use: records the answer shown in the dialog
+ * (training off unless switched on). An account that already answered keeps
+ * its answer. Like every consent, it names the policy version on screen.
+ */
+export const answerCloudConsentFn = createServerFn({ method: "POST" })
+	.validator((data: unknown) =>
+		z
+			.object({ enabled: z.boolean(), policyVersion: z.string().max(64) })
+			.parse(data),
+	)
+	.handler(async ({ data }): Promise<TrainingConsent> => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		if (data.enabled && data.policyVersion !== TRAINING_POLICY_VERSION)
+			throw new Response("The training policy changed; reload to read it.", {
+				status: 409,
+			});
+		return answerCloudConsent(user.id, data.enabled);
 	});
 
 /** Whether to show the "Help improve ytimesy" card to this account. */

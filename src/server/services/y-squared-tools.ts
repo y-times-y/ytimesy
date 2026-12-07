@@ -18,6 +18,7 @@ import {
 	canvasSizeKb,
 	canvasSourcePage,
 } from "#/domain/canvas-text";
+import { parseLocalRouteId } from "#/domain/local-route";
 import {
 	attachmentSizeLabel,
 	isViewableImage,
@@ -27,6 +28,7 @@ import { harnessForModelId } from "#/domain/model-harness";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import type { SessionItem } from "#/domain/session-item";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
+import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import {
 	archiveSummaryLine,
 	decideSettledThread,
@@ -83,6 +85,7 @@ import {
 	type CrewState,
 	crewDigest,
 	crewTitle,
+	metadataOnlyCrewRow,
 } from "#/domain/y-squared-crew";
 import { guardAgainstResend } from "#/domain/y-squared-duplicate";
 import {
@@ -93,6 +96,11 @@ import {
 	Y_SQUARED_VIEW_IMAGE_DESCRIPTION,
 	Y_SQUARED_VIEW_IMAGE_TOOL,
 } from "#/domain/y-squared-images";
+import {
+	computerThreadRefusal,
+	type ThreadPlace,
+	Y_SQUARED_COMPUTER_NOTE,
+} from "#/domain/y-squared-local";
 import {
 	canonicalReasoning,
 	checkThreadModelSettings,
@@ -152,6 +160,27 @@ type Deps = {
 	readonly metadata: typeof agentSessionMetadataForOwner;
 	/** What a thread's final turn produced (its reply, questions, plan, canvases): two small reads, only when Y² asks. */
 	readonly outcome: typeof threadOutcomeForOwner;
+	/**
+	 * Which of these chats are local for privacy (on a computer, or once ran a
+	 * turn there). Y² is a cloud model, so it sees only their title and state.
+	 */
+	readonly localChats: (
+		userId: string,
+		ids: readonly string[],
+	) => Promise<ReadonlySet<string>>;
+	/** Where a chat runs (null when it is not this user's): decides what a computer-placed Y² may send to. */
+	readonly placeOf: (
+		userId: string,
+		sessionId: string,
+	) => Promise<ThreadPlace | null>;
+	/** Whether this chat is one of the project's Y²s (never a thread to read or send to). */
+	readonly isYSquared: (userId: string, sessionId: string) => Promise<boolean>;
+	/** Which of these chats run on this computer: a computer's Y² manages only those. */
+	readonly deviceChats: (
+		userId: string,
+		deviceId: string,
+		ids: readonly string[],
+	) => Promise<ReadonlySet<string>>;
 	/** One canvas of a thread, latest revision, read whole (one item by id): only when Y² reads or shows it. */
 	readonly canvas: typeof latestCanvasForOwner;
 	/** One attachment's base64 bytes (checks the owner). */
@@ -197,6 +226,8 @@ type Deps = {
 	readonly models: (
 		userId: string,
 		projectId: string,
+		/** A computer-placed Y² chooses among that computer's models only. */
+		computerDeviceId?: string,
 	) => Promise<ThreadModelChoices>;
 	/** Points a thread at another model from its next turn (one statement). */
 	readonly setModel: (change: ThreadModelChange) => Promise<{
@@ -229,6 +260,16 @@ const defaultDeps: Deps = {
 	now: () => Date.now(),
 	download: (...args) => downloadMessageAttachment(...args),
 	metadata: (...args) => agentSessionMetadataForOwner(...args),
+	localChats: async (userId, ids) =>
+		(await import("../adapters/local-devices")).localChatIds(userId, ids),
+	isYSquared: async (userId, sessionId) =>
+		(await import("../adapters/y-mode")).isYSquaredSession(userId, sessionId),
+	deviceChats: async (userId, deviceId, ids) =>
+		(await import("../adapters/local-devices")).deviceChatIds(
+			userId,
+			deviceId,
+			ids,
+		),
 	outcome: (...args) => threadOutcomeForOwner(...args),
 	canvas: (...args) => latestCanvasForOwner(...args),
 	send: async (machines, scope, input) => {
@@ -247,10 +288,16 @@ const defaultDeps: Deps = {
 		const { pullRequestIsOpen } = await import("./y-squared-pr-state");
 		return pullRequestIsOpen({ userId, projectId, url });
 	},
-	models: async (userId, projectId) =>
+	placeOf: async (userId, sessionId) =>
+		(await import("../adapters/local-devices")).chatPlacement(
+			userId,
+			sessionId,
+		),
+	models: async (userId, projectId, computerDeviceId) =>
 		(await import("./y-squared-models")).ySquaredThreadModels(
 			userId,
 			projectId,
+			computerDeviceId,
 		),
 	setMachineSize: async (userId, sessionId, size) =>
 		(await import("../adapters/thread-machine-size")).setThreadMachineSize(
@@ -289,6 +336,10 @@ const defaultDeps: Deps = {
 
 /** The product's deps, for the edge's side of the `ySquared` port. */
 export const ySquaredToolDefaultDeps = defaultDeps;
+
+/** What Y² (a cloud model) is told about a thread that runs on the person's computer. */
+export const LOCAL_THREAD_NOTE =
+	"This thread runs on the person's computer: its messages, replies and files stay there. You see only its title and whether it is working. Ask the person, or message the thread, for more.";
 
 type Sidebar = Awaited<ReturnType<typeof listSidebarAgentSessions>>[number];
 
@@ -367,6 +418,12 @@ export function ySquaredTools(input: {
 	readonly selfId: string;
 	/** The turn's workspace machines: only passed on to the send and stop paths (Y² itself never gets a VM). */
 	readonly machines?: WorkspaceMachines;
+	/**
+	 * Set for a computer's Y² (docs/desktop-known-limitations.md): it reads and
+	 * manages only the threads on its own computer, in full, on that
+	 * computer's models. It has its own crew (keyed by its chat id).
+	 */
+	readonly onComputer?: boolean;
 	/** Y²'s own route, which the threads it starts and wakes inherit. */
 	readonly modelId?: string | null;
 	readonly harnessId?: AgentProviderId;
@@ -377,8 +434,33 @@ export function ySquaredTools(input: {
 	readonly deps?: Partial<Deps>;
 }): ToolSet {
 	const deps = { ...defaultDeps, ...input.deps };
+	const computer = input.onComputer === true;
+	/** The computer a computer-placed Y² runs on (its own row, one read). */
+	let computerDevice: Promise<string | null> | undefined;
+	const myComputer = () =>
+		(computerDevice ??= deps
+			.placeOf(input.userId, input.selfId)
+			.then((place) => (place?.place === "device" ? place.deviceId : null))
+			.catch(() => null));
 	let starts = 0;
-	/** A root thread of this project that is not Y²: metadata only, no transcript. */
+	/**
+	 * The crew this Y² reads and wakes by: the project's for the cloud Y²; a
+	 * computer's Y² has its own, keyed by its chat id (so a thread on that
+	 * computer wakes it, and a cloud thread never does).
+	 */
+	const crewKey = computer ? input.selfId : input.projectId;
+	/** A computer's Y² manages only threads on its own computer; false for the cloud Y². */
+	const outsideDomain = async (chatId: string) => {
+		if (!computer) return false;
+		const mine = await myComputer();
+		if (!mine) return true;
+		const there = await deps.placeOf(input.userId, chatId).catch(() => null);
+		return !(there?.place === "device" && there.deviceId === mine);
+	};
+	/** Another of the project's Y²s: not a thread. A failed read says no (the domain check still applies). */
+	const isOtherYSquared = (chatId: string) =>
+		deps.isYSquared(input.userId, chatId).catch(() => false);
+	/** A root thread of this project (on this computer, for a computer's Y²) that is not a Y²: metadata only, no transcript. */
 	const ownThread = async (id: string) => {
 		if (id === input.selfId) return null;
 		const chat = await deps.metadata(input.userId, id);
@@ -387,7 +469,9 @@ export function ySquaredTools(input: {
 			chat.projectId !== input.projectId ||
 			chat.id === input.selfId ||
 			chat.parentSessionId ||
-			chat.agentRole
+			chat.agentRole ||
+			(await isOtherYSquared(chat.id)) ||
+			(await outsideDomain(chat.id))
 		)
 			return null;
 		return chat;
@@ -401,7 +485,7 @@ export function ySquaredTools(input: {
 	/** Tells the crew Y² is about to send (before it does), so that thread's start is not taken for the person's. */
 	const markSent = async (sessionId: string | null) => {
 		await deps
-			.crew(input.projectId)
+			.crew(crewKey)
 			?.noteY2Sent?.(sessionId)
 			.catch(() => undefined);
 	};
@@ -465,14 +549,47 @@ export function ySquaredTools(input: {
 		request: string,
 		settings: { reasoning?: string; speed?: string },
 	): Promise<{ model: ThreadModel } | { error: string }> => {
-		const choices = await deps.models(input.userId, input.projectId);
+		const choices = await deps.models(
+			input.userId,
+			input.projectId,
+			computer ? ((await myComputer()) ?? undefined) : undefined,
+		);
 		if (!choices.enabled) return { error: Y_SQUARED_MODEL_CHOICE_OFF };
 		const picked = resolveThreadModel(request, choices.models);
 		if (!picked.ok) return { error: picked.error };
 		const invalid = checkThreadModelSettings(picked.model, settings);
 		return invalid ? { error: invalid } : { model: picked.model };
 	};
+	/** Why a computer-placed Y² may not send to this thread (null: it may, or Y² is in the cloud). */
+	const computerRefusal = async (chat: {
+		id: string;
+		listedModelId: string | null;
+	}) => {
+		if (!computer) return null;
+		const mine = await myComputer();
+		// Its computer is gone (removed): nothing may be sent.
+		if (mine === null) return computerThreadRefusal("", null);
+		const place = await deps.placeOf(input.userId, chat.id).catch(() => null);
+		const refused = computerThreadRefusal(mine, place);
+		if (refused) return refused;
+		// A thread on the computer runs a local model; anything else would send
+		// this computer's work to a cloud model.
+		return chat.listedModelId && !parseLocalRouteId(chat.listedModelId)
+			? "Not done: that thread is not on one of this computer's models."
+			: null;
+	};
+	/** A refusal by the edge says why in the result, instead of failing the tool call. */
+	const refusalAsFailure = (
+		sending: ReturnType<Deps["send"]>,
+	): ReturnType<Deps["send"]> =>
+		sending.catch((error: unknown) => {
+			if (error instanceof TurnBoxPortForbidden)
+				return { turnStatus: "failed", failed: error.message };
+			throw error;
+		});
 	const noThread = "No such thread in this project.";
+	const SIZE_IGNORED =
+		" The machine size does not apply to a thread on this computer and was ignored.";
 	const noMachines = "Threads cannot be run here.";
 	const noCanvas = (thread: string, title: string) =>
 		`"${thread}" has no canvas titled "${title}" (or its document is no longer stored). Call \`thread\` to see its canvases.`;
@@ -481,7 +598,23 @@ export function ySquaredTools(input: {
 			? `(The thread's newest revision ${found.latestRevision} no longer has its document stored; this is revision ${found.revision}, the latest that does.)`
 			: "";
 	/** The project's root, unarchived chats: one metadata read. */
-	const sidebar = () => deps.list(input.userId, input.projectId);
+	const sidebar = async () => {
+		// Never another Y²: each one reads its own threads only.
+		const chats = (await deps.list(input.userId, input.projectId)).filter(
+			(chat) => chat.chatRole !== "y2",
+		);
+		if (!computer) return chats;
+		const mine = await myComputer();
+		if (!mine) return [];
+		const here = await deps
+			.deviceChats(
+				input.userId,
+				mine,
+				chats.map((chat) => chat.id),
+			)
+			.catch(() => new Set<string>());
+		return chats.filter((chat) => here.has(chat.id));
+	};
 	/** Metadata of the project's threads: the cold start and where no crew exists. */
 	const fromSidebar = (chats: Sidebar[]) =>
 		chats
@@ -490,7 +623,29 @@ export function ySquaredTools(input: {
 			.map(rowFromSidebar);
 	/** The crew's rows; an empty, never-filled crew is filled once from the sidebar. */
 	const crewRows = async (): Promise<CrewRow[]> => {
-		const crew = deps.crew(input.projectId);
+		const rows = await crewRowsRaw();
+		// On a computer Y² reads every thread in full (a cloud thread going to a
+		// local model leaks nothing).
+		if (computer) return rows;
+		// A failed read hides the words of every thread rather than leak a local one.
+		const local = await deps
+			.localChats(
+				input.userId,
+				rows.map((row) => row.sessionId),
+			)
+			.catch(() => new Set(rows.map((row) => row.sessionId)));
+		return rows.map((row) =>
+			local.has(row.sessionId) ? metadataOnlyCrewRow(row) : row,
+		);
+	};
+	/** True when this thread is local for privacy: only its title and state may be read. */
+	const isLocal = async (id: string) =>
+		!computer &&
+		(await deps.localChats(input.userId, [id]).catch(() => new Set([id]))).has(
+			id,
+		);
+	const crewRowsRaw = async (): Promise<CrewRow[]> => {
+		const crew = deps.crew(crewKey);
 		if (!crew) return fromSidebar(await sidebar());
 		// Both at once: on a box each is a hop through the edge.
 		const [chats, listed] = await Promise.all([sidebar(), crew.list()]);
@@ -692,8 +847,23 @@ export function ySquaredTools(input: {
 			inputSchema: reuseCandidatesInput,
 			execute: async ({ task, cleanCheckout, modelId }) => {
 				const now = deps.now();
+				const localIds = await deps
+					.localChats(
+						input.userId,
+						(await crewRows()).map((r) => r.sessionId),
+					)
+					.catch(() => null);
 				const rows = (await crewRows())
 					.filter((row) => row.state === "finished")
+					// A cloud-placed Y² reuses cloud threads; a computer-placed one only
+					// threads on a computer (the same-computer check is in message_thread).
+					.filter(
+						(row) =>
+							localIds &&
+							(computer
+								? localIds.has(row.sessionId)
+								: !localIds.has(row.sessionId)),
+					)
 					.sort((a, b) => b.updatedAt - a.updatedAt)
 					.slice(0, SETTLED_LIST_LIMIT);
 				const extras = new Map(
@@ -759,7 +929,7 @@ export function ySquaredTools(input: {
 				id: z.string().min(1).max(64).describe("The thread's id"),
 			}),
 			execute: async ({ id }) => {
-				const crew = deps.crew(input.projectId);
+				const crew = deps.crew(crewKey);
 				const noted = crew
 					? await crew.thread(id)
 					: fromSidebar(await sidebar()).find(
@@ -767,22 +937,29 @@ export function ySquaredTools(input: {
 						);
 				// Not noted yet (just started, queued): the thread's own row.
 				const unnoted = noted ? null : await ownThread(id).catch(() => null);
-				const row = noted ?? (unnoted ? rowFromMetadata(unnoted) : null);
-				if (!row || row.sessionId === input.selfId)
+				const found = noted ?? (unnoted ? rowFromMetadata(unnoted) : null);
+				if (!found || found.sessionId === input.selfId)
 					return "No such thread in this project.";
+				// A local chat: title and state only, never its words.
+				const local = await isLocal(found.sessionId);
+				const row = local ? metadataOnlyCrewRow(found) : found;
 				const now = deps.now();
 				const digest = crewDigest(row, now);
 				// The thread's own words: the full final reply (long ones start and
 				// end), its questions, plan and canvases. Best effort: the crew's short
 				// last reply stands in when the read fails.
-				const outcome = await deps.outcome(input.userId, id).catch(() => null);
-				const substance = outcome
-					? threadOutcomeLines(outcome)
-					: [
-							digest.lastReply
-								? `Last reply: ${digest.lastReply}`
-								: "No reply yet.",
-						];
+				const outcome = local
+					? null
+					: await deps.outcome(input.userId, id).catch(() => null);
+				const substance = local
+					? [LOCAL_THREAD_NOTE]
+					: outcome
+						? threadOutcomeLines(outcome)
+						: [
+								digest.lastReply
+									? `Last reply: ${digest.lastReply}`
+									: "No reply yet.",
+							];
 				return [
 					`"${digest.title}" (id ${digest.id})`,
 					digest.waitingOn
@@ -805,6 +982,7 @@ export function ySquaredTools(input: {
 			execute: async ({ id, title, part, offset, limit }) => {
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				if (await isLocal(chat.id)) return LOCAL_THREAD_NOTE;
 				const name = canvasTitle(title);
 				const found = await deps.canvas(input.userId, chat.id, name);
 				if (!found) return noCanvas(chat.title, name);
@@ -847,6 +1025,7 @@ export function ySquaredTools(input: {
 			execute: async ({ id, title }): Promise<CanvasToolResult | string> => {
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				if (await isLocal(chat.id)) return LOCAL_THREAD_NOTE;
 				const name = canvasTitle(title);
 				const found = await deps.canvas(input.userId, chat.id, name);
 				if (!found) return noCanvas(chat.title, name);
@@ -938,10 +1117,22 @@ export function ySquaredTools(input: {
 				model: requested,
 				reasoning,
 				speed,
-				machine,
+				machine: requestedMachine,
 			}) => {
 				if (!input.machines || !input.modelId || !input.harnessId)
 					return noMachines;
+				// A machine size belongs to cloud threads: a thread on this computer
+				// has none, so it is dropped (and the result says so) rather than refused.
+				const machine = computer ? undefined : requestedMachine;
+				const sizeIgnored = computer && requestedMachine ? SIZE_IGNORED : "";
+				// On a computer: a local model only (Y²'s own unless another of the
+				// computer's is named), on that computer, never a cloud thread.
+				if (
+					computer &&
+					requested === undefined &&
+					!parseLocalRouteId(input.modelId)
+				)
+					return "Not started: you run on a computer but have no model there to give the thread. Pass model (see list_models).";
 				if (requested === undefined && (reasoning || speed))
 					return "Not started: reasoning and speed belong to a model: pass model too (see list_models).";
 				// Checked before anything starts: a bad model never starts a thread
@@ -957,39 +1148,46 @@ export function ySquaredTools(input: {
 					return `Not started: at most ${Y_SQUARED_MAX_STARTS_PER_TURN} threads may be started in one turn. Tell the person what is left to start.`;
 				starts++;
 				await markSent(null);
-				const sent = await deps.send(
-					input.machines,
-					{
-						userId: input.userId,
-						projectId: input.projectId,
-						harnessId: chosen ? chosen.model.harness : input.harnessId,
-						createNew: true,
-						// Its machine from the first start; omitted: the project's size.
-						...(machine ? { machineSize: machine } : {}),
-					},
-					{
-						// The first line names the chat (sessionTitleFromText).
-						text: `${title}\n\n${brief}`,
-						...(chosen
-							? modelSettings(chosen.model, { reasoning, speed })
-							: { modelId: input.modelId }),
-						idempotencyKey: sendKey(
-							chosen ? "start-model" : "start",
+				const sent = await refusalAsFailure(
+					deps.send(
+						input.machines,
+						{
+							userId: input.userId,
+							projectId: input.projectId,
+							harnessId: computer
+								? "api"
+								: chosen
+									? chosen.model.harness
+									: input.harnessId,
+							createNew: true,
+							// Its machine from the first start; omitted: the project's size.
+							...(machine ? { machineSize: machine } : {}),
+						},
+						{
+							// The first line names the chat (sessionTitleFromText).
+							text: `${title}\n\n${brief}`,
 							...(chosen
-								? [
-										JSON.stringify([
-											chosen.model.id,
-											canonicalReasoning(chosen.model, reasoning ?? "") ?? null,
-											speed?.trim().toLowerCase() ?? null,
-										]),
-									]
-								: []),
-							title,
-							brief,
-							...(attachments ?? []),
-						),
-						...(forward.files ? { attachments: forward.files } : {}),
-					},
+								? modelSettings(chosen.model, { reasoning, speed })
+								: { modelId: input.modelId }),
+							idempotencyKey: sendKey(
+								chosen ? "start-model" : "start",
+								...(chosen
+									? [
+											JSON.stringify([
+												chosen.model.id,
+												canonicalReasoning(chosen.model, reasoning ?? "") ??
+													null,
+												speed?.trim().toLowerCase() ?? null,
+											]),
+										]
+									: []),
+								title,
+								brief,
+								...(attachments ?? []),
+							),
+							...(forward.files ? { attachments: forward.files } : {}),
+						},
+					),
 				);
 				if (sent.failed) return `Not started: ${sent.failed}`;
 				// Its id, so Y² can open, message or link the thread at once.
@@ -999,8 +1197,8 @@ export function ySquaredTools(input: {
 					: "";
 				const sized = machine ? ` with a ${machine} machine` : "";
 				return sent.turnStatus === "running"
-					? `Started ${named}${on}${sized}. You wake when it finishes or needs the person.`
-					: `Queued ${named}${on}${sized} behind the budget/concurrency limit; it starts by itself when there is room. You wake when it finishes or needs the person.`;
+					? `Started ${named}${on}${sized}.${sizeIgnored} You wake when it finishes or needs the person.`
+					: `Queued ${named}${on}${sized} behind the budget/concurrency limit; it starts by itself when there is room.${sizeIgnored} You wake when it finishes or needs the person.`;
 			},
 		}),
 		[Y_SQUARED_MESSAGE_THREAD_TOOL]: tool({
@@ -1013,14 +1211,18 @@ export function ySquaredTools(input: {
 				attachments,
 				addsNewInformation,
 				reason,
-				machine,
+				machine: requestedMachine,
 			}) => {
 				if (!input.machines || !input.modelId) return noMachines;
+				// No machine size for a thread on this computer (see start_thread).
+				const machine = computer ? undefined : requestedMachine;
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				const refusedHere = await computerRefusal(chat);
+				if (refusedHere) return refusedHere;
 				// The person may have told this thread already: do not send it twice.
 				const row = await deps
-					.crew(input.projectId)
+					.crew(crewKey)
 					?.thread?.(chat.id)
 					.catch(() => null);
 				const guard = guardAgainstResend({
@@ -1106,8 +1308,16 @@ export function ySquaredTools(input: {
 		[Y_SQUARED_LIST_MODELS_TOOL]: tool({
 			description: Y_SQUARED_LIST_MODELS_DESCRIPTION,
 			inputSchema: listModelsInput,
-			execute: async () =>
-				modelListText(await deps.models(input.userId, input.projectId)),
+			execute: async () => {
+				const text = modelListText(
+					await deps.models(
+						input.userId,
+						input.projectId,
+						computer ? ((await myComputer()) ?? undefined) : undefined,
+					),
+				);
+				return computer ? `${Y_SQUARED_COMPUTER_NOTE}\n${text}` : text;
+			},
 		}),
 		[Y_SQUARED_SET_THREAD_MODEL_TOOL]: tool({
 			description: Y_SQUARED_SET_THREAD_MODEL_DESCRIPTION,
@@ -1124,6 +1334,8 @@ export function ySquaredTools(input: {
 					return "That is the Super agent itself (you): its model is the person's choice in the composer, not yours.";
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				const refusedHere = await computerRefusal(chat);
+				if (refusedHere) return refusedHere;
 				const chosen = await pickModel(requested, { reasoning, speed });
 				if ("error" in chosen) return `Not changed: ${chosen.error}`;
 				const { model } = chosen;
@@ -1191,7 +1403,7 @@ export function ySquaredTools(input: {
 			description: Y_SQUARED_SCHEDULE_DESCRIPTION,
 			inputSchema: scheduleInput,
 			execute: async (args) => {
-				const crew = deps.crew(input.projectId);
+				const crew = deps.crew(crewKey);
 				if (!crew?.schedule)
 					return "Schedules need the project's crew, which is not available here.";
 				const now = deps.now();
@@ -1228,6 +1440,8 @@ export function ySquaredTools(input: {
 				if (!input.machines || !input.modelId) return noMachines;
 				const chat = await ownThread(id);
 				if (!chat) return noThread;
+				const refusedHere = await computerRefusal(chat);
+				if (refusedHere) return refusedHere;
 				if (chat.turnStatus !== "failed")
 					return `"${chat.title}" did not fail on its last turn (it is ${chat.turnStatus}); nothing to retry.`;
 				await markSent(chat.id);
@@ -1261,13 +1475,18 @@ export function ySquaredTools(input: {
 				if (id === input.selfId) return noThread;
 				const found = await deps.metadata(input.userId, id);
 				if (!found || found.projectId !== input.projectId) return noThread;
+				if (
+					(await isOtherYSquared(found.id)) ||
+					(await outsideDomain(found.id))
+				)
+					return noThread;
 				if (found.parentSessionId || found.agentRole)
 					return `"${found.title}" is a helper chat (a ${found.agentRole ?? "child"} of another thread), not a thread of its own: it is not in the threads list and is archived with its parent thread.`;
 				const chat = found;
 				if (chat.turnStatus === "running")
 					return `"${chat.title}" is working; stop it first if it should go.`;
 				const row = await deps
-					.crew(input.projectId)
+					.crew(crewKey)
 					?.thread(id)
 					.catch(() => null);
 				if (row?.waitingOn && row.waitingOn !== "failed")

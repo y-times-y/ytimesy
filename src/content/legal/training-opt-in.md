@@ -1,6 +1,6 @@
 # Training Data
 
-Last updated: 2026-11-02.
+Last updated: 2026-11-21.
 
 This page explains the "Help improve ytimesy" setting: what it lets ytimesy
 use, what it never uses, and where things stand today. It is part of our
@@ -25,8 +25,9 @@ use, what it never uses, and where things stand today. It is part of our
   project for training"**. Use it for client or employer repositories. A
   project setting can only exclude a project, never include one.
 
-Whether a turn is eligible is decided when the turn starts: the setting is on
-and the project is not excluded. This applies on every model route.
+Whether a turn is eligible is decided when the turn starts: the setting is on,
+the project is not excluded, and the chat has never run on your computer.
+This applies on every model route.
 
 ## What can be used
 
@@ -57,6 +58,9 @@ Even when the setting is on, these are never training data:
 - your memory repository;
 - credentials stored in ytimesy: model keys, subscription tokens, GitHub
   tokens, project secrets, MCP sign-ins. They are kept outside chats;
+- chats that run on your computer in the desktop app (models "on this
+  computer"), including one you later moved to the cloud: they hold output and
+  files from your own machine;
 - chats in a project marked "Never use this project for training";
 - anything from turns that ran while the setting was off.
 
@@ -105,7 +109,8 @@ Internal notes, not published (src/routes/training.tsx cuts the page here).
   `api_turn.training_eligible`.
 - `api_turn.training_eligible` is computed when a turn is queued
   (src/server/adapters/training-consent.ts, trainingEligibleAtTurnStart) and
-  only ever changed to false: turning the setting off or excluding a project
+  only ever changed to false. A chat placed on a device, or with any device
+  turn, is never eligible (local-devices.sql.test.ts): turning the setting off or excluding a project
   clears it on earlier turns.
 - Any future export must copy only `training_eligible` turns, and from them
   only the parts `trainingExportParts` (src/domain/training-data.ts) keeps:

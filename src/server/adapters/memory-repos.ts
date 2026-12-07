@@ -1,5 +1,9 @@
 import git from "isomorphic-git";
 import http from "isomorphic-git/http/web";
+import type {
+	MemoryCommitOutcome,
+	MemorySnapshot,
+} from "#/domain/memory-core/store";
 import type { MemoryChange, MemoryFiles } from "#/domain/memory-repo";
 import { InMemoryFs } from "./memory-fs";
 
@@ -48,10 +52,7 @@ export type MemoryCommit = {
 	/** Epoch milliseconds. */
 	committedAt: number;
 };
-export type MemorySnapshot = { head: string | null; files: MemoryFiles };
-export type MemoryCommitOutcome =
-	| { ok: true; hash: string | null }
-	| { ok: false; reason: "conflict"; current: MemorySnapshot };
+export type { MemoryCommitOutcome, MemorySnapshot };
 
 /** One user's repo; tests substitute their own. */
 export type MemoryRepo = {

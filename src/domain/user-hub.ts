@@ -176,6 +176,8 @@ export const hubTopic = {
 	sessions: (projectId: string) => `sessions:${projectId}`,
 	/** A chat changed and its project is not at hand: every chat list reads again. */
 	sessionsAny: "sessions",
+	/** A chat held on a computer changed there (the computer's notice: no content, the chat id only). */
+	local: (sessionId: string) => `local:${sessionId}`,
 	/** The project list changed: added, archived, removed, its Super agent row. */
 	projects: "projects",
 	/**

@@ -5,6 +5,7 @@ export default defineConfig({
 		include: [
 			"tests/**/*.test.{ts,tsx}",
 			"scripts/loadtest/**/*.test.ts",
+			"scripts/ademark/**/*.test.ts",
 			"src/**/*.test.{ts,tsx}",
 			"packages/*/src/**/*.test.ts",
 			"infra/fake-model/**/*.test.ts",

@@ -1,0 +1,197 @@
+import type { SessionDeltaChange, SessionReadToken } from "./session-delta";
+import type { SessionItem, SessionTurnStatus } from "./session-item";
+
+/**
+ * What the desktop app's `ytimesyDesktop.chats` reads return: a chat's page
+ * and deltas from the local store, in the shapes the page already uses for the
+ * server's reads (session-delta.ts, transcript-page.ts), so the page's data
+ * layer is unchanged (docs/design/local-first-chats.md, phase 2).
+ *
+ * `local: false` means "read it from the server": this computer holds no copy,
+ * the copy is incomplete, or the store is off. The page never treats that as
+ * an error.
+ */
+export type LocalChatMiss = {
+	readonly local: false;
+	readonly reason: "off" | "absent" | "incomplete" | "moved";
+};
+
+/** The display fields the page last read from the server, kept beside the local copy. */
+export type LocalViewFields = Record<string, unknown>;
+
+export type LocalChatListEntry = {
+	readonly id: string;
+	/** The title from the chat's first message (the same rule the server uses). */
+	readonly title: string | null;
+	readonly folder?: string;
+	readonly branch?: string;
+	/** The project the page last saw this chat listed under (so the sidebar can list it without the server). */
+	readonly projectId?: string | undefined;
+	readonly state: string;
+	readonly updatedAt: number;
+	readonly itemsRev: number;
+	/** The local copy is the whole chat and not marked incomplete: the page may read it. */
+	readonly complete: boolean;
+	/** Set for a chat the bulk import made from a coding agent's session (the sidebar keeps these in their own groups). */
+	readonly imported?: {
+		/** The agent's name ("Claude Code"). */
+		readonly from: string;
+		/** When the session was last active, not when it was imported. */
+		readonly originalUpdatedAt: number;
+		/** Absent once the history is in: `pending` is still being read from the original, `missing` could not be read. */
+		readonly history?: "pending" | "missing";
+	};
+};
+
+/** Whether this computer holds the whole chat (the list says so): its page is read from here, not rendered by the server. */
+export function localChatHeldWhole(
+	entries: readonly LocalChatListEntry[] | null | undefined,
+	chatId: string,
+) {
+	return Boolean(
+		entries?.some((entry) => entry.id === chatId && entry.complete),
+	);
+}
+
+export type LocalChatList =
+	| { readonly available: false }
+	| {
+			readonly available: true;
+			readonly chats: readonly LocalChatListEntry[];
+			/** The server's opaque folder id of each folder this computer allows, to its path (resolved here, never sent). */
+			readonly folders?: Readonly<Record<string, string>>;
+	  };
+
+export type LocalChatPage =
+	| LocalChatMiss
+	| {
+			readonly local: true;
+			readonly chatId: string;
+			/** The page as the server's page read carries it (cut, public). */
+			readonly items: readonly SessionItem[];
+			readonly hasOlderItems: boolean;
+			/** False when `beforeId` is not in the chat (a restore rewrote it): the reader reads again. */
+			readonly pageFound: boolean;
+			readonly token: SessionReadToken;
+			readonly turnStatus: SessionTurnStatus;
+			readonly fields: LocalViewFields | null;
+			readonly folder?: string;
+			readonly branch?: string;
+	  };
+
+export type LocalChatSince =
+	| LocalChatMiss
+	| {
+			readonly local: true;
+			readonly token: SessionReadToken;
+			readonly turnStatus: SessionTurnStatus;
+			/** Null: nothing changed. Undefined: it cannot be told exactly; read the page. */
+			readonly change: SessionDeltaChange | null | undefined;
+			readonly fields: LocalViewFields | null;
+			readonly branch?: string;
+	  };
+
+/** The hits of a text search over the chats this computer holds. */
+export type LocalChatSearch = {
+	readonly hits: readonly {
+		readonly chatId: string;
+		/** The matching message's place in the chat. */
+		readonly position: number;
+		/** A short piece of the message around the match. */
+		readonly snippet: string;
+	}[];
+	/** True while some chats are not in the index yet. */
+	readonly indexing: boolean;
+	readonly indexed: number;
+	readonly total: number;
+};
+
+export type LocalChatDetail =
+	| LocalChatMiss
+	| { readonly local: true; readonly json: string | null };
+
+/** What the page tells the store about a chat it just read from the server (display fields only, no transcript). */
+export type LocalViewNote = {
+	readonly chatId: string;
+	readonly fields?: LocalViewFields;
+	readonly folder?: string;
+	readonly branch?: string;
+	/** The project the server lists this chat under. */
+	readonly projectId?: string;
+};
+
+/** A server title that names no chat: empty, the untitled sentinel, or a neutral "Chat on <computer>" label. */
+export function isNeutralChatTitle(title: string | null | undefined) {
+	const text = (title ?? "").trim();
+	return text === "" || text === "New session" || /^Chat on .+/.test(text);
+}
+
+/**
+ * The sidebar's chats with this computer's own title where the server holds
+ * only a neutral label. A title the server holds (a rename, an older chat)
+ * wins: this phase still writes titles to the server. The same array comes
+ * back when nothing changes.
+ */
+export function withLocalChatTitles<
+	Chat extends { readonly id: string; readonly title: string },
+>(chats: readonly Chat[], titles: ReadonlyMap<string, string> | null) {
+	if (!titles?.size) return chats;
+	let changed = false;
+	const next = chats.map((chat) => {
+		const local = titles.get(chat.id);
+		if (!local || !isNeutralChatTitle(chat.title) || local === chat.title)
+			return chat;
+		changed = true;
+		return { ...chat, title: local };
+	});
+	return changed ? next : chats;
+}
+
+/** A chat of this computer's own list, in the sidebar's row shape. */
+export type LocalListedChat = {
+	readonly id: string;
+	readonly title: string;
+	readonly turnStatus: "running" | "failed" | "completed";
+	readonly updatedAt: string;
+};
+
+/**
+ * One project's sidebar list with this computer's chats added where the
+ * server's list does not have them: only chats this computer holds whole and
+ * has seen listed under that project. The server's row always wins for a chat
+ * both list. The same array comes back when there is nothing to add. The
+ * caller passes the entries only while the server's list cannot be read (an
+ * answered list decides which chats exist: an archived or deleted chat must
+ * not come back from the computer's copy).
+ */
+export function withLocalChats<
+	Chat extends { readonly id: string; readonly title: string },
+>(
+	chats: readonly Chat[],
+	entries: readonly LocalChatListEntry[] | null,
+	projectId: string,
+): readonly Chat[] {
+	if (!entries?.length) return chats;
+	const known = new Set(chats.map((chat) => chat.id));
+	const added = entries
+		.filter(
+			(entry) =>
+				entry.complete && entry.projectId === projectId && !known.has(entry.id),
+		)
+		.sort((a, b) => b.updatedAt - a.updatedAt)
+		.map(
+			(entry): LocalListedChat => ({
+				id: entry.id,
+				title: entry.title?.trim() || "New chat",
+				turnStatus:
+					entry.state === "running"
+						? "running"
+						: entry.state === "failed"
+							? "failed"
+							: "completed",
+				updatedAt: new Date(entry.updatedAt).toISOString(),
+			}),
+		);
+	// A listed chat's other fields are all optional in the sidebar's rows.
+	return added.length ? [...chats, ...(added as unknown as Chat[])] : chats;
+}

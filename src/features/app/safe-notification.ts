@@ -19,6 +19,8 @@ export function showNotification(
 		const notification = new Notification(title, options);
 		notification.onclick = () => {
 			window.focus();
+			// The desktop app: its window may be hidden in the tray.
+			window.ytimesyDesktop?.focusWindow?.();
 			onClick();
 			notification.close();
 		};

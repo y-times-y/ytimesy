@@ -51,12 +51,19 @@ export const SUPER_AGENT_NAME = "Super agent";
 export function openChatIsSuperAgent(input: {
 	readonly activeChat?: { readonly role?: string } | undefined;
 	readonly activeSessionId?: string | null | undefined;
-	readonly project?: { readonly ySquaredId?: string | null } | undefined;
+	readonly project?:
+		| {
+				readonly ySquaredId?: string | null;
+				readonly ySquaredIds?: readonly string[] | null;
+		  }
+		| undefined;
 }): boolean {
 	if (input.activeChat) return input.activeChat.role === "y2";
+	const id = input.activeSessionId;
 	return Boolean(
-		input.activeSessionId &&
-			input.project?.ySquaredId === input.activeSessionId,
+		id &&
+			(input.project?.ySquaredId === id ||
+				input.project?.ySquaredIds?.includes(id)),
 	);
 }
 
@@ -175,7 +182,7 @@ export const threadMachineField = z
 	.enum(["small", "medium", "large"])
 	.optional()
 	.describe(
-		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium.",
+		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium. Cloud threads only: ignored for a thread on a computer.",
 	);
 
 export const startThreadInput = z.object({
@@ -287,7 +294,7 @@ export const Y_SQUARED_SUGGESTIONS = [
 
 /** First things to ask in a fresh thread (a new project's landing), each one sends as typed. */
 export const THREAD_SUGGESTIONS = [
-	"Explain how this project is organised",
+	"Explain how this project is organized",
 	"Find the riskiest part of the code",
 	"What should I work on first?",
 ] as const;

@@ -60,6 +60,8 @@ export function leanToolInstructions(
 		unattended?: boolean;
 		/** The chat's own agent (not a subagent): the shell-git line applies. */
 		gitRemote?: boolean;
+		/** A chat on a computer: the browser is the app's built-in one (browser_* tools), not the cloud desktop command. */
+		localBrowser?: boolean;
 	} = {},
 ) {
 	const runCode =
@@ -78,7 +80,7 @@ export function leanToolInstructions(
 		"- `ytimesy-check --files <delivered paths> [--input <paths they supply>] [--named-data <data files the task names>] [--unprivileged] [--timeout <seconds>] [--keep-env <VAR>...] [--no-tracked] -- <run command>`: when you deliver something another person or system will run on its own (a script, program, service, package or output files read elsewhere), run it once before finishing with what they receive (when the task names its delivered files, exactly those: not data files or helpers your code loads that it does not name) and the documented command (--unprivileged when the task mentions another user or dropped privileges); it runs your deliverable from a clean copy. Fix what it reports. Skip it for edits to an existing project whose own tests you ran.",
 		"- Parts of this conversation removed to save space are saved in `~/.ytimesy/history/`. Search there when you need exact earlier details.",
 		"- `~/.ytimesy/environment.md` (if present) describes how this workspace was prepared.",
-		options.unattended
+		options.unattended || options.localBrowser
 			? ""
 			: "- `ytimesy-browser open|screenshot|record|inspect|exec` drives the desktop browser for visual checks.",
 		options.unattended || options.gitRemote === false ? "" : GIT_REMOTE_LINE,

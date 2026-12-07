@@ -107,6 +107,31 @@ describe("left sidebar: Issues and Pull requests", () => {
 	});
 });
 
+describe("left sidebar: Threads search", () => {
+	it("renders closed: an icon button, no field, the list untouched", () => {
+		for (const hydrated of [false, true]) {
+			const html = render(hydrated);
+			expect(html).toContain('aria-label="Search chats"');
+			expect(html).toContain('aria-expanded="false"');
+			expect(html).not.toContain("sidebar-search-input");
+			expect(html).not.toContain("<search");
+			expect(html).not.toContain("data-searching");
+			expect(html).toContain("Newest chat");
+		}
+	});
+	it("renders the same before and after hydration, so nothing shifts", () => {
+		const strip = (html: string) =>
+			html.replace(/<script[\s\S]*?<\/script>/g, "");
+		const button = (html: string) =>
+			// The title holds the shortcut, known only once hydrated (as every other button's).
+			strip(html)
+				.match(/<button[^>]*sidebar-search-toggle[^>]*>/)?.[0]
+				?.replace(/ title="[^"]*"/, "");
+		expect(button(render(false))).toBeDefined();
+		expect(button(render(false))).toBe(button(render(true)));
+	});
+});
+
 describe("left sidebar", () => {
 	it("has a Memory entry in the sidebar", () => {
 		const html = render();
@@ -606,9 +631,10 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(y2).toContain('class="y2-mark"');
 			expect(y2).toContain('data-live="true"');
 			expect(y2).toContain('<span class="sidebar-chat-title">Alpha</span>');
-			expect(y2).toContain(
-				'<span class="sidebar-chat-meta">1 working · 2 needs you</span>',
-			);
+			expect(y2).toContain("<span>1 working · 2 needs you</span>");
+			// The cloud Super agent has the thread rows' cloud icon.
+			expect(y2).toContain('data-meta="machine"');
+			expect(y2).not.toContain('data-meta="computer"');
 			// Threads that need the person show the needs-you dot in the age's
 			// place: never the question-mark icon (that is for a chat asking).
 			expect(y2).toContain('class="sidebar-chat-needs-you"');
@@ -617,6 +643,51 @@ describe("Y projects: the Y² and Threads sections", () => {
 			// Not the plain project, nor any thread.
 			expect(y2).not.toContain("Beta");
 			expect(y2).not.toContain("Asks");
+		});
+
+		it("a computer's Super agent is its own row: the laptop icon and the computer's name, counting that computer's threads", () => {
+			const mac: SidebarChat = {
+				id: "y2-mac",
+				title: "Y²",
+				role: "y2",
+				updatedAt: at,
+				deviceId: "d1",
+				computerName: "Het's Mac",
+				listedModelId: "local/openai/gpt-5",
+			};
+			const macChats: SidebarChat[] = [
+				mac,
+				...alphaChats,
+				{
+					id: "mac-run",
+					title: "On the Mac",
+					updatedAt: at,
+					turnStatus: "running",
+					deviceId: "d1",
+				},
+			];
+			const html = view(true, {
+				projects: [{ ...alpha, yEnabled: true }],
+				chats: macChats,
+				projectChats: [{ project: alpha, chats: macChats }],
+			});
+			const { y2 } = sections(html);
+			expect(y2.match(/data-role="y2"/g)).toHaveLength(2);
+			// The computer's row first, as the list gave it.
+			expect(y2.indexOf('data-chat-id="y2-mac"')).toBeLessThan(
+				y2.indexOf('data-chat-id="y2"'),
+			);
+			const macRow = y2.slice(
+				y2.indexOf('data-chat-id="y2-mac"'),
+				y2.indexOf('data-chat-id="y2"'),
+			);
+			expect(macRow).toContain("Het&#x27;s Mac");
+			expect(macRow).toContain('data-meta="computer"');
+			expect(macRow).not.toContain('data-meta="machine"');
+			const cloudRow = y2.slice(y2.indexOf('data-chat-id="y2"'));
+			expect(cloudRow).toContain('data-meta="machine"');
+			expect(cloudRow).toContain("1 working · 2 needs you");
+			expect(macRow).toContain("<span>Het&#x27;s Mac</span>");
 		});
 
 		it("lists the Y threads flat: title, then a grey line with project, model, machine and PR", () => {
@@ -888,9 +959,7 @@ describe("Y projects: the Y² and Threads sections", () => {
 			projectChats: [{ project: alpha, chats: [alphaChats[0] as SidebarChat] }],
 		});
 		expect(html).toContain("No threads yet.");
-		expect(html).toContain(
-			'<span class="sidebar-chat-meta">No threads yet</span>',
-		);
+		expect(html).toContain("<span>No threads yet</span>");
 	});
 });
 
@@ -1029,5 +1098,76 @@ describe("a Y project is a Y project before its chats load", () => {
 		expect(html).toContain("No threads yet");
 		expect(html).not.toContain("Loading…");
 		expect(html).not.toContain("Appears with its first thread");
+	});
+});
+
+describe("Threads view: group by and sort", () => {
+	function renderWithSavedView(view: object, hydrated = true) {
+		const storage: Record<string, string> = {
+			"ytimesy-sidebar-view": JSON.stringify(view),
+		};
+		(globalThis as { window?: unknown }).window = {
+			localStorage: {
+				getItem: (key: string) => storage[key] ?? null,
+				setItem: () => undefined,
+			},
+		};
+		return renderToStaticMarkup(
+			<RenderAsHydrated value={hydrated}>
+				<ProjectSidebar
+					projects={[alpha, beta]}
+					projectsLoading={false}
+					selectedProjectId="alpha"
+					onSelectProject={() => undefined}
+					expanded
+					onToggle={() => undefined}
+					onAddProject={() => undefined}
+					chats={projectChats[0].chats}
+					onNewChat={() => undefined}
+					projectChats={projectChats}
+				/>
+			</RenderAsHydrated>,
+		);
+	}
+
+	it("has a view menu in the Threads header with no native select", () => {
+		const html = render();
+		expect(html).toContain('aria-label="Group and sort threads"');
+		expect(html).not.toContain("<select");
+	});
+
+	it("renders the default arrangement until hydrated, whatever is saved", () => {
+		const html = renderWithSavedView({ groupBy: "project" }, false);
+		expect(html).toContain('data-group-name="done"');
+		expect(html).not.toContain('data-group-name="project"');
+	});
+
+	it("groups by project once hydrated, a heading per project, projects by activity", () => {
+		const html = renderWithSavedView({ groupBy: "project" });
+		expect(html).not.toContain('data-group-name="done"');
+		expect(html).toContain('data-group-name="project"');
+		expect(
+			html.indexOf('data-group-name="project" data-project-id="beta"'),
+		).toBeLessThan(
+			html.indexOf('data-group-name="project" data-project-id="alpha"'),
+		);
+	});
+
+	it("sorts projects by name when asked", () => {
+		const html = renderWithSavedView({
+			groupBy: "project",
+			projectSort: "name",
+		});
+		expect(
+			html.indexOf('data-group-name="project" data-project-id="alpha"'),
+		).toBeLessThan(
+			html.indexOf('data-group-name="project" data-project-id="beta"'),
+		);
+	});
+
+	it("never says Imported", () => {
+		expect(renderWithSavedView({ groupBy: "project" })).not.toMatch(
+			/imported/i,
+		);
 	});
 });

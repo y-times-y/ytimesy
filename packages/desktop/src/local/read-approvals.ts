@@ -1,0 +1,250 @@
+/**
+ * Who may read this computer's chats from another device (owner decisions,
+ * docs/design/local-first-chats.md 3.5): reads are ON by default, the first
+ * read by a given web session asks a person HERE with a native dialog, no
+ * answer in time is a "no", and a log of who read what and when is kept on
+ * this computer only.
+ *
+ * Main process. The runner worker (a thread) asks through messages
+ * (runner-worker.ts) and this answers; the dialog is injected so the flow is
+ * tested without Electron. Nothing here is sent anywhere.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+export type ReadViewer = { readonly id: string; readonly label: string };
+
+export type ReadLogEntry = {
+	readonly at: number;
+	readonly viewerId: string;
+	readonly viewerLabel: string;
+	readonly op: string;
+	readonly chatId: string;
+	readonly outcome: "served" | "denied" | "refused" | "error";
+};
+
+type Saved = {
+	remoteReads: boolean;
+	/** viewer id -> label and when the approval ends. */
+	approved: Record<string, { label: string; until: number }>;
+	/** viewer id -> when a "no" stops being remembered (it is asked again after). */
+	denied: Record<string, number>;
+};
+
+export const APPROVAL_DAYS = 30;
+const DAY_MS = 24 * 60 * 60_000;
+const DENY_MEMORY_MS = 5 * 60_000;
+const LOG_KEEP = 500;
+
+export type ReadApprovalOptions = {
+	readonly directory: string;
+	/** Shows the question; true is "Allow". Rejecting or throwing is "Deny". */
+	readonly ask: (viewer: ReadViewer) => Promise<boolean>;
+	readonly now?: () => number;
+	/** How long a person has to answer (the product value is 60 s). */
+	readonly timeoutMs?: number;
+	/** Development: `YTIMESY_REMOTE_READS=0` turns reads off at launch. */
+	readonly initialRemoteReads?: boolean;
+};
+
+export class ReadApprovalCenter {
+	private saved: Saved;
+	private readonly file: string;
+	private readonly logFile: string;
+	private readonly asking = new Map<string, Promise<"allow" | "deny">>();
+
+	constructor(private readonly options: ReadApprovalOptions) {
+		this.file = path.join(options.directory, "read-access.json");
+		this.logFile = path.join(options.directory, "read-log.jsonl");
+		this.saved = this.load();
+		if (options.initialRemoteReads === false) this.saved.remoteReads = false;
+	}
+
+	private now() {
+		return (this.options.now ?? Date.now)();
+	}
+
+	private load(): Saved {
+		try {
+			const value = JSON.parse(
+				fs.readFileSync(this.file, "utf8"),
+			) as Partial<Saved>;
+			return {
+				remoteReads: value.remoteReads !== false,
+				approved: value.approved ?? {},
+				denied: value.denied ?? {},
+			};
+		} catch {
+			return { remoteReads: true, approved: {}, denied: {} };
+		}
+	}
+
+	private save() {
+		fs.mkdirSync(this.options.directory, { recursive: true, mode: 0o700 });
+		const temporary = `${this.file}.${process.pid}.tmp`;
+		fs.writeFileSync(temporary, JSON.stringify(this.saved), { mode: 0o600 });
+		fs.renameSync(temporary, this.file);
+	}
+
+	/** "Let my other devices read chats on this computer": on unless turned off here. */
+	remoteReads() {
+		return this.saved.remoteReads;
+	}
+
+	setRemoteReads(allowed: boolean) {
+		this.saved.remoteReads = allowed;
+		this.save();
+	}
+
+	/** The sessions allowed now (Settings lists them, each revocable). */
+	approvals() {
+		const now = this.now();
+		return Object.entries(this.saved.approved)
+			.filter(([, entry]) => entry.until > now)
+			.map(([id, entry]) => ({ id, label: entry.label, until: entry.until }));
+	}
+
+	revoke(viewerId: string) {
+		delete this.saved.approved[viewerId];
+		this.save();
+	}
+
+	revokeAll() {
+		this.saved.approved = {};
+		this.save();
+	}
+
+	/**
+	 * Whether this viewer session may read. A session allowed in the last 30
+	 * days is let in; one denied in the last few minutes is refused without
+	 * asking again; otherwise a person is asked, and no answer within the
+	 * timeout is a "no".
+	 */
+	async decide(
+		viewer: ReadViewer,
+		hold: (ms: number) => void,
+	): Promise<"allow" | "deny"> {
+		const now = this.now();
+		const approved = this.saved.approved[viewer.id];
+		if (approved && approved.until > now) return "allow";
+		const denied = this.saved.denied[viewer.id];
+		if (denied && denied > now) return "deny";
+		const timeoutMs = this.options.timeoutMs ?? 60_000;
+		// The viewer waits while a person decides.
+		hold(timeoutMs + 5_000);
+		let pending = this.asking.get(viewer.id);
+		if (!pending) {
+			pending = this.askOnce(viewer, timeoutMs).finally(() =>
+				this.asking.delete(viewer.id),
+			);
+			this.asking.set(viewer.id, pending);
+		}
+		return pending;
+	}
+
+	private async askOnce(viewer: ReadViewer, timeoutMs: number) {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<false>((resolve) => {
+			timer = setTimeout(() => resolve(false), timeoutMs);
+		});
+		let allowed = false;
+		try {
+			allowed = await Promise.race([
+				this.options.ask(viewer).catch(() => false),
+				timeout,
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+		const now = this.now();
+		if (allowed) {
+			this.saved.approved[viewer.id] = {
+				label: cleanViewerLabel(viewer.label),
+				until: now + APPROVAL_DAYS * DAY_MS,
+			};
+			delete this.saved.denied[viewer.id];
+		} else {
+			this.saved.denied[viewer.id] = now + DENY_MEMORY_MS;
+		}
+		// Old entries do not pile up.
+		for (const [id, entry] of Object.entries(this.saved.approved))
+			if (entry.until <= now) delete this.saved.approved[id];
+		for (const [id, until] of Object.entries(this.saved.denied))
+			if (until <= now) delete this.saved.denied[id];
+		this.save();
+		return allowed ? ("allow" as const) : ("deny" as const);
+	}
+
+	/** One line per read: who, what, when. Stays on this computer. */
+	log(entry: ReadLogEntry) {
+		try {
+			fs.mkdirSync(this.options.directory, { recursive: true, mode: 0o700 });
+			fs.appendFileSync(this.logFile, `${JSON.stringify(entry)}\n`, {
+				mode: 0o600,
+			});
+			const lines = fs.readFileSync(this.logFile, "utf8").split("\n");
+			if (lines.length > LOG_KEEP * 2)
+				fs.writeFileSync(
+					this.logFile,
+					`${lines.slice(-LOG_KEEP - 1).join("\n")}`,
+					{
+						mode: 0o600,
+					},
+				);
+		} catch {
+			// A log that cannot be written never stops a read that was allowed.
+		}
+	}
+
+	/** The newest entries first (Settings shows "read from Safari on iPhone, 14:02"). */
+	readLog(limit = 100): ReadLogEntry[] {
+		try {
+			return fs
+				.readFileSync(this.logFile, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.slice(-limit)
+				.reverse()
+				.map((line) => JSON.parse(line) as ReadLogEntry);
+		} catch {
+			return [];
+		}
+	}
+}
+
+/** A label from a User-Agent is untrusted: no control or direction characters, one line, short. */
+export function cleanViewerLabel(label: string) {
+	return label
+		.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 64);
+}
+
+/** The first-read question as a native message box: "Deny" is the default and the escape. */
+export function readQuestion(
+	show: (options: {
+		type: "question";
+		title: string;
+		message: string;
+		detail: string;
+		buttons: string[];
+		defaultId: number;
+		cancelId: number;
+		noLink: true;
+	}) => Promise<{ response: number }>,
+) {
+	return async (viewer: ReadViewer) => {
+		const { response } = await show({
+			type: "question",
+			title: "Read your chats?",
+			message: `${cleanViewerLabel(viewer.label) || "A browser"} wants to read your chats on this computer.`,
+			detail: `If you allow it, this signed-in browser can read your chats here while this computer is on, for ${APPROVAL_DAYS} days. If you did not just open ytimesy there, choose Deny.`,
+			buttons: ["Deny", `Allow for ${APPROVAL_DAYS} days`],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+		});
+		return response === 1;
+	};
+}

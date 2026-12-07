@@ -1,0 +1,1540 @@
+/**
+ * Local chats in the main process (docs/local-execution.md): the store
+ * (keychain-encrypted identity and keys, picked folders), the runner worker
+ * (restarted whenever they change), and the bridge's `local` calls. Every
+ * call must come from an app page; the page never gets a key or the identity
+ * back, only LocalChatsState.
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Worker } from "node:worker_threads";
+import {
+	app,
+	BrowserWindow,
+	dialog,
+	type IpcMainInvokeEvent,
+	ipcMain,
+	powerMonitor,
+	safeStorage,
+	session,
+	shell,
+} from "electron";
+import type { DesktopEventName } from "../../../../src/domain/analytics.ts";
+import type {
+	DevicePairing,
+	LocalChatsState,
+} from "../../../../src/domain/desktop-bridge.ts";
+import { capabilitiesFromState } from "../../../../src/domain/local-capabilities.ts";
+import {
+	isLocalCliProvider,
+	isLocalProvider,
+	isLocalSignInProvider,
+} from "../../../../src/domain/local-route.ts";
+import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
+import {
+	claudeCodeBinary,
+	claudeCodeInstalled,
+} from "../../../../src/server/jobs/device-claude-code.ts";
+import {
+	codexPlanModels,
+	pollCodexSignIn,
+	startCodexSignIn,
+} from "../../../../src/server/jobs/device-codex.ts";
+import {
+	adoptCloudBranch,
+	folderRepository,
+	pushApprovedLocally,
+	pushChatBranch,
+	git as runGit,
+} from "../../../../src/server/jobs/device-workspace.ts";
+import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
+import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
+import {
+	type BrowserToMain,
+	type BrowserToWorker,
+	isBrowserToMain,
+} from "../browser/link.ts";
+import { CHANNELS } from "../channels.ts";
+import {
+	confirmChatFolder,
+	confirmCliUpdate,
+	confirmMove,
+	confirmPair,
+	confirmPush,
+} from "../confirm.ts";
+import {
+	devAddFolder,
+	devAutoConfirm,
+	devAutoRecoveryFile,
+	devCliRegistry,
+	devPickChatFolder,
+	devRecoveryDialogs,
+	localModelBaseUrl,
+} from "../dev-hooks.ts";
+import {
+	createSessionImporter,
+	importedChatId,
+} from "./agent-session-import.ts";
+import {
+	createAgentSessionService,
+	parseAgentSessionsRequest,
+} from "./agent-sessions.ts";
+import { createReaderPool } from "./agent-sessions-pool.ts";
+import {
+	AGENT_READ_BUDGET_MS,
+	discoverInWorker,
+	readInWorker,
+	startUtilityReader,
+} from "./agent-sessions-run.ts";
+import { allowChatFolder } from "./allow-chat-folder.ts";
+import { registerChatFilesIpc } from "./chat-files-ipc.ts";
+import { checkChatFolder } from "./chat-folder.ts";
+import { createChatsCall } from "./chats-bridge.ts";
+import { chatFolderStatus, chooseChatFolder } from "./choose-chat-folder.ts";
+import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
+import { createLatest } from "./cli-tools/latest.ts";
+import { createCliTools } from "./cli-tools/manager.ts";
+import { isHeavyRead } from "./heavy-read.ts";
+import {
+	adoptCodexCliLogin,
+	adoptGrokCliLogin,
+	adoptXaiEnvKey,
+	type DetectedLogins,
+	detectedProviders,
+	detectLogins,
+} from "./logins.ts";
+import { localMemoryDirectory, registerMemoryIpc } from "./memory-ipc.ts";
+import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
+import { gitVersion } from "./requirements.ts";
+import { chatWorktreeToReveal } from "./reveal.ts";
+import type {
+	RunnerWorkerCommand,
+	RunnerWorkerData,
+	RunnerWorkerMessage,
+} from "./runner-worker.ts";
+import { SealingKeys } from "./sealing-key.ts";
+import { createSessionSync } from "./session-sync.ts";
+import { snapshotTargets } from "./session-sync-files.ts";
+import { recoveryDialogs } from "./store-chats/dialogs.ts";
+import { nativeDialogSurface } from "./store-chats/native.ts";
+import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
+import {
+	askServerRollout,
+	decideRollout,
+	storeOnDisk,
+} from "./store-chats/rollout.ts";
+import {
+	accountIdFromIdentity,
+	localFirstEnabled,
+	openStoreKey,
+	type RecoveryDialogs,
+	storeDirectory,
+} from "./store-chats/setup.ts";
+import { ChatStore } from "./store-chats/store.ts";
+import {
+	recordStoreNotice,
+	showStoreNotice,
+} from "./store-chats/store-notice.ts";
+
+/**
+ * How long a replaced runner may keep finishing its turns (it exits by itself
+ * once they end); a turn still running then is taken back by the edge when
+ * its lease lapses, and runs again.
+ */
+const REPLACED_RUNNER_GRACE_MS = 30 * 60_000;
+/** How often the server is asked again whether this user is on the local-first rollout. */
+const ROLLOUT_REFRESH_MS = 10 * 60_000;
+
+import {
+	type KeychainKind,
+	keychainKind,
+	WEAK_KEYCHAIN_MESSAGE,
+} from "./keychain.ts";
+import { type Cipher, LocalChatsStore } from "./store.ts";
+
+/**
+ * Whether keys are really encrypted at rest: macOS Keychain, Windows DPAPI,
+ * or a Linux keyring (libsecret, KWallet). Linux without one falls back to
+ * Chromium's "basic_text" (a fixed key), no better than plain text.
+ */
+let asyncKeychain: boolean | undefined;
+
+/**
+ * Looks the OS keychain up once (Electron's async safeStorage: the sync forms
+ * are deprecated). Called before `systemKeychain` is read.
+ */
+export async function prepareKeychain() {
+	if (asyncKeychain === undefined)
+		asyncKeychain = await safeStorage.isAsyncEncryptionAvailable();
+	return asyncKeychain;
+}
+
+export function keychainState(): KeychainKind {
+	return keychainKind({
+		platform: process.platform,
+		available: Boolean(asyncKeychain),
+		...(process.platform === "linux"
+			? { backend: safeStorage.getSelectedStorageBackend() }
+			: {}),
+	});
+}
+
+export function systemKeychain() {
+	return keychainState() === "system";
+}
+
+/** The OS keychain (Keychain, DPAPI, libsecret); plain base64 only where none exists. */
+function keychainCipher(): Cipher {
+	return {
+		encrypt: async (plain) =>
+			(await prepareKeychain())
+				? `k:${(await safeStorage.encryptStringAsync(plain)).toString("base64")}`
+				: `p:${Buffer.from(plain, "utf8").toString("base64")}`,
+		decrypt: async (sealed) =>
+			sealed.startsWith("k:")
+				? (
+						await safeStorage.decryptStringAsync(
+							Buffer.from(sealed.slice(2), "base64"),
+						)
+					).result
+				: Buffer.from(sealed.slice(2), "base64").toString("utf8"),
+	};
+}
+
+export async function startLocalChats(input: {
+	readonly userData: string;
+	readonly appOrigin: string;
+	readonly appVersion: string;
+	readonly fromApp: (event: IpcMainInvokeEvent) => void;
+	readonly isAppUrl: (url: string) => boolean;
+	readonly report: (name: DesktopEventName) => void;
+	/** A failed local turn or a runner that stopped (error class only is kept). */
+	/** A local turn or the runner failed: the error object, or only its class name (from the runner's worker). */
+	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
+	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
+	readonly reportStoreReset?: (restored: boolean) => void;
+	/**
+	 * Whether a pairing's edge may run this computer's chats: ytimesy's own
+	 * hosts (or this computer, in tests). A page cannot point the runner at
+	 * another server, which would then run commands in the user's folders.
+	 */
+	readonly allowEdge: (origin: string) => boolean;
+	/** The state changed (the tray and the quit check read it again). */
+	readonly onChange?: () => void;
+	/** The built-in browser: runs the runner's browser calls (browser/link.ts). */
+	readonly browser?: (
+		message: BrowserToMain,
+		reply: (message: BrowserToWorker) => void,
+	) => void;
+	readonly env?: NodeJS.ProcessEnv;
+}) {
+	const env = input.env ?? process.env;
+	const onChange = input.onChange;
+	await prepareKeychain();
+	const store = await LocalChatsStore.open(input.userData, keychainCipher());
+	// Other devices reading this computer's chats (docs/design/local-first-chats.md
+	// 3.5): on by default, the first read of a web session asks here, a log is
+	// kept here. Sealing keys for the transit queue (3.6) live beside the store.
+	const readCenter = new ReadApprovalCenter({
+		directory: path.join(input.userData, "chats"),
+		ask: devAutoConfirm({ packaged: app.isPackaged, env })
+			? async () => true
+			: readQuestion((options) => dialog.showMessageBox(options)),
+		...(env.YTIMESY_REMOTE_READS === "0" ? { initialRemoteReads: false } : {}),
+	});
+	const sealing = await SealingKeys.open({
+		directory: path.join(input.userData, "chats"),
+		cipher: keychainCipher(),
+	}).catch(() => null);
+	/** One id per launch of the app: a turn left running by another launch is an orphan (store-chats). */
+	const launchEpoch = crypto.randomUUID();
+	/**
+	 * The local chat store (phase 1, flag YTIMESY_LOCAL_FIRST): its data key,
+	 * once the account's key is open and the recovery key saved. The runner
+	 * starts without it meanwhile (chats never wait on a dialog) and restarts
+	 * with it when it is ready.
+	 */
+	let storeKey: { account: string; key: Buffer } | null = null;
+	const storeKeyTried = new Set<string>();
+	const storeDialogs = (directory: string): RecoveryDialogs => {
+		const auto = devAutoRecoveryFile({ packaged: app.isPackaged, env });
+		if (auto)
+			return {
+				showNewKey: async (key) => {
+					fs.writeFileSync(auto, key);
+					return true;
+				},
+				askRecoveryKey: async () => fs.readFileSync(auto, "utf8"),
+			};
+		return devRecoveryDialogs(
+			{ packaged: app.isPackaged, env, directory },
+			recoveryDialogs(nativeDialogSurface()),
+		);
+	};
+	const keychainWrap = {
+		// The chat store's data key is never put under a fixed key (Linux with no
+		// keyring): the refusal leaves the recovery key as the only way in, which
+		// the person is told when it is made.
+		wrap: async (data: Buffer) => {
+			if (!(await prepareKeychain()) || !systemKeychain())
+				throw new Error(WEAK_KEYCHAIN_MESSAGE);
+			return safeStorage.encryptStringAsync(data.toString("base64"));
+		},
+		unwrap: async (sealed: Buffer) =>
+			Buffer.from(
+				(await safeStorage.decryptStringAsync(sealed)).result,
+				"base64",
+			),
+	};
+	/**
+	 * What the server last said about this account's rollout (the app asks it
+	 * with its device identity; the page is never asked). Null: not known yet.
+	 */
+	let serverRollout: { account: string; value: boolean } | null = null;
+	const rolloutFor = (account: string | null) =>
+		decideRollout({
+			env: env.YTIMESY_LOCAL_FIRST,
+			account,
+			server: serverRollout?.account === account ? serverRollout.value : null,
+			onDisk: account
+				? storeOnDisk(storeDirectory(input.userData, account))
+				: false,
+			storeOpen: Boolean(account && storeKey?.account === account),
+		});
+	/** What the page may use right now: reads of the store, and starting new chats here. */
+	const chatsGate = () => {
+		const device = store.device();
+		const { active, newChats } = rolloutFor(
+			device ? accountIdFromIdentity(device.identity) : null,
+		);
+		return { active, newChats };
+	};
+	let pushedGate = "";
+	const pushChatsState = () => {
+		const gate = chatsGate();
+		const text = JSON.stringify(gate);
+		if (text === pushedGate) return;
+		pushedGate = text;
+		for (const window of BrowserWindow.getAllWindows()) {
+			const contents = window.webContents;
+			if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+				contents.send(CHANNELS.chatsState, gate);
+		}
+		// A bulk import cut off by a quit continues once the store is open again.
+		if (gate.active) onStoreActive?.();
+	};
+	let onStoreActive: (() => void) | undefined;
+	/** Asks the server about the signed-in account's rollout and acts on a change. */
+	const refreshServerRollout = async () => {
+		const device = store.device();
+		const account = device ? accountIdFromIdentity(device.identity) : null;
+		// A development flag that names this account decides without the server.
+		if (
+			!device ||
+			!account ||
+			localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account)
+		)
+			return;
+		const answer = await askServerRollout({
+			edgeUrl: device.edgeUrl,
+			identity: device.identity,
+		});
+		if (answer === null || store.device()?.deviceId !== device.deviceId) return;
+		serverRollout = { account, value: answer };
+		// The key and recovery flow starts here; the runner restarts with the store once it is open.
+		if (rolloutFor(account).openStore && storeKey?.account !== account)
+			localStoreFor(device);
+		pushChatsState();
+	};
+	let rolloutAskedFor: string | null = null;
+	const localStoreFor = (
+		device: ReturnType<typeof store.device>,
+	): RunnerWorkerData["localStore"] => {
+		if (!device) return undefined;
+		const account = accountIdFromIdentity(device.identity);
+		if (!account || !rolloutFor(account).openStore) return undefined;
+		const directory = storeDirectory(input.userData, account);
+		if (storeKey?.account === account)
+			return {
+				directory,
+				keyHex: storeKey.key.toString("hex"),
+				epoch: launchEpoch,
+				verify: env.YTIMESY_LOCAL_FIRST_VERIFY === "1",
+			};
+		if (!storeKeyTried.has(account)) {
+			storeKeyTried.add(account);
+			void openStoreKey({
+				directory,
+				keychain: keychainWrap,
+				dialogs: storeDialogs(directory),
+			})
+				.then((key) => {
+					if (!key) return;
+					// A notice left by a quit before it was shown.
+					void showStoreNotice(directory, (options) =>
+						dialog.showMessageBox(options),
+					).catch(() => undefined);
+					storeKey = { account, key };
+					if (worker) startRunner();
+					pushChatsState();
+				})
+				.catch(() => undefined);
+		}
+		return undefined;
+	};
+	/** Help > Diagnostics > Local store check: the store's health and parity results, counts only. */
+	const checkLocalStore = async () => {
+		const device = store.device();
+		const account = device ? accountIdFromIdentity(device.identity) : null;
+		if (!account || !rolloutFor(account).openStore)
+			return "The local store is off.";
+		if (!storeKey || storeKey.account !== account)
+			return "The local store is not open yet.";
+		const directory = storeDirectory(input.userData, account);
+		const opened = storeKey;
+		let checked: ChatStore | null = null;
+		try {
+			checked = ChatStore.open(directory, opened.key, { passive: true });
+			const report = storeCheck(checked);
+			const text = describeStoreCheck(report);
+			fs.writeFileSync(
+				path.join(directory, "store-check.json"),
+				JSON.stringify({ at: new Date().toISOString(), ...report }),
+				{ mode: 0o600 },
+			);
+			return text;
+		} catch {
+			return "The local store could not be opened for the check.";
+		} finally {
+			checked?.close();
+		}
+	};
+	let worker: Worker | null = null;
+	/** Why this computer unpaired itself, shown until it is paired again. */
+	let unpairedNote: string | undefined;
+	let runner: {
+		status: LocalChatsState["runner"];
+		running: number;
+		message?: string;
+	} = { status: "off", running: 0 };
+
+	/** A ChatGPT sign-in in progress, or why the last one failed. */
+	let codexSignIn: LocalChatsState["codexSignIn"];
+	/** The Claude Code CLI on this computer (its version), once looked for. */
+	let claudeCode: string | null = null;
+	/** The Codex and Grok CLIs and an xAI key found here (presence only). */
+	let logins: DetectedLogins | undefined;
+	/** Git (its version) and, on Windows, Git Bash, once looked for. */
+	let git: string | null | undefined;
+	let gitBash = true;
+	const state = (): LocalChatsState => {
+		const saved = store.state(runner);
+		return {
+			...saved,
+			...(!saved.paired && unpairedNote ? { message: unpairedNote } : {}),
+			// Claude Code is offered when its CLI is here: it signs in by itself.
+			providers: claudeCode
+				? [...saved.providers, "claude-code"]
+				: saved.providers,
+			claudeCode,
+			...(logins
+				? {
+						logins,
+						detected: detectedProviders(logins, saved.providers),
+					}
+				: {}),
+			keychain: systemKeychain() ? "system" : "none",
+			...(git !== undefined ? { git } : {}),
+			gitBash,
+			...(codexSignIn ? { codexSignIn } : {}),
+		};
+	};
+	/** What local chats need here: looked for at start and on "Check again". */
+	const lookForRequirements = async () => {
+		[claudeCode, git, logins] = await Promise.all([
+			claudeCodeInstalled({ env }),
+			gitVersion(env),
+			detectLogins({ env }),
+		]);
+		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
+		// Claude Code found (or gone) changes what the web list may offer.
+		if (worker) updateRunner();
+		else broadcast();
+		return state();
+	};
+	const broadcast = () => {
+		onChange?.();
+		const current = state();
+		for (const window of BrowserWindow.getAllWindows()) {
+			const contents = window.webContents;
+			if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+				contents.send(CHANNELS.localState, current);
+		}
+	};
+
+	/**
+	 * The device identity the app's own requests carry, so the server can tell
+	 * a request from this computer's app from one by a browser, a phone or
+	 * another computer ("Let my other devices start chats here", remote-starts.ts).
+	 * Added by the main process, never readable by the page; read from the
+	 * keychain once per pairing change.
+	 */
+	let identityHeader: string | null | undefined;
+	const requestIdentity = () => {
+		if (identityHeader === undefined)
+			identityHeader = store.device()?.identity ?? null;
+		return identityHeader;
+	};
+	session.defaultSession.webRequest.onBeforeSendHeaders(
+		{ urls: [`${input.appOrigin}/*`] },
+		(details, callback) => {
+			const identity = requestIdentity();
+			const fromAppPage =
+				details.webContents && !details.webContents.isDestroyed()
+					? input.isAppUrl(details.webContents.getURL())
+					: false;
+			callback(
+				identity && fromAppPage
+					? {
+							requestHeaders: {
+								...details.requestHeaders,
+								"x-ytimesy-device": identity,
+							},
+						}
+					: { requestHeaders: details.requestHeaders },
+			);
+		},
+	);
+
+	const stopRunner = () => {
+		const old = worker;
+		worker = null;
+		if (!old) return;
+		old.postMessage({ type: "stop" } satisfies RunnerWorkerCommand);
+		setTimeout(() => void old.terminate(), REPLACED_RUNNER_GRACE_MS).unref();
+	};
+
+	/** Keys and folders reach the running runner in place: no turn is cut off. */
+	const updateRunner = () => {
+		if (!worker) return startRunner();
+		worker.postMessage({
+			type: "update",
+			keys: store.keys(),
+			folders: store.folders(),
+			unguardedFolders: store.unguardedFolders(),
+			capabilities: capabilities(),
+		} satisfies RunnerWorkerCommand);
+		broadcast();
+		void refreshRepos();
+	};
+	/**
+	 * Each folder's GitHub repository (`owner/name`), read from its git
+	 * remotes and reported with the folder, so a cloud chat finds this
+	 * computer's folder for its project. Re-reported once it changes.
+	 */
+	let repos: Record<string, string> = {};
+	const capabilities = () => capabilitiesFromState({ ...state(), repos });
+	const refreshRepos = async () => {
+		const entries = await Promise.all(
+			store.folders().map(async (folder) => {
+				const repository = await folderRepository(folder, env).catch(
+					() => null,
+				);
+				return repository ? ([folder, repository] as const) : null;
+			}),
+		);
+		const next = Object.fromEntries(
+			entries.filter((entry): entry is readonly [string, string] => !!entry),
+		);
+		if (JSON.stringify(next) === JSON.stringify(repos)) return;
+		repos = next;
+		if (worker) updateRunner();
+	};
+
+	const startRunner = () => {
+		identityHeader = undefined;
+		stopRunner();
+		const device = store.device();
+		if (!device) {
+			runner = { status: "off", running: 0 };
+			broadcast();
+			return;
+		}
+		const localStore = localStoreFor(device);
+		// Once per paired computer: does the server have this user on the rollout?
+		if (rolloutAskedFor !== device.deviceId) {
+			rolloutAskedFor = device.deviceId;
+			void refreshServerRollout();
+		}
+		pushChatsState();
+		const data: RunnerWorkerData = {
+			edgeUrl: device.edgeUrl,
+			identity: device.identity,
+			keys: store.keys(),
+			folders: store.folders(),
+			unguardedFolders: store.unguardedFolders(),
+			capabilities: capabilities(),
+			name: os.hostname().slice(0, 120) || "Computer",
+			platform: process.platform,
+			version: input.appVersion,
+			remoteReads: readCenter.remoteReads(),
+			// Memory of chats on this computer: plain files in the app's folder.
+			memoryDir: localMemoryDirectory(input.userData),
+			...(sealing ? { sealingKeys: sealing.keys() } : {}),
+			...(env.YTIMESY_DEVICE_HUB === "0" ? { hub: false } : {}),
+			...(localStore ? { localStore } : {}),
+			...(localModelBaseUrl(env)
+				? { modelBaseUrl: localModelBaseUrl(env) }
+				: {}),
+			...(env.YTIMESY_LOCAL_POLL_MS
+				? { pollMs: Number(env.YTIMESY_LOCAL_POLL_MS) }
+				: {}),
+		};
+		const started = new Worker(path.join(__dirname, "local-runner.cjs"), {
+			workerData: data,
+		});
+		worker = started;
+		void refreshRepos();
+		started.on("message", (message: RunnerWorkerMessage | BrowserToMain) => {
+			// A replaced runner still finishes its turns, browser calls included.
+			if (isBrowserToMain(message)) {
+				input.browser?.(message, (answer) => started.postMessage(answer));
+				return;
+			}
+			if (worker !== started) return;
+			if (message.type === "read-approval") {
+				void readCenter
+					.decide(message.viewer, () => undefined)
+					.then((decision) =>
+						started.postMessage({
+							type: "read-approval-answer",
+							id: message.id,
+							allow: decision === "allow",
+						} satisfies RunnerWorkerCommand),
+					);
+				return;
+			}
+			if (message.type === "move-confirm") {
+				const summary = message.summary;
+				void confirmMove({
+					autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+					show: ((options) => dialog.showMessageBox(options)) as Parameters<
+						typeof confirmMove
+					>[0]["show"],
+					request: {
+						branch: String(summary?.branch ?? ""),
+						repository: String(summary?.repository ?? ""),
+						newRepository: summary?.newRepository === true,
+						files: Array.isArray(summary?.files)
+							? summary.files.map(String)
+							: [],
+						secrets: Array.isArray(summary?.secrets)
+							? summary.secrets.map(String)
+							: [],
+						historyItems: Number(summary?.historyItems) || 0,
+						messagesHaveKeys: summary?.messagesHaveKeys === true,
+					},
+				})
+					.catch(() => false)
+					.then((allow) =>
+						started.postMessage({
+							type: "move-confirm-answer",
+							id: message.id,
+							allow,
+						} satisfies RunnerWorkerCommand),
+					);
+				return;
+			}
+			if (message.type === "read-log") {
+				readCenter.log(message.entry);
+				return;
+			}
+			// A store read's answer: chats-bridge.ts is listening for it.
+			if (message.type === "chats-reply") return;
+			if (message.type === "store-set-aside") {
+				try {
+					recordStoreNotice(message.directory, {
+						at: new Date().toISOString(),
+						restored: message.restored,
+					});
+				} catch {
+					// The log below still records it.
+				}
+				input.reportStoreReset?.(message.restored);
+				void showStoreNotice(message.directory, (options) =>
+					dialog.showMessageBox(options),
+				).catch(() => undefined);
+				return;
+			}
+			if (message.type === "store-write-failed") {
+				// The turn went on; the diagnostics log keeps the class (never the text).
+				input.reportFailure?.(undefined, "StoreWriteFailedError");
+				return;
+			}
+			if (message.type === "turn-failed") {
+				input.report("local_turn_failed");
+				input.reportFailure?.(undefined, message.errorClass);
+				return;
+			}
+			if (message.type === "turn-progress") {
+				// Only the app's own windows (the page the user is in), never the
+				// built-in browser or any other contents.
+				for (const window of BrowserWindow.getAllWindows()) {
+					const contents = window.webContents;
+					if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+						contents.send(CHANNELS.localTurnProgress, message.event);
+				}
+				return;
+			}
+			if (message.type === "save-login") {
+				// Only a sign-in provider's login, and only one already signed in.
+				const held = store.keys()[message.provider];
+				if (
+					(isLocalSignInProvider(message.provider) && held) ||
+					(message.provider === "xai" && held?.startsWith("{"))
+				)
+					void store
+						.setKey(message.provider, message.login)
+						.catch(() => undefined);
+				return;
+			}
+			if (message.state.rejected && store.device()) {
+				// The edge no longer accepts this identity: unpair once (with no
+				// device there is no runner, so no loop) and say why.
+				unpairedNote = message.state.message;
+				store.unpair();
+				startRunner();
+				return;
+			}
+			const next: typeof runner = {
+				status:
+					message.state.status === "running"
+						? "running"
+						: message.state.status === "refused"
+							? "refused"
+							: "off",
+				running: message.state.running,
+				...(message.state.message ? { message: message.state.message } : {}),
+			};
+			if (next.status !== runner.status)
+				input.report(
+					next.status === "refused"
+						? "local_runner_refused"
+						: "local_runner_started",
+				);
+			runner = next;
+			broadcast();
+		});
+		started.on("error", (error) => {
+			if (worker !== started) return;
+			input.report("local_turn_failed");
+			input.reportFailure?.(error);
+			runner = {
+				status: "off",
+				running: 0,
+				message:
+					"The local runner stopped. It restarts when you reopen the app.",
+			};
+			broadcast();
+		});
+	};
+
+	/** The native question (main process): a page cannot click it. */
+	const confirmWith = (event: IpcMainInvokeEvent) => ({
+		autoAccept: devAutoConfirm({ packaged: app.isPackaged, env: process.env }),
+		show: ((options) => {
+			const window = BrowserWindow.fromWebContents(event.sender);
+			return window
+				? dialog.showMessageBox(window, options)
+				: dialog.showMessageBox(options);
+		}) as Parameters<typeof confirmPush>[0]["show"],
+	});
+
+	const handle = <T>(
+		channel: string,
+		run: (event: IpcMainInvokeEvent, value: unknown) => Promise<T> | T,
+	) =>
+		ipcMain.handle(channel, async (event, value: unknown) => {
+			input.fromApp(event);
+			return run(event, value);
+		});
+
+	// The page's reads of the local chat store (phase 2), through handle() like
+	// every other bridge call, so only the app's own page is answered. The
+	// preload always exposes `chats`; THIS side decides when it answers
+	// (chatsGate), from the server's rollout and the store being open, never from
+	// anything the page says.
+	handle(CHANNELS.chatsState, () => chatsGate());
+	// (the reads)
+	// The runner answers only while the store is open for this user (the server
+	// has them on the rollout, or a development flag forces it, or the store is
+	// already here); otherwise every read is a miss and the page reads the server.
+	const chats = createChatsCall(() => (chatsGate().active ? worker : null));
+	const object = (value: unknown) =>
+		value && typeof value === "object" ? value : {};
+	handle(CHANNELS.chatsList, () => chats({ op: "list" }));
+	// An imported chat whose history is not in yet is read first, so opening it
+	// shows it (the page is answered once it is in, or after a few seconds with
+	// the line that says it is loading).
+	const settledImports = new Set<string>();
+	const historyFirst = async (value: unknown, waitMs: number) => {
+		const chatId = (object(value) as { chatId?: unknown }).chatId;
+		if (typeof chatId !== "string" || settledImports.has(chatId)) return;
+		try {
+			const states = await chats({ op: "import-states", ids: [chatId] });
+			if (
+				!states ||
+				typeof states !== "object" ||
+				(states as Record<string, string>)[chatId] !== "pending"
+			) {
+				settledImports.add(chatId);
+				return;
+			}
+			await Promise.race([
+				importer.prioritize(chatId),
+				new Promise((resolve) => setTimeout(resolve, waitMs)),
+			]);
+		} catch {
+			// The page is answered from what the store holds.
+		}
+	};
+	handle(CHANNELS.chatsPage, async (_event, value) => {
+		await historyFirst(value, 10_000);
+		return chats({ ...object(value), op: "page" });
+	});
+	handle(CHANNELS.chatsSince, async (_event, value) => {
+		await historyFirst(value, 10_000);
+		return chats({ ...object(value), op: "since" });
+	});
+	handle(CHANNELS.chatsDetail, (_event, value) =>
+		chats({ ...object(value), op: "detail" }),
+	);
+	handle(CHANNELS.chatsBlob, (_event, value) =>
+		chats({ op: "blob", hash: value }),
+	);
+	handle(CHANNELS.chatsSearch, (_event, value) =>
+		chats({ ...object(value), op: "search" }),
+	);
+	handle(CHANNELS.chatsRememberView, (_event, value) =>
+		chats({ ...object(value), op: "remember" }),
+	);
+	handle(CHANNELS.chatsQueued, (_event, value) =>
+		chats({ ...object(value), op: "queued" }),
+	);
+	handle(CHANNELS.chatsSend, async (_event, value) => {
+		// A new chat's first send goes local only while the server agrees: the
+		// server refuses a content-free first message otherwise.
+		if (
+			(object(value) as { newChat?: unknown }).newChat &&
+			!chatsGate().newChats
+		)
+			return { started: false, reason: "rollout-off" };
+		// A session to continue comes from the one this app prepared, by its
+		// one-time id: whatever the page sent as `imported` is dropped.
+		const {
+			importId,
+			imported: _dropped,
+			...rest
+		} = object(value) as Record<string, unknown>;
+		const taken =
+			typeof importId === "string" ? agentSessions.take(importId) : undefined;
+		if (typeof importId === "string" && !taken)
+			return { started: false, reason: "off" };
+		// A chat the bulk import listed continues with its history: read it first.
+		await historyFirst(rest, AGENT_READ_BUDGET_MS);
+		const answer = await chats({
+			...rest,
+			op: "send",
+			...(taken ? { imported: taken } : {}),
+		});
+		// Why a send did not start here (a name from a fixed list, no content).
+		const reason = (answer as { started?: boolean; reason?: unknown } | null)
+			?.started
+			? undefined
+			: (answer as { reason?: unknown } | null)?.reason;
+		if (reason !== undefined)
+			console.info(`[local-send] app declined: ${String(reason).slice(0, 40)}`);
+		return answer;
+	});
+	// "Continue a session": the coding agents' sessions on this computer, listed
+	// read only in worker threads with a time budget. The answer carries titles
+	// (content) and goes only to the page that asked; nothing here reaches the
+	// server. A fixture home is honoured in development only.
+	const sessionsHome =
+		!app.isPackaged && env.YTIMESY_AGENT_SESSIONS_HOME?.trim()
+			? env.YTIMESY_AGENT_SESSIONS_HOME.trim()
+			: os.homedir();
+	const agentSessions = createAgentSessionService({
+		home: sessionsHome,
+		discover: (tool) =>
+			discoverInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				tool,
+			}),
+		read: (ref) =>
+			readInWorker({
+				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				home: sessionsHome,
+				ref,
+			}),
+		folderExists: (folder) => fs.existsSync(folder),
+		// The list the window just showed is the one Import uses (a scan of a large
+		// home takes a couple of seconds); Refresh asks for a new one.
+		ttlMs: 120_000,
+	});
+	handle(CHANNELS.localAgentSessions, (_event, value) => {
+		// Sessions are continued only with local storage on: their history is
+		// never written to the server.
+		if (!chatsGate().active)
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.list(parseAgentSessionsRequest(value));
+	});
+	handle(CHANNELS.localAgentSessionsPrepare, (_event, value) => {
+		if (!chatsGate().active)
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.prepare(value);
+	});
+	handle(CHANNELS.localAgentSessionsPreview, (_event, value) => {
+		if (!chatsGate().active)
+			throw new Error("Turn on local storage to continue sessions here.");
+		return agentSessions.peek(value);
+	});
+	// The bulk import of every listed session as local chats: a background job
+	// (one session at a time, a reader process each, yielding between), content
+	// only into the local store. Nothing here reaches the server.
+	const importRunningFile = path.join(input.userData, "session-import-running");
+	// Up to four histories are read at once (fewer on a small machine), in reader
+	// processes that stay for the run (one more is kept free for the chat the
+	// person opens), then end when idle.
+	const IMPORT_READERS = Math.min(
+		4,
+		Math.max(2, os.availableParallelism() - 2),
+	);
+	const readerPool = createReaderPool({
+		launch: () =>
+			startUtilityReader(path.join(__dirname, "agent-sessions-worker.cjs")),
+		size: IMPORT_READERS + 1,
+		maxJobsPerProcess: 20,
+		budgetMs: AGENT_READ_BUDGET_MS,
+		idleMs: 3000,
+	});
+	// The page is told at most four times a second while the job runs.
+	let importStatusTimer: ReturnType<typeof setTimeout> | undefined;
+	let importStatusLatest: unknown;
+	const sendImportStatus = (status: { phase?: string }) => {
+		importStatusLatest = status;
+		if (status.phase !== "running") {
+			clearTimeout(importStatusTimer);
+			importStatusTimer = undefined;
+			sendToApp(CHANNELS.localAgentSessionsImportProgress, status);
+			return;
+		}
+		if (importStatusTimer) return;
+		importStatusTimer = setTimeout(() => {
+			importStatusTimer = undefined;
+			sendToApp(CHANNELS.localAgentSessionsImportProgress, importStatusLatest);
+		}, 250);
+	};
+	const importer = createSessionImporter({
+		list: () => agentSessions.list(),
+		ref: (id) => agentSessions.ref(id),
+		read: (ref) =>
+			readerPool.run(
+				{ kind: "read", home: sessionsHome, ref },
+				{ heavy: isHeavyRead(ref) },
+			),
+		states: async (ids) => {
+			const answer = await chats({ op: "import-states", ids });
+			if (!answer || typeof answer !== "object" || "local" in answer)
+				throw new Error("store off");
+			return new Map(
+				Object.entries(answer as Record<string, string>).map(([id, state]) => [
+					id,
+					state as "pending" | "missing" | "ready",
+				]),
+			);
+		},
+		stubs: async (stubs) => {
+			const answer = await chats({ op: "import-stubs", stubs });
+			if (typeof answer !== "number") throw new Error("store off");
+		},
+		history: async (history) => {
+			const answer = await chats({ op: "import-history", ...history });
+			if (answer === "written" || answer === "exists" || answer === "absent")
+				return answer;
+			throw new Error("store off");
+		},
+		missing: async (chatId) => {
+			await chats({ op: "import-missing", chatId });
+		},
+		concurrency: IMPORT_READERS,
+		yieldNow: () => new Promise((resolve) => setTimeout(resolve, 10)),
+		persist: {
+			load: () => fs.existsSync(importRunningFile),
+			save: (running) => {
+				try {
+					if (running) fs.writeFileSync(importRunningFile, "1");
+					else fs.rmSync(importRunningFile, { force: true });
+				} catch {
+					// Without the marker a quit simply does not resume: the card offers the rest.
+				}
+			},
+		},
+		onStatus: sendImportStatus,
+		exclude: (key) => sessionSync.removed(key),
+		refreshHistory: async (history) => {
+			const answer = await chats({ op: "import-refresh", ...history });
+			if (
+				answer === "written" ||
+				answer === "unchanged" ||
+				answer === "continued" ||
+				answer === "absent"
+			)
+				return answer;
+			throw new Error("store off");
+		},
+		// The first manual import to finish turns the automatic sync on.
+		onRunEnd: ({ scoped, cancelled }) => {
+			if (!scoped && !cancelled)
+				void sessionSync.firstImportFinished().catch(() => undefined);
+		},
+	});
+	// Keeps the sessions up to date by itself (session-sync.ts): cheap file
+	// stats, the list only when something changed, the importer's one queue.
+	const syncStateFile = path.join(input.userData, "session-sync.json");
+	const syncTargets = sessionWatchTargets(sessionsHome);
+	const sessionSync = createSessionSync({
+		loadState: () => {
+			try {
+				return fs.readFileSync(syncStateFile, "utf8");
+			} catch {
+				return null;
+			}
+		},
+		saveState: (text) => {
+			const temporary = `${syncStateFile}.tmp`;
+			fs.writeFileSync(temporary, text, { mode: 0o600 });
+			fs.renameSync(temporary, syncStateFile);
+		},
+		snapshot: () => snapshotTargets(syncTargets),
+		listFresh: () => agentSessions.list({ refresh: true }),
+		chatIdOf: importedChatId,
+		syncInfo: async (ids) => {
+			const answer = await chats({ op: "import-sync-info", ids });
+			if (!answer || typeof answer !== "object" || "local" in answer)
+				throw new Error("store off");
+			return new Map(
+				Object.entries(
+					answer as Record<
+						string,
+						{
+							state: "pending" | "missing" | "ready";
+							originalUpdatedAt: number;
+							untouched: boolean;
+						}
+					>,
+				),
+			);
+		},
+		run: (scope) => importer.sync(scope),
+		now: () => Date.now(),
+		conditions: () => ({
+			localActive: chatsGate().active,
+			onBattery: powerMonitor.isOnBatteryPower(),
+			constrained: ["serious", "critical"].includes(
+				powerMonitor.getCurrentThermalState(),
+			),
+		}),
+		onStatus: (status) =>
+			sendToApp(CHANNELS.localAgentSessionsSyncProgress, status),
+	});
+	onStoreActive = () => void importer.resume().catch(() => undefined);
+	const importHandle = (
+		channel: string,
+		run: (event: IpcMainInvokeEvent, value: unknown) => Promise<unknown>,
+	) =>
+		handle(channel, (event, value) => {
+			if (!chatsGate().active)
+				throw new Error("Turn on local storage to import sessions here.");
+			return run(event, value);
+		});
+	importHandle(CHANNELS.localAgentSessionsImportStatus, () =>
+		importer.status(),
+	);
+	importHandle(CHANNELS.localAgentSessionsImportStart, () => importer.start());
+	importHandle(CHANNELS.localAgentSessionsImportCancel, () =>
+		importer.cancel(),
+	);
+	importHandle(CHANNELS.localAgentSessionsSyncStatus, async () =>
+		sessionSync.status(),
+	);
+	importHandle(CHANNELS.localAgentSessionsSyncSet, (_event, value) =>
+		sessionSync.setEnabled(value === true),
+	);
+	importHandle(CHANNELS.localAgentSessionsSyncNudge, async (_event, value) => {
+		const { trigger, visible } = object(value) as {
+			trigger?: unknown;
+			visible?: unknown;
+		};
+		if (trigger !== "start" && trigger !== "focus" && trigger !== "tick")
+			return { ran: false, why: "bad" };
+		return sessionSync.check(trigger, visible === true);
+	});
+	handle(CHANNELS.localStatus, () => state());
+	handle(CHANNELS.localPair, async (event, value) => {
+		const pairing = value as DevicePairing;
+		let edge: string;
+		try {
+			edge = new URL(pairing?.edgeUrl).origin;
+		} catch {
+			throw new Error("Invalid edge.");
+		}
+		if (!input.allowEdge(edge))
+			throw new Error("This computer pairs only with ytimesy.");
+		// The app pairs its own computer by itself (first run, an expired
+		// identity, a different account) and renews its identity quietly. Only
+		// a pairing that REPLACES another computer's is asked about.
+		const replacing =
+			store.device() !== null && store.device()?.deviceId !== pairing.deviceId;
+		if (replacing && !(await confirmPair({ ...confirmWith(event), edge })))
+			throw new Error("Pairing was cancelled.");
+		await store.pair(pairing);
+		unpairedNote = undefined;
+		startRunner();
+		return state();
+	});
+	handle(CHANNELS.localUnpair, (_event, reason) => {
+		unpairedNote =
+			typeof reason === "string" && reason.trim()
+				? reason.trim().slice(0, 200)
+				: undefined;
+		store.unpair();
+		startRunner();
+		return state();
+	});
+	// The person's choice (Turn off, or a computer they removed): it stays off
+	// until they turn it on; nothing pairs it again by itself.
+	handle(CHANNELS.localTurnOff, (_event, reason) => {
+		unpairedNote =
+			typeof reason === "string" && reason.trim()
+				? reason.trim().slice(0, 200)
+				: undefined;
+		store.turnOff();
+		startRunner();
+		return state();
+	});
+	handle(CHANNELS.localSetKey, async (_event, value) => {
+		const { provider, key } = (value ?? {}) as {
+			provider?: unknown;
+			key?: unknown;
+		};
+		if (!isLocalProvider(provider)) throw new Error("Unknown provider.");
+		// A plan's login is written by the app's own sign-in, never by a page.
+		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
+			throw new Error("Sign in to that plan from Settings › This computer.");
+		await store.setKey(provider, typeof key === "string" ? key : null);
+		updateRunner();
+		return state();
+	});
+	handle(CHANNELS.localAddFolder, async (event) => {
+		const window = BrowserWindow.fromWebContents(event.sender);
+		// Development only (scripts/desktop-dev.ts): a driven run has no one to
+		// click the native folder dialog. Never in an installed build.
+		const devFolder = devAddFolder({
+			packaged: app.isPackaged,
+			env: process.env,
+		});
+		if (devFolder) {
+			const folder = store.addFolder(devFolder);
+			updateRunner();
+			return {
+				folder,
+				state: state(),
+				access: await folderAccessNotice(folder),
+			};
+		}
+		const picked = await (window
+			? dialog.showOpenDialog(window, {
+					title: "Choose a project folder for local chats",
+					properties: ["openDirectory"],
+				})
+			: dialog.showOpenDialog({ properties: ["openDirectory"] }));
+		const chosen = picked.canceled ? undefined : picked.filePaths[0];
+		if (!chosen) return { folder: null, state: state() };
+		const folder = store.addFolder(chosen);
+		updateRunner();
+		// The dialog normally grants access; this says so when it did not.
+		return { folder, state: state(), access: await folderAccessNotice(folder) };
+	});
+	// A chat continued from a coding session: its first message allows its own
+	// folder (read here from the store by chat id, never named by the page),
+	// when that folder is still there and not too broad. See allow-chat-folder.ts.
+	handle(CHANNELS.localAllowChatFolder, async (_event, value) => {
+		const { chatId, withoutFiles } = (value ?? {}) as {
+			chatId?: unknown;
+			withoutFiles?: unknown;
+		};
+		if (typeof chatId !== "string") throw new Error("Invalid chat.");
+		const result = await allowChatFolder({
+			chatId,
+			withoutFiles: withoutFiles === true,
+			listChats: () => chats({ op: "list" }),
+			addFolder: (folder) => store.addFolder(folder),
+			scratchRoot: path.join(app.getPath("userData"), "no-folder"),
+			access: (folder) => folderAccessNotice(folder),
+		});
+		if (result.ok) updateRunner();
+		return result;
+	});
+	// A chat's recorded folder is not one this computer picked: whether it is
+	// usable, not picked, or gone. The page only learns a word; no path comes back.
+	handle(CHANNELS.localChatFolderStatus, (_event, value) => {
+		if (typeof value !== "string" || !value) throw new Error("Invalid folder.");
+		return chatFolderStatus(
+			value,
+			(folder) => store.allowedFolder(folder),
+			(folder) => fs.existsSync(folder),
+		);
+	});
+	// Choose that folder again with the native dialog. The person's pick is
+	// allowed only after it is shown to be the chat's project (see
+	// choose-chat-folder.ts); a path the page names is never allowed.
+	handle(CHANNELS.localChooseChatFolder, async (event, value) => {
+		const { folder, repository } = (value ?? {}) as {
+			folder?: unknown;
+			repository?: unknown;
+		};
+		if (typeof folder !== "string" || !folder)
+			throw new Error("Invalid folder.");
+		const window = BrowserWindow.fromWebContents(event.sender);
+		const devPick = devPickChatFolder({
+			packaged: app.isPackaged,
+			env: process.env,
+		});
+		const roots = async (directory: string) =>
+			(
+				await runGit(
+					directory,
+					["rev-list", "--max-parents=0", "HEAD"],
+					env,
+				).catch(() => "")
+			)
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean);
+		const result = await chooseChatFolder({
+			recordedFolder: folder,
+			repository:
+				typeof repository === "string" && /^[^/\s]+\/[^/\s]+$/.test(repository)
+					? repository.toLowerCase()
+					: null,
+			pick: async (startAt) => {
+				if (devPick) return devPick();
+				const options = {
+					title: "Choose this chat's project folder",
+					properties: ["openDirectory" as const],
+					...(startAt ? { defaultPath: startAt } : {}),
+				};
+				const picked = await (window
+					? dialog.showOpenDialog(window, options)
+					: dialog.showOpenDialog(options));
+				return picked.canceled ? undefined : picked.filePaths[0];
+			},
+			check: (picked) => checkChatFolder(picked),
+			repositoryOf: (directory) =>
+				folderRepository(directory, env).catch(() => null),
+			rootCommits: roots,
+			exists: (directory) => fs.existsSync(directory),
+			confirm: (picked) =>
+				confirmChatFolder({ ...confirmWith(event), folder: picked }),
+			addFolder: (picked) => store.addFolder(picked),
+			addAlias: (recorded, picked) => {
+				store.addFolderAlias(recorded, picked);
+			},
+		});
+		if (result.status === "allowed") updateRunner();
+		return result;
+	});
+	handle(CHANNELS.localRemoveFolder, (_event, value) => {
+		if (typeof value !== "string") throw new Error("Invalid folder.");
+		store.removeFolder(value);
+		updateRunner();
+		return state();
+	});
+	// The default-branch push guard is on unless the user turns it off here.
+	handle(CHANNELS.localSetDefaultPushGuard, (_event, value) => {
+		const { folder, guard } = (value ?? {}) as {
+			folder?: unknown;
+			guard?: unknown;
+		};
+		if (typeof folder !== "string" || typeof guard !== "boolean")
+			throw new Error("Invalid folder.");
+		const allowed = store.allowedFolder(folder);
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		store.setDefaultPushGuard(allowed, guard);
+		updateRunner();
+		return state();
+	});
+	handle(CHANNELS.localPushApproved, async (event, value) => {
+		const input = (value ?? {}) as Record<string, unknown>;
+		const text = (key: string) =>
+			typeof input[key] === "string" ? (input[key] as string) : "";
+		const sha = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+		const request = {
+			owner: text("owner"),
+			name: text("name"),
+			branch: text("branch"),
+			oldId: text("oldId"),
+			newId: text("newId"),
+		};
+		if (
+			!request.owner ||
+			!request.name ||
+			!request.branch ||
+			!sha.test(request.oldId) ||
+			!sha.test(request.newId)
+		)
+			throw new Error("Invalid push.");
+		const allowed = store.allowedFolder(text("folder"));
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		if (!(await confirmPush({ ...confirmWith(event), request })))
+			throw new Error("The push was cancelled.");
+		return pushApprovedLocally(allowed, request);
+	});
+	handle(CHANNELS.localPushBranch, async (_event, value) => {
+		const { folder, sessionId } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+		};
+		if (
+			typeof folder !== "string" ||
+			typeof sessionId !== "string" ||
+			!/^[0-9a-f-]{36}$/i.test(sessionId)
+		)
+			throw new Error("Invalid chat.");
+		const allowed = store.allowedFolder(folder);
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		return { branch: await pushChatBranch(allowed, sessionId) };
+	});
+	handle(CHANNELS.localAdoptBranch, async (_event, value) => {
+		const { folder, sessionId, branch } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+			branch?: unknown;
+		};
+		if (
+			typeof folder !== "string" ||
+			typeof branch !== "string" ||
+			!branch ||
+			branch.length > 255 ||
+			typeof sessionId !== "string" ||
+			!/^[0-9a-f-]{36}$/i.test(sessionId)
+		)
+			throw new Error("Invalid chat.");
+		const allowed = store.allowedFolder(folder);
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		const repository = await folderRepository(allowed, env);
+		const worktree = await adoptCloudBranch(
+			allowed,
+			sessionId,
+			branch,
+			repository ? { repository } : {},
+			env,
+		);
+		return { branch: worktree.branch };
+	});
+	handle(CHANNELS.localRevealChat, async (_event, value) => {
+		const { folder, sessionId } = (value ?? {}) as {
+			folder?: unknown;
+			sessionId?: unknown;
+		};
+		const directory = await chatWorktreeToReveal(
+			(typeof folder === "string" && store.allowedFolder(folder)) || folder,
+			sessionId,
+			(picked) => store.allows(picked),
+		);
+		shell.showItemInFolder(directory);
+	});
+	// The Files tab: list, read and save, each answered only for the app's own page.
+	registerChatFilesIpc({
+		ipc: ipcMain,
+		fromApp: input.fromApp,
+		allows: (picked) => store.allows(picked),
+		allowedFolder: (picked) => store.allowedFolder(picked),
+	});
+	// Memory of chats on this computer: the Memory page and Settings read and
+	// edit the app's own notes folder, each call answered only for the app's page.
+	registerMemoryIpc({
+		ipc: ipcMain,
+		fromApp: input.fromApp,
+		directory: localMemoryDirectory(input.userData),
+	});
+	// The command line tools (Claude Code, Codex, Grok): found, their versions
+	// read, updated with one click after a native question. Nothing about them
+	// leaves this computer; the newest versions come from npm's public registry.
+	const sendToApp = (channel: string, value: unknown) => {
+		for (const window of BrowserWindow.getAllWindows()) {
+			const contents = window.webContents;
+			if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+				contents.send(channel, value);
+		}
+	};
+	const cliTools = createCliTools({
+		env,
+		claudeRouteBinary: () => claudeCodeBinary(env),
+		latest: createLatest({
+			base: devCliRegistry({ packaged: app.isPackaged, env }),
+			cacheFile: path.join(input.userData, "cli-latest.json"),
+		}),
+		confirm: (request) =>
+			confirmCliUpdate({
+				autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+				show: ((options) => {
+					const window =
+						BrowserWindow.getFocusedWindow() ??
+						BrowserWindow.getAllWindows()[0];
+					return window
+						? dialog.showMessageBox(window, options)
+						: dialog.showMessageBox(options);
+				}) as Parameters<typeof confirmPush>[0]["show"],
+				request,
+			}),
+		push: (state) => sendToApp(CHANNELS.localCliToolsState, state),
+		progress: (progress) => sendToApp(CHANNELS.localCliToolsProgress, progress),
+		// The picker's Claude Code and the web list read the new version at once.
+		onUpdated: async () => {
+			await lookForRequirements();
+		},
+	});
+	registerCliToolsIpc({
+		ipc: ipcMain,
+		fromApp: input.fromApp,
+		manager: cliTools,
+	});
+	// Found in the background at start, so the first question answers at once.
+	void cliTools.status().catch(() => undefined);
+	// The ChatGPT plan's sign-in (device-codex.ts): the code is shown in the
+	// page, approved at auth.openai.com, and finished here; the login goes to
+	// the keychain and never to the page.
+	let codexPolling: ReturnType<typeof setTimeout> | undefined;
+	const codexState = state;
+	const refreshCodexModels = async () => {
+		const login = store.keys().codex;
+		if (!login) return;
+		try {
+			store.setPlanModels(
+				"codex",
+				await codexPlanModels(JSON.parse(login), (next) =>
+					store.setKey("codex", JSON.stringify(next)),
+				),
+			);
+			// The web list offers the plan's catalog as it now reads.
+			if (worker) updateRunner();
+			else broadcast();
+		} catch {
+			// The picker keeps the models it last read.
+		}
+	};
+	handle(CHANNELS.localCodexSignIn, async () => {
+		if (codexSignIn?.status === "pending") return codexState();
+		clearTimeout(codexPolling);
+		const pending = await startCodexSignIn();
+		codexSignIn = {
+			status: "pending",
+			userCode: pending.userCode,
+			verificationUrl: pending.verificationUrl,
+		};
+		const poll = async () => {
+			const result = await pollCodexSignIn(pending).catch(
+				(error: unknown) =>
+					({
+						status: "failed",
+						message:
+							error instanceof Error
+								? error.message.slice(0, 200)
+								: "ChatGPT sign-in failed.",
+					}) as const,
+			);
+			if (result.status === "pending") {
+				codexPolling = setTimeout(
+					() => void poll(),
+					pending.intervalSeconds * 1000,
+				);
+				return;
+			}
+			if (result.status === "connected") {
+				await store.setKey("codex", JSON.stringify(result.login));
+				codexSignIn = undefined;
+				updateRunner();
+				await refreshCodexModels();
+			} else codexSignIn = result;
+			broadcast();
+		};
+		codexPolling = setTimeout(
+			() => void poll(),
+			pending.intervalSeconds * 1000,
+		);
+		return codexState();
+	});
+	handle(CHANNELS.localCodexSignOut, async () => {
+		clearTimeout(codexPolling);
+		codexSignIn = undefined;
+		await store.setKey("codex", null);
+		updateRunner();
+		return codexState();
+	});
+	void refreshCodexModels();
+	handle(CHANNELS.localCheckClaudeCode, () => lookForRequirements());
+	// "Use it" on a login found here: read now, kept in the keychain, never sent.
+	handle(CHANNELS.localUseLogin, async (_event, value) => {
+		const { source } = (value ?? {}) as { source?: unknown };
+		if (source === "codex-cli") {
+			await store.setKey(
+				"codex",
+				JSON.stringify(
+					adoptCodexCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
+				),
+			);
+			updateRunner();
+			await refreshCodexModels();
+		} else if (source === "grok-cli") {
+			await store.setKey(
+				"xai",
+				await adoptGrokCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
+			);
+			updateRunner();
+		} else if (source === "xai-env") {
+			await store.setKey("xai", adoptXaiEnvKey(env));
+			updateRunner();
+		} else throw new Error("Unknown login.");
+		return state();
+	});
+	void lookForRequirements();
+
+	ipcMain.on(CHANNELS.localWake, (event) => {
+		const url = event.senderFrame?.url;
+		if (url && input.isAppUrl(url))
+			worker?.postMessage({ type: "wake" } satisfies RunnerWorkerCommand);
+	});
+
+	startRunner();
+	// The server can turn the user on or off later: ask again now and then.
+	const rolloutTimer = setInterval(
+		() => void refreshServerRollout(),
+		ROLLOUT_REFRESH_MS,
+	);
+	rolloutTimer.unref();
+	return {
+		stop: () => {
+			clearInterval(rolloutTimer);
+			stopRunner();
+		},
+		state,
+		checkLocalStore,
+		/** Whether this computer's person picked the folder (the Terminal tab's shell starts under it). */
+		allowsFolder: (folder: string) => store.allows(folder),
+	};
+}

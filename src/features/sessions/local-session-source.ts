@@ -1,0 +1,490 @@
+import type {
+	LocalChatSendInput,
+	LocalChatsReadBridge,
+} from "#/domain/desktop-bridge";
+import type {
+	LocalChatListEntry,
+	LocalChatPage,
+	LocalViewFields,
+} from "#/domain/local-chat-reads";
+import { parseLocalRouteId } from "#/domain/local-route";
+import type {
+	SessionReadDelta,
+	SessionReadFull,
+	SessionViewFields,
+} from "#/domain/session-delta";
+import type { UserMessageItem } from "#/domain/session-item";
+import type { TranscriptPage } from "#/domain/transcript-page";
+import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
+
+/**
+ * The desktop page's data source for a chat that runs on this computer
+ * (docs/design/local-first-chats.md, phase 2): its page, deltas, older pages
+ * and whole items come from the encrypted store through
+ * `ytimesyDesktop.chats`, in the shapes the server's reads have, so the
+ * delta reader and the components are unchanged. Loaded only in the desktop
+ * app (session-source.ts), after the bridge says it has `chats`.
+ *
+ * A chat is read locally only when the list says this computer holds all of
+ * it. Any miss, any error, falls back to the server read, which is what
+ * happens without this file. A token from one source is never given to the
+ * other: after a switch the next read is a whole one.
+ */
+
+type SessionRead = {
+	projectId?: string | undefined;
+	sessionId?: string | undefined;
+	harnessId?: string | undefined;
+	createNew?: boolean | undefined;
+	userMessageId?: string | undefined;
+};
+type DeltaInput = SessionRead & {
+	since?: { rev: number; count: number } | undefined;
+	fields?: boolean | undefined;
+};
+type OlderInput = { projectId: string; sessionId: string; before: string };
+type DetailInput = { sessionId: string; itemId: string };
+
+/** The server reads this source falls back to, and asks for the queue (a send waiting behind a running turn). */
+export type ServerReads = {
+	delta(
+		input: DeltaInput,
+	): Promise<SessionReadDelta | SessionReadFull<PublicCodexSession>>;
+	session(input: SessionRead): Promise<PublicCodexSession>;
+	older(input: OlderInput): Promise<TranscriptPage & { found: boolean }>;
+	detail(input: DetailInput): Promise<string | null>;
+	queued(sessionId: string): Promise<readonly UserMessageItem[]>;
+};
+
+/**
+ * session-delta.ts's SESSION_VIEW_FIELD_KEYS, copied: a value import here would
+ * make that module shared with the lazy chunk and move it out of the route's
+ * chunk (the first-load budget). A test keeps the two equal.
+ */
+export const VIEW_FIELD_KEYS = [
+	"snapshotAvailable",
+	"connection",
+	"models",
+	"blockedListedModelIds",
+	"canSend",
+	"sendBlockers",
+] as const;
+
+/** How long the list of local chats is trusted before it is read again. */
+export const LOCAL_LIST_TTL_MS = 3_000;
+
+/** The view fields the page keeps with the local copy (what a delta cannot carry). */
+const REMEMBERED = [
+	...VIEW_FIELD_KEYS,
+	"workspaceId",
+	"listedModelId",
+	"usage",
+] as const;
+
+function rememberedFields(view: Partial<PublicCodexSession>): LocalViewFields {
+	const out: Record<string, unknown> = {};
+	for (const key of REMEMBERED)
+		if (view[key as keyof PublicCodexSession] !== undefined)
+			out[key] = view[key as keyof PublicCodexSession];
+	return out;
+}
+
+export function createLocalSessionSource(options: {
+	readonly bridge: LocalChatsReadBridge;
+	readonly server: ServerReads;
+	readonly now?: () => number;
+}) {
+	const { bridge, server } = options;
+	const now = options.now ?? Date.now;
+	let listed: {
+		at: number;
+		chats: Map<string, LocalChatListEntry>;
+	} | null = null;
+	/** The server's opaque folder ids this computer can name (from the last list it answered). */
+	let folderPaths: Readonly<Record<string, string>> = {};
+	let listing: Promise<Map<string, LocalChatListEntry>> | null = null;
+	/** Chats whose last read was local: their token is a local token. */
+	const local = new Set<string>();
+
+	async function chats() {
+		if (listed && now() - listed.at < LOCAL_LIST_TTL_MS) return listed.chats;
+		listing ??= bridge
+			.list()
+			.then((result) => {
+				const map = new Map<string, LocalChatListEntry>();
+				if (result.available) {
+					for (const chat of result.chats) map.set(chat.id, chat);
+					folderPaths = result.folders ?? folderPaths;
+				}
+				listed = { at: now(), chats: map };
+				return map;
+			})
+			.catch(() => {
+				listed = { at: now(), chats: new Map() };
+				return listed.chats;
+			})
+			.finally(() => {
+				listing = null;
+			});
+		return listing;
+	}
+
+	/**
+	 * Chats with a send that went through the server (not started on this
+	 * computer): the message is in the server's copy before it reaches the local
+	 * one, so the chat is read from the server until the local copy holds it.
+	 */
+	const serverSends = new Map<string, string>();
+
+	/** The chat is this computer's, its copy is whole, and it holds every message the page sent. */
+	async function reads(chatId: string) {
+		if ((await chats()).get(chatId)?.complete !== true) return false;
+		const sent = serverSends.get(chatId);
+		if (sent === undefined) return true;
+		const page = await bridge.page({ chatId }).catch(() => null);
+		if (!page?.local || !page.items.some((item) => item.id === sent))
+			return false;
+		serverSends.delete(chatId);
+		return true;
+	}
+
+	/** Why `reads` said no, for the decline log (no content: a name only). */
+	async function whyNotRead(chatId: string) {
+		const entry = (await chats()).get(chatId);
+		if (!entry) return "not-held-whole:not-in-list";
+		if (entry.complete !== true) return "not-held-whole:incomplete-copy";
+		return serverSends.has(chatId)
+			? "not-held-whole:server-send-pending"
+			: "not-held-whole:message-missing";
+	}
+
+	/** The next list read sees a chat that just started here. */
+	function noteLocalTurn(chatId: string) {
+		if (!listed?.chats.get(chatId)?.complete) listed = null;
+	}
+
+	function remember(chatId: string, view: Partial<PublicCodexSession>) {
+		void bridge
+			.rememberView({
+				chatId,
+				fields: rememberedFields(view),
+				...(view.selectedBranch ? { branch: view.selectedBranch } : {}),
+			})
+			.catch(() => undefined);
+	}
+
+	/** A server read of a chat this computer holds: keep its display fields with the local copy. */
+	async function noteServerView(chatId: string, view: PublicCodexSession) {
+		local.delete(chatId);
+		if (view.agentSessionId === chatId && (await chats()).has(chatId))
+			remember(chatId, view);
+	}
+
+	function viewOf(
+		page: Extract<LocalChatPage, { local: true }>,
+		queued: readonly UserMessageItem[],
+	): PublicCodexSession {
+		const fields = (page.fields ?? {}) as Partial<PublicCodexSession>;
+		const known = page.fields !== null;
+		const shown = queued.filter(
+			(item) => !page.items.some((held) => held.id === item.id),
+		);
+		return {
+			...fields,
+			snapshotAvailable: fields.snapshotAvailable ?? false,
+			workspaceId: fields.workspaceId ?? null,
+			agentSessionId: page.chatId,
+			...(page.branch ? { selectedBranch: page.branch } : {}),
+			connection: fields.connection ?? { status: "disconnected" },
+			models: fields.models ?? [],
+			listedModelId: fields.listedModelId ?? "",
+			blockedListedModelIds: fields.blockedListedModelIds ?? [],
+			// Without the server's last word on sending, the chat reads but does not send.
+			canSend: known ? fields.canSend === true : false,
+			turnStatus: page.turnStatus,
+			items: [
+				...page.items,
+				...shown.map((item) => ({ ...item, queued: true as const })),
+			],
+			...(page.hasOlderItems ? { hasOlderItems: true } : {}),
+		};
+	}
+
+	async function queuedFor(chatId: string, status: string) {
+		// Messages this computer keeps behind a running turn (sealed, in its own
+		// store): always asked, they outlive the turn for a moment while it starts them.
+		const mine: readonly UserMessageItem[] =
+			typeof bridge.queued === "function"
+				? await bridge.queued({ chatId }).catch(() => [])
+				: [];
+		// Messages waiting behind a running turn on the server's side live there, not in the transcript.
+		const theirs: readonly UserMessageItem[] =
+			status === "running" ? await server.queued(chatId).catch(() => []) : [];
+		if (!mine.length) return theirs;
+		const known = new Set(theirs.map((item) => item.id));
+		return [...theirs, ...mine.filter((item) => !known.has(item.id))];
+	}
+
+	/** Chats whose display fields were asked of the server once (so a chat the store holds learns its send permission). */
+	const fieldsAsked = new Set<string>();
+
+	/**
+	 * The store has the chat but not what the server last said about sending
+	 * (connection, models, permission): read the chat from the server once, in
+	 * the background; its answer is kept with the local copy (noteServerView).
+	 * Until then the chat reads but does not send.
+	 */
+	function askForFields(input: SessionRead) {
+		const chatId = input.sessionId;
+		if (!chatId || fieldsAsked.has(chatId)) return;
+		fieldsAsked.add(chatId);
+		void server
+			.session(input)
+			.then((view) => noteServerView(chatId, view))
+			.catch(() => fieldsAsked.delete(chatId));
+	}
+
+	async function full(
+		chatId: string,
+		page: Extract<LocalChatPage, { local: true }>,
+		input?: SessionRead,
+	): Promise<SessionReadFull<PublicCodexSession>> {
+		if (page.fields === null && input) askForFields(input);
+		const queued = await queuedFor(chatId, page.turnStatus);
+		const view = viewOf(page, queued);
+		local.add(chatId);
+		return {
+			mode: "full",
+			view,
+			token: page.token,
+			queuedCount: view.items.length - page.items.length,
+		};
+	}
+
+	async function viaServerDelta(input: DeltaInput) {
+		const chatId = input.sessionId;
+		// A local token never goes to the server (and the other way round): after a
+		// local read the server is asked for the whole chat.
+		const wasLocal = chatId ? local.delete(chatId) : false;
+		const { since: _since, ...whole } = input;
+		const result = await server.delta(wasLocal ? whole : input);
+		if (chatId) {
+			if (result.mode === "full") void noteServerView(chatId, result.view);
+			else if (result.fields)
+				void chats().then((held) => {
+					if (held.has(chatId))
+						remember(chatId, {
+							...(result.fields as Partial<PublicCodexSession>),
+							workspaceId: result.row.workspaceId,
+							listedModelId: result.row.listedModelId,
+						});
+				});
+		}
+		return result;
+	}
+
+	return {
+		noteLocalTurn,
+		/** The page sent this message through the server: read from the server until the local copy has it. */
+		noteServerSend(chatId: string, messageId: string) {
+			serverSends.set(chatId, messageId);
+		},
+		/** `getCodexSessionDelta`: a delta over the local store, or the server's. */
+		async delta(input: DeltaInput) {
+			const chatId = input.sessionId;
+			if (!chatId || !(await reads(chatId))) return viaServerDelta(input);
+			try {
+				if (input.since && local.has(chatId)) {
+					const since = await bridge.since({ chatId, ...input.since });
+					if (!since.local) throw new Error(since.reason);
+					const usable =
+						since.change !== undefined && (!input.fields || since.fields);
+					if (usable && since.change !== undefined) {
+						const fields = (since.fields ?? {}) as Partial<PublicCodexSession>;
+						const queued = await queuedFor(chatId, since.turnStatus);
+						const row = {
+							turnStatus: since.turnStatus,
+							workspaceId: fields.workspaceId ?? null,
+							selectedBranch: since.branch ?? null,
+							listedModelId: fields.listedModelId ?? "",
+						};
+						const delta: SessionReadDelta = {
+							mode: "delta",
+							token: since.token,
+							row,
+							change: since.change,
+							queued,
+							...(input.fields
+								? { fields: pickViewFields(since.fields as LocalViewFields) }
+								: {}),
+						};
+						return delta;
+					}
+				}
+				const page = await bridge.page({ chatId });
+				if (!page.local) throw new Error(page.reason);
+				return await full(chatId, page, input);
+			} catch {
+				// Missing, incomplete or failing: the server, whole.
+				listed = null;
+				return viaServerDelta(input);
+			}
+		},
+		/** `getCodexSession`: the page whole. */
+		async session(input: SessionRead) {
+			const chatId = input.sessionId;
+			if (chatId && (await reads(chatId))) {
+				try {
+					const page = await bridge.page({ chatId });
+					if (page.local) return (await full(chatId, page, input)).view;
+				} catch {
+					listed = null;
+				}
+			}
+			const view = await server.session(input);
+			if (chatId) void noteServerView(chatId, view);
+			return view;
+		},
+		/** `getOlderSessionItems`. */
+		async older(input: OlderInput) {
+			if (await reads(input.sessionId)) {
+				try {
+					const page = await bridge.page({
+						chatId: input.sessionId,
+						beforeId: input.before,
+					});
+					if (page.local)
+						return {
+							items: page.items,
+							hasOlderItems: page.hasOlderItems,
+							found: page.pageFound,
+						};
+				} catch {
+					listed = null;
+				}
+			}
+			return server.older(input);
+		},
+		/** `getSessionItemDetail`. */
+		async detail(input: DetailInput) {
+			if (await reads(input.sessionId)) {
+				try {
+					const found = await bridge.detail({
+						chatId: input.sessionId,
+						itemId: input.itemId,
+					});
+					if (found.local) return found.json;
+				} catch {
+					listed = null;
+				}
+			}
+			return server.detail(input);
+		},
+		/**
+		 * `chats.send`: the turn starts on this computer at once (the app registers
+		 * it with the server in parallel). The chat's local view, or why not (the
+		 * page then sends through the server, same message id): a content-free
+		 * reason that is also logged (see session-source.ts).
+		 */
+		async send(input: {
+			chatId: string;
+			projectId?: string | undefined;
+			harnessId: string;
+			text: string;
+			modelId: string;
+			messageId: string;
+			variant?: string | undefined;
+			speed?: "fast" | undefined;
+			attachments?: LocalChatSendInput["attachments"];
+			/** The first message of a new chat on this computer (local-first phase 3). */
+			newChat?: LocalChatSendInput["newChat"];
+			importId?: string | undefined;
+		}): Promise<
+			| { readonly view: PublicCodexSession }
+			| { readonly declined: string }
+			// The bridge refused with a line the page shows as it is (a browser's send to a computer).
+			| { readonly refused: string }
+		> {
+			if (!bridge.send) return { declined: "no-send-bridge" };
+			// The route id of a chat on a computer is `local/<provider>/<model>`.
+			if (!parseLocalRouteId(input.modelId))
+				return { declined: "not-a-local-route" };
+			if (!input.newChat && !(await reads(input.chatId)))
+				return { declined: await whyNotRead(input.chatId) };
+			try {
+				const answer = await bridge.send({
+					chatId: input.chatId,
+					...(input.newChat ? { newChat: input.newChat } : {}),
+					...(input.importId ? { importId: input.importId } : {}),
+					text: input.text,
+					modelId: input.modelId,
+					...(input.variant ? { variant: input.variant } : {}),
+					...(input.speed === "fast" ? { speed: "fast" as const } : {}),
+					clientTurnId: crypto.randomUUID(),
+					messageId: input.messageId,
+					...(input.attachments?.length
+						? { attachments: input.attachments }
+						: {}),
+				});
+				// Kept by the computer behind a running turn: shown as waiting.
+				if (!answer.started && "queued" in answer) {
+					listed = null;
+					const waiting = await bridge.page({ chatId: input.chatId });
+					if (!waiting.local) return { declined: "queued-but-unreadable" };
+					return { view: (await full(input.chatId, waiting)).view };
+				}
+				if (!answer.started)
+					return { declined: `app-declined:${answer.reason ?? "unknown"}` };
+				listed = null;
+				const page = await bridge.page({ chatId: input.chatId });
+				if (!page.local) return { declined: "started-but-unreadable" };
+				return { view: (await full(input.chatId, page)).view };
+			} catch (error) {
+				if (error instanceof Error && "refusal" in error)
+					return { refused: error.message };
+				return { declined: "send-error" };
+			}
+		},
+		/**
+		 * A folder as the server holds it for a chat on this computer is an opaque
+		 * id (`folder:...`); the real folder is known here. Anything else, or an
+		 * id this computer does not know, comes back as it is.
+		 */
+		async resolveFolder(folder: string) {
+			await chats();
+			return folderPaths[folder] ?? folder;
+		},
+		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
+		async entries() {
+			return [...(await chats()).values()];
+		},
+		/** The page saw the server list this chat under a project: kept, so the list works without the server. */
+		async noteProject(chatId: string, projectId: string) {
+			const held = (await chats()).get(chatId);
+			if (!held || held.projectId === projectId) return;
+			await bridge.rememberView({ chatId, projectId }).catch(() => undefined);
+			// What the page holds of the list says it too, until the list is read again.
+			listed?.chats.set(chatId, { ...held, projectId });
+		},
+		/** The sidebar's titles for chats on this computer (the local copy's title, when it has one). */
+		async titles() {
+			const map = await chats();
+			const titles = new Map<string, string>();
+			for (const [id, chat] of map) if (chat.title) titles.set(id, chat.title);
+			return titles;
+		},
+	};
+}
+
+function pickViewFields(fields: LocalViewFields | null): SessionViewFields {
+	const out: Record<string, unknown> = {};
+	for (const key of VIEW_FIELD_KEYS)
+		if (fields && key in fields) out[key] = fields[key];
+	return out as SessionViewFields;
+}
+
+export type LocalSessionSource = ReturnType<typeof createLocalSessionSource>;
+
+// A browser's source for a chat that lives on a computer (web-live-source.ts):
+// the same chunk as this file, so the page entry holds one dynamic import for both.
+export { createWebLive } from "./web-live-source";

@@ -571,6 +571,10 @@ function harnessToolActivity(
 			return { verb: "Clicked", target: text("selector") ?? text("text") };
 		case "browser_type":
 			return { verb: "Typed into page" };
+		case "browser_snapshot":
+			return { verb: "Read the browser page" };
+		case "browser_page":
+			return { verb: "Moved in the browser", target: text("do") };
 		case "browser_key":
 			return { verb: "Pressed", target: text("key"), code: true };
 		case "report_task_blocked":

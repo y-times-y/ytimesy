@@ -55,6 +55,7 @@ const settings = {
 		web: "ytimesy-web-development",
 		hyperdrive: "ytimesy-development-postgres",
 		memory: "ytimesy-memory-development",
+		diagnostics: "ytimesy-diagnostics-development",
 		edgeDomain: undefined,
 		edgeWorkersDev: true,
 	},
@@ -63,6 +64,7 @@ const settings = {
 		web: "ytimesy-web-production",
 		hyperdrive: "ytimesy-production-postgres",
 		memory: "ytimesy-memory-production",
+		diagnostics: "ytimesy-diagnostics-production",
 		edgeDomain: "edge.ytimesy.com",
 		edgeWorkersDev: false,
 	},
@@ -158,6 +160,31 @@ export default Alchemy.Stack(
 		const email = yield* Cloudflare.Email.SendEmail("Email", {
 			allowedSenderAddresses: ["noreply@ytimesy.com"],
 		});
+		// Crash and error diagnostics (docs/diagnostics.md): issues in D1 (the
+		// migrations folder is applied on deploy), minidumps and source maps in R2
+		// (minidumps expire after 30 days; source maps are kept).
+		const diagnosticsDb = yield* Cloudflare.D1.Database("Diagnostics", {
+			name: settings.diagnostics,
+			migrations: path("d1/diagnostics/migrations"),
+		}).pipe(RemovalPolicy.protect());
+		const diagnosticsBucket = yield* Cloudflare.R2.Bucket("Diagnostics", {
+			name: settings.diagnostics,
+			lifecycleRules: [
+				{
+					id: "expire-minidumps",
+					prefix: "minidumps/",
+					deleteObjectsTransition: {
+						condition: { type: "Age", maxAge: 60 * 60 * 24 * 30 },
+					},
+				},
+				{
+					id: "abort-stale-uploads",
+					abortMultipartUploadsTransition: {
+						condition: { type: "Age", maxAge: 60 * 60 * 24 * 7 },
+					},
+				},
+			],
+		}).pipe(RemovalPolicy.protect());
 		const hostTunnels = workspaceHostTunnelsEnabled(process.env) ? yield* workspaceHostTunnels : {};
 
 		const edge = yield* Cloudflare.Worker("Edge", {
@@ -182,6 +209,7 @@ export default Alchemy.Stack(
 				CODEX_EGRESS: codexEgress,
 				EMAIL: email,
 				ARTIFACTS: memory,
+				DIAGNOSTICS_DB: diagnosticsDb,
 				AI: Cloudflare.Workers.AI(),
 				...hostTunnels,
 				...secretsFor("edge"),
@@ -206,6 +234,8 @@ export default Alchemy.Stack(
 				CODEX_EGRESS: codexEgress,
 				EMAIL: email,
 				ARTIFACTS: memory,
+				DIAGNOSTICS_DB: diagnosticsDb,
+				DIAGNOSTICS_BUCKET: diagnosticsBucket,
 				...webBuildVars(),
 				...secretsFor("web"),
 			},

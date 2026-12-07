@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Which untracked files may go on the pushed branch: under 5 MB, a name that
+ * Which untracked files may go on the pushed branch: not a symbolic link,
+ * inside the folder, under 5 MB, a name that
  * does not look like a secret, and content without key material. Every
  * skipped file carries the reason the CLI prints.
  */
@@ -50,6 +51,17 @@ export function keyMaterialReason(text: string): string | null {
 	return null;
 }
 
+/** Whether the real location of `relativePath` (a linked folder on the way counts) is outside `root`. */
+export function resolvesOutside(root: string, relativePath: string): boolean {
+	try {
+		const base = fs.realpathSync(root);
+		const real = fs.realpathSync(path.join(root, relativePath));
+		return real !== base && !real.startsWith(base + path.sep);
+	} catch {
+		return true;
+	}
+}
+
 /** Whether `relativePath` (inside `root`) may be pushed, and why not. */
 export function checkUntrackedFile(
 	root: string,
@@ -75,9 +87,23 @@ export function checkUntrackedFile(
 			bytes,
 			reason: "secret-like name",
 		};
-	// A symlink is stored as its target path; nothing behind it is pushed.
+	// A symlink is never followed and never included: a copy would carry what
+	// it points at (a key in the home folder), and even as a link it is not
+	// something the user chose to send.
 	if (stat.isSymbolicLink())
-		return { path: relativePath, include: true, bytes };
+		return {
+			path: relativePath,
+			include: false,
+			bytes,
+			reason: "symbolic link",
+		};
+	if (resolvesOutside(root, relativePath))
+		return {
+			path: relativePath,
+			include: false,
+			bytes,
+			reason: "resolves outside the folder",
+		};
 	if (!stat.isFile())
 		return {
 			path: relativePath,

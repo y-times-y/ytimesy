@@ -191,6 +191,8 @@ describe("codes", () => {
 			created.prompt,
 		)?.[0] as string;
 		expect(code).toBeDefined();
+		// The desktop app runs the import with the same code itself.
+		expect(created.code).toBe(code);
 		const stored = mocks.insertImport.mock.calls[0]?.[0];
 		expect(stored.codeHash).toBe(importSecretHash(code));
 		expect(JSON.stringify(stored)).not.toContain(code);

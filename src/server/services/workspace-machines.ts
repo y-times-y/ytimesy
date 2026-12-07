@@ -1,3 +1,4 @@
+import type { LocalBrowserPort } from "#/domain/local-browser";
 import type { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import type { MachineSizeId } from "#/domain/machine-size";
 import type { VmEdgeRoute, VmEdgeRouteKind } from "#/domain/vm-edge-routes";
@@ -41,6 +42,12 @@ export interface WorkspaceMachines {
 	 * model thinks (thinking-pause.ts). Providers without it never pause early.
 	 */
 	readonly pause?: (workspaceId: WorkspaceId) => Promise<void>;
+	/**
+	 * This computer's built-in browser (the desktop app, docs/local-execution.md),
+	 * for the chat's turn: the browser tools drive it instead of a cloud
+	 * machine's shared desktop. Only a local chat's machines have it.
+	 */
+	readonly browser?: LocalBrowserPort;
 	readonly runCapability?: (
 		workspaceId: WorkspaceId,
 		request: {

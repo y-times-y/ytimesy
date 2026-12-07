@@ -1,0 +1,528 @@
+import { describe, expect, it, vi } from "vitest";
+import type { LocalChatsReadBridge } from "#/domain/desktop-bridge";
+import type {
+	LocalChatList,
+	LocalChatPage,
+	LocalChatSince,
+} from "#/domain/local-chat-reads";
+import { SESSION_VIEW_FIELD_KEYS } from "#/domain/session-delta";
+import type { SessionItem, UserMessageItem } from "#/domain/session-item";
+import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
+import {
+	createLocalSessionSource,
+	LOCAL_LIST_TTL_MS,
+	type ServerReads,
+	VIEW_FIELD_KEYS,
+} from "./local-session-source";
+import { createSessionDeltaReader } from "./session-delta-reader";
+
+const CHAT = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+
+const user = (id: string, text = id) =>
+	({ kind: "userMessage", id, text }) as unknown as SessionItem;
+const reply = (id: string) =>
+	({ kind: "agentMessage", id, text: id }) as unknown as SessionItem;
+
+const FIELDS = {
+	canSend: true,
+	connection: { status: "connected" },
+	models: [{ id: "m1" }],
+	listedModelId: "m1",
+	workspaceId: "w1",
+};
+
+function serverView(items: SessionItem[], id = CHAT): PublicCodexSession {
+	return {
+		snapshotAvailable: true,
+		workspaceId: "server-ws",
+		agentSessionId: id,
+		connection: { status: "connected" },
+		models: [],
+		listedModelId: "server-model",
+		blockedListedModelIds: [],
+		canSend: true,
+		turnStatus: "completed",
+		items,
+	} as unknown as PublicCodexSession;
+}
+
+function setup(
+	options: {
+		list?: LocalChatList;
+		page?: LocalChatPage | (() => Promise<LocalChatPage>);
+		since?: LocalChatSince;
+		serverDown?: boolean;
+		/** What the computer keeps waiting behind a running turn. */
+		queued?: UserMessageItem[];
+	} = {},
+) {
+	let clock = 0;
+	const list: LocalChatList = options.list ?? {
+		available: true,
+		chats: [
+			{
+				id: CHAT,
+				title: "local title",
+				state: "idle",
+				updatedAt: 1,
+				itemsRev: 4,
+				complete: true,
+			},
+		],
+	};
+	const bridge = {
+		list: vi.fn(async () => list),
+		page: vi.fn(async (): Promise<LocalChatPage> => {
+			const page = options.page;
+			if (typeof page === "function") return page();
+			return (
+				page ?? {
+					local: true,
+					chatId: CHAT,
+					items: [user("u1"), reply("a1")],
+					hasOlderItems: false,
+					pageFound: true,
+					token: { rev: 4, count: 2 },
+					turnStatus: "completed",
+					fields: FIELDS,
+				}
+			);
+		}),
+		since: vi.fn(
+			async (): Promise<LocalChatSince> =>
+				options.since ?? { local: false, reason: "absent" },
+		),
+		detail: vi.fn(async () => ({ local: true as const, json: '{"id":"t1"}' })),
+		blob: vi.fn(async () => null),
+		rememberView: vi.fn(async () => undefined),
+		send: vi.fn(async () => ({ started: false as const, reason: "off" })),
+		queued: vi.fn(
+			async (): Promise<readonly UserMessageItem[]> => options.queued ?? [],
+		),
+	} satisfies LocalChatsReadBridge;
+	const down = () => Promise.reject(new Error("offline"));
+	const server = {
+		delta: vi.fn(async () =>
+			options.serverDown
+				? down()
+				: {
+						mode: "full" as const,
+						view: serverView([user("u1")]),
+						token: { rev: 9, count: 1 },
+						queuedCount: 0,
+					},
+		),
+		session: vi.fn(async () =>
+			options.serverDown ? down() : serverView([user("u1")]),
+		),
+		older: vi.fn(async () =>
+			options.serverDown
+				? down()
+				: { items: [], hasOlderItems: false, found: true },
+		),
+		detail: vi.fn(async () => (options.serverDown ? down() : '{"id":"s"}')),
+		queued: vi.fn(async () => []),
+	} satisfies ServerReads;
+	const source = createLocalSessionSource({
+		bridge,
+		server,
+		now: () => clock,
+	});
+	return {
+		bridge,
+		server,
+		source,
+		tick: (ms: number) => {
+			clock += ms;
+		},
+	};
+}
+
+describe("the page's data source for a chat on this computer", () => {
+	it("opens a complete local chat from the store with the server's read blocked", async () => {
+		const { source, server, bridge } = setup({ serverDown: true });
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(read.mode).toBe("full");
+		if (read.mode !== "full") return;
+		expect(read.view.items.map((item) => item.id)).toEqual(["u1", "a1"]);
+		expect(read.view.canSend).toBe(true);
+		expect(read.view.models).toEqual([{ id: "m1" }]);
+		expect(read.token).toEqual({ rev: 4, count: 2 });
+		expect(server.delta).not.toHaveBeenCalled();
+		expect(server.queued).not.toHaveBeenCalled();
+		expect(bridge.page).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the messages the computer holds behind a running turn, with the server out of reach", async () => {
+		const waiting = {
+			kind: "userMessage",
+			id: "q1",
+			text: "later",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const running = {
+			local: true as const,
+			chatId: CHAT,
+			items: [user("u1"), reply("a1")],
+			hasOlderItems: false,
+			pageFound: true,
+			token: { rev: 4, count: 2 },
+			turnStatus: "running" as const,
+			fields: FIELDS,
+		};
+		const { source } = setup({
+			serverDown: true,
+			queued: [waiting],
+			page: running,
+		});
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(read.mode).toBe("full");
+		if (read.mode !== "full") return;
+		expect(read.view.items.map((item) => item.id)).toEqual(["u1", "a1", "q1"]);
+		expect(read.queuedCount).toBe(1);
+	});
+
+	it("lists this computer's chats for the sidebar, and tells the store which project lists each", async () => {
+		const { source, bridge } = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						id: CHAT,
+						title: "local title",
+						state: "idle",
+						updatedAt: 1,
+						itemsRev: 4,
+						complete: true,
+					},
+				],
+			},
+		});
+		expect((await source.entries()).map((entry) => entry.id)).toEqual([CHAT]);
+		await source.noteProject(CHAT, "p1");
+		expect(bridge.rememberView).toHaveBeenCalledWith({
+			chatId: CHAT,
+			projectId: "p1",
+		});
+		// A chat the store does not hold is never noted; a known project is not noted twice.
+		bridge.rememberView.mockClear();
+		await source.noteProject(OTHER, "p1");
+		expect(bridge.rememberView).not.toHaveBeenCalled();
+	});
+
+	it("reads a chat the store does not hold, or holds only in part, from the server", async () => {
+		const missing = setup({ list: { available: true, chats: [] } });
+		await missing.source.delta({ projectId: "p", sessionId: CHAT });
+		expect(missing.server.delta).toHaveBeenCalledTimes(1);
+		expect(missing.bridge.page).not.toHaveBeenCalled();
+
+		const partial = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						id: CHAT,
+						title: null,
+						state: "idle",
+						updatedAt: 1,
+						itemsRev: 1,
+						complete: false,
+					},
+				],
+			},
+		});
+		await partial.source.delta({ projectId: "p", sessionId: CHAT });
+		expect(partial.server.delta).toHaveBeenCalledTimes(1);
+		expect(partial.bridge.page).not.toHaveBeenCalled();
+
+		const off = setup({ list: { available: false } });
+		await off.source.session({ projectId: "p", sessionId: CHAT });
+		expect(off.server.session).toHaveBeenCalledTimes(1);
+	});
+
+	it("falls back to the server when the store answers a miss or throws", async () => {
+		const miss = setup({ page: { local: false, reason: "incomplete" } });
+		const view = await miss.source.delta({ projectId: "p", sessionId: CHAT });
+		expect(view.mode).toBe("full");
+		expect(miss.server.delta).toHaveBeenCalledTimes(1);
+
+		const throwing = setup({
+			page: () => Promise.reject(new Error("ipc closed")),
+		});
+		await throwing.source.delta({ projectId: "p", sessionId: CHAT });
+		expect(throwing.server.delta).toHaveBeenCalledTimes(1);
+	});
+
+	it("with the server offline and no local copy, the read fails as it does today", async () => {
+		const { source } = setup({
+			list: { available: true, chats: [] },
+			serverDown: true,
+		});
+		await expect(
+			source.delta({ projectId: "p", sessionId: CHAT }),
+		).rejects.toThrow("offline");
+	});
+
+	it("does not ask the store about a chat it does not hold, and keeps a server token for the server", async () => {
+		const { source, server, bridge } = setup();
+		await source.delta({
+			projectId: "p",
+			sessionId: OTHER,
+			since: { rev: 5, count: 3 },
+		});
+		expect(bridge.page).not.toHaveBeenCalled();
+		expect(bridge.since).not.toHaveBeenCalled();
+		expect(server.delta).toHaveBeenCalledWith({
+			projectId: "p",
+			sessionId: OTHER,
+			since: { rev: 5, count: 3 },
+		});
+	});
+
+	it("reads a delta locally after a local read, and the whole chat from the server after a switch", async () => {
+		const { source, server, bridge } = setup({
+			since: {
+				local: true,
+				token: { rev: 6, count: 3 },
+				turnStatus: "running",
+				change: { anchorId: "a1", tail: [user("u2")] },
+				fields: FIELDS,
+				branch: "main",
+			},
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		const delta = await source.delta({
+			projectId: "p",
+			sessionId: CHAT,
+			since: { rev: 4, count: 2 },
+		});
+		expect(delta.mode).toBe("delta");
+		if (delta.mode !== "delta") return;
+		expect(delta.token).toEqual({ rev: 6, count: 3 });
+		expect(delta.row).toMatchObject({
+			turnStatus: "running",
+			selectedBranch: "main",
+			listedModelId: "m1",
+		});
+		expect(server.delta).not.toHaveBeenCalled();
+		// Running: the waiting messages are asked of the server, and a failure is no queue.
+		expect(server.queued).toHaveBeenCalledWith(CHAT);
+
+		// The store stops answering: the server is asked whole, never given the local token.
+		bridge.since.mockResolvedValueOnce({ local: false, reason: "incomplete" });
+		await source.delta({
+			projectId: "p",
+			sessionId: CHAT,
+			since: { rev: 6, count: 3 },
+		});
+		expect(server.delta).toHaveBeenCalledWith({
+			projectId: "p",
+			sessionId: CHAT,
+		});
+	});
+
+	it("reads from the server for a send that went through it, until the local copy holds the message", async () => {
+		let holds = false;
+		const { source, server, bridge } = setup({
+			page: async () => ({
+				local: true,
+				chatId: CHAT,
+				items: holds ? [user("u1"), user("sent")] : [user("u1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 4, count: 2 },
+				turnStatus: "running",
+				fields: FIELDS,
+			}),
+		});
+		source.noteServerSend(CHAT, "sent");
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(server.delta).toHaveBeenCalledTimes(1);
+		holds = true;
+		const view = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(server.delta).toHaveBeenCalledTimes(1);
+		expect(view.mode === "full" && view.view.items.map((i) => i.id)).toEqual([
+			"u1",
+			"sent",
+		]);
+		expect(bridge.page).toHaveBeenCalled();
+	});
+
+	it("does not invent send permission when the page never learned it", async () => {
+		const { source } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 1, count: 1 },
+				turnStatus: "completed",
+				fields: null,
+			},
+		});
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(read.mode === "full" && read.view.canSend).toBe(false);
+	});
+
+	it("asks the server once for the fields a chat's local copy lacks, and keeps what it says", async () => {
+		const { source, server, bridge } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 1, count: 1 },
+				turnStatus: "completed",
+				fields: null,
+			},
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		await vi.waitFor(() => expect(bridge.rememberView).toHaveBeenCalled());
+		expect(server.session).toHaveBeenCalledTimes(1);
+		expect(server.session).toHaveBeenCalledWith({
+			projectId: "p",
+			sessionId: CHAT,
+		});
+	});
+
+	it("does not fail a local read when the server cannot give the fields", async () => {
+		const { source } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 1, count: 1 },
+				turnStatus: "completed",
+				fields: null,
+			},
+			serverDown: true,
+		});
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		expect(read.mode).toBe("full");
+	});
+
+	it("keeps the server's display fields with the local copy of a chat it holds", async () => {
+		const { source, bridge, tick } = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						id: CHAT,
+						title: "t",
+						state: "idle",
+						updatedAt: 1,
+						itemsRev: 1,
+						complete: false,
+					},
+				],
+			},
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		tick(LOCAL_LIST_TTL_MS + 1);
+		await Promise.resolve();
+		await vi.waitFor(() => expect(bridge.rememberView).toHaveBeenCalled());
+		expect(bridge.rememberView).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: CHAT,
+				fields: expect.objectContaining({ canSend: true }),
+			}),
+		);
+	});
+
+	it("pages older items and reads whole items locally, else from the server", async () => {
+		const { source, server, bridge } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u0")],
+				hasOlderItems: true,
+				pageFound: true,
+				token: { rev: 1, count: 1 },
+				turnStatus: "completed",
+				fields: null,
+			},
+		});
+		const older = await source.older({
+			projectId: "p",
+			sessionId: CHAT,
+			before: "u1",
+		});
+		expect(older).toEqual({
+			items: [expect.objectContaining({ id: "u0" })],
+			hasOlderItems: true,
+			found: true,
+		});
+		expect(bridge.page).toHaveBeenCalledWith({ chatId: CHAT, beforeId: "u1" });
+		expect(await source.detail({ sessionId: CHAT, itemId: "t1" })).toBe(
+			'{"id":"t1"}',
+		);
+		expect(server.older).not.toHaveBeenCalled();
+		await source.detail({ sessionId: OTHER, itemId: "t1" });
+		expect(server.detail).toHaveBeenCalledTimes(1);
+	});
+
+	it("lists local titles for the sidebar", async () => {
+		const { source } = setup();
+		expect((await source.titles()).get(CHAT)).toBe("local title");
+	});
+
+	it("drives the page's own delta reader unchanged", async () => {
+		const { source } = setup({
+			since: {
+				local: true,
+				token: { rev: 6, count: 4 },
+				turnStatus: "completed",
+				change: { anchorId: "a1", tail: [user("u2"), reply("a2")] },
+				fields: FIELDS,
+			},
+		});
+		const reader = createSessionDeltaReader({
+			read: (data) => source.delta(data),
+		});
+		const selection = {
+			projectId: "p",
+			sessionId: CHAT,
+			harnessId: "codex" as const,
+		};
+		const first = await reader.read(selection);
+		expect(first.items.map((item) => item.id)).toEqual(["u1", "a1"]);
+		const second = await reader.read(selection);
+		expect(second.items.map((item) => item.id)).toEqual([
+			"u1",
+			"a1",
+			"u2",
+			"a2",
+		]);
+	});
+});
+
+describe("folders", () => {
+	const OPAQUE = "folder:0123456789abcdef01234567";
+	it("resolves the server's opaque folder id to the real folder through the computer's list", async () => {
+		const { source } = setup({
+			list: {
+				available: true,
+				chats: [],
+				folders: { [OPAQUE]: "/Users/me/code/proof-app" },
+			},
+		});
+		expect(await source.resolveFolder(OPAQUE)).toBe("/Users/me/code/proof-app");
+		// A real path, or an id this computer does not know, is returned as it is.
+		expect(await source.resolveFolder("/Users/me/other")).toBe(
+			"/Users/me/other",
+		);
+		expect(await source.resolveFolder("folder:ffffffffffffffffffffffff")).toBe(
+			"folder:ffffffffffffffffffffffff",
+		);
+	});
+});
+
+it("keeps its copy of the view field names equal to the page's", () => {
+	expect([...VIEW_FIELD_KEYS]).toEqual([...SESSION_VIEW_FIELD_KEYS]);
+});

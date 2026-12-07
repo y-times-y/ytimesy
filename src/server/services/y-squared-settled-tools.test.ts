@@ -51,6 +51,7 @@ function fixture(specs: Spec[]) {
 		projectId: "p",
 		selfId: "y2",
 		deps: {
+			localChats: (async () => new Set<string>()) as never,
 			now: () => NOW,
 			list: (async () => [
 				{
@@ -199,6 +200,7 @@ describe("settled_threads and archive_settled", () => {
 			projectId: "p",
 			selfId: "y2",
 			deps: {
+				localChats: (async () => new Set<string>()) as never,
 				now: () => NOW,
 				list: (async () => [
 					{
@@ -256,6 +258,7 @@ describe("reuse_candidates", () => {
 			projectId: "p",
 			selfId: "y2",
 			deps: {
+				localChats: (async () => new Set<string>()) as never,
 				now: () => NOW,
 				list: (async () => [
 					{

@@ -1583,6 +1583,19 @@ async function executeModelSteps(
 					});
 					break;
 				case "tool-error":
+					// Development only: the raw error behind a failed tool call.
+					if (globalThis.process?.env?.YTIMESY_DEBUG_TOOL_ERRORS === "1")
+						console.warn("Tool error (debug).", {
+							tool: part.toolName,
+							type: Object.prototype.toString.call(part.error),
+							error:
+								part.error instanceof Error
+									? (part.error.stack ?? part.error.message)
+									: String(
+											(part.error as { message?: unknown })?.message ??
+												part.error,
+										),
+						});
 					await input.onEvent({
 						type: "tool-result",
 						id: part.toolCallId,

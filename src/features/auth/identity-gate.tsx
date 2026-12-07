@@ -1,8 +1,6 @@
-import { useEffect } from "react";
-import { Auth } from "#/components/auth/auth";
-import { clearChatCache } from "../sessions/chat-cache";
-import { authClient } from "./client";
+import { IdentityGateCore } from "./identity-gate-core";
 import { OnboardingShell } from "./onboarding-shell";
+import { SignInScreen } from "./sign-in-screen";
 
 export function IdentityGate({
 	children,
@@ -14,21 +12,13 @@ export function IdentityGate({
 	/** Replaces the sign-in card for signed-out visitors (the landing page). */
 	signedOut?: React.ReactNode;
 }) {
-	const session = authClient.useSession();
-	// Signed out (here or in another tab): no chat stays in the browser.
-	const signedOutNow = !session.isPending && !session.data && !session.error;
-	useEffect(() => {
-		if (signedOutNow) void clearChatCache();
-	}, [signedOutNow]);
-	if (session.isPending)
-		return initialSignedIn
-			? children
-			: (signedOut ?? <OnboardingShell>{null}</OnboardingShell>);
-	if (session.data) return children;
-	if (signedOut) return signedOut;
 	return (
-		<OnboardingShell>
-			<Auth view="signIn" />
-		</OnboardingShell>
+		<IdentityGateCore
+			initialSignedIn={initialSignedIn}
+			pending={signedOut ?? <OnboardingShell>{null}</OnboardingShell>}
+			signedOut={signedOut ?? <SignInScreen />}
+		>
+			{children}
+		</IdentityGateCore>
 	);
 }

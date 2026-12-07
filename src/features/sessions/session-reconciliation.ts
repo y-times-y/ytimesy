@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
-import { getCodexSession } from "./codex-session.fn";
+import { readSession } from "./session-source";
 
 type SessionReadSelection = {
 	projectId: string;
@@ -14,7 +14,7 @@ export function sessionReconciliationQuery(
 	epoch: number,
 	read: (selection: SessionReadSelection) => Promise<PublicCodexSession> = (
 		data,
-	) => getCodexSession({ data }),
+	) => readSession({ data }),
 ) {
 	return queryOptions({
 		queryKey: [

@@ -328,6 +328,24 @@ it("leaves the chat's branch alone when the checkout stays on it or HEAD is deta
 	}
 });
 
+it("commits nothing, and says how to go back, when the agent left the checkout on the default branch", async () => {
+	lookup.mockResolvedValue({ fullName: "owner/primary", branch: "main" });
+	for (const branch of ["main", "master", "release"]) {
+		branchStore.save.mockClear();
+		publication.publish.mockClear();
+		const outcome = await commitCompletedSessionTurn(
+			{ ...chat, baseBranch: "release" } as AgentSessionRecord,
+			items,
+			new CheckoutRuntime(`ref: refs/heads/${branch}\n`),
+		);
+		// Never recorded as the chat's branch, never published from.
+		expect(branchStore.save).not.toHaveBeenCalled();
+		expect(publication.publish).not.toHaveBeenCalled();
+		expect(outcome?.notice).toContain(`the checkout is on ${branch}`);
+		expect(outcome?.notice).toContain(`git switch ${chat.workingBranch}`);
+	}
+});
+
 describe("commitSubject", () => {
 	it("keeps a request that describes the change", () => {
 		expect(

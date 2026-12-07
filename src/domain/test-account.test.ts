@@ -1,7 +1,5 @@
 import { expect, it } from "vitest";
 import {
-	TEST_ACCOUNT_EMAIL,
-	TEST_ACCOUNT_ID,
 	isLoadUserId,
 	loadFreestyleRefusal,
 	isTestAccountId,
@@ -10,6 +8,8 @@ import {
 	loadUserId,
 	normalizeCaller,
 	signedSessionCookie,
+	TEST_ACCOUNT_EMAIL,
+	TEST_ACCOUNT_ID,
 } from "./test-account";
 
 it("recognises only the reserved id and the .test domain", () => {

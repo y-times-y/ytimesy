@@ -9,9 +9,15 @@ import {
 } from "#/domain/agent-provider";
 import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { childTaskPublicItems } from "#/domain/child-task-activity";
+import { sendRunsInCloud } from "#/domain/cloud-use-consent";
 import { savedDefaultBranchesFromCookies } from "#/domain/default-branch-cookie";
+import {
+	DESKTOP_USER_AGENT_PRODUCT,
+	isDesktopUserAgent,
+} from "#/domain/desktop-bridge";
 import { isEnvironmentSetupPrompt } from "#/domain/environment-setup";
 import { savedInspectorFromCookies } from "#/domain/inspector-split";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { incomingAttachments } from "#/domain/message-attachment";
 import { openChatFromCookies } from "#/domain/open-chat-cookie";
 import { isValidBranchName } from "#/domain/session-branch";
@@ -35,12 +41,16 @@ import {
 import { isCanaryChat } from "#/server/adapters/canary-chat";
 import { markFirstRunFinished } from "#/server/adapters/first-run";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
-import { listProjects } from "#/server/adapters/projects";
-import { consumeUserAction } from "#/server/adapters/user-action-rate";
+import { chatLivesOnComputerForBrowser } from "#/server/adapters/local-chat-visibility";
 import {
-	ensureYSquaredChat,
-	ySquaredChatsByProject,
-} from "#/server/adapters/y-mode";
+	chatContentHome,
+	chatPlacement,
+} from "#/server/adapters/local-devices";
+import { savesPastedSecretsFor } from "#/domain/content-home";
+import { listProjects } from "#/server/adapters/projects";
+import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
+import { assertCloudConsent } from "#/server/adapters/training-consent";
+import { consumeUserAction } from "#/server/adapters/user-action-rate";
 import { requireUser } from "#/server/auth/auth";
 import {
 	advanceCodexDeviceLogin,
@@ -78,6 +88,7 @@ import {
 import { timed, withStepTrace } from "#/server/services/step-timing";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
 import { repairMissingYSquared } from "#/server/services/y-on-add";
+import { projectYSquaredSet } from "#/server/services/y-squared-places";
 
 /** A fallback route's key: the connection ("codex" or a connection id), then the model. */
 const failoverRouteKey = z
@@ -148,6 +159,17 @@ function optionalSessionInput(
 	};
 }
 
+/** The view, marked when a browser reads a chat that lives on a computer (the page then reads it live). */
+async function markedForBrowser(
+	userId: string,
+	view: PublicCodexSession,
+): Promise<PublicCodexSession> {
+	return view.agentSessionId &&
+		(await chatLivesOnComputerForBrowser(userId, view.agentSessionId))
+		? { ...view, contentHome: "device" }
+		: view;
+}
+
 export const getCodexSession = createServerFn({ method: "GET" })
 	.validator(
 		(
@@ -182,9 +204,12 @@ export const getCodexSession = createServerFn({ method: "GET" })
 					)
 				: null;
 			if (!landed) return emptyHarnessSession();
-			return publicSessionView({ ...scope, sessionId: landed });
+			return markedForBrowser(
+				scope.userId,
+				await publicSessionView({ ...scope, sessionId: landed }),
+			);
 		}
-		return publicSessionView(scope);
+		return markedForBrowser(scope.userId, await publicSessionView(scope));
 	});
 
 /**
@@ -232,9 +257,11 @@ export const getCodexSessionDelta = createServerFn({ method: "GET" })
 					token: null,
 					queuedCount: 0,
 				};
-			return data.since
-				? readSessionSince(scope, data.since, data.fields)
-				: readSessionFull(scope);
+			if (data.since) return readSessionSince(scope, data.since, data.fields);
+			const full = await readSessionFull(scope);
+			return full.mode === "full"
+				? { ...full, view: await markedForBrowser(scope.userId, full.view) }
+				: full;
 		},
 	);
 
@@ -266,6 +293,19 @@ export const getOlderSessionItems = createServerFn({ method: "GET" })
 			hasOlderItems: page.hasOlderItems,
 			found: page.pageFound,
 		};
+	});
+
+/**
+ * The messages waiting behind the chat's running turn. The desktop app reads a
+ * chat on its own computer from the local store, which holds the transcript but
+ * not this queue (it lives on the server until delivery).
+ */
+export const getQueuedMessages = createServerFn({ method: "GET" })
+	.validator((data: unknown) => z.object({ sessionId: z.uuid() }).parse(data))
+	.handler(async ({ data }) => {
+		const user = await requireUser(getRequest().headers);
+		const chat = await agentSessionMetadataForOwner(user.id, data.sessionId);
+		return chat ? await queuedUserMessageItems(data.sessionId) : [];
 	});
 
 /**
@@ -354,8 +394,14 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 			user = await requireUser(getRequest().headers);
 		} catch (error) {
 			if (!(error instanceof Response) || error.status !== 401) throw error;
+			// The desktop app is the product itself: signed out, it shows the
+			// sign-in card, not the website's front page.
+			const desktop = (getRequest().headers.get("user-agent") ?? "").includes(
+				`${DESKTOP_USER_AGENT_PRODUCT}/`,
+			);
 			return {
 				signedIn: false,
+				desktop,
 				userId: undefined,
 				session: emptyHarnessSession(),
 				projects: undefined,
@@ -390,25 +436,26 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 		// If this read fails the project's list is not seeded (the browser
 		// reads it itself): a list without its Y² chat marked would draw a Y
 		// project as a plain one.
-		const ySquaredChats = ySquaredChatsByProject(user.id);
-		ySquaredChats.catch(() => undefined);
+		const desktopApp = isDesktopUserAgent(
+			getRequest().headers.get("user-agent"),
+		);
 		const sidebarChats = async (projectId: string) => {
-			// A Y project that has threads but no Y² chat yet gets it here, as
-			// the browser's own list read does (listProjectAgentSessions), so a
-			// page that loaded before the chat existed still draws its row.
-			const known = (await ySquaredChats).get(projectId);
-			const ySquaredId =
-				known ??
-				((await listed)?.find((project) => project.id === projectId)?.yEnabled
-					? await ensureYSquaredChat(user.id, projectId).catch(
-							(error: unknown) => {
-								console.error("y_squared.ensure_failed", error);
-								return undefined;
-							},
-						)
-					: undefined);
+			// A Y project's Super agents (its cloud one and its computers') are
+			// made and picked here, as the browser's own list read does
+			// (listProjectAgentSessions), so a page that loaded before a chat
+			// existed still draws its row, and the app (known from the request)
+			// decides which are listed before the first paint.
+			const ySquared = await projectYSquaredSet(user.id, projectId, {
+				desktop: desktopApp,
+			}).catch((error: unknown) => {
+				console.error("y_squared.ensure_failed", error);
+				return null;
+			});
 			const sessions = await listSidebarAgentSessions(user.id, projectId);
-			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredId);
+			return pinnedYSquared(
+				chatsFromAgentSessions(sessions),
+				ySquared?.ids ?? [],
+			);
 		};
 		const projectChatReads = listed.then(
 			(projects) =>
@@ -488,8 +535,10 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 				const models = view.models.length
 					? undefined
 					: await agentModelCatalog(user.id, harnessId).catch(() => undefined);
+				// A chat on a computer is marked, as getCodexSession marks it, so the
+				// browser reads it live once it has loaded (needsLiveRead).
 				return {
-					...view,
+					...(await markedForBrowser(user.id, view)),
 					side: models?.length
 						? { ...sideData, catalog: { harnessId, models } }
 						: sideData,
@@ -518,6 +567,7 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 		const openChatView = settled ? settled.view : streamed;
 		return {
 			signedIn: true,
+			desktop: false,
 			// The browser's chat cache belongs to this user (chat-cache.ts).
 			userId: user.id,
 			projects,
@@ -613,6 +663,19 @@ const baseBranchInput = z
 	.max(255)
 	.refine(isValidBranchName, "Choose a valid branch to start from.");
 
+/** A local chat's computer (a paired device) and an absolute folder on it. */
+const localPlaceInput = z.object({
+	deviceId: z.uuid(),
+	folder: z
+		.string()
+		.min(1)
+		.max(1024)
+		.refine(
+			(value) => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value),
+			"Choose a folder on this computer.",
+		),
+});
+
 export const sendCodexSessionTask = createServerFn({ method: "POST" })
 	.validator(
 		(data: {
@@ -637,6 +700,8 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 			baseBranch?: string;
 			/** A project setup request: the chat becomes a setup chat. */
 			environmentSetup?: boolean;
+			/** A new local chat's computer and folder (docs/local-execution.md). */
+			localPlace?: unknown;
 		}) => {
 			const attachments =
 				data.attachments === undefined
@@ -648,13 +713,20 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 			const modelId = data.modelId.trim();
 			if (!text) throw new Error("Task text is required");
 			const variant = data.variant?.trim();
+			const local = parseLocalRouteId(modelId) !== null;
 			return {
 				text,
 				modelId,
 				projectId: data.projectId?.trim() || undefined,
-				harnessId: data.harnessId
-					? parseHarnessId(data.harnessId)
-					: DEFAULT_COMPOSER_HARNESS_ID,
+				// A local model runs ytimesy's own harness, on the user's computer.
+				harnessId: local
+					? ("api" as const)
+					: data.harnessId
+						? parseHarnessId(data.harnessId)
+						: DEFAULT_COMPOSER_HARNESS_ID,
+				...(local && data.localPlace !== undefined
+					? { localPlace: localPlaceInput.parse(data.localPlace) }
+					: {}),
 				sessionId: data.sessionId?.trim() || undefined,
 				createNew: data.createNew === true,
 				...(variant ? { variant } : {}),
@@ -704,16 +776,43 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 					(await isCanaryChat(scope.userId, data.sessionId))
 				)
 					throw new Error("This chat is internal and cannot be messaged.");
+				// The desktop app's first cloud use asks one question (cloud
+				// dialog); a send that skipped it (an old page) is refused here.
+				// A computer chat, an imported session and the web are not gated.
+				await assertCloudConsent({
+					userId: scope.userId,
+					desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+					toCloud: sendRunsInCloud({
+						localModel: parseLocalRouteId(data.modelId) !== null,
+						newLocalPlace: data.localPlace !== undefined,
+						chatPlace:
+							data.sessionId && !data.createNew
+								? ((await chatPlacement(scope.userId, data.sessionId))?.place ??
+									null)
+								: null,
+					}),
+				});
 				await timed("send:rate", () =>
 					consumeUserAction(scope.userId, "chat-send"),
 				);
-				const text = data.projectId
-					? await saveSecretsPastedInMessage({
-							userId: scope.userId,
-							projectId: data.projectId,
-							text: data.text,
-						})
-					: data.text;
+				// A chat whose content stays on its computer refuses this send below:
+				// a key in the message is not saved to the project for a refused send.
+				const keepsSecrets =
+					data.sessionId && !data.createNew
+						? savesPastedSecretsFor(
+								await chatContentHome(scope.userId, data.sessionId).catch(
+									() => null,
+								),
+							)
+						: true;
+				const text =
+					data.projectId && keepsSecrets
+						? await saveSecretsPastedInMessage({
+								userId: scope.userId,
+								projectId: data.projectId,
+								text: data.text,
+							})
+						: data.text;
 				const sent = await runWithMachines((machines) =>
 					sendComposerMessage(machines, scope, { ...data, text }),
 				);

@@ -185,7 +185,7 @@ export async function publishCompletedSessionTurn(
 					runtime,
 					providerRef,
 					directory,
-					branch: head,
+					branch: head ?? null,
 					base: chatBase || repo.branch,
 					fullName: repo.fullName,
 					token: userTokenFor,

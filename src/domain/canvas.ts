@@ -1,5 +1,6 @@
 import { ARTIFACT_VS_CANVAS } from "./artifact";
 import { CANVAS_BRIDGE_SCRIPT } from "./canvas-annotation";
+import { type CanvasTheme, canvasKitHead } from "./canvas-kit";
 import { SessionItemId } from "./ids";
 import type { CanvasItem, SessionItem } from "./session-item";
 
@@ -75,10 +76,12 @@ const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
  * The document the frame renders: the agent's HTML with the policy first,
  * then the bridge the Canvas view annotates through. A policy element read
  * before any of the document's own markup applies to all of it (the bridge
- * included), and removing the element later does not lift it.
+ * included), and removing the element later does not lift it. The kit
+ * (canvas-kit.ts: tokens, classes, chart helper) comes after the bridge and
+ * before the document, so the document's own rules win over it.
  */
-export function canvasDocument(html: string): string {
-	const head = `${CSP_META}${CANVAS_BRIDGE_SCRIPT}`;
+export function canvasDocument(html: string, theme?: CanvasTheme): string {
+	const head = `${CSP_META}${CANVAS_BRIDGE_SCRIPT}${canvasKitHead(theme)}`;
 	const doctype = LEADING_DOCTYPE.exec(html);
 	if (!doctype) return `${head}${html}`;
 	const end = doctype[0].length;
@@ -129,6 +132,8 @@ export type CanvasToolResult = {
 	readonly html: string;
 	/** The workspace file it was read from, when the agent passed a path. */
 	readonly path?: string;
+	/** What the static self-check found (canvas-check.ts); the model reads it, the chat does not. */
+	readonly problems?: readonly string[];
 	/** Y²'s show_canvas: the thread that owns the canvas, and its item there. */
 	readonly ownerThreadId?: string;
 	readonly ownerItemId?: string;
@@ -263,7 +268,8 @@ function inOrder(revisions: readonly CanvasItem[]): CanvasItem[] {
 
 /** The few lines of system guidance; the tool's description has the rules. */
 export function canvasInstructions(toolName: string = CANVAS_TOOL): string {
-	return `Canvas vs inline: ${ARTIFACT_VS_CANVAS}
+	return `Showing visuals: when the person asks to see, chart, mock up or diagram something, show it, do not describe it, and pick the surface that fits. Inline artifact (a fenced block in your reply): a quick comparison, a few numbers, a summary table, one chart ("compare these 3 numbers", "summarize the results as a table"). Canvas (${toolName}, a full page beside the chat): a mockup or UI prototype, a dashboard of several metrics, a diagram or flow, an interactive explorer, a long visual ("mock up a login page", "show how this request flows", "dashboard of these metrics"). Plain text for a plain question, a yes or no, a code change, or anything a sentence says better: no visual then. Show once; your reply says what to look at in a line.
+Canvas vs inline: ${ARTIFACT_VS_CANVAS}
 Canvas: design with the user, don't describe. When ${toolName} is offered, use it to iterate on a design together: UI mockups, layout and visual options, flows, and comparisons (before/after, screenshots or options side by side). For exploration, put two or three labelled options (A/B/C) side by side in one canvas, with data-ytimesy-prompt buttons such as "Go with option B", and ask the user to pick or annotate. The user can pin notes on elements and send them as a "Canvas feedback on …" message: apply every note, then call ${toolName} again with the same title for the next revision (never a new title for the same design). When the canvas shows an existing UI (a component, a page, a change to one), show the real thing, not a drawing and not a browser-window screenshot: render the real component with the app's own compiled CSS and inline its markup, styles and assets (logo, icons) into one file by script. Design for the viewer: it is an infinite canvas where the user zooms and pans, and it opens fitted to the panel, so never assume the panel is wide and never rely on the viewer's width. Lay the artboards out on one wide page (a row with gaps, no wrapping), mark each artboard with the attribute data-artboard, and keep each at a realistic fixed size (a page 1440 px wide, a sidebar 300x760, a phone 390x844), with a short label above it; the viewer measures the artboards and fits them all. Give each variant its own artboard so fixed or absolute children cannot overlap, and set the page state the app relies on (for example the attributes on <html>). Before showing it, compare it with the real app: a preview without the app's CSS or assets shows what the user never sees (broken logos, screen-reader-only text, duplicate toggles, overlaps), and the user will rightly distrust the rest. Say what the canvas cannot reproduce (hover, scripts, live data). The user sees it beside the chat, so your reply only says what changed and what to look at.`;
 }
 
@@ -273,10 +279,16 @@ Canvas: design with the user, don't describe. When ${toolName} is offered, use i
  * canvas can be hundreds of KB, and the model wrote or chose it already.
  */
 export function canvasConfirmation(
-	shown: Pick<CanvasToolResult, "title" | "revision" | "html" | "path">,
+	shown: Pick<
+		CanvasToolResult,
+		"title" | "revision" | "html" | "path" | "problems"
+	>,
 ): string {
 	const kb = Math.round((shown.html.length / 1024) * 10) / 10;
-	return `Shown to the user as canvas '${shown.title}' (revision ${shown.revision}), ${kb} KB${shown.path ? ` from ${shown.path}` : ""}: a card in this chat that opens in the Canvas panel beside it, where they preview it and pin notes.${inlineNudge(shown.html)}`;
+	const check = shown.problems?.length
+		? ` Self-check found ${shown.problems.length === 1 ? "a problem" : "problems"}: ${shown.problems.join(" ")} Fix and call ${CANVAS_TOOL} again with the same title.`
+		: "";
+	return `Shown to the user as canvas '${shown.title}' (revision ${shown.revision}), ${kb} KB${shown.path ? ` from ${shown.path}` : ""}: a card in this chat that opens in the Canvas panel beside it, where they preview it and pin notes.${check}${inlineNudge(shown.html)}`;
 }
 
 /** The most characters of a canvas that could have been an inline artifact. */

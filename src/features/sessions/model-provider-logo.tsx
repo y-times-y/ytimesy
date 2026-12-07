@@ -1,4 +1,5 @@
 import { Box, Server } from "lucide-react";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { ClaudeMark } from "./claude-mark";
 import { GrokMark } from "./grok-mark";
 import icons from "./model-provider-icons.json";
@@ -9,6 +10,9 @@ import { XaiMark } from "./xai-mark";
  * plan's or direct key's bare id ("grok-4.7", "gpt-6.1-sol") by its family.
  */
 export function modelLogoProvider(modelId: string) {
+	// A model on the user's computer: its login's vendor, never "local".
+	const onComputer = parseLocalRouteId(modelId);
+	if (onComputer) return onComputer.provider;
 	const [prefix, rest] = modelId.split("/", 2);
 	if (rest) return rest.startsWith("grok") ? "grok" : prefix;
 	const id = modelId.toLowerCase();
@@ -36,6 +40,9 @@ export function triggerLogoProvider(
 	isClaudeCodeRoute: boolean,
 ): string | null {
 	if (!modelId) return null;
+	// A model on the user's computer: its login's vendor (claude-code → Claude).
+	const local = parseLocalRouteId(modelId);
+	if (local) return local.provider;
 	if (isClaudeCodeRoute) return "anthropic";
 	return route ? modelLogoProvider(route.modelId) : null;
 }
@@ -48,6 +55,9 @@ export function ModelProviderLogo({
 	provider: string;
 	size?: number;
 }) {
+	// A login on the computer shows its vendor's mark, not a generic one.
+	if (provider === "claude-code") provider = "anthropic";
+	if (provider === "codex") provider = "openai";
 	if (provider === "anthropic") return <ClaudeMark size={size} />;
 	if (provider === "custom") return <Server size={size} aria-hidden="true" />;
 	if (provider === "x-ai") return <XaiMark size={size} />;

@@ -2,7 +2,13 @@ import { gzipSync } from "node:zlib";
 import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
+import {
+	DEVICE_HUB_KEY_PATH,
+	DEVICE_INBOX_ACK_PATH,
+	DEVICE_INBOX_PATH,
+} from "#/domain/device-hub-protocol";
 import { LatestCoalescer } from "#/domain/latest-coalescer";
+import type { DeviceCapabilities } from "#/domain/local-capabilities";
 import type { TurnFailoverColumn } from "#/domain/model-failover";
 import type { SessionItem } from "#/domain/session-item";
 import {
@@ -13,6 +19,8 @@ import {
 	type BoxPortArgs,
 	type BoxPortOp,
 	claimResponse,
+	type DeviceStartRefusal,
+	type DeviceStartRequest,
 	edgeSocketMessage,
 	historyResponse,
 	portResponse,
@@ -24,6 +32,7 @@ import {
 	type TurnBoxEdgeSocketMessage,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
+	turnIdentity,
 } from "#/domain/turn-box-protocol";
 import {
 	SUBSCRIPTION_ERROR_HEADER,
@@ -35,6 +44,7 @@ import {
 	TURN_BOX_TUNNEL_LINK_PATHS,
 	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
 } from "#/domain/turn-box-tunnel";
+import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
 import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
@@ -273,7 +283,30 @@ function repeatable(pathname: string, body: unknown) {
 /** One lease-renewal request waits this long; two attempts stay well inside the 45 s lease. */
 export const TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS = 8_000;
 
+/** What a turn on this computer shows its own window before the server has it (local-progress.ts). */
+export type LocalProgressEvent = {
+	readonly sessionId: string;
+	readonly turnId: string;
+	readonly items: readonly SessionItem[];
+	/** Set on the turn's last write. */
+	readonly settled?: "completed" | "failed" | "cancelled";
+	/**
+	 * A send the window started on this computer that the server then refused
+	 * (or never answered): the turn was cancelled and its copy removed; the
+	 * page shows `message` (local-send.ts).
+	 */
+	readonly refused?: { readonly code: string; readonly message: string };
+};
+/** At most one local event per this many ms (the newest items; the first at once). */
+const LOCAL_PROGRESS_EVERY_MS = 60;
+
 type ClientOptions = {
+	/**
+	 * A computer's own turn also hands its items to this window as they are
+	 * made, ahead of the round trip through the server. Never sent anywhere
+	 * but the app's own window (desktop host).
+	 */
+	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 	/** The edge Worker's public origin, e.g. https://ytimesy.example (always the last address tried). */
 	readonly edgeUrl: string;
 	/**
@@ -489,12 +522,228 @@ export class TurnBoxEdgeClient {
 	}
 }
 
+/**
+ * A user's own computer as a client of the edge (docs/local-execution.md):
+ * like a box, but it presents its device identity and claims only its
+ * user's turns queued for it. The claimed turn's session is a box session:
+ * every endpoint after the claim is the same.
+ */
+export class DeviceEdgeClient {
+	/** The edge's address, shared with every turn this computer claims (its session needs one). */
+	private readonly endpoints: EdgeEndpoints;
+
+	constructor(private readonly options: ClientOptions) {
+		this.endpoints =
+			options.endpoints ??
+			new EdgeEndpoints(options.originUrls ?? [], options.edgeUrl);
+	}
+
+	private call(path: string, body: unknown, headers = {}) {
+		return (this.options.fetch ?? fetch)(
+			new URL(path, this.options.edgeUrl).href,
+			{
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${this.options.identity}`,
+					"content-type": "application/json",
+					...headers,
+				},
+				body: JSON.stringify(body),
+			},
+		);
+	}
+
+	/** The app's heartbeat (shown as online); false once the device is revoked or not enabled. */
+	async register(input: {
+		running: number;
+		name?: string;
+		platform?: string;
+		version?: string;
+		/** What this computer offers (providers, plan models, folders): no secrets. */
+		capabilities?: DeviceCapabilities;
+		/** The sealing public key (base64url) the transit queue seals to. */
+		publicKey?: string;
+	}) {
+		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
+		await response.body?.cancel().catch(() => undefined);
+		if (response.status === 403 || response.status === 401) return false;
+		if (!response.ok)
+			throw new Error(`Device registration failed (${response.status}).`);
+		return true;
+	}
+
+	/**
+	 * The edge's public key, for checking a live read's envelope. Fetched over
+	 * the edge's own TLS with the device identity; the caller pins it for the
+	 * life of the process.
+	 */
+	async edgeKey(): Promise<string | null> {
+		const response = await (this.options.fetch ?? fetch)(
+			new URL(DEVICE_HUB_KEY_PATH, this.options.edgeUrl).href,
+			{
+				headers: { authorization: `Bearer ${this.options.identity}` },
+			},
+		);
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			return null;
+		}
+		const body = (await response.json().catch(() => null)) as {
+			publicKey?: unknown;
+		} | null;
+		return typeof body?.publicKey === "string" ? body.publicKey : null;
+	}
+
+	/** Sealed messages waiting for this computer (the transit queue). */
+	async inbox(): Promise<InboxRow[]> {
+		const response = await this.call(DEVICE_INBOX_PATH, {});
+		if (response.status === 401 || response.status === 403) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new DeviceNotAuthorized(response.status);
+		}
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Inbox read failed (${response.status}).`);
+		}
+		const body = (await response.json()) as { messages?: InboxRow[] };
+		return body.messages ?? [];
+	}
+
+	/** Tells the server these messages are stored here: it deletes them. */
+	async ackInbox(ids: string[]): Promise<void> {
+		if (ids.length === 0) return;
+		const response = await this.call(DEVICE_INBOX_ACK_PATH, { ids });
+		await response.body?.cancel().catch(() => undefined);
+		if (!response.ok) throw new Error(`Inbox ack failed (${response.status}).`);
+	}
+
+	/**
+	 * A computer's own send (local-first phase 2): registers the send the app
+	 * already started, with the turn id it chose. Throws on a transport failure
+	 * (the caller retries: the turn id makes a repeat harmless) and
+	 * DeviceNotAuthorized when the identity is refused.
+	 */
+	async startSend(
+		request: DeviceStartRequest,
+		signal?: AbortSignal,
+	): Promise<DeviceStartAnswer> {
+		const response = await this.call(TURN_BOX_PATHS.deviceStart, request, {});
+		void signal;
+		if (response.status === 401 || response.status === 403) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new DeviceNotAuthorized(response.status);
+		}
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Device send registration failed (${response.status}).`);
+		}
+		const body = (await response.json()) as
+			| { ok: false; code: DeviceStartRefusal; message: string }
+			| {
+					ok: true;
+					grant: string;
+					turn: unknown;
+					messageCount?: number;
+					contentHome?: string;
+			  };
+		if (!body.ok) return body;
+		return {
+			ok: true,
+			grant: body.grant,
+			turn: turnIdentity.parse(body.turn),
+			messageCount: Number(body.messageCount ?? 0),
+			...(body.contentHome === "device"
+				? { contentHome: "device" as const }
+				: {}),
+		};
+	}
+
+	/**
+	 * The session of a turn the computer started ahead of the server's answer:
+	 * whole identity (it chose the id and the lease), no grant yet. Server calls
+	 * wait for `grantArrived`.
+	 */
+	startedSession(turn: TurnBoxTurnIdentity): TurnBoxTurnSession {
+		const session = new TurnBoxTurnSession(
+			{ ...this.options, endpoints: this.endpoints },
+			turn,
+			"",
+		);
+		session.awaitGrant();
+		return session;
+	}
+
+	/** Claims the oldest turn queued for this device; null when there is none. */
+	async claim(): Promise<TurnBoxTurnSession | null> {
+		const response = await this.call(
+			TURN_BOX_PATHS.deviceClaim,
+			{},
+			{
+				"x-ytimesy-nonce": (this.options.randomNonce ?? nonce)(),
+				"x-ytimesy-ts": String((this.options.now ?? Date.now)()),
+			},
+		);
+		if (response.status === 204) return null;
+		if (response.status === 401 || response.status === 403)
+			throw new DeviceNotAuthorized(response.status);
+		if (!response.ok)
+			throw new Error(`Device turn claim failed (${response.status}).`);
+		const claimed = claimResponse.parse(await response.json());
+		return new TurnBoxTurnSession(
+			{ ...this.options, endpoints: this.endpoints },
+			claimed.turn,
+			claimed.grant,
+		);
+	}
+}
+
+/** What the port cache keeps for an op the edge does not serve (so a repeat does not ask again). */
+const PORT_UNAVAILABLE = Symbol("port-unavailable");
+
+/** Port writes whose answer the turn ignores: a started-ahead turn sends them after its grant. */
+const PORT_WRITES_DEFERRED: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"savePreparedCheckoutDirectory",
+]);
+
+/** What a computer's own send registration answers (the edge's `deviceStart`). */
+export type DeviceStartAnswer =
+	| {
+			readonly ok: true;
+			readonly grant: string;
+			readonly turn: TurnBoxTurnIdentity;
+			/** The saved model messages the server holds for the turn: compared with the computer's own. */
+			readonly messageCount: number;
+			/** `device`: the server stores no content for this chat (local-first phase 3). */
+			readonly contentHome?: "device";
+	  }
+	| {
+			readonly ok: false;
+			readonly code: DeviceStartRefusal;
+			readonly message: string;
+	  };
+
+/** The device's identity was refused (revoked, expired, or local chats are off for the user). */
+export class DeviceNotAuthorized extends Error {
+	constructor(readonly status: number) {
+		super(
+			status === 403
+				? "This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again."
+				: "This computer's connection expired. Turn on Run chats here to connect it again.",
+		);
+		this.name = "DeviceNotAuthorized";
+	}
+}
+
 export class TurnBoxTurnSession {
 	private grantToken: string;
 	/** When this box got its current grant (a claim's, or a renewal's replacement). */
 	private grantIssuedAt: number;
 	/** Set when the edge committed changes it must still push at finalize. */
 	publishAfterFinalize = false;
+	/** A helper's report, sent with finalize (a computer's turn). */
+	reportAtFinalize:
+		| { summary: string; eventType: "completed" | "failed" }
+		| undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
 	private renewedAt = Number.NEGATIVE_INFINITY;
 	/** The state this box last checkpointed: the turn's own history, kept so a step boundary needs no read. */
@@ -522,6 +771,7 @@ export class TurnBoxTurnSession {
 	/** How many saved messages precede the ones this box holds (a Claude Code turn is sent only the last). */
 	private messagesOffset = 0;
 	private readonly progressSender: LatestCoalescer<readonly SessionItem[]>;
+	private readonly localSender: LatestCoalescer<readonly SessionItem[]> | null;
 	/** Called once when Stop reaches the box (socket push, or a heartbeat/write refusal). */
 	onCancel?: () => void;
 	/** A Claude Code turn's relayed MCP calls (claude-relay.ts): who runs them. */
@@ -535,6 +785,46 @@ export class TurnBoxTurnSession {
 	private claudeTools: string | null = null;
 	private finished = false;
 	private reconnecting = false;
+	/**
+	 * A computer's own send starts before the server has answered (local-first
+	 * phase 2): until the grant arrives every call to the server waits here, and
+	 * the turn's first history is the one the computer seeded. Null for a
+	 * claimed turn (it has its grant), which is every other turn.
+	 */
+	private grantGate: {
+		readonly wait: Promise<void>;
+		readonly open: () => void;
+		readonly refuse: (error: Error) => void;
+	} | null = null;
+	private granted = false;
+	private grantRefusedAt = false;
+	/**
+	 * The server stores no content for this chat (local-first phase 3, the
+	 * registration's `contentHome: "device"`): progress and checkpoints stay on
+	 * the computer, and only the lease and the final state reach the server.
+	 */
+	private contentFree = false;
+	private contentFreeExpected = false;
+	/**
+	 * A chat's folder is an opaque id on the server (local-first phase 3); the
+	 * placement the server answers is turned back into this computer's path
+	 * here, where the id was made. Null: the answer is used as it is.
+	 */
+	folderResolver: ((folder: string) => string | null) | null = null;
+	/**
+	 * A computer's own send serves a few reads that do not change from what the
+	 * chat's last turn asked (local-first phase 2), so they do not wait for the
+	 * grant. Set by the send; null on every other turn.
+	 */
+	portCache: {
+		get(op: string, args: unknown): { readonly value: unknown } | undefined;
+		set(op: string, args: unknown, value: unknown): void;
+	} | null = null;
+	private seededHistory: {
+		version: string;
+		messages: ModelMessage[];
+		items: SessionItem[];
+	} | null = null;
 
 	private get endpoints() {
 		return this.options.endpoints;
@@ -550,6 +840,13 @@ export class TurnBoxTurnSession {
 	) {
 		this.grantToken = grant;
 		this.grantIssuedAt = this.clock();
+		const tap = options.onLocalProgress;
+		this.localSender = tap
+			? new LatestCoalescer((items) => this.tapLocal(items), {
+					everyMs: LOCAL_PROGRESS_EVERY_MS,
+					now: options.now,
+				})
+			: null;
 		this.progressSender = new LatestCoalescer(
 			(items) => this.sendProgress(items),
 			{
@@ -562,6 +859,76 @@ export class TurnBoxTurnSession {
 
 	get grant() {
 		return this.grantToken;
+	}
+
+	/** Marks this turn as started ahead of its grant: server calls wait for `grantArrived`. */
+	awaitGrant() {
+		let open = () => {};
+		let refuse = (_error: Error) => {};
+		const wait = new Promise<void>((resolve, reject) => {
+			open = resolve;
+			refuse = reject;
+		});
+		// A refusal nobody is waiting on yet is not an unhandled rejection.
+		wait.catch(() => undefined);
+		this.grantGate = { wait, open, refuse };
+	}
+
+	/** The server's answer: the grant that lets the waiting calls through. */
+	grantArrived(grant: string, contentHome?: "device") {
+		this.grantToken = grant;
+		this.grantIssuedAt = this.clock();
+		this.granted = true;
+		if (contentHome === "device") this.contentFree = true;
+		this.grantGate?.open();
+	}
+
+	/** Whether the server stores no content for this turn's chat (known once the grant arrived). */
+	get contentStaysHere() {
+		return this.contentFree;
+	}
+
+	/**
+	 * Whether the server keeps no content for this chat, without waiting for its
+	 * answer: the answer once given, else what the send expects (a computer with
+	 * local-first on registers content-free; the server may still say the chat
+	 * is stored in the account, which only costs that turn its helpers).
+	 */
+	contentStaysHereNow() {
+		return this.granted ? this.contentFree : this.contentFreeExpected;
+	}
+
+	/** The send registers without content (local-send.ts): the turn runs as such until the server answers. */
+	expectContentFree() {
+		this.contentFreeExpected = true;
+	}
+
+	/** Waits for the server's answer to a send started ahead of it; refused: the turn is cancelled. */
+	private async grantAnswered() {
+		if (this.grantGate) await this.grantGate.wait;
+	}
+
+	/** The server refused (or never answered): the waiting calls fail with `error`. */
+	grantRefused(_error?: Error) {
+		// Every call waiting on the grant ends as a cancelled turn (the loop stops
+		// on it; it is not a failure to retry).
+		this.grantRefusedAt = true;
+		this.markCancelled();
+		this.grantGate?.refuse(new ApiTurnCancelled());
+	}
+
+	/** The history the computer built itself, returned once by the first `history()` without the edge. */
+	seedHistory(
+		history: {
+			messages: ModelMessage[];
+			items: SessionItem[];
+		},
+		itemsFrom: string,
+		messagesFrom: number,
+	) {
+		this.itemsFromId = itemsFrom;
+		this.messagesOffset = messagesFrom;
+		this.seededHistory = { version: "local-start", ...history };
 	}
 	/**
 	 * The model SDK's settings: the edge proxy as base URL, a placeholder
@@ -593,6 +960,7 @@ export class TurnBoxTurnSession {
 	}
 
 	private async post(path: string, body: unknown, timeoutMs?: number) {
+		if (this.grantGate) await this.grantGate.wait;
 		const json = JSON.stringify(body);
 		// A long chat's history can pass the edge's body limit as JSON; sent
 		// gzipped (the edge inflates it with its own, larger, limit). Over the
@@ -714,6 +1082,16 @@ export class TurnBoxTurnSession {
 		});
 	}
 
+	/** Whether this turn was stopped (the person's Stop, or the computer's own cancel). */
+	wasStopped() {
+		return this.cancelled;
+	}
+
+	/** The computer stops its own turn (the server refused the send it started ahead of). */
+	cancelNow() {
+		this.markCancelled();
+	}
+
 	private markCancelled() {
 		if (this.cancelled) return;
 		this.cancelled = true;
@@ -725,6 +1103,14 @@ export class TurnBoxTurnSession {
 	 * turn's tool relay); falls back to HTTP when it cannot.
 	 */
 	async openSocket(stillNeeded: () => boolean = () => true) {
+		if (this.grantGate && !this.granted) {
+			// The turn's first steps do not wait for the socket: it opens once the
+			// grant is here (until then the HTTP calls wait on the gate themselves).
+			void this.grantGate.wait
+				.then(() => this.openSocket(stillNeeded))
+				.catch(() => undefined);
+			return false;
+		}
 		const factory = this.options.socket ?? runtimeBoxSocket;
 		try {
 			// The preferred address first; one that does not open in time cools off
@@ -804,20 +1190,56 @@ export class TurnBoxTurnSession {
 		op: Op,
 		args: BoxPortArgs<Op>,
 	): Promise<unknown> {
+		const cached = this.portCache?.get(op, args);
+		if (cached) {
+			if (cached.value === PORT_UNAVAILABLE) throw new TurnPortUnavailable(op);
+			return cached.value;
+		}
+		// A write the turn does not read back: asked once the grant is here.
+		if (
+			this.grantGate &&
+			!this.granted &&
+			PORT_WRITES_DEFERRED.has(op as BoxPortOp)
+		) {
+			void this.grantGate.wait
+				.then(() => this.port(op, args))
+				.catch(() => undefined);
+			return null;
+		}
 		const response = await this.post(TURN_BOX_PATHS.port, { op, args });
 		if (response.status === 501) {
 			await response.body?.cancel().catch(() => undefined);
+			this.portCache?.set(op, args, PORT_UNAVAILABLE);
 			throw new TurnPortUnavailable(op);
 		}
 		if (response.status === 403) {
-			await response.body?.cancel().catch(() => undefined);
-			throw new TurnBoxPortForbidden(op);
+			// The edge names the check that refused (an op name, never a value).
+			const body = (await response.json().catch(() => null)) as {
+				check?: unknown;
+			} | null;
+			throw new TurnBoxPortForbidden(
+				op,
+				typeof body?.check === "string" ? body.check.slice(0, 120) : undefined,
+			);
 		}
 		if (!response.ok) {
 			await response.body?.cancel().catch(() => undefined);
 			throw new TurnPortFailed(op, response.status);
 		}
-		return portResponse.parse(await response.json()).result;
+		let result = portResponse.parse(await response.json()).result;
+		if (op === "devicePlacement" && this.folderResolver)
+			result = this.withResolvedFolder(result);
+		this.portCache?.set(op, args, result);
+		return result;
+	}
+
+	private withResolvedFolder(placement: unknown) {
+		const value = placement as { folder?: string | null } | null;
+		if (!value || typeof value.folder !== "string") return placement;
+		return {
+			...value,
+			folder: this.folderResolver?.(value.folder) ?? value.folder,
+		};
 	}
 
 	/**
@@ -829,6 +1251,9 @@ export class TurnBoxTurnSession {
 	 */
 	async renew(): Promise<"renewed" | "cancel" | "lost"> {
 		if (this.cancelled) return "cancel";
+		// A turn started ahead of its grant holds a lease the computer chose; the
+		// server creates it with the registration, so there is nothing to renew yet.
+		if (this.grantGate && !this.granted) return "renewed";
 		const grantAging =
 			this.clock() - this.grantIssuedAt >=
 			TURN_BOX_GRANT_TTL_MS - TURN_BOX_GRANT_REFRESH_MS;
@@ -883,6 +1308,10 @@ export class TurnBoxTurnSession {
 	}
 
 	private async sendProgress(items: readonly SessionItem[]) {
+		// A chat whose content stays here: the server hears nothing of the
+		// items (its viewers read the computer), only the lease renewals.
+		await this.grantAnswered();
+		if (this.contentFree) return;
 		const own = this.turnItems(items);
 		if (this.socket) {
 			this.socket.send(
@@ -895,7 +1324,25 @@ export class TurnBoxTurnSession {
 
 	/** Coalesced: at most one message per TURN_BOX_PROGRESS_EVERY_MS, the newest items. */
 	publishProgress(items: readonly SessionItem[]) {
+		this.localSender?.push(items);
 		this.progressSender.push(items);
+	}
+
+	private tapLocal(
+		items: readonly SessionItem[],
+		settled?: "completed" | "failed" | "cancelled",
+	) {
+		try {
+			const own = this.turnItems(items);
+			this.options.onLocalProgress?.({
+				sessionId: this.turn.session_id,
+				turnId: this.turn.id,
+				items: own.items,
+				...(settled ? { settled } : {}),
+			});
+		} catch {
+			// The window's copy is a convenience; the server's write is the record.
+		}
 	}
 
 	async checkpoint(
@@ -905,6 +1352,22 @@ export class TurnBoxTurnSession {
 	) {
 		// The checkpoint carries the items: nothing older may land after it.
 		this.progressSender.discard();
+		this.localSender?.discard();
+		this.tapLocal(items);
+		await this.grantAnswered();
+		if (this.contentFree) {
+			// Nothing is stored on the server; the lease is renewed by the
+			// heartbeat and a stop is learned from it.
+			if (failover !== undefined) this.turn = { ...this.turn, failover };
+			// The computer's own copy is the history: a later read never asks the server.
+			this.historyCache = {
+				version: "local-checkpoint",
+				messages: [...messages],
+				items: [...items],
+			};
+			this.saved = { messages: [...messages], items: [...items] };
+			return;
+		}
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
 			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
@@ -1066,6 +1529,11 @@ export class TurnBoxTurnSession {
 		return this.itemsFromId ?? undefined;
 	}
 
+	/** How many saved messages precede the ones this box holds (0 until the history named it). */
+	get messagesFrom() {
+		return this.messagesOffset;
+	}
+
 	/** What this box last checkpointed (null before the first): the turn's history without a request. */
 	savedHistory() {
 		return this.saved;
@@ -1077,16 +1545,27 @@ export class TurnBoxTurnSession {
 		messages?: readonly ModelMessage[],
 	) {
 		this.progressSender.close();
+		this.localSender?.close();
+		this.tapLocal(items, state);
 		this.finished = true;
-		const response = await this.post(TURN_BOX_PATHS.finalize, {
-			state,
-			...this.turnItems(items),
-			messages,
-			...(messages && this.messagesOffset
-				? { messagesFrom: this.messagesOffset }
-				: {}),
-			...(this.publishAfterFinalize ? { publish: true } : {}),
-		});
+		await this.grantAnswered();
+		// State only for a chat whose content stays here: no items, messages or
+		// report leave the computer.
+		const response = await this.post(
+			TURN_BOX_PATHS.finalize,
+			this.contentFree
+				? { state, from: "-", items: [] }
+				: {
+						state,
+						...this.turnItems(items),
+						messages,
+						...(messages && this.messagesOffset
+							? { messagesFrom: this.messagesOffset }
+							: {}),
+						...(this.publishAfterFinalize ? { publish: true } : {}),
+						...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
+					},
+		);
 		if (!response.ok)
 			throw new Error(`Turn box finalize failed (${response.status}).`);
 		const body = (await response.json()) as { state?: typeof state };
@@ -1100,6 +1579,18 @@ export class TurnBoxTurnSession {
 
 	/** The turn's messages and items; the edge answers "not modified" for the version held. */
 	async history() {
+		if (this.grantRefusedAt) throw new ApiTurnCancelled();
+		if (this.seededHistory) {
+			this.historyCache = this.seededHistory;
+			this.seededHistory = null;
+			return this.historyCache;
+		}
+		// Before the grant the turn's history is the one the computer built.
+		// A chat whose content stays on this computer has no history on the
+		// server: the computer's own copy (seeded, then each checkpoint) is it.
+		if (this.contentFree && this.historyCache) return this.historyCache;
+		if (this.grantGate && !this.granted && this.historyCache)
+			return this.historyCache;
 		const response = await this.post(TURN_BOX_PATHS.history, {
 			version: this.historyCache?.version,
 		});
@@ -1128,6 +1619,8 @@ export class TurnBoxTurnSession {
 
 	async cancelRequested() {
 		if (this.cancelled) return true;
+		// Nobody can have asked the server to stop a turn it does not know yet.
+		if (this.grantGate && !this.granted) return false;
 		const body = (await (
 			await this.post(TURN_BOX_PATHS.cancel, {})
 		).json()) as {

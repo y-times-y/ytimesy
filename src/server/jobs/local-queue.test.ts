@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest";
+import type {
+	OutboxEntry,
+	OutgoingStore,
+	QueuedSend,
+} from "../../domain/local-outgoing";
+import { createLocalQueue } from "./local-queue";
+import type { LocalSendRequest, LocalSendResult } from "./local-send";
+
+const CHAT = "11111111-1111-4111-8111-111111111111";
+const ROUTE = "local/anthropic/x";
+
+/** A store that holds the queue in memory (the real one is sealed SQLite). */
+function memoryStore(): OutgoingStore & { blobs: Map<string, Uint8Array> } {
+	const queue: QueuedSend[] = [];
+	const outbox: OutboxEntry[] = [];
+	const blobs = new Map<string, Uint8Array>();
+	return {
+		blobs,
+		outboxPut: (entry) => void outbox.push(entry),
+		outboxRemove: () => undefined,
+		outboxList: () => outbox,
+		queuePut(entry) {
+			if (!queue.some((held) => held.messageId === entry.messageId))
+				queue.push(entry);
+		},
+		queueList: (chatId) => queue.filter((entry) => entry.chatId === chatId),
+		queueChats: () => [...new Set(queue.map((entry) => entry.chatId))],
+		queueRemove(messageId) {
+			const at = queue.findIndex((entry) => entry.messageId === messageId);
+			if (at >= 0) queue.splice(at, 1);
+		},
+		putBlob(bytes) {
+			const hash = `h${blobs.size}`.padEnd(64, "0");
+			blobs.set(hash, bytes);
+			return hash;
+		},
+		blob: (hash) => blobs.get(hash) ?? null,
+	};
+}
+
+const request = (n: number, extra: Partial<LocalSendRequest> = {}) =>
+	({
+		chatId: CHAT,
+		text: `message ${n}`,
+		modelId: ROUTE,
+		clientTurnId: `turn-${n}`,
+		messageId: `msg-${n}`,
+		...extra,
+	}) satisfies LocalSendRequest;
+
+/** A chat that runs one turn at a time, like the real one: a start while one runs declines. */
+function fixture(options: { declineWith?: (r: LocalSendRequest) => string | null } = {}) {
+	const store = memoryStore();
+	const started: LocalSendRequest[] = [];
+	const dropped: { entry: QueuedSend; reason: string }[] = [];
+	let running = false;
+	const queue = createLocalQueue({
+		store,
+		idle: () => !running,
+		start: async (req): Promise<LocalSendResult> => {
+			const reason = options.declineWith?.(req) ?? null;
+			if (reason) return { started: false, reason: reason as never };
+			if (running) return { started: false, reason: "turn-running" };
+			running = true;
+			started.push(req);
+			return { started: true, turnId: req.clientTurnId, messageId: req.messageId ?? "" };
+		},
+		dropped: (entry, reason) => dropped.push({ entry, reason }),
+	});
+	const finishTurn = async (ending?: { stopped?: boolean }) => {
+		running = false;
+		await queue.turnEnded(CHAT, ending);
+	};
+	return { store, started, dropped, queue, finishTurn };
+}
+
+describe("the computer's queue", () => {
+	it("does not start waiting messages after the person stopped the turn: they are dropped with a reason", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		await f.finishTurn({ stopped: true });
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1"]);
+		expect(f.store.queueList(CHAT)).toEqual([]);
+		expect(f.dropped.map((d) => [d.entry.messageId, d.reason])).toEqual([
+			["msg-2", "stopped"],
+			["msg-3", "stopped"],
+		]);
+		// A send after the stop starts as a new one.
+		expect(await f.queue.submit(request(4))).toMatchObject({ started: true });
+	});
+
+	it("starts a send at once when the chat is idle", async () => {
+		const f = fixture();
+		expect(await f.queue.submit(request(1))).toMatchObject({ started: true });
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1"]);
+		expect(f.store.queueList(CHAT)).toEqual([]);
+	});
+
+	it("queues sends behind a running turn and starts them one at a time, in order", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		expect(await f.queue.submit(request(2))).toEqual({
+			started: false,
+			queued: true,
+			position: 1,
+		});
+		expect(await f.queue.submit(request(3))).toMatchObject({ queued: true, position: 2 });
+		expect(f.store.queueList(CHAT).map((e) => e.messageId)).toEqual(["msg-2", "msg-3"]);
+		// Nothing starts while the first turn runs.
+		await f.queue.pump();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1"]);
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2"]);
+		expect(f.store.queueList(CHAT).map((e) => e.messageId)).toEqual(["msg-3"]);
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2", "msg-3"]);
+		expect(f.store.queueList(CHAT)).toEqual([]);
+	});
+
+	it("keeps order when a send arrives while the next queued message is being started", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		// The turn ends: message 2 is next. A new send must not jump ahead of it.
+		const ending = f.finishTurn();
+		expect(await f.queue.submit(request(3))).toMatchObject({ queued: true });
+		await ending;
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2"]);
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2", "msg-3"]);
+	});
+
+	it("never queues the same message twice", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(2));
+		expect(f.store.queueList(CHAT)).toHaveLength(1);
+	});
+
+	it("queues a message with a key in it like any other: the owner decided a person may put a key in their own prompt", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		expect(
+			await f.queue.submit(
+				request(2, {
+					text: "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+				}),
+			),
+		).toMatchObject({ queued: true });
+		expect(f.store.queueList(CHAT)).toHaveLength(1);
+	});
+
+	it("keeps attachment bytes in the store and gives them back when the message starts", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		const base64 = Buffer.from("FILE-BYTES").toString("base64");
+		await f.queue.submit(
+			request(2, { attachments: [{ name: "a.txt", mediaType: "text/plain", base64 }] }),
+		);
+		const [held] = f.store.queueList(CHAT);
+		expect(held?.attachments).toHaveLength(1);
+		expect(JSON.stringify(held)).not.toContain(base64);
+		await f.finishTurn();
+		expect(f.started[1]?.attachments).toEqual([
+			{ name: "a.txt", mediaType: "text/plain", base64 },
+		]);
+	});
+
+	it("drops a message that can no longer start, says why, and goes on to the next", async () => {
+		let decline = false;
+		const f = fixture({ declineWith: (r) => (decline && r.messageId === "msg-2" ? "route-changed" : null) });
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		decline = true;
+		await f.finishTurn();
+		expect(f.dropped).toEqual([
+			expect.objectContaining({ reason: "route-changed", entry: expect.objectContaining({ messageId: "msg-2" }) }),
+		]);
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-3"]);
+		expect(f.store.queueList(CHAT)).toEqual([]);
+	});
+
+	it("resumes what a restart left in the store", async () => {
+		const f = fixture();
+		f.store.queuePut({
+			chatId: CHAT,
+			messageId: "msg-9",
+			clientTurnId: "turn-9",
+			text: "left over",
+			modelId: ROUTE,
+			queuedAt: 1,
+		});
+		await f.queue.pump();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-9"]);
+		expect(f.store.queueList(CHAT)).toEqual([]);
+	});
+});

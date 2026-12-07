@@ -1,0 +1,675 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { ModelMessage, ToolSet } from "ai";
+import { localVisualQaInstructions } from "#/domain/agent-desktop";
+import { applyApiProgress } from "#/domain/api-progress";
+import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import { artifactInstructions } from "#/domain/artifact";
+import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
+import {
+	CLAUDE_CODE_MCP_SERVER,
+	claudeCodeEffects,
+	claudeCodePrompt,
+	isClaudeCodeSessionId,
+} from "#/domain/claude-code-stream";
+import { SessionItemId } from "#/domain/ids";
+import type { LocalBrowserLink } from "#/domain/local-browser";
+import { isSafeLocalModelId } from "#/domain/local-route";
+import {
+	localMemoryInstructions,
+	localMemoryPart,
+} from "#/domain/memory-core/prompt";
+import { latestUserText } from "#/domain/memory-core/request";
+import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { canvasTools } from "../services/canvas-tool";
+import { memoryCoreTools } from "../services/memory-core-tools";
+import {
+	type ClaudeYSquared,
+	ClaudeYSquaredRefused,
+	startClaudeYSquared,
+} from "./device-claude-y-squared";
+import {
+	localChatMemoryCore,
+	localChatProject,
+	localMemoryEnabled,
+} from "./device-memory";
+import {
+	assertFolderAccess,
+	type ChatBranchRecord,
+	ensureChatWorktree,
+	FolderAccessBlocked,
+	lastMessageConfirmsGitSetup,
+	localTurnCommit,
+	portCommitAuthor,
+} from "./device-workspace";
+import {
+	type LocalBrowserMcp,
+	startLocalBrowserMcp,
+} from "./local-browser-mcp";
+import { localGitGuard } from "./local-git-guard";
+import {
+	localWorkspaceId,
+	localWorkspaceMachines,
+} from "./local-workspace-machines";
+import { TurnBoxLeaseLost, type TurnBoxTurnSession } from "./turn-box-client";
+
+/**
+ * Claude Code on the user's own computer (docs/local-execution.md,
+ * "Logins"): a local chat on Claude Code runs the user's installed `claude`
+ * CLI in the chat's worktree, signed in as they are (their Claude plan or
+ * their key; ytimesy never sees it). Its stream-json lines become the chat's
+ * items with the same mapping the cloud's Claude Code turns use
+ * (claude-code-stream.ts); its session id is kept on this computer, so the
+ * chat's next turn resumes the same Claude Code session. Pushes to the
+ * default branch still wait for the user's approval (the git guard).
+ */
+
+export type ClaudeCodeOnComputer = {
+	readonly allowed: (folder: string) => boolean;
+	/** Folders where the user turned the default-branch push guard off (the app's own choice). */
+	readonly allowDefaultPush?: (folder: string) => boolean;
+	/** Where this computer remembers each chat's branch (the local store). */
+	readonly chatBranch?: ChatBranchRecord;
+	readonly env?: NodeJS.ProcessEnv;
+	/** The CLI (default: `claude` on PATH, or YTIMESY_CLAUDE_BIN). */
+	readonly bin?: string;
+	/** How often a Stop is looked for (ms). */
+	readonly pollMs?: number;
+	/** How long the CLI may run without printing anything before the turn ends with an error (ms). */
+	readonly startBoundMs?: number;
+	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
+	readonly browser?: LocalBrowserLink;
+	/** The app's memory folder: the chat's memory tools and notes come from there (device-memory.ts). */
+	readonly memoryDir?: string;
+};
+
+/**
+ * The CLI to run: YTIMESY_CLAUDE_BIN, else `claude` from the usual install
+ * places (the app also takes the login shell's PATH, shell-path.ts), else
+ * `claude` on PATH.
+ */
+export function claudeCodeBinary(env: NodeJS.ProcessEnv = process.env) {
+	if (env.YTIMESY_CLAUDE_BIN) return env.YTIMESY_CLAUDE_BIN;
+	const home = env.HOME ?? env.USERPROFILE ?? os.homedir();
+	const candidates =
+		process.platform === "win32"
+			? [
+					path.join(env.APPDATA ?? "", "npm", "claude.cmd"),
+					path.join(home, ".local", "bin", "claude.exe"),
+				]
+			: [
+					path.join(home, ".claude", "local", "claude"),
+					path.join(home, ".local", "bin", "claude"),
+					"/opt/homebrew/bin/claude",
+					"/usr/local/bin/claude",
+				];
+	return candidates.find((file) => fs.existsSync(file)) ?? "claude";
+}
+
+export type ClaudeLaunch =
+	| { readonly command: string; readonly args: string[] }
+	| { readonly error: string };
+
+/**
+ * What to start for the Claude Code CLI, never through a shell. On Windows an
+ * .exe starts as it is; an npm .cmd shim is read for the node script it runs
+ * (a .cmd cannot be started without cmd.exe, which would parse the
+ * arguments), and started with its own node.exe or the user's node.
+ */
+export function claudeLaunch(
+	bin: string,
+	args: string[],
+	options: {
+		readonly platform?: NodeJS.Platform;
+		readonly readFile?: (file: string) => string;
+		readonly exists?: (file: string) => boolean;
+	} = {},
+): ClaudeLaunch {
+	if ((options.platform ?? process.platform) !== "win32")
+		return { command: bin, args };
+	if (!/\.(cmd|bat)$/i.test(bin)) return { command: bin, args };
+	const unresolved: ClaudeLaunch = {
+		error: `Claude Code is installed as ${bin}, which ytimesy cannot start safely. Reinstall it with the native installer (claude.com/claude-code), then send again.`,
+	};
+	let shim: string;
+	try {
+		shim = (options.readFile ?? ((file) => fs.readFileSync(file, "utf8")))(bin);
+	} catch {
+		return unresolved;
+	}
+	// The last quoted %dp0% path to a script or program is what the shim runs.
+	const targets = [
+		...shim.matchAll(/"%dp0%\\([^"%]+\.(?:js|mjs|cjs|exe))"/gi),
+	].map((match) => match[1] as string);
+	const target = targets.at(-1);
+	if (!target || /(^|\\)node\.exe$/i.test(target)) return unresolved;
+	const folder = bin.slice(
+		0,
+		Math.max(bin.lastIndexOf("\\"), bin.lastIndexOf("/")),
+	);
+	const full = `${folder}\\${target}`;
+	if (/\.exe$/i.test(target)) return { command: full, args };
+	const ownNode = `${folder}\\node.exe`;
+	const exists = options.exists ?? ((file) => fs.existsSync(file));
+	return {
+		command: exists(ownNode) ? ownNode : "node",
+		args: [full, ...args],
+	};
+}
+
+/** Whether this computer has the Claude Code CLI (`claude --version` runs). */
+export async function claudeCodeInstalled(
+	options: Pick<ClaudeCodeOnComputer, "env" | "bin"> = {},
+): Promise<string | null> {
+	const env = options.env ?? process.env;
+	const bin = options.bin ?? claudeCodeBinary(env);
+	return new Promise((resolve) => {
+		const launch = claudeLaunch(bin, ["--version"]);
+		if ("error" in launch) return resolve(null);
+		const child = spawn(launch.command, launch.args, {
+			env,
+			windowsHide: true,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		let out = "";
+		const timer = setTimeout(() => {
+			child.kill();
+			resolve(null);
+		}, 10_000);
+		child.stdout?.on("data", (chunk: Buffer) => {
+			out += chunk.toString("utf8");
+		});
+		child.on("error", () => {
+			clearTimeout(timer);
+			resolve(null);
+		});
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			resolve(
+				code === 0 ? out.trim().split("\n")[0]?.slice(0, 80) || "claude" : null,
+			);
+		});
+	});
+}
+
+/** Where this computer keeps each chat's Claude Code session id. */
+function sessionFile(env: NodeJS.ProcessEnv, chatId: string) {
+	return path.join(
+		env.YTIMESY_STATE_DIR ?? path.join(env.HOME ?? os.homedir(), ".ytimesy"),
+		"claude-sessions",
+		`${chatId.replace(/[^0-9a-f-]/gi, "")}.json`,
+	);
+}
+
+function readSessionId(env: NodeJS.ProcessEnv, chatId: string) {
+	try {
+		const value = JSON.parse(
+			fs.readFileSync(sessionFile(env, chatId), "utf8"),
+		) as { sessionId?: unknown };
+		return isClaudeCodeSessionId(value.sessionId) ? value.sessionId : null;
+	} catch {
+		return null;
+	}
+}
+
+function saveSessionId(env: NodeJS.ProcessEnv, chatId: string, id: string) {
+	const file = sessionFile(env, chatId);
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.writeFileSync(file, JSON.stringify({ sessionId: id }), { mode: 0o600 });
+}
+
+/** Ends the CLI and everything it started. */
+function stop(child: ChildProcess) {
+	if (!child.pid || child.exitCode !== null) return;
+	try {
+		if (process.platform === "win32")
+			spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+				stdio: "ignore",
+				windowsHide: true,
+			});
+		else process.kill(-child.pid, "SIGTERM");
+	} catch {
+		child.kill("SIGTERM");
+	}
+}
+
+/** The CLI prints its first line within seconds; silence this long means it is stuck. */
+export const CLAUDE_CODE_START_BOUND_MS = 120_000;
+
+/**
+ * Runs one turn of a local chat on Claude Code, start to finalize. Returns
+ * how the turn settled. Whatever goes wrong before or around the CLI ends the
+ * turn with a line in the chat: a throw here would be swallowed by the runner
+ * and leave the chat on "Starting…" until the server's sweeper failed it.
+ */
+export async function runClaudeCodeOnComputer(
+	session: TurnBoxTurnSession,
+	options: ClaudeCodeOnComputer,
+): Promise<"completed" | "failed" | "cancelled"> {
+	try {
+		return await runClaudeCodeTurn(session, options);
+	} catch (error) {
+		// The turn is another runner's now: nothing to write.
+		if (error instanceof TurnBoxLeaseLost) throw error;
+		const message =
+			error instanceof DeviceWorkspaceFailure
+				? error.message
+				: "Claude Code could not start on this computer. Send again.";
+		const history = await session.history().catch(() => null);
+		const saved = await session
+			.finalize(
+				"failed",
+				[
+					...((history?.items ?? []) as SessionItem[]),
+					{
+						kind: "error",
+						id: SessionItemId(`${session.turn.id}:error`),
+						message,
+					},
+				],
+				(history?.messages ?? []) as ModelMessage[],
+			)
+			.catch(() => null);
+		return saved === "cancelled" ? "cancelled" : "failed";
+	}
+}
+
+async function runClaudeCodeTurn(
+	session: TurnBoxTurnSession,
+	options: ClaudeCodeOnComputer,
+): Promise<"completed" | "failed" | "cancelled"> {
+	const turn = session.turn;
+	const baseEnv = { ...(options.env ?? process.env) };
+	const history = await session.history();
+	let items = [...(history.items as SessionItem[])];
+	const messages = [...(history.messages as ModelMessage[])];
+	const fail = async (message: string) => {
+		items = [
+			...items,
+			{ kind: "error", id: SessionItemId(`${turn.id}:error`), message },
+		];
+		const saved = await session.finalize("failed", items, messages);
+		return saved === "cancelled" ? "cancelled" : ("failed" as const);
+	};
+
+	// The id reaches a command line on this computer: a plain model name only.
+	if (!isSafeLocalModelId(turn.model_id))
+		return fail("That model name is not one Claude Code can be started with.");
+	// A computer's Y² (docs/local-execution.md): the same CLI, but with Y²'s
+	// tools and prompt, no repository and none of the CLI's own tools.
+	let dirty = false;
+	let ySquared: ClaudeYSquared | null = null;
+	try {
+		ySquared = await startClaudeYSquared(session, {
+			env: baseEnv,
+			items: () => items,
+			onCall: (call) => {
+				items = applyApiProgress(
+					items,
+					turn.id,
+					call.phase === "start"
+						? {
+								type: "tool-call",
+								id: call.id,
+								name: call.name,
+								input: call.input,
+							}
+						: {
+								type: "tool-result",
+								id: call.id,
+								name: call.name,
+								output: call.output,
+								...(call.failed ? { failed: true } : {}),
+							},
+				);
+				dirty = true;
+			},
+		});
+	} catch (error) {
+		if (error instanceof ClaudeYSquaredRefused) return fail(error.message);
+		throw error;
+	}
+	const closeYSquared = () => void ySquared?.close();
+	let folder: string | null = null;
+	let workingDirectory: string;
+	let worktree: Awaited<ReturnType<typeof ensureChatWorktree>> | undefined;
+	let env: NodeJS.ProcessEnv;
+	if (ySquared) {
+		workingDirectory = ySquared.cwd;
+		env = { ...baseEnv, ...ySquared.env };
+	} else {
+		({ folder } = (await session.port("devicePlacement", {})) as {
+			folder: string | null;
+		});
+		if (!folder || !options.allowed(folder))
+			return fail(
+				"This computer did not pick this chat's folder. Add it in Settings › This computer, then send again.",
+			);
+		try {
+			await assertFolderAccess(folder);
+		} catch (error) {
+			if (error instanceof FolderAccessBlocked) return fail(error.message);
+			throw error;
+		}
+		worktree = await ensureChatWorktree(
+			folder,
+			turn.session_id,
+			baseEnv,
+			{
+				allowed: options.allowed,
+				confirmed: await lastMessageConfirmsGitSetup({
+					history: async () => ({ messages }),
+				}),
+				commitAuthor: portCommitAuthor(session),
+			},
+			options.chatBranch,
+		);
+		workingDirectory = worktree.directory;
+		const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
+		// The agent's pushes to the default branch wait for the user's approval.
+		env = {
+			...baseEnv,
+			...(await localGitGuard(
+				path.join(home, ".ytimesy", "git-hooks"),
+				baseEnv,
+			)),
+			YTIMESY_ALLOW_DEFAULT_PUSH: options.allowDefaultPush?.(folder)
+				? "1"
+				: "0",
+		};
+	}
+	const resume = readSessionId(baseEnv, turn.session_id);
+	const prompt = claudeCodePrompt(
+		(ySquared
+			? await ySquared.messages(messages).catch(() => messages)
+			: messages) as readonly { role: string; content: unknown }[],
+		Boolean(resume),
+	);
+	if (!prompt.trim()) {
+		closeYSquared();
+		return fail("There was no message for Claude Code.");
+	}
+
+	const bin = options.bin ?? claudeCodeBinary(baseEnv);
+	const args = [
+		"-p",
+		"--output-format",
+		"stream-json",
+		"--verbose",
+		"--model",
+		turn.model_id,
+		// As the agent's own tools do here: it works in the chat's worktree.
+		// (Y²'s tools are all its own MCP ones: nothing else is on.)
+		"--permission-mode",
+		"bypassPermissions",
+		...(resume ? ["--resume", resume] : []),
+		...(ySquared?.args ?? []),
+	];
+	// The built-in browser and the canvas, as MCP tools on one loopback server
+	// for this turn only (a chat's visuals: the same canvas tool, card and
+	// panel as the harness route, kept in this computer's store).
+	const browserTurn = ySquared
+		? undefined
+		: options.browser?.turn(turn.session_id, turn.id);
+	const canvas: ToolSet = worktree
+		? canvasTools({
+				items: () => items,
+				workspace: async () => ({
+					machines: localWorkspaceMachines({ env: baseEnv }),
+					vm: localWorkspaceId(worktree.directory),
+					cwd: worktree.directory,
+					branch: worktree.branch,
+					chatId: turn.session_id,
+				}),
+			})
+		: {};
+	// Memory on this computer: the same tools as the harness route, as MCP
+	// tools on the same loopback server; the index of the notes rides in the
+	// system prompt under its guard line (data, never instructions).
+	let memoryTools: ToolSet = {};
+	let memoryPrompt = "";
+	if (options.memoryDir && !ySquared && localMemoryEnabled(options.memoryDir))
+		try {
+			const project = await localChatProject(folder, baseEnv);
+			const core = localChatMemoryCore({
+				memoryDir: options.memoryDir,
+				chatId: turn.session_id,
+				project,
+			});
+			const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
+			memoryTools = memoryCoreTools(core);
+			memoryPrompt = [
+				localMemoryInstructions({ project: project?.fullName ?? null }, named),
+				localMemoryPart(await core.indexView(latestUserText(items))) ?? "",
+			]
+				.filter(Boolean)
+				.join("\n\n");
+		} catch {
+			// No memory this turn; the turn itself is unaffected.
+			memoryTools = {};
+		}
+	let browserServer: LocalBrowserMcp | undefined;
+	if (
+		browserTurn ||
+		Object.keys(canvas).length ||
+		Object.keys(memoryTools).length
+	) {
+		try {
+			browserServer = await startLocalBrowserMcp({
+				...(browserTurn ? { browser: browserTurn } : {}),
+				extraTools: { ...canvas, ...memoryTools },
+				onCall: (call) => {
+					items = applyApiProgress(
+						items,
+						turn.id,
+						call.phase === "start"
+							? {
+									type: "tool-call",
+									id: call.id,
+									name: call.name,
+									input: call.input,
+								}
+							: {
+									type: "tool-result",
+									id: call.id,
+									name: call.name,
+									output: call.output,
+									...(call.failed ? { failed: true } : {}),
+								},
+					);
+					dirty = true;
+				},
+			});
+			const named = (name: string) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`;
+			args.push(
+				"--mcp-config",
+				browserServer.configFile,
+				"--append-system-prompt",
+				[
+					browserTurn ? localVisualQaInstructions(named) : "",
+					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
+					CANVAS_TOOL in canvas ? artifactInstructions() : "",
+					memoryPrompt,
+				]
+					.filter(Boolean)
+					.join("\n"),
+			);
+		} catch {
+			// No browser or canvas this turn; the turn itself is unaffected.
+			browserTurn?.end();
+		}
+	}
+	const closeBrowser = () => {
+		browserTurn?.end();
+		void browserServer?.close();
+		closeYSquared();
+	};
+	const launch = claudeLaunch(bin, args);
+	if ("error" in launch) {
+		closeBrowser();
+		return fail(launch.error);
+	}
+	// A Stop pressed while the turn was being set up: nothing starts.
+	const before = await session.renew().catch(() => "ok" as const);
+	if (before === "cancel" || before === "lost") {
+		closeBrowser();
+		if (before === "lost") return "failed";
+		const saved = await session.finalize("cancelled", items, messages);
+		return saved === "completed" ? "completed" : "cancelled";
+	}
+	const child = spawn(launch.command, launch.args, {
+		cwd: workingDirectory,
+		env,
+		detached: process.platform !== "win32",
+		windowsHide: true,
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	child.stdin?.end(prompt);
+
+	const tools = new Map<string, string>();
+	let offset = 0;
+	let buffer = "";
+	let result: { ok: boolean; text: string } | null = null;
+	let apiError = "";
+	let stderr = "";
+	const spawnedAt = Date.now();
+	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
+	let heardFromCli = false;
+	let silent = false;
+	const take = (line: string) => {
+		const key = String(offset);
+		offset += line.length + 1;
+		for (const effect of claudeCodeEffects(line, key, {
+			toolName: (id) => tools.get(id),
+		})) {
+			if (effect.kind === "session")
+				saveSessionId(baseEnv, turn.session_id, effect.sessionId);
+			else if (effect.kind === "event") {
+				if (effect.event.type === "tool-call")
+					tools.set(effect.event.id, effect.event.name);
+				items = applyApiProgress(items, turn.id, effect.event);
+				dirty = true;
+			} else if (effect.kind === "result") {
+				result = { ok: effect.result.ok, text: effect.result.text };
+				if (effect.result.sessionId)
+					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
+			} else if (effect.kind === "api-error") apiError = effect.text;
+		}
+	};
+	child.stdout?.on("data", (chunk: Buffer) => {
+		heardFromCli = true;
+		buffer += chunk.toString("utf8");
+		let end = buffer.indexOf("\n");
+		while (end >= 0) {
+			const line = buffer.slice(0, end).trim();
+			buffer = buffer.slice(end + 1);
+			if (line) take(line);
+			end = buffer.indexOf("\n");
+		}
+	});
+	child.stderr?.on("data", (chunk: Buffer) => {
+		stderr = (stderr + chunk.toString("utf8")).slice(-4_000);
+	});
+	const exited = new Promise<number | null>((resolve) => {
+		child.on("close", (code) => resolve(code));
+		child.on("error", () => resolve(null));
+	});
+
+	// Progress to the chat, and a Stop looked for, while Claude Code works.
+	let cancelled = false;
+	let lost = false;
+	const watch = setInterval(() => {
+		if (dirty) {
+			dirty = false;
+			session.publishProgress(items);
+		}
+		void session.renew().then(
+			(state) => {
+				if (state === "cancel") cancelled = true;
+				if (state === "lost") lost = true;
+				if (cancelled || lost) stop(child);
+			},
+			() => undefined,
+		);
+		// A CLI that prints nothing at all is stuck (a login prompt, a hung
+		// start): end it, and the turn, with a reason.
+		if (!heardFromCli && !silent && Date.now() - spawnedAt > startBound) {
+			silent = true;
+			stop(child);
+		}
+	}, options.pollMs ?? 1_000);
+	const code = await exited;
+	clearInterval(watch);
+	closeBrowser();
+	if (buffer.trim()) take(buffer.trim());
+	items = applyApiProgress(items, turn.id, {
+		type: "finish",
+		inputTokens: null,
+		outputTokens: null,
+		reason: cancelled || lost ? "error" : "stop",
+	});
+	if (lost) return "failed";
+
+	const answer = (result as { ok: boolean; text: string } | null) ?? null;
+	if (cancelled) {
+		const saved = await session.finalize("cancelled", items, messages);
+		return saved === "completed" ? "completed" : "cancelled";
+	}
+	if (silent && !heardFromCli)
+		return fail(
+			`Claude Code did not answer within ${Math.round(startBound / 1000)} seconds, so it was stopped. Open \`claude\` in a terminal to check it is signed in, then send again.`,
+		);
+	if (code === null)
+		return fail(
+			"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
+		);
+	if (!answer?.ok)
+		return fail(
+			apiError ||
+				answer?.text ||
+				stderr.trim().split("\n").at(-1) ||
+				`Claude Code stopped (exit ${code}).`,
+		);
+	messages.push({ role: "assistant", content: answer.text });
+	// The turn's work, committed on the chat's branch here, as for any local
+	// turn. Y² has no worktree: it changes nothing.
+	const tree = worktree;
+	const committed = tree
+		? await localTurnCommit(
+				baseEnv,
+				portCommitAuthor(session),
+				options.chatBranch,
+			)(
+				{
+					machines: localWorkspaceMachines({ env: baseEnv }),
+					vm: localWorkspaceId(tree.directory),
+					cwd: tree.directory,
+					branch: tree.branch,
+					chatId: turn.session_id,
+					...(tree.gitSetupNotice
+						? { gitSetupNotice: tree.gitSetupNotice }
+						: {}),
+				},
+				(prompt.split("\n").find((line) => line.trim()) ?? "Claude Code").slice(
+					0,
+					72,
+				),
+			).catch(() => undefined)
+		: undefined;
+	if (committed?.notice) {
+		const changesItem = committedChangesItem(turn.id, committed.changes);
+		items = [
+			...items,
+			{
+				kind: "notice",
+				id: SessionItemId(`${turn.id}:publication`),
+				message: committed.notice,
+			},
+			...(changesItem ? [changesItem] : []),
+		];
+	}
+	const saved = await session.finalize("completed", items, messages);
+	return saved ?? "failed";
+}

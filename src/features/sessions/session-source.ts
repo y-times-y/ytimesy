@@ -1,0 +1,297 @@
+import { desktopBridge } from "#/domain/desktop-bridge";
+import { localChats } from "#/domain/local-first-active";
+import type { IncomingAttachment } from "#/domain/message-attachment";
+import {
+	getCodexSession,
+	getCodexSessionDelta,
+	getOlderSessionItems,
+	getQueuedMessages,
+	getSessionItemDetail,
+} from "./codex-session.fn";
+
+/**
+ * The one seam where the page picks where a chat's transcript is read from
+ * (docs/design/local-first-chats.md, phase 2). These stand where the page
+ * called the server functions: same call, same answer. In a browser, and in
+ * the desktop app without YTIMESY_LOCAL_FIRST, `ytimesyDesktop.chats` does
+ * not exist and each one is the server function itself. With it, a chat that
+ * runs on this computer and is held whole there is read from the local store
+ * (local-session-source.ts, loaded then and only then); anything else, and
+ * any failure, is the server read.
+ */
+
+type Local = import("./local-session-source").LocalSessionSource;
+type Input<Method extends keyof Local> = Parameters<Local[Method]>[0];
+type Output<Method extends keyof Local> = Awaited<ReturnType<Local[Method]>>;
+
+let source: Promise<
+	import("./local-session-source").LocalSessionSource
+> | null = null;
+
+const serverReads = () => ({
+	delta: (data: Input<"delta">) => getCodexSessionDelta({ data } as never),
+	session: (data: Input<"session">) => getCodexSession({ data } as never),
+	older: (data: Input<"older">) => getOlderSessionItems({ data } as never),
+	detail: (data: Input<"detail">) => getSessionItemDetail({ data } as never),
+	queued: (sessionId: string) => getQueuedMessages({ data: { sessionId } }),
+});
+
+/** One dynamic import for both sources (a second call site costs the entry its own preload list). */
+const lazyModule = () => import("./local-session-source");
+
+function localSource() {
+	const bridge = localChats();
+	if (!bridge) return null;
+	source ??= lazyModule().then((module) =>
+		module.createLocalSessionSource({
+			bridge,
+			server: serverReads() as never,
+		}),
+	);
+	return source;
+}
+
+/**
+ * A browser or phone reading a chat that lives on a computer (the server's
+ * view says so: `contentHome`). Those chats are read live from the computer
+ * and written as sealed messages (web-live-source.ts, loaded then and only
+ * then). Not in the desktop app, which reads its own copy.
+ */
+const onComputer = new Set<string>();
+let webSource: Promise<
+	Awaited<ReturnType<typeof import("./local-session-source").createWebLive>>
+> | null = null;
+let webLoaded: { busy(chatId: string): boolean } | null = null;
+function liveSource() {
+	webSource ??= lazyModule()
+		.then((module) => module.createWebLive(serverReads() as never))
+		.then((web) => {
+			webLoaded = web;
+			return web;
+		});
+	return webSource;
+}
+/**
+ * Whether this page should keep reading a chat that lives on a computer: a
+ * message it sent has not reached the computer yet, or a turn runs there. False
+ * for any other chat and before the live source is loaded (no module is
+ * loaded to answer).
+ */
+export function liveChatBusy(chatId: string | null | undefined) {
+	return Boolean(chatId && onComputer.has(chatId) && webLoaded?.busy(chatId));
+}
+/**
+ * True for the view of a chat the server rendered open that lives on a
+ * computer, seen by a browser (the desktop reads its own store). The server's
+ * first render holds no content for it and nothing reads it again, so the page
+ * reads it once through `readSession`, which then takes the live road.
+ */
+export function needsLiveRead(view: {
+	agentSessionId?: string | null;
+	contentHome?: string;
+}) {
+	return (
+		view.contentHome === "device" &&
+		Boolean(view.agentSessionId) &&
+		// The app's own bridge, not whether its store is open yet: that answer
+		// arrives after the first render, and a desktop never reads live.
+		!desktopBridge()?.chats
+	);
+}
+
+type ReadKind = "delta" | "session" | "older" | "detail";
+/**
+ * One read: this computer's store (desktop), the live source (a browser, for a
+ * chat the server said lives on a computer), or the server. The server's first
+ * whole view of such a chat carries `contentHome`: the chat is then read live.
+ */
+function read<K extends ReadKind>(
+	kind: K,
+	data: Input<K>,
+	server: () => Promise<Output<K>>,
+): Promise<Output<K>> {
+	type Reader = Record<ReadKind, (input: unknown) => Promise<Output<K>>>;
+	const local = localSource() as Promise<Reader> | null;
+	if (local) return local.then((reader) => reader[kind](data));
+	const live = liveSource as unknown as () => Promise<
+		Reader & { note(chat: string, view: unknown): void }
+	>;
+	const id = (data as { sessionId?: string }).sessionId;
+	if (id && onComputer.has(id)) return live().then((web) => web[kind](data));
+	return server().then((result) => {
+		// A whole delta holds the view; a session read is the view.
+		const marked = ((result as { view?: unknown }).view ?? result) as {
+			agentSessionId?: string;
+			contentHome?: string;
+		};
+		// Not in the desktop app, which reads its own store once that is open.
+		if (
+			marked.contentHome !== "device" ||
+			!marked.agentSessionId ||
+			desktopBridge()?.chats
+		)
+			return result;
+		const chat = marked.agentSessionId;
+		onComputer.add(chat);
+		return live().then((web) => {
+			web.note(chat, marked);
+			return web[kind](data);
+		});
+	});
+}
+
+const reader =
+	<K extends ReadKind>(kind: K, server: (options: never) => unknown) =>
+	(options: { data: Input<K> }) =>
+		read(kind, options.data, () => server(options as never) as never);
+export const readSessionDelta = reader("delta", (o) => getCodexSessionDelta(o));
+export const readSession = reader("session", (o) => getCodexSession(o));
+export const readOlderSessionItems = reader("older", (o) =>
+	getOlderSessionItems(o),
+);
+export const readSessionItemDetail = reader("detail", (o) =>
+	getSessionItemDetail(o),
+);
+
+/** What only the server can do in a send (a name for the decline log), or undefined for a plain one. */
+export function serverOnlySendReason(pending: {
+	attachments?: readonly unknown[] | undefined;
+	heldForSetup?: boolean | undefined;
+	approvesPlan?: boolean | undefined;
+	continueOn?: unknown;
+	environmentSetup?: boolean | undefined;
+	alternateContext?: boolean | undefined;
+}) {
+	// Files go to the computer with the message (it keeps them; local-queue.ts).
+	if (pending.heldForSetup) return "held-for-setup";
+	if (pending.approvesPlan) return "approves-plan";
+	if (pending.continueOn) return "continue-on";
+	if (pending.environmentSetup) return "environment-setup";
+	// `false` is the standard window every plain send names; only a chosen
+	// alternate window is the server's.
+	if (pending.alternateContext === true) return "alternate-context";
+	return undefined;
+}
+
+/**
+ * What a desktop send does: start the turn on this computer when the chat is
+ * held whole here and the app takes it (`chats.send`), else send through the
+ * server (`viaServer`) with the same message id. This function owns the order:
+ * the chat is marked as sent through the server only once the local start has
+ * declined (the mark pins the chat's reads to the server until the local copy
+ * holds the message, so marking first would decline the very send it
+ * precedes). Why a send goes the server's way is logged, content-free (a name,
+ * never an id or text): `[local-send] declined: <reason>`.
+ *
+ * `serverOnly` is a name for what only the server can do (attachments, a held
+ * setup, a plan approval, ...): the app is not asked at all.
+ */
+export async function sendOnThisComputerOrServer<Server>(input: {
+	chatId: string | null | undefined;
+	projectId: string | undefined;
+	harnessId: string;
+	text: string;
+	modelId: string;
+	messageId: string;
+	variant?: string | undefined;
+	/** Fast mode, for a send that starts on this computer. */
+	speed?: "fast" | undefined;
+	attachments?: readonly IncomingAttachment[] | undefined;
+	serverOnly?: string | undefined;
+	/**
+	 * The first message of a new chat on this computer (local-first phase 3): the
+	 * app makes the chat and keeps its content here; the server gets a metadata
+	 * row with an opaque folder id.
+	 */
+	newChat?: { projectId: string; folder: string } | undefined;
+	/** A prepared coding agent session this chat continues: only the computer may take it, never the server's send. */
+	importId?: string | undefined;
+	/** The first message of a bulk-imported chat: its history is only here, so the server never takes the send. */
+	continuesImported?: boolean | undefined;
+	viaServer: () => Promise<Server>;
+}) {
+	const {
+		viaServer,
+		serverOnly,
+		newChat,
+		importId,
+		continuesImported,
+		...send
+	} = input;
+	// A browser's send to a chat that lives on a computer goes sealed through the live source.
+	const local = onComputer.has(send.chatId as string)
+		? liveSource()
+		: localSource();
+	let declined: string | null = null;
+	if (!local) declined = null;
+	else if (!send.chatId && !newChat) declined = "no-chat";
+	else if (serverOnly) declined = `page-server-only:${serverOnly}`;
+	else {
+		const answer = await (await local).send({
+			...send,
+			chatId: send.chatId ?? crypto.randomUUID(),
+			...(newChat ? { newChat } : {}),
+			...(importId ? { importId } : {}),
+		});
+		if ("view" in answer) return answer.view;
+		if ("refused" in answer) throw new Error(answer.refused);
+		declined = answer.declined;
+	}
+	// The history of a session stays on this computer: a send that could not
+	// start here is not sent the server's way without it.
+	if (importId || continuesImported) {
+		if (declined) console.info(`[local-send] declined: ${declined}`);
+		throw new Error(
+			"This session could not be continued on this computer. Nothing was sent.",
+		);
+	}
+	if (declined) console.info(`[local-send] declined: ${declined}`);
+	noteSentViaServer(send.chatId, send.messageId);
+	return viaServer();
+}
+
+/** The page sent a message through the server (not started on this computer). */
+function noteSentViaServer(
+	chatId: string | null | undefined,
+	messageId: string,
+) {
+	if (chatId)
+		void localSource()?.then((read) => read.noteServerSend(chatId, messageId));
+}
+
+/**
+ * This computer's chats for the sidebar's list, or null without
+ * `ytimesyDesktop.chats` (and until the first read: the first paint is the
+ * server's).
+ */
+export async function readLocalChatEntries() {
+	const local = localSource();
+	return local ? (await local).entries() : null;
+}
+
+/**
+ * The real folder of a chat on this computer for the opaque id the server
+ * holds (the id is for the server only). The same value without the app's
+ * store, or for a folder it does not know.
+ */
+export async function resolveLocalFolder(folder: string) {
+	const local = localSource();
+	return local ? (await local).resolveFolder(folder) : folder;
+}
+
+/** The page saw the server list these chats under the project: the store keeps it. */
+export function noteLocalChatProjects(
+	projectId: string,
+	chatIds: readonly string[],
+) {
+	const local = localSource();
+	if (!local) return;
+	void local.then(async (read) => {
+		for (const chatId of chatIds) await read.noteProject(chatId, projectId);
+	});
+}
+
+/** A turn started on this computer: the local source looks again for the chat. */
+export function noteLocalTurnStarted(chatId: string) {
+	void source?.then((read) => read.noteLocalTurn(chatId));
+}

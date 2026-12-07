@@ -8,8 +8,8 @@ import {
 import { isClaudeCodeRevision } from "../../domain/claude-code-route";
 import { turnFailover } from "../../domain/model-failover";
 import type { SessionItem } from "../../domain/session-item";
-import { waitForTurnQueued } from "./turn-queue-signal";
 import {
+	deviceRunnerId,
 	issueTurnBoxGrant,
 	issueTurnBoxIdentity,
 	presentedTurnBoxToken,
@@ -18,6 +18,7 @@ import {
 	type TurnBoxGrant,
 	type TurnBoxIdentity,
 	type TurnBoxReplayGuard,
+	verifyDeviceIdentity,
 	verifyTurnBoxGrant,
 	verifyTurnBoxIdentity,
 } from "../../domain/turn-box-grant";
@@ -30,6 +31,8 @@ import {
 	boxPortArgs,
 	checkpointRequest,
 	claimRequest,
+	deviceRegisterRequest,
+	deviceStartRequest,
 	finalizeRequest,
 	historyRequest,
 	portRequest,
@@ -47,14 +50,21 @@ import {
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
 } from "../../domain/turn-box-protocol";
-import { boxTurnUsers } from "../../domain/turn-executor";
+import {
+	boxTurnUsers,
+	localDeviceUsers,
+	localFirstEnabledFor,
+} from "../../domain/turn-executor";
 import type { ApiTurn } from "../adapters/api-turns";
+import type { DeviceStartOutcome } from "../services/device-send-start";
+import { deviceCheckFor } from "./turn-box-runner-check";
 import {
 	isTurnBoxVmPath,
 	releaseTurnBoxVmIdentity,
 	routeTurnBoxVm,
 	type TurnBoxVmOps,
 } from "./turn-box-vm-routes";
+import { waitForTurnQueued } from "./turn-queue-signal";
 
 /**
  * The edge half of the thin-client API for turn runner boxes
@@ -68,6 +78,26 @@ import {
 export interface TurnBoxEdgeOps {
 	/** The box is known to the edge and not revoked (turn_runner_box). */
 	boxActive(boxId: string): Promise<boolean>;
+	/** A user's device (a local chat's computer) is the user's and not revoked (local_device). */
+	deviceActive(userId: string, deviceId: string): Promise<boolean>;
+	/** The device's heartbeat; false when it was revoked. */
+	registerDevice(
+		userId: string,
+		deviceId: string,
+		input: z.infer<typeof deviceRegisterRequest>,
+	): Promise<boolean>;
+	/** Claims the oldest queued turn routed to this user's device, or null. */
+	claimDevice(userId: string, deviceId: string): Promise<ApiTurn | null>;
+	/**
+	 * A computer's own send, already started on the computer (local-first
+	 * phase 2): stores the message and creates the turn with the computer's
+	 * id under its lease, or says why not. Absent: the path answers 404.
+	 */
+	startDeviceSend?(
+		userId: string,
+		deviceId: string,
+		request: z.infer<typeof deviceStartRequest>,
+	): Promise<DeviceStartOutcome>;
 	/** Registers/heartbeats the box; false when it has been revoked. */
 	register(
 		boxId: string,
@@ -163,6 +193,10 @@ export type TurnBoxEdgeDeps = {
 	readonly publicKey: string;
 	readonly privateKey: string;
 	readonly boxUsers: ReadonlySet<string>;
+	/** Users whose local chats may run on their computers (YTIMESY_LOCAL_DEVICES); none when absent. */
+	readonly deviceUsers?: ReadonlySet<string>;
+	/** Whether a user is on the local-first rollout (YTIMESY_LOCAL_FIRST); the environment's list when absent. */
+	readonly localFirst?: (userId: string) => boolean;
 	readonly ops: TurnBoxEdgeOps;
 	readonly replay: TurnBoxReplayGuard;
 	/** Hands a verified socket upgrade to the chat's Durable Object. */
@@ -209,9 +243,15 @@ export function turnBoxEdgeConfig(
 	flag: string | undefined = typeof env.YTIMESY_BOX_TURN_USERS === "string"
 		? env.YTIMESY_BOX_TURN_USERS
 		: process.env.YTIMESY_BOX_TURN_USERS,
+	deviceFlag: string | undefined = typeof env.YTIMESY_LOCAL_DEVICES === "string"
+		? env.YTIMESY_LOCAL_DEVICES
+		: process.env.YTIMESY_LOCAL_DEVICES,
 ) {
 	const boxUsersSet = boxTurnUsers(flag);
-	if (boxUsersSet.size === 0) return { status: 404 as const };
+	const deviceUsersSet = localDeviceUsers(deviceFlag);
+	// On when boxes or local devices are enabled for anyone.
+	if (boxUsersSet.size === 0 && deviceUsersSet.size === 0)
+		return { status: 404 as const };
 	const secrets = edgeSecrets.safeParse(env);
 	if (!secrets.success) return { status: 503 as const };
 	return {
@@ -219,7 +259,14 @@ export function turnBoxEdgeConfig(
 		publicKey: secrets.data.TURN_BOX_EDGE_PUBLIC_KEY,
 		privateKey: secrets.data.TURN_BOX_EDGE_PRIVATE_KEY,
 		boxUsers: boxUsersSet,
+		deviceUsers: deviceUsersSet,
 	};
+}
+
+/** The device a grant's runner id names (`device.<id>`), or null for a box. */
+export function grantDeviceId(boxId: string) {
+	const id = boxId.startsWith("device.") ? boxId.slice(7) : "";
+	return /^[0-9a-f-]{36}$/i.test(id) ? id : null;
 }
 
 export function isTurnBoxEdgePath(path: string) {
@@ -239,7 +286,9 @@ const refuse = (
 		| "unavailable"
 		| "not-served",
 	status: number,
-) => json({ error }, status);
+	/** Which check refused (an op name, never a value). */
+	check?: string,
+) => json(check ? { error, check } : { error }, status);
 
 /** Largest clock difference accepted on a claim (replay window). */
 const CLAIM_SKEW_MS = 60_000;
@@ -259,6 +308,147 @@ export async function routeTurnBoxEdge(
 	const log = deps.log ?? ((m, d) => console.warn(m, d));
 	const path = new URL(request.url).pathname;
 	const drop = () => request.body?.cancel().catch(() => undefined);
+	const deviceUsers = deps.deviceUsers ?? new Set<string>();
+	/** A grant's runner still counts: its box registered, or its device the user's and unrevoked. */
+	const runnerActive = (grant: TurnBoxGrant) => {
+		const deviceId = grantDeviceId(grant.boxId);
+		return deviceId
+			? deps.ops.deviceActive(grant.userId, deviceId)
+			: deps.ops.boxActive(grant.boxId);
+	};
+
+	// A user's own computer (docs/local-execution.md): its device identity
+	// claims only that user's turns queued for that device.
+	if (
+		path === TURN_BOX_PATHS.deviceClaim ||
+		path === TURN_BOX_PATHS.deviceRegister ||
+		path === TURN_BOX_PATHS.deviceStart ||
+		path === TURN_BOX_PATHS.deviceLocalFirst
+	) {
+		if (request.method !== "POST") return new Response(null, { status: 405 });
+		const device = await verifyDeviceIdentity(
+			deps.publicKey,
+			presentedTurnBoxToken(request.headers),
+			now(),
+		);
+		deps.countRequest?.(device?.userId ?? null);
+		if (!device) {
+			await drop();
+			return refuse("unauthorized", 401);
+		}
+		const body = await readJson(request);
+		if (body === undefined) return refuse("too-large", 413);
+		if (path === TURN_BOX_PATHS.deviceLocalFirst) {
+			// A revoked device learns nothing; a user without local devices is simply off.
+			if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+				return refuse("forbidden", 403);
+			const on =
+				(deviceUsers.has("*") || deviceUsers.has(device.userId)) &&
+				(deps.localFirst ?? ((id) => localFirstEnabledFor(id)))(device.userId);
+			return json({ localFirst: on });
+		}
+		if (!(deviceUsers.has("*") || deviceUsers.has(device.userId)))
+			return refuse("forbidden", 403);
+		try {
+			if (path === TURN_BOX_PATHS.deviceRegister) {
+				const input = deviceRegisterRequest.safeParse(body ?? {});
+				if (!input.success) return refuse("bad-request", 400);
+				return (await deps.ops.registerDevice(
+					device.userId,
+					device.deviceId,
+					input.data,
+				))
+					? json({ ok: true })
+					: refuse("forbidden", 403);
+			}
+			if (path === TURN_BOX_PATHS.deviceStart) {
+				// The turn id is the idempotency key (a repeat finds its turn), so a
+				// replayed request needs no nonce; the device checks are a claim's.
+				const input = deviceStartRequest.safeParse(body ?? {});
+				if (!input.success) return refuse("bad-request", 400);
+				if (!deps.ops.startDeviceSend) return refuse("not-served", 404);
+				if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+					return refuse("forbidden", 403);
+				const outcome = await deps.ops.startDeviceSend(
+					device.userId,
+					device.deviceId,
+					input.data,
+				);
+				if (!outcome.ok)
+					return json({
+						ok: false,
+						code: outcome.code,
+						message: outcome.message,
+					});
+				const turn = outcome.turn;
+				const leaseId = turn.lease_id as string;
+				const grant = await issueTurnBoxGrant(
+					deps.privateKey,
+					{
+						userId: turn.user_id,
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						leaseId,
+						boxId: deviceRunnerId(device.deviceId),
+					},
+					now(),
+				);
+				const verified = await verifyTurnBoxGrant(deps.publicKey, grant, now());
+				return json({
+					ok: true,
+					turn: identityOf(turn, leaseId),
+					grant,
+					grantExpiresAt: verified?.expiresAt ?? now(),
+					messageCount: outcome.messageCount,
+					...(outcome.contentHome ? { contentHome: outcome.contentHome } : {}),
+				});
+			}
+			// Single use, like a box's claim.
+			const nonce = request.headers.get("x-ytimesy-nonce") ?? "";
+			const stamp = Number(request.headers.get("x-ytimesy-ts"));
+			if (
+				!/^[a-f0-9]{16,64}$/.test(nonce) ||
+				!Number.isFinite(stamp) ||
+				Math.abs(now() - stamp) > CLAIM_SKEW_MS ||
+				!deps.replay.consume(
+					`device-claim:${device.deviceId}:${nonce}`,
+					now() + 2 * CLAIM_SKEW_MS,
+					now(),
+				)
+			)
+				return refuse("unauthorized", 401);
+			if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+				return refuse("forbidden", 403);
+			const turn = await deps.ops.claimDevice(device.userId, device.deviceId);
+			if (!turn) return new Response(null, { status: 204 });
+			const leaseId = turn.lease_id as string;
+			const grant = await issueTurnBoxGrant(
+				deps.privateKey,
+				{
+					userId: turn.user_id,
+					sessionId: turn.session_id,
+					turnId: turn.id,
+					leaseId,
+					boxId: deviceRunnerId(device.deviceId),
+				},
+				now(),
+			);
+			const verified = await verifyTurnBoxGrant(deps.publicKey, grant, now());
+			return json({
+				turn: identityOf(turn, leaseId),
+				grant,
+				grantExpiresAt: verified?.expiresAt ?? now(),
+			});
+		} catch (error) {
+			// Why, never a value: the error's name and message, cut short.
+			log("Device edge request failed.", {
+				path,
+				name: error instanceof Error ? error.name : typeof error,
+				message: error instanceof Error ? error.message.slice(0, 300) : "",
+			});
+			return refuse("unavailable", 503);
+		}
+	}
 
 	// An EC2 box's first call: proof of its instance role (STS), answered with an
 	// identity for that instance. A revoked instance id is refused.
@@ -508,7 +698,9 @@ export async function routeTurnBoxEdge(
 			// no separate reserve request.
 			reserve: async (verified, bytes) =>
 				(await deps.ops.reserve(verified, Math.ceil(bytes / 3) + 24_000)).ok,
+			// A device's turn reaches its model with the user's own login, never here.
 			authorize: async (verified) =>
+				!grantDeviceId(verified.boxId) &&
 				(await deps.ops.boxActive(verified.boxId))
 					? deps.ops.authorizeModel(verified)
 					: (log("Turn box model authorization refused.", {
@@ -528,7 +720,8 @@ export async function routeTurnBoxEdge(
 	}
 
 	if (isTurnBoxVmPath(path)) {
-		if (!deps.vm) {
+		// A device works in its own folder: it has no cloud machine.
+		if (!deps.vm || grantDeviceId(grant.boxId)) {
 			await drop();
 			return new Response(null, { status: 404 });
 		}
@@ -584,12 +777,28 @@ export async function routeTurnBoxEdge(
 		// round trip less on every port call; answered after it, as before).
 		const checksBox =
 			path === TURN_BOX_PATHS.renew || path === TURN_BOX_PATHS.port;
-		const boxActive = checksBox ? deps.ops.boxActive(grant.boxId) : undefined;
+		const boxActive = checksBox ? runnerActive(grant) : undefined;
 		boxActive?.catch(() => {});
+		// A device's progress, checkpoint and finalize also stop once it is
+		// revoked: asked once per few seconds, not for every message.
+		const deviceId = grantDeviceId(grant.boxId);
+		const checksDevice =
+			deviceId !== null &&
+			(path === TURN_BOX_PATHS.checkpoint ||
+				path === TURN_BOX_PATHS.progress ||
+				path === TURN_BOX_PATHS.finalize);
+		const deviceOk =
+			checksDevice && deviceId
+				? deviceCheckFor(deps.ops)(`${grant.userId}:${deviceId}`, now(), () =>
+						deps.ops.deviceActive(grant.userId, deviceId),
+					)
+				: undefined;
+		deviceOk?.catch(() => {});
 		const turn = await (light
 			? deps.ops.loadOwnedIdentity?.(grant)
 			: deps.ops.loadOwned(grant));
 		if (!turn) return refuse("lease-lost", 409);
+		if (deviceOk && !(await deviceOk)) return refuse("forbidden", 403);
 
 		if (path === TURN_BOX_PATHS.renew) {
 			if (!(await boxActive)) return refuse("forbidden", 403);
@@ -638,7 +847,7 @@ export async function routeTurnBoxEdge(
 			return json({ cancelRequested: stopped });
 		}
 		if (path === TURN_BOX_PATHS.port) {
-			// A revoked box reaches nothing, whatever lease it still holds.
+			// A revoked box or device reaches nothing, whatever lease it still holds.
 			if (!(await boxActive)) return refuse("forbidden", 403);
 			const call = portRequest.safeParse(body);
 			if (!call.success || !Object.hasOwn(boxPortArgs, call.data.op))
@@ -665,7 +874,7 @@ export async function routeTurnBoxEdge(
 							.join(" | ")
 							.slice(0, 400),
 					});
-					return refuse("forbidden", 403);
+					return refuse("forbidden", 403, error.op.slice(0, 120));
 				}
 				if (error instanceof Error && /lease was lost/i.test(error.message))
 					return json({ ok: false, reason: "lease-lost" }, 409);
@@ -745,9 +954,13 @@ export async function routeTurnBoxEdge(
 			data.from === turn.items_from &&
 			data.items[0]?.id === data.from;
 		try {
+			// A chat whose content stays on its computer (local-first phase 3): its
+			// writes are state only; a body that carries items is read for its shape
+			// and never stored (the ops write the lease and the state).
+			const contentFree = turn.content_home === "device";
 			if (path === TURN_BOX_PATHS.checkpoint) {
 				const input = checkpointRequest.safeParse(body);
-				if (!input.success || !ownItems(input.data))
+				if (!input.success || (!contentFree && !ownItems(input.data)))
 					return refuse("bad-request", 400);
 				await deps.ops.checkpoint(turn, input.data);
 				// A checkpoint is proof of life: it renews the lease too (one more
@@ -758,13 +971,13 @@ export async function routeTurnBoxEdge(
 			}
 			if (path === TURN_BOX_PATHS.progress) {
 				const input = progressRequest.safeParse(body);
-				if (!input.success || !ownItems(input.data))
+				if (!input.success || (!contentFree && !ownItems(input.data)))
 					return refuse("bad-request", 400);
 				await deps.ops.progress(turn, input.data.items);
 				return json({ ok: true });
 			}
 			const input = finalizeRequest.safeParse(body);
-			if (!input.success || !ownItems(input.data))
+			if (!input.success || (!contentFree && !ownItems(input.data)))
 				return refuse("bad-request", 400);
 			const state = await deps.ops.finalize(turn, input.data);
 			if (state !== null) await releaseTurnBoxVmIdentity(deps.vm, turn);

@@ -68,7 +68,12 @@ export function followListChanges(
 	});
 }
 
-/** Whether a hub change means the open chat's view may have missed something unheard. */
-export function openChatReadOn(change: HubChange) {
-	return change.kind === "resync";
+/**
+ * Whether a hub change means the open chat's view may have missed something
+ * unheard: a resync, or (a chat on a computer) the computer's notice that the
+ * chat changed there (hubTopic.local: a chat id, no content).
+ */
+export function openChatReadOn(change: HubChange, openChatId?: string | null) {
+	if (change.kind === "resync") return true;
+	return Boolean(openChatId && change.topics.has(hubTopic.local(openChatId)));
 }

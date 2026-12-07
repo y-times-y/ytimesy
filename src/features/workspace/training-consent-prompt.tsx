@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import "./training-consent-prompt.css";
 import { X } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
+import {
+	useInDesktopApp,
+	useUsageChoicePending,
+} from "../analytics/usage-choice";
 import { useTrainingChoiceDefault } from "../app/privacy-region";
 import { authClient } from "../auth/client";
 import { useLegalPromptPending } from "../auth/legal-acceptance-prompt";
@@ -117,7 +122,25 @@ export function TrainingConsentPrompt() {
 			queryClient.setQueryData(PROMPT_KEY(userId), { due: false }),
 	});
 	const save = useTrainingChoiceSave(userId);
-	if (!userId || legalPending || prompt.data?.due !== true) return null;
+	// The desktop app has its own single card (desktop-privacy-prompts.tsx):
+	// usage and crash reports on this computer, then the cloud choice.
+	const desktop = useInDesktopApp();
+	const telemetryPending = useUsageChoicePending();
+	const trainingDue = prompt.data?.due === true;
+	if (!userId || legalPending || prompt.isPending) return null;
+	if (desktop) {
+		if (!trainingDue && !telemetryPending) return null;
+		return (
+			<Suspense fallback={null}>
+				<DesktopPrivacyPrompt
+					userId={userId}
+					telemetry={telemetryPending}
+					cloud={trainingDue}
+				/>
+			</Suspense>
+		);
+	}
+	if (!trainingDue) return null;
 	return (
 		<TrainingConsentCard
 			pending={save.isPending}
@@ -127,6 +150,12 @@ export function TrainingConsentPrompt() {
 		/>
 	);
 }
+
+const DesktopPrivacyPrompt = lazy(() =>
+	import("./desktop-privacy-prompts").then((module) => ({
+		default: module.DesktopPrivacyPrompt,
+	})),
+);
 
 export function TrainingConsentCard(props: {
 	readonly pending?: boolean;
@@ -139,7 +168,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="fixed inset-x-4 top-14 z-[250] mx-auto flex max-w-md flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="training-card fixed right-4 bottom-4 z-[250] flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">
