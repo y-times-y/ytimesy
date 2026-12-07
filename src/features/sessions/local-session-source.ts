@@ -461,7 +461,9 @@ export function createLocalSessionSource(options: {
 		/** The store holds the chat under a folder and the server has no record of it (no project). */
 		async isLocalOnly(chatId: string) {
 			const held = (await chats()).get(chatId);
-			return Boolean(held?.folder && !held.projectId);
+			// A chat a local-only turn ran has nothing on the server to send through, even when the page
+			// once saw an empty row of it listed under a project.
+			return Boolean(held?.localOnly || (held?.folder && !held.projectId));
 		},
 		/**
 		 * Archives a chat only this computer holds, or brings it back (the app

@@ -277,10 +277,11 @@ describe("a local-only chat's turn with the server unreachable", () => {
 		]);
 		expect(s.store.chatInfo(CHAT)?.meta).toMatchObject({
 			localOnly: true,
-			projectId: "p1",
+			placedProject: "p1",
 			folder: repo,
 			turnCount: 1,
 		});
+		expect(s.store.chatInfo(CHAT)?.meta?.projectId).toBeUndefined();
 		expect(s.store.chatInfo(CHAT)?.itemCount).toBeGreaterThan(2);
 		// The agent's command ran in the chat's worktree.
 		expect(

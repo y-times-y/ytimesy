@@ -197,7 +197,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		}
 		return {
 			folder: held?.folder ?? meta?.meta?.folder ?? null,
-			projectId: held?.projectId ?? meta?.meta?.projectId ?? null,
+			projectId: held?.projectId ?? meta?.meta?.placedProject ?? null,
 			title: meta?.title ?? null,
 		};
 	};
@@ -269,7 +269,10 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 									...(placements.get(chatId)
 										? {
 												folder: placements.get(chatId)?.folder as string,
-												projectId: placements.get(chatId)?.projectId as string,
+												// Not `projectId`: that is "the server lists this chat under it", and the
+												// server lists no local-only chat (the sidebar then keeps it under its folder).
+												placedProject: placements.get(chatId)
+													?.projectId as string,
 											}
 										: {}),
 								}

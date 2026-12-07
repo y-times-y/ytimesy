@@ -1,0 +1,428 @@
+// Local-only chats (docs/design/local-only-chats.md, phase 2), in the real desktop app (hidden
+// window, throwaway profile, ports and database; never your real data):
+//
+//   ADEMARK_APP=<electron> ADEMARK_APP_DIR=packages/desktop \
+//   node --import tsx scripts/ademark/local-only-proof.ts --out <dir> [--port 19490] [--mode on|off]
+//
+// Needs stack.ts running in the same --out (it serves the page and pairs the app). The computer's
+// edge address is then pointed at a RECORDING server that refuses everything (503), the page is put
+// offline, and a scripted model server of our own answers. With --mode on (YTIMESY_LOCAL_ONLY=*):
+//   1. a new chat on this computer: the first message is answered, and the chat is in the store and
+//      the list (folder, no project);
+//   2. a follow-up (a second turn) is answered;
+//   3. a slow turn is stopped from the page's own bridge (Stop): it ends stopped, a message waiting
+//      behind it is dropped, nothing starts by itself;
+//   4. a turn is killed with SIGKILL mid-run; the relaunched app shows the notice
+//      "Interrupted when ytimesy closed. Send a message to continue." and the chat continues;
+//   5. the recording server saw NO per-turn endpoint (start, renew, checkpoint, progress,
+//      finalize, history, port, reserve, cancel, socket, model) and no registration after the
+//      relaunch: only the presence ones (register, claim, local-first, the hub).
+// With --mode off the same first message goes the old way (the server is unreachable, so it is
+// refused): the flag changes nothing for a user without it. Page screenshots only (CDP).
+import { createServer } from "node:http";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { execFileSync } from "node:child_process";
+import { TURN_BOX_PATHS } from "../../src/domain/turn-box-protocol";
+import { Cdp, type Launched, launch, pageTarget } from "./lib";
+import { startScriptedModel } from "./scripted-model";
+
+const { values } = parseArgs({
+	options: {
+		out: { type: "string" },
+		mode: { type: "string", default: "on" },
+		port: { type: "string", default: "19490" },
+	},
+});
+if (!values.out) throw new Error("--out <dir> is required");
+const out = resolve(values.out);
+const on = values.mode !== "off";
+const port = Number(values.port);
+const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
+	origin: string;
+	cookie: string;
+};
+const work = join(out, `local-only-${values.mode}`);
+const home = join(work, "home");
+const repo = join(work, "code", "proof-app");
+const profile = join(work, "profile");
+const shots = join(work, "shots");
+const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"], textarea[placeholder^="Message"], textarea')`;
+const results: Record<string, unknown> = { mode: values.mode };
+
+const gitEnv = {
+	...process.env,
+	HOME: home,
+	GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+	GIT_AUTHOR_NAME: "Proof",
+	GIT_AUTHOR_EMAIL: "proof@example.com",
+	GIT_COMMITTER_NAME: "Proof",
+	GIT_COMMITTER_EMAIL: "proof@example.com",
+};
+const git = (cwd: string, ...args: string[]) =>
+	execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8" }).trim();
+rmSync(work, { recursive: true, force: true });
+for (const dir of [repo, home, shots]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(home, ".gitconfig"), "");
+git(repo, "init", "--quiet", "-b", "main");
+writeFileSync(join(repo, "README.md"), "# proof app\n");
+git(repo, "add", ".");
+git(repo, "commit", "--quiet", "-m", "first");
+
+// ---- the recording server that refuses everything the runner asks of "the server"
+const seen = new Map<string, number>();
+/** What each presence heartbeat told "the server" (text), to check no folder name or path is in it. */
+const registerBodies: string[] = [];
+const recorder = createServer((request, response) => {
+	const path = new URL(request.url ?? "/", "http://x").pathname;
+	const key = `${request.method} ${path}`;
+	seen.set(key, (seen.get(key) ?? 0) + 1);
+	const chunks: Buffer[] = [];
+	request.on("data", (chunk) => chunks.push(chunk as Buffer));
+	request.on("end", () => {
+		if (path === TURN_BOX_PATHS.deviceRegister)
+			registerBodies.push(Buffer.concat(chunks).toString());
+		response.writeHead(503, { "content-type": "application/json" });
+		response.end("{}");
+	});
+});
+recorder.on("upgrade", (request, socket) => {
+	const path = new URL(request.url ?? "/", "http://x").pathname;
+	const key = `UPGRADE ${path}`;
+	seen.set(key, (seen.get(key) ?? 0) + 1);
+	socket.destroy();
+});
+await new Promise<void>((done) => recorder.listen(0, "127.0.0.1", done));
+const recorderUrl = `http://127.0.0.1:${(recorder.address() as { port: number }).port}`;
+
+// ---- our own scripted model: echoes, or holds a long command on a keyword
+let slowCalls = 0;
+let killCalls = 0;
+const model = await startScriptedModel({
+	// A slow command once per keyword (a later request in a chat that holds the stand-in
+	// result of an earlier stopped command answers in text).
+	decide: ({ text }) => {
+		const slow = /SLOW/.test(text) && slowCalls++ === 0;
+		const kill = /KILLME/.test(text) && killCalls++ === 0;
+		return slow || kill
+			? { tool: { name: "bash", input: { command: "sleep 120" } }, delayMs: 0 }
+			: undefined;
+	},
+});
+
+async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
+	const end = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			if (await c.eval<boolean>(`Boolean(${expression})`, false)) return true;
+		} catch {
+			// navigating
+		}
+		if (Date.now() > end) return false;
+		await delay(60);
+	}
+}
+async function press(
+	c: Cdp,
+	o: { key: string; code: string; vk: number; modifiers?: number },
+) {
+	for (const type of ["rawKeyDown", "keyUp"])
+		await c.send("Input.dispatchKeyEvent", {
+			type,
+			key: o.key,
+			code: o.code,
+			windowsVirtualKeyCode: o.vk,
+			modifiers: o.modifiers ?? 0,
+		});
+}
+async function chooseLocal(c: Cdp) {
+	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
+	await c.eval(
+		`document.querySelector('[data-kind=where-it-runs] button').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
+	);
+	await c.eval(
+		`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`,
+		false,
+	);
+	await waitFor(c, `document.querySelector('#session-harness-select')`);
+	await c.eval(
+		`document.querySelector('#session-harness-select').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`document.querySelector('[data-local-source] [data-model-option]')`,
+	);
+	await c.eval(
+		`document.querySelector('[data-local-source] [data-model-option]').click()`,
+		false,
+	);
+	await waitFor(c, `document.querySelector('[data-kind=local-folder]')`);
+	await press(c, { key: "Escape", code: "Escape", vk: 27 });
+}
+async function sendText(c: Cdp, message: string) {
+	const shown = `document.body.innerText.includes(${JSON.stringify(message)})`;
+	for (let attempt = 0; attempt < 6; attempt++) {
+		await waitFor(c, COMPOSER, 15_000);
+		await c.eval(`${COMPOSER}.focus()`, false);
+		if ((await c.eval<string>(`${COMPOSER}.value`, false)) !== message) {
+			await c.eval(`${COMPOSER}.select()`, false);
+			await c.send("Input.insertText", { text: message });
+			await delay(300);
+			if ((await c.eval<string>(`${COMPOSER}.value`, false)) !== message)
+				continue;
+		}
+		await c.eval(`${COMPOSER}?.focus()`, false);
+		await press(c, { key: "Enter", code: "Enter", vk: 13 });
+		if (await waitFor(c, shown, 3000)) return true;
+	}
+	return false;
+}
+async function shot(c: Cdp, name: string) {
+	const { data } = await c.send<{ data: string }>("Page.captureScreenshot", {
+		format: "png",
+	});
+	writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+}
+async function attach() {
+	const target = await pageTarget(port, 90_000, (u) =>
+		u.startsWith(stack.origin),
+	);
+	const c = await Cdp.connect(target.webSocketDebuggerUrl);
+	await c.send("Network.enable");
+	return c;
+}
+const launched: Launched[] = [];
+const start = () => {
+	const app = launch({
+		profile,
+		origin: stack.origin,
+		port,
+		home,
+		modelUrl: model.url,
+		extraEnv: {
+			YTIMESY_LOCAL_FIRST: "*",
+			...(on ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
+			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
+			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			YTIMESY_DEV_HIDE_WINDOW: "1",
+		},
+	});
+	launched.push(app);
+	return app;
+};
+const bridgeEntry = (c: Cdp, chatId: string) =>
+	c.eval(
+		`window.ytimesyDesktop.chats.list().then(l => { const e = (l.chats||[]).find(x => x.id === ${JSON.stringify(chatId)}); return e ? { state: e.state, folder: e.folder, projectId: e.projectId ?? null, complete: e.complete } : null; })`,
+	);
+const offline = (c: Cdp) =>
+	c.send("Network.emulateNetworkConditions", {
+		offline: true,
+		latency: 0,
+		downloadThroughput: -1,
+		uploadThroughput: -1,
+	});
+/** The chat as the app's store reads it: its newest items, as kind and a short text. */
+const itemsOf = (c: Cdp, chatId: string) =>
+	c.eval(
+		`window.ytimesyDesktop.chats.page({chatId: ${JSON.stringify(chatId)}}).then(p => p.local ? { turnStatus: p.turnStatus, items: p.items.slice(-6).map(i => i.kind + ': ' + String(i.message ?? i.text ?? i.notice ?? '').slice(0, 80)) } : p)`,
+	);
+const pageText = (c: Cdp) =>
+	c.eval<string>(`document.body.innerText.slice(0, 4000)`, false);
+
+try {
+	// ---- profile: pair with the stack, key, folder --------------------------------
+	{
+		const app = start();
+		const c = await attach();
+		await c.send("Network.setCookie", {
+			name: "better-auth.session_token",
+			value: stack.cookie,
+			url: stack.origin,
+			httpOnly: true,
+			expires: Math.floor(Date.now() / 1000) + 86400,
+		});
+		await c.send("Page.navigate", { url: stack.origin });
+		await waitFor(c, `document.body.innerText.includes('Continue')`, 60_000);
+		await c
+			.eval(
+				`(() => { const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Continue'); if (b) b.click(); })()`,
+				false,
+			)
+			.catch(() => undefined);
+		for (let i = 0; ; i++) {
+			const st = await c
+				.eval<{ paired: boolean }>(`window.ytimesyDesktop.local.status()`)
+				.catch(() => ({ paired: false }));
+			if (st.paired) break;
+			if (i > 120) throw new Error("the app never paired itself");
+			await delay(500);
+		}
+		await c.eval(
+			`window.ytimesyDesktop.local.setModelKey('anthropic','sk-ant-proof-key')`,
+		);
+		await delay(1500);
+		await app.quit();
+		// From now on the computer's edge is the recording server: nothing answers it.
+		const file = join(profile, "local-chats.json");
+		const saved = JSON.parse(readFileSync(file, "utf8"));
+		saved.folders = [repo];
+		const repoint = (value: unknown): void => {
+			if (!value || typeof value !== "object") return;
+			for (const [key, inner] of Object.entries(value)) {
+				if (key === "edgeUrl" && typeof inner === "string")
+					(value as Record<string, unknown>)[key] = recorderUrl;
+				else repoint(inner);
+			}
+		};
+		repoint(saved);
+		writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+	}
+	seen.clear();
+
+	// ---- 1. a new chat, with the server unreachable ---------------------------------
+	let app = start();
+	let c = await attach();
+	await waitFor(c, COMPOSER, 60_000);
+	await delay(2500);
+	for (let i = 0; i < 120; i++) {
+		const open = await c
+			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
+			.catch(() => false);
+		if (open) break;
+		await delay(500);
+	}
+	const pageCalls: string[] = [];
+	c.on("Network.requestWillBeSent", (p) => {
+		const u = String(p.request?.url ?? "");
+		if (u.startsWith(stack.origin) && !u.includes("/assets/"))
+			pageCalls.push(`${p.request?.method} ${new URL(u).pathname.slice(0, 80)}`);
+	});
+	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+	await chooseLocal(c);
+	const FIRST = "LOCALONLY first message";
+	results.firstSent = await sendText(c, FIRST);
+	await waitFor(c, `location.pathname.includes('/thread/')`, 20_000);
+	const url = await c.eval<string>("location.href", false);
+	const chatId = url.split("/thread/")[1]?.split(/[?#]/)[0] ?? "";
+	results.chatId = chatId;
+	// The scripted model echoes the last user text of its request (the first request's is the repository note).
+	results.firstAnswered = await waitFor(
+		c,
+		`document.body.innerText.includes('Echo:')`,
+		40_000,
+	);
+	await delay(1500);
+	results.entryAfterFirst = await bridgeEntry(c, chatId);
+	await shot(c, "1-first-turn");
+	// From here the page cannot reach the server either (the runner never could).
+	await offline(c);
+
+	// ---- 2. a second turn -------------------------------------------------------------
+	const SECOND = "LOCALONLY second message";
+	results.secondSent = await sendText(c, SECOND);
+	results.secondAnswered = await waitFor(
+		c,
+		`document.body.innerText.includes('Echo: ${SECOND}')`,
+		40_000,
+	);
+	await shot(c, "2-second-turn");
+
+	// ---- 3. Stop: a slow turn, a message behind it, then the Stop ---------------------
+	const SLOW = "LOCALONLY SLOW command";
+	results.slowSent = await sendText(c, SLOW);
+	await delay(4000);
+	const BEHIND = "LOCALONLY waiting message";
+	await sendText(c, BEHIND).catch(() => false);
+	await delay(1500);
+	results.queuedBeforeStop = await c.eval(
+		`window.ytimesyDesktop.chats.queued({chatId: ${JSON.stringify(chatId)}}).then(q => q.length)`,
+	);
+	results.stopAnswer = await c.eval(
+		`window.ytimesyDesktop.chats.stop ? window.ytimesyDesktop.chats.stop({chatId: ${JSON.stringify(chatId)}}) : 'no stop bridge'`,
+	);
+	await delay(6000);
+	results.entryAfterStop = await bridgeEntry(c, chatId);
+	results.queuedAfterStop = await c.eval(
+		`window.ytimesyDesktop.chats.queued({chatId: ${JSON.stringify(chatId)}}).then(q => q.length)`,
+	);
+	results.itemsAfterStop = await itemsOf(c, chatId);
+	results.modelCallsAfterStop = model.requests.length;
+	await delay(8000);
+	// Nothing started by itself behind the Stop.
+	results.modelCallsLater = model.requests.length;
+	await shot(c, "3-stopped");
+
+	// ---- 4. a turn killed mid-run, the app relaunched ----------------------------------
+	results.killSent = await sendText(c, "LOCALONLY KILLME now");
+	await delay(4000);
+	app.kill();
+	c.close();
+	await delay(3000);
+	// What the first run asked, kept; the relaunch is counted on its own.
+	const firstRun = new Map(seen);
+	seen.clear();
+	app = start();
+	c = await attach();
+	await waitFor(c, `window.ytimesyDesktop?.chats`, 60_000);
+	await delay(8000);
+	await c.send("Page.navigate", { url: `${stack.origin}/thread/${chatId}` });
+	await waitFor(c, `document.body.innerText.length > 50`, 60_000);
+	await delay(5000);
+	results.afterKillEntry = await bridgeEntry(c, chatId);
+	results.itemsAfterKill = await itemsOf(c, chatId);
+	results.interruptedNotice = /Interrupted when ytimesy closed/i.test(
+		JSON.stringify(results.itemsAfterKill) + (await pageText(c)),
+	);
+	results.relaunchRecorder = Object.fromEntries(seen);
+	await shot(c, "4-after-kill");
+	const AFTER = "LOCALONLY after the crash";
+	results.afterKillSent = await sendText(c, AFTER);
+	results.afterKillAnswered = await waitFor(
+		c,
+		`document.body.innerText.includes('Echo: ${AFTER}')`,
+		40_000,
+	);
+	await shot(c, "5-continued");
+
+	// ---- 5. what the server was asked ---------------------------------------------------
+	const presence = new Set([
+		TURN_BOX_PATHS.deviceRegister,
+		TURN_BOX_PATHS.deviceClaim,
+		TURN_BOX_PATHS.deviceLocalFirst,
+		"/box/v1/device/hub",
+	]);
+	const all: Record<string, number> = {};
+	for (const log of [firstRun, seen])
+		for (const [key, count] of log) all[key] = (all[key] ?? 0) + count;
+	results.recorderAll = all;
+	results.recorderTurnEndpoints = Object.keys(all).filter((key) => {
+		const path = key.split(" ").slice(1).join(" ");
+		return (
+			path.startsWith("/box/v1/") &&
+			!presence.has(path) &&
+			!path.startsWith("/box/v1/link")
+		);
+	});
+	results.pageServerCalls = pageCalls;
+	// Nothing about the folder reached "the server" in any heartbeat.
+	results.heartbeats = registerBodies.length;
+	results.folderInHeartbeat = registerBodies.some(
+		(body) => body.includes(repo) || body.includes("proof-app"),
+	);
+	console.log(JSON.stringify(results, null, 1));
+	writeFileSync(join(work, "report.json"), JSON.stringify(results, null, 1));
+	await app.quit();
+} finally {
+	for (const app of launched) app.kill();
+	await model.stop().catch(() => undefined);
+	recorder.close();
+}
+process.exit(0);

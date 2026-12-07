@@ -236,6 +236,8 @@ export type ChatMeta = {
 	 * holds no record of it, so its sends never go the server's way.
 	 */
 	readonly localOnly?: boolean;
+	/** The project the person started a local-only chat in (kept for later; the server lists no such chat, so `projectId` stays unset). */
+	readonly placedProject?: string;
 	/** The local-only turns this chat has run (the computer's own count: nothing is metered on the server). */
 	readonly turnCount?: number;
 	/** The model an imported session last used, as its source names it (shown on the row; never a route). */

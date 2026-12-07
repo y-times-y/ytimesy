@@ -79,9 +79,11 @@ it("a standalone turn is written to the store and marks the chat local-only with
 	expect(info?.meta).toMatchObject({
 		localOnly: true,
 		folder: "/work/app",
-		projectId: "p1",
+		placedProject: "p1",
 		turnCount: 1,
 	});
+	// The server lists no such chat: `projectId` stays unset, so the sidebar keeps it under its folder.
+	expect(info?.meta?.projectId).toBeUndefined();
 	expect(info?.itemCount).toBe(2);
 	expect(h.send?.store.localOnly?.(CHAT)).toBe(true);
 	// Later turns find the placement in the store, with no send naming it.
