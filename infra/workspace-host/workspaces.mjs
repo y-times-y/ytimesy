@@ -118,7 +118,10 @@ export function createWorkspaces({
 	};
 
 	const claimSlot = async (id) => {
-		if ((await freeNow(id)) < 1) throw new WorkspaceError(503, "host full");
+		if ((await freeNow(id)) < 1) {
+			backend.noteAdmissionRefusal?.();
+			throw new WorkspaceError(503, "host full");
+		}
 		touch(id);
 	};
 
