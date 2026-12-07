@@ -1194,6 +1194,9 @@ export function WorkspaceHome({
 	const restoredChats = useRef(new Set<string>());
 	/** The epoch whose open chat has shown a server view (a cached one then stays out). */
 	const serverViewEpoch = useRef(-1);
+	// A chat opened with no held view, until the server's read lands: it shows
+	// the chat layout (not the new-chat welcome) while it loads.
+	const [loadingChatId, setLoadingChatId] = useState<string | null>(null);
 	// The chat the server rendered open is held like a read one: nothing reads it again now.
 	useState(() => {
 		if (!openAtLoad || !initialChats) return;
@@ -1373,6 +1376,7 @@ export function WorkspaceHome({
 				return;
 			}
 			serverViewEpoch.current = epoch;
+			setLoadingChatId(null);
 			setSession((current) => {
 				// Confirmed by what the server's view held (not by what is shown).
 				const serverItems = next.items;
@@ -2099,11 +2103,13 @@ export function WorkspaceHome({
 	const listedTitle = sidebarChats.find(
 		(chat) => chat.id === activeSessionId,
 	)?.title;
-	const followUpLayout = sessionUsesFollowUpLayout({
-		items: session.items,
-		turnStatus: session.turnStatus,
-		listedTitle,
-	});
+	const followUpLayout =
+		(loadingChatId !== null && loadingChatId === activeSessionId) ||
+		sessionUsesFollowUpLayout({
+			items: session.items,
+			turnStatus: session.turnStatus,
+			listedTitle,
+		});
 	// Read from the server's list, so the first paint already shows it.
 	const noProjects = projects.data?.length === 0;
 
@@ -3587,6 +3593,7 @@ export function WorkspaceHome({
 		}
 		const listedTurn = listedChatTurnStatus(listed, id);
 		const listedModelId = listedChatModelId(listed, id);
+		setLoadingChatId(id);
 		setSession((current) => ({
 			...current,
 			agentSessionId: id,

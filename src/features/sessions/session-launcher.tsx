@@ -2251,6 +2251,15 @@ export function SessionLauncher({
 						{folderNote}
 					</div>
 				) : null}
+				{!side &&
+				!ySquaredKind &&
+				session.agentSessionId &&
+				!placement.data &&
+				placement.isLoading &&
+				desktopBridge()?.local ? (
+					// Holds the toggle's room while its place is read, so the chat does not jump when it lands.
+					<div className="chat-place chat-place-holding" aria-hidden="true" />
+				) : null}
 				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
 					<ChatPlace
 						sessionId={session.agentSessionId}

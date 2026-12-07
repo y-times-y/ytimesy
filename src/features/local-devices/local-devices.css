@@ -48,6 +48,9 @@
 	align-items: center;
 	gap: 0.375rem;
 }
+.chat-place-holding {
+	min-height: 28px;
+}
 .chat-place-toggle {
 	display: inline-flex;
 	padding: 2px;
