@@ -164,7 +164,7 @@ export async function saveFolderProject(
 	const id = randomUUID();
 	await database().query(
 		`insert into project(id,user_id,full_name,branch,name,kind,local_folder_id,repository_set_key,y_enabled)
-		 values($1,$2,$3,'',$3,'folder',$4,$5,false)`,
+		 values($1,$2,$3,'',$3,'folder',$4,$5,coalesce((select enabled from user_y_setting where user_id=$2),true))`,
 		[
 			id,
 			userId,

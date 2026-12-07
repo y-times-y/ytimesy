@@ -2,11 +2,15 @@ import "./open-folder.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { FolderOpen } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import {
 	ensureFolderProject,
+	FOLDER_PROJECTS_EVENT,
 	FOLDER_PROJECTS_KEY,
+	type FolderProjects,
+	openImportedFolderAsProject,
 	readFolderProjects,
 } from "#/domain/folder-project";
 import type { Project } from "#/domain/projects";
@@ -17,6 +21,7 @@ import { addFolderProjectFn } from "./folder-project.fn";
 function saveFolderProjects(map: Readonly<Record<string, string>>) {
 	try {
 		localStorage.setItem(FOLDER_PROJECTS_KEY, JSON.stringify(map));
+		window.dispatchEvent(new Event(FOLDER_PROJECTS_EVENT));
 	} catch {
 		// Without storage the folder is found again by its name.
 	}
@@ -48,6 +53,62 @@ export function useEnsureFolderProject() {
 		if (!workspace) await requestJson("/api/workspaces", { projectId });
 		await refreshAfterProjectAdded(queryClient);
 		return projectId;
+	};
+}
+
+/**
+ * The folder-to-project map this computer keeps, as state (empty on the first
+ * render, so the server's markup and the first client render agree; read right
+ * after, and again when a folder becomes a project).
+ */
+export function useFolderProjectMap(): FolderProjects {
+	const [map, setMap] = useState<FolderProjects>({});
+	useEffect(() => {
+		const read = () => setMap(readFolderProjects());
+		read();
+		window.addEventListener(FOLDER_PROJECTS_EVENT, read);
+		window.addEventListener("storage", read);
+		return () => {
+			window.removeEventListener(FOLDER_PROJECTS_EVENT, read);
+			window.removeEventListener("storage", read);
+		};
+	}, []);
+	return map;
+}
+
+/**
+ * "Open as project" on an imported folder: the app allows the folder by one of
+ * its imported chats, then the folder's project is made (the same step an
+ * imported chat's first message takes). Resolves to the project id, or null
+ * after saying why in a toast.
+ */
+export function useOpenImportedFolder() {
+	const ensure = useEnsureFolderProject();
+	const queryClient = useQueryClient();
+	return async (input: {
+		readonly folder: string;
+		readonly chatId: string;
+	}): Promise<string | null> => {
+		const local = desktopBridge()?.local;
+		const allowChatFolder = local?.allowChatFolder;
+		const result = await openImportedFolderAsProject({
+			...input,
+			allow: allowChatFolder
+				? async (chatId) => {
+						const allowed = await allowChatFolder.call(local, chatId);
+						return allowed.ok
+							? { ok: true }
+							: { ok: false, message: allowed.message };
+					}
+				: null,
+			ensure,
+		});
+		if (!result.ok) {
+			toast.error(result.message);
+			return null;
+		}
+		void queryClient.invalidateQueries({ queryKey: ["local-allowed-folders"] });
+		return result.projectId;
 	};
 }
 

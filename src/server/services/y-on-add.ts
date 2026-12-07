@@ -24,6 +24,8 @@ export async function createProjectYSquared(
 		await enableDefaultYProjects(userId);
 		const mode = await projectYMode(userId, projectId);
 		if (!mode?.enabled) return null;
+		// A folder project has only its computer's Y², made when the app lists it.
+		if (mode.folder) return null;
 		if (mode.ySquaredId) return mode.ySquaredId;
 		const route = await resolveLinkedChatRoute({
 			userId,

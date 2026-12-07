@@ -3,6 +3,7 @@ import {
 	ensureFolderProject,
 	folderForProject,
 	folderProjectName,
+	openImportedFolderAsProject,
 	parseFolderProjects,
 	projectForFolder,
 	withFolderProject,
@@ -37,6 +38,61 @@ it("reads damaged storage as empty", () => {
 	expect(parseFolderProjects("not json")).toEqual({});
 	expect(parseFolderProjects('{"/a":"p","/b":3}')).toEqual({ "/a": "p" });
 	expect(parseFolderProjects(null)).toEqual({});
+});
+
+it("opens an imported folder as a project: the app allows it first, then the project is made", async () => {
+	const order: string[] = [];
+	const result = await openImportedFolderAsProject({
+		folder: "/a/shop",
+		chatId: "c1",
+		allow: async (chatId) => {
+			order.push(`allow:${chatId}`);
+			return { ok: true };
+		},
+		ensure: async (folder) => {
+			order.push(`ensure:${folder}`);
+			return "p-new";
+		},
+	});
+	expect(result).toEqual({ ok: true, projectId: "p-new" });
+	expect(order).toEqual(["allow:c1", "ensure:/a/shop"]);
+});
+
+it("makes no project when the app refuses the folder, and says why in the app's words", async () => {
+	const ensure = vi.fn(async () => "p");
+	const refused = await openImportedFolderAsProject({
+		folder: "/",
+		chatId: "c1",
+		allow: async () => ({ ok: false, message: "That folder is too broad." }),
+		ensure,
+	});
+	expect(refused).toEqual({ ok: false, message: "That folder is too broad." });
+	expect(ensure).not.toHaveBeenCalled();
+});
+
+it("an older app that cannot allow a folder still opens the project", async () => {
+	const result = await openImportedFolderAsProject({
+		folder: "/a/shop",
+		chatId: "c1",
+		allow: null,
+		ensure: async () => "p9",
+	});
+	expect(result).toEqual({ ok: true, projectId: "p9" });
+});
+
+it("a project that cannot be made (the server refuses, or its migration is missing) is a short line, not a crash", async () => {
+	const result = await openImportedFolderAsProject({
+		folder: "/a/shop",
+		chatId: "c1",
+		allow: async () => ({ ok: true }),
+		ensure: async () => {
+			throw new Error('column "kind" of relation "project" does not exist');
+		},
+	});
+	expect(result).toEqual({
+		ok: false,
+		message: "Could not open this folder as a project.",
+	});
 });
 
 it("an imported chat's folder becomes its project: found by the saved map, else made once and saved", async () => {

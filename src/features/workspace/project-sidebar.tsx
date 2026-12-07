@@ -44,8 +44,10 @@ import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import {
+	folderOpenAsProject,
 	type ImportedThreadRow,
 	importedRowNote,
+	importedRowsUnderProjects,
 } from "#/domain/session-import-view";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
@@ -136,6 +138,10 @@ interface ProjectSidebarProps {
 	onOpenImported?: (chatId: string) => void;
 	/** Hides an imported thread nobody has continued (kept on this computer, unlisted). */
 	onHideImported?: (chatId: string) => void;
+	/** This computer's map of folder path to the project made for it. */
+	folderProjects?: Readonly<Record<string, string>>;
+	/** Makes a project of an imported folder (`chatId`: one of its imported threads). */
+	onOpenFolderAsProject?: (folder: string, chatId: string) => void;
 	projects: Project[];
 	projectsLoading: boolean;
 	selectedProjectId?: string;
@@ -210,6 +216,8 @@ export function ProjectSidebar({
 	importedEntries,
 	onOpenImported,
 	onHideImported,
+	folderProjects,
+	onOpenFolderAsProject,
 	projects,
 	projectsLoading,
 	selectedProjectId,
@@ -284,9 +292,15 @@ export function ProjectSidebar({
 	}
 	// Chats made from coding-agent sessions: ordinary threads in their
 	// folder's project, read on this computer.
-	const [importedRows, setImportedRows] = useState<
+	const [importedFeed, setImportedRows] = useState<
 		readonly ImportedThreadRow[]
 	>([]);
+	// A folder that became a project lists its imported threads under it.
+	const importedRows = useMemo(
+		() =>
+			importedRowsUnderProjects(importedFeed, folderProjects ?? {}, projects),
+		[importedFeed, folderProjects, projects],
+	);
 	const importedById = useMemo(
 		() => new Map(importedRows.map((row) => [row.chat.id, row.imported])),
 		[importedRows],
@@ -316,15 +330,14 @@ export function ProjectSidebar({
 		(project) => projectDisplayName(project) === filterName,
 	);
 	const filterNames = useMemo(
-		() =>
-			[
-				...new Set([
-					...projects.map((project) => projectDisplayName(project)),
-					...importedRows
-						.map((row) => projectDisplayName(row.project))
-						.sort((a, b) => a.localeCompare(b)),
-				]),
-			],
+		() => [
+			...new Set([
+				...projects.map((project) => projectDisplayName(project)),
+				...importedRows
+					.map((row) => projectDisplayName(row.project))
+					.sort((a, b) => a.localeCompare(b)),
+			]),
+		],
 		[projects, importedRows],
 	);
 	// Super agents (the Y² chats) are one row per project with Y on; every
@@ -915,6 +928,14 @@ export function ProjectSidebar({
 		return groups.map(({ project, shown, more }) => {
 			const open = expandedProjectIds.includes(project.id);
 			const listId = `sidebar-project-${project.id.replace(/[^\w-]/g, "_")}`;
+			// An imported folder with no project yet can be opened as one.
+			const openFolder = onOpenFolderAsProject
+				? folderOpenAsProject(project, folderProjects ?? {}, projects)
+				: null;
+			const firstImported = openFolder
+				? [...shown, ...more].find((row) => importedById.has(row.chat.id))?.chat
+						.id
+				: undefined;
 			return (
 				<div
 					key={project.id}
@@ -934,6 +955,18 @@ export function ProjectSidebar({
 						<span className="sidebar-status-count">
 							{shown.length + more.length}
 						</span>
+						{openFolder && firstImported ? (
+							<button
+								type="button"
+								className="sidebar-group-action"
+								title="Open this folder as a project"
+								onClick={() =>
+									onOpenFolderAsProject?.(openFolder, firstImported)
+								}
+							>
+								Open as project
+							</button>
+						) : null}
 					</h4>
 					<ul id={listId} className="sidebar-chats sidebar-threads">
 						{(open ? [...shown, ...more] : shown).map((row) =>

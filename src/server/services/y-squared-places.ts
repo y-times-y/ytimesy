@@ -65,9 +65,11 @@ export async function projectYSquaredSet(
 ): Promise<YSquaredSet> {
 	const mode = await deps.mode(userId, projectId);
 	if (!mode?.enabled) return { ids: [], cloudId: null, computers: [] };
-	const cloudId =
-		mode.ySquaredId ??
-		(await deps.ensureCloud(userId, projectId).catch(() => null));
+	// A folder project has no cloud Y²: only the computer that has the folder.
+	const cloudId = mode.folder
+		? mode.ySquaredId
+		: (mode.ySquaredId ??
+			(await deps.ensureCloud(userId, projectId).catch(() => null)));
 	const withThreads = await deps.threadComputers(userId, projectId);
 	const here = context.desktop
 		? await deps.desktopComputer(userId, context.now).catch(() => null)
@@ -92,6 +94,8 @@ export async function projectYSquaredSet(
 			const folder = defaultComputerFolder(target.capabilities, {
 				threadFolder: target.folder,
 				repositories,
+				// A folder project's repository name is its folder's name.
+				folderName: mode.folder ? (repositories[0] ?? null) : null,
 			});
 			const model = defaultComputerModel(
 				target.capabilities,

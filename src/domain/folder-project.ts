@@ -19,6 +19,8 @@ export function folderProjectName(folder: string) {
 export type FolderProjects = Readonly<Record<string, string>>;
 
 export const FOLDER_PROJECTS_KEY = "ytimesy:folder-projects";
+/** Fired on the window when the map above changed (a folder became a project). */
+export const FOLDER_PROJECTS_EVENT = "ytimesy:folder-projects-changed";
 
 export function parseFolderProjects(raw: string | null): FolderProjects {
 	try {
@@ -72,6 +74,37 @@ export function folderForProject(
 	if (!name) return null;
 	const named = allowed.filter((folder) => folderProjectName(folder) === name);
 	return named.length === 1 ? (named[0] ?? null) : null;
+}
+
+/**
+ * "Open as project" on an imported folder: the app allows the folder first
+ * (by one of its imported chats; it refuses one that is gone or too broad),
+ * then the folder's project is made or found. A failure is one short line,
+ * never a throw: the server may refuse, or lack the folder-project migration.
+ */
+export async function openImportedFolderAsProject(input: {
+	readonly folder: string;
+	readonly chatId: string;
+	/** The app's allow step; null in an older app (the project is made without it). */
+	readonly allow:
+		| ((
+				chatId: string,
+		  ) => Promise<
+				{ readonly ok: true } | { readonly ok: false; readonly message: string }
+		  >)
+		| null;
+	readonly ensure: (folder: string) => Promise<string>;
+}): Promise<
+	| { readonly ok: true; readonly projectId: string }
+	| { readonly ok: false; readonly message: string }
+> {
+	try {
+		const allowed = input.allow ? await input.allow(input.chatId) : null;
+		if (allowed && !allowed.ok) return { ok: false, message: allowed.message };
+		return { ok: true, projectId: await input.ensure(input.folder) };
+	} catch {
+		return { ok: false, message: "Could not open this folder as a project." };
+	}
 }
 
 /**

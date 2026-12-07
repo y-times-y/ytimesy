@@ -313,6 +313,41 @@ export function importedThreadRows(
 }
 
 /**
+ * Imported threads of a folder that has become a project (the app's map of
+ * folder path to project id) hang under that project, so the folder is one
+ * group, not a project and a label. A project the list does not hold (archived,
+ * another account) leaves its folder's rows where they were.
+ */
+export function importedRowsUnderProjects(
+	rows: readonly ImportedThreadRow[],
+	folderProjects: Readonly<Record<string, string>>,
+	projects: readonly Project[],
+): ImportedThreadRow[] {
+	return rows.map((row) => {
+		const id = folderProjects[row.project.localFolderId ?? ""];
+		const project = id ? projects.find((entry) => entry.id === id) : undefined;
+		return project ? { ...row, project } : row;
+	});
+}
+
+/**
+ * The folder an "Open as project" action would open: the folder of an imported
+ * folder label that has no project yet. Null for a real project, and for a
+ * folder whose project already exists.
+ */
+export function folderOpenAsProject(
+	project: Project,
+	folderProjects: Readonly<Record<string, string>>,
+	projects: readonly Project[],
+): string | null {
+	if (!project.id.startsWith("imported:") || !project.localFolderId)
+		return null;
+	const existing = folderProjects[project.localFolderId];
+	if (existing && projects.some((entry) => entry.id === existing)) return null;
+	return project.localFolderId;
+}
+
+/**
  * The folder as the project the thread rows hang under: its name is the
  * project row's name, and the id is stable per folder (so its colour is).
  * Never a repository: nothing reads these numbers.

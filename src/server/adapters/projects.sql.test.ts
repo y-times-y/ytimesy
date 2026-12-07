@@ -113,7 +113,18 @@ it("lists a Y project's Super agent chat id with the project, and none for other
 	expect(byName["me/plain"] ?? null).toBeNull();
 });
 
-it("a folder on the computer is a project with no repository, an opaque handle and no Y²", async () => {
+it("a folder project follows the user's Y² switch: off stays off", async () => {
+	await db.query(
+		"insert into user_y_setting(user_id,enabled) values('off',false)",
+	);
+	const folder = await saveFolderProject("off", "notes");
+	const row = (
+		await db.query("select y_enabled from project where id=$1", [folder.id])
+	).rows[0];
+	expect(row).toMatchObject({ y_enabled: false });
+});
+
+it("a folder on the computer is a project with no repository, an opaque handle and the user's Y² default", async () => {
 	const folder = await saveFolderProject("u", "shop-app");
 	expect(folder).toMatchObject({ name: "shop-app", repositoryId: 0 });
 	expect(folder.localFolderId).toMatch(/^folder:[0-9a-f]{24}$/);
@@ -128,7 +139,7 @@ it("a folder on the computer is a project with no repository, an opaque handle a
 	).rows[0];
 	expect(row).toMatchObject({
 		kind: "folder",
-		y_enabled: false,
+		y_enabled: true,
 		repository_set_key: `folder:${folder.id}`,
 	});
 	// A repository project never carries a folder handle.
