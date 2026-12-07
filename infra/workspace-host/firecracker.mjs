@@ -20,7 +20,7 @@ import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./fir
 import { admissionView, balloonTargetMiB, committedMiB, memoryPressure, parseMemAvailableMiB, parseMemTotalMiB } from "./firecracker-memory.mjs";
 import { commandRunner, firecrackerApi, killPid as realKillPid, pidAlive, readProc as realReadProc, realFs, sleep as realSleep, spawnTarStream, spawnVmProcess, statfsSync } from "./firecracker-host.mjs";
 import { NET, ensureHostNetwork, slotAddresses, tapSetupCommands, tapTeardownCommands } from "./firecracker-net.mjs";
-import { scopeKillCommand, scopedCommand } from "./firecracker-scope.mjs";
+import { scopeKillCommand, scopedCommand, vmScopeUnit } from "./firecracker-scope.mjs";
 import { cgroupMiB, createCounters, oomKillCount, percentile, pressureName, scopeEventsFile, shortHash, sliceFile } from "./firecracker-telemetry.mjs";
 import { relayChild, terminalChild } from "./firecracker-stream.mjs";
 import { GuestError, createGuestClient, firecrackerTransport } from "./guestd/client.mjs";
@@ -236,9 +236,10 @@ export function createFirecrackerBackend(options = {}) {
 		if (exitLogged.has(key)) return;
 		exitLogged.add(key);
 		const entry = { level: "warn", message: "fc-vm-exit", id: shortHash(machine.id), reason: scope && scopeOomKills(machine.id) > 0 ? "oom-kill" : "process-gone" };
-		// The last kernel and VMM lines of the VM's own log say why it went (a guest panic, a guest OOM, a VMM error).
-		exitTail(machine.id)
-			.then((tail) => log(tail.length ? { ...entry, tail } : entry))
+		// The last kernel and VMM lines of the VM's own log and what systemd says of its scope: why it went (a guest panic, a VMM
+		// error, a signal, the cgroup OOM killer).
+		Promise.all([exitTail(machine.id), exitJournal(machine.id)])
+			.then(([tail, systemd]) => log({ ...entry, ...(tail.length ? { tail } : {}), ...(systemd.length ? { systemd } : {}) }))
 			.catch(() => {
 				try {
 					log(entry);
@@ -248,18 +249,25 @@ export function createFirecrackerBackend(options = {}) {
 			});
 	}
 
-	/** Kernel and VMM lines only (the workload's own output is never logged), the last few, each cut short. */
+	const printable = (lines) => lines.map((line) => line.replace(/[^\x20-\x7e]/g, "").slice(0, 220)).filter(Boolean);
+
+	/** The kernel's and the VMM's own lines (the serial console carries no workload output: tools run over vsock), the last few. */
 	const exitTail = async (id) => {
 		try {
 			const text = await fs.readFile(layoutOf(id).log, "utf8");
-			const wanted = /^\[\s*\d+\.\d+\]|panic|out of memory|killed process|firecracker|vmm|segfault|signal|fatal/i;
-			return text
-				.split("\n")
-				.filter((line) => wanted.test(line))
-				// Only the kernel's "[ 812.33]" lines and the VMM's own can carry workload text through a keyword, so a keyword line without either prefix is dropped.
-				.filter((line) => /^\[\s*\d+\.\d+\]|^(Running )?Firecracker|^\S*(vmm|VMM)/.test(line))
-				.slice(-12)
-				.map((line) => line.replace(/[^\x20-\x7e]/g, "").slice(0, 200));
+			const wanted = /error|warn|panic|out of memory|oom|killed|fatal|signal|segfault|exit|vmm|firecracker|^\[\s*\d+\.\d+\]/i;
+			return printable(text.split("\n").filter((line) => wanted.test(line)).slice(-12));
+		} catch {
+			return [];
+		}
+	};
+
+	/** systemd's last lines about the VM's scope: "killed by the OOM killer", "Failed with result 'signal'", or a clean stop. */
+	const exitJournal = async (id) => {
+		if (!scope) return [];
+		try {
+			const result = await run("journalctl", ["-u", vmScopeUnit(id), "-n", "6", "--no-pager", "-o", "cat"], { timeoutMs: 5_000 });
+			return printable(result.stdout.toString().split("\n")).slice(-6);
 		} catch {
 			return [];
 		}

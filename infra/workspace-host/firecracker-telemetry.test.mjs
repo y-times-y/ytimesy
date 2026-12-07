@@ -134,6 +134,7 @@ describe("fc-vm-exit", () => {
 		world.killPid(pid, "SIGKILL");
 		await backend.cpuPercentages();
 		await backend.cpuPercentages();
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		const exits = logs.filter((entry) => entry.message === "fc-vm-exit");
 		assert.equal(exits.length, 1);
 		assert.equal(exits[0].level, "warn");
@@ -142,31 +143,31 @@ describe("fc-vm-exit", () => {
 		assert.ok(!JSON.stringify(exits[0]).includes(ID));
 	});
 
-	it("adds the kernel and VMM lines at the end of the VM's own log, and none of the workload's output", async () => {
-		const { world, backend, logs } = setup();
+	it("adds the kernel, VMM and systemd lines that say why it went, and none of the workload's output", async () => {
+		const { world, backend, logs } = setup({ extra: { scope: true } });
 		await backend.create(spec(ID));
 		const logPath = [...world.vms.values()][0].logPath;
-		world.fs.put(
-			logPath,
-			{
-				size: 1,
-				content: Buffer.from(
-					[
-						"Running Firecracker v1.10.1",
-						"user program printed: secret-customer-text",
-						"[  812.331122] Out of memory: Killed process 412 (node) total-vm:900kB",
-						"[  812.331900] Kernel panic - not syncing: Attempted to kill init!",
-					].join("\n"),
-				),
-			},
-		);
+		world.fs.put(logPath, {
+			size: 1,
+			content: Buffer.from(
+				[
+					"Running Firecracker v1.10.1",
+					"user program printed: secret-customer-text",
+					"2026-12-07T20:44:01.123456789 [anonymous-instance:main] ERROR vmm: Vmm exiting with error: device failure",
+					"[  812.331900] Kernel panic - not syncing: Attempted to kill init!",
+				].join("\n"),
+			),
+		});
+		world.failCommand = (command, args) =>
+			command === "journalctl" ? { stdout: Buffer.from("ytimesy-vm.scope: A process of this unit has been killed by the OOM killer.\nytimesy-vm.scope: Failed with result 'oom-kill'.\n"), stderr: Buffer.alloc(0), exitCode: 0 } : undefined;
 		world.killPid([...world.vms.keys()][0], "SIGKILL");
 		await backend.cpuPercentages();
-		await backend.cpuPercentages();
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		const exit = logs.find((entry) => entry.message === "fc-vm-exit");
-		assert.equal(exit.tail.length, 3);
-		assert.match(exit.tail.join("\n"), /Out of memory/);
-		assert.match(exit.tail.join("\n"), /Kernel panic/);
+		const text = [...exit.tail, ...exit.systemd].join("\n");
+		assert.match(text, /Vmm exiting with error/);
+		assert.match(text, /Kernel panic/);
+		assert.match(text, /oom-kill/);
 		assert.ok(!JSON.stringify(exit).includes("secret-customer-text"));
 	});
 
@@ -177,6 +178,7 @@ describe("fc-vm-exit", () => {
 		files[`${SLICE}/ytimesy-vm-${ID}.scope/memory.events`] = "oom 1\noom_kill 1\n";
 		world.killPid([...world.vms.keys()][0], "SIGKILL");
 		await backend.cpuPercentages();
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		assert.equal(logs.find((entry) => entry.message === "fc-vm-exit")?.reason, "oom-kill");
 	});
 
