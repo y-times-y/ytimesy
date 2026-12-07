@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
 	approvalError,
+	MOVE_ASK_TEXT,
+	MOVE_ASKED_TOAST,
 	MOVE_KEYS_LINE,
 	MOVE_TO_CLOUD_TOOL,
 	type MovePlan,
 	messagesHaveKeys,
+	movedToCloudToast,
 	moveToCloudInput,
 	newRepositoryName,
 	secretNamesOf,
@@ -182,4 +185,22 @@ describe("a new repository's name", () => {
 		expect(newRepositoryName("...")).toBe("ytimesy-project");
 		expect(newRepositoryName("a".repeat(120))).toHaveLength(100);
 	});
+});
+
+describe("the Cloud option on a chat on this computer", () => {
+	it("asks the agent for the plan first and promises nothing is sent yet", () => {
+		expect(MOVE_ASK_TEXT).toMatch(/move this chat to the cloud/i);
+		expect(MOVE_ASK_TEXT).toMatch(/plan/i);
+		expect(MOVE_ASK_TEXT).toMatch(/nothing/i);
+		expect(MOVE_ASK_TEXT.length).toBeLessThan(200);
+	});
+	it("tells the person in one short line what happens next", () => {
+		expect(MOVE_ASKED_TOAST).toMatch(/plan/i);
+		expect(MOVE_ASKED_TOAST.length).toBeLessThan(100);
+	});
+});
+
+it("says what is next after the agent moved the chat", () => {
+	expect(movedToCloudToast(true)).toMatch(/cloud model/);
+	expect(movedToCloudToast(false)).toMatch(/choose a cloud model/i);
 });

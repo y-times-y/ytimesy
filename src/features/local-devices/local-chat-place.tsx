@@ -15,7 +15,7 @@ import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { desktopErrorView } from "#/domain/desktop-errors";
 import type { ListedComputer } from "#/domain/local-capabilities";
-import { localChatBranch } from "#/domain/local-route";
+import { MOVE_ASKED_TOAST } from "#/domain/move-to-cloud";
 import {
 	readLocalChatEntries,
 	resolveLocalFolder,
@@ -25,11 +25,7 @@ import {
 	ensureChatFolder,
 } from "./chat-folder-recovery";
 import { ChatPlaceToggle } from "./chat-place-toggle";
-import {
-	chatPlacementFn,
-	moveChatToCloudFn,
-	moveChatToComputerFn,
-} from "./local-devices.fn";
+import { chatPlacementFn, moveChatToComputerFn } from "./local-devices.fn";
 import { folderName } from "./local-folder-chip";
 
 export function chatPlacementKey(sessionId: string | null) {
@@ -76,13 +72,6 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 	});
 }
 
-/** The toast after a chat moves to the cloud. */
-export function movedToCloudToast(branch: string, hasCloudModel: boolean) {
-	return hasCloudModel
-		? `Now running in the cloud, on ${branch}. Next message uses a cloud model.`
-		: `Now running in the cloud, on ${branch}. Choose a cloud model to continue.`;
-}
-
 /** The toast after a chat moves to a computer. */
 export function movedToComputerToast(computer: string, hasLocalModel: boolean) {
 	return hasLocalModel
@@ -92,9 +81,9 @@ export function movedToComputerToast(computer: string, hasLocalModel: boolean) {
 
 /**
  * An open chat's place, above its composer: a toggle between this computer
- * and the cloud (chat-place-toggle.tsx). To the cloud: the app pushes the
- * chat's branch with the user's git, then the next turn runs on a cloud
- * machine. To a computer: the chat's branch comes from GitHub into a
+ * and the cloud (chat-place-toggle.tsx). To the cloud: the chat is asked to
+ * move itself (the agent's move_to_cloud: plan, the person's yes, the
+ * computer's own confirmation); nothing is pushed from here. To a computer: the chat's branch comes from GitHub into a
  * worktree there (the app now when it is this computer, else the computer's
  * runner before the next turn), then the next turn runs there.
  */
@@ -107,7 +96,7 @@ export function ChatPlace({
 	repository,
 	busy,
 	cloudBranch,
-	onMovedToCloud,
+	onAskAgentToMove,
 	onMovedToComputer,
 }: {
 	sessionId: string;
@@ -129,16 +118,15 @@ export function ChatPlace({
 	/** The branch the chat's cloud work is pushed on, when known. */
 	cloudBranch: string | null;
 	/**
-	 * The chat now runs in the cloud: the composer switches to a cloud model.
-	 * Returns false when no cloud model is connected (the composer then asks
-	 * to choose one).
+	 * Sends the chat the request to move to the cloud: the agent shows the
+	 * plan, the person says yes, the computer asks for its own confirmation,
+	 * and only then is anything pushed, uploaded or flipped.
 	 */
-	onMovedToCloud?: () => boolean | undefined;
+	onAskAgentToMove?: () => void;
 	/** The chat now runs on a computer: the composer switches to its model. Returns false when it has none. */
 	onMovedToComputer?: (deviceId: string) => boolean | undefined;
 }) {
 	const queryClient = useQueryClient();
-	const toCloud = useServerFn(moveChatToCloudFn);
 	const toComputer = useServerFn(moveChatToComputerFn);
 	const chatDeviceId = placement.place === "device" ? placement.deviceId : null;
 	const view: ChatPlaceView = chatPlaceToggleView({
@@ -156,15 +144,11 @@ export function ChatPlace({
 			if (option === "cloud") {
 				if (placement.place !== "device")
 					throw new Error("This chat already runs in the cloud.");
-				const bridge = desktopBridge()?.local;
-				if (!bridge || !placement.folder)
+				// The agent plans first and the person approves (move_to_cloud):
+				// nothing is pushed or flipped from here.
+				if (!onAskAgentToMove)
 					throw new Error("Open this chat on the computer it runs on.");
-				await ensureChatFolder(bridge, placement.folder, sessionId);
-				const { branch } = await bridge.pushChatBranch({
-					folder: placement.folder,
-					sessionId,
-				});
-				await toCloud({ data: { sessionId, branch } });
+				onAskAgentToMove();
 				return option;
 			}
 			// To a computer. When it is this one, the app makes the worktree
@@ -194,11 +178,7 @@ export function ChatPlace({
 		},
 		onSuccess: async (option) => {
 			if (option === "cloud") {
-				await queryClient.invalidateQueries({
-					queryKey: chatPlacementKey(sessionId),
-				});
-				const hasCloudModel = onMovedToCloud?.() !== false;
-				toast(movedToCloudToast(localChatBranch(sessionId), hasCloudModel));
+				toast(MOVE_ASKED_TOAST);
 				return;
 			}
 			// Private from now on: the placement is known before the refetch.
