@@ -325,6 +325,28 @@ describe("choosing Cloud when cloud cannot run", () => {
 	});
 });
 
+describe("a local-only computer reports no folder, path or repository", () => {
+	it("keeps providers and models and sends an empty folder list", () => {
+		const state = {
+			providers: ["codex"] as const,
+			folders: ["/Users/a/secret-app", "C:\\work\\site"],
+			repos: { "/Users/a/secret-app": "owner/private-repo" },
+			planModels: { codex: [{ id: "m", label: "M" }] },
+		};
+		const normal = capabilitiesFromState(state);
+		expect(normal.folders).toHaveLength(2);
+		const only = capabilitiesFromState({ ...state, omitFolders: true });
+		expect(only.folders).toEqual([]);
+		expect(only.providers).toEqual(["codex"]);
+		expect(only.planModels).toEqual({ codex: [{ id: "m", label: "M" }] });
+		// Nothing of the folders is anywhere in what is sent.
+		expect(JSON.stringify(only)).not.toMatch(/secret-app|private-repo|site/);
+		expect(parseDeviceCapabilities(JSON.parse(JSON.stringify(only)))).toEqual(
+			only,
+		);
+	});
+});
+
 describe("a plan model's fast flag", () => {
 	it("is reported when set and left out when not, and parses either way", () => {
 		const reported = capabilitiesFromState({

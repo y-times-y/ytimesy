@@ -473,6 +473,15 @@ export function createLocalSessionSource(options: {
 			listed = null;
 			return done;
 		},
+		/**
+		 * Stops a turn that runs on this computer alone (local-only chats): the
+		 * server holds no such turn. True when one was running and was told to
+		 * stop; false for any other chat or in an older app.
+		 */
+		async stopLocalTurn(chatId: string) {
+			if (!bridge.stop) return false;
+			return bridge.stop({ chatId }).catch(() => false);
+		},
 		/** The page saw the server list this chat under a project: kept, so the list works without the server. */
 		async noteProject(chatId: string, projectId: string) {
 			const held = (await chats()).get(chatId);

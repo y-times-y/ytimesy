@@ -78,6 +78,12 @@ export type RunnerWorkerData = {
 		readonly epoch: string;
 		/** Read the server's copy back at each checkpoint and compare (development). */
 		readonly verify: boolean;
+		/**
+		 * Local-only chats (YTIMESY_LOCAL_ONLY, docs/design/local-only-chats.md):
+		 * a send from the window for a chat the server holds nothing of runs here
+		 * alone. Off when absent.
+		 */
+		readonly localOnly?: boolean;
 	};
 };
 
@@ -205,8 +211,11 @@ function openLocalStore() {
 		const { settled, ...recovered } = store.recoverOrphans(config.epoch);
 		// The server still holds each as running: it is settled there once the
 		// runner is up (local-settle.ts), however long the server takes to answer.
+		// A turn of a local-only chat has nothing on the server to settle: the
+		// store's own `interrupted` state and its notice are all there is.
 		for (const turn of settled)
-			keepForSettling(store, turn, { contentFree: true });
+			if (!store.chatInfo(turn.chatId)?.meta?.localOnly)
+				keepForSettling(store, turn, { contentFree: true });
 		if (recovered.turns)
 			console.log(
 				JSON.stringify({ ytimesy: "local-store-recovered", ...recovered }),
@@ -253,6 +262,7 @@ function openLocalStore() {
 				verify: config.verify,
 				// The store is only open with YTIMESY_LOCAL_FIRST: chats' content stays here.
 				contentFree: true,
+				...(config.localOnly ? { localOnly: true } : {}),
 				onWriteFailure: (operation, errorClass) =>
 					parentPort?.postMessage({
 						type: "store-write-failed",
@@ -544,6 +554,15 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 						reply({ started: false, reason: "off" });
 					},
 				);
+			return;
+		}
+		// Stop for a turn that runs here alone: the runner holds it, the server does not.
+		if (request?.op === "stop") {
+			parentPort?.postMessage({
+				type: "chats-reply",
+				id: message.id,
+				answer: runner.stopLocal(request.chatId),
+			} satisfies RunnerWorkerMessage);
 			return;
 		}
 		// The text index starts a few seconds after the page first asks for the

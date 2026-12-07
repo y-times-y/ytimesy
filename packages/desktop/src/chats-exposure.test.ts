@@ -29,6 +29,7 @@ const READ_CHANNELS = [
 	"chatsHide",
 	"chatsSend",
 	"chatsQueued",
+	"chatsStop",
 ] as const;
 
 it("exposes `chats` only on the app's origin, with no environment flag", () => {
@@ -66,11 +67,14 @@ it("answers the reads only through handle(), which checks the sender, and only w
 });
 
 it("asks the server itself, with the device identity, and never takes the rollout from the page", () => {
-	expect(host).toContain("askServerRollout({");
+	// The ask (local-first and local-only come in one answer) is the app's own.
+	expect(host).toContain("askServerFlags({");
 	expect(host).toMatch(/identity: device\.identity/);
-	// No handler passes the page's value into the rollout.
+	// No handler passes the page's value into the rollout or the local-only mode.
 	expect(host).not.toMatch(/serverRollout = \{[^}]*value\b[^}]*\(value/);
+	expect(host).not.toMatch(/serverLocalOnly = \{[^}]*\(value/);
 	expect(host.match(/serverRollout = \{/g)?.length).toBe(1);
+	expect(host.match(/serverLocalOnly = \{/g)?.length).toBe(1);
 });
 
 it("gives every read its own channel name", () => {

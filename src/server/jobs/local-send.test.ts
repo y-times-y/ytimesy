@@ -5,6 +5,7 @@ import {
 	createPortCache,
 	localSendDeclined,
 	localTurnSettings,
+	runsLocalOnly,
 } from "./local-send";
 
 describe("the reads a local send does not wait for", () => {
@@ -83,6 +84,129 @@ describe("a send to a chat the import made", () => {
 	});
 	it("still goes the server's way for a chat that is not imported and has no turn", () => {
 		expect(localSendDeclined(deps(false), request)).toBe("no-local-copy");
+	});
+});
+
+describe("which sends run local-only (no server record, no server call)", () => {
+	const session = { session: () => ({}) as never };
+	const request = {
+		chatId: "c1",
+		text: "hello",
+		modelId: localRouteId("anthropic", "claude-sonnet-5-5"),
+		clientTurnId: "t1",
+	};
+	const store = (input: {
+		chat?: { incomplete: boolean; state: string } | null;
+		lastTurn?: { state: string } | null;
+		imported?: boolean;
+		localOnly?: boolean;
+	}) =>
+		({
+			chat: () => input.chat ?? null,
+			lastTurn: () => input.lastTurn ?? null,
+			messages: () => [{ role: "user", content: "earlier" }],
+			imported: () => input.imported ?? false,
+			localOnly: () => input.localOnly ?? false,
+		}) as never;
+	const deps = (
+		storeOf: ReturnType<typeof store>,
+		on = true,
+		lastRoute: unknown = null,
+	) =>
+		({
+			store: storeOf,
+			lastRoute: () => lastRoute,
+			...(on ? { localOnly: session } : {}),
+		}) as never;
+
+	it("is never on without the mode: every send goes the way it always did", () => {
+		const idle = { incomplete: false, state: "idle" };
+		const brandNew = { ...request, newChat: { projectId: "p", folder: "/f" } };
+		expect(runsLocalOnly(deps(store({}), false), brandNew)).toBe(false);
+		expect(
+			runsLocalOnly(deps(store({ chat: idle, localOnly: true }), false), request),
+		).toBe(false);
+	});
+
+	it("runs a new chat, a never-continued imported chat, and a chat a local-only turn ran", () => {
+		const idle = { incomplete: false, state: "idle" };
+		expect(
+			runsLocalOnly(deps(store({})), {
+				...request,
+				newChat: { projectId: "p", folder: "/f" },
+			}),
+		).toBe(true);
+		expect(runsLocalOnly(deps(store({ chat: idle, imported: true })), request)).toBe(
+			true,
+		);
+		expect(
+			runsLocalOnly(
+				deps(store({ chat: idle, lastTurn: { state: "completed" }, localOnly: true })),
+				request,
+			),
+		).toBe(true);
+	});
+
+	it("leaves a chat the server already holds on the server's path", () => {
+		const idle = { incomplete: false, state: "idle" };
+		// A chat with an earlier turn and no local-only mark was registered before.
+		expect(
+			runsLocalOnly(
+				deps(store({ chat: idle, lastTurn: { state: "completed" } })),
+				request,
+			),
+		).toBe(false);
+		// An existing chat is not new just because the send names a placement.
+		expect(
+			runsLocalOnly(deps(store({ chat: idle, lastTurn: { state: "completed" } })), {
+				...request,
+				newChat: { projectId: "p", folder: "/f" },
+			}),
+		).toBe(false);
+	});
+
+	it("runs Claude Code too, and continues after a failed turn or another model, because no server can", () => {
+		const idle = { incomplete: false, state: "idle" };
+		const claude = { ...request, modelId: localRouteId("claude-code", "sonnet") };
+		const only = deps(
+			store({ chat: idle, lastTurn: { state: "failed" }, localOnly: true }),
+		);
+		// Not declined as 'claude-code', 'no-local-copy' (failed) or 'route-changed'.
+		expect(localSendDeclined(only, claude)).toBeNull();
+		expect(localSendDeclined(only, request)).toBeNull();
+		// The same chat without the mode goes the server's way for each of those.
+		const without = deps(
+			store({ chat: idle, lastTurn: { state: "failed" }, localOnly: true }),
+			false,
+		);
+		expect(localSendDeclined(without, claude)).toBe("claude-code");
+		expect(localSendDeclined(without, request)).toBe("no-local-copy");
+	});
+
+	it("still declines a copy that is not whole or a chat that is mid-turn", () => {
+		expect(
+			localSendDeclined(
+				deps(
+					store({
+						chat: { incomplete: true, state: "idle" },
+						localOnly: true,
+						lastTurn: { state: "completed" },
+					}),
+				),
+				request,
+			),
+		).toBe("incomplete-copy");
+		expect(
+			localSendDeclined(
+				deps(
+					store({
+						chat: { incomplete: false, state: "running" },
+						localOnly: true,
+					}),
+				),
+				request,
+			),
+		).toBe("turn-running");
 	});
 });
 

@@ -121,7 +121,8 @@ import { recoveryDialogs } from "./store-chats/dialogs.ts";
 import { nativeDialogSurface } from "./store-chats/native.ts";
 import { describeStoreCheck, storeCheck } from "./store-chats/parity.ts";
 import {
-	askServerRollout,
+	askServerFlags,
+	decideLocalOnly,
 	decideRollout,
 	storeOnDisk,
 } from "./store-chats/rollout.ts";
@@ -293,6 +294,21 @@ export async function startLocalChats(input: {
 	 * with its device identity; the page is never asked). Null: not known yet.
 	 */
 	let serverRollout: { account: string; value: boolean } | null = null;
+	/** What the server last said about local-only chats for this account (an older server never says on). */
+	let serverLocalOnly: { account: string; value: boolean } | null = null;
+	/**
+	 * Local-only chats (docs/design/local-only-chats.md): sends from this app's
+	 * window for a chat the server holds nothing of run on this computer alone.
+	 * Off by default; needs the open store.
+	 */
+	const localOnlyFor = (account: string | null) =>
+		decideLocalOnly({
+			env: env.YTIMESY_LOCAL_ONLY,
+			account,
+			server:
+				serverLocalOnly?.account === account ? serverLocalOnly.value : null,
+			active: Boolean(account && storeKey?.account === account),
+		});
 	const rolloutFor = (account: string | null) =>
 		decideRollout({
 			env: env.YTIMESY_LOCAL_FIRST,
@@ -330,19 +346,24 @@ export async function startLocalChats(input: {
 	const refreshServerRollout = async () => {
 		const device = store.device();
 		const account = device ? accountIdFromIdentity(device.identity) : null;
-		// A development flag that names this account decides without the server.
+		// Development flags that name this account decide without the server.
 		if (
 			!device ||
 			!account ||
-			localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account)
+			(localFirstEnabled(env.YTIMESY_LOCAL_FIRST, account) &&
+				localFirstEnabled(env.YTIMESY_LOCAL_ONLY, account))
 		)
 			return;
-		const answer = await askServerRollout({
+		const answer = await askServerFlags({
 			edgeUrl: device.edgeUrl,
 			identity: device.identity,
 		});
 		if (answer === null || store.device()?.deviceId !== device.deviceId) return;
-		serverRollout = { account, value: answer };
+		const wasLocalOnly = localOnlyFor(account);
+		serverRollout = { account, value: answer.localFirst };
+		serverLocalOnly = { account, value: answer.localOnly };
+		// The runner holds the mode it started with: a change starts it again.
+		if (worker && localOnlyFor(account) !== wasLocalOnly) startRunner();
 		// The key and recovery flow starts here; the runner restarts with the store once it is open.
 		if (rolloutFor(account).openStore && storeKey?.account !== account)
 			localStoreFor(device);
@@ -362,6 +383,7 @@ export async function startLocalChats(input: {
 				keyHex: storeKey.key.toString("hex"),
 				epoch: launchEpoch,
 				verify: env.YTIMESY_LOCAL_FIRST_VERIFY === "1",
+				...(localOnlyFor(account) ? { localOnly: true as const } : {}),
 			};
 		if (!storeKeyTried.has(account)) {
 			storeKeyTried.add(account);
@@ -535,7 +557,16 @@ export async function startLocalChats(input: {
 	 * computer's folder for its project. Re-reported once it changes.
 	 */
 	let repos: Record<string, string> = {};
-	const capabilities = () => capabilitiesFromState({ ...state(), repos });
+	const capabilities = () => {
+		const device = store.device();
+		const account = device ? accountIdFromIdentity(device.identity) : null;
+		// Local-only: nothing about this computer's folders (names, paths, repositories) reaches the server.
+		return capabilitiesFromState({
+			...state(),
+			repos,
+			...(localOnlyFor(account) ? { omitFolders: true } : {}),
+		});
+	};
 	const refreshRepos = async () => {
 		const entries = await Promise.all(
 			store.folders().map(async (folder) => {
@@ -825,6 +856,9 @@ export async function startLocalChats(input: {
 	);
 	handle(CHANNELS.chatsQueued, (_event, value) =>
 		chats({ ...object(value), op: "queued" }),
+	);
+	handle(CHANNELS.chatsStop, (_event, value) =>
+		chats({ ...object(value), op: "stop" }),
 	);
 	handle(CHANNELS.chatsSend, async (_event, value) => {
 		// A new chat's first send goes local only while the server agrees: the
