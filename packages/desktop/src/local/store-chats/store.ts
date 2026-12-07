@@ -214,6 +214,8 @@ export type ChatMeta = {
 	readonly movedToCloud?: boolean;
 	/** The chat began as a coding agent's session on this computer (its name): no route is known until the first turn here. */
 	readonly importedFrom?: string;
+	/** The person hid this imported chat (when): it stays here, unlisted, and the importer never brings it again. */
+	readonly hiddenAt?: number;
 	/**
 	 * Brought in by the bulk import (not by continuing one session): the
 	 * session's opaque key (so a second import never duplicates it) and when
@@ -1356,6 +1358,23 @@ export class ChatStore {
 					) as ChatMeta)
 				: null,
 		};
+	}
+
+	/**
+	 * Hides (or brings back) an imported chat nobody has continued. Kept, not
+	 * deleted: the importer finds it already here, so it is never listed again
+	 * by a later import or sync. False for any other chat.
+	 */
+	hideImport(chatId: string, hidden: boolean): boolean {
+		const meta = this.metaOf(chatId);
+		if (!meta?.bulkImport || !meta.importedFrom) return false;
+		// A chat that was continued (a route, a project, a move) is a real chat now.
+		if (hidden && (meta.route || meta.projectId || meta.movedToCloud))
+			return false;
+		this.write("meta", false, () =>
+			this.mergeMeta(chatId, { hiddenAt: hidden ? this.now() : undefined }),
+		);
+		return true;
 	}
 
 	/** Merges display fields the page learned (the server's view fields, folder, branch) into the chat's sealed meta. */

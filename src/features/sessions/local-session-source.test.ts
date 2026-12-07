@@ -523,6 +523,43 @@ describe("folders", () => {
 	});
 });
 
+describe("hiding an imported chat", () => {
+	it("asks the app to hide it and reads the list again after", async () => {
+		const { bridge, server } = setup();
+		const hide = vi.fn(async (_input: { chatId: string; hidden: boolean }) => true);
+		const source = createLocalSessionSource({
+			bridge: { ...bridge, hide },
+			server,
+			now: () => 0,
+		});
+		await source.entries();
+		expect(bridge.list).toHaveBeenCalledTimes(1);
+		expect(await source.hideImported(CHAT, true)).toBe(true);
+		expect(hide).toHaveBeenCalledWith({ chatId: CHAT, hidden: true });
+		await source.entries();
+		expect(bridge.list).toHaveBeenCalledTimes(2);
+		expect(await source.hideImported(CHAT, false)).toBe(true);
+		expect(hide).toHaveBeenLastCalledWith({ chatId: CHAT, hidden: false });
+	});
+
+	it("says no in an older app and when the app refuses", async () => {
+		const { source } = setup();
+		expect(await source.hideImported(CHAT, true)).toBe(false);
+		const { bridge, server } = setup();
+		const refusing = createLocalSessionSource({
+			bridge: {
+				...bridge,
+				hide: vi.fn(async (_input: { chatId: string; hidden: boolean }) =>
+					Promise.reject(new Error("x")),
+				),
+			},
+			server,
+			now: () => 0,
+		});
+		expect(await refusing.hideImported(CHAT, true)).toBe(false);
+	});
+});
+
 it("keeps its copy of the view field names equal to the page's", () => {
 	expect([...VIEW_FIELD_KEYS]).toEqual([...SESSION_VIEW_FIELD_KEYS]);
 });

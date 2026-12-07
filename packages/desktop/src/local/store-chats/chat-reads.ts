@@ -94,7 +94,11 @@ export function listChats(
 	return {
 		available: true,
 		...(folders ? { folders: known } : {}),
-		chats: store.chatInfos().map((info) => ({
+		// A hidden import stays in the store but is never listed.
+		chats: store
+			.chatInfos()
+			.filter((info) => !info.meta?.hiddenAt)
+			.map((info) => ({
 			id: info.id,
 			title: info.title,
 			...(info.meta?.folder ? { folder: info.meta.folder } : {}),

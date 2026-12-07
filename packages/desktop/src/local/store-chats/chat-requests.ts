@@ -112,6 +112,12 @@ export type ChatsRequest =
 			readonly chatId: string;
 	  }
 	| {
+			/** Hides an imported chat nobody has continued (or brings it back): kept on this computer, never listed. */
+			readonly op: "hide";
+			readonly chatId: string;
+			readonly hidden: boolean;
+	  }
+	| {
 			readonly op: "remember";
 			readonly chatId: string;
 			readonly projectId?: string;
@@ -370,6 +376,12 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
 				? { op: "blob", hash: raw.hash }
 				: null;
+		case "hide": {
+			const chatId = id(raw.chatId);
+			return chatId
+				? { op: "hide", chatId, hidden: raw.hidden !== false }
+				: null;
+		}
 		case "remember": {
 			const chatId = id(raw.chatId);
 			if (!chatId) return null;
@@ -463,7 +475,7 @@ export function answerChatsRequest(
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
-		if (request.op === "remember") return false;
+		if (request.op === "remember" || request.op === "hide") return false;
 		return OFF;
 	}
 	try {
@@ -484,6 +496,8 @@ export function answerChatsRequest(
 			}
 			case "remember":
 				return rememberView(store, request);
+			case "hide":
+				return store.hideImport(request.chatId, request.hidden);
 			case "queued":
 				return queuedItems(store, request.chatId);
 			case "import-states":
@@ -513,7 +527,7 @@ export function answerChatsRequest(
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
-		if (request.op === "remember") return false;
+		if (request.op === "remember" || request.op === "hide") return false;
 		return OFF;
 	}
 }

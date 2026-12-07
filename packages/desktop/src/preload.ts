@@ -271,6 +271,7 @@ if (
 		search: (input) => ipcRenderer.invoke(CHANNELS.chatsSearch, input),
 		rememberView: (note) =>
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
+		hide: (input) => ipcRenderer.invoke(CHANNELS.chatsHide, input),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 		state: () => ipcRenderer.invoke(CHANNELS.chatsState),

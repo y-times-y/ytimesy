@@ -34,6 +34,7 @@ export const CHANNELS = {
 	/** The sidebar's text search over chats held on this computer: the query and the hits stay here. */
 	chatsSearch: "ytimesy:chats-search",
 	chatsRememberView: "ytimesy:chats-remember-view",
+	chatsHide: "ytimesy:chats-hide",
 	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
 	chatsSend: "ytimesy:chats-send",
 	/** The chat's messages waiting on this computer behind a running turn. */

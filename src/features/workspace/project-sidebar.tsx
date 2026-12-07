@@ -134,6 +134,8 @@ interface ProjectSidebarProps {
 	/** The desktop app's own chat list (with the local store): chats made from coding-agent sessions join the Threads list. */
 	importedEntries?: readonly LocalChatListEntry[] | null;
 	onOpenImported?: (chatId: string) => void;
+	/** Hides an imported thread nobody has continued (kept on this computer, unlisted). */
+	onHideImported?: (chatId: string) => void;
 	projects: Project[];
 	projectsLoading: boolean;
 	selectedProjectId?: string;
@@ -207,6 +209,7 @@ type RowSearch = {
 export function ProjectSidebar({
 	importedEntries,
 	onOpenImported,
+	onHideImported,
 	projects,
 	projectsLoading,
 	selectedProjectId,
@@ -1208,17 +1211,22 @@ export function ProjectSidebar({
 							: [chat.title, projectName].filter(Boolean).join(" · ")
 					}
 					aria-current={chat.id === selectedChatId ? "page" : undefined}
+					// An imported thread has no server copy: nothing to warm up for it.
 					onPointerEnter={() => {
+						if (imported) return;
 						onChatIntent?.(chat.id);
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
 					onFocus={() => {
+						if (imported) return;
 						onChatIntent?.(chat.id);
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
-					onPointerDown={() => onChatIntent?.(chat.id)}
+					onPointerDown={() => {
+						if (!imported) onChatIntent?.(chat.id);
+					}}
 					onClick={() =>
 						imported
 							? imported.onOpen()
@@ -1374,6 +1382,20 @@ export function ProjectSidebar({
 							fill={pinned ? "currentColor" : "none"}
 						/>
 					</button>
+					{imported && onHideImported ? (
+						<button
+							type="button"
+							className="sidebar-chat-archive"
+							aria-label={`Hide ${chat.title}`}
+							title="Hide chat"
+							onClick={(event) => {
+								event.stopPropagation();
+								onHideImported(chat.id);
+							}}
+						>
+							<Archive size={14} strokeWidth={1.5} />
+						</button>
+					) : null}
 					{onDeleteChat && !imported ? (
 						<button
 							type="button"

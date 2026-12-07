@@ -458,6 +458,16 @@ export function createLocalSessionSource(options: {
 		async entries() {
 			return [...(await chats()).values()];
 		},
+		/**
+		 * Hides an imported chat nobody has continued, or brings it back (the
+		 * app keeps it, unlisted). False in an older app or for any other chat.
+		 */
+		async hideImported(chatId: string, hidden: boolean) {
+			if (!bridge.hide) return false;
+			const done = await bridge.hide({ chatId, hidden }).catch(() => false);
+			listed = null;
+			return done;
+		},
 		/** The page saw the server list this chat under a project: kept, so the list works without the server. */
 		async noteProject(chatId: string, projectId: string) {
 			const held = (await chats()).get(chatId);

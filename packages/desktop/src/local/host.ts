@@ -820,6 +820,9 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsRememberView, (_event, value) =>
 		chats({ ...object(value), op: "remember" }),
 	);
+	handle(CHANNELS.chatsHide, (_event, value) =>
+		chats({ ...object(value), op: "hide" }),
+	);
 	handle(CHANNELS.chatsQueued, (_event, value) =>
 		chats({ ...object(value), op: "queued" }),
 	);

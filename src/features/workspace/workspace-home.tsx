@@ -318,6 +318,7 @@ import {
 } from "../sessions/codex-session.fn";
 import { MODEL_PICKER_ID } from "../sessions/harness-picker";
 import {
+	LOCAL_ENTRIES_CHANGED,
 	localChatTitles,
 	useLocalChatEntries,
 	useNoteLocalChatProjects,
@@ -344,6 +345,7 @@ import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	liveChatBusy,
 	needsLiveRead,
+	hideImportedChat,
 	noteLocalTurnStarted,
 	readLocalChatEntries,
 	readOlderSessionItems,
@@ -3544,6 +3546,22 @@ export function WorkspaceHome({
 		window.location.assign("/");
 	}
 
+	/** Hides an imported thread (kept on this computer, never listed again) with a way back. */
+	function hideImported(id: string) {
+		const changed = () =>
+			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
+		void hideImportedChat(id, true).then((done) => {
+			changed();
+			if (!done) return;
+			toast("Hidden.", {
+				action: {
+					label: "Undo",
+					onClick: () => void hideImportedChat(id, false).then(changed),
+				},
+			});
+		});
+	}
+
 	function openChat(id: string) {
 		startInteraction("chat_switch");
 		closeFullPages();
@@ -4691,6 +4709,7 @@ export function WorkspaceHome({
 							onAddProject={openAddProject}
 							importedEntries={localEntries}
 							onOpenImported={openChat}
+							onHideImported={hideImported}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}
 							busyChatIds={busyChatIds}

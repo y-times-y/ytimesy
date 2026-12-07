@@ -269,6 +269,12 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
+/** Hides an imported chat on this computer, or brings it back; false when the app cannot. */
+export async function hideImportedChat(chatId: string, hidden: boolean) {
+	const local = localSource();
+	return local ? (await local).hideImported(chatId, hidden) : false;
+}
+
 /**
  * The real folder of a chat on this computer for the opaque id the server
  * holds (the id is for the server only). The same value without the app's

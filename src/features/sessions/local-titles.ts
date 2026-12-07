@@ -9,6 +9,8 @@ import { trailingThrottle } from "./trailing-throttle";
 const TITLES_EVERY_MS = 5_000;
 /** While the bulk import runs, the list is read again as it progresses, at most this often. */
 const IMPORT_REREAD_MS = 700;
+/** Fired when the list changed under the page (a chat was hidden or brought back): it is read again at once. */
+export const LOCAL_ENTRIES_CHANGED = "ytimesy:local-entries-changed";
 
 /**
  * This computer's own chat list (the desktop app with the local store), or
@@ -36,12 +38,14 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 		// The bulk import lists sessions and fills histories in the background:
 		// the sidebar follows it instead of waiting for the next tick.
 		const reread = trailingThrottle(read, IMPORT_REREAD_MS);
+		window.addEventListener(LOCAL_ENTRIES_CHANGED, read);
 		const stopProgress =
 			desktopBridge()?.local?.agentSessions?.onImportProgress?.(reread);
 		return () => {
 			live = false;
 			clearInterval(timer);
 			reread.cancel();
+			window.removeEventListener(LOCAL_ENTRIES_CHANGED, read);
 			stopProgress?.();
 		};
 	}, [active]);
