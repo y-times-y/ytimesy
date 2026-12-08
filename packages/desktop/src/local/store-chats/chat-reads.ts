@@ -18,6 +18,7 @@ import { isOpaqueFolderId } from "../../../../../src/domain/content-home.ts";
 import type {
 	LocalChatDetail,
 	LocalChatList,
+	LocalChatListEntry,
 	LocalChatMiss,
 	LocalChatPage,
 	LocalChatSince,
@@ -116,7 +117,7 @@ export function listChats(
 	const unrun = [...y2Of.values()]
 		.filter((project) => !held.has(project.y2ChatId))
 		.map(
-			(project): LocalChatList["chats"][number] => ({
+			(project): LocalChatListEntry => ({
 				id: project.y2ChatId,
 				title: project.name,
 				folder: project.folder,
