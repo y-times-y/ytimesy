@@ -50,6 +50,38 @@ next turn. An app killed mid-helper leaves the helper interrupted at the next
 launch (the notice the chat store already writes); nothing is started again by
 itself.
 
+## What the real runs showed (2026-12-08)
+
+Hidden app, throwaway stack and database, the owner's real `claude` login and
+a copy of the Codex CLI login (`scripts/ademark/real-claude-proof.ts` steps
+`delegate`, `parallel`, `stopcascade`; `real-codex-proof.ts --delegate`).
+
+- **Claude Code route, a chat the server holds:** `mcp__ytimesy__agent` ran,
+  built-in Task was not used, the helper (a Claude Code chat on this computer)
+  answered, the lead replied `HELPER-COUNT:2` in 30 s. Two helpers started in
+  one message both reported (`BOTH:ALPHA-OK,BETA-OK`). A Stop on the lead while a
+  helper ran `sleep 117` left no `sleep` process and the helper idle.
+- **Two defects found by the first runs, both fixed:** a helper on the Claude
+  route never filed its report (the lead's `wait` ran into the CLI's tool
+  limit; `fileHelperReport` now sets the report with finalize), and the CLI's
+  own MCP tool limit was shorter than a helper wait (`MCP_TOOL_TIMEOUT` is set
+  to 11 minutes when the tools are served).
+- **Harness route (Codex plan), a chat the server holds:** a reader helper was
+  awaited and its answer returned (`HELPER-COUNT:3`); a writer helper made
+  `helper-made.txt` in its own worktree and its report reached the lead
+  (`WRITER-DONE`), the file is in the lead's checkout.
+- **A chat whose content stays on the computer** (`content_home='device'`,
+  what `YTIMESY_LOCAL_FIRST` registers on a first send once the server says so,
+  and local-only): the model had no `agent` tool and said so. This is the gap
+  below, and it is the mode the product is heading to.
+- **Fixed on the way:** the helper decision read the send's expectation, not
+  the server's answer (`contentHomeKnown`), so a chat's first message looked
+  content-free for a moment and got no helpers even when the server held it.
+- **Writers on the Claude route** file a text report only: the patch export a
+  harness-route writer makes (`reportBeforeFinalize`) is not done there. A
+  writer started from a Claude chat reports in words; its files stay in its own
+  worktree.
+
 ## Not built: helpers in local-only mode
 
 A chat that keeps its content on the computer has no helper store: the edge
