@@ -27,6 +27,16 @@ const imported = (at: number, over: Partial<LocalChatListEntry> = {}) => ({
 	...over,
 });
 
+describe("a chat that moved to the cloud", () => {
+	it("is not a local row any more: the server lists it (same id), and this copy is a snapshot", () => {
+		const rows = localThreadRows([
+			entry("a", "/w/x"),
+			entry("moved", "/w/x", { movedToCloud: true }),
+		]);
+		expect(rows.map((row) => row.chat.id)).toEqual(["a"]);
+	});
+});
+
 describe("the local thread list", () => {
 	it("makes one thread row per chat that has no server record: its folder is its group", () => {
 		const rows = localThreadRows([

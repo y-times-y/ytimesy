@@ -27,6 +27,7 @@ const READ_CHANNELS = [
 	"chatsSearch",
 	"chatsRememberView",
 	"chatsHide",
+	"chatsMoveToComputer",
 	"chatsSend",
 	"chatsQueued",
 	"chatsStop",

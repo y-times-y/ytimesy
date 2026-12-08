@@ -461,6 +461,8 @@ export function createLocalSessionSource(options: {
 		/** The store holds the chat under a folder and the server has no record of it (no project). */
 		async isLocalOnly(chatId: string) {
 			const held = (await chats()).get(chatId);
+			// A chat that moved to the cloud is on the server now: sends go there.
+			if (held?.movedToCloud) return false;
 			// A chat a local-only turn ran has nothing on the server to send through, even when the page
 			// once saw an empty row of it listed under a project.
 			return Boolean(held?.localOnly || (held?.folder && !held.projectId));

@@ -272,6 +272,8 @@ if (
 		rememberView: (note) =>
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
 		hide: (input) => ipcRenderer.invoke(CHANNELS.chatsHide, input),
+		moveToComputer: (input) =>
+			ipcRenderer.invoke(CHANNELS.chatsMoveToComputer, input),
 		projects: () => ipcRenderer.invoke(CHANNELS.chatsProjects),
 		addProject: (input) => ipcRenderer.invoke(CHANNELS.chatsAddProject, input),
 		removeProject: (input) =>

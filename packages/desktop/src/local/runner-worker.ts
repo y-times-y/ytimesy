@@ -35,6 +35,7 @@ import {
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
 import { computerOptions } from "./computer-ops.ts";
+import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
@@ -592,6 +593,34 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 						reply({ started: false, reason: "off" });
 					},
 				);
+			return;
+		}
+		// Move to computer (local-only mode): the cloud chat is read with this
+		// computer's identity, written to the store, and only then deleted in the cloud.
+		if (request?.op === "move-to-computer") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			const folder = path.resolve(request.folder);
+			if (!local || !folders.has(folder))
+				return reply({
+					ok: false,
+					message: "This computer did not pick that folder.",
+				});
+			void moveCloudChatToComputer({
+				client: { move: (step) => runner.moveStep(step) },
+				store: local.store,
+				chatId: request.chatId,
+				folder,
+			}).then(reply, () =>
+				reply({
+					ok: false,
+					message: "The move did not work. Nothing was changed.",
+				}),
+			);
 			return;
 		}
 		// Stop for a turn that runs here alone: the runner holds it, the server does not.

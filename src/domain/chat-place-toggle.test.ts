@@ -213,6 +213,23 @@ describe("chatPlaceToggleView", () => {
 		});
 	});
 
+	it("a chat that moved to the cloud is in the cloud: the server's row is the place, whatever this computer's snapshot says", () => {
+		expect(
+			localOnlyPlacement(
+				{ place: "cloud" },
+				{ folder: "/p", localOnly: true, movedToCloud: true },
+				"dev-a",
+			),
+		).toEqual({ place: "cloud" });
+		expect(
+			localOnlyPlacement(
+				{ place: "cloud" },
+				{ folder: "/p", movedToCloud: true },
+				"dev-a",
+			),
+		).toEqual({ place: "cloud" });
+	});
+
 	it("a browser has no git to push with", () => {
 		const view = chatPlaceToggleView({
 			...base,

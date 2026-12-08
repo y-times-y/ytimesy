@@ -130,6 +130,17 @@ export type ChatsRequest =
 			readonly hidden: boolean;
 	  }
 	| {
+			/**
+			 * Move to computer (local-only mode): the cloud chat is read as its owner,
+			 * written here whole, and only then deleted in the cloud. Answered by the
+			 * runner worker (it holds the identity), never by the store alone.
+			 */
+			readonly op: "move-to-computer";
+			readonly chatId: string;
+			/** The folder on this computer the chat works in. */
+			readonly folder: string;
+	  }
+	| {
 			/** The projects of this computer (local-only mode): folders the app holds as projects. */
 			readonly op: "projects";
 	  }
@@ -434,6 +445,13 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				? { op: "hide", chatId, hidden: raw.hidden !== false }
 				: null;
 		}
+		case "move-to-computer": {
+			const chatId = id(raw.chatId, 64);
+			const folder = id(raw.folder, 4096);
+			return chatId && folder
+				? { op: "move-to-computer", chatId, folder }
+				: null;
+		}
 		case "projects":
 			return { op: "projects" };
 		case "add-project": {
@@ -572,6 +590,9 @@ export function answerChatsRequest(
 				return rememberView(store, request);
 			case "hide":
 				return store.hideImport(request.chatId, request.hidden);
+			case "move-to-computer":
+				// Needs this computer's identity: the runner worker answers it, never the store alone.
+				return null;
 			case "projects":
 				return {
 					projects: store.localProjects().map((project) => ({

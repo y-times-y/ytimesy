@@ -31,6 +31,8 @@ export type LocalChatListEntry = {
 	readonly model?: string;
 	/** A turn ran this chat on this computer alone: sends for it never go the server's way (local-only chats). */
 	readonly localOnly?: boolean;
+	/** The chat moved to the cloud (same id): this copy is a snapshot, the server holds the chat. */
+	readonly movedToCloud?: boolean;
 	/** The chat is the computer Y² (Super agent) of a project of this computer. */
 	readonly role?: "y2";
 	readonly state: string;

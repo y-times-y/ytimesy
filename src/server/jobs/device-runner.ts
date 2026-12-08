@@ -1,4 +1,5 @@
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
+import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
@@ -845,6 +846,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		 * (no server holds it, so the server's Stop cannot reach it). True when
 		 * a local-only turn of the chat was running and has been told to stop.
 		 */
+		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
+		moveStep: (request: DeviceMoveRequest) => client.move(request),
 		stopLocal: (chatId: string) => {
 			const turn = standaloneTurns.get(chatId);
 			if (!turn) return false;

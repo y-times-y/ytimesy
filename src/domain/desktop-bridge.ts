@@ -323,6 +323,25 @@ export interface LocalChatsReadBridge {
 		readonly hidden: boolean;
 	}): Promise<boolean>;
 	/**
+	 * Move to computer (local-only mode): the cloud chat is read with this
+	 * computer's identity, written here whole in `folder`, and only then
+	 * deleted in the cloud. `cloudCopyKept` when the local copy is written but
+	 * the cloud copy could not be deleted yet. Absent in an older app.
+	 */
+	moveToComputer?(input: {
+		readonly chatId: string;
+		readonly folder: string;
+	}): Promise<
+		| {
+				readonly ok: true;
+				readonly items: number;
+				readonly branch: string | null;
+				readonly cloudCopyKept?: true;
+				readonly message?: string;
+		  }
+		| { readonly ok: false; readonly message: string }
+	>;
+	/**
 	 * The projects of this computer (local-only mode): folders the app holds as
 	 * projects with no server row. Empty when the store is closed. Absent in an
 	 * older app.

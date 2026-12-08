@@ -331,6 +331,16 @@ describe("titles and display fields", () => {
 		expect(page.local && page.fields).toEqual({ canSend: true });
 	});
 
+	it("marks a chat that moved to the cloud, so it is not listed or sent as a local-only chat any more", () => {
+		seedChat("c1", 1);
+		rememberView(store, { chatId: "c1", folder: "~/code/app" });
+		store.setChatMeta("c1", { localOnly: true, movedToCloud: true });
+		const listed = listChats(store);
+		if (!listed.available) throw new Error("expected available");
+		expect(listed.chats[0]).toMatchObject({ id: "c1", movedToCloud: true });
+		expect(listed.chats[0]?.localOnly).toBeUndefined();
+	});
+
 	it("remembers which project a chat is listed under, for the sidebar without the server", () => {
 		seedChat("c1", 1);
 		expect(rememberView(store, { chatId: "c1", projectId: "project-1" })).toBe(
