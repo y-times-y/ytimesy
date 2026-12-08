@@ -233,6 +233,36 @@ describe("ySquaredTools", () => {
 		expect(requests.reconcile).toBe(1);
 	});
 
+	it("a crew that answers nothing (no crew store behind the edge) reads sidebar metadata, not a raw TypeError", async () => {
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "t1",
+						title: "Verbose flag",
+						waitingOn: "question",
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				// The device's crew client answers null when the edge holds no crew store.
+				crew: () =>
+					({
+						list: async () => null,
+						thread: async () => null,
+						reconcile: async () => undefined,
+					}) as never,
+				now: () => NOW,
+			},
+		});
+		const text = await run(tools, "threads", {});
+		expect(text).toContain("needs your answer to a question");
+		expect(text).not.toContain("Cannot read properties");
+	});
+
 	it("without a crew (local development) it reads sidebar metadata only", async () => {
 		const tools = ySquaredTools({
 			userId: "u",

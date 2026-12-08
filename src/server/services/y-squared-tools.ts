@@ -649,6 +649,9 @@ export function ySquaredTools(input: {
 		if (!crew) return fromSidebar(await sidebar());
 		// Both at once: on a box each is a hop through the edge.
 		const [chats, listed] = await Promise.all([sidebar(), crew.list()]);
+		// The edge holds no crew store (the port answers nothing): the sidebar's
+		// metadata is all there is, as without a crew client.
+		if (!listed) return fromSidebar(chats);
 		// Only the project's own threads: the crew also holds rows of helper
 		// chats (builders) and of threads since archived, which the list of
 		// root, unarchived chats leaves out.
