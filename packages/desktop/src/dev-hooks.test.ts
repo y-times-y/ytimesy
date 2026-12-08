@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
 	devAddFolder,
 	devCliRegistry,
+	devComputerAnswers,
 	devFakeUpdate,
 	devMockKeychain,
+	devOpenExternal,
 	devPickChatFolder,
 	devSessionCookie,
 	localModelBaseUrl,
@@ -227,5 +229,52 @@ describe("suppressNativeDialogs", () => {
 			}),
 		).toBe(false);
 		expect(Object.keys(dialog)).toHaveLength(0);
+	});
+});
+
+describe("the computer use proof hooks", () => {
+	const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "yt-devhook-"));
+
+	it("logs each approval question and the answer given, only in an unpackaged run", () => {
+		const log = path.join(dir(), "asked.jsonl");
+		const env = {
+			YTIMESY_DEV_COMPUTER_ANSWERS: "deny,chat",
+			YTIMESY_DEV_COMPUTER_LOG: log,
+		};
+		const answer = devComputerAnswers({ packaged: false, env });
+		const request = {
+			app: "Notes",
+			tier: "normal" as const,
+			remote: false,
+			action: "read",
+		};
+		expect(answer?.(request)).toBe("deny");
+		expect(answer?.({ ...request, remote: true })).toBe("chat");
+		expect(answer?.(request)).toBe("deny");
+		const lines = fs
+			.readFileSync(log, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		expect(lines).toEqual([
+			{ ...request, answer: "deny" },
+			{ ...request, remote: true, answer: "chat" },
+			{ ...request, answer: "deny" },
+		]);
+		expect(devComputerAnswers({ packaged: true, env })).toBeUndefined();
+	});
+
+	it("writes the address instead of opening it, only in an unpackaged run", () => {
+		const log = path.join(dir(), "opened.txt");
+		const env = { YTIMESY_DEV_OPEN_LOG: log };
+		const open = devOpenExternal({ packaged: false, env });
+		open?.("x-apple.systempreferences:com.apple.preference.security");
+		open?.("https://example.com/");
+		expect(fs.readFileSync(log, "utf8").split("\n").filter(Boolean)).toEqual([
+			"x-apple.systempreferences:com.apple.preference.security",
+			"https://example.com/",
+		]);
+		expect(devOpenExternal({ packaged: true, env })).toBeUndefined();
+		expect(devOpenExternal({ packaged: false, env: {} })).toBeUndefined();
 	});
 });

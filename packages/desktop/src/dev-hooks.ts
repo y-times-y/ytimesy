@@ -120,16 +120,26 @@ export function devAutoRecoveryFile(input: { packaged: boolean; env: Env }) {
 	return input.env.YTIMESY_DEV_AUTO_RECOVERY_FILE || undefined;
 }
 
+/** What the approval dialog is asked (the same fields confirmComputerUse shows). */
+export type DevComputerQuestion = {
+	readonly app: string;
+	readonly tier: "normal" | "sensitive";
+	readonly remote: boolean;
+	readonly action: string;
+};
+
 /**
  * Answer the native "let the agent use this app?" question from a list (a
  * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat"
- * is read one answer per question, and "deny" once it runs out. Never in an
- * installed build.
+ * is read one answer per question, and "deny" once it runs out. With
+ * YTIMESY_DEV_COMPUTER_LOG=<file> each question and the answer given is also
+ * written there, one JSON line each, so a run can show what was asked. Never
+ * in an installed build.
  */
 export function devComputerAnswers(input: {
 	packaged: boolean;
 	env: Env;
-}): (() => "once" | "chat" | "deny") | undefined {
+}): ((question?: DevComputerQuestion) => "once" | "chat" | "deny") | undefined {
 	if (input.packaged) return undefined;
 	const list = input.env.YTIMESY_DEV_COMPUTER_ANSWERS;
 	if (!list) return undefined;
@@ -139,7 +149,28 @@ export function devComputerAnswers(input: {
 		.filter((entry): entry is "once" | "chat" | "deny" =>
 			["once", "chat", "deny"].includes(entry),
 		);
-	return () => queue.shift() ?? "deny";
+	const log = input.env.YTIMESY_DEV_COMPUTER_LOG;
+	return (question) => {
+		const answer = queue.shift() ?? "deny";
+		if (log && question)
+			fs.appendFileSync(log, `${JSON.stringify({ ...question, answer })}\n`);
+		return answer;
+	};
+}
+
+/**
+ * Write an address to a file instead of opening it (a driven run must not put
+ * System Settings or a browser on the owner's screen): YTIMESY_DEV_OPEN_LOG=<file>
+ * gets one address per line. Never in an installed build.
+ */
+export function devOpenExternal(input: {
+	packaged: boolean;
+	env: Env;
+}): ((url: string) => void) | undefined {
+	if (input.packaged) return undefined;
+	const log = input.env.YTIMESY_DEV_OPEN_LOG;
+	if (!log) return undefined;
+	return (url) => fs.appendFileSync(log, `${url}\n`);
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
