@@ -129,6 +129,88 @@ export function permissionLine(
 	return `Allow ${missing.join(" and ")} for ytimesy Computer Tools in System Settings, then try again.`;
 }
 
+/** What Settings › Computer use shows, from the status the app reports (null: nothing, as on another system). */
+export function computerUseView(status: ComputerUseStatus | null): {
+	readonly enabled: boolean;
+	readonly switchMeta: string;
+	readonly permissions: readonly {
+		readonly key: "accessibility" | "screen";
+		readonly label: string;
+		readonly allowed: boolean | null;
+	}[];
+	/** The one line that says what is wrong or what to enable; null when all is well. */
+	readonly line: string | null;
+} | null {
+	if (!status?.available) return null;
+	const permissions = status.permissions;
+	return {
+		enabled: status.enabled,
+		switchMeta: status.enabled
+			? "On. You approve each app the first time."
+			: "Off. The agent cannot see or use your other apps.",
+		permissions: status.enabled
+			? [
+					{
+						key: "accessibility",
+						label: "Accessibility",
+						allowed: permissions ? permissions.accessibility : null,
+					},
+					{
+						key: "screen",
+						label: "Screen Recording",
+						allowed: permissions ? permissions.screenRecording : null,
+					},
+				]
+			: [],
+		line: status.enabled
+			? (status.problem ?? permissionLine(permissions))
+			: null,
+	};
+}
+
+/** The banner above a chat's composer: who holds the computer, and the one button that fits. Null: nothing to show. */
+export function computerBannerView(banner: ComputerBanner | null): {
+	readonly text: string;
+	readonly action: "stop" | "hand-back";
+	readonly label: string;
+} | null {
+	if (!banner || (!banner.agentActive && !banner.userControl)) return null;
+	if (banner.userControl)
+		return {
+			text: "You have taken your computer back from the agent.",
+			action: "hand-back",
+			label: "Hand back",
+		};
+	return {
+		text: banner.app
+			? `The agent is using your computer (${banner.app}).`
+			: "The agent is using your computer.",
+		action: "stop",
+		label: "Stop",
+	};
+}
+
+/** The words the activity list uses for each tool. */
+export const COMPUTER_TOOL_LABEL: Record<ComputerToolName, string> = {
+	computer_list_apps: "listed apps",
+	computer_list_windows: "listed windows",
+	computer_get_app_state: "read",
+	computer_screenshot: "looked at a window",
+	computer_launch_app: "opened",
+	computer_click: "clicked",
+	computer_scroll: "scrolled",
+	computer_type: "typed",
+	computer_key: "pressed a key",
+	computer_set_value: "changed a field",
+};
+
+/** The sentence under the section's title. */
+export const COMPUTER_USE_BLURB =
+	"Let the agent look at and use your other Mac apps. You approve each app, and you can stop it any time.";
+/** What is never available, and what is asked every time. */
+export const COMPUTER_USE_FOOTNOTE =
+	"Password managers, Keychain, System Settings and ytimesy itself are never available. Terminals ask every time.";
+
 /**
  * The guidance for an agent that has the computer tools: when to use them
  * instead of the built-in browser, and what it must not do. `named` turns a
