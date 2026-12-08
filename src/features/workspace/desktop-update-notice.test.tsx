@@ -51,6 +51,53 @@ it("the desktop never says the app is out of date, in any file of the page", () 
 		);
 });
 
+it("an app below the server's minimum gets a full-page 'Update required' with Update now", () => {
+	const prompt = updatePrompt({
+		update: {
+			kind: "required",
+			version: "0.3.0",
+			minimum: "0.3.0",
+			ready: false,
+			downloading: false,
+			manual: false,
+			chatRunning: false,
+			installWhenIdle: false,
+		},
+		asking: false,
+	});
+	if (!prompt) throw new Error("expected a prompt");
+	const html = renderToStaticMarkup(
+		<UpdatePromptNote prompt={prompt} version="0.3.0" onAction={vi.fn()} />,
+	);
+	expect(html).toContain('data-desktop-update="required"');
+	expect(html).toContain("Update required");
+	expect(html).toContain("Update now");
+	// No way past it from the page: no secondary button.
+	expect(html).not.toContain("Remind me later");
+});
+
+it("a download in progress is shown but cannot be pressed twice", () => {
+	const prompt = updatePrompt({
+		update: {
+			kind: "required",
+			version: "0.3.0",
+			minimum: "0.3.0",
+			ready: false,
+			downloading: true,
+			manual: false,
+			chatRunning: false,
+			installWhenIdle: false,
+		},
+		asking: false,
+	});
+	if (!prompt) throw new Error("expected a prompt");
+	const html = renderToStaticMarkup(
+		<UpdatePromptNote prompt={prompt} version="0.3.0" onAction={vi.fn()} />,
+	);
+	expect(html).toContain("Downloading…");
+	expect(html).toContain("disabled");
+});
+
 it("the top-right note never shows a Reload: the bottom-right card is the web's one", () => {
 	const source = fs.readFileSync(
 		"src/features/workspace/reconnecting-notice.tsx",

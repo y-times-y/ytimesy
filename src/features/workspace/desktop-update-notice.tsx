@@ -41,8 +41,15 @@ export default function DesktopUpdateNotice() {
 	const run = (action: UpdatePromptAction) => {
 		switch (action) {
 			case "install":
-				// A running local chat is never cut off: ask first.
+				// A running local chat is never cut off: ask first (a required update
+				// has no way to put it off, so it waits for the chat instead).
 				if (update?.kind === "ready" && update.chatRunning) setAsking(true);
+				else if (
+					update?.kind === "required" &&
+					update.ready &&
+					update.chatRunning
+				)
+					bridge?.installWhenIdle?.();
 				else bridge?.install();
 				return;
 			case "later":
@@ -63,7 +70,13 @@ export default function DesktopUpdateNotice() {
 	return (
 		<UpdatePromptNote
 			prompt={prompt}
-			version={update?.kind === "ready" ? update.version : ""}
+			version={
+				update?.kind === "ready" ||
+				update?.kind === "required" ||
+				update?.kind === "manual"
+					? update.version
+					: ""
+			}
 			onAction={run}
 		/>
 	);
@@ -79,6 +92,8 @@ export function UpdatePromptNote({
 	readonly version: string;
 	readonly onAction: (action: UpdatePromptAction) => void;
 }) {
+	if (prompt.blocking)
+		return <RequiredUpdateScreen prompt={prompt} onAction={onAction} />;
 	return (
 		<div
 			role="status"
@@ -113,6 +128,48 @@ export function UpdatePromptNote({
 						{prompt.primary.label}
 					</button>
 				</span>
+			</div>
+		</div>
+	);
+}
+
+/**
+ * "Update required": this version of the app is below the oldest one the
+ * server still supports. It covers the page until the person updates, but
+ * never the app's own menu: Quit always works.
+ */
+function RequiredUpdateScreen({
+	prompt,
+	onAction,
+}: {
+	readonly prompt: UpdatePrompt;
+	readonly onAction: (action: UpdatePromptAction) => void;
+}) {
+	return (
+		<div
+			role="alertdialog"
+			aria-modal="true"
+			aria-label={prompt.title}
+			data-desktop-update="required"
+			className="fixed inset-0 z-[400] grid place-items-center bg-background px-6"
+		>
+			<div
+				className="flex max-w-sm flex-col items-center gap-3 text-center"
+				title={prompt.tooltip ?? undefined}
+			>
+				<h2 className="font-semibold text-base text-foreground">
+					Update required
+				</h2>
+				<p className="text-muted-foreground text-sm">{prompt.title}</p>
+				<button
+					type="button"
+					data-update-action={prompt.primary.kind}
+					disabled={prompt.working === true}
+					className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground text-sm disabled:opacity-60"
+					onClick={() => onAction(prompt.primary.kind)}
+				>
+					{prompt.primary.label}
+				</button>
 			</div>
 		</div>
 	);

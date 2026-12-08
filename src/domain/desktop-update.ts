@@ -25,6 +25,25 @@ export type AppUpdateView =
 			/** It installs by itself when the last local chat ends. */
 			readonly installWhenIdle: boolean;
 	  }
+	/** A new version exists but this build cannot install it (unsigned on macOS): download it by hand. */
+	| {
+			readonly kind: "manual";
+			readonly version: string;
+			readonly snoozed: boolean;
+	  }
+	/** The server's oldest supported version is above this app: update before going on. */
+	| {
+			readonly kind: "required";
+			/** What to install. */
+			readonly version: string;
+			readonly minimum: string;
+			readonly ready: boolean;
+			readonly downloading: boolean;
+			/** This build cannot install updates: the button opens the download page. */
+			readonly manual: boolean;
+			readonly chatRunning: boolean;
+			readonly installWhenIdle: boolean;
+	  }
 	| { readonly kind: "failed" };
 
 export type UpdatePromptAction =
@@ -46,7 +65,15 @@ export type UpdatePrompt = {
 	};
 	/** Detail behind a tooltip, never in the note. */
 	readonly tooltip: string | null;
+	/** The page cannot be used until it is dealt with ("Update required"); quitting is never blocked. */
+	readonly blocking?: boolean;
+	/** The primary action is waiting on something (a download): shown, not pressable. */
+	readonly working?: boolean;
 };
+
+/** Why a build that cannot install updates sends the person to the website. */
+export const MANUAL_UPDATE_NOTE =
+	"Updates need a signed build; download the new version from the website.";
 
 /**
  * The single prompt, or null. `asking`: the person pressed Install now while
@@ -57,6 +84,16 @@ export function updatePrompt(input: {
 	readonly asking: boolean;
 }): UpdatePrompt | null {
 	const { update, asking } = input;
+	if (update?.kind === "required") return requiredPrompt(update);
+	if (update?.kind === "manual") {
+		if (update.snoozed) return null;
+		return {
+			title: `ytimesy ${update.version} is available`,
+			primary: { kind: "install", label: "Download" },
+			secondary: { kind: "later", label: "Remind me later" },
+			tooltip: MANUAL_UPDATE_NOTE,
+		};
+	}
 	if (!update || update.kind !== "ready") return null;
 	if (update.snoozed && !update.forced) return null;
 	if (update.installWhenIdle)
@@ -85,6 +122,41 @@ export function updatePrompt(input: {
 	};
 }
 
+/** The blocking prompt for an app below the server's minimum version. */
+function requiredPrompt(
+	update: Extract<AppUpdateView, { kind: "required" }>,
+): UpdatePrompt {
+	const title = `Update required: ytimesy ${update.version}`;
+	const tooltip = `This version of ytimesy is no longer supported (${update.minimum} or newer is needed).`;
+	if (update.installWhenIdle)
+		return {
+			title: "Updating when your chat finishes",
+			primary: { kind: "cancel-wait", label: "Cancel" },
+			secondary: null,
+			tooltip,
+			blocking: true,
+		};
+	if (update.manual)
+		return {
+			title,
+			primary: { kind: "install", label: "Download" },
+			secondary: null,
+			tooltip: `${MANUAL_UPDATE_NOTE} ${tooltip}`,
+			blocking: true,
+		};
+	return {
+		title,
+		primary: {
+			kind: "install",
+			label: update.downloading ? "Downloading…" : "Update now",
+		},
+		secondary: null,
+		tooltip,
+		blocking: true,
+		...(update.downloading ? { working: true } : {}),
+	};
+}
+
 /** The one line Settings shows next to "Check for updates"; null says nothing. */
 export function updateStatusLine(update: AppUpdateView | null) {
 	switch (update?.kind) {
@@ -96,6 +168,10 @@ export function updateStatusLine(update: AppUpdateView | null) {
 			return "Downloading update";
 		case "ready":
 			return `Update ready: ${update.version}`;
+		case "manual":
+			return `Version ${update.version} is available. Download it from the website`;
+		case "required":
+			return `Update required: ${update.version}`;
 		case "failed":
 			return "Update failed. Try again";
 		default:
