@@ -1,7 +1,7 @@
 import { THIS_COMPUTER_ID } from "#/domain/local-chat-reads";
 import type { ProjectYMode } from "#/domain/project-y-mode";
-import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
+import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import type { CrewRow } from "#/domain/y-squared-crew";
 
 /**
@@ -32,6 +32,9 @@ export type LocalThread = {
 	readonly lastRequest?: string | null;
 	readonly lastReply?: string | null;
 	readonly itemCount?: number;
+	/** Set for a helper chat: the chat it works for, and its role (never listed as a thread). */
+	readonly parentId?: string | null;
+	readonly role?: string | null;
 };
 
 /** What the Y² of one project reads: the threads of the project on this computer, never the Y² itself. */
@@ -92,7 +95,8 @@ function metadataOf(
 		workspaceId: null,
 		harness: "api",
 		providerRef: null,
-		parentSessionId: null,
+		parentSessionId: thread.parentId ?? null,
+		...(thread.role ? { agentRole: thread.role } : {}),
 		title: thread.title,
 		briefing: null,
 		items: [],

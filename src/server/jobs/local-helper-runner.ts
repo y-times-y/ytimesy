@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import type { ModelMessage } from "ai";
 import type { LocalProvider } from "#/domain/local-route";
 import {
@@ -62,13 +63,32 @@ export type LocalHelpersInput = {
 	readonly now?: () => number;
 };
 
+/** Development proofs: YTIMESY_DEBUG_HELPERS=<file> appends one content-free line per helper event (ids and counts only). */
+function tracer() {
+	const file = process.env.YTIMESY_DEBUG_HELPERS;
+	return (event: string, fields: Record<string, unknown> = {}) => {
+		if (!file) return;
+		try {
+			appendFileSync(
+				file,
+				`${JSON.stringify({ at: Date.now(), event, ...fields })}\n`,
+			);
+		} catch {
+			// A trace is never worth a failure.
+		}
+	};
+}
+
 export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
+	const trace = tracer();
 	/** The leads this launch knows, with what a woken turn needs. */
 	const leads = new Map<
 		string,
 		{
 			readonly root: LocalHelperRoot;
 			readonly settings: TurnBoxTurnIdentity["settings"];
+			/** The chat's folder on this computer: asked of its own session, once. */
+			readonly folder: () => Promise<string | null>;
 		}
 	>();
 	const progress = input.onLocalProgress;
@@ -103,58 +123,65 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 		...(input.now ? { now: input.now } : {}),
 		stopTurn: (chatId) => void input.stopChat(chatId),
 		runTurn: (helper, text, options) => {
-			const identity = identityOf(helper, options);
-			if (!identity) {
-				host.turnEnded(helper.id, {
-					stopped: false,
-					report: {
-						summary: "This helper's model is not one this computer can run.",
-						eventType: "failed",
-					},
-				});
-				return;
-			}
-			const lead = leads.get(helper.rootId);
-			const folder = lead?.root.folder ?? input.facts(helper.id).folder;
-			const placement = folder
-				? { projectId: helper.projectId, folder }
-				: undefined;
-			const session = TurnBoxTurnSession.standalone(identity, {
-				ports: localOnlyPorts({
-					userId: input.userId,
-					chatId: helper.id,
-					facts: () => ({
-						...input.facts(helper.id, placement),
-						title: helper.title,
+			void (async () => {
+				const identity = identityOf(helper, options);
+				if (!identity) {
+					host.turnEnded(helper.id, {
+						stopped: false,
+						report: {
+							summary: "This helper's model is not one this computer can run.",
+							eventType: "failed",
+						},
+					});
+					return;
+				}
+				// The lead's folder: known to the lead's own session (a registered chat
+				// holds only an opaque id; the computer resolves it), asked when needed.
+				const folder =
+					(await leads
+						.get(helper.rootId)
+						?.folder()
+						.catch(() => null)) ?? input.facts(helper.id).folder;
+				const placement = folder
+					? { projectId: helper.projectId, folder }
+					: undefined;
+				const session = TurnBoxTurnSession.standalone(identity, {
+					ports: localOnlyPorts({
+						userId: input.userId,
+						chatId: helper.id,
+						facts: () => ({
+							...input.facts(helper.id, placement),
+							title: helper.title,
+						}),
 					}),
-				}),
-				...(progress ? { onLocalProgress: progress } : {}),
-				...(input.now ? { now: input.now } : {}),
-			});
-			const messageId = randomUUID();
-			const item = queuedUserItem(text, messageId, undefined, []);
-			if (!item) {
-				host.turnEnded(helper.id, { stopped: false });
-				return;
-			}
-			const startedAt = (input.now ?? Date.now)();
-			const userItem = {
-				...item,
-				timing: { ...(item.timing ?? { startedAt }), startedAt },
-			} as SessionItem;
-			const saved = input.messages(helper.id);
-			session.seedHistory(
-				{
-					messages: [...saved, { role: "user", content: text }],
-					items: [userItem],
-				},
-				userItem.id,
-				0,
-			);
-			void input.run(session).then(
-				() => undefined,
-				() => undefined,
-			);
+					...(progress ? { onLocalProgress: progress } : {}),
+					...(input.now ? { now: input.now } : {}),
+				});
+				const messageId = randomUUID();
+				const item = queuedUserItem(text, messageId, undefined, []);
+				if (!item) {
+					host.turnEnded(helper.id, { stopped: false });
+					return;
+				}
+				const startedAt = (input.now ?? Date.now)();
+				const userItem = {
+					...item,
+					timing: { ...(item.timing ?? { startedAt }), startedAt },
+				} as SessionItem;
+				const saved = input.messages(helper.id);
+				session.seedHistory(
+					{
+						messages: [...saved, { role: "user", content: text }],
+						items: [userItem],
+					},
+					userItem.id,
+					0,
+				);
+				await input.run(session).then(
+					() => undefined,
+					() => undefined,
+				);
+			})();
 		},
 		wakeLead: (root, text) => {
 			const lead = leads.get(root.id);
@@ -170,6 +197,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 						: {}),
 				})
 				.then((result) => {
+					trace("wake", { chat: root.id, result: JSON.stringify(result) });
 					// Declined (a turn already runs, the queue holds it): the text waits.
 					const declined = result as { started?: boolean } | undefined;
 					if (declined && declined.started === false) host.hold(root.id, text);
@@ -198,16 +226,30 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 					folder: facts.folder,
 				};
 				host.registerRoot(root);
+				let folder: Promise<string | null> | undefined;
 				leads.set(chatId, {
 					root,
 					settings: claimed.turn.settings,
+					folder: () =>
+						(folder ??= claimed
+							.port("devicePlacement", {})
+							.then(
+								(placement) => (placement as { folder: string | null }).folder,
+							)
+							.catch(() => null)),
 				});
 			}
+			trace("attach", { chat: chatId, helper: host.isHelper(chatId) });
 			claimed.setLocalHelpers(host.portsFor(chatId));
 			host.turnStarted(chatId);
 		},
 		detach(claimed) {
 			const chatId = claimed.turn.session_id;
+			trace("detach", {
+				chat: chatId,
+				stopped: claimed.wasStopped(),
+				report: claimed.reportAtFinalize?.summary.length ?? null,
+			});
 			// A turn stopped from anywhere (the window, another device) stops its helpers.
 			if (claimed.wasStopped()) host.stopTree(chatId);
 			host.turnEnded(chatId, {

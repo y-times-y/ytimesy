@@ -35,6 +35,8 @@ const { values } = parseArgs({
 		home: { type: "string" },
 		// The chats stay in the account (the server holds their content: helpers work): the app does not follow local-first.
 		"no-local-first": { type: "boolean", default: false },
+		// Local-only: the server holds no record of a chat (YTIMESY_LOCAL_ONLY); the stack needs --local-only too.
+		"local-only": { type: "boolean", default: false },
 		// A HOME of fixture agent sessions (YTIMESY_AGENT_SESSIONS_HOME).
 		"sessions-home": { type: "string" },
 		// The folder "Add folder" picks (YTIMESY_DEV_ADD_FOLDER): a driven run has no one to click the native dialog.
@@ -86,8 +88,10 @@ const start = () =>
 		// No modelUrl: the real model (the Codex plan's login in HOME).
 		extraEnv: {
 			...(values["no-local-first"] ? {} : { YTIMESY_LOCAL_FIRST: "*" }),
+			...(values["local-only"] ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
 			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			YTIMESY_DEBUG_HELPERS: join(out, "helpers-trace.jsonl"),
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
 			...(values["add-folder"]

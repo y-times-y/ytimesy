@@ -24,7 +24,7 @@ grace period, `local-helper-forks.ts`).
 | Chat | Harness route (Codex plan, keys) | Claude Code route |
 |---|---|---|
 | Server holds the chat (the flag off, the owner's mode today) | Works: `device-turn-ports.ts` gives the turn the edge's helper port plus the computer's own deps | **New:** `local-delegation.ts` serves `mcp__ytimesy__agent` and `agent_send` on the turn's loopback MCP server, then Claude's own Task tool is switched off (the same line the cloud has) |
-| Content stays on the computer (local-only) | Off: `api-turn.ts` (`contentStaysHere`) offers no agent tools | Off: nothing is served and Claude keeps its own Task tool, so it is never left with no delegation |
+| Content stays on the computer (content-free under local-first, or local-only) | Works: the app's own helper store (`local-helpers.ts`), see below | Works: the same, over the same tools; Task stays off |
 
 The deps a computer needs are one function, `deviceSubagentToolDeps`
 (`device-subagent-deps.ts`), used by both routes, so a helper starts the same
@@ -86,17 +86,72 @@ a copy of the Codex CLI login (`scripts/ademark/real-claude-proof.ts` steps
   writer started from a Claude chat reports in words; its files stay in its own
   worktree.
 
-## Not built: helpers in local-only mode
+## Helpers in the app's own store (content stays on the computer)
 
-A chat that keeps its content on the computer has no helper store: the edge
-serves no helper port for it (`device-content-ports.ts`), and the cloud's
-tools read and write `agent_session` rows (a tree, parent ids, task specs,
-queued messages). Giving it helpers needs helper chats in the app's own
-store: a chat with a parent id and role, hidden from the main list and shown
-in the agent panel, run by the same local turn pipeline (a writer in its own
-worktree, a reader read-only), reports returned as messages, the cloud's
-limits (depth, concurrency, per-turn budgets), Stop cascading, an interrupted
-helper marked at launch. That is a rewrite of the tool layer over a different
-store, not a switch, and it is **not done**. Until it is, a local-only chat
-delegates with Claude's own Task tool (Claude route) or not at all (harness
-route).
+A chat whose content stays here (content-free under local-first, or local-only)
+has no helper store at the edge: it serves no helper port for it
+(`device-content-ports.ts`) and the server must never hold a helper's words.
+Its helpers live in the app's own store instead, and the cloud's tools run over
+it unchanged.
+
+**Design.**
+
+- A helper is a chat of the app: a row in the new sealed `local_helper` table
+  (migration 6: id, root chat, parent, running flag, and a sealed record with
+  title, brief, role, budget, workspace, task state, step count) and the chat
+  rows every chat has (its items and messages are the turn's own writes).
+  `listChats` leaves helpers out of `chats` and lists them apart under
+  `helpers` (parent id, role, state, interrupted), so no sidebar, search or
+  Super agent thread list shows one as a thread. The live (browser) list leaves
+  them out too.
+- `LocalHelperHost` (`local-helpers.ts`) is the helper store's brain. It
+  answers the ops the edge answers for a helper-capable chat: the `subagent`
+  port (ancestors, tree, itemsOfKinds, openTask, saveSpec, saveProviderRef,
+  mergeFork, start, markFailed, releaseStart, takeReport, message,
+  queueAfterTurn, interrupt, stop, usageWindowsOpen), `helperStep` (steps count
+  against the budget; `stop` sets `stopAtStep`), the peer inbox, and the
+  helper's own `sessionMetadata` / `sessionAncestors`. So `agent`,
+  `agent_send`, the admission limits (depth, live children, tree size,
+  budget), the read-only rule for readers, the report wording and the wait
+  are the cloud's own code, not a copy.
+- The session asks the host first for those ops (`TurnBoxTurnSession.setLocalHelpers`)
+  when its content stays here (standalone local-only turn, or a registered
+  content-free turn); a chat the server holds goes to the edge as before.
+  `api-turn.ts` offers the agent tools when `localHelpers()` says the app's
+  store serves the turn.
+- A helper's turn is a standalone local turn of its own chat (the same
+  pipeline a local-only chat runs on: `TurnBoxTurnSession.standalone`,
+  `runDeviceTurn`), started by the runner (`local-helper-runner.ts`) on the
+  lead's route and model. A reader shares the lead's checkout read-only on the
+  harness route; a writer gets its own worktree (`forkWriterWorkspace`, as for
+  a server-held lead). The Claude route's helper works in its own chat
+  worktree (`ensureChatWorktree` for its chat id).
+- A report is filed with the turn's end (`reportAtFinalize`) and reaches the
+  lead as a message: read from the peer inbox at the lead's next step (harness
+  route), or, when the lead is at rest or ends its turn, the runner starts the
+  lead's next turn with it through the same local queue a typed message uses.
+  A report taken by a `wait` is not delivered again.
+- Stop: the window's Stop on a chat stops its helpers (`stopTree`), and a turn
+  stopped from anywhere does the same at its end; nothing a stopped helper
+  reports wakes the lead.
+- At launch a helper whose turn was running is marked interrupted (the turn
+  itself gets the chat store's usual interrupted notice). Nothing restarts it;
+  a message from its lead (agent_send) starts its next turn, as for any
+  finished helper.
+- The server sees nothing of a helper: no row, no event, no usage. A
+  content-free lead is the only record it has.
+
+**What cannot be equal to the cloud, and why.**
+
+- A report that arrives while the app is closed is gone with the helper: the
+  helper is interrupted and the lead is not told by itself (the cloud's queue
+  survives because a server does).
+- A report wakes a lead on the Claude route as a new turn whose first message
+  is the report text (shown as a message of the chat); the cloud shows an
+  agent message. The harness route reads it mid-turn as the cloud does.
+- No role models, no failover to another account, no cloud model choice:
+  a helper runs on its lead's route and model on this computer's login.
+- Helpers do not count in the account's usage windows (nothing is metered
+  on the server for a chat that stays here).
+- A helper that needs this computer to stay awake dies with it: it is
+  interrupted, never resumed by itself.

@@ -93,3 +93,40 @@ it("has no source for a project that is gone or has no Y2", () => {
 	store.setLocalProjectY2(project.id, false);
 	expect(localY2Source(store, project.id)).toBeNull();
 });
+
+it("reads a helper of a thread by its id, as a helper (never in the threads list)", () => {
+	const project = store.addLocalProject("/work/shop-app");
+	chat("c1", "/work/shop-app", "fix the cart", "Fixed it.");
+	chat("h1", "/work/shop-app", "count the entries", "Two entries.");
+	store.putHelper({
+		id: "h1",
+		parentId: "c1",
+		rootId: "c1",
+		userId: "u1",
+		projectId: "p1",
+		title: "Count entries",
+		role: "researcher",
+		harness: "api" as never,
+		listedModelId: "local/codex/gpt-test",
+		prompt: "count",
+		placement: "shared",
+		access: "read_only",
+		budget: null,
+		fork: null,
+		vm: null,
+		taskState: "done",
+		turnStatus: "completed",
+		steps: 2,
+		createdAt: "2026-12-08T10:00:00.000Z",
+		updatedAt: "2026-12-08T10:00:05.000Z",
+	});
+	const source = localY2Source(store, project.id);
+	expect(source?.threads().map((thread) => thread.id)).toEqual(["c1"]);
+	expect(source?.thread("h1")).toMatchObject({
+		id: "h1",
+		parentId: "c1",
+		role: "researcher",
+		lastReply: "Two entries.",
+	});
+	expect(source?.thread("nope")).toBeNull();
+});

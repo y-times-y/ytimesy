@@ -105,13 +105,15 @@ describe("the helper link of a local turn", () => {
 			dep: "start",
 			args: [{ userId: "u1", sessionId: "lead-1" }, child.id],
 		} as never);
-		// The helper's turn ran as a standalone turn of its own chat, seeded with its brief.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	// The helper's turn ran as a standalone turn of its own chat, seeded with its brief.
 		expect(s.ran).toHaveLength(1);
 		const helperSession = s.ran[0] as TurnBoxTurnSession;
 		expect(helperSession.turn.session_id).toBe(child.id);
 		expect(helperSession.isStandalone).toBe(true);
 		expect(helperSession.turn.model_id).toBe("gpt-test");
 		// Its end filed the report with the lead (its turn ended before: it wakes).
+		await new Promise((resolve) => setTimeout(resolve, 20));
 		s.link.detach(lead);
 		expect(s.submitted).toHaveLength(1);
 		expect(s.submitted[0]).toMatchObject({
