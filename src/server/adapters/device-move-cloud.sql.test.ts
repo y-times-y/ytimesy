@@ -372,6 +372,22 @@ it("reads a cloud chat for the computer that will copy it, only for its owner", 
 	).toBeNull();
 });
 
+it("finds the user's own project of a repository, in any case, and never another user's or a folder's", async () => {
+	await db.exec(
+		"alter table project add column repository_id bigint, add column created_at timestamptz default now()",
+	);
+	await db.query(
+		"insert into project(id,user_id,full_name,repository_id) values($1,'alice','Alice/App',7),($2,'bob','alice/app',8),($3,'alice','alice/folder',null)",
+		[project, randomUUID(), randomUUID()],
+	);
+	expect(await move.projectOfRepository("alice", "alice/app")).toBe(project);
+	expect(await move.projectOfRepository("alice", "alice/other")).toBeNull();
+	// A folder project (no repository) is never the target.
+	expect(await move.projectOfRepository("alice", "alice/folder")).toBeNull();
+	// Bob's project of the same name is Bob's.
+	expect(await move.projectOfRepository("bob", "alice/app")).not.toBe(project);
+});
+
 it("deletes the cloud chat after the copy: its items go with it, a running or another user's chat is kept", async () => {
 	await db.query(
 		"insert into agent_session(id,user_id,project_id,title,turn_status) values($1,'alice',$2,'x','running')",

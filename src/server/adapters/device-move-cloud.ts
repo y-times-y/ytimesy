@@ -200,6 +200,21 @@ export async function cloudChatForComputer(input: {
 	};
 }
 
+/**
+ * The user's own project of a repository (`owner/name`, any case), when one
+ * exists: the move lands the chat there without asking GitHub anything. Null
+ * when the repository has no project of theirs yet.
+ */
+export async function projectOfRepository(userId: string, repository: string) {
+	const result = await database().query<{ id: string }>(
+		`select id::text from project
+		 where user_id=$1 and lower(full_name)=lower($2) and repository_id is not null
+		 order by created_at limit 1`,
+		[userId, repository],
+	);
+	return result.rows[0]?.id ?? null;
+}
+
 /** The project a user's own cloud chat belongs to; null when the chat is not theirs. */
 export async function cloudChatProject(userId: string, chatId: string) {
 	const result = await database().query<{ project_id: string }>(

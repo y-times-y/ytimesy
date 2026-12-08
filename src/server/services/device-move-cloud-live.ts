@@ -4,6 +4,7 @@ import {
 	cloudChatProject,
 	commitMove,
 	deleteCloudChatAfterCopy,
+	projectOfRepository,
 	stageMoveItems,
 } from "../adapters/device-move-cloud";
 import { noteSessionsChanged } from "../adapters/list-change-notes";
@@ -32,7 +33,10 @@ export function liveDeviceMovePorts(): DeviceMovePorts {
 		commit: commitMove,
 		abort: abortMove,
 		projectForRepository: async (userId, repository) => {
-			// The same finding or making of a project the CLI's import uses.
+			// The user's own project of that repository, when there is one: no GitHub call.
+			const existing = await projectOfRepository(userId, repository);
+			if (existing) return { projectId: existing };
+			// Otherwise the same finding or making of a project the CLI's import uses.
 			const { createImportProject } = await import("./local-import");
 			try {
 				return {
