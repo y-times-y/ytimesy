@@ -10,6 +10,7 @@ import {
 import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { childTaskPublicItems } from "#/domain/child-task-activity";
 import { sendRunsInCloud } from "#/domain/cloud-use-consent";
+import { savesPastedSecretsFor } from "#/domain/content-home";
 import { savedDefaultBranchesFromCookies } from "#/domain/default-branch-cookie";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
@@ -29,6 +30,7 @@ import {
 	TRANSCRIPT_PAGE_TURNS,
 	type TranscriptPage,
 } from "#/domain/transcript-page";
+import { localOnlyEnabledFor } from "#/domain/turn-executor";
 import { userHubEnabledFor } from "#/domain/user-hub";
 import {
 	agentSessionMetadataForOwner,
@@ -46,7 +48,6 @@ import {
 	chatContentHome,
 	chatPlacement,
 } from "#/server/adapters/local-devices";
-import { savesPastedSecretsFor } from "#/domain/content-home";
 import { listProjects } from "#/server/adapters/projects";
 import { queuedUserMessageItems } from "#/server/adapters/queued-user-messages";
 import { assertCloudConsent } from "#/server/adapters/training-consent";
@@ -447,6 +448,7 @@ export const getWorkspaceBootstrap = createServerFn({ method: "GET" })
 			// decides which are listed before the first paint.
 			const ySquared = await projectYSquaredSet(user.id, projectId, {
 				desktop: desktopApp,
+				localOnly: localOnlyEnabledFor(user.id),
 			}).catch((error: unknown) => {
 				console.error("y_squared.ensure_failed", error);
 				return null;
