@@ -272,6 +272,12 @@ if (
 		rememberView: (note) =>
 			ipcRenderer.invoke(CHANNELS.chatsRememberView, note),
 		hide: (input) => ipcRenderer.invoke(CHANNELS.chatsHide, input),
+		projects: () => ipcRenderer.invoke(CHANNELS.chatsProjects),
+		addProject: (input) => ipcRenderer.invoke(CHANNELS.chatsAddProject, input),
+		removeProject: (input) =>
+			ipcRenderer.invoke(CHANNELS.chatsRemoveProject, input),
+		setProjectY2: (input) =>
+			ipcRenderer.invoke(CHANNELS.chatsSetProjectY2, input),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 		stop: (input) => ipcRenderer.invoke(CHANNELS.chatsStop, input),

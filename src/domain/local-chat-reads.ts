@@ -57,6 +57,27 @@ export function localChatHeldWhole(
 	);
 }
 
+/** A project of this computer (local-only mode): a folder, held by the app alone, with no server row. */
+export type LocalProjectEntry = {
+	/** `local-` and 16 hex digits: stable, never the folder's name. */
+	readonly id: string;
+	readonly name: string;
+	readonly folder: string;
+	/** Whether the project has its computer Y² (the Super agent). */
+	readonly y2: boolean;
+};
+
+export type LocalProjectList = {
+	readonly projects: readonly LocalProjectEntry[];
+};
+
+/** The id of a project of this computer. */
+export const LOCAL_PROJECT_ID = /^local-[0-9a-f]{16}$/;
+
+export function isLocalProjectId(id: string | null | undefined): boolean {
+	return typeof id === "string" && LOCAL_PROJECT_ID.test(id);
+}
+
 export type LocalChatList =
 	| { readonly available: false }
 	| {

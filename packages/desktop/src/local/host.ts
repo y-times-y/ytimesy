@@ -331,10 +331,12 @@ export async function startLocalChats(input: {
 	/** What the page may use right now: reads of the store, and starting new chats here. */
 	const chatsGate = () => {
 		const device = store.device();
-		const { active, newChats } = rolloutFor(
-			device ? accountIdFromIdentity(device.identity) : null,
-		);
-		return { active, newChats };
+		const account = device ? accountIdFromIdentity(device.identity) : null;
+		const { active, newChats } = rolloutFor(account);
+		// Local-only mode is told to the page only when it is on (an older page ignores it).
+		return localOnlyFor(account)
+			? { active, newChats, localOnly: true as const }
+			: { active, newChats };
 	};
 	let pushedGate = "";
 	const pushChatsState = () => {
@@ -864,6 +866,16 @@ export async function startLocalChats(input: {
 	);
 	handle(CHANNELS.chatsHide, (_event, value) =>
 		chats({ ...object(value), op: "hide" }),
+	);
+	handle(CHANNELS.chatsProjects, () => chats({ op: "projects" }));
+	handle(CHANNELS.chatsAddProject, (_event, value) =>
+		chats({ ...object(value), op: "add-project" }),
+	);
+	handle(CHANNELS.chatsRemoveProject, (_event, value) =>
+		chats({ ...object(value), op: "remove-project" }),
+	);
+	handle(CHANNELS.chatsSetProjectY2, (_event, value) =>
+		chats({ ...object(value), op: "set-project-y2" }),
 	);
 	handle(CHANNELS.chatsQueued, (_event, value) =>
 		chats({ ...object(value), op: "queued" }),

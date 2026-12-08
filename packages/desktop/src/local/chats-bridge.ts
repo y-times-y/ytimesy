@@ -32,6 +32,10 @@ function miss(request: ChatsRequest | null) {
 		request?.op === "stop"
 	)
 		return false;
+	if (request?.op === "projects") return { projects: [] };
+	if (request?.op === "add-project") return null;
+	if (request?.op === "remove-project" || request?.op === "set-project-y2")
+		return false;
 	if (request?.op === "send") return { started: false, reason: "off" };
 	return { local: false, reason: "off" };
 }
