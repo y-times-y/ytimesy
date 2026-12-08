@@ -6,19 +6,25 @@ const { values } = parseArgs({
 	options: {
 		port: { type: "string", default: "19530" },
 		send: { type: "string" },
+		open: { type: "string" },
 		model: { type: "string", default: "local/codex/gpt-6.2-sol" },
 	},
 });
 const c = await attachTo(Number(values.port));
+if (values.open) {
+	const origin = await c.eval<string>("location.origin", false);
+	await c.send("Page.navigate", { url: `${origin}/thread/${values.open}` });
+	await new Promise((resolve) => setTimeout(resolve, 6000));
+}
 console.log(
-	(await c.eval<string>("document.body.innerText.slice(-600)", false)).replace(
+	(await c.eval<string>("document.body.innerText.slice(-1500)", false)).replace(
 		/\n+/g,
 		" | ",
 	),
 );
 console.log(
 	await c.eval<string>(
-		"window.ytimesyDesktop.chats.list().then(l=>JSON.stringify({chats:(l.chats||[]).map(e=>e.id+':'+e.state), helpers:(l.helpers||[]).map(h=>h.role+':'+h.taskState+(h.interrupted?':interrupted':'')+':'+h.title)}))",
+		"window.ytimesyDesktop.chats.list().then(l=>JSON.stringify({chats:(l.chats||[]).map(e=>e.id+':'+e.state), helpers:(l.helpers||[]).map(h=>h.role+':'+h.taskState+':'+(h.note||'')+(h.interrupted?':interrupted':'')+':'+h.title)}))",
 	),
 );
 if (values.send)

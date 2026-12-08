@@ -184,6 +184,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 			})();
 		},
 		wakeLead: (root, text) => {
+			trace("wakeLead", { chat: root.id, len: text.length });
 			const lead = leads.get(root.id);
 			void input
 				.submitLead({

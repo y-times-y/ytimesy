@@ -16,7 +16,7 @@
 //   limit      a helper is asked to start a writer; the cloud's refusal reaches the helper
 // `list` is printed after every step: helpers apart, chats never include a helper.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -156,6 +156,13 @@ try {
 	await waitFor(c, COMPOSER, 60_000);
 	await delay(2500);
 	if (!values.continue) {
+		// A fresh page: a relaunched app opens on the chat it had.
+		const { origin } = JSON.parse(
+			readFileSync(join(out, "stack.json"), "utf8"),
+		);
+		await c.send("Page.navigate", { url: origin });
+		await delay(4000);
+		await waitFor(c, COMPOSER, 60_000);
 		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
 		await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
 		await c.eval(
