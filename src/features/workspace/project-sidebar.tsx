@@ -1417,10 +1417,13 @@ export function ProjectSidebar({
 						projectColor: projectColor(project.id),
 						status: label,
 						model: chat.listedModelId ?? null,
-						cloud: Boolean(chat.workspaceId),
-						machine: chat.workspaceId
-							? machineSpecText(project.machineSize)
-							: null,
+						// A chat on a computer has no cloud machine, whatever workspace it once had.
+						computer: chatRunsOnComputer(chat),
+						cloud: !chatRunsOnComputer(chat) && Boolean(chat.workspaceId),
+						machine:
+							!chatRunsOnComputer(chat) && chat.workspaceId
+								? machineSpecText(project.machineSize)
+								: null,
 						pullRequest: chat.pr ?? null,
 					}}
 					onOpenPullRequest={
