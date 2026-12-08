@@ -98,6 +98,54 @@ function StepIcon({
 }
 
 /**
+ * Whether the setup card still has something to ask (or is still working it
+ * out). Other prompts wait on it, so a new account is not asked for several
+ * things at once. Same reads as the card, so nothing extra is fetched.
+ */
+export function useSetupOpen(): boolean {
+	const session = authClient.useSession();
+	const userId = session.data?.user.id;
+	const readState = useServerFn(getSetupState);
+	const state = useQuery({
+		queryKey: ["setup-state", userId],
+		queryFn: () => readState(),
+		enabled: Boolean(userId),
+		staleTime: 15_000,
+	});
+	const repositories = useQuery({
+		queryKey: ["github", "repositories"],
+		queryFn: () =>
+			requestJson<{
+				repositories: RepositoryChoice[];
+				installationUrl: string;
+			}>("/api/github/repositories"),
+		retry: false,
+		refetchOnWindowFocus: true,
+		enabled: Boolean(userId),
+	});
+	const [sessionsSkipped, setSessionsSkipped] = useState<boolean | null>(null);
+	useEffect(() => {
+		if (userId)
+			setSessionsSkipped(
+				readSetupPrefs(window.localStorage, userId).sessionsSkipped,
+			);
+	}, [userId]);
+	if (!userId) return false;
+	if (sessionsSkipped === null || !state.data || repositories.isPending)
+		return true;
+	const data: FirstRunState = state.data;
+	return !setupProgress({
+		state: data,
+		repositoryCount: repositories.data
+			? repositories.data.repositories.length
+			: repositories.isError && data.githubConnected
+				? 1
+				: null,
+		sessionsSkipped,
+	}).complete;
+}
+
+/**
  * The setup card above a new chat's composer: GitHub, a model and (optional)
  * local sessions, each opening in place. It shows only while something is
  * left, never blocks the composer, and the person can hide it.

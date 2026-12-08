@@ -106,7 +106,12 @@ export function useTrainingPromptPending(): boolean {
  * no consent (it stays off) and only remembers that the card was seen. Waits
  * for the Terms notice, so one prompt shows at a time.
  */
-export function TrainingConsentPrompt() {
+export function TrainingConsentPrompt({
+	hold = false,
+}: {
+	/** Wait (show nothing yet): the setup card is still asking for GitHub or a model. */
+	readonly hold?: boolean;
+}) {
 	const { userId, prompt } = useTrainingPrompt();
 	const legalPending = useLegalPromptPending();
 	const queryClient = useQueryClient();
@@ -117,7 +122,8 @@ export function TrainingConsentPrompt() {
 			queryClient.setQueryData(PROMPT_KEY(userId), { due: false }),
 	});
 	const save = useTrainingChoiceSave(userId);
-	if (!userId || legalPending || prompt.data?.due !== true) return null;
+	if (!userId || legalPending || hold || prompt.data?.due !== true)
+		return null;
 	return (
 		<TrainingConsentCard
 			pending={save.isPending}
@@ -139,7 +145,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="fixed inset-x-4 top-14 z-[250] mx-auto flex max-w-md flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="fixed left-1/2 top-1/2 z-[250] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">
