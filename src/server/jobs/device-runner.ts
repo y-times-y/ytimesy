@@ -662,13 +662,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		turnId: string;
 		code: string;
 		message: string;
+		/** The message the refusal is about, when it is a waiting one: the page takes it off the chat. */
+		messageId?: string;
 	}) =>
 		onLocalProgress?.({
 			sessionId: refusal.chatId,
 			turnId: refusal.turnId,
 			items: [],
 			settled: "failed",
-			refused: { code: refusal.code, message: refusal.message },
+			refused: {
+				code: refusal.code,
+				message: refusal.message,
+				...(refusal.messageId ? { messageId: refusal.messageId } : {}),
+			},
 		});
 	const localQueue = ownSend
 		? createLocalQueue({
@@ -695,20 +701,23 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 												const facts = ownSend.localOnly?.facts;
 												// A new chat's placement is remembered now: its row is written with the turn's first receipt.
 												facts?.(identity.session_id, placement);
-												const standalone = TurnBoxTurnSession.standalone(identity, {
-													ports: localOnlyPorts({
-														userId: ownSend.userId,
-														chatId: identity.session_id,
-														facts: () =>
-															facts?.(identity.session_id, placement) ?? {
-																folder: null,
-																projectId: null,
-																title: null,
-															},
-													}),
-													...(onLocalProgress ? { onLocalProgress } : {}),
-													...(options.now ? { now: options.now } : {}),
-												});
+												const standalone = TurnBoxTurnSession.standalone(
+													identity,
+													{
+														ports: localOnlyPorts({
+															userId: ownSend.userId,
+															chatId: identity.session_id,
+															facts: () =>
+																facts?.(identity.session_id, placement) ?? {
+																	folder: null,
+																	projectId: null,
+																	title: null,
+																},
+														}),
+														...(onLocalProgress ? { onLocalProgress } : {}),
+														...(options.now ? { now: options.now } : {}),
+													},
+												);
 												standaloneTurns.set(identity.session_id, standalone);
 												return standalone;
 											},
@@ -746,6 +755,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						chatId: entry.chatId,
 						turnId: entry.clientTurnId,
 						code: "refused",
+						messageId: entry.messageId,
 						message:
 							reason === "stopped"
 								? "You stopped the run, so this waiting message was not sent. Send it again."

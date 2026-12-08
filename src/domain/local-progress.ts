@@ -11,12 +11,31 @@ export type LocalTurnProgress = {
 	readonly turnId: string;
 	readonly items: readonly SessionItem[];
 	readonly settled?: "completed" | "failed" | "cancelled";
+	/** A send that did not start (or a waiting message dropped): the line to show; no items. */
+	readonly refused?: {
+		readonly code: string;
+		readonly message: string;
+		/** The waiting message it is about: the page takes it off the chat. */
+		readonly messageId?: string;
+	};
 	/**
 	 * The local store's revision of the chat once these items were committed
 	 * there (the commit comes before the event). Absent when no store holds it.
 	 */
 	readonly rev?: number;
 };
+
+function refusalOf(value: unknown): LocalTurnProgress["refused"] | null {
+	if (!value || typeof value !== "object") return null;
+	const { code, message, messageId } = value as Record<string, unknown>;
+	if (typeof code !== "string" || typeof message !== "string" || !message)
+		return null;
+	return {
+		code,
+		message,
+		...(typeof messageId === "string" && messageId ? { messageId } : {}),
+	};
+}
 
 /** What came over the bridge, or null when it is not a local turn's items. */
 export function parseLocalTurnProgress(
@@ -26,7 +45,9 @@ export function parseLocalTurnProgress(
 	const event = value as Record<string, unknown>;
 	if (typeof event.sessionId !== "string" || typeof event.turnId !== "string")
 		return null;
-	if (!Array.isArray(event.items) || event.items.length === 0) return null;
+	const refused = refusalOf(event.refused);
+	if (!Array.isArray(event.items)) return null;
+	if (event.items.length === 0 && !refused) return null;
 	for (const item of event.items)
 		if (
 			!item ||
@@ -44,6 +65,7 @@ export function parseLocalTurnProgress(
 		event.rev >= 0
 			? { rev: event.rev }
 			: {}),
+		...(refused ? { refused } : {}),
 		...(event.settled === "completed" ||
 		event.settled === "failed" ||
 		event.settled === "cancelled"

@@ -193,6 +193,20 @@ describe("chatPlaceToggleView", () => {
 		expect(localOnlyPlacement({ place: "cloud" }, undefined, "dev-a")).toEqual({
 			place: "cloud",
 		});
+		// A chat a local-only turn ran stays on this computer even once its folder's project is
+		// noted on it (the server still has no chat row): the place is this computer, not Cloud.
+		expect(
+			localOnlyPlacement(
+				{ place: "cloud" },
+				{ folder: "/p", projectId: "p1", localOnly: true },
+				"dev-a",
+			),
+		).toEqual({
+			place: "device",
+			deviceId: "dev-a",
+			folder: "/p",
+			localOnly: true,
+		});
 		expect(localOnlyPlacement({ place: "cloud" }, imported, null)).toEqual({
 			place: "cloud",
 		});

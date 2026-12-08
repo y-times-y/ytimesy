@@ -62,12 +62,15 @@ export function localOnlyPlacement(
 		| {
 				readonly folder?: string | undefined;
 				readonly projectId?: string | undefined;
+				/** A local-only turn ran it: no chat row on the server, whatever project it is noted under. */
+				readonly localOnly?: boolean | undefined;
 		  }
 		| undefined,
 	hereDeviceId: string | null,
 ): ChatPlacementRead {
 	if (placement.place !== "cloud") return placement;
-	if (!entry?.folder || entry.projectId || !hereDeviceId) return placement;
+	if (!entry?.folder || !hereDeviceId) return placement;
+	if (entry.projectId && !entry.localOnly) return placement;
 	return {
 		place: "device",
 		deviceId: hereDeviceId,

@@ -73,4 +73,55 @@ describe("a local turn's items shown before the server has them", () => {
 			settled: "completed",
 		});
 	});
+
+	it("keeps a refusal, which carries no items (a waiting message dropped after Stop)", () => {
+		expect(
+			parseLocalTurnProgress({
+				sessionId: "s",
+				turnId: "t",
+				items: [],
+				settled: "failed",
+				refused: { code: "refused", message: "You stopped the run." },
+			}),
+		).toEqual({
+			sessionId: "s",
+			turnId: "t",
+			items: [],
+			settled: "failed",
+			refused: { code: "refused", message: "You stopped the run." },
+		});
+	});
+
+	it("keeps which waiting message a refusal is about", () => {
+		expect(
+			parseLocalTurnProgress({
+				sessionId: "s",
+				turnId: "t",
+				items: [],
+				refused: { code: "refused", message: "Dropped.", messageId: "m1" },
+			})?.refused,
+		).toEqual({ code: "refused", message: "Dropped.", messageId: "m1" });
+		expect(
+			parseLocalTurnProgress({
+				sessionId: "s",
+				turnId: "t",
+				items: [],
+				refused: { code: "refused", message: "Dropped.", messageId: 5 },
+			})?.refused,
+		).toEqual({ code: "refused", message: "Dropped." });
+	});
+
+	it("still ignores an empty event that refuses nothing", () => {
+		expect(
+			parseLocalTurnProgress({ sessionId: "s", turnId: "t", items: [] }),
+		).toBeNull();
+		expect(
+			parseLocalTurnProgress({
+				sessionId: "s",
+				turnId: "t",
+				items: [],
+				refused: { code: 1 },
+			}),
+		).toBeNull();
+	});
 });

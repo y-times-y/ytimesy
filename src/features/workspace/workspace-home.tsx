@@ -2694,6 +2694,24 @@ export function WorkspaceHome({
 		return listen((raw) => {
 			const event = parseLocalTurnProgress(raw);
 			if (!event) return;
+			// A send that did not start, or a waiting message dropped (after Stop): say so, and
+			// re-read the open chat so its "Queued" line goes.
+			if (event.refused) {
+				toast(event.refused.message);
+				const dropped = event.refused.messageId;
+				if (dropped && event.sessionId === selectedSessionIdRef.current) {
+					// The message never started: its line goes (it would otherwise stay shown as sent).
+					sendsRef.current = sendsRef.current.filter(
+						(send) => send.id !== dropped,
+					);
+					setSession((current) =>
+						sessionWithoutFailedSend(current, dropped, current.turnStatus),
+					);
+				}
+				if (event.sessionId === selectedSessionIdRef.current)
+					refetchOpenSession.current();
+				return;
+			}
 			noteLocalTurnStarted(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();

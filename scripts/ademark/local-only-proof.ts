@@ -34,6 +34,8 @@ const { values } = parseArgs({
 		out: { type: "string" },
 		mode: { type: "string", default: "on" },
 		port: { type: "string", default: "19490" },
+		// Stop after a step ("second"): a short diagnostic run, not a full attempt.
+		until: { type: "string" },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -53,12 +55,12 @@ const COMPOSER = `document.querySelector('textarea[placeholder^="What would you 
 const results: Record<string, unknown> = { mode: values.mode };
 // The whole proof is bounded: past four minutes it reports what it has and ends.
 const overall = setTimeout(() => {
-	console.error("[proof] overall timeout (4 minutes)");
+	console.error("[proof] overall timeout (6 minutes)");
 	results.timedOut = true;
 	console.log(JSON.stringify(results, null, 1));
 	for (const app of launched) app.kill();
 	process.exit(2);
-}, 240_000);
+}, 360_000);
 overall.unref?.();
 
 const gitEnv = {
@@ -109,12 +111,19 @@ const recorderUrl = `http://127.0.0.1:${(recorder.address() as { port: number })
 // ---- our own scripted model: echoes, or holds a long command on a keyword
 let slowCalls = 0;
 let killCalls = 0;
+let moveCalls = 0;
 const model = await startScriptedModel({
 	// A slow command once per keyword (a later request in a chat that holds the stand-in
 	// result of an earlier stopped command answers in text).
 	decide: ({ text }) => {
 		const slow = /SLOW/.test(text) && slowCalls++ === 0;
 		const kill = /KILLME/.test(text) && killCalls++ === 0;
+		// The agent asks to move the chat to the cloud (the tool must refuse, in one line).
+		if (/MOVETOCLOUD/.test(text) && moveCalls++ === 0)
+			return {
+				tool: { name: "move_to_cloud", input: { action: "plan" } },
+				delayMs: 0,
+			};
 		return slow || kill
 			? { tool: { name: "bash", input: { command: "sleep 120" } }, delayMs: 0 }
 			: undefined;
@@ -179,19 +188,24 @@ async function chooseLocal(c: Cdp) {
 async function sendText(c: Cdp, message: string) {
 	console.error(`[proof] send: ${message.slice(0, 40)}`);
 	const shown = `document.body.innerText.includes(${JSON.stringify(message)})`;
-	for (let attempt = 0; attempt < 6; attempt++) {
-		await waitFor(c, COMPOSER, 15_000);
-		await c.eval(`${COMPOSER}.focus()`, false);
-		if ((await c.eval<string>(`${COMPOSER}.value`, false)) !== message) {
-			await c.eval(`${COMPOSER}.select()`, false);
-			await c.send("Input.insertText", { text: message });
-			await delay(300);
-			if ((await c.eval<string>(`${COMPOSER}.value`, false)) !== message)
-				continue;
+	for (let attempt = 0; attempt < 8; attempt++) {
+		try {
+			await waitFor(c, COMPOSER, 15_000);
+			await c.eval(`${COMPOSER}?.focus()`, false);
+			if ((await c.eval<string>(`${COMPOSER}?.value`, false)) !== message) {
+				await c.eval(`${COMPOSER}?.select()`, false);
+				await c.send("Input.insertText", { text: message });
+				await delay(300);
+				if ((await c.eval<string>(`${COMPOSER}?.value`, false)) !== message)
+					continue;
+			}
+			await c.eval(`${COMPOSER}?.focus()`, false);
+			await press(c, { key: "Enter", code: "Enter", vk: 13 });
+			if (await waitFor(c, shown, 3000)) return true;
+		} catch {
+			// The page re-rendered between two reads: try again.
+			await delay(500);
 		}
-		await c.eval(`${COMPOSER}?.focus()`, false);
-		await press(c, { key: "Enter", code: "Enter", vk: 13 });
-		if (await waitFor(c, shown, 3000)) return true;
 	}
 	return false;
 }
@@ -207,7 +221,9 @@ async function shot(c: Cdp, name: string) {
 		]);
 		writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
 	} catch (error) {
-		console.error(`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`);
+		console.error(
+			`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`,
+		);
 	}
 }
 async function attach() {
@@ -219,6 +235,13 @@ async function attach() {
 	return c;
 }
 const launched: Launched[] = [];
+// A failure ends the whole run, apps included: no hidden app is left holding the profile.
+for (const event of ["uncaughtException", "unhandledRejection"] as const)
+	process.on(event, (error) => {
+		console.error(`[proof] ${event}:`, error);
+		for (const app of launched) app.kill();
+		process.exit(1);
+	});
 const start = () => {
 	const app = launch({
 		profile,
@@ -241,13 +264,6 @@ const bridgeEntry = (c: Cdp, chatId: string) =>
 	c.eval(
 		`window.ytimesyDesktop.chats.list().then(l => { const e = (l.chats||[]).find(x => x.id === ${JSON.stringify(chatId)}); return e ? { state: e.state, folder: e.folder, projectId: e.projectId ?? null, complete: e.complete } : null; })`,
 	);
-const offline = (c: Cdp) =>
-	c.send("Network.emulateNetworkConditions", {
-		offline: true,
-		latency: 0,
-		downloadThroughput: -1,
-		uploadThroughput: -1,
-	});
 /** The chat as the app's store reads it: its newest items, as kind and a short text. */
 const itemsOf = (c: Cdp, chatId: string) =>
 	c.eval(
@@ -313,7 +329,9 @@ try {
 	await delay(2500);
 	for (let i = 0; i < 120; i++) {
 		const open = await c
-			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
+			.eval<boolean>(
+				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
+			)
 			.catch(() => false);
 		if (open) break;
 		await delay(500);
@@ -322,7 +340,9 @@ try {
 	c.on("Network.requestWillBeSent", (p) => {
 		const u = String(p.request?.url ?? "");
 		if (u.startsWith(stack.origin) && !u.includes("/assets/"))
-			pageCalls.push(`${p.request?.method} ${new URL(u).pathname.slice(0, 80)}`);
+			pageCalls.push(
+				`${p.request?.method} ${new URL(u).pathname.slice(0, 80)}`,
+			);
 	});
 	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
 	await chooseLocal(c);
@@ -341,8 +361,9 @@ try {
 	await delay(1500);
 	results.entryAfterFirst = await bridgeEntry(c, chatId);
 	await shot(c, "1-first-turn");
-	// From here the page cannot reach the server either (the runner never could).
-	await offline(c);
+	// The runner never reaches the server (its edge address is the refusing recorder). The page
+	// stays online: the window is the web app served by the stack, and a page the desktop could
+	// not load would show the app's own "Can't reach ytimesy" screen and take the bridge away.
 
 	// ---- 2. a second turn -------------------------------------------------------------
 	const SECOND = "LOCALONLY second message";
@@ -353,6 +374,25 @@ try {
 		40_000,
 	);
 	await shot(c, "2-second-turn");
+	if (values.until === "second") {
+		results.diagSecond = {
+			modelRequests: model.requests.map(
+				(r) =>
+					`${String(r.lastUser ?? "").slice(0, 30)} -> ${r.answered ?? ""}`,
+			),
+			items: await itemsOf(c, chatId).catch((e) => String(e)),
+			entry: await bridgeEntry(c, chatId).catch((e) => String(e)),
+			queued: await c
+				.eval(
+					`window.ytimesyDesktop.chats.queued({chatId: ${JSON.stringify(chatId)}}).then(q => q.length)`,
+				)
+				.catch((e) => String(e)),
+			pageTail: (await pageText(c)).slice(-600),
+		};
+		console.log(JSON.stringify(results, null, 1));
+		for (const app of launched) app.kill();
+		process.exit(0);
+	}
 
 	// ---- 3. Stop: a slow turn, a message behind it, then the Stop ---------------------
 	const SLOW = "LOCALONLY SLOW command";
@@ -364,10 +404,25 @@ try {
 	results.queuedBeforeStop = await c.eval(
 		`window.ytimesyDesktop.chats.queued({chatId: ${JSON.stringify(chatId)}}).then(q => q.length)`,
 	);
-	results.stopAnswer = await c.eval(
-		`window.ytimesyDesktop.chats.stop ? window.ytimesyDesktop.chats.stop({chatId: ${JSON.stringify(chatId)}}) : 'no stop bridge'`,
+	await shot(c, "3a-before-stop");
+	// The person's own Stop: the page's Stop button (not the bridge call).
+	results.stopClicked = await c.eval<boolean>(
+		`(() => { const b = document.querySelector('button[aria-label="Stop"]'); if (!b) return false; b.click(); return true; })()`,
+		false,
 	);
-	await delay(6000);
+	results.stopLineShown = await waitFor(
+		c,
+		`document.body.innerText.includes('You stopped the run')`,
+		20_000,
+	);
+	// The dropped message leaves the chat (no "Queued in this chat" line stays behind).
+	results.queuedLineGone = await waitFor(
+		c,
+		`!document.body.innerText.includes('Queued in this chat')`,
+		10_000,
+	);
+	await shot(c, "3b-after-drop");
+	await delay(3000);
 	results.entryAfterStop = await bridgeEntry(c, chatId);
 	results.queuedAfterStop = await c.eval(
 		`window.ytimesyDesktop.chats.queued({chatId: ${JSON.stringify(chatId)}}).then(q => q.length)`,
@@ -392,9 +447,20 @@ try {
 	c = await attach();
 	await waitFor(c, `window.ytimesyDesktop?.chats`, 60_000);
 	await delay(8000);
-	await c.send("Page.navigate", { url: `${stack.origin}/thread/${chatId}` });
+	await c.send("Page.navigate", { url: `${stack.origin}/` });
 	await waitFor(c, `document.body.innerText.length > 50`, 60_000);
 	await delay(5000);
+	// Open the chat the way a person does: its row in the sidebar (a chat with no server
+	// record has no web address of its own).
+	const rowOf = `[...document.querySelectorAll('.sidebar-chat-row')].find(r => r.querySelector('.sidebar-chat-title')?.textContent === 'LOCALONLY first message')?.querySelector('button.sidebar-chat')`;
+	results.rowFound = await waitFor(c, `Boolean(${rowOf})`, 30_000);
+	await c.eval(`(${rowOf})?.click()`, false);
+	await waitFor(
+		c,
+		`document.body.innerText.includes('LOCALONLY KILLME now')`,
+		30_000,
+	);
+	await delay(2000);
 	results.afterKillEntry = await bridgeEntry(c, chatId);
 	results.itemsAfterKill = await itemsOf(c, chatId);
 	results.interruptedNotice = /Interrupted when ytimesy closed/i.test(
@@ -406,10 +472,30 @@ try {
 	results.afterKillSent = await sendText(c, AFTER);
 	results.afterKillAnswered = await waitFor(
 		c,
-		`document.body.innerText.includes('Echo: ${AFTER}')`,
+		// The interrupted message is put back in the composer, so the echo carries both.
+		`/Echo: [^\\n]*after the crash/.test(document.body.innerText)`,
 		40_000,
 	);
 	await shot(c, "5-continued");
+
+	// ---- 6. move_to_cloud with the flag on: a clear short refusal, not silence ---------
+	const MOVE = "LOCALONLY MOVETOCLOUD please";
+	results.moveSent = await sendText(c, MOVE);
+	await waitFor(
+		c,
+		`document.body.innerText.includes('Echo: ${MOVE}') || document.body.innerText.includes('not available')`,
+		40_000,
+	);
+	await delay(2500);
+	const moveItems = (await c.eval<string>(
+		`window.ytimesyDesktop.chats.page({chatId: ${JSON.stringify(chatId)}}).then(p => JSON.stringify(p.items.slice(-4)))`,
+		false,
+	)) as string;
+	results.moveToolLine =
+		/Move to cloud is not available for chats that stay on this computer yet\./.exec(
+			moveItems,
+		)?.[0] ?? null;
+	await shot(c, "6-move-refused");
 
 	// ---- 5. what the server was asked ---------------------------------------------------
 	const presence = new Set([
@@ -433,7 +519,9 @@ try {
 	results.pageServerCalls = pageCalls;
 	results.modelRequests = model.requests.map((r) => r.lastUser.slice(0, 40));
 	results.listedChats = await c
-		.eval(`window.ytimesyDesktop.chats.list().then(l => (l.chats || []).map(x => x.id.slice(0, 8) + ':' + x.state))`)
+		.eval(
+			`window.ytimesyDesktop.chats.list().then(l => (l.chats || []).map(x => x.id.slice(0, 8) + ':' + x.state))`,
+		)
 		.catch(() => null);
 	// Nothing about the folder reached "the server" in any heartbeat.
 	results.heartbeats = registerBodies.length;
