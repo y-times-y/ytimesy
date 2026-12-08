@@ -3,7 +3,10 @@ import { useState } from "react";
 import { DetailsTip } from "#/components/details-tip";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
-import { useLocalFirstActive } from "#/domain/local-first-active";
+import {
+	useLocalFirstActive,
+	useLocalOnlyActive,
+} from "#/domain/local-first-active";
 import { UsageChoice } from "../analytics/usage-choice";
 import { TRAINING_DETAILS } from "./training-consent-settings";
 
@@ -15,22 +18,36 @@ import { TRAINING_DETAILS } from "./training-consent-settings";
  * answered (variant "dialog": only the cloud part, with Cancel).
  *
  * Wording must be true for the user's mode: the stronger "saved only on this
- * computer" line needs local storage active (useLocalFirstActive); until the
- * app says so, and whenever it is off, the card says what is true today.
+ * computer, never on ytimesy's servers" line needs the local-only mode
+ * (useLocalOnlyActive); with local storage but not that mode the server still
+ * keeps a short record of each chat; until the app says so, and whenever local
+ * storage is off, the card says what is true today.
  */
 
 export const LOCAL_PRIVACY_TITLE = "Your local work stays private";
 
-export function localPrivacyLines(localStorageActive: boolean): string[] {
-	return localStorageActive
-		? [
-				"Chats on this computer are saved only on this computer, encrypted, and never on ytimesy's servers.",
-				"The model call goes straight from this computer to the provider.",
-			]
-		: [
-				"Chats on this computer run on this computer. So your other devices can see them, they are saved in your account.",
-				"The model call goes straight from this computer to the provider.",
-			];
+export function localPrivacyLines(
+	localStorageActive: boolean,
+	localOnly = false,
+): string[] {
+	const provider =
+		"The model call goes straight from this computer to the provider.";
+	if (localStorageActive && localOnly)
+		return [
+			"Chats on this computer are saved only on this computer, encrypted, and never on ytimesy's servers.",
+			provider,
+		];
+	// Content stays here, but the server still keeps a short record of each chat
+	// and the folders the computer reports: say that, not the stronger line.
+	if (localStorageActive)
+		return [
+			"Chats on this computer are saved on this computer, encrypted. ytimesy's servers keep only that a chat exists, when it ran and the folders you added, never its messages or files.",
+			provider,
+		];
+	return [
+		"Chats on this computer run on this computer. So your other devices can see them, they are saved in your account.",
+		provider,
+	];
 }
 
 export const CLOUD_SECTION_TITLE = "If you use cloud agents";
@@ -87,6 +104,7 @@ export function DesktopPrivacyCard(props: {
 	const [telemetry, setTelemetry] = useState(false);
 	const [training, setTraining] = useState(false);
 	const localActive = useLocalFirstActive();
+	const localOnly = useLocalOnlyActive();
 	const dialog = props.variant === "dialog";
 	return (
 		<section
@@ -101,7 +119,7 @@ export function DesktopPrivacyCard(props: {
 			{props.telemetry && !dialog ? (
 				<section className="flex flex-col gap-2" aria-label="On this computer">
 					<h3 className="font-medium">{LOCAL_PRIVACY_TITLE}</h3>
-					{localPrivacyLines(localActive).map((line) => (
+					{localPrivacyLines(localActive, localOnly).map((line) => (
 						<p key={line} className="text-muted-foreground">
 							{line}
 						</p>

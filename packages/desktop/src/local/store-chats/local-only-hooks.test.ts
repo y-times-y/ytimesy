@@ -112,6 +112,8 @@ it("a second turn counts, and a chat the server holds is never marked local-only
 	await s2.history();
 	await s2.finalize("completed", [second, answer("a2", "y")]);
 	expect(store.chatInfo(CHAT)?.meta?.turnCount).toBe(2);
-	// Without the mode the hooks offer no local-only start at all.
-	expect(hooks(false).send?.localOnly).toBeUndefined();
+	// Without the mode the standalone start is still offered (a chat only this
+	// computer holds has no server to go on with), marked off: the send decides.
+	expect(hooks(false).send?.localOnly?.mode).toBe(false);
+	expect(hooks(true).send?.localOnly?.mode).toBe(true);
 });

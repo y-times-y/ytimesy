@@ -85,10 +85,16 @@ it("is the cloud part only, with Cancel, as the fallback dialog", () => {
 	expect(switches(html)).toEqual(["false"]);
 });
 
-it("makes the strong local claim only when local storage is active", () => {
-	const active = localPrivacyLines(true).join(" ");
+it("makes the strong local claim only in the local-only mode, and says what the server keeps otherwise", () => {
+	const active = localPrivacyLines(true, true).join(" ");
 	expect(active).toContain("only on this computer");
 	expect(active).toContain("never on ytimesy's servers");
+	// Local storage without that mode: the server keeps a short record of each chat.
+	const storage = localPrivacyLines(true).join(" ");
+	expect(storage).not.toContain("never on ytimesy's servers");
+	expect(storage).not.toContain("only on this computer");
+	expect(storage).toContain("keep only that a chat exists");
+	expect(storage).toContain("never its messages or files");
 	const off = localPrivacyLines(false).join(" ");
 	// Today's default: no claim that nothing leaves the computer.
 	expect(off).not.toMatch(/only on this computer|never|encrypted/i);
