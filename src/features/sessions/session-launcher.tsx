@@ -1871,7 +1871,11 @@ export function SessionLauncher({
 						? { localPlace: { ...sendPlace, projectId: folderProjectId } }
 						: {}),
 				...(reasoning?.id ? { reasoningId: reasoning.id } : {}),
-				...(speed ? { speed } : {}),
+				// Only a speed the chosen model lists (one picked on another model must not follow it).
+				...(speed &&
+				selectedModel?.speeds?.some((option) => option.id === speed)
+					? { speed }
+					: {}),
 				alternateContext:
 					alternateContext && Boolean(selectedModel?.contextWindow),
 				...(continueOn ? { continueOn } : {}),
