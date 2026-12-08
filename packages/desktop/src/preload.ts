@@ -33,6 +33,7 @@ if (
 		version: 1,
 		platform: process.platform,
 		appVersion,
+		about: () => ipcRenderer.invoke(CHANNELS.appInfo),
 		listLocalSessions: () => ipcRenderer.invoke(CHANNELS.listSessions),
 		planHandoff: (request: HandoffRequest) =>
 			ipcRenderer.invoke(CHANNELS.planHandoff, request),

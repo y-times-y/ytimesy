@@ -1,6 +1,7 @@
 // Bundles the main process, the preload script and the local worker, with the
 // CLI's import and the app's local-session readers, into dist/. esbuild comes
 // from the repository's root node_modules (like packages/ytimesy-cli).
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -8,6 +9,21 @@ import { build } from "esbuild";
 // fileURLToPath: a URL's pathname is "/C:/…" on Windows.
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const { version } = JSON.parse(readFileSync(here("./package.json"), "utf8"));
+// The commit this build comes from (short): CI's, else the checkout's. About,
+// Settings and diagnostics name it (src/version-info.ts).
+const commit = (() => {
+	try {
+		const full =
+			process.env.GITHUB_SHA ||
+			execFileSync("git", ["rev-parse", "HEAD"], {
+				cwd: here("../.."),
+				encoding: "utf8",
+			}).trim();
+		return full.slice(0, 7);
+	} catch {
+		return "dev";
+	}
+})();
 
 const common = {
 	bundle: true,
@@ -21,7 +37,10 @@ const common = {
 	// The app's sources use the repository's "#/" paths.
 	tsconfig: here("../../tsconfig.json"),
 	// The CLI's version constant: the desktop reports its own.
-	define: { __YTIMESY_VERSION__: JSON.stringify(`desktop-${version}`) },
+	define: {
+		__YTIMESY_VERSION__: JSON.stringify(`desktop-${version}`),
+		__YTIMESY_COMMIT__: JSON.stringify(commit),
+	},
 };
 
 await Promise.all([

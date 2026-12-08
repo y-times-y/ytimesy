@@ -220,6 +220,8 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 	const log = input.env.YTIMESY_DEV_UPDATE_LOG || undefined;
 	const busyFile = input.env.YTIMESY_DEV_UPDATE_BUSY_FILE || undefined;
 	const emitter = new EventEmitter();
+	/** YTIMESY_DEV_UPDATE_UNSIGNED=1: this build cannot install updates (unsigned macOS). */
+	const installable = input.env.YTIMESY_DEV_UPDATE_UNSIGNED !== "1";
 	const record = (entry: Record<string, unknown>) => {
 		if (!log) return;
 		try {
@@ -238,7 +240,8 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 		checkForUpdates: async () => {
 			emitter.emit("checking-for-update");
 			emitter.emit("update-available", { version });
-			emitter.emit("update-downloaded", { version });
+			// An unsigned build only learns the version exists: nothing downloads.
+			if (installable) emitter.emit("update-downloaded", { version });
 			return null;
 		},
 		quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) =>
@@ -247,6 +250,7 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 	return {
 		updater,
 		version,
+		installable,
 		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,
 		firstCheckDelayMs: 1_000,
 		/** A local chat "runs" while YTIMESY_DEV_UPDATE_BUSY_FILE exists. */

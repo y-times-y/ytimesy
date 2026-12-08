@@ -4,6 +4,7 @@
  * the user's computer can do, through `window.ytimesyDesktop`: list the
  * coding-agent sessions on this computer and continue one in the cloud.
  */
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,11 +105,20 @@ import {
 	releasePage,
 } from "./update-health.ts";
 import {
+	DOWNLOAD_PAGE,
 	startUpdates,
 	type UpdateChannel,
 	updateMenuLabel,
 	updatesEnabled,
 } from "./updates.ts";
+import {
+	type AppVersionInfo,
+	aboutPanelOptions,
+	BUILD_COMMIT,
+	isDeveloperIdSignature,
+	versionLine,
+} from "./version-info.ts";
+import { fetchVersionPolicy } from "./version-policy.ts";
 import { createWindowDrag } from "./window-drag.ts";
 import {
 	fitToWorkArea,
@@ -372,7 +382,8 @@ const crashes: { at: number; reason: string; exitCode: number }[] = [];
 
 function diagnostics() {
 	return diagnosticsText({
-		appVersion: APP_VERSION,
+		// The version and the commit it was built from (Help > Diagnostics).
+		appVersion: `${APP_VERSION} (${BUILD_COMMIT})`,
 		versions: process.versions,
 		platform: process.platform,
 		osRelease: os.release(),
@@ -1003,6 +1014,11 @@ function registerBridge() {
 		fromApp(event);
 		return updateView();
 	});
+	// Version, channel and build for Settings (app pages only).
+	ipcMain.handle(CHANNELS.appInfo, (event) => {
+		fromApp(event);
+		return appInfo();
+	});
 	ipcMain.on(CHANNELS.updateInstall, (event) => {
 		fromApp(event);
 		// Not while a local chat runs: the page asks first (installWhenIdle).
@@ -1201,6 +1217,12 @@ function buildMenu() {
 		{
 			role: "help",
 			submenu: [
+				{
+					// The version in one copyable line (also in Settings).
+					label: `ytimesy ${versionLine(appInfo())}`,
+					click: () => clipboard.writeText(versionLine(appInfo())),
+				},
+				{ type: "separator" },
 				...(updates
 					? [
 							{
@@ -1299,6 +1321,37 @@ function changeUpdateChannel(channel: UpdateChannel) {
 	if (preferences.updateChannel === channel) return;
 	setPreferences({ updateChannel: channel });
 	updates?.setChannel(channel);
+	applyAboutPanel();
+}
+
+/** Whether this build is signed with a Developer ID (macOS only; null elsewhere or until known). */
+let buildSigned: boolean | null = null;
+
+/** What the app says about its own version (About, Settings, diagnostics). */
+function appInfo(): AppVersionInfo {
+	return {
+		version: APP_VERSION,
+		channel: preferences.updateChannel,
+		commit: BUILD_COMMIT,
+		signed: buildSigned,
+	};
+}
+
+/** The About panel (the app menu's "About ytimesy" on macOS) names the version and build. */
+function applyAboutPanel() {
+	app.setAboutPanelOptions(aboutPanelOptions(appInfo()));
+}
+
+/** macOS: reads the app bundle's signature once; an unsigned build cannot install updates. */
+async function readBuildSigned(): Promise<boolean | null> {
+	if (process.platform !== "darwin" || !app.isPackaged) return null;
+	// ".../ytimesy.app/Contents/MacOS/ytimesy" -> ".../ytimesy.app"
+	const bundle = path.resolve(app.getPath("exe"), "..", "..", "..");
+	return new Promise((resolve) => {
+		execFile("codesign", ["-dvv", bundle], (error, _out, report) => {
+			resolve(error && !report ? null : isDeveloperIdSignature(report));
+		});
+	});
 }
 
 /**
@@ -1513,6 +1566,8 @@ void app.whenReady().then(async () => {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
+	buildSigned = await readBuildSigned();
+	applyAboutPanel();
 	if (
 		fakeUpdate ||
 		updatesEnabled({
@@ -1522,6 +1577,15 @@ void app.whenReady().then(async () => {
 		})
 	)
 		updates = startUpdates({
+			// An unsigned macOS build cannot install updates: it says a new version
+			// exists and sends the person to download it (updates.ts).
+			installable: fakeUpdate
+				? fakeUpdate.installable
+				: !(process.platform === "darwin" && buildSigned === false),
+			openDownload: () => void shell.openExternal(DOWNLOAD_PAGE),
+			// The server's oldest supported version (fails open when it cannot answer).
+			versionPolicy: () =>
+				fetchVersionPolicy({ fetch: globalThis.fetch, origin: APP_ORIGIN }),
 			updater: fakeUpdate
 				? (fakeUpdate.updater as unknown as AppUpdater)
 				: autoUpdater,

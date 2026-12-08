@@ -100,6 +100,8 @@ export const CHANNELS = {
 	windowDragEnd: "ytimesy:window-drag-end",
 	/** macOS: a double-click on the empty top bar zooms the window like a title bar. */
 	windowZoom: "ytimesy:window-zoom",
+	/** The app's version, channel and build commit, for Settings (app pages only). */
+	appInfo: "ytimesy:app-info",
 	/** The app updater's state, and its two actions (app pages only). */
 	updateState: "ytimesy:update-state",
 	updateEvent: "ytimesy:update-event",

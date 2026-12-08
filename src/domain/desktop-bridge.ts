@@ -158,11 +158,23 @@ export type HandoffResult =
 	| { readonly step: "cancelled" }
 	| { readonly step: "error"; readonly error: string; readonly next: string };
 
+/** What the app says about its own build (packages/desktop/src/version-info.ts). */
+export type DesktopAbout = {
+	readonly version: string;
+	readonly channel: "stable" | "beta";
+	/** The short commit the build came from; `dev` from the sources. */
+	readonly commit: string;
+	/** macOS: signed with a Developer ID (null: not checked). */
+	readonly signed: boolean | null;
+};
+
 export interface DesktopBridge {
 	readonly version: number;
 	/** `darwin`, `win32` or `linux`. */
 	readonly platform: string;
 	readonly appVersion: string;
+	/** The app's version, channel and build commit (Settings shows it, copyable); absent in older apps. */
+	about?(): Promise<DesktopAbout>;
 	listLocalSessions(): Promise<LocalSessionList>;
 	/** Uses the code (once) and returns the plan; uploads nothing. */
 	planHandoff(request: HandoffRequest): Promise<HandoffResult>;
