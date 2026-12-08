@@ -176,6 +176,8 @@ export type Env = {
 	extra: Record<string, string>;
 	/** The stack's scripted model is offered beside Claude Code (YTIMESY_LOCAL_MODEL_BASE_URL). */
 	scripted?: boolean;
+	/** The app's HOME (default: the real one, where the `claude` login is); a run on the Codex plan uses a copy of its login. */
+	home?: string;
 };
 export function makeEnv(
 	out: string,
@@ -229,7 +231,7 @@ export const startApp = (env: Env, extra: Record<string, string> = {}) => {
 		profile: env.profile,
 		origin: env.stack.origin,
 		port: env.port,
-		home: homedir(),
+		home: env.home ?? homedir(),
 		...(env.scripted ? { modelUrl: env.stack.modelUrl } : {}),
 		extraEnv: {
 			YTIMESY_LOCAL_FIRST: "*",
