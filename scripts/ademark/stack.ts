@@ -54,6 +54,10 @@ const { values } = parseArgs({
 		wake: { type: "boolean", default: false },
 		// A second signed-in user (stack.json `cookie2`): for proofs that another user is refused.
 		"second-user": { type: "boolean", default: false },
+		// The oldest desktop app the server supports (YTIMESY_DESKTOP_MIN_VERSION, /api/version): an app below it shows 'Update required'.
+		"desktop-min": { type: "string" },
+		// The latest stable desktop version /api/version names (YTIMESY_DESKTOP_LATEST_STABLE).
+		"desktop-latest": { type: "string" },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -246,6 +250,12 @@ Object.assign(process.env, {
 	YTIMESY_USER_HUB_USERS: "*",
 	...(values["local-first"] ? { YTIMESY_LOCAL_FIRST: "*" } : {}),
 	...(values["local-only"] ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
+	...(values["desktop-min"]
+		? { YTIMESY_DESKTOP_MIN_VERSION: values["desktop-min"] }
+		: {}),
+	...(values["desktop-latest"]
+		? { YTIMESY_DESKTOP_LATEST_STABLE: values["desktop-latest"] }
+		: {}),
 	FREESTYLE_API_KEY: "ademark-unused",
 	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
 	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,
