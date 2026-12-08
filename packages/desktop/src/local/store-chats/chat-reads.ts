@@ -38,7 +38,7 @@ import {
 	TRANSCRIPT_PAGE_TURNS,
 	transcriptPageBefore,
 } from "../../../../../src/domain/transcript-page.ts";
-import { folderSpellings } from "../folder-key.ts";
+import { folderKey, folderSpellings } from "../folder-key.ts";
 import type { ChatInfo, ChatStore } from "./store.ts";
 
 /** The rows before a delta's first change that can anchor the browser's merge (agent-session-delta.ts). */
@@ -91,6 +91,17 @@ export function listChats(
 	for (const folder of folders ?? [])
 		for (const spelling of folderSpellings(folder))
 			known[store.folderId(spelling)] ??= folder;
+	// The projects of this computer (local-only mode): a chat with no project of
+	// the server's belongs to the one whose folder it works in.
+	const localProjects = store.localProjects();
+	const projectOfFolder = new Map(
+		localProjects.map((project) => [folderKey(project.folder), project.id]),
+	);
+	const homeOf = (info: ChatInfo) => {
+		if (info.meta?.projectId) return info.meta.projectId;
+		if (!projectOfFolder.size || !info.meta?.folder) return undefined;
+		return projectOfFolder.get(folderKey(info.meta.folder));
+	};
 	return {
 		available: true,
 		...(folders ? { folders: known } : {}),
@@ -103,7 +114,7 @@ export function listChats(
 				title: info.title,
 				...(info.meta?.folder ? { folder: info.meta.folder } : {}),
 				...(info.meta?.branch ? { branch: info.meta.branch } : {}),
-				...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
+				...(homeOf(info) ? { projectId: homeOf(info) } : {}),
 				// Only a model the session's source named: nothing is guessed for a row.
 				...(info.meta?.bulkImport && info.meta.model
 					? { model: info.meta.model }

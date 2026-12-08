@@ -99,6 +99,8 @@ import {
 	parseLocalTurnProgress,
 } from "#/domain/local-progress";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
+import { withLocalProjects } from "#/domain/local-projects";
 import { localThreadRows } from "#/domain/local-thread-list";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
@@ -241,6 +243,7 @@ import {
 } from "#/features/analytics/web-vitals";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
 import { chooseChatFolderAgain } from "#/features/local-devices/chat-folder-recovery";
+import { useLocalProjects } from "#/features/local-devices/use-local-projects";
 import {
 	chatPlacementKey,
 	useChatPlacement,
@@ -729,9 +732,16 @@ export function WorkspaceHome({
 	const sidebarRevalidateMs = sidebarRevalidateInterval(
 		hubDelivery(useHubConnection()),
 	);
+	// This computer's own projects (local-only mode): none anywhere else.
+	const localProjects = useLocalProjects();
+	const withThisComputer = useCallback(
+		(list: Project[]) => [...withLocalProjects(list, localProjects)],
+		[localProjects],
+	);
 	const projects = useQuery({
 		queryKey: ["projects"],
 		queryFn: () => requestJson<Project[]>("/api/projects"),
+		select: withThisComputer,
 		initialData: initialProjects,
 		// Catch-all: a project added elsewhere has no hub signal, so a visible
 		// tab re-reads the list now and then (and on focus).
@@ -805,7 +815,7 @@ export function WorkspaceHome({
 			listProjectAgentSessions({
 				data: { projectId: selectedProject?.id },
 			}),
-		enabled: Boolean(selectedProject?.id),
+		enabled: Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id),
 		// The sidebar reads every project's list (below); switching to a
 		// project does not read its list again within that window.
 		staleTime: 30_000,
@@ -820,6 +830,8 @@ export function WorkspaceHome({
 			queryKey: ["agent-sessions", project.id],
 			queryFn: () =>
 				listProjectAgentSessions({ data: { projectId: project.id } }),
+			// A project of this computer has no server list to read.
+			enabled: !isLocalProjectId(project.id),
 			staleTime: 30_000,
 			refetchInterval: diagnosticSwitchOn("nolive")
 				? false
@@ -849,7 +861,11 @@ export function WorkspaceHome({
 				projectChatLists[index]?.data ?? [],
 				// Only while the server's list cannot be read: when it answers, it decides
 				// which chats exist (an archived or deleted chat must not come back).
-				projectChatLists[index]?.isError && localEntries ? localEntries : null,
+				// A project of this computer has no server list: this computer's chats are all of it.
+				(projectChatLists[index]?.isError || isLocalProjectId(project.id)) &&
+					localEntries
+					? localEntries
+					: null,
 				project.id,
 			),
 			localChatTitleMap,
@@ -1750,7 +1766,10 @@ export function WorkspaceHome({
 		selectedProject
 			? withLocalChats(
 					chats.data ?? [],
-					chats.isError && localEntries ? localEntries : null,
+					(chats.isError || isLocalProjectId(selectedProject.id)) &&
+						localEntries
+						? localEntries
+						: null,
 					selectedProject.id,
 				)
 			: (chats.data ?? []),
@@ -3017,7 +3036,7 @@ export function WorkspaceHome({
 	// The open project's environment; WorkspaceStatus polls it while it is set up.
 	const projectSetup = useQuery({
 		...workspaceStatusQuery(selectedProject?.id ?? ""),
-		enabled: Boolean(selectedProject?.id),
+		enabled: Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id),
 		// Catch-all: a setup change nobody signalled shows within a minute.
 		refetchInterval: diagnosticSwitchOn("nolive") ? false : sidebarRevalidateMs,
 		refetchOnWindowFocus: refetchOnFocusUnlessPushed,

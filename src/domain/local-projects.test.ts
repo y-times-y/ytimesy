@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import type { LocalProjectEntry } from "./local-chat-reads";
+import { localProjectToProject, withLocalProjects } from "./local-projects";
+import type { Project } from "./projects";
+
+const shop: LocalProjectEntry = {
+	id: "local-0123456789abcdef",
+	name: "shop-app",
+	folder: "/work/shop-app",
+	y2: true,
+	y2ChatId: "11111111-1111-4111-8111-111111111111",
+};
+const server: Project = {
+	id: "22222222-2222-4222-8222-222222222222",
+	name: "ytimesy",
+	repositoryId: 7,
+	installationId: 9,
+	fullName: "y-times-y/ytimesy",
+	branch: "main",
+	yEnabled: true,
+	ySquaredId: "33333333-3333-4333-8333-333333333333",
+};
+
+describe("a project of this computer, as the page lists projects", () => {
+	it("is a folder project with the folder's name, no repository and no server handle", () => {
+		const project = localProjectToProject(shop);
+		expect(project.id).toBe(shop.id);
+		expect(project.name).toBe("shop-app");
+		expect(project.repositoryId).toBe(0);
+		expect(project.installationId).toBe(0);
+		// A folder project (localFolderId set): nothing in the page treats it as a repository.
+		expect(project.localFolderId).toBe(shop.id);
+		// The path is the computer's own; the page's project carries only the name.
+		expect(JSON.stringify(project)).not.toContain("/work/shop-app");
+	});
+
+	it("has its computer Y2 only while the project's Y2 is on", () => {
+		expect(localProjectToProject(shop).yEnabled).toBe(true);
+		expect(localProjectToProject(shop).ySquaredIds).toEqual([shop.y2ChatId]);
+		const off = localProjectToProject({ ...shop, y2: false });
+		expect(off.yEnabled).toBe(false);
+		expect(off.ySquaredIds).toEqual([]);
+	});
+
+	it("is listed after the server's projects and never replaces one", () => {
+		const merged = withLocalProjects([server], [shop]);
+		expect(merged.map((p) => p.id)).toEqual([server.id, shop.id]);
+		expect(withLocalProjects([server], [])).toEqual([server]);
+		// Without local projects the very same list comes back (no re-render churn).
+		const list = [server];
+		expect(withLocalProjects(list, [])).toBe(list);
+	});
+});
