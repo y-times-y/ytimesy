@@ -6,7 +6,12 @@ import {
 	type DeviceCapabilities,
 	localPlaceAllowed,
 	parseDeviceCapabilities,
+	storedCapabilities,
 } from "#/domain/local-capabilities";
+import {
+	localFirstEnabledFor,
+	localOnlyEnabledFor,
+} from "#/domain/turn-executor";
 import {
 	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
@@ -239,7 +244,15 @@ export async function touchLocalDevice(
 			input.name?.slice(0, 120) ?? null,
 			input.platform?.slice(0, 32) ?? null,
 			input.version?.slice(0, 64) ?? null,
-			input.capabilities ? JSON.stringify(input.capabilities) : null,
+			input.capabilities
+				? JSON.stringify(
+						storedCapabilities(
+							input.capabilities,
+							// On both rollouts the server keeps no folder of the computer.
+							localFirstEnabledFor(userId) && localOnlyEnabledFor(userId),
+						),
+					)
+				: null,
 			input.publicKey ?? null,
 			input.viaHub === true ? true : null,
 		],

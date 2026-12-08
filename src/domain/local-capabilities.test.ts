@@ -8,6 +8,7 @@ import {
 	isStalePairing,
 	localPlaceAllowed,
 	parseDeviceCapabilities,
+	storedCapabilities,
 	unlessStalePairing,
 	withLiveFolders,
 	whereItRunsView,
@@ -377,6 +378,27 @@ describe("a plan model's fast flag", () => {
 				planModels: { codex: [{ id: "b", label: "B" }] },
 			})?.planModels,
 		).toEqual({ codex: [{ id: "b", label: "B" }] });
+	});
+});
+
+describe("what the server stores of a computer's report", () => {
+	const reported = {
+		providers: ["claude-code" as const],
+		folders: [{ name: "shop-app", path: "/Users/ada/shop-app" }],
+	};
+	it("keeps no folders key at all for a local-only user (not even an empty one)", () => {
+		const stored = storedCapabilities(reported, true);
+		expect(stored).toEqual({ providers: ["claude-code"] });
+		expect("folders" in stored).toBe(false);
+	});
+	it("keeps the report as it was for everyone else", () => {
+		expect(storedCapabilities(reported, false)).toEqual(reported);
+	});
+	it("reads a stored report without the key as a computer with no folders", () => {
+		expect(parseDeviceCapabilities({ providers: ["claude-code"] })).toEqual({
+			providers: ["claude-code"],
+			folders: [],
+		});
 	});
 });
 

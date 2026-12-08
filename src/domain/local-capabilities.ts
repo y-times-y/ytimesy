@@ -46,9 +46,25 @@ export const deviceCapabilitiesSchema = z
 					repo: z.string().min(1).max(200).optional(),
 				}),
 			)
-			.max(100),
+			.max(100)
+			// Absent in a local-only user's stored report (nothing about a computer's folders is kept): none.
+			.default([]),
 	})
 	.strict();
+
+/**
+ * The report as the server stores it: for a local-only user no `folders` key
+ * at all (the computer reports none, and an older reader still gets an empty
+ * list from the schema's default). Everyone else's report is kept as it was.
+ */
+export function storedCapabilities(
+	capabilities: DeviceCapabilities,
+	localOnly: boolean,
+): DeviceCapabilities | Omit<DeviceCapabilities, "folders"> {
+	if (!localOnly) return capabilities;
+	const { folders: _folders, ...rest } = capabilities;
+	return rest;
+}
 
 export type DeviceCapabilities = z.infer<typeof deviceCapabilitiesSchema>;
 
