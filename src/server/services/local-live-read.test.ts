@@ -452,6 +452,7 @@ describe("the endpoint", () => {
 			return Response.json({ ok: true });
 		},
 		send: async () => Response.json({ sent: true }, { status: 202 }),
+		computer: async () => Response.json({ computer: true }),
 		...over,
 	});
 	const seen: Parameters<LocalLiveHandlerDeps["read"]>[0][] = [];

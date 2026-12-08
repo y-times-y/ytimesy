@@ -11,7 +11,10 @@ import {
 	toBase64Url,
 } from "#/domain/sealed-box";
 import { sealedMessage } from "#/domain/sealed-message";
-import { localOnlyEnabledFor } from "#/domain/turn-executor";
+import {
+	localFirstEnabledFor,
+	localOnlyEnabledFor,
+} from "#/domain/turn-executor";
 import { deviceRemoteStarts } from "../adapters/local-devices";
 import {
 	json,
@@ -31,7 +34,9 @@ export type ComputerDeps = LiveReadDeps & {
 };
 export const computerDefaults: ComputerDeps = {
 	...liveReadDefaults,
-	localOnly: (userId) => localOnlyEnabledFor(userId),
+	// On both rollouts, as the computers view says.
+	localOnly: (userId) =>
+		localFirstEnabledFor(userId) && localOnlyEnabledFor(userId),
 	remoteStarts: deviceRemoteStarts,
 };
 

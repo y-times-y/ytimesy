@@ -79,6 +79,38 @@ describe("the list of computers", () => {
 		]);
 	});
 
+	it("for a local-only user shows no folder name, path or repository, and says so", async () => {
+		rows.list = [
+			{
+				id: "d1",
+				name: "Mac",
+				platform: "darwin",
+				running: 0,
+				last_seen_at: new Date(NOW - 5_000),
+				capabilities: {
+					providers: ["openai"],
+					folders: [{ name: "app", path: "/Users/a/app", repo: "a/app" }],
+				},
+			},
+		];
+		const off = await localDevicesView("alice", NOW);
+		expect(off.enabled && off.localOnly).toBe(false);
+		expect(off.devices[0]?.capabilities).toEqual({
+			providers: ["openai"],
+			folders: [{ name: "app", path: "/Users/a/app", repo: "a/app" }],
+		});
+		vi.stubEnv("YTIMESY_LOCAL_FIRST", "alice");
+		vi.stubEnv("YTIMESY_LOCAL_ONLY", "alice");
+		const on = await localDevicesView("alice", NOW);
+		expect(on.enabled && on.localOnly).toBe(true);
+		expect(on.devices[0]?.capabilities).toEqual({ providers: ["openai"] });
+		expect(JSON.stringify(on)).not.toContain("/Users/a");
+		expect(JSON.stringify(on)).not.toContain("a/app");
+		// Another user on the same server is not affected.
+		const other = await localDevicesView("bob", NOW);
+		expect(other.enabled && other.localOnly).toBe(false);
+	});
+
 	it("says local chats are off, with no computers, when the server has them off", async () => {
 		vi.stubEnv("YTIMESY_LOCAL_DEVICES", "");
 		expect(await localDevicesView("alice", NOW)).toEqual({

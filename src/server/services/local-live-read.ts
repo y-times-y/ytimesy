@@ -3,25 +3,15 @@ import { signDeliveryRequest } from "#/domain/delivery-auth";
 import {
 	argsDigest,
 	CHAT_READ_OPS,
-	COMPUTER_LIST_CHAT,
-	COMPUTER_OPS,
 	DEVICE_HUB_PATHS,
 	HUB_USER_READS_PER_MINUTE,
-	isWriteOp,
 	type ReadArgs,
 	readArgs,
 } from "#/domain/device-hub-protocol";
-import {
-	sealedContext,
-	sealToPublicKey,
-	toBase64Url,
-} from "#/domain/sealed-box";
+import { sealedContext, sealToPublicKey } from "#/domain/sealed-box";
 import { sealedMessage } from "#/domain/sealed-message";
 import { issueReadRequest } from "#/domain/turn-box-grant";
-import {
-	localFirstEnabledFor,
-	localOnlyEnabledFor,
-} from "#/domain/turn-executor";
+import { localFirstEnabledFor } from "#/domain/turn-executor";
 import {
 	deviceHubConfiguration,
 	notifyDeviceHub,

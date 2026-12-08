@@ -8,6 +8,7 @@ import {
 import {
 	localDevicesEnabledFor,
 	localFirstEnabledFor,
+	localOnlyEnabledFor,
 } from "#/domain/turn-executor";
 import { callerDeviceId } from "../adapters/caller-device";
 import { revokeDeviceHub } from "../adapters/device-hub-notify";
@@ -131,14 +132,25 @@ export async function renewLocalDevice(userId: string, deviceId: string) {
 	};
 }
 
+function withoutFolders<T extends { folders?: unknown }>(
+	capabilities: T,
+): Omit<T, "folders"> {
+	const { folders: _folders, ...rest } = capabilities;
+	return rest;
+}
+
 export async function localDevicesView(userId: string, now = Date.now()) {
 	if (!localDevicesEnabledFor(userId))
 		return { enabled: false as const, devices: [] };
 	const devices = await listLocalDevices(userId);
+	// On both rollouts: a local-only user's computers are read live, and the server shows no folder of them.
+	const localOnly = localFirstEnabledFor(userId) && localOnlyEnabledFor(userId);
 	return {
 		enabled: true as const,
 		/** The content-free chat rollout (YTIMESY_LOCAL_FIRST): the copy in Settings says where history lives. */
 		localFirst: localFirstEnabledFor(userId),
+		/** The local-only rollout (YTIMESY_LOCAL_ONLY): the web lists this user's computers' chats live, and the server keeps no folder of them. */
+		localOnly,
 		devices: devices.map((device) => ({
 			id: device.id,
 			name: device.name,
@@ -149,8 +161,15 @@ export async function localDevicesView(userId: string, now = Date.now()) {
 				device.hub_connected,
 			),
 			running: device.running,
-			/** What it offers (ids and folder paths); null until its app reports. */
-			capabilities: device.capabilities,
+			/**
+			 * What it offers (ids and folder paths); null until its app reports. For a
+			 * local-only user, ids only: the web learns folders from the computer's own
+			 * list, never from here (an older report may still hold them).
+			 */
+			capabilities:
+				localOnly && device.capabilities
+					? withoutFolders(device.capabilities)
+					: device.capabilities,
 			/** "Let my other devices start chats here" (off by default). */
 			remoteStarts: device.remote_starts,
 			/** "Let my other devices read chats on this computer" (on by default). */
