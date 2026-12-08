@@ -10,6 +10,8 @@ import type {
 	LocalChatList,
 	LocalChatPage,
 	LocalChatSince,
+	LocalProjectEntry,
+	LocalProjectList,
 } from "../../../../../src/domain/local-chat-reads.ts";
 import {
 	type IncomingAttachment,
@@ -125,6 +127,25 @@ export type ChatsRequest =
 			readonly op: "hide";
 			readonly chatId: string;
 			readonly hidden: boolean;
+	  }
+	| {
+			/** The projects of this computer (local-only mode): folders the app holds as projects. */
+			readonly op: "projects";
+	  }
+	| {
+			/** Makes (or finds) the project of a folder this computer allows. */
+			readonly op: "add-project";
+			readonly folder: string;
+	  }
+	| {
+			readonly op: "remove-project";
+			readonly id: string;
+	  }
+	| {
+			/** Gives a project its computer Y² or takes it away. */
+			readonly op: "set-project-y2";
+			readonly id: string;
+			readonly on: boolean;
 	  }
 	| {
 			readonly op: "remember";
@@ -406,6 +427,22 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				? { op: "hide", chatId, hidden: raw.hidden !== false }
 				: null;
 		}
+		case "projects":
+			return { op: "projects" };
+		case "add-project": {
+			const folder = id(raw.folder, 4096);
+			return folder ? { op: "add-project", folder } : null;
+		}
+		case "remove-project": {
+			const projectId = id(raw.id, 64);
+			return projectId ? { op: "remove-project", id: projectId } : null;
+		}
+		case "set-project-y2": {
+			const projectId = id(raw.id, 64);
+			return projectId && typeof raw.on === "boolean"
+				? { op: "set-project-y2", id: projectId, on: raw.on }
+				: null;
+		}
 		case "remember": {
 			const chatId = id(raw.chatId);
 			if (!chatId) return null;
@@ -475,6 +512,8 @@ export function answerChatsRequest(
 ):
 	| SearchAnswer
 	| LocalChatList
+	| LocalProjectList
+	| LocalProjectEntry
 	| LocalChatPage
 	| LocalChatSince
 	| LocalChatDetail
@@ -500,6 +539,10 @@ export function answerChatsRequest(
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
 		if (request.op === "remember" || request.op === "hide") return false;
+		if (request.op === "projects") return { projects: [] };
+		if (request.op === "add-project") return null;
+		if (request.op === "remove-project" || request.op === "set-project-y2")
+			return false;
 		return OFF;
 	}
 	try {
@@ -522,6 +565,30 @@ export function answerChatsRequest(
 				return rememberView(store, request);
 			case "hide":
 				return store.hideImport(request.chatId, request.hidden);
+			case "projects":
+				return {
+					projects: store.localProjects().map((project) => ({
+						id: project.id,
+						name: project.name,
+						folder: project.folder,
+						y2: project.y2,
+						y2ChatId: project.y2ChatId,
+					})),
+				};
+			case "add-project": {
+				const project = store.addLocalProject(request.folder);
+				return {
+					id: project.id,
+					name: project.name,
+					folder: project.folder,
+					y2: project.y2,
+					y2ChatId: project.y2ChatId,
+				};
+			}
+			case "remove-project":
+				return store.removeLocalProject(request.id);
+			case "set-project-y2":
+				return store.setLocalProjectY2(request.id, request.on);
 			case "queued":
 				return queuedItems(store, request.chatId);
 			case "import-states":
@@ -552,6 +619,10 @@ export function answerChatsRequest(
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
 		if (request.op === "remember" || request.op === "hide") return false;
+		if (request.op === "projects") return { projects: [] };
+		if (request.op === "add-project") return null;
+		if (request.op === "remove-project" || request.op === "set-project-y2")
+			return false;
 		return OFF;
 	}
 }

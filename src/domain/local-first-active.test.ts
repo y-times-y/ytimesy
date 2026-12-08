@@ -3,10 +3,46 @@ import {
 	activeChats,
 	localChats,
 	localFirstActive,
+	localOnlyActive,
 	resetLocalFirstActive,
 } from "./local-first-active";
 
-type State = { active: boolean; newChats: boolean };
+type State = { active: boolean; newChats: boolean; localOnly?: boolean };
+
+describe("the page's view of local-only mode", () => {
+	beforeEach(() => resetLocalFirstActive());
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("is off in a browser, in an older app, and while the app says nothing", async () => {
+		expect(localOnlyActive()).toBe(false);
+		installBridge({ state: async () => ({ active: true, newChats: true }) });
+		expect(localOnlyActive()).toBe(false);
+		await settle();
+		expect(localFirstActive()).toBe(true);
+		expect(localOnlyActive()).toBe(false);
+	});
+
+	it("follows the app: on only while the store is in use and the app says local-only", async () => {
+		let listener: (state: State) => void = () => undefined;
+		installBridge({
+			state: async () => ({ active: true, newChats: true, localOnly: true }),
+			onState: (next: (state: State) => void) => {
+				listener = next;
+				return () => undefined;
+			},
+		});
+		expect(localOnlyActive()).toBe(false);
+		await settle();
+		expect(localOnlyActive()).toBe(true);
+		listener({ active: true, newChats: true });
+		expect(localOnlyActive()).toBe(false);
+		listener({ active: true, newChats: true, localOnly: true });
+		expect(localOnlyActive()).toBe(true);
+		// The store closed: nothing is local-only for the page.
+		listener({ active: false, newChats: false, localOnly: true });
+		expect(localOnlyActive()).toBe(false);
+	});
+});
 
 function installBridge(chats: Record<string, unknown> | undefined) {
 	vi.stubGlobal("window", {

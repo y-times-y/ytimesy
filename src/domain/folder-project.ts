@@ -96,3 +96,22 @@ export async function ensureFolderProject(input: {
 		map: withFolderProject(input.map, input.folder, made.id),
 	};
 }
+
+/**
+ * Why the server will not record a folder project (null: it may). A user on
+ * the local-only rollout keeps their folders on the computer alone
+ * (docs/design/local-only-chats.md): the app makes the project in its own
+ * store, and an older page asking the server gets this answer instead of a
+ * row that holds the folder's name.
+ */
+export function folderProjectRefusal(input: {
+	readonly desktopApp: boolean;
+	readonly localDevices: boolean;
+	readonly localOnly: boolean;
+}): string | null {
+	if (!input.desktopApp || !input.localDevices)
+		return "Folders on this computer are not available.";
+	if (input.localOnly)
+		return "Folders on this computer stay on this computer: this app keeps the project itself.";
+	return null;
+}

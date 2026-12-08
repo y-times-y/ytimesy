@@ -3,6 +3,7 @@ import {
 	ensureFolderProject,
 	folderForProject,
 	folderProjectName,
+	folderProjectRefusal,
 	parseFolderProjects,
 	projectForFolder,
 	withFolderProject,
@@ -67,4 +68,37 @@ it("an imported chat's folder becomes its project: found by the saved map, else 
 	});
 	expect(trusted.projectId).toBe("p1");
 	expect(create).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a folder project the server would hold only where the app keeps it itself", () => {
+	expect(
+		folderProjectRefusal({
+			desktopApp: true,
+			localDevices: true,
+			localOnly: false,
+		}),
+	).toBeNull();
+	// A browser, or an account without local chats: not available at all.
+	expect(
+		folderProjectRefusal({
+			desktopApp: false,
+			localDevices: true,
+			localOnly: false,
+		}),
+	).toMatch(/not available/);
+	expect(
+		folderProjectRefusal({
+			desktopApp: true,
+			localDevices: false,
+			localOnly: false,
+		}),
+	).toMatch(/not available/);
+	// Local-only: the folder's name is never written to the server.
+	expect(
+		folderProjectRefusal({
+			desktopApp: true,
+			localDevices: true,
+			localOnly: true,
+		}),
+	).toMatch(/stay on this computer/);
 });

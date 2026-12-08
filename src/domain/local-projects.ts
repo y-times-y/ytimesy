@@ -1,0 +1,54 @@
+import type { LocalChatsReadBridge } from "./desktop-bridge";
+import type { LocalProjectEntry } from "./local-chat-reads";
+import type { Project } from "./projects";
+
+/**
+ * A project of this computer (local-only mode, docs/design/local-only-chats.md)
+ * as the page lists projects: a folder project with the folder's name. The
+ * server holds no row for it; the id is the app's (`local-` and 16 hex digits).
+ * Its Y² is the computer's, a chat of the app's own store.
+ */
+export function localProjectToProject(entry: LocalProjectEntry): Project {
+	return {
+		id: entry.id,
+		name: entry.name,
+		repositoryId: 0,
+		installationId: 0,
+		fullName: entry.name,
+		branch: "",
+		// A folder project (no repository, no cloud environment).
+		localFolderId: entry.id,
+		// Its Y² chat does not run yet (local-only design, phase 4 status): no Super agent row to open.
+		yEnabled: false,
+		ySquaredId: null,
+		ySquaredIds: [],
+	};
+}
+
+/** The server's projects, then this computer's. The same list comes back when there are none here. */
+export function withLocalProjects(
+	projects: readonly Project[],
+	local: readonly LocalProjectEntry[],
+): readonly Project[] {
+	if (local.length === 0) return projects;
+	const known = new Set(projects.map((project) => project.id));
+	return [
+		...projects,
+		...local
+			.filter((entry) => !known.has(entry.id))
+			.map((entry) => localProjectToProject(entry)),
+	];
+}
+
+/**
+ * Makes (or finds) the project of a folder in the app's own store: the folder
+ * is the person's, so nothing about it is sent anywhere. Null in a browser, in
+ * an app that cannot (older, store closed) and when the app refuses.
+ */
+export async function openLocalProject(
+	chats: Pick<LocalChatsReadBridge, "addProject"> | null | undefined,
+	folder: string,
+): Promise<LocalProjectEntry | null> {
+	if (!chats?.addProject) return null;
+	return chats.addProject({ folder }).catch(() => null);
+}

@@ -35,6 +35,11 @@ export const CHANNELS = {
 	chatsSearch: "ytimesy:chats-search",
 	chatsRememberView: "ytimesy:chats-remember-view",
 	chatsHide: "ytimesy:chats-hide",
+	/** The projects of this computer (local-only mode): list, make, remove, and the computer Y² switch. */
+	chatsProjects: "ytimesy:chats-projects",
+	chatsAddProject: "ytimesy:chats-add-project",
+	chatsRemoveProject: "ytimesy:chats-remove-project",
+	chatsSetProjectY2: "ytimesy:chats-set-project-y2",
 	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
 	chatsSend: "ytimesy:chats-send",
 	/** The chat's messages waiting on this computer behind a running turn. */

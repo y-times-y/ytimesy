@@ -17,6 +17,7 @@
  * The interface is narrow on purpose: a SQLCipher swap changes this file and
  * `crypto.ts`, nothing that calls it.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
@@ -30,6 +31,7 @@ import {
 	type SessionItem,
 	sessionTitleFromText,
 } from "../../../../../src/domain/session-item.ts";
+import { folderKey } from "../folder-key.ts";
 import { Sealer } from "./crypto.ts";
 
 /** Forward-only. Each runs in one transaction, after a backup copy of an existing database. */
@@ -158,6 +160,20 @@ create table queue (
 create index queue_by_chat on queue(chat_id, seq);
 `,
 	},
+	{
+		// Local-only mode: a folder group is a project of this computer and the
+		// server holds no row for it. The id comes from the folder (stable, never
+		// the name); the name and the folder are sealed (they are the person's).
+		version: 5,
+		sql: `
+create table local_project (
+  id text primary key,
+  created_at integer not null,
+  y2 integer not null default 1,
+  body blob not null
+);
+`,
+	},
 ];
 
 export type StoreHook = (point: string) => void;
@@ -253,6 +269,26 @@ export type ChatMeta = {
 	/** What the agent is told once at its next turn's start about a branch change a commit found. */
 	readonly branchNote?: string;
 };
+
+/** A project of this computer (local-only mode): a folder the person works in, held by the app alone. */
+export type LocalProject = {
+	/** `local-` and 16 hex digits of the folder's key: stable, and never the name. */
+	readonly id: string;
+	/** The folder's own name. */
+	readonly name: string;
+	readonly folder: string;
+	/** Whether the project has its computer Y² (the Super agent) here. */
+	readonly y2: boolean;
+	/** The id of the project's Y² chat on this computer (the same every time; the chat exists after its first message). */
+	readonly y2ChatId: string;
+	readonly createdAt: number;
+};
+
+/** The id of a local project's Y² chat: a UUID made from the project id (a chat id is a UUID everywhere the page opens one). */
+export function localY2ChatId(projectId: string): string {
+	const hex = createHash("sha256").update(`y2|${projectId}`).digest("hex");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 export type ChatInfo = {
 	readonly id: string;
@@ -1392,6 +1428,83 @@ export class ChatStore {
 			this.mergeMeta(chatId, { hiddenAt: hidden ? this.now() : undefined }),
 		);
 		return true;
+	}
+
+	/** The projects of this computer (local-only mode), newest first. */
+	localProjects(): LocalProject[] {
+		const rows = this.prepare(
+			"select id, created_at, y2, body from local_project order by created_at desc, id",
+		).all() as {
+			id: string;
+			created_at: number;
+			y2: number;
+			body: Uint8Array;
+		}[];
+		return rows.map((row) => {
+			const body = JSON.parse(
+				this.sealer.open(row.body, `local-project|${row.id}`),
+			) as { name: string; folder: string };
+			return {
+				id: row.id,
+				name: body.name,
+				folder: body.folder,
+				y2: row.y2 === 1,
+				y2ChatId: localY2ChatId(row.id),
+				createdAt: row.created_at,
+			};
+		});
+	}
+
+	/** Makes (or finds) the project of a folder. The same folder, spelled any way, is the same project. */
+	addLocalProject(folder: string): LocalProject {
+		const key = folderKey(folder);
+		const id = `local-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
+		const existing = this.localProjects().find((project) => project.id === id);
+		if (existing) return existing;
+		const trimmed = folder.replace(/[\\/]+$/, "");
+		const name = trimmed.split(/[\\/]/).pop() || trimmed;
+		const createdAt = this.now();
+		const body = this.sealer.seal(
+			JSON.stringify({ name, folder: trimmed }),
+			`local-project|${id}`,
+		);
+		this.write("local-project", false, () =>
+			this.prepare(
+				"insert into local_project(id, created_at, y2, body) values(?,?,1,?)",
+			).run(id, createdAt, body),
+		);
+		return {
+			id,
+			name,
+			folder: trimmed,
+			y2: true,
+			y2ChatId: localY2ChatId(id),
+			createdAt,
+		};
+	}
+
+	/** Takes a project off this computer (its chats stay; they are listed by their folder). */
+	removeLocalProject(id: string): boolean {
+		return this.write(
+			"local-project",
+			false,
+			() =>
+				this.prepare("delete from local_project where id=?").run(id).changes >
+				0,
+		);
+	}
+
+	/** Gives the project its computer Y² or takes it away. False for an id that is not here. */
+	setLocalProjectY2(id: string, on: boolean): boolean {
+		return this.write(
+			"local-project",
+			false,
+			() =>
+				this.prepare("update local_project set y2=? where id=?").run(
+					on ? 1 : 0,
+					id,
+				).changes > 0,
+		);
 	}
 
 	/** Merges display fields the page learned (the server's view fields, folder, branch) into the chat's sealed meta. */

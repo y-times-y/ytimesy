@@ -9,13 +9,11 @@ it("takes a stop request with a chat id, nothing else", () => {
 	});
 	expect(parseChatsRequest({ op: "stop", chatId: "" })).toBeNull();
 	expect(parseChatsRequest({ op: "stop" })).toBeNull();
-	expect(
-		parseChatsRequest({ op: "stop", chatId: "a".repeat(201) }),
-	).toBeNull();
+	expect(parseChatsRequest({ op: "stop", chatId: "a".repeat(201) })).toBeNull();
 	// Extra fields from the page are dropped.
-	expect(
-		parseChatsRequest({ op: "stop", chatId: "abc", turnId: "x" }),
-	).toEqual({ op: "stop", chatId: "abc" });
+	expect(parseChatsRequest({ op: "stop", chatId: "abc", turnId: "x" })).toEqual(
+		{ op: "stop", chatId: "abc" },
+	);
 });
 
 it("answers false when no runner is there to stop anything", async () => {

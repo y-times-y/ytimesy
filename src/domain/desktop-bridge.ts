@@ -31,6 +31,8 @@ import type {
 	LocalChatPage,
 	LocalChatSearch,
 	LocalChatSince,
+	LocalProjectEntry,
+	LocalProjectList,
 	LocalViewNote,
 } from "./local-chat-reads";
 import type { LocalAgent } from "./local-import-view";
@@ -275,11 +277,17 @@ export interface LocalChatsReadBridge {
 	 * the server's rollout and the store being open) and whether new chats may
 	 * start here. Absent in an older app that exposes `chats` only when it is on.
 	 */
-	state?(): Promise<{ readonly active: boolean; readonly newChats: boolean }>;
+	state?(): Promise<{
+		readonly active: boolean;
+		readonly newChats: boolean;
+		/** Local-only mode: this computer's chats and projects have no server record (absent when off). */
+		readonly localOnly?: boolean;
+	}>;
 	onState?(
 		listener: (state: {
 			readonly active: boolean;
 			readonly newChats: boolean;
+			readonly localOnly?: boolean;
 		}) => void,
 	): () => void;
 	/** The chats this computer holds (titles, folder and branch as shown, whether the copy is whole). */
@@ -313,6 +321,22 @@ export interface LocalChatsReadBridge {
 	hide?(input: {
 		readonly chatId: string;
 		readonly hidden: boolean;
+	}): Promise<boolean>;
+	/**
+	 * The projects of this computer (local-only mode): folders the app holds as
+	 * projects with no server row. Empty when the store is closed. Absent in an
+	 * older app.
+	 */
+	projects?(): Promise<LocalProjectList>;
+	/** Makes (or finds) the project of a folder this computer allows; null when the store is closed. */
+	addProject?(input: {
+		readonly folder: string;
+	}): Promise<LocalProjectEntry | null>;
+	removeProject?(input: { readonly id: string }): Promise<boolean>;
+	/** Gives a project its computer Y² or takes it away. */
+	setProjectY2?(input: {
+		readonly id: string;
+		readonly on: boolean;
 	}): Promise<boolean>;
 	/**
 	 * Text search over the messages of the chats this computer holds (the
