@@ -63,6 +63,7 @@ import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
+import { computerAttachmentRefusal } from "#/domain/live-computer-send";
 import {
 	type AllowChatFolderResult,
 	type ChatFolderProblem,
@@ -236,6 +237,7 @@ import {
 import { carriesFiles, droppedFiles } from "./dropped-files";
 import { ComposerSignIn } from "./harness-login";
 import { MODEL_PICKER_ID } from "./harness-picker";
+import { computerChatDeviceId, isLiveComputer } from "./session-source";
 import {
 	type ComposerChoice,
 	readComposerChoice,
@@ -824,6 +826,17 @@ export function SessionLauncher({
 	/** Why a choice in "Where it runs" did not take effect (Cloud with no cloud model). */
 	const [whereNotice, setWhereNotice] = useState<string | null>(null);
 	function attachFiles(selected: readonly File[]) {
+		// A chat on a computer the browser lists live takes text only: say so now, not when it fails.
+		const textOnly = computerAttachmentRefusal({
+			desktopApp: desktopBridge() !== null,
+			toLiveComputer:
+				computerChatDeviceId(session.agentSessionId) !== null ||
+				(newChat && isLiveComputer(target?.id)),
+		});
+		if (textOnly) {
+			setAttachmentError(textOnly);
+			return;
+		}
 		const additions = selected.filter(
 			(file) =>
 				!attachments.some(
