@@ -9,7 +9,7 @@
 // Needs .env (the development database and OAuth app) and a built desktop
 // (packages/desktop: pnpm install, node build.mjs). Close the app to stop.
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import {
 	createServer as createHttpServer,
@@ -20,6 +20,10 @@ import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { createServer } from "vite";
 import { devKeyFile, legacyDevKeyFile } from "../src/domain/dev-key-file";
+import {
+	pendingMigrations,
+	pendingMigrationsMessage,
+} from "../src/domain/pending-migrations";
 import {
 	generateTurnBoxKeyPair,
 	TurnBoxReplayGuard,
@@ -43,6 +47,32 @@ if (!productionRef)
 const database = new URL(process.env.DATABASE_URL ?? "").username;
 if (!database || database.includes(productionRef))
 	throw new Error("This runs on the development database only.");
+
+// The code may need a table the database lacks (a rebase onto a newer main did
+// once: creating a chat failed with "relation chat_creation_rate does not
+// exist"). Stop here, with the list, instead of failing at the first use.
+if (!process.env.YTIMESY_DEV_SKIP_MIGRATION_CHECK) {
+	const { default: pg } = await import("pg");
+	const client = new pg.Client({
+		connectionString: process.env.DATABASE_URL,
+		ssl: { rejectUnauthorized: false },
+	});
+	await client.connect();
+	try {
+		const recorded = (
+			await client.query(
+				"select version from supabase_migrations.schema_migrations",
+			)
+		).rows.map((row: { version: string }) => String(row.version));
+		const pending = pendingMigrations(
+			readdirSync(join(root, "supabase", "migrations")),
+			recorded,
+		);
+		if (pending.length) throw new Error(pendingMigrationsMessage(pending));
+	} finally {
+		await client.end();
+	}
+}
 
 // The same keys every run: a paired computer stays paired. They live in the
 // home folder (not the checkout's `.ytimesy`, which a merge once replaced:
