@@ -12,6 +12,11 @@ and promotion is a person's action.
 | Windows 10/11 (x64, arm64) | `ytimesy-<v>-windows-setup-<arch>.exe` (per-user, no admin prompt) | Yes (unsigned shows SmartScreen) |
 | Linux (x64; AppImage also arm64) | `ytimesy-<v>-linux-x86_64.AppImage`, `ytimesy-<v>-linux-amd64.deb` | AppImage yes; `.deb` through its package |
 
+**Only macOS is built and released for now.** The workflow's build matrix lists
+macOS alone; Windows and Linux builds (and their configuration) are kept but
+switched off until their own launch. Version numbers, channels and what each
+kind of change needs: [desktop-versioning.md](desktop-versioning.md).
+
 The window is the live web app (`https://ytimesy.com`), so most changes reach
 desktop users with a web deploy and no new installer. A new installer is for
 the shell: the main process, the preload bridge, local chats, packaging.
@@ -53,6 +58,53 @@ What it does:
 
 Run with `build` to get the installers as workflow artifacts without a release.
 
+## The first release, step by step (macOS)
+
+Do these in order. Steps marked **owner** need an account or a go that only the
+owner has; nothing else here needs a secret.
+
+1. **Owner: the Apple secrets.** Add five GitHub repository secrets
+   (Settings > Secrets and variables > Actions; never in chat, files or ytimesy
+   project secrets): `DESKTOP_MAC_CSC_LINK` (the Developer ID Application
+   certificate exported as `.p12`, base64-encoded), `DESKTOP_MAC_CSC_KEY_PASSWORD`
+   (that file's password), `DESKTOP_APPLE_ID` (the Apple ID email),
+   `DESKTOP_APPLE_APP_SPECIFIC_PASSWORD` (an app-specific password from
+   appleid.apple.com) and `DESKTOP_APPLE_TEAM_ID` (`BD8JW9XU46`). The
+   certificate **"Developer ID Application: Het Patel (BD8JW9XU46)" is already
+   in the owner's Keychain**; export it from Keychain Access (select the
+   certificate with its private key > Export > `.p12`), then
+   `base64 -i cert.p12 | gh secret set DESKTOP_MAC_CSC_LINK` and
+   `gh secret set DESKTOP_MAC_CSC_KEY_PASSWORD`, and delete the `.p12`.
+2. **Owner: the web deploy and settings.** The web app that the desktop build
+   needs is deployed first (this branch's merge to `main`, the production
+   migrations, the deploy: see desktop-deploy-handoff.md). Leave
+   `YTIMESY_DESKTOP_MIN_VERSION` unset for the first release.
+3. **The changelog.** In `packages/desktop/CHANGELOG.md` rename `Unreleased` to
+   `[0.2.0-beta.1] - <date>`, add a fresh `Unreleased` above it, merge to `main`.
+4. **Owner: the tag** from that `main` commit:
+   `git tag desktop-v0.2.0-beta.1 && git push origin desktop-v0.2.0-beta.1`.
+   The workflow tests, typechecks, builds the universal macOS installers
+   (`.dmg` for people, `.zip` for updates), signs and notarizes them and makes a
+   **draft** prerelease with the changelog section as its notes. Nothing is
+   public.
+5. **Check the draft** on a real Mac (the ten-minute check below), and:
+   `codesign --verify --deep --strict --verbose=2 ytimesy.app`,
+   `spctl -a -vv ytimesy.app` (should say "accepted, source=Notarized Developer
+   ID") and `xcrun stapler validate ytimesy.app`.
+6. **Owner: publish the draft** (GitHub > Releases).
+7. **Owner: promote to Beta**: Actions > Desktop > Run workflow > `promote`,
+   version `0.2.0-beta.1`, channel `beta`. Installed apps on Beta see it within
+   about four hours (or at their next start). Share the `.dmg` with new users.
+8. **Later, the same code as Stable**: tag `desktop-v0.2.0`, repeat 4 to 6, then
+   promote `0.2.0` to `stable`. Start the next work as `0.3.0-beta.1`.
+9. **Rolling back** is promoting the previous good version to the channel
+   (below).
+
+A tag build with no Apple secrets still produces a draft, but unsigned: it says
+so in the run's summary, macOS needs right-click > Open, and that build cannot
+update itself (the app tells its user "Updates need a signed build; download the
+new version from the website").
+
 ## Updates, channels and rollback
 
 - Each installed app reads its channel's feed (`src/updates.ts`):
@@ -62,6 +114,13 @@ Run with `build` to get the installers as workflow artifacts without a release.
   app quits** (or from "Restart to Update"). Every quit, including that one,
   asks first while a local chat is running on the computer, so an update never
   cuts a local turn off.
+- **Required updates:** the server can name the oldest app it supports
+  (`/api/version`, `YTIMESY_DESKTOP_MIN_VERSION`); an app below it shows a
+  full-window "Update required" until it updates (quitting is never blocked, and
+  an unreachable server changes nothing). See desktop-versioning.md.
+- **An unsigned macOS build cannot install updates.** It still checks the feed
+  and says "Updates need a signed build; download the new version from the
+  website" with a Download button, instead of failing silently.
 - **Gradual rollout:** add `stagingPercentage: 10` to the promoted
   `latest*.yml` files (then 50, then remove it).
 - **Rollback:** promote the previous good version to the channel. The feed is

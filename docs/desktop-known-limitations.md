@@ -6,7 +6,7 @@ has run it on the real system; it is not a claim that it fails.
 
 ## Releases and updates
 
-- **Builds are unsigned until you add signing secrets.** macOS needs right-click > Open the first time and **cannot auto-update** (macOS installs only signed updates; `packages/desktop/electron-builder.yml`, [desktop-release.md](desktop-release.md)). Windows shows SmartScreen. Signing secrets: [desktop-release.md](desktop-release.md#signing-and-notarization-credentials-only-you-can-add).
+- **Builds are unsigned until you add signing secrets.** macOS needs right-click > Open the first time and **cannot auto-update** (an unsigned build says so: "Updates need a signed build; download the new version from the website") (macOS installs only signed updates; `packages/desktop/electron-builder.yml`, [desktop-release.md](desktop-release.md)). Windows shows SmartScreen. Signing secrets: [desktop-release.md](desktop-release.md#signing-and-notarization-credentials-only-you-can-add).
 - **Notarization wiring is unconfirmed.** The workflow passes `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`; a comment in `electron-builder.yml` names `APPLE_API_KEY*` instead. No signed build has been made.
 - **Windows signing may not be possible with an exportable `.pfx`.** New certificates come on hardware or cloud HSMs; Azure Trusted Signing is not wired.
 - **Only macOS is built for now.** `.github/workflows/desktop.yml` builds, drafts a release for a `desktop-v*` tag and promotes a channel; Windows and Linux builds are switched off in its matrix until their own launch (the config for them stays in `electron-builder.yml`).
