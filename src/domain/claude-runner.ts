@@ -1,3 +1,11 @@
+import {
+	CLAUDE_ACCOUNT_SERVICE_NATIVE_TOOLS,
+	CLAUDE_DELEGATION_NATIVE_TOOLS,
+	CLAUDE_ORCHESTRATION_NATIVE_TOOLS,
+	CLAUDE_QUESTION_NATIVE_TOOLS,
+	CLAUDE_WORKSPACE_NATIVE_TOOLS,
+} from "./claude-code-parity";
+
 /**
  * Claude Code on a runner box (docs/claude-code-placement.md): the `claude`
  * process runs on a small AWS box that holds no repository, and everything it
@@ -34,42 +42,14 @@ export const CLAUDE_RUNNER_WORKDIR = "/var/lib/ytimesy-runner/work";
  * Disable them on both hosts; owner-scoped MCP tools track all workspace work.
  */
 export const CLAUDE_RUNNER_DISALLOWED_TOOLS = [
-	"Bash",
-	"BashOutput",
-	"KillBash",
-	"KillShell",
-	"Read",
-	"Write",
-	"Edit",
-	"MultiEdit",
-	"NotebookEdit",
-	"Glob",
-	"Grep",
-	"LS",
-	"Task",
-	"Agent",
-	"TaskOutput",
-	"TaskStop",
-	"AskUserQuestion",
-	// Native orchestration and scheduling: each starts or schedules work that
-	// ytimesy's job lifecycle (Stop, restart recovery, completion notices)
-	// cannot see. ytimesy's own agent tools cover delegation.
-	"Workflow",
-	"ListAgents",
-	"SendMessage",
-	"CronCreate",
-	"CronDelete",
-	"CronList",
-	"ScheduleWakeup",
-	"RemoteTrigger",
-	"EnterWorktree",
-	"ExitWorktree",
-	// Services behind Anthropic's own account (mobile push, Claude Design).
-	// The machine's login is a per-turn grant and the edge proxy forwards only
-	// the model API, so these can only fail.
-	"PushNotification",
-	"DesignSync",
-	"ClaudeDesign",
+	...CLAUDE_WORKSPACE_NATIVE_TOOLS,
+	...CLAUDE_DELEGATION_NATIVE_TOOLS,
+	...CLAUDE_QUESTION_NATIVE_TOOLS,
+	// Native orchestration and scheduling, and services behind Anthropic's own
+	// account: the machine's login is a per-turn grant and the edge proxy
+	// forwards only the model API, so those can only fail.
+	...CLAUDE_ORCHESTRATION_NATIVE_TOOLS,
+	...CLAUDE_ACCOUNT_SERVICE_NATIVE_TOOLS,
 ] as const;
 
 /**

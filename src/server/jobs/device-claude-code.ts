@@ -25,6 +25,7 @@ import {
 } from "#/domain/memory-core/prompt";
 import { latestUserText } from "#/domain/memory-core/request";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import {
@@ -50,6 +51,14 @@ import {
 	type LocalBrowserMcp,
 	startLocalBrowserMcp,
 } from "./local-browser-mcp";
+import {
+	claudeUserSettingsOn,
+	claudeVersionNoteOnce,
+	installedClaudeVersion,
+	LOCAL_YTIMESY_TOOLS,
+	localClaudeConfig,
+	localClaudeConfigArgs,
+} from "./local-claude-config";
 import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
@@ -77,6 +86,8 @@ export type ClaudeCodeOnComputer = {
 	readonly env?: NodeJS.ProcessEnv;
 	/** The CLI (default: `claude` on PATH, or YTIMESY_CLAUDE_BIN). */
 	readonly bin?: string;
+	/** How the installed CLI's version is read (default: `claude --version`); a test's own. */
+	readonly detectVersion?: () => Promise<string | null>;
 	/** How often a Stop is looked for (ms). */
 	readonly pollMs?: number;
 	/** How long the CLI may run without printing anything before the turn ends with an error (ms). */
@@ -415,6 +426,14 @@ async function runClaudeCodeTurn(
 		...(resume ? ["--resume", resume] : []),
 		...(ySquared?.args ?? []),
 	];
+	// The tools and settings the cloud's turn has too (local-claude-config.ts):
+	// ytimesy's own tools over MCP, the same built-in tools switched off, and the
+	// person's own Claude settings kept unless they turned that off.
+	const claudeConfig = localClaudeConfig({
+		offered: ySquared ? [] : [...LOCAL_YTIMESY_TOOLS],
+		userSettings: claudeUserSettingsOn(baseEnv),
+	});
+	if (!ySquared) args.push(...localClaudeConfigArgs(claudeConfig));
 	// The built-in browser and the canvas, as MCP tools on one loopback server
 	// for this turn only (a chat's visuals: the same canvas tool, card and
 	// panel as the harness route, kept in this computer's store).
@@ -459,15 +478,11 @@ async function runClaudeCodeTurn(
 			memoryTools = {};
 		}
 	let browserServer: LocalBrowserMcp | undefined;
-	if (
-		browserTurn ||
-		Object.keys(canvas).length ||
-		Object.keys(memoryTools).length
-	) {
+	if (!ySquared) {
 		try {
 			browserServer = await startLocalBrowserMcp({
 				...(browserTurn ? { browser: browserTurn } : {}),
-				extraTools: { ...canvas, ...memoryTools },
+				extraTools: { ...canvas, ...memoryTools, ...askUserTools() },
 				onCall: (call) => {
 					items = applyApiProgress(
 						items,
@@ -496,6 +511,7 @@ async function runClaudeCodeTurn(
 				browserServer.configFile,
 				"--append-system-prompt",
 				[
+					claudeConfig.toolsPrompt,
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
 					CANVAS_TOOL in canvas ? artifactInstructions() : "",
@@ -514,6 +530,28 @@ async function runClaudeCodeTurn(
 		void browserServer?.close();
 		closeYSquared();
 	};
+	// A Claude Code outside the version ytimesy is tested with gets one plain
+	// line in the chat, once per version. It never stops the turn.
+	// Asked beside the launch, never before it: a CLI that does not answer
+	// `--version` must not delay the turn.
+	if (!ySquared)
+		void installedClaudeVersion(
+			bin,
+			options.detectVersion ??
+				(() => claudeCodeInstalled({ env: baseEnv, bin })),
+		).then((installed) => {
+			const versionNote = claudeVersionNoteOnce(baseEnv, installed);
+			if (!versionNote) return;
+			items = [
+				...items,
+				{
+					kind: "notice",
+					id: SessionItemId(`${turn.id}:claude-version`),
+					message: versionNote,
+				},
+			];
+			dirty = true;
+		});
 	const launch = claudeLaunch(bin, args);
 	if ("error" in launch) {
 		closeBrowser();

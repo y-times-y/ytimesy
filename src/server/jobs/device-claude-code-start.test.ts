@@ -92,6 +92,7 @@ describe("a Claude Code turn that cannot start", () => {
 		});
 		const outcome = await runClaudeCodeOnComputer(fake.value, {
 			allowed: () => true,
+			detectVersion: async () => null,
 			bin: script(ANSWER),
 			env: env(),
 		});
@@ -113,6 +114,7 @@ describe("a Claude Code turn that cannot start", () => {
 		});
 		const outcome = await runClaudeCodeOnComputer(fake.value, {
 			allowed: () => true,
+			detectVersion: async () => null,
 			bin: script(ANSWER),
 			env: env(),
 		});
@@ -130,6 +132,7 @@ describe("a Claude Code turn that cannot start", () => {
 		});
 		const outcome = await runClaudeCodeOnComputer(fake.value, {
 			allowed: () => true,
+			detectVersion: async () => null,
 			bin: script(ANSWER),
 			env: env(),
 		});
@@ -154,6 +157,7 @@ describe("a Claude Code turn that starts and never answers", () => {
 		const started = Date.now();
 		const outcome = await runClaudeCodeOnComputer(fake.value, {
 			allowed: () => true,
+			detectVersion: async () => null,
 			bin,
 			pollMs: 50,
 			startBoundMs: 600,
@@ -178,6 +182,7 @@ describe("a Claude Code turn that starts and never answers", () => {
 		});
 		const outcome = await runClaudeCodeOnComputer(fake.value, {
 			allowed: () => true,
+			detectVersion: async () => null,
 			bin,
 			pollMs: 50,
 			startBoundMs: 20_000,
@@ -198,6 +203,7 @@ describe("a Claude Code turn that starts and never answers", () => {
 		expect(
 			await runClaudeCodeOnComputer(first.value, {
 				allowed: () => true,
+				detectVersion: async () => null,
 				bin: script(ANSWER),
 				pollMs: 50,
 				env: e,
@@ -209,6 +215,7 @@ describe("a Claude Code turn that starts and never answers", () => {
 		expect(
 			await runClaudeCodeOnComputer(second.value, {
 				allowed: () => true,
+				detectVersion: async () => null,
 				bin: script(ANSWER),
 				pollMs: 50,
 				env: e,
