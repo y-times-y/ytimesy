@@ -167,7 +167,6 @@ async function shot(c: Cdp, name: string) {
 }
 async function sendText(c: Cdp, message: string) {
 	console.error(`[proof] send: ${message.slice(0, 60)}`);
-	const shown = `document.body.innerText.includes(${JSON.stringify(message.slice(0, 40))})`;
 	for (let attempt = 0; attempt < 8; attempt++) {
 		try {
 			await waitFor(c, COMPOSER, 15_000);
@@ -181,7 +180,9 @@ async function sendText(c: Cdp, message: string) {
 			}
 			await c.eval(`${COMPOSER}?.focus()`, false);
 			await press(c, { key: "Enter", code: "Enter", vk: 13 });
-			if (await waitFor(c, shown, 3000)) return true;
+			// Sent means the composer emptied (the text alone also shows in the box).
+			if (await waitFor(c, `(${COMPOSER}?.value ?? "") === ""`, 3000))
+				return true;
 		} catch {
 			await delay(500);
 		}
@@ -416,6 +417,47 @@ try {
 		results.afterStopText = (await pageText(c)).slice(-300);
 		results.afterStopRunning = await running(c);
 		await shot(c, "3b-after-stop");
+	}
+	if (steps.has("stopthen")) {
+		// After the Stop above: the next message must not bring the stopped command back.
+		step = "stopthen";
+		const sleepers = () => {
+			try {
+				return execFileSync("pgrep", ["-f", "sleep 90"], { encoding: "utf8" })
+					.split("\n")
+					.filter(Boolean);
+			} catch {
+				return [];
+			}
+		};
+		const before = sleepers();
+		const sleepCards = () =>
+			c.eval<number>(
+				`(document.body.innerText.match(/sleep 90/g) || []).length`,
+				false,
+			);
+		const cardsBefore = await sleepCards();
+		results.stopthenSleepersBefore = before.length;
+		results.stopthenSent = await sendText(c, "Reply with exactly: ok3");
+		const seen = new Set<string>();
+		const end = Date.now() + 150_000;
+		let answered = false;
+		while (Date.now() < end && !answered) {
+			for (const pid of sleepers()) if (!before.includes(pid)) seen.add(pid);
+			answered = await c.eval<boolean>(
+				`[...document.querySelectorAll('[data-role=assistant]')].some(e => /^\\s*ok3[.!]?\\s*$/i.test(e.innerText.trim()))`,
+				false,
+			);
+			await delay(1000);
+		}
+		await delay(5000);
+		for (const pid of sleepers()) if (!before.includes(pid)) seen.add(pid);
+		results.stopthenAnswered = answered;
+		results.stopthenNewSleepProcesses = seen.size;
+		results.stopthenSleepCardsBefore = cardsBefore;
+		results.stopthenSleepCardsAfter = await sleepCards();
+		results.stopthenReplyText = (await lastAssistant(c)).slice(0, 80);
+		await shot(c, "3c-after-stop-then-ok");
 	}
 	if (steps.has("browser")) {
 		step = "browser";

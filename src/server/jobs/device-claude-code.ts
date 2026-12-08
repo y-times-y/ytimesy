@@ -13,6 +13,8 @@ import {
 	claudeCodeEffects,
 	claudeCodePrompt,
 	isClaudeCodeSessionId,
+	UNFINISHED_REQUEST_NOTE,
+	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
@@ -381,12 +383,18 @@ async function runClaudeCodeTurn(
 		};
 	}
 	const resume = readSessionId(baseEnv, turn.session_id);
-	const prompt = claudeCodePrompt(
+	// A request the person stopped has no answer after it: it is not asked again
+	// with the new message, and the model is told once that it did not finish.
+	const { messages: asked, unfinished } = withoutUnfinishedRequests(
 		(ySquared
 			? await ySquared.messages(messages).catch(() => messages)
 			: messages) as readonly { role: string; content: unknown }[],
-		Boolean(resume),
 	);
+	const request = claudeCodePrompt(asked, Boolean(resume));
+	const prompt =
+		unfinished && request.trim()
+			? `${UNFINISHED_REQUEST_NOTE}\n\n${request}`
+			: request;
 	if (!prompt.trim()) {
 		closeYSquared();
 		return fail("There was no message for Claude Code.");
