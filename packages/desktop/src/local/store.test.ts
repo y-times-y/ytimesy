@@ -176,6 +176,36 @@ it("keeps a ChatGPT plan's login sealed, lists its models, and forgets both on s
 	expect(store.state({ status: "off", running: 0 }).planModels).toEqual({});
 });
 
+it("keeps the Fast flag of a plan's model through the store and a reload (the picker's Speed row needs it)", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	await store.setKey(
+		"codex",
+		JSON.stringify({
+			auth_mode: "chatgpt",
+			tokens: { access_token: "a", refresh_token: "r", account_id: "x" },
+		}),
+	);
+	store.setPlanModels("codex", [
+		{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol", fast: true },
+		{ id: "gpt-6-luna", label: "GPT-6 Luna" },
+		{ id: "odd", label: "Odd", fast: "yes" as unknown as boolean },
+	]);
+	const expected = {
+		codex: [
+			{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol", fast: true },
+			{ id: "gpt-6-luna", label: "GPT-6 Luna" },
+			{ id: "odd", label: "Odd" },
+		],
+	};
+	expect(store.state({ status: "off", running: 0 }).planModels).toEqual(
+		expected,
+	);
+	const again = await LocalChatsStore.open(directory, cipher);
+	expect(again.state({ status: "off", running: 0 }).planModels).toEqual(
+		expected,
+	);
+});
+
 it("a saved connection that cannot be decrypted is not a connection", async () => {
 	await (await LocalChatsStore.open(directory, cipher)).pair({
 		deviceId: DEVICE,
