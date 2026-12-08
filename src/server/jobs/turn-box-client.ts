@@ -19,9 +19,9 @@ import {
 	type BoxPortArgs,
 	type BoxPortOp,
 	claimResponse,
+	type DeviceStartRefusal,
 	type DeviceMoveAnswer,
 	type DeviceMoveRequest,
-	type DeviceStartRefusal,
 	type DeviceStartRequest,
 	edgeSocketMessage,
 	historyResponse,
@@ -998,20 +998,6 @@ export class TurnBoxTurnSession {
 	 */
 	contentStaysHereNow() {
 		return this.granted ? this.contentFree : this.contentFreeExpected;
-	}
-
-	/**
-	 * Resolves once the server has said where this chat's content lives (a send
-	 * started ahead of its answer waits for it). The helper tools are decided
-	 * from that answer: asked early, a first message of a chat looked content-free
-	 * and got no helpers.
-	 */
-	async contentHomeKnown(): Promise<void> {
-		try {
-			await this.grantAnswered();
-		} catch {
-			// Refused or never answered: the turn ends as cancelled elsewhere.
-		}
 	}
 
 	/** The send registers without content (local-send.ts): the turn runs as such until the server answers. */

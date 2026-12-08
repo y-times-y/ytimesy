@@ -196,10 +196,6 @@ export async function deviceTurnPorts(
 		readonly memoryDir?: string;
 	},
 ): Promise<BoxTurnPorts> {
-	// Whether the chat's content stays here decides if helpers are offered: ask
-	// the server's answer, not the send's expectation (a chat's first message
-	// registers ahead of it and used to look content-free, so got no helpers).
-	await session.contentHomeKnown?.();
 	const box = boxTurnPorts(session);
 	const route = parseLocalRevision(session.turn.connection_revision);
 	if (!route)
