@@ -487,10 +487,17 @@ try {
 		40_000,
 	);
 	await delay(2500);
+	// Every item of the chat: the tool call is not always among the last few.
 	const moveItems = (await c.eval<string>(
-		`window.ytimesyDesktop.chats.page({chatId: ${JSON.stringify(chatId)}}).then(p => JSON.stringify(p.items.slice(-4)))`,
+		`window.ytimesyDesktop.chats.page({chatId: ${JSON.stringify(chatId)}}).then(p => JSON.stringify(p.items.filter(i => i.kind === 'dynamicToolCall' && i.tool === 'move_to_cloud')))`,
 		false,
 	)) as string;
+	results.moveToolItems = moveItems.slice(0, 600);
+	// The page must not claim the chat moved: no 'Now running in the cloud' toast.
+	results.movedToastShown = await c.eval<boolean>(
+		`document.body.innerText.includes('Now running in the cloud')`,
+		false,
+	);
 	results.moveToolLine =
 		/Move to cloud is not available for chats that stay on this computer yet\./.exec(
 			moveItems,

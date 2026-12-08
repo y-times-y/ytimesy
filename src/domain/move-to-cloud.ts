@@ -182,6 +182,48 @@ export const MOVE_ASK_TEXT =
 export const MOVE_ASKED_TOAST =
 	"Asked the agent to move this chat. Review its plan, then say yes.";
 
+/**
+ * Whether a finished move_to_cloud call really moved the chat. A plan, a
+ * refusal and a failure also finish ("completed"), so the status alone says
+ * nothing: the result's `moved` flag does. A cut output (a long result) is
+ * read by that flag too.
+ */
+export function moveCallMovedTheChat(item: {
+	readonly kind: string;
+	readonly tool?: string;
+	readonly status?: string;
+	readonly output?: string;
+}): boolean {
+	if (
+		item.kind !== "dynamicToolCall" ||
+		item.tool !== MOVE_TO_CLOUD_TOOL ||
+		item.status !== "completed" ||
+		!item.output
+	)
+		return false;
+	try {
+		let result = JSON.parse(item.output) as {
+			type?: unknown;
+			value?: unknown;
+			ok?: unknown;
+			moved?: unknown;
+		} | null;
+		// A stored result is the tool's own object or the SDK's json wrapper of it.
+		if (
+			result?.type === "json" &&
+			result.value &&
+			typeof result.value === "object"
+		)
+			result = result.value as typeof result;
+		return result?.ok !== false && result?.moved === true;
+	} catch {
+		return (
+			/"moved"\s*:\s*true/.test(item.output) &&
+			!/"ok"\s*:\s*false/.test(item.output)
+		);
+	}
+}
+
 /** The toast once the agent moved the chat: where it runs now and what is next. */
 export function movedToCloudToast(hasCloudModel: boolean) {
 	return hasCloudModel

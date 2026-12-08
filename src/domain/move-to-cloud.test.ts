@@ -7,6 +7,7 @@ import {
 	MOVE_TO_CLOUD_TOOL,
 	type MovePlan,
 	messagesHaveKeys,
+	moveCallMovedTheChat,
 	movedToCloudToast,
 	moveToCloudInput,
 	newRepositoryName,
@@ -203,4 +204,87 @@ describe("the Cloud option on a chat on this computer", () => {
 it("says what is next after the agent moved the chat", () => {
 	expect(movedToCloudToast(true)).toMatch(/cloud model/);
 	expect(movedToCloudToast(false)).toMatch(/choose a cloud model/i);
+});
+
+describe("which move_to_cloud calls moved the chat", () => {
+	const call = (output: string | undefined, over: object = {}) => ({
+		kind: "dynamicToolCall" as const,
+		tool: "move_to_cloud",
+		status: "completed" as const,
+		...(output === undefined ? {} : { output }),
+		...over,
+	});
+	it("is true only for a move that went through", () => {
+		expect(
+			moveCallMovedTheChat(
+				call(JSON.stringify({ ok: true, moved: true, branch: "b" })),
+			),
+		).toBe(true);
+	});
+	it("reads the result inside the SDK's json wrapper too", () => {
+		expect(
+			moveCallMovedTheChat(
+				call(
+					JSON.stringify({
+						type: "json",
+						value: { ok: true, moved: true, branch: "b" },
+					}),
+				),
+			),
+		).toBe(true);
+		expect(
+			moveCallMovedTheChat(
+				call(
+					JSON.stringify({
+						type: "json",
+						value: { ok: false, error: "Move to cloud is not available." },
+					}),
+				),
+			),
+		).toBe(false);
+	});
+	it("is false for the plan, a refusal, a failure and a call still running", () => {
+		expect(
+			moveCallMovedTheChat(call(JSON.stringify({ ok: true, planId: "p" }))),
+		).toBe(false);
+		expect(
+			moveCallMovedTheChat(
+				call(
+					JSON.stringify({
+						ok: false,
+						error:
+							"Move to cloud is not available for chats that stay on this computer yet.",
+					}),
+				),
+			),
+		).toBe(false);
+		expect(moveCallMovedTheChat(call("not json"))).toBe(false);
+		expect(moveCallMovedTheChat(call(undefined))).toBe(false);
+		expect(
+			moveCallMovedTheChat(
+				call(JSON.stringify({ ok: true, moved: true }), {
+					status: "inProgress",
+				}),
+			),
+		).toBe(false);
+		expect(moveCallMovedTheChat({ ...call("{}"), tool: "bash" } as never)).toBe(
+			false,
+		);
+	});
+	it("reads a cut output by its moved flag", () => {
+		expect(
+			moveCallMovedTheChat(
+				call('{"ok":true,"moved":true,"branch":"ytimesy/ab', {
+					truncated: true,
+				}),
+			),
+		).toBe(true);
+		expect(
+			moveCallMovedTheChat(
+				call('{"ok":true,"planId":"p","send":[{"path":"a', {
+					truncated: true,
+				}),
+			),
+		).toBe(false);
+	});
 });
