@@ -716,6 +716,53 @@ try {
 		results.cascadeSleepersAfter = sleepers().length;
 		await shot(c, "10b-after-stop");
 	}
+	if (steps.has("panelstop")) {
+		// The agent panel's own Stop on one working local helper: the helper stops, the lead stays.
+		step = "panelstop";
+		const sleepers = () => {
+			try {
+				return execFileSync("pgrep", ["-f", "sleep 119"], {
+					encoding: "utf8",
+				})
+					.split("\n")
+					.filter(Boolean);
+			} catch {
+				return [];
+			}
+		};
+		results.panelSent = await sendText(
+			c,
+			"Use the mcp__ytimesy__agent tool to start a read-only researcher helper titled 'Napper' with the brief 'Run the shell command `sleep 119` and then reply with exactly: NAPPED'. Set wait to false and reply with exactly: STARTED",
+		);
+		results.panelSleeperStarted = await (async () => {
+			for (let i = 0; i < 90; i++) {
+				if (sleepers().length) return true;
+				await delay(1000);
+			}
+			return false;
+		})();
+		results.panelStopShown = await waitFor(
+			c,
+			`!!document.querySelector('button.agent-row-stop')`,
+			40_000,
+		);
+		await shot(c, "11a-panel-stop-shown");
+		results.panelStopClicked = await c.eval<boolean>(
+			`(() => { const b = document.querySelector('button.agent-row-stop'); if (!b) return false; b.click(); return true; })()`,
+			false,
+		);
+		await delay(15_000);
+		results.panelSleepersAfter = sleepers().length;
+		results.panelHelperStates = await c.eval<string>(
+			`window.ytimesyDesktop.chats.list().then(l => JSON.stringify((l.helpers || []).map(h => [h.title, h.taskState, h.interrupted])))`,
+			true,
+		);
+		results.panelStopGone = await c.eval<boolean>(
+			`!document.querySelector('button.agent-row-stop')`,
+			false,
+		);
+		await shot(c, "11b-panel-after-stop");
+	}
 	if (steps.has("version") || steps.has("usersettings")) {
 		step = "stub";
 		const notices = () =>

@@ -392,6 +392,24 @@ export class LocalHelperHost {
 		}
 	}
 
+	/**
+	 * The person stopped one helper (its Stop in the agent panel): it and what it
+	 * started stop; its lead and its siblings go on. False for a chat that is not a helper.
+	 */
+	stopHelper(helperId: string): boolean {
+		const record = this.env.storage.get(helperId);
+		if (!record) return false;
+		this.inbox.delete(helperId);
+		for (const helper of [record, ...this.descendants(helperId)]) {
+			this.stopped.add(helper.id);
+			this.inbox.delete(helper.id);
+			if (this.running.has(helper.id)) this.env.stopTurn(helper.id);
+			else if (helper.turnStatus === "running")
+				this.save(helper, { turnStatus: "idle", taskState: "idle" });
+		}
+		return true;
+	}
+
 	/** At launch: a helper whose turn the last launch was running is marked, never restarted. */
 	markInterrupted() {
 		let marked = 0;

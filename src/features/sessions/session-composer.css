@@ -2892,6 +2892,31 @@ code.session-tool-target {
 	padding: 0;
 	list-style: none;
 }
+/* A helper of a chat on this computer that works: its row and a Stop button side by side. */
+.agent-panel-item-stoppable {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.agent-panel-item-stoppable > .agent-row {
+	flex: 1 1 auto;
+	width: auto;
+}
+.agent-row-stop {
+	flex: 0 0 auto;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid #ffffff1f;
+	border-radius: 6px;
+	background: transparent;
+	color: #d6d6d6;
+	font-size: 11px;
+	line-height: 20px;
+}
+.agent-row-stop:hover {
+	background: #ffffff14;
+	color: #f2f2f2;
+}
 .agent-row {
 	display: flex;
 	align-items: center;

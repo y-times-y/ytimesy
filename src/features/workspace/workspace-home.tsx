@@ -259,6 +259,7 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
+import { readLocalHelperTasks } from "#/features/sessions/local-helper-read";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -1926,6 +1927,17 @@ export function WorkspaceHome({
 	const agentTasks = useQuery({
 		queryKey: chatSideKeys.tasks(activeProjectId, activeSessionId),
 		queryFn: async () => {
+			// A chat that stays on this computer keeps its helpers in the app's
+			// own store (docs/local-helpers.md): read them there, ask no server.
+			const localChats = desktopBridge()?.chats;
+			if (localChats && activeSessionId) {
+				const local = await readLocalHelperTasks(
+					localChats,
+					activeSessionId,
+					harnessId,
+				);
+				if (local) return local;
+			}
 			// Helpers' transcripts the page already holds are not sent again:
 			// finished ones not at all, working ones as only the rows written
 			// since (each read was megabytes, every few seconds).
@@ -1958,10 +1970,14 @@ export function WorkspaceHome({
 			);
 		},
 		enabled: Boolean(activeProjectId && activeSessionId),
-		refetchInterval: (query) =>
-			shouldPollSubagents(session.turnStatus, query.state.data ?? [])
-				? pollUnlessPushed(hubPushes, SUBAGENT_POLL_MS)
-				: false,
+		refetchInterval: (query) => {
+			const held = query.state.data ?? [];
+			if (!shouldPollSubagents(session.turnStatus, held)) return false;
+			// Helpers of a chat on this computer never come through the hub: always polled.
+			return desktopBridge()?.chats || held.some((task) => task.local)
+				? SUBAGENT_POLL_MS
+				: pollUnlessPushed(hubPushes, SUBAGENT_POLL_MS);
+		},
 	});
 	// A helper opened, started, blocked or settled (its own turn too).
 	useHubRead(
@@ -2095,6 +2111,14 @@ export function WorkspaceHome({
 		refetchPullRequests,
 		chats.refetch,
 	]);
+	// A chat opened in the desktop app reads its helpers from the app's own store
+	// (the page's first read came from the server and holds none of them).
+	const refetchAgentTasks = agentTasks.refetch;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per opened chat.
+	useEffect(() => {
+		if (activeSessionId && desktopBridge()?.chats)
+			void refetchAgentTasks({ cancelRefetch: false });
+	}, [activeSessionId]);
 	selectedSessionIdRef.current = activeSessionId;
 	/** Starts this chat's desktop; ahead of a click, only on an existing machine. */
 	const requestDesktop = useCallback(

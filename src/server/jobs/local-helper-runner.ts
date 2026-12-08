@@ -35,6 +35,8 @@ export type LocalHelpersLink = {
 	detach(claimed: TurnBoxTurnSession): void;
 	/** The person stopped this chat: its helpers stop with it. */
 	stopTree(chatId: string): void;
+	/** The person stopped one helper from the agent panel: false when the chat is not a helper. */
+	stopHelper(helperId: string): boolean;
 	/** At launch: helpers a closed app left running are marked interrupted (never restarted). */
 	markInterrupted(): number;
 	/** Whether a chat is a helper (the lists hide it). */
@@ -266,6 +268,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 			});
 		},
 		stopTree: (chatId) => host.stopTree(chatId),
+		stopHelper: (helperId) => host.stopHelper(helperId),
 		markInterrupted: () => host.markInterrupted(),
 		isHelper: (chatId) => host.isHelper(chatId),
 	};

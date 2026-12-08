@@ -934,6 +934,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
 		stopLocal: (chatId: string) => {
+			// A helper's own Stop (its row in the agent panel) stops it and what it started.
+			if (helperLink?.stopHelper(chatId)) return true;
 			// Stop on a chat stops the helpers it started, however they run.
 			helperLink?.stopTree(chatId);
 			return ownTurns.stop(chatId);
