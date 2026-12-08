@@ -610,7 +610,10 @@ try {
 		);
 		results.agentSessionRowsBeforeNewChat = draftRowsBefore;
 		// With starts off the composer lists the computer as "Remote off" and does not take it.
-		const offOptions = await page.locator("[role=option]").allInnerTexts().catch(() => []);
+		const offOptions = await page
+			.locator("[role=option]")
+			.allInnerTexts()
+			.catch(() => []);
 		results.composerWithStartsOffOptions = offOptions;
 		await db.query("update local_device set remote_starts=true");
 		await page.goto(stack.origin, { waitUntil: "domcontentloaded" });
@@ -621,7 +624,12 @@ try {
 			.first()
 			.click({ timeout: 20_000 })
 			.catch(() => undefined);
-		await delay(2000);
+		// The new chat's own id lands first (the address names it): picking the computer
+		// before that would be wiped by the id arriving.
+		await page
+			.waitForURL(/\/thread\//, { timeout: 30_000 })
+			.catch(() => undefined);
+		await delay(1500);
 		await shot(page, "10-new-chat-composer");
 		// Where it runs: the computer, and the folder its own list named.
 		await page
@@ -685,15 +693,30 @@ try {
 		await db.query("update local_device set remote_starts=true");
 		await composerNew.click();
 		await composerNew.press("Enter");
+		// The scripted model echoes the LAST user message, which for a chat in a folder with
+		// repository instructions is that block, not the typed text: the answer is any Echo line
+		// under the typed message, on the new chat (not the Super agent).
 		const echoedNew = await until(
 			() => bodyText(page),
-			(text) => text.includes(`Echo: ${NEW}`),
-			90_000,
+			(text) => text.includes(NEW) && /Echo: /.test(text),
+			40_000,
 		);
 		results.newChatAnswered = echoedNew.ok;
+		results.stayedOnNewChat =
+			!/I'm this project's Super agent/.test(String(echoedNew.last)) &&
+			page.url().includes("/thread/");
 		await delay(3000);
 		const newUrl = page.url();
 		const newChatId = newUrl.split("/thread/")[1]?.split(/[?#]/)[0] ?? "";
+		// A reload on the chat's address opens that chat again (from its computer), not the Super agent.
+		await page.reload({ waitUntil: "domcontentloaded" });
+		const reopened = await until(
+			() => bodyText(page),
+			(text) => text.includes(NEW) && /Echo: /.test(text),
+			40_000,
+		);
+		results.reloadReopensNewChat = reopened.ok;
+		await shot(page, "13b-new-chat-after-reload");
 		results.newChatId = newChatId;
 		results.newChatOnComputer = newChatId
 			? await c
