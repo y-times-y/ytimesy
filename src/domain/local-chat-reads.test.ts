@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+	chatKnownHere,
 	isNeutralChatTitle,
 	type LocalChatListEntry,
 	localChatHeldWhole,
@@ -100,4 +101,21 @@ it("says a chat is held here only when the list has it whole", () => {
 	expect(localChatHeldWhole([entry("a", false)], "a")).toBe(false);
 	expect(localChatHeldWhole([entry("a", true)], "b")).toBe(false);
 	expect(localChatHeldWhole(null, "a")).toBe(false);
+});
+
+it("a chat the page was opened on by its address is known when the server lists it or this computer holds it", () => {
+	const entry = (id: string): LocalChatListEntry => ({
+		id,
+		title: "Imported session",
+		state: "idle",
+		updatedAt: 1,
+		itemsRev: 1,
+		complete: true,
+		imported: { from: "Claude Code", originalUpdatedAt: 1 },
+	});
+	// An imported session has no server record until it is continued: only the computer's list names it.
+	expect(chatKnownHere("imp", [{ id: "srv" }], [entry("imp")])).toBe(true);
+	expect(chatKnownHere("srv", [{ id: "srv" }], [])).toBe(true);
+	expect(chatKnownHere("nope", [{ id: "srv" }], [entry("imp")])).toBe(false);
+	expect(chatKnownHere("imp", undefined, undefined)).toBe(false);
 });
