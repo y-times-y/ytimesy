@@ -11,7 +11,6 @@ import {
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
-import type { ThreadModel } from "#/domain/y-squared-models";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import { deviceCodexAccess } from "./device-codex";
