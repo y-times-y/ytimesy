@@ -41,8 +41,10 @@ import {
 } from "./device-workspace";
 import { createChangeNotice } from "./local-change-notice";
 import { sweepHelperForks } from "./local-helper-forks";
-import { localOnlyPorts, stopLocalOnlyTurn } from "./local-only-ports";
+import { abortLiveTurn } from "../services/live-turn-abort";
+import { localOnlyPorts } from "./local-only-ports";
 import { createLocalQueue } from "./local-queue";
+import { createLocalTurnRegistry } from "./local-turn-registry";
 import {
 	type LocalSendRequest,
 	resumeOutbox,
@@ -665,6 +667,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const liveSends = new Set<string>();
 	/** Local-only turns running now, by chat: Stop from the window reaches them here (stopLocal). */
 	const standaloneTurns = new Map<string, TurnBoxTurnSession>();
+	/** Every turn the window started (registered ones too), by chat: the window's Stop stops them here, not at the server. */
+	const ownTurns = createLocalTurnRegistry(abortLiveTurn);
 	const showRefusal = (refusal: {
 		chatId: string;
 		turnId: string;
@@ -739,9 +743,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							run: async (session) => {
 								running++;
 								report();
+								ownTurns.add(session);
 								try {
 									await runDeviceTurn(session, options);
 								} finally {
+									ownTurns.remove(session);
 									if (standaloneTurns.get(session.turn.session_id) === session)
 										standaloneTurns.delete(session.turn.session_id);
 									running--;
@@ -848,12 +854,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		 */
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
-		stopLocal: (chatId: string) => {
-			const turn = standaloneTurns.get(chatId);
-			if (!turn) return false;
-			stopLocalOnlyTurn(turn);
-			return true;
-		},
+		stopLocal: (chatId: string) => ownTurns.stop(chatId),
 		wake: () => {
 			lastWakeAt = Date.now();
 			dispatcher.wake();

@@ -4609,7 +4609,16 @@ export function WorkspaceHome({
 				handled
 					? refetchOpenSession.current()
 					: stopTurn({ data: sessionScope() }).then((next) =>
-							applySessionView(epoch, next),
+							// The server answers an empty draft for a chat it holds no record
+							// of (a chat only this computer holds): that view is never the
+							// open chat's, so it must not replace it.
+							!chatId ||
+							sessionViewAppliesToOpenChat({
+								openChatId: chatId,
+								agentSessionId: next.agentSessionId,
+							})
+								? applySessionView(epoch, next)
+								: refetchOpenSession.current(),
 						),
 			)
 			.catch((cause) => {
