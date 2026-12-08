@@ -1970,10 +1970,14 @@ export function WorkspaceHome({
 			);
 		},
 		enabled: Boolean(activeProjectId && activeSessionId),
-		refetchInterval: (query) =>
-			shouldPollSubagents(session.turnStatus, query.state.data ?? [])
-				? pollUnlessPushed(hubPushes, SUBAGENT_POLL_MS)
-				: false,
+		refetchInterval: (query) => {
+			const held = query.state.data ?? [];
+			if (!shouldPollSubagents(session.turnStatus, held)) return false;
+			// Helpers of a chat on this computer never come through the hub: always polled.
+			return desktopBridge()?.chats || held.some((task) => task.local)
+				? SUBAGENT_POLL_MS
+				: pollUnlessPushed(hubPushes, SUBAGENT_POLL_MS);
+		},
 	});
 	// A helper opened, started, blocked or settled (its own turn too).
 	useHubRead(
