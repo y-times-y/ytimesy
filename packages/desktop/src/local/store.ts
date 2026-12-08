@@ -5,6 +5,7 @@
  * `Cipher`), and the folders the user picked. Nothing here is ever sent to
  * the page except which providers have a key and the folder paths.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -44,6 +45,13 @@ type Saved = {
 	 * computer instead of adding another.
 	 */
 	lastDeviceId?: string;
+	/**
+	 * A random id of this install (not secret, never derived from the machine):
+	 * pairing sends it so the server knows a computer that pairs again after a
+	 * lost identity (changed keys, a reset) is the same computer, not a second
+	 * one. It stays through unpairing and turning off.
+	 */
+	computerKey?: string;
 	/**
 	 * The person turned this computer off (Settings > This computer, or its
 	 * removal): the app does not pair it by itself until it is turned on.
@@ -122,6 +130,10 @@ export class LocalChatsStore {
 				...(typeof value.lastDeviceId === "string" &&
 				UUID.test(value.lastDeviceId)
 					? { lastDeviceId: value.lastDeviceId }
+					: {}),
+				...(typeof value.computerKey === "string" &&
+				UUID.test(value.computerKey)
+					? { computerKey: value.computerKey }
 					: {}),
 				...(value.turnedOff === true ? { turnedOff: true } : {}),
 				keys: Object.fromEntries(
@@ -213,6 +225,15 @@ export class LocalChatsStore {
 
 	lastDeviceId() {
 		return this.saved.lastDeviceId ?? null;
+	}
+
+	/** This install's random id; made and saved on first use. */
+	computerKey() {
+		if (!this.saved.computerKey) {
+			this.saved.computerKey = crypto.randomUUID();
+			this.write();
+		}
+		return this.saved.computerKey;
 	}
 
 	/** The identity and edge for the runner; null when not paired or unreadable. */
@@ -382,6 +403,7 @@ export class LocalChatsStore {
 				: {}),
 			deviceId: device?.deviceId ?? null,
 			lastDeviceId: this.saved.lastDeviceId ?? null,
+			computerKey: this.computerKey(),
 			autoPair: this.autoPairs(),
 			expiresAt: device?.expiresAt ?? null,
 			runner: runner.status,

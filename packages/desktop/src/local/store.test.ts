@@ -35,6 +35,7 @@ it("keeps the identity and keys sealed on disk and out of the page's state", asy
 		paired: true,
 		deviceId: DEVICE,
 		lastDeviceId: DEVICE,
+		computerKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
 		autoPair: true,
 		expiresAt: 123,
 		runner: "running",
@@ -56,6 +57,40 @@ it("keeps the identity and keys sealed on disk and out of the page's state", asy
 	expect(reopened.keys()).toEqual({});
 	reopened.unpair();
 	expect(reopened.device()).toBeNull();
+});
+
+it("keeps one random computer key across restarts, unpairing and turning off (it names this install to the server, never the person)", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	const key = store.computerKey();
+	expect(key).toMatch(/^[0-9a-f-]{36}$/);
+	await store.pair({
+		deviceId: DEVICE,
+		identity: IDENTITY,
+		edgeUrl: "https://edge.ytimesy.com/box/v1",
+		expiresAt: 1,
+	});
+	store.unpair();
+	store.turnOff();
+	const reopened = await LocalChatsStore.open(directory, cipher);
+	expect(reopened.computerKey()).toBe(key);
+	expect(reopened.state({ status: "off", running: 0 }).computerKey).toBe(key);
+});
+
+it("makes a new computer key when the saved file cannot be read, and never an invalid one", async () => {
+	fs.writeFileSync(path.join(directory, "local-chats.json"), "{not json");
+	const store = await LocalChatsStore.open(directory, cipher);
+	expect(store.computerKey()).toMatch(/^[0-9a-f-]{36}$/);
+	fs.writeFileSync(
+		path.join(directory, "local-chats.json"),
+		JSON.stringify({
+			version: 1,
+			computerKey: "../etc",
+			keys: {},
+			folders: [],
+		}),
+	);
+	const other = await LocalChatsStore.open(directory, cipher);
+	expect(other.computerKey()).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 it("refuses a malformed pairing and a plain-http edge", async () => {

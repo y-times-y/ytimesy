@@ -516,6 +516,11 @@ export type LocalChatsState = {
 	 */
 	readonly lastDeviceId?: string | null;
 	/**
+	 * A random id of this install, sent when pairing so the server can tell the
+	 * same computer pairing again from a second one. Absent in older apps.
+	 */
+	readonly computerKey?: string;
+	/**
 	 * False once the person turned this computer off: the page does not pair
 	 * it by itself until they turn it on. Absent in older apps, which have
 	 * no automatic pairing.
