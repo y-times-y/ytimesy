@@ -2,7 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { folderKey, folderSpellings, sameFolder } from "./folder-key.ts";
+import {
+	folderIsPicked,
+	folderKey,
+	folderSpellings,
+	sameFolder,
+} from "./folder-key.ts";
 
 it("treats Windows spellings of one folder as one folder", () => {
 	expect(sameFolder("C:\\Code\\App", "c:\\code\\app\\", "win32")).toBe(true);
@@ -128,5 +133,45 @@ describe("the same folder spelled another way", () => {
 			sameFolder("~/Code/app", path.join(os.homedir(), "Code", "app")),
 		).toBe(true);
 		expect(sameFolder("~", os.homedir())).toBe(true);
+	});
+});
+
+describe("folderIsPicked", () => {
+	const real = (folder: string) =>
+		folder.startsWith("/tmp") ? `/private${folder}` : folder;
+	it.skipIf(process.platform === "win32")(
+		"accepts a picked folder spelled through a link",
+		() => {
+			expect(
+				folderIsPicked(
+					["/tmp/work/app"],
+					"/private/tmp/work/app",
+					process.platform,
+					real,
+				),
+			).toBe(true);
+			expect(
+				folderIsPicked(
+					["/private/tmp/work/app"],
+					"/tmp/work/app",
+					process.platform,
+					real,
+				),
+			).toBe(true);
+		},
+	);
+	it.skipIf(process.platform === "win32")(
+		"accepts a trailing separator",
+		() => {
+			expect(
+				folderIsPicked(["/work/app"], "/work/app/", process.platform, real),
+			).toBe(true);
+		},
+	);
+	it("refuses a folder that was not picked", () => {
+		expect(
+			folderIsPicked(["/work/app"], "/work/other", process.platform, real),
+		).toBe(false);
+		expect(folderIsPicked([], "/work/app", process.platform, real)).toBe(false);
 	});
 });

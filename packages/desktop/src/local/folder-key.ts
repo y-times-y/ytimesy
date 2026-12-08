@@ -96,3 +96,22 @@ export function sameFolder(
 ) {
 	return folderKey(a, platform, real) === folderKey(b, platform, real);
 }
+
+/**
+ * Whether `folder` is one of the picked folders, in any spelling the same
+ * folder can have (a link such as /tmp for /private/tmp, a trailing separator,
+ * a different letter case on a volume that ignores case). The runner asks this
+ * before it works in a chat's folder: a plain path comparison refused a folder
+ * the person had picked ("This computer did not pick this chat's folder").
+ */
+export function folderIsPicked(
+	picked: Iterable<string>,
+	folder: string,
+	platform: NodeJS.Platform = process.platform,
+	real: RealPath = nativeRealPath,
+) {
+	const key = folderKey(folder, platform, real);
+	for (const item of picked)
+		if (folderKey(item, platform, real) === key) return true;
+	return false;
+}

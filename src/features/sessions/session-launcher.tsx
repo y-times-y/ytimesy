@@ -2218,7 +2218,15 @@ export function SessionLauncher({
 						}}
 						currentBranch={session.selectedBranch}
 						branchless={branchless}
-						onComputer={!followUpLayout && localModelChosen && Boolean(target)}
+						onComputer={
+							(!followUpLayout && localModelChosen && Boolean(target)) ||
+							// An open chat that runs on this or another computer has no cloud
+							// environment to set up: its project's setup card does not apply.
+							(followUpLayout &&
+								(ranLocally ||
+									placement.data?.place === "device" ||
+									sideOnComputer))
+						}
 					>
 						{!followUpLayout && !ySquaredKind && whereView.show ? (
 							<WhereItRuns
