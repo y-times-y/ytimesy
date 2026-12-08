@@ -28,7 +28,7 @@ import {
 } from "./chat-folder-recovery";
 import { ChatPlaceToggle } from "./chat-place-toggle";
 import { chatPlacementFn, moveChatToComputerFn } from "./local-devices.fn";
-import { folderName } from "./local-folder-chip";
+import { folderLabelFor, folderName } from "./local-folder-chip";
 
 export function chatPlacementKey(sessionId: string | null) {
 	return ["chat-placement", sessionId] as const;
@@ -247,7 +247,14 @@ export function ChatPlace({
 				: {})}
 			{...(computerName ? { computerName } : {})}
 			{...(placement.place === "device" && placement.folder
-				? { folderLabel: folderName(placement.folder) }
+				? {
+						// A local-only computer's folder is an opaque id here: its own list names it.
+						folderLabel:
+							folderLabelFor(
+								devices.flatMap((device) => device.capabilities?.folders ?? []),
+								placement.folder,
+							) ?? folderName(placement.folder),
+					}
 				: {})}
 			onSelect={(option) => {
 				setRefusal(null);
