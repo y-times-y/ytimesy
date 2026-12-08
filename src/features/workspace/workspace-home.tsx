@@ -2107,6 +2107,14 @@ export function WorkspaceHome({
 		refetchPullRequests,
 		chats.refetch,
 	]);
+	// A chat opened in the desktop app reads its helpers from the app's own store
+	// (the page's first read came from the server and holds none of them).
+	const refetchAgentTasks = agentTasks.refetch;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per opened chat.
+	useEffect(() => {
+		if (activeSessionId && desktopBridge()?.chats)
+			void refetchAgentTasks({ cancelRefetch: false });
+	}, [activeSessionId]);
 	selectedSessionIdRef.current = activeSessionId;
 	/** Starts this chat's desktop; ahead of a click, only on an existing machine. */
 	const requestDesktop = useCallback(

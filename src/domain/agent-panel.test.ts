@@ -253,6 +253,35 @@ describe("time and tokens", () => {
 			endedAt: 14_000,
 		});
 	});
+	it("keeps a finished local helper listed after the report that woke its lead", () => {
+		const items: SessionItem[] = [
+			{
+				kind: "userMessage",
+				id: SessionItemId("ask"),
+				text: "start a helper",
+				timing: { startedAt: 1_000, completedAt: 5_000 },
+			},
+			{
+				kind: "userMessage",
+				id: SessionItemId("report"),
+				text: "Agent 1 (researcher) finished:\n\n[agent 1 researcher finished]\n\nThere are 5 entries.",
+				timing: { startedAt: 9_000, completedAt: 12_000 },
+			},
+		];
+		const rows = agentPanelRows({
+			tasks: [
+				task("local-1", {
+					status: "done",
+					turnStatus: "completed",
+					createdAt: new Date(2_000).toISOString(),
+					updatedAt: new Date(8_000).toISOString(),
+				}),
+			],
+			leadItems: items,
+			leadTurnStatus: "completed",
+		});
+		expect(rows.helpers.map((row) => row.id)).toEqual(["local-1"]);
+	});
 	it("stops Main's clock when its turn ended, also while helpers still work", () => {
 		const items: SessionItem[] = [
 			{
