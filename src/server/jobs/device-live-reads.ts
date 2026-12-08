@@ -1,5 +1,6 @@
 import {
 	argsDigest,
+	COMPUTER_OPS,
 	type DeviceToHub,
 	frameChunks,
 	type HubToDevice,
@@ -9,6 +10,16 @@ import {
 	type ReadError,
 	type ReadLine,
 } from "#/domain/device-hub-protocol";
+import {
+	fromBase64Url,
+	openSealed,
+	type SealingKey,
+	sealedContext,
+} from "#/domain/sealed-box";
+import {
+	parseSealedMessage,
+	type SealedMessage,
+} from "#/domain/sealed-message";
 import { verifyReadRequest } from "#/domain/turn-box-grant";
 
 /**
@@ -54,7 +65,33 @@ export interface LiveReadHandler {
 	canvas(chatId: string, canvasId: string | undefined): Promise<unknown | null>;
 	files(chatId: string, path: string | undefined): Promise<unknown>;
 	titles(chatIds: readonly string[]): Promise<Record<string, string>>;
+	/**
+	 * The computer ops (docs/design/local-only-chats.md 4.3). Optional: a
+	 * handler without one answers `unsupported`. `list` is one page of this
+	 * computer's chats and project groups; `send` hands a message (and, for a
+	 * new chat, the project and folder id to start it in) to the computer's own
+	 * send; `stop` ends a running turn of a chat; `place` checks a project and a
+	 * folder id this computer allows and answers the new chat's id.
+	 */
+	list?(args: Pick<ReadArgs, "cursor" | "limit" | "query">): Promise<unknown>;
+	send?(
+		chatId: string,
+		input: {
+			messageId: string;
+			message: SealedMessage;
+			newChat?: { projectId: string; folderId: string };
+		},
+	): Promise<ComputerAnswer>;
+	stop?(chatId: string): Promise<ComputerAnswer>;
+	place?(input: {
+		newChat: { projectId: string; folderId: string };
+	}): Promise<ComputerAnswer>;
 }
+
+/** What a computer op's handler answers: data for the viewer, or a code for why not. */
+export type ComputerAnswer =
+	| { readonly ok: true; readonly data: unknown }
+	| { readonly ok: false; readonly code: ReadError };
 
 export type ReadLogEntry = {
 	at: number;
@@ -85,6 +122,8 @@ export type LiveReadOptions = {
 	/** The edge's public key (raw base64), fetched and pinned by the caller; null: not known yet. */
 	readonly edgeKey: () => Promise<string | null>;
 	readonly handler: LiveReadHandler;
+	/** This computer's sealing keys, newest first: a web send is opened with the one it was sealed to. Absent: sends are refused. */
+	readonly sealingKeys?: () => readonly SealingKey[];
 	/** The per-computer setting "let my other devices read chats on this computer". */
 	readonly remoteReads: () => boolean;
 	readonly approvals: ReadApprovals;
@@ -205,10 +244,29 @@ export class LiveReadService {
 				log("refused");
 				return fail("reads-off");
 			}
+			const computerOp = (COMPUTER_OPS as readonly string[]).includes(
+				envelope.op,
+			);
+			if (computerOp && !this.options.handler[envelope.op as "list"]) {
+				log("refused");
+				return fail("unsupported");
+			}
+			// A write that starts a chat needs the person's remote-starts setting, as the edge signed it.
 			if (
-				envelope.op !== "titles" &&
-				!(await this.options.handler.has(envelope.chatId))
+				(envelope.op === "place" ||
+					(envelope.op === "send" && frame.args.newChat)) &&
+				frame.args.starts !== true
 			) {
+				log("refused");
+				return fail("starts-off");
+			}
+			// The list and a place name no chat; a send that starts one names a chat that does not exist yet.
+			const namesChat =
+				envelope.op !== "titles" &&
+				envelope.op !== "list" &&
+				envelope.op !== "place" &&
+				!(envelope.op === "send" && frame.args.newChat);
+			if (namesChat && !(await this.options.handler.has(envelope.chatId))) {
 				log("refused");
 				return fail("not-found");
 			}
@@ -239,6 +297,34 @@ export class LiveReadService {
 		} finally {
 			this.active.delete(reqId);
 		}
+	}
+
+	/**
+	 * A web send's message: opened with the computer's key it was sealed to, for
+	 * exactly this device, chat and message id (a message sealed for another chat
+	 * or id does not open), and only if it is a message.
+	 */
+	private async openMessage(
+		chatId: string,
+		messageId: string,
+		sealed: string,
+	): Promise<SealedMessage | null> {
+		let bytes: Uint8Array;
+		try {
+			bytes = fromBase64Url(sealed);
+		} catch {
+			return null;
+		}
+		const context = sealedContext(this.options.deviceId, chatId, messageId);
+		for (const key of this.options.sealingKeys?.() ?? []) {
+			try {
+				const plaintext = await openSealed(key.private, bytes, context);
+				return parseSealedMessage(plaintext);
+			} catch {
+				// Not this key: try the next (a message sealed just before a rotation).
+			}
+		}
+		return null;
 	}
 
 	private async emit(
@@ -287,6 +373,35 @@ export class LiveReadService {
 			const sent = await this.emit({ t: "result", data }, context);
 			return sent === "ok" ? ("ok" as const) : sent;
 		};
+		const answered = async (answer: ComputerAnswer | undefined) => {
+			if (!answer) return "unsupported" as const;
+			return answer.ok ? result(answer.data) : answer.code;
+		};
+		if (op === "list" && handler.list) return result(await handler.list(args));
+		if (op === "stop" && handler.stop)
+			return answered(await handler.stop(chatId));
+		if (op === "place" && handler.place) {
+			if (!args.newChat) return "bad-request";
+			return answered(await handler.place({ newChat: args.newChat }));
+		}
+		if (op === "send" && handler.send) {
+			if (!args.messageId || !args.sealed) return "bad-request";
+			const message = await this.openMessage(
+				chatId,
+				args.messageId,
+				args.sealed,
+			);
+			if (!message) return "bad-request";
+			return answered(
+				await handler.send(chatId, {
+					messageId: args.messageId,
+					message,
+					...(args.newChat ? { newChat: args.newChat } : {}),
+				}),
+			);
+		}
+		if (op === "list" || op === "send" || op === "stop" || op === "place")
+			return "unsupported";
 		if (op === "page") return result(await handler.page(chatId, args));
 		if (op === "since")
 			return result(await handler.since(chatId, args.rev ?? 0));

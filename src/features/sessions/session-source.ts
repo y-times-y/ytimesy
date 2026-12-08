@@ -58,6 +58,8 @@ function localSource() {
  * then). Not in the desktop app, which reads its own copy.
  */
 const onComputer = new Set<string>();
+/** A local-only chat's computer, by chat id (learned from the computer's own list). */
+const computerOfChat = new Map<string, string>();
 let webSource: Promise<
 	Awaited<ReturnType<typeof import("./local-session-source").createWebLive>>
 > | null = null;
@@ -274,8 +276,32 @@ export async function readLocalChatEntries() {
  * chat, in an older app, or in a browser: the caller then stops it the server's way.
  */
 export async function stopLocalOnlyTurn(chatId: string) {
+	// A browser's chat on a local-only user's computer: the computer stops it (the server holds no turn).
+	if (onComputer.has(chatId)) return (await liveSource()).stopLocalTurn(chatId);
 	const local = localSource();
 	return local ? (await local).stopLocalTurn(chatId) : false;
+}
+
+/**
+ * A browser learned from a computer's own list that a chat lives there (a
+ * local-only user: the server has no record of it). The page then reads it
+ * live from that computer, sends to it and stops it there. Not in the desktop
+ * app, which reads its own store.
+ */
+export async function noteComputerChat(chatId: string, deviceId: string) {
+	if (desktopBridge()?.chats) return;
+	onComputer.add(chatId);
+	computerOfChat.set(chatId, deviceId);
+	// The computer answers sends for its own chat; nothing on the server says otherwise, so the page may send.
+	(await liveSource()).noteComputer(chatId, deviceId, {
+		canSend: true,
+		sendBlockers: [],
+	});
+}
+
+/** The computer a local-only chat lives on, when the page learned it from that computer's list (else null). */
+export function computerChatDeviceId(chatId: string | null | undefined) {
+	return chatId ? (computerOfChat.get(chatId) ?? null) : null;
 }
 
 /** Archives a chat only this computer holds (it stays here, off the list), or brings it back; false when the app cannot. */

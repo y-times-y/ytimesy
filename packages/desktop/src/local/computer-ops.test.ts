@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import type { LocalQueueOutcome } from "../../../../src/server/jobs/local-queue.ts";
+import type { LocalSendRequest } from "../../../../src/server/jobs/local-send.ts";
+import { computerOptions } from "./computer-ops.ts";
+
+/**
+ * What the computer does for the web's send, start and stop: the same local
+ * send as a message typed in the app's window, a new chat only in a folder
+ * this computer allows (named by the opaque id it gave), and a message the
+ * chat already holds is accepted once.
+ */
+const CHAT = "22222222-2222-4222-8222-222222222222";
+const NEW = "44444444-4444-4444-8444-444444444444";
+const ALLOWED = "/Users/ada/code/app";
+
+function setup(
+	outcome: LocalQueueOutcome | "throw" = {
+		started: true,
+		turnId: "t1",
+	} as never,
+	held = false,
+) {
+	const requests: LocalSendRequest[] = [];
+	const stopped: string[] = [];
+	const options = computerOptions({
+		folders: () => [ALLOWED],
+		folderId: (folder) => `id:${folder}`,
+		holds: () => held,
+		startLocal: async (request) => {
+			requests.push(request);
+			if (outcome === "throw") throw new Error("boom");
+			return outcome;
+		},
+		stopLocal: (chatId) => {
+			stopped.push(chatId);
+			return chatId === CHAT;
+		},
+		newId: () => NEW,
+	});
+	return { options, requests, stopped };
+}
+
+const message = { v: 1 as const, text: "hello", modelId: "local:x:y" };
+
+describe("a send from the web", () => {
+	it("starts the computer's own send with the message's id and a fresh turn id", async () => {
+		const { options, requests } = setup();
+		const answer = await options.send?.(CHAT, {
+			messageId: "message-0001",
+			message: { ...message, variant: "high" },
+		});
+		expect(answer).toEqual({ ok: true, data: { status: "accepted" } });
+		expect(requests).toHaveLength(1);
+		expect(requests[0]).toMatchObject({
+			chatId: CHAT,
+			text: "hello",
+			modelId: "local:x:y",
+			variant: "high",
+			messageId: "message-0001",
+			clientTurnId: NEW,
+		});
+		expect(requests[0]?.newChat).toBeUndefined();
+	});
+
+	it("says queued when the chat is busy and the message waits behind a turn", async () => {
+		const { options } = setup({
+			started: false,
+			queued: true,
+			position: 2,
+		} as never);
+		expect(
+			await options.send?.(CHAT, { messageId: "message-0002", message }),
+		).toEqual({ ok: true, data: { status: "queued" } });
+	});
+
+	it("takes a message the chat already holds once, without starting it again", async () => {
+		const { options, requests } = setup(undefined, true);
+		expect(
+			await options.send?.(CHAT, { messageId: "message-0003", message }),
+		).toEqual({ ok: true, data: { status: "accepted" } });
+		expect(requests).toEqual([]);
+	});
+
+	it("starts a new chat in the allowed folder the id names, and never in another", async () => {
+		const { options, requests } = setup();
+		const ok = await options.send?.(NEW, {
+			messageId: "message-0004",
+			message,
+			newChat: { projectId: "p1", folderId: `id:${ALLOWED}` },
+		});
+		expect(ok).toEqual({ ok: true, data: { status: "accepted" } });
+		expect(requests[0]?.newChat).toEqual({ projectId: "p1", folder: ALLOWED });
+		const refused = await options.send?.(NEW, {
+			messageId: "message-0005",
+			message,
+			newChat: { projectId: "p1", folderId: "id:/etc" },
+		});
+		expect(refused).toEqual({ ok: false, code: "not-found" });
+		expect(requests).toHaveLength(1);
+	});
+
+	it("turns a decline into a code, and a failure into computer-off", async () => {
+		const busy = setup({ started: false, reason: "turn-running" } as never);
+		expect(
+			await busy.options.send?.(CHAT, { messageId: "message-0006", message }),
+		).toEqual({ ok: false, code: "busy" });
+		const off = setup({ started: false, reason: "off" } as never);
+		expect(
+			await off.options.send?.(CHAT, { messageId: "message-0007", message }),
+		).toEqual({ ok: false, code: "computer-off" });
+		const other = setup({ started: false, reason: "empty" } as never);
+		expect(
+			await other.options.send?.(CHAT, { messageId: "message-0008", message }),
+		).toEqual({ ok: false, code: "bad-request" });
+		const thrown = setup("throw");
+		expect(
+			await thrown.options.send?.(CHAT, { messageId: "message-0009", message }),
+		).toEqual({ ok: false, code: "computer-off" });
+	});
+});
+
+describe("a start and a stop", () => {
+	it("reserves a new chat id for a place; nothing is created until its first message", async () => {
+		const { options, requests } = setup();
+		expect(await options.start?.({ projectId: "p1", folder: ALLOWED })).toEqual(
+			{
+				ok: true,
+				data: { chatId: NEW },
+			},
+		);
+		expect(requests).toEqual([]);
+	});
+
+	it("stops the window's way and says whether a turn was running", () => {
+		const { options, stopped } = setup();
+		expect(options.stop?.(CHAT)).toBe(true);
+		expect(options.stop?.(NEW)).toBe(false);
+		expect(stopped).toEqual([CHAT, NEW]);
+	});
+});

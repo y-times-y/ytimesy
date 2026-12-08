@@ -34,6 +34,7 @@ import {
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
+import { computerOptions } from "./computer-ops.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
@@ -372,6 +373,11 @@ function localRevision<Event extends { readonly sessionId: string }>(
 
 /** Starts what the sealed inbox holds (set once the runner exists; the hook below runs after it). */
 let drainInbox: () => void = () => undefined;
+/** The runner's own send and stop, for the web's computer ops (set once the runner exists). */
+let runnerRef: Pick<
+	ReturnType<typeof startDeviceRunner>,
+	"startLocal" | "stopLocal"
+> | null = null;
 
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
@@ -414,7 +420,35 @@ const runner = startDeviceRunner({
 					...(local
 						? {
 								reads: {
-									handler: storeLiveReadHandler(local.store),
+									handler: storeLiveReadHandler(local.store, {
+										// The web lists, writes to and stops this computer's chats live
+										// (local-only users only: the hub refuses the ops for anyone else).
+										...(data.localStore?.localOnly
+											? {
+													computer: computerOptions({
+														folders: () => [...folders],
+														folderId: (folder) => local.store.folderId(folder),
+														holds: (chatId, messageId) =>
+															local.store.positionOfItem(chatId, messageId) !==
+																null ||
+															local.store
+																.queueList(chatId)
+																.some(
+																	(queued) => queued.messageId === messageId,
+																),
+														startLocal: (request) =>
+															runnerRef?.startLocal
+																? runnerRef.startLocal(request)
+																: Promise.resolve({
+																		started: false as const,
+																		reason: "off" as const,
+																	}),
+														stopLocal: (chatId) =>
+															runnerRef?.stopLocal(chatId) === true,
+													}),
+												}
+											: {}),
+									}),
 									remoteReads: () => remoteReads,
 									approvals,
 								},
@@ -447,6 +481,8 @@ const runner = startDeviceRunner({
 			state,
 		} satisfies RunnerWorkerMessage),
 });
+
+runnerRef = runner;
 
 // A message another of the person's devices sent (stored in the inbox, sealed
 // under the store's key) becomes a started turn through the same queue and

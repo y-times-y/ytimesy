@@ -7,6 +7,7 @@ import {
 	type ChatPlacementRead,
 	type ChatPlaceView,
 	chatPlaceToggleView,
+	computerChatPlacement,
 	localOnlyPlacement,
 	type PlaceTarget,
 	realChatFolder,
@@ -17,6 +18,7 @@ import { desktopErrorView } from "#/domain/desktop-errors";
 import type { ListedComputer } from "#/domain/local-capabilities";
 import { MOVE_ASKED_TOAST } from "#/domain/move-to-cloud";
 import {
+	computerChatDeviceId,
 	readLocalChatEntries,
 	resolveLocalFolder,
 } from "../sessions/session-source";
@@ -38,6 +40,9 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 	return useQuery({
 		queryKey: chatPlacementKey(sessionId),
 		queryFn: async (): Promise<ChatPlacementRead> => {
+			// A browser's chat that a computer's own list named: it is on that computer.
+			const named = computerChatDeviceId(sessionId);
+			if (named) return computerChatPlacement({ place: "cloud" }, named);
 			const placement = await read({ data: { sessionId: sessionId ?? "" } });
 			// The server holds an opaque id for a chat's folder; this computer knows the real one.
 			if (placement.place === "device" && isOpaqueFolderId(placement.folder)) {

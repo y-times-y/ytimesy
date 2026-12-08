@@ -1,11 +1,12 @@
+import { z } from "zod";
 import { signDeliveryRequest } from "#/domain/delivery-auth";
 import {
 	argsDigest,
+	CHAT_READ_OPS,
 	DEVICE_HUB_PATHS,
 	HUB_USER_READS_PER_MINUTE,
 	type ReadArgs,
 	readArgs,
-	readOp,
 } from "#/domain/device-hub-protocol";
 import { sealedContext, sealToPublicKey } from "#/domain/sealed-box";
 import { sealedMessage } from "#/domain/sealed-message";
@@ -47,7 +48,7 @@ const PLAIN: Record<string, string> = {
 	"too-large": "That message is too long.",
 };
 
-const json = (error: string, status: number, extra: object = {}) =>
+export const json = (error: string, status: number, extra: object = {}) =>
 	Response.json(
 		{ error, message: PLAIN[error] ?? error, ...extra },
 		{ status, headers: { "cache-control": "no-store" } },
@@ -110,18 +111,36 @@ export async function liveRead(
 	input: {
 		userId: string;
 		sessionId: string;
+		/**
+		 * The computer that holds the chat, named by the page: only for a user on
+		 * the local-only rollout, whose local chats have no record here to find
+		 * the computer from. The computer checks the chat is its own.
+		 */
+		deviceId?: string;
 		op: string;
 		args?: unknown;
 		viewer: LiveReadViewer;
 	},
-	deps: LiveReadDeps = liveReadDefaults,
+	deps: LiveReadDeps & {
+		readonly localOnly?: (userId: string) => boolean;
+	} = liveReadDefaults,
 ): Promise<Response> {
 	if (!deps.enabled(input.userId)) return json("unavailable", 404);
-	const op = readOp.safeParse(input.op);
+	const op = z.enum(CHAT_READ_OPS).safeParse(input.op);
 	const args = readArgs.safeParse(input.args ?? {});
 	if (!op.success || !args.success) return json("bad-request", 400);
-	const placed = await deps.placement(input.userId, input.sessionId);
-	if (!placed || placed.place !== "device") return json("not-local", 404);
+	// The computer ops have their own door (computerOp); a chat read never carries them.
+	if (args.data.starts !== undefined || args.data.sealed !== undefined)
+		return json("bad-request", 400);
+	let placed: { place: "device"; deviceId: string | null } | null;
+	if (input.deviceId !== undefined) {
+		if (!deps.localOnly?.(input.userId)) return json("unavailable", 404);
+		placed = { place: "device", deviceId: input.deviceId };
+	} else {
+		const found = await deps.placement(input.userId, input.sessionId);
+		if (!found || found.place !== "device") return json("not-local", 404);
+		placed = found;
+	}
 	if (!placed.deviceId) return json("computer-gone", 404);
 	const device = await deps.device(input.userId, placed.deviceId);
 	if (!device) return json("computer-gone", 404);
@@ -130,8 +149,13 @@ export async function liveRead(
 	if (!device.remoteReads) return json("reads-off", 403);
 	if (!userReadAllowed(input.userId, deps.now()))
 		return json("rate-limited", 429);
-	// A titles read may name only chats of this user on this same computer.
-	if (op.data === "titles" && args.data.chatIds) {
+	// A titles read may name only chats of this user on this same computer
+	// (a chat read by computer: the computer names only its own).
+	if (
+		input.deviceId === undefined &&
+		op.data === "titles" &&
+		args.data.chatIds
+	) {
 		for (const chatId of args.data.chatIds) {
 			const other = await deps.placement(input.userId, chatId);
 			if (
@@ -142,6 +166,32 @@ export async function liveRead(
 				return json("not-local", 404);
 		}
 	}
+	return relayRead(deps, {
+		userId: input.userId,
+		chatId: input.sessionId,
+		deviceId: placed.deviceId,
+		op: op.data,
+		args: args.data,
+		viewer: input.viewer,
+	});
+}
+
+/**
+ * Signs the envelope for one op and relays it through the computer's hub:
+ * the newline-delimited stream back, or a plain refusal before it starts.
+ * The checks of who may ask are the callers'; the computer checks again.
+ */
+export async function relayRead(
+	deps: LiveReadDeps,
+	input: {
+		userId: string;
+		chatId: string;
+		deviceId: string;
+		op: string;
+		args: ReadArgs;
+		viewer: LiveReadViewer;
+	},
+): Promise<Response> {
 	const keys = deps.edgeKeys();
 	const delivery = deps.delivery();
 	if (!keys || !delivery) return json("unavailable", 503);
@@ -149,17 +199,20 @@ export async function liveRead(
 		keys.privateKey,
 		{
 			userId: input.userId,
-			chatId: input.sessionId,
-			deviceId: placed.deviceId,
-			op: op.data,
-			argsDigest: await argsDigest(args.data),
+			chatId: input.chatId,
+			deviceId: input.deviceId,
+			op: input.op,
+			argsDigest: await argsDigest(input.args),
 			viewerId: input.viewer.id,
 			viewerLabel: input.viewer.label.slice(0, 64),
 		},
 		deps.now(),
 	);
 	const url = `${delivery.url}${DEVICE_HUB_PATHS.read}`;
-	const body = JSON.stringify({ envelope, args: args.data satisfies ReadArgs });
+	const body = JSON.stringify({
+		envelope,
+		args: input.args satisfies ReadArgs,
+	});
 	let response: Response;
 	try {
 		response = await deps.fetch(url, {

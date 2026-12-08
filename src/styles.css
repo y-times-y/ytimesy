@@ -697,6 +697,34 @@ button:enabled:active {
 	overflow: visible;
 	margin-bottom: 0;
 }
+/* The web's Computers for a local-only user (computers-view.tsx): each computer and the chats it lists of itself. */
+.sidebar-computers {
+	margin-top: 12px;
+}
+.sidebar-computer-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 10px;
+	color: var(--list-text-muted);
+	font-size: 12px;
+}
+.sidebar-computer-name {
+	color: var(--list-text-strong);
+}
+.sidebar-computer[data-online="false"] .sidebar-computer-name {
+	color: var(--list-text-muted);
+}
+.sidebar-computer-status {
+	margin-left: auto;
+	font-size: 11px;
+}
+.sidebar-computer-group {
+	margin-left: auto;
+	padding-left: 8px;
+	color: var(--list-text-muted);
+	font-size: 11px;
+}
 .sidebar-y-section + .sidebar-y-section {
 	margin-top: 6px;
 }
