@@ -198,6 +198,15 @@ export function replaceHome(text: string) {
 	return out;
 }
 
+/** The desktop bundle's own files (packages/desktop/dist), by their path from `dist/`. */
+const OWN_LOCAL_BUNDLES = new Set([
+	"dist/main.cjs",
+	"dist/preload.cjs",
+	"dist/local-runner.cjs",
+	"dist/local-worker.cjs",
+	"dist/agent-sessions-worker.cjs",
+]);
+
 const OWN_MARKERS = [
 	"app.asar/",
 	"app.asar.unpacked/",
@@ -231,6 +240,13 @@ export function ownBundleFile(raw: string): string | null {
 	for (const marker of OWN_MARKERS) {
 		const at = file.lastIndexOf(marker);
 		if (at < 0 || at < best) continue;
+		// A file on the person's own disk is ours only inside the packaged app, or
+		// as one of the desktop bundle's own files: a "src/" or "dist/" of a
+		// project they work in must never survive as a frame.
+		if (!remote && !marker.startsWith("app.asar")) {
+			const name = file.slice(at + 1);
+			if (!OWN_LOCAL_BUNDLES.has(name)) continue;
+		}
 		best = at;
 		// app.asar/dist/main.cjs -> dist/main.cjs; /dist/main.cjs -> dist/main.cjs.
 		reduced =

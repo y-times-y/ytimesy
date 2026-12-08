@@ -106,6 +106,27 @@ describe("the scrubber", () => {
 		expect(ownBundleFile("/opt/x/node_modules/y/dist/a.js")).toBeNull();
 	});
 
+	it("never keeps a file of the person's own project, even one under src/ or dist/", () => {
+		// A frame from code in a folder the person works in (not our bundle).
+		expect(
+			ownBundleFile("/Users/ada/shop-app/src/billing/charge.ts"),
+		).toBeNull();
+		expect(ownBundleFile("/Users/ada/shop-app/dist/server.js")).toBeNull();
+		expect(ownBundleFile("/Users/ada/shop-app/assets/logo.js")).toBeNull();
+		expect(
+			ownBundleFile("C:\\Users\\Ada\\work\\shop-app\\src\\charge.ts"),
+		).toBeNull();
+		// Ours still reduce: the packaged app, and the desktop bundle in a development run.
+		expect(
+			ownBundleFile(
+				"/Applications/ytimesy.app/Contents/Resources/app.asar/dist/main.cjs",
+			),
+		).toBe("dist/main.cjs");
+		expect(
+			ownBundleFile("/Users/dev/cloud/packages/desktop/dist/local-runner.cjs"),
+		).toBe("dist/local-runner.cjs");
+	});
+
 	it("collapses ids in route names", () => {
 		expect(routeName("/projects/ytimesy-28/chats/0f9c2a?token=abc#x")).toBe(
 			"/projects/:x/:x/:x",
