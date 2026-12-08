@@ -369,6 +369,8 @@ export interface LocalChatsReadBridge {
 	/** Makes (or finds) the project of a folder this computer allows; null when the store is closed. */
 	addProject?(input: {
 		readonly folder: string;
+		/** False: a chat's first message makes it, so no Super agent comes with it. */
+		readonly y2?: false;
 	}): Promise<LocalProjectEntry | null>;
 	removeProject?(input: { readonly id: string }): Promise<boolean>;
 	/** Gives a project its computer Y² or takes it away. */

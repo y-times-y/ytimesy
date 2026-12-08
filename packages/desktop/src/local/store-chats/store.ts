@@ -1507,7 +1507,13 @@ export class ChatStore {
 	}
 
 	/** Makes (or finds) the project of a folder. The same folder, spelled any way, is the same project. */
-	addLocalProject(folder: string): LocalProject {
+	addLocalProject(
+		folder: string,
+		options: { readonly y2?: boolean } = {},
+	): LocalProject {
+		// Made by a chat's first message (not by choosing the folder): no Super
+		// agent unless asked for, so the chat is the only new entry in the list.
+		const y2 = options.y2 !== false;
 		const key = folderKey(folder);
 		const id = `local-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
 		const existing = this.localProjects().find((project) => project.id === id);
@@ -1521,14 +1527,14 @@ export class ChatStore {
 		);
 		this.write("local-project", false, () =>
 			this.prepare(
-				"insert into local_project(id, created_at, y2, body) values(?,?,1,?)",
-			).run(id, createdAt, body),
+				"insert into local_project(id, created_at, y2, body) values(?,?,?,?)",
+			).run(id, createdAt, y2 ? 1 : 0, body),
 		);
 		return {
 			id,
 			name,
 			folder: trimmed,
-			y2: true,
+			y2,
 			y2ChatId: localY2ChatId(id),
 			createdAt,
 		};

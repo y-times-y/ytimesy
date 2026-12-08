@@ -102,3 +102,16 @@ it("opens the Y2 before its first message as an empty chat of this computer, not
 		local: false,
 	});
 });
+
+it("a project made by a chat's first message has no Super agent until asked for, so the chat is its only entry", () => {
+	const project = store.addLocalProject("/work/shop-app", { y2: false });
+	expect(project.y2).toBe(false);
+	expect(listed().has(project.y2ChatId)).toBe(false);
+	// The folder is the project either way: asking again finds it, and the Y2 can be switched on.
+	expect(store.addLocalProject("/work/shop-app").id).toBe(project.id);
+	expect(store.localProjects().find((p) => p.id === project.id)?.y2).toBe(
+		false,
+	);
+	store.setLocalProjectY2(project.id, true);
+	expect(listed().has(project.y2ChatId)).toBe(true);
+});
