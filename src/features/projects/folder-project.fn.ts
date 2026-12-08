@@ -2,7 +2,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { isDesktopUserAgent } from "#/domain/desktop-bridge";
-import { localDevicesEnabledFor } from "#/domain/turn-executor";
+import { folderProjectRefusal } from "#/domain/folder-project";
+import {
+	localDevicesEnabledFor,
+	localOnlyEnabledFor,
+} from "#/domain/turn-executor";
 import { saveFolderProject } from "#/server/adapters/projects";
 import { requireUser } from "#/server/auth/auth";
 import { requireSameOrigin } from "#/server/http";
@@ -28,10 +32,11 @@ export const addFolderProjectFn = createServerFn({ method: "POST" })
 	.handler(async ({ data }) => {
 		requireSameOrigin(getRequest());
 		const user = await requireUser(getRequest().headers);
-		if (
-			!isDesktopUserAgent(getRequest().headers.get("user-agent")) ||
-			!localDevicesEnabledFor(user.id)
-		)
-			throw new Error("Folders on this computer are not available.");
+		const refusal = folderProjectRefusal({
+			desktopApp: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+			localDevices: localDevicesEnabledFor(user.id),
+			localOnly: localOnlyEnabledFor(user.id),
+		});
+		if (refusal) throw new Error(refusal);
 		return saveFolderProject(user.id, data.name);
 	});
