@@ -627,6 +627,95 @@ try {
 		);
 		await shot(c, "7-askuser");
 	}
+	// Delegation (docs/local-helpers.md): the real Claude starts a helper through ytimesy's
+	// mcp__ytimesy__agent (not its own Task tool), the helper answers, the parent reports it.
+	const toolUses = () =>
+		streamEvents().flatMap((event) => {
+			const content = (event as { message?: { content?: unknown } }).message
+				?.content;
+			return Array.isArray(content)
+				? (content as { type?: string; name?: string }[])
+						.filter((block) => block.type === "tool_use")
+						.map((block) => String(block.name ?? ""))
+				: [];
+		});
+	if (steps.has("delegate")) {
+		step = "delegate";
+		results.delegateSent = await sendText(
+			c,
+			"Use the mcp__ytimesy__agent tool to start a read-only researcher helper with the title 'Count files' and this brief: 'List the entries in the repository root folder and reply with only how many there are.' Set wait to true. When its report comes back, reply with exactly: HELPER-COUNT:<the number>",
+		);
+		results.delegateAnswered = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /HELPER-COUNT:\\s*\\d+/.test(e.innerText))`,
+			360_000,
+		);
+		const uses = toolUses();
+		results.delegateTools = [...new Set(uses)];
+		results.delegateUsedYtimesyAgent = uses.includes("mcp__ytimesy__agent");
+		results.delegateUsedBuiltInTask =
+			uses.includes("Task") || uses.includes("Agent");
+		results.delegateReply = (await lastAssistant(c)).slice(0, 120);
+		await shot(c, "8-delegate");
+	}
+	if (steps.has("parallel")) {
+		step = "parallel";
+		results.parallelSent = await sendText(
+			c,
+			"Use the mcp__ytimesy__agent tool twice, in the same message, to start two read-only researcher helpers without waiting: one titled 'Alpha' with the brief 'Reply with exactly: ALPHA-OK' and one titled 'Beta' with the brief 'Reply with exactly: BETA-OK'. End your turn after starting them. When both reports have arrived as messages, reply with exactly: BOTH:ALPHA-OK,BETA-OK",
+		);
+		results.parallelAnswered = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /BOTH:\\s*ALPHA-OK,\\s*BETA-OK/.test(e.innerText))`,
+			420_000,
+		);
+		const uses = toolUses();
+		results.parallelAgentCalls = uses.filter(
+			(name) => name === "mcp__ytimesy__agent",
+		).length;
+		results.parallelBuiltInTask = uses.some(
+			(name) => name === "Task" || name === "Agent",
+		);
+		await shot(c, "9-parallel");
+	}
+	if (steps.has("stopcascade")) {
+		step = "stopcascade";
+		const sleepers = () => {
+			try {
+				return execFileSync("pgrep", ["-f", "sleep 117"], {
+					encoding: "utf8",
+				})
+					.split("\n")
+					.filter(Boolean);
+			} catch {
+				return [];
+			}
+		};
+		results.cascadeSent = await sendText(
+			c,
+			"Use the mcp__ytimesy__agent tool to start a read-only researcher helper titled 'Sleeper' with the brief 'Run the shell command `sleep 117` and then reply with exactly: SLEPT'. Set wait to true.",
+		);
+		results.cascadeSleeperStarted = await (async () => {
+			for (let i = 0; i < 90; i++) {
+				if (sleepers().length) return true;
+				await delay(1000);
+			}
+			return false;
+		})();
+		await shot(c, "10a-helper-running");
+		results.cascadeStopClicked = await c.eval<boolean>(
+			`(() => { const b = document.querySelector('button[aria-label="Stop"]'); if (!b) return false; b.click(); return true; })()`,
+			false,
+		);
+		results.cascadeEnded = await waitFor(
+			c,
+			`!document.querySelector('button[aria-label="Stop"]')`,
+			30_000,
+		);
+		await delay(12_000);
+		results.cascadeSleepersAfter = sleepers().length;
+		await shot(c, "10b-after-stop");
+	}
 	if (steps.has("version") || steps.has("usersettings")) {
 		step = "stub";
 		const notices = () =>

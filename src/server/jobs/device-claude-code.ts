@@ -62,6 +62,7 @@ import {
 	localClaudeEffortArgs,
 } from "./local-claude-config";
 import { startComputerTurnForClaude } from "./local-computer-use";
+import { fileHelperReport, localDelegationTools } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
@@ -310,6 +311,7 @@ async function runClaudeCodeTurn(
 			...items,
 			{ kind: "error", id: SessionItemId(`${turn.id}:error`), message },
 		];
+		await fileHelperReport(session, "failed", message);
 		const saved = await session.finalize("failed", items, messages);
 		return saved === "cancelled" ? "cancelled" : ("failed" as const);
 	};
@@ -436,8 +438,26 @@ async function runClaudeCodeTurn(
 	// The tools and settings the cloud's turn has too (local-claude-config.ts):
 	// ytimesy's own tools over MCP, the same built-in tools switched off, and the
 	// person's own Claude settings kept unless they turned that off.
+	// Delegation: ytimesy's `agent` and `agent_send` replace Claude's own Task
+	// tool when this chat's helpers can be started (local-delegation.ts).
+	const delegationAbort = new AbortController();
+	const turnReasoning = (turn as { settings?: { reasoning?: string } }).settings
+		?.reasoning;
+	const delegation: ToolSet =
+		!ySquared && worktree
+			? await localDelegationTools({
+					session,
+					env: baseEnv,
+					worktree,
+					items: () => items,
+					signal: delegationAbort.signal,
+					...(turnReasoning ? { reasoning: turnReasoning } : {}),
+				}).catch(() => ({}))
+			: {};
 	const claudeConfig = localClaudeConfig({
-		offered: ySquared ? [] : [...LOCAL_YTIMESY_TOOLS],
+		offered: ySquared
+			? []
+			: [...LOCAL_YTIMESY_TOOLS, ...Object.keys(delegation)],
 		userSettings: claudeUserSettingsOn(baseEnv),
 	});
 	if (!ySquared)
@@ -506,6 +526,7 @@ async function runClaudeCodeTurn(
 					...canvas,
 					...memoryTools,
 					...askUserTools(),
+					...delegation,
 					...computerTurn?.tools,
 				},
 				onCall: (call) => {
@@ -553,6 +574,7 @@ async function runClaudeCodeTurn(
 		}
 	}
 	const closeBrowser = () => {
+		delegationAbort.abort();
 		browserTurn?.end();
 		computerTurn?.end();
 		void browserServer?.close();
@@ -595,7 +617,11 @@ async function runClaudeCodeTurn(
 	}
 	const child = spawn(launch.command, launch.args, {
 		cwd: workingDirectory,
-		env,
+		// A helper wait (`wait: true`) may block ten minutes: the CLI's own limit on
+		// an MCP call must be longer, as the cloud's run sets it.
+		env: Object.keys(delegation).length
+			? { ...env, MCP_TOOL_TIMEOUT: String(11 * 60_000) }
+			: env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
@@ -663,7 +689,11 @@ async function runClaudeCodeTurn(
 			(state) => {
 				if (state === "cancel") cancelled = true;
 				if (state === "lost") lost = true;
-				if (cancelled || lost) stop(child);
+				if (cancelled || lost) {
+					// A stopped turn stops its helpers' waiting calls too.
+					delegationAbort.abort();
+					stop(child);
+				}
 			},
 			() => undefined,
 		);
@@ -744,6 +774,8 @@ async function runClaudeCodeTurn(
 			...(changesItem ? [changesItem] : []),
 		];
 	}
+	// A helper's report goes with finalize (a lead's own turn files none).
+	await fileHelperReport(session, "completed", answer.text);
 	const saved = await session.finalize("completed", items, messages);
 	return saved ?? "failed";
 }

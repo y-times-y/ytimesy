@@ -11,10 +11,8 @@ import {
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
-import type { ThreadModel } from "#/domain/y-squared-models";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
-import { forkWriterWorkspace } from "../services/subagent-writer";
 import { deviceCodexAccess } from "./device-codex";
 import { deviceMemoryPort, deviceNoSubagentMemory } from "./device-memory";
 import {
@@ -22,11 +20,10 @@ import {
 	type MoveHistorySource,
 	type MoveSummary,
 } from "./device-move-to-cloud";
-import { type ChatBranchRecord, withLocalParentVms } from "./device-workspace";
+import { deviceSubagentToolDeps } from "./device-subagent-deps";
+import type { ChatBranchRecord } from "./device-workspace";
 import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
 import { REFUSED_PUSH_FILE } from "./local-git-guard";
-import { noteHelperForkReported } from "./local-helper-forks";
-import { localWorkspaceDirectory } from "./local-workspace-machines";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
 import type { TurnPorts } from "./turn-ports";
@@ -346,59 +343,12 @@ export async function deviceTurnPorts(
 				};
 			return null;
 		},
-		subagentToolDeps: {
-			...box.subagentToolDeps,
-			// A writer's fork is a worktree here, made from its lead's (the
-			// cloud's machines refuse a computer's folder).
-			fork: (fork) => forkWriterWorkspace(fork),
-			// No role models: a helper runs on its lead's model, with this
-			// computer's key.
-			routes: async () => [],
-			// A helper's model choice: this computer's own models, never the
-			// cloud's (the edge answers from the capabilities it reported).
-			modelChoices: async () =>
-				(
-					(await session.port("deviceModels", {})) as {
-						models: ThreadModel[];
-					}
-				).models,
-			// A writer's report reached its lead (patch and ref in the lead's
-			// repository): its worktree here may go after the grace period.
-			mergeFork: async (sessionId, fields) => {
-				await (
-					box.subagentToolDeps?.mergeFork ??
-					(() => {
-						throw new Error("subagent.mergeFork is unavailable");
-					})
-				)(sessionId, fields);
-				const directory = localWorkspaceDirectory(prepared?.vm);
-				if (
-					sessionId === session.turn.session_id &&
-					directory &&
-					fields.patch &&
-					!fields.patchError &&
-					fields.reportedAt
-				)
-					try {
-						noteHelperForkReported(directory, input.env);
-					} catch {
-						// Not recorded: the worktree stays (nothing is lost).
-					}
-			},
-			// A local parent's VM is its worktree on this computer.
-			ancestors: async (userId, sessionId) => {
-				const list = await (
-					box.subagentToolDeps?.ancestors ??
-					(() => {
-						throw new Error("subagent.ancestors is unavailable");
-					})
-				)(userId, sessionId);
-				const { folder } = (await session.port("devicePlacement", {})) as {
-					folder: string | null;
-				};
-				return withLocalParentVms(folder, list);
-			},
-		},
+		subagentToolDeps: deviceSubagentToolDeps({
+			session,
+			base: box.subagentToolDeps,
+			...(input.env ? { env: input.env } : {}),
+			vm: () => prepared?.vm,
+		}),
 		// Values from the edge, for this chat's project, kept in memory and
 		// given to the commands; nothing is written to this computer's disk.
 		loadAgentProjectSecrets: async () => {

@@ -33,6 +33,8 @@ const { values } = parseArgs({
 		"no-codex": { type: "boolean", default: false },
 		// A prepared HOME (fixture login copies, symlinks): used as it is, not rebuilt.
 		home: { type: "string" },
+		// The chats stay in the account (the server holds their content: helpers work): the app does not follow local-first.
+		"no-local-first": { type: "boolean", default: false },
 		// A HOME of fixture agent sessions (YTIMESY_AGENT_SESSIONS_HOME).
 		"sessions-home": { type: "string" },
 		// The folder "Add folder" picks (YTIMESY_DEV_ADD_FOLDER): a driven run has no one to click the native dialog.
@@ -83,7 +85,7 @@ const start = () =>
 		home,
 		// No modelUrl: the real model (the Codex plan's login in HOME).
 		extraEnv: {
-			YTIMESY_LOCAL_FIRST: "*",
+			...(values["no-local-first"] ? {} : { YTIMESY_LOCAL_FIRST: "*" }),
 			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
 			YTIMESY_DEV_HIDE_WINDOW: "1",
