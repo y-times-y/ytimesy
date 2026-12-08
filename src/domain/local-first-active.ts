@@ -13,12 +13,16 @@ import { desktopBridge, type LocalChatsReadBridge } from "./desktop-bridge";
  * require `localFirstActive()` or `useLocalFirstActive()`.
  */
 let active = false;
+let only = false;
 let watching = false;
 const listeners = new Set<() => void>();
 
-function set(next: boolean) {
-	if (next === active) return;
+function set(next: boolean, localOnly = false) {
+	// Local-only mode means something only while the store is in use.
+	const nextOnly = next && localOnly;
+	if (next === active && nextOnly === only) return;
 	active = next;
+	only = nextOnly;
 	for (const listener of listeners) listener();
 }
 
@@ -29,9 +33,9 @@ function watch() {
 	watching = true;
 	// An older app exposes `chats` only when its store is on: no state to ask.
 	if (!chats.state) return set(true);
-	chats.onState?.((state) => set(state.active));
+	chats.onState?.((state) => set(state.active, state.localOnly === true));
 	void chats.state().then(
-		(state) => set(state.active),
+		(state) => set(state.active, state.localOnly === true),
 		() => undefined,
 	);
 }
@@ -48,6 +52,15 @@ export function activeChats(
 export function localFirstActive(): boolean {
 	watch();
 	return active;
+}
+
+/**
+ * True while the app says local-only mode is on for this user (docs/design/local-only-chats.md):
+ * this computer's chats and projects have no server record. Not for render: use the hook there.
+ */
+export function localOnlyActive(): boolean {
+	watch();
+	return only;
 }
 
 /** The app's local chat bridge while the store is in use, else null (read and send through the server). */
@@ -70,9 +83,25 @@ export function useLocalFirstActive(): boolean {
 	);
 }
 
+/** Render-safe local-only mode: false on the server and during hydration, then the app's answer. */
+export function useLocalOnlyActive(): boolean {
+	return useSyncExternalStore(
+		(listener) => {
+			listeners.add(listener);
+			watch();
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		() => only,
+		() => false,
+	);
+}
+
 /** Tests only: forget what the app said. */
 export function resetLocalFirstActive() {
 	active = false;
+	only = false;
 	watching = false;
 	listeners.clear();
 }
