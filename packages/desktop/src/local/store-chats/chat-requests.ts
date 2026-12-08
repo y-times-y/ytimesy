@@ -5,13 +5,14 @@
  * reads the server. Never throws: a failed read is `off` too, so a broken
  * store can only make the page fall back, never fail to open a chat.
  */
-import type {
-	LocalChatDetail,
-	LocalChatList,
-	LocalChatPage,
-	LocalChatSince,
-	LocalProjectEntry,
-	LocalProjectList,
+import {
+	isLocalProjectId,
+	type LocalChatDetail,
+	type LocalChatList,
+	type LocalChatPage,
+	type LocalChatSince,
+	type LocalProjectEntry,
+	type LocalProjectList,
 } from "../../../../../src/domain/local-chat-reads.ts";
 import {
 	type IncomingAttachment,
@@ -274,7 +275,13 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				const open = raw.newChat as { projectId?: unknown; folder?: unknown };
 				const projectId = id(open?.projectId, 64);
 				const folder = id(open?.folder, 1024);
-				if (!projectId || !uuid.test(projectId) || !folder) return null;
+				// A project of the server (a uuid) or of this computer (`local-` and 16 hex digits).
+				if (
+					!projectId ||
+					!(uuid.test(projectId) || isLocalProjectId(projectId)) ||
+					!folder
+				)
+					return null;
 				newChat = { projectId, folder };
 			}
 			let attachments: IncomingAttachment[] | undefined;

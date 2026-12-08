@@ -60,7 +60,16 @@ const liveDeps: Deps = {
 export async function projectYSquaredSet(
 	userId: string,
 	projectId: string,
-	context: { readonly desktop: boolean; readonly now?: number },
+	context: {
+		readonly desktop: boolean;
+		readonly now?: number;
+		/**
+		 * The user's local work stays on their computers (local-only mode): the
+		 * computer's Y² is the app's own chat of its store, so the server makes
+		 * no row for it (one it already holds is still listed).
+		 */
+		readonly localOnly?: boolean;
+	},
 	deps: Deps = liveDeps,
 ): Promise<YSquaredSet> {
 	const mode = await deps.mode(userId, projectId);
@@ -97,7 +106,7 @@ export async function projectYSquaredSet(
 				target.capabilities,
 				folder ? await deps.lastModel(userId, target.deviceId) : null,
 			);
-			if (folder && model)
+			if (folder && model && !context.localOnly)
 				id = await deps
 					.ensureComputer({
 						userId,

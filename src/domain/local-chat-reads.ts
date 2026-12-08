@@ -31,6 +31,8 @@ export type LocalChatListEntry = {
 	readonly model?: string;
 	/** A turn ran this chat on this computer alone: sends for it never go the server's way (local-only chats). */
 	readonly localOnly?: boolean;
+	/** The chat is the computer Y² (Super agent) of a project of this computer. */
+	readonly role?: "y2";
 	readonly state: string;
 	readonly updatedAt: number;
 	readonly itemsRev: number;
@@ -180,7 +182,18 @@ export type LocalListedChat = {
 	readonly title: string;
 	readonly turnStatus: "running" | "failed" | "completed";
 	readonly updatedAt: string;
+	/** A chat of a project of this computer (local-only): it runs here, and the Y² of the project is its Super agent. */
+	readonly executionPlace?: "device";
+	readonly deviceId?: string;
+	readonly role?: "y2";
+	readonly chatRole?: "y2";
 };
+
+/**
+ * The id the page gives this computer where the server would name a device
+ * (the sidebar groups a computer's Super agent with that computer's threads).
+ */
+export const THIS_COMPUTER_ID = "this-computer";
 
 /**
  * One project's sidebar list with this computer's chats added where the
@@ -200,6 +213,8 @@ export function withLocalChats<
 ): readonly Chat[] {
 	if (!entries?.length) return chats;
 	const known = new Set(chats.map((chat) => chat.id));
+	// A project of this computer: every chat in it runs here, and its Y² is a Super agent.
+	const here = isLocalProjectId(projectId);
 	const added = entries
 		.filter(
 			(entry) =>
@@ -217,6 +232,15 @@ export function withLocalChats<
 							? "failed"
 							: "completed",
 				updatedAt: new Date(entry.updatedAt).toISOString(),
+				...(here
+					? {
+							executionPlace: "device" as const,
+							deviceId: THIS_COMPUTER_ID,
+							...(entry.role === "y2"
+								? { role: "y2" as const, chatRole: "y2" as const }
+								: {}),
+						}
+					: {}),
 			}),
 		);
 	// A listed chat's other fields are all optional in the sidebar's rows.

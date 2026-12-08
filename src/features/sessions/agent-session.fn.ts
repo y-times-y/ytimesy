@@ -15,6 +15,7 @@ import { isDesktopUserAgent } from "#/domain/desktop-bridge";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import type { ChatWaitingOn } from "#/domain/sidebar-chats";
+import { localOnlyEnabledFor } from "#/domain/turn-executor";
 import { startAfterResponse } from "#/server/adapters/after-response";
 import { listSidebarAgentSessions } from "#/server/adapters/agent-sessions";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
@@ -93,6 +94,7 @@ export const listProjectAgentSessions = createServerFn({ method: "GET" })
 			// projectYSquaredSet).
 			const ySquared = await projectYSquaredSet(user.id, data.projectId, {
 				desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+				localOnly: localOnlyEnabledFor(user.id),
 			}).catch((error: unknown) => {
 				console.error("y_squared.ensure_failed", error);
 				return null;

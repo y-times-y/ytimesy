@@ -18,10 +18,10 @@ export function localProjectToProject(entry: LocalProjectEntry): Project {
 		branch: "",
 		// A folder project (no repository, no cloud environment).
 		localFolderId: entry.id,
-		// Its Y² chat does not run yet (local-only design, phase 4 status): no Super agent row to open.
-		yEnabled: false,
+		// Its Y² is the computer's own (a chat of the store); a local project has no cloud Y².
+		yEnabled: entry.y2,
 		ySquaredId: null,
-		ySquaredIds: [],
+		ySquaredIds: entry.y2 ? [entry.y2ChatId] : [],
 	};
 }
 
