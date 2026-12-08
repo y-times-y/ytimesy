@@ -193,9 +193,10 @@ export function storeLiveReadHandler(
 	return {
 		...base,
 		async list(args) {
+			const helpers = store.helperIds();
 			const visible = store
 				.chatInfos()
-				.filter((info) => !info.meta?.hiddenAt)
+				.filter((info) => !info.meta?.hiddenAt && !helpers.has(info.id))
 				.sort((a, b) => b.updatedAt - a.updatedAt);
 			const query = args.query?.toLowerCase();
 			const matching = query

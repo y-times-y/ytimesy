@@ -17,6 +17,7 @@ function fakeSession(input: {
 	const session = {
 		turn: { user_id: "u1", session_id: "chat-1", id: "turn-1" },
 		contentStaysHereNow: () => input.contentStaysHere ?? false,
+		hasLocalHelpers: () => false,
 		port: async (op: string, args: Call["args"]) => {
 			calls.push({ op, args });
 			if (op === "subagent" && args.dep === "tree") {
@@ -48,6 +49,7 @@ describe("fileHelperReport", () => {
 		const session = {
 			turn: { user_id: "u1", session_id: "chat-1", id: "turn-1" },
 			contentStaysHereNow: () => input.contentStaysHere ?? false,
+			hasLocalHelpers: () => false,
 			reportAtFinalize: undefined as unknown,
 			port: async (_op: string, args: { dep?: string }) => {
 				if (args.dep === "ancestors") {

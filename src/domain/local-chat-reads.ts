@@ -101,11 +101,32 @@ export function isLocalProjectId(id: string | null | undefined): boolean {
 	return typeof id === "string" && LOCAL_PROJECT_ID.test(id);
 }
 
+/**
+ * A helper chat of a chat that stays on this computer (docs/local-helpers.md):
+ * not a thread of its own in any list, shown in its lead's agent panel and
+ * read by the Super agent. Its items are read like any chat's, by its id.
+ */
+export type LocalHelperListEntry = {
+	readonly id: string;
+	readonly parentId: string;
+	readonly rootId: string;
+	readonly role: string;
+	readonly title: string;
+	/** The task state the agent panel shows: working, idle, done, failed. */
+	readonly taskState: string;
+	/** The app was closed while its turn ran. */
+	readonly interrupted: boolean;
+	readonly updatedAt: number;
+	readonly folder?: string;
+};
+
 export type LocalChatList =
 	| { readonly available: false }
 	| {
 			readonly available: true;
 			readonly chats: readonly LocalChatListEntry[];
+			/** Helper chats, apart from `chats`: a helper is never a top-level thread. */
+			readonly helpers?: readonly LocalHelperListEntry[];
 			/** The server's opaque folder id of each folder this computer allows, to its path (resolved here, never sent). */
 			readonly folders?: Readonly<Record<string, string>>;
 	  };

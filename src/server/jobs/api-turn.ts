@@ -13,7 +13,6 @@ import {
 	type ApiTurnFailureStage,
 	apiTurnFailureClassification,
 	apiTurnFailureMessage,
-	turnFailureCause,
 	ClaudeRunnerRequired,
 	ClaudeRunnerTransportFailure,
 	ClaudeSubscriptionRefused,
@@ -26,6 +25,7 @@ import {
 	machineFailureMessage,
 	SafeApiModelFailure,
 	TurnNotStarted,
+	turnFailureCause,
 	Y_SQUARED_NO_WORKSPACE,
 	YSquaredClaudeRunnerUnreachable,
 } from "#/domain/api-turn-failure";
@@ -1353,12 +1353,12 @@ async function runApiTurnAttempt(
 		// Builder subagents (harness variant subagents=on): the agent tools
 		// and per-level budgets. Children carry the role.
 		// Lead mode fusion implies them: the lead delegates to its sidekick.
-		// A chat whose content stays on its computer has no helper store: the
-		// edge serves no helper port for it (device-content-ports.ts), so the
-		// agent tools are not offered at all.
+		// A chat whose content stays on its computer has no helper store at the
+		// edge (it serves no helper port for it): the agent tools are offered
+		// only when the app's own helper store serves the turn (localHelpers).
 		const contentStaysHere = ports.contentStaysHere?.() ?? false;
 		const subagentsOn =
-			!contentStaysHere &&
+			(!contentStaysHere || (ports.localHelpers?.() ?? false)) &&
 			(variant.subagents !== "off" ||
 				variant.lead === "fusion" ||
 				// Y only delegates (src/domain/y-agent.ts).

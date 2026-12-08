@@ -22,11 +22,11 @@ import {
 	type CommandJournal,
 	memoryCommandJournal,
 } from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
+import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
 import {
 	createPortCache,
 	type LocalRoute,
 } from "../../../../../src/server/jobs/local-send.ts";
-import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { localY2Source } from "./local-y2-source.ts";
@@ -584,5 +584,47 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		chatBranch,
 		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
 		...(send ? { send } : {}),
+		// Helpers of chats whose content stays on this computer live in this store.
+		...(send
+			? {
+					helperStore: {
+						storage: {
+							put: (record) => store.putHelper(record),
+							get: (id) =>
+								safe("helper-get", undefined, () => store.getHelper(id), null),
+							family: (rootId) =>
+								safe(
+									"helper-family",
+									undefined,
+									() => store.helpersOfRoot(rootId),
+									[],
+								),
+							running: () =>
+								safe(
+									"helper-running",
+									undefined,
+									() => store.runningHelpers(),
+									[],
+								),
+						},
+						items: (chatId) =>
+							safe(
+								"helper-items",
+								undefined,
+								() => store.items(chatId).map((entry) => entry.item),
+								[],
+							),
+						messages: (chatId) =>
+							safe(
+								"helper-messages",
+								undefined,
+								() =>
+									store.messages(chatId).map((entry) => entry.message as never),
+								[],
+							),
+						facts: localOnlyFacts,
+					},
+				}
+			: {}),
 	};
 }
