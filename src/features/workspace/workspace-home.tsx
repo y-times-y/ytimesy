@@ -87,6 +87,7 @@ import {
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import { listedChatTitle } from "#/domain/listed-chat-title";
 import {
+	isLocalProjectId,
 	localChatHeldWhole,
 	withLocalChats,
 	withLocalChatTitles,
@@ -98,9 +99,8 @@ import {
 	mergeLocalTurnItems,
 	parseLocalTurnProgress,
 } from "#/domain/local-progress";
-import { parseLocalRouteId } from "#/domain/local-route";
-import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { withLocalProjects } from "#/domain/local-projects";
+import { parseLocalRouteId } from "#/domain/local-route";
 import { localThreadRows } from "#/domain/local-thread-list";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
@@ -133,6 +133,7 @@ import {
 	latestPullRequestHandoff,
 	OPENING_PULL_REQUEST_TEXT,
 } from "#/domain/pull-request-handoff-item";
+import { sendAfterChatCreated } from "#/domain/send-after-chat-created";
 import { composerSendBlock } from "#/domain/send-blocked";
 import { createSendConfirmer } from "#/domain/send-confirmer";
 import {
@@ -244,10 +245,6 @@ import {
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
 import { chooseChatFolderAgain } from "#/features/local-devices/chat-folder-recovery";
 import {
-	LOCAL_PROJECTS_KEY,
-	useLocalProjects,
-} from "#/features/local-devices/use-local-projects";
-import {
 	chatPlacementKey,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
@@ -256,6 +253,10 @@ import {
 	useLocalOnlyComputers,
 } from "#/features/local-devices/use-computers";
 import { useLocalChats } from "#/features/local-devices/use-local-chats";
+import {
+	LOCAL_PROJECTS_KEY,
+	useLocalProjects,
+} from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -356,6 +357,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
 	noteLocalTurnStarted,
@@ -363,11 +365,10 @@ import {
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
-	isLiveComputer,
 	sendOnThisComputerOrServer,
+	serverOnlySendReason,
 	startChatOnLiveComputer,
 	stopLocalOnlyTurn,
-	serverOnlySendReason,
 } from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
@@ -1113,6 +1114,23 @@ export function WorkspaceHome({
 	const sessionEpoch = useRef(0);
 	/** The epoch in which New chat is creating a chat; nothing else gets selected meanwhile. */
 	const creatingChatEpoch = useRef<number | null>(null);
+	// Settles when the new chat's id landed (true) or making it failed (false): a first
+	// message sent before then waits for it (sendAfterChatCreated) instead of being refused.
+	const chatCreation = useRef<{
+		readonly promise: Promise<boolean>;
+		readonly settle: (made: boolean) => void;
+	} | null>(null);
+	// The composer's send of the latest render: a held first message sends through it once the chat exists.
+	// biome-ignore lint/suspicious/noExplicitAny: the composer's own send keeps the signature its component gives it.
+	const composerSendRef = useRef<
+		((...args: any[]) => Promise<ComposerSendResult>) | null
+	>(null);
+	const rememberSend = <Send,>(send: Send): Send => {
+		composerSendRef.current = send as unknown as NonNullable<
+			typeof composerSendRef.current
+		>;
+		return send;
+	};
 	/** The chat New chat created last; its composer is the one the person typed into meanwhile. */
 	const createdChatId = useRef<string | null>(null);
 	/**
@@ -3477,6 +3495,14 @@ export function WorkspaceHome({
 		const epoch = bumpSessionEpoch();
 		// Until the new chat exists, polls and sends must not reach the old one.
 		creatingChatEpoch.current = epoch;
+		chatCreation.current?.settle(false);
+		let settleCreation: (made: boolean) => void = () => undefined;
+		chatCreation.current = {
+			promise: new Promise<boolean>((done) => {
+				settleCreation = done;
+			}),
+			settle: (made) => settleCreation(made),
+		};
 		selectedSessionIdRef.current = undefined;
 		setSelectedSessionId(undefined);
 		setSession((current) => ({
@@ -3499,7 +3525,10 @@ export function WorkspaceHome({
 				})
 		)
 			.then((created) => {
-				if (epoch !== sessionEpoch.current) return;
+				if (epoch !== sessionEpoch.current) {
+					settleCreation(false);
+					return;
+				}
 				creatingChatEpoch.current = null;
 				createdChatId.current = created.id;
 				selectedSessionIdRef.current = created.id;
@@ -3518,8 +3547,10 @@ export function WorkspaceHome({
 					canSend: false,
 				}));
 				void chats.refetch();
+				settleCreation(true);
 			})
 			.catch((cause) => {
+				settleCreation(false);
 				if (epoch !== sessionEpoch.current) return;
 				creatingChatEpoch.current = null;
 				setSession((current) => ({
@@ -5270,163 +5301,190 @@ export function WorkspaceHome({
 													setHarnessId(id);
 												}}
 												onConnect={connectHarness}
-												onSend={withCloudConsent((text, modelId, options) => {
-													askForFinishNotifications();
-													const epoch = sessionEpoch.current;
-													const previousTurnStatus = session.turnStatus;
-													// A running chat keeps the follow-up. Clearing its id here is
-													// what opened a second thread.
-													const openChatId =
-														session.agentSessionId ?? activeSessionId;
-													const target = composerSubmitTarget({
-														newChatDraft: composerDraftRef.current,
-														openChatId,
-														turnStatus: session.turnStatus,
-														// startNewChat asked for the chat's id and it has not landed.
-														chatBeingCreated:
-															creatingChatEpoch.current ===
-															sessionEpoch.current,
-													});
-													if (target.waitForChat) {
-														toast(
-															"This chat is still opening. Send that message again in a moment.",
-														);
-														return Promise.resolve("unsent");
-													}
-													// The new-chat draft starts a new chat. Forget the previously open
-													// one first: applySessionView drops updates while the draft flag is
-													// set or when they belong to a different open chat.
-													const startsNewChat = target.startsNewChat;
-													if (startsNewChat) {
-														pendingNewChatRef.current = true;
-														composerDraftRef.current = false;
-														selectedSessionIdRef.current = undefined;
-														setComposerDraft(false);
-														setProjectPickerOpen(false);
-														setSelectedSessionId(undefined);
-														setSession((current) => ({
-															...current,
-															agentSessionId: null,
-															items: [],
-														}));
-													}
-													const scope = startsNewChat
-														? { ...sessionScope(), sessionId: undefined }
-														: {
-																...sessionScope(),
-																...(target.sessionId
-																	? { sessionId: target.sessionId }
-																	: {}),
-															};
-													const chatId = startsNewChat
-														? undefined
-														: (target.sessionId ?? activeSessionId);
-													const messageId =
-														options?.userMessageId ?? crypto.randomUUID();
-													// Every send in the chat project setup opened says so
-													// (a failed first send is retried flagged too).
-													const environmentSetup =
-														environmentSetupEpochRef.current === epoch;
-													const setupStatus =
-														projectSetup.data === null
-															? "missing"
-															: projectSetup.data?.status;
-													// Only the setup request waits for the environment (the
-													// server holds it in its chat); a task goes at once.
-													// A local chat works in a folder on this computer: the cloud
-													// environment never holds it.
-													const localSend = parseLocalRouteId(modelId) !== null;
-													const heldForSetup =
-														!localSend &&
-														Boolean(selectedProject) &&
-														setupStatus !== "missing" &&
-														sendWaitsForSetup(setupStatus, {
-															environmentSetup,
-															approvesPlan: options?.approvesPlan,
-															continueOn: options?.continueOn,
+												onSend={rememberSend(
+													withCloudConsent((text, modelId, options) => {
+														askForFinishNotifications();
+														const epoch = sessionEpoch.current;
+														const previousTurnStatus = session.turnStatus;
+														// A running chat keeps the follow-up. Clearing its id here is
+														// what opened a second thread.
+														const openChatId =
+															session.agentSessionId ?? activeSessionId;
+														const target = composerSubmitTarget({
+															newChatDraft: composerDraftRef.current,
+															openChatId,
+															turnStatus: session.turnStatus,
+															// startNewChat asked for the chat's id and it has not landed.
+															chatBeingCreated:
+																creatingChatEpoch.current ===
+																sessionEpoch.current,
 														});
-													return new Promise<ComposerSendResult>((settle) => {
-														const pending: PendingSend = {
-															epoch,
-															scope,
-															chatId,
-															startsNewChat,
-															previousTurnStatus,
-															messageId,
-															text,
-															modelId,
-															...(options?.reasoningId
-																? { variant: options.reasoningId }
-																: {}),
-															...(options?.speed
-																? { speed: options.speed }
-																: {}),
-															...(options?.alternateContext !== undefined
-																? {
-																		alternateContext: options.alternateContext,
-																	}
-																: {}),
-															...(options?.approvesPlan
-																? { approvesPlan: true }
-																: {}),
-															...(options?.continueOn
-																? { continueOn: options.continueOn }
-																: {}),
-															...(options?.attachments?.length
-																? { attachments: options.attachments }
-																: {}),
-															...(options?.baseBranch
-																? { baseBranch: options.baseBranch }
-																: {}),
-															...(options?.localPlace
-																? { localPlace: options.localPlace }
-																: {}),
-															...(environmentSetup
-																? { environmentSetup: true }
-																: {}),
-															...(heldForSetup ? { heldForSetup: true } : {}),
-															settle,
-														};
-														// A project with no environment record yet: held in this
-														// tab until there is one (the server cannot store it).
-														// Otherwise a send during setup, or after a failed setup,
-														// goes to the server, which keeps it in the chat.
 														if (
-															selectedProject &&
-															setupStatus === "missing" &&
-															!localSend
+															target.waitForChat &&
+															creatingChatEpoch.current ===
+																sessionEpoch.current &&
+															!isTurnRunning(session.turnStatus) &&
+															chatCreation.current
 														) {
-															if (heldForSetupRef.current)
-																abandonSend(heldForSetupRef.current, null);
-															heldForSetupRef.current = pending;
-															setHeldForSetup(new Set([selectedProject.id]));
-															setHeldMessage({
-																projectId: selectedProject.id,
-																messageId: pending.messageId,
-																text: pending.text,
-																startsNewChat: pending.startsNewChat,
+															// The new chat's id is being made: this message waits for it
+															// (the composer keeps showing it as sent), then goes the usual way.
+															return sendAfterChatCreated({
+																creation: chatCreation.current.promise,
+																retry: () =>
+																	composerSendRef.current?.(
+																		text,
+																		modelId,
+																		options,
+																	),
+															}).then((result) => {
+																if (result === "unsent")
+																	toast("Could not open the chat. Try again.");
+																return result;
 															});
-															return;
 														}
-														// A newer send replaces one still waiting for sign-in.
-														if (pendingSendRef.current)
-															abandonSend(pendingSendRef.current, null);
-														if (
-															session.connection.status === "authenticated" ||
-															localSend
-														) {
-															// A new chat's first message never falls back to the old chat.
-															void deliverSend(
-																pending,
-																startsNewChat
-																	? { ...session, agentSessionId: null }
-																	: session,
+														if (target.waitForChat) {
+															toast(
+																"This chat is still opening. Send that message again in a moment.",
 															);
-															return;
+															return Promise.resolve("unsent");
 														}
-														void connectThenSend(pending);
-													});
-												})}
+														// The new-chat draft starts a new chat. Forget the previously open
+														// one first: applySessionView drops updates while the draft flag is
+														// set or when they belong to a different open chat.
+														const startsNewChat = target.startsNewChat;
+														if (startsNewChat) {
+															pendingNewChatRef.current = true;
+															composerDraftRef.current = false;
+															selectedSessionIdRef.current = undefined;
+															setComposerDraft(false);
+															setProjectPickerOpen(false);
+															setSelectedSessionId(undefined);
+															setSession((current) => ({
+																...current,
+																agentSessionId: null,
+																items: [],
+															}));
+														}
+														const scope = startsNewChat
+															? { ...sessionScope(), sessionId: undefined }
+															: {
+																	...sessionScope(),
+																	...(target.sessionId
+																		? { sessionId: target.sessionId }
+																		: {}),
+																};
+														const chatId = startsNewChat
+															? undefined
+															: (target.sessionId ?? activeSessionId);
+														const messageId =
+															options?.userMessageId ?? crypto.randomUUID();
+														// Every send in the chat project setup opened says so
+														// (a failed first send is retried flagged too).
+														const environmentSetup =
+															environmentSetupEpochRef.current === epoch;
+														const setupStatus =
+															projectSetup.data === null
+																? "missing"
+																: projectSetup.data?.status;
+														// Only the setup request waits for the environment (the
+														// server holds it in its chat); a task goes at once.
+														// A local chat works in a folder on this computer: the cloud
+														// environment never holds it.
+														const localSend =
+															parseLocalRouteId(modelId) !== null;
+														const heldForSetup =
+															!localSend &&
+															Boolean(selectedProject) &&
+															setupStatus !== "missing" &&
+															sendWaitsForSetup(setupStatus, {
+																environmentSetup,
+																approvesPlan: options?.approvesPlan,
+																continueOn: options?.continueOn,
+															});
+														return new Promise<ComposerSendResult>((settle) => {
+															const pending: PendingSend = {
+																epoch,
+																scope,
+																chatId,
+																startsNewChat,
+																previousTurnStatus,
+																messageId,
+																text,
+																modelId,
+																...(options?.reasoningId
+																	? { variant: options.reasoningId }
+																	: {}),
+																...(options?.speed
+																	? { speed: options.speed }
+																	: {}),
+																...(options?.alternateContext !== undefined
+																	? {
+																			alternateContext:
+																				options.alternateContext,
+																		}
+																	: {}),
+																...(options?.approvesPlan
+																	? { approvesPlan: true }
+																	: {}),
+																...(options?.continueOn
+																	? { continueOn: options.continueOn }
+																	: {}),
+																...(options?.attachments?.length
+																	? { attachments: options.attachments }
+																	: {}),
+																...(options?.baseBranch
+																	? { baseBranch: options.baseBranch }
+																	: {}),
+																...(options?.localPlace
+																	? { localPlace: options.localPlace }
+																	: {}),
+																...(environmentSetup
+																	? { environmentSetup: true }
+																	: {}),
+																...(heldForSetup ? { heldForSetup: true } : {}),
+																settle,
+															};
+															// A project with no environment record yet: held in this
+															// tab until there is one (the server cannot store it).
+															// Otherwise a send during setup, or after a failed setup,
+															// goes to the server, which keeps it in the chat.
+															if (
+																selectedProject &&
+																setupStatus === "missing" &&
+																!localSend
+															) {
+																if (heldForSetupRef.current)
+																	abandonSend(heldForSetupRef.current, null);
+																heldForSetupRef.current = pending;
+																setHeldForSetup(new Set([selectedProject.id]));
+																setHeldMessage({
+																	projectId: selectedProject.id,
+																	messageId: pending.messageId,
+																	text: pending.text,
+																	startsNewChat: pending.startsNewChat,
+																});
+																return;
+															}
+															// A newer send replaces one still waiting for sign-in.
+															if (pendingSendRef.current)
+																abandonSend(pendingSendRef.current, null);
+															if (
+																session.connection.status === "authenticated" ||
+																localSend
+															) {
+																// A new chat's first message never falls back to the old chat.
+																void deliverSend(
+																	pending,
+																	startsNewChat
+																		? { ...session, agentSessionId: null }
+																		: session,
+																);
+																return;
+															}
+															void connectThenSend(pending);
+														});
+													}),
+												)}
 												onStop={stopOpenTurn}
 												olderItems={
 													session.hasOlderItems
