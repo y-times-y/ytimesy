@@ -200,6 +200,15 @@ export async function cloudChatForComputer(input: {
 	};
 }
 
+/** The project a user's own cloud chat belongs to; null when the chat is not theirs. */
+export async function cloudChatProject(userId: string, chatId: string) {
+	const result = await database().query<{ project_id: string }>(
+		"select project_id::text from agent_session where id=$1 and user_id=$2 and parent_session_id is null",
+		[chatId, userId],
+	);
+	return result.rows[0]?.project_id ?? null;
+}
+
 /**
  * Deletes the cloud chat once the computer has its own copy. Only a root chat
  * of the user's own with no running turn; its items go with it. True when it

@@ -53,6 +53,13 @@ export const TURN_BOX_PATHS = {
 	 * reading an environment variable, so an installed app follows the server.
 	 */
 	deviceLocalFirst: `${TURN_BOX_API_PREFIX}/device/local-first`,
+	/**
+	 * Moving a local-only chat (docs/design/local-only-chats.md, 4.6), answered
+	 * to the device identity of the chat's own computer: Move to cloud stages the
+	 * history and creates the cloud chat; Move to computer reads a cloud chat and
+	 * deletes it once the computer holds its own copy.
+	 */
+	deviceMove: `${TURN_BOX_API_PREFIX}/device/move`,
 } as const;
 
 export const deviceStartRequest = z
@@ -103,6 +110,76 @@ export const DEVICE_START_REFUSALS = [
 	"account-chat",
 ] as const;
 export type DeviceStartRefusal = (typeof DEVICE_START_REFUSALS)[number];
+
+const moveText = z.string().min(1).max(512);
+
+/**
+ * One step of a move, tagged by `op`. The history pieces and the commit carry
+ * the move id the computer chose for this attempt; nothing of a move is visible
+ * to any list or read until `commit`.
+ */
+export const deviceMoveRequest = z.discriminatedUnion("op", [
+	/** Keeps a piece of the chat's history where nothing reads it. */
+	z.object({
+		op: z.literal("stage"),
+		moveId: z.uuid(),
+		chatId: z.uuid(),
+		from: z.number().int().min(0),
+		items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
+	}),
+	/** Makes the cloud chat (same id, project of `repository`, `branch`) from `count` staged items, or refuses and changes nothing. */
+	z.object({
+		op: z.literal("commit"),
+		moveId: z.uuid(),
+		chatId: z.uuid(),
+		count: z.number().int().min(0).max(1_000_000),
+		branch: moveText,
+		/** `owner/name`: the repository the branch was pushed to; its project is found or made. */
+		repository: moveText,
+		title: z.string().max(200).optional(),
+	}),
+	/** A failed move: what it staged is deleted. */
+	z.object({ op: z.literal("abort"), moveId: z.uuid() }),
+	/** A secret the person approved, by name, to the new chat's project (values come from the person's own files). */
+	z.object({
+		op: z.literal("secret"),
+		chatId: z.uuid(),
+		scope: z.enum(["project", "account"]),
+		name: moveText,
+		kind: moveText,
+		value: z.string().min(1).max(65_536),
+	}),
+	/** Move to computer: a page of the cloud chat's items and what it is. */
+	z.object({
+		op: z.literal("read"),
+		chatId: z.uuid(),
+		from: z.number().int().min(0).default(0),
+	}),
+	/** Move to computer, last: the computer holds its own copy, so the cloud chat goes. */
+	z.object({ op: z.literal("delete"), chatId: z.uuid() }),
+]);
+export type DeviceMoveRequest = z.infer<typeof deviceMoveRequest>;
+
+/** Why a move step was refused (the computer shows the message and changes nothing). */
+export const DEVICE_MOVE_REFUSALS = [
+	"not-local-only",
+	"no-consent",
+	"not-found",
+	"incomplete",
+	"chat-exists",
+	"no-project",
+	"running",
+	"refused",
+] as const;
+export type DeviceMoveRefusal = (typeof DEVICE_MOVE_REFUSALS)[number];
+
+export type DeviceMoveAnswer =
+	| { readonly ok: true; readonly [key: string]: unknown }
+	| {
+			readonly ok: false;
+			readonly code: DeviceMoveRefusal;
+			readonly message: string;
+	  };
 
 export const deviceRegisterRequest = z.object({
 	name: z.string().min(1).max(120).optional(),

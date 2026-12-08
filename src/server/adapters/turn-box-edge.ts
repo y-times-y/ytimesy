@@ -174,6 +174,14 @@ export function createTurnBoxEdgeOps(
 			scope(() => localDeviceActive(userId, deviceId)),
 		registerDevice: (userId, deviceId, input) =>
 			scope(() => touchLocalDevice(userId, deviceId, input)),
+		// Moving a local-only chat (docs/design/local-only-chats.md, 4.6).
+		deviceMove: async (userId, _deviceId, request) => {
+			const [{ deviceMove }, { liveDeviceMovePorts }] = await Promise.all([
+				import("../services/device-move-cloud"),
+				import("../services/device-move-cloud-live"),
+			]);
+			return scope(() => deviceMove(liveDeviceMovePorts(), userId, request));
+		},
 		claimDevice: (userId, deviceId) =>
 			scope(() => claimDeviceTurn(userId, deviceId)),
 		// A computer's own send (local-first phase 2): the web's send, run as that
