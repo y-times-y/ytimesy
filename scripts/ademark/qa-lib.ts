@@ -329,7 +329,6 @@ export const storeChatCount = (c: Cdp) =>
 	c
 		.eval<number>(
 			"window.ytimesyDesktop.chats.list().then((l) => l.chats.length)",
-			false,
 		)
 		.catch(() => -1);
 export const sleepProcesses = (needle: string) => {
