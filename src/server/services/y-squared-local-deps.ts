@@ -65,6 +65,8 @@ export function withLocalThreads(
 							...client,
 							list: async () => {
 								const listed = await client.list();
+								// The edge holds no crew store: nothing to overlay.
+								if (!listed) return listed;
 								return {
 									...listed,
 									rows: listed.rows.map((row) =>

@@ -204,3 +204,22 @@ describe("a computer's Y² over the local store", () => {
 		).toBe("Chat on Het Mac");
 	});
 });
+
+describe("a computer's Y² when the edge holds no crew store", () => {
+	it("passes a crew list that answers nothing through instead of reading rows of null", async () => {
+		const merged = withLocalThreads(
+			{
+				crew: () =>
+					({
+						list: async () => null,
+						thread: async () => null,
+						reconcile: async () => undefined,
+					}) as never,
+			},
+			source,
+		);
+		const client = merged.crew?.("k");
+		expect(await client?.list()).toBeNull();
+		expect(await client?.thread("t1")).toBeNull();
+	});
+});

@@ -31,6 +31,8 @@ const { values } = parseArgs({
 		// Keep the existing profile (a second launch with the same pairing).
 		keep: { type: "boolean", default: false },
 		"no-codex": { type: "boolean", default: false },
+		// A prepared HOME (fixture login copies, symlinks): used as it is, not rebuilt.
+		home: { type: "string" },
 		// A HOME of fixture agent sessions (YTIMESY_AGENT_SESSIONS_HOME).
 		"sessions-home": { type: "string" },
 		// The folder "Add folder" picks (YTIMESY_DEV_ADD_FOLDER): a driven run has no one to click the native dialog.
@@ -45,17 +47,20 @@ const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 };
 const port = Number(values.port);
 const work = join(out, "app");
-const home = join(work, "home");
+const home = values.home ?? join(work, "home");
 const profile = join(work, "profile");
 
 if (!values.keep) {
 	rmSync(work, { recursive: true, force: true });
-	mkdirSync(home, { recursive: true });
-	writeFileSync(
-		join(home, ".gitconfig"),
-		"[user]\n\tname = E2E Proof\n\temail = e2e-proof@example.com\n",
-	);
-	if (!values["no-codex"]) {
+	mkdirSync(work, { recursive: true });
+	if (!values.home) {
+		mkdirSync(home, { recursive: true });
+		writeFileSync(
+			join(home, ".gitconfig"),
+			"[user]\n\tname = E2E Proof\n\temail = e2e-proof@example.com\n",
+		);
+	}
+	if (!values["no-codex"] && !values.home) {
 		mkdirSync(join(home, ".codex"), { recursive: true });
 		copyFileSync(
 			join(homedir(), ".codex", "auth.json"),

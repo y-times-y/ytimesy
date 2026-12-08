@@ -233,6 +233,68 @@ describe("ySquaredTools", () => {
 		expect(requests.reconcile).toBe(1);
 	});
 
+	it("a crew that answers nothing (no crew store behind the edge) reads sidebar metadata, not a raw TypeError", async () => {
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "t1",
+						title: "Verbose flag",
+						waitingOn: "question",
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				// The device's crew client answers null when the edge holds no crew store.
+				crew: () =>
+					({
+						list: async () => null,
+						thread: async () => null,
+						reconcile: async () => undefined,
+					}) as never,
+				now: () => NOW,
+			},
+		});
+		const text = await run(tools, "threads", {});
+		expect(text).toContain("needs your answer to a question");
+		expect(text).not.toContain("Cannot read properties");
+	});
+
+	it("a tool that takes a thread id also takes its name as the page shows it (ytimesy-8)", async () => {
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "11111111-1111-4111-8111-111111111111",
+						title: "Wait 90s and create delta.txt",
+						threadNumber: 8,
+						waitingOn: null,
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				crew: () => null,
+				now: () => NOW,
+			},
+		});
+		// The model is told that a name works wherever an id does.
+		expect(
+			(tools.threads as unknown as { description: string }).description,
+		).toContain("ytimesy-8");
+		const byName = await run(tools, "thread", { id: "ytimesy-8" });
+		expect(byName).toContain("Wait 90s and create delta.txt");
+		expect(byName).not.toContain("No such thread");
+		expect(await run(tools, "thread", { id: "ytimesy-99" })).toContain(
+			"No such thread",
+		);
+	});
+
 	it("without a crew (local development) it reads sidebar metadata only", async () => {
 		const tools = ySquaredTools({
 			userId: "u",
