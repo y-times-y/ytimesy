@@ -483,6 +483,15 @@ export function createComputerService(host: ComputerHost) {
 			approvals.forgetTurn(chatId, turnId);
 			publish(chatId);
 		},
+		/** Who holds the computer in a chat now: a page that opened after the last push asks. */
+		banner(chatId: string): ComputerBanner {
+			const value = chats.get(chatId);
+			return {
+				agentActive: value ? value.turn !== null : false,
+				userControl: value?.userControl ?? false,
+				app: value?.app ?? null,
+			};
+		},
 		/** The person pressed Stop: the call in flight ends, and calls fail until Hand back. */
 		stop(chatId: string) {
 			const value = chat(chatId);

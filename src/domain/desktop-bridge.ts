@@ -483,6 +483,8 @@ export interface ComputerUseBridge {
 	stop(chatId: string): void;
 	/** The person hands it back. */
 	handBack(chatId: string): void;
+	/** Who holds the computer in a chat now (a page opened after the last push asks). Absent in older apps. */
+	banner?(chatId: string): Promise<ComputerBanner>;
 	onEvent(listener: (event: ComputerUseEvent) => void): () => void;
 }
 

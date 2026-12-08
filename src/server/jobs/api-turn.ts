@@ -278,7 +278,7 @@ import {
 import { reportInterruption } from "../services/interruption-monitoring";
 import { journaledToolOperation } from "../services/journaled-tool-operation";
 import { registerLiveTurn } from "../services/live-turn-abort";
-import { LOCAL_BROWSER_TOOL_NAMES } from "../services/local-browser-tools";
+import { localToolsOnEverySurface } from "../services/local-surface-tools";
 import { cancellableMachines } from "../services/machine-call-signal";
 import { type MachineGitStep, machineGitStep } from "../services/machine-git";
 import {
@@ -2035,20 +2035,15 @@ async function runApiTurnAttempt(
 		});
 		// A chat on a computer with the desktop app's built-in browser gets its
 		// browser tools on every surface (a lean surface has no cloud desktop
-		// command to reach it by).
+		// command to reach it by); so does opt-in computer use.
 		const surfaceTools =
-			machines.browser || rootMemoryTools
+			machines.browser || machines.computer || rootMemoryTools
 				? {
 						...surface.tools,
-						...(machines.browser
-							? Object.fromEntries(
-									Object.entries(originalTools).filter(([name]) =>
-										(LOCAL_BROWSER_TOOL_NAMES as readonly string[]).includes(
-											name,
-										),
-									),
-								)
-							: {}),
+						...localToolsOnEverySurface(originalTools, {
+							browser: Boolean(machines.browser),
+							computer: Boolean(machines.computer),
+						}),
 						// A chat on a computer has memory tools of its own on every surface.
 						...rootMemoryTools,
 					}

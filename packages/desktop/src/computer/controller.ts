@@ -258,6 +258,7 @@ export function createComputerController(deps: ComputerControllerDeps) {
 			entries = [];
 			saveAudit();
 		},
+		banner: (chatId: string) => service.banner(chatId),
 		stop: (chatId: string) => service.stop(chatId),
 		handBack: (chatId: string) => service.handBack(chatId),
 		forgetChat: (chatId: string) => service.forgetChat(chatId),

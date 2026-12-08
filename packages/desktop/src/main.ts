@@ -65,6 +65,7 @@ import {
 	devFakeUpdate,
 	devHideWindow,
 	devMockKeychain,
+	devOpenExternal,
 	devSessionCookie,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
@@ -1524,6 +1525,10 @@ void app.whenReady().then(async () => {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
+	const devOpenAddress = devOpenExternal({
+		packaged: app.isPackaged,
+		env: process.env,
+	});
 	const computerUse = createComputerController({
 		platform: process.platform,
 		packaged: app.isPackaged,
@@ -1555,7 +1560,8 @@ void app.whenReady().then(async () => {
 				if (!window.isDestroyed())
 					window.webContents.send(CHANNELS.computerEvent, event);
 		},
-		openExternal: (url) => void shell.openExternal(url),
+		openExternal: (url) =>
+			devOpenAddress ? devOpenAddress(url) : void shell.openExternal(url),
 	});
 	computer = computerUse;
 	registerComputerIpc({ controller: computerUse, fromApp });

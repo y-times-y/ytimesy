@@ -188,10 +188,20 @@ export async function confirmComputerUse(
 			action: string;
 		};
 		/** A development run's answer; absent in an installed build. */
-		devAnswer?: () => "once" | "chat" | "deny" | undefined;
+		devAnswer?: (request: {
+			app: string;
+			tier: "normal" | "sensitive";
+			remote: boolean;
+			action: string;
+		}) =>
+			| "once"
+			| "chat"
+			| "deny"
+			| Promise<"once" | "chat" | "deny">
+			| undefined;
 	},
 ): Promise<"once" | "chat" | "deny"> {
-	const dev = input.devAnswer?.();
+	const dev = input.devAnswer?.(input.request);
 	if (dev) return dev;
 	const { app, tier, remote, action } = input.request;
 	const clean = (text: string) => text.replace(/[\r\n]+/g, " ").slice(0, 80);

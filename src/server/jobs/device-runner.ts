@@ -36,6 +36,7 @@ import {
 	deviceTurnPorts,
 	LocalLoginMissing,
 } from "./device-turn-ports";
+import { turnIsYSquared } from "./device-turn-role";
 import {
 	deviceApiTurnWorkspace,
 	localTurnCommit,
@@ -383,9 +384,10 @@ async function runDeviceTurnOnSession(
 		session.turn.session_id,
 		session.turn.id,
 	);
-	// Opt-in computer use: never in a computer's Y² (it has no tools that act).
+	// Opt-in computer use: never in a Y² (it has no tools that act). The chat's
+	// role decides: the ports carry Y² tool deps for every turn the server registered.
 	const computerTurn =
-		options.computer && !ports.ySquaredToolDeps
+		options.computer && !(await turnIsYSquared(session))
 			? options.computer.turn(session.turn.session_id, session.turn.id, origin)
 			: undefined;
 	const machines =
