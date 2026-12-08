@@ -67,6 +67,35 @@ export function autoPairAction(input: {
 		: { kind: "pair" };
 }
 
+/**
+ * The person's "Turn on" for a computer they turned off: it comes back as the
+ * SAME computer when the server still has it (its chats and its computer Super
+ * agent stay attached), and pairs a new one only when there is no earlier
+ * computer, or it was removed or is unknown to the account (their own choice
+ * or a reset). A failed connection throws and changes nothing, so no second
+ * computer is added by a flaky one.
+ */
+export async function turnOnComputer(
+	lastDeviceId: string | null,
+	deps: Pick<AutoPairDeps, "renew" | "pairNew" | "pair">,
+): Promise<"renewed" | "paired"> {
+	if (lastDeviceId) {
+		try {
+			await deps.pair(await deps.renew(lastDeviceId));
+			return "renewed";
+		} catch (error) {
+			const message = messageOf(error);
+			if (
+				!message.includes(COMPUTER_TURNED_OFF) &&
+				!message.includes(COMPUTER_UNKNOWN)
+			)
+				throw error;
+		}
+	}
+	await deps.pair(await deps.pairNew());
+	return "paired";
+}
+
 export type AutoPairDeps = {
 	readonly renew: (deviceId: string) => Promise<DevicePairing>;
 	readonly pairNew: () => Promise<DevicePairing>;

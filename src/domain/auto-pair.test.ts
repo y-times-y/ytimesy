@@ -5,6 +5,7 @@ import {
 	COMPUTER_UNKNOWN,
 	REMOVED_COMPUTER_NOTE,
 	runAutoPair,
+	turnOnComputer,
 } from "./auto-pair";
 import type { DevicePairing, LocalChatsState } from "./desktop-bridge";
 
@@ -143,5 +144,32 @@ it("renewing a paired computer the server forgot is left to the stale check", as
 	expect(
 		await runAutoPair({ kind: "renew", deviceId: "d1", paired: true }, d),
 	).toBe("failed");
+	expect(d.pairNew).not.toHaveBeenCalled();
+});
+
+it("turning the computer back on brings back the same computer when the server still has it", async () => {
+	const d = deps();
+	expect(await turnOnComputer("d1", d)).toBe("renewed");
+	expect(d.renew).toHaveBeenCalledWith("d1");
+	expect(d.pair).toHaveBeenCalledWith(pairing);
+	expect(d.pairNew).not.toHaveBeenCalled();
+});
+
+it("turning on pairs a new computer when the old one was removed or is unknown (the person chose that)", async () => {
+	for (const message of [COMPUTER_TURNED_OFF, COMPUTER_UNKNOWN]) {
+		const d = deps();
+		d.renew.mockRejectedValue(new Error(message));
+		expect(await turnOnComputer("d1", d)).toBe("paired");
+		expect(d.pairNew).toHaveBeenCalledOnce();
+	}
+	const first = deps();
+	expect(await turnOnComputer(null, first)).toBe("paired");
+	expect(first.renew).not.toHaveBeenCalled();
+});
+
+it("turning on adds no second computer when the connection fails", async () => {
+	const d = deps();
+	d.renew.mockRejectedValue(new Error("Failed to fetch"));
+	await expect(turnOnComputer("d1", d)).rejects.toThrow("Failed to fetch");
 	expect(d.pairNew).not.toHaveBeenCalled();
 });

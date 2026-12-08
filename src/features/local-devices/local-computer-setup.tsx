@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { CircleAlert, Folder, Laptop, Plus } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useState } from "react";
 import { toast } from "sonner";
+import { turnOnComputer } from "#/domain/auto-pair";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import {
 	LOCAL_CHAT_WARNING,
@@ -27,7 +28,11 @@ import { ModelProviderLogo } from "../sessions/model-provider-logo";
 import { SubscriptionMark } from "../sessions/subscription-mark";
 import { SettingsSwitch } from "../workspace/settings-switch";
 import { defaultComputerName } from "./computer-name";
-import { pairLocalDeviceFn, setRemoteStartsFn } from "./local-devices.fn";
+import {
+	pairLocalDeviceFn,
+	renewLocalDeviceFn,
+	setRemoteStartsFn,
+} from "./local-devices.fn";
 import { DEVICES_KEY } from "./use-computers";
 
 // Loaded only here, inside the desktop app's Settings: the entry bundle never carries it.
@@ -176,19 +181,26 @@ function ComputerSection({
 	const bridge = desktopBridge();
 	const queryClient = useQueryClient();
 	const pair = useServerFn(pairLocalDeviceFn);
+	const renew = useServerFn(renewLocalDeviceFn);
 	const setRemoteStarts = useServerFn(setRemoteStartsFn);
 	const turningOn = useMutation({
 		mutationFn: async () => {
 			const local = bridge?.local;
 			if (!local) throw new Error("Open ytimesy in the desktop app.");
-			const paired = await pair({
-				data: {
-					name: defaultComputerName(bridge.platform),
-					platform: bridge.platform,
-					version: bridge.appVersion,
-				},
+			// The same computer comes back when the server still has it: its
+			// chats and its Super agent stay, and no second computer is added.
+			return turnOnComputer(state.lastDeviceId ?? null, {
+				renew: (deviceId) => renew({ data: { deviceId } }),
+				pairNew: () =>
+					pair({
+						data: {
+							name: defaultComputerName(bridge.platform),
+							platform: bridge.platform,
+							version: bridge.appVersion,
+						},
+					}),
+				pair: (pairing) => local.pair(pairing),
 			});
-			return local.pair(paired);
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: DEVICES_KEY }),
 	});
