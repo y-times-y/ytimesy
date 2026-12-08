@@ -579,7 +579,8 @@ export function agentPanelRows(input: {
 				queued: queuedSteeringFor(task).length,
 				title: task.title,
 				metric: helperMetric(task),
-				messageable: status === "working" || restingSidekick,
+				// A helper of a chat on this computer is read-only here: no server holds it to send to.
+				messageable: !task.local && (status === "working" || restingSidekick),
 			};
 		});
 	const background = backgroundRows(input.background ?? []);

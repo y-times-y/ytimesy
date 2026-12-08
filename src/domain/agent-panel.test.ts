@@ -282,6 +282,23 @@ describe("time and tokens", () => {
 		});
 		expect(rows.helpers.map((row) => row.id)).toEqual(["local-1"]);
 	});
+	it("does not offer to message a local helper from the panel (no server holds it)", () => {
+		const rows = agentPanelRows({
+			tasks: [
+				task("local-1", {
+					status: "working",
+					turnStatus: "running",
+					local: true,
+				}),
+				task("cloud-1", { status: "working", turnStatus: "running" }),
+			],
+			leadItems: [],
+			leadTurnStatus: "running",
+		});
+		const byId = Object.fromEntries(rows.helpers.map((r) => [r.id, r]));
+		expect(byId["local-1"]?.messageable).toBe(false);
+		expect(byId["cloud-1"]?.messageable).toBe(true);
+	});
 	it("stops Main's clock when its turn ended, also while helpers still work", () => {
 		const items: SessionItem[] = [
 			{
