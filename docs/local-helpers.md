@@ -74,9 +74,13 @@ a copy of the Codex CLI login (`scripts/ademark/real-claude-proof.ts` steps
   what `YTIMESY_LOCAL_FIRST` registers on a first send once the server says so,
   and local-only): the model had no `agent` tool and said so. This is the gap
   below, and it is the mode the product is heading to.
-- **Fixed on the way:** the helper decision read the send's expectation, not
-  the server's answer (`contentHomeKnown`), so a chat's first message looked
-  content-free for a moment and got no helpers even when the server held it.
+- **A guess that was wrong:** that a chat's first message looks content-free
+  until the server answers (`contentStaysHereNow` returns the send's
+  expectation first) and so loses its helpers. Waiting for the answer before
+  the helper decision would delay the model start the local send is built to
+  not delay (`device-turn-e2e.test.ts` pins it), and the proof chat was
+  content-free for real (`content_home='device'` in the database), so nothing
+  was changed.
 - **Writers on the Claude route** file a text report only: the patch export a
   harness-route writer makes (`reportBeforeFinalize`) is not done there. A
   writer started from a Claude chat reports in words; its files stay in its own
