@@ -30,7 +30,7 @@ const { values } = parseArgs({
 	options: {
 		out: { type: "string" },
 		port: { type: "string", default: "19510" },
-		// "stop": a short diagnostic run that ends after step 6.
+		// "stop": a short diagnostic run that ends after step 6; "web": ends after the new-chat step (6d).
 		until: { type: "string" },
 	},
 });
@@ -40,6 +40,7 @@ const port = Number(values.port);
 const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 	origin: string;
 	cookie: string;
+	cookie2?: string;
 	databaseUrl: string;
 };
 const work = join(out, "web-computers");
@@ -119,7 +120,10 @@ async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
 		await delay(60);
 	}
 }
-async function press(c: Cdp, o: { key: string; code: string; vk: number; modifiers?: number }) {
+async function press(
+	c: Cdp,
+	o: { key: string; code: string; vk: number; modifiers?: number },
+) {
 	for (const type of ["rawKeyDown", "keyUp"])
 		await c.send("Input.dispatchKeyEvent", {
 			type,
@@ -131,13 +135,31 @@ async function press(c: Cdp, o: { key: string; code: string; vk: number; modifie
 }
 async function chooseLocal(c: Cdp) {
 	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
-	await c.eval(`document.querySelector('[data-kind=where-it-runs] button').click()`, false);
-	await waitFor(c, `[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`);
-	await c.eval(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`, false);
+	await c.eval(
+		`document.querySelector('[data-kind=where-it-runs] button').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
+	);
+	await c.eval(
+		`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`,
+		false,
+	);
 	await waitFor(c, `document.querySelector('#session-harness-select')`);
-	await c.eval(`document.querySelector('#session-harness-select').click()`, false);
-	await waitFor(c, `document.querySelector('[data-local-source] [data-model-option]')`);
-	await c.eval(`document.querySelector('[data-local-source] [data-model-option]').click()`, false);
+	await c.eval(
+		`document.querySelector('#session-harness-select').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`document.querySelector('[data-local-source] [data-model-option]')`,
+	);
+	await c.eval(
+		`document.querySelector('[data-local-source] [data-model-option]').click()`,
+		false,
+	);
 	await waitFor(c, `document.querySelector('[data-kind=local-folder]')`);
 	await press(c, { key: "Escape", code: "Escape", vk: 27 });
 }
@@ -164,7 +186,9 @@ async function sendText(c: Cdp, message: string) {
 	return false;
 }
 async function attach() {
-	const target = await pageTarget(port, 90_000, (u) => u.startsWith(stack.origin));
+	const target = await pageTarget(port, 90_000, (u) =>
+		u.startsWith(stack.origin),
+	);
 	const c = await Cdp.connect(target.webSocketDebuggerUrl);
 	await c.send("Network.enable");
 	return c;
@@ -192,12 +216,18 @@ async function shot(page: import("playwright-core").Page, name: string) {
 	try {
 		await page.screenshot({ path: join(shots, `${name}.png`) });
 	} catch (error) {
-		console.error(`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`);
+		console.error(
+			`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`,
+		);
 	}
 }
 const bodyText = (page: import("playwright-core").Page) =>
 	page.evaluate(() => document.body.innerText.slice(0, 6000));
-async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 30_000) {
+async function until<T>(
+	read: () => Promise<T>,
+	ok: (value: T) => boolean,
+	ms = 30_000,
+) {
 	const end = Date.now() + ms;
 	let last = await read();
 	while (!ok(last) && Date.now() < end) {
@@ -238,7 +268,9 @@ try {
 			if (i > 120) throw new Error("the app never paired itself");
 			await delay(500);
 		}
-		await c.eval(`window.ytimesyDesktop.local.setModelKey('anthropic','sk-ant-proof-key')`);
+		await c.eval(
+			`window.ytimesyDesktop.local.setModelKey('anthropic','sk-ant-proof-key')`,
+		);
 		await delay(1500);
 		await app.quit();
 		const file = join(profile, "local-chats.json");
@@ -252,7 +284,9 @@ try {
 	await delay(2500);
 	for (let i = 0; i < 120; i++) {
 		const open = await c
-			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
+			.eval<boolean>(
+				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
+			)
 			.catch(() => false);
 		if (open) break;
 		await delay(500);
@@ -265,33 +299,57 @@ try {
 	const url = await c.eval<string>("location.href", false);
 	const chatId = url.split("/thread/")[1]?.split(/[?#]/)[0] ?? "";
 	results.chatId = chatId;
-	results.firstAnswered = await waitFor(c, `document.body.innerText.includes('Echo:')`, 40_000);
+	results.firstAnswered = await waitFor(
+		c,
+		`document.body.innerText.includes('Echo:')`,
+		40_000,
+	);
 	await delay(2000);
 	// Nothing for this chat is on the server.
 	const rowsFor = async (id: string) => ({
 		agentSession: Number(
-			(await db.query("select count(*) from agent_session where id=$1", [id])).rows[0].count,
+			(await db.query("select count(*) from agent_session where id=$1", [id]))
+				.rows[0].count,
 		),
 		inbox: Number(
-			(await db.query("select count(*) from local_chat_inbox where chat_id=$1", [id])).rows[0].count,
+			(
+				await db.query(
+					"select count(*) from local_chat_inbox where chat_id=$1",
+					[id],
+				)
+			).rows[0].count,
 		),
 		turns: Number(
-			(await db.query("select count(*) from api_turn where session_id=$1", [id])).rows[0].count,
+			(
+				await db.query("select count(*) from api_turn where session_id=$1", [
+					id,
+				])
+			).rows[0].count,
 		),
 	});
 	results.serverRowsAfterAppChat = await rowsFor(chatId);
 
 	// ---- the browser: signed in as the same user -------------------------------------
 	browser = await chromium.launch({ executablePath: CHROME, headless: true });
-	const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+	const context = await browser.newContext({
+		viewport: { width: 1440, height: 900 },
+	});
 	await context.addCookies([
-		{ name: "better-auth.session_token", value: stack.cookie, url: stack.origin, httpOnly: true },
+		{
+			name: "better-auth.session_token",
+			value: stack.cookie,
+			url: stack.origin,
+			httpOnly: true,
+		},
 	]);
 	const page = await context.newPage();
 	const requests: string[] = [];
 	page.on("request", (request) => {
 		const u = new URL(request.url());
-		if (u.origin === new URL(stack.origin).origin && !u.pathname.includes("/assets/"))
+		if (
+			u.origin === new URL(stack.origin).origin &&
+			!u.pathname.includes("/assets/")
+		)
 			requests.push(`${request.method()} ${u.pathname}`);
 	});
 	// A fresh browser: the cookie banner away, the left sidebar open.
@@ -301,7 +359,11 @@ try {
 			.click({ timeout: 4000 })
 			.catch(() => undefined);
 		const open = page.getByRole("button", { name: "Open left sidebar" });
-		if (await open.count()) await open.first().click().catch(() => undefined);
+		if (await open.count())
+			await open
+				.first()
+				.click()
+				.catch(() => undefined);
 	};
 	await page.goto(stack.origin, { waitUntil: "domcontentloaded" });
 	await delay(3000);
@@ -310,11 +372,17 @@ try {
 	// ---- 2. the browser lists the computer and its chat ------------------------------
 	const listed = await until(
 		() => bodyText(page),
-		(text) => text.includes("Computers") && text.includes("WEBPROOF first message"),
+		(text) =>
+			text.includes("Computers") && text.includes("WEBPROOF first message"),
 		60_000,
 	);
 	results.listedInBrowser = listed.ok;
-	results.computersSection = (await page.locator(".sidebar-computers").innerText().catch(() => "")).slice(0, 400);
+	results.computersSection = (
+		await page
+			.locator(".sidebar-computers")
+			.innerText()
+			.catch(() => "")
+	).slice(0, 400);
 	await shot(page, "1-computers-section");
 	// The server shows no folder name or path of the computer.
 	const caps = await db.query("select capabilities from local_device");
@@ -325,7 +393,10 @@ try {
 	results.serverCapabilitiesHavePath = JSON.stringify(caps.rows).includes(repo);
 
 	// ---- 3. opening it reads the chat live ---------------------------------------------
-	await page.locator(".sidebar-computers .sidebar-chat", { hasText: "WEBPROOF first" }).first().click();
+	await page
+		.locator(".sidebar-computers .sidebar-chat", { hasText: "WEBPROOF first" })
+		.first()
+		.click();
 	const opened = await until(
 		() => bodyText(page),
 		(text) => text.includes("Echo:"),
@@ -337,7 +408,9 @@ try {
 
 	// ---- 4. a message typed in the browser reaches the computer -----------------------
 	const WEB = "WEBPROOF typed in the browser";
-	const composer = page.locator('textarea[placeholder^="Follow up"], textarea').first();
+	const composer = page
+		.locator('textarea[placeholder^="Follow up"], textarea')
+		.first();
 	// The model of a chat the page opened from a computer's list: the computer's own models.
 	results.modelPickerText = await page
 		.locator("#session-harness-select")
@@ -346,7 +419,9 @@ try {
 		.catch(() => "");
 	if (/Select model/i.test(String(results.modelPickerText))) {
 		await page.locator("#session-harness-select").first().click();
-		const option = page.locator("[data-local-source] [data-model-option]").first();
+		const option = page
+			.locator("[data-local-source] [data-model-option]")
+			.first();
 		results.localModelOptionsShown = (await option.count()) > 0;
 		if (results.localModelOptionsShown) await option.click();
 		await page.keyboard.press("Escape");
@@ -404,15 +479,273 @@ try {
 		await delay(5000);
 	}
 
+	// ---- 6b. two viewers: a second page of the same user sees what the first sends ------
+	const deviceId = String(
+		(await db.query("select id from local_device limit 1")).rows[0]?.id ?? "",
+	);
+	{
+		const page2 = await context.newPage();
+		await page2.goto(stack.origin, { waitUntil: "domcontentloaded" });
+		await delay(3000);
+		await page2
+			.getByRole("button", { name: "Reject all" })
+			.click({ timeout: 4000 })
+			.catch(() => undefined);
+		const openSidebar = page2.getByRole("button", {
+			name: "Open left sidebar",
+		});
+		if (await openSidebar.count())
+			await openSidebar
+				.first()
+				.click()
+				.catch(() => undefined);
+		await page2
+			.locator(".sidebar-computers .sidebar-chat", {
+				hasText: "WEBPROOF first",
+			})
+			.first()
+			.click({ timeout: 60_000 });
+		const first = await until(
+			() => bodyText(page2),
+			(text) => text.includes("Echo:"),
+			60_000,
+		);
+		results.viewer2OpensChat = first.ok;
+		const TWO = "WEBPROOF two viewers";
+		const composer1 = page
+			.locator('textarea[placeholder^="Follow up"], textarea')
+			.first();
+		await composer1.click();
+		await composer1.fill(TWO);
+		await composer1.press("Enter");
+		results.viewer1Answered = (
+			await until(
+				() => bodyText(page),
+				(text) => text.includes(`Echo: ${TWO}`),
+				60_000,
+			)
+		).ok;
+		// The second page reads the same chat again: it holds the same stream.
+		await page2.reload({ waitUntil: "domcontentloaded" });
+		await delay(2000);
+		await page2
+			.locator(".sidebar-computers .sidebar-chat", {
+				hasText: "WEBPROOF first",
+			})
+			.first()
+			.click({ timeout: 60_000 })
+			.catch(() => undefined);
+		results.viewer2SeesSameStream = (
+			await until(
+				() => bodyText(page2),
+				(text) => text.includes(`Echo: ${TWO}`),
+				60_000,
+			)
+		).ok;
+		await shot(page2, "8-second-viewer");
+		await page2.close();
+	}
+
+	// ---- 6c. another signed-in user cannot list or read this user's computer ------------
+	if (stack.cookie2) {
+		const other = await browser.newContext({
+			viewport: { width: 1440, height: 900 },
+		});
+		await other.addCookies([
+			{
+				name: "better-auth.session_token",
+				value: stack.cookie2,
+				url: stack.origin,
+				httpOnly: true,
+			},
+		]);
+		const page3 = await other.newPage();
+		await page3.goto(stack.origin, { waitUntil: "domcontentloaded" });
+		await delay(4000);
+		const asked = await page3.evaluate(
+			async ({ device, chat }) => {
+				const post = async (url: string, body: object) => {
+					const response = await fetch(url, {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(body),
+					});
+					return {
+						status: response.status,
+						body: (await response.text()).slice(0, 200),
+					};
+				};
+				return {
+					list: await post("/api/local-live/computer", {
+						deviceId: device,
+						op: "list",
+						args: {},
+					}),
+					read: await post("/api/local-live/read", {
+						sessionId: chat,
+						deviceId: device,
+						op: "page",
+						args: {},
+					}),
+					send: await post("/api/local-live/computer", {
+						deviceId: device,
+						op: "send",
+						chatId: chat,
+						messageId: "message-other-1",
+						payload: {
+							v: 1,
+							text: "intruder",
+							modelId: "local:anthropic:claude-x",
+						},
+					}),
+				};
+			},
+			{ device: deviceId, chat: chatId },
+		);
+		results.otherUserAsked = asked;
+		results.otherUserRefused = [asked.list, asked.read, asked.send].every(
+			(a) => a.status >= 400,
+		);
+		const text = await bodyText(page3);
+		results.otherUserSidebarShowsNothing =
+			!text.includes("WEBPROOF") && !text.includes("Het.local");
+		await shot(page3, "9-other-user");
+		await other.close();
+	} else results.otherUserSkipped = "stack was started without --second-user";
+
+	// ---- 6d. a new chat started from the browser's composer on the computer -------------
+	{
+		const draftRowsBefore = Number(
+			(await db.query("select count(*) from agent_session")).rows[0].count,
+		);
+		results.agentSessionRowsBeforeNewChat = draftRowsBefore;
+		await page.goto(stack.origin, { waitUntil: "domcontentloaded" });
+		await delay(2500);
+		await settle();
+		await page
+			.locator('button[aria-label="New chat"], button[title^="New chat"]')
+			.first()
+			.click({ timeout: 20_000 })
+			.catch(() => undefined);
+		await delay(2000);
+		await shot(page, "10-new-chat-composer");
+		// Where it runs: the computer, and the folder its own list named.
+		await page
+			.locator("[data-kind=where-it-runs] button")
+			.first()
+			.click({ timeout: 20_000 })
+			.catch(() => undefined);
+		const placeOptions = await page
+			.locator("[role=option]")
+			.allInnerTexts()
+			.catch(() => []);
+		results.whereItRunsOptions = placeOptions;
+		await page
+			.locator("[role=option]", { hasText: /Het|This computer|computer/i })
+			.first()
+			.click({ timeout: 10_000 })
+			.catch(() => undefined);
+		await delay(1500);
+		results.folderChipText = await page
+			.locator("[data-kind=local-folder]")
+			.first()
+			.innerText()
+			.catch(() => "");
+		results.folderOffersPath = String(results.folderChipText).includes(repo);
+		// A model of that computer.
+		await page
+			.locator("#session-harness-select")
+			.first()
+			.click({ timeout: 10_000 })
+			.catch(() => undefined);
+		const option = page
+			.locator("[data-local-source] [data-model-option]")
+			.first();
+		results.newChatLocalModelShown = (await option.count()) > 0;
+		if (results.newChatLocalModelShown)
+			await option.click().catch(() => undefined);
+		await page.keyboard.press("Escape");
+		await shot(page, "11-new-chat-ready");
+		const NEW = "WEBPROOF new chat from the browser";
+		const composerNew = page
+			.locator('textarea[placeholder^="What would you like"], textarea')
+			.first();
+		await composerNew.click();
+		await composerNew.fill(NEW);
+		await composerNew.press("Enter");
+		// Remote starts are off by default: the plain line says how to turn them on.
+		const refused = await until(
+			() => bodyText(page),
+			(text) => /Settings/.test(text) && /other devices/.test(text),
+			20_000,
+		);
+		results.startsOffLineShown = refused.ok;
+		results.startsOffText =
+			(await bodyText(page))
+				.split("\n")
+				.find((line) => /other devices/.test(line)) ?? "";
+		await shot(page, "12-starts-off");
+		// The owner turns them on at the computer (a direct write here: the setting is the account's).
+		await db.query("update local_device set remote_starts=true");
+		await composerNew.click();
+		await composerNew.press("Enter");
+		const echoedNew = await until(
+			() => bodyText(page),
+			(text) => text.includes(`Echo: ${NEW}`),
+			90_000,
+		);
+		results.newChatAnswered = echoedNew.ok;
+		await delay(3000);
+		const newUrl = page.url();
+		const newChatId = newUrl.split("/thread/")[1]?.split(/[?#]/)[0] ?? "";
+		results.newChatId = newChatId;
+		results.newChatOnComputer = newChatId
+			? await c
+					.eval<boolean>(
+						`window.ytimesyDesktop.chats.list().then(l => l.chats.some(x => x.id === ${JSON.stringify(newChatId)}))`,
+					)
+					.catch(() => false)
+			: false;
+		results.serverRowsForNewChat = newChatId ? await rowsFor(newChatId) : null;
+		await shot(page, "13-new-chat-answered");
+		await delay(3000);
+		results.agentSessionRowsAfterNewChat = Number(
+			(await db.query("select count(*) from agent_session")).rows[0].count,
+		);
+		results.agentSessionRowsGrew =
+			(results.agentSessionRowsAfterNewChat as number) > draftRowsBefore;
+		results.newChatListedUnderComputer = (
+			await until(
+				async () =>
+					await page
+						.locator(".sidebar-computers")
+						.innerText()
+						.catch(() => ""),
+				(text) => text.includes("WEBPROOF new chat"),
+				40_000,
+			)
+		).ok;
+	}
+	if (values.until === "web") {
+		await app.quit().catch(() => undefined);
+		finish(0);
+		await delay(5000);
+	}
+
 	// ---- 7. the computer off: offline, none of its chats, a send refused ----------------
 	await app.quit();
 	await delay(1500);
 	const offline = await until(
 		async () => {
-			await page.reload({ waitUntil: "domcontentloaded" }).catch(() => undefined);
+			await page
+				.reload({ waitUntil: "domcontentloaded" })
+				.catch(() => undefined);
 			await delay(1500);
 			await settle();
-			return page.locator(".sidebar-computers").innerText().catch(() => "");
+			return page
+				.locator(".sidebar-computers")
+				.innerText()
+				.catch(() => "");
 		},
 		(text) => text.includes("offline") && !text.includes("WEBPROOF"),
 		150_000,
@@ -436,7 +769,8 @@ try {
 			return { status: response.status, body: await response.text() };
 		},
 		{
-			deviceId: (await db.query("select id from local_device limit 1")).rows[0]?.id,
+			deviceId: (await db.query("select id from local_device limit 1")).rows[0]
+				?.id,
 			chat: chatId,
 		},
 	);
@@ -451,10 +785,15 @@ try {
 	await waitFor(c, COMPOSER, 60_000);
 	const readsOff = await until(
 		async () => {
-			await page.reload({ waitUntil: "domcontentloaded" }).catch(() => undefined);
+			await page
+				.reload({ waitUntil: "domcontentloaded" })
+				.catch(() => undefined);
 			await delay(1500);
 			await settle();
-			return page.locator(".sidebar-computers").innerText().catch(() => "");
+			return page
+				.locator(".sidebar-computers")
+				.innerText()
+				.catch(() => "");
 		},
 		(text) => text.includes("Reading is off") && !text.includes("WEBPROOF"),
 		150_000,
@@ -465,7 +804,10 @@ try {
 
 	// ---- what the page asked of the server -------------------------------------------
 	results.browserRequests = [...new Set(requests)].filter(
-		(r) => r.includes("local-live") || r.includes("api/agent") || r.includes("inbox"),
+		(r) =>
+			r.includes("local-live") ||
+			r.includes("api/agent") ||
+			r.includes("inbox"),
 	);
 	results.serverRowsAtEnd = await rowsFor(chatId);
 	await app.quit().catch(() => undefined);

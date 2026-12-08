@@ -52,6 +52,8 @@ const { values } = parseArgs({
 		sweep: { type: "boolean", default: false },
 		// In-process stand-in for the edge's background jobs (a finished helper wakes its lead): the helper-event and peer-message queues, worked here (production: the edge executor via YTIMESY_BACKGROUND_WORKFLOW_URL).
 		wake: { type: "boolean", default: false },
+		// A second signed-in user (stack.json `cookie2`): for proofs that another user is refused.
+		"second-user": { type: "boolean", default: false },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -137,10 +139,33 @@ async function seed() {
 	const signature = createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? "")
 		.update(token)
 		.digest("base64");
+	// A second user, signed in, with no computer: someone who must be refused the first user's.
+	let cookie2: string | undefined;
+	if (values["second-user"]) {
+		const other = `eval-second-${randomUUID().replaceAll("-", "").slice(0, 8)}`;
+		await database().query(
+			`insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)`,
+			[other, "Second user", `${other}@ytimesy-eval.invalid`],
+		);
+		await recordLegalAcceptance(other, "signup");
+		const otherToken = randomBytes(24).toString("base64url");
+		await database().query(
+			`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
+			[randomUUID(), otherToken, other],
+		);
+		const otherSignature = createHmac(
+			"sha256",
+			process.env.BETTER_AUTH_SECRET ?? "",
+		)
+			.update(otherToken)
+			.digest("base64");
+		cookie2 = encodeURIComponent(`${otherToken}.${otherSignature}`);
+	}
 	return {
 		threads,
 		long,
 		cookie: encodeURIComponent(`${token}.${signature}`),
+		cookie2,
 	};
 }
 
@@ -689,7 +714,7 @@ await new Promise<void>((done) => modelServer.listen(0, "127.0.0.1", done));
 const modelUrl = `http://127.0.0.1:${(modelServer.address() as { port: number }).port}/v1`;
 
 // ---- the web Worker ------------------------------------------------------------
-const { threads, long, cookie } = await seed();
+const { threads, long, cookie, cookie2 } = await seed();
 const built = JSON.parse(
 	await readFile(join(dist, "server", "wrangler.json"), "utf8"),
 );
@@ -786,6 +811,7 @@ await writeFile(
 	JSON.stringify({
 		origin,
 		cookie,
+		...(cookie2 ? { cookie2 } : {}),
 		modelUrl,
 		databaseUrl,
 		threads,
