@@ -279,8 +279,16 @@ export type LocalProject = {
 	readonly folder: string;
 	/** Whether the project has its computer Y² (the Super agent) here. */
 	readonly y2: boolean;
+	/** The id of the project's Y² chat on this computer (the same every time; the chat exists after its first message). */
+	readonly y2ChatId: string;
 	readonly createdAt: number;
 };
+
+/** The id of a local project's Y² chat: a UUID made from the project id (a chat id is a UUID everywhere the page opens one). */
+export function localY2ChatId(projectId: string): string {
+	const hex = createHash("sha256").update(`y2|${projectId}`).digest("hex");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 export type ChatInfo = {
 	readonly id: string;
@@ -1441,6 +1449,7 @@ export class ChatStore {
 				name: body.name,
 				folder: body.folder,
 				y2: row.y2 === 1,
+				y2ChatId: localY2ChatId(row.id),
 				createdAt: row.created_at,
 			};
 		});
@@ -1464,7 +1473,14 @@ export class ChatStore {
 				"insert into local_project(id, created_at, y2, body) values(?,?,1,?)",
 			).run(id, createdAt, body),
 		);
-		return { id, name, folder: trimmed, y2: true, createdAt };
+		return {
+			id,
+			name,
+			folder: trimmed,
+			y2: true,
+			y2ChatId: localY2ChatId(id),
+			createdAt,
+		};
 	}
 
 	/** Takes a project off this computer (its chats stay; they are listed by their folder). */

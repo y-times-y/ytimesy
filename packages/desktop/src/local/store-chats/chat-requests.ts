@@ -572,6 +572,7 @@ export function answerChatsRequest(
 						name: project.name,
 						folder: project.folder,
 						y2: project.y2,
+						y2ChatId: project.y2ChatId,
 					})),
 				};
 			case "add-project": {
@@ -581,6 +582,7 @@ export function answerChatsRequest(
 					name: project.name,
 					folder: project.folder,
 					y2: project.y2,
+					y2ChatId: project.y2ChatId,
 				};
 			}
 			case "remove-project":

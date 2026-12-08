@@ -38,6 +38,16 @@ it("keeps a local project by its folder: the name is the folder's, the id is sta
 	expect(store.addLocalProject("/work/shop-app/").id).toBe(first.id);
 	expect(store.localProjects()).toHaveLength(1);
 	expect(store.addLocalProject("/work/other").id).not.toBe(first.id);
+	// Its Y2 chat has an id of its own: a UUID, the same every time, different per project.
+	expect(first.y2ChatId).toMatch(
+		/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/,
+	);
+	expect(store.localProjects().find((p) => p.id === first.id)?.y2ChatId).toBe(
+		first.y2ChatId,
+	);
+	expect(store.addLocalProject("/work/other").y2ChatId).not.toBe(
+		first.y2ChatId,
+	);
 });
 
 it("holds the project after a restart and never writes the folder in the clear", () => {

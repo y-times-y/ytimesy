@@ -65,6 +65,8 @@ export type LocalProjectEntry = {
 	readonly folder: string;
 	/** Whether the project has its computer Y² (the Super agent). */
 	readonly y2: boolean;
+	/** The project's Y² chat id on this computer (a UUID; the chat exists after its first message). */
+	readonly y2ChatId: string;
 };
 
 export type LocalProjectList = {
