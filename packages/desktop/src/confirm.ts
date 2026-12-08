@@ -172,6 +172,56 @@ export function confirmMove(input: Base & { request: MoveSummary }) {
 	});
 }
 
+/**
+ * The native question the first time an agent acts on one of the person's
+ * other apps. Deny is the default and what closing the dialog means. A
+ * sensitive app (a terminal, an automation tool) offers only "Allow once".
+ * An answer from a development run (dev-hooks.ts) skips the dialog.
+ */
+export async function confirmComputerUse(
+	input: Base & {
+		request: {
+			app: string;
+			tier: "normal" | "sensitive";
+			remote: boolean;
+			/** What the agent is about to do, in a few words ("read", "click", "type"). */
+			action: string;
+		};
+		/** A development run's answer; absent in an installed build. */
+		devAnswer?: () => "once" | "chat" | "deny" | undefined;
+	},
+): Promise<"once" | "chat" | "deny"> {
+	const dev = input.devAnswer?.();
+	if (dev) return dev;
+	const { app, tier, remote, action } = input.request;
+	const clean = (text: string) => text.replace(/[\r\n]+/g, " ").slice(0, 80);
+	const buttons =
+		tier === "sensitive"
+			? ["Deny", "Allow once"]
+			: ["Deny", "Allow once", "Allow for this chat"];
+	const { response } = await input.show({
+		type: "question",
+		title: `Let the agent use ${clean(app)}?`,
+		message: `Let the agent use ${clean(app)}?`,
+		detail: [
+			`It wants to ${clean(action)} in ${clean(app)} on this computer.`,
+			remote
+				? "This chat was started from another device. Only say yes if you asked for it."
+				: "",
+			tier === "sensitive"
+				? `${clean(app)} can run anything you can, so this is asked every time.`
+				: "You can press Stop in the chat at any time.",
+		]
+			.filter(Boolean)
+			.join("\n"),
+		buttons,
+		defaultId: 0,
+		cancelId: 0,
+		noLink: true,
+	});
+	return response === 1 ? "once" : response === 2 ? "chat" : "deny";
+}
+
 export function confirmPair(input: Base & { edge: string }) {
 	let host = input.edge;
 	try {

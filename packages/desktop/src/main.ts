@@ -51,10 +51,17 @@ import {
 	startBrowserSignIn,
 } from "./browser-sign-in.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
-import { confirmHandoff } from "./confirm.ts";
+import {
+	type ComputerController,
+	createComputerController,
+} from "./computer/controller.ts";
+import { registerComputerIpc } from "./computer/ipc.ts";
+import { handleWorkerComputerMessage } from "./computer/link.ts";
+import { confirmComputerUse, confirmHandoff } from "./confirm.ts";
 import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
+	devComputerAnswers,
 	devFakeUpdate,
 	devHideWindow,
 	devMockKeychain,
@@ -803,6 +810,8 @@ function createWindow(target = APP_ORIGIN, show = true) {
 
 /** The built-in browser (browser/controller.ts), made when the app is ready. */
 let browser: BrowserController | null = null;
+/** Opt-in computer use on a Mac (computer/controller.ts), made when the app is ready. */
+let computer: ComputerController | null = null;
 
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
@@ -1315,6 +1324,7 @@ app.on("before-quit", (event) => {
 	quitting = true;
 	terminals?.closeAll();
 	local?.stop();
+	void computer?.shutdown();
 });
 
 function changeUpdateChannel(channel: UpdateChannel) {
@@ -1509,10 +1519,52 @@ void app.whenReady().then(async () => {
 	});
 	browser = builtInBrowser;
 	registerBrowserIpc({ controller: builtInBrowser, fromApp });
+	// Opt-in computer use on a Mac (computer/controller.ts): off until the person turns it on in Settings.
+	const devComputerAnswer = devComputerAnswers({
+		packaged: app.isPackaged,
+		env: process.env,
+	});
+	const computerUse = createComputerController({
+		platform: process.platform,
+		packaged: app.isPackaged,
+		resourcesPath: process.resourcesPath,
+		// The package folder (dist/ is one level down) when running from the sources.
+		sourceDir: path.join(__dirname, ".."),
+		userData: USER_DATA,
+		getEnabled: () => preferences.computerUse,
+		setEnabled: (computerUse) => setPreferences({ computerUse }),
+		confirm: (request) =>
+			confirmComputerUse({
+				autoAccept: false,
+				...(devComputerAnswer ? { devAnswer: devComputerAnswer } : {}),
+				show: (options) => {
+					const window = BrowserWindow.getFocusedWindow() ?? current();
+					return window
+						? dialog.showMessageBox(window, options)
+						: dialog.showMessageBox(options);
+				},
+				request: {
+					app: request.app.name,
+					tier: request.tier,
+					remote: request.origin !== "window",
+					action: request.action,
+				},
+			}),
+		push: (event) => {
+			for (const window of BrowserWindow.getAllWindows())
+				if (!window.isDestroyed())
+					window.webContents.send(CHANNELS.computerEvent, event);
+		},
+		openExternal: (url) => void shell.openExternal(url),
+	});
+	computer = computerUse;
+	registerComputerIpc({ controller: computerUse, fromApp });
 	// Local chats: this computer runs its paired user's local chats.
 	local = await startLocalChats({
 		browser: (message, reply) =>
 			handleWorkerBrowserMessage(builtInBrowser.service, message, reply),
+		computer: (message, reply) =>
+			handleWorkerComputerMessage(computerUse.service, message, reply),
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,

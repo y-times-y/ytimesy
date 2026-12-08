@@ -16,6 +16,10 @@ import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { PreparedImportView } from "#/domain/agent-sessions-view";
 
+// Shown only while the agent holds the person's Mac (desktop app, computer use on).
+const ComputerUseBanner = lazy(
+	() => import("../local-devices/computer-use-banner"),
+);
 // Shown only while a draft continues a coding agent's session (desktop app).
 const ContinuingChip = lazy(() =>
 	import("../local-import/continuing-chip").then((module) => ({
@@ -63,7 +67,6 @@ import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
-import { computerAttachmentRefusal } from "#/domain/live-computer-send";
 import {
 	type AllowChatFolderResult,
 	type ChatFolderProblem,
@@ -90,6 +93,7 @@ import {
 	composerModelIdForCatalog,
 	listedModelDisplayName,
 } from "#/domain/listed-model";
+import { computerAttachmentRefusal } from "#/domain/live-computer-send";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -237,7 +241,6 @@ import {
 import { carriesFiles, droppedFiles } from "./dropped-files";
 import { ComposerSignIn } from "./harness-login";
 import { MODEL_PICKER_ID } from "./harness-picker";
-import { computerChatDeviceId, isLiveComputer } from "./session-source";
 import {
 	type ComposerChoice,
 	readComposerChoice,
@@ -266,6 +269,7 @@ import {
 } from "./push-approval.fn";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
+import { computerChatDeviceId, isLiveComputer } from "./session-source";
 import { SessionTimeline } from "./session-timeline";
 import { SideChatFrame, useSideChat } from "./side-chat-panel";
 import { SlashCommandPalette } from "./slash-command-palette";
@@ -2288,6 +2292,11 @@ export function SessionLauncher({
 				desktopBridge()?.local ? (
 					// Holds the toggle's room while its place is read, so the chat does not jump when it lands.
 					<div className="chat-place chat-place-holding" aria-hidden="true" />
+				) : null}
+				{!side && session.agentSessionId && desktopBridge()?.computer ? (
+					<Suspense fallback={null}>
+						<ComputerUseBanner chatId={session.agentSessionId} />
+					</Suspense>
 				) : null}
 				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
 					<ChatPlace

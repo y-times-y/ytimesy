@@ -58,6 +58,11 @@ import {
 } from "../browser/link.ts";
 import { CHANNELS } from "../channels.ts";
 import {
+	type ComputerToMain,
+	type ComputerToWorker,
+	isComputerToMain,
+} from "../computer/link.ts";
+import {
 	confirmChatFolder,
 	confirmCliUpdate,
 	confirmMove,
@@ -228,6 +233,11 @@ export async function startLocalChats(input: {
 	readonly browser?: (
 		message: BrowserToMain,
 		reply: (message: BrowserToWorker) => void,
+	) => void;
+	/** Opt-in computer use: runs the runner's computer calls (computer/link.ts). */
+	readonly computer?: (
+		message: ComputerToMain,
+		reply: (message: ComputerToWorker) => void,
 	) => void;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
@@ -641,136 +651,143 @@ export async function startLocalChats(input: {
 		});
 		worker = started;
 		void refreshRepos();
-		started.on("message", (message: RunnerWorkerMessage | BrowserToMain) => {
-			// A replaced runner still finishes its turns, browser calls included.
-			if (isBrowserToMain(message)) {
-				input.browser?.(message, (answer) => started.postMessage(answer));
-				return;
-			}
-			if (worker !== started) return;
-			if (message.type === "read-approval") {
-				void readCenter
-					.decide(message.viewer, () => undefined)
-					.then((decision) =>
-						started.postMessage({
-							type: "read-approval-answer",
-							id: message.id,
-							allow: decision === "allow",
-						} satisfies RunnerWorkerCommand),
-					);
-				return;
-			}
-			if (message.type === "move-confirm") {
-				const summary = message.summary;
-				void confirmMove({
-					autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
-					show: ((options) => dialog.showMessageBox(options)) as Parameters<
-						typeof confirmMove
-					>[0]["show"],
-					request: {
-						branch: String(summary?.branch ?? ""),
-						repository: String(summary?.repository ?? ""),
-						newRepository: summary?.newRepository === true,
-						files: Array.isArray(summary?.files)
-							? summary.files.map(String)
-							: [],
-						secrets: Array.isArray(summary?.secrets)
-							? summary.secrets.map(String)
-							: [],
-						historyItems: Number(summary?.historyItems) || 0,
-						messagesHaveKeys: summary?.messagesHaveKeys === true,
-					},
-				})
-					.catch(() => false)
-					.then((allow) =>
-						started.postMessage({
-							type: "move-confirm-answer",
-							id: message.id,
-							allow,
-						} satisfies RunnerWorkerCommand),
-					);
-				return;
-			}
-			if (message.type === "read-log") {
-				readCenter.log(message.entry);
-				return;
-			}
-			// A store read's answer: chats-bridge.ts is listening for it.
-			if (message.type === "chats-reply") return;
-			if (message.type === "store-set-aside") {
-				try {
-					recordStoreNotice(message.directory, {
-						at: new Date().toISOString(),
-						restored: message.restored,
-					});
-				} catch {
-					// The log below still records it.
+		started.on(
+			"message",
+			(message: RunnerWorkerMessage | BrowserToMain | ComputerToMain) => {
+				// A replaced runner still finishes its turns, browser calls included.
+				if (isBrowserToMain(message)) {
+					input.browser?.(message, (answer) => started.postMessage(answer));
+					return;
 				}
-				input.reportStoreReset?.(message.restored);
-				void showStoreNotice(message.directory, (options) =>
-					dialog.showMessageBox(options),
-				).catch(() => undefined);
-				return;
-			}
-			if (message.type === "store-write-failed") {
-				// The turn went on; the diagnostics log keeps the class (never the text).
-				input.reportFailure?.(undefined, "StoreWriteFailedError");
-				return;
-			}
-			if (message.type === "turn-failed") {
-				input.report("local_turn_failed");
-				input.reportFailure?.(undefined, message.errorClass);
-				return;
-			}
-			if (message.type === "turn-progress") {
-				// Only the app's own windows (the page the user is in), never the
-				// built-in browser or any other contents.
-				for (const window of BrowserWindow.getAllWindows()) {
-					const contents = window.webContents;
-					if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
-						contents.send(CHANNELS.localTurnProgress, message.event);
+				if (isComputerToMain(message)) {
+					input.computer?.(message, (answer) => started.postMessage(answer));
+					return;
 				}
-				return;
-			}
-			if (message.type === "save-login") {
-				// Only a sign-in provider's login, and only one already signed in.
-				const held = store.keys()[message.provider];
-				if (
-					(isLocalSignInProvider(message.provider) && held) ||
-					(message.provider === "xai" && held?.startsWith("{"))
-				)
-					void store
-						.setKey(message.provider, message.login)
-						.catch(() => undefined);
-				return;
-			}
-			if (message.state.rejected && store.device()) {
-				// The edge no longer accepts this identity: unpair once (with no
-				// device there is no runner, so no loop) and say why.
-				unpairedNote = message.state.message;
-				store.unpair();
-				startRunner();
-				return;
-			}
-			const next: typeof runner = {
-				status:
-					message.state.status === "running"
-						? "running"
-						: message.state.status === "refused"
-							? "refused"
-							: "off",
-				running: message.state.running,
-				...(message.state.message ? { message: message.state.message } : {}),
-			};
-			if (next.status !== runner.status)
-				input.report(
-					next.status === "refused"
-						? "local_runner_refused"
-						: "local_runner_started",
-				);
-			runner = next;
-			broadcast();
-		});
+				if (worker !== started) return;
+				if (message.type === "read-approval") {
+					void readCenter
+						.decide(message.viewer, () => undefined)
+						.then((decision) =>
+							started.postMessage({
+								type: "read-approval-answer",
+								id: message.id,
+								allow: decision === "allow",
+							} satisfies RunnerWorkerCommand),
+						);
+					return;
+				}
+				if (message.type === "move-confirm") {
+					const summary = message.summary;
+					void confirmMove({
+						autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+						show: ((options) => dialog.showMessageBox(options)) as Parameters<
+							typeof confirmMove
+						>[0]["show"],
+						request: {
+							branch: String(summary?.branch ?? ""),
+							repository: String(summary?.repository ?? ""),
+							newRepository: summary?.newRepository === true,
+							files: Array.isArray(summary?.files)
+								? summary.files.map(String)
+								: [],
+							secrets: Array.isArray(summary?.secrets)
+								? summary.secrets.map(String)
+								: [],
+							historyItems: Number(summary?.historyItems) || 0,
+							messagesHaveKeys: summary?.messagesHaveKeys === true,
+						},
+					})
+						.catch(() => false)
+						.then((allow) =>
+							started.postMessage({
+								type: "move-confirm-answer",
+								id: message.id,
+								allow,
+							} satisfies RunnerWorkerCommand),
+						);
+					return;
+				}
+				if (message.type === "read-log") {
+					readCenter.log(message.entry);
+					return;
+				}
+				// A store read's answer: chats-bridge.ts is listening for it.
+				if (message.type === "chats-reply") return;
+				if (message.type === "store-set-aside") {
+					try {
+						recordStoreNotice(message.directory, {
+							at: new Date().toISOString(),
+							restored: message.restored,
+						});
+					} catch {
+						// The log below still records it.
+					}
+					input.reportStoreReset?.(message.restored);
+					void showStoreNotice(message.directory, (options) =>
+						dialog.showMessageBox(options),
+					).catch(() => undefined);
+					return;
+				}
+				if (message.type === "store-write-failed") {
+					// The turn went on; the diagnostics log keeps the class (never the text).
+					input.reportFailure?.(undefined, "StoreWriteFailedError");
+					return;
+				}
+				if (message.type === "turn-failed") {
+					input.report("local_turn_failed");
+					input.reportFailure?.(undefined, message.errorClass);
+					return;
+				}
+				if (message.type === "turn-progress") {
+					// Only the app's own windows (the page the user is in), never the
+					// built-in browser or any other contents.
+					for (const window of BrowserWindow.getAllWindows()) {
+						const contents = window.webContents;
+						if (!contents.isDestroyed() && input.isAppUrl(contents.getURL()))
+							contents.send(CHANNELS.localTurnProgress, message.event);
+					}
+					return;
+				}
+				if (message.type === "save-login") {
+					// Only a sign-in provider's login, and only one already signed in.
+					const held = store.keys()[message.provider];
+					if (
+						(isLocalSignInProvider(message.provider) && held) ||
+						(message.provider === "xai" && held?.startsWith("{"))
+					)
+						void store
+							.setKey(message.provider, message.login)
+							.catch(() => undefined);
+					return;
+				}
+				if (message.state.rejected && store.device()) {
+					// The edge no longer accepts this identity: unpair once (with no
+					// device there is no runner, so no loop) and say why.
+					unpairedNote = message.state.message;
+					store.unpair();
+					startRunner();
+					return;
+				}
+				const next: typeof runner = {
+					status:
+						message.state.status === "running"
+							? "running"
+							: message.state.status === "refused"
+								? "refused"
+								: "off",
+					running: message.state.running,
+					...(message.state.message ? { message: message.state.message } : {}),
+				};
+				if (next.status !== runner.status)
+					input.report(
+						next.status === "refused"
+							? "local_runner_refused"
+							: "local_runner_started",
+					);
+				runner = next;
+				broadcast();
+			},
+		);
 		started.on("error", (error) => {
 			if (worker !== started) return;
 			input.report("local_turn_failed");

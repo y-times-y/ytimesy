@@ -1,8 +1,8 @@
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
-import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
+import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
 import {
 	type LocalProvider,
 	localConnectionId,
@@ -15,11 +15,13 @@ import {
 	sealedContext,
 } from "#/domain/sealed-box";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
+import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
 import {
 	memoryCommandJournal,
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
+import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
@@ -41,10 +43,8 @@ import {
 } from "./device-workspace";
 import { createChangeNotice } from "./local-change-notice";
 import { sweepHelperForks } from "./local-helper-forks";
-import { abortLiveTurn } from "../services/live-turn-abort";
 import { localOnlyPorts } from "./local-only-ports";
 import { createLocalQueue } from "./local-queue";
-import { createLocalTurnRegistry } from "./local-turn-registry";
 import {
 	type LocalSendRequest,
 	resumeOutbox,
@@ -52,6 +52,7 @@ import {
 } from "./local-send";
 import { settleInterrupted } from "./local-settle";
 import type { LocalTurnHooks } from "./local-turn-hooks";
+import { createLocalTurnRegistry } from "./local-turn-registry";
 import { localWorkspaceMachines } from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
@@ -128,6 +129,8 @@ export type DeviceRunnerOptions = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	readonly browser?: LocalBrowserLink;
+	/** The desktop app's opt-in computer use on a Mac (the agent's computer tools drive its helper). */
+	readonly computer?: LocalComputerLink;
 	/** The desktop app's native "move this chat to the cloud?" dialog (the person alone can answer it). */
 	readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
 	/** Tests: shared machines and model loop. */
@@ -271,10 +274,13 @@ export async function runDeviceTurn(
 		| "memoryDir"
 		| "machines"
 		| "browser"
+		| "computer"
 		| "confirmMove"
 		| "run"
 		| "modelBaseUrl"
 	>,
+	/** Where the turn was started: only a turn started in this window uses computer use without a fresh yes for every app. */
+	origin: TurnOrigin = "remote",
 ) {
 	// With the local store on, the turn runs on a session that also writes
 	// there (it forwards everything to the server session unchanged).
@@ -295,6 +301,7 @@ export async function runDeviceTurn(
 				: {}),
 			...(options.env ? { env: options.env } : {}),
 			...(options.browser ? { browser: options.browser } : {}),
+			...(options.computer ? { computer: options.computer, origin } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
@@ -357,12 +364,18 @@ export async function runDeviceTurn(
 		session.turn.session_id,
 		session.turn.id,
 	);
+	// Opt-in computer use: never in a computer's Y² (it has no tools that act).
+	const computerTurn =
+		options.computer && !ports.ySquaredToolDeps
+			? options.computer.turn(session.turn.session_id, session.turn.id, origin)
+			: undefined;
 	const machines =
 		options.machines ??
 		localWorkspaceMachines({
 			env: options.env,
 			extraEnv: secrets.commandEnv,
 			...(browserTurn ? { browser: browserTurn } : {}),
+			...(computerTurn ? { computer: computerTurn } : {}),
 		});
 	const deps = edgeTurnDeps(session, ports, options.run);
 	// Tool calls are journaled here: in memory, or in the local store when it
@@ -386,6 +399,7 @@ export async function runDeviceTurn(
 		);
 	} finally {
 		browserTurn?.end();
+		computerTurn?.end();
 		await ports.flush().catch(() => undefined);
 	}
 }
@@ -461,7 +475,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				runAt: Date.now(),
 			});
 			try {
-				await runDeviceTurn(session, options);
+				// Claimed from the edge: started from the web, a phone or the server, not in this window.
+				await runDeviceTurn(session, options, "remote");
 			} finally {
 				running--;
 				report();
@@ -745,7 +760,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 								report();
 								ownTurns.add(session);
 								try {
-									await runDeviceTurn(session, options);
+									await runDeviceTurn(session, options, "window");
 								} finally {
 									ownTurns.remove(session);
 									if (standaloneTurns.get(session.turn.session_id) === session)

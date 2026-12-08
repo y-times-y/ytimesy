@@ -20,6 +20,7 @@ import {
 	leanToolInstructions,
 	primaryCodeModeInstructions,
 } from "#/domain/lean-tool-instructions";
+import { computerUseInstructions } from "#/domain/local-computer";
 import {
 	BUILDER_PROJECT_KNOWLEDGE_INSTRUCTIONS,
 	PROJECT_KNOWLEDGE_INSTRUCTIONS,
@@ -174,6 +175,7 @@ function leanTurnInstructions(
 					// A subagent's work reaches GitHub only through its parent.
 					gitRemote: !input.session.agentRole,
 				}),
+		"computer_list_apps" in input.tools ? computerUseInstructions() : "",
 		codeMode === "primary"
 			? primaryCodeModeInstructions(input.leanShape, { readOnly })
 			: codeMode

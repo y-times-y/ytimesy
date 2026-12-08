@@ -23,6 +23,7 @@ const ROUTED = {
 	pause: true,
 	runCapability: true,
 	browser: true,
+	computer: true,
 	applyNetworkPolicy: true,
 	restoreRetainedSession: true,
 	rebindRetainedSession: true,

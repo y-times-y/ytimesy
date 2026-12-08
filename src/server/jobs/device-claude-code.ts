@@ -18,6 +18,7 @@ import {
 } from "#/domain/claude-code-stream";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
+import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
 import { isSafeLocalModelId } from "#/domain/local-route";
 import {
 	localMemoryInstructions,
@@ -60,6 +61,7 @@ import {
 	localClaudeConfigArgs,
 	localClaudeEffortArgs,
 } from "./local-claude-config";
+import { startComputerTurnForClaude } from "./local-computer-use";
 import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
@@ -95,6 +97,10 @@ export type ClaudeCodeOnComputer = {
 	readonly startBoundMs?: number;
 	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
 	readonly browser?: LocalBrowserLink;
+	/** The desktop app's opt-in computer use: offered to the CLI as MCP tools for this turn. */
+	readonly computer?: LocalComputerLink;
+	/** Where the turn was started (computer use asks again in a turn started elsewhere). */
+	readonly origin?: TurnOrigin;
 	/** The app's memory folder: the chat's memory tools and notes come from there (device-memory.ts). */
 	readonly memoryDir?: string;
 };
@@ -483,12 +489,25 @@ async function runClaudeCodeTurn(
 			// No memory this turn; the turn itself is unaffected.
 			memoryTools = {};
 		}
+	// Opt-in computer use: the same tools and guidance as the harness route (local-computer-use.ts).
+	const computerTurn = startComputerTurnForClaude({
+		link: options.computer,
+		chatId: turn.session_id,
+		turnId: turn.id,
+		origin: options.origin ?? "remote",
+		ySquared: Boolean(ySquared),
+	});
 	let browserServer: LocalBrowserMcp | undefined;
 	if (!ySquared) {
 		try {
 			browserServer = await startLocalBrowserMcp({
 				...(browserTurn ? { browser: browserTurn } : {}),
-				extraTools: { ...canvas, ...memoryTools, ...askUserTools() },
+				extraTools: {
+					...canvas,
+					...memoryTools,
+					...askUserTools(),
+					...computerTurn?.tools,
+				},
 				onCall: (call) => {
 					items = applyApiProgress(
 						items,
@@ -521,6 +540,7 @@ async function runClaudeCodeTurn(
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
 					CANVAS_TOOL in canvas ? artifactInstructions() : "",
+					computerTurn?.instructions(named) ?? "",
 					memoryPrompt,
 				]
 					.filter(Boolean)
@@ -529,10 +549,12 @@ async function runClaudeCodeTurn(
 		} catch {
 			// No browser or canvas this turn; the turn itself is unaffected.
 			browserTurn?.end();
+			computerTurn?.end();
 		}
 	}
 	const closeBrowser = () => {
 		browserTurn?.end();
+		computerTurn?.end();
 		void browserServer?.close();
 		closeYSquared();
 	};

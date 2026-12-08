@@ -22,6 +22,7 @@ import { apiAgentSearchTools } from "./api-agent-search-tools";
 import { batchedAgentReads } from "./batched-agent-reads";
 import { deliverableCheckTools } from "./deliverable-check";
 import { journaledToolOperation } from "./journaled-tool-operation";
+import { localComputerTools } from "./local-computer-tools";
 import { loadCloudProjectMemoryDocument } from "./project-knowledge";
 import { projectMemoryTools } from "./project-memory-tools";
 import { inspectProjectSourceEvidence } from "./project-source-evidence";
@@ -192,6 +193,12 @@ export function apiAgentTools(
 			once,
 		}),
 	);
+	// Opt-in computer use on a Mac: not for a reader subagent.
+	if (machines.computer && !readOnly)
+		Object.assign(
+			tools,
+			localComputerTools({ computer: machines.computer, signal, once }),
+		);
 	if (!readOnly)
 		Object.assign(tools, deliverableCheckTools(tools.execute_command?.execute));
 	tools.batch_read = batchedAgentReads(executionIdentity.wrap(tools), signal);
