@@ -499,9 +499,13 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			known.set(chatId, { fields, ...(deviceId ? { deviceId } : {}) });
 		},
 		/** A local-only user's chat the computer's list named: read, sent to and stopped by the computer that holds it. */
-		noteComputer(chatId: string, deviceId: string) {
+		noteComputer(
+			chatId: string,
+			deviceId: string,
+			fields?: Record<string, unknown>,
+		) {
 			const held = known.get(chatId);
-			known.set(chatId, { fields: held?.fields ?? null, deviceId });
+			known.set(chatId, { fields: fields ?? held?.fields ?? null, deviceId });
 		},
 		has: (chatId: string) => known.has(chatId),
 		/**

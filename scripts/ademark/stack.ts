@@ -44,6 +44,8 @@ const { values } = parseArgs({
 		long: { type: "string", default: "2000" },
 		// The server side of local-first (YTIMESY_LOCAL_FIRST): chats on a computer keep their content there.
 		"local-first": { type: "boolean", default: true },
+		// The local-only rollout (YTIMESY_LOCAL_ONLY): the web lists, reads, sends to and stops a computer's chats live through the hub.
+		"local-only": { type: "boolean", default: false },
 		// The REAL DeviceHub (wrangler dev --local) behind the edge URL, with the rehearsal database as its ops: the web Worker's signed reads/notifications and the computer's socket and inbox all go through it.
 		hub: { type: "boolean", default: false },
 		// The edge's once-a-minute lease sweep (production runs it from cron): every 10 s here, so a killed app's turn is requeued or failed as in production.
@@ -218,6 +220,7 @@ Object.assign(process.env, {
 	YTIMESY_LOCAL_DEVICES: "*",
 	YTIMESY_USER_HUB_USERS: "*",
 	...(values["local-first"] ? { YTIMESY_LOCAL_FIRST: "*" } : {}),
+	...(values["local-only"] ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
 	FREESTYLE_API_KEY: "ademark-unused",
 	TURN_BOX_EDGE_PRIVATE_KEY: keys.privateKey,
 	TURN_BOX_EDGE_PUBLIC_KEY: keys.publicKey,

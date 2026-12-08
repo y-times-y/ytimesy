@@ -52,6 +52,19 @@ export type ChatPlacementRead =
 	  };
 
 /**
+ * A browser's chat that a computer's own list named (a local-only user): it
+ * runs on that computer and the server has no record of it, so its place is
+ * that computer, whatever the server's row (a placeholder) or its absence says.
+ */
+export function computerChatPlacement(
+	placement: ChatPlacementRead,
+	deviceId: string | null,
+): ChatPlacementRead {
+	if (!deviceId) return placement;
+	return { place: "device", deviceId, folder: null, localOnly: true };
+}
+
+/**
  * A chat only this computer's store holds (under a folder, with no project)
  * has no row on the server, so its place reads as the default (Cloud). It runs
  * on this computer, in its folder.

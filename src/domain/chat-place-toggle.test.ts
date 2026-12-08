@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	chatPlaceToggleView,
+	computerChatPlacement,
 	localOnlyPlacement,
 	localOnlySendPlace,
 	realChatFolder,
@@ -251,5 +252,27 @@ describe("chatPlaceToggleView", () => {
 				localOnly: true,
 			}),
 		).toBeNull();
+	});
+});
+
+describe("a browser's chat that a computer's list named", () => {
+	it("is on that computer, whatever the server's row (a placeholder) says", () => {
+		expect(computerChatPlacement({ place: "cloud" }, "dev-a")).toEqual({
+			place: "device",
+			deviceId: "dev-a",
+			folder: null,
+			localOnly: true,
+		});
+		expect(
+			computerChatPlacement(
+				{ place: "device", deviceId: "dev-b", folder: "f" },
+				"dev-a",
+			),
+		).toMatchObject({ place: "device", deviceId: "dev-a" });
+	});
+
+	it("leaves the server's answer alone for any other chat", () => {
+		const server = { place: "cloud" } as const;
+		expect(computerChatPlacement(server, null)).toBe(server);
 	});
 });
