@@ -15,6 +15,8 @@ export type MessageBox = (options: {
 	defaultId: number;
 	cancelId: number;
 	noLink: true;
+	/** Closes the dialog as if it were cancelled (the person pressed Stop elsewhere). */
+	signal?: AbortSignal;
 }) => Promise<{ response: number }>;
 
 type Base = { show: MessageBox; autoAccept: boolean };
@@ -178,6 +180,20 @@ export function confirmMove(input: Base & { request: MoveSummary }) {
  * sensitive app (a terminal, an automation tool) offers only "Allow once".
  * An answer from a development run (dev-hooks.ts) skips the dialog.
  */
+/** The answer, or `denied` the moment the signal fires (a Stop ends a question nobody answered). */
+function denyOnAbort<T>(
+	answer: Promise<T>,
+	signal: AbortSignal | undefined,
+	denied: T,
+): Promise<T> {
+	if (!signal) return answer;
+	return new Promise<T>((resolve) => {
+		if (signal.aborted) return resolve(denied);
+		signal.addEventListener("abort", () => resolve(denied), { once: true });
+		answer.then(resolve, () => resolve(denied));
+	});
+}
+
 export async function confirmComputerUse(
 	input: Base & {
 		request: {
@@ -187,6 +203,8 @@ export async function confirmComputerUse(
 			/** What the agent is about to do, in a few words ("read", "click", "type"). */
 			action: string;
 		};
+		/** Ends the question: the dialog closes as a No (the person pressed Stop in the chat). */
+		signal?: AbortSignal;
 		/** A development run's answer; absent in an installed build. */
 		devAnswer?: (request: {
 			app: string;
@@ -202,33 +220,39 @@ export async function confirmComputerUse(
 	},
 ): Promise<"once" | "chat" | "deny"> {
 	const dev = input.devAnswer?.(input.request);
-	if (dev) return dev;
+	if (dev)
+		return denyOnAbort(Promise.resolve(dev), input.signal, "deny" as const);
 	const { app, tier, remote, action } = input.request;
 	const clean = (text: string) => text.replace(/[\r\n]+/g, " ").slice(0, 80);
 	const buttons =
 		tier === "sensitive"
 			? ["Deny", "Allow once"]
 			: ["Deny", "Allow once", "Allow for this chat"];
-	const { response } = await input.show({
-		type: "question",
-		title: `Let the agent use ${clean(app)}?`,
-		message: `Let the agent use ${clean(app)}?`,
-		detail: [
-			`It wants to ${clean(action)} in ${clean(app)} on this computer.`,
-			remote
-				? "This chat was started from another device. Only say yes if you asked for it."
-				: "",
-			tier === "sensitive"
-				? `${clean(app)} can run anything you can, so this is asked every time.`
-				: "You can press Stop in the chat at any time.",
-		]
-			.filter(Boolean)
-			.join("\n"),
-		buttons,
-		defaultId: 0,
-		cancelId: 0,
-		noLink: true,
-	});
+	const { response } = await denyOnAbort(
+		input.show({
+			type: "question",
+			title: `Let the agent use ${clean(app)}?`,
+			message: `Let the agent use ${clean(app)}?`,
+			detail: [
+				`It wants to ${clean(action)} in ${clean(app)} on this computer.`,
+				remote
+					? "This chat was started from another device. Only say yes if you asked for it."
+					: "",
+				tier === "sensitive"
+					? `${clean(app)} can run anything you can, so this is asked every time.`
+					: "You can press Stop in the chat at any time.",
+			]
+				.filter(Boolean)
+				.join("\n"),
+			buttons,
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+			...(input.signal ? { signal: input.signal } : {}),
+		}),
+		input.signal,
+		{ response: 0 },
+	);
 	return response === 1 ? "once" : response === 2 ? "chat" : "deny";
 }
 

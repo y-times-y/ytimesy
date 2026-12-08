@@ -99,7 +99,10 @@ export type ComputerUseStatus = {
 
 /** What the chat's banner shows while the agent holds the computer. */
 export type ComputerBanner = {
+	/** A computer call is in flight or its approval dialog is open (never just a running turn). */
 	readonly agentActive: boolean;
+	/** The person has not answered the approval dialog yet. */
+	readonly asking: boolean;
 	/** The person pressed Stop: calls fail until Hand back. */
 	readonly userControl: boolean;
 	/** The app the agent last used, by name. */
@@ -180,6 +183,14 @@ export function computerBannerView(banner: ComputerBanner | null): {
 			text: "You have taken your computer back from the agent.",
 			action: "hand-back",
 			label: "Hand back",
+		};
+	if (banner.asking)
+		return {
+			text: banner.app
+				? `The agent is asking to use ${banner.app}. Answer the dialog, or Stop.`
+				: "The agent is asking to use your computer. Answer the dialog, or Stop.",
+			action: "stop",
+			label: "Stop",
 		};
 	return {
 		text: banner.app

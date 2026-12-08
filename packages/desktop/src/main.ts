@@ -1538,9 +1538,10 @@ void app.whenReady().then(async () => {
 		userData: USER_DATA,
 		getEnabled: () => preferences.computerUse,
 		setEnabled: (computerUse) => setPreferences({ computerUse }),
-		confirm: (request) =>
+		confirm: (request, signal) =>
 			confirmComputerUse({
 				autoAccept: false,
+				...(signal ? { signal } : {}),
 				...(devComputerAnswer ? { devAnswer: devComputerAnswer } : {}),
 				show: (options) => {
 					const window = BrowserWindow.getFocusedWindow() ?? current();

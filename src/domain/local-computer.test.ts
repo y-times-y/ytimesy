@@ -5,6 +5,7 @@ import {
 	COMPUTER_TOOLS,
 	COMPUTER_USE_BLURB,
 	COMPUTER_USE_FOOTNOTE,
+	computerBannerView,
 	computerUseInstructions,
 	computerUseView,
 	permissionLine,
@@ -112,5 +113,47 @@ describe("computerUseInstructions", () => {
 		expect(text).toContain("password field");
 		expect(text).toContain("Stop");
 		expect(text).toContain("built-in browser");
+	});
+});
+
+describe("computerBannerView", () => {
+	const idle = {
+		agentActive: false,
+		asking: false,
+		userControl: false,
+		app: null,
+	};
+	it("shows nothing for a turn that holds nothing", () => {
+		expect(computerBannerView(null)).toBeNull();
+		expect(computerBannerView(idle)).toBeNull();
+	});
+	it("names the app while a call is in flight, with Stop", () => {
+		expect(
+			computerBannerView({ ...idle, agentActive: true, app: "Notes" }),
+		).toEqual({
+			text: "The agent is using your computer (Notes).",
+			action: "stop",
+			label: "Stop",
+		});
+	});
+	it("says it is asking while the person has not answered the dialog, with Stop", () => {
+		expect(
+			computerBannerView({
+				...idle,
+				agentActive: true,
+				asking: true,
+				app: "Notes",
+			}),
+		).toEqual({
+			text: "The agent is asking to use Notes. Answer the dialog, or Stop.",
+			action: "stop",
+			label: "Stop",
+		});
+	});
+	it("offers Hand back once the person has taken the computer", () => {
+		expect(computerBannerView({ ...idle, userControl: true })).toMatchObject({
+			action: "hand-back",
+			label: "Hand back",
+		});
 	});
 });
