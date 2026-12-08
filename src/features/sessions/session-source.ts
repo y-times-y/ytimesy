@@ -274,8 +274,22 @@ export async function readLocalChatEntries() {
  * chat, in an older app, or in a browser: the caller then stops it the server's way.
  */
 export async function stopLocalOnlyTurn(chatId: string) {
+	// A browser's chat on a local-only user's computer: the computer stops it (the server holds no turn).
+	if (onComputer.has(chatId)) return (await liveSource()).stopLocalTurn(chatId);
 	const local = localSource();
 	return local ? (await local).stopLocalTurn(chatId) : false;
+}
+
+/**
+ * A browser learned from a computer's own list that a chat lives there (a
+ * local-only user: the server has no record of it). The page then reads it
+ * live from that computer, sends to it and stops it there. Not in the desktop
+ * app, which reads its own store.
+ */
+export async function noteComputerChat(chatId: string, deviceId: string) {
+	if (desktopBridge()?.chats) return;
+	onComputer.add(chatId);
+	(await liveSource()).noteComputer(chatId, deviceId);
 }
 
 /** Archives a chat only this computer holds (it stays here, off the list), or brings it back; false when the app cannot. */

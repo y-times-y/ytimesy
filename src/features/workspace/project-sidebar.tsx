@@ -25,7 +25,9 @@ import {
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import {
 	type CSSProperties,
+	lazy,
 	type ReactNode,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -133,6 +135,8 @@ interface ProjectSidebarProps {
 	localRows?: readonly LocalThreadRow[];
 	/** Archives a chat that lives only on this computer: kept here, off the list. */
 	onArchiveLocal?: (chatId: string) => void;
+	/** A local-only user in a browser: the Computers section lists their computers' chats, read live from each. */
+	computersLive?: boolean;
 	projects: Project[];
 	projectsLoading: boolean;
 	selectedProjectId?: string;
@@ -185,6 +189,9 @@ interface ProjectSidebarProps {
 const NO_LOCAL_ROWS: readonly LocalThreadRow[] = [];
 const NO_PROJECT_CHATS: readonly ProjectChats<Project>[] = [];
 
+/** The web's Computers section for a local-only user: loaded only for one (never in the desktop app). */
+const ComputersSection = lazy(() => import("./computers-section"));
+
 /** Fired on window to open and focus the Threads search (the keyboard shortcut). */
 export const FOCUS_SIDEBAR_SEARCH_EVENT = "ytimesy:focus-sidebar-search";
 const SEARCH_RESULTS_ID = "sidebar-search-results";
@@ -201,6 +208,7 @@ type RowSearch = {
 export function ProjectSidebar({
 	localRows = NO_LOCAL_ROWS,
 	onArchiveLocal,
+	computersLive = false,
 	projects,
 	projectsLoading,
 	selectedProjectId,
@@ -1609,7 +1617,9 @@ export function ProjectSidebar({
 					    height 0 and nothing scrolled); otherwise this wrapper adds no box. */}
 					<div
 						className={
-							localRows.length ? "sidebar-scroll" : "sidebar-scroll-off"
+							localRows.length || computersLive
+								? "sidebar-scroll"
+								: "sidebar-scroll-off"
 						}
 					>
 						{projects.length ? (
@@ -1619,6 +1629,14 @@ export function ProjectSidebar({
 									: y2Section(yRows, yPending)}
 								{threadsSection()}
 							</div>
+						) : null}
+						{computersLive ? (
+							<Suspense fallback={null}>
+								<ComputersSection
+									selectedChatId={selectedChatId}
+									onOpen={(chatId) => onSelectChat?.(chatId)}
+								/>
+							</Suspense>
 						) : null}
 					</div>
 					{projects.length || projectsLoading ? null : (

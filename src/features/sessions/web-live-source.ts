@@ -73,11 +73,17 @@ async function* readLines(body: ReadableStream<Uint8Array>) {
 
 export const LIVE_READ_URL = "/api/local-live/read";
 export const LIVE_SEND_URL = "/api/local-live/send";
+/** A local-only user's computer as a whole: its list, a send, a stop, a place (nothing queued or kept by the server). */
+export const LIVE_COMPUTER_URL = "/api/local-live/computer";
 
 /** Short lines for the page. The longer reason is a tooltip or nothing. */
 export const WEB_LIVE_MESSAGES: Record<string, string> = {
 	"computer-off": "Your computer is off. Turn it on to read this chat.",
 	"computer-gone": "This computer is no longer paired.",
+	"reads-off":
+		"Reading chats on this computer from other devices is off there.",
+	denied: "This computer did not allow this browser.",
+	"not-found": "That chat is not on this computer.",
 	"starts-off": "New chats from other devices are off on this computer.",
 	"no-key": "This computer is not ready yet.",
 	busy: "Too many messages are waiting.",
@@ -95,6 +101,89 @@ export class WebLiveRefused extends Error {
 	) {
 		super(message ?? WEB_LIVE_MESSAGES[code] ?? "It did not work. Try again.");
 	}
+}
+
+/** What a local-only user's computer lists of itself: chats, project groups, and the folders a chat may start in (opaque ids, never paths). */
+export type ComputerList = {
+	readonly rows: readonly {
+		readonly id: string;
+		readonly title: string | null;
+		readonly state: string;
+		readonly updatedAt: number;
+		readonly group?: string;
+		readonly projectId?: string;
+		readonly model?: string;
+		readonly importedFrom?: string;
+		readonly incomplete?: boolean;
+	}[];
+	readonly groups: readonly { name: string; count: number }[];
+	readonly folders: readonly { id: string; name: string }[];
+	readonly next?: string;
+};
+
+/**
+ * One op on a computer as a whole (the computer door): the answer's `result`
+ * data, or a refusal the page shows as a short line.
+ */
+async function computerCall(
+	fetcher: typeof fetch,
+	input: {
+		deviceId: string;
+		op: "list" | "send" | "stop" | "place";
+		chatId?: string;
+		args?: object;
+		messageId?: string;
+		payload?: unknown;
+	},
+): Promise<unknown> {
+	const response = await fetcher(LIVE_COMPUTER_URL, {
+		method: "POST",
+		credentials: "same-origin",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+	if (response.status !== 200 || !response.body) {
+		const body = (await response.json().catch(() => ({}))) as {
+			error?: string;
+		};
+		await response.body?.cancel().catch(() => undefined);
+		throw new WebLiveRefused(body.error ?? "unavailable");
+	}
+	let data: unknown;
+	for await (const line of readLines(
+		response.body,
+	) as AsyncIterable<ReadLine>) {
+		if (line.t === "result") data = line.data;
+		if (line.t === "error")
+			throw new WebLiveRefused(line.code ?? "unavailable");
+	}
+	return data;
+}
+
+/** A page of a computer's chats and project groups, read live. */
+export async function listComputer(
+	deviceId: string,
+	args: { cursor?: string; limit?: number; query?: string } = {},
+	fetcher: typeof fetch = (...request) => fetch(...request),
+): Promise<ComputerList> {
+	return (await computerCall(fetcher, {
+		deviceId,
+		op: "list",
+		args,
+	})) as ComputerList;
+}
+
+/** Reserves a chat in a folder the computer's list named; the chat exists once its first message is sent. */
+export async function placeOnComputer(
+	deviceId: string,
+	newChat: { projectId: string; folderId: string },
+	fetcher: typeof fetch = (...request) => fetch(...request),
+): Promise<{ chatId: string }> {
+	return (await computerCall(fetcher, {
+		deviceId,
+		op: "place",
+		args: { newChat },
+	})) as { chatId: string };
 }
 
 type Pending = {
@@ -131,7 +220,14 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 	const fetcher = options.fetch ?? ((...args) => fetch(...args));
 	const now = options.now ?? Date.now;
 	/** Chats of a computer this page has been told about, with the display fields of the server's last read. */
-	const known = new Map<string, { fields: LocalViewFields | null }>();
+	const known = new Map<
+		string,
+		{
+			fields: LocalViewFields | null;
+			/** A local-only user's chat: the computer that holds it (the server has no record to say). */
+			deviceId?: string;
+		}
+	>();
 	/** Messages sent and not yet in the computer's copy of the chat, oldest first. */
 	const pending = new Map<string, Pending[]>();
 	/** The last page read of each chat (this page's memory only), shown while a sent message waits for an off computer. */
@@ -148,7 +244,14 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			method: "POST",
 			credentials: "same-origin",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ sessionId: chatId, op, args }),
+			body: JSON.stringify({
+				sessionId: chatId,
+				...(known.get(chatId)?.deviceId
+					? { deviceId: known.get(chatId)?.deviceId }
+					: {}),
+				op,
+				args,
+			}),
 		});
 		if (response.status !== 200 || !response.body) {
 			const body = (await response.json().catch(() => ({}))) as {
@@ -287,7 +390,57 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 					}) as UserMessageItem,
 			);
 		},
+		async stop(input) {
+			const deviceId = known.get(input.chatId)?.deviceId;
+			// Only a chat held by a computer the page named: the server holds no turn of it.
+			if (!deviceId) return false;
+			const answer = (await computerCall(fetcher, {
+				deviceId,
+				op: "stop",
+				chatId: input.chatId,
+			})) as { stopped?: boolean } | undefined;
+			return answer?.stopped === true;
+		},
 		async send(input): Promise<LocalChatSendAnswer> {
+			const deviceId = known.get(input.chatId)?.deviceId;
+			if (deviceId) {
+				// Live, to the computer that holds the chat: nothing is queued or kept
+				// by the server, so an off computer takes nothing (the call refuses).
+				const id = input.messageId ?? crypto.randomUUID();
+				await computerCall(fetcher, {
+					deviceId,
+					op: "send",
+					chatId: input.chatId,
+					messageId: id,
+					payload: {
+						v: 1,
+						text: input.text,
+						modelId: input.modelId,
+						...(input.variant ? { variant: input.variant } : {}),
+					},
+					...(input.newChat
+						? {
+								args: {
+									newChat: {
+										projectId: input.newChat.projectId,
+										folderId: input.newChat.folder,
+									},
+								},
+							}
+						: {}),
+				});
+				const waiting = pending.get(input.chatId) ?? [];
+				if (!waiting.some((entry) => entry.id === id))
+					pending.set(input.chatId, [
+						...waiting,
+						{ id, text: input.text, at: now() },
+					]);
+				return {
+					started: false,
+					queued: true,
+					position: pending.get(input.chatId)?.length ?? 1,
+				};
+			}
 			const response = await fetcher(LIVE_SEND_URL, {
 				method: "POST",
 				credentials: "same-origin",
@@ -342,7 +495,13 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 				"usage",
 			])
 				if (view[key] !== undefined) fields[key] = view[key];
-			known.set(chatId, { fields });
+			const deviceId = known.get(chatId)?.deviceId;
+			known.set(chatId, { fields, ...(deviceId ? { deviceId } : {}) });
+		},
+		/** A local-only user's chat the computer's list named: read, sent to and stopped by the computer that holds it. */
+		noteComputer(chatId: string, deviceId: string) {
+			const held = known.get(chatId);
+			known.set(chatId, { fields: held?.fields ?? null, deviceId });
 		},
 		has: (chatId: string) => known.has(chatId),
 		/**
@@ -388,5 +547,9 @@ export function createWebLiveSource(input: {
 /** What the page uses: the source, with `note` (the page learned the chat lives on a computer). */
 export function createWebLive(server: ServerReads) {
 	const { source, live } = createWebLiveSource({ server });
-	return Object.assign(source, { note: live.note, busy: live.busy });
+	return Object.assign(source, {
+		note: live.note,
+		noteComputer: live.noteComputer,
+		busy: live.busy,
+	});
 }

@@ -30,6 +30,24 @@ export function useComputers(enabled = true) {
 }
 
 /**
+ * Whether this browser's user is on the local-only rollout, read once and then
+ * kept fresh only for such a user (the web's Computers section lists their
+ * computers' chats live). Nothing polls for anyone else.
+ */
+export function useLocalOnlyComputers(enabled = true) {
+	const list = useServerFn(localDevicesFn);
+	return useQuery({
+		queryKey: DEVICES_KEY,
+		queryFn: () => list(),
+		enabled,
+		staleTime: 10_000,
+		refetchInterval: (query) =>
+			query.state.data?.enabled && query.state.data.localOnly ? 30_000 : false,
+		refetchOnWindowFocus: true,
+	});
+}
+
+/**
  * The app thinks it is paired (an identity and a device id in its keychain)
  * but the server's list has no such computer: unpair, once, with the reason
  * Settings shows. The list is read again first, because a list fetched just

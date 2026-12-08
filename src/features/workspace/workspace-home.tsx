@@ -245,7 +245,10 @@ import {
 	chatPlacementKey,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
-import { useComputers } from "#/features/local-devices/use-computers";
+import {
+	useComputers,
+	useLocalOnlyComputers,
+} from "#/features/local-devices/use-computers";
 import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
 import { BUILD_ID } from "#/lib/build-id";
@@ -1526,6 +1529,13 @@ export function WorkspaceHome({
 	// The chat's place once read stays (the model id the page holds can read blank between refreshes): the panel's Terminal and Files keep to this computer.
 	const computerChat = chatOnComputer || chatPlacement.data?.place === "device";
 	const chatComputers = useComputers(chatOnComputer && inspectorOpen);
+	// A local-only user in a browser: their computers' chats are listed live (the sidebar's Computers section).
+	const localOnlyComputers = useLocalOnlyComputers(!desktopBridge()?.local);
+	const computersLive =
+		!desktopBridge()?.local &&
+		Boolean(
+			localOnlyComputers.data?.enabled && localOnlyComputers.data.localOnly,
+		);
 	const thisComputer = useLocalChats();
 	const chatPlace = useMemo((): ChatPlace | undefined => {
 		const sessionId = selectedSessionId;
@@ -4741,6 +4751,7 @@ export function WorkspaceHome({
 							onAddProject={openAddProject}
 							localRows={localRows}
 							onArchiveLocal={archiveLocal}
+							computersLive={computersLive}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}
 							busyChatIds={busyChatIds}
