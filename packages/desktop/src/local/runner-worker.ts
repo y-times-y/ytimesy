@@ -29,15 +29,13 @@ import {
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
-import { computerOptions } from "./computer-ops.ts";
-import { folderIsPicked } from "./folder-key.ts";
-import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import {
 	type ComputerToMain,
 	type ComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
 import { computerOptions } from "./computer-ops.ts";
+import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import {
 	answerChatsRequest,
