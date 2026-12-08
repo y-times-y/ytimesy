@@ -497,7 +497,99 @@ function scriptedStep(body: string): ScriptStep | null {
 	const step = steps[Math.min(used, steps.length - 1)] as ScriptStep;
 	const ids = [...body.matchAll(/planId\\*"\s*:\s*\\*"([0-9a-f-]{36})/g)];
 	const planId = ids.at(-1)?.[1] ?? "no-plan-id";
-	return JSON.parse(JSON.stringify(step).replaceAll("$PLAN_ID", planId));
+	const results = toolResultsOf(messages as ToolMessage[]);
+	logToolResults(results);
+	return JSON.parse(
+		refsIn(JSON.stringify(step).replaceAll("$PLAN_ID", planId), results),
+	);
+}
+
+type ToolBlock = {
+	type?: string;
+	id?: string;
+	tool_use_id?: string;
+	name?: string;
+	content?: unknown;
+};
+type ToolMessage = { role: string; content: string | ToolBlock[] };
+/** Every tool result in the history, with the tool's name and the text it carried. */
+function toolResultsOf(messages: ToolMessage[]) {
+	const names = new Map<string, string>();
+	const found: { id: string; name: string; text: string }[] = [];
+	for (const message of messages) {
+		if (typeof message.content === "string") continue;
+		for (const block of message.content) {
+			if (block.type === "tool_use" && block.id && block.name)
+				names.set(block.id, block.name);
+			if (block.type === "tool_result" && block.tool_use_id) {
+				const raw = block.content;
+				const text =
+					typeof raw === "string"
+						? raw
+						: Array.isArray(raw)
+							? raw
+									.map(
+										(part: {
+											type?: string;
+											text?: string;
+											source?: { data?: string };
+										}) => {
+											if (part.type === "text") return part.text ?? "";
+											// A picture the tool returned (browser_screenshot): kept beside the log.
+											if (part.type === "image" && part.source?.data)
+												writeFileSync(
+													join(out, `tool-image-${block.tool_use_id}.png`),
+													Buffer.from(part.source.data, "base64"),
+												);
+											return `[${part.type}]`;
+										},
+									)
+									.join("")
+							: JSON.stringify(raw ?? "");
+				found.push({
+					id: block.tool_use_id,
+					name: names.get(block.tool_use_id) ?? "?",
+					text,
+				});
+			}
+		}
+	}
+	return found;
+}
+const loggedToolResults = new Set<string>();
+/** <out>/tool-results.jsonl: what each tool answered the scripted model (the proofs read it). */
+function logToolResults(results: { id: string; name: string; text: string }[]) {
+	for (const result of results) {
+		if (loggedToolResults.has(result.id)) continue;
+		loggedToolResults.add(result.id);
+		appendFileSync(
+			join(out, "tool-results.jsonl"),
+			`${JSON.stringify({ at: Date.now(), ...result, text: result.text.slice(0, 20000) })}\n`,
+		);
+	}
+}
+/** "$REF[Reveal]" in a step: the ref of the control named so in the newest browser_snapshot result. */
+function refsIn(
+	text: string,
+	results: { name: string; text: string }[],
+): string {
+	if (!text.includes("$REF[")) return text;
+	let elements: { ref: string; name: string }[] = [];
+	for (const result of results) {
+		if (result.name !== "browser_snapshot") continue;
+		try {
+			const parsed = JSON.parse(result.text) as {
+				elements?: { ref: string; name: string }[];
+			};
+			if (parsed.elements) elements = parsed.elements;
+		} catch {
+			// not JSON: keep the earlier snapshot
+		}
+	}
+	return text.replace(/\$REF\[([^\]]+)\]/g, (_all, label: string) => {
+		const hit = elements.find((element) => element.name === label);
+		return hit ? hit.ref : "e0";
+	});
 }
 const toolUse = (id: string, step: { tool: string; input: unknown }) =>
 	sse("message_start", {
