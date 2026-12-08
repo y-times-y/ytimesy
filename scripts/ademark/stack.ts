@@ -724,7 +724,22 @@ await new Promise<void>((done) => modelServer.listen(0, "127.0.0.1", done));
 const modelUrl = `http://127.0.0.1:${(modelServer.address() as { port: number }).port}/v1`;
 
 // ---- the web Worker ------------------------------------------------------------
+// Seeding makes dozens of chats at once: lift the new-chat limit for the seed only, so the
+// app under test meets the real default limit afterwards.
+const limitBefore = {
+	minute: process.env.YTIMESY_USER_NEW_CHATS_PER_MINUTE,
+	hour: process.env.YTIMESY_USER_NEW_CHATS_PER_HOUR,
+};
+process.env.YTIMESY_USER_NEW_CHATS_PER_MINUTE = "1000";
+process.env.YTIMESY_USER_NEW_CHATS_PER_HOUR = "10000";
 const { threads, long, cookie, cookie2 } = await seed();
+for (const [name, value] of [
+	["YTIMESY_USER_NEW_CHATS_PER_MINUTE", limitBefore.minute],
+	["YTIMESY_USER_NEW_CHATS_PER_HOUR", limitBefore.hour],
+] as const) {
+	if (value === undefined) delete process.env[name];
+	else process.env[name] = value;
+}
 const built = JSON.parse(
 	await readFile(join(dist, "server", "wrangler.json"), "utf8"),
 );
