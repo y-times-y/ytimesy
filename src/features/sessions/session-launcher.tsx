@@ -108,7 +108,11 @@ import {
 	safeAttachmentName,
 } from "#/domain/message-attachment";
 import { FAILOVER_CONTINUE_TEXT } from "#/domain/model-failover";
-import { MOVE_ASK_TEXT, movedToCloudToast } from "#/domain/move-to-cloud";
+import {
+	MOVE_ASK_TEXT,
+	moveCallMovedTheChat,
+	movedToCloudToast,
+} from "#/domain/move-to-cloud";
 import {
 	isLargePaste,
 	isPastedText,
@@ -1143,12 +1147,9 @@ export function SessionLauncher({
 	// The agent can move this chat to the cloud mid-turn (move_to_cloud): the
 	// place read would stay 'This computer' for its 30 s staleness, so a
 	// finished move_to_cloud call reads the place again at once.
-	const movesDone = items.filter(
-		(item) =>
-			item.kind === "dynamicToolCall" &&
-			item.tool === "move_to_cloud" &&
-			item.status === "completed",
-	).length;
+	// Only a call that really moved the chat counts: a plan, a refusal or a
+	// failure finishes too, and must not switch the composer to the cloud.
+	const movesDone = items.filter(moveCallMovedTheChat).length;
 	const movesSeen = useRef(movesDone);
 	const [movedToCloudCount, setMovedToCloudCount] = useState(0);
 	useEffect(() => {
