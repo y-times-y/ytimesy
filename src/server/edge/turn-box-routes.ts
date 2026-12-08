@@ -54,6 +54,7 @@ import {
 	boxTurnUsers,
 	localDeviceUsers,
 	localFirstEnabledFor,
+	localOnlyEnabledFor,
 } from "../../domain/turn-executor";
 import type { ApiTurn } from "../adapters/api-turns";
 import type { DeviceStartOutcome } from "../services/device-send-start";
@@ -197,6 +198,8 @@ export type TurnBoxEdgeDeps = {
 	readonly deviceUsers?: ReadonlySet<string>;
 	/** Whether a user is on the local-first rollout (YTIMESY_LOCAL_FIRST); the environment's list when absent. */
 	readonly localFirst?: (userId: string) => boolean;
+	/** Whether a user is on the local-only rollout (YTIMESY_LOCAL_ONLY; it also needs local-first); the environment's list when absent. */
+	readonly localOnly?: (userId: string) => boolean;
 	readonly ops: TurnBoxEdgeOps;
 	readonly replay: TurnBoxReplayGuard;
 	/** Hands a verified socket upgrade to the chat's Durable Object. */
@@ -345,7 +348,11 @@ export async function routeTurnBoxEdge(
 			const on =
 				(deviceUsers.has("*") || deviceUsers.has(device.userId)) &&
 				(deps.localFirst ?? ((id) => localFirstEnabledFor(id)))(device.userId);
-			return json({ localFirst: on });
+			// Local-only adds to local-first: an answer without the field means off.
+			const only =
+				on &&
+				(deps.localOnly ?? ((id) => localOnlyEnabledFor(id)))(device.userId);
+			return json({ localFirst: on, ...(only ? { localOnly: true } : {}) });
 		}
 		if (!(deviceUsers.has("*") || deviceUsers.has(device.userId)))
 			return refuse("forbidden", 403);

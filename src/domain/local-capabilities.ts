@@ -77,6 +77,11 @@ export function capabilitiesFromState(state: {
 	>;
 	/** Folder path to the repository (`owner/name`) its GitHub remote points at. */
 	readonly repos?: Readonly<Record<string, string>>;
+	/**
+	 * Local-only chats: nothing about the computer's folders (name, path,
+	 * repository) leaves it; only providers and models are reported.
+	 */
+	readonly omitFolders?: boolean;
 }): DeviceCapabilities {
 	const detected = (state.detected ?? []).filter(
 		(id) => !state.providers.includes(id),
@@ -101,11 +106,13 @@ export function capabilitiesFromState(state: {
 		providers: [...state.providers],
 		...(detected.length ? { detected } : {}),
 		...(Object.keys(planModels).length ? { planModels } : {}),
-		folders: state.folders.map((path) => ({
-			name: folderLabel(path),
-			path,
-			...(state.repos?.[path] ? { repo: state.repos[path] } : {}),
-		})),
+		folders: state.omitFolders
+			? []
+			: state.folders.map((path) => ({
+					name: folderLabel(path),
+					path,
+					...(state.repos?.[path] ? { repo: state.repos[path] } : {}),
+				})),
 	};
 }
 

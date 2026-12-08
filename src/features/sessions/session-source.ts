@@ -268,6 +268,16 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
+/**
+ * Stop for a chat whose turn runs on this computer alone (local-only chats):
+ * true when the app had such a turn and told it to stop. False for every other
+ * chat, in an older app, or in a browser: the caller then stops it the server's way.
+ */
+export async function stopLocalOnlyTurn(chatId: string) {
+	const local = localSource();
+	return local ? (await local).stopLocalTurn(chatId) : false;
+}
+
 /** Archives a chat only this computer holds (it stays here, off the list), or brings it back; false when the app cannot. */
 export async function archiveLocalChat(chatId: string, hidden: boolean) {
 	const local = localSource();

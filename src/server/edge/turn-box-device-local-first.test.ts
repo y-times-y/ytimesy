@@ -53,6 +53,28 @@ describe("the edge's local-first answer for a computer", () => {
 		expect(await response.json()).toEqual({ localFirst: false });
 	});
 
+	it("adds localOnly only for a user on both rollouts, and never without local-first", async () => {
+		type Deps = {
+			localFirst?: (id: string) => boolean;
+			localOnly?: (id: string) => boolean;
+		};
+		const both = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		(both.deps as Deps).localFirst = () => true;
+		(both.deps as Deps).localOnly = () => true;
+		expect(await (await ask(both)).json()).toEqual({
+			localFirst: true,
+			localOnly: true,
+		});
+		const onlyOff = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		(onlyOff.deps as Deps).localFirst = () => true;
+		(onlyOff.deps as Deps).localOnly = () => false;
+		expect(await (await ask(onlyOff)).json()).toEqual({ localFirst: true });
+		const noFirst = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		(noFirst.deps as Deps).localFirst = () => false;
+		(noFirst.deps as Deps).localOnly = () => true;
+		expect(await (await ask(noFirst)).json()).toEqual({ localFirst: false });
+	});
+
 	it("refuses a wrong identity and a revoked device", async () => {
 		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
 		(edge.deps as { localFirst?: (id: string) => boolean }).localFirst = () =>

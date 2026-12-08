@@ -21,6 +21,7 @@ import {
 import { isPastedText, pastedTextFields } from "../../domain/pasted-text";
 import {
 	closeUnansweredToolCalls,
+	providerNeutralHistory,
 	UNANSWERED_TOOL_CALL,
 } from "../../domain/runtime-handoff";
 import { queuedUserItem, type SessionItem } from "../../domain/session-item";
@@ -126,6 +127,8 @@ export type LocalSendStore = {
 	messages(chatId: string): readonly unknown[] | null;
 	/** Whether the chat began as a coding agent's session on this computer and has no route yet. */
 	imported?(chatId: string): boolean;
+	/** Whether a turn already ran this chat with no record on the server (local-only chats). */
+	localOnly?(chatId: string): boolean;
 	/** The newest turn of the chat: its id, state and the model route it ran on. */
 	lastTurn(chatId: string): {
 		readonly state: string;
@@ -160,6 +163,21 @@ export const OUTBOX_RETRY_MAX_MS = 10_000;
 export type LocalSendDeps = {
 	readonly client: Pick<DeviceEdgeClient, "startSend" | "startedSession">;
 	readonly store: LocalSendStore;
+	/**
+	 * Local-only chats (YTIMESY_LOCAL_ONLY, docs/design/local-only-chats.md):
+	 * present, a send for a chat the server has no record of (a new chat, an
+	 * imported session's first message, or a chat an earlier local-only turn
+	 * ran) runs its whole turn here on a standalone session: no registration,
+	 * grant, outbox, lease or history call to the server. A chat the server
+	 * already holds a record of goes on as before.
+	 */
+	readonly localOnly?: {
+		/** The turn's session. `placement` is a new chat's project and folder (a path on this computer). */
+		readonly session: (
+			identity: TurnBoxTurnIdentity,
+			placement?: { readonly projectId: string; readonly folder: string },
+		) => TurnBoxTurnSession;
+	};
 	/**
 	 * Present: a send whose registration cannot reach the server is KEPT (the
 	 * turn runs on, the message and turn are in the sealed outbox) and
@@ -319,10 +337,13 @@ export function registrationOf(
  */
 export function contentDecline(
 	request: LocalSendRequest,
+	/** A local-only send runs Claude Code on the computer too (there is no server queue to send it through). */
+	options: { readonly claudeCode?: boolean } = {},
 ): LocalSendDeclined | null {
 	const route = parseLocalRouteId(request.modelId);
 	if (!route) return "not-a-local-route";
-	if (route.provider === "claude-code") return "claude-code";
+	if (route.provider === "claude-code" && !options.claudeCode)
+		return "claude-code";
 	const text = request.text.trim();
 	if (!text) return "empty";
 	// A key typed in the message is the person's own call: it sends like any
@@ -344,18 +365,40 @@ const CONTINUABLE_TURN_STATES: ReadonlySet<string> = new Set([
 	"interrupted",
 ]);
 
+/**
+ * Whether this send runs as a local-only turn (no server record, no server
+ * call): the mode is on and the chat is one the server holds nothing of. A
+ * new chat, an imported session never continued here (its first message), and
+ * a chat an earlier local-only turn ran. A chat the server already knows (it
+ * was registered before) keeps its server turns.
+ */
+export function runsLocalOnly(
+	deps: LocalSendDeps,
+	request: LocalSendRequest,
+): boolean {
+	if (!deps.localOnly) return false;
+	const chat = deps.store.chat(request.chatId);
+	if (!chat) return Boolean(request.newChat);
+	if (deps.store.localOnly?.(request.chatId)) return true;
+	return (
+		Boolean(deps.store.imported?.(request.chatId)) &&
+		!deps.store.lastTurn(request.chatId)
+	);
+}
+
 /** Whether this send can start on the computer now: the local copy is whole and the server's own build is reproducible from it. */
 export function localSendDeclined(
 	deps: LocalSendDeps,
 	request: LocalSendRequest,
 ): LocalSendDeclined | null {
-	const content = contentDecline(request);
+	const alone = runsLocalOnly(deps, request);
+	const content = contentDecline(request, { claudeCode: alone });
 	if (content) return content;
 	const route = parseLocalRouteId(request.modelId);
 	if (!route) return "not-a-local-route";
 	const chat = deps.store.chat(request.chatId);
 	// The first message of a new chat on this computer has no local copy yet.
-	if (!chat && request.newChat && deps.contentFree) return null;
+	if (!chat && request.newChat && (deps.contentFree || alone)) return null;
 	if (!chat) return "no-local-copy";
 	if (chat.incomplete) return "incomplete-copy";
 	if (chat.state !== "idle") return "turn-running";
@@ -366,11 +409,17 @@ export function localSendDeclined(
 	// A chat brought in from a coding agent's session has no turn here yet and
 	// has run on no route here: its history is the whole copy.
 	const imported = !last && Boolean(deps.store.imported?.(request.chatId));
-	if (!imported && (!last || !CONTINUABLE_TURN_STATES.has(last.state)))
-		return "no-local-copy";
+	// A local-only chat has no server to send a failed turn's chat through: it
+	// continues from a failed turn too (its calls are closed like a stopped one's).
+	const continuable = (state: string) =>
+		CONTINUABLE_TURN_STATES.has(state) || (alone && state === "failed");
+	if (!imported && (!last || !continuable(last.state))) return "no-local-copy";
 	const messages = deps.store.messages(request.chatId);
 	if (!messages?.length) return "no-local-copy";
 	// The server continues the saved history only on the same model and login.
+	// A local-only turn hands the history over to another model itself (the
+	// provider-neutral history, startLocalSend); there is no server build to match.
+	if (alone) return null;
 	const before = deps.lastRoute(request.chatId);
 	if (!before && deps.store.imported?.(request.chatId)) return null;
 	if (
@@ -471,25 +520,54 @@ export async function startLocalSend(
 		...item,
 		timing: { ...(item.timing ?? { startedAt }), startedAt },
 	} as SessionItem;
+	const alone = runsLocalOnly(deps, request);
 	const lastState = deps.store.lastTurn(request.chatId)?.state;
 	const saved = (deps.store.messages(request.chatId) ?? []) as ModelMessage[];
 	// What the server does for a turn that did not complete: a call left
 	// unanswered gets a stand-in result, so the history is well formed.
+	const unanswered =
+		lastState === "interrupted" || lastState === "failed"
+			? UNANSWERED_TOOL_CALL.interrupted
+			: UNANSWERED_TOOL_CALL.stopped;
+	// A local-only turn does the hand-over to another model itself, as the
+	// server's turn does (continuedTurnHistory): the same transport continues
+	// natively, any other gets the provider-neutral history.
+	const route = parseLocalRouteId(request.modelId);
+	const before = alone ? deps.lastRoute(request.chatId) : undefined;
+	const sameTransport = Boolean(
+		before &&
+			route &&
+			before.modelId === route.modelId &&
+			before.revision === localRevision(route.provider as LocalProvider),
+	);
 	const previous =
-		lastState === "completed" || lastState === undefined
-			? saved
-			: closeUnansweredToolCalls(
-					saved,
-					lastState === "interrupted"
-						? UNANSWERED_TOOL_CALL.interrupted
-						: UNANSWERED_TOOL_CALL.stopped,
-				);
+		alone && saved.length && !sameTransport
+			? providerNeutralHistory(saved, unanswered)
+			: lastState === "completed" || lastState === undefined
+				? saved
+				: closeUnansweredToolCalls(saved, unanswered);
 	// What the server's own send builds: the saved history, then the request
 	// (nextTurnMessages: the text with the note that names the attached files).
 	const messages: ModelMessage[] = [
 		...previous,
 		{ role: "user", content: withAttachmentNote(item.text, attachments) },
 	];
+	if (alone && deps.localOnly) {
+		// A local-only turn: its session is the computer's own and nothing is
+		// registered anywhere. It runs now; its end starts the chat's next message.
+		const identity = identityFor(deps, request, leaseId);
+		const standalone = deps.localOnly.session(identity, request.newChat);
+		standalone.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
+		void deps.run(standalone).then(
+			() => undefined,
+			() => undefined,
+		).then(() =>
+			deps.ended?.(request.chatId, request.clientTurnId, {
+				stopped: standalone.wasStopped(),
+			}),
+		);
+		return { started: true, turnId: request.clientTurnId, messageId };
+	}
 	const newChat =
 		deps.contentFree && request.newChat
 			? {

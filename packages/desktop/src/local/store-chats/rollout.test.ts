@@ -3,7 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { TURN_BOX_PATHS } from "../../../../../src/domain/turn-box-protocol.ts";
-import { askServerRollout, decideRollout, storeOnDisk } from "./rollout.ts";
+import {
+	askServerFlags,
+	askServerRollout,
+	decideLocalOnly,
+	decideRollout,
+	storeOnDisk,
+} from "./rollout.ts";
 
 const base = {
 	env: undefined,
@@ -126,6 +132,54 @@ describe("askServerRollout", () => {
 			Object.assign(console, keep);
 		}
 		expect(JSON.stringify(logged)).not.toContain("ytdi1");
+	});
+});
+
+describe("local-only chats (YTIMESY_LOCAL_ONLY, off by default)", () => {
+	const only = (input: Partial<Parameters<typeof decideLocalOnly>[0]> = {}) =>
+		decideLocalOnly({
+			env: undefined,
+			account: "user-1",
+			server: null,
+			active: true,
+			...input,
+		});
+
+	it("is off by default, without an account, and without an open store", () => {
+		expect(only()).toBe(false);
+		expect(only({ env: "*", account: null })).toBe(false);
+		expect(only({ env: "*", active: false })).toBe(false);
+		expect(only({ server: true, active: false })).toBe(false);
+	});
+
+	it("is on for a development list that names the account, or when the server says on", () => {
+		expect(only({ env: "user-1" })).toBe(true);
+		expect(only({ env: "*" })).toBe(true);
+		expect(only({ env: "someone-else" })).toBe(false);
+		expect(only({ server: true })).toBe(true);
+		expect(only({ server: false })).toBe(false);
+	});
+
+	it("reads localOnly from the server's answer; a missing field means off", async () => {
+		const ask = (body: unknown) =>
+			askServerFlags({
+				edgeUrl: "https://edge.example",
+				identity: "ytdi1.x.y",
+				fetch: (async () => Response.json(body)) as never,
+			});
+		expect(await ask({ localFirst: true, localOnly: true })).toEqual({
+			localFirst: true,
+			localOnly: true,
+		});
+		expect(await ask({ localFirst: true })).toEqual({
+			localFirst: true,
+			localOnly: false,
+		});
+		expect(await ask({ localFirst: false, localOnly: true })).toEqual({
+			localFirst: false,
+			localOnly: false,
+		});
+		expect(await ask({ localFirst: "yes" })).toBeNull();
 	});
 });
 

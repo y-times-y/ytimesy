@@ -112,6 +112,15 @@ export type ChatsRequest =
 			readonly chatId: string;
 	  }
 	| {
+			/**
+			 * Stop for a chat whose turn runs on this computer alone (local-only
+			 * chats): no server holds that turn, so the server's Stop cannot reach it.
+			 * Answers whether such a turn was running and has been told to stop.
+			 */
+			readonly op: "stop";
+			readonly chatId: string;
+	  }
+	| {
 			/** Hides an imported chat nobody has continued (or brings it back): kept on this computer, never listed. */
 			readonly op: "hide";
 			readonly chatId: string;
@@ -289,6 +298,10 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		case "queued": {
 			const chatId = id(raw.chatId);
 			return chatId ? { op: "queued", chatId } : null;
+		}
+		case "stop": {
+			const chatId = id(raw.chatId);
+			return chatId ? { op: "stop", chatId } : null;
 		}
 		case "import-states": {
 			if (!Array.isArray(raw.ids) || raw.ids.length > 1000) return null;

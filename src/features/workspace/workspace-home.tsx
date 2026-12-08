@@ -354,6 +354,7 @@ import {
 	readSession,
 	readSessionDelta,
 	sendOnThisComputerOrServer,
+	stopLocalOnlyTurn,
 	serverOnlySendReason,
 } from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
@@ -4482,10 +4483,19 @@ export function WorkspaceHome({
 		// The turn settles on the server after this answers; keep
 		// listening so its settled transcript shows without a reload.
 		if (chatId) setWakeWatch({ sessionId: chatId, since: Date.now() });
-		void stopTurn({
-			data: sessionScope(),
-		})
-			.then((next) => applySessionView(epoch, next))
+		// A turn that runs on this computer alone is stopped here (no server holds
+		// it); any other chat is stopped the server's way, as before.
+		const handledHere = chatId
+			? stopLocalOnlyTurn(chatId)
+			: Promise.resolve(false);
+		void handledHere
+			.then((handled) =>
+				handled
+					? refetchOpenSession.current()
+					: stopTurn({ data: sessionScope() }).then((next) =>
+							applySessionView(epoch, next),
+						),
+			)
 			.catch((cause) => {
 				// The stop never reached the server: show the chat as it is.
 				if (stopRequestedFor.current === chatId)

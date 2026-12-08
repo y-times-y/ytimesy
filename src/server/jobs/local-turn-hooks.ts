@@ -55,5 +55,18 @@ export type LocalTurnHooks = {
 		 * id is made with a key that never leaves it. Absent: sends carry text.
 		 */
 		readonly contentFree?: { readonly folderId: (path: string) => string };
+		/**
+		 * Local-only chats (docs/design/local-only-chats.md): present, a send for a
+		 * chat the server holds nothing of runs as a standalone turn. `facts` is
+		 * what that turn knows about its chat (the store's, plus a new chat's
+		 * placement the send names); it also remembers the placement for the chat's
+		 * row, which the turn's first write creates.
+		 */
+		readonly localOnly?: {
+			readonly facts: (
+				chatId: string,
+				placement?: { readonly projectId: string; readonly folder: string },
+			) => import("./local-only-ports").LocalOnlyChatFacts;
+		};
 	};
 };

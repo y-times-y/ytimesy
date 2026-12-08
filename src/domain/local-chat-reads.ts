@@ -29,6 +29,8 @@ export type LocalChatListEntry = {
 	readonly projectId?: string | undefined;
 	/** The model an imported session last used, as its source names it; absent when it does not say. */
 	readonly model?: string;
+	/** A turn ran this chat on this computer alone: sends for it never go the server's way (local-only chats). */
+	readonly localOnly?: boolean;
 	readonly state: string;
 	readonly updatedAt: number;
 	readonly itemsRev: number;

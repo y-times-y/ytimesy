@@ -335,6 +335,13 @@ export interface LocalChatsReadBridge {
 	queued(input: {
 		readonly chatId: string;
 	}): Promise<readonly import("./session-item").UserMessageItem[]>;
+	/**
+	 * Stop for a chat whose turn runs on this computer alone (local-only chats):
+	 * no server holds that turn, so the server's Stop cannot reach it. True when
+	 * such a turn was running and has been told to stop; false for any other
+	 * chat (the page then stops it the server's way). Absent in an older app.
+	 */
+	stop?(input: { readonly chatId: string }): Promise<boolean>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

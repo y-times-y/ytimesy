@@ -45,6 +45,27 @@ export function decideRollout(input: RolloutInput): Rollout {
 	return { openStore, active, newChats: active && wanted };
 }
 
+/**
+ * Local-only chats (docs/design/local-only-chats.md): a send from this app's
+ * window for a chat the server holds nothing of runs on this computer alone.
+ * Off by default. On for a development list that names the account
+ * (YTIMESY_LOCAL_ONLY, same format as the local-first list), or when the
+ * server says so for the signed-in account; and only while the store is open,
+ * because the store is such a chat's only record.
+ */
+export function decideLocalOnly(input: {
+	/** YTIMESY_LOCAL_ONLY of this process (development). */
+	readonly env: string | undefined;
+	readonly account: string | null;
+	/** What the server last said; null: not asked yet, unreachable, or an older server. */
+	readonly server: boolean | null;
+	/** The store is open and may be read (`decideRollout(...).active`). */
+	readonly active: boolean;
+}): boolean {
+	if (!input.account || !input.active) return false;
+	return localFirstEnabled(input.env, input.account) || input.server === true;
+}
+
 /** The account's store has been set up here before (its key file exists). */
 export function storeOnDisk(directory: string) {
 	try {
@@ -63,6 +84,19 @@ export async function askServerRollout(input: {
 	readonly identity: string;
 	readonly fetch?: typeof fetch;
 }): Promise<boolean | null> {
+	return (await askServerFlags(input))?.localFirst ?? null;
+}
+
+/**
+ * The same ask, with the second flag: whether the server also has this user on
+ * the local-only rollout. An answer without the field (an older server) is
+ * "off", never an error. Null on any failure.
+ */
+export async function askServerFlags(input: {
+	readonly edgeUrl: string;
+	readonly identity: string;
+	readonly fetch?: typeof fetch;
+}): Promise<{ localFirst: boolean; localOnly: boolean } | null> {
 	try {
 		const response = await (input.fetch ?? fetch)(
 			new URL(TURN_BOX_PATHS.deviceLocalFirst, input.edgeUrl).href,
@@ -82,8 +116,14 @@ export async function askServerRollout(input: {
 		}
 		const body = (await response.json().catch(() => null)) as {
 			localFirst?: unknown;
+			localOnly?: unknown;
 		} | null;
-		return typeof body?.localFirst === "boolean" ? body.localFirst : null;
+		if (typeof body?.localFirst !== "boolean") return null;
+		return {
+			localFirst: body.localFirst,
+			// Local-only is an addition to local-first: never on without it.
+			localOnly: body.localFirst && body.localOnly === true,
+		};
 	} catch {
 		return null;
 	}

@@ -461,7 +461,9 @@ export function createLocalSessionSource(options: {
 		/** The store holds the chat under a folder and the server has no record of it (no project). */
 		async isLocalOnly(chatId: string) {
 			const held = (await chats()).get(chatId);
-			return Boolean(held?.folder && !held.projectId);
+			// A chat a local-only turn ran has nothing on the server to send through, even when the page
+			// once saw an empty row of it listed under a project.
+			return Boolean(held?.localOnly || (held?.folder && !held.projectId));
 		},
 		/**
 		 * Archives a chat only this computer holds, or brings it back (the app
@@ -472,6 +474,15 @@ export function createLocalSessionSource(options: {
 			const done = await bridge.hide({ chatId, hidden }).catch(() => false);
 			listed = null;
 			return done;
+		},
+		/**
+		 * Stops a turn that runs on this computer alone (local-only chats): the
+		 * server holds no such turn. True when one was running and was told to
+		 * stop; false for any other chat or in an older app.
+		 */
+		async stopLocalTurn(chatId: string) {
+			if (!bridge.stop) return false;
+			return bridge.stop({ chatId }).catch(() => false);
 		},
 		/** The page saw the server list this chat under a project: kept, so the list works without the server. */
 		async noteProject(chatId: string, projectId: string) {
