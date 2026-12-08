@@ -29,6 +29,7 @@ import {
 import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
+import { localY2Source } from "./local-y2-source.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
 import { storeThreadSource } from "./y-squared-source.ts";
@@ -195,10 +196,23 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		} catch {
 			// A store that cannot answer: what the send named is all there is.
 		}
+		// The computer Y² of a project of this computer: its tools read the project's threads here.
+		let y2: ReturnType<typeof localY2Source> = null;
+		let y2Folder: string | null = null;
+		try {
+			const project = store.localY2Project(chatId);
+			if (project) {
+				y2 = localY2Source(store, project.id);
+				y2Folder = project.folder;
+			}
+		} catch {
+			// A store that cannot answer: the chat is an ordinary one.
+		}
 		return {
-			folder: held?.folder ?? meta?.meta?.folder ?? null,
+			folder: held?.folder ?? meta?.meta?.folder ?? y2Folder ?? null,
 			projectId: held?.projectId ?? meta?.meta?.placedProject ?? null,
 			title: meta?.title ?? null,
+			...(y2 ? { y2 } : {}),
 		};
 	};
 

@@ -1,5 +1,10 @@
 import type { BoxPortOp } from "#/domain/turn-box-protocol";
 import { abortLiveTurn } from "../services/live-turn-abort";
+import {
+	type LocalYSquaredSource,
+	localProjectYMode,
+	localYSquaredPort,
+} from "./local-y-squared";
 import type { StandalonePorts } from "./turn-box-client";
 import { TurnPortUnavailable } from "./turn-ports";
 
@@ -31,6 +36,11 @@ export type LocalOnlyChatFacts = {
 	readonly projectId: string | null;
 	/** The chat's title, if it has one. */
 	readonly title: string | null;
+	/**
+	 * Set when the chat is the computer Y² of a project of this computer: what
+	 * its tools read (the project's threads in the store).
+	 */
+	readonly y2?: LocalYSquaredSource | null;
 };
 
 /** Ops answered with nothing: what the edge answers for a chat with none of the thing. */
@@ -92,19 +102,33 @@ export function localOnlyPorts(input: {
 	/** The chat's facts, read when asked (the folder can be learned after the turn starts). */
 	readonly facts: () => LocalOnlyChatFacts;
 }): StandalonePorts {
-	return async (op, _args) => {
+	return async (op, args) => {
+		if (op === "projectYMode") {
+			// The computer Y² of a project of this computer knows it is one; any other chat reads no mode.
+			const y2 = input.facts().y2;
+			return y2 ? localProjectYMode(y2) : null;
+		}
+		if (op === "ySquared") {
+			const y2 = input.facts().y2;
+			if (!y2) throw new TurnPortUnavailable(op);
+			const call = args as {
+				dep: Parameters<ReturnType<typeof localYSquaredPort>>[0];
+				args: readonly unknown[];
+			};
+			return localYSquaredPort(y2, input.userId)(call.dep, call.args);
+		}
 		if (op === "sessionMetadata") {
 			const facts = input.facts();
 			// The shape the turn reads from a server chat row; a local-only chat is a root chat on a computer.
 			return {
 				id: input.chatId,
 				userId: input.userId,
-				projectId: facts.projectId,
+				projectId: facts.y2?.projectId ?? facts.projectId,
 				workspaceId: null,
 				harness: "api",
 				providerRef: null,
 				parentSessionId: null,
-				title: facts.title ?? "ytimesy local chat",
+				title: facts.y2?.projectName ?? facts.title ?? "ytimesy local chat",
 				briefing: null,
 				items: [],
 				listedModelId: null,

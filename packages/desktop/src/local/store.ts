@@ -266,6 +266,8 @@ export class LocalChatsStore {
 				.map((model) => ({
 					id: model.id,
 					label: String(model.label || model.id).slice(0, 120),
+					// The plan lists a Fast speed for it (the picker's Speed row).
+					...(model.fast === true ? { fast: true } : {}),
 				})),
 		};
 		this.write();

@@ -229,20 +229,25 @@ async function failBeforeStart(session: TurnBoxTurnSession, message: string) {
 }
 
 /** The turn row a device step runs on: its local route as the connection. */
-function localTurn(session: TurnBoxTurnSession, turn: ApiTurn): ApiTurn {
+export function localTurn(session: TurnBoxTurnSession, turn: ApiTurn): ApiTurn {
 	const route = parseLocalRevision(session.turn.connection_revision);
 	if (!route) return turn;
 	// The ChatGPT plan runs as a plan turn (the Codex runtime), with this
-	// computer's login as its model access (device-codex.ts).
+	// computer's login as its model access (device-codex.ts). The plan turn's
+	// revision carries the effort and the speed the composer chose (Fast is
+	// the plan's priority tier).
 	if (route.provider === "codex") {
-		const reasoning = (turn.settings as { reasoning?: unknown } | null)
-			?.reasoning;
+		const settings = turn.settings as {
+			reasoning?: unknown;
+			speed?: unknown;
+		} | null;
+		const reasoning = settings?.reasoning;
 		return {
 			...turn,
 			connection_id: null,
 			connection_revision: subscriptionTurnRevision(
 				typeof reasoning === "string" ? reasoning : undefined,
-				false,
+				settings?.speed === "fast",
 			),
 		};
 	}

@@ -50,6 +50,46 @@ function fakes(
 	return { deps: deps as never, ensureComputer, ensureCloud };
 }
 
+describe("a user whose local work stays on the computer", () => {
+	it("makes no computer Y² row for the desktop's computer or a computer with threads", async () => {
+		const { deps, ensureComputer } = fakes({
+			here: true,
+			threads: [{ deviceId: "d2", folder: "/Users/a/app" }],
+		});
+		const set = await projectYSquaredSet(
+			"u",
+			"p",
+			{ desktop: true, localOnly: true },
+			deps,
+		);
+		expect(ensureComputer).not.toHaveBeenCalled();
+		expect(set.computers).toEqual([]);
+	});
+
+	it("still lists a computer Y² the server already holds, and the cloud one", async () => {
+		const { deps, ensureComputer } = fakes({
+			here: true,
+			computers: [{ id: "y2-old", deviceId: LAPTOP }],
+			cloudThread: true,
+		});
+		const set = await projectYSquaredSet(
+			"u",
+			"p",
+			{ desktop: true, localOnly: true },
+			deps,
+		);
+		expect(ensureComputer).not.toHaveBeenCalled();
+		expect(set.ids).toEqual(["y2-old", "cloud"]);
+	});
+
+	it("is unchanged for a user without the mode: the computer's Y² is made", async () => {
+		const { deps, ensureComputer } = fakes({ here: true });
+		const set = await projectYSquaredSet("u", "p", { desktop: true }, deps);
+		expect(ensureComputer).toHaveBeenCalledTimes(1);
+		expect(set.computers).toHaveLength(1);
+	});
+});
+
 describe("which Y²s a project lists", () => {
 	it("the web with no thread on a computer: only the cloud Y², as before", async () => {
 		const { deps, ensureComputer } = fakes();

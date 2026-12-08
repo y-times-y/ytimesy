@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { isProjectYSquared } from "#/domain/project-y-mode";
+import type { LocalYSquaredSource } from "./local-y-squared";
+import { localOnlyPorts } from "./local-only-ports";
+import { TurnPortUnavailable } from "./turn-ports";
+
+const y2: LocalYSquaredSource = {
+	projectId: "local-0123456789abcdef",
+	projectName: "shop-app",
+	y2ChatId: "11111111-1111-4111-8111-111111111111",
+	threads: () => [
+		{
+			id: "t1",
+			title: "Fix the cart",
+			state: "idle",
+			createdAt: 1,
+			updatedAt: 2,
+			lastReply: "done",
+		},
+	],
+	thread: (id) =>
+		id === "t1"
+			? {
+					id: "t1",
+					title: "Fix the cart",
+					state: "idle",
+					createdAt: 1,
+					updatedAt: 2,
+					lastReply: "done",
+				}
+			: null,
+};
+
+const ports = (over: { y2?: LocalYSquaredSource | null; chatId?: string }) =>
+	localOnlyPorts({
+		userId: "user-1",
+		chatId: over.chatId ?? y2.y2ChatId,
+		facts: () => ({
+			folder: "/work/shop-app",
+			projectId: "local-0123456789abcdef",
+			title: "shop-app",
+			y2: over.y2 === undefined ? y2 : over.y2,
+		}),
+	});
+
+describe("the ports of a local-only turn, for a Y2 and for any other chat", () => {
+	it("tells the Y2's own turn it is its project's computer Y2", async () => {
+		const mode = await ports({})("projectYMode", {
+			projectId: "local-0123456789abcdef",
+		});
+		expect(isProjectYSquared(mode as never, y2.y2ChatId)).toBe(true);
+	});
+
+	it("tells any other chat nothing about a Y2 mode", async () => {
+		expect(
+			await ports({ y2: null, chatId: "t1" })("projectYMode", {
+				projectId: "local-0123456789abcdef",
+			}),
+		).toBeNull();
+	});
+
+	it("answers the Y2's reads from the store, and refuses another chat the port", async () => {
+		const rows = (await ports({})("ySquared", {
+			dep: "list",
+			args: ["user-1", "local-0123456789abcdef"],
+		})) as { id: string }[];
+		expect(rows.map((row) => row.id)).toEqual(["t1"]);
+		await expect(
+			ports({ y2: null, chatId: "t1" })("ySquared", {
+				dep: "list",
+				args: ["user-1", "local-0123456789abcdef"],
+			}),
+		).rejects.toBeInstanceOf(TurnPortUnavailable);
+	});
+
+	it("gives the Y2's own row its project and name", async () => {
+		const row = (await ports({})("sessionMetadata", {})) as {
+			id: string;
+			projectId: string | null;
+			title: string;
+		};
+		expect(row).toMatchObject({
+			id: y2.y2ChatId,
+			projectId: "local-0123456789abcdef",
+			title: "shop-app",
+		});
+	});
+});

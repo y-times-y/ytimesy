@@ -491,9 +491,10 @@ export function HarnessPicker({
 						<ModelPickerSettings
 							model={model}
 							speed={speed}
-							// The computer's runner takes no speed or context choice: the
+							// The computer's runner takes the plan's Fast speed (a model that
+							// has none lists none, so no row shows) but no context choice: the
 							// window is shown (when the catalog knows it), nothing is set.
-							onSpeedChange={localOnly ? undefined : onSpeedChange}
+							onSpeedChange={onSpeedChange}
 							alternateContext={alternateContext}
 							onAlternateContextChange={
 								localOnly ? undefined : onAlternateContextChange
