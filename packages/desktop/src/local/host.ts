@@ -309,6 +309,15 @@ export async function startLocalChats(input: {
 				serverLocalOnly?.account === account ? serverLocalOnly.value : null,
 			active: Boolean(account && storeKey?.account === account),
 		});
+	/** The mode is configured for this account (a development list, or the server said on), whether or not the store is open yet. */
+	const localOnlyWanted = (account: string | null) =>
+		decideLocalOnly({
+			env: env.YTIMESY_LOCAL_ONLY,
+			account,
+			server:
+				serverLocalOnly?.account === account ? serverLocalOnly.value : null,
+			active: true,
+		});
 	const rolloutFor = (account: string | null) =>
 		decideRollout({
 			env: env.YTIMESY_LOCAL_FIRST,
@@ -560,11 +569,13 @@ export async function startLocalChats(input: {
 	const capabilities = () => {
 		const device = store.device();
 		const account = device ? accountIdFromIdentity(device.identity) : null;
-		// Local-only: nothing about this computer's folders (names, paths, repositories) reaches the server.
+		// Local-only: nothing about this computer's folders (names, paths, repositories)
+		// reaches the server, from the first heartbeat on (the mode is wanted before the
+		// store's key is open, so this does not wait for the store).
 		return capabilitiesFromState({
 			...state(),
 			repos,
-			...(localOnlyFor(account) ? { omitFolders: true } : {}),
+			...(localOnlyWanted(account) ? { omitFolders: true } : {}),
 		});
 	};
 	const refreshRepos = async () => {

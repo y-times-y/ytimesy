@@ -51,6 +51,15 @@ const profile = join(work, "profile");
 const shots = join(work, "shots");
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"], textarea[placeholder^="Message"], textarea')`;
 const results: Record<string, unknown> = { mode: values.mode };
+// The whole proof is bounded: past four minutes it reports what it has and ends.
+const overall = setTimeout(() => {
+	console.error("[proof] overall timeout (4 minutes)");
+	results.timedOut = true;
+	console.log(JSON.stringify(results, null, 1));
+	for (const app of launched) app.kill();
+	process.exit(2);
+}, 240_000);
+overall.unref?.();
 
 const gitEnv = {
 	...process.env,
@@ -168,6 +177,7 @@ async function chooseLocal(c: Cdp) {
 	await press(c, { key: "Escape", code: "Escape", vk: 27 });
 }
 async function sendText(c: Cdp, message: string) {
+	console.error(`[proof] send: ${message.slice(0, 40)}`);
 	const shown = `document.body.innerText.includes(${JSON.stringify(message)})`;
 	for (let attempt = 0; attempt < 6; attempt++) {
 		await waitFor(c, COMPOSER, 15_000);
@@ -185,11 +195,20 @@ async function sendText(c: Cdp, message: string) {
 	}
 	return false;
 }
+/** A hidden window can leave a screenshot waiting forever: it is best effort, 8 seconds at most. */
 async function shot(c: Cdp, name: string) {
-	const { data } = await c.send<{ data: string }>("Page.captureScreenshot", {
-		format: "png",
-	});
-	writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+	console.error(`[proof] shot: ${name}`);
+	try {
+		const { data } = await Promise.race([
+			c.send<{ data: string }>("Page.captureScreenshot", { format: "png" }),
+			delay(8000).then(() => {
+				throw new Error("screenshot timed out");
+			}),
+		]);
+		writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+	} catch (error) {
+		console.error(`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`);
+	}
 }
 async function attach() {
 	const target = await pageTarget(port, 90_000, (u) =>
@@ -412,6 +431,10 @@ try {
 		);
 	});
 	results.pageServerCalls = pageCalls;
+	results.modelRequests = model.requests.map((r) => r.lastUser.slice(0, 40));
+	results.listedChats = await c
+		.eval(`window.ytimesyDesktop.chats.list().then(l => (l.chats || []).map(x => x.id.slice(0, 8) + ':' + x.state))`)
+		.catch(() => null);
 	// Nothing about the folder reached "the server" in any heartbeat.
 	results.heartbeats = registerBodies.length;
 	results.folderInHeartbeat = registerBodies.some(
