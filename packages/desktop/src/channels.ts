@@ -135,6 +135,8 @@ export const CHANNELS = {
 	computerClearAudit: "ytimesy:computer-clear-audit",
 	computerStop: "ytimesy:computer-stop",
 	computerHandBack: "ytimesy:computer-hand-back",
+	/** Who holds the computer in a chat now, for a page that opened after the last push. */
+	computerBanner: "ytimesy:computer-banner",
 	/** Pushed to app pages: who holds the computer in a chat, and that the status changed. */
 	computerEvent: "ytimesy:computer-event",
 	// The Terminal tab of a chat on this computer: a real shell in its worktree. App pages only.

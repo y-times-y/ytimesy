@@ -25,6 +25,7 @@ const CALLS = [
 	"computerClearAudit",
 	"computerStop",
 	"computerHandBack",
+	"computerBanner",
 	"computerEvent",
 ] as const;
 
@@ -43,8 +44,8 @@ it("is exposed once each, inside the preload's exact-origin check, and only on a
 
 it("answers each call only for the app's own page", () => {
 	const handlers = ipc.match(/ipcMain\.(handle|on)\(/g)?.length ?? 0;
-	expect(handlers).toBe(8);
-	expect(ipc.match(/fromApp\(event\)/g)?.length).toBe(8);
+	expect(handlers).toBe(9);
+	expect(ipc.match(/fromApp\(event\)/g)?.length).toBe(9);
 	for (const call of CALLS.filter((c) => c !== "computerEvent"))
 		expect(ipc.match(new RegExp(`CHANNELS\\.${call}\\b`, "g"))?.length).toBe(1);
 });

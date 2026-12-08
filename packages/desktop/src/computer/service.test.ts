@@ -349,6 +349,20 @@ describe("computer service", () => {
 		expect(again.ok).toBe(true);
 	});
 
+	it("a page that opens mid-turn can ask who holds the computer, so its banner is not missed", () => {
+		const { service } = setup();
+		expect(service.banner("other")).toEqual({
+			agentActive: false,
+			userControl: false,
+			app: null,
+		});
+		expect(service.banner("c1").agentActive).toBe(true);
+		service.stop("c1");
+		expect(service.banner("c1").userControl).toBe(true);
+		service.endTurn("c1", "t1");
+		expect(service.banner("c1").agentActive).toBe(false);
+	});
+
 	it("the audit list holds the app, the tool and the time, and nothing that was typed or seen", async () => {
 		const { service, audit } = setup({ answers: ["chat"] });
 		await service.call("c1", "t1", {

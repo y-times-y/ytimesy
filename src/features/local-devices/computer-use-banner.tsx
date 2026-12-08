@@ -20,10 +20,25 @@ export default function ComputerUseBanner({ chatId }: { chatId: string }) {
 	useEffect(() => {
 		if (!bridge) return;
 		setBanner(null);
-		return bridge.onEvent((event) => {
-			if (event.kind === "banner" && event.chatId === chatId)
+		let live = true;
+		const stop = bridge.onEvent((event) => {
+			if (event.kind === "banner" && event.chatId === chatId) {
+				live = false;
 				setBanner(event.banner);
+			}
 		});
+		// A turn that started before this page opened pushed its state already:
+		// ask for it, unless a newer push came first.
+		void bridge
+			.banner?.(chatId)
+			.then((current) => {
+				if (live) setBanner(current);
+			})
+			.catch(() => undefined);
+		return () => {
+			live = false;
+			stop();
+		};
 	}, [bridge, chatId]);
 	const view = computerBannerView(banner);
 	if (!bridge || !view) return null;

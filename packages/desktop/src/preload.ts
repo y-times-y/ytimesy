@@ -256,6 +256,7 @@ if (
 		stop: (chatId) => ipcRenderer.send(CHANNELS.computerStop, { chatId }),
 		handBack: (chatId) =>
 			ipcRenderer.send(CHANNELS.computerHandBack, { chatId }),
+		banner: (chatId) => ipcRenderer.invoke(CHANNELS.computerBanner, { chatId }),
 		onEvent: (listener) => {
 			const forward = (_event: unknown, value: unknown) => {
 				if (value && typeof value === "object") listener(value as never);

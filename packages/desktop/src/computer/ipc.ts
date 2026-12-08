@@ -56,6 +56,10 @@ export function registerComputerIpc(input: {
 			// Not the app's page: nothing happens.
 		}
 	});
+	ipcMain.handle(CHANNELS.computerBanner, (event, value: unknown) => {
+		fromApp(event);
+		return controller.banner(chatIdOf(value));
+	});
 	ipcMain.on(CHANNELS.computerStop, (event, value: unknown) => {
 		try {
 			fromApp(event);
