@@ -30,11 +30,17 @@ export type ComputerToMain =
 	  };
 
 /** Main to worker. */
-export type ComputerToWorker = {
-	readonly type: "computer-answer";
-	readonly id: number;
-	readonly answer: ComputerAnswer;
-};
+export type ComputerToWorker =
+	| {
+			readonly type: "computer-answer";
+			readonly id: number;
+			readonly answer: ComputerAnswer;
+	  }
+	| {
+			/** The person's switch in Settings (said at start and on every change). */
+			readonly type: "computer-enabled";
+			readonly enabled: boolean;
+	  };
 
 /** The worker's half: a LocalComputerLink whose calls travel as messages. */
 export function workerComputerLink(channel: {
@@ -48,7 +54,13 @@ export function workerComputerLink(channel: {
 		number,
 		{ resolve(value: unknown): void; reject(error: Error): void }
 	>();
+	// Off until the app says otherwise: a turn never gets tools the person has not turned on.
+	let enabled = false;
 	channel.onAnswer((message) => {
+		if (message.type === "computer-enabled") {
+			enabled = message.enabled === true;
+			return;
+		}
 		const waiting = pending.get(message.id);
 		if (!waiting) return;
 		pending.delete(message.id);
@@ -56,6 +68,7 @@ export function workerComputerLink(channel: {
 		else waiting.reject(new Error(message.answer.error));
 	});
 	return {
+		enabled: () => enabled,
 		turn(chatId, turnId, origin) {
 			channel.post({
 				type: "computer-turn",

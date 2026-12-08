@@ -61,6 +61,8 @@ export type LocalComputerTurn = LocalComputerPort & {
 
 export type LocalComputerLink = {
 	turn(chatId: string, turnId: string, origin: TurnOrigin): LocalComputerTurn;
+	/** The person's switch as the app last said it: off offers a turn no computer tools at all. Absent: on. */
+	enabled?(): boolean;
 };
 
 /** Limits (the main process enforces them; the tools state them). */

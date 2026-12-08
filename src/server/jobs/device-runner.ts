@@ -387,7 +387,9 @@ async function runDeviceTurnOnSession(
 	// Opt-in computer use: never in a Y² (it has no tools that act). The chat's
 	// role decides: the ports carry Y² tool deps for every turn the server registered.
 	const computerTurn =
-		options.computer && !(await turnIsYSquared(session))
+		options.computer &&
+		(options.computer.enabled?.() ?? true) &&
+		!(await turnIsYSquared(session))
 			? options.computer.turn(session.turn.session_id, session.turn.id, origin)
 			: undefined;
 	const machines =

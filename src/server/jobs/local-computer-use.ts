@@ -31,6 +31,8 @@ export function startComputerTurnForClaude(input: {
 	readonly signal?: AbortSignal;
 }): ComputerTurnForClaude | undefined {
 	if (!input.link || input.ySquared) return undefined;
+	// The person's switch is off: the turn is offered no computer tools.
+	if (input.link.enabled && !input.link.enabled()) return undefined;
 	const turn = input.link.turn(input.chatId, input.turnId, input.origin);
 	return {
 		tools: localComputerTools({

@@ -285,6 +285,26 @@ describe("computer service", () => {
 		expect(asked[1]?.origin).toBe("remote");
 	});
 
+	it("a turn started elsewhere that is denied gets a refusal, and nothing it was told carries to the next turn", async () => {
+		const { service, asked, calls } = setup({ answers: ["deny", "once"] });
+		service.beginTurn("c1", "r1", "remote");
+		const refused = await service.call("c1", "r1", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		expect(refused.ok).toBe(false);
+		expect(helperCalls(calls)).toHaveLength(0);
+		expect(asked[0]?.origin).toBe("remote");
+		service.endTurn("c1", "r1");
+		// The next remote turn is asked afresh, not refused or allowed by the last.
+		service.beginTurn("c1", "r2", "remote");
+		await service.call("c1", "r2", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		expect(asked).toHaveLength(2);
+	});
+
 	it("never returns the value of a password field to the model", async () => {
 		const { service } = setup({ answers: ["once"] });
 		const answer = await service.call("c1", "t1", {

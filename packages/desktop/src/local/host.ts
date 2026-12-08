@@ -239,6 +239,8 @@ export async function startLocalChats(input: {
 		message: ComputerToMain,
 		reply: (message: ComputerToWorker) => void,
 	) => void;
+	/** The person's computer use switch now: the runner offers no computer tools while it is off. */
+	readonly computerEnabled?: () => boolean;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
 	const env = input.env ?? process.env;
@@ -650,6 +652,10 @@ export async function startLocalChats(input: {
 			workerData: data,
 		});
 		worker = started;
+		started.postMessage({
+			type: "computer-enabled",
+			enabled: input.computerEnabled?.() === true,
+		} satisfies ComputerToWorker);
 		void refreshRepos();
 		started.on(
 			"message",
@@ -1614,6 +1620,12 @@ export async function startLocalChats(input: {
 		},
 		state,
 		checkLocalStore,
+		/** The switch changed: the runner's next turn is offered (or not) the computer tools. */
+		computerEnabled: (enabled: boolean) =>
+			worker?.postMessage({
+				type: "computer-enabled",
+				enabled,
+			} satisfies ComputerToWorker),
 		/** Whether this computer's person picked the folder (the Terminal tab's shell starts under it). */
 		allowsFolder: (folder: string) => store.allows(folder),
 	};

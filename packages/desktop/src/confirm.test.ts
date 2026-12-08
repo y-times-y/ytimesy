@@ -205,7 +205,9 @@ it("a Stop closes the computer question as a No, for the dialog and for a develo
 	});
 	controller.abort();
 	expect(await pending).toBe("deny");
-	expect(show.mock.calls[0]?.[0]).toMatchObject({ signal: controller.signal });
+	expect(
+		(show.mock.calls as unknown as [{ signal?: AbortSignal }][])[0]?.[0],
+	).toMatchObject({ signal: controller.signal });
 	// A development answer that is slow to come is cut off the same way.
 	const slow = new AbortController();
 	const waiting = confirmComputerUse({

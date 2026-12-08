@@ -1537,7 +1537,10 @@ void app.whenReady().then(async () => {
 		sourceDir: path.join(__dirname, ".."),
 		userData: USER_DATA,
 		getEnabled: () => preferences.computerUse,
-		setEnabled: (computerUse) => setPreferences({ computerUse }),
+		setEnabled: (enabled) => {
+			setPreferences({ computerUse: enabled });
+			local?.computerEnabled(enabled);
+		},
 		confirm: (request, signal) =>
 			confirmComputerUse({
 				autoAccept: false,
@@ -1572,6 +1575,7 @@ void app.whenReady().then(async () => {
 			handleWorkerBrowserMessage(builtInBrowser.service, message, reply),
 		computer: (message, reply) =>
 			handleWorkerComputerMessage(computerUse.service, message, reply),
+		computerEnabled: () => computerUse.status().enabled,
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,
