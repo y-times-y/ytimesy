@@ -35,6 +35,8 @@ export type HostScalingDeps = {
 		at: Date;
 		platformRunning: number;
 	} | null>;
+	/** Whether the latest fresh fleet observation says Freestyle's disk is full (storage-guard); false when unknown. */
+	readonly storageFull?: () => Promise<boolean>;
 	readonly aws: {
 		describeGroup(): Promise<{
 			desired: number;
@@ -185,6 +187,9 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 							.newChats(config.burstWindowMinutes * 60_000)
 							.catch(() => null)
 					: null;
+			const storageFull = deps.storageFull
+				? await deps.storageFull().catch(() => false)
+				: false;
 			const base = {
 				now: t,
 				config,
@@ -195,6 +200,7 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				lastScaleDownAt: state.lastScaleDownAt,
 				ownerActive,
 				newChatsInWindow,
+				storageFull,
 			};
 			const lowSince = nextLowSince({ ...base, lowSince: state.lowSince });
 			if (lowSince !== state.lowSince) await deps.state.setLowSince(lowSince);
@@ -224,6 +230,14 @@ export function createWorkspaceHostScaler(deps: HostScalingDeps) {
 				return decision.action === "skip" ? "skipped" : "held";
 			}
 			if (decision.action === "wake") {
+				if (decision.reason === "freestyle-storage-full" && deps.burst) {
+					// Placement refuses EC2 over budget, so a host woken now would take no chat.
+					const spend = await deps.burst(0).catch(() => null);
+					if (!spend || !(spend.spentTodayUsd < spend.dailyBudgetUsd)) {
+						log("hold", "ec2-over-budget", detail, true);
+						return "held";
+					}
+				}
 				const serving = deps.fleet
 					? await deps.fleet().catch(() => null)
 					: null;
