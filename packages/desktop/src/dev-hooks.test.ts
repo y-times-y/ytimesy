@@ -264,6 +264,26 @@ describe("the computer use proof hooks", () => {
 		expect(devComputerAnswers({ packaged: true, env })).toBeUndefined();
 	});
 
+	it("answers after a delay when asked to, so a call stays in flight while the banner is shown", async () => {
+		const answer = devComputerAnswers({
+			packaged: false,
+			env: {
+				YTIMESY_DEV_COMPUTER_ANSWERS: "once",
+				YTIMESY_DEV_COMPUTER_DELAY_MS: "40",
+			},
+		});
+		const started = Date.now();
+		const pending = answer?.();
+		expect(pending).toBeInstanceOf(Promise);
+		expect(await pending).toBe("once");
+		expect(Date.now() - started).toBeGreaterThanOrEqual(35);
+		const quick = devComputerAnswers({
+			packaged: false,
+			env: { YTIMESY_DEV_COMPUTER_ANSWERS: "once" },
+		});
+		expect(quick?.()).toBe("once");
+	});
+
 	it("writes the address instead of opening it, only in an unpackaged run", () => {
 		const log = path.join(dir(), "opened.txt");
 		const env = { YTIMESY_DEV_OPEN_LOG: log };

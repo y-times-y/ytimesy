@@ -193,7 +193,12 @@ export async function confirmComputerUse(
 			tier: "normal" | "sensitive";
 			remote: boolean;
 			action: string;
-		}) => "once" | "chat" | "deny" | undefined;
+		}) =>
+			| "once"
+			| "chat"
+			| "deny"
+			| Promise<"once" | "chat" | "deny">
+			| undefined;
 	},
 ): Promise<"once" | "chat" | "deny"> {
 	const dev = input.devAnswer?.(input.request);

@@ -139,7 +139,11 @@ export type DevComputerQuestion = {
 export function devComputerAnswers(input: {
 	packaged: boolean;
 	env: Env;
-}): ((question?: DevComputerQuestion) => "once" | "chat" | "deny") | undefined {
+}):
+	| ((
+			question?: DevComputerQuestion,
+	  ) => "once" | "chat" | "deny" | Promise<"once" | "chat" | "deny">)
+	| undefined {
 	if (input.packaged) return undefined;
 	const list = input.env.YTIMESY_DEV_COMPUTER_ANSWERS;
 	if (!list) return undefined;
@@ -150,11 +154,19 @@ export function devComputerAnswers(input: {
 			["once", "chat", "deny"].includes(entry),
 		);
 	const log = input.env.YTIMESY_DEV_COMPUTER_LOG;
+	// YTIMESY_DEV_COMPUTER_DELAY_MS: the answer comes this much later, as when a person takes
+	// their time (the call stays in flight and the chat's banner shows meanwhile).
+	const delay = Math.max(
+		0,
+		Number(input.env.YTIMESY_DEV_COMPUTER_DELAY_MS) || 0,
+	);
 	return (question) => {
 		const answer = queue.shift() ?? "deny";
 		if (log && question)
 			fs.appendFileSync(log, `${JSON.stringify({ ...question, answer })}\n`);
-		return answer;
+		return delay
+			? new Promise((resolve) => setTimeout(() => resolve(answer), delay))
+			: answer;
 	};
 }
 
