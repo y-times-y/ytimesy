@@ -30,6 +30,8 @@ const { values } = parseArgs({
 	options: {
 		out: { type: "string" },
 		port: { type: "string", default: "19510" },
+		// "stop": a short diagnostic run that ends after step 6.
+		until: { type: "string" },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -378,7 +380,9 @@ try {
 	await shot(page, "4-before-stop");
 	const stopButton = page.locator('button[aria-label="Stop"]').first();
 	results.stopButtonShown = (await stopButton.count()) > 0;
-	if (results.stopButtonShown) await stopButton.click();
+	// The dev stack's "just updated" toast can sit over the button: click it in the page.
+	if (results.stopButtonShown)
+		await stopButton.evaluate((button) => (button as HTMLElement).click());
 	const idle = await until(
 		() =>
 			c
@@ -393,6 +397,12 @@ try {
 	results.stoppedOnComputer = idle.ok;
 	await shot(page, "5-after-stop");
 	results.serverRowsAfterStop = await rowsFor(chatId);
+	// A short diagnostic run: steps 1 to 6 only.
+	if (values.until === "stop") {
+		await app.quit().catch(() => undefined);
+		finish(0);
+		await delay(5000);
+	}
 
 	// ---- 7. the computer off: offline, none of its chats, a send refused ----------------
 	await app.quit();
