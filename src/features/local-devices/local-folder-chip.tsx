@@ -16,6 +16,17 @@ export function folderName(folder: string) {
 	return parts.at(-1) ?? folder;
 }
 
+/** What the chip shows for the chosen folder: the name the computer gave it (an id or a path), else the last part of the path. */
+export function folderLabelFor(
+	folders: readonly { readonly name: string; readonly path: string }[],
+	folder: string | null,
+) {
+	if (!folder) return undefined;
+	return (
+		folders.find((entry) => entry.path === folder)?.name ?? folderName(folder)
+	);
+}
+
 /**
  * Where a new local chat works: one of the folders the computer's owner
  * allowed (the desktop app refuses any other). On this computer the list ends
@@ -90,7 +101,7 @@ export function LocalFolderChip({
 						: []),
 				]}
 				placeholder={canAdd ? "Choose a project" : "No project offered"}
-				valueLabel={folder ? folderName(folder) : undefined}
+				valueLabel={folderLabelFor(folders, folder)}
 				aria-label="Project folder"
 			/>
 			{continueOpen && onSessionReady ? (

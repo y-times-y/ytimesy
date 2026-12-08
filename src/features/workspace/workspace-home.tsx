@@ -4197,6 +4197,9 @@ export function WorkspaceHome({
 					});
 				}
 				void queryClient.invalidateQueries({ queryKey: ["computer-list"] });
+				// The page stays on the chat that now lives on its computer (the list of
+				// the server's chats does not hold it, and must not pull the page elsewhere).
+				openChat(sendChatId as string);
 			}
 			pending.settle("sent");
 			// A local chat runs on this computer: claim it now, not at the next poll.

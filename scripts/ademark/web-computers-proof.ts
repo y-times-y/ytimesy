@@ -222,7 +222,10 @@ async function shot(page: import("playwright-core").Page, name: string) {
 	}
 }
 const bodyText = (page: import("playwright-core").Page) =>
-	page.evaluate(() => document.body.innerText.slice(0, 6000));
+	page
+		.evaluate(() => document.body.innerText.slice(0, 6000))
+		// A navigation in flight: nothing readable yet.
+		.catch(() => "");
 async function until<T>(
 	read: () => Promise<T>,
 	ok: (value: T) => boolean,
@@ -562,46 +565,33 @@ try {
 		const page3 = await other.newPage();
 		await page3.goto(stack.origin, { waitUntil: "domcontentloaded" });
 		await delay(4000);
-		const asked = await page3.evaluate(
-			async ({ device, chat }) => {
-				const post = async (url: string, body: object) => {
-					const response = await fetch(url, {
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify(body),
-					});
-					return {
-						status: response.status,
-						body: (await response.text()).slice(0, 200),
-					};
-				};
-				return {
-					list: await post("/api/local-live/computer", {
-						deviceId: device,
-						op: "list",
-						args: {},
-					}),
-					read: await post("/api/local-live/read", {
-						sessionId: chat,
-						deviceId: device,
-						op: "page",
-						args: {},
-					}),
-					send: await post("/api/local-live/computer", {
-						deviceId: device,
-						op: "send",
-						chatId: chat,
-						messageId: "message-other-1",
-						payload: {
-							v: 1,
-							text: "intruder",
-							modelId: "local:anthropic:claude-x",
-						},
-					}),
-				};
-			},
-			{ device: deviceId, chat: chatId },
-		);
+		const askExpression = `(async () => {
+			const post = async (url, body) => {
+				const response = await fetch(url, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify(body),
+				});
+				return { status: response.status, body: (await response.text()).slice(0, 200) };
+			};
+			const device = ${JSON.stringify(deviceId)};
+			const chat = ${JSON.stringify(chatId)};
+			return {
+				list: await post("/api/local-live/computer", { deviceId: device, op: "list", args: {} }),
+				read: await post("/api/local-live/read", { sessionId: chat, deviceId: device, op: "page", args: {} }),
+				send: await post("/api/local-live/computer", {
+					deviceId: device,
+					op: "send",
+					chatId: chat,
+					messageId: "message-other-1",
+					payload: { v: 1, text: "intruder", modelId: "local:anthropic:claude-x" },
+				}),
+			};
+		})()`;
+		const asked = (await page3.evaluate(askExpression)) as Record<
+			"list" | "read" | "send",
+			{ status: number; body: string }
+		>;
 		results.otherUserAsked = asked;
 		results.otherUserRefused = [asked.list, asked.read, asked.send].every(
 			(a) => a.status >= 400,
@@ -619,6 +609,10 @@ try {
 			(await db.query("select count(*) from agent_session")).rows[0].count,
 		);
 		results.agentSessionRowsBeforeNewChat = draftRowsBefore;
+		// With starts off the composer lists the computer as "Remote off" and does not take it.
+		const offOptions = await page.locator("[role=option]").allInnerTexts().catch(() => []);
+		results.composerWithStartsOffOptions = offOptions;
+		await db.query("update local_device set remote_starts=true");
 		await page.goto(stack.origin, { waitUntil: "domcontentloaded" });
 		await delay(2500);
 		await settle();
@@ -672,6 +666,8 @@ try {
 			.first();
 		await composerNew.click();
 		await composerNew.fill(NEW);
+		// The owner turns starts off between picking the computer and sending.
+		await db.query("update local_device set remote_starts=false");
 		await composerNew.press("Enter");
 		// Remote starts are off by default: the plain line says how to turn them on.
 		const refused = await until(

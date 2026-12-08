@@ -2357,7 +2357,13 @@ export function SessionLauncher({
 					!opening &&
 					session.items.length === 0 &&
 					session.turnStatus !== "running" &&
-					!(session.agentSessionId && placement.data?.place === "device") ? (
+					!(session.agentSessionId && placement.data?.place === "device") &&
+					// A new chat on a computer this browser lists live needs no GitHub app either.
+					!(
+						modelPlaces.local &&
+						localModelChosen &&
+						isLiveComputer(target?.id)
+					) ? (
 						<SetupChecklist
 							{...(target?.here && desktopBridge()?.local?.agentSessions
 								? {
