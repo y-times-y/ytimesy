@@ -30,12 +30,18 @@ import {
 	workerBrowserLink,
 } from "../browser/link.ts";
 import {
+	type ComputerToMain,
+	type ComputerToWorker,
+	workerComputerLink,
+} from "../computer/link.ts";
+import { computerOptions } from "./computer-ops.ts";
+import { folderIsPicked } from "./folder-key.ts";
+import { moveCloudChatToComputer } from "./move-to-computer.ts";
+import {
 	answerChatsRequest,
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
-import { computerOptions } from "./computer-ops.ts";
-import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
@@ -192,6 +198,16 @@ const browser = workerBrowserLink({
 		parentPort?.on("message", (message: unknown) => {
 			if ((message as BrowserToWorker | null)?.type === "browser-answer")
 				listener(message as BrowserToWorker);
+		}),
+});
+
+/** Opt-in computer use lives in the main process too (computer/service.ts); the agent's computer tools reach it by messages. */
+const computer = workerComputerLink({
+	post: (message: ComputerToMain) => parentPort?.postMessage(message),
+	onAnswer: (listener) =>
+		parentPort?.on("message", (message: unknown) => {
+			if ((message as ComputerToWorker | null)?.type === "computer-answer")
+				listener(message as ComputerToWorker);
 		}),
 });
 
@@ -396,8 +412,9 @@ const runner = startDeviceRunner({
 		},
 	},
 	browser,
+	computer,
 	confirmMove,
-	allowed: (folder) => folders.has(path.resolve(folder)),
+	allowed: (folder) => folderIsPicked(folders, folder),
 	// The server holds an opaque id for a folder (local-first phase 3), made here.
 	resolveFolder: (folder) =>
 		local
@@ -605,7 +622,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					answer,
 				} satisfies RunnerWorkerMessage);
 			const folder = path.resolve(request.folder);
-			if (!local || !folders.has(folder))
+			if (!local || !folderIsPicked(folders, folder))
 				return reply({
 					ok: false,
 					message: "This computer did not pick that folder.",

@@ -161,5 +161,12 @@ export function plainServerMessage(message: string): string {
 		)
 	)
 		return "The run stopped before it finished, maybe because the computer went to sleep or ytimesy quit. Check the files, then send your message again.";
+	// The database's own words (a missing table or column, a constraint, a timeout) mean
+	// nothing to a person and name our tables: one plain line instead.
+	if (DATABASE_WORDS.test(message))
+		return "Something went wrong on our side. Try again in a moment.";
 	return message;
 }
+
+const DATABASE_WORDS =
+	/(?:relation|table|column) "?[\w.]+"?(?: of relation "?[\w.]+"?)? does not exist|violates (?:unique|foreign key|not-null|check) constraint|duplicate key value|syntax error at or near|permission denied for (?:table|relation|schema)|canceling statement due to|deadlock detected|could not serialize access/i;

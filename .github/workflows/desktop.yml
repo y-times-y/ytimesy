@@ -109,6 +109,18 @@ jobs:
       - name: Build
         run: pnpm build
         working-directory: packages/desktop
+      # Opt-in computer use (docs/computer-use-review.md): the macOS helper app the
+      # installer carries. Built before the installers; the installer signs it with
+      # the app's identity when signing is on, and an unsigned build keeps its own
+      # ad-hoc signature. No other system builds or ships it.
+      - uses: actions/setup-go@v5
+        if: runner.os == 'macOS'
+        with:
+          go-version: "1.26"
+      - name: Build the computer helper (macOS)
+        if: runner.os == 'macOS'
+        run: sh computer-tools/build.sh
+        working-directory: packages/desktop
       # A real Electron process from the sources, on every OS (packages/desktop/smoke).
       - name: Smoke test (sources)
         shell: bash

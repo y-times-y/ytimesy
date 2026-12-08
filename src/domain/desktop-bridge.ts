@@ -35,6 +35,11 @@ import type {
 	LocalProjectList,
 	LocalViewNote,
 } from "./local-chat-reads";
+import type {
+	ComputerAuditEntry,
+	ComputerBanner,
+	ComputerUseStatus,
+} from "./local-computer";
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
 import type { SessionImportStatus } from "./session-import-view";
@@ -201,6 +206,8 @@ export interface DesktopBridge {
 	readonly local?: LocalChatsBridge;
 	/** The built-in browser panel for local chats (docs/local-execution.md); absent in older apps. */
 	readonly browser?: BrowserPanelBridge;
+	/** Opt-in computer use on a Mac; absent elsewhere and in older apps. */
+	readonly computer?: ComputerUseBridge;
 	/** The Terminal tab of a chat on this computer: a real shell in its worktree; absent in older apps. */
 	readonly terminal?: TerminalPanelBridge;
 	/**
@@ -444,6 +451,37 @@ export interface BrowserPanelBridge {
 	/** Asks for the current state of a chat's page (answered as an event). */
 	refresh(chatId: string): void;
 	onEvent(listener: (event: BrowserPanelEvent) => void): () => void;
+}
+
+/** What the page hears about computer use: who holds the computer in a chat, or that the status changed. */
+export type ComputerUseEvent =
+	| {
+			readonly kind: "banner";
+			readonly chatId: string;
+			readonly banner: ComputerBanner;
+	  }
+	| { readonly kind: "status" };
+
+/**
+ * Opt-in computer use on a Mac (docs/computer-use-review.md): the Settings
+ * section's switch, its permission flow and audit list, and the chat banner's
+ * Stop and Hand back. Absent on other systems and in older apps.
+ */
+export interface ComputerUseBridge {
+	status(): Promise<ComputerUseStatus>;
+	/** Asks the helper what macOS has allowed it, then answers the status. */
+	refresh(): Promise<ComputerUseStatus>;
+	setEnabled(enabled: boolean): Promise<ComputerUseStatus>;
+	/** Opens the System Settings pane for one permission. */
+	openPane(pane: "accessibility" | "screen"): void;
+	/** The local audit list, newest first: app, tool and time, never what was seen or typed. */
+	audit(): Promise<readonly ComputerAuditEntry[]>;
+	clearAudit(): Promise<void>;
+	/** The person takes the computer back from the agent. */
+	stop(chatId: string): void;
+	/** The person hands it back. */
+	handBack(chatId: string): void;
+	onEvent(listener: (event: ComputerUseEvent) => void): () => void;
 }
 
 /** What the Terminal tab is told about a chat's shell; pushed by the app to the page that opened it. */

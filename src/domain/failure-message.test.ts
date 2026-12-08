@@ -92,3 +92,25 @@ describe("plainServerMessage", () => {
 		expect(plainServerMessage("Pick a model.")).toBe("Pick a model.");
 	});
 });
+
+describe("plainServerMessage hides the database's own words", () => {
+	const plain = "Something went wrong on our side. Try again in a moment.";
+	it.each([
+		'relation "chat_creation_rate" does not exist',
+		'column "computer_key" of relation "local_device" does not exist',
+		'duplicate key value violates unique constraint "agent_session_one_cloud_y2"',
+		'null value in column "user_id" of relation "api_turn" violates not-null constraint',
+		'new row for relation "agent_session" violates check constraint "x"',
+		'syntax error at or near "select"',
+		"permission denied for table agent_session",
+		'insert or update on table "api_turn" violates foreign key constraint "f"',
+		"canceling statement due to statement timeout",
+	])("says one plain line for: %s", (message) => {
+		expect(plainServerMessage(message)).toBe(plain);
+	});
+	it("keeps a message that is already plain", () => {
+		expect(
+			plainServerMessage("Too many new chats. Try again in 15 seconds."),
+		).toBe("Too many new chats. Try again in 15 seconds.");
+	});
+});

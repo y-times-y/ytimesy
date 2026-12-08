@@ -5,13 +5,14 @@ import { expect, it, vi } from "vitest";
 import {
 	confirmChatFolder,
 	confirmCliUpdate,
+	confirmComputerUse,
 	confirmHandoff,
 	confirmMove,
 	confirmPair,
 	confirmPush,
 	type MessageBox,
 } from "./confirm.ts";
-import { devAutoConfirm } from "./dev-hooks.ts";
+import { devAutoConfirm, devComputerAnswers } from "./dev-hooks.ts";
 
 const answer = (response: number) =>
 	vi.fn<MessageBox>(async () => ({ response }));
@@ -113,6 +114,77 @@ it("auto-accepts only in an unpackaged app that asks for it", () => {
 	expect(devAutoConfirm({ packaged: true, env })).toBe(false);
 	expect(devAutoConfirm({ packaged: false, env })).toBe(true);
 	expect(devAutoConfirm({ packaged: false, env: {} })).toBe(false);
+});
+
+it("asks before the agent uses an app: Deny is the default, and the three answers map", async () => {
+	const request = {
+		app: "Notes",
+		tier: "normal" as const,
+		remote: false,
+		action: "read",
+	};
+	const show = answer(0);
+	expect(await confirmComputerUse({ show, autoAccept: false, request })).toBe(
+		"deny",
+	);
+	const options = show.mock.calls[0]?.[0];
+	expect(options?.buttons).toEqual([
+		"Deny",
+		"Allow once",
+		"Allow for this chat",
+	]);
+	expect(options?.defaultId).toBe(0);
+	expect(options?.cancelId).toBe(0);
+	expect(
+		await confirmComputerUse({ show: answer(1), autoAccept: false, request }),
+	).toBe("once");
+	expect(
+		await confirmComputerUse({ show: answer(2), autoAccept: false, request }),
+	).toBe("chat");
+});
+
+it("offers a sensitive app only 'Allow once', and says when the chat was started elsewhere", async () => {
+	const show = answer(1);
+	await confirmComputerUse({
+		show,
+		autoAccept: false,
+		request: {
+			app: "Terminal",
+			tier: "sensitive",
+			remote: true,
+			action: "type",
+		},
+	});
+	const options = show.mock.calls[0]?.[0];
+	expect(options?.buttons).toEqual(["Deny", "Allow once"]);
+	expect(options?.detail).toContain("started from another device");
+	expect(options?.detail).toContain("every time");
+});
+
+it("takes a development answer without a dialog, only in an unpackaged app", async () => {
+	const show = answer(0);
+	const dev = devComputerAnswers({
+		packaged: false,
+		env: { YTIMESY_DEV_COMPUTER_ANSWERS: "once, chat,nonsense" },
+	});
+	expect(dev?.()).toBe("once");
+	expect(dev?.()).toBe("chat");
+	expect(dev?.()).toBe("deny");
+	expect(
+		await confirmComputerUse({
+			show,
+			autoAccept: false,
+			devAnswer: () => "chat",
+			request: { app: "Notes", tier: "normal", remote: false, action: "read" },
+		}),
+	).toBe("chat");
+	expect(show).not.toHaveBeenCalled();
+	expect(
+		devComputerAnswers({
+			packaged: true,
+			env: { YTIMESY_DEV_COMPUTER_ANSWERS: "once" },
+		}),
+	).toBeUndefined();
 });
 
 it("puts every bridge call that moves data or code behind the confirmation", () => {

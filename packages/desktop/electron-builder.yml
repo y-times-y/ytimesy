@@ -46,6 +46,15 @@ mac:
     - target: zip
       arch: [universal]
   hardenedRuntime: true
+  # Opt-in computer use (docs/computer-use-review.md): the helper app that looks
+  # at and drives other apps, built by computer-tools/build.sh (a Go and
+  # Objective-C program). macOS only: no other system lists it. It lives in the
+  # app's resources and is signed with the same identity and hardened runtime as
+  # the app (an unsigned build keeps the helper's own ad-hoc signature); the
+  # app starts it only when the person turns computer use on.
+  extraResources:
+    - from: computer-tools/build/ytimesy Computer Tools.app
+      to: computer-tools/ytimesy Computer Tools.app
   # node-pty ships both macOS prebuilds in one package, so the x64 and arm64
   # slices hold the same binaries and lipo cannot merge them: the universal
   # build keeps one copy (the runtime picks the prebuild for its own CPU).

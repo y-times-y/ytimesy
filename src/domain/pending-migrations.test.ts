@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+	devDatabaseSsl,
 	pendingMigrations,
 	pendingMigrationsMessage,
 } from "./pending-migrations";
+
+describe("devDatabaseSsl", () => {
+	it("uses no TLS for a database on this computer and TLS without a pinned certificate for a hosted one", () => {
+		expect(devDatabaseSsl("postgres://u:p@127.0.0.1:55432/x")).toBe(false);
+		expect(devDatabaseSsl("postgres://u:p@localhost:5432/x")).toBe(false);
+		expect(devDatabaseSsl("postgres://u:p@[::1]:5432/x")).toBe(false);
+		expect(
+			devDatabaseSsl("postgres://u:p@aws-0.pooler.supabase.com:6543/x"),
+		).toEqual({ rejectUnauthorized: false });
+	});
+});
 
 describe("pendingMigrations", () => {
 	it("lists the files whose version the database has not recorded, in order", () => {
