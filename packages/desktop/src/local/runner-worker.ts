@@ -29,13 +29,14 @@ import {
 	type BrowserToWorker,
 	workerBrowserLink,
 } from "../browser/link.ts";
+import { computerOptions } from "./computer-ops.ts";
+import { folderIsPicked } from "./folder-key.ts";
+import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
-import { computerOptions } from "./computer-ops.ts";
-import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
 import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
@@ -397,7 +398,7 @@ const runner = startDeviceRunner({
 	},
 	browser,
 	confirmMove,
-	allowed: (folder) => folders.has(path.resolve(folder)),
+	allowed: (folder) => folderIsPicked(folders, folder),
 	// The server holds an opaque id for a folder (local-first phase 3), made here.
 	resolveFolder: (folder) =>
 		local
@@ -605,7 +606,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					answer,
 				} satisfies RunnerWorkerMessage);
 			const folder = path.resolve(request.folder);
-			if (!local || !folders.has(folder))
+			if (!local || !folderIsPicked(folders, folder))
 				return reply({
 					ok: false,
 					message: "This computer did not pick that folder.",
