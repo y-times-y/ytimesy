@@ -553,15 +553,20 @@ folders after its next heartbeat.
 - **Status (built, flag off by default):** local projects in the store, the
   page's one project list, chats listed under the local project of their
   folder, no server call for a `local-` id, the server refusing folder projects
-  for a local-only user. **Not built:** the computer's Y² for a local project
-  (its tools reach the database through the `ySquared` port; a local answer for
-  list, metadata, outcome, canvas, threadExtras and the crew deps, and
-  `projectYMode` for the role chat, are the missing pieces; see
-  docs/local-execution.md), so the server keeps making the computer Y² rows of
-  repository projects for now, and the web's view is phase 3. The doc's claim
-  that the server "stops creating computer Y² rows" waits for the local Y².
-  The page still opens a new chat with an empty server session (`startNewChat`)
-  before the place is chosen: a record phase 2 left.
+  for a local-only user, and the computer Y² of a local project: a chat of the
+  store listed from its project (role y2), a `LocalYSquaredSource` of the
+  project's threads, `projectYMode` and the whole `ySquared` port answered on
+  the computer (`local-y-squared.ts`), and no computer-Y² row made by the server
+  for such a user (`projectYSquaredSet`). A new chat in a local project makes no
+  server session (`startNewChat` skips it for a `local-` id). **Not built:**
+  the Y² starting, messaging, stopping or archiving other threads and
+  scheduling wake-ups (the port refuses them with one line); a local Y² for a
+  repository project (the server's projects have no folder in the store; with
+  the mode on they keep the server's computer Y² they already have, and the
+  server makes no new one); and an empty server "New session" row is still made
+  by `startNewChat` for a repository project's new chat (the place, cloud or
+  this computer, is chosen after the id exists). The web's view of all of this
+  is phase 3.
 
 ### Phase 5. Move to cloud and Move to computer on the new model
 
