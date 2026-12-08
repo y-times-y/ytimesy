@@ -815,7 +815,8 @@ export function WorkspaceHome({
 			listProjectAgentSessions({
 				data: { projectId: selectedProject?.id },
 			}),
-		enabled: Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id),
+		enabled:
+			Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id),
 		// The sidebar reads every project's list (below); switching to a
 		// project does not read its list again within that window.
 		staleTime: 30_000,
@@ -3036,7 +3037,8 @@ export function WorkspaceHome({
 	// The open project's environment; WorkspaceStatus polls it while it is set up.
 	const projectSetup = useQuery({
 		...workspaceStatusQuery(selectedProject?.id ?? ""),
-		enabled: Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id),
+		enabled:
+			Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id),
 		// Catch-all: a setup change nobody signalled shows within a minute.
 		refetchInterval: diagnosticSwitchOn("nolive") ? false : sidebarRevalidateMs,
 		refetchOnWindowFocus: refetchOnFocusUnlessPushed,

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
-import { useLocalOnlyActive } from "#/domain/local-first-active";
 import type { LocalProjectEntry } from "#/domain/local-chat-reads";
+import { useLocalOnlyActive } from "#/domain/local-first-active";
 
 export const LOCAL_PROJECTS_KEY = ["local-projects"] as const;
 

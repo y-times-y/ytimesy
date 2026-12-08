@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { LocalProjectEntry } from "./local-chat-reads";
-import { localProjectToProject, withLocalProjects } from "./local-projects";
+import {
+	localProjectToProject,
+	openLocalProject,
+	withLocalProjects,
+} from "./local-projects";
 import type { Project } from "./projects";
 
 const shop: LocalProjectEntry = {
@@ -40,6 +44,26 @@ describe("a project of this computer, as the page lists projects", () => {
 		const off = localProjectToProject({ ...shop, y2: false });
 		expect(off.yEnabled).toBe(false);
 		expect(off.ySquaredIds).toEqual([]);
+	});
+
+	it("is opened through the app, and an app that cannot says so with null", async () => {
+		const asked: string[] = [];
+		const chats = {
+			addProject: async (input: { folder: string }) => {
+				asked.push(input.folder);
+				return shop;
+			},
+		};
+		expect(await openLocalProject(chats, "/work/shop-app")).toEqual(shop);
+		expect(asked).toEqual(["/work/shop-app"]);
+		expect(await openLocalProject(null, "/work/a")).toBeNull();
+		expect(await openLocalProject({}, "/work/a")).toBeNull();
+		expect(
+			await openLocalProject(
+				{ addProject: () => Promise.reject(new Error("closed")) },
+				"/work/a",
+			),
+		).toBeNull();
 	});
 
 	it("is listed after the server's projects and never replaces one", () => {

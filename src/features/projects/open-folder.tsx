@@ -9,7 +9,13 @@ import {
 	FOLDER_PROJECTS_KEY,
 	readFolderProjects,
 } from "#/domain/folder-project";
+import { localOnlyActive } from "#/domain/local-first-active";
+import {
+	localProjectToProject,
+	openLocalProject,
+} from "#/domain/local-projects";
 import type { Project } from "#/domain/projects";
+import { LOCAL_PROJECTS_KEY } from "../local-devices/use-local-projects";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
 import { requestJson } from "./api";
 import { addFolderProjectFn } from "./folder-project.fn";
@@ -31,6 +37,13 @@ export function useEnsureFolderProject() {
 	const addFolderProject = useServerFn(addFolderProjectFn);
 	const queryClient = useQueryClient();
 	return async (folder: string): Promise<string> => {
+		// Local-only mode: the folder's project is the app's own; the server hears of nothing.
+		if (localOnlyActive()) {
+			const entry = await openLocalProject(desktopBridge()?.chats, folder);
+			if (!entry) throw new Error("The app could not open this folder.");
+			await queryClient.invalidateQueries({ queryKey: LOCAL_PROJECTS_KEY });
+			return entry.id;
+		}
 		const list = queryClient.getQueryData<readonly Project[]>(["projects"]);
 		const { projectId, map } = await ensureFolderProject({
 			folder,
@@ -69,6 +82,16 @@ export function useOpenFolder(
 			const picked = await local.addFolder().catch(() => null);
 			if (picked?.access) toast.error(picked.access.message);
 			if (!picked?.folder) return null;
+			// Local-only mode: the project lives in the app's store; the server hears of nothing.
+			if (localOnlyActive()) {
+				const entry = await openLocalProject(
+					desktopBridge()?.chats,
+					picked.folder,
+				);
+				if (!entry) throw new Error("The app could not open this folder.");
+				await queryClient.invalidateQueries({ queryKey: LOCAL_PROJECTS_KEY });
+				return localProjectToProject(entry);
+			}
 			// The page may not hold the list (the add-project page): the cache has it.
 			const list =
 				projects.length > 0

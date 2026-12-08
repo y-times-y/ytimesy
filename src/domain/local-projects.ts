@@ -1,3 +1,4 @@
+import type { LocalChatsReadBridge } from "./desktop-bridge";
 import type { LocalProjectEntry } from "./local-chat-reads";
 import type { Project } from "./projects";
 
@@ -36,4 +37,17 @@ export function withLocalProjects(
 			.filter((entry) => !known.has(entry.id))
 			.map((entry) => localProjectToProject(entry)),
 	];
+}
+
+/**
+ * Makes (or finds) the project of a folder in the app's own store: the folder
+ * is the person's, so nothing about it is sent anywhere. Null in a browser, in
+ * an app that cannot (older, store closed) and when the app refuses.
+ */
+export async function openLocalProject(
+	chats: Pick<LocalChatsReadBridge, "addProject"> | null | undefined,
+	folder: string,
+): Promise<LocalProjectEntry | null> {
+	if (!chats?.addProject) return null;
+	return chats.addProject({ folder }).catch(() => null);
 }
