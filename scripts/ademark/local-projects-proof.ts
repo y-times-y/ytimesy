@@ -210,15 +210,28 @@ const chatsOpen = async (c: Cdp) => {
 	return false;
 };
 
-const db = new pg.Client({ connectionString: stack.databaseUrl });
-await db.connect();
+// One short connection per query: another process on this machine can terminate a long one
+// ("terminating connection due to administrator command"), and that must not end the proof.
+const sql = async (text: string, params: unknown[] = []) => {
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const client = new pg.Client({ connectionString: stack.databaseUrl });
+		client.on("error", () => undefined);
+		try {
+			await client.connect();
+			return (await client.query(text, params)).rows as Record<string, unknown>[];
+		} catch {
+			await delay(500);
+		} finally {
+			await client.end().catch(() => undefined);
+		}
+	}
+	return [] as Record<string, unknown>[];
+};
 const folderProjects = async () =>
 	Number(
 		(
-			await db.query(
-				"select count(*)::int as n from project where kind = 'folder'",
-			)
-		).rows[0]?.n ?? -1,
+			await sql("select count(*)::int as n from project where kind = 'folder'")
+		)[0]?.n ?? -1,
 	);
 
 try {
@@ -384,11 +397,11 @@ try {
 	results.serverFolderProjectsAfterTurn = await folderProjects();
 	results.serverChatRowsForChat = Number(
 		(
-			await db.query(
+			await sql(
 				"select count(*)::int as n from agent_session where id::text = $1",
 				[chatId],
 			)
-		).rows[0]?.n ?? -1,
+		)[0]?.n ?? -1,
 	);
 
 	// ---- 3. quit and relaunch: it is all still there ----------------------------------------
@@ -433,7 +446,6 @@ try {
 	await app.quit();
 } finally {
 	clearTimeout(overall);
-	await db.end().catch(() => undefined);
 	for (const app of launched) app.kill();
 	recorder.close();
 	model.close?.();
