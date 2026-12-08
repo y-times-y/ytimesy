@@ -70,6 +70,35 @@ that same computer instead of adding another; only when the server does not
 know it (reset database, another account) is a new one paired. A failed
 attempt (offline, server error) adds nothing and retries after a minute.
 
+**The same computer pairs once.** Two things used to add a second computer
+(and with it a second computer Super agent per project):
+an app paired before `lastDeviceId` existed (2026-12-02) has none, so when its
+identity stopped verifying (the development runner's signing keys changed: a
+git merge had replaced the checkout's `.ytimesy` folder, which held them) it
+paired a NEW computer; and *Turn on* after *Turn off* always paired a new one.
+Now (1) the app keeps a random install key of its own (`computerKey` in
+`local-chats.json`: random, never derived from the machine; kept through
+unpairing and turning off) and sends it when it pairs and renews; the server
+reuses the active computer that holds that key (`local_device.computer_key`,
+unique per account among active computers; migration
+`20261209000000_local_device_computer_key.sql`, additive, a database without it
+pairs as before), and a computer paired before the key existed binds it at its
+next start (one renewal); a computer the owner removed is never matched; (2)
+*Turn on* renews the last computer when the server still has it and pairs a new
+one only when it was removed or is unknown; (3) the development runner keeps
+its signing keys in `~/.ytimesy-dev/desktop-dev-keys.json` (override
+`YTIMESY_DEV_KEY_FILE`; keys an earlier run left in the checkout move there
+once). Proof: `scripts/ademark/repair-computer-proof.ts` (same profile restarts
+as one computer; identity lost with the key kept comes back as the same
+computer; the control without the key reproduces the second row).
+
+Removing a computer in Settings only marks it removed; the sidebar no longer
+lists the Super agent of a removed computer (`NOT_REMOVED_COMPUTER_Y_SQUARED_SQL`),
+its chats stay in the database for the record. Duplicates that already exist
+are merged by hand with `scripts/merge-duplicate-computers.ts` (list, dry run
+by default, `--apply` to do it; nothing is deleted, an empty duplicate Super
+agent is archived, two Super agents that both hold history stop the merge).
+
 What stays off: **Turn off** (Settings > This computer > Advanced) calls
 `local.turnOff()`, which unpairs and remembers the choice (`turnedOff` in
 `local-chats.json`); nothing pairs it again until the person presses *Turn on*
