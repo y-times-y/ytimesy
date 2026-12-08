@@ -1223,6 +1223,16 @@ export function SessionLauncher({
 		background: backgroundRuns,
 	});
 	const identities = useMemo(() => helperIdentities(childTasks), [childTasks]);
+	// Helpers of a chat on this computer: the app stops them (no server holds them).
+	const localHelperIds = useMemo(
+		() =>
+			new Set(childTasks.filter((task) => task.local).map((task) => task.id)),
+		[childTasks],
+	);
+	const stopLocalHelper = (id: string) =>
+		void desktopBridge()
+			?.chats?.stop?.({ chatId: id })
+			.then(() => queryClient.invalidateQueries({ queryKey: ["agent-tasks"] }));
 	const [selectedAgentId, setSelectedAgentId] = useState(LEAD_ROW_ID);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// A fresh thread is ready to type in; on a phone the keyboard waits for a tap.
@@ -2737,6 +2747,8 @@ export function SessionLauncher({
 						background={agents.background}
 						selectedId={selectedHelper ? selectedHelper.id : LEAD_ROW_ID}
 						onSelect={openAgent}
+						stoppable={localHelperIds}
+						onStop={stopLocalHelper}
 					/>
 				)}
 			</div>

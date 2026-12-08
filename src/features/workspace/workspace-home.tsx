@@ -259,6 +259,7 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
+import { readLocalHelperTasks } from "#/features/sessions/local-helper-read";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -1926,6 +1927,17 @@ export function WorkspaceHome({
 	const agentTasks = useQuery({
 		queryKey: chatSideKeys.tasks(activeProjectId, activeSessionId),
 		queryFn: async () => {
+			// A chat that stays on this computer keeps its helpers in the app's
+			// own store (docs/local-helpers.md): read them there, ask no server.
+			const localChats = desktopBridge()?.chats;
+			if (localChats && activeSessionId) {
+				const local = await readLocalHelperTasks(
+					localChats,
+					activeSessionId,
+					harnessId,
+				);
+				if (local) return local;
+			}
 			// Helpers' transcripts the page already holds are not sent again:
 			// finished ones not at all, working ones as only the rows written
 			// since (each read was megabytes, every few seconds).

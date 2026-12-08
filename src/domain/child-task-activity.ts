@@ -39,6 +39,8 @@ export type AgentTaskActivity = AgentTask & {
 	 * until the next full read).
 	 */
 	readonly itemsDelta?: ItemsDelta;
+	/** A helper of a chat that stays on this computer: read from the app's own store, stopped by the app. */
+	readonly local?: true;
 	/**
 	 * The transcript did not change since the `itemsRev` the browser sent:
 	 * `items`, `contextUsage` and `subagent` are left out (the browser keeps

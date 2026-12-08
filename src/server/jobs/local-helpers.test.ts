@@ -211,6 +211,19 @@ describe("helpers in the app's own store", () => {
 			});
 	});
 
+	it("stops one helper from the agent panel and leaves its sibling and the lead running", async () => {
+		const s = setup();
+		const tools = await s.tools();
+		await exec(tools.agent, { role: "researcher", title: "A", brief: "a" });
+		await exec(tools.agent, { role: "researcher", title: "B", brief: "b" });
+		const [first, second] = s.started;
+		expect(s.host.stopHelper(first?.helper.id ?? "")).toBe(true);
+		expect([...s.stopped]).toEqual([first?.helper.id]);
+		expect(s.stopped).not.toContain(second?.helper.id);
+		// A chat that is not a helper is not stopped here.
+		expect(s.host.stopHelper(root.id)).toBe(false);
+	});
+
 	it("marks a helper a closed app left running as interrupted, and starts nothing", async () => {
 		const s = setup();
 		const tools = await s.tools();
