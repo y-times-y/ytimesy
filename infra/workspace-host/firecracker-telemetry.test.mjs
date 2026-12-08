@@ -126,6 +126,28 @@ describe("the fc-memory snapshot", () => {
 	});
 });
 
+describe("fc-create and fc-start timing", () => {
+	it("logs where a create's time went: disk copy, boot, setup, the total and how many VMs were booting", async () => {
+		const { backend, logs } = setup();
+		await backend.create(spec(ID));
+		const line = logs.find((entry) => entry.message === "fc-create");
+		assert.equal(line.level, "info");
+		assert.equal(line.id, shortHash(ID));
+		for (const field of ["cloneMs", "bootMs", "setupMs", "totalMs", "booting"]) assert.equal(typeof line[field], "number", field);
+		assert.ok(!JSON.stringify(line).includes(ID));
+	});
+
+	it("logs a cold start's boot time", async () => {
+		const { backend, logs } = setup();
+		await backend.create(spec(ID));
+		await backend.stop(ID);
+		await backend.start(ID);
+		const line = logs.find((entry) => entry.message === "fc-start");
+		assert.equal(line.id, shortHash(ID));
+		assert.equal(typeof line.bootMs, "number");
+	});
+});
+
 describe("fc-vm-exit", () => {
 	it("logs once, with a short hash and not the workspace id, when a VM's process is gone while the backend thinks it runs", async () => {
 		const { world, backend, logs } = setup();
@@ -134,12 +156,41 @@ describe("fc-vm-exit", () => {
 		world.killPid(pid, "SIGKILL");
 		await backend.cpuPercentages();
 		await backend.cpuPercentages();
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		const exits = logs.filter((entry) => entry.message === "fc-vm-exit");
 		assert.equal(exits.length, 1);
 		assert.equal(exits[0].level, "warn");
 		assert.equal(exits[0].id, shortHash(ID));
 		assert.equal(exits[0].reason, "process-gone");
 		assert.ok(!JSON.stringify(exits[0]).includes(ID));
+	});
+
+	it("adds the kernel, VMM and systemd lines that say why it went, and none of the workload's output", async () => {
+		const { world, backend, logs } = setup({ extra: { scope: true } });
+		await backend.create(spec(ID));
+		const logPath = [...world.vms.values()][0].logPath;
+		world.fs.put(logPath, {
+			size: 1,
+			content: Buffer.from(
+				[
+					"Running Firecracker v1.10.1",
+					"user program printed: secret-customer-text",
+					"2026-12-07T20:44:01.123456789 [anonymous-instance:main] ERROR vmm: Vmm exiting with error: device failure",
+					"[  812.331900] Kernel panic - not syncing: Attempted to kill init!",
+				].join("\n"),
+			),
+		});
+		world.failCommand = (command, args) =>
+			command === "journalctl" ? { stdout: Buffer.from("ytimesy-vm.scope: A process of this unit has been killed by the OOM killer.\nytimesy-vm.scope: Failed with result 'oom-kill'.\n"), stderr: Buffer.alloc(0), exitCode: 0 } : undefined;
+		world.killPid([...world.vms.keys()][0], "SIGKILL");
+		await backend.cpuPercentages();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const exit = logs.find((entry) => entry.message === "fc-vm-exit");
+		const text = [...exit.tail, ...exit.systemd].join("\n");
+		assert.match(text, /Vmm exiting with error/);
+		assert.match(text, /Kernel panic/);
+		assert.match(text, /oom-kill/);
+		assert.ok(!JSON.stringify(exit).includes("secret-customer-text"));
 	});
 
 	it("says oom-kill when the VM's cgroup recorded one", async () => {
@@ -149,7 +200,31 @@ describe("fc-vm-exit", () => {
 		files[`${SLICE}/ytimesy-vm-${ID}.scope/memory.events`] = "oom 1\noom_kill 1\n";
 		world.killPid([...world.vms.keys()][0], "SIGKILL");
 		await backend.cpuPercentages();
+		await new Promise((resolve) => setTimeout(resolve, 5));
 		assert.equal(logs.find((entry) => entry.message === "fc-vm-exit")?.reason, "oom-kill");
+	});
+
+	it("does not take a live VMM for a dead one when its command line reads empty or fails while it is starting", async () => {
+		for (const unreadable of ["", null]) {
+			const world = createWorld();
+			const logs = [];
+			let reads = 0;
+			const readProc = async (path) => {
+				if (/\/cmdline$/.test(path) && reads++ < 3) {
+					if (unreadable === null) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+					return unreadable;
+				}
+				return world.readProc(path);
+			};
+			const backend = createFirecrackerBackend(
+				backendOptions(world, { readMeminfo: () => meminfo(50_000), readCgroup: cgroups({}), log: (entry) => logs.push(entry), scope: false, readProc }),
+			);
+			await backend.create(spec(ID));
+			await backend.cpuPercentages();
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			assert.deepEqual(logs.filter((entry) => entry.message === "fc-vm-exit"), [], `unreadable=${String(unreadable)}`);
+			assert.equal([...world.vms.values()].every((vm) => vm.alive), true);
+		}
 	});
 
 	it("logs nothing for a stop, a removal or a kill the agent asked for", async () => {

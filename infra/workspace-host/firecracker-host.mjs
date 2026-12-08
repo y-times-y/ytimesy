@@ -71,15 +71,32 @@ export function spawnVmProcess(command, args, { logPath } = {}) {
 }
 
 /** One call to Firecracker's API over its unix socket. Answers {status, body} (body parsed when it is JSON). */
-export function firecrackerApi(socketPath, method, path, body, { timeoutMs = 10_000 } = {}) {
+/** How long a connection whose caller gave up stays open for the VMM's late reply (then it is closed whatever happens). */
+export const LATE_REPLY_MS = 120_000;
+
+/**
+ * One call to Firecracker's API. When the answer is late the caller gets a timeout error, but the connection stays open for
+ * the reply: Firecracker writes its answer to the socket and is killed by SIGPIPE ("Received signal 13") when the client
+ * has already closed it, so closing on a timeout (a VM whose vCPUs were starved for seconds) took the VM down.
+ */
+export function firecrackerApi(socketPath, method, path, body, { timeoutMs = 10_000, lateReplyMs = LATE_REPLY_MS } = {}) {
 	return new Promise((resolve, reject) => {
+		let settled = false;
+		let lateTimer;
+		const finish = (action, value) => {
+			if (settled) return;
+			settled = true;
+			action(value);
+		};
 		const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
 		const request = http.request(
-			{ socketPath, method, path, headers: { Accept: "application/json", ...(payload ? { "Content-Type": "application/json", "Content-Length": payload.length } : {}) }, timeout: timeoutMs },
+			{ socketPath, method, path, headers: { Accept: "application/json", ...(payload ? { "Content-Type": "application/json", "Content-Length": payload.length } : {}) } },
 			(response) => {
 				const chunks = [];
 				response.on("data", (chunk) => chunks.push(chunk));
 				response.on("end", () => {
+					clearTimeout(timer);
+					clearTimeout(lateTimer);
 					const text = Buffer.concat(chunks).toString("utf8");
 					let parsed = null;
 					try {
@@ -87,12 +104,21 @@ export function firecrackerApi(socketPath, method, path, body, { timeoutMs = 10_
 					} catch {
 						parsed = text;
 					}
-					resolve({ status: response.statusCode ?? 0, body: parsed });
+					finish(resolve, { status: response.statusCode ?? 0, body: parsed });
 				});
 			},
 		);
-		request.on("timeout", () => request.destroy(new Error(`Firecracker API ${method} ${path} timed out`)));
-		request.on("error", reject);
+		const timer = setTimeout(() => {
+			finish(reject, new Error(`Firecracker API ${method} ${path} timed out`));
+			// Not destroyed here: the late reply is read and dropped, and the connection closes after it (or after lateReplyMs).
+			lateTimer = setTimeout(() => request.destroy(), lateReplyMs);
+			lateTimer.unref?.();
+		}, timeoutMs);
+		request.on("error", (error) => {
+			clearTimeout(timer);
+			clearTimeout(lateTimer);
+			finish(reject, error);
+		});
 		request.end(payload);
 	});
 }

@@ -20,7 +20,7 @@ import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./fir
 import { admissionView, balloonTargetMiB, committedMiB, memoryPressure, parseMemAvailableMiB, parseMemTotalMiB } from "./firecracker-memory.mjs";
 import { commandRunner, firecrackerApi, killPid as realKillPid, pidAlive, readProc as realReadProc, realFs, sleep as realSleep, spawnTarStream, spawnVmProcess, statfsSync } from "./firecracker-host.mjs";
 import { NET, ensureHostNetwork, slotAddresses, tapSetupCommands, tapTeardownCommands } from "./firecracker-net.mjs";
-import { scopeKillCommand, scopedCommand } from "./firecracker-scope.mjs";
+import { scopeKillCommand, scopedCommand, vmScopeUnit } from "./firecracker-scope.mjs";
 import { cgroupMiB, createCounters, oomKillCount, percentile, pressureName, scopeEventsFile, shortHash, sliceFile } from "./firecracker-telemetry.mjs";
 import { relayChild, terminalChild } from "./firecracker-stream.mjs";
 import { GuestError, createGuestClient, firecrackerTransport } from "./guestd/client.mjs";
@@ -210,11 +210,14 @@ export function createFirecrackerBackend(options = {}) {
 			noteUnexpectedExit(machine);
 			return false;
 		}
+		// The check guards against a reused pid. While the VMM starts (systemd-run's exec under a burst of boots) its command line
+		// can read empty or fail for a moment; a process that still exists then is the VMM, not a dead one: calling it dead failed
+		// the create and killed a healthy VM milliseconds after it started (the soak's "process-gone" exits).
 		try {
 			const command = await readProc(`/proc/${machine.pid}/cmdline`);
-			if (/firecracker|jailer/.test(command)) return true;
+			if (command.trim() === "" || /firecracker|jailer/.test(command)) return true;
 		} catch {
-			// no such process any more
+			if (isAlive(machine.pid)) return true;
 		}
 		noteUnexpectedExit(machine);
 		return false;
@@ -229,18 +232,58 @@ export function createFirecrackerBackend(options = {}) {
 		}
 	};
 
+	/** A telemetry line; logging never fails a call. */
+	const emit = (entry) => {
+		try {
+			log(entry);
+		} catch {
+			// logging never fails a call
+		}
+	};
+
 	/** A machine whose process is gone and which the agent did not stop: one fc-vm-exit line, once. */
 	function noteUnexpectedExit(machine) {
 		if (!machine.pid || expectedExits.has(machine.id)) return;
 		const key = `${machine.id}:${machine.pid}`;
 		if (exitLogged.has(key)) return;
 		exitLogged.add(key);
-		try {
-			log({ level: "warn", message: "fc-vm-exit", id: shortHash(machine.id), reason: scope && scopeOomKills(machine.id) > 0 ? "oom-kill" : "process-gone" });
-		} catch {
-			// logging never fails a call
-		}
+		const entry = { level: "warn", message: "fc-vm-exit", id: shortHash(machine.id), reason: scope && scopeOomKills(machine.id) > 0 ? "oom-kill" : "process-gone" };
+		// The last kernel and VMM lines of the VM's own log and what systemd says of its scope: why it went (a guest panic, a VMM
+		// error, a signal, the cgroup OOM killer).
+		Promise.all([exitTail(machine.id), exitJournal(machine.id)])
+			.then(([tail, systemd]) => log({ ...entry, ...(tail.length ? { tail } : {}), ...(systemd.length ? { systemd } : {}) }))
+			.catch(() => {
+				try {
+					log(entry);
+				} catch {
+					// logging never fails a call
+				}
+			});
 	}
+
+	const printable = (lines) => lines.map((line) => line.replace(/[^\x20-\x7e]/g, "").slice(0, 220)).filter(Boolean);
+
+	/** The kernel's and the VMM's own lines (the serial console carries no workload output: tools run over vsock), the last few. */
+	const exitTail = async (id) => {
+		try {
+			const text = await fs.readFile(layoutOf(id).log, "utf8");
+			const wanted = /error|warn|panic|out of memory|oom|killed|fatal|signal|segfault|exit|vmm|firecracker|^\[\s*\d+\.\d+\]/i;
+			return printable(text.split("\n").filter((line) => wanted.test(line)).slice(-12));
+		} catch {
+			return [];
+		}
+	};
+
+	/** systemd's last lines about the VM's scope: "killed by the OOM killer", "Failed with result 'signal'", or a clean stop. */
+	const exitJournal = async (id) => {
+		if (!scope) return [];
+		try {
+			const result = await run("journalctl", ["-u", vmScopeUnit(id), "-n", "6", "--no-pager", "-o", "cat"], { timeoutMs: 5_000 });
+			return printable(result.stdout.toString().split("\n")).slice(-6);
+		} catch {
+			return [];
+		}
+	};
 
 	const vmState = async (machine) => {
 		try {
@@ -623,14 +666,20 @@ export function createFirecrackerBackend(options = {}) {
 				machines.set(machine.id, machine);
 				const layout = layoutOf(machine.id);
 				try {
+					const startedAt = now();
+					const boots = bootingIds.size;
 					await fs.mkdir(layout.root, { recursive: true });
 					// A fork's copy is its own: move it in. Anything else is cloned.
 					if (parsed.kind === "fork") await fs.rename(file, layout.rootfs);
 					else await cloneFile(file, layout.rootfs);
 					await growDisk(layout.rootfs, spec.diskMiB);
 					await saveMeta(machine);
+					const clonedAt = now();
 					await bootCounted(machine);
+					const bootedAt = now();
 					await succeeded("workspace setup", machine.id, { argv: ["install", "-d", "-o", WORKSPACE_USER, "-g", WORKSPACE_USER, WORKSPACE_ROOT], user: "root", cwd: "/", timeoutMs: 60_000 });
+					// Where a create's time goes under a burst (the 100-user run: 5 s for the first chats, 60 to 75 s once hundreds were in flight).
+					emit({ level: "info", message: "fc-create", id: shortHash(machine.id), cloneMs: clonedAt - startedAt, bootMs: bootedAt - clonedAt, setupMs: now() - bootedAt, totalMs: now() - startedAt, booting: boots });
 				} catch (error) {
 					await dropMachine(machine.id).catch(() => {});
 					throw error;
@@ -645,7 +694,9 @@ export function createFirecrackerBackend(options = {}) {
 					return;
 				}
 				try {
+					const startedAt = now();
 					await bootCounted(machine);
+					emit({ level: "info", message: "fc-start", id: shortHash(machine.id), bootMs: now() - startedAt, booting: bootingIds.size });
 				} catch (error) {
 					if (machine.pid) await killVm(machine);
 					await afterExit(machine).catch(() => {});
