@@ -91,3 +91,16 @@ build the installer uses is expected to be roughly twice that (not measured).
 5. For a signed build: set `CODE_SIGN_IDENTITY` and the signing variables in
    `docs/desktop-release.md`; check that the helper keeps its permissions after an
    update (the identity must stay the same).
+
+## Driven proof in a hidden app (no permissions needed)
+
+`scripts/ademark/computer-use-app-proof.ts` drives a hidden real app against a
+throwaway stack (`scripts/ademark/stack.ts`, then `measure.ts --tests setup`) with a
+scripted model, and writes `report.json` and screenshots. It covers everything up to
+the first call that needs Accessibility or Screen Recording. The dev hooks it uses
+(`YTIMESY_DEV_COMPUTER_ANSWERS`, `_LOG`, `_DELAY_MS`, `YTIMESY_DEV_OPEN_LOG`) work only
+in an unpackaged app. Run: `node --import tsx scripts/ademark/computer-use-app-proof.ts --out <stack out> --shots <dir> --port 19761 --phase a|b|c|all`.
+
+After steps 1 to 3 above (permissions granted to "ytimesy Computer Tools"), run the
+same command with `--permissioned` to see a real `computer_get_app_state` of Finder
+return the app's text through the scripted model.
