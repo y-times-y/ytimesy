@@ -6,7 +6,7 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 const LINE =
 	"Move to cloud is not available for chats that stay on this computer yet.";
 
-const build = (standalone: boolean) => {
+const build = (standalone: boolean, canMoveToCloud = false) => {
 	const port = vi.fn(async () => {
 		throw new Error("asked the server");
 	});
@@ -18,6 +18,7 @@ const build = (standalone: boolean) => {
 			connection_revision: localRevision("openai"),
 		},
 		isStandalone: standalone,
+		canMoveToCloud: standalone && canMoveToCloud,
 		port,
 		itemsFrom: vi.fn(),
 		modelSdkSettings: () => ({}),
@@ -51,6 +52,13 @@ describe("move_to_cloud on a turn that runs on this computer alone", () => {
 		).rejects.toThrow(LINE);
 		expect(port).not.toHaveBeenCalled();
 		expect(confirmMove).not.toHaveBeenCalled();
+	});
+
+	it("is the real move, not the refusal, when the computer has a server step to create the cloud chat", async () => {
+		const { ports } = build(true, true);
+		const moveToCloud = (await ports).moveToCloud;
+		// It gets as far as looking for the chat's folder (nothing on this fake), not the refusal line.
+		await expect(moveToCloud?.plan("t1")).rejects.not.toThrow(LINE);
 	});
 
 	it("is the ordinary move for a turn with a server session", async () => {

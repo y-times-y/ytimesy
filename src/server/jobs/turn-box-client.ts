@@ -20,6 +20,8 @@ import {
 	type BoxPortOp,
 	claimResponse,
 	type DeviceStartRefusal,
+	type DeviceMoveAnswer,
+	type DeviceMoveRequest,
 	type DeviceStartRequest,
 	edgeSocketMessage,
 	historyResponse,
@@ -659,6 +661,25 @@ export class DeviceEdgeClient {
 	}
 
 	/**
+	 * One step of moving a local-only chat (docs/design/local-only-chats.md,
+	 * 4.6), answered to this computer's identity. Throws on a transport failure
+	 * and DeviceNotAuthorized when the identity is refused; a refused step is an
+	 * answer (`ok: false`), not a throw.
+	 */
+	async move(request: DeviceMoveRequest): Promise<DeviceMoveAnswer> {
+		const response = await this.call(TURN_BOX_PATHS.deviceMove, request, {});
+		if (response.status === 401 || response.status === 403) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new DeviceNotAuthorized(response.status);
+		}
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`The move step failed (${response.status}).`);
+		}
+		return (await response.json()) as DeviceMoveAnswer;
+	}
+
+	/**
 	 * The session of a turn the computer started ahead of the server's answer:
 	 * whole identity (it chose the id and the lease), no grant yet. Server calls
 	 * wait for `grantArrived`.
@@ -766,6 +787,8 @@ export class TurnBoxTurnSession {
 		turn: TurnBoxTurnIdentity,
 		input: {
 			readonly ports: StandalonePorts;
+			/** The ports can make the move to the cloud (a step to the server for it exists). */
+			readonly canMoveToCloud?: boolean;
 			readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 			readonly now?: () => number;
 		},
@@ -792,6 +815,7 @@ export class TurnBoxTurnSession {
 			"standalone",
 		);
 		session.standalonePorts = input.ports;
+		session.moveToCloudPossible = input.canMoveToCloud === true;
 		session.granted = true;
 		session.contentFree = true;
 		return session;
@@ -803,6 +827,14 @@ export class TurnBoxTurnSession {
 	/** Whether this turn runs on the computer alone (no server session exists for it). */
 	get isStandalone() {
 		return this.standalonePorts !== null;
+	}
+
+	/** Set for a local-only turn whose move to the cloud has a server step (see `standalone`). */
+	private moveToCloudPossible = false;
+
+	/** A local-only turn that can move its chat to the cloud: the move creates the cloud chat. */
+	get canMoveToCloud() {
+		return this.standalonePorts !== null && this.moveToCloudPossible;
 	}
 
 	private grantToken: string;

@@ -720,7 +720,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 																	projectId: null,
 																	title: null,
 																},
+															// Move to cloud creates the cloud chat, with this
+															// computer's own identity (no server session).
+															move: (step) => client.move(step),
 														}),
+														canMoveToCloud: true,
 														...(onLocalProgress ? { onLocalProgress } : {}),
 														...(options.now ? { now: options.now } : {}),
 													},

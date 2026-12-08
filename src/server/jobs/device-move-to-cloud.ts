@@ -140,6 +140,11 @@ export function deviceMoveToCloud(input: {
 	/** Set for a local-only turn: Move to cloud is not available yet; this line is what the agent is told. */
 	readonly unavailable?: string;
 	/**
+	 * A local-only chat has no server record: the commit CREATES the cloud chat,
+	 * so it always names the repository the branch was pushed to.
+	 */
+	readonly createsChat?: boolean;
+	/**
 	 * The native confirmation on this computer (the desktop app's main process;
 	 * the person alone can click it). Absent: nothing can be moved from here.
 	 */
@@ -418,9 +423,16 @@ export function deviceMoveToCloud(input: {
 			historyItems = await uploadHistory((free) => {
 				contentFree = free;
 			});
+			// A chat that has a server record keeps its project; one that has none is
+			// created in the project of the repository it was pushed to.
+			const repository =
+				repositoryLink ??
+				(input.createsChat && saved.repository.kind === "project"
+					? saved.repository.name
+					: undefined);
 			await session.port("deviceMoveCommit", {
 				branch,
-				...(repositoryLink ? { repository: repositoryLink } : {}),
+				...(repository ? { repository } : {}),
 			});
 		} catch (error) {
 			if (contentFree)
