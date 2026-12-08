@@ -34,8 +34,24 @@ function wire(answer: (message: ComputerToMain) => ComputerAnswer | null) {
 		},
 		timeoutMs: 200,
 	});
-	return { link, started, ended };
+	return {
+		link,
+		started,
+		ended,
+		toWorker: (m: ComputerToWorker) => toWorker(m),
+	};
 }
+
+describe("computer link switch", () => {
+	it("offers nothing until the app says the person turned it on, and stops again when they turn it off", () => {
+		const { link, toWorker } = wire(() => null);
+		expect(link.enabled?.()).toBe(false);
+		toWorker({ type: "computer-enabled", enabled: true });
+		expect(link.enabled?.()).toBe(true);
+		toWorker({ type: "computer-enabled", enabled: false });
+		expect(link.enabled?.()).toBe(false);
+	});
+});
 
 describe("computer link", () => {
 	it("starts a turn with its origin, answers calls, and ends it", async () => {
@@ -93,7 +109,7 @@ describe("computer link", () => {
 			},
 			(reply) => replies.push(reply),
 		);
-		expect(replies[0]?.answer).toEqual({
+		expect((replies[0] as { answer?: unknown } | undefined)?.answer).toEqual({
 			ok: false,
 			error: "Unknown computer request.",
 		});

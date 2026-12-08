@@ -187,6 +187,41 @@ it("takes a development answer without a dialog, only in an unpackaged app", asy
 	).toBeUndefined();
 });
 
+it("a Stop closes the computer question as a No, for the dialog and for a development answer alike", async () => {
+	const request = {
+		app: "Notes",
+		tier: "normal" as const,
+		remote: false,
+		action: "read",
+	};
+	// The dialog is given the signal, and the question ends when it fires.
+	const controller = new AbortController();
+	const show = vi.fn(() => new Promise<{ response: number }>(() => undefined));
+	const pending = confirmComputerUse({
+		show,
+		autoAccept: false,
+		signal: controller.signal,
+		request,
+	});
+	controller.abort();
+	expect(await pending).toBe("deny");
+	expect(
+		(show.mock.calls as unknown as [{ signal?: AbortSignal }][])[0]?.[0],
+	).toMatchObject({ signal: controller.signal });
+	// A development answer that is slow to come is cut off the same way.
+	const slow = new AbortController();
+	const waiting = confirmComputerUse({
+		show: answer(1),
+		autoAccept: false,
+		signal: slow.signal,
+		devAnswer: () =>
+			new Promise((resolve) => setTimeout(() => resolve("once"), 5_000)),
+		request,
+	});
+	slow.abort();
+	expect(await waiting).toBe("deny");
+});
+
 it("puts every bridge call that moves data or code behind the confirmation", () => {
 	const dir = path.dirname(fileURLToPath(import.meta.url));
 	const read = (file: string) => fs.readFileSync(path.join(dir, file), "utf8");

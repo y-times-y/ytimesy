@@ -57,8 +57,11 @@ export interface ComputerHost {
 	enabled(): boolean;
 	/** The helper, started when first needed; rejects with a plain reason. */
 	helper(): Promise<HelperPort>;
-	/** The native dialog: only the person at this computer can answer it. */
-	ask(request: ApprovalRequest): Promise<ApprovalChoice>;
+	/**
+	 * The native dialog: only the person at this computer can answer it. The
+	 * signal ends it when the person presses Stop (the dialog closes as a No).
+	 */
+	ask(request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalChoice>;
 	/** Tells the chat's banner who holds the computer. */
 	state(chatId: string, banner: ComputerBanner): void;
 	/** The local audit list. */
@@ -76,6 +79,10 @@ type Turn = {
 type Chat = {
 	turn: Turn | null;
 	userControl: boolean;
+	/** Calls of this chat in flight (they run one at a time, plus any waiting). */
+	calling: number;
+	/** The person has not answered an approval dialog yet. */
+	asking: boolean;
 	app: string | null;
 	abort: AbortController | null;
 	/** Calls run one at a time per chat. */
@@ -116,6 +123,8 @@ export function createComputerService(host: ComputerHost) {
 			value = {
 				turn: null,
 				userControl: false,
+				calling: 0,
+				asking: false,
 				app: null,
 				abort: null,
 				queue: Promise.resolve(),
@@ -124,14 +133,23 @@ export function createComputerService(host: ComputerHost) {
 		}
 		return value;
 	};
+	/**
+	 * What the chat's banner shows: the agent holds the computer only while a
+	 * call is in flight or the person has not answered its approval dialog,
+	 * never for a turn that does not touch the computer.
+	 */
+	const bannerOf = (value: Chat | undefined): ComputerBanner => {
+		const active = value ? value.calling > 0 || value.asking : false;
+		return {
+			agentActive: active,
+			asking: value ? value.asking : false,
+			userControl: value?.userControl ?? false,
+			app: active ? (value?.app ?? null) : null,
+		};
+	};
 	const publish = (id: string) => {
 		const value = chats.get(id);
-		if (value)
-			host.state(id, {
-				agentActive: value.turn !== null,
-				userControl: value.userControl,
-				app: value.app,
-			});
+		if (value) host.state(id, bannerOf(value));
 	};
 	const audit = (
 		chatId: string,
@@ -241,6 +259,7 @@ export function createComputerService(host: ComputerHost) {
 		turn: Turn,
 		app: AppRef,
 		tool: ComputerToolName,
+		signal: AbortSignal,
 	): Promise<{ ok: true } | { ok: false; error: string }> {
 		const verdict = approvals.verdict(chatId, turn.turnId, turn.origin, app);
 		if (verdict === "blocked") {
@@ -252,13 +271,27 @@ export function createComputerService(host: ComputerHost) {
 		}
 		if (verdict === "allowed") return { ok: true };
 		const tier = appTier(app) === "sensitive" ? "sensitive" : "normal";
-		const choice = await host.ask({
-			chatId,
-			app,
-			tier,
-			origin: turn.origin,
-			tool,
-		});
+		// The banner (and its Stop button) show for the whole wait, with the app named.
+		const holder = chat(chatId);
+		holder.app = app.name;
+		holder.asking = true;
+		publish(chatId);
+		let choice: ApprovalChoice;
+		try {
+			choice = await host.ask(
+				{ chatId, app, tier, origin: turn.origin, tool },
+				signal,
+			);
+		} finally {
+			holder.asking = false;
+			publish(chatId);
+		}
+		// Stop closed the dialog as a No: that is the person's Stop, not a refusal to record.
+		if (signal.aborted)
+			return {
+				ok: false,
+				error: "The person stopped the agent's use of the computer.",
+			};
 		if (choice === "deny") {
 			audit(chatId, app.name, tool, "denied");
 			return {
@@ -341,7 +374,7 @@ export function createComputerService(host: ComputerHost) {
 					"Unknown app. Use computer_list_apps for the name or bundle id.",
 				);
 		}
-		const approved = await approve(chatId, turn, target, call.tool);
+		const approved = await approve(chatId, turn, target, call.tool, signal);
 		if (!approved.ok) return fail(approved.error);
 		// An action on an app that is not running needs it launched first, except
 		// computer_launch_app and computer_get_app_state (which starts it itself).
@@ -485,12 +518,7 @@ export function createComputerService(host: ComputerHost) {
 		},
 		/** Who holds the computer in a chat now: a page that opened after the last push asks. */
 		banner(chatId: string): ComputerBanner {
-			const value = chats.get(chatId);
-			return {
-				agentActive: value ? value.turn !== null : false,
-				userControl: value?.userControl ?? false,
-				app: value?.app ?? null,
-			};
+			return bannerOf(chats.get(chatId));
 		},
 		/** The person pressed Stop: the call in flight ends, and calls fail until Hand back. */
 		stop(chatId: string) {
@@ -544,6 +572,8 @@ export function createComputerService(host: ComputerHost) {
 					);
 				const controller = new AbortController();
 				value.abort = controller;
+				value.calling += 1;
+				publish(chatId);
 				const timer = setTimeout(
 					() => controller.abort(new Error("timeout")),
 					COMPUTER_LIMITS.callTimeoutMs,
@@ -573,6 +603,8 @@ export function createComputerService(host: ComputerHost) {
 				} finally {
 					clearTimeout(timer);
 					if (value.abort === controller) value.abort = null;
+					value.calling = Math.max(0, value.calling - 1);
+					publish(chatId);
 				}
 			});
 			value.queue = next.catch(() => undefined);

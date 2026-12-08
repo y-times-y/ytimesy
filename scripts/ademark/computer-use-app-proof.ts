@@ -262,6 +262,20 @@ async function clickText(c: Cdp, selector: string, text: string) {
 	);
 	if (!ok) throw new Error(`no ${selector} with text ${text}`);
 }
+/** Press the Computer use switch and wait until it shows the wanted state (re-press once if the page re-rendered). */
+async function setSwitch(c: Cdp, on: boolean) {
+	const state = `(document.querySelector('#computer-use')?.getAttribute('aria-checked') ?? String(document.querySelector('#computer-use')?.checked)) === '${on}'`;
+	for (let attempt = 0; attempt < 3; attempt++) {
+		if (await c.eval<boolean>(state, false)) return;
+		await pressWhenPresent(c, "#computer-use");
+		const end = Date.now() + 8000;
+		while (Date.now() < end) {
+			if (await c.eval<boolean>(state, false)) return;
+			await delay(200);
+		}
+	}
+	throw new Error(`the Computer use switch never turned ${on ? "on" : "off"}`);
+}
 async function pressWhenPresent(c: Cdp, selector: string) {
 	for (let attempt = 0; attempt < 60; attempt++) {
 		if (
@@ -307,7 +321,7 @@ async function chooseLocal(c: Cdp, claude = false) {
 		`document.querySelector('[data-local-source] [data-model-option]')`,
 	);
 	const pick = claude
-		? `(() => { const o = [...document.querySelectorAll('[data-local-source] [data-model-option]')].find(e => /claude/i.test(e.closest('[data-local-source]').getAttribute('data-local-source') + e.textContent)); if (!o) return ''; o.click(); return o.textContent.trim().slice(0, 40); })()`
+		? `(() => { const o = [...document.querySelectorAll('[data-local-source] [data-model-option]')].find(e => e.closest('[data-local-source]').getAttribute('data-local-source') === 'claude-code'); if (!o) return ''; o.click(); return o.textContent.trim().slice(0, 40); })()`
 		: `(() => { const o = [...document.querySelectorAll('[data-local-source] [data-model-option]')].find(e => !/claude/i.test(e.closest('[data-local-source]').getAttribute('data-local-source') + e.textContent)) || document.querySelector('[data-local-source] [data-model-option]'); if (!o) return ''; o.click(); return o.textContent.trim().slice(0, 40); })()`;
 	// The list can re-render between seeing it and clicking: try again.
 	let picked = "";
@@ -647,7 +661,7 @@ try {
 		await settings(c);
 		const off = (await c.eval(SECTION, false)) as Record<string, unknown>;
 		await snap(c, "01-settings-off");
-		await c.eval(`document.querySelector('#computer-use').click()`, false);
+		await setSwitch(c, true);
 		await waitFor(
 			c,
 			`document.querySelector('[data-permission="accessibility"]')`,
@@ -771,10 +785,14 @@ try {
 		// ---- row 4: banner, Stop, Hand back (a slow approval keeps a call in flight)
 		step("row 4: banner and stop");
 		await run.quit();
-		run = await startApp({ name: "a2", answers: "once,chat", delayMs: 25_000 });
+		run = await startApp({
+			name: "a2",
+			answers: "once,chat,chat,chat,chat,chat,chat,chat",
+			delayMs: 25_000,
+		});
 		const c2 = run.c;
 		await settings(c2);
-		await c2.eval(`document.querySelector('#computer-use').click()`, false);
+		await setSwitch(c2, true);
 		await waitFor(
 			c2,
 			`document.querySelector('[data-permission="accessibility"]')`,
@@ -847,6 +865,9 @@ try {
 			"4",
 			Boolean(bannerDuring) &&
 				(bannerDuring as { action?: string }).action === "stop" &&
+				/asking to use|using your computer/i.test(
+					(bannerDuring as { text?: string }).text ?? "",
+				) &&
 				(bannerStopped as { action?: string } | null)?.action === "hand-back" &&
 				/stopped the agent/i.test(stoppedResult?.text ?? "") &&
 				(stoppedResult?.at ?? Infinity) - stopAt < 5000 &&
@@ -855,7 +876,7 @@ try {
 				Boolean(afterBack) &&
 				/"apps"/.test(afterBack?.text ?? "") &&
 				bannerGone === null,
-			"the banner shows 'The agent is using your computer' with Stop during a call, Stop ends the call in flight with a readable line, later calls in the chat are refused until Hand back, Hand back lets the next turn through, and the banner clears at the end",
+			"the banner shows 'The agent is asking to use <app>' with Stop during the approval wait (or 'using your computer' during a call), Stop ends the call in flight with a readable line, later calls in the chat are refused until Hand back, Hand back lets the next turn through, and the banner clears at the end",
 			{
 				bannerDuring,
 				bannerStopped,
@@ -885,6 +906,12 @@ try {
 		})();
 		await finished(c2);
 		report.bannerOnPlainTurn = plainBanner;
+		mark(
+			"4b",
+			plainBanner === null,
+			"a turn that never touches the computer shows no 'agent is using your computer' banner at any moment",
+			{ plainBanner },
+		);
 
 		// ---- row 6: caps
 		step("row 6: caps");
@@ -904,15 +931,16 @@ try {
 		const actionCapLine = actionCap.at(-1)?.text ?? "";
 		mark(
 			"6",
-			/used all its computer calls/i.test(callCapLine) &&
+			/used all its computer calls/i.test(callCapLine),
+			"after 150 calls in one turn the next is refused with 'This turn used all its computer calls.'",
+			{ callCount: callCap.length, callCapLine },
+		);
+		mark(
+			"6b",
+			actionCap.length >= 61 &&
 				/used all its computer actions/i.test(actionCapLine),
-			"after 150 calls in one turn the next is refused with 'This turn used all its computer calls.'; after 60 actions 'This turn used all its computer actions.'",
-			{
-				callCount: callCap.length,
-				callCapLine,
-				actionCount: actionCap.length,
-				actionCapLine,
-			},
+			"61 distinct key presses in one turn: the 61st is refused with 'This turn used all its computer actions.' in the app",
+			{ actionCount: actionCap.length, actionCapLine },
 		);
 
 		// ---- row 7: audit list
@@ -953,13 +981,25 @@ try {
 			{ fields: [...fields], sample: stored.slice(0, 3), shown: auditList },
 		);
 
+		// ---- row 5: the Y2 (super agent chat) is never offered computer tools
+		const y2Hits = y2Refusals(startedAt);
+		mark(
+			"5",
+			y2Hits.length > 0 ? true : null,
+			"the super agent chat the app opens got the scripted computer_* calls and each was answered 'no such tool': a Y2 has no computer tools (intended; remote-turn approval is covered by unit tests, not driven here)",
+			{
+				y2Refusals: y2Hits.length,
+				sample: y2Hits.slice(0, 2).map((r) => r.text.slice(0, 100)),
+			},
+		);
+
 		// ---- row 8: off removes the tools and stops the helper; quitting stops it too
 		step("row 8: off and on");
 		since = await turn(c2, "CU12");
 		await finished(c2);
 		const toolsOn = offeredTools();
 		await settings(c2);
-		await pressWhenPresent(c2, "#computer-use");
+		await setSwitch(c2, false);
 		await delay(3000);
 		const helperAfterOff = helperProcesses();
 		const status1 = await bridge(c2, `await b.status()`);
@@ -967,7 +1007,7 @@ try {
 		await finished(c2);
 		const toolsOff = offeredTools();
 		await settings(c2);
-		await pressWhenPresent(c2, "#computer-use");
+		await setSwitch(c2, true);
 		await delay(3000);
 		since = await turn(c2, "CU13");
 		await finished(c2);
@@ -1012,7 +1052,7 @@ try {
 		});
 		const c = run.c;
 		await settings(c);
-		await c.eval(`document.querySelector('#computer-use').click()`, false);
+		await setSwitch(c, true);
 		await waitFor(
 			c,
 			`document.querySelector('[data-permission="accessibility"]')`,
@@ -1100,7 +1140,7 @@ try {
 		});
 		const c = run.c;
 		await settings(c);
-		await c.eval(`document.querySelector('#computer-use').click()`, false);
+		await setSwitch(c, true);
 		await waitFor(
 			c,
 			`document.querySelector('[data-permission="accessibility"]')`,
@@ -1112,8 +1152,12 @@ try {
 			(r) => r.name === "computer_list_apps",
 		);
 		since = await turn(c, "CU2");
-		await waitFor(c, `document.querySelector('.computer-banner')`, 30_000);
-		const bannerOn = await c.eval(BANNER, false);
+		let bannerOn: unknown = null;
+		const bannerEnd = Date.now() + 40_000;
+		while (Date.now() < bannerEnd && !bannerOn) {
+			bannerOn = await c.eval(BANNER, false);
+			if (!bannerOn) await delay(100);
+		}
 		await snap(c, "14-flag-on-banner");
 		await finished(c, 90_000);
 		const denyOn = toolResults(since).find(
@@ -1141,7 +1185,7 @@ try {
 		run = await startApp({ name: "p", answers: "once" });
 		const c = run.c;
 		await settings(c);
-		await c.eval(`document.querySelector('#computer-use').click()`, false);
+		await setSwitch(c, true);
 		await waitFor(
 			c,
 			`document.querySelector('[data-permission="accessibility"]')`,

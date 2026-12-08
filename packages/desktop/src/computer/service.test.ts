@@ -57,6 +57,8 @@ type Setup = {
 	answers?: ApprovalChoice[];
 	enabled?: boolean;
 	slow?: boolean;
+	/** The person has not answered the dialog yet: `answer` answers it. */
+	hold?: boolean;
 };
 
 function setup(options: Setup = {}) {
@@ -66,6 +68,8 @@ function setup(options: Setup = {}) {
 	const banners: ComputerBanner[] = [];
 	const answers = [...(options.answers ?? [])];
 	let release: (() => void) | null = null;
+	let answerNow: ((choice: ApprovalChoice) => void) | null = null;
+	let askSignal: AbortSignal | undefined;
 	const host: ComputerHost = {
 		enabled: () => options.enabled !== false,
 		async helper() {
@@ -107,8 +111,14 @@ function setup(options: Setup = {}) {
 				},
 			};
 		},
-		async ask(request) {
+		async ask(request, signal) {
 			asked.push(request);
+			askSignal = signal;
+			if (options.hold)
+				return new Promise<ApprovalChoice>((resolve) => {
+					answerNow = resolve;
+					signal?.addEventListener("abort", () => resolve("deny"));
+				});
 			return answers.shift() ?? "deny";
 		},
 		state: (_chat, banner) => banners.push(banner),
@@ -116,7 +126,16 @@ function setup(options: Setup = {}) {
 	};
 	const service = createComputerService(host);
 	service.beginTurn("c1", "t1", "window");
-	return { service, calls, asked, audit, banners, release: () => release?.() };
+	return {
+		service,
+		calls,
+		asked,
+		audit,
+		banners,
+		release: () => release?.(),
+		answer: (choice: ApprovalChoice) => answerNow?.(choice),
+		askSignal: () => askSignal,
+	};
 }
 
 const helperCalls = <T extends { tool: string }>(calls: T[]) =>
@@ -266,6 +285,26 @@ describe("computer service", () => {
 		expect(asked[1]?.origin).toBe("remote");
 	});
 
+	it("a turn started elsewhere that is denied gets a refusal, and nothing it was told carries to the next turn", async () => {
+		const { service, asked, calls } = setup({ answers: ["deny", "once"] });
+		service.beginTurn("c1", "r1", "remote");
+		const refused = await service.call("c1", "r1", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		expect(refused.ok).toBe(false);
+		expect(helperCalls(calls)).toHaveLength(0);
+		expect(asked[0]?.origin).toBe("remote");
+		service.endTurn("c1", "r1");
+		// The next remote turn is asked afresh, not refused or allowed by the last.
+		service.beginTurn("c1", "r2", "remote");
+		await service.call("c1", "r2", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		expect(asked).toHaveLength(2);
+	});
+
 	it("never returns the value of a password field to the model", async () => {
 		const { service } = setup({ answers: ["once"] });
 		const answer = await service.call("c1", "t1", {
@@ -349,15 +388,29 @@ describe("computer service", () => {
 		expect(again.ok).toBe(true);
 	});
 
-	it("a page that opens mid-turn can ask who holds the computer, so its banner is not missed", () => {
-		const { service } = setup();
+	it("a page that opens mid-turn can ask who holds the computer, so its banner is not missed", async () => {
+		const { service } = setup({ answers: ["chat"], slow: true });
 		expect(service.banner("other")).toEqual({
 			agentActive: false,
+			asking: false,
 			userControl: false,
 			app: null,
 		});
-		expect(service.banner("c1").agentActive).toBe(true);
+		// A turn that has not touched the computer holds nothing.
+		expect(service.banner("c1").agentActive).toBe(false);
+		const pending = service.call("c1", "t1", {
+			tool: "computer_scroll",
+			args: { app: "Notes", direction: "down" },
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(service.banner("c1")).toEqual({
+			agentActive: true,
+			asking: false,
+			userControl: false,
+			app: "Notes",
+		});
 		service.stop("c1");
+		await pending;
 		expect(service.banner("c1").userControl).toBe(true);
 		service.endTurn("c1", "t1");
 		expect(service.banner("c1").agentActive).toBe(false);
@@ -380,19 +433,69 @@ describe("computer service", () => {
 		expect(typeof audit[0]?.at).toBe("number");
 	});
 
-	it("shows who holds the computer", async () => {
+	it("shows the banner only while a call is in flight, never for a turn that does not touch the computer", async () => {
 		const { service, banners } = setup({ answers: ["chat"] });
+		// Turn start: nothing to show.
+		expect(banners.every((banner) => !banner.agentActive)).toBe(true);
 		await service.call("c1", "t1", {
 			tool: "computer_get_app_state",
 			args: { app: "Notes" },
 		});
-		expect(banners.at(-1)).toEqual({
+		expect(banners).toContainEqual({
 			agentActive: true,
+			asking: false,
 			userControl: false,
 			app: "Notes",
 		});
+		// The call is over: the banner clears while the turn goes on.
+		expect(banners.at(-1)?.agentActive).toBe(false);
 		service.endTurn("c1", "t1");
 		expect(banners.at(-1)?.agentActive).toBe(false);
+	});
+
+	it("a listing call does not raise the banner either way it ends, and clears it", async () => {
+		const { service, banners } = setup();
+		await service.call("c1", "t1", { tool: "computer_list_apps", args: {} });
+		expect(banners.at(-1)?.agentActive).toBe(false);
+	});
+
+	it("shows the banner with the app name while the person has not answered the dialog", async () => {
+		const { service, banners, answer } = setup({ hold: true });
+		const pending = service.call("c1", "t1", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(service.banner("c1")).toEqual({
+			agentActive: true,
+			asking: true,
+			userControl: false,
+			app: "Notes",
+		});
+		expect(banners.at(-1)?.asking).toBe(true);
+		answer("once");
+		await pending;
+		expect(banners.at(-1)?.asking).toBe(false);
+		expect(banners.at(-1)?.agentActive).toBe(false);
+	});
+
+	it("Stop during the approval wait ends the call and closes the dialog", async () => {
+		const { service, asked, askSignal } = setup({ hold: true });
+		const pending = service.call("c1", "t1", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(asked).toHaveLength(1);
+		service.stop("c1");
+		const stopped = await pending;
+		expect(stopped.ok).toBe(false);
+		expect((stopped as { error: string }).error).toContain("stopped");
+		// The dialog was given the call's signal: the app closes it when Stop is pressed.
+		expect(askSignal()?.aborted).toBe(true);
+		// Nothing was granted: the next call asks again after Hand back.
+		service.handBack("c1");
+		expect(service.banner("c1").asking).toBe(false);
 	});
 
 	it("says plainly when the helper cannot start", async () => {

@@ -73,6 +73,8 @@ export type ComputerControllerDeps = {
 	/** The native dialog: only the person at this computer can answer it. */
 	readonly confirm: (
 		request: ApprovalRequest & { action: string },
+		/** Ends the question: the dialog closes as a No (the person pressed Stop). */
+		signal?: AbortSignal,
 	) => Promise<ApprovalChoice>;
 	readonly push: (event: ComputerEvent) => void;
 	readonly openExternal: (url: string) => void;
@@ -209,8 +211,8 @@ export function createComputerController(deps: ComputerControllerDeps) {
 					helper.callTool(tool, args, { signal, timeoutMs: 25_000 }),
 			};
 		},
-		ask: (request) =>
-			deps.confirm({ ...request, action: ACTION_WORDS[request.tool] }),
+		ask: (request, signal) =>
+			deps.confirm({ ...request, action: ACTION_WORDS[request.tool] }, signal),
 		state: (chatId, banner) => deps.push({ kind: "banner", chatId, banner }),
 		audit: (entry) => {
 			entries.push(entry);
