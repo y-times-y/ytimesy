@@ -33,6 +33,8 @@ const { values } = parseArgs({
 		model: { type: "string", default: "GPT-6.2 Sol" },
 		// One real turn only: Fast chosen before the first message (no standard turn, no Stop turn).
 		"fast-only": { type: "boolean", default: false },
+		// Delegation (docs/local-helpers.md): a reader helper awaited, then a writer helper whose report arrives as a message.
+		delegate: { type: "boolean", default: false },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -187,6 +189,45 @@ try {
 		`document.querySelector('[data-kind=local-folder]')`,
 		10_000,
 	);
+
+	if (values.delegate) {
+		const toolNames = () =>
+			c.eval<string[]>(
+				`(document.body.innerText.match(/(Count files|Make file|researcher|writer|helper)[^\\n]{0,70}/gi) || []).slice(0, 12)`,
+				false,
+			);
+		await sendText(
+			c,
+			"Use the agent tool to start a read-only researcher helper titled 'Count files' with this brief: 'List the entries in the repository root folder (names only) and reply with only how many there are.' Set wait to true. When its report comes back, reply with exactly: HELPER-COUNT:<the number>",
+		);
+		await waitFor(c, `location.pathname.includes('/thread/')`, 20_000);
+		results.chatUrl = await c.eval<string>("location.pathname", false);
+		results.readerAnswered = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /HELPER-COUNT:\\s*\\d+/.test(e.innerText))`,
+			300_000,
+		);
+		results.readerReply = (
+			await c.eval<string>(
+				`(() => { const a=[...document.querySelectorAll('[data-role=assistant]')]; return a.length ? a[a.length-1].innerText : ''; })()`,
+				false,
+			)
+		).slice(0, 120);
+		results.readerTools = await toolNames();
+		await shot("d1-reader");
+		await sendText(
+			c,
+			"Now use the agent tool to start a writer helper titled 'Make file' with this brief: 'Create a file named helper-made.txt in your checkout containing the single line hello-from-helper, then report the file name.' Do not wait. When its report arrives as a message, reply with exactly: WRITER-DONE",
+		);
+		results.writerDone = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /WRITER-DONE/.test(e.innerText))`,
+			420_000,
+		);
+		results.writerTools = await toolNames();
+		await shot("d2-writer");
+		finish(0);
+	}
 
 	// ---- 1. standard speed --------------------------------------------------------------
 	const before1 = tierLines().length;
