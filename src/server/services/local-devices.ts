@@ -13,6 +13,7 @@ import {
 import { callerDeviceId } from "../adapters/caller-device";
 import { revokeDeviceHub } from "../adapters/device-hub-notify";
 import {
+	bindComputerKey,
 	chatPlacement,
 	createLocalDevice,
 	deviceSeenRecently,
@@ -83,6 +84,8 @@ export async function pairLocalDevice(
 		readonly name: string;
 		readonly platform?: string;
 		readonly version?: string;
+		/** The app's random install key: the same key is the same computer. */
+		readonly computerKey?: string;
 	},
 ) {
 	assertEnabled(userId);
@@ -109,7 +112,11 @@ export async function pairLocalDevice(
 }
 
 /** A fresh identity for a paired device that is still the user's (the app renews it). */
-export async function renewLocalDevice(userId: string, deviceId: string) {
+export async function renewLocalDevice(
+	userId: string,
+	deviceId: string,
+	computerKey?: string,
+) {
 	assertEnabled(userId);
 	const keys = signingKeys();
 	if (!(await localDeviceActive(userId, deviceId))) {
@@ -119,6 +126,8 @@ export async function renewLocalDevice(userId: string, deviceId: string) {
 			throw new LocalDevicesUnavailable(COMPUTER_TURNED_OFF);
 		throw new LocalDevicesUnavailable(COMPUTER_UNKNOWN);
 	}
+	// A computer paired before the install key existed joins in at its renewal.
+	if (computerKey) await bindComputerKey(userId, deviceId, computerKey);
 	const identity = await issueDeviceIdentity(keys.privateKey, {
 		userId,
 		deviceId,

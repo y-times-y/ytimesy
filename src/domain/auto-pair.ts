@@ -33,6 +33,20 @@ export function shouldRenewLocalDevice(
 	);
 }
 
+/**
+ * A computer paired before the install key existed tells the server its key
+ * once per run (an identity renewal carries it), so a later lost identity
+ * pairs it as the same computer. Null: nothing to do.
+ */
+export function shouldBindComputerKey(
+	local: Pick<LocalChatsState, "paired" | "deviceId" | "computerKey"> | null,
+	alreadyTried: boolean,
+): { readonly deviceId: string; readonly computerKey: string } | null {
+	if (alreadyTried || !local?.paired || !local.deviceId || !local.computerKey)
+		return null;
+	return { deviceId: local.deviceId, computerKey: local.computerKey };
+}
+
 export type AutoPairAction =
 	| { readonly kind: "none" }
 	/** Renew this computer's identity (still paired, or the same computer after an unpair). */

@@ -76,29 +76,94 @@ export class LocalDeviceLimit extends Error {
 	}
 }
 
-/** Pairs a computer; throws LocalDeviceLimit when the account already holds MAX_ACTIVE_DEVICES. */
+const COMPUTER_KEY =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Postgres: the column is not there yet (the migration has not run). */
+const UNDEFINED_COLUMN = "42703";
+
+const missingColumn = (error: unknown) =>
+	(error as { code?: string } | null)?.code === UNDEFINED_COLUMN;
+
+/**
+ * Pairs a computer; throws LocalDeviceLimit when the account already holds
+ * MAX_ACTIVE_DEVICES. With the app's install key, a computer that is already
+ * active under that key is the SAME computer: its row is kept (name, platform
+ * and version refreshed) and its id returned, so a computer that lost its
+ * identity (changed signing keys, a reset) comes back as itself and does not
+ * leave a second computer with a second Super agent. A removed computer is
+ * never matched. A database without the column pairs as before.
+ */
 export async function createLocalDevice(input: {
 	readonly userId: string;
 	readonly name: string;
 	readonly platform?: string;
 	readonly version?: string;
+	readonly computerKey?: string;
 }) {
+	const name = input.name.slice(0, 120) || "Computer";
+	const platform = input.platform?.slice(0, 32) ?? null;
+	const version = input.version?.slice(0, 64) ?? null;
+	const key =
+		input.computerKey && COMPUTER_KEY.test(input.computerKey)
+			? input.computerKey.toLowerCase()
+			: null;
+	if (key) {
+		try {
+			const same = await database().query<{ id: string }>(
+				`update local_device set name=$3,platform=$4,version=$5,last_seen_at=now()
+				 where user_id=$1 and computer_key=$2 and revoked_at is null returning id`,
+				[input.userId, key, name, platform, version],
+			);
+			const kept = same.rows[0]?.id;
+			if (kept) return kept;
+			const id = randomUUID();
+			const made = await database().query(
+				`insert into local_device(id,user_id,name,platform,version,computer_key,last_seen_at)
+				 select $1,$2,$3,$4,$5,$7,now()
+				 where (select count(*) from local_device where user_id=$2 and revoked_at is null) < $6`,
+				[id, input.userId, name, platform, version, MAX_ACTIVE_DEVICES, key],
+			);
+			if (!made.rowCount) throw new LocalDeviceLimit();
+			return id;
+		} catch (error) {
+			if (!missingColumn(error)) throw error;
+		}
+	}
 	const id = randomUUID();
 	const result = await database().query(
 		`insert into local_device(id,user_id,name,platform,version,last_seen_at)
 		 select $1,$2,$3,$4,$5,now()
 		 where (select count(*) from local_device where user_id=$2 and revoked_at is null) < $6`,
-		[
-			id,
-			input.userId,
-			input.name.slice(0, 120) || "Computer",
-			input.platform?.slice(0, 32) ?? null,
-			input.version?.slice(0, 64) ?? null,
-			MAX_ACTIVE_DEVICES,
-		],
+		[id, input.userId, name, platform, version, MAX_ACTIVE_DEVICES],
 	);
 	if (!result.rowCount) throw new LocalDeviceLimit();
 	return id;
+}
+
+/**
+ * Binds the app's install key to a computer that has none yet (an identity
+ * renewal does it, so computers paired before the key existed join in). Never
+ * replaces a key, and does nothing when another active computer of the account
+ * already holds this key or the database has no column yet.
+ */
+export async function bindComputerKey(
+	userId: string,
+	deviceId: string,
+	computerKey: string,
+) {
+	if (!COMPUTER_KEY.test(computerKey)) return false;
+	try {
+		const result = await database().query(
+			`update local_device d set computer_key=$3
+			 where d.id=$1 and d.user_id=$2 and d.revoked_at is null and d.computer_key is null
+			 and not exists (select 1 from local_device o where o.user_id=$2 and o.computer_key=$3 and o.revoked_at is null)`,
+			[deviceId, userId, computerKey.toLowerCase()],
+		);
+		return (result.rowCount ?? 0) > 0;
+	} catch (error) {
+		if (missingColumn(error)) return false;
+		throw error;
+	}
 }
 
 export async function listLocalDevices(

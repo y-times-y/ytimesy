@@ -190,13 +190,20 @@ function ComputerSection({
 			// The same computer comes back when the server still has it: its
 			// chats and its Super agent stay, and no second computer is added.
 			return turnOnComputer(state.lastDeviceId ?? null, {
-				renew: (deviceId) => renew({ data: { deviceId } }),
+				renew: (deviceId) =>
+					renew({
+						data: {
+							deviceId,
+							...(state.computerKey ? { computerKey: state.computerKey } : {}),
+						},
+					}),
 				pairNew: () =>
 					pair({
 						data: {
 							name: defaultComputerName(bridge.platform),
 							platform: bridge.platform,
 							version: bridge.appVersion,
+							...(state.computerKey ? { computerKey: state.computerKey } : {}),
 						},
 					}),
 				pair: (pairing) => local.pair(pairing),

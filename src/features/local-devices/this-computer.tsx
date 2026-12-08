@@ -1,7 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
-import { autoPairAction, runAutoPair } from "#/domain/auto-pair";
+import {
+	autoPairAction,
+	runAutoPair,
+	shouldBindComputerKey,
+} from "#/domain/auto-pair";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { authClient } from "../auth/client";
 import { defaultComputerName } from "./computer-name";
@@ -56,13 +60,21 @@ export function ThisComputer() {
 		busy.current = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		void runAutoPair(action, {
-			renew: (deviceId) => renew({ data: { deviceId } }),
+			renew: (deviceId) =>
+				renew({
+					data: {
+						deviceId,
+						...(local?.computerKey ? { computerKey: local.computerKey } : {}),
+					},
+				}),
 			pairNew: () =>
 				pairNew({
 					data: {
 						name: defaultComputerName(bridge.platform),
 						platform: bridge.platform,
 						version: bridge.appVersion,
+						// The same install pairing again is the same computer.
+						...(local?.computerKey ? { computerKey: local.computerKey } : {}),
 					},
 				}),
 			pair: (pairing) => localBridge.pair(pairing),
@@ -79,5 +91,18 @@ export function ThisComputer() {
 		});
 		return () => clearTimeout(timer);
 	}, [local, enabled, userId, retry, renew, pairNew, queryClient]);
+	// A computer paired before the install key existed tells the server its key
+	// once per run (a renewal carries it), so a later lost identity pairs it as
+	// the same computer. Quiet: a failure changes nothing.
+	const boundKey = useRef(false);
+	useEffect(() => {
+		const localBridge = desktopBridge()?.local;
+		const bind = shouldBindComputerKey(local, boundKey.current);
+		if (!localBridge || !userId || enabled !== true || !bind) return;
+		boundKey.current = true;
+		void renew({ data: bind })
+			.then((pairing) => localBridge.pair(pairing))
+			.catch(() => undefined);
+	}, [local, enabled, userId, renew]);
 	return null;
 }

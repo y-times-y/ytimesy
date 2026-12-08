@@ -5,6 +5,7 @@ import {
 	COMPUTER_UNKNOWN,
 	REMOVED_COMPUTER_NOTE,
 	runAutoPair,
+	shouldBindComputerKey,
 	turnOnComputer,
 } from "./auto-pair";
 import type { DevicePairing, LocalChatsState } from "./desktop-bridge";
@@ -145,6 +146,22 @@ it("renewing a paired computer the server forgot is left to the stale check", as
 		await runAutoPair({ kind: "renew", deviceId: "d1", paired: true }, d),
 	).toBe("failed");
 	expect(d.pairNew).not.toHaveBeenCalled();
+});
+
+it("an app paired before the install key existed binds it once, at its next start", () => {
+	const key = "33333333-3333-4333-8333-333333333333";
+	const paired = state({ paired: true, deviceId: "d1", computerKey: key });
+	expect(shouldBindComputerKey(paired, false)).toEqual({
+		deviceId: "d1",
+		computerKey: key,
+	});
+	// Once per run, only when paired and the app has a key (older apps have none).
+	expect(shouldBindComputerKey(paired, true)).toBeNull();
+	expect(shouldBindComputerKey(state({ paired: false }), false)).toBeNull();
+	expect(
+		shouldBindComputerKey(state({ paired: true, deviceId: "d1" }), false),
+	).toBeNull();
+	expect(shouldBindComputerKey(null, false)).toBeNull();
 });
 
 it("turning the computer back on brings back the same computer when the server still has it", async () => {

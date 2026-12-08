@@ -33,6 +33,7 @@ export const pairLocalDeviceFn = createServerFn({ method: "POST" })
 				name: z.string().trim().min(1).max(120),
 				platform: z.string().max(32).optional(),
 				version: z.string().max(64).optional(),
+				computerKey: z.uuid().optional(),
 			})
 			.strict()
 			.parse(data),
@@ -46,12 +47,17 @@ export const pairLocalDeviceFn = createServerFn({ method: "POST" })
 /** A new identity for a paired computer, before the old one expires. */
 export const renewLocalDeviceFn = createServerFn({ method: "POST" })
 	.validator((data: unknown) =>
-		z.object({ deviceId: z.uuid() }).strict().parse(data),
+		z
+			.object({ deviceId: z.uuid(), computerKey: z.uuid().optional() })
+			.strict()
+			.parse(data),
 	)
 	.handler(async ({ data }) => {
 		requireSameOrigin(getRequest());
 		const user = await requireUser(getRequest().headers);
-		return renewLocalDevice(user.id, data.deviceId).catch(readable);
+		return renewLocalDevice(user.id, data.deviceId, data.computerKey).catch(
+			readable,
+		);
 	});
 
 /** Settings › This computer: whether local chats are on, and the paired computers. */
