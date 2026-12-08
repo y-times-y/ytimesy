@@ -515,6 +515,34 @@ chat is approved on the computer the first time, an off computer shows
 offline, and the `local_device.capabilities` of the owner's computer has no
 folders after its next heartbeat.
 
+**Status update (phase 3 finish).** Built since the first cut: a browser starts
+a new chat on a local-only computer (the composer takes the computer's folders
+from its own live list, by name, with the opaque id standing where a path would;
+`place` reserves the chat id, the first message goes sealed with the same
+folder id; the computer maps the folder to its own local project, never to a
+project id the web named; the empty draft row the page made is removed; a
+computer whose starts are off answers with the plain line "New chats from other
+devices are off on this computer. Turn them on in the app's Settings."); files
+and images are refused when attached for such a chat, with one line (text only);
+the server stores no `folders` key at all for a local-only computer (an older
+reader gets an empty list from the schema default); two viewers and another
+user's refusal are proved in a hidden app and a headless browser. **Proved
+(hidden app, headless browser, `web-computers-proof.ts --until web`):** a second
+page of the same user reads the same chat and sees a message the first sent;
+a second signed-in user gets 404 `computer-gone` for list, read and send and
+sees nothing of the computer; with remote starts off the composer lists the
+computer as "Remote off" and a send is refused with the plain line above; with
+them on a new chat started in the browser exists on the computer (its store
+lists it), has no `agent_session`, inbox or turn row on the server, leaves no
+growth in the user's `agent_session` rows (the draft is removed) and is listed
+under the computer. **Not proved / open:** after the first message of a new
+chat started in the browser the page showed the Super agent view instead of the
+new chat although the chat was on the computer and listed (the reply was not
+seen in the page in three runs); `openChat` is now called after the first send
+and the run after that change still ended on the Super agent view. This is the
+one open defect of this cut. The hub's inbox and claim pieces stay for chats
+the database already holds (phase 6).
+
 **Privacy audit before the first web read of a local-only chat.**
 - *The relay.* The hub Durable Object has no logging of its own; it keeps
   counters (messages, presence and offline writes, pending reads), the
@@ -538,6 +566,31 @@ folders after its next heartbeat.
   version, last seen, running count, public sealing key, the two settings,
   `capabilities` (providers and model ids; an old stored value may still hold
   `folders` until the next heartbeat overwrites it).
+
+**Audit findings (phase 3 finish).**
+- *Edge Worker traces.* `wrangler.edge-executor.jsonc` has
+  `observability: { enabled: true, traces: { enabled: true } }` with no
+  `head_sampling_rate`, so every invocation is traced; `wrangler.web.jsonc` has
+  logs only (`observability: { enabled: true }`). Cloudflare's own spans record
+  method, URL and timing; our code attaches no body or argument to a span or log
+  on the live routes (no `console.*` in the hub, the two services or the route
+  files). Whether Cloudflare's automatic fetch/binding spans capture request
+  bodies is documented as off by default but was **not verified** against a
+  deployed Worker; check one trace after a deploy.
+- *Minidumps.* `crashReporter.start` uploads only when sharing is on and a
+  token is held, `extra: {}`, `compress: true`. A Chromium minidump holds thread
+  stacks and registers and may hold fragments of memory near them; Electron's
+  API has no switch to drop stack memory, so a chat shown on screen can appear
+  in a dump in principle. **Not inspected** (no dump was opened). The privacy
+  page and the app's choice card should say a crash report can contain fragments
+  of what was on screen (copy to be decided by the owner). Not changed in code.
+- *JS error reports.* Strict by construction (`diagnostics-event.ts`: no field
+  can hold a message, URL or body; stacks reduce to our bundle's files). One
+  leak path found and fixed with a test first: a frame from a file in the
+  person's own project under a `src/`, `dist/` or `assets/` folder was kept
+  as `src/billing/charge.ts`; local files now count as ours only inside the
+  packaged app (`app.asar/`) or as one of the desktop bundle's own `dist/`
+  files. The stack never carries a message line.
 
 ### Phase 4. Projects and Y² on the computer
 
