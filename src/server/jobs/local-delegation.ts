@@ -34,7 +34,7 @@ export async function fileHelperReport(
 	text: string,
 ): Promise<void> {
 	try {
-		if (session.contentStaysHereNow()) return;
+		if (session.contentStaysHereNow() && !session.hasLocalHelpers()) return;
 		const ancestors = (await (
 			session.port as unknown as (op: string, args: unknown) => Promise<unknown>
 		)("subagent", {
@@ -69,7 +69,7 @@ export async function localDelegationTools(input: {
 	readonly reasoning?: string;
 }): Promise<ToolSet> {
 	const { session } = input;
-	if (session.contentStaysHereNow()) return {};
+	if (session.contentStaysHereNow() && !session.hasLocalHelpers()) return {};
 	const call = <T>(op: string, args: unknown) =>
 		(
 			session.port as unknown as (op: string, args: unknown) => Promise<unknown>

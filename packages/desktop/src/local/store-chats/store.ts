@@ -174,7 +174,27 @@ create table local_project (
 );
 `,
 	},
+	{
+		// Helpers of chats whose content stays on this computer: a helper is a
+		// chat of its own (its items are in `chat`) with a parent and a role, here.
+		// The record (title, brief, budget, workspace) is sealed. running: 1 while
+		// its turn runs; a launch that finds it set marks the helper interrupted.
+		version: 6,
+		sql: `
+create table local_helper (
+  id text primary key,
+  root_id text not null,
+  parent_id text not null,
+  running integer not null default 0,
+  created_at integer not null,
+  body blob not null
+);
+create index local_helper_by_root on local_helper(root_id);
+`,
+	},
 ];
+
+import type { LocalHelperRecord } from "../../../../../src/server/jobs/local-helpers.ts";
 
 export type StoreHook = (point: string) => void;
 
@@ -1561,6 +1581,80 @@ export class ChatStore {
 					on ? 1 : 0,
 					id,
 				).changes > 0,
+		);
+	}
+
+	// ---- helpers (chats that stay on this computer) ---------------------------------
+
+	/** Keeps a helper's record (sealed). The helper's chat rows are the turn's own writes. */
+	putHelper(record: LocalHelperRecord) {
+		const body = this.sealer.seal(
+			JSON.stringify(record),
+			`local-helper|${record.id}`,
+		);
+		this.write("helper", false, () =>
+			this.prepare(
+				`insert into local_helper(id, root_id, parent_id, running, created_at, body) values(?,?,?,?,?,?)
+				 on conflict(id) do update set running=excluded.running, body=excluded.body`,
+			).run(
+				record.id,
+				record.rootId,
+				record.parentId,
+				record.turnStatus === "running" ? 1 : 0,
+				Date.parse(record.createdAt) || this.now(),
+				body,
+			),
+		);
+	}
+
+	private helperOf(row: { id: string; body: Uint8Array }): LocalHelperRecord {
+		return JSON.parse(
+			this.sealer.open(row.body, `local-helper|${row.id}`),
+		) as LocalHelperRecord;
+	}
+
+	getHelper(id: string): LocalHelperRecord | null {
+		const row = this.prepare(
+			"select id, body from local_helper where id=?",
+		).get(id) as { id: string; body: Uint8Array } | undefined;
+		return row ? this.helperOf(row) : null;
+	}
+
+	/** Every helper below a root chat, oldest first. */
+	helpersOfRoot(rootId: string): LocalHelperRecord[] {
+		return (
+			this.prepare(
+				"select id, body from local_helper where root_id=? order by created_at, id",
+			).all(rootId) as { id: string; body: Uint8Array }[]
+		).map((row) => this.helperOf(row));
+	}
+
+	/** Every helper (the lists hide them, the agent panel and the Super agent read them). */
+	allHelpers(): LocalHelperRecord[] {
+		return (
+			this.prepare(
+				"select id, body from local_helper order by created_at, id",
+			).all() as { id: string; body: Uint8Array }[]
+		).map((row) => this.helperOf(row));
+	}
+
+	/** Helpers whose turn was running when the last launch ended. */
+	runningHelpers(): LocalHelperRecord[] {
+		return (
+			this.prepare(
+				"select id, body from local_helper where running=1",
+			).all() as {
+				id: string;
+				body: Uint8Array;
+			}[]
+		).map((row) => this.helperOf(row));
+	}
+
+	helperIds(): Set<string> {
+		return new Set(
+			(
+				this.prepare("select id from local_helper").all() as { id: string }[]
+			).map((row) => row.id),
 		);
 	}
 

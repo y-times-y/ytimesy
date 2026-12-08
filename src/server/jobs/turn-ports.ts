@@ -197,6 +197,8 @@ export interface TurnPorts {
 	 * port for such a chat, so the turn offers no agent tools.
 	 */
 	readonly contentStaysHere?: () => boolean;
+	/** The app's own helper store serves this turn: a chat whose content stays here still has helpers. */
+	readonly localHelpers?: () => boolean;
 	/**
 	 * Only a computer's turn has it: moving this chat to the cloud
 	 * (move_to_cloud, services/move-to-cloud-tool.ts), done by the device.

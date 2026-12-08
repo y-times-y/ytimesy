@@ -316,6 +316,7 @@ export async function deviceTurnPorts(
 		ySquaredComputer: true,
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
 		contentStaysHere: () => session.contentStaysHereNow(),
+		localHelpers: () => session.hasLocalHelpers(),
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,
 		// What a box does through the edge and a computer does itself, or not

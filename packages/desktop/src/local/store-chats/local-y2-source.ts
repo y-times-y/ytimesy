@@ -76,6 +76,35 @@ export function localY2Source(
 		projectName: project.name,
 		y2ChatId: project.y2ChatId,
 		threads: listed,
-		thread: (chatId) => listed().find((thread) => thread.id === chatId) ?? null,
+		thread: (chatId) => {
+			const found = listed().find((thread) => thread.id === chatId);
+			if (found) return found;
+			// A helper of one of the project's threads: not listed (it is not a thread
+			// of its own), but read by id, as the cloud's tools tell it apart.
+			const helper = store.getHelper(chatId);
+			if (!helper) return null;
+			const lead = listed().find((thread) => thread.id === helper.rootId);
+			if (!lead) return null;
+			const info = store.chatInfo(helper.id);
+			return {
+				id: helper.id,
+				title: helper.title,
+				state:
+					helper.turnStatus === "running"
+						? "running"
+						: helper.taskState === "failed"
+							? "failed"
+							: "idle",
+				createdAt: Date.parse(helper.createdAt) || 0,
+				updatedAt: info?.updatedAt ?? (Date.parse(helper.updatedAt) || 0),
+				folder: lead.folder ?? null,
+				branch: info?.meta?.branch ?? null,
+				modelId: helper.listedModelId,
+				itemCount: info?.itemsRev ?? 0,
+				parentId: helper.parentId,
+				role: helper.role,
+				...wordsOf(store, helper.id),
+			};
+		},
 	};
 }

@@ -10,6 +10,22 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
  * turn runs exactly as before.
  */
 export type LocalTurnHooks = {
+	/**
+	 * Helpers of chats whose content stays here (docs/local-helpers.md): where
+	 * their records live and what a helper's own turn reads. The runner builds
+	 * `helpers` from it (the link every local turn goes through).
+	 */
+	helperStore?: {
+		readonly storage: import("./local-helpers").LocalHelperStorage;
+		readonly items: (chatId: string) => readonly unknown[];
+		readonly messages: (chatId: string) => readonly import("ai").ModelMessage[];
+		readonly facts: (
+			chatId: string,
+			placement?: { readonly projectId: string; readonly folder: string },
+		) => import("./local-only-ports").LocalOnlyChatFacts;
+	};
+	/** Set by the runner from `helperStore`: the helper link a turn attaches to. */
+	helpers?: import("./local-helper-runner").LocalHelpersLink;
 	/** The claimed session, wrapped so every write also lands in the local store. Same surface. */
 	session(session: TurnBoxTurnSession): TurnBoxTurnSession;
 	/**

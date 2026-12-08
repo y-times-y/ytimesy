@@ -43,6 +43,10 @@ import {
 } from "./device-workspace";
 import { createChangeNotice } from "./local-change-notice";
 import { sweepHelperForks } from "./local-helper-forks";
+import {
+	createLocalHelpers,
+	type LocalHelpersLink,
+} from "./local-helper-runner";
 import { localOnlyPorts } from "./local-only-ports";
 import { createLocalQueue } from "./local-queue";
 import {
@@ -285,6 +289,21 @@ export async function runDeviceTurn(
 	// With the local store on, the turn runs on a session that also writes
 	// there (it forwards everything to the server session unchanged).
 	claimed.folderResolver = options.resolveFolder ?? null;
+	// Helpers of a chat whose content stays here: the turn gets the app's helper store.
+	const helpers = options.local?.helpers;
+	await helpers?.attach(claimed).catch(() => undefined);
+	try {
+		return await runDeviceTurnOnSession(claimed, options, origin);
+	} finally {
+		helpers?.detach(claimed);
+	}
+}
+
+async function runDeviceTurnOnSession(
+	claimed: TurnBoxTurnSession,
+	options: Parameters<typeof runDeviceTurn>[1],
+	origin: TurnOrigin,
+) {
 	const session = options.local?.session(claimed) ?? claimed;
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
 	if (
@@ -426,6 +445,12 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		...(onLocalProgress ? { onLocalProgress } : {}),
 	});
 	let running = 0;
+	/** The helper link of this launch (local-helper-runner.ts); turns run with it in `local`. */
+	let helperLink: LocalHelpersLink | undefined;
+	const turnOptions = () =>
+		helperLink && options.local
+			? { ...options, local: { ...options.local, helpers: helperLink } }
+			: options;
 	let refused: string | null = null;
 	let rejected = false;
 	let stopped = false;
@@ -476,7 +501,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			});
 			try {
 				// Claimed from the edge: started from the web, a phone or the server, not in this window.
-				await runDeviceTurn(session, options, "remote");
+				await runDeviceTurn(session, turnOptions(), "remote");
 			} finally {
 				running--;
 				report();
@@ -763,7 +788,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 								report();
 								ownTurns.add(session);
 								try {
-									await runDeviceTurn(session, options, "window");
+									await runDeviceTurn(session, turnOptions(), "window");
 								} finally {
 									ownTurns.remove(session);
 									if (standaloneTurns.get(session.turn.session_id) === session)
@@ -802,6 +827,37 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					}),
 			})
 		: null;
+	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
+	// a helper's turn runs here like a local-only turn of its own chat, and its
+	// report comes back to the lead as a message. Nothing about it reaches the server.
+	if (options.local?.helperStore && ownSend && localQueue) {
+		const store = options.local.helperStore;
+		helperLink = createLocalHelpers({
+			userId: ownSend.userId,
+			storage: store.storage,
+			items: store.items,
+			messages: store.messages,
+			facts: store.facts,
+			run: async (session) => {
+				running++;
+				report();
+				ownTurns.add(session);
+				try {
+					await runDeviceTurn(session, turnOptions(), "window");
+				} finally {
+					ownTurns.remove(session);
+					running--;
+					report();
+				}
+			},
+			submitLead: (request) => localQueue.submit(request),
+			stopChat: (chatId) => ownTurns.stop(chatId),
+			...(onLocalProgress ? { onLocalProgress } : {}),
+			...(options.now ? { now: options.now } : {}),
+		});
+		// A helper whose turn the last launch was running is interrupted, never restarted.
+		helperLink.markInterrupted();
+	}
 	let resuming = false;
 	const resumeSends = () => {
 		if (!ownSend || resuming || refused || stopped) return;
@@ -875,7 +931,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		 */
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
-		stopLocal: (chatId: string) => ownTurns.stop(chatId),
+		stopLocal: (chatId: string) => {
+			// Stop on a chat stops the helpers it started, however they run.
+			helperLink?.stopTree(chatId);
+			return ownTurns.stop(chatId);
+		},
 		wake: () => {
 			lastWakeAt = Date.now();
 			dispatcher.wake();

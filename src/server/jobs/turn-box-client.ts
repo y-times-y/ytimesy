@@ -19,9 +19,9 @@ import {
 	type BoxPortArgs,
 	type BoxPortOp,
 	claimResponse,
-	type DeviceStartRefusal,
 	type DeviceMoveAnswer,
 	type DeviceMoveRequest,
+	type DeviceStartRefusal,
 	type DeviceStartRequest,
 	edgeSocketMessage,
 	historyResponse,
@@ -47,9 +47,17 @@ import {
 	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
 } from "#/domain/turn-box-tunnel";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
+import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
 import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
+
+/** The app's helper store, as a session's port overlay (local-helpers.ts, `portsFor`). */
+export type LocalHelperOverlay = (
+	op: string,
+	args: unknown,
+	next: () => Promise<unknown>,
+) => Promise<unknown>;
 
 /** A relayed Claude Code MCP call as the edge pushes it. */
 export type ClaudeRelayFrame = Extract<
@@ -1293,6 +1301,38 @@ export class TurnBoxTurnSession {
 	 * turn's chat or project TurnBoxPortForbidden (403).
 	 */
 	async port<Op extends BoxPortOp>(
+		op: Op,
+		args: BoxPortArgs<Op>,
+	): Promise<unknown> {
+		// Helpers of a chat whose content stays here: the app's own helper store
+		// answers the helper ops, for a local-only turn and a content-free one
+		// alike (docs/local-helpers.md).
+		if (
+			this.localHelpers &&
+			LOCAL_HELPER_OPS.has(op) &&
+			(this.standalonePorts || this.contentStaysHereNow())
+		) {
+			const answer = await this.localHelpers(op, args, () =>
+				this.basePort(op, args),
+			);
+			if (answer !== NOT_HELPER_OP) return answer;
+		}
+		return this.basePort(op, args);
+	}
+
+	/** The helper store of the app that holds this chat's helpers (set by the runner); absent: none. */
+	private localHelpers: LocalHelperOverlay | null = null;
+
+	setLocalHelpers(overlay: LocalHelperOverlay) {
+		this.localHelpers = overlay;
+	}
+
+	/** Whether the app's helper store serves this turn (its helpers need no server record). */
+	hasLocalHelpers() {
+		return this.localHelpers !== null;
+	}
+
+	private async basePort<Op extends BoxPortOp>(
 		op: Op,
 		args: BoxPortArgs<Op>,
 	): Promise<unknown> {

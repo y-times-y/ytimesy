@@ -111,7 +111,14 @@ export function listChats(
 		if (!projectOfFolder.size || !info.meta?.folder) return undefined;
 		return projectOfFolder.get(folderKey(info.meta.folder));
 	};
-	const infos = store.chatInfos().filter((info) => !info.meta?.hiddenAt);
+	// Helper chats are not threads: they are listed apart, for the agent panel.
+	const helperRecords = store.allHelpers();
+	const helperIds = new Set(helperRecords.map((record) => record.id));
+	const allInfos = store.chatInfos().filter((info) => !info.meta?.hiddenAt);
+	const infos = allInfos.filter((info) => !helperIds.has(info.id));
+	const helperUpdated = new Map(
+		allInfos.map((info) => [info.id, info.updatedAt]),
+	);
 	const held = new Set(infos.map((info) => info.id));
 	// A Y² that has not run yet has no chat row: it is listed from its project, so it opens and takes its first message.
 	const unrun = [...y2Of.values()]
@@ -132,6 +139,26 @@ export function listChats(
 		);
 	return {
 		available: true,
+		...(helperRecords.length
+			? {
+					helpers: helperRecords.map((record) => {
+						const folder = allInfos.find((info) => info.id === record.rootId)
+							?.meta?.folder;
+						return {
+							id: record.id,
+							parentId: record.parentId,
+							rootId: record.rootId,
+							role: record.role,
+							title: record.title,
+							taskState: record.taskState,
+							interrupted: record.interrupted === true,
+							updatedAt:
+								helperUpdated.get(record.id) ?? Date.parse(record.updatedAt),
+							...(folder ? { folder } : {}),
+						};
+					}),
+				}
+			: {}),
 		...(folders ? { folders: known } : {}),
 		// A hidden import stays in the store but is never listed.
 		chats: [
