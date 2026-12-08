@@ -14,7 +14,8 @@
 // readProc, spawnTar, sleep, now), so the whole backend is tested against a fake host.
 import { existsSync, readFileSync } from "node:fs";
 import { freemem, totalmem } from "node:os";
-import { dirname, join } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { basename, dirname, join } from "node:path";
 import { MIRROR_DIRECTORY, forkImageName, readHostDiskFreeMiB, templateImageName } from "./docker.mjs";
 import { MIB, humanSize, imageFile, layoutFor, parseImage, shortId } from "./firecracker-disk.mjs";
 import { admissionView, balloonTargetMiB, committedMiB, memoryPressure, parseMemAvailableMiB, parseMemTotalMiB } from "./firecracker-memory.mjs";
@@ -138,6 +139,14 @@ export function createFirecrackerBackend(options = {}) {
 	const exitLogged = new Set();
 	const oomSeen = new Map();
 	const counters = createCounters();
+	/** How late the agent's own timers run (ms, the worst since the last fc-create line): a busy host starves the agent too. */
+	const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+	loopDelay.enable();
+	const loopLagMs = () => {
+		const worst = Math.round(loopDelay.max / 1e6);
+		loopDelay.reset();
+		return worst;
+	};
 	let loading = null;
 	let hostReady = null;
 
@@ -524,6 +533,49 @@ export function createFirecrackerBackend(options = {}) {
 		await must("grow filesystem", "resize2fs", [path]);
 	};
 
+	/**
+	 * `file` grown to `diskMiB`, made once per size and then shared by reflink. Growing a disk (the check and the resize) took
+	 * 2.5 to 3.5 s of every create in a 128-VM soak and more under a burst; a copy that is already the size makes a create's
+	 * disk a one-millisecond clone. The copy is named by the source's size and time, so a rebuilt image or template gets a new one;
+	 * a build that fails leaves the create on the old path (clone, then grow).
+	 */
+	const grownCopies = new Map();
+	const grownSource = async (file, diskMiB) => {
+		const info = await fs.stat(file);
+		if (info.size >= diskMiB * MIB) return file;
+		const prefix = `${basename(file, ".ext4")}-${diskMiB}m-`;
+		const target = join(dir, "grown", `${prefix}${Math.round(info.mtimeMs)}-${info.size}.ext4`);
+		let pending = grownCopies.get(target);
+		if (!pending) {
+			pending = (async () => {
+				try {
+					await fs.stat(target);
+					return target;
+				} catch {
+					// not made yet
+				}
+				const partial = `${target}.partial`;
+				try {
+					await fs.mkdir(dirname(target), { recursive: true });
+					await cloneFile(file, partial);
+					await growDisk(partial, diskMiB);
+					await fs.rename(partial, target);
+				} catch (error) {
+					await fs.rm(partial, { force: true }).catch(() => {});
+					throw error;
+				}
+				// Older copies of this source at this size are no use any more.
+				for (const name of await fs.readdir(dirname(target)).catch(() => [])) {
+					if (name.startsWith(prefix) && join(dirname(target), name) !== target) await fs.rm(join(dirname(target), name), { force: true }).catch(() => {});
+				}
+				return target;
+			})();
+			grownCopies.set(target, pending);
+			pending.catch(() => grownCopies.delete(target));
+		}
+		return pending;
+	};
+
 	const sourceOf = async (image) => {
 		const parsed = parseImage(image);
 		if (!parsed) throw invalid("image is not an image this host can start from");
@@ -669,17 +721,20 @@ export function createFirecrackerBackend(options = {}) {
 					const startedAt = now();
 					const boots = bootingIds.size;
 					await fs.mkdir(layout.root, { recursive: true });
+					const madeAt = now();
 					// A fork's copy is its own: move it in. Anything else is cloned.
 					if (parsed.kind === "fork") await fs.rename(file, layout.rootfs);
-					else await cloneFile(file, layout.rootfs);
+					else await cloneFile(await grownSource(file, spec.diskMiB).catch(() => file), layout.rootfs);
+					const copiedAt = now();
 					await growDisk(layout.rootfs, spec.diskMiB);
+					const grownAt = now();
 					await saveMeta(machine);
 					const clonedAt = now();
 					await bootCounted(machine);
 					const bootedAt = now();
 					await succeeded("workspace setup", machine.id, { argv: ["install", "-d", "-o", WORKSPACE_USER, "-g", WORKSPACE_USER, WORKSPACE_ROOT], user: "root", cwd: "/", timeoutMs: 60_000 });
 					// Where a create's time goes under a burst (the 100-user run: 5 s for the first chats, 60 to 75 s once hundreds were in flight).
-					emit({ level: "info", message: "fc-create", id: shortHash(machine.id), cloneMs: clonedAt - startedAt, bootMs: bootedAt - clonedAt, setupMs: now() - bootedAt, totalMs: now() - startedAt, booting: boots });
+					emit({ level: "info", message: "fc-create", id: shortHash(machine.id), cloneMs: clonedAt - startedAt, mkdirMs: madeAt - startedAt, copyMs: copiedAt - madeAt, growMs: grownAt - copiedAt, metaMs: clonedAt - grownAt, bootMs: bootedAt - clonedAt, setupMs: now() - bootedAt, totalMs: now() - startedAt, booting: boots, loopLagMs: loopLagMs() });
 				} catch (error) {
 					await dropMachine(machine.id).catch(() => {});
 					throw error;

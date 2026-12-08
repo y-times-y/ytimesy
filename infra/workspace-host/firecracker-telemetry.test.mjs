@@ -133,7 +133,7 @@ describe("fc-create and fc-start timing", () => {
 		const line = logs.find((entry) => entry.message === "fc-create");
 		assert.equal(line.level, "info");
 		assert.equal(line.id, shortHash(ID));
-		for (const field of ["cloneMs", "bootMs", "setupMs", "totalMs", "booting"]) assert.equal(typeof line[field], "number", field);
+		for (const field of ["cloneMs", "mkdirMs", "copyMs", "growMs", "metaMs", "bootMs", "setupMs", "totalMs", "booting", "loopLagMs"]) assert.equal(typeof line[field], "number", field);
 		assert.ok(!JSON.stringify(line).includes(ID));
 	});
 
