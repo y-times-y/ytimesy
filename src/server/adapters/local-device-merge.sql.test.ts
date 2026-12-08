@@ -107,6 +107,27 @@ beforeEach(async () => {
 });
 afterEach(() => db.close());
 
+it("the sidebar leaves out the Super agent of a computer the person removed, and nothing else", async () => {
+	const { NOT_REMOVED_COMPUTER_Y_SQUARED_SQL } = await import(
+		"./local-chat-visibility"
+	);
+	const shown = async () =>
+		(
+			await db.query<{ id: string }>(
+				`select s.id from agent_session s where ${NOT_REMOVED_COMPUTER_Y_SQUARED_SQL}`,
+			)
+		).rows.map((row) => row.id);
+	const y2 = await chat(old, { role: "y2", project: "p1" });
+	const thread = await chat(old, { project: "p1" });
+	const other = await chat(keep, { role: "y2", project: "p2" });
+	expect(await shown()).toEqual(expect.arrayContaining([y2, thread, other]));
+	await devices.revokeLocalDevice("alice", old);
+	const after = await shown();
+	expect(after).not.toContain(y2);
+	// Its ordinary chats and the other computer's Super agent are untouched.
+	expect(after).toEqual(expect.arrayContaining([thread, other]));
+});
+
 it("lists computers of one account that look the same, to choose from", async () => {
 	await devices.createLocalDevice({ userId: "alice", name: "Other Mac" });
 	const groups = await merge.findDuplicateComputers("alice");

@@ -42,6 +42,15 @@ export const CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL = `(s.execution_place <> 'de
   and (d.last_seen_at > now() - make_interval(secs => ${DEVICE_ONLINE_MS / 1000})
    or (d.hub_connected and d.last_seen_at > now() - make_interval(secs => ${HUB_ONLINE_WINDOW_MS / 1000})))))`;
 
+/**
+ * SQL for `agent_session s`: the chat is not the Super agent of a computer the
+ * person REMOVED. Removing a computer only marks it removed (its chats stay
+ * for the record), so without this its Super agent row kept showing in the
+ * sidebar, for the desktop app too, long after the computer was gone.
+ */
+export const NOT_REMOVED_COMPUTER_Y_SQUARED_SQL = `(s.chat_role is distinct from 'y2' or s.execution_place is distinct from 'device' or not exists (
+ select 1 from local_device d where d.id = s.device_id and d.revoked_at is not null))`;
+
 /** Throws ComputerOffError when this request may not read the chat now because its computer is off. */
 export async function assertChatReadableNow(userId: string, sessionId: string) {
 	if (!(await hidesOfflineComputers(userId))) return;

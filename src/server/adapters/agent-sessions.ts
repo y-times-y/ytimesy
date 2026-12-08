@@ -46,6 +46,7 @@ import {
 	assertChatReadableNow,
 	CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL,
 	hidesOfflineComputers,
+	NOT_REMOVED_COMPUTER_Y_SQUARED_SQL,
 } from "./local-chat-visibility";
 import { heldForSetupSql } from "./queued-user-messages";
 import { requestMemo } from "./request-memo";
@@ -404,6 +405,7 @@ export async function listSidebarAgentSessions(
 		 where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
 		   and s.archived_at is null and ${NOT_CANARY_CHAT}
 		   and ${NOT_UNPINNED_Y_SQUARED_CHAT}
+		   and ${NOT_REMOVED_COMPUTER_Y_SQUARED_SQL}
 		   ${onlineOnly ? `and ${CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL}` : ""}
 		 order by s.updated_at desc`,
 		[userId, projectId],
