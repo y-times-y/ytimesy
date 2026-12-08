@@ -1,4 +1,3 @@
-import { requestMemo } from "../adapters/request-memo";
 import { betterAuth } from "better-auth";
 import { captcha, emailOTP } from "better-auth/plugins";
 import { referralCookieValue } from "#/domain/referral";
@@ -20,6 +19,7 @@ import {
 	recordLegalAcceptanceAtSignIn,
 } from "../adapters/legal-acceptance";
 import { attributeReferral } from "../adapters/referral";
+import { requestMemo } from "../adapters/request-memo";
 import { recordUserAttribution } from "../adapters/user-attribution";
 import { serverConfig } from "../config";
 import {
@@ -172,6 +172,15 @@ export function authCaptchaPlugins(appUrl: string) {
 
 /** The part of a Better Auth instance a sign-up for an existing address uses. */
 export type CodeSender = {
+	/** The instance's internals: used to drop a password a stranger set before the address was proven. */
+	readonly $context?: Promise<{
+		readonly internalAdapter: {
+			findAccounts(
+				userId: string,
+			): Promise<{ id: string; providerId: string }[]>;
+			deleteAccount(id: string): Promise<unknown>;
+		};
+	}>;
 	readonly api: {
 		sendVerificationOTP(input: {
 			body: { email: string; type: "email-verification" };
@@ -198,6 +207,17 @@ export type CodeSender = {
  * database context ended was emailed but never stored, so it never worked.
  * A failed send is logged; the outbox retries what it holds.
  */
+async function discardPendingPassword(
+	sender: CodeSender | undefined,
+	userId: string,
+) {
+	const { internalAdapter } = (await sender?.$context) ?? {};
+	if (!internalAdapter) return;
+	for (const account of await internalAdapter.findAccounts(userId))
+		if (account.providerId === "credential")
+			await internalAdapter.deleteAccount(account.id);
+}
+
 export function existingAddressSignUp(
 	appUrl: string,
 	codeSender: () => CodeSender | undefined,
@@ -205,8 +225,21 @@ export function existingAddressSignUp(
 	return async ({
 		user,
 	}: {
-		user: { email: string; emailVerified?: boolean };
+		user: { id?: string; email: string; emailVerified?: boolean };
 	}) => {
+		// An address that never finished verifying may carry a password somebody
+		// else chose when they first typed this address. A second sign-up for it
+		// is the sign that more than one person is using it, so the pending
+		// password is dropped: whoever proves the mailbox signs in by reset link,
+		// GitHub or Google, and cannot inherit a password they did not choose.
+		if (!user.emailVerified && user.id)
+			await discardPendingPassword(codeSender(), user.id).catch(
+				(error: unknown) => {
+					console.error("Could not drop the pending password.", {
+						error: error instanceof Error ? error.message : String(error),
+					});
+				},
+			);
 		const send = user.emailVerified
 			? persistAuthEmail({
 					to: user.email,

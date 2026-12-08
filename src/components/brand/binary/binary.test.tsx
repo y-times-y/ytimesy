@@ -54,7 +54,7 @@ for (const [name, layout] of Object.entries(RAIN_LAYOUTS) as [
 
 	it(`${name}: every step lands on the layout's beat`, () => {
 		for (const column of rainColumns(layout)) {
-			expect(Number.isInteger(column.delay)).toBe(true);
+			expect(Number.isInteger(column.delay / layout.beat)).toBe(true);
 			expect(column.delay).toBeLessThanOrEqual(0);
 			expect(Math.abs(column.delay % layout.beat)).toBe(0);
 			// One line per step: RAIN_LINES steps, each a whole number of beats.
@@ -97,9 +97,10 @@ it("a layered layout animates only its layers, never a column", () => {
 	}
 });
 
-it("the CSS steps by line, pauses when hidden, and sits still for reduced motion", () => {
+it("the CSS moves smoothly, pauses when hidden, and sits still for reduced motion", () => {
 	const css = read("binary-design.css");
-	expect(css).toContain(`steps(${RAIN_LINES})`);
+	expect(css).toContain("binary-rain-fall linear infinite");
+	expect(css).not.toContain("steps(");
 	expect(css).toContain("html[data-binary-paused] .binary-rain-col");
 	expect(css).toContain("html[data-binary-paused] .binary-rain-layer");
 	const block = css.slice(css.indexOf("prefers-reduced-motion"));
@@ -138,9 +139,9 @@ it("uses only the brand's facet grays, white, the app's accent and the page blac
 	expect(css).not.toMatch(/\b(hsl|hsla|oklch|oklab|lab|lch|color)\(/);
 });
 
-it("the web layout is the cheap one: two layers, a slow beat, no per-column animation", () => {
+it("the web layout is the cheap one: two layers, smooth on the compositor, no per-column animation", () => {
 	expect(RAIN_LAYOUT_WEB.layers).toBe(2);
-	expect(RAIN_LAYOUT_WEB.beat).toBeGreaterThanOrEqual(3);
+	expect(RAIN_LAYOUT_WEB.beat).toBeLessThanOrEqual(1);
 });
 
 it("is lazy, web-only and never in the desktop-only screens", () => {

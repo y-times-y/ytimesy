@@ -626,10 +626,20 @@ export async function runSoak({
 		report.cleanupFailures = failures;
 	}
 
+	// Where the creates' time went (the agent's fc-create lines): the burst is the same shape as a real one.
+	const creates = backendEvents().filter((event) => event.message === "fc-create");
+	const spread = (key) => {
+		const values = creates.map((event) => event[key]).filter(Number.isFinite).sort((a, b) => a - b);
+		return values.length ? { p50: values[Math.ceil(values.length * 0.5) - 1], p90: values[Math.ceil(values.length * 0.9) - 1], max: values.at(-1) } : null;
+	};
+	report.createTimes = { n: creates.length, booting: Math.max(0, ...creates.map((event) => event.booting ?? 0)) };
+	for (const key of ["mkdirMs", "copyMs", "growMs", "metaMs", "cloneMs", "bootMs", "setupMs", "totalMs", "loopLagMs"]) report.createTimes[key] = spread(key);
+	err(`create times: ${JSON.stringify(report.createTimes)}`);
+
 	const verdict = evaluate(report, opts);
 	const extra = { admitted: report.admitted, requested: report.requested, refusals: report.refusals, restarts: report.restarts };
 	err(`\n${verdictTable(verdict, extra)}`);
-	emit({ summary: true, ok: verdict.ok, ...extra, execs: report.execs, execFailures: report.execFailures, failureSamples: report.failureSamples, unexpectedExits: report.unexpectedExits.length, finalProbeFailures: report.finalProbeFailures.length, trims: totals.trims, admissionRefusals: totals.admissionRefusals, checks: verdict.checks, metrics: verdict.metrics });
+	emit({ summary: true, ok: verdict.ok, ...extra, execs: report.execs, execFailures: report.execFailures, failureSamples: report.failureSamples, createTimes: report.createTimes, unexpectedExits: report.unexpectedExits.length, finalProbeFailures: report.finalProbeFailures.length, trims: totals.trims, admissionRefusals: totals.admissionRefusals, checks: verdict.checks, metrics: verdict.metrics });
 	return { ok: verdict.ok, verdict, report };
 }
 

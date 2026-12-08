@@ -37,7 +37,8 @@ GITHUB_*, TOKEN_VAULT_KEY, POSTHOG_*, YTIMESY_*_URL for the edge, ...), plus:
 | `YTIMESY_ORIGIN_CRON=1` | This node takes part in the minute-cron election (needs the shim) |
 | `YTIMESY_SHUTDOWN_GRACE_MS` | Shutdown wait for requests and background work (default 10000) |
 | `R2_*` | Checkpoint bucket over the S3 API (already so) |
-| `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN`, `AUTH_EMAIL_FROM` | Auth email over the REST API |
+| `AUTH_EMAIL_FROM` | Sender address. With the shim settings above, auth email and owner alerts go out through the edge Worker's `send_email` binding (signed `POST /do/v1/email/auth/send`, no token on the origin) |
+| `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` | Optional: auth email straight over the REST API instead (wins over the shim route) |
 | `YTIMESY_CODEX_TUNNEL_URL` and signing key | Codex egress proxy, called directly |
 
 Cloudflare side: Tunnel public hostname `ytimesy.com` to `http://localhost:PORT`
@@ -54,7 +55,7 @@ origin turns them into `request.cf`, which the privacy-region logic reads).
 | `HYPERDRIVE`, per-request `withDatabaseScope` | `database()` process-wide `pg.Pool` from `DATABASE_URL` (already the non-Worker path); no per-request scope |
 | `CODEX_EGRESS` VPC binding | `codexTunnelFetch` directly to the AWS egress proxy; `cloudflare:sockets` is mapped at build time to `src/server/node/cloudflare-sockets.ts` (`node:net`) by the `nodeTarget` plugin in vite.config.ts |
 | `EXECUTOR` service binding | `executorFetch` falls back to plain `fetch` to the configured edge URL (one Worker request per call) |
-| `EMAIL` `send_email` | REST (`sendWithCloudflare`) |
+| `EMAIL` `send_email` | the edge Worker's binding through the shim (`email/auth/send`, at most 60 a minute per isolate, sender fixed to `AUTH_EMAIL_FROM`); REST (`sendWithCloudflare`) when the token settings exist |
 | `ARTIFACTS` (memory repos) | `artifactsOverShim`: signed calls `artifacts/<repo>/<method>` to the edge Worker |
 | R2 | S3 API (already so) |
 | Workers AI | not on the web path |
@@ -83,7 +84,7 @@ The Worker verifies with `verifyOriginCall` from `src/server/node/origin-signatu
 nonces for that window). 200 answers the method's JSON result; any other status
 answers `{ "error": string, "code"?: string }`. `<class>` is a Durable Object
 class (`ModelConversation`, `UserHub`, `YSquaredCrew`, `ProjectEnvironment`) or
-a pseudo class: `cron` (`minute/tick`, body `{ minute, scheduledTime }`: what the
+a pseudo class: `email` (`auth/send`, body `{ to, subject, text, html }`), `cron` (`minute/tick`, body `{ minute, scheduledTime }`: what the
 Worker's `scheduled` does) and `artifacts` (id = repo name, or `namespace` for
 `create` and `delete`; `readBlob` answers `{ base64, type } | null`). `<id>` is
 the Durable Object name, URL-encoded. 404 unless the Worker has the secret.

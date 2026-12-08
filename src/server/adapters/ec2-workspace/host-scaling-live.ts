@@ -15,7 +15,22 @@ import {
 	instanceRoleCredentials,
 } from "../../../../infra/workspace-host/scaler.mjs";
 import { database } from "../database";
-import { latestRunningObservation } from "../freestyle/storage-guard";
+import { storageLevel } from "#/domain/storage-retention";
+import {
+	FLEET_OBSERVATION_FRESH_MS,
+	latestRunningObservation,
+	latestStorageObservation,
+} from "../freestyle/storage-guard";
+
+/** Freestyle's disk is full by a fresh observation; unknown or stale is not full. */
+async function freestyleStorageFull() {
+	const observed = await latestStorageObservation();
+	return Boolean(
+		observed &&
+			Date.now() - observed.at.getTime() <= FLEET_OBSERVATION_FRESH_MS &&
+			storageLevel(observed.fraction) === "full",
+	);
+}
 import { alertOwner } from "../owner-alerts";
 import { checkpointForScaleDown } from "./host-scaling-checkpoint";
 import { ec2PlacementContext } from "./placement-live";
@@ -223,6 +238,7 @@ export function liveWorkspaceHostScaler(env: Settings = process.env) {
 		config,
 		ec2Configured: ec2Enabled && !!placement && !!workInProgress,
 		readRunning: latestRunningObservation,
+		storageFull: freestyleStorageFull,
 		aws,
 		state: hostScalingState,
 		ownerActive: (withinMs) => ownerTrialActive(env, withinMs),

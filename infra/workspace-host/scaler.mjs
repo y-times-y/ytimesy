@@ -53,7 +53,10 @@ export function parseGroup(xml) {
 export function scaleDecision({ fleet, self, asg, config = SCALER }) {
 	const floor = Math.max(config.outMinFree, Math.ceil(config.outFraction * fleet.capacity));
 	const starting = asg.desired > asg.inService;
-	if (fleet.freeSlots < floor && !starting && asg.desired < asg.max)
+	// A group at zero, or with fewer wanted than running, is being retired by the origin: a host that is
+	// shutting down sees a fleet with no room and must not order replacements (it brought up 3 hosts once).
+	const retiring = asg.desired === 0 || asg.desired < asg.inService;
+	if (fleet.freeSlots < floor && !starting && !retiring && asg.desired < asg.max)
 		return { action: "out", desired: Math.min(asg.max, asg.desired + (fleet.freeSlots < config.outUrgentFree ? 2 : 1)) };
 	const empty = self.resident === 0 && self.stopped === 0 && self.emptyForMs >= config.selfEmptyMs;
 	if (empty && fleet.hosts >= 2 && asg.desired > Math.max(asg.min, config.minHosts) && fleet.freeSlots - self.freeSlots >= config.inMinFreeRemaining)

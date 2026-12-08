@@ -56,6 +56,13 @@ export type OriginDoShimBindings = {
 		start(request: EnvironmentWorkflowRequest): Promise<unknown>;
 	};
 	artifacts: ArtifactsNamespace | undefined;
+	/** One auth or alert email through the Worker's send_email binding (the Node origin has none). */
+	sendEmail(message: {
+		to: string;
+		subject: string;
+		text: string;
+		html: string;
+	}): Promise<void>;
 	/** The Worker's scheduled work for one minute (everything that needs bindings). */
 	tick(input: { minute: number; scheduledTime: number }): Promise<void>;
 };
@@ -149,6 +156,23 @@ const ROUTES: Record<string, Record<string, Route>> = {
 				return null;
 			},
 			"minute",
+		),
+	},
+	email: {
+		send: route(
+			z
+				.object({
+					to: z.email().max(320),
+					subject: z.string().min(1).max(300),
+					text: z.string().max(100_000),
+					html: z.string().max(200_000),
+				})
+				.strict(),
+			async (bindings, _id, input) => {
+				await bindings.sendEmail(input);
+				return null;
+			},
+			"auth",
 		),
 	},
 	artifacts: {

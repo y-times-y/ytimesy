@@ -61,9 +61,11 @@ describe("hostScalingConfig", () => {
 			lowSince: NOW - 20 * MIN,
 			running: { at: NOW - MIN, platformRunning: 5 },
 		};
-		expect(decideHostScaling(input({ ...quiet, config: metal }))).toMatchObject({
-			action: "scale-down-check",
-		});
+		expect(decideHostScaling(input({ ...quiet, config: metal }))).toMatchObject(
+			{
+				action: "scale-down-check",
+			},
+		);
 		expect(decideHostScaling(input(quiet))).toMatchObject({
 			action: "hold",
 			reason: "low-grace",
@@ -540,5 +542,72 @@ describe("a draining spot host", () => {
 			lastActionAt: null,
 		});
 		expect(decision).toMatchObject({ action: "scale-out", to: 2, add: 1 });
+	});
+});
+
+describe("Freestyle storage full", () => {
+	it("wakes a host at 0 when Freestyle's disk is full, whatever the running count", () => {
+		expect(
+			decideHostScaling(
+				input({
+					group: { desired: 0, inService: 0 },
+					running: { at: NOW - MIN, platformRunning: 1 },
+					storageFull: true,
+				}),
+			),
+		).toEqual({ action: "wake", reason: "freestyle-storage-full" });
+	});
+
+	it("does not wake when the disk is not full", () => {
+		expect(
+			decideHostScaling(
+				input({ group: { desired: 0, inService: 0 }, storageFull: false }),
+			).action,
+		).toBe("hold");
+	});
+
+	it("keeps a host that is up while the disk is full, even when Freestyle is quiet", () => {
+		expect(
+			decideHostScaling(
+				input({
+					running: { at: NOW - MIN, platformRunning: 1 },
+					lowSince: NOW - 40 * MIN,
+					storageFull: true,
+				}),
+			),
+		).toEqual({ action: "hold", reason: "freestyle-storage-full" });
+	});
+
+	it("scales down as before once the disk is no longer full", () => {
+		expect(
+			decideHostScaling(
+				input({
+					running: { at: NOW - MIN, platformRunning: 1 },
+					lowSince: NOW - 40 * MIN,
+					storageFull: false,
+				}),
+			).action,
+		).toBe("scale-down-check");
+	});
+
+	it("is still rate limited and still off when disabled or EC2 is off", () => {
+		expect(
+			decideHostScaling(
+				input({
+					group: { desired: 0, inService: 0 },
+					storageFull: true,
+					lastWakeAt: NOW - MIN,
+				}),
+			),
+		).toEqual({ action: "skip", reason: "rate-limited" });
+		expect(
+			decideHostScaling(
+				input({
+					group: { desired: 0, inService: 0 },
+					storageFull: true,
+					ec2Configured: false,
+				}),
+			).action,
+		).toBe("skip");
 	});
 });

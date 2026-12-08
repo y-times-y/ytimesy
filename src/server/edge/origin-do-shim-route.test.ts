@@ -46,6 +46,7 @@ function setup(
 		get: vi.fn(async () => repo),
 	};
 	const tick = vi.fn(async () => undefined);
+	const sendEmail = vi.fn(async (_message: unknown) => undefined);
 	const names: string[] = [];
 	const bindings: OriginDoShimBindings = {
 		chat: (name) => {
@@ -58,6 +59,7 @@ function setup(
 		},
 		artifacts: options.unbound ? undefined : artifacts,
 		tick,
+		sendEmail,
 	};
 	const replay = new TurnBoxReplayGuard();
 	const handle = (request: Request) =>
@@ -75,6 +77,7 @@ function setup(
 		repo,
 		artifacts,
 		tick,
+		sendEmail,
 		names,
 		handle,
 		client,
@@ -366,5 +369,50 @@ describe("origin Durable Object shim: errors", () => {
 				body: { minute: 1, scheduledTime: 1 },
 			}),
 		).rejects.toMatchObject({ status: 401 });
+	});
+});
+
+describe("origin Durable Object shim: email", () => {
+	const SEND = "/do/v1/email/auth/send";
+	const message = {
+		to: "a@example.com",
+		subject: "Your code",
+		text: "123456",
+		html: "<p>123456</p>",
+	};
+
+	it("sends one message through the Worker's binding", async () => {
+		const s = setup();
+		const response = await s.handle(
+			await signed(SEND, JSON.stringify(message)),
+		);
+		expect(response.status).toBe(200);
+		expect(s.sendEmail).toHaveBeenCalledWith(message);
+	});
+
+	it("takes only the fixed id, a valid address and the listed fields", async () => {
+		const s = setup();
+		const other = await s.handle(
+			await signed("/do/v1/email/other/send", JSON.stringify(message)),
+		);
+		expect(other.status).toBe(404);
+		const bad = await s.handle(
+			await signed(SEND, JSON.stringify({ ...message, to: "not-an-address" })),
+		);
+		expect(bad.status).toBe(400);
+		const extra = await s.handle(
+			await signed(SEND, JSON.stringify({ ...message, from: "x@y.z" })),
+		);
+		expect(extra.status).toBe(400);
+		expect(s.sendEmail).not.toHaveBeenCalled();
+	});
+
+	it("refuses an unsigned or wrongly signed call", async () => {
+		const s = setup();
+		const wrong = await signed(SEND, JSON.stringify(message), {
+			secret: "x".repeat(40),
+		});
+		expect((await s.handle(wrong)).status).toBe(401);
+		expect(s.sendEmail).not.toHaveBeenCalled();
 	});
 });
