@@ -69,8 +69,8 @@ export const RAIN_LAYOUTS = {
 	twoLayers: { columns: 24, layers: 2, beat: 2 },
 	oneLayer: { columns: 24, layers: 1, beat: 2 },
 	twoLayersSlow: { columns: 24, layers: 2, beat: 3 },
-	/** Two redraws a second at most: reads as rain, still one animation per layer. */
-	twoLayersLively: { columns: 24, layers: 2, beat: 1 },
+	/** Smooth (compositor-moved) at 36 px a second: reads as rain, one animation per layer. */
+	twoLayersLively: { columns: 24, layers: 2, beat: 0.5 },
 	oneLayerSlowest: { columns: 24, layers: 1, beat: 4 },
 } as const satisfies Record<string, RainLayout>;
 

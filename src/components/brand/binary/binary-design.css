@@ -44,8 +44,7 @@
 	top: 0;
 	margin: 0;
 	white-space: pre;
-	/* One line per step, so the page redraws a column only when it moves a line (a smooth scroll redrew all 30 columns every frame). */
-	animation: binary-rain-fall steps(72) infinite;
+	animation: binary-rain-fall linear infinite;
 }
 /* A layer carries many columns with ONE animation: a column inside it does not animate. Its height is the two halves, 144 lines of 18px. */
 .binary-rain-layer {
@@ -54,7 +53,8 @@
 	left: 0;
 	right: 0;
 	height: 2592px;
-	animation: binary-rain-fall steps(72) infinite;
+	/* A transform animation runs on the compositor: the browser moves the layer, it does not redraw the digits each frame. */
+	animation: binary-rain-fall linear infinite;
 }
 .binary-rain-layer > .binary-rain-col {
 	animation: none;
