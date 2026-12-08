@@ -62,6 +62,26 @@ if (step === "nav") {
 	console.log(info);
 	console.log(flat(await text(c, 5000)).slice(-2500));
 	console.log("shot:", await shot(c, rest[0] ?? "failcard"));
+} else if (step === "pickmodel") {
+	// pickmodel <tab: Claude Code|Codex> <option text>: the composer's model picker.
+	const [tab, option] = [rest[0] ?? "Claude Code", rest[1] ?? ""];
+	await c.eval(
+		`(() => { const b = [...document.querySelectorAll('button')].filter(e => /GPT-|Claude|Sonnet|Opus|Haiku/.test(e.textContent || '') && !e.closest('[role=dialog]')).pop(); b?.click(); })()`,
+		false,
+	);
+	await delay(1000);
+	await c.eval(
+		`(() => { const t = [...document.querySelectorAll('button')].find(e => (e.getAttribute('aria-label') || '') === ${JSON.stringify(tab)}); t?.click(); })()`,
+		false,
+	);
+	await delay(1000);
+	const picked = await c.eval<string>(
+		`(() => { const o = [...document.querySelectorAll('[data-model-option]')].find(e => (e.textContent || '').includes(${JSON.stringify(option)})); if (!o) return 'none: ' + [...document.querySelectorAll('[data-model-option]')].map(e => e.textContent.trim().slice(0, 24)).join(','); o.click(); return o.textContent.trim().slice(0, 40); })()`,
+		false,
+	);
+	await delay(800);
+	console.log("picked:", picked);
+	console.log("shot:", await shot(c, rest[2] ?? "pickmodel"));
 } else if (step === "text") {
 	console.log(flat(await text(c, Number(rest[0] ?? 3000))));
 	console.log("shot:", await shot(c, rest[1] ?? "text"));

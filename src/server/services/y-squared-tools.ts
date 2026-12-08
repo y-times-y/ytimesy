@@ -748,7 +748,7 @@ export function ySquaredTools(input: {
 				(!chat.waitingOn || chat.waitingOn === "failed"),
 		);
 
-	return {
+	const tools = {
 		[Y_SQUARED_SETTLED_THREADS_TOOL]: tool({
 			description: Y_SQUARED_SETTLED_THREADS_DESCRIPTION,
 			inputSchema: z.object({}),
@@ -1541,4 +1541,52 @@ export function ySquaredTools(input: {
 			},
 		}),
 	};
+	// The page shows a thread as "ytimesy-8"; a person says that, not the id.
+	return acceptingThreadNames(tools, async (number) => {
+		const chat = (await sidebar()).find(
+			(entry) => entry.threadNumber === number,
+		);
+		return chat?.id ?? null;
+	});
+}
+
+const THREAD_NAME = /^@?[a-z0-9][a-z0-9-]*?-(\d{1,6})$/i;
+
+/**
+ * Tools that take a thread's id also take its name as the page shows it
+ * ("ytimesy-8"): the name is resolved to the id from the project's threads
+ * before the tool runs. A name that matches no thread is left as it is.
+ */
+function acceptingThreadNames<Tools extends Record<string, unknown>>(
+	tools: Tools,
+	byNumber: (number: number) => Promise<string | null>,
+): Tools {
+	const resolve = async (value: unknown) => {
+		if (typeof value !== "string") return value;
+		const number = Number(THREAD_NAME.exec(value.trim())?.[1]);
+		return (number ? await byNumber(number) : null) ?? value;
+	};
+	return Object.fromEntries(
+		Object.entries(tools).map(([name, definition]) => {
+			const original = (
+				definition as {
+					execute?: (input: Record<string, unknown>, options: never) => unknown;
+				}
+			).execute;
+			if (!original) return [name, definition];
+			return [
+				name,
+				{
+					...(definition as object),
+					execute: async (input: Record<string, unknown>, options: never) => {
+						const next = { ...input };
+						if ("id" in next) next.id = await resolve(next.id);
+						if (Array.isArray(next.ids))
+							next.ids = await Promise.all(next.ids.map(resolve));
+						return original(next, options);
+					},
+				},
+			];
+		}),
+	) as Tools;
 }
