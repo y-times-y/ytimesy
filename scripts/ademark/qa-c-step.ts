@@ -36,6 +36,19 @@ if (step === "nav") {
 	console.log("done:", done, `${Math.round((Date.now() - t0) / 1000)}s`);
 	console.log("ANSWER:", flat(await lastAssistant(c)).slice(0, 2000));
 	console.log("shot:", await shot(c, rest[1] ?? "ask"));
+} else if (step === "askc") {
+	// ask, with the page's console lines printed (the local-send decline reason is logged there).
+	const logs: string[] = [];
+	await c.send("Runtime.enable");
+	c.on?.("Runtime.consoleAPICalled", (p: { args?: { value?: unknown }[] }) => {
+		logs.push((p.args ?? []).map((a) => String(a.value ?? "")).join(" "));
+	});
+	console.log("sent:", await sendText(c, rest[0] ?? ""));
+	const done = await turnDone(c, Number(rest[2] ?? 120) * 1000);
+	console.log("done:", done);
+	console.log("CONSOLE:", logs.filter((l) => /local|declin|send/i.test(l)).slice(-8).join(" || "));
+	console.log("ANSWER:", flat(await lastAssistant(c)).slice(0, 600));
+	console.log("shot:", await shot(c, rest[1] ?? "askc"));
 } else if (step === "disclose") {
 	// Opens every 'Worked for ...' / tool-group disclosure on the page, then prints the page text.
 	const opened = await c.eval<number>(
@@ -86,7 +99,7 @@ if (step === "nav") {
 	console.log(flat(await text(c, Number(rest[0] ?? 3000))));
 	console.log("shot:", await shot(c, rest[1] ?? "text"));
 } else if (step === "js") {
-	console.log(JSON.stringify(await c.eval(rest[0] ?? "1", false)));
+	console.log(JSON.stringify(await c.eval(rest[0] ?? "1")));
 } else if (step === "click") {
 	console.log(
 		"clicked:",
