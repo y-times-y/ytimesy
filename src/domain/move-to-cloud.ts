@@ -192,7 +192,8 @@ export function moveCallMovedTheChat(item: {
 	readonly kind: string;
 	readonly tool?: string;
 	readonly status?: string;
-	readonly output?: string;
+	/** A command item's output is null until it has one. */
+	readonly output?: string | null;
 }): boolean {
 	if (
 		item.kind !== "dynamicToolCall" ||
