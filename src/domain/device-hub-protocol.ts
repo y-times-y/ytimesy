@@ -262,6 +262,7 @@ export type DeviceToHub = z.infer<typeof deviceToHub>;
 export const READ_ERRORS = [
 	"computer-off",
 	"reads-off",
+	"starts-off",
 	"denied",
 	"not-found",
 	"bad-request",

@@ -1,0 +1,76 @@
+import type { ComputerAnswer } from "../../../../src/server/jobs/device-live-reads.ts";
+import type { LocalQueueOutcome } from "../../../../src/server/jobs/local-queue.ts";
+import type { LocalSendRequest } from "../../../../src/server/jobs/local-send.ts";
+import type { ComputerOptions } from "./store-chats/live-reads.ts";
+
+/**
+ * What this computer does when the web asks (a local-only user's computer as a
+ * whole, docs/design/local-only-chats.md 4.3): a send is the same local send
+ * as a message typed in the app's window, a new chat starts only in a folder
+ * this computer allows (the web names it by the opaque id the list gave),
+ * and Stop is the window's Stop. Nothing here reads a chat or the model's
+ * answer: the answers are codes and a status.
+ */
+export function computerOptions(input: {
+	readonly folders: () => readonly string[];
+	/** The opaque id the list gave a folder (the store's keyed id). */
+	readonly folderId: (folder: string) => string;
+	/** The chat already holds this message (as an item or waiting in its queue). */
+	readonly holds: (chatId: string, messageId: string) => boolean;
+	readonly startLocal: (
+		request: LocalSendRequest,
+	) => Promise<LocalQueueOutcome>;
+	readonly stopLocal: (chatId: string) => boolean;
+	readonly newId?: () => string;
+}): ComputerOptions {
+	const newId = input.newId ?? (() => crypto.randomUUID());
+	return {
+		folders: input.folders,
+		async send(chatId, request) {
+			// A message already in the chat (a retry of the same send) is taken once.
+			if (input.holds(chatId, request.messageId))
+				return { ok: true, data: { status: "accepted" } };
+			let folder: string | undefined;
+			if (request.newChat) {
+				folder = input
+					.folders()
+					.find((path) => input.folderId(path) === request.newChat?.folderId);
+				if (!folder) return { ok: false, code: "not-found" };
+			}
+			let outcome: LocalQueueOutcome;
+			try {
+				outcome = await input.startLocal({
+					chatId,
+					text: request.message.text,
+					modelId: request.message.modelId,
+					...(request.message.variant
+						? { variant: request.message.variant }
+						: {}),
+					clientTurnId: newId(),
+					messageId: request.messageId,
+					...(request.newChat && folder
+						? { newChat: { projectId: request.newChat.projectId, folder } }
+						: {}),
+				});
+			} catch {
+				return { ok: false, code: "computer-off" };
+			}
+			if (outcome.started) return { ok: true, data: { status: "accepted" } };
+			if ("queued" in outcome) return { ok: true, data: { status: "queued" } };
+			return { ok: false, code: declineCode(outcome.reason) };
+		},
+		async start() {
+			// A place only reserves the chat's id: the chat exists once its first message starts.
+			return { ok: true, data: { chatId: newId() } };
+		},
+		stop: (chatId) => input.stopLocal(chatId),
+	};
+}
+
+function declineCode(
+	reason: string,
+): Extract<ComputerAnswer, { ok: false }>["code"] {
+	if (reason === "turn-running") return "busy";
+	if (reason === "off") return "computer-off";
+	return "bad-request";
+}

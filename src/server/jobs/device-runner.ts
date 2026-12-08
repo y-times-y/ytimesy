@@ -520,6 +520,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		options.hub?.reads && identityBody.u && identityBody.d
 			? new LiveReadService({
 					...options.hub.reads,
+					// A message the web sealed to this computer is opened with the same keys as the inbox's.
+					...(options.hub.inbox ? { sealingKeys: options.hub.inbox.keys } : {}),
 					deviceId: identityBody.d,
 					account: identityBody.u,
 					edgeKey: async () => {

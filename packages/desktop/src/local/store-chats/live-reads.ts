@@ -17,10 +17,46 @@ import {
 	olderTranscriptPage,
 	TRANSCRIPT_PAGE_TURNS,
 } from "../../../../../src/domain/transcript-page.ts";
-import type { LiveReadHandler } from "../../../../../src/server/jobs/device-live-reads.ts";
+import type {
+	ComputerAnswer,
+	LiveReadHandler,
+} from "../../../../../src/server/jobs/device-live-reads.ts";
 import type { ChatStore } from "./store.ts";
 
+/**
+ * What the computer does for the web's list, send, stop and place (the
+ * local-only user's computer as a whole). Each write is the computer's own:
+ * a send is the same send as from the app's window, a start picks the folder
+ * from this computer's allowed list (the web names it by an opaque id, never
+ * a path), Stop is the window's Stop.
+ */
+export type ComputerOptions = {
+	/** The folders this computer allows chats in (paths; they never leave it). */
+	readonly folders: () => readonly string[];
+	readonly send?: (
+		chatId: string,
+		input: Parameters<NonNullable<LiveReadHandler["send"]>>[1],
+	) => Promise<ComputerAnswer>;
+	/** Starts a chat in an allowed folder (its path) under a project; answers the new chat's id. */
+	readonly start?: (input: {
+		projectId: string;
+		folder: string;
+	}) => Promise<ComputerAnswer>;
+	/** True when a turn of the chat was running and has been told to stop. */
+	readonly stop?: (chatId: string) => boolean;
+};
+
+const LIST_DEFAULT = 50;
+
+/** The last name of a folder path (either separator): all the web learns of it. */
+export function groupName(folder: string) {
+	const parts = folder.split(/[\\/]+/).filter(Boolean);
+	return parts.at(-1) ?? folder;
+}
+
 export type StoreLiveReadOptions = {
+	/** The computer ops of a local-only user's computer; absent: none is served. */
+	readonly computer?: ComputerOptions;
 	/** The chat's title on this computer, when the app keeps one (phase 2); absent: none is shown. */
 	readonly titleOf?: (chatId: string) => string | null;
 	/** The chat's worktree files (list when `path` is absent); absent: the op answers not-found. */
@@ -51,7 +87,7 @@ export function storeLiveReadHandler(
 			state: summary(chatId)?.state ?? "idle",
 		};
 	};
-	return {
+	const base: LiveReadHandler = {
 		has: (chatId) => summary(chatId) !== undefined,
 		async page(chatId, args) {
 			const entries = store.items(chatId);
@@ -147,5 +183,81 @@ export function storeLiveReadHandler(
 			}
 			return out;
 		},
+	};
+	const computer = options.computer;
+	if (!computer) return base;
+	const cursorStart = (cursor: string | undefined) => {
+		const start = Number(cursor);
+		return Number.isInteger(start) && start > 0 ? start : 0;
+	};
+	return {
+		...base,
+		async list(args) {
+			const visible = store
+				.chatInfos()
+				.filter((info) => !info.meta?.hiddenAt)
+				.sort((a, b) => b.updatedAt - a.updatedAt);
+			const query = args.query?.toLowerCase();
+			const matching = query
+				? visible.filter((info) =>
+						(info.title ?? "").toLowerCase().includes(query),
+					)
+				: visible;
+			const start = cursorStart(args.cursor);
+			const end = start + (args.limit ?? LIST_DEFAULT);
+			const groups = new Map<string, number>();
+			for (const info of visible) {
+				const name = info.meta?.folder ? groupName(info.meta.folder) : null;
+				if (name) groups.set(name, (groups.get(name) ?? 0) + 1);
+			}
+			return {
+				// Display names only: a folder's path never leaves this computer.
+				rows: matching.slice(start, end).map((info) => ({
+					id: info.id,
+					title: info.title,
+					state: info.state,
+					updatedAt: info.updatedAt,
+					...(info.meta?.folder ? { group: groupName(info.meta.folder) } : {}),
+					...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
+					...(info.meta?.model ? { model: info.meta.model } : {}),
+					...(info.meta?.importedFrom
+						? { importedFrom: info.meta.importedFrom }
+						: {}),
+					...(info.incomplete ? { incomplete: true } : {}),
+				})),
+				groups: [...groups].map(([name, count]) => ({ name, count })),
+				// The folders a new chat may start in: an opaque id each, which `place` takes back.
+				folders: computer.folders().map((folder) => ({
+					id: store.folderId(folder),
+					name: groupName(folder),
+				})),
+				...(end < matching.length ? { next: String(end) } : {}),
+			};
+		},
+		...(computer.send ? { send: computer.send } : {}),
+		...(computer.start
+			? {
+					async place(input) {
+						const folder = computer
+							.folders()
+							.find((path) => store.folderId(path) === input.newChat.folderId);
+						if (!folder) return { ok: false, code: "not-found" } as const;
+						return computer.start?.({
+							projectId: input.newChat.projectId,
+							folder,
+						}) as Promise<ComputerAnswer>;
+					},
+				}
+			: {}),
+		...(computer.stop
+			? {
+					async stop(chatId) {
+						return {
+							ok: true,
+							data: { stopped: computer.stop?.(chatId) === true },
+						} as const;
+					},
+				}
+			: {}),
 	};
 }
