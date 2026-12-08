@@ -299,6 +299,34 @@ export async function noteComputerChat(chatId: string, deviceId: string) {
 	});
 }
 
+/** The computers this browser lists live (a local-only user's): a new chat there starts through the relay, never on the server. */
+const liveComputers = new Set<string>();
+export function noteLiveComputers(deviceIds: readonly string[]) {
+	liveComputers.clear();
+	if (desktopBridge()?.chats) return;
+	for (const id of deviceIds) liveComputers.add(id);
+}
+export function isLiveComputer(deviceId: string | null | undefined) {
+	return Boolean(deviceId && liveComputers.has(deviceId));
+}
+
+/**
+ * Starts a new chat on a live computer, in a folder its own list named (the
+ * opaque id the composer holds as the folder). The chat is then known by its
+ * computer, so the first message goes there, sealed, and nothing is recorded
+ * on the server.
+ */
+export async function startChatOnLiveComputer(input: {
+	deviceId: string;
+	projectId: string;
+	folderId: string;
+}) {
+	const chatId = await (await liveSource()).startChat(input);
+	onComputer.add(chatId);
+	computerOfChat.set(chatId, input.deviceId);
+	return chatId;
+}
+
 /** The computer a local-only chat lives on, when the page learned it from that computer's list (else null). */
 export function computerChatDeviceId(chatId: string | null | undefined) {
 	return chatId ? (computerOfChat.get(chatId) ?? null) : null;

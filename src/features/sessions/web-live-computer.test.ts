@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	createWebLiveBridge,
 	listComputer,
+	startChatOnComputer,
 	WebLiveRefused,
 } from "./web-live-source";
 
@@ -200,5 +201,56 @@ describe("the computer's list", () => {
 		await expect(
 			listComputer(DEVICE, {}, readsOff.fetcher),
 		).rejects.toMatchObject({ code: "reads-off" });
+	});
+});
+
+describe("a new chat the browser starts on a computer", () => {
+	it("is placed in a folder the computer named, then known by its computer so the first message goes there", async () => {
+		const { seen, fetcher } = world((entry) =>
+			entry.body.op === "place"
+				? lines({ t: "result", data: { chatId: CHAT } }, { t: "end" })
+				: lines({ t: "result", data: { status: "accepted" } }, { t: "end" }),
+		);
+		const live = createWebLiveBridge({ fetch: fetcher });
+		const chatId = await startChatOnComputer(
+			live,
+			{ deviceId: DEVICE, projectId: "p1", folderId: "f-1" },
+			fetcher,
+		);
+		expect(chatId).toBe(CHAT);
+		expect(seen[0]?.body).toMatchObject({
+			deviceId: DEVICE,
+			op: "place",
+			args: { newChat: { projectId: "p1", folderId: "f-1" } },
+		});
+		await live.bridge.send({
+			chatId,
+			projectId: undefined,
+			harnessId: "api",
+			text: "hello",
+			modelId: ROUTE,
+			messageId: "m-1",
+			newChat: { projectId: "p1", folder: "f-1" },
+		} as never);
+		const sent = seen.find((entry) => entry.body.op === "send");
+		expect(sent?.body).toMatchObject({
+			deviceId: DEVICE,
+			chatId: CHAT,
+			args: { newChat: { projectId: "p1", folderId: "f-1" } },
+		});
+	});
+
+	it("says why when the computer's starts are off, in words the person can act on", async () => {
+		const { fetcher } = world(() =>
+			lines({ t: "error", code: "starts-off" }, { t: "end" }),
+		);
+		const live = createWebLiveBridge({ fetch: fetcher });
+		await expect(
+			startChatOnComputer(
+				live,
+				{ deviceId: DEVICE, projectId: "p1", folderId: "f-1" },
+				fetcher,
+			),
+		).rejects.toThrow(/Settings/);
 	});
 });

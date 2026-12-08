@@ -363,7 +363,9 @@ import {
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
+	isLiveComputer,
 	sendOnThisComputerOrServer,
+	startChatOnLiveComputer,
 	stopLocalOnlyTurn,
 	serverOnlySendReason,
 } from "../sessions/session-source";
@@ -4068,8 +4070,24 @@ export function WorkspaceHome({
 			// the app registers the send with the server (chats.send); a "no" is the
 			// server send, with the same message id (session-source.ts owns the order
 			// and logs why).
+			// A new chat on a computer this browser lists live (a local-only user's):
+			// the computer reserves the chat's id in the folder it named, and the first
+			// message goes to it sealed through the relay. The server records nothing
+			// (the empty draft row this page made for the composer is removed below).
+			let sendChatId = scope.sessionId ?? view.agentSessionId;
+			let liveStart = false;
+			if (pending.localPlace && isLiveComputer(pending.localPlace.deviceId)) {
+				sendChatId = await startChatOnLiveComputer({
+					deviceId: pending.localPlace.deviceId,
+					projectId: sendProjectId ?? pending.localPlace.folder,
+					folderId: pending.localPlace.folder,
+				});
+				liveStart = true;
+				selectedSessionIdRef.current = sendChatId;
+				setSelectedSessionId(sendChatId);
+			}
 			const next = await sendOnThisComputerOrServer({
-				chatId: scope.sessionId ?? view.agentSessionId,
+				chatId: sendChatId,
 				projectId: scope.projectId,
 				harnessId: scope.harnessId,
 				text: pending.text,
@@ -4091,45 +4109,54 @@ export function WorkspaceHome({
 					? { importId: pending.localPlace.importId }
 					: {}),
 				viaServer: () =>
-					withinTimeout(
-						sendTask({
-							data: {
-								...scope,
-								sessionId: scope.sessionId ?? view.agentSessionId ?? undefined,
-								text: pending.text,
-								modelId: resolvedModel,
-								userMessageId: pending.messageId,
-								...(pending.variant ? { variant: pending.variant } : {}),
-								...(pending.speed
-									? { speed: pending.speed, fast: pending.speed === "fast" }
-									: {}),
-								...(pending.alternateContext !== undefined
-									? { alternateContext: pending.alternateContext }
-									: {}),
-								...(pending.approvesPlan ? { approvesPlan: true } : {}),
-								...(pending.continueOn
-									? { continueOn: pending.continueOn }
-									: {}),
-								...(pending.attachments?.length
-									? { attachments: [...pending.attachments] }
-									: {}),
-								...(pending.baseBranch
-									? { baseBranch: pending.baseBranch }
-									: {}),
-								...(pending.localPlace
-									? {
-											localPlace: {
-												deviceId: pending.localPlace.deviceId,
-												folder: pending.localPlace.folder,
-											},
-										}
-									: {}),
-								...(pending.environmentSetup ? { environmentSetup: true } : {}),
-							},
-						}),
-						SEND_TIMEOUT_MS,
-						SEND_TIMEOUT_MESSAGE,
-					),
+					liveStart
+						? Promise.reject(
+								new Error(
+									"This chat could not be started on that computer. Nothing was sent.",
+								),
+							)
+						: withinTimeout(
+								sendTask({
+									data: {
+										...scope,
+										sessionId:
+											scope.sessionId ?? view.agentSessionId ?? undefined,
+										text: pending.text,
+										modelId: resolvedModel,
+										userMessageId: pending.messageId,
+										...(pending.variant ? { variant: pending.variant } : {}),
+										...(pending.speed
+											? { speed: pending.speed, fast: pending.speed === "fast" }
+											: {}),
+										...(pending.alternateContext !== undefined
+											? { alternateContext: pending.alternateContext }
+											: {}),
+										...(pending.approvesPlan ? { approvesPlan: true } : {}),
+										...(pending.continueOn
+											? { continueOn: pending.continueOn }
+											: {}),
+										...(pending.attachments?.length
+											? { attachments: [...pending.attachments] }
+											: {}),
+										...(pending.baseBranch
+											? { baseBranch: pending.baseBranch }
+											: {}),
+										...(pending.localPlace
+											? {
+													localPlace: {
+														deviceId: pending.localPlace.deviceId,
+														folder: pending.localPlace.folder,
+													},
+												}
+											: {}),
+										...(pending.environmentSetup
+											? { environmentSetup: true }
+											: {}),
+									},
+								}),
+								SEND_TIMEOUT_MS,
+								SEND_TIMEOUT_MESSAGE,
+							),
 			});
 			// A reply that holds neither the message nor a running turn means
 			// no turn is behind the "Thinking": report it, never leave it.
@@ -4158,6 +4185,19 @@ export function WorkspaceHome({
 					deviceId: pending.localPlace.deviceId,
 					folder: pending.localPlace.folder,
 				});
+			if (liveStart) {
+				// The chat lives on its computer only: this page's empty draft row on the
+				// server is not needed and is removed (a failure leaves an empty draft).
+				const draftId = scope.sessionId ?? view.agentSessionId;
+				if (draftId && draftId !== sendChatId && scope.projectId) {
+					sessionViews.current.delete(draftId);
+					removeChat.mutate({
+						projectId: scope.projectId,
+						sessionId: draftId,
+					});
+				}
+				void queryClient.invalidateQueries({ queryKey: ["computer-list"] });
+			}
 			pending.settle("sent");
 			// A local chat runs on this computer: claim it now, not at the next poll.
 			if (parseLocalRouteId(resolvedModel)) desktopBridge()?.local?.wake();

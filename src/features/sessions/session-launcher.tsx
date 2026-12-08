@@ -95,6 +95,7 @@ import {
 	composerComputers,
 	unlessStalePairing,
 	whereItRunsView,
+	withLiveFolders,
 } from "#/domain/local-capabilities";
 import {
 	composerChatRanLocally,
@@ -183,6 +184,7 @@ import {
 	useComputers,
 	useUnpairWhenUnknown,
 } from "#/features/local-devices/use-computers";
+import { useLiveComputerFolders } from "#/features/local-devices/use-live-computer-folders";
 import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import {
 	WHERE_CLOUD,
@@ -629,13 +631,19 @@ export function SessionLauncher({
 		() => unlessStalePairing(localChats, computersQuery.data),
 		[localChats, computersQuery.data],
 	);
+	// A local-only user's computers keep no folder on the server: a browser takes
+	// them from each computer's own live list.
+	const liveFolders = useLiveComputerFolders(computersQuery.data);
 	const computers = useMemo(
 		() =>
 			composerComputers(
-				computersQuery.data?.enabled ? computersQuery.data.devices : [],
+				withLiveFolders(
+					computersQuery.data?.enabled ? computersQuery.data.devices : [],
+					liveFolders,
+				),
 				here,
 			),
-		[computersQuery.data, here],
+		[computersQuery.data, here, liveFolders],
 	);
 	const [placePick, setPlacePick] = useState<string | null>(null);
 	const chatDeviceId =

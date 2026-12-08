@@ -84,7 +84,8 @@ export const WEB_LIVE_MESSAGES: Record<string, string> = {
 		"Reading chats on this computer from other devices is off there.",
 	denied: "This computer did not allow this browser.",
 	"not-found": "That chat is not on this computer.",
-	"starts-off": "New chats from other devices are off on this computer.",
+	"starts-off":
+		"New chats from other devices are off on this computer. Turn them on in the app's Settings.",
 	"no-key": "This computer is not ready yet.",
 	busy: "Too many messages are waiting.",
 	"rate-limited": "Too many requests. Try again in a moment.",
@@ -184,6 +185,34 @@ export async function placeOnComputer(
 		op: "place",
 		args: { newChat },
 	})) as { chatId: string };
+}
+
+/**
+ * Starts a new chat on a computer from the browser: the computer reserves the
+ * chat's id in a folder it named, and the page then knows the chat by its
+ * computer, so the first message (which carries the same folder) goes there.
+ */
+export async function startChatOnComputer(
+	live: {
+		noteComputer(
+			chatId: string,
+			deviceId: string,
+			fields?: Record<string, unknown>,
+		): void;
+	},
+	input: { deviceId: string; projectId: string; folderId: string },
+	fetcher: typeof fetch = (...request) => fetch(...request),
+): Promise<string> {
+	const { chatId } = await placeOnComputer(
+		input.deviceId,
+		{ projectId: input.projectId, folderId: input.folderId },
+		fetcher,
+	);
+	live.noteComputer(chatId, input.deviceId, {
+		canSend: true,
+		sendBlockers: [],
+	});
+	return chatId;
 }
 
 type Pending = {
@@ -555,5 +584,10 @@ export function createWebLive(server: ServerReads) {
 		note: live.note,
 		noteComputer: live.noteComputer,
 		busy: live.busy,
+		startChat: (input: {
+			deviceId: string;
+			projectId: string;
+			folderId: string;
+		}) => startChatOnComputer(live, input),
 	});
 }

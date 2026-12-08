@@ -117,7 +117,9 @@ export function capabilitiesFromState(state: {
 }
 
 /** The models a reported capability set offers, as the composer's picker lists them. */
-export function capabilityModels(caps: DeviceCapabilities): LocalModelOption[] {
+export function capabilityModels(
+	caps: Pick<DeviceCapabilities, "providers" | "planModels">,
+): LocalModelOption[] {
 	return localModelOptions(caps.providers, caps.planModels ?? {});
 }
 
@@ -165,7 +167,12 @@ export type ListedComputer = {
 	readonly id: string;
 	readonly name: string;
 	readonly online: boolean;
-	readonly capabilities: DeviceCapabilities | null;
+	/** What it reported; `folders` is absent for a local-only user's computer (the server keeps none: the web asks the computer). */
+	readonly capabilities:
+		| (Omit<DeviceCapabilities, "folders"> & {
+				readonly folders?: DeviceCapabilities["folders"];
+		  })
+		| null;
 	/**
 	 * "Let my other devices start chats here": off means only the app on that
 	 * computer may start chats there. Absent (an older server) is not a refusal.
