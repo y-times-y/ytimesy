@@ -490,6 +490,55 @@ works today working.
 - **Owner's go:** **yes**, for the server deploy (through the production
   session) and for any production data step.
 
+**Status (built, not deployed).** The hub ops `list`, `send`, `stop`, `place`
+(not `chat.send` and so on: the envelope's op is letters only), the web
+Worker's computer door and a `deviceId` on chat reads, the computer's answers,
+the web "Computers" section, and Stop and sends from a browser are built and
+tested; see `docs/local-execution.md`. Corrections to this document found in
+the code: the ops are named `list`, `send`, `stop`, `place`; `place` only
+reserves a chat id (the chat exists at its first send, which carries the
+project and the folder's opaque id); the remote-starts setting stays in the
+account and the Worker signs it into the arguments (the computer has no copy);
+the legacy inbox and claim queue are not removed here (they serve chats the
+database already holds until phase 6); `retire-records` is phase 6. Not built:
+starting a new chat from the web composer (project and folder picker for a
+local-only user) and web attachments. **Proved in a hidden app and a browser
+page:** list, open live, a send typed in the browser answered on the computer,
+Stop from the browser, the computer off (offline, no chats, a send refused,
+nothing queued), reads off, zero database rows for the chat and no folder name
+or path in the server's capabilities. Two viewers and another user's refusal
+are covered by unit tests only. **After a deploy the owner must check** (a
+Cloudflare rehearsal cannot be done offline): the web Worker and the hub both
+carry `YTIMESY_LOCAL_ONLY` (the hub refuses the ops without it), the hub's
+`hello_ack` lists the ops, a signed-in browser lists the computer, a read of a
+chat is approved on the computer the first time, an off computer shows
+offline, and the `local_device.capabilities` of the owner's computer has no
+folders after its next heartbeat.
+
+**Privacy audit before the first web read of a local-only chat.**
+- *The relay.* The hub Durable Object has no logging of its own; it keeps
+  counters (messages, presence and offline writes, pending reads), the
+  computer's presence row, a nonce table with expiry for replay protection,
+  and the in-flight request in memory only. A chat's list, text, a sealed send
+  and its answer pass through the relay's memory as frames and are not stored.
+  The web Worker and the edge Worker have Cloudflare observability on
+  (`wrangler.web.jsonc`, `wrangler.edge-executor.jsonc`), which records request
+  metadata (method, path, status, timing); the computer door's path carries no
+  chat id or folder (those are in the body), and our code does not log bodies
+  or arguments on these routes (checked by search of the hub, the routes and
+  both services). The edge Worker's traces are on and sampled by Cloudflare;
+  whether trace spans include request bodies was not verified.
+- *Crash reports.* The Electron crash reporter uploads a Chromium minidump
+  only when the person allowed sharing and the app holds a token; the upload
+  URL carries the install id, the app version, the surface and the token; no
+  extra annotations (`extra: {}`). What a minidump can hold of process memory
+  (fragments of a chat shown on screen) was not inspected. JS error reports go
+  through the diagnostics reporter with path redaction (not re-audited here).
+- *What the server holds of a local-only computer:* its name, platform,
+  version, last seen, running count, public sealing key, the two settings,
+  `capabilities` (providers and model ids; an old stored value may still hold
+  `folders` until the next heartbeat overwrites it).
+
 ### Phase 4. Projects and Y² on the computer
 
 - **Changes:** folder groups and the computer Y² live in the store; the server
