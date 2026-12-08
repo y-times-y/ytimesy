@@ -19,6 +19,8 @@ export type Preferences = {
 	readonly trayNoticeShown: boolean;
 	/** The first signed-in start opened Settings › This computer once. */
 	readonly firstRunDone: boolean;
+	/** Opt-in computer use on a Mac (computer/service.ts): off until the person turns it on in Settings. */
+	readonly computerUse: boolean;
 	/** "stable" or "beta" updates (updates.ts). */
 	readonly updateChannel: "stable" | "beta";
 	/** "Remind me later" on an update: that version stays quiet until then (updates.ts). */
@@ -33,6 +35,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 	keepRunningInTray: true,
 	trayNoticeShown: false,
 	firstRunDone: false,
+	computerUse: false,
 	updateChannel: "stable",
 	updateSnooze: null,
 };
@@ -68,6 +71,7 @@ export function readPreferences(folder: string): Preferences {
 		keepRunningInTray: flag("keepRunningInTray"),
 		trayNoticeShown: flag("trayNoticeShown"),
 		firstRunDone: flag("firstRunDone"),
+		computerUse: flag("computerUse"),
 		updateChannel: saved.updateChannel === "beta" ? "beta" : "stable",
 		updateSnooze: snoozeOf(saved.updateSnooze),
 	};

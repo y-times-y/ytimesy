@@ -1,5 +1,6 @@
-import type { LocalBrowserPort } from "#/domain/local-browser";
 import type { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
+import type { LocalBrowserPort } from "#/domain/local-browser";
+import type { LocalComputerPort } from "#/domain/local-computer";
 import type { MachineSizeId } from "#/domain/machine-size";
 import type { VmEdgeRoute, VmEdgeRouteKind } from "#/domain/vm-edge-routes";
 import type { VmNetworkPolicy } from "#/domain/vm-network-policy";
@@ -48,6 +49,11 @@ export interface WorkspaceMachines {
 	 * machine's shared desktop. Only a local chat's machines have it.
 	 */
 	readonly browser?: LocalBrowserPort;
+	/**
+	 * This Mac's other apps (opt-in computer use in the desktop app, docs/computer-use-review.md),
+	 * for the chat's turn. Only a local chat's machines have it.
+	 */
+	readonly computer?: LocalComputerPort;
 	readonly runCapability?: (
 		workspaceId: WorkspaceId,
 		request: {

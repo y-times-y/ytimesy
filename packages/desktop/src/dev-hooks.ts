@@ -120,6 +120,28 @@ export function devAutoRecoveryFile(input: { packaged: boolean; env: Env }) {
 	return input.env.YTIMESY_DEV_AUTO_RECOVERY_FILE || undefined;
 }
 
+/**
+ * Answer the native "let the agent use this app?" question from a list (a
+ * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat"
+ * is read one answer per question, and "deny" once it runs out. Never in an
+ * installed build.
+ */
+export function devComputerAnswers(input: {
+	packaged: boolean;
+	env: Env;
+}): (() => "once" | "chat" | "deny") | undefined {
+	if (input.packaged) return undefined;
+	const list = input.env.YTIMESY_DEV_COMPUTER_ANSWERS;
+	if (!list) return undefined;
+	const queue = list
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter((entry): entry is "once" | "chat" | "deny" =>
+			["once", "chat", "deny"].includes(entry),
+		);
+	return () => queue.shift() ?? "deny";
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
