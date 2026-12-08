@@ -3478,9 +3478,14 @@ export function WorkspaceHome({
 			connection: { status: "disconnected" },
 			canSend: false,
 		}));
-		void startSession({
-			data: { projectId: targetProjectId, harnessId: newChatHarnessId },
-		})
+		// A project of this computer has no server: its new chat is made here, and the app's own
+		// store holds it from the first message (local-only mode).
+		(isLocalProjectId(targetProjectId)
+			? Promise.resolve({ id: crypto.randomUUID(), listedModelId: "" })
+			: startSession({
+					data: { projectId: targetProjectId, harnessId: newChatHarnessId },
+				})
+		)
 			.then((created) => {
 				if (epoch !== sessionEpoch.current) return;
 				creatingChatEpoch.current = null;
