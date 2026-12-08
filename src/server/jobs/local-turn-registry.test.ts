@@ -33,4 +33,31 @@ describe("the turns this app's own window started, by chat", () => {
 		registry.remove(second);
 		expect(registry.stop("chat-1")).toBe(false);
 	});
+	it("a Stop that arrives while the send is still starting stops the turn the moment it exists", () => {
+		const aborted: string[] = [];
+		const registry = createLocalTurnRegistry((id) => aborted.push(id));
+		registry.starting("chat-1");
+		// The window's Stop, before the turn is registered anywhere.
+		expect(registry.stop("chat-1")).toBe(true);
+		const late = turn("chat-1", "turn-1");
+		registry.add(late);
+		expect(late.cancelNow).toHaveBeenCalledTimes(1);
+		expect(aborted).toEqual(["turn-1"]);
+	});
+	it("forgets a Stop asked of a send that never became a turn, so the next send is not stopped", () => {
+		const registry = createLocalTurnRegistry(() => undefined);
+		registry.starting("chat-1");
+		registry.stop("chat-1");
+		registry.startFinished("chat-1");
+		const next = turn("chat-1", "turn-2");
+		registry.add(next);
+		expect(next.cancelNow).not.toHaveBeenCalled();
+	});
+	it("does not stop a chat that is not starting anything", () => {
+		const registry = createLocalTurnRegistry(() => undefined);
+		expect(registry.stop("chat-1")).toBe(false);
+		const next = turn("chat-1", "turn-3");
+		registry.add(next);
+		expect(next.cancelNow).not.toHaveBeenCalled();
+	});
 });
