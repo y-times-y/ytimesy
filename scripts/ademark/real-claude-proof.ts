@@ -627,6 +627,37 @@ try {
 		);
 		await shot(c, "7-askuser");
 	}
+	// Delegation (docs/local-helpers.md): the real Claude starts a helper through ytimesy's
+	// mcp__ytimesy__agent (not its own Task tool), the helper answers, the parent reports it.
+	const toolUses = () =>
+		streamEvents().flatMap((event) => {
+			const content = (event as { message?: { content?: unknown } }).message
+				?.content;
+			return Array.isArray(content)
+				? (content as { type?: string; name?: string }[])
+						.filter((block) => block.type === "tool_use")
+						.map((block) => String(block.name ?? ""))
+				: [];
+		});
+	if (steps.has("delegate")) {
+		step = "delegate";
+		results.delegateSent = await sendText(
+			c,
+			"Use the mcp__ytimesy__agent tool to start a read-only researcher helper with the title 'Count files' and this brief: 'List the entries in the repository root folder and reply with only how many there are.' Set wait to true. When its report comes back, reply with exactly: HELPER-COUNT:<the number>",
+		);
+		results.delegateAnswered = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /HELPER-COUNT:\\s*\\d+/.test(e.innerText))`,
+			360_000,
+		);
+		const uses = toolUses();
+		results.delegateTools = [...new Set(uses)];
+		results.delegateUsedYtimesyAgent = uses.includes("mcp__ytimesy__agent");
+		results.delegateUsedBuiltInTask =
+			uses.includes("Task") || uses.includes("Agent");
+		results.delegateReply = (await lastAssistant(c)).slice(0, 120);
+		await shot(c, "8-delegate");
+	}
 	if (steps.has("version") || steps.has("usersettings")) {
 		step = "stub";
 		const notices = () =>

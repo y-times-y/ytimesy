@@ -22,6 +22,38 @@ import { boxSubagentToolDeps } from "./turn-box-ports";
  * local-only mode): it has no helper store yet, so Claude keeps its own tool.
  */
 
+/**
+ * A helper on the Claude Code route files its report with finalize, as a helper
+ * on the harness route does (device-turn-ports.ts): without it the lead never
+ * gets one (its wait times out and no message arrives). Only a chat that has a
+ * parent files one; a lead's own turn files nothing.
+ */
+export async function fileHelperReport(
+	session: TurnBoxTurnSession,
+	eventType: "completed" | "failed",
+	text: string,
+): Promise<void> {
+	try {
+		if (session.contentStaysHereNow()) return;
+		const ancestors = (await (
+			session.port as unknown as (op: string, args: unknown) => Promise<unknown>
+		)("subagent", {
+			dep: "ancestors",
+			args: [session.turn.user_id, session.turn.session_id],
+		})) as readonly unknown[];
+		if (!Array.isArray(ancestors) || ancestors.length === 0) return;
+	} catch {
+		// Not asked, so not a helper as far as this turn can tell: no report.
+		return;
+	}
+	const summary =
+		text.trim().slice(0, 200_000) ||
+		(eventType === "failed"
+			? "The helper failed without saying why."
+			: "The helper finished without a written report.");
+	session.reportAtFinalize = { summary, eventType };
+}
+
 /** The ytimesy tools this module serves, by their unprefixed names. */
 export const LOCAL_DELEGATION_TOOLS = ["agent", "agent_send"] as const;
 

@@ -60,7 +60,7 @@ import {
 	localClaudeConfigArgs,
 	localClaudeEffortArgs,
 } from "./local-claude-config";
-import { localDelegationTools } from "./local-delegation";
+import { fileHelperReport, localDelegationTools } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
@@ -305,6 +305,7 @@ async function runClaudeCodeTurn(
 			...items,
 			{ kind: "error", id: SessionItemId(`${turn.id}:error`), message },
 		];
+		await fileHelperReport(session, "failed", message);
 		const saved = await session.finalize("failed", items, messages);
 		return saved === "cancelled" ? "cancelled" : ("failed" as const);
 	};
@@ -598,7 +599,11 @@ async function runClaudeCodeTurn(
 	}
 	const child = spawn(launch.command, launch.args, {
 		cwd: workingDirectory,
-		env,
+		// A helper wait (`wait: true`) may block ten minutes: the CLI's own limit on
+		// an MCP call must be longer, as the cloud's run sets it.
+		env: Object.keys(delegation).length
+			? { ...env, MCP_TOOL_TIMEOUT: String(11 * 60_000) }
+			: env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
@@ -751,6 +756,8 @@ async function runClaudeCodeTurn(
 			...(changesItem ? [changesItem] : []),
 		];
 	}
+	// A helper's report goes with finalize (a lead's own turn files none).
+	await fileHelperReport(session, "completed", answer.text);
 	const saved = await session.finalize("completed", items, messages);
 	return saved ?? "failed";
 }

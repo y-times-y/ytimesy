@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { localClaudeConfig } from "./local-claude-config";
 import {
+	fileHelperReport,
 	LOCAL_DELEGATION_TOOLS,
 	localDelegationTools,
 } from "./local-delegation";
@@ -38,6 +39,72 @@ const record = {
 };
 
 const worktree = { directory: "/tmp/work", branch: "ytimesy/local-chat-1" };
+
+describe("fileHelperReport", () => {
+	function reporting(input: {
+		ancestors?: unknown[] | Error;
+		contentStaysHere?: boolean;
+	}) {
+		const session = {
+			turn: { user_id: "u1", session_id: "chat-1", id: "turn-1" },
+			contentStaysHereNow: () => input.contentStaysHere ?? false,
+			reportAtFinalize: undefined as unknown,
+			port: async (_op: string, args: { dep?: string }) => {
+				if (args.dep === "ancestors") {
+					if (input.ancestors instanceof Error) throw input.ancestors;
+					return input.ancestors ?? [];
+				}
+				return null;
+			},
+		};
+		return session;
+	}
+	it("files a helper's answer as its report", async () => {
+		const session = reporting({ ancestors: [{ id: "lead" }] });
+		await fileHelperReport(
+			session as unknown as TurnBoxTurnSession,
+			"completed",
+			"  There are 2 entries.  ",
+		);
+		expect(session.reportAtFinalize).toEqual({
+			summary: "There are 2 entries.",
+			eventType: "completed",
+		});
+	});
+	it("says so when a helper failed or wrote nothing", async () => {
+		const failed = reporting({ ancestors: [{ id: "lead" }] });
+		await fileHelperReport(
+			failed as unknown as TurnBoxTurnSession,
+			"failed",
+			"",
+		);
+		expect(failed.reportAtFinalize).toMatchObject({ eventType: "failed" });
+		const empty = reporting({ ancestors: [{ id: "lead" }] });
+		await fileHelperReport(
+			empty as unknown as TurnBoxTurnSession,
+			"completed",
+			"   ",
+		);
+		expect((empty.reportAtFinalize as { summary: string }).summary).toContain(
+			"without a written report",
+		);
+	});
+	it("files nothing for a lead's own turn, an unaskable chat or a content-free chat", async () => {
+		for (const input of [
+			{ ancestors: [] },
+			{ ancestors: new Error("forbidden") },
+			{ ancestors: [{ id: "lead" }], contentStaysHere: true },
+		]) {
+			const session = reporting(input);
+			await fileHelperReport(
+				session as unknown as TurnBoxTurnSession,
+				"completed",
+				"answer",
+			);
+			expect(session.reportAtFinalize).toBeUndefined();
+		}
+	});
+});
 
 describe("localDelegationTools", () => {
 	it("serves agent and agent_send for a chat the server holds", async () => {
