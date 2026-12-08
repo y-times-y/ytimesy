@@ -60,6 +60,7 @@ import {
 	localClaudeConfigArgs,
 	localClaudeEffortArgs,
 } from "./local-claude-config";
+import { localDelegationTools } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import {
 	localWorkspaceId,
@@ -430,8 +431,26 @@ async function runClaudeCodeTurn(
 	// The tools and settings the cloud's turn has too (local-claude-config.ts):
 	// ytimesy's own tools over MCP, the same built-in tools switched off, and the
 	// person's own Claude settings kept unless they turned that off.
+	// Delegation: ytimesy's `agent` and `agent_send` replace Claude's own Task
+	// tool when this chat's helpers can be started (local-delegation.ts).
+	const delegationAbort = new AbortController();
+	const turnReasoning = (turn as { settings?: { reasoning?: string } }).settings
+		?.reasoning;
+	const delegation: ToolSet =
+		!ySquared && worktree
+			? await localDelegationTools({
+					session,
+					env: baseEnv,
+					worktree,
+					items: () => items,
+					signal: delegationAbort.signal,
+					...(turnReasoning ? { reasoning: turnReasoning } : {}),
+				}).catch(() => ({}))
+			: {};
 	const claudeConfig = localClaudeConfig({
-		offered: ySquared ? [] : [...LOCAL_YTIMESY_TOOLS],
+		offered: ySquared
+			? []
+			: [...LOCAL_YTIMESY_TOOLS, ...Object.keys(delegation)],
 		userSettings: claudeUserSettingsOn(baseEnv),
 	});
 	if (!ySquared)
@@ -488,7 +507,12 @@ async function runClaudeCodeTurn(
 		try {
 			browserServer = await startLocalBrowserMcp({
 				...(browserTurn ? { browser: browserTurn } : {}),
-				extraTools: { ...canvas, ...memoryTools, ...askUserTools() },
+				extraTools: {
+					...canvas,
+					...memoryTools,
+					...askUserTools(),
+					...delegation,
+				},
 				onCall: (call) => {
 					items = applyApiProgress(
 						items,
@@ -532,6 +556,7 @@ async function runClaudeCodeTurn(
 		}
 	}
 	const closeBrowser = () => {
+		delegationAbort.abort();
 		browserTurn?.end();
 		void browserServer?.close();
 		closeYSquared();
@@ -641,7 +666,11 @@ async function runClaudeCodeTurn(
 			(state) => {
 				if (state === "cancel") cancelled = true;
 				if (state === "lost") lost = true;
-				if (cancelled || lost) stop(child);
+				if (cancelled || lost) {
+					// A stopped turn stops its helpers' waiting calls too.
+					delegationAbort.abort();
+					stop(child);
+				}
 			},
 			() => undefined,
 		);
