@@ -9,6 +9,7 @@ import {
 	localPlaceAllowed,
 	parseDeviceCapabilities,
 	unlessStalePairing,
+	withLiveFolders,
 	whereItRunsView,
 } from "./local-capabilities";
 import { localRouteId } from "./local-route";
@@ -376,5 +377,27 @@ describe("a plan model's fast flag", () => {
 				planModels: { codex: [{ id: "b", label: "B" }] },
 			})?.planModels,
 		).toEqual({ codex: [{ id: "b", label: "B" }] });
+	});
+});
+
+describe("the folders a browser's composer offers on a local-only computer", () => {
+	const device = (folders: { name: string; path: string }[] = []) => ({
+		id: "d1",
+		name: "Het.local",
+		online: true,
+		capabilities: { providers: ["claude-code" as const], folders },
+	});
+	it("takes the computer's own list: an opaque id stands where the path would", () => {
+		const [shown] = withLiveFolders(
+			[device()],
+			new Map([["d1", [{ id: "f-1", name: "shop-app" }]]]),
+		);
+		expect(shown?.capabilities?.folders).toEqual([
+			{ name: "shop-app", path: "f-1" },
+		]);
+	});
+	it("leaves a computer the list says nothing of exactly as it is", () => {
+		const own = device([{ name: "app", path: "/Users/ada/app" }]);
+		expect(withLiveFolders([own], new Map())).toEqual([own]);
 	});
 });

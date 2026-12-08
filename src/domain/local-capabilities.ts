@@ -294,6 +294,31 @@ export function composerComputers(
 	]);
 }
 
+/**
+ * The folders a browser's composer offers on a local-only user's computer: the
+ * server holds none (nothing about a computer's folders is kept), so they come
+ * from the computer's own live list. Each has an opaque id the computer gave;
+ * the id stands where a path would (the composer passes it back, the computer
+ * maps it to the folder). A computer the map says nothing of is unchanged.
+ */
+export function withLiveFolders(
+	devices: readonly ListedComputer[],
+	folders: ReadonlyMap<string, readonly { id: string; name: string }[]>,
+): ListedComputer[] {
+	return devices.map((device) => {
+		const live = folders.get(device.id);
+		if (!live) return device;
+		return {
+			...device,
+			capabilities: {
+				providers: [],
+				...(device.capabilities ?? {}),
+				folders: live.map((folder) => ({ name: folder.name, path: folder.id })),
+			},
+		};
+	});
+}
+
 type OwnersList =
 	| {
 			readonly enabled: boolean;

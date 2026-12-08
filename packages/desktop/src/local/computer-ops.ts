@@ -15,6 +15,12 @@ export function computerOptions(input: {
 	readonly folders: () => readonly string[];
 	/** The opaque id the list gave a folder (the store's keyed id). */
 	readonly folderId: (folder: string) => string;
+	/**
+	 * This computer's own project of a folder (local-only mode). The web names a
+	 * project it knows (or none that means anything here): the chat belongs to
+	 * the folder's project on this computer, whatever the web said.
+	 */
+	readonly projectIdOf?: (folder: string) => string;
 	/** The chat already holds this message (as an item or waiting in its queue). */
 	readonly holds: (chatId: string, messageId: string) => boolean;
 	readonly startLocal: (
@@ -49,7 +55,13 @@ export function computerOptions(input: {
 					clientTurnId: newId(),
 					messageId: request.messageId,
 					...(request.newChat && folder
-						? { newChat: { projectId: request.newChat.projectId, folder } }
+						? {
+								newChat: {
+									projectId:
+										input.projectIdOf?.(folder) ?? request.newChat.projectId,
+									folder,
+								},
+							}
 						: {}),
 				});
 			} catch {

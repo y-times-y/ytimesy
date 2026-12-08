@@ -25,6 +25,7 @@ function setup(
 	const options = computerOptions({
 		folders: () => [ALLOWED],
 		folderId: (folder) => `id:${folder}`,
+		projectIdOf: (folder) => `local-of:${folder}`,
 		holds: () => held,
 		startLocal: async (request) => {
 			requests.push(request);
@@ -89,7 +90,10 @@ describe("a send from the web", () => {
 			newChat: { projectId: "p1", folderId: `id:${ALLOWED}` },
 		});
 		expect(ok).toEqual({ ok: true, data: { status: "accepted" } });
-		expect(requests[0]?.newChat).toEqual({ projectId: "p1", folder: ALLOWED });
+		expect(requests[0]?.newChat).toEqual({
+			projectId: `local-of:${ALLOWED}`,
+			folder: ALLOWED,
+		});
 		const refused = await options.send?.(NEW, {
 			messageId: "message-0005",
 			message,
@@ -136,5 +140,20 @@ describe("a start and a stop", () => {
 		expect(options.stop?.(CHAT)).toBe(true);
 		expect(options.stop?.(NEW)).toBe(false);
 		expect(stopped).toEqual([CHAT, NEW]);
+	});
+});
+
+describe("a new chat from the web", () => {
+	it("belongs to this computer's own project of the folder, never to a project id the web named", async () => {
+		const { options, requests } = setup();
+		await options.send?.(NEW, {
+			messageId: "message-0002",
+			message,
+			newChat: { projectId: "a-cloud-project", folderId: `id:${ALLOWED}` },
+		});
+		expect(requests[0]?.newChat).toEqual({
+			projectId: `local-of:${ALLOWED}`,
+			folder: ALLOWED,
+		});
 	});
 });
