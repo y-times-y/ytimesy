@@ -238,3 +238,69 @@ describe("the settings a local turn carries", () => {
 		expect(localTurnSettings({ speed: "fast" })).toEqual({ speed: "fast" });
 	});
 });
+
+describe("a chat only this computer holds, with the local-only mode off (the default)", () => {
+	// The standalone session is always available; only the mode decides which
+	// sends use it. An imported session has no server record, and a Claude Code
+	// turn can only run here without one (the server's queue needs a record).
+	const withMode = (mode: boolean) => ({
+		session: () => ({}) as never,
+		mode,
+	});
+	const idle = { incomplete: false, state: "idle" };
+	const store = (input: {
+		chat?: { incomplete: boolean; state: string } | null;
+		lastTurn?: { state: string } | null;
+		imported?: boolean;
+		localOnly?: boolean;
+	}) =>
+		({
+			chat: () => input.chat ?? null,
+			lastTurn: () => input.lastTurn ?? null,
+			messages: () => [{ role: "user", content: "earlier" }],
+			imported: () => input.imported ?? false,
+			localOnly: () => input.localOnly ?? false,
+		}) as never;
+	const deps = (storeOf: ReturnType<typeof store>, mode: boolean) =>
+		({
+			store: storeOf,
+			lastRoute: () => null,
+			localOnly: withMode(mode),
+		}) as never;
+	const claude = {
+		chatId: "c1",
+		text: "hello",
+		modelId: localRouteId("claude-code", "sonnet"),
+		clientTurnId: "t1",
+	};
+	const gpt = {
+		...claude,
+		modelId: localRouteId("anthropic", "claude-sonnet-5-5"),
+	};
+
+	it("runs an imported session's first Claude Code message here, with no server record", () => {
+		const imported = deps(store({ chat: idle, imported: true }), false);
+		expect(runsLocalOnly(imported, claude)).toBe(true);
+		expect(localSendDeclined(imported, claude)).toBeNull();
+	});
+
+	it("leaves an imported session's first message on another route on the way it always went", () => {
+		const imported = deps(store({ chat: idle, imported: true }), false);
+		expect(runsLocalOnly(imported, gpt)).toBe(false);
+	});
+
+	it("keeps every new chat on the server's path without the mode", () => {
+		const brandNew = { ...claude, newChat: { projectId: "p", folder: "/f" } };
+		expect(runsLocalOnly(deps(store({}), false), brandNew)).toBe(false);
+	});
+
+	it("continues a chat a standalone turn already ran, on any route, because no server holds it", () => {
+		const ran = deps(
+			store({ chat: idle, lastTurn: { state: "completed" }, localOnly: true }),
+			false,
+		);
+		expect(runsLocalOnly(ran, claude)).toBe(true);
+		expect(runsLocalOnly(ran, gpt)).toBe(true);
+		expect(localSendDeclined(ran, claude)).toBeNull();
+	});
+});

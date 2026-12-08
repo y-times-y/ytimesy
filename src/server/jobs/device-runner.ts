@@ -726,6 +726,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							...(ownSend.localOnly
 								? {
 										localOnly: {
+											mode: ownSend.localOnly.mode !== false,
 											session: (identity, placement) => {
 												const facts = ownSend.localOnly?.facts;
 												// A new chat's placement is remembered now: its row is written with the turn's first receipt.

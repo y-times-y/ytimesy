@@ -172,6 +172,12 @@ export type LocalSendDeps = {
 	 * already holds a record of goes on as before.
 	 */
 	readonly localOnly?: {
+		/**
+		 * Whether the local-only mode is on (default: yes, when this is present).
+		 * Off: the session still runs what only this computer holds (a chat a
+		 * standalone turn ran; an imported session's first Claude Code message).
+		 */
+		readonly mode?: boolean;
 		/** The turn's session. `placement` is a new chat's project and folder (a path on this computer). */
 		readonly session: (
 			identity: TurnBoxTurnIdentity,
@@ -377,12 +383,23 @@ export function runsLocalOnly(
 	request: LocalSendRequest,
 ): boolean {
 	if (!deps.localOnly) return false;
+	// The standalone session is always there; the mode decides which sends use it.
+	const modeOn = deps.localOnly.mode !== false;
 	const chat = deps.store.chat(request.chatId);
-	if (!chat) return Boolean(request.newChat);
+	if (!chat) return modeOn && Boolean(request.newChat);
+	// A chat a standalone turn already ran has no server record to go on with.
 	if (deps.store.localOnly?.(request.chatId)) return true;
-	return (
+	// "Never continued here": the import writes a finished turn of its own, so the
+	// last turn says nothing; the route memory does (an import leaves none).
+	const firstOfImported =
 		Boolean(deps.store.imported?.(request.chatId)) &&
-		!deps.store.lastTurn(request.chatId)
+		!deps.lastRoute(request.chatId);
+	if (!firstOfImported) return false;
+	// Without the mode, an imported session's first message still goes the way
+	// it always went, except on Claude Code: that turn is run from the server's
+	// queue, and an imported session has no server record to queue it under.
+	return (
+		modeOn || parseLocalRouteId(request.modelId)?.provider === "claude-code"
 	);
 }
 

@@ -63,6 +63,8 @@ export type LocalTurnHooks = {
 		 * row, which the turn's first write creates.
 		 */
 		readonly localOnly?: {
+			/** Whether the local-only mode is on: off, only what this computer alone holds runs standalone (local-send.ts, runsLocalOnly). */
+			readonly mode?: boolean;
 			readonly facts: (
 				chatId: string,
 				placement?: { readonly projectId: string; readonly folder: string },

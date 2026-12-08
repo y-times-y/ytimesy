@@ -496,7 +496,10 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							},
 						}
 					: {}),
-				...(options.localOnly ? { localOnly: { facts: localOnlyFacts } } : {}),
+				// Always there: a chat only this computer holds (an imported session, a
+				// chat a standalone turn ran) has no server to go on with, whatever the
+				// mode says. The mode decides which other sends use it.
+				localOnly: { facts: localOnlyFacts, mode: Boolean(options.localOnly) },
 				outgoing: store,
 				chatState: (chatId) =>
 					safe(
