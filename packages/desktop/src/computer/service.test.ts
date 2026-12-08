@@ -119,7 +119,7 @@ function setup(options: Setup = {}) {
 	return { service, calls, asked, audit, banners, release: () => release?.() };
 }
 
-const helperCalls = (calls: { tool: string }[]) =>
+const helperCalls = <T extends { tool: string }>(calls: T[]) =>
 	calls.filter((call) => !["list_apps", "list_windows"].includes(call.tool));
 
 describe("computer service", () => {

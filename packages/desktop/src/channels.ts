@@ -126,6 +126,17 @@ export const CHANNELS = {
 	browserRefresh: "ytimesy:browser-refresh",
 	/** Pushed to app pages: the page's address, title and who holds it. */
 	browserEvent: "ytimesy:browser-event",
+	// Opt-in computer use on a Mac (computer/controller.ts). App pages only.
+	computerStatus: "ytimesy:computer-status",
+	computerSetEnabled: "ytimesy:computer-set-enabled",
+	computerRefresh: "ytimesy:computer-refresh",
+	computerOpenPane: "ytimesy:computer-open-pane",
+	computerAudit: "ytimesy:computer-audit",
+	computerClearAudit: "ytimesy:computer-clear-audit",
+	computerStop: "ytimesy:computer-stop",
+	computerHandBack: "ytimesy:computer-hand-back",
+	/** Pushed to app pages: who holds the computer in a chat, and that the status changed. */
+	computerEvent: "ytimesy:computer-event",
 	// The Terminal tab of a chat on this computer: a real shell in its worktree. App pages only.
 	terminalOpen: "ytimesy:terminal-open",
 	terminalWrite: "ytimesy:terminal-write",

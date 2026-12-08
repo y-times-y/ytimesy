@@ -245,6 +245,27 @@ if (
 			};
 		},
 	};
+	const computer: NonNullable<DesktopBridge["computer"]> = {
+		status: () => ipcRenderer.invoke(CHANNELS.computerStatus),
+		refresh: () => ipcRenderer.invoke(CHANNELS.computerRefresh),
+		setEnabled: (enabled) =>
+			ipcRenderer.invoke(CHANNELS.computerSetEnabled, { enabled }),
+		openPane: (pane) => ipcRenderer.send(CHANNELS.computerOpenPane, { pane }),
+		audit: () => ipcRenderer.invoke(CHANNELS.computerAudit),
+		clearAudit: () => ipcRenderer.invoke(CHANNELS.computerClearAudit),
+		stop: (chatId) => ipcRenderer.send(CHANNELS.computerStop, { chatId }),
+		handBack: (chatId) =>
+			ipcRenderer.send(CHANNELS.computerHandBack, { chatId }),
+		onEvent: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.computerEvent, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.computerEvent, forward);
+			};
+		},
+	};
 	const terminal: NonNullable<DesktopBridge["terminal"]> = {
 		open: (input) => ipcRenderer.invoke(CHANNELS.terminalOpen, input),
 		write: (sessionId, data) =>
@@ -317,6 +338,8 @@ if (
 		updates,
 		local,
 		browser,
+		// Computer use is a Mac feature: the page never sees it elsewhere.
+		...(process.platform === "darwin" ? { computer } : {}),
 		terminal,
 		chats,
 	});

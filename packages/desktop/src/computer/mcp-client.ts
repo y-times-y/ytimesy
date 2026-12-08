@@ -137,6 +137,8 @@ export function createMcpClient(
 			}
 			return result;
 		},
+		/** The helper went away, or the client was closed: start a new one. */
+		isClosed: (): boolean => closed,
 		close(): void {
 			if (closed) return;
 			closed = true;
