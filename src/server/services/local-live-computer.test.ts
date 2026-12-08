@@ -170,7 +170,9 @@ describe("who may ask", () => {
 		world.localOnly = false;
 		const response = await ask("list");
 		expect(response.status).toBe(404);
-		expect((await response.json()).error).toBe("unavailable");
+		expect(((await response.json()) as Record<string, unknown>).error).toBe(
+			"unavailable",
+		);
 	});
 
 	it("refuses another user's computer, a computer that is off, and one with reads off", async () => {
@@ -179,11 +181,15 @@ describe("who may ask", () => {
 		world.device = { remoteReads: true, online: false, publicKey: null };
 		const off = await ask("list");
 		expect(off.status).toBe(404);
-		expect((await off.json()).error).toBe("computer-off");
+		expect(((await off.json()) as Record<string, unknown>).error).toBe(
+			"computer-off",
+		);
 		world.device = { remoteReads: false, online: true, publicKey: null };
 		const readsOff = await ask("list");
 		expect(readsOff.status).toBe(403);
-		expect((await readsOff.json()).error).toBe("reads-off");
+		expect(((await readsOff.json()) as Record<string, unknown>).error).toBe(
+			"reads-off",
+		);
 	});
 
 	it("refuses an unknown op, and a chat op through the computer door", async () => {
@@ -275,7 +281,9 @@ describe("a send", () => {
 			payload: message("hi"),
 		});
 		expect(response.status).toBe(404);
-		expect((await response.json()).error).toBe("computer-off");
+		expect(((await response.json()) as Record<string, unknown>).error).toBe(
+			"computer-off",
+		);
 		expect(world.enqueued).toBe(0);
 	});
 
