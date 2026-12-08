@@ -530,6 +530,27 @@ describe("composer submit target", () => {
 			}),
 		).toEqual({ startsNewChat: false, waitForChat: true });
 	});
+	it("holds a first message while the new chat's own id is still being made", () => {
+		// The send would make a chat of its own, and the draft that lands a moment
+		// later would take the screen from it (the next message then made a second).
+		expect(
+			composerSubmitTarget({
+				newChatDraft: false,
+				chatBeingCreated: true,
+				turnStatus: "idle",
+			}),
+		).toEqual({ startsNewChat: false, waitForChat: true });
+	});
+	it("does not hold a send for a chat that already has its id", () => {
+		expect(
+			composerSubmitTarget({
+				newChatDraft: false,
+				chatBeingCreated: true,
+				openChatId: "chat",
+				turnStatus: "idle",
+			}),
+		).toEqual({ startsNewChat: false, sessionId: "chat" });
+	});
 	it("starts a chat from the new-chat draft once nothing is running", () => {
 		expect(
 			composerSubmitTarget({

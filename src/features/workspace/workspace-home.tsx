@@ -5273,6 +5273,10 @@ export function WorkspaceHome({
 														newChatDraft: composerDraftRef.current,
 														openChatId,
 														turnStatus: session.turnStatus,
+														// startNewChat asked for the chat's id and it has not landed.
+														chatBeingCreated:
+															creatingChatEpoch.current ===
+															sessionEpoch.current,
 													});
 													if (target.waitForChat) {
 														toast(

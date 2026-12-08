@@ -221,6 +221,9 @@ describe("which move_to_cloud calls moved the chat", () => {
 			),
 		).toBe(true);
 	});
+	it("is false for an item whose output is not there yet (null)", () => {
+		expect(moveCallMovedTheChat({ ...call("{}"), output: null })).toBe(false);
+	});
 	it("reads the result inside the SDK's json wrapper too", () => {
 		expect(
 			moveCallMovedTheChat(

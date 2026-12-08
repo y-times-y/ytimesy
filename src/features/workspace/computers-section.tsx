@@ -1,5 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { chatIdInAddress } from "#/domain/chat-address";
+import { computerChatForAddress } from "#/domain/computer-chat-address";
 import { noteComputerChat } from "#/features/sessions/session-source";
 import {
 	listComputer,
@@ -65,6 +67,29 @@ export default function ComputersSection({
 			remoteReads: device.remoteReads,
 			list,
 		};
+	});
+	// A page loaded (or reloaded) on a computer chat's address: the server cannot
+	// name that chat, so it opened its own latest one. Once the computer's list
+	// holds the chat the address names, open it from there (once per address).
+	const loadAddress = useRef(
+		typeof window === "undefined" ? null : chatIdInAddress(window.location),
+	);
+	const openedFromAddress = useRef<string | null>(null);
+	useEffect(() => {
+		const current = chatIdInAddress(window.location);
+		// Only the address the page loaded with: a chat the person opened since
+		// has moved the address, and is theirs to keep.
+		if (current !== loadAddress.current) return;
+		const wanted = computerChatForAddress({
+			addressChatId: current,
+			openChatId: selectedChatId,
+			computers: entries,
+		});
+		if (!wanted || openedFromAddress.current === wanted.chatId) return;
+		openedFromAddress.current = wanted.chatId;
+		void noteComputerChat(wanted.chatId, wanted.deviceId).then(() =>
+			onOpen(wanted.chatId),
+		);
 	});
 	return (
 		<ComputersView

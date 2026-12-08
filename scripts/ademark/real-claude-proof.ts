@@ -388,6 +388,17 @@ try {
 			150_000,
 		);
 		await shot(c, "2-second");
+		// One chat took both messages: the same address, and the store holds one chat.
+		results.sameChatAfterSecond = await c.eval<boolean>(
+			`location.pathname.includes(${JSON.stringify(results.chatId)})`,
+			false,
+		);
+		results.chatsInStore = await c
+			.eval<number>(
+				"window.ytimesyDesktop.chats.list().then((l) => l.chats.length)",
+				false,
+			)
+			.catch(() => -1);
 	}
 	if (steps.has("stop")) {
 		step = "stop";

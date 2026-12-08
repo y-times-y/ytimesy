@@ -75,6 +75,18 @@ function deps(): ComputerDeps {
 	};
 }
 
+/**
+ * Reads an answer to its end. The relay answers 200 as soon as the hub takes the
+ * request, so cancelling the body at once can abort it before the device has
+ * been sent the frame (the test then reads a request that never arrived): the
+ * device ends the stream only after it got the frame.
+ */
+async function drain(response: Response) {
+	for await (const _line of readLines(response.body as never)) {
+		// Nothing to keep: the device's frames are read from its own record.
+	}
+}
+
 const viewer = { id: "viewer-session-1", label: "Chrome on Mac" };
 const ask = (
 	op: string,
@@ -160,7 +172,7 @@ describe("the computer's list", () => {
 		const d = await serving(() => [`{"t":"result","data":{}}\n`]);
 		const response = await ask("list");
 		expect(response.status).toBe(200);
-		await response.body?.cancel();
+		await drain(response);
 		d.close();
 	});
 });
@@ -263,7 +275,7 @@ describe("a send", () => {
 			payload: message("hi"),
 			args: { starts: true },
 		});
-		await response.body?.cancel();
+		await drain(response);
 		expect(lastReq(d).args.starts).toBe(false);
 		d.close();
 	});
@@ -343,7 +355,7 @@ describe("stop and place", () => {
 		const d = await serving(() => [`{"t":"result","data":{"ok":true}}\n`]);
 		const stop = await ask("stop", { chatId: CHAT });
 		expect(stop.status).toBe(200);
-		await stop.body?.cancel();
+		await drain(stop);
 		expect(
 			await verifyReadRequest(harness.keys.publicKey, lastReq(d).envelope),
 		).toMatchObject({ op: "stop", chatId: CHAT });
@@ -351,7 +363,7 @@ describe("stop and place", () => {
 			args: { newChat: { projectId: "project-1", folderId: "folder-1" } },
 		});
 		expect(place.status).toBe(200);
-		await place.body?.cancel();
+		await drain(place);
 		expect(lastReq(d).args).toEqual({
 			newChat: { projectId: "project-1", folderId: "folder-1" },
 			starts: true,
@@ -382,7 +394,7 @@ describe("a chat read by computer", () => {
 			deps(),
 		);
 		expect(response.status).toBe(200);
-		await response.body?.cancel();
+		await drain(response);
 		expect(
 			await verifyReadRequest(harness.keys.publicKey, lastReq(d).envelope),
 		).toMatchObject({ op: "page", chatId: CHAT, deviceId: DEVICE });

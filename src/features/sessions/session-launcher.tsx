@@ -2295,7 +2295,9 @@ export function SessionLauncher({
 						placement={placement.data}
 						serverEnabled={computersQuery.data?.enabled}
 						devices={
-							computersQuery.data?.enabled ? computersQuery.data.devices : []
+							computersQuery.data?.enabled
+								? withLiveFolders(computersQuery.data.devices, liveFolders)
+								: []
 						}
 						local={here}
 						repository={selectedProject?.fullName ?? null}
