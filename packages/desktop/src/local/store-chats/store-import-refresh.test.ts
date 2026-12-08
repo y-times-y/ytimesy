@@ -11,7 +11,23 @@ const KEY = crypto.randomBytes(32);
 beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-importrefresh-"));
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+// An open database file cannot be removed on Windows: close every store first.
+const opened: ChatStore[] = [];
+const openStore = () => {
+	const store = ChatStore.open(dir, KEY);
+	opened.push(store);
+	return store;
+};
+afterEach(() => {
+	for (const store of opened.splice(0)) {
+		try {
+			store.close();
+		} catch {
+			// Already closed by the test.
+		}
+	}
+	fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const A = "11111111-1111-4111-8111-111111111111";
 const item = (id: string, kind: string, text: string) =>
@@ -42,14 +58,14 @@ const fill = (turns: number, updated: number) => ({
 });
 
 function readyChat() {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub]);
 	store.hydrateImport(fill(2, 1000));
 	return store;
 }
 
 it("reports where an import stands, when the original was last active, and whether it is untouched", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub]);
 	expect(store.importSyncInfo([A, "nope"])).toEqual({
 		[A]: { state: "pending", originalUpdatedAt: 1000, untouched: true },
@@ -100,7 +116,7 @@ it("leaves a chat alone once the person continued it here", () => {
 });
 
 it("answers absent for a chat that is not here, and leaves a still-loading chat to its own read", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	expect(store.refreshImport(fill(2, 5000))).toBe("absent");
 	store.importStubs([stub]);
 	expect(store.refreshImport(fill(2, 5000))).toBe("unchanged");

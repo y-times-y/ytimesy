@@ -1,4 +1,3 @@
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ChatFolderFs, checkChatFolder } from "./chat-folder.ts";
 
@@ -121,7 +120,8 @@ describe("checkChatFolder", () => {
 		});
 		expect(result).toEqual({
 			ok: true,
-			folder: path.resolve("/Users/ada/code/link"),
+			// As written (no drive letter is added on Windows).
+			folder: "/Users/ada/code/link",
 		});
 	});
 

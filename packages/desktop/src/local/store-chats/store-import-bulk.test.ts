@@ -12,7 +12,23 @@ const KEY = crypto.randomBytes(32);
 beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-bulkimport-"));
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+// An open database file cannot be removed on Windows: close every store first.
+const opened: ChatStore[] = [];
+const openStore = () => {
+	const store = ChatStore.open(dir, KEY);
+	opened.push(store);
+	return store;
+};
+afterEach(() => {
+	for (const store of opened.splice(0)) {
+		try {
+			store.close();
+		} catch {
+			// Already closed by the test.
+		}
+	}
+	fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -41,7 +57,7 @@ const history = (over: Record<string, unknown> = {}) => ({
 });
 
 it("lists a session as a marked, idle chat with its title and time, before any history is read", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	expect(
 		store.importStubs([stub(), stub({ chatId: B, sessionKey: "def" })]),
 	).toBe(2);
@@ -69,7 +85,7 @@ it("lists a session as a marked, idle chat with its title and time, before any h
 });
 
 it("never lists the same session twice, and a retry changes nothing", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	expect(store.importStubs([stub()])).toBe(1);
 	expect(store.importStubs([stub()])).toBe(0);
 	store.hydrateImport(history());
@@ -78,7 +94,7 @@ it("never lists the same session twice, and a retry changes nothing", () => {
 });
 
 it("fills the chat's history in place: the items, the model's messages, a finished turn", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub()]);
 	const before = store.chatInfo(A)?.itemsRev ?? 0;
 	expect(store.hydrateImport(history())).toBe("written");
@@ -98,7 +114,7 @@ it("fills the chat's history in place: the items, the model's messages, a finish
 });
 
 it("fills a chat once: a second fill, or a fill for a chat that is not listed, does nothing", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub()]);
 	expect(store.hydrateImport(history())).toBe("written");
 	expect(store.hydrateImport(history({ turnId: "turn-2" }))).toBe("exists");
@@ -108,7 +124,7 @@ it("fills a chat once: a second fill, or a fill for a chat that is not listed, d
 });
 
 it("marks a session whose original cannot be read, and fills it later when it can", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub()]);
 	store.markImportMissing(A);
 	expect(store.importStates([A])).toEqual({ [A]: "missing" });
@@ -121,7 +137,7 @@ it("marks a session whose original cannot be read, and fills it later when it ca
 });
 
 it("keeps nothing of an imported chat in memory once it is written (hundreds of histories must not stay resident)", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub()]);
 	store.hydrateImport(history());
 	const caches = store as unknown as {
@@ -137,7 +153,7 @@ it("keeps nothing of an imported chat in memory once it is written (hundreds of 
 });
 
 it("treats a chat the earlier whole-session import wrote as ready", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importHistory({
 		chatId: B,
 		turnId: "t",
@@ -152,7 +168,7 @@ it("treats a chat the earlier whole-session import wrote as ready", () => {
 });
 
 it("lists the model a session's source named, and nothing when it named none", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub(), stub({ chatId: B, sessionKey: "def" })]);
 	store.hydrateImport(history({ model: "claude-sonnet-4-5" }));
 	store.hydrateImport(history({ chatId: B, turnId: "turn-2" }));

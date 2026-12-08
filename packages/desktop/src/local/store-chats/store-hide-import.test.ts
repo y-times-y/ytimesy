@@ -11,7 +11,23 @@ const KEY = crypto.randomBytes(32);
 beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-hide-"));
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+// An open database file cannot be removed on Windows: close every store first.
+const opened: ChatStore[] = [];
+const openStore = () => {
+	const store = ChatStore.open(dir, KEY);
+	opened.push(store);
+	return store;
+};
+afterEach(() => {
+	for (const store of opened.splice(0)) {
+		try {
+			store.close();
+		} catch {
+			// Already closed by the test.
+		}
+	}
+	fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const stub = (chatId: string, sessionKey = `key-${chatId}`) => ({
 	chatId,
@@ -28,7 +44,7 @@ function listed(store: ChatStore) {
 }
 
 it("hides an imported chat nobody has continued: it leaves the list and stays on this computer", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub("a"), stub("b")]);
 	expect(listed(store)).toEqual(["a", "b"]);
 	expect(store.hideImport("a", true)).toBe(true);
@@ -40,7 +56,7 @@ it("hides an imported chat nobody has continued: it leaves the list and stays on
 });
 
 it("brings a hidden chat back on undo", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub("a")]);
 	store.hideImport("a", true);
 	expect(store.hideImport("a", false)).toBe(true);
@@ -48,7 +64,7 @@ it("brings a hidden chat back on undo", () => {
 });
 
 it("refuses a chat that is not an untouched import", () => {
-	const store = ChatStore.open(dir, KEY);
+	const store = openStore();
 	store.importStubs([stub("a")]);
 	store.setChatMeta("a", { route: { modelId: "m", revision: "r" } });
 	expect(store.hideImport("a", true)).toBe(false);
@@ -57,10 +73,10 @@ it("refuses a chat that is not an untouched import", () => {
 });
 
 it("keeps the choice across a restart", () => {
-	const first = ChatStore.open(dir, KEY);
+	const first = openStore();
 	first.importStubs([stub("a")]);
 	first.hideImport("a", true);
 	first.close();
-	const again = ChatStore.open(dir, KEY);
+	const again = openStore();
 	expect(listed(again)).toEqual([]);
 });
