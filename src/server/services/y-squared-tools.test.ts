@@ -283,6 +283,10 @@ describe("ySquaredTools", () => {
 				now: () => NOW,
 			},
 		});
+		// The model is told that a name works wherever an id does.
+		expect(
+			(tools.threads as unknown as { description: string }).description,
+		).toContain("ytimesy-8");
 		const byName = await run(tools, "thread", { id: "ytimesy-8" });
 		expect(byName).toContain("Wait 90s and create delta.txt");
 		expect(byName).not.toContain("No such thread");

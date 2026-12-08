@@ -916,7 +916,7 @@ export function ySquaredTools(input: {
 		}),
 		[Y_SQUARED_THREADS_TOOL]: tool({
 			description:
-				"Every thread in this project: what it needs from the person, whether it is working, when it was last active and created, its last request, last reply and pull request. Threads that need the person come first, then the most recently active.",
+				"Every thread in this project: what it needs from the person, whether it is working, when it was last active and created, its last request, last reply and pull request. Threads that need the person come first, then the most recently active. The person names a thread as the page shows it (for example ytimesy-8): every tool that takes a thread id also takes that name, so use the name as given.",
 			inputSchema: z.object({}),
 			execute: async () => {
 				const now = deps.now();
@@ -929,7 +929,13 @@ export function ySquaredTools(input: {
 		[Y_SQUARED_THREAD_TOOL]: tool({
 			description: Y_SQUARED_THREAD_DESCRIPTION,
 			inputSchema: z.object({
-				id: z.string().min(1).max(64).describe("The thread's id"),
+				id: z
+					.string()
+					.min(1)
+					.max(64)
+					.describe(
+						"The thread's id, or its name as the page shows it (for example ytimesy-8)",
+					),
 			}),
 			execute: async ({ id }) => {
 				const crew = deps.crew(crewKey);
