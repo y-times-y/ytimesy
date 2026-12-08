@@ -97,21 +97,47 @@ export function listChats(
 	const projectOfFolder = new Map(
 		localProjects.map((project) => [folderKey(project.folder), project.id]),
 	);
+	// The computer's Y² of each project that has one (a chat id per project).
+	const y2Of = new Map(
+		localProjects
+			.filter((project) => project.y2)
+			.map((project) => [project.y2ChatId, project]),
+	);
 	const homeOf = (info: ChatInfo) => {
+		const y2 = y2Of.get(info.id);
+		if (y2) return y2.id;
 		if (info.meta?.projectId) return info.meta.projectId;
 		if (!projectOfFolder.size || !info.meta?.folder) return undefined;
 		return projectOfFolder.get(folderKey(info.meta.folder));
 	};
+	const infos = store.chatInfos().filter((info) => !info.meta?.hiddenAt);
+	const held = new Set(infos.map((info) => info.id));
+	// A Y² that has not run yet has no chat row: it is listed from its project, so it opens and takes its first message.
+	const unrun = [...y2Of.values()]
+		.filter((project) => !held.has(project.y2ChatId))
+		.map(
+			(project): LocalChatList["chats"][number] => ({
+				id: project.y2ChatId,
+				title: project.name,
+				folder: project.folder,
+				projectId: project.id,
+				role: "y2",
+				localOnly: true,
+				state: "idle",
+				updatedAt: project.createdAt,
+				itemsRev: 0,
+				complete: true,
+			}),
+		);
 	return {
 		available: true,
 		...(folders ? { folders: known } : {}),
 		// A hidden import stays in the store but is never listed.
-		chats: store
-			.chatInfos()
-			.filter((info) => !info.meta?.hiddenAt)
-			.map((info) => ({
+		chats: [
+			...infos.map((info) => ({
 				id: info.id,
 				title: info.title,
+				...(y2Of.has(info.id) ? { role: "y2" as const } : {}),
 				...(info.meta?.folder ? { folder: info.meta.folder } : {}),
 				...(info.meta?.branch ? { branch: info.meta.branch } : {}),
 				...(homeOf(info) ? { projectId: homeOf(info) } : {}),
@@ -136,6 +162,8 @@ export function listChats(
 						}
 					: {}),
 			})),
+			...unrun,
+		],
 	};
 }
 
@@ -177,7 +205,22 @@ export function readPage(
 	input: { chatId: string; turns?: number; beforeId?: string },
 ): LocalChatPage {
 	const info = store.chatInfo(input.chatId);
-	if (!info) return MISS_ABSENT;
+	if (!info) {
+		// The computer Y² of a project, before its first message: an empty chat of this computer.
+		const y2 = store.localY2Project(input.chatId);
+		if (!y2) return MISS_ABSENT;
+		return {
+			local: true,
+			chatId: input.chatId,
+			items: [],
+			hasOlderItems: false,
+			pageFound: true,
+			token: { rev: 0, count: 0 },
+			turnStatus: "idle",
+			fields: null,
+			folder: y2.folder,
+		};
+	}
 	if (!isComplete(info)) return missFor(info);
 	// The token first: the page is then at least as new as the token.
 	const token = { rev: info.itemsRev, count: info.itemCount };
@@ -241,7 +284,17 @@ export function readSince(
 	input: { chatId: string; rev: number; count: number },
 ): LocalChatSince {
 	const info = store.chatInfo(input.chatId);
-	if (!info) return MISS_ABSENT;
+	if (!info) {
+		// A Y² that has not run yet has nothing new.
+		if (!store.localY2Project(input.chatId)) return MISS_ABSENT;
+		return {
+			local: true,
+			token: { rev: 0, count: 0 },
+			turnStatus: "idle",
+			change: null,
+			fields: null,
+		};
+	}
 	if (!isComplete(info)) return missFor(info);
 	const token = { rev: info.itemsRev, count: info.itemCount };
 	const base = {

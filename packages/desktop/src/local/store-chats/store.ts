@@ -1455,6 +1455,15 @@ export class ChatStore {
 		});
 	}
 
+	/** The project a chat is the computer Y² of (null for any other chat, and for a project whose Y² is off). */
+	localY2Project(chatId: string): LocalProject | null {
+		return (
+			this.localProjects().find(
+				(project) => project.y2 && project.y2ChatId === chatId,
+			) ?? null
+		);
+	}
+
 	/** Makes (or finds) the project of a folder. The same folder, spelled any way, is the same project. */
 	addLocalProject(folder: string): LocalProject {
 		const key = folderKey(folder);
