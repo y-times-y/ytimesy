@@ -14,6 +14,23 @@ export function pendingMigrations(
 		.sort();
 }
 
+/**
+ * How the runner's check connects: a database on this computer (the rehearsal
+ * Postgres) speaks no TLS; a hosted one does, with a pooler certificate that is
+ * not pinned (the migration tool does the same).
+ */
+export function devDatabaseSsl(
+	connectionString: string,
+): false | { rejectUnauthorized: false } {
+	try {
+		const host = new URL(connectionString).hostname;
+		if (["localhost", "127.0.0.1", "[::1]", "::1"].includes(host)) return false;
+	} catch {
+		// An unreadable URL: the connection itself reports it.
+	}
+	return { rejectUnauthorized: false };
+}
+
 /** The line the runner stops with. */
 export function pendingMigrationsMessage(pending: readonly string[]): string {
 	return [
