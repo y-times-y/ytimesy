@@ -224,6 +224,7 @@ import { connectedRepositories, waitingCount } from "#/domain/work-items";
 import {
 	desktopInspectorShouldStart,
 	desktopSidebarShouldOpen,
+	desktopStreakFollowed,
 	desktopUseStreakId,
 	type WorkspaceDesktop,
 } from "#/domain/workspace-desktop";
@@ -2308,9 +2309,12 @@ export function WorkspaceHome({
 	// A desktop-use streak opens this panel on Desktop. Closing the sidebar
 	// records that streak, so later frames of it stay closed; the next streak
 	// (the desktop went idle, then the agent used it again) opens it.
-	const desktopStreak = desktopUseStreakId({
-		turnStatus: session.turnStatus,
-		items: session.items,
+	const desktopStreak = desktopStreakFollowed({
+		streakId: desktopUseStreakId({
+			turnStatus: session.turnStatus,
+			items: session.items,
+		}),
+		onComputer: computerChat,
 	});
 	const desktopStreakRef = useRef(desktopStreak);
 	desktopStreakRef.current = desktopStreak;

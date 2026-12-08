@@ -45,7 +45,7 @@ const appended = after('--append-system-prompt');
     const call = (method, params) => fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', ...server.headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then(r => r.json());
     const list = await call('tools/list', {});
     const opened = await call('tools/call', { name: 'browser_open', arguments: { url: 'http://localhost:3000/' } });
-    note = list.result.tools.length + ' tools; ' + opened.result.content[0].text + '; prompt mentions ' + (appended.includes('mcp__ytimesy__browser_open') ? 'prefixed tools' : 'nothing');
+    note = list.result.tools.length + ' tools; ' + opened.result.content[0].text + '; prompt mentions ' + (appended.includes('mcp__ytimesy__browser_open') ? 'prefixed tools' : 'nothing') + '; config ' + config;
   }
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: note, session_id: '11111111-1111-4111-8111-111111111111' }));
 })();
@@ -82,6 +82,13 @@ describe("Claude Code's turn with the built-in browser", () => {
 		const bin = path.join(folder, "..", `fake-claude-${path.basename(folder)}`);
 		fs.writeFileSync(bin, FAKE_CLAUDE, { mode: 0o755 });
 		folders.push(bin);
+		// Another turn's config file, as a test file running in parallel would leave one in the shared temp folder.
+		const decoy = path.join(
+			os.tmpdir(),
+			`ytimesy-browser-mcp-decoy-${process.pid}`,
+		);
+		fs.writeFileSync(decoy, "{}");
+		folders.push(decoy);
 		const calls: BrowserCall[] = [];
 		let ended = 0;
 		let started: { chat: string; turn: string } | undefined;
@@ -123,12 +130,13 @@ describe("Claude Code's turn with the built-in browser", () => {
 		// The CLI saw the tools and the prompt line that names them.
 		expect(JSON.stringify(fake.finalized[0])).toContain("tools;");
 		expect(JSON.stringify(fake.finalized[0])).toContain("prefixed tools");
-		// Its private config file is gone with the turn.
-		expect(
-			fs
-				.readdirSync(os.tmpdir())
-				.filter((name) => name.startsWith("ytimesy-browser-mcp-")),
-		).toEqual([]);
+		// Its own private config file (the one the CLI was handed) is gone with the turn. Other
+		// turns' files in the shared temp folder (another test file running at the same time)
+		// are not this turn's to judge.
+		const used = /config (\S+?)"/.exec(JSON.stringify(fake.finalized[0]))?.[1];
+		expect(used).toBeTruthy();
+		expect(fs.existsSync(used as string)).toBe(false);
+		expect(fs.existsSync(decoy)).toBe(true);
 	}, 30_000);
 
 	it("starts the CLI without the browser when the app has none", async () => {
@@ -150,6 +158,8 @@ describe("Claude Code's turn with the built-in browser", () => {
 			},
 		});
 		// Only the canvas is on the server then: the browser's tools are not.
-		expect(JSON.stringify(fake.finalized[0])).toContain("1 tools; Unknown tool");
+		expect(JSON.stringify(fake.finalized[0])).toContain(
+			"1 tools; Unknown tool",
+		);
 	}, 30_000);
 });
