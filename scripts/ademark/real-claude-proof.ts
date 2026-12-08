@@ -15,9 +15,26 @@
 //   browser  the agent opens a throwaway local page with mcp__ytimesy__browser_* and reports its
 //            title; the Browser tab opens by itself
 //   commit   the agent creates a file and commits it on the chat's branch
+// Local-Claude parity steps (docs/local-claude-parity.md). The app starts the CLI through a recording
+// wrapper (YTIMESY_CLAUDE_BIN) that logs every command line and tees the CLI's stream-json:
+//   parity        a real turn; the command line and the CLI's own tool list are checked: ytimesy's
+//                 ask_user is served, the orchestration/scheduling built-ins are off, the file and
+//                 shell tools and the Task tool are on (documented exceptions)
+//   askuser       a real turn where the agent asks a question with mcp__ytimesy__ask_user: the page
+//                 shows the question card and the turn ends
+//   version       NO real turn (--fake-version 2.0.50 --stub 1): the wrapper reports an old CLI and
+//                 answers a stub result; the chat shows the one-time version line, once
+//   usersettings  NO real turn (--user-settings 0 --stub 1): the command line carries
+//                 --setting-sources project,local
 // Page screenshots only (CDP).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -31,6 +48,9 @@ const { values } = parseArgs({
 		mode: { type: "string", default: "on" },
 		port: { type: "string", default: "19500" },
 		steps: { type: "string", default: "reply,second,stop,browser,commit" },
+		"fake-version": { type: "string" },
+		stub: { type: "string" },
+		"user-settings": { type: "string" },
 	},
 });
 if (!values.out) throw new Error("--out <dir> is required");
@@ -92,6 +112,50 @@ git(repo, "init", "--quiet", "-b", "main");
 writeFileSync(join(repo, "README.md"), "# claude proof app\n");
 git(repo, "add", ".");
 git(repo, "commit", "--quiet", "-m", "first");
+
+// ---- the recording wrapper the app starts instead of `claude` (parity steps)
+const argvLog = join(work, "claude-argv.log");
+const streamLog = join(work, "claude-stream.log");
+const wrapper = join(work, "claude-wrapper.cjs");
+const realClaude =
+	[
+		join(homedir(), ".claude", "local", "claude"),
+		join(homedir(), ".local", "bin", "claude"),
+		"/opt/homebrew/bin/claude",
+		"/usr/local/bin/claude",
+	].find((file) => existsSync(file)) ?? "claude";
+writeFileSync(
+	wrapper,
+	`#!/usr/bin/env node
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  if (process.env.FAKE_CLAUDE_VERSION) { console.log(process.env.FAKE_CLAUDE_VERSION + " (Claude Code)"); process.exit(0); }
+} else {
+  fs.appendFileSync(process.env.PARITY_ARGV_LOG, JSON.stringify(args) + "\\n");
+  if (process.env.FAKE_CLAUDE_STUB) {
+    process.stdin.resume();
+    const id = "11111111-1111-4111-8111-111111111111";
+    console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id }));
+    console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "stub", session_id: id }));
+    process.exit(0);
+  }
+}
+const child = spawn(process.env.REAL_CLAUDE, args, { stdio: ["inherit", "pipe", "inherit"] });
+child.stdout.on("data", (d) => { fs.appendFileSync(process.env.PARITY_STREAM_LOG, d); process.stdout.write(d); });
+child.on("close", (code) => process.exit(code ?? 0));
+`,
+	{ mode: 0o755 },
+);
+/** The command lines the CLI was started with, newest last. */
+const argvSeen = (): string[][] =>
+	existsSync(argvLog)
+		? readFileSync(argvLog, "utf8")
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as string[])
+		: [];
 
 // ---- the recording server that refuses everything the runner asks of "the server"
 const seen = new Map<string, number>();
@@ -256,6 +320,18 @@ const start = () => {
 			YTIMESY_LOCAL_FIRST: "*",
 			...(on ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
 			YTIMESY_AGENT_SESSIONS_HOME: sessionsHome,
+			// The CLI is started through the recording wrapper (parity steps).
+			YTIMESY_CLAUDE_BIN: wrapper,
+			REAL_CLAUDE: realClaude,
+			PARITY_ARGV_LOG: argvLog,
+			PARITY_STREAM_LOG: streamLog,
+			...(values["fake-version"]
+				? { FAKE_CLAUDE_VERSION: values["fake-version"] }
+				: {}),
+			...(values.stub ? { FAKE_CLAUDE_STUB: "1" } : {}),
+			...(values["user-settings"]
+				? { YTIMESY_CLAUDE_USER_SETTINGS: values["user-settings"] }
+				: {}),
 			GIT_CONFIG_GLOBAL: gitConfig,
 			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
@@ -469,6 +545,118 @@ try {
 		results.stopthenSleepCardsAfter = await sleepCards();
 		results.stopthenReplyText = (await lastAssistant(c)).slice(0, 80);
 		await shot(c, "3c-after-stop-then-ok");
+	}
+	const streamEvents = (): Record<string, unknown>[] =>
+		existsSync(streamLog)
+			? readFileSync(streamLog, "utf8")
+					.split("\n")
+					.filter(Boolean)
+					.flatMap((line) => {
+						try {
+							return [JSON.parse(line) as Record<string, unknown>];
+						} catch {
+							return [];
+						}
+					})
+			: [];
+	const flagOf = (line: string[], name: string) => {
+		const at = line.indexOf(name);
+		return at < 0 ? null : (line[at + 1] ?? null);
+	};
+	if (steps.has("parity")) {
+		step = "parity";
+		results.paritySent = await sendText(c, "Reply with exactly: ok");
+		results.parityAnswered = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /^\\s*ok[.!]?\\s*$/i.test(e.innerText.trim()))`,
+			150_000,
+		);
+		const line = argvSeen().at(-1) ?? [];
+		const off = (flagOf(line, "--disallowedTools") ?? "")
+			.split(",")
+			.filter(Boolean);
+		const prompt = flagOf(line, "--append-system-prompt") ?? "";
+		const init = streamEvents().find(
+			(event) => event.type === "system" && event.subtype === "init",
+		) as { tools?: string[]; mcp_servers?: unknown } | undefined;
+		const tools = init?.tools ?? [];
+		results.parityArgs = {
+			disallowedTools: off,
+			hasMcpConfig: line.includes("--mcp-config"),
+			settingSources: flagOf(line, "--setting-sources"),
+			effort: flagOf(line, "--effort"),
+			toolsLine: prompt
+				.split("\n")
+				.find((l) => l.startsWith("ytimesy adds tools")),
+		};
+		results.parityCliTools = {
+			count: tools.length,
+			ytimesy: tools.filter((name) => name.startsWith("mcp__ytimesy__")),
+			fileAndShellOn: ["Bash", "Read", "Write", "Edit", "Glob", "Grep"].filter(
+				(name) => tools.includes(name),
+			),
+			taskOn: ["Task", "Agent"].filter((name) => tools.includes(name)),
+			orchestrationOn: [
+				"AskUserQuestion",
+				"Workflow",
+				"SendMessage",
+				"CronCreate",
+				"ScheduleWakeup",
+				"EnterWorktree",
+				"ExitWorktree",
+				"PushNotification",
+			].filter((name) => tools.includes(name)),
+		};
+		await shot(c, "6-parity");
+	}
+	if (steps.has("askuser")) {
+		step = "askuser";
+		results.askSent = await sendText(
+			c,
+			"Use the mcp__ytimesy__ask_user tool to ask me which colour I prefer, with the options Red and Blue. Then end your turn.",
+		);
+		results.askCard = await waitFor(
+			c,
+			`(() => { const b = [...document.querySelectorAll('button')].map(e => e.textContent.trim()); return b.some(t => /^Red/.test(t)) && b.some(t => /^Blue/.test(t)); })()`,
+			150_000,
+		);
+		results.askEnded = await waitFor(
+			c,
+			`!document.querySelector('button[aria-label="Stop"]')`,
+			60_000,
+		);
+		await shot(c, "7-askuser");
+	}
+	if (steps.has("version") || steps.has("usersettings")) {
+		step = "stub";
+		const notices = () =>
+			c.eval<number>(
+				`(document.body.innerText.match(/older than 2\\.1\\./g) || []).length`,
+				false,
+			);
+		results.stubSent = await sendText(c, "hello");
+		results.stubAnswered = await waitFor(
+			c,
+			`document.body.innerText.includes('stub')`,
+			60_000,
+		);
+		await delay(2500);
+		results.versionLines = await notices();
+		results.stubSecondSent = await sendText(c, "hello again");
+		await waitFor(
+			c,
+			`(document.body.innerText.match(/stub/g) || []).length >= 2`,
+			60_000,
+		);
+		await delay(2500);
+		results.versionLinesAfterSecond = await notices();
+		results.pageTail = (await pageText(c)).slice(-500);
+		results.lastArgs = argvSeen().at(-1) ?? [];
+		results.settingSources = flagOf(
+			(results.lastArgs as string[]) ?? [],
+			"--setting-sources",
+		);
+		await shot(c, "8-stub");
 	}
 	if (steps.has("browser")) {
 		step = "browser";

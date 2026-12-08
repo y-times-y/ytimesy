@@ -58,6 +58,7 @@ import {
 	LOCAL_YTIMESY_TOOLS,
 	localClaudeConfig,
 	localClaudeConfigArgs,
+	localClaudeEffortArgs,
 } from "./local-claude-config";
 import { localGitGuard } from "./local-git-guard";
 import {
@@ -433,7 +434,12 @@ async function runClaudeCodeTurn(
 		offered: ySquared ? [] : [...LOCAL_YTIMESY_TOOLS],
 		userSettings: claudeUserSettingsOn(baseEnv),
 	});
-	if (!ySquared) args.push(...localClaudeConfigArgs(claudeConfig));
+	if (!ySquared)
+		args.push(
+			...localClaudeConfigArgs(claudeConfig),
+			// The effort chosen in the picker, as the cloud passes it.
+			...localClaudeEffortArgs((turn as { settings?: unknown }).settings),
+		);
 	// The built-in browser and the canvas, as MCP tools on one loopback server
 	// for this turn only (a chat's visuals: the same canvas tool, card and
 	// panel as the harness route, kept in this computer's store).

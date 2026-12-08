@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { CircleAlert, CircleCheck, Laptop } from "lucide-react";
 import { useState } from "react";
+import { claudeCodeVersionNote } from "#/domain/claude-code-version";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { unlessStalePairing } from "#/domain/local-capabilities";
 import { useLocalFirstActive } from "#/domain/local-first-active";
@@ -236,7 +237,10 @@ export function ComputerRequirements({ state }: { state: LocalChatsState }) {
 					key: "claude-code",
 					ok: true,
 					title: `Claude Code ${state.claudeCode.replace(/\s*\(Claude Code\)\s*$/, "")}`,
-					meta: "Local chats can use your Claude plan.",
+					// One plain line when it is older or newer than the version ytimesy is tested with.
+					meta:
+						claudeCodeVersionNote(state.claudeCode) ??
+						"Local chats can use your Claude plan.",
 				}
 			: {
 					key: "claude-code",

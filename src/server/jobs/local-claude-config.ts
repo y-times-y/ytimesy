@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { apiTurnSettings } from "#/domain/api-turn-settings";
 import {
 	localClaudeDisallowedTools,
 	ytimesyToolsPrompt,
@@ -53,6 +54,20 @@ export function localClaudeConfig(input: {
 		settingSources: input.userSettings ? null : "project,local",
 		toolsPrompt: ytimesyToolsPrompt(CLAUDE_CODE_MCP_SERVER, input.offered),
 	};
+}
+
+const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * `--effort` for the level the person chose in the picker (the cloud passes the
+ * same level to its run). Nothing when none was chosen or the CLI has no such level.
+ */
+export function localClaudeEffortArgs(settings: unknown): string[] {
+	const chosen = apiTurnSettings(settings).reasoning;
+	const level = chosen === "minimal" ? "low" : chosen;
+	return level && CLAUDE_EFFORT_LEVELS.includes(level)
+		? ["--effort", level]
+		: [];
 }
 
 /** The flags this config adds to the CLI's command line. */

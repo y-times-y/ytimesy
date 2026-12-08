@@ -15,6 +15,7 @@ import {
 	LOCAL_YTIMESY_TOOLS,
 	localClaudeConfig,
 	localClaudeConfigArgs,
+	localClaudeEffortArgs,
 } from "./local-claude-config";
 
 /**
@@ -98,6 +99,24 @@ describe("localClaudeConfigArgs", () => {
 		);
 		expect(args).toContain("--setting-sources");
 		expect(args[args.indexOf("--setting-sources") + 1]).toBe("project,local");
+	});
+});
+
+describe("localClaudeEffortArgs", () => {
+	it("passes the level chosen in the picker, as the cloud does", () => {
+		expect(localClaudeEffortArgs({ reasoning: "high" })).toEqual([
+			"--effort",
+			"high",
+		]);
+		expect(localClaudeEffortArgs({ reasoning: "minimal" })).toEqual([
+			"--effort",
+			"low",
+		]);
+	});
+	it("passes nothing when none was chosen or the CLI has no such level", () => {
+		expect(localClaudeEffortArgs({})).toEqual([]);
+		expect(localClaudeEffortArgs(undefined)).toEqual([]);
+		expect(localClaudeEffortArgs({ reasoning: "turbo" })).toEqual([]);
 	});
 });
 

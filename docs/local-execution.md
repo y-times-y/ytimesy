@@ -537,7 +537,12 @@ How it runs:
   from a loopback server the runner starts for the turn (`local-browser-mcp.ts`:
   `127.0.0.1`, a random port, a random token, a loopback `Host` check, a
   private config file passed with `--mcp-config`, all removed when the turn
-  ends) and an appended system-prompt line naming them.
+  ends) and an appended system-prompt line naming them. The same server also
+  serves the canvas, the memory tools and `ask_user`, and the CLI is started
+  with the same built-in tools switched off as the cloud's Claude Code turn
+  (except the file, shell and Task tools). What is shared with the cloud, what
+  differs and why, the version rule and the setting for the person's own Claude
+  settings are in [local-claude-parity.md](local-claude-parity.md).
 
 Isolation (the page loads arbitrary sites, so it is treated like a hostile
 renderer; `packages/desktop/src/browser/security.ts`, pinned by
