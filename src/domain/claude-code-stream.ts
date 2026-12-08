@@ -395,6 +395,34 @@ function messageText(content: unknown): string {
 
 const HISTORY_CHARACTERS = 40_000;
 
+/** Added to a prompt whose chat has a request that never finished. */
+export const UNFINISHED_REQUEST_NOTE =
+	"The previous request did not finish (the person stopped it, or the app closed). Do not resume or re-run it unless they ask again.";
+
+/**
+ * A request the person stopped (or the app closed on) has no answer after it,
+ * so the next prompt would send it again with the new message, and a resumed
+ * Claude Code session still holds its half-run tool call. Keep only the
+ * newest user message as the request and say once that the earlier one did
+ * not finish. A chat whose earlier requests were all answered is unchanged.
+ */
+export function withoutUnfinishedRequests<Message extends PromptMessage>(
+	messages: readonly Message[],
+): { readonly messages: readonly Message[]; readonly unfinished: boolean } {
+	let lastAnswer = messages.length - 1;
+	while (lastAnswer >= 0 && messages[lastAnswer]?.role !== "assistant")
+		lastAnswer--;
+	const asked = messages
+		.slice(lastAnswer + 1)
+		.filter((message) => message.role === "user");
+	if (asked.length < 2) return { messages, unfinished: false };
+	const newest = asked[asked.length - 1] as Message;
+	return {
+		messages: [...messages.slice(0, lastAnswer + 1), newest],
+		unfinished: true,
+	};
+}
+
 /**
  * What a run sends Claude Code on stdin: the user messages since the last
  * answer. A run that cannot resume an earlier session (the chat's first

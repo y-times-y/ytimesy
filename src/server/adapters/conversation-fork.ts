@@ -129,3 +129,34 @@ export async function retryConversationForkJournal(
 	);
 	return result.rows[0]?.attempt ?? null;
 }
+
+/**
+ * Where the source chat runs and whether it ever ran a turn on a computer,
+ * for forkPlacement. Null when the chat is not the user's.
+ */
+export async function forkSourcePlacement(userId: string, sessionId: string) {
+	const result = await database().query<{
+		execution_place: "cloud" | "device" | null;
+		device_id: string | null;
+		device_folder: string | null;
+		ever_ran: boolean;
+		device_available: boolean;
+	}>(
+		`select s.execution_place,s.device_id,s.device_folder,
+		 (s.execution_place='device'
+		   or exists(select 1 from api_turn d where d.session_id=s.id and d.executor='device')) as ever_ran,
+		 exists(select 1 from local_device d where d.id=s.device_id and d.user_id=$1 and d.revoked_at is null) as device_available
+		 from agent_session s where s.id=$2 and s.user_id=$1`,
+		[userId, sessionId],
+	);
+	const row = result.rows[0];
+	return row
+		? {
+				executionPlace: row.execution_place,
+				deviceId: row.device_id,
+				folder: row.device_folder,
+				everRanOnDevice: row.ever_ran,
+				deviceAvailable: row.device_available,
+			}
+		: null;
+}

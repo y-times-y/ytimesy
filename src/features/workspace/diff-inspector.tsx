@@ -20,7 +20,10 @@ export function DiffInspector({
 	sessionId,
 	lineComments,
 	header,
+	renderedPreview = true,
 }: {
+	/** The rendered preview reads the cloud checkout: off for a chat on a computer. */
+	renderedPreview?: boolean;
 	changes: readonly FileChangeEntry[];
 	selectedPath?: string;
 	projectId?: string;
@@ -49,6 +52,7 @@ export function DiffInspector({
 							sessionId={sessionId}
 							change={change}
 							lineComments={lineComments}
+							renderedPreview={renderedPreview}
 							defaultOpen={index === 0 && !selectedPath}
 							selected={
 								fileChangeForPath(
@@ -71,7 +75,9 @@ export function DiffFilePreview({
 	projectId,
 	sessionId,
 	lineComments,
+	renderedPreview = true,
 }: {
+	renderedPreview?: boolean;
 	change: FileChangeEntry;
 	defaultOpen: boolean;
 	selected?: boolean;
@@ -87,7 +93,8 @@ export function DiffFilePreview({
 	const hunks = diffPreviewHunks(change);
 	const [open, setOpen] = useState(defaultOpen || selected);
 	const [mode, setMode] = useState<"preview" | "code">("code");
-	const previewable = filePreviewKind(change.path) !== "code";
+	const previewable =
+		renderedPreview && filePreviewKind(change.path) !== "code";
 	useEffect(() => {
 		if (selected) setOpen(true);
 	}, [selected]);

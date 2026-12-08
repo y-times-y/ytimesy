@@ -202,6 +202,64 @@ export function readFirstLine(file: string): string | undefined {
 	return undefined;
 }
 
+let sharedReads: Map<string, unknown> | null = null;
+
+/**
+ * Runs `run` so that a store read done twice for one session (the transcript
+ * and the readers' own pass, both over the same database) is done once.
+ * Synchronous only; the results are shared, so callers must not change them.
+ */
+export function withSharedReads<T>(run: () => T): T {
+	const before = sharedReads;
+	sharedReads = new Map();
+	try {
+		return run();
+	} finally {
+		sharedReads = before;
+	}
+}
+
+/** `make()`, or the result an earlier call with the same key got under `withSharedReads`. */
+export function sharedRead<T>(key: string, make: () => T): T {
+	if (!sharedReads) return make();
+	if (sharedReads.has(key)) return sharedReads.get(key) as T;
+	const value = make();
+	sharedReads.set(key, value);
+	return value;
+}
+
+let lineLimit = 0;
+let linesSkipped = 0;
+
+/**
+ * Runs `run` with a size cap on the lines `linesForward` yields: a line longer
+ * than `maxBytes` is never decoded or parsed (it is skipped and counted). The
+ * import uses it so a transcript with multi-megabyte lines (a screenshot, a
+ * whole file dumped by a tool) costs a scan, not a decode and a parse; those
+ * results are cut to a few thousand characters anyway. Synchronous only: the
+ * cap holds while `run` consumes its generators.
+ */
+export function withLineLimit<T>(
+	maxBytes: number,
+	run: () => T,
+): { value: T; skipped: number } {
+	const before = { limit: lineLimit, skipped: linesSkipped };
+	lineLimit = maxBytes;
+	linesSkipped = 0;
+	try {
+		const value = run();
+		return { value, skipped: linesSkipped };
+	} finally {
+		lineLimit = before.limit;
+		linesSkipped = before.skipped;
+	}
+}
+
+/** Lines skipped as too long so far under the current `withLineLimit`. */
+export function skippedLineCount() {
+	return linesSkipped;
+}
+
 /** Streams lines from the start of a file in fixed-size chunks. */
 export function* linesForward(
 	file: string,
@@ -209,9 +267,13 @@ export function* linesForward(
 ): Generator<string> {
 	const source = openByteSource(file);
 	if (!source) return;
+	const limit = lineLimit;
 	try {
 		const buffer = Buffer.alloc(chunkBytes);
 		let carry: Buffer[] = [];
+		let carryBytes = 0;
+		// Inside a line that is over the cap: its bytes are dropped up to the next newline.
+		let dropping = false;
 		let position = 0;
 		while (true) {
 			const bytesRead = source.read(buffer, chunkBytes, position);
@@ -221,19 +283,39 @@ export function* linesForward(
 			const chunk = buffer.subarray(0, bytesRead);
 			let newline = chunk.indexOf(NEWLINE, start);
 			while (newline !== -1) {
-				const piece = chunk.subarray(start, newline);
-				const line =
-					carry.length > 0
-						? Buffer.concat([...carry, piece]).toString("utf8")
-						: piece.toString("utf8");
-				carry = [];
-				if (line.trim().length > 0) yield line;
+				if (dropping) {
+					dropping = false;
+					linesSkipped++;
+					carry = [];
+					carryBytes = 0;
+				} else if (limit > 0 && carryBytes + (newline - start) > limit) {
+					linesSkipped++;
+					carry = [];
+					carryBytes = 0;
+				} else {
+					const piece = chunk.subarray(start, newline);
+					const line =
+						carry.length > 0
+							? Buffer.concat([...carry, piece]).toString("utf8")
+							: piece.toString("utf8");
+					carry = [];
+					carryBytes = 0;
+					if (line.trim().length > 0) yield line;
+				}
 				start = newline + 1;
 				newline = chunk.indexOf(NEWLINE, start);
 			}
-			if (start < bytesRead) carry.push(Buffer.from(chunk.subarray(start)));
+			if (start < bytesRead && !dropping) {
+				carryBytes += bytesRead - start;
+				if (limit > 0 && carryBytes > limit) {
+					dropping = true;
+					carry = [];
+					carryBytes = 0;
+				} else carry.push(Buffer.from(chunk.subarray(start)));
+			}
 		}
-		if (carry.length > 0) {
+		if (dropping) linesSkipped++;
+		else if (carry.length > 0) {
 			const line = Buffer.concat(carry).toString("utf8");
 			if (line.trim().length > 0) yield line;
 		}
@@ -252,28 +334,58 @@ export function* linesBackward(
 ): Generator<string> {
 	const source = openByteSource(file);
 	if (!source) return;
+	const limit = lineLimit;
 	try {
 		let position = source.size;
-		let carry: Buffer = Buffer.alloc(0);
+		// The start of a line whose beginning is still earlier in the file, in file order.
+		let pieces: Buffer[] = [];
+		let pieceBytes = 0;
+		let dropping = false;
+		const finish = (head: Buffer): string | undefined => {
+			const size = head.length + pieceBytes;
+			if (dropping || (limit > 0 && size > limit)) {
+				linesSkipped++;
+				return undefined;
+			}
+			const line = (
+				pieces.length > 0 ? Buffer.concat([head, ...pieces]) : head
+			).toString("utf8");
+			return line.trim().length > 0 ? line : undefined;
+		};
 		while (position > 0) {
 			const readBytes = Math.min(chunkBytes, position);
 			position -= readBytes;
 			const chunk = Buffer.alloc(readBytes);
 			source.read(chunk, readBytes, position);
-			const combined = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk;
-			let end = combined.length;
-			let newline = combined.lastIndexOf(NEWLINE, end - 1);
+			let end = chunk.length;
+			let newline = chunk.lastIndexOf(NEWLINE, end - 1);
 			while (newline !== -1) {
-				const line = combined.subarray(newline + 1, end).toString("utf8");
-				if (line.trim().length > 0) yield line;
+				const line = finish(chunk.subarray(newline + 1, end));
+				pieces = [];
+				pieceBytes = 0;
+				dropping = false;
+				if (line !== undefined) yield line;
 				end = newline;
-				newline = end > 0 ? combined.lastIndexOf(NEWLINE, end - 1) : -1;
+				newline = end > 0 ? chunk.lastIndexOf(NEWLINE, end - 1) : -1;
 			}
-			carry = Buffer.from(combined.subarray(0, end));
+			if (end > 0 && !dropping) {
+				pieces.unshift(chunk.subarray(0, end));
+				pieceBytes += end;
+				if (limit > 0 && pieceBytes > limit) {
+					dropping = true;
+					pieces = [];
+					pieceBytes = 0;
+				}
+			}
 		}
-		if (carry.length > 0) {
-			const line = carry.toString("utf8");
-			if (line.trim().length > 0) yield line;
+		if (pieces.length > 0 || dropping) {
+			const first = pieces.shift();
+			if (dropping) linesSkipped++;
+			else if (first) {
+				pieceBytes -= first.length;
+				const line = finish(first);
+				if (line !== undefined) yield line;
+			}
 		}
 	} finally {
 		source.close();

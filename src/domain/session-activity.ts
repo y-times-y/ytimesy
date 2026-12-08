@@ -115,6 +115,8 @@ const TOOL_GLYPHS: Readonly<Record<string, SessionActivityGlyph>> = {
 	browser_click: "browser",
 	browser_type: "browser",
 	browser_key: "browser",
+	browser_snapshot: "browser",
+	browser_page: "browser",
 	inspect_code: "read",
 	inspect_code_batch: "read",
 	read_code: "read",

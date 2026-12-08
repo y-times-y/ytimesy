@@ -1,0 +1,96 @@
+# Installers for macOS, Windows and Linux: pnpm dist (unsigned unless the
+# signing variables are set; docs/desktop-release.md lists them).
+appId: com.ytimesy.desktop
+productName: ytimesy
+copyright: Copyright © ytimesy
+directories:
+  output: release
+  buildResources: .build
+files:
+  - dist/**
+  - "!dist/**/*.map"
+  - package.json
+icon: .build/icon.png
+# Names the update feeds and the release page point at (no spaces).
+artifactName: ytimesy-${version}-${os}-${arch}.${ext}
+protocols:
+  - name: ytimesy
+    schemes: [ytimesy]
+asar: true
+# The Terminal tab's pty (node-pty, native): its binaries cannot run from inside
+# the asar. npm's prebuilds (macOS and Windows, both CPUs, N-API) are used as
+# they are: a rebuild would make the two macOS slices differ and break the
+# universal merge, and cannot build an arm64 Windows binary on an x64 runner.
+# Linux's binary is compiled at install (pnpm-workspace.yaml allows its script).
+asarUnpack:
+  - "node_modules/node-pty/**"
+npmRebuild: false
+# Sets the executable bit npm's package lacks on node-pty's spawn-helper (macOS).
+afterPack: after-pack.cjs
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  # Refuses a tampered app.asar (macOS and Windows). grantFileProtocolExtraPrivileges
+  # is deliberately left unset: turning it off blanked the offline page once.
+  enableEmbeddedAsarIntegrityValidation: true
+mac:
+  category: public.app-category.developer-tools
+  # One app for Apple silicon and Intel Macs. The zip is what auto-update
+  # downloads; the dmg is what people install.
+  target:
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  hardenedRuntime: true
+  # Opt-in computer use (docs/computer-use-review.md): the helper app that looks
+  # at and drives other apps, built by computer-tools/build.sh (a Go and
+  # Objective-C program). macOS only: no other system lists it. It lives in the
+  # app's resources and is signed with the same identity and hardened runtime as
+  # the app (an unsigned build keeps the helper's own ad-hoc signature); the
+  # app starts it only when the person turns computer use on.
+  extraResources:
+    - from: computer-tools/build/ytimesy Computer Tools.app
+      to: computer-tools/ytimesy Computer Tools.app
+  # node-pty ships both macOS prebuilds in one package, so the x64 and arm64
+  # slices hold the same binaries and lipo cannot merge them: the universal
+  # build keeps one copy (the runtime picks the prebuild for its own CPU).
+  x64ArchFiles: "Contents/Resources/app.asar.unpacked/node_modules/node-pty/**"
+  # Signed when CSC_LINK (+ CSC_KEY_PASSWORD) is set; notarized when
+  # APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID are set (the
+  # workflow's choice; electron-builder 26 also accepts APPLE_API_KEY,
+  # APPLE_API_KEY_ID, APPLE_API_ISSUER or APPLE_KEYCHAIN_PROFILE). Entitlements
+  # are electron-builder's defaults (JIT, unsigned memory, library validation off).
+dmg:
+  artifactName: ytimesy-${version}-mac-universal.${ext}
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+nsis:
+  oneClick: true
+  perMachine: false
+  # Per-user install: no administrator prompt, updates without one too.
+  artifactName: ytimesy-${version}-windows-setup-${arch}.${ext}
+linux:
+  category: Development
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64]
+  maintainer: ytimesy <support@ytimesy.com>
+  synopsis: ytimesy on your desktop
+  syncDesktopName: true
+
+# Auto-update (src/updates.ts): each build writes latest*.yml beside its
+# installers. The release workflow points their URLs at the version's GitHub
+# release and promotes them to the channel's feed release (desktop-stable or
+# desktop-beta). The app sets its channel's feed itself; this is the default.
+# macOS installs only signed updates.
+publish:
+  provider: generic
+  url: https://github.com/y-times-y/ytimesy/releases/download/desktop-stable

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/react-start", () => ({
 	useServerFn: (fn: unknown) => fn,
@@ -50,8 +50,14 @@ vi.mock("../auth/client", () => ({
 	authClient: { useSession: () => ({ data: null }) },
 }));
 
+import type { SessionScan } from "#/domain/agent-session-counts";
+import { IDLE_IMPORT } from "#/domain/session-import-view";
 import { setupProgress } from "#/domain/setup-steps";
-import { SetupChecklistBar, SetupChecklistView } from "./setup-checklist";
+import {
+	SetupChecklistBar,
+	SetupChecklistView,
+	SetupSlotFrame,
+} from "./setup-checklist";
 
 function render(options: {
 	githubConnected?: boolean;
@@ -61,6 +67,8 @@ function render(options: {
 	repositoryCount?: number | null;
 	sessionsSkipped?: boolean;
 	open?: "github" | "model" | "sessions" | null;
+	sessions?: SessionScan;
+	sessionsOffered?: boolean;
 }) {
 	const state = {
 		githubConnected: options.githubConnected ?? false,
@@ -72,6 +80,7 @@ function render(options: {
 		state,
 		repositoryCount: options.repositoryCount ?? null,
 		sessionsSkipped: options.sessionsSkipped ?? false,
+		sessionsOffered: options.sessionsOffered ?? false,
 	});
 	return renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
@@ -84,6 +93,18 @@ function render(options: {
 				onToggle={() => {}}
 				onHide={() => {}}
 				onModelDone={() => {}}
+				{...(options.sessions
+					? {
+							sessions: {
+								scan: options.sessions,
+								status: IDLE_IMPORT,
+								onImport: () => {},
+								onCancel: () => {},
+								onChoose: () => {},
+								onSkip: () => {},
+							},
+						}
+					: {})}
 			/>
 		</QueryClientProvider>,
 	);
@@ -177,7 +198,92 @@ it("folds into one line that says what is left and can be opened again", () => {
 		<SetupChecklistBar progress={progress} onShow={() => {}} />,
 	);
 	expect(html).toContain("Finish setup");
-	expect(html).toContain("1 of 2 done");
+	// Names the step that is left, so the count is never a second step nobody can see.
+	expect(html).toContain("Choose a model");
+	expect(html).toContain("Step 2 of 2");
+	expect(html).not.toContain("done");
 	expect(html).toContain('aria-label="Show the setup steps"');
 	expect(html).toContain('aria-valuenow="1"');
+});
+
+it("has no row for pairing this computer: the desktop app pairs by itself", () => {
+	const html = render({});
+	expect(html).not.toContain("Run chats on this computer");
+	expect(html).not.toContain("setup-desktop-row");
+});
+
+it("holds its place before its answers arrive: invisible row and folded-line stand-ins, one script", () => {
+	const html = renderToStaticMarkup(
+		<QueryClientProvider client={new QueryClient()}>
+			<SetupSlotFrame hydrated={false} waiting>
+				{null}
+			</SetupSlotFrame>
+		</QueryClientProvider>,
+	);
+	expect(html).toContain('class="setup-slot" data-slot="row"');
+	// Both stand-ins are hidden from people and tools, and carry the flat row's text.
+	expect(html).toContain('data-standin="row"');
+	expect(html).toContain('data-standin="bar"');
+	expect(html.match(/aria-hidden="true"/g)?.length).toBeGreaterThanOrEqual(2);
+	expect(html).toContain("Connect GitHub");
+	expect(html).toContain("<script>");
+});
+
+it("shows the real content, not stand-ins, once the answers are in, and drops the script after hydration", () => {
+	const html = renderToStaticMarkup(
+		<SetupSlotFrame hydrated waiting={false}>
+			<p>content</p>
+		</SetupSlotFrame>,
+	);
+	expect(html).toContain("<p>content</p>");
+	expect(html).not.toContain("setup-standin");
+	expect(html).not.toContain("<script");
+});
+
+describe("the coding sessions step (desktop)", () => {
+	const done = { githubConnected: true, repositoryCount: 1, modelReady: true };
+	const row = (agent: "claude" | "codex" | "grok", n: number) => ({
+		agent,
+		id: `${agent}-${n}`.padEnd(24, "0"),
+		title: "t",
+		folder: "/a",
+		display: "~/a",
+		branch: null,
+		messages: 3,
+		updatedAt: 1,
+	});
+	const ready = (sessions: ReturnType<typeof row>[]): SessionScan => ({
+		kind: "ready",
+		answer: { sessions, problems: [], withoutFolder: 0, truncated: false },
+	});
+	const many = ready([
+		...Array.from({ length: 100 }, (_, n) => row("claude", n)),
+		...Array.from({ length: 28 }, (_, n) => row("codex", n)),
+	]);
+
+	it("is a modal that mounts on the client only: the server HTML has no card and no other row in its place", () => {
+		const html = render({ sessionsOffered: true, sessions: many });
+		expect(html).toBe("");
+		expect(html).not.toContain("Sessions detected");
+		expect(html).not.toContain("Connect GitHub");
+	});
+	it("comes first: before GitHub and a model are done", () => {
+		expect(
+			render({ githubConnected: false, sessionsOffered: true, sessions: many }),
+		).toBe("");
+	});
+	it("after a skip the GitHub row comes back", () => {
+		const html = render({
+			sessionsOffered: true,
+			sessionsSkipped: true,
+			sessions: many,
+		});
+		expect(html).toContain("Connect GitHub");
+	});
+	it("is not shown when nothing was found, or after a skip", () => {
+		expect(render({ ...done })).toBe("");
+		expect(
+			render({ ...done, sessionsOffered: true, sessionsSkipped: true }),
+		).toBe("");
+	});
 });

@@ -13,6 +13,7 @@ import {
 } from "#/domain/sidekick";
 import type { SubagentRole } from "#/domain/subagent";
 import { SubagentStartError } from "#/domain/subagent-start";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import {
 	checkerWorkerTools,
@@ -65,6 +66,7 @@ function harness(
 		ancestors?: Row[];
 		deps?: Partial<SubagentToolDeps>;
 		roleModels?: RoleModels;
+		modelChoice?: boolean;
 		lead?: LeadMode;
 		parentReasoning?: string;
 		rigor?: boolean;
@@ -137,6 +139,7 @@ function harness(
 		mergeFork: vi.fn(async () => {}),
 		start: vi.fn(async () => ({})),
 		routes: vi.fn(async () => []),
+		modelChoices: vi.fn(async () => [] as readonly ThreadModel[]),
 		markFailed: vi.fn(async () => {}),
 		releaseStart: vi.fn(async () => true),
 		logStartFailure: vi.fn(),
@@ -177,6 +180,7 @@ function harness(
 		signal: new AbortController().signal,
 		deps,
 		roleModels: options.roleModels,
+		modelChoice: options.modelChoice,
 		lead: options.lead,
 		parentReasoning: options.parentReasoning,
 		rigor: options.rigor,
@@ -212,6 +216,8 @@ describe("agent tool", () => {
 			vm: "fork",
 			model: "anthropic/claude-sonnet-5.5",
 			budget: { steps: 150, minutes: 30, tokens: 2_000_000 },
+			// Starting is not finishing: the lead is told the work is not done.
+			status: expect.stringContaining("not finished"),
 		});
 		expect(deps.openTask).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -1642,8 +1648,7 @@ describe("checkerMode=pair: the checker's judge and worker", () => {
 		).toEqual({
 			id: "1.1",
 			name: 'research-1 ("Checker worker")',
-			status:
-				"message queued: it is working; its report arrives as a message",
+			status: "message queued: it is working; its report arrives as a message",
 		});
 		Object.assign(sessions.at(-1) as Row, { turnStatus: "completed" });
 		expect(await call({ id: "1.1", brief: "Rerun it." })).toEqual({
@@ -1788,5 +1793,208 @@ describe("checkerMode=pair: the checker's judge and worker", () => {
 		expect(
 			vi.mocked(single.deps.openTask).mock.calls[0]?.[0].prompt,
 		).not.toContain("<checker_pair>");
+	});
+});
+
+describe("the lead chooses a child's model (subagentModel=on)", () => {
+	const choice = (
+		fields: Partial<ThreadModel> & { id: string },
+	): ThreadModel => ({
+		label: fields.id,
+		harness: "api",
+		route: "route",
+		tier: "balanced",
+		reasoning: [],
+		speeds: [],
+		usable: true,
+		...fields,
+	});
+	const luna = choice({
+		id: "gpt-6-luna",
+		label: "GPT-6 Luna",
+		harness: "codex",
+		tier: "fast",
+		reasoning: ["low", "medium", "high"],
+		defaultReasoning: "medium",
+	});
+	const opus = choice({
+		id: "api/c1/opus",
+		label: "Claude Opus 5.5",
+		tier: "frontier",
+		reasoning: ["low", "high"],
+		defaultReasoning: "high",
+	});
+	const spent = choice({
+		id: "api/c2/x",
+		label: "Spent",
+		usable: false,
+		unavailable: "plan used up",
+	});
+	const here = choice({
+		id: "local/openai/gpt-6-luna",
+		label: "Luna here",
+		reasoning: ["low", "high"],
+		defaultReasoning: "low",
+	});
+	const brief = { role: "researcher", title: "Find it", brief: "Where?" };
+	const withModels = (
+		models: ThreadModel[],
+		extra: Parameters<typeof harness>[0] = {},
+	) =>
+		harness({
+			modelChoice: true,
+			deps: { modelChoices: vi.fn(async () => models) },
+			...extra,
+		});
+
+	it("offers model, reasoning and agent_models only when on", () => {
+		const off = harness();
+		const offTools = subagentTools(off.context);
+		expect(Object.keys(offTools)).toEqual(["agent", "agent_send"]);
+		const onTools = subagentTools({ ...off.context, modelChoice: true });
+		expect(Object.keys(onTools)).toEqual([
+			"agent",
+			"agent_send",
+			"agent_models",
+		]);
+		expect(onTools.agent?.description).toContain("agent_models");
+		expect(offTools.agent?.description).not.toContain("agent_models");
+	});
+
+	it("lists the usable models with cost class and reasoning levels", async () => {
+		const { call } = withModels([luna, opus, spent, here]);
+		const text = (await call("agent_models", {})) as unknown as string;
+		expect(text).toContain(
+			"gpt-6-luna | GPT-6 Luna | cheap | reasoning low/medium/high",
+		);
+		expect(text).toContain("api/c1/opus | Claude Opus 5.5 | costly");
+		expect(text).not.toContain("Spent");
+		expect(text).not.toContain("local/");
+	});
+
+	it("runs the child on the chosen model and reasoning, overriding roleModels for it alone", async () => {
+		const { deps, call } = withModels([luna, opus], {
+			roleModels: { researcher: { model: "codex:gpt-6-luna", effort: "low" } },
+		});
+		const result = await call("agent", {
+			...brief,
+			model: "api/c1/opus",
+			reasoning: "low",
+		});
+		expect(deps.openTask).toHaveBeenCalledWith(
+			expect.objectContaining({ harness: "api", modelId: "api/c1/opus" }),
+		);
+		expect(deps.start).toHaveBeenCalledWith(expect.anything(), "child-1", {
+			reasoning: "low",
+		});
+		expect(result.model).toBe("Claude Opus 5.5 · low");
+		expect(deps.routes).not.toHaveBeenCalled();
+	});
+
+	it("keeps today's behaviour when neither field is passed", async () => {
+		const { deps, call } = withModels([luna, opus]);
+		const result = await call("agent", brief);
+		expect(deps.openTask).toHaveBeenCalledWith(
+			expect.objectContaining({ modelId: "anthropic/claude-sonnet-5.5" }),
+		);
+		expect(result.model).toBe("anthropic/claude-sonnet-5.5");
+		expect(deps.modelChoices).not.toHaveBeenCalled();
+	});
+
+	it("falls back to the model's default level with a notice", async () => {
+		const { deps, call } = withModels([luna]);
+		const result = await call("agent", {
+			...brief,
+			model: "gpt-6-luna",
+			reasoning: "max",
+		});
+		expect(deps.start).toHaveBeenCalledWith(expect.anything(), "child-1", {
+			reasoning: "medium",
+		});
+		expect(result.modelNotice).toContain('"max" is not offered by GPT-6 Luna');
+	});
+
+	it("refuses an unknown, unusable or reasoning-only request without starting anything", async () => {
+		const { deps, call } = withModels([luna, spent]);
+		await expect(call("agent", { ...brief, model: "gpt-9" })).rejects.toThrow(
+			'Unknown model "gpt-9". See agent_models.',
+		);
+		await expect(call("agent", { ...brief, model: "Spent" })).rejects.toThrow(
+			"Spent is not usable now: plan used up. See agent_models.",
+		);
+		await expect(call("agent", { ...brief, reasoning: "low" })).rejects.toThrow(
+			"Pass model with reasoning",
+		);
+		expect(deps.openTask).not.toHaveBeenCalled();
+	});
+
+	it("refuses a list that cannot be read instead of widening the choice", async () => {
+		const { deps, call } = harness({
+			modelChoice: true,
+			deps: {
+				modelChoices: vi.fn(async () => {
+					throw new Error("down");
+				}),
+			},
+		});
+		await expect(
+			call("agent", { ...brief, model: "gpt-6-luna" }),
+		).rejects.toThrow("Unknown model");
+		expect(deps.openTask).not.toHaveBeenCalled();
+	});
+
+	it("never gives a cloud lead a computer's model", async () => {
+		const { deps, call } = withModels([luna, here]);
+		await expect(call("agent", { ...brief, model: here.id })).rejects.toThrow(
+			"Unknown model",
+		);
+		expect(deps.openTask).not.toHaveBeenCalled();
+	});
+
+	it("gives a lead on a computer only that computer's models, never a cloud one", async () => {
+		const lead = row("root", null, {
+			items: userTask,
+			listedModelId: "local/openai/gpt-6-luna",
+		});
+		const { deps, call } = withModels([luna, opus, here], {
+			sessions: [lead],
+		});
+		const text = (await call("agent_models", {})) as unknown as string;
+		expect(text).toContain("local/openai/gpt-6-luna");
+		expect(text).not.toContain("api/c1/opus");
+		expect(text).toContain("This computer's models only");
+		await expect(
+			call("agent", { ...brief, model: "gpt-6-luna" }),
+		).rejects.toThrow("Unknown model");
+		await expect(call("agent", { ...brief, model: opus.id })).rejects.toThrow(
+			"Unknown model",
+		);
+		const result = await call("agent", {
+			...brief,
+			model: here.id,
+			reasoning: "high",
+		});
+		expect(deps.openTask).toHaveBeenCalledWith(
+			expect.objectContaining({ harness: "api", modelId: here.id }),
+		);
+		expect(result.model).toBe("Luna here · high");
+	});
+
+	it("keeps the usage-window check and refuses a checker's or a persistent writer's choice", async () => {
+		const { deps, call } = withModels([luna]);
+		await call("agent", { ...brief, model: "gpt-6-luna" });
+		expect(deps.usageWindowsOpen).toHaveBeenCalledWith("user");
+		await expect(
+			call("agent", { role: "checker", title: "Check", model: "gpt-6-luna" }),
+		).rejects.toThrow("checker's model");
+		const fusion = withModels([luna], { lead: "fusion" });
+		await expect(
+			fusion.call("agent", {
+				role: "writer",
+				title: "Build",
+				brief: "Do it",
+				model: "gpt-6-luna",
+			}),
+		).rejects.toThrow("persistent writer keeps its own model");
 	});
 });

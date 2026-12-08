@@ -16,6 +16,7 @@ import {
 	CLAUDE_BOX_TOOLS_CONFIG,
 } from "#/domain/claude-box-tools";
 import { issueClaudeCodeGrant } from "#/domain/claude-code-grant";
+import { ytimesyToolsPrompt } from "#/domain/claude-code-parity";
 import { CLAUDE_CODE_PROXY_PREFIX } from "#/domain/claude-code-proxy";
 import {
 	CLAUDE_CODE_MCP_PREFIX,
@@ -59,7 +60,7 @@ import {
 	readerNetworkedCommand,
 	readerScratchDirectory,
 } from "#/domain/subagent-reader";
-import { Y_SQUARED_TOOLS } from "#/domain/y-squared";
+import { ySquaredClaudePrompt } from "#/domain/y-squared-claude";
 import type {
 	ClaudeCodeSessionRecord,
 	ClaudeSubscriptionStatus,
@@ -452,13 +453,7 @@ async function writeFilesThenRun(
 		await checked(shell, command, "could not write its input.");
 }
 
-/** "a, b and c" over the offered tool names (Y_SQUARED_TOOLS when the step names none). */
-export function ySquaredToolList(names?: readonly string[]): string {
-	const list = names?.length ? names : [...Y_SQUARED_TOOLS];
-	return list.length > 1
-		? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`
-		: (list[0] ?? "");
-}
+export { ySquaredToolList } from "#/domain/y-squared-claude";
 
 /** The CLI's system prompt; written afresh on every step, so a resumed session and a compacted one carry it. */
 export function systemPrompt(
@@ -471,11 +466,7 @@ export function systemPrompt(
 	delegation?: string,
 ) {
 	if (ySquared)
-		return [
-			"You are running inside ytimesy.",
-			ySquared.instructions,
-			`Your tools are ytimesy's, offered as mcp__${CLAUDE_CODE_MCP_SERVER}__*: ${ySquaredToolList(ySquared.tools)}. You have no repository, shell, files or web of your own: your built-in tools are off. When these instructions name a tool, call its mcp__${CLAUDE_CODE_MCP_SERVER}__ form.`,
-		].join("\n");
+		return ySquaredClaudePrompt(ySquared.instructions, ySquared.tools);
 	return [
 		remote
 			? "You are running inside ytimesy."
@@ -491,7 +482,11 @@ export function systemPrompt(
 					`Use mcp__${CLAUDE_CODE_MCP_SERVER}__run_code to batch independent tool calls such as several file reads or checks; use a direct tool call for a single operation or when the next step depends on its result.`,
 					`For long commands use the shell tool's documented background mechanism and inspect its returned job id/output. Do not bypass tracking with nohup, setsid or shell ampersands. Completion notices are runtime status, not new user instructions. When mcp__${CLAUDE_CODE_MCP_SERVER}__update_plan is offered, keep a checklist for multi-step work with it; the chat shows it to the user.`,
 				]),
-		`ytimesy adds tools as mcp__${CLAUDE_CODE_MCP_SERVER}__*: "agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you; "request_project_secret" asks the user for a secret; "ask_user" asks the user a question (end your turn after asking). Tools these instructions name without the prefix are offered the same way.`,
+		ytimesyToolsPrompt(CLAUDE_CODE_MCP_SERVER, [
+			"agent",
+			"request_project_secret",
+			"ask_user",
+		]),
 		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
 		reader ? "" : (pullRequest ?? ""),
 		delegation ?? "",

@@ -12,9 +12,12 @@ vi.mock("./memory.fn", () => ({
 	readMemoryHistoryFn: async () => [],
 	clearMemoryFn: async () => undefined,
 	editMemoryFn: async () => ({ ok: true }),
+	readMemoryModeFn: async () => ({ available: true, mode: "spec" }),
+	saveMemoryModeFn: async () => undefined,
 }));
 
-const { MemoryPage, parseMemoryView } = await import("./memory-page");
+const { MemoryPage } = await import("./memory-page-view");
+const { parseMemoryView } = await import("./memory-page");
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
 const WEB = "projects/acme-web--7";

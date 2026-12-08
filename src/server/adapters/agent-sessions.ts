@@ -42,6 +42,12 @@ import { takeNewChatSlot } from "./chat-creation-rate";
 import { database } from "./database";
 import { recordPageRead } from "./database-byte-accounting";
 import { noteSessionsChanged } from "./list-change-notes";
+import {
+	assertChatReadableNow,
+	CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL,
+	hidesOfflineComputers,
+	NOT_REMOVED_COMPUTER_Y_SQUARED_SQL,
+} from "./local-chat-visibility";
 import { heldForSetupSql } from "./queued-user-messages";
 import { requestMemo } from "./request-memo";
 import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
@@ -362,11 +368,16 @@ export async function listSidebarAgentSessions(
 	userId: string,
 	projectId: string,
 ) {
+	// A computer that is off shows none of its chats on the web or a phone
+	// (local-chat-visibility.ts; behind YTIMESY_LOCAL_FIRST).
+	const onlineOnly = await hidesOfflineComputers(userId);
 	// No history: what each chat waits on from the user (chatWaitingOn) is
 	// kept on the row (waiting_on, maintained by a trigger on items and
 	// turn_status; supabase/migrations/20261026110000_agent_session_waiting_on.sql).
 	const result = await database().query(
 		`/* listSidebarAgentSessions */ select ${SESSION_COLUMNS.replace(",items,", ",null as items,")},s.thread_number,s.waiting_on,
+		  s.chat_role,s.device_id::text as device_id,s.execution_place,
+		  (select d.name from local_device d where d.id=s.device_id) as computer_name,
 		  -- Opened but never used (as reusableEmptyChat): the sidebar lists it only while open.
 		  case when s.title='New session' and s.turn_status <> 'running' then
 		    not exists(select 1 from agent_session_item e where e.session_id=s.id)
@@ -394,6 +405,8 @@ export async function listSidebarAgentSessions(
 		 where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
 		   and s.archived_at is null and ${NOT_CANARY_CHAT}
 		   and ${NOT_UNPINNED_Y_SQUARED_CHAT}
+		   and ${NOT_REMOVED_COMPUTER_Y_SQUARED_SQL}
+		   ${onlineOnly ? `and ${CHAT_VISIBLE_WHILE_COMPUTER_ONLINE_SQL}` : ""}
 		 order by s.updated_at desc`,
 		[userId, projectId],
 	);
@@ -403,6 +416,10 @@ export async function listSidebarAgentSessions(
 			unused,
 			waits_for_setup,
 			starting,
+			chat_role,
+			device_id,
+			computer_name,
+			execution_place,
 			...row
 		}: AgentSessionRow & {
 			working_since: Date | string | null;
@@ -410,9 +427,19 @@ export async function listSidebarAgentSessions(
 			unused: boolean | null;
 			waits_for_setup?: boolean | null;
 			starting?: boolean | null;
+			chat_role?: string | null;
+			device_id?: string | null;
+			computer_name?: string | null;
+			execution_place?: "cloud" | "device" | null;
 		}) => ({
 			...withoutItems(toSession(row)),
 			waitingOn: waiting_on,
+			// A Y² is one of the project's Super agents; a computer's chat names its
+			// computer (the rows of the Super agent section say where each runs).
+			...(chat_role === "y2" ? { chatRole: "y2" as const } : {}),
+			...(device_id ? { deviceId: device_id } : {}),
+			...(computer_name ? { computerName: computer_name } : {}),
+			...(execution_place ? { executionPlace: execution_place } : {}),
 			...(unused ? { unused: true as const } : {}),
 			...(waits_for_setup ? { waitsForSetup: true as const } : {}),
 			...(starting ? { starting: true as const } : {}),
@@ -468,6 +495,8 @@ export async function agentSessionPageForOwner(
 	  })
 	| null
 > {
+	// A chat on a computer that is off fails closed on the web and phone.
+	await assertChatReadableNow(userId, sessionId);
 	// Reads agent_session_item (transcript-page-sql.ts): the cursor and the
 	// turn starts by index, then only the page's rows.
 	return readPageOnce(userId, sessionId, page);
@@ -1259,6 +1288,7 @@ export async function sessionItemDetailForOwner(
 	sessionId: string,
 	itemId: string,
 ): Promise<unknown | null> {
+	await assertChatReadableNow(userId, sessionId);
 	const result = await database().query<{ item: unknown }>(
 		`/* sessionItemDetailForOwner */ select i.item from agent_session_item i join agent_session s on s.id=i.session_id and s.user_id=$1
 		 where i.session_id=$2 and i.item_id=$3 and i.kind in ('dynamicToolCall','canvas') limit 1`,

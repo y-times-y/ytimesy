@@ -12,6 +12,7 @@ import { answerTurnBoxSocketMessage } from "../edge/turn-box-socket";
 import { createTunnelServer } from "../edge/turn-box-tunnel";
 import {
 	type BoxSocket,
+	DeviceEdgeClient,
 	TURN_BOX_RENEW_ATTEMPT_TIMEOUT_MS,
 	TURN_BOX_SOCKET_OPEN_TIMEOUT_MS,
 	TurnBoxEdgeClient,
@@ -525,6 +526,78 @@ describe("turn box client against the edge", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("a computer's heartbeat against the edge", () => {
+	const offer = {
+		providers: ["openai" as const],
+		folders: [{ name: "app", path: "/Users/a/app" }],
+	};
+	it("tells the edge what the computer offers", async () => {
+		const edge = await fakeEdge({ deviceUsers: "user-1" });
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		expect(await client.register({ running: 0, capabilities: offer })).toBe(
+			true,
+		);
+		expect(edge.state.deviceOffered).toEqual(offer);
+	});
+	it("refuses an offer that carries a key", async () => {
+		const edge = await fakeEdge({ deviceUsers: "user-1" });
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		await expect(
+			client.register({
+				running: 0,
+				capabilities: { ...offer, keys: { openai: "sk-secret" } } as never,
+			}),
+		).rejects.toThrow();
+		expect(edge.state.deviceOffered).toBeNull();
+	});
+});
+
+describe("a computer's move steps against the edge", () => {
+	const request = {
+		op: "abort" as const,
+		moveId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	};
+	it("sends a step with the device identity and returns the answer", async () => {
+		const edge = await fakeEdge({ deviceUsers: "user-1" });
+		(edge.deps as { localOnly?: () => boolean }).localOnly = () => true;
+		edge.state.moveAnswer = { ok: true, aborted: true };
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		expect(await client.move(request)).toEqual({ ok: true, aborted: true });
+		expect(edge.state.moves).toEqual([request]);
+	});
+	it("returns a refusal as an answer, and throws when the identity is refused", async () => {
+		const edge = await fakeEdge({ deviceUsers: "user-1" });
+		(edge.deps as { localOnly?: () => boolean }).localOnly = () => false;
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		expect(await client.move(request)).toMatchObject({
+			ok: false,
+			code: "not-local-only",
+		});
+		edge.state.deviceRevoked = true;
+		await expect(client.move(request)).rejects.toThrow();
 	});
 });
 

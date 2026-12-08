@@ -1,7 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { type ReactNode, Suspense, use } from "react";
+import setiFont from "../assets/fonts/seti.woff?url";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
-import { IdentityGate } from "../features/auth/identity-gate";
+import {
+	DesktopWelcome,
+	loadSignInScreen,
+} from "../features/auth/desktop-welcome";
+import { IdentityGateCore } from "../features/auth/identity-gate-core";
 import {
 	SITE_JSON_LD,
 	SITE_ORIGIN,
@@ -40,6 +45,9 @@ export const Route = createFileRoute("/")({
 		const bootstrap = await getWorkspaceBootstrap({
 			data: { chatId: link.chat, projectId: link.project },
 		});
+		// The desktop's signed-out page is the sign-in card: its code is in
+		// hand before the page renders (and before React hydrates it).
+		if (bootstrap.desktop && !bootstrap.signedIn) await loadSignInScreen();
 		// Navigating here in the browser: the page shows with its chat open,
 		// not first without it. Only the server's page streams it in.
 		if (
@@ -56,15 +64,26 @@ export const Route = createFileRoute("/")({
 	head: ({ loaderData }) => ({
 		// Search results show the landing page's own title; the signed-in
 		// app keeps the short tab title.
-		meta: loaderData?.signedIn
-			? SITE_PREVIEW_META
-			: [{ title: SITE_TITLE }, ...SITE_PREVIEW_META],
+		meta:
+			loaderData?.signedIn || loaderData?.desktop
+				? SITE_PREVIEW_META
+				: [{ title: SITE_TITLE }, ...SITE_PREVIEW_META],
 		links: loaderData?.signedIn
 			? [
 					{
 						rel: "expect",
 						href: `#${WORKSPACE_PANES_END}`,
 						blocking: "render",
+					},
+					// The file-type icons' font (a file, not inlined in the stylesheet:
+					// it was 40 KB of every first load's render-blocking CSS) loads
+					// beside the stylesheet, as the Inter font does.
+					{
+						rel: "preload",
+						href: setiFont,
+						as: "font",
+						type: "font/woff",
+						crossOrigin: "anonymous",
 					},
 				]
 			: [
@@ -87,6 +106,7 @@ function HomePage() {
 	const {
 		session,
 		signedIn,
+		desktop,
 		userId,
 		projects,
 		chats,
@@ -120,7 +140,10 @@ function HomePage() {
 	// privacy choice are asked for where they are needed: the composer's project
 	// picker, a send that has no model, and the privacy card below.
 	return (
-		<IdentityGate initialSignedIn={signedIn} signedOut={<LandingPage />}>
+		<IdentityGateCore
+			initialSignedIn={signedIn}
+			signedOut={desktop ? <DesktopWelcome /> : <LandingPage />}
+		>
 			{/* Accounts that never set training consent see its card once. */}
 			<TrainingPromptAfterSetup />
 			{openChatView instanceof Promise ? (
@@ -146,7 +169,7 @@ function HomePage() {
 			) : (
 				home(openChatView)
 			)}
-		</IdentityGate>
+		</IdentityGateCore>
 	);
 }
 

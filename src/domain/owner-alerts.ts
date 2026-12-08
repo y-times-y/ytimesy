@@ -19,7 +19,8 @@ export type OwnerAlertKind =
 	| "traffic-provider-failure"
 	| "traffic-queue-wait"
 	| "traffic-stuck"
-	| "host-scale-down-blocked";
+	| "host-scale-down-blocked"
+	| "diagnostics";
 
 export type OwnerAlert = {
 	readonly kind: OwnerAlertKind;

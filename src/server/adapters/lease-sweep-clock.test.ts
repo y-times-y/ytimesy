@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { expireApiTurnLeases } from "./api-turns";
+import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 /**
@@ -60,8 +61,9 @@ beforeEach(async () => {
 	vi.spyOn(console, "warn").mockImplementation(() => {});
 	db = new PGlite();
 	await db.exec(`
-	 create table agent_session(id uuid primary key,user_id text,harness text,parent_session_id uuid,task_access text,task_state text,turn_status text,items jsonb not null default '[]',items_rev bigint not null default 0,updated_at timestamptz);
-	 create table api_turn(id uuid primary key,session_id uuid not null,user_id text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,executor text not null default 'node',run_attempts int not null default 0,connection_id uuid,connection_revision text,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now());`);
+	 create table agent_session(content_home text not null default 'account', id uuid primary key,user_id text,harness text,parent_session_id uuid,task_access text,task_state text,turn_status text,items jsonb not null default '[]',items_rev bigint not null default 0,updated_at timestamptz);
+	 create table api_turn(content_home text not null default 'account', id uuid primary key,session_id uuid not null,user_id text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,executor text not null default 'node',run_attempts int not null default 0,connection_id uuid,connection_revision text,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now());`);
+	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
 	clockMovesAfterLeaseStatement = 0;
 	inTransaction = false;
 	clockOwed = false;
@@ -201,4 +203,45 @@ it("a sweep that finds another one running does nothing and rolls back, then the
 	// The next tick takes the lock (nobody holds it) and sweeps.
 	await expireApiTurnLeases();
 	expect((await turn())?.state).not.toBe("running");
+});
+
+it("a lapsed turn of a chat whose content stays on its computer is failed with the state only: no requeue, no error item (local-first phase 3)", async () => {
+	await db.query(
+		"update agent_session set content_home='device',execution_place='device',device_folder='folder:0123456789abcdef01234567'",
+	);
+	await db.query(
+		`insert into api_turn(id,session_id,user_id,state,lease_id,heartbeat_at,executor,content_home)
+		 values($1,$2,'alice','running',$3,now()-interval '10 minutes','device','device')`,
+		[randomUUID(), chat, randomUUID()],
+	);
+	expect(await expireApiTurnLeases()).toBe(1);
+	expect(await turn()).toEqual({ state: "failed", run_attempts: 0 });
+	const session = (
+		await db.query<{ turn_status: string; items: unknown }>(
+			"select turn_status,items from agent_session",
+		)
+	).rows[0];
+	expect(session).toEqual({ turn_status: "failed", items: [] });
+	const rows = (
+		await db.query<{ n: number }>(
+			"select count(*)::int as n from agent_session_item",
+		)
+	).rows[0];
+	expect(rows?.n).toBe(0);
+	// An account chat's lapsed turn still gets its visible error.
+	await db.query(
+		"update agent_session set content_home='account',turn_status='running',items='[]'",
+	);
+	await db.query(
+		`insert into api_turn(id,session_id,user_id,state,lease_id,heartbeat_at,executor)
+		 values($1,$2,'alice','running',$3,now()-interval '10 minutes','durable-object')`,
+		[randomUUID(), chat, randomUUID()],
+	);
+	await expireApiTurnLeases();
+	const accountItems = (
+		await db.query<{ items: { kind: string }[] }>(
+			"select items from agent_session",
+		)
+	).rows[0]?.items;
+	expect(accountItems?.some((item) => item.kind === "error")).toBe(true);
 });

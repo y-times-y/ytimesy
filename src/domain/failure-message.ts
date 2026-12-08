@@ -141,3 +141,32 @@ function unwrapFailureMessage(cause: unknown, seen: Set<unknown>): string {
 	}
 	return "";
 }
+
+/**
+ * Known server messages in plain words, for what the person sees (a toast, a
+ * chat's error line). The stored text is not changed.
+ */
+export function plainServerMessage(message: string): string {
+	const offline =
+		/^(.{1,60}) is offline\. Open ytimesy there, or pick another place\.$/.exec(
+			message,
+		);
+	if (offline)
+		return `${offline[1]} is offline. Open ytimesy on it, or run this chat in the cloud.`;
+	if (message === "That computer is not paired with your account.")
+		return "This computer is not connected. Turn on Run chats here in Settings, This computer.";
+	if (
+		/^The worker disconnected\. Inspect the (?:workspace|subagent's work)/.test(
+			message,
+		)
+	)
+		return "The run stopped before it finished, maybe because the computer went to sleep or ytimesy quit. Check the files, then send your message again.";
+	// The database's own words (a missing table or column, a constraint, a timeout) mean
+	// nothing to a person and name our tables: one plain line instead.
+	if (DATABASE_WORDS.test(message))
+		return "Something went wrong on our side. Try again in a moment.";
+	return message;
+}
+
+const DATABASE_WORDS =
+	/(?:relation|table|column) "?[\w.]+"?(?: of relation "?[\w.]+"?)? does not exist|violates (?:unique|foreign key|not-null|check) constraint|duplicate key value|syntax error at or near|permission denied for (?:table|relation|schema)|canceling statement due to|deadlock detected|could not serialize access/i;

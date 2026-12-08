@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import "./training-consent-prompt.css";
 import { X } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
+import {
+	useInDesktopApp,
+	useUsageChoicePending,
+} from "../analytics/usage-choice";
 import { useTrainingChoiceDefault } from "../app/privacy-region";
 import { authClient } from "../auth/client";
 import { useLegalPromptPending } from "../auth/legal-acceptance-prompt";
@@ -122,8 +127,25 @@ export function TrainingConsentPrompt({
 			queryClient.setQueryData(PROMPT_KEY(userId), { due: false }),
 	});
 	const save = useTrainingChoiceSave(userId);
-	if (!userId || legalPending || hold || prompt.data?.due !== true)
-		return null;
+	// The desktop app has its own single card (desktop-privacy-prompts.tsx):
+	// usage and crash reports on this computer, then the cloud choice.
+	const desktop = useInDesktopApp();
+	const telemetryPending = useUsageChoicePending();
+	const trainingDue = prompt.data?.due === true;
+	if (!userId || legalPending || hold || prompt.isPending) return null;
+	if (desktop) {
+		if (!trainingDue && !telemetryPending) return null;
+		return (
+			<Suspense fallback={null}>
+				<DesktopPrivacyPrompt
+					userId={userId}
+					telemetry={telemetryPending}
+					cloud={trainingDue}
+				/>
+			</Suspense>
+		);
+	}
+	if (!trainingDue) return null;
 	return (
 		<TrainingConsentCard
 			pending={save.isPending}
@@ -133,6 +155,12 @@ export function TrainingConsentPrompt({
 		/>
 	);
 }
+
+const DesktopPrivacyPrompt = lazy(() =>
+	import("./desktop-privacy-prompts").then((module) => ({
+		default: module.DesktopPrivacyPrompt,
+	})),
+);
 
 export function TrainingConsentCard(props: {
 	readonly pending?: boolean;
@@ -145,7 +173,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="fixed left-1/2 top-1/2 z-[250] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="training-card fixed left-1/2 top-1/2 z-[250] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">

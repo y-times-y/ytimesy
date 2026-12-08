@@ -289,6 +289,14 @@ export function desktopUseStreakId(input: {
 	return streak;
 }
 
+/** The streak the panel follows: none for a chat on this computer (its browser tools drive the Browser tab, not a cloud desktop). */
+export function desktopStreakFollowed(input: {
+	readonly streakId: string | null;
+	readonly onComputer: boolean;
+}): string | null {
+	return input.onComputer ? null : input.streakId;
+}
+
 /**
  * Open the desktop sidebar for a streak the user has not closed.
  * A dismissed streak stays closed through its later frames; a different

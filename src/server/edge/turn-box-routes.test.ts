@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	deviceRunnerId,
 	issueTurnBoxGrant,
 	TURN_BOX_IDENTITY_REFRESH_MS,
 	TURN_BOX_IDENTITY_TTL_MS,
@@ -11,7 +12,12 @@ import {
 	TURN_BOX_MAX_HISTORY_BYTES,
 	TURN_BOX_PATHS,
 } from "../../domain/turn-box-protocol";
-import { FAKE_ITEMS_FROM, FAKE_TURN, fakeEdge } from "./turn-box-fake-edge";
+import {
+	FAKE_DEVICE,
+	FAKE_ITEMS_FROM,
+	FAKE_TURN,
+	fakeEdge,
+} from "./turn-box-fake-edge";
 import {
 	forgetLatestBoxVersionForTests,
 	turnBoxEdgeConfig,
@@ -128,6 +134,69 @@ const WRITES: [string, string, unknown][] = [
 	["reserve", TURN_BOX_PATHS.reserve, { tokens: 100 }],
 	["cancel", TURN_BOX_PATHS.cancel, {}],
 ];
+
+describe("a revoked device stops a running turn within seconds", () => {
+	const deviceGrant = async (edge: Awaited<ReturnType<typeof fakeEdge>>) =>
+		grantFor(edge, { boxId: deviceRunnerId(FAKE_DEVICE) });
+
+	it("refuses progress, checkpoint and finalize once the device is revoked, with one database check per window", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const grant = await deviceGrant(edge);
+		let checks = 0;
+		const active = edge.ops.deviceActive.bind(edge.ops);
+		edge.ops.deviceActive = (user, device) => {
+			checks++;
+			return active(user, device);
+		};
+		for (let index = 0; index < 5; index++)
+			expect(
+				(await post(edge, TURN_BOX_PATHS.progress, grant, START)).status,
+			).toBe(200);
+		// Not one database round trip per progress message.
+		expect(checks).toBe(1);
+		edge.state.deviceRevoked = true;
+		edge.state.now += 6_000;
+		for (const [path, body] of [
+			[TURN_BOX_PATHS.progress, START],
+			[TURN_BOX_PATHS.checkpoint, { messages: [], ...START }],
+			[TURN_BOX_PATHS.finalize, { state: "completed", ...START }],
+		] as const)
+			expect((await post(edge, path, grant, body)).status).toBe(403);
+	});
+
+	it("does not look at devices for a box's grant", async () => {
+		const edge = await fakeEdge();
+		let checks = 0;
+		edge.ops.deviceActive = async () => {
+			checks++;
+			return false;
+		};
+		const grant = await grantFor(edge);
+		expect(
+			(await post(edge, TURN_BOX_PATHS.progress, grant, START)).status,
+		).toBe(200);
+		expect(checks).toBe(0);
+	});
+
+	it("closes a device's progress socket once it is revoked", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const attachment = {
+			userId: FAKE_TURN.user_id,
+			sessionId: FAKE_TURN.session_id,
+			turnId: FAKE_TURN.id,
+			leaseId: FAKE_TURN.lease_id,
+			boxId: deviceRunnerId(FAKE_DEVICE),
+		};
+		const progress = JSON.stringify({ t: "progress", seq: 1, ...START });
+		expect(
+			(await answerTurnBoxSocketMessage(attachment, progress, edge.ops)).reply,
+		).toEqual([{ t: "ack", seq: 1, ok: true }]);
+		edge.state.deviceRevoked = true;
+		expect(
+			await answerTurnBoxSocketMessage(attachment, progress, edge.ops),
+		).toEqual({ reply: [{ t: "lease-lost" }], close: true });
+	});
+});
 
 describe("turn box edge: lease and user checks", () => {
 	for (const [name, path, body] of WRITES) {

@@ -1,4 +1,5 @@
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
+import type { HarnessVariant } from "#/domain/harness-variant";
 import type {
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
@@ -182,6 +183,27 @@ export interface TurnPorts {
 	 * current grant). Unset in the Durable Object, which holds the key.
 	 */
 	readonly modelAccess?: ApiModelAccess;
+	/**
+	 * Set on a user's own computer (a local chat, docs/local-execution.md):
+	 * what of the harness variant it cannot run (helper chats, the fusion
+	 * lead and Y create chats through the database), and the tools it does
+	 * not offer (they need a cloud machine or the database). Unset elsewhere.
+	 */
+	readonly variantOverride?: Partial<HarnessVariant>;
+	readonly hiddenTools?: readonly string[];
+	/**
+	 * Only a computer's turn has it: whether the server keeps no content for
+	 * this chat (the turn starts ahead of the server's answer, so before it arrives this is the send's own expectation). The edge serves no helper
+	 * port for such a chat, so the turn offers no agent tools.
+	 */
+	readonly contentStaysHere?: () => boolean;
+	/** The app's own helper store serves this turn: a chat whose content stays here still has helpers. */
+	readonly localHelpers?: () => boolean;
+	/**
+	 * Only a computer's turn has it: moving this chat to the cloud
+	 * (move_to_cloud, services/move-to-cloud-tool.ts), done by the device.
+	 */
+	readonly moveToCloud?: import("../services/move-to-cloud-tool").MoveToCloudPorts;
 
 	// Services whose work is database or vault backed plus the workspace.
 	readonly gitPushRequests: typeof gitPushRequests;
@@ -219,6 +241,17 @@ export interface TurnPorts {
 	 */
 	readonly subagentToolDeps?: Partial<SubagentToolDeps>;
 	/**
+	 * Set on a computer: its port calls end when its turn is settled, so a
+	 * helper's report is saved before finalize (the edge files it after).
+	 */
+	readonly reportBeforeFinalize?: boolean;
+	/**
+	 * Set on a computer: a writer helper's patch is applied to its lead's
+	 * checkout (the chat's worktree) when it reports, and the lead's turn
+	 * commits what a helper brought even when the lead changed nothing itself.
+	 */
+	readonly integrateHelperPatches?: boolean;
+	/**
 	 * Set on a box: the turn's MCP tools, listed and called by the edge
 	 * (turn-box-mcp-port.ts), so no server credential reaches the box. Unset
 	 * in the Durable Object, which connects to the servers itself.
@@ -239,6 +272,11 @@ export interface TurnPorts {
 	 * (turn-box-y-squared-port.ts). Unset in the Durable Object.
 	 */
 	readonly ySquaredToolDeps?: Partial<YSquaredToolDeps>;
+	/**
+	 * Set on a computer: this turn runs on that computer (device-turn-ports.ts),
+	 * so Y² there reads every thread but sends only to threads on it.
+	 */
+	readonly ySquaredComputer?: true;
 	/**
 	 * read_thread's read of another thread of the project (thread-peer-read.ts):
 	 * here in the Durable Object, through the edge on a box.
@@ -280,6 +318,15 @@ export interface TurnPorts {
 	 * where the box's port calls are no longer lease-checked.
 	 */
 	readonly helperReportsAtSettle?: boolean;
+	/**
+	 * Set on a computer: it has no database to read the write pressure from
+	 * (services/write-pressure.ts), so its progress writes never wait on it.
+	 * Unset elsewhere: the shared reading in adapters/write-pressure-live.ts.
+	 */
+	readonly writePressure?: {
+		readonly factor: () => number;
+		readonly sampleIfDue: () => Promise<void>;
+	};
 	/**
 	 * Set on a box: the edge pauses the chat's machine once the turn settled
 	 * (turn-box-edge-work.ts), after the lease the box's pause route needs.

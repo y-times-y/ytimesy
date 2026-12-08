@@ -1,0 +1,277 @@
+import { EventEmitter } from "node:events";
+import { expect, it, vi } from "vitest";
+import {
+	atLeast,
+	CHECK_EVERY_MS,
+	FIRST_CHECK_DELAY_MS,
+	MINIMUM_VERSION,
+	SNOOZE_MS,
+	startUpdates,
+	UPDATE_FEEDS,
+	type UpdateState,
+	updateMenuLabel,
+	updatesEnabled,
+} from "./updates";
+
+function fakeUpdater() {
+	const emitter = new EventEmitter();
+	return Object.assign(emitter, {
+		autoDownload: false,
+		autoInstallOnAppQuit: false,
+		allowPrerelease: true,
+		allowDowngrade: false,
+		setFeedURL: vi.fn(),
+		checkForUpdates: vi.fn(async () => {
+			emitter.emit("checking-for-update");
+			return null;
+		}),
+		quitAndInstall: vi.fn(),
+	});
+}
+
+it("updates only installed builds (an AppImage on Linux, never a .deb)", () => {
+	expect(updatesEnabled({ packaged: false, env: {}, platform: "darwin" })).toBe(
+		false,
+	);
+	expect(updatesEnabled({ packaged: true, env: {}, platform: "darwin" })).toBe(
+		true,
+	);
+	expect(updatesEnabled({ packaged: true, env: {}, platform: "win32" })).toBe(
+		true,
+	);
+	expect(updatesEnabled({ packaged: true, env: {}, platform: "linux" })).toBe(
+		false,
+	);
+	expect(
+		updatesEnabled({
+			packaged: true,
+			env: { APPIMAGE: "/x.AppImage" },
+			platform: "linux",
+		}),
+	).toBe(true);
+	expect(
+		updatesEnabled({
+			packaged: true,
+			env: { YTIMESY_DISABLE_UPDATES: "1" },
+			platform: "darwin",
+		}),
+	).toBe(false);
+});
+
+it("checks after launch and every few hours, downloads, and installs only when asked", () => {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const states: UpdateState[] = [];
+	const report = vi.fn();
+	const updates = startUpdates({
+		updater: updater as never,
+		onState: (state) => states.push(state),
+		report,
+	});
+	expect(updater.autoDownload).toBe(true);
+	expect(updater.autoInstallOnAppQuit).toBe(true);
+	// The stable feed, authoritative (a rollback downgrades).
+	expect(updater.allowDowngrade).toBe(true);
+	expect(updater.setFeedURL).toHaveBeenCalledWith({
+		provider: "generic",
+		url: UPDATE_FEEDS.stable,
+	});
+	expect(updater.checkForUpdates).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	updater.emit("update-available", { version: "0.2.0" });
+	expect(updateMenuLabel(updates.state())).toBe("Downloading 0.2.0…");
+	updater.emit("update-downloaded", { version: "0.2.0" });
+	expect(updateMenuLabel(updates.state())).toBe("Restart to Update (0.2.0)");
+	expect(report).toHaveBeenCalledWith("update_ready");
+	// Never installed by itself; a ready update is not checked again.
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	expect(updater.quitAndInstall).not.toHaveBeenCalled();
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	updates.menuAction();
+	expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
+	// Not silent, and the app starts again by itself.
+	expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+	vi.useRealTimers();
+});
+
+it("says so when an update fails, and checks again from the menu", () => {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const report = vi.fn();
+	const updates = startUpdates({
+		updater: updater as never,
+		onState: () => {},
+		report,
+	});
+	updater.emit("error", new Error("feed unreachable"));
+	expect(report).toHaveBeenCalledWith("update_failed");
+	expect(updateMenuLabel(updates.state())).toBe("Update Failed. Try Again…");
+	expect(updates.view()).toEqual({ kind: "failed" });
+	updates.menuAction();
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.useRealTimers();
+});
+
+it("never goes below the minimum version, whatever the feed says", () => {
+	const updater = fakeUpdater() as ReturnType<typeof fakeUpdater> & {
+		isUpdateSupported?: (info: { version: string }) => boolean;
+	};
+	startUpdates({
+		updater: updater as never,
+		onState: () => {},
+		report: vi.fn(),
+	});
+	expect(updater.isUpdateSupported?.({ version: MINIMUM_VERSION })).toBe(true);
+	expect(updater.isUpdateSupported?.({ version: "0.0.9" })).toBe(false);
+	expect(atLeast("0.2.0-beta.1", "0.2.0")).toBe(true);
+	expect(atLeast("0.10.0", "0.9.9")).toBe(true);
+	expect(atLeast("1.0.0", "1.0.1")).toBe(false);
+});
+
+it("moves to another channel's feed and checks it at once", () => {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const updates = startUpdates({
+		updater: updater as never,
+		channel: "beta",
+		onState: () => {},
+		report: vi.fn(),
+	});
+	expect(updater.setFeedURL).toHaveBeenLastCalledWith({
+		provider: "generic",
+		url: UPDATE_FEEDS.beta,
+	});
+	updates.setChannel("stable");
+	expect(updater.setFeedURL).toHaveBeenLastCalledWith({
+		provider: "generic",
+		url: UPDATE_FEEDS.stable,
+	});
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.useRealTimers();
+});
+
+function ready(over: Partial<Parameters<typeof startUpdates>[0]> = {}) {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-12-05T12:00:00Z"));
+	const updater = fakeUpdater();
+	let saved: { version: string; until: number } | null = null;
+	const busy = { value: false };
+	const onState = vi.fn();
+	const updates = startUpdates({
+		updater: updater as never,
+		onState,
+		report: vi.fn(),
+		currentVersion: "0.5.0",
+		snooze: { read: () => saved, write: (next) => (saved = next) },
+		localBusy: () => busy.value,
+		...over,
+	});
+	updater.emit("update-downloaded", { version: "0.6.0" });
+	return { updater, updates, busy, onState, saved: () => saved };
+}
+
+it("Install now quits, installs and restarts by itself", () => {
+	const { updater, updates } = ready();
+	expect(updates.view()).toMatchObject({
+		kind: "ready",
+		version: "0.6.0",
+		forced: false,
+		snoozed: false,
+		chatRunning: false,
+	});
+	expect(updates.install()).toBe("installing");
+	expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+	vi.useRealTimers();
+});
+
+it("Remind me later snoozes for four hours, survives a relaunch, then asks again", () => {
+	const first = ready();
+	first.updates.remindLater();
+	expect(first.updates.view()).toMatchObject({ kind: "ready", snoozed: true });
+	expect(first.saved()).toEqual({
+		version: "0.6.0",
+		until: Date.now() + SNOOZE_MS,
+	});
+	expect(SNOOZE_MS).toBe(4 * 60 * 60 * 1000);
+	// The snooze ending tells the page, which asks again.
+	first.onState.mockClear();
+	vi.advanceTimersByTime(SNOOZE_MS + 1);
+	expect(first.onState).toHaveBeenCalled();
+	expect(first.updates.view()).toMatchObject({ snoozed: false });
+	// A relaunch inside the snooze: the same version stays quiet.
+	const saved = { version: "0.6.0", until: Date.now() + 1000 };
+	const relaunch = ready({ snooze: { read: () => saved, write: () => {} } });
+	expect(relaunch.updates.view()).toMatchObject({ snoozed: true });
+	// A newer version is a new question.
+	relaunch.updater.emit("update-downloaded", { version: "0.7.0" });
+	expect(relaunch.updates.view()).toMatchObject({ snoozed: false });
+	vi.useRealTimers();
+});
+
+it("a snoozed update still installs when the app quits", () => {
+	const { updater, updates } = ready();
+	updates.remindLater();
+	expect(updater.autoInstallOnAppQuit).toBe(true);
+	vi.useRealTimers();
+});
+
+it("a running local chat is not cut off: wait, then install when it ends", () => {
+	const { updater, updates, busy } = ready();
+	busy.value = true;
+	expect(updates.view()).toMatchObject({ chatRunning: true });
+	expect(updates.install()).toBe("busy");
+	expect(updater.quitAndInstall).not.toHaveBeenCalled();
+	updates.installWhenIdle();
+	expect(updates.view()).toMatchObject({ installWhenIdle: true });
+	updates.localChanged();
+	expect(updater.quitAndInstall).not.toHaveBeenCalled();
+	busy.value = false;
+	updates.localChanged();
+	expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
+	expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+	vi.useRealTimers();
+});
+
+it("cancelling the wait keeps the chat's turn and installs nothing", () => {
+	const { updater, updates, busy } = ready();
+	busy.value = true;
+	updates.installWhenIdle();
+	updates.cancelWait();
+	busy.value = false;
+	updates.localChanged();
+	expect(updater.quitAndInstall).not.toHaveBeenCalled();
+	expect(updates.view()).toMatchObject({ installWhenIdle: false });
+	vi.useRealTimers();
+});
+
+it("below the minimum version Remind me later does nothing", () => {
+	const { updates, saved } = ready({ currentVersion: "0.0.9" });
+	expect(updates.view()).toMatchObject({ forced: true, snoozed: false });
+	updates.remindLater();
+	expect(saved()).toBeNull();
+	expect(updates.view()).toMatchObject({ forced: true, snoozed: false });
+	vi.useRealTimers();
+});
+
+it("a manual check ends in up to date, and a failure stays quiet", () => {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const report = vi.fn();
+	const updates = startUpdates({
+		updater: updater as never,
+		onState: () => {},
+		report,
+		currentVersion: "0.5.0",
+	});
+	updates.checkNow();
+	updater.emit("update-not-available", {});
+	expect(updates.view()).toEqual({ kind: "current" });
+	// The next interval checks again, whatever the last result was.
+	updater.emit("error", new Error("offline"));
+	expect(updates.view()).toEqual({ kind: "failed" });
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	// The manual check, the first check after launch, and the interval's.
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
+	vi.useRealTimers();
+});

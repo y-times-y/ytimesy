@@ -1,5 +1,10 @@
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
 import {
+	CLOUD_CONSENT_REFUSAL,
+	CLOUD_CONSENT_REQUIRED,
+	cloudConsentRefused,
+} from "#/domain/cloud-use-consent";
+import {
 	TRAINING_CONSENT_OFF,
 	type TrainingConsent,
 } from "#/domain/training-consent";
@@ -9,11 +14,34 @@ import { database } from "./database";
  * SQL for api_turn.training_eligible at the moment a turn is queued:
  * turnTrainingEligible() over the owner's consent row (none = off) and the
  * chat's project exclusion. `user` and `session` are parameter placeholders.
+ *
+ * A chat that runs on the user's computer (docs/local-execution.md) is never
+ * eligible, and neither is one that ever did (moved to the cloud later): its
+ * history holds output and files from that computer
+ * (src/content/legal/training-opt-in.md).
  */
 export function trainingEligibleAtTurnStart(user: string, session: string) {
-	return `coalesce((select c.enabled and not p.training_excluded from training_consent c
+	return `coalesce((select c.enabled and not p.training_excluded
+			and s.execution_place='cloud'
+			and not exists (select 1 from api_turn d where d.session_id=s.id and d.executor='device')
+			and not exists (select 1 from agent_session ps where ps.id=s.parent_session_id
+				and (ps.execution_place='device'
+					or exists (select 1 from api_turn pd where pd.session_id=ps.id and pd.executor='device')))
+		from training_consent c
 		join agent_session s on s.user_id=c.user_id join project p on p.id=s.project_id
 		where c.user_id=${user} and s.id=${session}), false)`;
+}
+
+/**
+ * Withdraws the eligibility of every turn a chat already stored (made while
+ * it was in the cloud) when it is placed on a computer: from then on its
+ * history is local and private.
+ */
+export async function withdrawTrainingForChat(sessionId: string) {
+	await database().query(
+		"update api_turn set training_eligible=false where session_id=$1 and training_eligible",
+		[sessionId],
+	);
 }
 
 export async function trainingConsentFor(
@@ -45,7 +73,7 @@ export async function trainingConsentFor(
 export async function setTrainingConsent(
 	userId: string,
 	enabled: boolean,
-	source: "settings" | "onboarding",
+	source: "settings" | "onboarding" | "cloud-first-use",
 ) {
 	const client = await database().connect();
 	try {
@@ -109,6 +137,51 @@ export async function projectTrainingExcluded(
 		)
 	).rows[0];
 	return row ? row.training_excluded : null;
+}
+
+/**
+ * Whether the account has answered the cloud question: a saved training
+ * choice (on or off, from the web, Settings or the desktop dialog), or a
+ * "Help improve ytimesy" card it closed on the web. No row at all is unanswered.
+ */
+export async function cloudConsentAnswered(userId: string) {
+	const row = (
+		await database().query<{ answered: boolean }>(
+			`select exists(select 1 from training_consent where user_id=$1)
+			 or exists(select 1 from training_prompt_dismissal where user_id=$1) as answered`,
+			[userId],
+		)
+	).rows[0];
+	return row?.answered === true;
+}
+
+/**
+ * The desktop app's first cloud use: records the answer (training off unless
+ * the person switched it on). An account that already answered keeps its
+ * answer; a second tab or an old page changes nothing.
+ */
+export async function answerCloudConsent(userId: string, enabled: boolean) {
+	if (!(await cloudConsentAnswered(userId)))
+		await setTrainingConsent(userId, enabled, "cloud-first-use");
+	return trainingConsentFor(userId);
+}
+
+/**
+ * Refuses a cloud send from the desktop app until the account has answered
+ * (src/domain/cloud-use-consent.ts), so an old page cannot skip the dialog.
+ */
+export async function assertCloudConsent(input: {
+	readonly userId: string;
+	readonly desktop: boolean;
+	readonly toCloud: boolean;
+}) {
+	if (!input.desktop || !input.toCloud) return;
+	const answered = await cloudConsentAnswered(input.userId);
+	if (cloudConsentRefused({ ...input, answered }))
+		throw new Response(CLOUD_CONSENT_REFUSAL, {
+			status: 403,
+			headers: { "x-ytimesy-reason": CLOUD_CONSENT_REQUIRED },
+		});
 }
 
 /** Excluding a project also withdraws the eligibility of its chats' earlier turns. */

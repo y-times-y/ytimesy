@@ -381,6 +381,8 @@
 .harness-select {
 	padding-inline: 8px;
 	cursor: pointer;
+	/* Room for "Claude Opus 5.5" / "GPT-6.1 Sol" whole (9.5rem cut them). */
+	max-width: 15rem;
 }
 .harness-select span {
 	overflow: hidden;
@@ -2142,7 +2144,7 @@ details[open] > summary .session-activity-chevron {
 }
 .session-launcher[data-layout="chat"] .harness-select {
 	grid-area: harness;
-	max-width: 13rem;
+	max-width: 15rem;
 }
 .session-launcher[data-layout="chat"] .composer-model-controls {
 	grid-area: harness;

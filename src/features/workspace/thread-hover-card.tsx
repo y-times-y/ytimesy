@@ -4,6 +4,7 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
 } from "lucide-react";
 import { HoverCard } from "radix-ui";
 import type { ReactNode } from "react";
@@ -29,6 +30,8 @@ export type ThreadCardData = {
 	readonly model: string | null;
 	/** Has a cloud workspace; the row holds nothing more about a machine. */
 	readonly cloud: boolean;
+	/** The chat runs on the person's own computer: no cloud machine, no size to show. */
+	readonly computer?: boolean;
 	/** The project's machine in words (size, vCPU, RAM, disk); null when unknown. */
 	readonly machine?: string | null;
 	/** The row's pull request (the sidebar holds its number, state and checks only). */
@@ -97,7 +100,17 @@ export function ThreadHoverCard({
 								<dd>{data.projectName}</dd>
 							</>
 						) : null}
-						{data.cloud ? (
+						{data.computer ? (
+							<>
+								<dt>Machine</dt>
+								<dd>
+									<span className="thread-card-cloud">
+										<Laptop size={12} strokeWidth={1.75} aria-hidden="true" />
+										This computer
+									</span>
+								</dd>
+							</>
+						) : data.cloud ? (
 							<>
 								<dt>Machine</dt>
 								<dd>

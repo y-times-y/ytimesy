@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { childTaskEventQueueText } from "./child-task-activity";
 import type { SessionItem } from "./session-item";
 import {
+	HELD_ITEMS_LIMIT,
 	latestTranscriptPage,
 	olderTranscriptPage,
 	progressPage,
@@ -13,6 +14,7 @@ import {
 	TRANSCRIPT_PAGE_TURNS,
 	withEarlierPages,
 	withOlderPage,
+	withoutDistantPages,
 } from "./transcript-page";
 
 const user = (id: string): SessionItem => ({
@@ -400,5 +402,58 @@ describe("a just-sent message can never fall out of the newest page", () => {
 		const ids = page.items.map((item) => item.id);
 		expect(ids).toContain("p1");
 		expect(ids).toContain("p2");
+	});
+});
+
+describe("releasing pages the reader left", () => {
+	const view = (items: readonly SessionItem[]) => ({
+		agentSessionId: "chat",
+		items,
+		hasOlderItems: false,
+	});
+
+	it("keeps a view within the limit as it is", () => {
+		const held = view(turns(0, 100));
+		expect(held.items.length).toBeLessThanOrEqual(HELD_ITEMS_LIMIT);
+		expect(withoutDistantPages(held)).toBe(held);
+	});
+
+	it("holds only the latest page of a view read back through many pages", () => {
+		const held = view(turns(0, 2_000));
+		const released = withoutDistantPages(held);
+		expect(released.items).toEqual(latestTranscriptPage(held.items).items);
+		expect(released.items.length).toBeLessThanOrEqual(TRANSCRIPT_PAGE_ITEMS);
+		expect(released.hasOlderItems).toBe(true);
+		expect(released.agentSessionId).toBe("chat");
+		// The same objects: nothing is copied.
+		expect(released.items.at(-1)).toBe(held.items.at(-1));
+	});
+
+	it("reads the released pages back from the server, in order and complete", () => {
+		const all = turns(0, 700);
+		let shown = withoutDistantPages(view(all));
+		while (shown.hasOlderItems) {
+			const beforeId = shown.items[0]?.id as string;
+			const page = olderTranscriptPage(all, beforeId);
+			if (!page) throw new Error("page not found");
+			shown = withOlderPage(shown, { ...page, chatId: "chat", beforeId });
+		}
+		expect(ids(shown.items)).toEqual(ids(all));
+	});
+
+	it("keeps taking live snapshots after a release", () => {
+		const all = turns(0, 700);
+		const released = withoutDistantPages(view(all));
+		const next = [...all, ...turn(700)];
+		const snapshot = latestTranscriptPage(next, SNAPSHOT_TURNS);
+		expect(snapshotLeavesGap(released.items, snapshot)).toBe(false);
+		const merged = withEarlierPages(released, {
+			agentSessionId: "chat",
+			...snapshot,
+		});
+		expect(ids(merged.items)).toEqual(
+			ids(next.slice(next.length - merged.items.length)),
+		);
+		expect(merged.hasOlderItems).toBe(true);
 	});
 });

@@ -10,6 +10,7 @@ import type { SessionItem } from "#/domain/session-item";
 import type {
 	BoxPortArgs,
 	BoxPortOp,
+	CommitTurnResult,
 	SubagentPortDep,
 	YSquaredPortDep,
 } from "#/domain/turn-box-protocol";
@@ -126,8 +127,14 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			adapters.checkpointApiTurn as unknown as TurnPorts["checkpointApiTurn"],
 		publishApiTurnProgress:
 			adapters.publishApiTurnProgress as unknown as TurnPorts["publishApiTurnProgress"],
-		finalizeApiTurn:
-			adapters.finalizeApiTurn as unknown as TurnPorts["finalizeApiTurn"],
+		// The step's analytics go first: once the turn is settled the edge
+		// refuses this turn's port calls.
+		finalizeApiTurn: (async (...args: unknown[]) => {
+			await flush();
+			return (
+				adapters.finalizeApiTurn as unknown as (...a: unknown[]) => unknown
+			)(...args);
+		}) as unknown as TurnPorts["finalizeApiTurn"],
 		apiTurnCancelRequested:
 			adapters.apiTurnCancelRequested as unknown as TurnPorts["apiTurnCancelRequested"],
 		// The edge's model proxy reserves each request's tokens itself.
@@ -396,6 +403,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				call<never[]>("helperStep", { op: "descendantUsage" }),
 		},
 		helperReportsAtSettle: true,
+		// A box reads the shared write pressure as the Durable Object does.
+		writePressure: undefined,
 		machinePauseAtSettle: true,
 		remoteTool: (name, input, cwd) =>
 			call("remoteTool", { tool: name, input, ...(cwd ? { cwd } : {}) }),
@@ -480,14 +489,14 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// The edge commits (before finalize) with its own machines and pushes
 		// (at finalize); the box learns the notice and that a push is pending.
 		commitSessionTurn: async (_owner, items) => {
-			const done = await call<{ notice?: string; publish: boolean } | null>(
-				"commitTurn",
-				{ items: [...items] },
-			);
+			const done = await call<CommitTurnResult>("commitTurn", {
+				items: [...items],
+			});
 			if (!done) return undefined;
 			if (done.publish) session.publishAfterFinalize = true;
 			return {
 				...(done.notice ? { notice: done.notice } : {}),
+				...(done.changes ? { changes: done.changes } : {}),
 				// The push itself is the edge's, after finalize.
 				...(done.publish ? { publish: async () => ({}) } : {}),
 			};
@@ -570,8 +579,13 @@ const BOX_REPORT_POLL_MS = 5_000;
 export function boxSubagentToolDeps(
 	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
 ): Partial<SubagentToolDeps> {
+	// A refusal names the operation (subagent.openTask), not only the port.
 	const dep = <T>(name: SubagentPortDep, ...args: unknown[]) =>
-		call<T>("subagent", { dep: name, args });
+		call<T>("subagent", { dep: name, args }).catch((error: unknown) => {
+			if (error instanceof TurnBoxPortForbidden)
+				throw new TurnBoxPortForbidden(`subagent.${name}`);
+			throw error;
+		});
 	const ref = (value: { readonly id: string }) => ({ id: value.id });
 	const unavailable = (name: string) => () => {
 		throw new TurnPortUnavailable(`subagent.${name}`);
@@ -604,9 +618,11 @@ export function boxSubagentToolDeps(
 				"start",
 				{ userId: scope.userId, sessionId: scope.sessionId },
 				taskId,
-				options,
+				...(options ? [options] : []),
 			),
 		routes: (userId) => dep("routes", userId),
+		modelChoices: (userId, projectId, leadModelId) =>
+			dep("modelChoices", userId, projectId, leadModelId),
 		markFailed: (sessionId) => dep("markFailed", sessionId),
 		releaseStart: (userId, projectId, taskId) =>
 			dep("releaseStart", userId, projectId, taskId),
@@ -823,8 +839,16 @@ export function boxMachineGit(
 export function boxYSquaredToolDeps(
 	call: <T>(op: BoxPortOp, args: unknown) => Promise<T>,
 ): Partial<YSquaredToolDeps> {
+	// A refusal names the operation (ySquared.send) and the edge's check.
 	const dep = <T>(name: YSquaredPortDep, ...args: unknown[]) =>
-		call<T>("ySquared", { dep: name, args });
+		call<T>("ySquared", { dep: name, args }).catch((error: unknown) => {
+			if (error instanceof TurnBoxPortForbidden)
+				throw new TurnBoxPortForbidden(
+					`ySquared.${name}`,
+					error.check ?? (error.op.startsWith("y2:") ? error.op : undefined),
+				);
+			throw error;
+		});
 	const crew: YSquaredCrewClient = {
 		list: () => dep("crewList"),
 		thread: (sessionId) => dep("crewThread", sessionId),
@@ -856,6 +880,11 @@ export function boxYSquaredToolDeps(
 			await dep("logDecisions", userId, projectId, [...rows]);
 		},
 		models: (userId, projectId) => dep("models", userId, projectId),
+		placeOf: (userId, sessionId) => dep("place", userId, sessionId),
+		// Which chats are on Y²'s own computer (the edge knows which that is).
+		deviceChats: async (userId, _deviceId, ids) =>
+			new Set(await dep<string[]>("deviceChats", userId, [...ids])),
+		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
 		// A crew answers through the edge; one that is missing there answers null.
 		crew: () => crew,

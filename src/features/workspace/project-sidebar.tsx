@@ -12,26 +12,39 @@ import {
 	GitPullRequest,
 	GitPullRequestClosed,
 	GitPullRequestDraft,
+	Laptop,
+	Loader,
 	MessageCircleQuestion,
 	PanelLeft,
 	Pin,
 	Plus,
+	Search,
 	TriangleAlert,
 	X,
 } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import {
 	type CSSProperties,
+	lazy,
 	type ReactNode,
+	Suspense,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
+import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import {
+	computerTitle,
+	historyNote,
+	isFolderGroup,
+	type LocalThreadRow,
+} from "#/domain/local-thread-list";
 import { machineSpecText } from "#/domain/machine-size";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
@@ -45,6 +58,7 @@ import {
 import {
 	CHAT_SEEN_SINCE_STORAGE_KEY,
 	CHAT_SEEN_STORAGE_KEY,
+	chatRunsOnComputer,
 	compactRelativeAge,
 	newChatIsActive,
 	type ProjectChats,
@@ -70,6 +84,14 @@ import {
 	y2NeedsYouLabel,
 	y2Rows,
 } from "#/domain/sidebar-tree";
+import {
+	DEFAULT_SIDEBAR_VIEW,
+	projectThreadGroups,
+	SIDEBAR_VIEW_STORAGE_KEY,
+	type SidebarView,
+	sidebarViewStorageValue,
+	sortThreadRows,
+} from "#/domain/sidebar-view";
 import { threadColor } from "#/domain/thread-color";
 import { threadLabel } from "#/domain/thread-label";
 import {
@@ -84,6 +106,9 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { requestJson } from "../projects/api";
+import { SidebarSearchField } from "./sidebar-search-field";
+import type { BodyAnswer } from "./sidebar-search-lazy";
+import { SidebarViewMenu } from "./sidebar-view-menu";
 import { ThreadHoverCard } from "./thread-hover-card";
 import { ThreadMark } from "./thread-mark";
 import { YSquaredMark } from "./y-squared-mark";
@@ -106,6 +131,12 @@ export type SidebarAccount = {
 };
 
 interface ProjectSidebarProps {
+	/** The desktop app's own chats with no project (src/domain/local-thread-list.ts): they join the Threads list as ordinary rows. */
+	localRows?: readonly LocalThreadRow[];
+	/** Archives a chat that lives only on this computer: kept here, off the list. */
+	onArchiveLocal?: (chatId: string) => void;
+	/** A local-only user in a browser: the Computers section lists their computers' chats, read live from each. */
+	computersLive?: boolean;
 	projects: Project[];
 	projectsLoading: boolean;
 	selectedProjectId?: string;
@@ -155,7 +186,29 @@ interface ProjectSidebarProps {
 	account?: SidebarAccount;
 }
 
+const NO_LOCAL_ROWS: readonly LocalThreadRow[] = [];
+const NO_PROJECT_CHATS: readonly ProjectChats<Project>[] = [];
+
+/** The web's Computers section for a local-only user: loaded only for one (never in the desktop app). */
+const ComputersSection = lazy(() => import("./computers-section"));
+
+/** Fired on window to open and focus the Threads search (the keyboard shortcut). */
+export const FOCUS_SIDEBAR_SEARCH_EVENT = "ytimesy:focus-sidebar-search";
+const SEARCH_RESULTS_ID = "sidebar-search-results";
+const NO_BODY: BodyAnswer = { hits: new Map(), indexing: false };
+type SearchApi = typeof import("./sidebar-search-lazy");
+/** What a row shows of the open search: the words to mark, why it matched. */
+type RowSearch = {
+	readonly api: SearchApi;
+	readonly words: readonly string[];
+	readonly match: import("#/domain/sidebar-search").SearchMatch;
+	readonly active: boolean;
+};
+
 export function ProjectSidebar({
+	localRows = NO_LOCAL_ROWS,
+	onArchiveLocal,
+	computersLive = false,
 	projects,
 	projectsLoading,
 	selectedProjectId,
@@ -174,7 +227,7 @@ export function ProjectSidebar({
 	onDeleteChat,
 	onDeleteProject,
 	onOpenSettings,
-	projectChats = [],
+	projectChats = NO_PROJECT_CHATS,
 	onSelectChatInProject,
 	onOpenWorkItems,
 	workItemsActive = null,
@@ -192,6 +245,7 @@ export function ProjectSidebar({
 	const leftToggle = useRef<HTMLButtonElement>(null);
 	const sidebarHint = useShortcutHint("toggleSidebar");
 	const newChatHint = useShortcutHint("newChat");
+	const searchHint = useShortcutHint("searchSidebar");
 	const [nowMs, setNowMs] = useState(() => renderedAtMs ?? Date.now());
 	const firstPaint = useFirstPaint();
 	const [seenKeys, setSeenKeys] = useState<readonly string[]>(() =>
@@ -216,29 +270,180 @@ export function ProjectSidebar({
 	const shownPinnedIds = hydrated ? pinnedChatIds : [];
 	const shownSeenKeys = hydrated ? seenKeys : [];
 	const shownSeenSinceMs = hydrated ? seenSinceMs : null;
+	// The Threads list's arrangement: the server and the first client render
+	// use the default; the saved choice shows from the first paint on
+	// (src/features/app/first-paint.ts).
+	const [savedView, setSavedView] = useState<SidebarView>(
+		firstPaint.choices.sidebarView,
+	);
+	const view = hydrated ? savedView : DEFAULT_SIDEBAR_VIEW;
+	function chooseView(next: SidebarView) {
+		setSavedView(next);
+		writeStorage(SIDEBAR_VIEW_STORAGE_KEY, sidebarViewStorageValue(next));
+	}
 	// The open project's chats are the freshest list; the others come from projectChats.
-	const groups = projects.map((project) => ({
-		project,
-		chats:
-			project.id === selectedProjectId
-				? chats
-				: (projectChats.find((group) => group.project.id === project.id)
-						?.chats ?? []),
-	}));
+	const groups = useMemo(
+		() =>
+			projects.map((project) => ({
+				project,
+				chats:
+					project.id === selectedProjectId
+						? chats
+						: (projectChats.find((group) => group.project.id === project.id)
+								?.chats ?? []),
+			})),
+		[projects, chats, projectChats, selectedProjectId],
+	);
 	const [settledExpanded, setSettledExpanded] = useState(false);
+	const [expandedProjectIds, setExpandedProjectIds] = useState<
+		readonly string[]
+	>([]);
 	// The Threads list shows every project's threads, or one project's.
-	const [filterProjectId, setFilterProjectId] = useState<string | null>(null);
+	// By name: a folder this computer's chats live in is filterable too, and
+	// one name (the same folder under several paths) is one entry.
+	const [filterName, setFilterName] = useState<string | null>(null);
 	const filterProject = projects.find(
-		(project) => project.id === filterProjectId,
+		(project) => projectDisplayName(project) === filterName,
+	);
+	const filterNames = useMemo(
+		() => [
+			...new Set([
+				...projects.map((project) => projectDisplayName(project)),
+				...localRows
+					.map((row) => projectDisplayName(row.project))
+					.sort((a, b) => a.localeCompare(b)),
+			]),
+		],
+		[projects, localRows],
 	);
 	// Super agents (the Y² chats) are one row per project with Y on; every
 	// other chat is a thread in the one Threads list, newest activity first
 	// (pins on top), the project named on its row.
-	const y2Chats = recentY2Chats(groups);
-	const allThreads = recentSidebarChats(groups, shownPinnedIds);
-	const threadRows = filterProject
-		? allThreads.filter((row) => row.project.id === filterProject.id)
-		: allThreads;
+	const y2Chats = useMemo(() => recentY2Chats(groups), [groups]);
+	const allThreads = useMemo(
+		() => recentSidebarChats(groups, shownPinnedIds),
+		[groups, shownPinnedIds],
+	);
+	// Every thread, this computer's own too, newest activity first (pins on
+	// top); the Super agent rows count only the real ones (allThreads).
+	const listedThreads = useMemo(
+		() =>
+			localRows.length
+				? sortThreadRows(
+						[...allThreads, ...localRows],
+						"activity",
+						shownPinnedIds,
+					)
+				: allThreads,
+		[allThreads, localRows, shownPinnedIds],
+	);
+	const threadRows = useMemo(
+		() =>
+			filterName
+				? listedThreads.filter(
+						(row) => projectDisplayName(row.project) === filterName,
+					)
+				: listedThreads,
+		[listedThreads, filterName],
+	);
+	// The Threads search: client-only state (the server renders it closed).
+	// The typed text lives in the field; `query` is what has settled.
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [query, setQuery] = useState("");
+	const [searchApi, setSearchApi] = useState<SearchApi | null>(null);
+	const [body, setBody] = useState<BodyAnswer>(NO_BODY);
+	const [searchActive, setSearchActive] = useState(0);
+	const searchInput = useRef<HTMLInputElement>(null);
+	const searchToggle = useRef<HTMLButtonElement>(null);
+	const searchNav = useRef<readonly string[]>([]);
+	const searchActiveRef = useRef(0);
+	searchActiveRef.current = searchActive;
+	const searching = searchOpen && query.trim() !== "";
+	useEffect(() => {
+		if (!searchOpen || searchApi) return;
+		let live = true;
+		void import("./sidebar-search-lazy").then((api) => {
+			if (live) setSearchApi(api);
+		});
+		return () => {
+			live = false;
+		};
+	}, [searchOpen, searchApi]);
+	useEffect(() => {
+		if (!searchOpen) return;
+		searchInput.current?.focus();
+		// Something else (the composer's autofocus) may take focus in the same turn.
+		const frame = requestAnimationFrame(() => searchInput.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, [searchOpen]);
+	useEffect(() => {
+		function focusSearch() {
+			setSearchOpen(true);
+			requestAnimationFrame(() => {
+				searchInput.current?.focus();
+				searchInput.current?.select();
+			});
+		}
+		window.addEventListener(FOCUS_SIDEBAR_SEARCH_EVENT, focusSearch);
+		return () =>
+			window.removeEventListener(FOCUS_SIDEBAR_SEARCH_EVENT, focusSearch);
+	}, []);
+	// Message text from this computer's index (the desktop app); asked again
+	// while the app is still indexing, so hits appear as the index fills.
+	useEffect(() => {
+		if (!searching || !searchApi) {
+			setBody((current) => (current === NO_BODY ? current : NO_BODY));
+			return;
+		}
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const run = () =>
+			void searchApi.fetchBodyHits(query).then((answer) => {
+				if (cancelled) return;
+				setBody(answer);
+				if (answer.indexing) timer = setTimeout(run, 1500);
+			});
+		run();
+		return () => {
+			cancelled = true;
+			if (timer) clearTimeout(timer);
+		};
+	}, [searching, searchApi, query]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top.
+	useEffect(() => setSearchActive(0), [query]);
+	const searchDocs = useMemo(
+		() =>
+			searchOpen && searchApi ? searchApi.buildSearchDocs(threadRows) : null,
+		[searchOpen, searchApi, threadRows],
+	);
+	const searchMatches = useMemo(
+		() =>
+			searching && searchApi && searchDocs
+				? searchApi.rankSidebarSearch(searchDocs, query, body.hits)
+				: null,
+		[searching, searchApi, searchDocs, query, body.hits],
+	);
+	function closeSearch() {
+		setSearchOpen(false);
+		setQuery("");
+		searchToggle.current?.focus();
+	}
+	function moveSearch(step: 1 | -1) {
+		const count = searchNav.current.length;
+		setSearchActive((index) => (count ? (index + step + count) % count : 0));
+	}
+	function openActiveSearchResult() {
+		const id = searchNav.current[searchActiveRef.current];
+		if (id) document.getElementById(`sidebar-chat-btn-${id}`)?.click();
+	}
+	// The row the arrows are on stays in view.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the active row changes.
+	useEffect(() => {
+		if (!searching) return;
+		document
+			.querySelector("#project-sidebar [data-search-active='true']")
+			?.scrollIntoView({ block: "nearest" });
+	}, [searching, searchActive, searchMatches]);
 	const yRows = y2Rows({
 		y2: y2Chats,
 		threads: allThreads,
@@ -438,7 +643,9 @@ export function ProjectSidebar({
 					className="sidebar-chat"
 					title={name}
 					aria-current={
-						project.ySquaredId && project.ySquaredId === selectedChatId
+						selectedChatId &&
+						(project.ySquaredId === selectedChatId ||
+							project.ySquaredIds?.includes(selectedChatId))
 							? "page"
 							: undefined
 					}
@@ -486,6 +693,8 @@ export function ProjectSidebar({
 			sinceMs: shownSeenSinceMs,
 		});
 		const age = compactRelativeAge(activityAt ?? chat.updatedAt, nowMs);
+		// Where this Super agent runs: a computer's has a local model there.
+		const onComputer = chatRunsOnComputer(chat);
 		return (
 			<li
 				key={chat.id}
@@ -494,14 +703,18 @@ export function ProjectSidebar({
 				data-project-id={project.id}
 				data-selected={selected}
 				data-role="y2"
+				data-search-active={
+					searchState && searchActiveId === chat.id ? "true" : undefined
+				}
 				{...firstPaintMarks(chat)}
 			>
 				<button
 					type="button"
 					className="sidebar-chat"
+					id={searchState ? `sidebar-chat-btn-${chat.id}` : undefined}
 					data-selected={selected}
 					data-status={shown.kind}
-					title={`${name} · ${summary}`}
+					title={`${name}${onComputer && chat.computerName ? ` on ${chat.computerName}` : ""} · ${summary}`}
 					aria-current={selected ? "page" : undefined}
 					onPointerEnter={() => {
 						onChatIntent?.(chat.id);
@@ -525,7 +738,34 @@ export function ProjectSidebar({
 					</span>
 					<span className="sidebar-chat-body">
 						<span className="sidebar-chat-title">{name}</span>
-						<span className="sidebar-chat-meta">{summary}</span>
+						<span className="sidebar-chat-meta">
+							{/* A computer's Super agent names its computer; the cloud one
+							    keeps its summary. Each has the thread rows' place icon. */}
+							<span className="sidebar-chat-meta-project">
+								<span>
+									{onComputer ? (chat.computerName ?? summary) : summary}
+								</span>
+							</span>
+							{onComputer ? (
+								<span
+									className="sidebar-chat-meta-icon"
+									data-meta="computer"
+									title="Runs on a computer"
+								>
+									<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
+									<span className="sr-only">Runs on a computer</span>
+								</span>
+							) : (
+								<span
+									className="sidebar-chat-meta-icon"
+									data-meta="machine"
+									title="Runs in the cloud"
+								>
+									<Cloud size={12} strokeWidth={1.5} aria-hidden="true" />
+									<span className="sr-only">Runs in the cloud</span>
+								</span>
+							)}
+						</span>
 					</span>
 				</button>
 				<div className="sidebar-chat-trailing">
@@ -570,7 +810,16 @@ export function ProjectSidebar({
 			empty: string;
 		},
 	) {
-		const { list, settled } = threadSections(rows, chatStatus, selectedChatId);
+		if (view.groupBy === "project") return projectBlocks(rows, empty);
+		// Which threads settle follows their activity; the thread sort only
+		// orders what is listed.
+		const sections = threadSections(rows, chatStatus, selectedChatId);
+		const bySort = <R extends { readonly chat: SidebarChat }>(list: R[]) =>
+			view.threadSort === "activity"
+				? list
+				: sortThreadRows(list, view.threadSort, shownPinnedIds);
+		const list = bySort([...sections.list]);
+		const settled = bySort([...sections.settled]);
 		const settledOpen = settledShown || !hydrated;
 		return (
 			<>
@@ -637,6 +886,111 @@ export function ProjectSidebar({
 		);
 	}
 
+	/** Group by project: a heading per project, its threads under it. */
+	function projectBlocks(
+		rows: readonly { chat: SidebarChat; project: Project }[],
+		empty: string,
+	) {
+		const groups = projectThreadGroups(rows, {
+			view,
+			statusOf: chatStatus,
+			pinnedIds: shownPinnedIds,
+			selectedChatId,
+		});
+		if (!groups.length) return <p className="sidebar-empty">{empty}</p>;
+		return groups.map(({ project, shown, more }) => {
+			const open = expandedProjectIds.includes(project.id);
+			const listId = `sidebar-project-${project.id.replace(/[^\w-]/g, "_")}`;
+			return (
+				<div
+					key={project.id}
+					className="sidebar-thread-group"
+					data-group-name="project"
+					data-project-id={project.id}
+				>
+					<h4 className="sidebar-thread-group-title">
+						<span
+							className="sidebar-project-dot"
+							style={{ background: projectColor(project.id) }}
+							aria-hidden="true"
+						/>
+						<span className="sidebar-thread-group-name">
+							{projectDisplayName(project)}
+						</span>
+						<span className="sidebar-status-count">
+							{shown.length + more.length}
+						</span>
+					</h4>
+					<ul id={listId} className="sidebar-chats sidebar-threads">
+						{(open ? [...shown, ...more] : shown).map((row) =>
+							chatRow(row.chat, { project: row.project, thread: true }),
+						)}
+					</ul>
+					{more.length ? (
+						<button
+							type="button"
+							className="sidebar-settled-toggle"
+							aria-expanded={open}
+							aria-controls={listId}
+							onClick={() =>
+								setExpandedProjectIds((ids) =>
+									ids.includes(project.id)
+										? ids.filter((id) => id !== project.id)
+										: [...ids, project.id],
+								)
+							}
+						>
+							{open ? "Show less" : `Show ${more.length} more`}
+						</button>
+					) : null}
+				</div>
+			);
+		});
+	}
+
+	/** The open search's rows: ranked matches, then Settled ones under their own heading. */
+	function searchResults(state: NonNullable<typeof searchState>) {
+		const rowOf = (hit: (typeof state.live)[number]) =>
+			chatRow(hit.chat, {
+				project: hit.project,
+				thread: true,
+				search: {
+					api: state.api,
+					words: state.words,
+					match: hit.match,
+					active: hit.chat.id === searchActiveId,
+				},
+			});
+		return (
+			<>
+				{state.live.length ? (
+					<ul className="sidebar-chats sidebar-threads sidebar-search-list">
+						{state.live.map(rowOf)}
+					</ul>
+				) : null}
+				{state.settled.length ? (
+					<div className="sidebar-thread-group" data-group-name="settled">
+						<h4 className="sidebar-thread-group-title">
+							Settled
+							<span className="sidebar-status-count">
+								{state.settled.length}
+							</span>
+						</h4>
+						<ul className="sidebar-chats sidebar-threads sidebar-search-list">
+							{state.settled.map(rowOf)}
+						</ul>
+					</div>
+				) : null}
+				{!state.nav.length ? (
+					<p className="sidebar-empty">No chats match</p>
+				) : null}
+				{body.indexing ? (
+					<p className="sidebar-empty sidebar-search-note">Indexing chats</p>
+				) : null}
+			</>
+		);
+	}
+
 	function threadsSection() {
 		if (!projects.length) return null;
 		const name = newChatProject ? projectDisplayName(newChatProject) : "";
@@ -650,19 +1004,29 @@ export function ProjectSidebar({
 					"threads",
 					"Threads",
 					<>
-						{projects.length > 1 ? (
+						<button
+							ref={searchToggle}
+							type="button"
+							className="sidebar-search-toggle"
+							aria-label="Search chats"
+							aria-expanded={searchOpen}
+							title={titleWithShortcut("Search chats", searchHint)}
+							data-active={searchOpen ? "true" : undefined}
+							onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+						>
+							<Search size={14} strokeWidth={1.5} />
+						</button>
+						<SidebarViewMenu view={view} onChange={chooseView} />
+						{filterNames.length > 1 ? (
 							<MenuSelect
 								className="sidebar-thread-filter"
 								aria-label="Show threads of"
 								align="end"
-								value={filterProject?.id ?? ""}
-								onValueChange={(next) => setFilterProjectId(next || null)}
+								value={filterName ?? ""}
+								onValueChange={(next) => setFilterName(next || null)}
 								options={[
 									{ value: "", label: "All projects" },
-									...projects.map((project) => ({
-										value: project.id,
-										label: projectDisplayName(project),
-									})),
+									...filterNames.map((name) => ({ value: name, label: name })),
 								]}
 							/>
 						) : null}
@@ -673,7 +1037,7 @@ export function ProjectSidebar({
 								aria-label={`Archive ${name}`}
 								title="Archive project"
 								onClick={() => {
-									setFilterProjectId(null);
+									setFilterName(null);
 									onDeleteProject(filterProject.id);
 								}}
 							>
@@ -698,12 +1062,43 @@ export function ProjectSidebar({
 						) : null}
 					</>,
 				)}
-				{threadBlocks(threadRows, {
-					listId: "sidebar-settled-list",
-					settledShown: settledExpanded,
-					onToggleSettled: () => setSettledExpanded((value) => !value),
-					empty: "No threads yet.",
-				})}
+				{/* A saved arrangement other than the default holds these rows
+				    hidden (their space kept) until React draws it (first-paint.ts). */}
+				{searchOpen ? (
+					<SidebarSearchField
+						inputRef={searchInput}
+						onQuery={setQuery}
+						onMove={moveSearch}
+						onOpenActive={openActiveSearchResult}
+						onClose={closeSearch}
+						activeDescendant={
+							searchActiveId ? `sidebar-chat-btn-${searchActiveId}` : undefined
+						}
+						resultsId={SEARCH_RESULTS_ID}
+						status={
+							searchState && searchApi
+								? searchApi.searchStatusLine(
+										searchState.nav.length,
+										body.indexing,
+									)
+								: ""
+						}
+					/>
+				) : null}
+				<div
+					className="sidebar-thread-body"
+					id={SEARCH_RESULTS_ID}
+					data-searching={searchState ? "true" : undefined}
+				>
+					{searchState
+						? searchResults(searchState)
+						: threadBlocks(threadRows, {
+								listId: "sidebar-settled-list",
+								settledShown: settledExpanded,
+								onToggleSettled: () => setSettledExpanded((value) => !value),
+								empty: "No threads yet.",
+							})}
+				</div>
 			</section>
 		);
 	}
@@ -714,6 +1109,7 @@ export function ProjectSidebar({
 			project,
 			pastFold = false,
 			thread = false,
+			search,
 		}: {
 			/** In Recent and Threads: the project the chat belongs to. */
 			project?: Project;
@@ -721,8 +1117,13 @@ export function ProjectSidebar({
 			pastFold?: boolean;
 			/** A Threads row: flat, a second line of metadata, a waiting thread shows a dot. */
 			thread?: boolean;
+			/** In the open search: the words to mark and why the row matched. */
+			search?: RowSearch;
 		} = {},
 	) {
+		// A chat only this computer holds has no server copy (nothing to warm up) and hangs under a folder, not a project.
+		const localOnly = chat.localOnly === true;
+		const note = historyNote(chat.history);
 		const status = chatStatus(chat);
 		const shown = rowStatus(chat, {
 			keys: shownSeenKeys,
@@ -733,10 +1134,32 @@ export function ProjectSidebar({
 		const pinned = shownPinnedIds.includes(chat.id);
 		const projectName = project ? projectDisplayName(project) : null;
 		const prInMeta = thread && shown.kind === "pr" ? shown.pr : null;
+		/** The text with the searched words marked (the text itself with no search). */
+		const marked = (text: string): ReactNode =>
+			search
+				? search.api.highlightParts(text, search.words).map((part, index) =>
+						part.hit ? (
+							// biome-ignore lint/suspicious/noArrayIndexKey: parts of one string, in order.
+							<mark key={index} className="sidebar-search-hit">
+								{part.text}
+							</mark>
+						) : (
+							part.text
+						),
+					)
+				: text;
+		// A second grey line says where a match was found when the row itself does not show it.
+		const searchLine =
+			search?.match.field === "body"
+				? (search.match.snippet ?? null)
+				: search?.match.field === "ref"
+					? (chat.workingBranch ?? chat.selectedBranch ?? null)
+					: null;
 		const row = (
 			<li
 				key={chat.id}
 				className="sidebar-chat-row"
+				data-search-active={search?.active ? "true" : undefined}
 				data-chat-id={chat.id}
 				data-selected={chat.id === selectedChatId}
 				data-pinned={pinned ? "true" : undefined}
@@ -755,6 +1178,7 @@ export function ProjectSidebar({
 				<button
 					type="button"
 					className="sidebar-chat"
+					id={search ? `sidebar-chat-btn-${chat.id}` : undefined}
 					data-selected={chat.id === selectedChatId}
 					data-activity={
 						status === "needs-you"
@@ -772,18 +1196,25 @@ export function ProjectSidebar({
 					}
 					aria-current={chat.id === selectedChatId ? "page" : undefined}
 					onPointerEnter={() => {
+						if (localOnly) return;
 						onChatIntent?.(chat.id);
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
 					onFocus={() => {
+						if (localOnly) return;
 						onChatIntent?.(chat.id);
 						if (project && project.id !== selectedProjectId)
 							onProjectIntent?.(project.id);
 					}}
-					onPointerDown={() => onChatIntent?.(chat.id)}
+					onPointerDown={() => {
+						if (!localOnly) onChatIntent?.(chat.id);
+					}}
 					onClick={() =>
-						project && project.id !== selectedProjectId && onSelectChatInProject
+						project &&
+						!isFolderGroup(project) &&
+						project.id !== selectedProjectId &&
+						onSelectChatInProject
 							? onSelectChatInProject(project.id, chat.id)
 							: onSelectChat?.(chat.id)
 					}
@@ -795,7 +1226,7 @@ export function ProjectSidebar({
 								<ThreadMark size={16} />
 							</span>
 							<span className="sidebar-chat-body">
-								<span className="sidebar-chat-title">{chat.title}</span>
+								<span className="sidebar-chat-title">{marked(chat.title)}</span>
 								<span className="sidebar-chat-meta">
 									{project ? (
 										<span className="sidebar-chat-meta-project">
@@ -806,11 +1237,35 @@ export function ProjectSidebar({
 											/>
 											{/* A numbered name ("ytimesy-12") already says the project. */}
 											{chat.threadNumber == null ? (
-												<span>{projectName}</span>
+												<span>{projectName ? marked(projectName) : null}</span>
 											) : null}
-											<span className="thread-id" data-in="sidebar">
-												{threadLabel(projectName, chat)}
-											</span>
+											{localOnly ? null : (
+												<span className="thread-id" data-in="sidebar">
+													{threadLabel(projectName, chat)}
+												</span>
+											)}
+										</span>
+									) : null}
+									{note ? (
+										<span
+											className="sidebar-chat-meta-icon"
+											data-meta={note.kind}
+											title={note.label}
+										>
+											{chat.history === "pending" ? (
+												<Loader
+													size={12}
+													strokeWidth={1.5}
+													aria-hidden="true"
+												/>
+											) : (
+												<TriangleAlert
+													size={12}
+													strokeWidth={1.5}
+													aria-hidden="true"
+												/>
+											)}
+											<span className="sr-only">{note.label}</span>
 										</span>
 									) : null}
 									{chat.listedModelId ? (
@@ -823,7 +1278,17 @@ export function ProjectSidebar({
 											<span className="sr-only">{chat.listedModelId}</span>
 										</span>
 									) : null}
-									{chat.workspaceId ? (
+									{chatRunsOnComputer(chat) ? (
+										// A chat on a computer: its work is there, not in a cloud workspace.
+										<span
+											className="sidebar-chat-meta-icon"
+											data-meta="computer"
+											title={computerTitle(chat)}
+										>
+											<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
+											<span className="sr-only">{computerTitle(chat)}</span>
+										</span>
+									) : chat.workspaceId ? (
 										<span
 											className="sidebar-chat-meta-icon"
 											data-meta="machine"
@@ -834,6 +1299,11 @@ export function ProjectSidebar({
 										</span>
 									) : null}
 								</span>
+								{searchLine ? (
+									<span className="sidebar-chat-snippet">
+										{marked(searchLine)}
+									</span>
+								) : null}
 							</span>
 						</>
 					) : (
@@ -878,7 +1348,22 @@ export function ProjectSidebar({
 							fill={pinned ? "currentColor" : "none"}
 						/>
 					</button>
-					{onDeleteChat ? (
+					{localOnly ? (
+						onArchiveLocal ? (
+							<button
+								type="button"
+								className="sidebar-chat-archive"
+								aria-label={`Archive ${chat.title}`}
+								title="Archive chat"
+								onClick={(event) => {
+									event.stopPropagation();
+									onArchiveLocal(chat.id);
+								}}
+							>
+								<Archive size={14} strokeWidth={1.5} />
+							</button>
+						) : null
+					) : onDeleteChat ? (
 						<button
 							type="button"
 							className="sidebar-chat-archive"
@@ -921,7 +1406,7 @@ export function ProjectSidebar({
 				) : null}
 			</li>
 		);
-		if (thread && project) {
+		if (thread && project && !localOnly) {
 			return (
 				<ThreadHoverCard
 					key={chat.id}
@@ -932,10 +1417,13 @@ export function ProjectSidebar({
 						projectColor: projectColor(project.id),
 						status: label,
 						model: chat.listedModelId ?? null,
-						cloud: Boolean(chat.workspaceId),
-						machine: chat.workspaceId
-							? machineSpecText(project.machineSize)
-							: null,
+						// A chat on a computer has no cloud machine, whatever workspace it once had.
+						computer: chatRunsOnComputer(chat),
+						cloud: !chatRunsOnComputer(chat) && Boolean(chat.workspaceId),
+						machine:
+							!chatRunsOnComputer(chat) && chat.workspaceId
+								? machineSpecText(project.machineSize)
+								: null,
 						pullRequest: chat.pr ?? null,
 					}}
 					onOpenPullRequest={
@@ -968,6 +1456,41 @@ export function ProjectSidebar({
 			</TooltipPrimitive.Root>
 		);
 	}
+
+	// What the open search shows: Super agent rows that match, then the ranked
+	// threads (Settled ones apart). With no query everything is shown as is.
+	const searchState = (() => {
+		if (!searching || !searchApi || !searchMatches) return null;
+		const api = searchApi;
+		const words = api.queryWords(query);
+		const settledIds = new Set(
+			threadSections(threadRows, chatStatus, selectedChatId).settled.map(
+				(row) => row.chat.id,
+			),
+		);
+		const byId = new Map(threadRows.map((row) => [row.chat.id, row]));
+		const hits = searchMatches.flatMap((match) => {
+			const row = byId.get(match.id);
+			return row ? [{ ...row, match }] : [];
+		});
+		const matchesY = (project: Project, title = "") =>
+			api.matchesWords(
+				`${projectDisplayName(project)} ${SUPER_AGENT_NAME} ${title}`,
+				query,
+			);
+		const y = yRows.filter((row) => matchesY(row.project, row.chat.title));
+		const pending = yPending.filter((project) => matchesY(project));
+		const live = hits.filter((hit) => !settledIds.has(hit.chat.id));
+		const settled = hits.filter((hit) => settledIds.has(hit.chat.id));
+		const nav = [
+			...y.map((row) => row.chat.id),
+			...live.map((hit) => hit.chat.id),
+			...settled.map((hit) => hit.chat.id),
+		];
+		return { api, words, y, pending, live, settled, nav };
+	})();
+	searchNav.current = searchState?.nav ?? [];
+	const searchActiveId = searchState?.nav[searchActive];
 
 	return (
 		// Status tooltips hold no controls: they close as the pointer leaves the row.
@@ -1012,9 +1535,9 @@ export function ProjectSidebar({
 					}}
 				>
 					<div className="sidebar-brand-row">
-						<a href="/" className="brand" aria-label="Y times Y home">
+						<BrandLink>
 							<Wordmark />
-						</a>
+						</BrandLink>
 						<button
 							ref={sidebarToggle}
 							type="button"
@@ -1092,12 +1615,33 @@ export function ProjectSidebar({
 							</button>
 						</nav>
 					) : null}
-					{projects.length ? (
-						<div className="sidebar-y-sections">
-							{y2Section(yRows, yPending)}
-							{threadsSection()}
-						</div>
-					) : null}
+					{/* With chats from coding-agent sessions the Super agent and Threads
+					    share ONE scroll area (a long list used to push the Super agent to
+					    height 0 and nothing scrolled); otherwise this wrapper adds no box. */}
+					<div
+						className={
+							localRows.length || computersLive
+								? "sidebar-scroll"
+								: "sidebar-scroll-off"
+						}
+					>
+						{projects.length ? (
+							<div className="sidebar-y-sections">
+								{searchState
+									? y2Section(searchState.y, searchState.pending)
+									: y2Section(yRows, yPending)}
+								{threadsSection()}
+							</div>
+						) : null}
+						{computersLive ? (
+							<Suspense fallback={null}>
+								<ComputersSection
+									selectedChatId={selectedChatId}
+									onOpen={(chatId) => onSelectChat?.(chatId)}
+								/>
+							</Suspense>
+						) : null}
+					</div>
 					{projects.length || projectsLoading ? null : (
 						<p className="sidebar-empty">No repositories connected.</p>
 					)}

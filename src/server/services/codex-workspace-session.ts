@@ -26,6 +26,11 @@ export type PublicCodexSession = {
 	readonly items: readonly SessionItem[];
 	/** The chat holds turns before `items`; the reader loads them by scrolling up. */
 	readonly hasOlderItems?: boolean;
+	/**
+	 * `device`: this chat's content lives on its computer and a browser or phone
+	 * reads it live from there (local-first). Set only for those readers.
+	 */
+	readonly contentHome?: "device";
 };
 
 export type CodexSessionScope = {

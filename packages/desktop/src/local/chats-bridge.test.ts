@@ -1,0 +1,190 @@
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { SessionItem } from "../../../../src/domain/session-item.ts";
+import { createChatsCall } from "./chats-bridge.ts";
+import {
+	answerChatsRequest,
+	parseChatsRequest,
+} from "./store-chats/chat-requests.ts";
+import { ChatStore } from "./store-chats/store.ts";
+
+describe("parseChatsRequest", () => {
+	it("takes only the reads it knows, with bounded fields", () => {
+		expect(parseChatsRequest({ op: "list" })).toEqual({ op: "list" });
+		expect(parseChatsRequest({ op: "page", chatId: "c", turns: 4 })).toEqual({
+			op: "page",
+			chatId: "c",
+			turns: 4,
+		});
+		expect(
+			parseChatsRequest({ op: "since", chatId: "c", rev: 3, count: 9 }),
+		).toEqual({ op: "since", chatId: "c", rev: 3, count: 9 });
+		expect(parseChatsRequest({ op: "blob", hash: "a".repeat(64) })).toEqual({
+			op: "blob",
+			hash: "a".repeat(64),
+		});
+	});
+
+	it("refuses anything else", () => {
+		for (const bad of [
+			null,
+			"list",
+			{},
+			{ op: "drop table" },
+			{ op: "page" },
+			{ op: "page", chatId: "" },
+			{ op: "page", chatId: "c", turns: 0 },
+			{ op: "page", chatId: "c", turns: 1.5 },
+			{ op: "page", chatId: "c", turns: 1000 },
+			{ op: "page", chatId: "x".repeat(300) },
+			{ op: "since", chatId: "c", rev: -1, count: 0 },
+			{ op: "since", chatId: "c", rev: "1", count: 0 },
+			{ op: "detail", chatId: "c" },
+			{ op: "blob", hash: "../../etc/passwd" },
+			{ op: "blob", hash: "A".repeat(64) },
+			{ op: "remember", chatId: "c", fields: { big: "x".repeat(70_000) } },
+		])
+			expect(parseChatsRequest(bad), JSON.stringify(bad)).toBeNull();
+	});
+});
+
+describe("with no store", () => {
+	it("says off for every read so the page reads the server", () => {
+		expect(answerChatsRequest(null, { op: "list" })).toEqual({
+			available: false,
+		});
+		expect(answerChatsRequest(null, { op: "page", chatId: "c" })).toEqual({
+			local: false,
+			reason: "off",
+		});
+		expect(
+			answerChatsRequest(null, { op: "since", chatId: "c", rev: 0, count: 0 }),
+		).toEqual({ local: false, reason: "off" });
+		expect(answerChatsRequest(null, { op: "blob", hash: "a".repeat(64) })).toBe(
+			null,
+		);
+	});
+});
+
+describe("with a store", () => {
+	let dir: string;
+	let store: ChatStore;
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-chatsreq-"));
+		store = ChatStore.open(dir, crypto.randomBytes(32));
+	});
+	afterEach(() => {
+		store.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("answers a page, a blob and a note, and falls back to off when the store throws", () => {
+		store.receiveTurn({
+			chatId: "c1",
+			turnId: "t1",
+			epoch: "e",
+			fromId: "u1",
+			items: [{ kind: "userMessage", id: "u1", text: "hello" } as SessionItem],
+			messages: [{ role: "user", content: "hello" }],
+			messagesFrom: 0,
+		});
+		const page = answerChatsRequest(store, { op: "page", chatId: "c1" });
+		expect(page).toMatchObject({ local: true, items: [{ id: "u1" }] });
+		const hash = store.putBlob(new Uint8Array([1, 2, 3]));
+		expect(answerChatsRequest(store, { op: "blob", hash })).toEqual(
+			new Uint8Array([1, 2, 3]),
+		);
+		expect(
+			answerChatsRequest(store, { op: "remember", chatId: "c1", folder: "f" }),
+		).toBe(true);
+		store.close();
+		expect(answerChatsRequest(store, { op: "page", chatId: "c1" })).toEqual({
+			local: false,
+			reason: "off",
+		});
+		store = ChatStore.open(dir, crypto.randomBytes(32));
+	});
+});
+
+/** A worker stand-in: answers chats-request messages the way runner-worker does. */
+function fakeWorker(answer: (request: unknown) => unknown | "silent") {
+	const emitter = new EventEmitter();
+	return {
+		postMessage(message: unknown) {
+			const { type, id, request } = message as {
+				type: string;
+				id: number;
+				request: unknown;
+			};
+			if (type !== "chats-request") return;
+			const result = answer(request);
+			if (result === "silent") return;
+			queueMicrotask(() =>
+				emitter.emit("message", { type: "chats-reply", id, answer: result }),
+			);
+		},
+		on: (event: "message", listener: (message: unknown) => void) =>
+			emitter.on(event, listener),
+		off: (event: "message", listener: (message: unknown) => void) =>
+			emitter.off(event, listener),
+	};
+}
+
+describe("the main process's call to the worker", () => {
+	it("forwards a checked request and returns the worker's answer", async () => {
+		const seen: unknown[] = [];
+		const worker = fakeWorker((request) => {
+			seen.push(request);
+			return { local: true, ok: 1 };
+		});
+		const call = createChatsCall(() => worker);
+		expect(await call({ op: "page", chatId: "c1", turns: 2 })).toEqual({
+			local: true,
+			ok: 1,
+		});
+		expect(seen).toEqual([{ op: "page", chatId: "c1", turns: 2 }]);
+	});
+
+	it("answers a bad request or a missing worker as a miss, without asking the worker", async () => {
+		const seen: unknown[] = [];
+		const worker = fakeWorker((request) => seen.push(request));
+		expect(await createChatsCall(() => worker)({ op: "nope" })).toEqual({
+			local: false,
+			reason: "off",
+		});
+		expect(seen).toEqual([]);
+		const none = createChatsCall(() => null);
+		expect(await none({ op: "list" })).toEqual({ available: false });
+		expect(await none({ op: "page", chatId: "c" })).toEqual({
+			local: false,
+			reason: "off",
+		});
+		expect(await none({ op: "blob", hash: "a".repeat(64) })).toBeNull();
+	});
+
+	it("gives up on a worker that does not answer", async () => {
+		const worker = fakeWorker(() => "silent");
+		const call = createChatsCall(() => worker, { timeoutMs: 20 });
+		expect(await call({ op: "page", chatId: "c" })).toEqual({
+			local: false,
+			reason: "off",
+		});
+	});
+
+	it("matches each answer to its own request", async () => {
+		const worker = fakeWorker((request) => ({
+			echo: (request as { chatId?: string }).chatId,
+		}));
+		const call = createChatsCall(() => worker);
+		const [a, b] = await Promise.all([
+			call({ op: "page", chatId: "a" }),
+			call({ op: "page", chatId: "b" }),
+		]);
+		expect(a).toEqual({ echo: "a" });
+		expect(b).toEqual({ echo: "b" });
+	});
+});

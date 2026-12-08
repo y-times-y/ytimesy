@@ -5,6 +5,7 @@ import {
 	SETUP_RUNNING_PLACEHOLDER,
 	setupComposerPlaceholder,
 	setupIndicator,
+	setupWorkspaceOf,
 } from "./project-setup-start";
 
 const building = { status: "cloning", build: null };
@@ -167,5 +168,18 @@ describe("setupIndicator", () => {
 				openChatId: "task",
 			}),
 		).toBeNull();
+	});
+});
+
+describe("a folder project has no environment to set up", () => {
+	const queued = { projectId: "p1", status: "queued", build: null };
+	it("shows no setup for a project that runs on a computer", () => {
+		expect(
+			setupWorkspaceOf({ id: "p1", localFolderId: "f1" }, queued),
+		).toBeNull();
+	});
+	it("keeps a repository project's own environment, and only its own", () => {
+		expect(setupWorkspaceOf({ id: "p1" }, queued)).toBe(queued);
+		expect(setupWorkspaceOf({ id: "p2" }, queued)).toBeNull();
 	});
 });

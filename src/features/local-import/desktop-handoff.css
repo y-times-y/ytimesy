@@ -1,0 +1,239 @@
+/* The desktop app's session picker and plan, inside "Continue your agent session". */
+
+/* Each control shows where it works: the browser's Copy prompt, or the desktop's picker.
+   <html data-desktop> is set before the first paint (markDesktopDocument). */
+.continue-card .continue-card-desktop-only {
+	display: none;
+}
+html[data-desktop] .continue-card .continue-card-desktop-only {
+	display: inline-flex;
+}
+html[data-desktop] .continue-card .continue-card-web-only {
+	display: none;
+}
+
+.desktop-handoff {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+	padding-top: 4px;
+	border-top: 1px solid #222;
+}
+.desktop-handoff-note {
+	margin: 0;
+	color: #8a8a8a;
+	font-size: 12px;
+	line-height: 1.5;
+}
+.desktop-handoff-bar,
+.desktop-handoff-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.desktop-handoff-actions {
+	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+.desktop-handoff-search {
+	flex: 1;
+	min-width: 0;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid #2f2f2f;
+	border-radius: 8px;
+	background: #0e0e0e;
+	color: #e5e5e5;
+	font-size: 12px;
+}
+.desktop-handoff-search:focus-visible {
+	outline: 1px solid #525252;
+	outline-offset: 0;
+}
+.desktop-handoff-primary,
+.desktop-handoff-secondary,
+.desktop-handoff-icon {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 8px;
+	font-size: 12px;
+	cursor: pointer;
+	text-decoration: none;
+}
+.desktop-handoff-primary:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.desktop-handoff-secondary,
+.desktop-handoff-icon {
+	border: 1px solid #2f2f2f;
+	background: #1a1a1a;
+	color: #e5e5e5;
+}
+.desktop-handoff-icon {
+	width: 28px;
+	padding: 0;
+}
+.desktop-handoff-secondary:hover,
+.desktop-handoff-icon:hover {
+	background: #222;
+}
+.desktop-handoff-list {
+	display: flex;
+	flex-direction: column;
+	max-height: 300px;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+	scrollbar-width: thin;
+	scrollbar-color: #333 transparent;
+}
+.desktop-handoff-session {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-width: 0;
+	padding: 7px 8px;
+	border: 0;
+	border-radius: 8px;
+	background: none;
+	color: #8a8a8a;
+	text-align: left;
+	cursor: pointer;
+}
+.desktop-handoff-session:hover,
+.desktop-handoff-session:focus-visible {
+	background: #1a1a1a;
+	color: #ededed;
+	outline: none;
+}
+.desktop-handoff-session-text {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+.desktop-handoff-session-title {
+	overflow: hidden;
+	color: #e5e5e5;
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.desktop-handoff-session-meta,
+.desktop-handoff-session-when {
+	overflow: hidden;
+	color: #737373;
+	font-size: 11px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.desktop-handoff-session-when {
+	flex-shrink: 0;
+}
+.desktop-handoff-plan {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.desktop-handoff-plan-title {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin: 0;
+	color: #e5e5e5;
+	font-size: 13px;
+}
+.desktop-handoff-plan-title svg {
+	flex-shrink: 0;
+	align-self: center;
+	color: #8a8a8a;
+}
+.desktop-handoff-facts {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding-left: 18px;
+	color: #a3a3a3;
+	font-size: 12px;
+	line-height: 1.5;
+}
+.desktop-handoff-facts a {
+	color: #e5e5e5;
+	text-underline-offset: 3px;
+}
+.desktop-handoff-inline {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.desktop-handoff-choice {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 8px 10px;
+	border: 1px solid #222;
+	border-radius: 8px;
+	color: #a3a3a3;
+	font-size: 12px;
+}
+.desktop-handoff-choice legend {
+	padding: 0 4px;
+}
+.desktop-handoff-choice label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+}
+.desktop-handoff-choice code {
+	color: #e5e5e5;
+	font-size: 11px;
+}
+.desktop-handoff-choice summary {
+	cursor: pointer;
+	color: #737373;
+}
+.desktop-handoff-files {
+	max-height: 140px;
+	margin: 4px 0 0;
+	padding-left: 18px;
+	overflow-y: auto;
+	color: #737373;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 11px;
+}
+.desktop-handoff-blocker {
+	margin: 0;
+	color: #fbbf24;
+	font-size: 12px;
+	line-height: 1.5;
+}
+.desktop-handoff-error p {
+	margin: 0 0 4px;
+	color: #fca5a5;
+	font-size: 12px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.desktop-handoff-error .desktop-handoff-note {
+	color: #8a8a8a;
+}
+.desktop-handoff-done {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}

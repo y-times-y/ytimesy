@@ -6,6 +6,7 @@ import {
 	desktopInspectorPrompt,
 	desktopInspectorShouldStart,
 	desktopSidebarShouldOpen,
+	desktopStreakFollowed,
 	desktopUseStreakId,
 } from "./workspace-desktop";
 
@@ -125,6 +126,17 @@ describe("desktop sidebar auto-open", () => {
 				dismissedStreakId: null,
 			}),
 		).toBe(true);
+	});
+	it("never follows a desktop streak for a chat on this computer: its browser is the Browser tab, not a cloud desktop", () => {
+		expect(
+			desktopStreakFollowed({ streakId: "t2", onComputer: true }),
+		).toBeNull();
+		expect(desktopStreakFollowed({ streakId: "t2", onComputer: false })).toBe(
+			"t2",
+		);
+		expect(
+			desktopStreakFollowed({ streakId: null, onComputer: false }),
+		).toBeNull();
 	});
 	it("opens again only after the desktop goes idle and a later streak starts", () => {
 		const idle = [

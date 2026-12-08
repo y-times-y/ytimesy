@@ -311,7 +311,11 @@ export function PrivacyStep({
 					type="button"
 					className="first-run-primary"
 					disabled={save.isPending}
-					onClick={() => save.mutate(enabled, { onSuccess: onDone })}
+					onClick={() =>
+						save.mutate(enabled, {
+							onSuccess: () => onDone(),
+						})
+					}
 				>
 					{save.isPending ? "Saving…" : "Continue"}
 				</button>

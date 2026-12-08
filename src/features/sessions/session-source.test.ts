@@ -1,0 +1,296 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { localRouteId } from "#/domain/local-route";
+
+const CHAT = "11111111-1111-4111-8111-111111111111";
+const MESSAGE = "33333333-3333-4333-8333-333333333333";
+
+const bridge = vi.hoisted(() => ({
+	current: undefined as undefined | Record<string, unknown>,
+}));
+vi.mock("#/domain/desktop-bridge", () => ({
+	desktopBridge: () => (bridge.current ? { chats: bridge.current } : undefined),
+}));
+vi.mock("./codex-session.fn", () => ({
+	getCodexSession: vi.fn(),
+	getCodexSessionDelta: vi.fn(),
+	getOlderSessionItems: vi.fn(),
+	getQueuedMessages: vi.fn(async () => []),
+	getSessionItemDetail: vi.fn(),
+}));
+
+const page = {
+	local: true,
+	chatId: CHAT,
+	items: [{ kind: "userMessage", id: MESSAGE, text: "hi" }],
+	hasOlderItems: false,
+	pageFound: true,
+	turnStatus: "running",
+	token: { rev: 2, count: 1 },
+	fields: {
+		canSend: true,
+		connection: { status: "connected" },
+		models: [],
+		listedModelId: "m",
+		workspaceId: "w",
+	},
+	branch: null,
+};
+
+function wiredBridge(
+	send: (input: unknown) => Promise<unknown>,
+	held: Record<string, unknown> = {},
+) {
+	const calls: string[] = [];
+	bridge.current = {
+		list: vi.fn(async () => ({
+			available: true,
+			chats: [
+				{
+					id: CHAT,
+					title: "t",
+					state: "idle",
+					updatedAt: 1,
+					itemsRev: 2,
+					complete: true,
+					...held,
+				},
+			],
+		})),
+		page: vi.fn(async () => page),
+		since: vi.fn(),
+		detail: vi.fn(),
+		blob: vi.fn(),
+		rememberView: vi.fn(async () => true),
+		send: vi.fn(async (input: unknown) => {
+			calls.push("send");
+			return send(input);
+		}),
+	};
+	return calls;
+}
+
+afterEach(() => {
+	bridge.current = undefined;
+	vi.resetModules();
+	vi.restoreAllMocks();
+});
+
+const SEND = {
+	chatId: CHAT,
+	projectId: "p",
+	harnessId: "h",
+	text: "hi",
+	modelId: localRouteId("anthropic", "claude-x"),
+	messageId: MESSAGE,
+	serverOnly: undefined as string | undefined,
+};
+
+describe("a send from the desktop on this computer", () => {
+	it("starts here, and never marks the chat as a server send first (the mark pins reads to the server and declined this very send)", async () => {
+		const calls = wiredBridge(async () => ({ started: true }));
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const view = await source.sendOnThisComputerOrServer({
+			...SEND,
+			viaServer,
+		});
+		expect(calls).toEqual(["send"]);
+		expect(viaServer).not.toHaveBeenCalled();
+		expect(view).toMatchObject({ agentSessionId: CHAT, turnStatus: "running" });
+		// A later read of the chat is still served by the local copy.
+		const list = bridge.current?.list as ReturnType<typeof vi.fn>;
+		const reading = await source.readSession({
+			data: { sessionId: CHAT } as never,
+		});
+		expect(reading).toMatchObject({ agentSessionId: CHAT });
+		expect(list).toHaveBeenCalled();
+	});
+
+	it("goes the server's way when the app declines, and then the chat reads from the server until the local copy holds the message", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const calls = wiredBridge(async () => ({
+			started: false,
+			reason: "route-changed",
+		}));
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const view = await source.sendOnThisComputerOrServer({
+			...SEND,
+			viaServer,
+		});
+		expect(calls).toEqual(["send"]);
+		expect(view).toEqual({ via: "server" });
+		// The reason is logged, with no content.
+		const line = info.mock.calls.map((call) => call.join(" ")).join("\n");
+		expect(line).toContain("local-send");
+		expect(line).toContain("app-declined:route-changed");
+		expect(line).not.toContain(SEND.text);
+		expect(line).not.toContain(CHAT);
+	});
+
+	it("hands the app the files of a send, and the server never sees them", async () => {
+		const seen: unknown[] = [];
+		wiredBridge(async (input) => {
+			seen.push(input);
+			return { started: true };
+		});
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const attachments = [
+			{ name: "a.txt", mediaType: "text/plain", base64: "aGk=" },
+		];
+		await source.sendOnThisComputerOrServer({
+			...SEND,
+			attachments,
+			viaServer,
+		});
+		expect(seen).toEqual([expect.objectContaining({ attachments })]);
+		expect(viaServer).not.toHaveBeenCalled();
+	});
+
+	it("shows a message the computer queued behind a running turn, and never sends it the server's way", async () => {
+		const calls = wiredBridge(async () => ({
+			started: false,
+			queued: true,
+			position: 1,
+		}));
+		const waiting = {
+			kind: "userMessage",
+			id: "44444444-4444-4444-8444-444444444444",
+			text: "later",
+			queued: true,
+		};
+		(bridge.current as { queued: unknown }).queued = vi.fn(async () => [
+			waiting,
+		]);
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const view = (await source.sendOnThisComputerOrServer({
+			...SEND,
+			viaServer,
+		})) as unknown as { items: { id: string; queued?: boolean }[] };
+		expect(calls).toEqual(["send"]);
+		expect(viaServer).not.toHaveBeenCalled();
+		expect(view.items.find((item) => item.id === waiting.id)).toMatchObject({
+			queued: true,
+		});
+	});
+
+	it.each([["environment-setup", "environment-setup"]])(
+		"never asks the app for a send that only the server can do (%s)",
+		async (_name, serverOnly) => {
+			const info = vi
+				.spyOn(console, "info")
+				.mockImplementation(() => undefined);
+			const calls = wiredBridge(async () => ({ started: true }));
+			const source = await import("./session-source");
+			const viaServer = vi.fn(async () => ({ via: "server" }));
+			await source.sendOnThisComputerOrServer({
+				...SEND,
+				serverOnly,
+				viaServer,
+			});
+			expect(calls).toEqual([]);
+			expect(viaServer).toHaveBeenCalledTimes(1);
+			expect(info.mock.calls.join(" ")).toContain(
+				`page-server-only:${serverOnly}`,
+			);
+		},
+	);
+
+	it("says why a chat that the page does not read from the store is sent the server's way", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const calls = wiredBridge(async () => ({ started: true }));
+		(bridge.current?.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+			available: true,
+			chats: [],
+		});
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		await source.sendOnThisComputerOrServer({ ...SEND, viaServer });
+		expect(calls).toEqual([]);
+		expect(viaServer).toHaveBeenCalledTimes(1);
+		expect(info.mock.calls.join(" ")).toContain("not-held-whole");
+	});
+
+	it("is the server's send without the bridge, silently", async () => {
+		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		expect(
+			await source.sendOnThisComputerOrServer({ ...SEND, viaServer }),
+		).toEqual({ via: "server" });
+		expect(info).not.toHaveBeenCalled();
+	});
+});
+
+describe("the first message of a chat only this computer holds", () => {
+	it("opens the chat on this computer with its folder project and is never sent the server's way, even when the app declines", async () => {
+		const sent: unknown[] = [];
+		wiredBridge(
+			async (input) => {
+				sent.push(input);
+				return { started: false, reason: "off" };
+			},
+			// In the store under a folder, with no project: the server has no record.
+			{ folder: "/f" },
+		);
+		const { sendOnThisComputerOrServer } = await import("./session-source");
+		const viaServer = vi.fn(async () => "server");
+		await expect(
+			sendOnThisComputerOrServer({
+				...SEND,
+				newChat: { projectId: "p-folder", folder: "/f" },
+				viaServer,
+			}),
+		).rejects.toThrow(/could not be continued on this computer/);
+		expect(viaServer).not.toHaveBeenCalled();
+		expect(sent[0]).toMatchObject({
+			chatId: CHAT,
+			newChat: { projectId: "p-folder", folder: "/f" },
+		});
+	});
+});
+
+describe("a chat the server also lists", () => {
+	it("still goes the server's way when the app declines the send", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		wiredBridge(async () => ({ started: false, reason: "route-changed" }), {
+			folder: "/f",
+			projectId: "p1",
+		});
+		const { sendOnThisComputerOrServer } = await import("./session-source");
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		expect(await sendOnThisComputerOrServer({ ...SEND, viaServer })).toEqual({
+			via: "server",
+		});
+	});
+});
+
+describe("a browser that is given a chat on a computer already open", () => {
+	// The server renders the open chat and nothing reads it again: its view is
+	// the content-free one, so the page has to ask for the computer's copy itself.
+	it("must read it live once, and only a browser (the desktop reads its own store)", async () => {
+		const source = await import("./session-source");
+		const onComputer = { agentSessionId: CHAT, contentHome: "device" } as never;
+		expect(source.needsLiveRead(onComputer)).toBe(true);
+		expect(source.needsLiveRead({ agentSessionId: CHAT } as never)).toBe(false);
+		expect(source.needsLiveRead({ contentHome: "device" } as never)).toBe(
+			false,
+		);
+		bridge.current = {};
+		expect(source.needsLiveRead(onComputer)).toBe(false);
+	});
+
+	it("the desktop never reads a chat live, not even in the moment before the app says its store is open (a reload loaded the thread blank because the page asked the server then)", async () => {
+		const source = await import("./session-source");
+		bridge.current = { state: () => new Promise(() => undefined) };
+		expect(
+			source.needsLiveRead({
+				agentSessionId: CHAT,
+				contentHome: "device",
+			} as never),
+		).toBe(false);
+	});
+});

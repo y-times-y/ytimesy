@@ -11,6 +11,7 @@ flowchart LR
   subgraph Client
     UI["Web app<br/>TanStack Start + React"]
     CLI["ytimesy CLI<br/>moves local sessions"]
+    Desk["Desktop app (Electron)<br/>the web app + local sessions"]
   end
 
   subgraph Edge["Cloudflare"]
@@ -30,6 +31,7 @@ flowchart LR
 
   UI --> Web
   CLI --> Web
+  Desk --> Web
   Web --> PG
   Web --> Exec
   Cron --> Exec
@@ -104,6 +106,7 @@ A few rules the system holds to:
 | `src/server/auth` | Identity, tenant membership, repository permissions. |
 | `src/local-sessions` | Readers for local agent sessions, used by the CLI hand-off. |
 | `packages/ytimesy-cli` | The published `ytimesy` CLI. |
+| `packages/desktop` | The desktop app: the web app in an Electron window, and `window.ytimesyDesktop` (`src/domain/desktop-bridge.ts`) to list this computer's agent sessions and continue one in the cloud with the CLI's own import. |
 | `supabase/migrations` | Database schema. |
 
 Dependency direction: UI → authenticated server entry → service → capability → adapter.

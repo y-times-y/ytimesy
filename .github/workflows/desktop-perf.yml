@@ -1,0 +1,67 @@
+# The desktop app's speed budgets (scripts/ademark/README.md, "Budgets").
+#
+# Not a required check and never on pull requests: shared runners are too
+# variable for a 15 % budget. It runs by hand (workflow_dispatch) and on a
+# release tag, and uploads the numbers either way.
+#
+# The committed budgets (scripts/ademark/perf-budgets.json) are for an Apple
+# M2 Pro. A hosted runner is a different machine, so this job reports the
+# table and does not fail the run (--report-only) until a budget file measured
+# on that runner is committed (`--budgets` takes its path). Windows and Linux
+# are not measured here: the harness is macOS-only today.
+name: Desktop perf
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+    inputs:
+      enforce:
+        description: "fail the run when a budget is exceeded (only meaningful on the machine the budgets were measured on)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The stack's throwaway database: the rehearsal container needs Docker,
+      # which macOS runners do not have, so a local Postgres on its port with
+      # the rehearsal user (scripts/rehearsal/db.ts, REHEARSAL_DB_EXTERNAL).
+      - name: Postgres
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - run: YTIMESY_TARGET=cloudflare pnpm build
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - run: pnpm build
+        working-directory: packages/desktop
+      - name: Budgets
+        run: pnpm check:desktop-perf --out perf-out ${{ inputs.enforce && '' || '--report-only' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-perf
+          path: perf-out/results.json

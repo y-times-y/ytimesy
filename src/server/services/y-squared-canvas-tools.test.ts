@@ -45,6 +45,8 @@ function fixture(
 			metadata: metadata as never,
 			crew: () => null,
 			list: vi.fn() as never,
+			// None of these threads runs on a computer.
+			localChats: (async () => new Set<string>()) as never,
 		},
 	});
 	return { tools, canvas, metadata };

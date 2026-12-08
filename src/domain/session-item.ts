@@ -370,6 +370,12 @@ export function composerSubmitTarget(input: {
 	readonly newChatDraft: boolean;
 	readonly openChatId?: string;
 	readonly turnStatus: SessionTurnStatus;
+	/**
+	 * A new chat's own id is still being made (the page asked for it a moment
+	 * ago): a message sent now would make a chat of its own, then the id that
+	 * lands takes the screen from it and the next message makes a second one.
+	 */
+	readonly chatBeingCreated?: boolean;
 }): {
 	readonly startsNewChat: boolean;
 	readonly sessionId?: string;
@@ -379,6 +385,9 @@ export function composerSubmitTarget(input: {
 		return { startsNewChat: false, sessionId: input.openChatId };
 	}
 	if (isTurnRunning(input.turnStatus)) {
+		return { startsNewChat: false, waitForChat: true };
+	}
+	if (input.chatBeingCreated && !input.openChatId && !input.newChatDraft) {
 		return { startsNewChat: false, waitForChat: true };
 	}
 	if (input.newChatDraft) return { startsNewChat: true };
@@ -403,6 +412,35 @@ export function liveActivityStatus(
 		return "inProgress";
 	}
 	return null;
+}
+
+/** The item that shows what a computer's turn committed (its diff); null when nothing changed. */
+export function committedChangesItem(
+	turnId: string,
+	changes: readonly FileChangeEntry[] | undefined,
+	/** Secret values the diffs must not carry (a file the agent wrote one into). */
+	redact: readonly string[] = [],
+): FileChangeItem | null {
+	if (!changes || changes.length === 0) return null;
+	const secrets = redact.filter((value) => value.length > 0);
+	return {
+		kind: "fileChange",
+		id: SessionItemId(`${turnId}:changes`),
+		status: "completed",
+		changes:
+			secrets.length === 0
+				? changes
+				: changes.map((change) => ({
+						...change,
+						preview:
+							change.preview === null
+								? null
+								: secrets.reduce(
+										(text, value) => text.split(value).join("[REDACTED]"),
+										change.preview,
+									),
+					})),
+	};
 }
 
 export function fileChangesFromSessionItems(

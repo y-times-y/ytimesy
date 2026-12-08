@@ -1,5 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { Button } from "#/components/ui/button";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { useNewBuildAvailable } from "./new-build-reload";
 
 /**
@@ -10,7 +11,9 @@ import { useNewBuildAvailable } from "./new-build-reload";
  */
 export function NewVersionNotice() {
 	const available = useNewBuildAvailable();
-	if (!available) return null;
+	// The desktop app updates itself (electron-updater); this is a browser tab's notice.
+	const desktop = useInDesktopApp();
+	if (!available || desktop) return null;
 	return <NewVersionCard onUpdate={() => window.location.reload()} />;
 }
 

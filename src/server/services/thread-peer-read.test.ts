@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	LOCAL_PEER_READ,
+	LOCAL_PEER_SEND,
 	NO_PEER_THREAD,
 	readPeerThread,
 	sendPeerMessage,
@@ -17,10 +19,17 @@ const chat = (over: Record<string, unknown> = {}) => ({
 
 const T1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const T2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+/** Which chats are local for privacy in a test. */
+const none = async () => new Set<string>();
 const byNumber = async (_u: string, _p: string, n: number) =>
 	n === 52 ? T2 : null;
 
-function run(over: Record<string, unknown> | null, y2 = false, id = T2) {
+function run(
+	over: Record<string, unknown> | null,
+	y2 = false,
+	id = T2,
+	local: () => Promise<Set<string>> = none,
+) {
 	const outcome = vi.fn(async () => ({
 		items: [{ kind: "agentMessage", text: "Done, PR #4" }],
 		canvases: [],
@@ -33,6 +42,7 @@ function run(over: Record<string, unknown> | null, y2 = false, id = T2) {
 				metadata: (async () => (over === null ? null : chat(over))) as never,
 				outcome: outcome as never,
 				isY2: async () => y2,
+				local: local as never,
 				byNumber,
 			},
 		),
@@ -76,7 +86,11 @@ describe("sendPeerMessage", () => {
 		turnId: "turn-1",
 		machines: {} as never,
 	};
-	function go(target: Record<string, unknown> | null, over = {}) {
+	function go(
+		target: Record<string, unknown> | null,
+		over = {},
+		local: () => Promise<Set<string>> = none,
+	) {
 		const send = vi.fn(async () => ({ turnStatus: "running" }));
 		const result = sendPeerMessage(
 			{ ...base, ...over },
@@ -88,6 +102,7 @@ describe("sendPeerMessage", () => {
 							? null
 							: chat(target)) as never,
 				isY2: async () => false,
+				local: local as never,
 				send: send as never,
 			},
 		);
@@ -99,6 +114,20 @@ describe("sendPeerMessage", () => {
 		const body = (send.mock.calls[0] as unknown[])[2] as { text: string };
 		expect(body.text).toContain(`[Message from thread "Main work" (id ${T1})`);
 		expect(body.text).toContain("Please rebase");
+	});
+	it("a local thread's message does not reach a cloud thread; a local one can message a local one", async () => {
+		const blocked = go({}, {}, async () => new Set([T1]));
+		expect(await blocked.result).toBe(LOCAL_PEER_SEND);
+		expect(blocked.send).not.toHaveBeenCalled();
+		const failed = go({}, {}, async () => {
+			throw new Error("db down");
+		});
+		expect(await failed.result).toBe(LOCAL_PEER_SEND);
+		const both = go({}, {}, async () => new Set([T1, T2]));
+		expect(await both.result).toContain("its turn started");
+		// A cloud thread may write to a local one: nothing local leaves.
+		const toLocal = go({}, {}, async () => new Set([T2]));
+		expect(await toLocal.result).toContain("its turn started");
 	});
 	it("steers a running thread with a released row", async () => {
 		const { send, result } = go(
@@ -118,5 +147,24 @@ describe("sendPeerMessage", () => {
 		const { send, result } = go(target);
 		expect(await result).toBe(NO_PEER_THREAD);
 		expect(send).not.toHaveBeenCalled();
+	});
+});
+
+describe("local threads and peer reads", () => {
+	it("a cloud thread cannot read a local thread's replies; a local one can", async () => {
+		const hidden = run({}, false, T2, async () => new Set([T2]));
+		const text = await hidden.text;
+		expect(text).toContain(LOCAL_PEER_READ);
+		expect(text).not.toContain("Done, PR #4");
+		expect(hidden.outcome).not.toHaveBeenCalled();
+		const both = run({}, false, T2, async () => new Set([T1, T2]));
+		expect(await both.text).toContain("Done, PR #4");
+	});
+
+	it("a failed lookup hides a thread's replies", async () => {
+		const failed = run({}, false, T2, async () => {
+			throw new Error("lookup failed");
+		});
+		expect(await failed.text).toContain(LOCAL_PEER_READ);
 	});
 });

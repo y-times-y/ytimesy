@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
+import { migrationPlan } from "../db-migrate-plan";
 
 export const DB_CONTAINER = "ytimesy-rehearsal-db";
 const PORT = 55432;
@@ -30,7 +31,11 @@ const SUPABASE_ROLES = ["anon", "authenticated", "service_role"];
 export async function freshDatabase(root: string, name = "rehearsal") {
 	if (!/^[a-z_][a-z0-9_]*$/.test(name))
 		throw new Error("Invalid rehearsal database name.");
+	// REHEARSAL_DB_EXTERNAL=1: a Postgres already answers on the port with the
+	// rehearsal user (a CI runner without Docker): no container is managed.
+	const external = process.env.REHEARSAL_DB_EXTERNAL === "1";
 	const running = (() => {
+		if (external) return "true";
 		try {
 			return docker(["inspect", "-f", "{{.State.Running}}", DB_CONTAINER]);
 		} catch {
@@ -93,6 +98,21 @@ async function applyMigrations(url: string, directory: string) {
 			.filter((entry) => /^\d{14}_.+\.sql$/.test(entry))
 			.sort()) {
 			const sql = readFileSync(join(directory, file), "utf8");
+			// `-- migrate:no-transaction` (CREATE INDEX CONCURRENTLY): statement by statement.
+			const plan = migrationPlan(sql);
+			if (!plan.transactional) {
+				try {
+					for (const statement of plan.statements)
+						await client.query(statement);
+					await client.query(
+						"insert into supabase_migrations.schema_migrations (version, statements, name) values ($1, $2, $3)",
+						[file.slice(0, 14), [sql], file.slice(15, -4)],
+					);
+				} catch (error) {
+					throw new Error(`${file} failed: ${(error as Error).message}`);
+				}
+				continue;
+			}
 			await client.query("begin");
 			try {
 				await client.query(sql);

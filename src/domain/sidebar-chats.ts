@@ -1,6 +1,7 @@
 import type { AgentProviderId } from "./agent-provider";
 import { startsTurn } from "./child-task-activity";
 import { isSetupChatTitle } from "./environment-setup";
+import { parseLocalRouteId } from "./local-route";
 import { pushApprovalOutcome } from "./push-approval";
 import {
 	isTurnRunning,
@@ -18,6 +19,8 @@ export type SidebarChat = {
 	readonly listedModelId?: string | null;
 	readonly harnessId?: AgentProviderId | null;
 	readonly updatedAt?: string | null;
+	/** When the chat was created (the Created thread sort); absent where unknown. */
+	readonly createdAt?: string | null;
 	readonly workspaceId?: string | null;
 	readonly workingBranch?: string | null;
 	/** The branch the composer shows (the open chat's selectedBranch), for first paint. */
@@ -38,10 +41,23 @@ export type SidebarChat = {
 	 * Working from the first paint, never as Recently finished.
 	 */
 	readonly starting?: boolean;
-	/** The project's Y² chat (src/domain/y-squared.ts): always listed first. */
+	/** One of the project's Y² chats (src/domain/y-squared.ts): always listed first. */
 	readonly role?: "y2";
+	/** The stored role of a Y² chat, before the list marks the listed ones (`role`). */
+	readonly chatRole?: "y2";
+	/** The computer the chat runs on (a computer chat or a computer's Y²), and its name. */
+	readonly deviceId?: string | null;
+	readonly computerName?: string | null;
+	/** Where the server says the chat runs; absent on a row this computer made. */
+	readonly executionPlace?: "cloud" | "device" | null;
 	/** The thread's number in its project: with the project's name, its readable name (src/domain/thread-label.ts). */
 	readonly threadNumber?: number | null;
+	/** The chat lives only on this computer's store: the server holds no record of it (src/domain/local-thread-list.ts). */
+	readonly localOnly?: true;
+	/** Where a chat began when a coding agent's session was brought in as it ("Claude Code"): a tooltip tag. */
+	readonly sourceLabel?: string;
+	/** A chat whose history is still being read from its original, or could not be read. */
+	readonly history?: "pending" | "missing";
 };
 
 /**
@@ -500,13 +516,27 @@ const newestFirst = <P>(rows: RecentRow<P>[]) =>
 export function recentY2Chats<P extends { readonly id: string }>(
 	groups: readonly ProjectChats<P>[],
 ): RecentRow<P>[] {
-	return newestFirst(
-		groups.flatMap(({ project, chats }) =>
-			chats
-				.filter((chat) => chat.role === "y2")
-				.map((chat) => ({ chat, project })),
-		),
+	const rows = groups.flatMap(({ project, chats }) =>
+		chats
+			.filter((chat) => chat.role === "y2")
+			.map((chat) => ({ chat, project })),
 	);
+	// Projects newest first; a project's own Super agents (its cloud one and
+	// its computers') keep the order the list gave them.
+	const projectAt = (projectId: string) =>
+		Math.max(
+			...rows
+				.filter((row) => row.project.id === projectId)
+				.map((row) => activityMs(row.chat)),
+		);
+	return rows
+		.map((row, index) => ({ row, index }))
+		.sort(
+			(a, b) =>
+				projectAt(b.row.project.id) - projectAt(a.row.project.id) ||
+				(a.row.project.id === b.row.project.id ? a.index - b.index : 0),
+		)
+		.map(({ row }) => row);
 }
 
 /**
@@ -680,4 +710,19 @@ export function projectColor(projectId: string): string {
 	let hash = 0;
 	for (const char of projectId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
 	return PROJECT_COLORS[hash % PROJECT_COLORS.length] as string;
+}
+
+/**
+ * Whether a listed chat runs on a computer. The server's word wins (a chat
+ * moved to the cloud keeps the computer model it last used until its next
+ * message); without it the chat's computer or its computer model says so.
+ */
+export function chatRunsOnComputer(
+	chat: Pick<SidebarChat, "executionPlace" | "deviceId" | "listedModelId">,
+): boolean {
+	if (chat.executionPlace) return chat.executionPlace === "device";
+	return Boolean(
+		chat.deviceId ||
+			(chat.listedModelId && parseLocalRouteId(chat.listedModelId)),
+	);
 }

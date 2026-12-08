@@ -46,7 +46,15 @@ const chats: Record<string, Record<string, unknown>> = {
 	},
 };
 
-function world(options: { yEnabled?: boolean; ySquaredId?: string } = {}) {
+type Places = Record<
+	string,
+	| { place: "cloud" }
+	| { place: "device"; deviceId: string | null; folder: string | null }
+>;
+
+function world(
+	options: { yEnabled?: boolean; ySquaredId?: string; places?: Places } = {},
+) {
 	const calls: { dep: string; args: unknown[] }[] = [];
 	const record =
 		(dep: string, answer: unknown = null) =>
@@ -92,9 +100,12 @@ function world(options: { yEnabled?: boolean; ySquaredId?: string } = {}) {
 				run,
 				machines: () => ({ marker: "edge" }) as never,
 				owner: (async (_u: string, id: string) => chats[id] ?? null) as never,
+				placement: (async (_u: string, id: string) =>
+					options.places?.[id] ?? { place: "cloud" }) as never,
 				yMode: (async () => ({
 					enabled: options.yEnabled ?? true,
 					ySquaredId: options.ySquaredId ?? Y2,
+					computers: [],
 				})) as never,
 			}),
 	};

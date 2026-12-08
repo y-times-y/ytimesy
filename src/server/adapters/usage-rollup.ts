@@ -41,6 +41,9 @@ export async function recordTurnUsage(
 			 from counted join api_turn t on t.id=$1 join agent_session s on s.id=t.session_id
 			 -- The canary's own turns are not the owner's usage (canary-chat.ts).
 			 where ${NOT_CANARY_CHAT}
+			   -- A turn on the owner's computer used none of our resources and is not
+			   -- usage we meter or show (docs/design/local-first-chats.md).
+			   and t.executor <> 'device'
 			 on conflict (user_id,day,provider,model_id,source,coalesce(project_id,${ZERO_PROJECT}))
 			 do update set turns=usage_daily.turns+1,
 			   unknown_turns=usage_daily.unknown_turns+excluded.unknown_turns,

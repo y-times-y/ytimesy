@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { turnPublicationRole } from "#/domain/agent-task";
+import { whyUnusableChatBranch } from "#/domain/chat-branch";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import {
 	type Project,
@@ -10,6 +11,7 @@ import {
 import { handoffFactsFromItems } from "#/domain/pull-request-handoff";
 import { branchFromGitHead } from "#/domain/session-branch";
 import {
+	type FileChangeEntry,
 	lastAgentMessageText,
 	lastUserMessageText,
 	type SessionItem,
@@ -52,6 +54,8 @@ export type TurnCommitOutcome = {
 export type CommittedTurn = {
 	/** Shown in the chat now: the changes were not committed, or why the author is ytimesy's. */
 	readonly notice?: string;
+	/** A computer's turn: what its commit changed (shown as the turn's diff). */
+	readonly changes?: readonly FileChangeEntry[];
 	readonly publish?: (
 		/** Told the pull request as soon as GitHub returns it, before the handoff's last steps. */
 		onPullRequest?: (
@@ -146,13 +150,17 @@ async function commitChatTurn(
 		session.providerRef,
 		project,
 	);
-	// The agent may move the chat onto another branch; the chat follows it.
-	const current = await followAgentBranch(
+	// The agent may move the chat onto another branch; the chat follows it,
+	// unless that branch is one the chat must never publish from.
+	const followed = await followAgentBranch(
 		session,
 		host,
 		repositories.find(({ repo }) => repo.fullName === project.fullName)
 			?.directory,
+		[project.branch, session.baseBranch ?? ""],
 	);
+	if ("refused" in followed) return { notice: followed.refused };
+	const current = followed;
 	const humanCredit = await humanCoAuthor;
 	for (const { repo, directory } of repositories) {
 		signal?.throwIfAborted();
@@ -234,7 +242,11 @@ async function followAgentBranch(
 	session: AgentSessionRecord & { providerRef: string },
 	host: TurnGitRuntime,
 	directory: string | undefined,
-): Promise<AgentSessionRecord & { providerRef: string }> {
+	/** The project's own branches (its connected branch and the chat's base). */
+	protectedBranches: readonly string[],
+): Promise<
+	(AgentSessionRecord & { providerRef: string }) | { refused: string }
+> {
 	if (!directory || !session.workingBranch || !host.readTextFile)
 		return session;
 	const head = await host
@@ -242,6 +254,17 @@ async function followAgentBranch(
 		.catch(() => null);
 	const branch = branchFromGitHead(head);
 	if (!branch || branch === session.workingBranch) return session;
+	// The default branch, a protected one or an invalid name is never the
+	// chat's: nothing is committed, and the person is told how to put it back.
+	const unusable = whyUnusableChatBranch(branch, {
+		protectedBranches: [...protectedBranches, "main", "master", "trunk"].filter(
+			Boolean,
+		),
+	});
+	if (unusable)
+		return {
+			refused: `Changes stay in this chat but were not committed: the checkout is on ${branch} (${unusable}), not on this chat's branch ${session.workingBranch}. Switch back with \`git switch ${session.workingBranch}\`, then send a message.`,
+		};
 	const saved = await saveAgentWorkingBranch(
 		session.userId,
 		session.id,

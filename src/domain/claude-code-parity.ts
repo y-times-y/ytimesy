@@ -1,0 +1,103 @@
+/**
+ * What the cloud's Claude Code turn and the one on a person's computer share
+ * (docs/local-claude-parity.md): the groups of Claude Code's own tools the
+ * cloud switches off, and the line that names ytimesy's MCP tools in the
+ * system prompt. One place, so the two cannot drift apart.
+ */
+
+/** File and shell tools. The cloud routes them to a remote machine; on a computer the files are right here. */
+export const CLAUDE_WORKSPACE_NATIVE_TOOLS = [
+	"Bash",
+	"BashOutput",
+	"KillBash",
+	"KillShell",
+	"Read",
+	"Write",
+	"Edit",
+	"MultiEdit",
+	"NotebookEdit",
+	"Glob",
+	"Grep",
+	"LS",
+] as const;
+
+/** Delegation: ytimesy's `agent` and `agent_send` replace them in the cloud. */
+export const CLAUDE_DELEGATION_NATIVE_TOOLS = [
+	"Task",
+	"Agent",
+	"TaskOutput",
+	"TaskStop",
+] as const;
+
+/** The question tool: ytimesy's `ask_user` shows the question as a card. */
+export const CLAUDE_QUESTION_NATIVE_TOOLS = ["AskUserQuestion"] as const;
+
+/**
+ * Native orchestration and scheduling: each starts or schedules work that
+ * ytimesy's job lifecycle (Stop, restart recovery, completion notices) cannot
+ * see, or moves the run out of the chat's own worktree.
+ */
+export const CLAUDE_ORCHESTRATION_NATIVE_TOOLS = [
+	"Workflow",
+	"ListAgents",
+	"SendMessage",
+	"CronCreate",
+	"CronDelete",
+	"CronList",
+	"ScheduleWakeup",
+	"RemoteTrigger",
+	"EnterWorktree",
+	"ExitWorktree",
+] as const;
+
+/** Services behind Anthropic's own account (mobile push, Claude Design). */
+export const CLAUDE_ACCOUNT_SERVICE_NATIVE_TOOLS = [
+	"PushNotification",
+	"DesignSync",
+	"ClaudeDesign",
+] as const;
+
+/**
+ * The tools Claude Code's own list loses on a computer. The file and shell
+ * tools stay (they work on the computer's own files). The question and
+ * delegation tools go only when ytimesy's replacement is offered to this run,
+ * so a run is never left with neither.
+ */
+export function localClaudeDisallowedTools(offered: {
+	/** ytimesy's `ask_user` is served to this run. */
+	readonly askUser: boolean;
+	/** ytimesy's `agent` and `agent_send` are served to this run. */
+	readonly delegation: boolean;
+}): string[] {
+	return [
+		...(offered.delegation ? CLAUDE_DELEGATION_NATIVE_TOOLS : []),
+		...(offered.askUser ? CLAUDE_QUESTION_NATIVE_TOOLS : []),
+		...CLAUDE_ORCHESTRATION_NATIVE_TOOLS,
+		...CLAUDE_ACCOUNT_SERVICE_NATIVE_TOOLS,
+	];
+}
+
+const TOOL_LINES: Readonly<Record<string, string>> = {
+	agent:
+		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
+	request_project_secret: '"request_project_secret" asks the user for a secret',
+	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
+};
+
+/** The tools of these three that are offered, in the order the cloud has always named them. */
+const NAMED_ORDER = ["agent", "request_project_secret", "ask_user"] as const;
+
+/**
+ * The system prompt line that names ytimesy's own MCP tools, naming only the
+ * ones really offered to this run. All three: exactly the cloud's line.
+ */
+export function ytimesyToolsPrompt(
+	server: string,
+	offered: readonly string[],
+): string {
+	const named = NAMED_ORDER.filter((name) => offered.includes(name)).map(
+		(name) => TOOL_LINES[name] as string,
+	);
+	if (!named.length) return "";
+	return `ytimesy adds tools as mcp__${server}__*: ${named.join("; ")}. Tools these instructions name without the prefix are offered the same way.`;
+}

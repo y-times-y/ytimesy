@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>spike</title>
+<script>
+const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+const p95 = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length * 0.95)];
+async function bench(route, limit, parse, n) {
+	const total = [], mainMs = [], workerMs = [], parseMs = [];
+	let bytes = 0;
+	for (let i = 0; i < n + 3; i++) {
+		const t = performance.now();
+		const r = await window.ytimesyDesktop.chats.page(route, limit, parse);
+		const dt = performance.now() - t;
+		let pm = 0;
+		if (!parse) { const t2 = performance.now(); for (const row of r.rows) JSON.parse(row.item); pm = performance.now() - t2; }
+		if (i >= 3) { total.push(dt); mainMs.push(r.mainMs); if (r.workerMs != null) workerMs.push(r.workerMs); parseMs.push(pm); }
+		bytes = r.rows.reduce((a, x) => a + (typeof x.item === "string" ? x.item.length : JSON.stringify(x.item).length), 0);
+	}
+	return { route, limit, parse, n, payloadBytes: bytes, roundTripMs: { median: median(total), p95: p95(total) }, mainSideMs: { median: median(mainMs) }, workerSideMs: workerMs.length ? { median: median(workerMs) } : undefined, rendererJsonParseMs: { median: median(parseMs) } };
+}
+(async () => {
+	const out = { cases: [] };
+	for (const route of ["main", "worker"])
+		for (const [limit, parse] of [[100, false], [100, true], [2000, false], [2000, true]])
+			out.cases.push(await bench(route, limit, parse, limit === 2000 ? 8 : 30));
+	// streaming: item appended in the worker (encrypted write) then forwarded; latency = renderer receive - send stamp
+	const lat = [];
+	window.ytimesyDesktop.chats.onProgress((ev) => lat.push(Date.now() - ev.sent));
+	await window.ytimesyDesktop.chats.stream(40);
+	await new Promise((r) => setTimeout(r, 200));
+	out.streamLatencyMs = { n: lat.length, median: median(lat), p95: p95(lat), note: "append in worker (encrypt+commit) + worker->main hop + webContents.send + render receive" };
+	await window.ytimesyDesktop.chats.done(out);
+})();
+</script>
