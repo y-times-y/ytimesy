@@ -15,6 +15,7 @@ import {
 	type OpenChatView,
 	type StreamedChatView,
 } from "../features/sessions/codex-session.fn";
+import { useSetupOpen } from "../features/onboarding/setup-checklist";
 import { TrainingConsentPrompt } from "../features/workspace/training-consent-prompt";
 import { WorkspaceHome } from "../features/workspace/workspace-home";
 
@@ -121,7 +122,7 @@ function HomePage() {
 	return (
 		<IdentityGate initialSignedIn={signedIn} signedOut={<LandingPage />}>
 			{/* Accounts that never set training consent see its card once. */}
-			<TrainingConsentPrompt />
+			<TrainingPromptAfterSetup />
 			{openChatView instanceof Promise ? (
 				// A slow read of the chat: the page streams with the chat open
 				// but its transcript still empty (title, composer, sidebar in
@@ -157,4 +158,9 @@ function WithOpenChat({
 	children: (openChat?: OpenChatView) => ReactNode;
 }) {
 	return children(use(view));
+}
+
+/** The privacy card waits until the setup card has nothing left to ask: one thing at a time. */
+function TrainingPromptAfterSetup() {
+	return <TrainingConsentPrompt hold={useSetupOpen()} />;
 }
