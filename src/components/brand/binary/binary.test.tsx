@@ -138,9 +138,10 @@ it("uses only the brand's facet grays, white, the app's accent and the page blac
 	expect(css).not.toMatch(/\b(hsl|hsla|oklch|oklab|lab|lch|color)\(/);
 });
 
-it("the web layout is the cheap one: two layers, a slow beat, no per-column animation", () => {
+it("the web layout is the cheap one: two layers, one redraw per beat, no per-column animation", () => {
 	expect(RAIN_LAYOUT_WEB.layers).toBe(2);
-	expect(RAIN_LAYOUT_WEB.beat).toBeGreaterThanOrEqual(3);
+	expect(RAIN_LAYOUT_WEB.beat).toBeGreaterThanOrEqual(1);
+	expect(RAIN_LAYOUT_WEB.beat).toBeLessThanOrEqual(1);
 });
 
 it("is lazy, web-only and never in the desktop-only screens", () => {
