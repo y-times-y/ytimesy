@@ -38,12 +38,13 @@ describe("a project of this computer, as the page lists projects", () => {
 		expect(JSON.stringify(project)).not.toContain("/work/shop-app");
 	});
 
-	it("has its computer Y2 only while the project's Y2 is on", () => {
-		expect(localProjectToProject(shop).yEnabled).toBe(true);
-		expect(localProjectToProject(shop).ySquaredIds).toEqual([shop.y2ChatId]);
-		const off = localProjectToProject({ ...shop, y2: false });
-		expect(off.yEnabled).toBe(false);
-		expect(off.ySquaredIds).toEqual([]);
+	it("shows no Super agent row yet: its Y2 chat does not run on this computer's own store (phase 4 status)", () => {
+		for (const y2 of [true, false]) {
+			const project = localProjectToProject({ ...shop, y2 });
+			expect(project.yEnabled).toBe(false);
+			expect(project.ySquaredIds).toEqual([]);
+			expect(project.ySquaredId).toBeNull();
+		}
 	});
 
 	it("is opened through the app, and an app that cannot says so with null", async () => {

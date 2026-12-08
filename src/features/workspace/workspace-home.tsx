@@ -243,7 +243,10 @@ import {
 } from "#/features/analytics/web-vitals";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
 import { chooseChatFolderAgain } from "#/features/local-devices/chat-folder-recovery";
-import { useLocalProjects } from "#/features/local-devices/use-local-projects";
+import {
+	LOCAL_PROJECTS_KEY,
+	useLocalProjects,
+} from "#/features/local-devices/use-local-projects";
 import {
 	chatPlacementKey,
 	useChatPlacement,
@@ -964,8 +967,20 @@ export function WorkspaceHome({
 	const deleteSession = useServerFn(deleteProjectAgentSession);
 	const deleteProject = useServerFn(deleteOwnedProject);
 	const removeChat = useMutation(chatRemoval(queryClient, deleteSession));
+	// A project of this computer is removed from the app's own store; the server has none.
+	const removeServerOrLocalProject = useCallback(
+		async (input: { data: { projectId: string } }) => {
+			if (!isLocalProjectId(input.data.projectId)) return deleteProject(input);
+			await desktopBridge()?.chats?.removeProject?.({
+				id: input.data.projectId,
+			});
+			await queryClient.invalidateQueries({ queryKey: LOCAL_PROJECTS_KEY });
+			return null;
+		},
+		[deleteProject, queryClient],
+	);
 	const removeOwnedProject = useMutation(
-		projectRemoval(queryClient, deleteProject),
+		projectRemoval(queryClient, removeServerOrLocalProject),
 	);
 	const [projectsOpen, setProjectsOpen] = useState(
 		firstPaint.choices.sidebarOpen,
