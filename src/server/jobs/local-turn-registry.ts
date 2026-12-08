@@ -13,9 +13,27 @@ type OwnTurn = {
 
 export function createLocalTurnRegistry(abortLive: (turnId: string) => void) {
 	const byChat = new Map<string, OwnTurn>();
+	/** Chats whose send is starting (registering): there is no turn to stop yet. */
+	const starting = new Set<string>();
+	/** A Stop asked while a chat's send was starting: the turn stops as soon as it exists. */
+	const stopAsked = new Set<string>();
 	return {
+		/** A send for this chat has begun and its turn does not exist yet. */
+		starting(chatId: string) {
+			starting.add(chatId);
+		},
+		/** The send is over (its turn exists, or it never became one): an unused Stop is forgotten. */
+		startFinished(chatId: string) {
+			starting.delete(chatId);
+			stopAsked.delete(chatId);
+		},
 		add(session: OwnTurn) {
-			byChat.set(session.turn.session_id, session);
+			const chatId = session.turn.session_id;
+			byChat.set(chatId, session);
+			if (stopAsked.delete(chatId)) {
+				session.cancelNow();
+				abortLive(session.turn.id);
+			}
 		},
 		/** Only the turn that is registered now: an older one ending must not forget a newer one. */
 		remove(session: OwnTurn) {
@@ -25,7 +43,11 @@ export function createLocalTurnRegistry(abortLive: (turnId: string) => void) {
 		/** True when the chat had a turn here and it was told to stop. */
 		stop(chatId: string) {
 			const session = byChat.get(chatId);
-			if (!session) return false;
+			if (!session) {
+				if (!starting.has(chatId)) return false;
+				stopAsked.add(chatId);
+				return true;
+			}
 			session.cancelNow();
 			abortLive(session.turn.id);
 			return true;

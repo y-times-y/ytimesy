@@ -87,6 +87,7 @@ import {
 import { adjacentChatId, titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import { listedChatTitle } from "#/domain/listed-chat-title";
 import {
+	chatKnownHere,
 	localChatHeldWhole,
 	withLocalChats,
 	withLocalChatTitles,
@@ -2235,7 +2236,10 @@ export function WorkspaceHome({
 	);
 	useEffect(() => {
 		const id = linkedChat.current;
-		if (!id || !chats.data?.some((chat) => chat.id === id)) return;
+		// The server's list names it, or this computer's own (an imported session
+		// has no server record: a reload or a restart on its address showed an empty
+		// new chat there, and the next message went nowhere).
+		if (!id || !chatKnownHere(id, chats.data, localEntries)) return;
 		linkedChat.current = null;
 		if (activeSessionId !== id) openChat(id);
 	});

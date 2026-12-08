@@ -21,6 +21,7 @@ import { gunzipSync } from "node:zlib";
 import { createServer } from "vite";
 import { devKeyFile, legacyDevKeyFile } from "../src/domain/dev-key-file";
 import {
+	devDatabaseSsl,
 	pendingMigrations,
 	pendingMigrationsMessage,
 } from "../src/domain/pending-migrations";
@@ -55,7 +56,7 @@ if (!process.env.YTIMESY_DEV_SKIP_MIGRATION_CHECK) {
 	const { default: pg } = await import("pg");
 	const client = new pg.Client({
 		connectionString: process.env.DATABASE_URL,
-		ssl: { rejectUnauthorized: false },
+		ssl: devDatabaseSsl(process.env.DATABASE_URL ?? ""),
 	});
 	await client.connect();
 	try {

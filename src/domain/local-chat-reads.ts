@@ -51,6 +51,23 @@ export type LocalChatListEntry = {
 	};
 };
 
+/**
+ * A chat the page was opened on by its address (a reload, the app starting on
+ * the last open chat, a link): the server's list holds it, or this computer's
+ * own list does. An imported session has no server record until it is
+ * continued, so only the computer's list names it.
+ */
+export function chatKnownHere(
+	chatId: string,
+	serverChats: readonly { readonly id: string }[] | null | undefined,
+	localEntries: readonly { readonly id: string }[] | null | undefined,
+) {
+	return Boolean(
+		serverChats?.some((chat) => chat.id === chatId) ||
+			localEntries?.some((entry) => entry.id === chatId),
+	);
+}
+
 /** Whether this computer holds the whole chat (the list says so): its page is read from here, not rendered by the server. */
 export function localChatHeldWhole(
 	entries: readonly LocalChatListEntry[] | null | undefined,

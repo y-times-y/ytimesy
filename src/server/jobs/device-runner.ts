@@ -707,8 +707,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		? createLocalQueue({
 				store: ownSend.outgoing,
 				idle: (chatId) => ownSend.chatState(chatId) === "idle",
-				start: (request) =>
-					startLocalSend(
+				start: (request) => {
+					// A Stop that arrives while the send registers still reaches its turn.
+					ownTurns.starting(request.chatId);
+					return startLocalSend(
 						{
 							client,
 							store: ownSend.store,
@@ -779,10 +781,13 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							},
 						},
 						request,
-					).then((result) => {
-						if (result.started) liveSends.add(result.turnId);
-						return result;
-					}),
+					)
+						.then((result) => {
+							if (result.started) liveSends.add(result.turnId);
+							return result;
+						})
+						.finally(() => ownTurns.startFinished(request.chatId));
+				},
 				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
