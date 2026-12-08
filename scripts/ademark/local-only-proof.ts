@@ -488,10 +488,14 @@ try {
 	);
 	await delay(2500);
 	// Every item of the chat: the tool call is not always among the last few.
-	const moveItems = (await c.eval<string>(
+	const moveItemsRaw = (await c.eval<unknown>(
 		`window.ytimesyDesktop.chats.page({chatId: ${JSON.stringify(chatId)}}).then(p => JSON.stringify(p.items.filter(i => i.kind === 'dynamicToolCall' && i.tool === 'move_to_cloud')))`,
 		false,
-	)) as string;
+	)) as unknown;
+	const moveItems =
+		typeof moveItemsRaw === "string"
+			? moveItemsRaw
+			: JSON.stringify(moveItemsRaw);
 	results.moveToolItems = moveItems.slice(0, 600);
 	// The page must not claim the chat moved: no 'Now running in the cloud' toast.
 	results.movedToastShown = await c.eval<boolean>(
