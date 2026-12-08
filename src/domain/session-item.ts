@@ -370,6 +370,12 @@ export function composerSubmitTarget(input: {
 	readonly newChatDraft: boolean;
 	readonly openChatId?: string;
 	readonly turnStatus: SessionTurnStatus;
+	/**
+	 * A new chat's own id is still being made (the page asked for it a moment
+	 * ago): a message sent now would make a chat of its own, then the id that
+	 * lands takes the screen from it and the next message makes a second one.
+	 */
+	readonly chatBeingCreated?: boolean;
 }): {
 	readonly startsNewChat: boolean;
 	readonly sessionId?: string;
@@ -379,6 +385,9 @@ export function composerSubmitTarget(input: {
 		return { startsNewChat: false, sessionId: input.openChatId };
 	}
 	if (isTurnRunning(input.turnStatus)) {
+		return { startsNewChat: false, waitForChat: true };
+	}
+	if (input.chatBeingCreated && !input.openChatId && !input.newChatDraft) {
 		return { startsNewChat: false, waitForChat: true };
 	}
 	if (input.newChatDraft) return { startsNewChat: true };
