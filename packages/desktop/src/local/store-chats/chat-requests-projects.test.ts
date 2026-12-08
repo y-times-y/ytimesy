@@ -94,3 +94,12 @@ it("says nothing is there when the store is not open", () => {
 		answerChatsRequest(null, { op: "remove-project", id: "local-abc" }),
 	).toBe(false);
 });
+
+it("add-project carries an explicit 'no Super agent' and nothing else", () => {
+	expect(
+		parseChatsRequest({ op: "add-project", folder: "/work/a", y2: false }),
+	).toEqual({ op: "add-project", folder: "/work/a", y2: false });
+	expect(
+		parseChatsRequest({ op: "add-project", folder: "/work/a", y2: "no" }),
+	).toEqual({ op: "add-project", folder: "/work/a" });
+});

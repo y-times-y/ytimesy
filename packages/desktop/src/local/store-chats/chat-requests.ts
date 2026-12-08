@@ -148,6 +148,8 @@ export type ChatsRequest =
 			/** Makes (or finds) the project of a folder this computer allows. */
 			readonly op: "add-project";
 			readonly folder: string;
+			/** False: made by a chat's first message, so no Super agent comes with it. */
+			readonly y2?: false;
 	  }
 	| {
 			readonly op: "remove-project";
@@ -456,7 +458,13 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			return { op: "projects" };
 		case "add-project": {
 			const folder = id(raw.folder, 4096);
-			return folder ? { op: "add-project", folder } : null;
+			return folder
+				? {
+						op: "add-project",
+						folder,
+						...(raw.y2 === false ? { y2: false as const } : {}),
+					}
+				: null;
 		}
 		case "remove-project": {
 			const projectId = id(raw.id, 64);
@@ -604,7 +612,10 @@ export function answerChatsRequest(
 					})),
 				};
 			case "add-project": {
-				const project = store.addLocalProject(request.folder);
+				const project = store.addLocalProject(
+					request.folder,
+					request.y2 === false ? { y2: false } : {},
+				);
 				return {
 					id: project.id,
 					name: project.name,

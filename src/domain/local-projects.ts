@@ -48,7 +48,13 @@ export function withLocalProjects(
 export async function openLocalProject(
 	chats: Pick<LocalChatsReadBridge, "addProject"> | null | undefined,
 	folder: string,
+	options: { readonly y2?: false } = {},
 ): Promise<LocalProjectEntry | null> {
 	if (!chats?.addProject) return null;
-	return chats.addProject({ folder }).catch(() => null);
+	return chats
+		.addProject({
+			folder,
+			...(options.y2 === false ? { y2: false as const } : {}),
+		})
+		.catch(() => null);
 }

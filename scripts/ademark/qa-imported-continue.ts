@@ -27,6 +27,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import {
 	assistantTexts,
+	attach,
 	clickStop,
 	finish,
 	makeEnv,
@@ -40,7 +41,6 @@ import {
 	shot,
 	sleepProcesses,
 	startApp,
-	attach,
 	waitFor,
 } from "./qa-lib";
 
@@ -71,7 +71,11 @@ const base =
 		: join(env.work, "code");
 const repo = join(base, "imp-app");
 const fixtureHome = join(env.work, "fixture-home");
-const results: Record<string, unknown> = { route, base: values.base, preallow: values.preallow };
+const results: Record<string, unknown> = {
+	route,
+	base: values.base,
+	preallow: values.preallow,
+};
 const cleanup = () => {
 	rmSync(fixtureHome, { recursive: true, force: true });
 	if (values.base === "tmp") rmSync(base, { recursive: true, force: true });
@@ -118,7 +122,10 @@ async function chooseModel(
 	await waitFor(c, `document.querySelector('#session-harness-select')`, 30_000);
 	// The list of models arrives a few seconds after the chat opens: open, look, close and retry.
 	for (let attempt = 0; attempt < 4; attempt++) {
-		await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
+		await c.eval(
+			`document.querySelector('#session-harness-select')?.click()`,
+			false,
+		);
 		if (
 			await waitFor(
 				c,
@@ -192,10 +199,16 @@ try {
 	const t0 = Date.now();
 	await c.eval(`window.ytimesyDesktop.local.agentSessions.importStart()`);
 	for (;;) {
-		const st = await c.eval<{ phase: string; imported: number; loading: number }>(
-			`window.ytimesyDesktop.local.agentSessions.importStatus()`,
-		);
-		if (st.phase !== "running" && st.imported >= copies.length && st.loading === 0)
+		const st = await c.eval<{
+			phase: string;
+			imported: number;
+			loading: number;
+		}>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
+		if (
+			st.phase !== "running" &&
+			st.imported >= copies.length &&
+			st.loading === 0
+		)
 			break;
 		if (Date.now() - t0 > 240_000) throw new Error("import too slow");
 		await delay(800);
@@ -208,8 +221,12 @@ try {
 	if (!chat) throw new Error("nothing imported");
 	results.chat = chat.id.slice(0, 8);
 	const chatCount = () =>
-		c.eval<number>(`window.ytimesyDesktop.chats.list().then((r) => r.chats.length)`);
+		c.eval<number>(
+			`window.ytimesyDesktop.chats.list().then((r) => r.chats.length)`,
+		);
 	results.chatsBefore = await chatCount();
+	const projectNames = `window.ytimesyDesktop.chats.projects().then((r) => r.projects.map((p) => p.name + " " + p.folder))`;
+	results.projectsBefore = await c.eval<unknown>(projectNames);
 	const open = async () => {
 		// The sidebar learns of the imported chat a moment after the import: wait for its row.
 		results.rowShown = await waitFor(
@@ -237,14 +254,19 @@ try {
 	// ---- first message on the chosen route: must land in THIS chat
 	const consoleLines: string[] = [];
 	await c.send("Runtime.enable");
-	c.on("Runtime.consoleAPICalled", (p: { args?: { value?: unknown; description?: string }[] }) => {
-		const line = (p.args ?? [])
-			.map((a) => String(a.value ?? a.description ?? ""))
-			.join(" ")
-			.slice(0, 240);
-		if (/declined|could not|local-send|refused|did not pick|error/i.test(line))
-			consoleLines.push(line);
-	});
+	c.on(
+		"Runtime.consoleAPICalled",
+		(p: { args?: { value?: unknown; description?: string }[] }) => {
+			const line = (p.args ?? [])
+				.map((a) => String(a.value ?? a.description ?? ""))
+				.join(" ")
+				.slice(0, 240);
+			if (
+				/declined|could not|local-send|refused|did not pick|error/i.test(line)
+			)
+				consoleLines.push(line);
+		},
+	);
 	results.console = consoleLines;
 	const ask = async (text: string, word: string, ms = 150_000) => {
 		const t = Date.now();
@@ -260,11 +282,23 @@ try {
 			false,
 		);
 		if (kept) {
-			await shot(c, env.shots, `refused-${text.slice(0, 12).replace(/\W+/g, "_")}`);
-			return { sent, answered: false, ms: Date.now() - t, textKept: true, toasts };
+			await shot(
+				c,
+				env.shots,
+				`refused-${text.slice(0, 12).replace(/\W+/g, "_")}`,
+			);
+			return {
+				sent,
+				answered: false,
+				ms: Date.now() - t,
+				textKept: true,
+				toasts,
+			};
 		}
 		const answered =
-			route === "scripted" ? await waitFor(c, HELLO, ms) : await waitFor(c, OK(word), ms);
+			route === "scripted"
+				? await waitFor(c, HELLO, ms)
+				: await waitFor(c, OK(word), ms);
 		return { sent, answered, ms: Date.now() - t };
 	};
 	if (route === "scripted") {
@@ -277,17 +311,19 @@ try {
 	results.listAfterFirst = await c.eval<string[]>(
 		`window.ytimesyDesktop.chats.list().then((r) => r.chats.map((x) => (x.id === ${JSON.stringify(chat.id)} ? 'THE IMPORTED CHAT' : String(x.title || x.role || 'untitled').slice(0, 40) + ' [' + (x.role || 'chat') + ']')))`,
 	);
+	results.projectsAfter = await c.eval<unknown>(projectNames);
 	results.sameChat =
 		results.chatsAfterFirst === results.chatsBefore &&
 		(results.afterFirst as { path: string }).path.length > 0;
 	await shot(c, env.shots, "2-first");
 
 	// ---- second message, same chat
-	results.second = stopOnly || once
-		? { sent: true, answered: true, ms: 0, skipped: true }
-		: route === "scripted"
-			? await ask("and another", "ok2")
-			: await ask("Reply with exactly: ok2", "ok2");
+	results.second =
+		stopOnly || once
+			? { sent: true, answered: true, ms: 0, skipped: true }
+			: route === "scripted"
+				? await ask("and another", "ok2")
+				: await ask("Reply with exactly: ok2", "ok2");
 	results.chatsAfterSecond = await chatCount();
 	await shot(c, env.shots, "3-second");
 
@@ -326,7 +362,10 @@ try {
 		await delay(1500);
 		results.stopClicked = await clickStop(c);
 		await delay(3000);
-		results.afterStop = { pane: await paneState(c), sleeps: sleepProcesses("ping -c 65 127.0.0.1") };
+		results.afterStop = {
+			pane: await paneState(c),
+			sleeps: sleepProcesses("ping -c 65 127.0.0.1"),
+		};
 		await shot(c, env.shots, "5-stopped");
 		// restart the app on the same profile
 		await env.launched[env.launched.length - 1]?.quit();
@@ -344,7 +383,9 @@ try {
 		results.third = next;
 		await delay(2000);
 		const text = await pageText(c);
-		results.hangLines = ["Starting…", "Working on it…"].filter((s) => text.includes(s));
+		results.hangLines = ["Starting…", "Working on it…"].filter((s) =>
+			text.includes(s),
+		);
 		results.assistants = (await assistantTexts(c)).slice(-4);
 		results.chatsFinal = await c.eval<number>(
 			`window.ytimesyDesktop.chats.list().then((r) => r.chats.length)`,
