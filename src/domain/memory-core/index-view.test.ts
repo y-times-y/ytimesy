@@ -106,4 +106,54 @@ describe("the memory index shown in the prompt", () => {
 			expect(view.text.length).toBeLessThan(1200);
 		});
 	});
+
+	describe("measurement arms (docs/research/memory-index-vs-grep-2026-12-08.md)", () => {
+		const input = {
+			files,
+			project: WEB,
+			today: "2026-12-06",
+			query: "install deps",
+		};
+
+		it("short: only the always-on rules and a list of the topic files, never the other notes", () => {
+			const view = renderIndexView({ ...input, arm: { kind: "short" } });
+			expect(view.mode).toBe("ranked");
+			expect(view.text).toContain("Web installs with pnpm");
+			expect(view.text).toContain("[[personal/style]] (1 notes)");
+			expect(view.text).toContain("[[projects/acme-web--7/tooling]] (1 notes)");
+			expect(view.text).not.toContain("Prefers tabs");
+			expect(view.total).toBe(2);
+		});
+
+		it("short: shows at most 40 rule lines", () => {
+			const many: MemoryFiles = {
+				"personal/r.md": `# r\n${Array.from(
+					{ length: 60 },
+					(_, i) => `- rule ${i} [added: 2026-10-01; scope: always]`,
+				).join("\n")}\n`,
+			};
+			const view = renderIndexView({
+				...input,
+				files: many,
+				project: null,
+				arm: { kind: "short" },
+			});
+			expect(view.shown).toBe(40);
+		});
+
+		it("fallback: always the keyword fallback, even for a small memory", () => {
+			const view = renderIndexView({ ...input, arm: { kind: "fallback" } });
+			expect(view.mode).toBe("ranked");
+		});
+
+		it("fixed: exactly the lines chosen elsewhere", () => {
+			const view = renderIndexView({
+				...input,
+				arm: { kind: "fixed", lines: () => ["First line", "Second line"] },
+			});
+			expect(view.mode).toBe("ranked");
+			expect(view.text).toBe("- First line\n- Second line");
+			expect(view.shown).toBe(2);
+		});
+	});
 });

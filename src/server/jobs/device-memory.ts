@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createMemoryCore } from "#/domain/memory-core/core";
+import type { IndexArm } from "#/domain/memory-core/index-view";
 import { localMemoryProject } from "#/domain/memory-core/local-project";
 import type { MemoryProject } from "#/domain/memory-layout";
 import { memoryToday } from "#/domain/memory-repo";
@@ -77,13 +78,46 @@ export async function localChatProject(
 	});
 }
 
+/**
+ * Measurement only (docs/research/memory-index-vs-grep-2026-12-08.md): how the
+ * index is shown, from YTIMESY_DEV_MEMORY_ARM = `short`, `fallback` or
+ * `fixed:<json file>` (a map from a request's text to the lines to show).
+ * Unset in every product run.
+ */
+export function devIndexArm(
+	env: NodeJS.ProcessEnv = process.env,
+): IndexArm | undefined {
+	const raw = env.YTIMESY_DEV_MEMORY_ARM;
+	if (!raw) return undefined;
+	if (raw === "short") return { kind: "short" };
+	if (raw === "fallback") return { kind: "fallback" };
+	if (raw.startsWith("fixed:")) {
+		const file = raw.slice("fixed:".length);
+		return {
+			kind: "fixed",
+			lines: (query) => {
+				if (!query) return [];
+				const map = JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+					string,
+					string[]
+				>;
+				const key = Object.keys(map).find((k) => query.includes(k));
+				return key ? (map[key] ?? []) : [];
+			},
+		};
+	}
+	return undefined;
+}
+
 /** The memory core of one chat on this computer. */
 export function localChatMemoryCore(input: {
 	memoryDir: string;
 	chatId: string;
 	project: MemoryProject | null;
 }) {
+	const indexArm = devIndexArm();
 	return createMemoryCore({
+		...(indexArm ? { indexArm } : {}),
 		store: localMemoryStore(input.memoryDir),
 		project: input.project,
 		today: memoryToday,
@@ -112,6 +146,9 @@ export function deviceMemoryPort(input: {
 		return localTurnMemory(owner, {
 			store: localMemoryStore(input.memoryDir),
 			project: await localChatProject(folder, input.env),
+			...(devIndexArm(input.env ?? process.env)
+				? { indexArm: devIndexArm(input.env ?? process.env) as IndexArm }
+				: {}),
 		});
 	}) as unknown as TurnPorts["turnMemory"];
 }
