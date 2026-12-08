@@ -501,6 +501,18 @@ works today working.
   while the computer is online and not when it is off.
 - **Rollback:** flag off.
 - **Owner's go:** none for the code; deploy with phase 3 or later needs a go.
+- **Status (built, flag off by default):** local projects in the store, the
+  page's one project list, chats listed under the local project of their
+  folder, no server call for a `local-` id, the server refusing folder projects
+  for a local-only user. **Not built:** the computer's Y² for a local project
+  (its tools reach the database through the `ySquared` port; a local answer for
+  list, metadata, outcome, canvas, threadExtras and the crew deps, and
+  `projectYMode` for the role chat, are the missing pieces; see
+  docs/local-execution.md), so the server keeps making the computer Y² rows of
+  repository projects for now, and the web's view is phase 3. The doc's claim
+  that the server "stops creating computer Y² rows" waits for the local Y².
+  The page still opens a new chat with an empty server session (`startNewChat`)
+  before the place is chosen: a record phase 2 left.
 
 ### Phase 5. Move to cloud and Move to computer on the new model
 

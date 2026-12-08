@@ -285,6 +285,10 @@ try {
 			);
 	});
 	const projectRowsBefore = await folderProjects();
+	// A new chat (the sidebar's +): the page opens on a seeded Super agent chat, the picker is in the new chat's composer.
+	await waitFor(c, `document.querySelector('.sidebar-section-add')`, 20_000);
+	await c.eval(`document.querySelector('.sidebar-section-add')?.click()`, false);
+	await waitFor(c, `document.querySelector('[aria-label="Project"]')`, 20_000);
 	await c.eval(`document.querySelector('[aria-label="Project"]')?.click()`, false);
 	results.openFolderShown = await waitFor(
 		c,
@@ -413,7 +417,7 @@ try {
 	// ---- 4. removing the project -------------------------------------------------------------
 	const removed = await bridge<boolean>(
 		c,
-		`removeProject({id: ${JSON.stringify(project?.id)}})`,
+		`removeProject({id: ${JSON.stringify(project?.id ?? "none")}})`,
 	);
 	results.removed = removed;
 	results.projectsAfterRemove = (
