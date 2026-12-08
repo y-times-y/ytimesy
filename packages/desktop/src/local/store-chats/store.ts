@@ -1015,6 +1015,48 @@ export class ChatStore {
 	}
 
 	/**
+	 * Move to computer for a local-only user (docs/design/local-only-chats.md,
+	 * 4.6): a cloud chat's items become this computer's own chat, whole, in one
+	 * transaction (a chat that cannot be written leaves nothing). It is an
+	 * ordinary local chat: same id, its folder and branch, `localOnly`, no
+	 * import tag. A chat this computer already holds is left as it is (false).
+	 * The caller asks the server to delete its copy only after this returns true.
+	 */
+	adoptCloudChat(input: {
+		readonly chatId: string;
+		readonly title: string | null;
+		readonly folder: string;
+		readonly branch: string | null;
+		readonly items: readonly SessionItem[];
+	}): boolean {
+		return this.write("adopt-cloud-chat", true, () => {
+			if (this.existingChats([input.chatId]).size > 0) return false;
+			this.apply(input.chatId, "move", {
+				fromId: input.items[0]?.id ?? null,
+				items: input.items,
+			});
+			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
+				input.chatId,
+			);
+			if (input.title)
+				this.prepare("update chat set title=? where id=?").run(
+					this.sealer.seal(
+						sessionTitleFromText(input.title),
+						`chat-title|${input.chatId}`,
+					),
+					input.chatId,
+				);
+			this.mergeMeta(input.chatId, {
+				folder: input.folder,
+				...(input.branch ? { branch: input.branch } : {}),
+				localOnly: true,
+			});
+			this.forgetCaches(input.chatId);
+			return true;
+		});
+	}
+
+	/**
 	 * Where each of these chats stands in the bulk import: `pending` (listed,
 	 * history not read yet), `missing` (the original could not be read) or
 	 * `ready`. A chat that is not an import, or not here, is left out.

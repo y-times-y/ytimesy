@@ -15,6 +15,7 @@ import {
 import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { desktopErrorView } from "#/domain/desktop-errors";
+import { localChats, localOnlyActive } from "#/domain/local-first-active";
 import type { ListedComputer } from "#/domain/local-capabilities";
 import { MOVE_ASKED_TOAST } from "#/domain/move-to-cloud";
 import {
@@ -170,6 +171,19 @@ export function ChatPlace({
 					sessionId,
 					branch: cloudBranch,
 				});
+			}
+			// A local-only user's chat has no server record to flip: the app reads the
+			// cloud chat, writes it here whole, and only then deletes the cloud copy.
+			const mover = localChats()?.moveToComputer;
+			if (option.here && mover && localOnlyActive()) {
+				const moved = await mover({
+					chatId: sessionId,
+					folder: option.folder,
+				});
+				if (!moved.ok) throw new Error(moved.message);
+				if (moved.cloudCopyKept && moved.message) toast(moved.message);
+				await queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
+				return option;
 			}
 			await toComputer({
 				data: {

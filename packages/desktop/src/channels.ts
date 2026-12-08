@@ -35,6 +35,8 @@ export const CHANNELS = {
 	chatsSearch: "ytimesy:chats-search",
 	chatsRememberView: "ytimesy:chats-remember-view",
 	chatsHide: "ytimesy:chats-hide",
+	/** Move to computer (local-only mode): read the cloud chat, write it here, then delete the cloud copy. */
+	chatsMoveToComputer: "ytimesy:chats-move-to-computer",
 	/** The projects of this computer (local-only mode): list, make, remove, and the computer Y² switch. */
 	chatsProjects: "ytimesy:chats-projects",
 	chatsAddProject: "ytimesy:chats-add-project",

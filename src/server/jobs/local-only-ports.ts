@@ -1,4 +1,9 @@
-import type { BoxPortOp } from "#/domain/turn-box-protocol";
+import { randomUUID } from "node:crypto";
+import type {
+	BoxPortOp,
+	DeviceMoveAnswer,
+	DeviceMoveRequest,
+} from "#/domain/turn-box-protocol";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import {
 	type LocalYSquaredSource,
@@ -95,14 +100,103 @@ export function stopLocalOnlyTurn(session: {
 	abortLiveTurn(session.turn.id);
 }
 
+/** One step to the server for a move (this computer's own identity); the answer says what happened. */
+export type LocalOnlyMove = (
+	request: DeviceMoveRequest,
+) => Promise<DeviceMoveAnswer>;
+
+/** A refused step is the person's own line: the tool reports it and the move stops. */
+function movedOrThrow(answer: DeviceMoveAnswer) {
+	if (!answer.ok) throw new Error(answer.message);
+	return answer;
+}
+
 /** The ports of one chat's local-only turn. */
 export function localOnlyPorts(input: {
 	readonly userId: string;
 	readonly chatId: string;
 	/** The chat's facts, read when asked (the folder can be learned after the turn starts). */
 	readonly facts: () => LocalOnlyChatFacts;
+	/**
+	 * Moving the chat to the cloud (docs/design/local-only-chats.md, 4.6): the
+	 * move tool's server ports become this computer's own steps. Absent, they
+	 * stay unavailable.
+	 */
+	readonly move?: LocalOnlyMove;
 }): StandalonePorts {
+	// The attempt now under way: its id, and how many history items it staged.
+	let attempt: { id: string; staged: number } | null = null;
+	const current = () => {
+		attempt ??= { id: randomUUID(), staged: 0 };
+		return attempt;
+	};
 	return async (op, args) => {
+		if (input.move && op === "deviceMoveState")
+			// The server holds nothing of this chat: every item goes up, and a failed move drops its stage.
+			return { ids: [], contentHome: "device" };
+		if (input.move && op === "deviceMoveHistory") {
+			const call = args as { from: number; items: unknown[] };
+			const step = current();
+			movedOrThrow(
+				await input.move({
+					op: "stage",
+					moveId: step.id,
+					chatId: input.chatId,
+					from: call.from,
+					items: call.items as Record<string, unknown>[],
+				}),
+			);
+			step.staged = Math.max(step.staged, call.from + call.items.length);
+			return { written: call.items.length };
+		}
+		if (input.move && op === "deviceMoveCommit") {
+			const call = args as { branch: string; repository?: string };
+			if (!call.repository)
+				throw new Error(
+					"The move needs the repository the branch was pushed to.",
+				);
+			const step = current();
+			// The attempt is over whatever the answer: a next one starts fresh.
+			attempt = null;
+			return movedOrThrow(
+				await input.move({
+					op: "commit",
+					moveId: step.id,
+					chatId: input.chatId,
+					count: step.staged,
+					branch: call.branch,
+					repository: call.repository,
+					...(input.facts().title
+						? { title: input.facts().title as string }
+						: {}),
+				}),
+			);
+		}
+		if (input.move && op === "deviceMoveAbort") {
+			const step = attempt;
+			attempt = null;
+			if (step) await input.move({ op: "abort", moveId: step.id });
+			return { restored: true };
+		}
+		if (input.move && op === "deviceSaveSecret") {
+			const call = args as {
+				scope: "project" | "account";
+				name: string;
+				kind: string;
+				value: string;
+			};
+			movedOrThrow(
+				await input.move({
+					op: "secret",
+					chatId: input.chatId,
+					scope: call.scope,
+					name: call.name,
+					kind: call.kind,
+					value: call.value,
+				}),
+			);
+			return { saved: true };
+		}
 		if (op === "projectYMode") {
 			// The computer Y² of a project of this computer knows it is one; any other chat reads no mode.
 			const y2 = input.facts().y2;

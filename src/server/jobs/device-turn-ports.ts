@@ -284,13 +284,16 @@ export async function deviceTurnPorts(
 		// The user can ask the agent to move this chat to the cloud.
 		moveToCloud: deviceMoveToCloud({
 			session,
-			// A chat that stays on this computer has no server record to move yet.
-			...(session.isStandalone
+			// A chat that stays on this computer has no server record: the move
+			// CREATES the cloud chat (docs/design/local-only-chats.md, 4.6). With no
+			// server step to do it, the tool says so in one line.
+			...(session.isStandalone && !session.canMoveToCloud
 				? {
 						unavailable:
 							"Move to cloud is not available for chats that stay on this computer yet.",
 					}
 				: {}),
+			...(session.canMoveToCloud ? { createsChat: true } : {}),
 			...(input.history ? { history: input.history } : {}),
 			...(input.confirmMove ? { confirm: input.confirmMove } : {}),
 			...(input.env ? { env: input.env } : {}),

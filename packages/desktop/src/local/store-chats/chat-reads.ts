@@ -146,7 +146,12 @@ export function listChats(
 				...(info.meta?.bulkImport && info.meta.model
 					? { model: info.meta.model }
 					: {}),
-				...(info.meta?.localOnly ? { localOnly: true as const } : {}),
+				// Once moved, the server holds the chat: it is not a local-only chat any more.
+				...(info.meta?.movedToCloud
+					? { movedToCloud: true as const }
+					: info.meta?.localOnly
+						? { localOnly: true as const }
+						: {}),
 				state: info.state,
 				updatedAt: info.updatedAt,
 				itemsRev: info.itemsRev,

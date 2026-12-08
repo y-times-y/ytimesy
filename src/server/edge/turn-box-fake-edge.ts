@@ -84,6 +84,11 @@ export async function fakeEdge(
 	const state = {
 		revoked: options.revoked ?? false,
 		deviceRevoked: false,
+		/** Move steps a computer sent (local-only chats, phase 5), and the answer to give. */
+		moves: [] as unknown[],
+		moveAnswer: { ok: true } as Awaited<
+			ReturnType<NonNullable<TurnBoxEdgeOps["deviceMove"]>>
+		>,
 		deviceSeen: 0,
 		/** What the computer last reported offering (its heartbeat's capabilities). */
 		deviceOffered: null as unknown,
@@ -164,6 +169,11 @@ export async function fakeEdge(
 				messageCount: state.startMessages.length,
 				...(request.contentFree ? { contentHome: "device" as const } : {}),
 			};
+		},
+		deviceMove: async (_userId, _deviceId, request) => {
+			calls.push("device-move");
+			state.moves.push(request);
+			return state.moveAnswer;
 		},
 		claimDevice: async (userId, deviceId) => {
 			calls.push("device-claim");

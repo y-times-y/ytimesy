@@ -101,6 +101,9 @@ export function localThreadRows(
 	entries: readonly LocalChatListEntry[],
 ): LocalThreadRow[] {
 	return entries.flatMap((entry) =>
-		entry.folder && !entry.projectId ? [threadRow(entry, entry.folder)] : [],
+		// A chat that moved to the cloud is the server's now (same id): this copy is a snapshot.
+		entry.folder && !entry.projectId && !entry.movedToCloud
+			? [threadRow(entry, entry.folder)]
+			: [],
 	);
 }

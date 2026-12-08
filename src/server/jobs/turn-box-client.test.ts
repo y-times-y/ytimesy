@@ -565,6 +565,42 @@ describe("a computer's heartbeat against the edge", () => {
 	});
 });
 
+describe("a computer's move steps against the edge", () => {
+	const request = {
+		op: "abort" as const,
+		moveId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	};
+	it("sends a step with the device identity and returns the answer", async () => {
+		const edge = await fakeEdge({ deviceUsers: "user-1" });
+		(edge.deps as { localOnly?: () => boolean }).localOnly = () => true;
+		edge.state.moveAnswer = { ok: true, aborted: true };
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		expect(await client.move(request)).toEqual({ ok: true, aborted: true });
+		expect(edge.state.moves).toEqual([request]);
+	});
+	it("returns a refusal as an answer, and throws when the identity is refused", async () => {
+		const edge = await fakeEdge({ deviceUsers: "user-1" });
+		(edge.deps as { localOnly?: () => boolean }).localOnly = () => false;
+		const client = new DeviceEdgeClient({
+			edgeUrl: "https://edge.test",
+			identity: edge.deviceIdentity,
+			fetch: edge.fetchEdge,
+			now: () => edge.state.now,
+		});
+		expect(await client.move(request)).toMatchObject({
+			ok: false,
+			code: "not-local-only",
+		});
+		edge.state.deviceRevoked = true;
+		await expect(client.move(request)).rejects.toThrow();
+	});
+});
+
 describe("a Claude Code turn's tool relay on the box's one socket", () => {
 	const CALL = JSON.stringify({
 		t: "claude-call",

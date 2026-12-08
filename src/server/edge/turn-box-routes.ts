@@ -32,6 +32,7 @@ import {
 	checkpointRequest,
 	claimRequest,
 	deviceRegisterRequest,
+	deviceMoveRequest,
 	deviceStartRequest,
 	finalizeRequest,
 	historyRequest,
@@ -49,6 +50,10 @@ import {
 	TURN_BOX_PATHS,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
+} from "../../domain/turn-box-protocol";
+import type {
+	DeviceMoveAnswer,
+	DeviceMoveRequest,
 } from "../../domain/turn-box-protocol";
 import {
 	boxTurnUsers,
@@ -99,6 +104,15 @@ export interface TurnBoxEdgeOps {
 		deviceId: string,
 		request: z.infer<typeof deviceStartRequest>,
 	): Promise<DeviceStartOutcome>;
+	/**
+	 * One step of moving a local-only chat (docs/design/local-only-chats.md, 4.6),
+	 * from that chat's own computer. Absent: the path answers 404.
+	 */
+	deviceMove?(
+		userId: string,
+		deviceId: string,
+		request: DeviceMoveRequest,
+	): Promise<DeviceMoveAnswer>;
 	/** Registers/heartbeats the box; false when it has been revoked. */
 	register(
 		boxId: string,
@@ -326,6 +340,7 @@ export async function routeTurnBoxEdge(
 		path === TURN_BOX_PATHS.deviceClaim ||
 		path === TURN_BOX_PATHS.deviceRegister ||
 		path === TURN_BOX_PATHS.deviceStart ||
+		path === TURN_BOX_PATHS.deviceMove ||
 		path === TURN_BOX_PATHS.deviceLocalFirst
 	) {
 		if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -367,6 +382,26 @@ export async function routeTurnBoxEdge(
 				))
 					? json({ ok: true })
 					: refuse("forbidden", 403);
+			}
+			if (path === TURN_BOX_PATHS.deviceMove) {
+				const input = deviceMoveRequest.safeParse(body ?? {});
+				if (!input.success) return refuse("bad-request", 400);
+				if (!deps.ops.deviceMove) return refuse("not-served", 404);
+				if (!(await deps.ops.deviceActive(device.userId, device.deviceId)))
+					return refuse("forbidden", 403);
+				// Only a user on the local-only rollout: the others keep the old flip.
+				const only = (deps.localOnly ?? ((id) => localOnlyEnabledFor(id)))(
+					device.userId,
+				);
+				if (!only)
+					return json({
+						ok: false,
+						code: "not-local-only",
+						message: "This account keeps its chats on the server.",
+					});
+				return json(
+					await deps.ops.deviceMove(device.userId, device.deviceId, input.data),
+				);
 			}
 			if (path === TURN_BOX_PATHS.deviceStart) {
 				// The turn id is the idempotency key (a repeat finds its turn), so a
