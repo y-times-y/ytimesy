@@ -250,6 +250,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release notes come from packages/desktop/CHANGELOG.md (scripts/desktop-release-notes.mjs).
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -270,10 +272,15 @@ jobs:
           version="${GITHUB_REF_NAME#desktop-v}"
           prerelease=""
           case "$version" in *-*) prerelease="--prerelease" ;; esac
+          # The version's section of the changelog; the plain line when it has none.
+          notes="Desktop app $version. Installers below; see docs/desktop-release.md before promoting it to a channel."
+          if section="$(node scripts/desktop-release-notes.mjs "$version")" && [ -n "$section" ]; then
+            notes="$section"
+          fi
           gh release create "$GITHUB_REF_NAME" artifacts/* \
             --repo "$GITHUB_REPOSITORY" --draft $prerelease \
             --title "ytimesy desktop $version" \
-            --notes "Desktop app $version. Installers below; see docs/desktop-release.md before promoting it to a channel."
+            --notes "$notes"
 
   # Points a channel's feed at a published version (or back at an older one).
   promote:
