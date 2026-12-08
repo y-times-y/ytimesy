@@ -15,7 +15,7 @@ import {
 	memoryPath,
 	parseMemoryLine,
 } from "../memory-repo";
-import { renderIndexView } from "./index-view";
+import { type IndexArm, renderIndexView } from "./index-view";
 import {
 	checkAgentEntry,
 	checkFileCount,
@@ -131,6 +131,8 @@ export function createMemoryCore(deps: {
 	today: () => string;
 	source: string;
 	ranker?: MemoryRanker;
+	/** Measurement only (the dev hook): how the index is shown. */
+	indexArm?: IndexArm;
 }) {
 	const { store, project, today, source } = deps;
 	const ranker = deps.ranker ?? keywordRanker;
@@ -262,6 +264,7 @@ export function createMemoryCore(deps: {
 				project,
 				today: today(),
 				query,
+				...(deps.indexArm ? { arm: deps.indexArm } : {}),
 			});
 		},
 		/** Lines of this chat's scope ranked for `query`, best first, at most `limit`. */

@@ -1,5 +1,6 @@
 import type { ModelMessage } from "ai";
 import { createMemoryCore } from "#/domain/memory-core/core";
+import type { IndexArm } from "#/domain/memory-core/index-view";
 import {
 	isLocalMemoryPart,
 	localMemoryInstructions,
@@ -36,10 +37,13 @@ export async function localTurnMemory(
 		store: MemoryStore;
 		project: MemoryProject | null;
 		today?: () => string;
+		/** Measurement only (the dev hook in device-memory.ts). */
+		indexArm?: IndexArm;
 	},
 ): Promise<TurnMemory> {
 	const today = options.today ?? memoryToday;
 	const core = createMemoryCore({
+		...(options.indexArm ? { indexArm: options.indexArm } : {}),
 		store: options.store,
 		project: options.project,
 		today,

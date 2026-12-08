@@ -32,6 +32,21 @@ export const DEFAULT_INDEX_BUDGET: IndexBudget = {
 	fallbackLines: 40,
 };
 const RULES_LIMIT = 5;
+const SHORT_INDEX_RULES = 40;
+
+/**
+ * Measurement arms of the recall comparison
+ * (docs/research/memory-index-vs-grep-2026-12-08.md): how the index is shown.
+ * Unset in a product build; the dev measurement hook sets one.
+ * - `short`: only the always-on rules and a list of the topic files, so the
+ *   agent has to search and read for the rest (a short MEMORY.md).
+ * - `fallback`: always the keyword fallback, whatever the size.
+ * - `fixed`: exactly the lines chosen elsewhere for the request (e.g. by a ranker).
+ */
+export type IndexArm =
+	| { kind: "short" }
+	| { kind: "fallback" }
+	| { kind: "fixed"; lines: (query: string | null) => readonly string[] };
 
 export type IndexView = {
 	/** `all`: every live line; `ranked`: the fallback over budget; `empty`: nothing to show. */
@@ -81,12 +96,44 @@ export function renderIndexView(input: {
 	/** The request's text, for the over-budget fallback; null when it has no usable words. */
 	query: string | null;
 	budget?: Partial<IndexBudget>;
+	arm?: IndexArm;
 }): IndexView {
-	const budget = { ...DEFAULT_INDEX_BUDGET, ...input.budget };
+	const budget = {
+		...DEFAULT_INDEX_BUDGET,
+		...input.budget,
+		...(input.arm?.kind === "fallback" ? { maxLines: 0 } : {}),
+	};
 	const live = scopedLines({ files: input.files }, input.project).filter(
 		(entry) => !isRetired(entry.meta, input.today),
 	);
 	if (!live.length) return { mode: "empty", text: "", shown: 0, total: 0 };
+	if (input.arm?.kind === "fixed") {
+		const chosen = input.arm.lines(input.query);
+		return {
+			mode: "ranked",
+			text: chosen.map((line) => `- ${line}`).join("\n"),
+			shown: chosen.length,
+			total: live.length,
+		};
+	}
+	if (input.arm?.kind === "short") {
+		const rules = live
+			.filter(isRule)
+			.sort(byRecency)
+			.slice(0, SHORT_INDEX_RULES);
+		const counts = new Map<string, number>();
+		for (const entry of live)
+			counts.set(entry.path, (counts.get(entry.path) ?? 0) + 1);
+		const topics = [...counts.entries()]
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(
+				([path, count]) =>
+					`- [[${path.replace(/\.md$/, "")}]] (${count} notes)`,
+			)
+			.join("\n");
+		const text = `${rules.length ? `${grouped(rules)}\n\n` : ""}## Memory files\n${topics}\n\n(${live.length} notes are saved in these files. Use search_memory to search them and read_memory to read a file.)`;
+		return { mode: "ranked", text, shown: rules.length, total: live.length };
+	}
 	const everything = grouped(live);
 	if (live.length <= budget.maxLines && everything.length <= budget.maxChars)
 		return {
