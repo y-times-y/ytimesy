@@ -102,8 +102,8 @@ export const HUB_CLOSE = {
 	rateLimited: 4029,
 } as const;
 
-/** What a computer reads for another device. `chat.stop` and writes are not live reads. */
-export const READ_OPS = [
+/** What a computer reads of one chat for another device. */
+export const CHAT_READ_OPS = [
 	"page",
 	"since",
 	"subscribe",
@@ -113,6 +113,24 @@ export const READ_OPS = [
 	"files",
 	"titles",
 ] as const;
+
+/**
+ * What the web asks of a local-only user's computer as a whole (docs/design/
+ * local-only-chats.md 4.3): its list of chats and project groups, a message
+ * into a chat (or the first of a new one), Stop, and a place to start a chat.
+ * Only for a user on the local-only rollout; the computer answers them from its
+ * own store and the web keeps no record of them.
+ */
+export const COMPUTER_OPS = ["list", "send", "stop", "place"] as const;
+/** The ones that change something on the computer (they need the person's remote-starts setting and the first-read approval). */
+export const WRITE_OPS = ["send", "stop", "place"] as const;
+export const isWriteOp = (op: string) =>
+	(WRITE_OPS as readonly string[]).includes(op);
+/** The envelope's chat id for an op that names none (the list, a place). */
+export const COMPUTER_LIST_CHAT = "-";
+
+/** Every op a computer serves for another device. */
+export const READ_OPS = [...CHAT_READ_OPS, ...COMPUTER_OPS] as const;
 export type ReadOp = (typeof READ_OPS)[number];
 export const readOp = z.enum(READ_OPS);
 
@@ -138,6 +156,26 @@ export const readArgs = z
 		path: z.string().min(1).max(1024).optional(),
 		/** titles: the chats to name (a computer's own sidebar rows). */
 		chatIds: z.array(z.string().min(1).max(64)).max(200).optional(),
+		/** list: a page of the computer's chats (an opaque cursor the computer gave), a title search. */
+		cursor: z.string().min(1).max(128).optional(),
+		limit: z.number().int().min(1).max(100).optional(),
+		query: z.string().min(1).max(120).optional(),
+		/** send: the message's id and the message sealed to the computer's key (base64url). */
+		messageId: z
+			.string()
+			.regex(/^[A-Za-z0-9_-]{8,128}$/)
+			.optional(),
+		sealed: z.string().min(1).max(300_000).optional(),
+		/** send (first message), place: a project the page knows and a folder id the computer's list gave (never a path). */
+		newChat: z
+			.object({
+				projectId: z.string().min(1).max(128),
+				folderId: z.string().min(1).max(128),
+			})
+			.strict()
+			.optional(),
+		/** send, place: whether the person's "other devices may start chats here" setting is on, as the edge signs it. */
+		starts: z.boolean().optional(),
 	})
 	.strict();
 export type ReadArgs = z.infer<typeof readArgs>;
@@ -150,6 +188,8 @@ export const hubToDevice = z.discriminatedUnion("t", [
 		frameBytes: z.number().int(),
 		pingMs: z.number().int(),
 		presenceMs: z.number().int(),
+		/** The ops this hub relays (absent from an older hub: the chat reads only). */
+		ops: z.array(z.string().max(16)).max(32).optional(),
 	}),
 	z.object({
 		t: z.literal("req"),

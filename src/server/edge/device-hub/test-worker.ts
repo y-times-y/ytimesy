@@ -61,6 +61,7 @@ export default {
 			deliverySecret: env.DELIVERY_SECRET,
 			deviceUsers: new Set(["*"]),
 			localFirst: () => true,
+			localOnly: () => true,
 			ops: {
 				deviceActive: async (userId, deviceId) =>
 					Boolean((await call(env, "active", { userId, deviceId })).active),

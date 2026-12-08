@@ -2,6 +2,7 @@ import { z } from "zod";
 import { verifyDeliveryRequest } from "../../../domain/delivery-auth";
 import {
 	argsDigest,
+	COMPUTER_OPS,
 	DEVICE_HUB_CONNECT_PATH,
 	DEVICE_HUB_KEY_PATH,
 	DEVICE_HUB_PATHS,
@@ -45,6 +46,11 @@ export type DeviceHubRouteDeps = {
 	deviceUsers: ReadonlySet<string>;
 	/** YTIMESY_LOCAL_FIRST: whose chats may be read live and take sealed messages. */
 	localFirst(userId: string): boolean;
+	/**
+	 * YTIMESY_LOCAL_ONLY: whose computers the web may list and write to live
+	 * (list, send, stop, place). Absent: nobody (the route fails closed).
+	 */
+	localOnly?(userId: string): boolean;
 	ops: {
 		deviceActive(userId: string, deviceId: string): Promise<boolean>;
 		inboxList(userId: string, deviceId: string): Promise<InboxRow[]>;
@@ -52,6 +58,9 @@ export type DeviceHubRouteDeps = {
 	};
 	now?: () => number;
 };
+
+/** The largest body of a signed read: arguments, and a sealed message for a send. */
+const READ_BODY_MAX = 320_000;
 
 const json = (value: unknown, status = 200) =>
 	Response.json(value, { status, headers: { "cache-control": "no-store" } });
@@ -136,7 +145,9 @@ export async function routeDeviceHub(
 	} catch {
 		return refuse("bad-request", 400);
 	}
-	if (text.length > 16_384) return refuse("too-large", 413);
+	// A read is small; a send carries a sealed message (at most 300 000 characters of it).
+	if (text.length > (path === DEVICE_HUB_PATHS.read ? READ_BODY_MAX : 16_384))
+		return refuse("too-large", 413);
 	if (!(await verifyDeliveryRequest(deps.deliverySecret, request, text)))
 		return refuse("unauthorized", 401);
 	let value: unknown;
@@ -156,6 +167,12 @@ export async function routeDeviceHub(
 		);
 		if (!envelope) return refuse("expired", 401);
 		if (!deps.localFirst(envelope.userId)) return refuse("forbidden", 403);
+		// The computer as a whole (its list, a send, a stop, a place) only for a user on the local-only rollout.
+		if (
+			(COMPUTER_OPS as readonly string[]).includes(envelope.op) &&
+			!deps.localOnly?.(envelope.userId)
+		)
+			return refuse("forbidden", 403);
 		// The arguments are the ones the edge signed for.
 		if ((await argsDigest(body.data.args)) !== envelope.argsDigest)
 			return refuse("forbidden", 403);

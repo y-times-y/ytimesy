@@ -17,6 +17,7 @@ import {
 	HUB_PING_MS,
 	HUB_PRESENCE_MS,
 	HUB_RECONNECT_FLOOR_MS,
+	READ_OPS,
 	type ReadError,
 	readArgs,
 } from "../../../domain/device-hub-protocol";
@@ -213,6 +214,7 @@ export abstract class DeviceHubObject<
 				frameBytes: HUB_FRAME_BYTES,
 				pingMs: HUB_PING_MS,
 				presenceMs: HUB_PRESENCE_MS,
+				ops: [...READ_OPS],
 			}),
 		);
 		return new Response(null, { status: 101, webSocket: client });

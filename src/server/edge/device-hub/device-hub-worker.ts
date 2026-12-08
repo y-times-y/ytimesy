@@ -1,4 +1,7 @@
-import { localFirstEnabledFor } from "../../../domain/turn-executor";
+import {
+	localFirstEnabledFor,
+	localOnlyEnabledFor,
+} from "../../../domain/turn-executor";
 import { hubTopic, userHubEnabledFor } from "../../../domain/user-hub";
 import { withDatabaseScope } from "../../adapters/database-scope";
 import { ackInbox, listInbox } from "../../adapters/local-chat-inbox";
@@ -68,6 +71,7 @@ export function routeDeviceHubWorker(
 		deliverySecret: process.env.YTIMESY_REALTIME_SECRET,
 		deviceUsers: config.deviceUsers,
 		localFirst: (userId) => localFirstEnabledFor(userId),
+		localOnly: (userId) => localOnlyEnabledFor(userId),
 		ops: {
 			deviceActive: (userId, deviceId) =>
 				scope(() => localDeviceActive(userId, deviceId)),
